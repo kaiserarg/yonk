@@ -557,7 +557,7 @@ pub fn script_missing_imports(
     let Some(mut m) = Manifests::of(manifests) else {
         return Some(Vec::new());
     };
-    let f = super::analyze_file(script)?;
+    let f = super::analyze_file(script, true)?;
     let mut found = Vec::new();
     m.resolve();
     file_missing(&m, &f, &mut found);
@@ -579,10 +579,10 @@ pub fn script_missing_imports(
 /// Byte ranges of the imports of `pkg` in the merged version of `f`.
 fn import_ranges(f: &FileAnalysis, pkg: &str, type_only: bool) -> Vec<Range<usize>> {
     let mut out = Vec::new();
-    let (Some(tree), src) = (f.trees[MERGED].as_deref(), f.src[MERGED]) else {
+    let (Some(tree), src) = (f.tree(MERGED), f.src[MERGED]) else {
         return out;
     };
-    super::walk(tree, |node| {
+    super::walk(&tree, |node| {
         if specifier(node, src, f.lang) == Some((pkg, type_only)) {
             out.push(node.byte_range());
         }
@@ -682,12 +682,12 @@ type Counts<'a> = [HashMap<(&'a str, bool), usize>; 4];
 fn import_counts<'a>(f: &FileAnalysis<'a>) -> Option<Counts<'a>> {
     let mut counts: Counts = Default::default();
     for (v, c) in counts.iter_mut().enumerate() {
-        let tree = f.trees[v].as_deref()?;
+        let tree = f.tree(v)?;
         if v == MERGED && tree.root_node().has_error() {
             return None;
         }
         let src = f.src[v];
-        super::walk(tree, |node| {
+        super::walk(&tree, |node| {
             if let Some(pkg) = specifier(node, src, f.lang) {
                 *c.entry(pkg).or_insert(0) += 1;
             }

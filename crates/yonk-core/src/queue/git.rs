@@ -4,8 +4,8 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::engine::{Backend, Build, Entry, Touch, Verdict};
 use super::error::{bail, Context, Result};
@@ -203,6 +203,52 @@ fn temp_path(what: &str) -> PathBuf {
     std::env::temp_dir().join(format!("yonk-queue-{what}-{}-{nanos}", std::process::id()))
 }
 
+/// Run `cmd` for at most `limit`: `None` if it took longer and was killed,
+/// with every process in its group. Without a limit it stays in our own
+/// process group, so Ctrl-C reaches it.
+fn run_limited(cmd: &mut Command, limit: Option<Duration>) -> std::io::Result<Option<ExitStatus>> {
+    let Some(limit) = limit else {
+        return cmd.status().map(Some);
+    };
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(cmd, 0);
+    let mut child = cmd.spawn()?;
+    // Not `start + limit`: that panics on a huge limit.
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(Some(status)),
+            Ok(None) => {}
+            Err(e) => {
+                kill_group(&mut child);
+                return Err(e);
+            }
+        }
+        let left = limit.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            kill_group(&mut child);
+            return Ok(None);
+        }
+        std::thread::sleep(left.min(Duration::from_millis(20)));
+    }
+}
+
+/// Kill `child`, the leader of its process group, and the whole group.
+fn kill_group(child: &mut Child) {
+    // Before `wait`: until the leader is reaped, no other process or group
+    // can get its id.
+    #[cfg(unix)]
+    let _ = Command::new("sh")
+        .args(["-c", r#"kill -s KILL -- "-$1""#, "sh"])
+        .arg(child.id().to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 /// An extra check on each PR before it is built: called with the repository,
 /// the tip of main and the PR's head. `Some(reason)` ejects the PR with that
 /// reason; an error aborts the step and leaves the queue as it was.
@@ -358,6 +404,16 @@ impl Backend for GitBackend<'_> {
     }
 
     fn test(&mut self, tip: &str, candidate: &str, batch: &[&Entry]) -> Result<Verdict> {
+        self.test_within(tip, candidate, batch, None)
+    }
+
+    fn test_within(
+        &mut self,
+        tip: &str,
+        candidate: &str,
+        batch: &[&Entry],
+        timeout: Option<Duration>,
+    ) -> Result<Verdict> {
         let dir = temp_path("worktree");
         let dir_s = dir.to_string_lossy().to_string();
         // Not `?` yet: when a `post-checkout` hook fails, `worktree add` does
@@ -367,8 +423,8 @@ impl Backend for GitBackend<'_> {
             .run(&["worktree", "add", "--quiet", "--detach", &dir_s, candidate]);
         let prs: Vec<String> = batch.iter().map(|e| e.pr.to_string()).collect();
         let status = added.map(|_| {
-            Command::new("sh")
-                .arg("-c")
+            let mut cmd = Command::new("sh");
+            cmd.arg("-c")
                 .arg(&self.test_cmd)
                 .current_dir(&dir)
                 .env("YONK_QUEUE_BASE", tip)
@@ -376,17 +432,20 @@ impl Backend for GitBackend<'_> {
                 .env("YONK_QUEUE_PRS", prs.join(" "))
                 .env_remove("GIT_DIR")
                 .env_remove("GIT_WORK_TREE")
-                .stdin(Stdio::null())
-                .status()
+                .stdin(Stdio::null());
+            run_limited(&mut cmd, timeout)
         });
         let _ = self.git.run(&["worktree", "remove", "--force", &dir_s]);
         let _ = std::fs::remove_dir_all(&dir);
         let _ = self.git.run(&["worktree", "prune"]);
         let status = status?.context("running the test command")?;
-        Ok(if status.success() {
-            Verdict::Pass
-        } else {
-            Verdict::Fail(format!("tests failed ({status})"))
+        Ok(match status {
+            Some(status) if status.success() => Verdict::Pass,
+            Some(status) => Verdict::Fail(format!("tests failed ({status})")),
+            None => Verdict::Fail(format!(
+                "tests timed out after {} s",
+                timeout.unwrap_or_default().as_secs_f64()
+            )),
         })
     }
 

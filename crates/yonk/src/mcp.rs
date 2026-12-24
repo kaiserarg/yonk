@@ -489,7 +489,12 @@ fn handle_line(line: &[u8], tools: &[Tool], session: &Session) -> Option<Value> 
             "request must be an object",
         ));
     };
-    let id = obj.get("id").cloned();
+    // Absent: a notification, never answered. An id of the wrong type can't be
+    // echoed (JSON-RPC allows a string, a number or null): answer with null.
+    let id = obj.get("id").map(|id| match id {
+        Value::String(_) | Value::Number(_) => id.clone(),
+        _ => Value::Null,
+    });
     if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
         // Answer only if it has an id; a notification never gets a response.
         return id.map(|id| error(id, INVALID_REQUEST, "jsonrpc must be \"2.0\""));
@@ -508,8 +513,7 @@ fn handle_line(line: &[u8], tools: &[Tool], session: &Session) -> Option<Value> 
         // Notification: no response, whatever the method.
         return None;
     };
-    let id_ok = matches!(id, Value::String(_) | Value::Number(_));
-    if !id_ok {
+    if id.is_null() {
         return Some(error(
             Value::Null,
             INVALID_REQUEST,
@@ -1162,6 +1166,23 @@ mod tests {
         }
     }
 
+    /// Found by `properties`: an envelope error used to echo any id.
+    #[test]
+    fn a_structured_id_is_answered_with_null() {
+        for input in [
+            r#"{"id":false,"method":"ping"}"#,
+            r#"{"jsonrpc":"1.0","id":{},"method":"ping"}"#,
+            r#"{"jsonrpc":"2.0","id":[1]}"#,
+            r#"{"jsonrpc":"2.0","id":true}"#,
+            r#"{"jsonrpc":"2.0","id":true,"method":"ping"}"#,
+        ] {
+            let out = run_lines(input.as_bytes());
+            assert_eq!(out.len(), 1, "{input}");
+            assert_eq!(out[0].get("id"), Some(&Value::Null), "{input}");
+            assert_eq!(out[0]["error"]["code"], json!(INVALID_REQUEST), "{input}");
+        }
+    }
+
     #[test]
     fn invalid_utf8_is_a_parse_error_and_the_server_keeps_going() {
         let out = run_lines(b"\xff\xfe\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n");
@@ -1355,5 +1376,693 @@ mod tests {
                 assert!(words <= 5, "{}.{arg}: {prop}", t.name);
             }
         }
+    }
+}
+
+/// The request loop answers every request exactly once, in order, with valid
+/// JSON-RPC, whatever else is on the wire. No line here reaches git or a child
+/// process: tools are called only with arguments they reject, and
+/// `yonk://claims` is never read.
+#[cfg(test)]
+mod properties {
+    use std::cell::Cell;
+    use std::io::BufReader;
+
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+    use proptest::sample::{select, Index};
+    use proptest::strategy::Union;
+    use proptest::test_runner::{RngSeed, TestRunner};
+
+    use super::*;
+
+    type Check = std::result::Result<(), TestCaseError>;
+
+    /// 256 cases unless `PROPTEST_CASES` is set, which may also lower it.
+    fn config() -> ProptestConfig {
+        let env = ProptestConfig::default();
+        ProptestConfig {
+            cases: if std::env::var_os("PROPTEST_CASES").is_some() {
+                env.cases
+            } else {
+                256
+            },
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    /// Runs the property, then checks that each counter reached its minimum.
+    /// Minimums are for 256 cases and scale with the case count; a run of
+    /// fewer than 128 is too small to judge.
+    fn check<S: Strategy>(
+        strategy: S,
+        reach: &[(&str, &Cell<u32>, u32)],
+        test: impl Fn(S::Value) -> Check,
+    ) {
+        let config = config();
+        let cases = config.cases;
+        if let Err(e) = TestRunner::new(config).run(&strategy, test) {
+            panic!("{e}");
+        }
+        for (what, seen, min) in reach {
+            let seen = seen.get();
+            println!("{what}: {seen} in {cases} cases");
+            assert!(
+                cases < 128 || u64::from(seen) * 256 >= u64::from(*min) * u64::from(cases),
+                "{what}: only {seen} in {cases} cases, want {min} per 256"
+            );
+        }
+    }
+
+    fn count(c: &Cell<u32>, hit: bool) {
+        c.set(c.get() + u32::from(hit));
+    }
+
+    // ---------------------------------------------------------- generator
+
+    /// The answer a line must get, fixed when the line is built.
+    #[derive(Debug, Clone)]
+    enum Want {
+        Nothing,
+        /// Error with this id and code.
+        Error(Value, i64),
+        /// Result with this id.
+        Success(Value),
+        /// The empty result of a `ping` with this id.
+        Pong(Value),
+        /// Result with this id, `isError: true` and this fragment in its text.
+        ToolError(Value, &'static str),
+    }
+
+    /// Kinds of line, with the least number expected in 256 cases (about half
+    /// of what the fixed seed gives).
+    const KINDS: [(&str, u32); 12] = [
+        ("valid request", 100),
+        ("unknown method", 100),
+        ("notification", 100),
+        ("client response", 100),
+        ("bad envelope", 100),
+        ("bad id", 100),
+        ("bad params", 100),
+        ("rejected tool arguments", 215),
+        ("not JSON", 215),
+        ("nested params", 100),
+        ("not an object", 100),
+        ("blank", 100),
+    ];
+
+    #[derive(Debug, Clone, Copy)]
+    enum Kind {
+        Valid,
+        UnknownMethod,
+        Notification,
+        ClientResponse,
+        BadEnvelope,
+        BadId,
+        BadParams,
+        RejectedArgs,
+        NotJson,
+        Nested,
+        NotAnObject,
+        Blank,
+    }
+
+    #[derive(Clone)]
+    struct Line {
+        bytes: Vec<u8>,
+        want: Want,
+        kind: Kind,
+    }
+
+    /// Shows the line as text, so a shrunk case can be read.
+    impl std::fmt::Debug for Line {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            let text = String::from_utf8_lossy(&self.bytes);
+            write!(f, "{:?} {text:?} wants {:?}", self.kind, self.want)
+        }
+    }
+
+    fn line(kind: Kind, bytes: impl Into<Vec<u8>>, want: Want) -> Line {
+        let bytes = bytes.into();
+        assert!(!bytes.contains(&b'\n'), "one line only: {bytes:?}");
+        Line { bytes, want, kind }
+    }
+
+    /// Tool calls refused while reading the arguments, before any git or child
+    /// process: tool, arguments, a fragment of the error that proves it.
+    /// Accepted arguments (`{}` for `who`, say) must never be listed.
+    fn rejected_calls() -> Vec<(&'static str, Value, &'static str)> {
+        vec![
+            ("claim", json!({"targets": 3}), "`targets`"),
+            ("claim", json!({"release": "y"}), "`release`"),
+            ("claim", json!({"ttl": []}), "`ttl`"),
+            ("claim", json!({"intent": "nope"}), "intent"),
+            ("claim", json!({"remote": 5}), "`remote`"),
+            ("who", json!({"target": 1}), "`target`"),
+            ("who", json!({"intent": "read"}), "needs a `target`"),
+            ("who", json!({"sync": 1}), "`sync`"),
+            ("radar", json!({}), "`target`"),
+            ("conflicts", json!({"paths": [1]}), "`paths`"),
+            ("conflicts", json!({"max_bytes": 0}), "`max_bytes`"),
+            ("resolve", json!({}), "`target`"),
+            ("resolve", json!({"target": "a.py::f"}), "`take`"),
+            (
+                "resolve",
+                json!({"target": "a.py::f", "take": "mine"}),
+                "`take`",
+            ),
+            ("yonk_outline", json!({"paths": []}), "`paths`"),
+            ("yonk_show", json!({}), "`target`"),
+            (
+                "yonk_blame",
+                json!({"target": "a::f", "limit": 0}),
+                "`limit`",
+            ),
+            ("refactor", json!(5), "must be an object"),
+            ("refactor", json!({"op": "nope"}), "invalid refactor"),
+            (
+                "yonk_edit",
+                json!({"target": "a::f", "op": "move"}),
+                "unknown op",
+            ),
+            ("similar", json!({"threshold": 2}), "`threshold`"),
+            ("similar", json!({"code": "x"}), "`path`"),
+            ("headsup", json!({"peek": 1}), "`peek`"),
+            ("headsup", json!({"impact": 1}), "`impact`"),
+            ("can_i_land", json!({"run_tests": "no"}), "run_tests"),
+        ]
+    }
+
+    /// Ids that must come back unchanged. Left out: integers above `u64::MAX`
+    /// and arbitrary floats, which `serde_json` may round while parsing.
+    fn id() -> impl Strategy<Value = Value> {
+        prop_oneof![
+            any::<i64>().prop_map(|n| json!(n)),
+            any::<u64>().prop_map(|n| json!(n)),
+            any::<String>().prop_map(|s| json!(s)),
+            "[\"\\\\\n\r\t{}]{0,4}".prop_map(|s| json!(s)),
+            any::<i16>().prop_map(|n| json!(f64::from(n) / 2.0)),
+        ]
+    }
+
+    /// Any JSON value without deep nesting.
+    fn junk() -> impl Strategy<Value = Value> {
+        prop_oneof![
+            Just(Value::Null),
+            any::<bool>().prop_map(|b| json!(b)),
+            any::<i64>().prop_map(|n| json!(n)),
+            any::<String>().prop_map(|s| json!(s)),
+            vec(any::<i32>(), 0..4).prop_map(|v| json!(v)),
+            (any::<String>(), any::<i32>()).prop_map(|(k, v)| json!({ k: v })),
+        ]
+    }
+
+    /// A message with the given members; `None` leaves the member out.
+    fn message(members: [(&str, Option<Value>); 4]) -> String {
+        Value::Object(
+            members
+                .into_iter()
+                .filter_map(|(k, v)| Some((k.to_string(), v?)))
+                .collect(),
+        )
+        .to_string()
+    }
+
+    fn request(id: Option<Value>, method: &str, params: Option<Value>) -> String {
+        message([
+            ("jsonrpc", Some(json!("2.0"))),
+            ("id", id),
+            ("method", Some(json!(method))),
+            ("params", params),
+        ])
+    }
+
+    fn valid() -> impl Strategy<Value = Line> {
+        let version = prop_oneof![
+            select(SUPPORTED_VERSIONS).prop_map(|v| json!(v)),
+            Just(json!("1999-01-01")),
+            junk(),
+        ];
+        let params = prop_oneof![
+            Just(None),
+            junk().prop_map(Some),
+            version.prop_map(|v| Some(json!({ "protocolVersion": v }))),
+        ];
+        let method = select(vec![
+            "initialize",
+            "ping",
+            "tools/list",
+            "resources/list",
+            "resources/templates/list",
+        ]);
+        (id(), method, params).prop_map(|(id, method, params)| {
+            let want = if method == "ping" {
+                Want::Pong(id.clone())
+            } else {
+                Want::Success(id.clone())
+            };
+            line(Kind::Valid, request(Some(id), method, params), want)
+        })
+    }
+
+    fn unknown_method() -> impl Strategy<Value = Line> {
+        (id(), any::<String>(), junk()).prop_map(|(id, name, params)| {
+            line(
+                Kind::UnknownMethod,
+                request(Some(id.clone()), &format!("x/{name}"), Some(params)),
+                Want::Error(id, METHOD_NOT_FOUND),
+            )
+        })
+    }
+
+    fn notification() -> impl Strategy<Value = Line> {
+        let call = select(rejected_calls()).prop_map(|(name, args, _)| {
+            request(
+                None,
+                "tools/call",
+                Some(json!({ "name": name, "arguments": args })),
+            )
+        });
+        let method = select(vec![
+            "notifications/initialized",
+            "notifications/cancelled",
+            "initialize",
+            "ping",
+            "tools/list",
+            "nope",
+        ]);
+        prop_oneof![
+            call,
+            (method, junk()).prop_map(|(m, p)| request(None, m, Some(p))),
+            // Even a malformed message is a notification when it has no id.
+            junk().prop_map(|p| json!({ "method": "ping", "params": p }).to_string()),
+            Just(json!({ "jsonrpc": "2.0" }).to_string()),
+        ]
+        .prop_map(|text| line(Kind::Notification, text, Want::Nothing))
+    }
+
+    fn client_response() -> impl Strategy<Value = Line> {
+        (id(), select(vec!["result", "error"]), junk()).prop_map(|(id, key, value)| {
+            let text = json!({ "jsonrpc": "2.0", "id": id, key: value }).to_string();
+            line(Kind::ClientResponse, text, Want::Nothing)
+        })
+    }
+
+    /// `jsonrpc` and `method`, at least one of them missing or wrong.
+    fn bad_members() -> impl Strategy<Value = (Option<Value>, Option<Value>)> {
+        let not_a_string = || {
+            prop_oneof![
+                Just(None),
+                junk()
+                    .prop_filter("a string", |v| !v.is_string())
+                    .prop_map(Some),
+            ]
+        };
+        prop_oneof![
+            (
+                prop_oneof![not_a_string(), Just(Some(json!("1.0")))],
+                Just(Some(json!("ping"))),
+            ),
+            (Just(Some(json!("2.0"))), not_a_string()),
+            (not_a_string(), not_a_string()),
+        ]
+    }
+
+    fn bad_envelope() -> impl Strategy<Value = Line> {
+        (id(), bad_members()).prop_map(|(id, (jsonrpc, method))| {
+            let text = message([
+                ("jsonrpc", jsonrpc),
+                ("id", Some(id.clone())),
+                ("method", method),
+                ("params", None),
+            ]);
+            line(Kind::BadEnvelope, text, Want::Error(id, INVALID_REQUEST))
+        })
+    }
+
+    /// An id that is not a string or a number can't be echoed: answered with
+    /// id null, whether or not the rest of the message is valid.
+    fn bad_id() -> impl Strategy<Value = Line> {
+        let good = Just((Some(json!("2.0")), Some(json!("ping"))));
+        let id = junk().prop_filter("a valid id", |v| !v.is_string() && !v.is_number());
+        (id, prop_oneof![good, bad_members()]).prop_map(|(id, (jsonrpc, method))| {
+            let text = message([
+                ("jsonrpc", jsonrpc),
+                ("id", Some(id)),
+                ("method", method),
+                ("params", None),
+            ]);
+            line(Kind::BadId, text, Want::Error(Value::Null, INVALID_REQUEST))
+        })
+    }
+
+    fn bad_params() -> impl Strategy<Value = Line> {
+        // A missing, non-string or unknown value for a required string.
+        let member = |key: &'static str| {
+            prop_oneof![
+                Just(None),
+                Just(Some(json!({}))),
+                junk()
+                    .prop_filter("a string", |v| !v.is_string())
+                    .prop_map(move |v| Some(json!({ key: v }))),
+                any::<String>().prop_map(move |s| Some(json!({ key: format!("x/{s}") }))),
+                any::<i64>().prop_map(|n| Some(json!(n))),
+                vec(any::<i32>(), 0..3).prop_map(|v| Some(json!(v))),
+            ]
+        };
+        let resource = select(vec![
+            "resources/read",
+            "resources/subscribe",
+            "resources/unsubscribe",
+        ]);
+        let call = prop_oneof![
+            (Just("tools/call"), member("name")),
+            (resource, member("uri")),
+        ];
+        (id(), call).prop_map(|(id, (method, params))| {
+            line(
+                Kind::BadParams,
+                request(Some(id.clone()), method, params),
+                Want::Error(id, INVALID_PARAMS),
+            )
+        })
+    }
+
+    fn rejected_args() -> impl Strategy<Value = Line> {
+        (id(), select(rejected_calls())).prop_map(|(id, (name, args, fragment))| {
+            let params = json!({ "name": name, "arguments": args });
+            line(
+                Kind::RejectedArgs,
+                request(Some(id.clone()), "tools/call", Some(params)),
+                Want::ToolError(id, fragment),
+            )
+        })
+    }
+
+    /// `depth` nested arrays, or objects, around nothing or a number.
+    fn nested(depth: usize, objects: bool) -> String {
+        if objects {
+            format!("{}1{}", "{\"a\":".repeat(depth), "}".repeat(depth))
+        } else {
+            format!("{}{}", "[".repeat(depth), "]".repeat(depth))
+        }
+    }
+
+    fn nested_ping(id: &Value, depth: usize, objects: bool) -> String {
+        let params = nested(depth, objects);
+        format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"ping","params":{params}}}"#)
+    }
+
+    fn not_json() -> impl Strategy<Value = Line> {
+        let truncated = (id(), junk(), any::<Index>()).prop_map(|(id, params, at)| {
+            let mut bytes = request(Some(id), "ping", Some(params)).into_bytes();
+            bytes.truncate(1 + at.index(bytes.len() - 2));
+            bytes
+        });
+        let garbage = (select(b"},x\xff\0".to_vec()), vec(any::<u8>(), 0..40)).prop_map(
+            |(first, mut rest)| {
+                rest.retain(|b| *b != b'\n');
+                rest.insert(0, first);
+                rest
+            },
+        );
+        let invalid_utf8 = (any::<i64>(), 0..=4usize).prop_map(|(id, at)| {
+            let mut bytes = request(Some(json!(id)), "ping", None).into_bytes();
+            let start = bytes.windows(4).position(|w| w == b"ping").unwrap();
+            bytes.insert(start + at, 0xff);
+            bytes
+        });
+        let too_deep = prop_oneof![
+            (200..5000usize).prop_map(|n| "[".repeat(n)),
+            (200..5000usize).prop_map(|n| nested(n, false)),
+            (id(), any::<bool>()).prop_map(|(id, objects)| nested_ping(&id, 200, objects)),
+        ]
+        .prop_map(String::into_bytes);
+        prop_oneof![truncated, garbage, invalid_utf8, too_deep]
+            .prop_map(|bytes| line(Kind::NotJson, bytes, Want::Error(Value::Null, PARSE_ERROR)))
+    }
+
+    fn nested_params() -> impl Strategy<Value = Line> {
+        (id(), 1..=100usize, any::<bool>()).prop_map(|(id, depth, objects)| {
+            line(
+                Kind::Nested,
+                nested_ping(&id, depth, objects),
+                Want::Pong(id),
+            )
+        })
+    }
+
+    fn not_an_object() -> impl Strategy<Value = Line> {
+        prop_oneof![
+            (1..=100usize).prop_map(|depth| nested(depth, false)),
+            // A batch, which this protocol revision dropped.
+            id().prop_map(|id| format!("[{}]", request(Some(id), "ping", None))),
+            junk()
+                .prop_filter("an object", |v| !v.is_object())
+                .prop_map(|v| v.to_string()),
+        ]
+        .prop_map(|text| {
+            line(
+                Kind::NotAnObject,
+                text,
+                Want::Error(Value::Null, INVALID_REQUEST),
+            )
+        })
+    }
+
+    fn blank() -> impl Strategy<Value = Line> {
+        vec(select(b" \t\r\x0c".to_vec()), 0..6)
+            .prop_map(|bytes| line(Kind::Blank, bytes, Want::Nothing))
+    }
+
+    fn any_line() -> impl Strategy<Value = Line> {
+        // Not `prop_oneof!`, which takes at most ten weighted arms.
+        Union::new_weighted(vec![
+            (1, valid().boxed()),
+            (1, unknown_method().boxed()),
+            (1, notification().boxed()),
+            (1, client_response().boxed()),
+            (1, bad_envelope().boxed()),
+            (1, bad_id().boxed()),
+            (1, bad_params().boxed()),
+            (2, rejected_args().boxed()),
+            (2, not_json().boxed()),
+            (1, nested_params().boxed()),
+            (1, not_an_object().boxed()),
+            (1, blank().boxed()),
+        ])
+    }
+
+    // ------------------------------------------------------------- checks
+
+    /// Runs one session over `input`, read `capacity` bytes at a time, and
+    /// returns its answers after checking that each is a JSON-RPC response.
+    fn serve(input: &[u8], capacity: usize) -> std::result::Result<Vec<Value>, TestCaseError> {
+        let mut out = Vec::new();
+        let reader = BufReader::with_capacity(capacity, input);
+        let served = serve_session(reader, &mut out, &registry(), &Session::default());
+        prop_assert!(served.is_ok(), "the loop ended early: {served:?}");
+        let text = String::from_utf8(out)
+            .map_err(|e| TestCaseError::fail(format!("output is not UTF-8: {e}")))?;
+        if text.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(body) = text.strip_suffix('\n') else {
+            return Err(TestCaseError::fail(format!("unfinished line: {text:?}")));
+        };
+        let mut answers = Vec::new();
+        // Not `lines()`, which would hide a stray `\r`.
+        for l in body.split('\n') {
+            let answer: Value = serde_json::from_str(l)
+                .map_err(|e| TestCaseError::fail(format!("not one JSON value: {e}: {l:?}")))?;
+            well_formed(&answer)?;
+            answers.push(answer);
+        }
+        Ok(answers)
+    }
+
+    fn well_formed(answer: &Value) -> Check {
+        let Some(obj) = answer.as_object() else {
+            return Err(TestCaseError::fail(format!("not an object: {answer}")));
+        };
+        prop_assert_eq!(obj.get("jsonrpc"), Some(&json!("2.0")), "{}", answer);
+        prop_assert!(
+            matches!(
+                obj.get("id"),
+                Some(Value::String(_) | Value::Number(_) | Value::Null)
+            ),
+            "bad or missing id: {answer}"
+        );
+        prop_assert!(
+            obj.contains_key("result") != obj.contains_key("error"),
+            "want exactly one of result and error: {answer}"
+        );
+        if let Some(error) = obj.get("error") {
+            prop_assert!(
+                error["code"].is_i64() && error["message"].is_string(),
+                "bad error object: {answer}"
+            );
+        }
+        Ok(())
+    }
+
+    fn matches_want(answer: &Value, want: &Want) -> Check {
+        let id = match want {
+            Want::Nothing => return Err(TestCaseError::fail(format!("unexpected: {answer}"))),
+            Want::Error(id, _) | Want::Success(id) | Want::Pong(id) | Want::ToolError(id, _) => id,
+        };
+        prop_assert_eq!(&answer["id"], id, "{:?}: {}", want, answer);
+        match want {
+            Want::Nothing => {}
+            Want::Error(_, code) => {
+                prop_assert_eq!(&answer["error"]["code"], &json!(code), "{}", answer);
+            }
+            Want::Success(_) => {
+                prop_assert!(answer["result"].is_object(), "{want:?}: {answer}");
+            }
+            Want::Pong(_) => {
+                prop_assert_eq!(answer.get("result"), Some(&json!({})), "{}", answer);
+            }
+            Want::ToolError(_, fragment) => {
+                let result = &answer["result"];
+                let text = result["content"][0]["text"].as_str().unwrap_or_default();
+                prop_assert!(
+                    result["isError"] == json!(true) && text.contains(fragment),
+                    "want a tool error with {fragment:?}: {answer}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn every_request_is_answered_once_in_order() {
+        let seen: [Cell<u32>; KINDS.len()] = Default::default();
+        let reach: Vec<_> = KINDS
+            .iter()
+            .zip(&seen)
+            .map(|((what, min), cell)| (*what, cell, *min))
+            .collect();
+        let session = (
+            vec((any_line(), any::<bool>()), 1..24),
+            any::<bool>(),
+            1..64usize,
+        );
+        check(session, &reach, |(lines, final_newline, capacity)| {
+            let mut input = Vec::new();
+            let mut wants = Vec::new();
+            for (i, (l, crlf)) in lines.iter().enumerate() {
+                let end: &[u8] = if *crlf { b"\r\n" } else { b"\n" };
+                input.extend_from_slice(&l.bytes);
+                input.extend_from_slice(end);
+                wants.push(l.want.clone());
+                // Whatever the line was, a ping right after it is answered.
+                let id = json!(format!("after-{i}"));
+                input.extend_from_slice(request(Some(id.clone()), "ping", None).as_bytes());
+                if i + 1 < lines.len() || final_newline {
+                    input.extend_from_slice(end);
+                }
+                wants.push(Want::Pong(id));
+            }
+            wants.retain(|w| !matches!(w, Want::Nothing));
+
+            let answers = serve(&input, capacity)?;
+            for (answer, want) in answers.iter().zip(&wants) {
+                matches_want(answer, want)?;
+            }
+            prop_assert_eq!(answers.len(), wants.len(), "number of answers");
+            for (l, _) in &lines {
+                count(&seen[l.kind as usize], true);
+            }
+            Ok(())
+        });
+    }
+
+    #[derive(Debug, Clone)]
+    enum Edit {
+        Flip(Index, u8),
+        Insert(Index, u8),
+        Delete(Index),
+    }
+
+    /// Bytes no model predicts: damaged `ping` and `initialize` requests (so
+    /// no tool is in reach) or plain noise, which may contain newlines.
+    fn damaged() -> impl Strategy<Value = Vec<u8>> {
+        let edit = prop_oneof![
+            (any::<Index>(), 1..=255u8).prop_map(|(at, mask)| Edit::Flip(at, mask)),
+            (any::<Index>(), any::<u8>()).prop_map(|(at, b)| Edit::Insert(at, b)),
+            any::<Index>().prop_map(Edit::Delete),
+        ];
+        let method = select(vec!["ping", "initialize"]);
+        // Half get a single edit, which more often leaves valid JSON.
+        let edits = prop_oneof![vec(edit.clone(), 1), vec(edit, 1..=8)];
+        let mutated = (id(), method, edits).prop_map(|(id, method, edits)| {
+            let params = json!({ "protocolVersion": PROTOCOL_VERSION });
+            let mut bytes = request(Some(id), method, Some(params)).into_bytes();
+            for edit in edits {
+                match edit {
+                    Edit::Flip(at, mask) => {
+                        let at = at.index(bytes.len());
+                        bytes[at] ^= mask;
+                    }
+                    Edit::Insert(at, b) => bytes.insert(at.index(bytes.len() + 1), b),
+                    Edit::Delete(at) => {
+                        bytes.remove(at.index(bytes.len()));
+                    }
+                }
+            }
+            bytes
+        });
+        prop_oneof![4 => mutated, 1 => vec(any::<u8>(), 0..200)]
+    }
+
+    #[test]
+    fn mutated_bytes_never_break_the_loop() {
+        let (results, errors) = (Cell::new(0), Cell::new(0));
+        let reach = [
+            ("damaged but still answered with a result", &results, 15),
+            ("damaged and answered with an error", &errors, 110),
+        ];
+        check((damaged(), 1..64usize), &reach, |(mut input, capacity)| {
+            input.push(b'\n');
+            input.extend_from_slice(request(Some(json!("sentinel")), "ping", None).as_bytes());
+            input.push(b'\n');
+            let requests = input
+                .split(|b| *b == b'\n')
+                .filter(|l| !l.iter().all(u8::is_ascii_whitespace))
+                .count();
+
+            let answers = serve(&input, capacity)?;
+            prop_assert!(
+                answers.len() <= requests,
+                "{} answers to {requests} lines",
+                answers.len()
+            );
+            let Some((last, rest)) = answers.split_last() else {
+                return Err(TestCaseError::fail("the last ping got no answer"));
+            };
+            matches_want(last, &Want::Pong(json!("sentinel")))?;
+            count(&results, rest.iter().any(|a| a.get("result").is_some()));
+            count(&errors, rest.iter().any(|a| a.get("error").is_some()));
+            Ok(())
+        });
+    }
+
+    /// A new tool needs a row in `rejected_calls`, or the property misses it.
+    #[test]
+    fn every_tool_has_a_rejected_call() {
+        let covered: BTreeSet<&str> = rejected_calls().iter().map(|(name, ..)| *name).collect();
+        let tools: BTreeSet<&str> = registry()
+            .iter()
+            .map(|t| t.name)
+            // Takes no arguments, so it rejects none.
+            .filter(|name| *name != "yonk_version")
+            .collect();
+        assert_eq!(covered, tools);
     }
 }

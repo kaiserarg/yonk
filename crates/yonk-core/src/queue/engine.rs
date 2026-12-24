@@ -24,9 +24,15 @@
 //! it is split in two halves that are queued ahead of everything else. Each
 //! half is rebuilt on the then-current main and tested again, so a half that
 //! passes lands as tested, and a single PR that fails on its own is ejected.
+//! With [`Options::retries`], the tests of that single PR first run again on
+//! the same candidate, so a flaky test doesn't eject a good PR; a batch that
+//! is about to be split is never retried.
 //! A PR enqueued again while its batch was running may now sit behind an
 //! entry it overlaps; it then waits for that entry, in a half or not.
 
+use std::time::Duration;
+
+use super::error::bail;
 use super::Result;
 
 /// The most events [`State::log`] keeps.
@@ -212,6 +218,21 @@ pub trait Backend {
     fn build(&mut self, tip: &str, batch: &[&Entry]) -> Result<Build>;
     /// Test `candidate`, built on `tip` from `batch`.
     fn test(&mut self, tip: &str, candidate: &str, batch: &[&Entry]) -> Result<Verdict>;
+    /// Like [`Backend::test`], but stop the tests and fail the candidate once
+    /// they have run for `timeout`. The default supports no timeout: it is an
+    /// error to ask for one. A backend that wraps another must pass this on.
+    fn test_within(
+        &mut self,
+        tip: &str,
+        candidate: &str,
+        batch: &[&Entry],
+        timeout: Option<Duration>,
+    ) -> Result<Verdict> {
+        if timeout.is_some() {
+            bail!("this queue backend cannot enforce a test timeout");
+        }
+        self.test(tip, candidate, batch)
+    }
     /// Move main from `tip` to `candidate` if main is still at `tip`.
     /// Returns false (and changes nothing) if main moved.
     fn land(&mut self, tip: &str, candidate: &str) -> Result<bool>;
@@ -244,55 +265,122 @@ pub enum Step {
     MainMoved,
 }
 
+/// How [`step_with`] tests a candidate. The default is what [`step`] does:
+/// no retry and no timeout.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Options {
+    /// How many more times to test a PR that failed on its own before it is
+    /// ejected. The first run that passes lands it.
+    pub retries: u32,
+    /// Stop a test run that takes longer than this; it counts as failed.
+    pub test_timeout: Option<Duration>,
+}
+
+/// A PR that landed although its tests failed at first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Flaky {
+    pub pr: u64,
+    /// Why the first run failed.
+    pub reason: String,
+}
+
+/// What one [`step_with`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outcome {
+    pub step: Step,
+    /// Set only when `step` is [`Step::Landed`] and it took a retry.
+    pub flaky: Option<Flaky>,
+}
+
+impl From<Step> for Outcome {
+    fn from(step: Step) -> Outcome {
+        Outcome { step, flaky: None }
+    }
+}
+
+/// [`step_with`] the default [`Options`].
+pub fn step(state: &mut State, backend: &mut dyn Backend, max_batch: usize) -> Result<Step> {
+    Ok(step_with(state, backend, max_batch, &Options::default())?.step)
+}
+
 /// Build, test and (if green) land the next batch, and record the outcome
 /// in `state` (see [`apply`]). On error, `state` is unchanged and nothing
 /// landed.
-pub fn step(state: &mut State, backend: &mut dyn Backend, max_batch: usize) -> Result<Step> {
-    let outcome = decide(state, backend, max_batch)?;
-    apply(state, &outcome);
+pub fn step_with(
+    state: &mut State,
+    backend: &mut dyn Backend,
+    max_batch: usize,
+    options: &Options,
+) -> Result<Outcome> {
+    let outcome = decide(state, backend, max_batch, options)?;
+    apply(state, &outcome.step);
     Ok(outcome)
 }
 
-fn decide(state: &State, backend: &mut dyn Backend, max_batch: usize) -> Result<Step> {
+fn decide(
+    state: &State,
+    backend: &mut dyn Backend,
+    max_batch: usize,
+    options: &Options,
+) -> Result<Outcome> {
     let prs = state.next_batch(max_batch);
     if prs.is_empty() {
-        return Ok(Step::Idle);
+        return Ok(Step::Idle.into());
     }
     let entries: Vec<&Entry> = prs.iter().filter_map(|&p| state.entry(p)).collect();
     let tip = backend.tip()?;
     let failure = match backend.build(&tip, &entries)? {
         Build::Reject { pr, reason } => {
             let head = state.entry(pr).map(|e| e.head.clone()).unwrap_or_default();
-            return Ok(Step::Ejected { pr, head, reason });
+            return Ok(Step::Ejected { pr, head, reason }.into());
         }
         Build::Conflict(reason) => reason,
-        Build::Merged(candidate) => match backend.test(&tip, &candidate, &entries)? {
-            Verdict::Fail(reason) => reason,
-            Verdict::Pass => {
-                if !backend.land(&tip, &candidate)? {
-                    return Ok(Step::MainMoved);
+        Build::Merged(candidate) => {
+            let mut test = || backend.test_within(&tip, &candidate, &entries, options.test_timeout);
+            let mut verdict = test()?;
+            let mut flaky = None;
+            // Only a PR about to be ejected is worth another run: a larger
+            // batch is split, and its halves are tested again anyway.
+            if let [one] = entries[..] {
+                for _ in 0..options.retries {
+                    let Verdict::Fail(reason) = verdict else {
+                        break;
+                    };
+                    flaky.get_or_insert(Flaky { pr: one.pr, reason });
+                    verdict = test()?;
                 }
-                return Ok(Step::Landed {
-                    prs: entries.iter().map(|e| (e.pr, e.head.clone())).collect(),
-                    commit: candidate,
-                    base: tip,
-                });
             }
-        },
+            match verdict {
+                Verdict::Fail(reason) => reason,
+                Verdict::Pass => {
+                    if !backend.land(&tip, &candidate)? {
+                        return Ok(Step::MainMoved.into());
+                    }
+                    let step = Step::Landed {
+                        prs: entries.iter().map(|e| (e.pr, e.head.clone())).collect(),
+                        commit: candidate,
+                        base: tip,
+                    };
+                    return Ok(Outcome { step, flaky });
+                }
+            }
+        }
     };
     if let [one] = entries[..] {
         return Ok(Step::Ejected {
             pr: one.pr,
             head: one.head.clone(),
             reason: failure,
-        });
+        }
+        .into());
     }
     let (left, right) = prs.split_at(prs.len() / 2);
     Ok(Step::Split {
         left: left.to_vec(),
         right: right.to_vec(),
         reason: failure,
-    })
+    }
+    .into())
 }
 
 /// Record `outcome` in `state`. Works on a state reloaded after another

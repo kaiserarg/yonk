@@ -40,7 +40,7 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
         if [BASE, OURS, THEIRS].into_iter().any(|v| f.src[v] == merged) {
             continue;
         }
-        let repeats = |v: usize| f.trees[v].as_deref().map(|t| repeated(t, f.src[v]));
+        let repeats = |v: usize| f.tree(v).map(|t| repeated(&t, f.src[v]));
         let mut found = repeats(MERGED).unwrap_or_default();
         if f.lang == Language::JavaScript {
             found.retain(|r| r.values_differ);

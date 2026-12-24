@@ -79,8 +79,9 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
         if f.src[MERGED] == f.src[OURS] || f.src[MERGED] == f.src[THEIRS] {
             continue;
         }
+        let trees = [BASE, OURS, THEIRS, MERGED].map(|v| f.tree(v));
         let version = |v: usize| {
-            let root = f.trees[v].as_deref()?.root_node();
+            let root = trees[v].as_ref()?.root_node();
             (!root.has_error()).then_some(Version {
                 lang: f.lang,
                 src: f.src[v],

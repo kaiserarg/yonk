@@ -298,7 +298,7 @@ impl<'a> Version<'a> {
             by_name: HashMap::new(),
         };
         for (file, f) in files.iter().enumerate() {
-            out.read(file, f.trees.get(v)?.as_deref()?, f.src.get(v)?)?;
+            out.read(file, &*f.tree(v)?, f.src.get(v)?)?;
         }
         for (t, ty) in out.types.iter().enumerate() {
             if !ty.name.is_empty() {

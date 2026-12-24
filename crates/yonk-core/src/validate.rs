@@ -24,11 +24,12 @@
 //! are not parsed again. Check 4 walks the trees of all four versions (the
 //! merge's parses of the inputs, validation's of the result, bead
 //! yonk-3kdk), so it only runs when a side deleted or renamed a definition,
-//! or changed or deleted an import: without that, no name can have gone
-//! missing. The common
+//! changed or deleted an import, or changed which private names (`#k`) a
+//! class declares: without that, no name can have gone missing. The common
 //! merge (edits and additions) pays one parse and one pass over the result's
 //! entities.
 
+use crate::checks::privates_ecma::declarations_changed;
 use crate::checks::{self, FindingKind};
 use crate::matching::{Change, EntityChange, Sources};
 use crate::merge::{block_of, emptied_blocks, family, unkey};
@@ -126,7 +127,10 @@ pub(crate) fn validate(
     if duplicates_added(inputs.lang, inputs.ours, inputs.theirs, result) {
         return Err(Rejection::DuplicateDefinition);
     }
-    if removes_names(inputs.changes) && unresolved_names(inputs, merged, &parsed) {
+    let removed = removes_names(inputs.changes);
+    if (removed || declarations_changed(inputs.lang, inputs.src, inputs.parsed))
+        && unresolved_names(inputs, merged, &parsed, !removed)
+    {
         return Err(Rejection::UnresolvedName);
     }
     Ok(parsed.entities)
@@ -155,7 +159,8 @@ fn duplicates_added(lang: Language, ours: &[Entity], theirs: &[Entity], result: 
 }
 
 /// Whether a side deleted or renamed a definition, or changed or deleted an
-/// import: the only ways a name the merged code uses can go missing.
+/// import: the only ways a name the merged code uses can go missing, except
+/// for a private name (see [`may_lose_names`]).
 pub(crate) fn removes_names(changes: &[EntityChange]) -> bool {
     changes.iter().any(|c| {
         let removed = |ch: &Change| match c.kind {
@@ -170,11 +175,24 @@ pub(crate) fn removes_names(changes: &[EntityChange]) -> bool {
     })
 }
 
+/// Whether a name the merged code uses can have gone missing:
+/// [`removes_names`], or a JavaScript private name (`#k`) whose class is
+/// part of a larger unit, so no entity was deleted with it.
+pub(crate) fn may_lose_names(
+    lang: Language,
+    src: Sources,
+    parsed: [&Parsed; 3],
+    changes: &[EntityChange],
+) -> bool {
+    removes_names(changes) || declarations_changed(lang, src, parsed)
+}
+
 /// Whether the checks flag a broken reference in the merged text, which
 /// `result` is the parse of, a name rebound to a global included
 /// ([`checks::check_parsed_strict`]). Nothing is parsed again: the checks
-/// walk the trees the merge and validation already have.
-fn unresolved_names(inputs: &Inputs, merged: &str, result: &Parsed) -> bool {
+/// walk the trees the merge and validation already have. With `private`, only
+/// private names (`#k`) count: nothing else was removed.
+fn unresolved_names(inputs: &Inputs, merged: &str, result: &Parsed, private: bool) -> bool {
     let Sources { base, ours, theirs } = inputs.src;
     let [b, o, t] = inputs.parsed;
     checks::check_parsed_strict(
@@ -183,7 +201,7 @@ fn unresolved_names(inputs: &Inputs, merged: &str, result: &Parsed) -> bool {
         [Some(b), Some(o), Some(t), Some(result)],
     )
     .iter()
-    .any(|f| f.kind == FindingKind::BrokenReference)
+    .any(|f| f.kind == FindingKind::BrokenReference && (!private || f.symbol.starts_with('#')))
 }
 
 /// A counted loose line: the class whose closers it is among (empty, so
@@ -809,6 +827,36 @@ mod tests {
         // A changed import.
         let import = "import sys\n\n\ndef foo():\n    return 1\n";
         assert!(removes_names(&changes(base, base, import)));
+    }
+
+    /// Bead yonk-n2pow: no unit is deleted with a `#k` inside a function, so
+    /// only private names are looked at, not the local `v`, whose lost
+    /// declaration the checks report too.
+    #[test]
+    fn a_changed_private_declaration_only_rejects_private_names() {
+        let file = |v: &str, k: &str, end: &str| {
+            format!("function f() {{\n{v}  class K {{\n{k}    m() {{}}\n{end}")
+        };
+        let (v, k) = ("  const v = 1;\n", "    #k() {}\n");
+        let plain = "  }\n  return K;\n}\n";
+        let reads_v = "  }\n  g(v);\n  return K;\n}\n";
+        let uses_k = "    p() { this.#k(); }\n  }\n  return K;\n}\n";
+        for (end, private) in [(reads_v, false), (uses_k, true)] {
+            let [base, ours] = [file(v, k, plain), file("", "", plain)];
+            let [theirs, merged] = [file(v, k, end), file("", "", end)];
+            let lang = Language::JavaScript;
+            let found: Vec<_> = checks::check(lang, &base, &ours, &theirs, &merged)
+                .into_iter()
+                .filter(|f| f.kind == FindingKind::BrokenReference)
+                .map(|f| f.symbol)
+                .collect();
+            assert_eq!(found, [if private { "#k" } else { "v" }]);
+            let want = match private {
+                true => Err(Rejection::UnresolvedName),
+                false => Ok(()),
+            };
+            assert_eq!(check(lang, &base, &ours, &theirs, &merged), want);
+        }
     }
 
     /// Bead yonk-2py3: a clean merge that splits a line all three versions

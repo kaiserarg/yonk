@@ -1,13 +1,16 @@
 //! Python: pytest test discovery, `import` / `from ... import` statements,
-//! module resolution against the repo root and `src/`, and `conftest.py`
-//! fixtures, which pytest injects into tests by name.
+//! module resolution against the repo root, `src/` and the package roots the
+//! repo's config files name (`packages/*/src/`), and `conftest.py` fixtures,
+//! which pytest injects into tests by name.
 
 use super::ecma::{join, normalize, parent};
+use super::pytest_config::{package_roots, pythonpath, CONFIG_FILES};
 use super::scan::{is_identifier, top_symbol, FileScan, Import, ImportScan, MODULE};
 use super::{Framework, LangSupport, Repo};
 use crate::parse::{named_children, parse_with_tree, text, Parsed};
 use crate::Language;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, PoisonError};
 use tree_sitter::Node;
 
 pub(super) struct Python;
@@ -122,6 +125,9 @@ impl LangSupport for Python {
     }
 
     /// `spec` is a dotted module name, optionally relative (`.m`, `..pkg.m`).
+    /// An absolute one that exists under several import roots names all of
+    /// them: which comes first on `sys.path` depends on how pytest is run,
+    /// and an extra edge only selects more tests.
     fn resolve(&self, spec: &str, from: &str, repo: &Repo) -> Vec<String> {
         let dots = spec.len() - spec.trim_start_matches('.').len();
         let rel = spec[dots..].replace('.', "/");
@@ -136,16 +142,23 @@ impl LangSupport for Python {
             vec![dir.to_string()]
         } else {
             // sys.path as pytest usually sees it: the repo root, a `src/`
-            // layout, and pytest's `rootdir` for the importing file (see
-            // [`own_bases`]).
+            // layout, pytest's `rootdir` for the importing file (see
+            // [`own_bases`]), and the roots of the repo's packages.
             let mut bases = vec![String::new(), "src".to_string()];
             for own in own_bases(self.is_test(from), from, repo) {
                 if !bases.contains(&own) {
                     bases.push(own);
                 }
             }
+            let first = rel.split('/').next().unwrap_or_default();
+            for root in package_bases(first, from, repo, &bases) {
+                if !bases.contains(&root) {
+                    bases.push(root);
+                }
+            }
             bases
         };
+        let mut hits = Vec::new();
         for base in bases {
             let Some(path) = normalize(&join(&base, &rel)) else {
                 continue;
@@ -161,20 +174,34 @@ impl LangSupport for Python {
                 ]
             };
             if let Some(found) = candidates.into_iter().find(|c| repo.has_file(c)) {
-                return vec![found];
+                if !hits.contains(&found) {
+                    hits.push(found);
+                }
             }
         }
-        Vec::new()
+        hits
     }
 
     /// `from pkg import name` binds a submodule when `pkg/name.py` exists.
+    /// With `pkg` under several roots, `name` may also be what a `pkg`
+    /// without that submodule defines: those `pkg` files are included, since
+    /// the graph takes a name with a submodule for nothing else.
     fn submodule(&self, spec: &str, name: &str, from: &str, repo: &Repo) -> Vec<String> {
         let full = if spec.ends_with('.') {
             format!("{spec}{name}")
         } else {
             format!("{spec}.{name}")
         };
-        self.resolve(&full, from, repo)
+        let mut hits = self.resolve(&full, from, repo);
+        if !hits.is_empty() {
+            let others: Vec<String> = self
+                .resolve(spec, from, repo)
+                .into_iter()
+                .filter(|module| !hits.iter().any(|hit| holds(module, hit)))
+                .collect();
+            hits.extend(others);
+        }
+        hits
     }
 
     /// `pkg/__init__.py` importing names from a module of its own package
@@ -380,13 +407,10 @@ fn conftests_as_a_whole(out: &mut ImportScan) {
 /// directory too, as does any module outside a package (scripts,
 /// namespace packages): an extra edge only selects more tests.
 fn own_bases(is_test: bool, from: &str, repo: &Repo) -> Vec<String> {
-    let is_package = |dir: &str| {
-        repo.has_file(&join(dir, "__init__.py")) || repo.has_file(&join(dir, "__init__.pyi"))
-    };
     let own = parent(from);
     let conftest = from.rsplit('/').next() == Some("conftest.py");
     let mut out = Vec::new();
-    if !is_package(own) {
+    if !is_package(own, repo) {
         out.push(own.to_string());
         return out;
     }
@@ -394,10 +418,143 @@ fn own_bases(is_test: bool, from: &str, repo: &Repo) -> Vec<String> {
         out.push(own.to_string());
     }
     let mut dir = own;
-    while !dir.is_empty() && is_package(dir) {
+    while !dir.is_empty() && is_package(dir, repo) {
         dir = parent(dir);
     }
     out.push(dir.to_string());
+    out
+}
+
+/// Whether `dir` is a regular package (has an `__init__.py`).
+fn is_package(dir: &str, repo: &Repo) -> bool {
+    repo.has_file(&join(dir, "__init__.py")) || repo.has_file(&join(dir, "__init__.pyi"))
+}
+
+/// Whether the file `hit` is inside the package that the file `module`
+/// (`a/pkg/__init__.py`, or `a/pkg.py` next to `a/pkg/`) stands for.
+fn holds(module: &str, hit: &str) -> bool {
+    let stem = module.strip_suffix(".pyi").or(module.strip_suffix(".py"));
+    let stem = stem.unwrap_or(module);
+    let dir = match stem.strip_suffix("__init__") {
+        Some(dir) if dir.is_empty() || dir.ends_with('/') => dir.trim_end_matches('/'),
+        _ => stem,
+    };
+    dir.is_empty()
+        || hit
+            .strip_prefix(dir)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Keys of [`import_roots`] in the cache of `-p` plugins per directory
+/// (`Repo::pytest_configs`), which no directory can have: a path holds no
+/// NUL. [`ROOTS_DONE`] is set once the roots are computed.
+const ROOTS_DONE: &str = "\0done";
+/// The roots pytest's `pythonpath` names.
+const ROOTS_EXPLICIT: &str = "\0explicit";
+/// Plus a name: the roots that hold a module or package of that name.
+const ROOTS_OF: &str = "\0root:";
+
+/// The [`import_roots`] an absolute import of `first` in `from` may resolve
+/// against, given its other `bases`. [`own_bases`] decides whether a module
+/// inside a package sees its siblings by bare name: a `setup.py` in the
+/// package's directory doesn't make it so, only an explicit `pythonpath`.
+fn package_bases(first: &str, from: &str, repo: &Repo, bases: &[String]) -> Vec<String> {
+    let own = parent(from);
+    let mut roots = import_roots(repo, &format!("{ROOTS_OF}{first}")).to_vec();
+    roots.retain(|root| {
+        root != own
+            || !is_package(own, repo)
+            || bases.contains(root)
+            || import_roots(repo, ROOTS_EXPLICIT).contains(root)
+    });
+    roots
+}
+
+/// The import roots stored under `key` (see [`ROOTS_OF`]). They are
+/// computed on the first call and kept in the repo's cache of pytest
+/// configs, whose other readers look its values up as indexed files: a
+/// directory never is one.
+fn import_roots(repo: &Repo, key: &str) -> Arc<[String]> {
+    let cache = || {
+        repo.pytest_configs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    };
+    {
+        let cache = cache();
+        if cache.contains_key(ROOTS_DONE) {
+            return cache.get(key).cloned().unwrap_or_default();
+        }
+    }
+    // Not under the lock, which isn't reentrant.
+    let found = find_import_roots(repo);
+    let mut cache = cache();
+    cache.extend(found);
+    cache.get(key).cloned().unwrap_or_default()
+}
+
+/// Every entry [`import_roots`] serves: the directories the config files
+/// next to or above a Python file name as import roots, by the modules and
+/// packages (with or without an `__init__.py`) directly inside them.
+fn find_import_roots(repo: &Repo) -> HashMap<String, Arc<[String]>> {
+    let python = || {
+        repo.files
+            .iter()
+            .filter(|f| f.ends_with(".py") || f.ends_with(".pyi"))
+    };
+    let mut dirs: BTreeSet<&str> = BTreeSet::new();
+    for file in python() {
+        let mut dir = parent(file);
+        while dirs.insert(dir) && !dir.is_empty() {
+            dir = parent(dir);
+        }
+    }
+    let mut roots: BTreeSet<String> = BTreeSet::new();
+    let mut explicit: BTreeSet<String> = BTreeSet::new();
+    for dir in dirs {
+        // `None` for a path outside the repo.
+        let root = |path: &String| match path.starts_with('/') {
+            true => None,
+            false => normalize(&join(dir, path)),
+        };
+        for name in CONFIG_FILES.into_iter().chain(["setup.py"]) {
+            let path = join(dir, name);
+            // A `setup.py` that can't be read still marks a project.
+            let text = repo
+                .read(&path)
+                .or_else(|| repo.has_file(&path).then(String::new));
+            let Some(text) = text else {
+                continue;
+            };
+            roots.extend(package_roots(name, &text).iter().filter_map(root));
+            explicit.extend(pythonpath(name, &text).iter().filter_map(root));
+        }
+    }
+    roots.extend(explicit.iter().cloned());
+
+    let mut by_name: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for file in python() {
+        let mut child = file.as_str();
+        while !child.is_empty() {
+            let dir = parent(child);
+            if roots.contains(dir) {
+                let name = child[dir.len()..].trim_start_matches('/');
+                let name = name.strip_suffix(".pyi").unwrap_or(name);
+                let name = name.strip_suffix(".py").unwrap_or(name);
+                by_name.entry(name).or_default().insert(dir);
+            }
+            child = dir;
+        }
+    }
+    let mut out: HashMap<String, Arc<[String]>> = by_name
+        .into_iter()
+        .map(|(name, dirs)| {
+            let dirs = dirs.into_iter().map(str::to_string).collect();
+            (format!("{ROOTS_OF}{name}"), dirs)
+        })
+        .collect();
+    out.insert(ROOTS_EXPLICIT.to_string(), explicit.into_iter().collect());
+    out.insert(ROOTS_DONE.to_string(), Arc::default());
     out
 }
 
@@ -1181,6 +1338,244 @@ mod tests {
             assert!(sel.unmapped.is_empty(), "unmapped: {:?}", sel.unmapped);
             let got: Vec<String> = sel.tests.into_iter().map(|t| t.path).collect();
             assert_eq!(got, want.to_vec(), "{name}: change {path} {entity:?}");
+        }
+    }
+
+    /// A scratch repo under the system temp dir, removed on drop.
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn new(files: &[(&str, &str)]) -> Scratch {
+            static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            let dir = std::env::temp_dir().join(format!(
+                "yonk-python-{}-{nanos}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+            for (path, text) in files {
+                let p = dir.join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+            Scratch(dir)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The tests each change selects in a repo of `files`.
+    fn check_files(name: &str, files: &[(&str, &str)], cases: &[(&str, Option<&str>, &[&str])]) {
+        let repo = Scratch::new(files);
+        let map = TestMap::build(&repo.0, None).expect("scratch repo builds");
+        for (path, entity, want) in cases {
+            let change = match entity {
+                Some(e) => ChangedEntity::entity(*path, *e),
+                None => ChangedEntity::file(*path),
+            };
+            let sel = map.affected(&[change]);
+            assert!(sel.unmapped.is_empty(), "{name}: {:?}", sel.unmapped);
+            let got: Vec<String> = sel.tests.into_iter().map(|t| t.path).collect();
+            assert_eq!(got, want.to_vec(), "{name}: change {path} {entity:?}");
+        }
+    }
+
+    const ADD: &str = "def add(a, b):\n    return a + b\n";
+    const USE_ADD: &str =
+        "from shared.calc import add\n\ndef test_add():\n    assert add(1, 2) == 3\n";
+    const UNRELATED: &str = "def test_ok():\n    assert True\n";
+
+    #[test]
+    fn absolute_imports_reach_the_packages_of_a_workspace() {
+        // Bead yonk-z9wn5.8.
+        const APP: &str = "app/tests/test_app.py";
+        const OWN: &str = "packages/shared/src/shared/tests/test_calc.py";
+        const CALC: &str = "packages/shared/src/shared/calc.py";
+        let workspace = [
+            (
+                "pyproject.toml",
+                "[tool.uv.workspace]\nmembers = ['app', 'packages/*']\n",
+            ),
+            ("app/pyproject.toml", "[project]\nname = 'app'\n"),
+            (
+                "packages/shared/pyproject.toml",
+                "[project]\nname = 'shared'\n",
+            ),
+            ("packages/shared/src/shared/__init__.py", ""),
+            (CALC, ADD),
+            (
+                "packages/other/pyproject.toml",
+                "[project]\nname = 'other'\n",
+            ),
+            (
+                "packages/other/src/other/__init__.py",
+                "def other():\n    return 1\n",
+            ),
+            (APP, USE_ADD),
+            (
+                "app/tests/test_other.py",
+                "from other import other\n\ndef test_o():\n    assert other() == 1\n",
+            ),
+            ("app/tests/test_plain.py", UNRELATED),
+            ("packages/other/tests/test_a.py", UNRELATED),
+            ("packages/shared/tests/test_b.py", UNRELATED),
+        ];
+        check_files(
+            "no in-package test",
+            &workspace,
+            &[
+                (CALC, Some("add"), &[APP]),
+                (CALC, None, &[APP]),
+                (
+                    "packages/other/src/other/__init__.py",
+                    Some("other"),
+                    &["app/tests/test_other.py"],
+                ),
+            ],
+        );
+        let mut with_own = workspace.to_vec();
+        with_own.push(("packages/shared/src/shared/tests/__init__.py", ""));
+        with_own.push((
+            OWN,
+            "from ..calc import add\n\ndef test_add():\n    assert add(1, 2) == 3\n",
+        ));
+        check_files(
+            "in-package test",
+            &with_own,
+            &[(CALC, Some("add"), &[APP, OWN])],
+        );
+    }
+
+    #[test]
+    fn import_roots_come_from_config_files() {
+        const T: &str = "tests/test_t.py";
+        const PLAIN: (&str, &str) = ("tests/test_plain.py", UNRELATED);
+        const A: &str = "libs/a/shared/calc.py";
+        const B: &str = "libs/b/shared/calc.py";
+        check_files(
+            "no config",
+            &[(A, ADD), (T, USE_ADD), PLAIN],
+            &[(A, Some("add"), &[])],
+        );
+        // Also namespace packages: no `__init__.py`.
+        for (config, text) in [
+            ("pytest.ini", "[pytest]\npythonpath = libs/a\n"),
+            (
+                "pyproject.toml",
+                "[tool.pytest.ini_options]\npythonpath = ['libs/a']\n",
+            ),
+            ("tests/pytest.ini", "[pytest]\npythonpath = ../libs/a\n"),
+            ("libs/a/pyproject.toml", ""),
+            ("libs/a/setup.py", "from setuptools import setup\nsetup()\n"),
+            ("setup.cfg", "[options]\npackage_dir =\n    = libs/a\n"),
+            (
+                "pyproject.toml",
+                "[tool.hatch.build.targets.wheel]\npackages = ['libs/a/shared']\n",
+            ),
+        ] {
+            check_files(
+                config,
+                &[(config, text), (A, ADD), (T, USE_ADD), PLAIN],
+                &[(A, Some("add"), &[T])],
+            );
+        }
+        let two = [
+            ("libs/a/pyproject.toml", ""),
+            ("libs/b/pyproject.toml", ""),
+            (A, ADD),
+            (B, ADD),
+            PLAIN,
+        ];
+        for import in [
+            USE_ADD,
+            "from shared import calc\n\ndef test_add():\n    assert calc.add(1, 2) == 3\n",
+            "import shared.calc\n\ndef test_add():\n    assert shared.calc.add(1, 2) == 3\n",
+        ] {
+            let mut files = two.to_vec();
+            files.push((T, import));
+            check_files(
+                "the same module in two packages",
+                &files,
+                &[(A, Some("add"), &[T]), (B, Some("add"), &[T])],
+            );
+        }
+        check_files(
+            "a function in one package, a submodule in the other",
+            &[
+                ("libs/a/pyproject.toml", ""),
+                ("libs/b/pyproject.toml", ""),
+                (
+                    "libs/a/shared/__init__.py",
+                    "def calc():\n    return 1\n\ndef other():\n    return 2\n",
+                ),
+                (B, ADD),
+                (
+                    T,
+                    "from shared import calc\n\ndef test_calc():\n    assert calc() == 1\n",
+                ),
+                PLAIN,
+            ],
+            &[
+                ("libs/a/shared/__init__.py", Some("calc"), &[T]),
+                (B, Some("add"), &[T]),
+            ],
+        );
+        check_files(
+            "an outside package",
+            &[
+                ("libs/a/pyproject.toml", ""),
+                (A, ADD),
+                ("libs/a/shared/requests.py", ADD),
+                (T, "import requests\nfrom requests import add\n\ndef test_r():\n    assert add and requests.get\n"),
+                PLAIN,
+            ],
+            &[(A, None, &[]), ("libs/a/shared/requests.py", None, &[])],
+        );
+    }
+
+    #[test]
+    fn a_setup_file_inside_a_package_does_not_expose_its_siblings() {
+        const CORE: &str = "tests/test_core.py";
+        let files = [
+            ("pkg/setup.py", ""),
+            ("pkg/__init__.py", ""),
+            (
+                "pkg/core.py",
+                "from types import X\n\ndef f():\n    return X\n",
+            ),
+            ("pkg/types.py", "X = 1\n"),
+            (
+                CORE,
+                "from pkg.core import f\n\ndef test_f():\n    assert f()\n",
+            ),
+        ];
+        check_files(
+            "setup.py",
+            &files,
+            &[("pkg/types.py", None, &[]), ("pkg/core.py", None, &[CORE])],
+        );
+        let mut explicit = files.to_vec();
+        explicit.push(("pytest.ini", "[pytest]\npythonpath = pkg\n"));
+        check_files("pythonpath", &explicit, &[("pkg/types.py", None, &[CORE])]);
+    }
+
+    #[test]
+    fn holds_only_files_of_the_package() {
+        for (module, hit, want) in [
+            ("a/pkg/__init__.py", "a/pkg/m.py", true),
+            ("a/pkg.py", "a/pkg/m.pyi", true),
+            ("__init__.py", "m.py", true),
+            ("a/pkg/__init__.pyi", "b/pkg/m.py", false),
+            ("pkg.py", "src/pkg/m.py", false),
+            ("a/pkg/__init__.py", "a/pkg2/m.py", false),
+        ] {
+            assert_eq!(super::holds(module, hit), want, "{module} {hit}");
         }
     }
 

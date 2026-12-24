@@ -945,3 +945,171 @@ fn check_reports_a_deleted_private_member() {
         }
     }
 }
+
+/// Edits that make the top-level class `K` part of a larger unit.
+const CONST: (&str, &str) = ("class K {", "const K = class {");
+const OPEN: (&str, &str) = ("class K {", "function f() {\n  class K {");
+const CLOSE: (&str, &str) = ("const last = 1;", "  return K;\n}\n\nconst last = 1;");
+/// A class `L` after `K` in the same function, without `#k`.
+const SIBLING: (&str, &str) = ("  return K;", "  class L {\n    z = 1;\n  }\n  return K;");
+const HAS_P: &str = "  p(other) {\n    return #k in other;\n  }\n";
+
+/// A class expression or a class in a function is part of a larger unit, so
+/// deleting its `#k` deletes no unit of its own (bead yonk-n2pow).
+#[test]
+fn a_private_member_of_a_class_inside_a_unit_conflicts() {
+    for lang in [TS, JS] {
+        let method = || deleting(Lang { ..lang }, PRIVATE_N);
+        let field = || deleting(Lang { ..lang }, "  #x = 1;\n\n");
+        for case in [
+            with("const", method(), &[TO_PRIVATE, CONST], PRIVATE_P),
+            with("const: field", field(), &[TO_FIELD, CONST], FIELD_P),
+            with("const: brand", method(), &[TO_PRIVATE, CONST], HAS_P),
+            with("const: L", method(), &[TO_PRIVATE, CONST, L_METHOD], PRIVATE_P),
+            with("function", method(), &[TO_PRIVATE, OPEN, CLOSE], PRIVATE_P),
+            with("function: field", field(), &[TO_FIELD, OPEN, CLOSE], FIELD_P),
+            with("function: brand", method(), &[TO_PRIVATE, OPEN, CLOSE], HAS_P),
+            with(
+                "function: L",
+                method(),
+                &[
+                    TO_PRIVATE,
+                    OPEN,
+                    (
+                        "const last = 1;",
+                        "  return K;\n}\n\nclass L {\n  #k() {\n    return 9;\n  }\n}\n\nconst last = 1;",
+                    ),
+                ],
+                PRIVATE_P,
+            ),
+            with(
+                "a named class expression",
+                method(),
+                &[TO_PRIVATE, ("class K {", "const K = class J {")],
+                PRIVATE_P,
+            ),
+            with(
+                "module.exports",
+                method(),
+                &[TO_PRIVATE, ("class K {", "module.exports = class {")],
+                PRIVATE_P,
+            ),
+            with(
+                "a class in a method",
+                method(),
+                &[
+                    TO_PRIVATE,
+                    ("class K {", "class O {\n  make() {\n    return class {"),
+                    ("const last = 1;", "  }\n}\n\nconst last = 1;"),
+                ],
+                PRIVATE_P,
+            ),
+            with(
+                "a static field",
+                method(),
+                &[
+                    TO_PRIVATE,
+                    ("class K {", "class O {\n  static I = class {"),
+                    ("const last = 1;", "}\n\nconst last = 1;"),
+                ],
+                PRIVATE_P,
+            ),
+            Case {
+                removed: &[("    z = 1;\n", "    z = 1;\n    #k() {\n      return 1;\n    }\n")],
+                ..with(
+                    "moved to a sibling class",
+                    method(),
+                    &[TO_PRIVATE, OPEN, CLOSE, SIBLING],
+                    PRIVATE_P,
+                )
+            },
+        ] {
+            judge(&case, true);
+        }
+    }
+}
+
+/// The same when a side also adds a unit, so the merge goes entity by
+/// entity instead of taking git's result as it is.
+#[test]
+fn a_private_member_of_a_class_inside_a_unit_conflicts_beside_an_added_unit() {
+    const EXTRA: (&str, &str) = (
+        "const last = 1;",
+        "const last = 1;\n\nfunction extra() {\n  return 5;\n}",
+    );
+    for lang in [TS, JS] {
+        let method = || deleting(Lang { ..lang }, PRIVATE_N);
+        for case in [
+            with("const", method(), &[TO_PRIVATE, CONST], PRIVATE_P),
+            with("function", method(), &[TO_PRIVATE, OPEN, CLOSE], PRIVATE_P),
+        ] {
+            let [base, removed, added] = case.versions();
+            for (removed, added) in [
+                (edit(&removed, &[EXTRA], case.what), added.clone()),
+                (removed.clone(), edit(&added, &[EXTRA], case.what)),
+            ] {
+                for (ours, theirs) in [(&removed, &added), (&added, &removed)] {
+                    let git = merge_lines(&base, ours, theirs, &Labels::default());
+                    assert_eq!(git.conflicts, 0, "{}: {}", case.what, git.text);
+                    let path = Path::new(case.lang.path);
+                    let options = MergeOptions::default();
+                    match merge_files(path, &base, ours, theirs, &options).unwrap() {
+                        MergeOutcome::Clean(text) => panic!("{}: clean:\n{text}", case.what),
+                        MergeOutcome::Conflict { merged, conflicts } => {
+                            assert!(conflicts > 0);
+                            assert!(merged.contains("#k() {"), "{}:\n{merged}", case.what);
+                            assert!(merged.contains("function extra()"), "{merged}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_private_name_still_declared_inside_a_unit_stays_clean() {
+    for lang in [TS, JS] {
+        let method = || deleting(Lang { ..lang }, PRIVATE_N);
+        for shape in [&[TO_PRIVATE, CONST][..], &[TO_PRIVATE, OPEN, CLOSE]] {
+            for case in [
+                Case {
+                    removed: &[(
+                        "    return a + b;\n  }\n",
+                        "    return a + b;\n  }\n\n  #k() {\n    return 1;\n  }\n",
+                    )],
+                    ..with("moved within the class", method(), shape, PRIVATE_P)
+                },
+                with(
+                    "an inner class's own",
+                    method(),
+                    shape,
+                    "  p() {\n    return class {\n      #k() { return 2; }\n      q() { return this.#k(); }\n    };\n  }\n",
+                ),
+                with(
+                    "a comment and a string",
+                    method(),
+                    shape,
+                    "  p() {\n    // this.#k()\n    return \"this.#k()\";\n  }\n",
+                ),
+                with("no use", method(), shape, "  p() {\n    return 5;\n  }\n"),
+            ] {
+                judge(&case, false);
+            }
+        }
+        let outer = with(
+            "an outer class's",
+            method(),
+            &[
+                TO_PRIVATE,
+                (
+                    "class K {",
+                    "const O = class {\n  #k() {\n    return 9;\n  }\n\n  static I = class {",
+                ),
+                ("const last = 1;", "}\n\nconst last = 1;"),
+            ],
+            PRIVATE_P,
+        );
+        judge(&outer, false);
+    }
+}
