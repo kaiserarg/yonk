@@ -433,6 +433,14 @@ fn a_declaration_in_a_constrained_file_is_not_reported() {
                 user("api/api.go", &format!("//go:build linux\n\n{API}"), USE),
             ),
         ),
+        (
+            "use in a `_` directory",
+            bead_with(3, user("_examples/api.go", API, USE)),
+        ),
+        (
+            "use in a `.` directory",
+            bead_with(3, user(".tools/api.go", API, USE)),
+        ),
     ]);
 }
 
@@ -511,6 +519,15 @@ fn a_merge_with_conflict_markers_is_not_reported() {
     }
 }
 
+/// A field of the old package with the name; only a key of it is uncertain.
+const FIELD: &str = "package store\n\ntype K struct{ GroupDelta int }\n";
+
+#[test]
+fn a_field_with_the_name_in_the_old_package_does_not_hide_the_move() {
+    let files = bead_and(same("store/key.go", FIELD));
+    assert_found("field", &files, "api/api.go", "GroupDelta", "rulestore");
+}
+
 #[test]
 fn other_uncertain_moves_are_not_reported() {
     let method = "func (Store) GroupDelta() {}";
@@ -538,6 +555,10 @@ func g(d *models.GroupDelta) {}
         (
             "the use is of the new package",
             bead_with(3, file("api/new.go", "", "", switched)),
+        ),
+        (
+            "a struct key, which could be a constant's",
+            bead_and(same("store/key.go", &format!("{FIELD}\nvar k = K{{GroupDelta: 1}}\n"))),
         ),
         (
             "two package names",

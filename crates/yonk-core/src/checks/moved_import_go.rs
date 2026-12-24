@@ -26,17 +26,22 @@
 //!   another version of the package;
 //! - a file that declares the name in the package, or the file of the use, is
 //!   left out of some builds (build constraint, `x_linux.go`, cgo's
-//!   `import "C"`), or is in a `testdata` or `vendor` directory;
+//!   `import "C"`), or is in a `testdata` or `vendor` directory or one whose
+//!   name starts with `_` or `.`, which the `go` command ignores;
 //! - the moving side still uses the name, bare in the package or through it
 //!   elsewhere: a file the merge doesn't show declares it;
 //! - a file that could not be read mentions the name;
 //! - the files of the package disagree on its name.
 //!
-//! # Known limit
+//! # Known limits
 //!
 //! [`super::check_merge`] sees only the files of the merge, so it can't tell
 //! that an unchanged nested `go.mod` puts a use in another module.
 //! [`super::check_merge_in`], which the CLI uses, reads it from the repository.
+//!
+//! A struct key in the old package (`T{GroupDelta: x}`) counts as a bare use of
+//! the name, so the move is not reported: the grammar can't tell a field's key
+//! from a constant's.
 //!
 //! # Cost
 //!
@@ -317,7 +322,9 @@ fn constrained(g: &GoFile) -> bool {
     let stem = name.strip_suffix(".go").unwrap_or(name);
     let stem = stem.strip_suffix("_test").unwrap_or(stem);
     name.starts_with(['_', '.'])
-        || g.dir.split('/').any(|d| matches!(d, "testdata" | "vendor"))
+        || g.dir
+            .split('/')
+            .any(|d| matches!(d, "testdata" | "vendor") || d.starts_with(['_', '.']))
         || stem
             .rsplit_once('_')
             .is_some_and(|(_, last)| PLATFORMS.split(' ').any(|p| p == last))
