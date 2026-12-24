@@ -26,11 +26,17 @@
 //! Limits: `npm run-script`, shorthand such as `yarn build`, and commands
 //! inside quotes (`concurrently "npm run build"`) are not seen. `yarn run`
 //! and `bun run` also start binaries, so for those a script whose own command
-//! has its name as a word (`"build": "vite build"`) is not reported.
+//! has its name as a word (`"build": "vite build"`), or that shares its name
+//! with a dependency, is not reported. `bun run build` also runs a source file
+//! (`build.ts`, `build/index.js`) or the `main` of a directory, so it is
+//! reported only when the repository has none ([`Lost::bun_may_run_a_file`]).
+//! Not known here: files that an earlier step generates, and other programs on
+//! the machine's `PATH`, which `bun run` starts as well.
 //!
 //! Cost: only a changed `package.json` is parsed up front. Other files are
 //! read only once a script is gone, and only when they contain its name. The
-//! repository is never asked for more files.
+//! repository is asked for more files only when `bun run` names a lost script:
+//! one read per script.
 
 use super::{
     is_yaml_block_header, yaml_quoted, yaml_split_key, yaml_uncommented, FileVersions, Finding,
@@ -39,9 +45,10 @@ use super::{
 use crate::structured::{yaml, Structured};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::HashMap;
 
-pub(super) fn run(files: &[FileVersions], _repo: Option<&dyn RepoFiles>, out: &mut Vec<Finding>) {
+pub(super) fn run(files: &[FileVersions], repo: Option<&dyn RepoFiles>, out: &mut Vec<Finding>) {
     let mut reader = Reader::default();
     for (i, f) in files.iter().enumerate() {
         let Some(dir) = package_dir(f.path) else {
@@ -65,6 +72,9 @@ pub(super) fn run(files: &[FileVersions], _repo: Option<&dyn RepoFiles>, out: &m
                     command,
                     remover: side,
                     packages: &packages,
+                    files,
+                    repo,
+                    bun_file: OnceCell::new(),
                 };
                 reader.report(files, &lost, out);
             }
@@ -182,7 +192,14 @@ struct Lost<'a> {
     command: &'a Value,
     remover: MergeSide,
     packages: &'a [Package; 4],
+    files: &'a [FileVersions<'a>],
+    repo: Option<&'a dyn RepoFiles>,
+    /// The answer of `bun_may_run_a_file`, once a use asked for it.
+    bun_file: OnceCell<bool>,
 }
+
+/// The extensions that `bun run build` tries for `build` and `build/index`.
+const BUN_EXTENSIONS: [&str; 8] = ["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"];
 
 impl Lost<'_> {
     /// Whether `u` can only mean this script.
@@ -200,9 +217,47 @@ impl Lost<'_> {
                     .split(|c: char| c.is_whitespace() || "/;&|()'\"=".contains(c))
                     .any(|word| word == self.name)
             });
-            return !own_word && !self.packages[MERGED].may_have_binary(self.name);
+            if own_word || self.packages[MERGED].may_have_binary(self.name) {
+                return false;
+            }
         }
-        true
+        u.runner != "bun" || !*self.bun_file.get_or_init(|| self.bun_may_run_a_file())
+    }
+
+    /// Whether `bun run` may find a file for the name now that the script is
+    /// gone. Also true when that can't be known: without a repository, for a
+    /// path that [`RepoFiles`] may not be able to read, and for a name with a
+    /// dot (`build.js` also finds `build.ts`).
+    fn bun_may_run_a_file(&self) -> bool {
+        let Some(repo) = self.repo else {
+            return true;
+        };
+        let path = match self.dir {
+            "" => self.name.to_string(),
+            dir => format!("{dir}/{}", self.name),
+        };
+        let unclear = self.name.contains(['.', '\\']) || self.name.starts_with('/');
+        if unclear || path.contains(char::is_whitespace) {
+            return true;
+        }
+        let mut wanted = vec![format!("{path}/package.json")];
+        for ext in BUN_EXTENSIONS {
+            wanted.push(format!("{path}.{ext}"));
+            wanted.push(format!("{path}/index.{ext}"));
+        }
+        wanted.push(path);
+        // The merge's own files are known; the repository may hold an older
+        // version of them.
+        for f in self.files {
+            if let Some(at) = wanted.iter().position(|w| w == f.path) {
+                let deleted = f.merged.is_empty() && !f.base.is_empty();
+                if !deleted {
+                    return true;
+                }
+                wanted.swap_remove(at);
+            }
+        }
+        repo.read(&wanted).iter().any(Option::is_some)
     }
 
     /// The new name: the one script that is new on the remover's side with the
@@ -364,7 +419,8 @@ struct CommandList {
 /// it can't be read with certainty.
 fn uses_in(script: &str) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
-    if !script.contains("run") {
+    // `npm_config_prefix=app` is `--prefix app`, also when exported.
+    if !script.contains("run") || names_npm_config(script) {
         return out;
     }
     let Some(lists) = command_lists(script) else {
@@ -373,13 +429,11 @@ fn uses_in(script: &str) -> Vec<(&'static str, String)> {
     for list in &lists {
         for command in &list.commands {
             let start = command.iter().take_while(|w| is_assignment(w)).count();
-            let (assignments, words) = command.split_at(start);
+            let words = &command[start..];
             if changes_context(words) {
                 return Vec::new();
             }
-            // `npm_config_prefix=app` is `--prefix app`.
-            let configured = assignments.iter().any(|a| names_npm_config(a));
-            if !list.or && !configured {
+            if !list.or {
                 out.extend(script_run_by(words));
             }
         }

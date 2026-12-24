@@ -95,21 +95,45 @@ fn with_run(run: &str) -> Vec<File> {
     with_flow(&flow(&step(run)))
 }
 
-/// Records what is read.
+/// Has empty files at `paths`, and records what is read.
 #[derive(Default)]
 struct Repo {
+    paths: Vec<String>,
     reads: RefCell<Vec<String>>,
 }
 
 impl RepoFiles for Repo {
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {
         self.reads.borrow_mut().extend_from_slice(paths);
-        vec![None; paths.len()]
+        let text = |p| self.paths.contains(p).then(String::new);
+        paths.iter().map(text).collect()
     }
 }
 
-/// The findings with the removing side as ours, then as theirs.
+/// The findings with the removing side as ours, then as theirs. They must be
+/// the same without a repository, which is asked for nothing.
 fn run(name: &str, files: &[File]) -> [(MergeSide, Vec<Finding>); 2] {
+    run_with(name, files, |versions| {
+        let repo = Repo::default();
+        let found = check_merge_in(versions, &repo);
+        assert_eq!(
+            found,
+            check_merge(versions),
+            "{name}: the repository matters"
+        );
+        let reads = repo.reads.borrow();
+        let asked = |p: &String| p.ends_with(PACKAGE) || p.contains("workflows");
+        assert!(!reads.iter().any(asked), "{name}: {reads:?}");
+        found
+    })
+}
+
+/// The findings of `check` with the removing side as ours, then as theirs.
+fn run_with(
+    name: &str,
+    files: &[File],
+    check: impl Fn(&[FileVersions]) -> Vec<Finding>,
+) -> [(MergeSide, Vec<Finding>); 2] {
     [MergeSide::Ours, MergeSide::Theirs].map(|remover| {
         let sides: Vec<(&str, &str)> = files
             .iter()
@@ -141,13 +165,7 @@ fn run(name: &str, files: &[File]) -> [(MergeSide, Vec<Finding>); 2] {
                 merged,
             })
             .collect();
-        let repo = Repo::default();
-        let found = check_merge_in(&versions, &repo);
-        assert_eq!(found, check_merge(&versions), "{name}: the repository matters");
-        let reads = repo.reads.borrow();
-        let asked = |p: &String| p.ends_with(PACKAGE) || p.contains("workflows");
-        assert!(!reads.iter().any(asked), "{name}: {reads:?}");
-        (remover, found)
+        (remover, check(&versions))
     })
 }
 
@@ -155,7 +173,11 @@ fn run(name: &str, files: &[File]) -> [(MergeSide, Vec<Finding>); 2] {
 /// `message` are the removing and the adding side. `yonk check` exits 2 for
 /// every kind but `BothEdited`.
 fn assert_found(name: &str, files: &[File], path: &str, message: &str) {
-    for (remover, found) in run(name, files) {
+    assert_one(name, run(name, files), path, message);
+}
+
+fn assert_one(name: &str, runs: [(MergeSide, Vec<Finding>); 2], path: &str, message: &str) {
+    for (remover, found) in runs {
         let (r, a) = match remover {
             MergeSide::Ours => ("ours", "theirs"),
             MergeSide::Theirs => ("theirs", "ours"),
@@ -184,7 +206,11 @@ const REMOVED: &str = "{R} removed the script `build` from package.json, but {A}
 fn reports_a_new_step_that_runs_a_lost_script() {
     let new = flow(&step("npm run build"));
     let old = flow(&step("npm run lint"));
-    let more = flow(&format!("{}{}", step("npm run lint"), step("npm run build")));
+    let more = flow(&format!(
+        "{}{}",
+        step("npm run lint"),
+        step("npm run build")
+    ));
     for (package, message) in [(renamed(), RENAMED), (removed(), REMOVED)] {
         let files = [package.clone(), added(CI, &new)];
         assert_found("new workflow", &files, CI, message);
@@ -204,7 +230,9 @@ fn reports_another_script_that_runs_a_lost_script() {
     ] {
         let scripts: Vec<_> = first.into_iter().chain([LINT, FMT, TEST]).collect();
         let files = [file(PACKAGE, &base, &package(&scripts), &adder)];
-        let message = format!("{{R}} {change} package.json, but {{A}} added `npm run build` to the script `test`");
+        let message = format!(
+            "{{R}} {change} package.json, but {{A}} added `npm run build` to the script `test`"
+        );
         assert_found(change, &files, PACKAGE, &message);
     }
 }
@@ -263,7 +291,10 @@ fn reports_every_layout_of_a_workflow() {
         ("lone dash", named),
         ("document start", format!("---\n# CI\n{text}")),
         ("no final newline", text.trim_end().to_string()),
-        ("two jobs", format!("{text}  z:\n    runs-on: x\n    steps:\n      - run: ls\n")),
+        (
+            "two jobs",
+            format!("{text}  z:\n    runs-on: x\n    steps:\n      - run: ls\n"),
+        ),
     ] {
         assert_found(name, &with_flow(&text), CI, RENAMED);
     }
@@ -278,10 +309,159 @@ fn reports_every_layout_of_a_workflow() {
 
 #[test]
 fn reports_every_runner() {
-    for runner in ["npm", "pnpm", "yarn", "bun"] {
+    for runner in ["npm", "pnpm", "yarn"] {
         let message = RENAMED.replace("npm run", &format!("{runner} run"));
         let files = with_run(&format!("{runner} run build"));
         assert_found(runner, &files, CI, &message);
+    }
+    // Bun also runs files, so the repository must say that there are none.
+    let message = RENAMED.replace("npm run", "bun run");
+    let files = with_run("bun run build");
+    assert_one("bun", run_in(&files, &[]), CI, &message);
+    let other = [
+        "src/build.ts",
+        "build.json",
+        "build.sh",
+        "build/x.ts",
+        "build.d.ts",
+    ];
+    assert_one("other files", run_in(&files, &other), CI, &message);
+    for (_, found) in run_with("no repository", &files, check_merge) {
+        assert_eq!(found, [], "no repository");
+    }
+}
+
+/// The findings in a repository that also has `paths`.
+fn run_in(files: &[File], paths: &[&str]) -> [(MergeSide, Vec<Finding>); 2] {
+    run_with("repository", files, |versions| {
+        let repo = Repo {
+            paths: paths.iter().map(|p| p.to_string()).collect(),
+            ..Repo::default()
+        };
+        check_merge_in(versions, &repo)
+    })
+}
+
+#[test]
+fn quiet_when_bun_may_run_a_file() {
+    let quiet = |name: &str, files: &[File], paths: &[&str]| {
+        for (remover, found) in run_in(files, paths) {
+            assert_eq!(found, [], "{name}, {remover:?} removes");
+        }
+    };
+    let step_of = |name: &str| flow(&step(&format!("bun run {name}")));
+    // The script's command names the file, or it doesn't.
+    for command in [
+        "bun build.ts",
+        "bun run build.ts",
+        "bun ./build.ts",
+        "tsc -p .",
+    ] {
+        let base = package(&[("build", command), LINT, FMT, TEST]);
+        for scripts in [
+            &[("compile", command), LINT, FMT, TEST][..],
+            &[LINT, FMT, TEST],
+        ] {
+            let lost = file(PACKAGE, &base, &package(scripts), &base);
+            let files = [lost, added(CI, &step_of("build"))];
+            quiet(command, &files, &["build.ts"]);
+        }
+    }
+    let files = with_run("bun run build");
+    for ext in ["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"] {
+        for path in [format!("build.{ext}"), format!("build/index.{ext}")] {
+            quiet(&path, &files, &[&path]);
+        }
+    }
+    for path in ["build", "build/package.json"] {
+        quiet(path, &files, &[path]);
+    }
+
+    // The use is in another script.
+    let base = package(&[BUILD, LINT, FMT, TEST]);
+    let test = ("test", "bun run build && vitest");
+    let adder = package(&[BUILD, LINT, FMT, test]);
+    let own = [file(
+        PACKAGE,
+        &base,
+        &package(&[COMPILE, LINT, FMT, TEST]),
+        &adder,
+    )];
+    quiet("another script", &own, &["build.ts"]);
+    let message = RENAMED
+        .replace("npm run", "bun run")
+        .replace("job `ci`", "script `test`");
+    assert_one("another script", run_in(&own, &[]), PACKAGE, &message);
+
+    // The file is beside the package.json that lost the script.
+    let app = "packages/app/package.json";
+    let text = format!(
+        "{}        working-directory: packages/app\n",
+        step_of("build")
+    );
+    let nested = [renamed_at(app), added(CI, &text)];
+    quiet("nested", &nested, &["packages/app/build.ts"]);
+    let message = RENAMED
+        .replace("npm run", "bun run")
+        .replace("package.json", app);
+    assert_one("nested", run_in(&nested, &["build.ts"]), CI, &message);
+
+    // Names that can stand for other files, and paths that can't be read.
+    for name in ["build.js", "./build"] {
+        let base = package(&[(name, "tsc -p ."), LINT, FMT]);
+        let lost = file(PACKAGE, &base, &package(&[LINT, FMT]), &base);
+        quiet(name, &[lost, added(CI, &step_of(name))], &[]);
+    }
+    let spaced = text.replace("packages/app", "my app");
+    let files = [renamed_at("my app/package.json"), added(CI, &spaced)];
+    quiet("a space in the path", &files, &[]);
+}
+
+/// A file of the merge counts as the merge leaves it.
+#[test]
+fn bun_files_of_the_merge() {
+    let message = RENAMED.replace("npm run", "bun run");
+    let source = "console.log(1)\n";
+    let with = |f: File| {
+        let mut files = with_run("bun run build");
+        files.push(f);
+        files
+    };
+    for (name, f) in [
+        ("the adder adds it", added("build.ts", source)),
+        ("the remover adds it", file("build.ts", "", source, "")),
+        (
+            "a side changes it",
+            file("build.ts", source, source, "console.log(2)\n"),
+        ),
+    ] {
+        for (_, found) in run_in(&with(f), &[]) {
+            assert_eq!(found, [], "{name}");
+        }
+    }
+    let deleted = with(file("build.ts", source, "", source));
+    assert_one("deleted", run_in(&deleted, &["build.ts"]), CI, &message);
+}
+
+/// An `npm run` beside a `bun run` that finds a file is still reported, and
+/// only a lost script that Bun runs costs a read.
+#[test]
+fn bun_files_do_not_hide_or_cost_other_uses() {
+    let both = format!("{}{}", step("bun run build"), step("npm run build"));
+    let runs = run_in(&with_flow(&flow(&both)), &["build.ts"]);
+    assert_one("npm too", runs, CI, RENAMED);
+    for (command, reads) in [
+        ("npm run build", false),
+        ("bun run lint", false),
+        ("bun run build", true),
+    ] {
+        run_with(command, &with_run(command), |versions| {
+            let repo = Repo::default();
+            let found = check_merge_in(versions, &repo);
+            let asked = repo.reads.borrow().iter().any(|p| p == "build.ts");
+            assert_eq!(asked, reads, "{command}");
+            found
+        });
     }
 }
 
@@ -293,9 +473,20 @@ fn reports_a_step_in_the_directory_of_the_package() {
     let defaults = "defaults:\n  run:\n    working-directory: packages/app\n";
     let of_job = "    defaults:\n      run:\n        working-directory: packages/app\n";
     for (name, text) in [
-        ("step", flow(&format!("{run}        working-directory: ./packages/app/\n"))),
-        ("workflow", flow(&run).replace("jobs:", &format!("{defaults}jobs:"))),
-        ("job", flow(&run).replace("    steps:", &format!("{of_job}    steps:"))),
+        (
+            "step",
+            flow(&format!(
+                "{run}        working-directory: ./packages/app/\n"
+            )),
+        ),
+        (
+            "workflow",
+            flow(&run).replace("jobs:", &format!("{defaults}jobs:")),
+        ),
+        (
+            "job",
+            flow(&run).replace("    steps:", &format!("{of_job}    steps:")),
+        ),
     ] {
         assert_found(name, &[renamed_at(app), added(CI, &text)], CI, &message);
         assert_quiet(name, &with_flow(&text));
@@ -352,6 +543,7 @@ fn quiet_when_the_command_may_not_run_the_script_here() {
         "yarn --cwd app run build",
         "bun run --cwd app build",
         "npm_config_prefix=app npm run build",
+        "export npm_config_if_present=true; npm run build",
         "cd app && npm run build",
         "|\n          cd app\n          npm run build",
         "pushd app; npm run build",
@@ -432,14 +624,17 @@ fn quiet_when_the_workflow_says_otherwise() {
         ),
         (
             "a list that is not steps",
-            
             "on: push\njobs:\n  ci:\n    x:\n      - run: npm run build\n".to_string(),
         ),
     ] {
         assert_quiet(name, &with_flow(&text));
     }
     let new = flow(&step("npm run build"));
-    for path in ["ci.yml", ".github/workflows/x/ci.yml", "app/.github/workflows/ci.yml"] {
+    for path in [
+        "ci.yml",
+        ".github/workflows/x/ci.yml",
+        "app/.github/workflows/ci.yml",
+    ] {
         assert_quiet(path, &[renamed(), added(path, &new)]);
     }
 }
@@ -525,7 +720,11 @@ fn quiet_when_the_remover_still_uses_the_script() {
     let new = flow(&step("npm run build"));
     let other = ".github/workflows/other.yml";
     let changed = format!("# changed\n{new}");
-    let files = [renamed(), added(CI, &new), file(other, &new, &changed, &new)];
+    let files = [
+        renamed(),
+        added(CI, &new),
+        file(other, &new, &changed, &new),
+    ];
     assert_quiet("in a workflow only it changed", &files);
 
     let test = ("test", "npm run build && vitest");
@@ -533,6 +732,20 @@ fn quiet_when_the_remover_still_uses_the_script() {
     let after = package(&[COMPILE, LINT, FMT, test]);
     let files = [file(PACKAGE, &base, &after, &base), added(CI, &new)];
     assert_quiet("in its package.json", &files);
+}
+
+#[test]
+fn quiet_when_a_script_exports_npm_settings() {
+    let test = ("test", "export npm_config_if_present=true; npm run build");
+    let base = package(&[BUILD, LINT, FMT, TEST]);
+    let adder = package(&[BUILD, LINT, FMT, test]);
+    let files = [file(
+        PACKAGE,
+        &base,
+        &package(&[COMPILE, LINT, FMT, TEST]),
+        &adder,
+    )];
+    assert_quiet("exported --if-present", &files);
 }
 
 #[test]
@@ -572,13 +785,17 @@ fn quiet_without_a_lost_script() {
         let files = [file(PACKAGE, &base, &more, &base), added(CI, &text)];
         assert_quiet("a script was added", &files);
     }
-    assert_quiet("a malformed workflow", &with_flow("jobs: [\n\t'npm run build"));
+    assert_quiet(
+        "a malformed workflow",
+        &with_flow("jobs: [\n\t'npm run build"),
+    );
 }
 
 /// Every cut of the example files, so that no unfinished text panics.
 #[test]
 fn never_panics() {
-    let run = "|\n          é=\"$(x 'ü')\" npm run build && `y` ${{ z }} # ñ\n          npm run build\\";
+    let run =
+        "|\n          é=\"$(x 'ü')\" npm run build && `y` ${{ z }} # ñ\n          npm run build\\";
     let text = flow(&format!("{}{}", step(run), step("\"é\\\" npm run build\"")));
     let scripts = package(&[BUILD, LINT, ("é", "npm run build 'ü' \\\\")]);
     let gone = package(&[LINT, ("é", "ü")]);
