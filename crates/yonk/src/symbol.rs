@@ -5,10 +5,10 @@
 //! leading doc comments, decorators and attributes included, so an agent can
 //! `yonk show` a function, change it and hand it back to `yonk edit
 //! replace`. Lookup is `yonk show`'s: the full name (`Counter.inc`) first,
-//! then its last part (`inc`) when that is unique. Unlike `show`, a last part
-//! also counts the repeats the parser numbers (`Counter.inc#2`, an overload),
-//! so it never picks the first of several to write over. The full name
-//! `Counter.inc` is the key of the first one, and still means that one.
+//! then its last part (`inc`) when that is unique. A last part also
+//! counts the repeats the parser numbers (`Counter.inc#2`, an overload), so it
+//! never picks the first of several to write over. The full name `Counter.inc`
+//! is the key of the first one, and still means that one.
 
 use std::ops::Range;
 use std::path::Path;
@@ -102,7 +102,7 @@ pub(crate) fn resolve(path: &str, src: &str, name: &str) -> Result<Resolved, Res
         Outline::Unsupported { .. } => return Err(ResolveError::Unsupported(path.to_string())),
     };
     let all = show::flat(&items);
-    let mut hits = match show::lookup(&all, name) {
+    let hits = match show::lookup(&all, name) {
         Lookup::Found(item) => vec![item],
         Lookup::Ambiguous(items) => items,
         Lookup::Missing => {
@@ -112,48 +112,12 @@ pub(crate) fn resolve(path: &str, src: &str, name: &str) -> Result<Resolved, Res
             })
         }
     };
-    let full = hits.iter().any(|i| i.name == name || i.display == name);
-    if !full && base(name) == name {
-        hits = with_repeats(&all, &hits, name);
-    }
     match hits[..] {
         [item] => Ok(resolved(lang, item)),
         _ => Err(ResolveError::Ambiguous {
             name: name.to_string(),
             candidates: hits.iter().map(|i| format!("{path}::{}", i.name)).collect(),
         }),
-    }
-}
-
-/// `hits` and the entities whose last part differs from a hit's only by the
-/// number of a repeated key, in file order. If `query` names an owner, only
-/// those with the hit's owner.
-fn with_repeats<'a>(all: &[&'a Item], hits: &[&Item], query: &str) -> Vec<&'a Item> {
-    fn split(name: &str) -> (&str, &str) {
-        let last = show::last_part(name);
-        (&name[..name.len() - last.len()], base(last))
-    }
-    let owned = show::last_part(query) != query;
-    let same = |i: &Item, hit: &Item| {
-        let ((owner, last), (hit_owner, hit_last)) = (split(&i.name), split(&hit.name));
-        last == hit_last && (!owned || owner == hit_owner)
-    };
-    all.iter()
-        .copied()
-        .filter(|i| hits.iter().any(|hit| same(i, hit)))
-        .collect()
-}
-
-/// A key without the `#2` the parser numbers a repeated one with. A private
-/// TS/JS member (`#x`) keeps its name.
-fn base(name: &str) -> &str {
-    match name.rsplit_once('#') {
-        Some((head, n))
-            if !head.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) =>
-        {
-            head
-        }
-        _ => name,
     }
 }
 

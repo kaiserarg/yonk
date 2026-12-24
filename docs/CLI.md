@@ -1486,13 +1486,15 @@ Usage: yonk queue run [OPTIONS]
 Options:
       --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
       --test-cmd <TEST_CMD>        Shell command that tests a candidate, run in a worktree of it with `YONK_QUEUE_BASE` (the main it was built on), `YONK_QUEUE_CANDIDATE` and `YONK_QUEUE_PRS` set [default: yonk verify --base "$YONK_QUEUE_BASE"]
+      --retries <N>                Test a PR that failed on its own up to this many more times before ejecting it; if a run passes, it lands and is reported as flaky [default: 1]
+      --test-timeout <SECS>        Stop the test command and everything it started after this many seconds; the run counts as failed [default: no limit]. With a limit, Ctrl-C stops the queue but not a test command that is running
       --max-batch <MAX_BATCH>      Most PRs in one batch [default: 8]
+  -C, --repo <REPO>                The repository (default: the current directory)
       --max-steps <MAX_STEPS>      Stop after this many steps (builds), even if PRs remain [default: 100]
       --once                       Run one step only
-  -C, --repo <REPO>                The repository (default: the current directory)
-      --strict-check               Eject PRs that `yonk check` reports semantic findings for
       --remote <REMOTE>            Fetch and push the queue, main and PR heads through this remote (default: work on local refs only)
       --main <MAIN>                The branch PRs land on [default: main]
+      --strict-check               Eject PRs that `yonk check` reports semantic findings for
       --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
       --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
       --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments

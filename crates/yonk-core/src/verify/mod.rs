@@ -49,12 +49,19 @@
 //! file that loads the module. A
 //! changed path the map doesn't know (deleted or renamed files, other
 //! languages, config and fixture data) is reported in
-//! [`Selection::unmapped`]; callers should then run every test.
+//! [`Selection::unmapped`]; callers should then run every test. A TS/JS
+//! import of a workspace package by its `package.json` name whose entry is
+//! not a source file git tracks (`exports` naming a built `dist/index.js`),
+//! or only leads to one that isn't (a stub, `module.exports =
+//! require("./dist")`), depends on every source file of that package
+//! (`ecma_resolve.rs`). Resolution runs on every build and is never cached,
+//! so a renamed or added `package.json` takes effect at once.
 //!
 //! Known blind spots: name-based reference matching (a local variable that
 //! shadows an import still counts as a use, which only widens), dynamic
-//! imports with computed specifiers, tsconfig `paths` and package
-//! self-imports, and dynamically generated pytest plugin declarations.
+//! imports with computed specifiers, tsconfig `paths` and `#` imports, a
+//! workspace package installed under another name (`"x": "npm:@acme/y"`, `link:`), and
+//! dynamically generated pytest plugin declarations.
 
 mod cache;
 pub mod coverage;
@@ -62,6 +69,7 @@ mod ecma;
 mod ecma_classes; // bead yonk-gcah
 mod ecma_config;
 mod ecma_glob;
+mod ecma_resolve; // bead yonk-z9wn5.6
 mod explain;
 #[cfg(test)]
 mod fingerprint; // bead yonk-uftk: unit tests only; build.rs includes the file
@@ -396,6 +404,8 @@ pub(crate) struct Repo {
     /// Vitest/Jest configs read per directory, for plain files a config's
     /// globs name (`ecma::Ecma::config_test`).
     ecma_configs: ecma::ConfigCache,
+    /// The `package.json` packages of the repo, for imports by name.
+    ecma_packages: ecma_resolve::Packages,
     /// Plugin files named by `-p` in the pytest configs of each directory.
     pytest_configs: Mutex<HashMap<String, Arc<[String]>>>,
     /// Autoloaded by pytest across directory boundaries.
@@ -514,6 +524,7 @@ pub struct TestMap {
     files: Vec<FileRec>,
     index: HashMap<String, u32>,
     graph: graph::Graph,
+    ecma_packages: ecma_resolve::Packages,
     /// Plugins loaded through `-p` or `pytest11`.
     config_plugins: BTreeSet<u32>,
 }
@@ -524,7 +535,8 @@ impl TestMap {
     /// is updated; a missing, stale or corrupt cache is ignored and failing to
     /// write it is not an error.
     pub fn build(root: &Path, cache: Option<&Path>) -> io::Result<TestMap> {
-        let (paths, go_modules, cargo_crates, entry_points) = walk(root)?;
+        let (paths, go_modules, cargo_crates, entry_points, manifests) = walk(root)?;
+        let ecma_packages = ecma_resolve::Packages::new(root, manifests, &paths);
         let mut repo = Repo {
             root: root.to_path_buf(),
             files: paths.iter().map(|(p, _)| p.clone()).collect(),
@@ -534,6 +546,7 @@ impl TestMap {
             rust_mod_paths: HashMap::new(),
             rust_mod_parents: HashMap::new(),
             ecma_configs: Default::default(),
+            ecma_packages,
             pytest_configs: Default::default(),
             pytest_entry_points: Default::default(),
         };
@@ -568,6 +581,11 @@ impl TestMap {
         }
         repo.java_roots = langpacks::java_roots(&files);
         (repo.rust_mod_paths, repo.rust_mod_parents) = langpacks::rust_mod_paths(&files, &repo);
+        let indexed = &repo.files;
+        repo.ecma_packages
+            .mark_stubs(&files, &|c| indexed.contains(c));
+        // After the cache is written: this depends on more than a file's bytes.
+        ecma_resolve::widen(&mut files, &repo);
         let graph = graph::Graph::build(&files, &repo);
         let index: HashMap<String, u32> = files
             .iter()
@@ -590,6 +608,7 @@ impl TestMap {
             files,
             index,
             graph,
+            ecma_packages: repo.ecma_packages,
             config_plugins,
         })
     }
@@ -1106,7 +1125,8 @@ fn normalize_path(path: &str) -> String {
 }
 
 /// Every supported source file under `root` (sorted, repo-relative), and the
-/// `go.mod` modules, `Cargo.toml` crates and pytest entry points found on the way.
+/// `go.mod` modules, `Cargo.toml` crates, pytest entry points and named
+/// `package.json` packages found on the way.
 #[allow(clippy::type_complexity)]
 fn walk(
     root: &Path,
@@ -1115,11 +1135,13 @@ fn walk(
     Vec<(String, String)>,
     Vec<(String, String)>,
     Vec<(String, String)>,
+    Vec<ecma_resolve::Manifest>,
 )> {
     let mut files = Vec::new();
     let mut go_modules = Vec::new();
     let mut cargo_crates = Vec::new();
     let mut entry_points = Vec::new();
+    let mut manifests = Vec::new();
     let mut stack = vec![(root.to_path_buf(), String::new())];
     while let Some((dir, rel)) = stack.pop() {
         let entries = match std::fs::read_dir(&dir) {
@@ -1153,7 +1175,12 @@ fn walk(
                         }
                     }
                 }
-                if name == "go.mod" {
+                if name == "package.json" {
+                    manifests.extend(
+                        read_small_file(&entry.path())
+                            .and_then(|text| ecma_resolve::Manifest::parse(&text, &rel)),
+                    );
+                } else if name == "go.mod" {
                     if let Some(module) = go_module(&entry.path()) {
                         go_modules.push((module, rel.clone()));
                     }
@@ -1172,7 +1199,7 @@ fn walk(
     files.sort_by(|a, b| a.0.cmp(&b.0));
     go_modules.sort();
     cargo_crates.sort();
-    Ok((files, go_modules, cargo_crates, entry_points))
+    Ok((files, go_modules, cargo_crates, entry_points, manifests))
 }
 
 /// The module path a `go.mod` declares.

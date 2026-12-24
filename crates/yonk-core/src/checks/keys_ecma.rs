@@ -59,7 +59,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
         if !uses_ts(d.lang) || d.src[BASE] == d.src[MERGED] || !d.src[BASE].contains("const") {
             continue;
         }
-        let objects = |v: usize| Some(const_objects(d.trees[v].as_deref()?, d.src[v]));
+        let objects = |v: usize| Some(const_objects(&*d.tree(v)?, d.src[v]));
         let (Some(base), Some(merged)) = (objects(BASE), objects(MERGED)) else {
             continue;
         };
@@ -258,14 +258,14 @@ impl Target<'_, '_> {
     /// may do more with the object than read it.
     fn uses(&self, v: usize) -> Option<Vec<usize>> {
         let home = self.files.get(self.home)?;
-        let exported = exports(home.trees[MERGED].as_deref()?, home.src[MERGED], self.name);
+        let exported = exports(&*home.tree(MERGED)?, home.src[MERGED], self.name);
         let mut out = Vec::with_capacity(self.files.len());
         for (i, f) in self.files.iter().enumerate() {
             if !uses_ts(f.lang) || !f.src[v].contains(self.name) {
                 out.push(0);
                 continue;
             }
-            let (tree, src) = (f.trees[v].as_deref()?, f.src[v]);
+            let (tree, src) = (&*f.tree(v)?, f.src[v]);
             let locals = if i == self.home {
                 HashMap::from([(self.name, true)])
             } else {

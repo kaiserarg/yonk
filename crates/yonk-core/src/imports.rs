@@ -292,29 +292,30 @@ pub fn merge_imports(
             )
             .chain(result.go_unsure(syn, side))
             .collect();
-        if !dropped.is_empty() && still_used(syn, &dropped, side, files[0], file) {
+        if !dropped.is_empty() && still_used(syn, &dropped, [&b, side], [files[0], file]) {
             return None;
         }
     }
     Some(out)
 }
 
-/// Whether any of `names` occurs as an identifier in a line that `file` has
-/// more often than `base` (a line its side added, counted as a multiset so a
-/// copied line counts too), outside the block's own import statements.
+/// Whether any of `names` occurs as an identifier in a line that the side has
+/// more often than base (a line it added, counted as a multiset so a copied
+/// line counts too). `blocks` and `files` are base's and the side's. Each file
+/// is read without its block's import statements (see [`code_lines`]), so a
+/// code line that reads like a line of an import counts.
 /// Strings and comments count as uses: a doubt falls back.
-fn still_used(syn: Syntax, names: &[&str], block: &Block, base: &str, file: &str) -> bool {
-    let own: HashSet<&str> = block.stmts.iter().flat_map(|s| s.text.lines()).collect();
+fn still_used(syn: Syntax, names: &[&str], blocks: [&Block; 2], files: [&str; 2]) -> bool {
     let mut seen: HashMap<&str, usize> = HashMap::new();
-    for line in base.lines() {
+    for line in code_lines(files[0], blocks[0]) {
         *seen.entry(line).or_insert(0) += 1;
     }
-    file.lines().any(|line| {
+    code_lines(files[1], blocks[1]).into_iter().any(|line| {
         if let Some(n) = seen.get_mut(line).filter(|n| **n > 0) {
             *n -= 1;
             return false;
         }
-        !own.contains(line) && names.iter().any(|n| uses(syn, line, n))
+        names.iter().any(|n| uses(syn, line, n))
     })
 }
 

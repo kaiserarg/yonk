@@ -1,7 +1,9 @@
 //! TypeScript / JavaScript: Vitest and Jest test discovery, ES module and
-//! CommonJS imports, relative specifier resolution.
+//! CommonJS imports, relative specifier resolution (`ecma_resolve.rs` resolves
+//! the names of workspace packages).
 
 use super::ecma_config::{self, ConfigRef, Rules};
+use super::ecma_resolve::Packages;
 use super::scan::{unquote, Import, ImportScan, ANY_MEMBER};
 use super::{Framework, LangSupport, Repo, TestMap, MAX_FILE_BYTES};
 use crate::parse::{field_text, named_children, text};
@@ -13,19 +15,13 @@ use tree_sitter::Node;
 pub(super) struct Ecma;
 
 /// Extensions tried, in order, for an extensionless relative specifier.
-const EXTS: &[&str] = &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
+pub(super) const EXTS: &[&str] = &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
 
 impl LangSupport for Ecma {
     /// Vitest's and Jest's default patterns: `*.test.*`, `*.spec.*`, and
     /// anything under `__tests__/`.
     fn is_test(&self, path: &str) -> bool {
-        let file = path.rsplit('/').next().unwrap_or(path);
-        let parts: Vec<&str> = file.split('.').collect();
-        let has_marker = parts.len() >= 3
-            && parts[1..parts.len() - 1]
-                .iter()
-                .any(|p| *p == "test" || *p == "spec");
-        has_marker || parent(path).split('/').any(|d| d == "__tests__")
+        has_test_marker(path) || parent(path).split('/').any(|d| d == "__tests__")
     }
 
     /// Vitest typecheck files (`*.test-d.ts`, its default typecheck
@@ -115,19 +111,48 @@ impl LangSupport for Ecma {
     }
 
     fn resolve(&self, spec: &str, from: &str, repo: &Repo) -> Vec<String> {
-        resolve_relative(spec, from, |c| repo.has_file(c))
-            .into_iter()
-            .collect()
+        resolve(spec, from, &repo.ecma_packages, &|c| repo.has_file(c))
     }
 }
 
-fn resolve_relative(spec: &str, from: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
-    if !(spec.starts_with("./") || spec.starts_with("../") || spec == "." || spec == "..") {
-        // Bare specifiers are packages (tsconfig `paths` are a follow-up).
-        return None;
+/// Whether the file name of `path` is `*.test.*` or `*.spec.*`.
+pub(super) fn has_test_marker(path: &str) -> bool {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    let parts: Vec<&str> = file.split('.').collect();
+    parts.len() >= 3
+        && parts[1..parts.len() - 1]
+            .iter()
+            .any(|p| *p == "test" || *p == "spec")
+}
+
+/// The files `spec`, written in `from`, names: a relative path, or a package
+/// of this repo by its name.
+fn resolve(
+    spec: &str,
+    from: &str,
+    packages: &Packages,
+    exists: &dyn Fn(&str) -> bool,
+) -> Vec<String> {
+    if is_relative(spec) {
+        resolve_relative(spec, from, exists).into_iter().collect()
+    } else {
+        packages.resolve(spec, exists)
     }
+}
+
+pub(super) fn is_relative(spec: &str) -> bool {
+    spec.starts_with("./") || spec.starts_with("../") || spec == "." || spec == ".."
+}
+
+fn resolve_relative(spec: &str, from: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
     let base = normalize(&join(parent(from), spec))?;
-    let mut candidates: Vec<String> = vec![base.clone()];
+    candidates(&base).into_iter().find(|c| exists(c))
+}
+
+/// The files a module path `base` (repo-relative, normalized) may stand for,
+/// in the order they are tried.
+pub(super) fn candidates(base: &str) -> Vec<String> {
+    let mut candidates: Vec<String> = vec![base.to_string()];
     // TypeScript ESM imports name the emitted `.js` file.
     for (js, ts) in [
         (".js", ".ts"),
@@ -143,8 +168,8 @@ fn resolve_relative(spec: &str, from: &str, exists: impl Fn(&str) -> bool) -> Op
         }
     }
     candidates.extend(EXTS.iter().map(|e| format!("{base}.{e}")));
-    candidates.extend(EXTS.iter().map(|e| join(&base, &format!("index.{e}"))));
-    candidates.into_iter().find(|c| exists(c))
+    candidates.extend(EXTS.iter().map(|e| join(base, &format!("index.{e}"))));
+    candidates
 }
 
 pub(super) fn supports(lang: Language) -> bool {
@@ -223,11 +248,11 @@ impl TestMap {
                         out.push(self.graph.module(id));
                     }
                     Import::ReExportAll { spec } => {
-                        if let Some(target) =
-                            resolve_relative(spec, &f.path, |c| self.index.contains_key(c))
-                                .and_then(|path| self.index.get(&path))
-                        {
-                            barrels.entry(*target).or_default().push(id);
+                        let exists = |c: &str| self.index.contains_key(c);
+                        for path in resolve(spec, &f.path, &self.ecma_packages, &exists) {
+                            if let Some(&target) = self.index.get(&path) {
+                                barrels.entry(target).or_default().push(id);
+                            }
                         }
                     }
                     _ => {}
