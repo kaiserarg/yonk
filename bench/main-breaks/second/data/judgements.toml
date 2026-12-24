@@ -8,7 +8,7 @@ index = 0
 kind = "broken-reference"
 symbol = "values"
 verdict = "wrong"
-reason = "values is a key of the test file's own type; what was deleted is a member of an interface in a chart's story"
+reason = "values is a key of an object type nested in the test file's own type; what was deleted is a member of an interface in a chart's story"
 
 [[finding]]
 repo = "langfuse/langfuse"

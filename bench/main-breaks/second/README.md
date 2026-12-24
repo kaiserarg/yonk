@@ -284,9 +284,12 @@ out.
 
 langfuse [`2ba080996`](https://github.com/langfuse/langfuse/commit/2ba080996b359a2c0aae98bde334b5c8c3e2f1e6),
 `values`. Main deleted a story file with an interface that has a member `values`. The
-branch added a test that reads `values` from a type of its own. Yonk knows the members of
-an interface but not the keys of a `type X = { … }`, so to it nothing in the merge
-defines `values`. With `interface Attr` in the test there is no finding.
+branch added a test that reads `values` from a type of its own. Yonk counts the keys of
+a `type X = { … }` or an `interface X { … }` as definitions only at the top level, and
+only if each has a line of its own. It misses all keys of a type with two of them on one
+line, and every key of an object type nested in another key's type, however that is laid
+out. So to it nothing in the merge defines `values`. This merge is the nested case: the
+key is in one arm of a union.
 
 ```ts
 // chart.tsx, base and theirs; ours has only `export {};`
@@ -295,10 +298,24 @@ interface Series {
 }
 
 // replay.test.ts, added by theirs
+type Attr = {
+  value: string | { kind: "array"; values: number[] };
+};
+
+export const f = (a: Attr) => (typeof a.value === "string" ? [] : a.value.values);
+```
+
+A type written on one line gives the same finding, with the same `chart.tsx`:
+
+```ts
+// replay.test.ts, added by theirs
 type Attr = { values: number[] };
 
 export const f = (a: Attr) => a.values;
 ```
+
+So does `interface Attr { values: number[] }` on one line. With `values` on its own line
+at the top level of either, there is no finding.
 
 ### `broken-reference`: a lost embedded type in a Go file turns off the filter for locals
 
