@@ -159,6 +159,23 @@
 //! files of `tests/` share. A file with a syntax error in any version is left
 //! out.
 //!
+//! # Python base constructors
+//!
+//! `super().__init__(..)`, and `Base.__init__(self, ..)` with the one base
+//! the class names, written in the `__init__` of a top-level class, run the
+//! first `__init__` up the chain of bases ([`py_super_target`]). They are
+//! matched to that class (by file and name), not just to a name, so the base
+//! may be in the same file or imported by name from another one of the merge.
+//!
+//! The whole chain must be plain, up to a class without a base, `object`,
+//! `Exception` or `abc.ABC`: one base per class, no metaclass, decorator,
+//! type parameter, `__new__` or `__init_subclass__`, and nothing that may
+//! rebind a class or its `__init__`. A signature with `*args` or `**kwargs`
+//! is unknown. Not judged: a call with a keyword or splat argument, one in a
+//! `try` or `with` (the `TypeError` may be caught), and one in a class that a
+//! class of the merge with several bases descends from, as `super()` may
+//! then reach another class.
+//!
 //! # Cost
 //!
 //! Base, ours and theirs are walked once each, on the trees the checks
@@ -295,6 +312,7 @@ pub(super) fn arity_mismatches(
 ) {
     java_mismatches(files, out);
     rust_mismatches(files, out);
+    python_super_mismatches(files, out);
     // Go packages in the merge, per version, so `pkg.F(..)` reaches `F`.
     let packages = [BASE, OURS, THEIRS, MERGED].map(|v| GoPackages {
         dirs: go_packages(files, v),
@@ -2515,6 +2533,549 @@ pub(crate) fn py_param_list(params: Node) -> Vec<Param> {
         });
     }
     out
+}
+
+// --------------------------------------------- Python base constructors
+
+/// A class of the merge: the index of its file, and its name.
+type PyClassId<'a> = (usize, &'a str);
+
+/// The class whose `__init__` a class inherits.
+#[derive(Debug, Clone)]
+struct PySuperTarget<'a> {
+    id: PyClassId<'a>,
+    /// The inheriting class, and those between it and the target.
+    through: Vec<&'a str>,
+}
+
+/// A call of an inherited `__init__` in the `__init__` of `class`.
+#[derive(Debug)]
+struct PySuperCall<'a> {
+    class: PyClassId<'a>,
+    target: PySuperTarget<'a>,
+    /// Its arguments, without `self`.
+    args: usize,
+}
+
+/// A constructor whose signature exactly one side changed.
+#[derive(Debug, Clone, Copy)]
+struct PyInitChange {
+    side: MergeSide,
+    old: Sig,
+    new: Sig,
+}
+
+/// [`arity_mismatches`] for the calls a Python class makes to the `__init__`
+/// it inherits.
+fn python_super_mismatches(files: &[FileAnalysis], out: &mut Vec<Finding>) {
+    let files: Vec<&FileAnalysis> = files
+        .iter()
+        .filter(|f| f.lang == Language::Python)
+        .collect();
+    let versions = [BASE, OURS, THEIRS, MERGED];
+    if files
+        .iter()
+        .any(|f| versions.iter().any(|&v| !f.tree_ok(v)))
+    {
+        return; // A version can't be read: report nothing.
+    }
+    let mut changed: BTreeMap<PyClassId, PyInitChange> = BTreeMap::new();
+    for (i, f) in files.iter().enumerate() {
+        if let Some(inits) = py_changed_inits(f) {
+            changed.extend(inits.into_iter().map(|(name, c)| ((i, name), c)));
+        }
+    }
+    if changed.is_empty() {
+        return;
+    }
+    let calls = versions.map(|v| py_super_calls(&files, v, &changed));
+    let [Some(base), Some(ours), Some(theirs), Some(merged)] = calls else {
+        return;
+    };
+
+    // Every existing call must fit the signature its author saw.
+    for (calls, side) in [
+        (&base, None),
+        (&ours, Some(MergeSide::Ours)),
+        (&theirs, Some(MergeSide::Theirs)),
+    ] {
+        for call in calls {
+            let misfit = changed.get(&call.target.id).is_some_and(|c| {
+                let sig = if side == Some(c.side) { c.new } else { c.old };
+                !sig.accepts(call.args)
+            });
+            if misfit {
+                changed.remove(&call.target.id);
+            }
+        }
+    }
+
+    // (calling file, target) -> its stale calls.
+    let mut stale: BTreeMap<(usize, PyClassId), usize> = BTreeMap::new();
+    let mut heirs = None; // Read for the first stale call only.
+    for call in &merged {
+        let Some(c) = changed.get(&call.target.id) else {
+            continue;
+        };
+        if !c.old.accepts(call.args) || c.new.accepts(call.args) {
+            continue;
+        }
+        let caller = match c.side {
+            MergeSide::Ours => &theirs,
+            MergeSide::Theirs => &ours,
+        };
+        if !caller
+            .iter()
+            .any(|y| y.class == call.class && y.target.id == call.target.id && y.args == call.args)
+        {
+            continue;
+        }
+        let Some(heirs) = heirs.get_or_insert_with(|| py_heirs(&files, MERGED)) else {
+            return;
+        };
+        if !py_in_diamond(heirs, &call.target.through) {
+            *stale.entry((call.class.0, call.target.id)).or_default() += 1;
+        }
+    }
+    for ((file, target), n) in stale {
+        let (Some(f), Some(c)) = (files.get(file), changed.get(&target)) else {
+            continue;
+        };
+        let symbol = format!("{}.__init__", target.1);
+        out.push(Finding {
+            path: f.path.map(str::to_string),
+            kind: FindingKind::ArityMismatch,
+            side: Some(c.side),
+            message: format!(
+                "{} changed `{symbol}` to take {}, but {} added {n} call{} with {} that the \
+                 merge kept",
+                c.side.name(),
+                c.new.describe("argument"),
+                c.side.other().name(),
+                plural(n),
+                c.old.describe("argument"),
+            ),
+            symbol,
+        });
+    }
+}
+
+/// The top-level classes of `f` whose `__init__` exactly one side changed to
+/// take other argument counts, which the merge kept.
+fn py_changed_inits<'a>(f: &FileAnalysis<'a>) -> Option<Vec<(&'a str, PyInitChange)>> {
+    let [base, ours, theirs, _] = f.src;
+    if (ours == base && theirs == base) || !base.contains("__init__") {
+        return None;
+    }
+    let old = py_inits(f, BASE)?;
+    let (ours, theirs) = (py_inits(f, OURS)?, py_inits(f, THEIRS)?);
+    let merged = py_inits(f, MERGED)?;
+    let changes = old.into_iter().filter_map(|(name, old)| {
+        let old = old?;
+        let (o, t) = ((*ours.get(name)?)?, (*theirs.get(name)?)?);
+        let (side, new) = match (o != old, t != old) {
+            (true, false) => (MergeSide::Ours, o),
+            (false, true) => (MergeSide::Theirs, t),
+            _ => return None,
+        };
+        (*merged.get(name)? == Some(new)).then_some((name, PyInitChange { side, old, new }))
+    });
+    Some(changes.collect())
+}
+
+/// What the `__init__` of each undecorated top-level class of version `v`
+/// takes; `None` for a class without a plain one, or defined twice.
+fn py_inits<'a>(f: &FileAnalysis<'a>, v: usize) -> Option<HashMap<&'a str, Option<Sig>>> {
+    let tree = f.tree(v)?;
+    let src = f.src[v];
+    let root = tree.root_node();
+    let mut out = HashMap::new();
+    let mut c = root.walk();
+    for class in root.named_children(&mut c) {
+        if class.kind() != "class_definition" {
+            continue;
+        }
+        let name = text(class.child_by_field_name("name")?, src)?;
+        let sig = py_plain_class(class, src).flatten().and_then(py_init_sig);
+        out.entry(name).and_modify(|s| *s = None).or_insert(sig);
+    }
+    Some(out)
+}
+
+/// The arguments the `__init__` at `init` takes after `self`; `None` with
+/// `*args` or `**kwargs`, which may be passed on or checked by hand.
+fn py_init_sig(init: Node) -> Option<Sig> {
+    let params = init.child_by_field_name("parameters")?;
+    let open = py_param_list(params).iter().any(|p| {
+        matches!(
+            p.role,
+            ParamRole::Variadic | ParamRole::KeywordSplat | ParamRole::Unknown
+        )
+    });
+    let sig = py_params(params, true);
+    (!open && sig != Sig::Unknown).then_some(sig)
+}
+
+/// The class whose `__init__` the class `class` of `file` inherits in version
+/// `v`: the first one above it that defines its own. The chain is followed to
+/// its root, as a base out of sight there may bring a metaclass. `None` when
+/// anything is unclear.
+fn py_super_target<'a>(
+    files: &[&FileAnalysis<'a>],
+    v: usize,
+    class: PyClassId<'a>,
+) -> Option<PySuperTarget<'a>> {
+    let mut seen: Vec<PyClassId> = Vec::new();
+    let mut through = vec![class.1];
+    let mut target = None;
+    let mut next = Some(class);
+    while let Some(id) = next {
+        if seen.contains(&id) {
+            return None; // A cycle.
+        }
+        let (file, name) = id;
+        let f = files.get(file)?;
+        let src = f.src[v];
+        let tree = f.tree(v)?;
+        let root = tree.root_node();
+        // Bound by this class alone, and its `__init__` not replaced.
+        if !py_class_imports(root, name, src)?.is_empty()
+            || py_definitions(&tree, name, src) != 1
+            || py_may_patch_init(&tree, src)
+        {
+            return None;
+        }
+        let PyTopLevel::Class(node) = py_top_level(root, name, src) else {
+            return None;
+        };
+        if node.child_by_field_name("type_parameters").is_some()
+            || mentions(text(node, src)?, "__init_subclass__")
+        {
+            return None;
+        }
+        let own = py_plain_class(node, src)?.is_some();
+        if !seen.is_empty() && target.is_none() {
+            if own {
+                target = Some(id);
+            } else {
+                through.push(name);
+            }
+        }
+        seen.push(id);
+        next = py_single_base(files, v, file, &tree, node)?;
+    }
+    target.map(|id| PySuperTarget { id, through })
+}
+
+/// The one base of `class`, a class of the merge; `Some(None)` when it has
+/// none, or one that ends the chain and changes nothing (`object`,
+/// `Exception`, `abc.ABC`). `None` for any other base, or several.
+fn py_single_base<'a>(
+    files: &[&FileAnalysis<'a>],
+    v: usize,
+    file: usize,
+    tree: &Tree,
+    class: Node,
+) -> Option<Option<PyClassId<'a>>> {
+    let f = files.get(file)?;
+    let src = f.src[v];
+    let root = tree.root_node();
+    let Some(list) = class.child_by_field_name("superclasses") else {
+        return Some(None);
+    };
+    let bases = only_named_children(list)?;
+    let base = match bases.as_slice() {
+        [] => return Some(None),
+        [base] => *base,
+        _ => return None,
+    };
+    let name = text(base, src)?;
+    if base.kind() == "attribute" {
+        let abc =
+            name == "abc.ABC" && py_import_binding(root, "abc", src).as_deref() == Some("abc");
+        return abc.then_some(None);
+    }
+    if base.kind() != "identifier" {
+        return None; // `metaclass=M`, `*bases`, `Generic[T]`.
+    }
+    let imports = py_class_imports(root, name, src)?;
+    let module = match imports.as_slice() {
+        [] => {
+            return match py_top_level(root, name, src) {
+                PyTopLevel::Class(_) => Some(Some((file, name))),
+                PyTopLevel::Unbound
+                    if matches!(name, "object" | "Exception")
+                        && py_definitions(tree, name, src) == 0 =>
+                {
+                    Some(None)
+                }
+                _ => None,
+            }
+        }
+        [module] => *module,
+        _ => return None,
+    };
+    let top_level = module.parent()?.parent()?.kind() == "module";
+    if !top_level || py_definitions(tree, name, src) != 0 {
+        return None;
+    }
+    if py_import_binding(root, name, src).as_deref() == Some("abc.ABC") {
+        return Some(None);
+    }
+    let paths = py_module_paths(module, f.path?, src)?;
+    let mut homes = files.iter().enumerate().filter(|(_, h)| {
+        !h.src[v].is_empty() && h.path.is_some_and(|p| paths.iter().any(|c| c == p))
+    });
+    match (homes.next(), homes.next()) {
+        (Some((home, _)), None) => Some(Some((home, name))),
+        _ => None,
+    }
+}
+
+/// How many classes and functions, at any depth, are called `name`.
+fn py_definitions(tree: &Tree, name: &str, src: &str) -> usize {
+    let mut n = 0;
+    walk(tree, |node| {
+        let defines = matches!(node.kind(), "class_definition" | "function_definition")
+            && node
+                .child_by_field_name("name")
+                .and_then(|id| text(id, src))
+                == Some(name);
+        n += usize::from(defines);
+    });
+    n
+}
+
+/// Whether the file may replace the `__init__` of a class from outside it:
+/// it names `setattr`, or uses `x.__init__` other than by calling it.
+fn py_may_patch_init(tree: &Tree, src: &str) -> bool {
+    if mentions(src, "setattr") {
+        return true;
+    }
+    let mut patches = false;
+    walk(tree, |n| {
+        patches |= n.kind() == "attribute"
+            && n.child_by_field_name("attribute")
+                .and_then(|a| text(a, src))
+                == Some("__init__")
+            && !n
+                .parent()
+                .is_some_and(|p| p.kind() == "call" && is_field(p, "function", n));
+    });
+    patches
+}
+
+/// The calls in version `v` that run an inherited `__init__` of `changed`.
+/// `None` if a file can't be read.
+fn py_super_calls<'a>(
+    files: &[&FileAnalysis<'a>],
+    v: usize,
+    changed: &BTreeMap<PyClassId<'a>, PyInitChange>,
+) -> Option<Vec<PySuperCall<'a>>> {
+    let mut out = Vec::new();
+    for (file, f) in files.iter().enumerate() {
+        let src = f.src[v];
+        if !src.contains(".__init__(") {
+            continue;
+        }
+        let tree = f.tree(v)?;
+        let root = tree.root_node();
+        // (class, `super` or the base, arguments, start byte)
+        let mut found: Vec<(&str, &str, usize, usize)> = Vec::new();
+        walk(&tree, |n| {
+            if let Some((class, through, args)) = py_super_call(n, src) {
+                found.push((class, through, args, n.start_byte()));
+            }
+        });
+        if found.is_empty() {
+            continue;
+        }
+        let builtin = matches!(py_top_level(root, "super", src), PyTopLevel::Unbound)
+            && py_class_imports(root, "super", src).is_some_and(|m| m.is_empty())
+            && py_definitions(&tree, "super", src) == 0;
+        let names: HashSet<&str> = found.iter().map(|c| c.1).collect();
+        let hidden = shadows(Family::Python, &tree, src, &names);
+        let mut targets: HashMap<&str, Option<PySuperTarget>> = HashMap::new();
+        for (class, through, args, at) in found {
+            if (through == "super" && !builtin) || hidden.get(through).is_some_and(|s| s.hides(at))
+            {
+                continue;
+            }
+            let class = (file, class);
+            let target = targets
+                .entry(class.1)
+                .or_insert_with(|| py_super_target(files, v, class));
+            if let Some(target) = target.as_ref().filter(|t| changed.contains_key(&t.id)) {
+                out.push(PySuperCall {
+                    class,
+                    target: target.clone(),
+                    args,
+                });
+            }
+        }
+    }
+    Some(out)
+}
+
+/// The call at `node` if it is `super().__init__(..)` or `Base.__init__(self,
+/// ..)` in the `__init__` of a top-level class whose one base is `Base`: that
+/// class, `super` or `Base`, and the number of arguments after `self`.
+fn py_super_call<'a>(node: Node, src: &'a str) -> Option<(&'a str, &'a str, usize)> {
+    if node.kind() != "call" {
+        return None;
+    }
+    let func = node
+        .child_by_field_name("function")
+        .filter(|f| f.kind() == "attribute")?;
+    if text(func.child_by_field_name("attribute")?, src)? != "__init__" {
+        return None;
+    }
+    let args = py_plain_args(node.child_by_field_name("arguments")?)?;
+
+    // The `__init__` around it, and its class.
+    let mut child = node;
+    let init = loop {
+        let parent = child.parent()?;
+        match parent.kind() {
+            "function_definition" => break parent,
+            // Another scope, or the `TypeError` may be caught.
+            "lambda"
+            | "class_definition"
+            | "list_comprehension"
+            | "set_comprehension"
+            | "dictionary_comprehension"
+            | "generator_expression"
+            | "try_statement"
+            | "with_statement" => return None,
+            _ => child = parent,
+        }
+    };
+    if !is_field(init, "body", child) || text(init.child_by_field_name("name")?, src)? != "__init__"
+    {
+        return None;
+    }
+    // A decorated one is not directly in the block.
+    let class = init.parent().filter(|b| b.kind() == "block")?.parent()?;
+    if class.kind() != "class_definition" || class.parent()?.kind() != "module" {
+        return None;
+    }
+    let name = text(class.child_by_field_name("name")?, src)?;
+
+    let object = func.child_by_field_name("object")?;
+    match object.kind() {
+        "call" => {
+            let callee = object.child_by_field_name("function")?;
+            let through = text(callee, src).filter(|&t| t == "super")?;
+            let bare = py_plain_args(object.child_by_field_name("arguments")?)?.is_empty();
+            bare.then_some((name, through, args.len()))
+        }
+        "identifier" => {
+            let through = text(object, src)?;
+            let bases = only_named_children(class.child_by_field_name("superclasses")?)?;
+            let [base] = bases.as_slice() else {
+                return None;
+            };
+            let params = py_param_list(init.child_by_field_name("parameters")?);
+            let this = params.first().map(|p| p.node)?;
+            let this = match this.kind() {
+                "identifier" => this,
+                "typed_parameter" => this.named_child(0)?,
+                _ => return None,
+            };
+            let (first, rest) = args.split_first()?;
+            let bound = first.kind() == "identifier" && text(*first, src) == text(this, src);
+            (bound && text(*base, src) == Some(through)).then_some((name, through, rest.len()))
+        }
+        _ => None,
+    }
+}
+
+/// The arguments of a call, if all are plain positional ones.
+fn py_plain_args(args: Node) -> Option<Vec<Node>> {
+    match args.kind() {
+        "generator_expression" => Some(vec![args]),
+        "argument_list" => only_named_children(args).filter(|list| {
+            !list.iter().any(|a| {
+                matches!(
+                    a.kind(),
+                    "keyword_argument" | "list_splat" | "dictionary_splat"
+                )
+            })
+        }),
+        _ => None,
+    }
+}
+
+/// A class, or an import under another name, as [`py_in_diamond`] reads it.
+#[derive(Debug)]
+struct PyHeir<'a> {
+    name: &'a str,
+    /// Every word in its list of bases.
+    bases: Vec<&'a str>,
+    several: bool,
+}
+
+/// Every class with a base in version `v`; `None` if a file can't be read.
+fn py_heirs<'a>(files: &[&FileAnalysis<'a>], v: usize) -> Option<Vec<PyHeir<'a>>> {
+    let mut out = Vec::new();
+    for f in files {
+        let src = f.src[v];
+        let tree = f.tree(v)?;
+        walk(&tree, |n| {
+            let (name, bases) = match n.kind() {
+                "class_definition" => ("name", "superclasses"),
+                "aliased_import" => ("alias", "name"),
+                _ => return,
+            };
+            let (Some(name), Some(bases)) =
+                (n.child_by_field_name(name), n.child_by_field_name(bases))
+            else {
+                return;
+            };
+            let (Some(name), Some(words)) = (text(name, src), text(bases, src)) else {
+                return;
+            };
+            let mut c = bases.walk();
+            let mut several = false;
+            if n.kind() == "class_definition" {
+                let count = bases
+                    .named_children(&mut c)
+                    .filter(|b| !matches!(b.kind(), "comment" | "keyword_argument"))
+                    .map(|b| if b.kind() == "list_splat" { 2 } else { 1 })
+                    .sum::<usize>();
+                several = count > 1;
+            }
+            out.push(PyHeir {
+                name,
+                bases: words
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .filter(|w| !w.is_empty())
+                    .collect(),
+                several,
+            });
+        });
+    }
+    Some(out)
+}
+
+/// Whether a class with several bases descends from one of `classes`, by
+/// name: `super()` in that one may then reach a class beside its own base.
+fn py_in_diamond(heirs: &[PyHeir], classes: &[&str]) -> bool {
+    let mut family: HashSet<&str> = classes.iter().copied().collect();
+    loop {
+        let before = family.len();
+        for h in heirs {
+            if h.bases.iter().any(|b| family.contains(b)) {
+                if h.several {
+                    return true;
+                }
+                family.insert(h.name);
+            }
+        }
+        if family.len() == before {
+            return false;
+        }
+    }
 }
 
 // ------------------------------------------------------------------- Go
