@@ -24,6 +24,7 @@
 //!   Exit codes: 0 done, 2 error, 3 PRs are held because main is broken.
 //! - `yonk queue status` and `yonk queue dequeue --pr N`. `status --pr N` says
 //!   why the PR was ejected: the failing tests, the end of the log, the clash.
+//!   `status --mine` says what became of the PRs this agent queued ([`mine`]).
 //! - `yonk queue wait --pr N` ends when the PR has landed or was ejected.
 //!
 //! With `--remote origin` the queue ref, main and PR heads are fetched from
@@ -49,6 +50,7 @@ use yonk_core::queue::git::{self, Check, Git, GitBackend, QuickBackend};
 use yonk_core::queue::{state, Error};
 
 pub mod env;
+pub mod mine;
 pub mod wait;
 
 /// `yonk queue run` stopped with PRs held because main fails its own tests.
@@ -96,6 +98,14 @@ pub enum QueueCmd {
         /// some: don't print secrets in tests.
         #[arg(long, value_name = "N")]
         pr: Option<u64>,
+        /// Show what became of the PRs this agent queued from this clone:
+        /// landed and as which commit, sent back and why, or still queued. A PR
+        /// that left the queue is shown once, then forgotten (not with
+        /// `--dry-run`, `--budget` or `--cursor`). Prints nothing if there is
+        /// none. The agent is $YONK_AGENT_ID, else $YONK_AGENT, else the
+        /// worktree's `yonk.agent` setting, else the worktree path.
+        #[arg(long, conflicts_with = "pr")]
+        mine: bool,
         /// Print JSON.
         #[arg(long)]
         json: bool,
@@ -179,6 +189,10 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                     touches: touches.clone(),
                 })
             })?;
+            // The PR is queued: a note that can't be written is no failure.
+            if let Err(e) = mine::remember(&git, pr, &head, remote, &args.main) {
+                eprintln!("yonk: warning: `yonk queue status --mine` won't show #{pr}: {e:#}");
+            }
             println!("queued #{pr} at {} ({n} touches)", short(&head));
             Ok(ExitCode::SUCCESS)
         }
@@ -195,7 +209,10 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                 Ok(ExitCode::from(1))
             }
         }
-        QueueCmd::Status { pr, json } => {
+        QueueCmd::Status { pr, mine, json } => {
+            if mine {
+                return mine::run(&git, remote, json);
+            }
             let stored = state::load(&git, remote)?;
             // Only a note: never fail `status` over it.
             let broken = stored
