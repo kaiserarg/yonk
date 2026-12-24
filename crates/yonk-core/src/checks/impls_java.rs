@@ -39,7 +39,7 @@ use std::ops::Range;
 use tree_sitter::{Node, Tree};
 
 /// Methods every class has from `Object`.
-const OBJECT_METHODS: &[&str] = &[
+pub(super) const OBJECT_METHODS: &[&str] = &[
     "equals",
     "hashCode",
     "toString",
@@ -52,7 +52,7 @@ const OBJECT_METHODS: &[&str] = &[
 ];
 
 /// Methods every enum has besides those.
-const ENUM_METHODS: &[&str] = &[
+pub(super) const ENUM_METHODS: &[&str] = &[
     "name",
     "ordinal",
     "compareTo",
@@ -511,7 +511,7 @@ impl<'a> Version<'a> {
 
 /// The source tree of the file at `path`: its directory without those of its
 /// package, or the whole directory when that doesn't end in them.
-fn source_root<'a>(path: &'a str, package: Option<&str>) -> &'a str {
+pub(super) fn source_root<'a>(path: &'a str, package: Option<&str>) -> &'a str {
     let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
     let Some(package) = package.map(|p| p.replace('.', "/")) else {
         return dir;
@@ -526,7 +526,7 @@ fn source_root<'a>(path: &'a str, package: Option<&str>) -> &'a str {
 
 /// Whether code in the source tree `from` surely sees the types of the tree
 /// `to`: the same tree, or the main tree of the module `from` tests.
-fn sees(from: &str, to: &str) -> bool {
+pub(super) fn sees(from: &str, to: &str) -> bool {
     let tests = || {
         let module = to.strip_suffix("src/main/java")?;
         let set = from
@@ -663,7 +663,7 @@ fn method<'a>(node: Node, src: &'a str) -> Option<Method<'a>> {
 }
 
 /// The simple name an import binds and its path; `None` for `a.*`.
-fn import<'a>(node: Node, src: &'a str) -> Option<(&'a str, &'a str)> {
+pub(super) fn import<'a>(node: Node, src: &'a str) -> Option<(&'a str, &'a str)> {
     if children(node).iter().any(|c| c.kind() == "asterisk") {
         return None;
     }
@@ -673,7 +673,7 @@ fn import<'a>(node: Node, src: &'a str) -> Option<(&'a str, &'a str)> {
 }
 
 /// The name in a `package` or `import` declaration.
-fn path(node: Node) -> Option<Node> {
+pub(super) fn path(node: Node) -> Option<Node> {
     children(node)
         .into_iter()
         .find(|c| matches!(c.kind(), "identifier" | "scoped_identifier"))
@@ -692,11 +692,11 @@ fn is_annotation(kind: &str) -> bool {
 }
 
 /// The children of `n` without comments, anonymous nodes included.
-fn children(n: Node) -> Vec<Node> {
+pub(super) fn children(n: Node) -> Vec<Node> {
     let mut c = n.walk();
     n.children(&mut c).filter(|n| !n.is_extra()).collect()
 }
 
-fn text<'a>(n: Node, src: &'a str) -> Option<&'a str> {
+pub(super) fn text<'a>(n: Node, src: &'a str) -> Option<&'a str> {
     src.get(n.byte_range())
 }

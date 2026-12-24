@@ -147,6 +147,7 @@ pub(crate) mod privates_ecma;
 mod py_pins;
 #[cfg(test)]
 mod tests;
+mod visibility_java;
 
 /// Files with any version larger than this are skipped, like the merge's own
 /// line-level fallback threshold.
@@ -1386,6 +1387,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     impls_rust::run(files, opaque, &mut out);
     private_mod_rust::run(files, opaque, &mut out);
     impls_java::run(files, opaque, &mut out);
+    visibility_java::run(files, opaque, &mut out);
     impls_python::run(files, opaque, &mut out);
     moved_import_ecma::run(files, opaque, &mut out);
     out.sort();
