@@ -4819,6 +4819,7 @@ fn whole_conflict(
 mod header;
 
 mod comments;
+pub(crate) use comments::COMMENT;
 mod decorators;
 mod deleted_parent; // bead yonk-89pk
 mod groups;
