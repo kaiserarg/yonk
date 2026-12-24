@@ -59,6 +59,12 @@
 //! other when both changed it (git's "distinct types"), whatever the contents.
 //! Git runs no driver on symlinks: two different targets are a `line` conflict.
 //!
+//! A submodule is followed like a file whose contents are its commit: it can be
+//! renamed, moved by a directory rename or in the way of a directory, and is a
+//! type of its own next to regular files and symlinks. Two different commits
+//! are a `line` conflict, unless the submodule is checked out and one side's
+//! commit contains the other's (and both the base's): git takes that one.
+//!
 //! Directory renames are inferred the way merge-ort infers them: when one
 //! side removes a directory and the majority of its renamed files land in one
 //! new directory, a file the other side adds (or renames) into the old
@@ -116,11 +122,25 @@ use yonk_core::provenance::Trace;
 use yonk_core::structured::changelog::with_side_order;
 use yonk_core::{EntityKind, Language, MergeOptions, MergeOutcome};
 
-use crate::gitread::{cat_blobs, commit, diff_raw, git, RawEntry, Renames};
+use crate::gitread::{cat_blobs, commit, diff_raw_with_submodules, git, RawEntry, Renames};
 use crate::merge_cmd::{self, merge_one};
 
 /// The mode of a symlink in a git tree.
 const SYMLINK: &str = "120000";
+
+/// The mode of a submodule in a git tree. Its id names a commit of another
+/// repository, never a blob to read.
+const SUBMODULE: &str = "160000";
+
+/// The variables that point git at another repository than the one asked for.
+const REPO_VARS: [&str; 6] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+];
 
 /// The line diff `git merge` (merge-ort) uses, whatever `diff.algorithm` says.
 const GIT_MERGE_DIFF: DiffAlgorithm = DiffAlgorithm::Histogram;
@@ -177,7 +197,7 @@ pub struct Report {
 
 #[derive(Debug, Default)]
 pub struct Totals {
-    /// Files changed on either side.
+    /// Files and submodules changed on either side.
     pub changed: usize,
     /// Files listed: changed on both sides, moved by a directory rename, or
     /// in the way of a directory.
@@ -200,7 +220,7 @@ pub struct FileOutcome {
     /// `entity`, `structured`, `line`, `trivial`, `delete` (modified on one
     /// side, deleted on the other), `rename` (renamed to different paths, or
     /// two files ending up at one path, also when only their modes differ, or
-    /// a symlink on one side and a regular file on the other),
+    /// two of a regular file, a symlink and a submodule on the two sides),
     /// `location` (moved by the other side's directory rename, or a file
     /// where the merge needs a directory) or `binary` (not UTF-8 with a NUL
     /// byte near the start, or an unreadable blob).
@@ -301,8 +321,8 @@ pub fn preview(repo: &Path, rev: &str, into: &str) -> Result<Report> {
     // path for a file the base lacks.
     let mut slots: BTreeMap<String, Slot> = BTreeMap::new();
     let diffs = [
-        diff_raw(repo, &base, &ours, Renames::Detect)?,
-        diff_raw(repo, &base, &theirs, Renames::Detect)?,
+        diff_raw_with_submodules(repo, &base, &ours, Renames::Detect)?,
+        diff_raw_with_submodules(repo, &base, &theirs, Renames::Detect)?,
     ];
     let mode = dir_rename_mode(repo);
     let dir_renames = if mode == DirRenames::Off {
@@ -423,11 +443,19 @@ pub fn preview(repo: &Path, rev: &str, into: &str) -> Result<Report> {
         first.is_some() && merged.all(|mode| mode == first)
     });
 
+    // Only blobs: a submodule's commit is not in this repository. A file with
+    // no modes is deleted on a side, and needs no text.
     let mut ids: Vec<&str> = slots
-        .values()
-        .filter(|s| s.changed[0] && s.changed[1])
-        .flat_map(|s| [&s.base, &s.sides[0].1, &s.sides[1].1])
-        .filter_map(|id| id.as_deref())
+        .iter()
+        .filter(|(_, s)| s.changed[0] && s.changed[1])
+        .filter_map(|(key, s)| Some((s, modes.get(key.as_str())?)))
+        .flat_map(|(s, modes)| {
+            [&s.base, &s.sides[0].1, &s.sides[1].1]
+                .into_iter()
+                .zip(modes)
+        })
+        .filter(|(_, mode)| mode.as_deref() != Some(SUBMODULE))
+        .filter_map(|(id, _)| id.as_deref())
         .collect();
     ids.sort_unstable();
     ids.dedup();
@@ -438,10 +466,11 @@ pub fn preview(repo: &Path, rev: &str, into: &str) -> Result<Report> {
     let mut links = Links::new([&base, &ours, &theirs]);
     let mut last: Vec<(&str, &str, &Slot)> = Vec::new(); // path, key, slot
     let type_conflict = |key: &str, slot: &Slot| type_conflict(slot, modes.get(key)?);
-    // Git gives the driver no base when a symlink became a file on both sides.
+    // Git gives the driver no base when a symlink or a submodule became a file
+    // on both sides.
     let driver_base = |key: &str, slot: &Slot| {
         let [(_, o), (_, t)] = &slot.sides;
-        let two_way = modes.get(key).is_some_and(both_replace_symlink)
+        let two_way = modes.get(key).is_some_and(both_replace_non_file)
             && o != t
             && slot.base != *o
             && slot.base != *t;
@@ -465,7 +494,18 @@ pub fn preview(repo: &Path, rev: &str, into: &str) -> Result<Report> {
     let mut merged: BTreeMap<&str, FileOutcome> = BTreeMap::new();
     for (path, key, slot) in last {
         let [(_, o), (_, t)] = &slot.sides;
-        let f = match type_conflict(key, slot) {
+        let conflict = type_conflict(key, slot);
+        let forwards = |modes| submodule_fast_forwards(repo, key, slot, modes);
+        let f = match conflict {
+            Some(_) if modes.get(key).is_some_and(forwards) => FileOutcome {
+                path: path.to_string(),
+                renamed_from: None,
+                outcome: "clean",
+                strategy: "trivial",
+                conflicts: 0,
+                entities: Vec::new(),
+                git_would_conflict: false,
+            },
             // Git runs no driver, so later files have no conflict to link to.
             Some(strategy) => FileOutcome {
                 path: path.to_string(),
@@ -700,28 +740,81 @@ fn merged_mode(modes: &Modes) -> Option<&str> {
     }
 }
 
-/// Whether the file is a symlink on one side and a regular file on the other.
-/// Git conflicts on that when both sides changed the file.
-fn distinct_types([_, o, t]: &Modes) -> bool {
-    matches!((o, t), (Some(o), Some(t)) if (o == SYMLINK) != (t == SYMLINK))
+/// The mode of a symlink or a submodule; `None` for a regular file, whichever
+/// its mode.
+fn non_file(mode: &str) -> Option<&str> {
+    [SYMLINK, SUBMODULE].contains(&mode).then_some(mode)
 }
 
-/// Whether both sides turned a symlink into a regular file.
-fn both_replace_symlink([b, o, t]: &Modes) -> bool {
-    let regular = |mode: &Option<String>| mode.as_ref().is_some_and(|m| m != SYMLINK);
-    b.as_deref() == Some(SYMLINK) && regular(o) && regular(t)
+/// Whether the sides have two different types of file: regular, symlink or
+/// submodule. Git conflicts on that when both sides changed the file.
+fn distinct_types([_, o, t]: &Modes) -> bool {
+    matches!((o, t), (Some(o), Some(t)) if non_file(o) != non_file(t))
+}
+
+/// Whether both sides turned a symlink or a submodule into a regular file.
+fn both_replace_non_file([b, o, t]: &Modes) -> bool {
+    let regular = |mode: &Option<String>| mode.as_ref().is_some_and(|m| non_file(m).is_none());
+    b.as_deref().and_then(non_file).is_some() && regular(o) && regular(t)
 }
 
 /// The strategy to report for a file both sides changed that git leaves in
-/// conflict without a content merge: [`distinct_types`], or symlinks whose
-/// targets both sides changed differently. `None` for any other file.
+/// conflict without a content merge: [`distinct_types`], or symlinks or
+/// submodules whose targets or commits both sides changed differently (but see
+/// [`submodule_fast_forwards`]). `None` for any other file.
 fn type_conflict(slot: &Slot, modes: &Modes) -> Option<&'static str> {
     if distinct_types(modes) {
         return Some("rename");
     }
     let [(_, o), (_, t)] = &slot.sides;
-    let links = modes[1..].iter().all(|m| m.as_deref() == Some(SYMLINK));
-    (links && o != t && slot.base != *o && slot.base != *t).then_some("line")
+    // Both sides have the same type here.
+    let no_text = modes[1].as_deref().and_then(non_file).is_some();
+    (no_text && o != t && slot.base != *o && slot.base != *t).then_some("line")
+}
+
+/// Whether git merges the submodule `key`, which both sides moved to another
+/// commit, by taking one side's: that commit contains the other's, and both
+/// contain the base's. As git does, this asks the submodule's own repository,
+/// where it is checked out. Without it, or on any error: `false`, a conflict.
+fn submodule_fast_forwards(repo: &Path, key: &str, slot: &Slot, modes: &Modes) -> bool {
+    let [(ours_path, ours), (theirs_path, theirs)] = &slot.sides;
+    let (Some(base), Some(ours), Some(theirs)) = (&slot.base, ours, theirs) else {
+        return false;
+    };
+    let submodules = modes.iter().all(|m| m.as_deref() == Some(SUBMODULE));
+    if !submodules || ours_path != key || theirs_path != key {
+        return false;
+    }
+    let Ok(top) = git(repo, &["rev-parse", "--show-toplevel"]) else {
+        return false;
+    };
+    let git_dir = Path::new(top.strip_suffix('\n').unwrap_or(&top))
+        .join(key)
+        .join(".git");
+    let contains = |old: &str, new: &str| {
+        // `--git-dir`, not `-C`: git must not look for another repository in
+        // the directories above when this one is missing or broken. Nor may a
+        // hook's environment point it at the superproject's objects, or a
+        // partial clone fetch a missing commit (older versions of git know
+        // only `GIT_ALLOW_PROTOCOL`).
+        let mut cmd = Command::new("git");
+        for var in REPO_VARS {
+            cmd.env_remove(var);
+        }
+        cmd.env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_ALLOW_PROTOCOL", "")
+            .arg("--git-dir")
+            .arg(&git_dir)
+            .args(["merge-base", "--is-ancestor", old, new])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    contains(base, ours)
+        && contains(base, theirs)
+        && (contains(ours, theirs) || contains(theirs, ours))
 }
 
 /// The [`Modes`] of the file of each of `keys`. `commits` are the base, ours
@@ -839,6 +932,14 @@ fn keep_paths_in_the_way(
                 paths_present(repo, commit, &asked)?
                     .into_iter()
                     .map(str::to_string),
+            );
+            // `paths_present` leaves out submodules.
+            let modes = file_modes(repo, commit, &asked)?;
+            present.extend(
+                modes
+                    .into_iter()
+                    .filter(|(_, mode)| mode == SUBMODULE)
+                    .map(|(path, _)| path),
             );
         }
         for (key, slot) in slots.iter_mut() {
@@ -991,8 +1092,18 @@ fn moved_path(
     None
 }
 
-/// Which of `paths` exist in `commit`'s tree, in one `git cat-file
-/// --batch-check`. A path with a newline can't be asked and counts as present
+/// Whether a line of `git cat-file --batch-check` says that a path is no file
+/// or directory. A submodule's commit is `missing` from this repository, or
+/// `submodule` in newer versions of git, but a `commit` if it is here too.
+fn absent(line: &str) -> bool {
+    line.ends_with(" missing")
+        || line.ends_with(" submodule")
+        || line.split(' ').nth(1) == Some("commit")
+}
+
+/// Which of `paths` are files or directories in `commit`'s tree, in one `git
+/// cat-file --batch-check`. A submodule is neither, so a directory replaced by
+/// one is gone, as in merge-ort. A path with a newline can't be asked and counts as present
 /// (so no directory rename is inferred from it).
 fn paths_present<'a>(repo: &Path, commit: &str, paths: &[&'a str]) -> Result<BTreeSet<&'a str>> {
     let (asked, odd): (Vec<&str>, Vec<&str>) = paths.iter().partition(|p| !p.contains('\n'));
@@ -1028,7 +1139,7 @@ fn paths_present<'a>(repo: &Path, commit: &str, paths: &[&'a str]) -> Result<BTr
         bail!("truncated git cat-file output");
     }
     for (p, line) in asked.into_iter().zip(lines) {
-        if !line.ends_with(" missing") {
+        if !absent(line) {
             present.insert(p);
         }
     }
@@ -1582,6 +1693,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_submodule_is_no_file_or_directory() {
+        let id = "a".repeat(40);
+        for (line, want) in [
+            (format!("{id} blob 12"), false),
+            (format!("{id} tree 34"), false),
+            (format!("{id} commit 56"), true),
+            (format!("{id} submodule"), true),
+            (format!("{id}:some dir/x missing"), true),
+        ] {
+            assert_eq!(absent(&line), want, "{line}");
+        }
+    }
+
+    #[test]
     fn names_the_conflicted_entity_only() {
         let base = "function a() {\n  return 1;\n}\n\nfunction b() {\n  return 2;\n}\n";
         let ours = "function a() {\n  return 10;\n}\n\nfunction b() {\n  return 20;\n}\n";
@@ -1613,6 +1738,7 @@ mod tests {
         const F: Option<&str> = Some("100644");
         const X: Option<&str> = Some("100755");
         const L: Option<&str> = Some(SYMLINK);
+        const S: Option<&str> = Some(SUBMODULE);
         // (base, ours, theirs, merged mode, distinct types)
         let cases = [
             (F, F, F, F, false),
@@ -1645,6 +1771,19 @@ mod tests {
             (L, F, F, F, false),
             (L, F, X, None, false),
             (L, X, F, None, false),
+            // A submodule is a third type.
+            (F, S, F, None, true),
+            (F, X, S, None, true),
+            (S, S, F, None, true),
+            (S, L, S, None, true),
+            (None, S, L, None, true),
+            (None, L, S, None, true),
+            (S, S, S, S, false),
+            (F, S, S, S, false),
+            (None, S, S, S, false),
+            (F, S, None, S, false),
+            (S, F, F, F, false),
+            (S, F, X, None, false),
         ];
         for (b, o, t, merged, distinct) in cases {
             let modes: Modes = [b, o, t].map(|m| m.map(str::to_string));
