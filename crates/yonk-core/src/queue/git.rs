@@ -249,9 +249,13 @@ fn kill_group(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// An extra check on each PR before it is built: called with the repository,
-/// the tip of main and the PR's head. `Some(reason)` ejects the PR with that
-/// reason; an error aborts the step and leaves the queue as it was.
+/// An extra check on each PR: called with the repository, a base commit and
+/// the PR's head, possibly several times per PR. The base is
+/// - the tip of main: `Some(reason)` ejects the PR with that reason; an error
+///   aborts the step and leaves the queue as it was;
+/// - main plus the PRs ahead in the batch: a reason or an error ends the batch
+///   before the PR, which stays queued;
+/// - a recent commit of main, to name the PR a rejected one clashes with.
 pub type Check = Box<dyn Fn(&Path, &str, &str) -> Result<Option<String>> + Send + Sync>;
 
 /// The real backend.
@@ -347,6 +351,102 @@ impl GitBackend<'_> {
             ),
         }
     }
+
+    /// Build `batch` on `tip`, stopping before the first PR the strict check
+    /// has a reason against (or fails on) only once the PRs ahead of it are
+    /// merged. Then the build is the candidate without that PR, and comes
+    /// with the PR's index in `batch` (never 0) and why it stopped.
+    fn build_upto(&self, tip: &str, batch: &[&Entry]) -> Result<(Build, Option<(usize, String)>)> {
+        for e in batch {
+            let reject = |reason: String| Ok((Build::Reject { pr: e.pr, reason }, None));
+            if !self.have_head(e)? {
+                return reject(format!("head {} not found", e.head));
+            }
+            if self.git.is_ancestor(&e.head, tip)? {
+                return reject("already on main".into());
+            }
+            if self.git.run(&["merge-base", tip, &e.head]).is_err() {
+                return reject("no common history with main".into());
+            }
+            // Against main alone first: a PR ahead in the batch could hide a
+            // break that is there without it.
+            if let Some(check) = &self.strict_check {
+                if let Some(mut reason) = check(&self.git.repo, tip, &e.head)? {
+                    if let Some(pr) = self.blame(check, tip, &e.head) {
+                        reason.push_str(&format!(" (clashes with PR #{pr}, already on main)"));
+                    }
+                    return reject(reason);
+                }
+            }
+        }
+        let mut cur = tip.to_string();
+        for (i, e) in batch.iter().enumerate() {
+            let ids = |prs: &[&Entry]| -> String {
+                let ids: Vec<String> = prs.iter().map(|e| format!("#{}", e.pr)).collect();
+                ids.join(" ")
+            };
+            let tree = match self.merge_tree(&cur, &e.head)? {
+                Ok(tree) => tree,
+                Err(files) => {
+                    let conflict =
+                        format!("PR #{} conflicts with main + {}: {files}", e.pr, ids(batch));
+                    return Ok((Build::Conflict(conflict), None));
+                }
+            };
+            if let (Some(check), true) = (&self.strict_check, i > 0) {
+                // An error holds the PR too: if it lasts, the check against
+                // main reports it once the PRs ahead are out of the way.
+                let clash = match check(&self.git.repo, &cur, &e.head) {
+                    Ok(reason) => reason,
+                    Err(err) => Some(format!("the check failed: {err}")),
+                };
+                if let Some(reason) = clash {
+                    let ahead = ids(&batch[..i]);
+                    let clash = format!("PR #{} clashes with {ahead}: {reason}", e.pr);
+                    return Ok((Build::Merged(cur), Some((i, clash))));
+                }
+            }
+            let msg = merge_subject(e.pr);
+            cur = self
+                .git
+                .run(&["commit-tree", &tree, "-p", &cur, "-p", &e.head, "-m", &msg])?
+                .trim()
+                .to_string();
+        }
+        Ok((Build::Merged(cur), None))
+    }
+
+    /// The PR whose landing made `check` object to `head` on `tip`, if it is
+    /// one of the last few commits on main and all since are the queue's.
+    /// Only improves a message, so any doubt or error is `None`.
+    fn blame(&self, check: &Check, tip: &str, head: &str) -> Option<u64> {
+        let range = format!("{head}..{tip}");
+        let format = "--format=%P%x09%s";
+        let log = self
+            .git
+            .run(&["log", "--first-parent", "-n", "8", format, &range])
+            .ok()?;
+        for line in log.lines() {
+            let (parents, subject) = line.split_once('\t')?;
+            let pr = merged_pr(subject)?;
+            let before = parents.split(' ').next().filter(|p| !p.is_empty())?;
+            if check(&self.git.repo, before, head).ok()?.is_none() {
+                return Some(pr);
+            }
+        }
+        None
+    }
+}
+
+/// The subject of the commit that merges PR `pr`.
+fn merge_subject(pr: u64) -> String {
+    format!("Merge PR #{pr} (yonk queue)")
+}
+
+/// The PR a commit with this subject merged, if [`merge_subject`] wrote it.
+fn merged_pr(subject: &str) -> Option<u64> {
+    let pr = subject.strip_prefix("Merge PR #")?;
+    pr.strip_suffix(" (yonk queue)")?.parse().ok()
 }
 
 impl Backend for GitBackend<'_> {
@@ -362,45 +462,21 @@ impl Backend for GitBackend<'_> {
         }
     }
 
+    /// A batch with a PR that clashes with the ones ahead of it is a
+    /// [`Build::Conflict`]: the caller expects all of `batch` in the
+    /// candidate, so it must not get a shorter one.
     fn build(&mut self, tip: &str, batch: &[&Entry]) -> Result<Build> {
-        for e in batch {
-            let reject = |reason: String| Ok(Build::Reject { pr: e.pr, reason });
-            if !self.have_head(e)? {
-                return reject(format!("head {} not found", e.head));
-            }
-            if self.git.is_ancestor(&e.head, tip)? {
-                return reject("already on main".into());
-            }
-            if self.git.run(&["merge-base", tip, &e.head]).is_err() {
-                return reject("no common history with main".into());
-            }
-            if let Some(check) = &self.strict_check {
-                if let Some(reason) = check(&self.git.repo, tip, &e.head)? {
-                    return reject(reason);
-                }
-            }
-        }
-        let mut cur = tip.to_string();
-        for e in batch {
-            let tree = match self.merge_tree(&cur, &e.head)? {
-                Ok(tree) => tree,
-                Err(files) => {
-                    let ids: Vec<String> = batch.iter().map(|e| format!("#{}", e.pr)).collect();
-                    return Ok(Build::Conflict(format!(
-                        "PR #{} conflicts with main + {}: {files}",
-                        e.pr,
-                        ids.join(" ")
-                    )));
-                }
-            };
-            let msg = format!("Merge PR #{} (yonk queue)", e.pr);
-            cur = self
-                .git
-                .run(&["commit-tree", &tree, "-p", &cur, "-p", &e.head, "-m", &msg])?
-                .trim()
-                .to_string();
-        }
-        Ok(Build::Merged(cur))
+        Ok(match self.build_upto(tip, batch)? {
+            (_, Some((_, clash))) => Build::Conflict(clash),
+            (build, None) => build,
+        })
+    }
+
+    fn build_prefix(&mut self, tip: &str, batch: &[&Entry]) -> Result<(usize, Build)> {
+        Ok(match self.build_upto(tip, batch)? {
+            (build, Some((built, _))) => (built, build),
+            (build, None) => (batch.len(), build),
+        })
     }
 
     fn test(&mut self, tip: &str, candidate: &str, batch: &[&Entry]) -> Result<Verdict> {
@@ -487,10 +563,152 @@ pub fn default_test_cmd(yonk: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempDir;
 
     #[test]
     fn quoting() {
         assert_eq!(sh_quote("a b"), "'a b'");
         assert_eq!(sh_quote("it's"), r"'it'\''s'");
+    }
+
+    #[test]
+    fn merge_subjects_round_trip() {
+        assert_eq!(merged_pr(&merge_subject(42)), Some(42));
+        for other in ["Merge PR #x (yonk queue)", "Merge PR #4", "fix: a bug"] {
+            assert_eq!(merged_pr(other), None, "{other}");
+        }
+    }
+
+    /// A repo with a commit on `main`, and PRs 1 to `n` that each add
+    /// `f<pr>.txt`.
+    fn repo(n: u64) -> (TempDir, Git, String, Vec<Entry>) {
+        let dir = TempDir::new("queue-git");
+        let git = Git {
+            repo: dir.path().to_path_buf(),
+        };
+        git.run(&["init", "-q", "-b", "main"]).unwrap();
+        git.run(&["commit", "-q", "--allow-empty", "-m", "init"])
+            .unwrap();
+        let tip = git.commit("main").unwrap();
+        let prs = (1..=n)
+            .map(|pr| {
+                let file = format!("f{pr}.txt");
+                git.run(&["checkout", "-q", "--detach", "main"]).unwrap();
+                std::fs::write(dir.join(&file), "x\n").unwrap();
+                git.run(&["add", "-A"]).unwrap();
+                git.run(&["commit", "-q", "-m", &file]).unwrap();
+                Entry {
+                    pr,
+                    head: git.commit("HEAD").unwrap(),
+                    touches: vec![Touch::file(file)],
+                }
+            })
+            .collect();
+        (dir, git, tip, prs)
+    }
+
+    fn backend(git: &Git, check: Check) -> GitBackend<'_> {
+        GitBackend {
+            git,
+            remote: None,
+            main: "main".into(),
+            test_cmd: "true".into(),
+            yonk: PathBuf::from("/nonexistent/yonk"),
+            strict_check: Some(check),
+        }
+    }
+
+    fn files(git: &Git, commit: &str) -> String {
+        git.run(&["ls-tree", "--name-only", commit]).unwrap()
+    }
+
+    /// Both a finding and an error against the batch so far end it there.
+    #[test]
+    fn a_pr_that_clashes_with_the_batch_ends_it() {
+        for crash in [false, true] {
+            let (_dir, git, tip, prs) = repo(3);
+            let batch: Vec<&Entry> = prs.iter().collect();
+            let (main, second) = (tip.clone(), prs[1].head.clone());
+            let check: Check = Box::new(move |repo, base, head| {
+                // Every base is a commit in the repo the check runs in.
+                let git = Git { repo: repo.into() };
+                assert_eq!(git.commit(base)?, base);
+                match base != main && head == second {
+                    true if crash => Err(crate::queue::Error::other("crashed")),
+                    clash => Ok(clash.then(|| "uses total".to_string())),
+                }
+            });
+            let mut backend = backend(&git, check);
+
+            let (built, build) = backend.build_prefix(&tip, &batch).unwrap();
+            let Build::Merged(candidate) = build else {
+                panic!("{build:?}");
+            };
+            assert_eq!(built, 1);
+            assert_eq!(files(&git, &candidate), "f1.txt\n");
+
+            // `build` promises the whole batch, so it must not say `Merged`.
+            let why = if crash {
+                "the check failed: crashed"
+            } else {
+                "uses total"
+            };
+            assert_eq!(
+                backend.build(&tip, &batch).unwrap(),
+                Build::Conflict(format!("PR #2 clashes with #1: {why}"))
+            );
+        }
+    }
+
+    #[test]
+    fn a_break_hidden_by_the_batch_is_still_rejected() {
+        let (_dir, git, tip, prs) = repo(2);
+        let batch: Vec<&Entry> = prs.iter().collect();
+        let (main, second) = (tip.clone(), prs[1].head.clone());
+        let check: Check = Box::new(move |_, base, head| {
+            Ok((base == main && head == second).then(|| "broken alone".to_string()))
+        });
+        let want = Build::Reject {
+            pr: 2,
+            reason: "broken alone".into(),
+        };
+        let mut backend = backend(&git, check);
+        assert_eq!(backend.build(&tip, &batch).unwrap(), want);
+        assert_eq!(backend.build_prefix(&tip, &batch).unwrap(), (2, want));
+    }
+
+    #[test]
+    fn a_rejection_names_the_landed_pr_it_clashes_with() {
+        let (_dir, git, tip, prs) = repo(3);
+        // PRs 1 and 2 land; 3 clashes with 1 only.
+        let landed: Vec<&Entry> = prs[..2].iter().collect();
+        let pass: Check = Box::new(|_, _, _| Ok(None));
+        let build = backend(&git, pass).build(&tip, &landed).unwrap();
+        let Build::Merged(new_tip) = build else {
+            panic!("{build:?}");
+        };
+        let first = prs[0].head.clone();
+        let reason = |crash: bool| {
+            let (first, tip, new_tip2) = (first.clone(), tip.clone(), new_tip.clone());
+            let check: Check = Box::new(move |repo, base, _| {
+                if crash && base != new_tip2 {
+                    return Err(crate::queue::Error::other("crashed"));
+                }
+                let git = Git { repo: repo.into() };
+                assert!(base == tip || git.is_ancestor(&tip, base)?);
+                Ok(git.is_ancestor(&first, base)?.then(|| "x".to_string()))
+            });
+            backend(&git, check).build(&new_tip, &[&prs[2]]).unwrap()
+        };
+        let rejected = |reason: &str| Build::Reject {
+            pr: 3,
+            reason: reason.into(),
+        };
+        assert_eq!(
+            reason(false),
+            rejected("x (clashes with PR #1, already on main)")
+        );
+        // An error while looking for the PR keeps the rejection as it is.
+        assert_eq!(reason(true), rejected("x"));
     }
 }

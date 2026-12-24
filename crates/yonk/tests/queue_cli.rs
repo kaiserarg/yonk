@@ -343,6 +343,103 @@ fn strict_check_ejects_a_pr_that_breaks_main() {
     assert_eq!(git(&dir, &["rev-parse", "main"]), main);
 }
 
+/// Commit `files` to main.
+fn commit_to_main(dir: &Path, files: &[(&str, &str)]) {
+    git(dir, &["checkout", "-q", "main"]);
+    for (file, text) in files {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "-q", "-m", "more"]);
+    git(dir, &["checkout", "-q", "scratch"]);
+}
+
+/// Two PRs that are fine alone and break together, in both orders: one
+/// renames `total`, the other adds a use of it in another file.
+#[test]
+fn strict_check_never_lands_two_prs_that_break_each_other() {
+    for rename_first in [true, false] {
+        let dir = repo(&format!("strict-pair-{rename_first}"));
+        commit_to_main(
+            &dir,
+            &[
+                ("cart.py", "def total(items):\n    return sum(items)\n"),
+                ("report.py", "def report(items):\n    return len(items)\n"),
+            ],
+        );
+        let (renames, uses) = if rename_first { (1, 2) } else { (2, 1) };
+        for n in [1, 2] {
+            let head = if n == renames {
+                let rename = |s: &str| s.replace("def total", "def grand_total");
+                pr(&dir, n, &[("cart.py", &rename)])
+            } else {
+                let import = |s: &str| {
+                    let s = s.replace("len(items)", "total(items)");
+                    format!("from cart import total\n\n\n{s}")
+                };
+                pr(&dir, n, &[("report.py", &import)])
+            };
+            ok(yonk(
+                &dir,
+                &["enqueue", "--pr", &n.to_string(), "--head", &head],
+            ));
+        }
+        // Nothing they touch overlaps, so they do share a batch.
+        assert_eq!(status(&dir, &[])["next_batch"], serde_json::json!([1, 2]));
+
+        let out = ok(yonk(&dir, &["run", "--strict-check", "--test-cmd", "true"]));
+        assert!(out.contains("landed #1 as "), "{out}");
+        let ejected = out.lines().find(|l| l.contains("ejected #2: yonk check"));
+        let ejected = ejected.unwrap_or_else(|| panic!("{out}"));
+        assert!(
+            ejected.contains("total") && ejected.contains("clashes with PR #1"),
+            "{out}"
+        );
+        assert_eq!(status(&dir, &[])["entries"], serde_json::json!([]));
+        let defines = show(&dir, "main:cart.py").contains("def total(");
+        let used = show(&dir, "main:report.py").contains("total");
+        assert_eq!((defines, used), (uses == 1, uses == 1), "{out}");
+    }
+}
+
+#[test]
+fn strict_check_lands_unrelated_prs_in_one_batch() {
+    let dir = repo("strict-unrelated");
+    let log = dir.parent().unwrap().join("tests.log");
+    for n in 1..=3u64 {
+        let text = format!("def f{n}():\n    return {n}\n");
+        let head = pr(&dir, n, &[(&format!("m{n}.py"), &|_: &str| text.clone())]);
+        ok(yonk(
+            &dir,
+            &["enqueue", "--pr", &n.to_string(), "--head", &head],
+        ));
+    }
+    let cmd = test_cmd(&log);
+    let out = ok(yonk(&dir, &["run", "--strict-check", "--test-cmd", &cmd]));
+    assert!(out.contains("landed #1 #2 #3"), "{out}");
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "1 2 3\n");
+}
+
+/// A PR broken against main alone is not held back as a clash with the good
+/// PR ahead of it: it is ejected, and no PR is blamed.
+#[test]
+fn strict_check_ejects_a_pr_broken_alone_from_a_batch() {
+    let dir = repo("strict-alone");
+    let good = pr(&dir, 1, &[("notes.txt", &|s: &str| format!("{s}six\n"))]);
+    let delete_g = |s: &str| s.replace("\nexport function g() {\n  return 2;\n}\n", "");
+    let broken = pr(&dir, 2, &[("app.ts", &delete_g)]);
+    let caller = "import { g } from \"./app\";\n\nexport function k() {\n  return g();\n}\n";
+    commit_to_main(&dir, &[("caller.ts", caller)]);
+    ok(yonk(&dir, &["enqueue", "--pr", "1", "--head", &good]));
+    ok(yonk(&dir, &["enqueue", "--pr", "2", "--head", &broken]));
+    assert_eq!(status(&dir, &[])["next_batch"], serde_json::json!([1, 2]));
+    let out = ok(yonk(&dir, &["run", "--strict-check", "--test-cmd", "true"]));
+    assert!(out.contains("ejected #2: yonk check"), "{out}");
+    assert!(!out.contains("clashes with"), "{out}");
+    assert!(out.contains("landed #1 as "), "{out}");
+    assert!(show(&dir, "main:app.ts").contains("function g"));
+}
+
 /// A repo with PR 1 queued, and a directory outside every worktree.
 fn one_queued(name: &str) -> (PathBuf, PathBuf) {
     let dir = repo(name);

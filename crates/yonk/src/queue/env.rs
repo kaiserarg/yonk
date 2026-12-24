@@ -47,6 +47,9 @@ impl<B: Backend, E: Environment> Backend for EnvChecked<B, E> {
     fn build(&mut self, tip: &str, batch: &[&Entry]) -> queue::Result<Build> {
         self.inner.build(tip, batch)
     }
+    fn build_prefix(&mut self, tip: &str, batch: &[&Entry]) -> queue::Result<(usize, Build)> {
+        self.inner.build_prefix(tip, batch)
+    }
     fn land(&mut self, tip: &str, candidate: &str) -> queue::Result<bool> {
         self.inner.land(tip, candidate)
     }
@@ -180,6 +183,8 @@ mod tests {
         main: String,
         fail: bool,
         timeout: Option<Duration>,
+        /// The most PRs `build_prefix` takes.
+        prefix: Option<usize>,
     }
     impl Backend for Fake {
         fn tip(&mut self) -> queue::Result<String> {
@@ -191,6 +196,10 @@ mod tests {
                 candidate.push_str(&e.head);
             }
             Ok(Build::Merged(candidate))
+        }
+        fn build_prefix(&mut self, tip: &str, batch: &[&Entry]) -> queue::Result<(usize, Build)> {
+            let n = self.prefix.unwrap_or(batch.len()).min(batch.len());
+            Ok((n, self.build(tip, &batch[..n])?))
         }
         fn test(&mut self, _: &str, _: &str, _: &[&Entry]) -> queue::Result<Verdict> {
             Ok(if self.fail {
@@ -282,6 +291,23 @@ mod tests {
         assert_eq!(rejected, [2]);
         assert_eq!(backend.inner.main, "13");
         assert_eq!(backend.env.calls, ["up", "smoke", "down"].repeat(5));
+        Ok(())
+    }
+
+    #[test]
+    fn a_short_batch_reaches_the_engine() -> Result<()> {
+        let mut state = queue(3);
+        let mut backend = EnvChecked {
+            inner: Fake {
+                prefix: Some(1),
+                ..Default::default()
+            },
+            env: FakeEnv::default(),
+        };
+        let landed = step(&mut state, &mut backend, 8)?;
+        assert!(matches!(landed, Step::Landed { prs, .. } if prs == [(1, "1".to_string())]));
+        assert_eq!(backend.inner.main, "1");
+        assert_eq!(state.next_batch(8), [2, 3]);
         Ok(())
     }
 

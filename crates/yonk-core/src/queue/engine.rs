@@ -29,6 +29,13 @@
 //! is about to be split is never retried.
 //! A PR enqueued again while its batch was running may now sit behind an
 //! entry it overlaps; it then waits for that entry, in a half or not.
+//!
+//! # Short batches
+//!
+//! A backend may build only the first PRs of a batch
+//! ([`Backend::build_prefix`]), when it finds that the next one breaks with
+//! them. Only those are then tested, landed, split or ejected; the rest stay
+//! queued and are built again on the new main.
 
 use std::time::Duration;
 
@@ -216,6 +223,15 @@ pub trait Backend {
     fn tip(&mut self) -> Result<String>;
     /// Merge `batch` (in order) onto `tip`.
     fn build(&mut self, tip: &str, batch: &[&Entry]) -> Result<Build>;
+    /// Like [`Backend::build`], but may stop before a PR that must not share
+    /// a candidate with the ones ahead of it. Returns how many PRs of `batch`,
+    /// from the front and at least one, the [`Build`] covers; the others stay
+    /// queued. The default builds the whole batch. A backend that wraps
+    /// another must pass this on: `build` can only answer
+    /// [`Build::Conflict`] for such a batch, which costs a bisection.
+    fn build_prefix(&mut self, tip: &str, batch: &[&Entry]) -> Result<(usize, Build)> {
+        Ok((batch.len(), self.build(tip, batch)?))
+    }
     /// Test `candidate`, built on `tip` from `batch`.
     fn test(&mut self, tip: &str, candidate: &str, batch: &[&Entry]) -> Result<Verdict>;
     /// Like [`Backend::test`], but stop the tests and fail the candidate once
@@ -323,13 +339,20 @@ fn decide(
     max_batch: usize,
     options: &Options,
 ) -> Result<Outcome> {
-    let prs = state.next_batch(max_batch);
+    let mut prs = state.next_batch(max_batch);
     if prs.is_empty() {
         return Ok(Step::Idle.into());
     }
-    let entries: Vec<&Entry> = prs.iter().filter_map(|&p| state.entry(p)).collect();
+    let mut entries: Vec<&Entry> = prs.iter().filter_map(|&p| state.entry(p)).collect();
     let tip = backend.tip()?;
-    let failure = match backend.build(&tip, &entries)? {
+    let (built, build) = backend.build_prefix(&tip, &entries)?;
+    if built == 0 || built > entries.len() {
+        bail!("the queue backend built {built} of {} PRs", entries.len());
+    }
+    // From here on the batch is only what the candidate holds.
+    prs.truncate(built);
+    entries.truncate(built);
+    let failure = match build {
         Build::Reject { pr, reason } => {
             let head = state.entry(pr).map(|e| e.head.clone()).unwrap_or_default();
             return Ok(Step::Ejected { pr, head, reason }.into());

@@ -495,6 +495,8 @@ fn outcome_applied_to_a_reloaded_state_keeps_a_new_head_queued() {
 struct Scripted {
     verdicts: VecDeque<Result<Verdict>>,
     conflict: bool,
+    /// How many PRs `build_prefix` says it built; `None`: all.
+    prefix: Option<usize>,
     main_moved: bool,
     /// (tip, candidate) of each test run.
     runs: Vec<(String, String)>,
@@ -522,6 +524,9 @@ impl Backend for Scripted {
         } else {
             Build::Merged(format!("c{}", self.builds))
         })
+    }
+    fn build_prefix(&mut self, tip: &str, batch: &[&Entry]) -> Result<(usize, Build)> {
+        Ok((self.prefix.unwrap_or(batch.len()), self.build(tip, batch)?))
     }
     fn test(&mut self, tip: &str, candidate: &str, _: &[&Entry]) -> Result<Verdict> {
         self.runs.push((tip.into(), candidate.into()));
@@ -673,4 +678,71 @@ fn a_backend_without_timeouts_refuses_one() {
     assert!(step_with(&mut state, &mut fake, 8, &options).is_err());
     assert!(fake.runs.is_empty());
     assert_eq!(state, queued(1));
+}
+
+#[test]
+fn a_short_batch_lands_only_what_was_built() {
+    let mut fake = Scripted::new([Ok(Verdict::Pass)]);
+    fake.prefix = Some(2);
+    let mut state = queued(3);
+    let landed = step(&mut state, &mut fake, 8).unwrap();
+    assert_eq!(
+        landed,
+        Step::Landed {
+            prs: vec![(1, "h1".into()), (2, "h2".into())],
+            commit: "c1".into(),
+            base: "tip".into(),
+        }
+    );
+    assert_eq!(state.next_batch(8), vec![3]);
+}
+
+#[test]
+fn a_short_batch_that_fails_splits_only_what_was_built() {
+    // From a fresh batch, and from a split that held all three.
+    for splits in [vec![], vec![vec![1, 2, 3]]] {
+        let mut fake = Scripted::new([fail("red")]);
+        fake.prefix = Some(2);
+        let mut state = queued(3);
+        state.splits = splits;
+        let split = step(&mut state, &mut fake, 8).unwrap();
+        assert_eq!(
+            split,
+            Step::Split {
+                left: vec![1],
+                right: vec![2],
+                reason: "red".into()
+            }
+        );
+        assert_eq!(state.splits, vec![vec![1], vec![2]]);
+        assert_eq!(state.entries, queued(3).entries);
+    }
+}
+
+#[test]
+fn a_short_batch_of_one_is_retried_then_ejected() {
+    let mut fake = Scripted::new([fail("run 1"), fail("run 2")]);
+    fake.prefix = Some(1);
+    let mut state = queued(3);
+    let outcome = step_with(&mut state, &mut fake, 8, &retries(1)).unwrap();
+    let ejected = Step::Ejected {
+        pr: 1,
+        head: "h1".into(),
+        reason: "run 2".into(),
+    };
+    assert_eq!(outcome, ejected.into());
+    assert_eq!(fake.runs.len(), 2);
+    assert_eq!(state.next_batch(8), vec![2, 3]);
+}
+
+#[test]
+fn an_impossible_batch_size_is_an_error() {
+    for n in [0, 4] {
+        let mut fake = Scripted::new([]);
+        fake.prefix = Some(n);
+        let mut state = queued(3);
+        assert!(step(&mut state, &mut fake, 8).is_err());
+        assert_eq!(state, queued(3));
+        assert_eq!(fake.landed, None);
+    }
 }
