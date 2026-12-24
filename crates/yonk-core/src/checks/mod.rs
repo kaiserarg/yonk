@@ -555,6 +555,7 @@ fn check_merge_budget(
     npm_lock::lockfile_mismatches(files, repo, &mut out);
     py_pins::pin_mismatches(files, &mut out);
     go_deps::removed_modules(&known, &analyses, repo, &mut out);
+    cargo_deps::run(files, &analyses, repo, &mut out);
     config_dups::repeated_keys(files, &mut out);
     out.sort();
     out.dedup();
@@ -1465,7 +1466,6 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     impls_python::run(files, opaque, &mut out);
     shape_python::run(files, opaque, &mut out);
     async_rust::run(files, opaque, &mut out);
-    cargo_deps::run(files, opaque, &mut out);
     commonjs::run(files, opaque, &mut out);
     compose_refs::run(files, opaque, &mut out);
     dict_keys_python::run(files, opaque, &mut out);
