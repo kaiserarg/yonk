@@ -379,3 +379,155 @@ fn hook_entry_is_a_post_tool_use_hook_for_edit_tools() {
     assert_eq!(hooks[0]["type"], "command");
     assert_eq!(hooks[0]["command"], "yonk claim --auto --from-hook");
 }
+
+const CLAIMS_REF: &str = "refs/yonk/claims";
+const SYNC_HOOK: &[&str] = &["claim", "--auto", "--from-hook", "--sync"];
+
+/// A bare repository to use as a remote, removed on drop.
+fn bare(name: &str) -> test_support::TempDir {
+    let dir = test_support::TempDir::new(&format!("autoclaim-remote-{name}"));
+    let out = git_in(&dir, &["init", "-q", "--bare"]);
+    assert!(out.status.success(), "{out:?}");
+    dir
+}
+
+fn git_in(dir: &Path, args: &[&str]) -> Output {
+    Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .output()
+        .expect("git is installed")
+}
+
+fn has_claims_ref(remote: &Path) -> bool {
+    git_in(remote, &["rev-parse", "--verify", "--quiet", CLAIMS_REF])
+        .status
+        .success()
+}
+
+impl Repo {
+    /// A repo whose `foo` was just edited, with `remote` pointing at `url`.
+    fn edited(name: &str, remote: &str, url: &Path) -> Self {
+        let repo = Repo::new(name);
+        repo.git(&["remote", "add", remote, &url.to_string_lossy()]);
+        repo.write("src/a.ts", &BASE.replace("return 1", "return 10"));
+        repo
+    }
+
+    /// The claims `yonk who <args> --json` lists here.
+    fn who_synced(&self, args: &[&str]) -> Vec<(String, String)> {
+        let args = [&["who", "--json"], args].concat();
+        let out = yonk(&self.0, &args, b"", &[]);
+        assert!(out.status.success(), "{out:?}");
+        assert!(out.stderr.is_empty(), "sync warned: {out:?}");
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        claims(v["claims"].as_array().unwrap())
+    }
+}
+
+#[test]
+fn sync_hook_shares_claims_with_another_clone() {
+    let remote = bare("share");
+    let a = Repo::edited("share-a", "origin", &remote);
+    let b = Repo::new("share-b");
+    b.git(&["remote", "add", "origin", &remote.to_string_lossy()]);
+    let env = [("YONK_AGENT_ID", "agent-a")];
+    let payload = a.payload("src/a.ts");
+
+    // Without --sync nothing leaves the clone.
+    assert_silent_success(&hook(a.path(), payload.as_bytes(), &env), "local hook");
+    assert_eq!(claims(&a.who()), pairs("agent-a", &["src/a.ts::foo"]));
+    assert!(!has_claims_ref(&remote), "the local hook pushed claims");
+
+    let out = yonk(a.path(), SYNC_HOOK, payload.as_bytes(), &env);
+    assert_silent_success(&out, "sync hook");
+    assert_eq!(
+        b.who_synced(&["--sync"]),
+        pairs("agent-a", &["src/a.ts::foo"])
+    );
+}
+
+#[test]
+fn sync_hook_uses_the_edited_files_repo_not_the_cwd() {
+    let remote = bare("cwd");
+    let other_remote = bare("cwd-other");
+    let a = Repo::edited("cwd-a", "origin", &remote);
+    let elsewhere = Repo::new("cwd-elsewhere");
+    elsewhere.git(&["remote", "add", "origin", &other_remote.to_string_lossy()]);
+    let out = yonk(
+        elsewhere.path(),
+        SYNC_HOOK,
+        a.payload("src/a.ts").as_bytes(),
+        &[("YONK_AGENT_ID", "agent-a")],
+    );
+    assert_silent_success(&out, "sync hook");
+    assert!(has_claims_ref(&remote));
+    assert!(!has_claims_ref(&other_remote));
+    assert!(elsewhere.who().is_empty());
+}
+
+#[test]
+fn hook_remote_flag_picks_the_remote() {
+    let team = bare("team");
+    let origin = bare("team-origin");
+    let a = Repo::edited("team-a", "team", &team);
+    a.git(&["remote", "add", "origin", &origin.to_string_lossy()]);
+    let out = yonk(
+        a.path(),
+        &["claim", "--auto", "--from-hook", "--remote", "team"],
+        a.payload("src/a.ts").as_bytes(),
+        &[("YONK_AGENT_ID", "agent-a")],
+    );
+    assert_silent_success(&out, "remote hook");
+    assert!(has_claims_ref(&team));
+    assert!(!has_claims_ref(&origin));
+    let b = Repo::new("team-b");
+    b.git(&["remote", "add", "team", &team.to_string_lossy()]);
+    assert_eq!(
+        b.who_synced(&["--remote", "team"]),
+        pairs("agent-a", &["src/a.ts::foo"])
+    );
+}
+
+/// A sync that fails is as silent as any other hook error, and the local
+/// claim is made all the same.
+#[test]
+fn sync_hook_failures_are_silent_and_keep_the_local_claim() {
+    let env = [("YONK_AGENT_ID", "agent-a")];
+    let check = |repo: &Repo, what: &str| {
+        let out = yonk(
+            repo.path(),
+            SYNC_HOOK,
+            repo.payload("src/a.ts").as_bytes(),
+            &env,
+        );
+        assert_silent_success(&out, what);
+        assert_eq!(
+            claims(&repo.who()),
+            pairs("agent-a", &["src/a.ts::foo"]),
+            "{what}"
+        );
+    };
+
+    let none = Repo::new("fail-none");
+    none.write("src/a.ts", &BASE.replace("return 1", "return 10"));
+    check(&none, "no origin");
+
+    let gone = std::env::temp_dir().join(format!("yonk-autoclaim-gone-{}", std::process::id()));
+    check(&Repo::edited("fail-gone", "origin", &gone), "bad path");
+
+    // A claims ref that is not valid JSON is never overwritten.
+    let remote = bare("corrupt");
+    let repo = Repo::edited("fail-corrupt", "origin", &remote);
+    let junk = Repo::new("fail-junk");
+    junk.write("claims.json", "{not json");
+    junk.git(&["add", "-A"]);
+    junk.git(&["commit", "-q", "-m", "junk"]);
+    let refspec = format!("HEAD:{CLAIMS_REF}");
+    junk.git(&["push", "-q", &remote.to_string_lossy(), &refspec]);
+    check(&repo, "corrupt claims");
+    let blob = git_in(&remote, &["show", &format!("{CLAIMS_REF}:claims.json")]);
+    assert_eq!(blob.stdout, b"{not json");
+}

@@ -52,6 +52,19 @@ For Claude Code, `yonk init --agent` also adds the post-edit auto-claim hook
 `.claude/settings.json`: after every edit, `yonk claim --auto --from-hook`
 claims the functions the agent just changed, so the other agents' radar warns
 them even when nobody ran `yonk claim`. It is silent and always exits 0.
+Those claims stay in this clone and its worktrees. To share them with agents on
+other machines, opt in with `yonk init --share-claims` (implies `--agent`). It
+adds a second post-edit hook
+([`claude-code/hooks/autoclaim-sync.json`](claude-code/hooks/autoclaim-sync.json)),
+`yonk claim --auto --from-hook --sync`, which claims and then pushes the claims
+to `refs/yonk/claims` on `origin`; `yonk who --sync` lists them elsewhere. The
+hook runs in the background (`"async": true`), so the network never delays an
+edit, and it stops waiting for the remote after 20 seconds. Anyone who can read
+the remote can see what it pushes: agent ids, branch names, file paths and
+function names. Set a unique `YONK_AGENT_ID` on each machine: the default is the
+worktree path, and equal paths on two machines look like one agent. To use
+another remote, wire the hook by hand with `--remote <name>` instead of `--sync`.
+`yonk init --agent --undo` removes it.
 It also adds the pre-edit drift radar hook
 ([`claude-code/hooks/dupes.json`](claude-code/hooks/dupes.json)):
 before every edit, `yonk dupes --from-hook` checks whether the edit adds a

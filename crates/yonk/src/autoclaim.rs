@@ -14,6 +14,15 @@
 //! silent: it prints nothing and exits 0 on any error, so it never gets in an
 //! agent's way. The hook entry is `integrations/claude-code/hooks/autoclaim.json`.
 //!
+//! With `--sync` or `--remote`, the claims are then shared through the remote
+//! of the repository holding the edited file. A hook claims locally first and
+//! gives the network at most [`HOOK_SYNC_LIMIT`]: its entry
+//! (`integrations/claude-code/hooks/autoclaim-sync.json`, installed by
+//! `yonk init --share-claims`) is asynchronous, and Claude Code does not
+//! enforce a timeout on those. Entities held only on the remote are still
+//! claimed: the shared board is keyed by agent, so both claims stay visible
+//! there and nothing is stolen.
+//!
 //! Without `--from-hook`, the targets are file paths (default: every file
 //! changed since `HEAD`, untracked ones included) and errors are reported.
 //!
@@ -24,10 +33,13 @@ use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use clap::Args;
 use yonk_core::claims::{self, Board, Target};
+use yonk_core::claims_sync::SyncOptions;
 use yonk_core::radar::{entity_changes, EntityChange};
 use yonk_core::{EntityKind, Language};
 
@@ -35,6 +47,9 @@ use crate::claims_cmd::ClaimArgs;
 
 /// Hook payloads are a few KB; anything past this is not a payload.
 const MAX_PAYLOAD: u64 = 16 * 1024 * 1024;
+
+/// How long a hook waits for the remote before it exits anyway.
+const HOOK_SYNC_LIMIT: Duration = Duration::from_secs(20);
 
 #[derive(Args, Debug)]
 pub struct AutoArgs {
@@ -95,8 +110,7 @@ pub fn run(args: &ClaimArgs) -> Result<ExitCode> {
         println!("nothing to claim: no changed entities since HEAD");
     }
     if !out.claimed.is_empty() {
-        let sync = args.sync.sync || args.sync.remote.is_some();
-        if let Some(opts) = crate::claim_board::sync_options(sync, args.sync.remote.as_deref())? {
+        if let Some(opts) = sync_options(&repo, args) {
             match crate::claim_board::publish(&repo.board(), &opts, claims::now_secs()) {
                 None => println!("synced claims with {}", opts.remote),
                 Some(w) => eprintln!("warning: {w}"),
@@ -114,7 +128,36 @@ fn from_hook(input: &[u8], args: &ClaimArgs) -> Result<Outcome> {
         .filter(|p| p.is_dir())
         .context("the edited file's directory does not exist")?;
     let repo = Repo::open(dir)?;
-    claim_files(&repo, &[file], args)
+    let out = claim_files(&repo, &[file], args)?;
+    if !out.claimed.is_empty() {
+        if let Some(opts) = sync_options(&repo, args) {
+            let board = repo.board();
+            // A failed or late sync is dropped: the claims are on the local
+            // board, and the next sync publishes them.
+            run_bounded(HOOK_SYNC_LIMIT, move || {
+                let _ = crate::claim_board::publish(&board, &opts, claims::now_secs());
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Sync options for the clone holding `repo` when `--sync` or `--remote` was
+/// given.
+fn sync_options(repo: &Repo, args: &ClaimArgs) -> Option<SyncOptions> {
+    let enabled = args.sync.sync || args.sync.remote.is_some();
+    crate::claim_board::sync_options_for(repo.top.clone(), enabled, args.sync.remote.as_deref())
+}
+
+/// Run `job` on its own thread and wait for it at most `limit`; whether it
+/// finished. A job that is late is abandoned and ends with the process.
+fn run_bounded(limit: Duration, job: impl FnOnce() + Send + 'static) -> bool {
+    let (done, finished) = mpsc::channel();
+    let spawned = std::thread::Builder::new().spawn(move || {
+        job();
+        let _ = done.send(());
+    });
+    spawned.is_ok() && finished.recv_timeout(limit).is_ok()
 }
 
 /// The absolute path of the file named by a `PostToolUse` payload's
@@ -398,6 +441,20 @@ mod tests {
             change: ChangeKind::Modified,
             theirs: None,
         }
+    }
+
+    #[test]
+    fn a_stalled_job_is_abandoned_at_the_limit() {
+        assert!(run_bounded(Duration::from_secs(60), || {}));
+
+        // The job blocks until the test ends, so only the limit can end the wait.
+        let (release, stalled) = mpsc::channel::<()>();
+        let start = std::time::Instant::now();
+        assert!(!run_bounded(Duration::from_millis(50), move || {
+            let _ = stalled.recv();
+        }));
+        assert!(start.elapsed() >= Duration::from_millis(50));
+        drop(release);
     }
 
     fn shown(v: Vec<Ordered>) -> Vec<String> {

@@ -59,7 +59,10 @@ Everything on `main` ahead of the first release (the workspace is at
 - `yonk init`: adopt Yonk in one command; `--agent` detects the agent
   harness and installs its hooks, skill, MCP server and merge driver
   (for Claude Code, the post-edit `yonk claim --auto` hook too);
-  `--undo` reverts it.
+  `--undo` reverts it. `--share-claims` (opt-in, Claude Code) adds a
+  background hook that also pushes each edit's claims to `origin`, so agents
+  on other machines see them; `yonk claim --auto --from-hook` now honours
+  `--sync` and `--remote`.
 - `yonk claim` and `yonk who`: a claim board of files and symbols agents are
   editing, shared across machines through a Git ref (`--sync`, `--remote`).
 - `yonk who --from-hook`: per-edit radar for Claude Code. Reads a

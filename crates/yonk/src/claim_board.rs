@@ -63,7 +63,13 @@ pub fn sync_options(enabled: bool, remote: Option<&str>) -> Result<Option<SyncOp
         return Ok(None);
     }
     let repo = std::env::current_dir().context("reading the current directory")?;
-    Ok(Some(SyncOptions::new(repo, remote_name(remote))))
+    Ok(sync_options_for(repo, enabled, remote))
+}
+
+/// [`sync_options`] for the clone holding `repo` instead of the working
+/// directory's (a hook's edited file may be in another worktree or clone).
+pub fn sync_options_for(repo: PathBuf, enabled: bool, remote: Option<&str>) -> Option<SyncOptions> {
+    enabled.then(|| SyncOptions::new(repo, remote_name(remote)))
 }
 
 fn remote_name(remote: Option<&str>) -> String {
@@ -163,6 +169,11 @@ mod tests {
         assert!(sync_options(false, Some("origin")).unwrap().is_none());
         let opts = sync_options(true, None).unwrap().expect("enabled");
         assert_eq!(opts.remote, "origin");
+
+        let repo = PathBuf::from("/some/clone");
+        assert!(sync_options_for(repo.clone(), false, Some("team")).is_none());
+        let opts = sync_options_for(repo.clone(), true, Some(" team ")).expect("enabled");
+        assert_eq!((opts.repo, opts.remote.as_str()), (repo, "team"));
     }
 
     #[test]
