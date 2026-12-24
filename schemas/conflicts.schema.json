@@ -46,6 +46,22 @@
             }
           }
         },
+        "rival_tests": {
+          "type": "array",
+          "description": "Pairs of tests, one changed by each side in the same block of a test file, that both use an entity that conflicts in this file, so they may expect opposite behaviour of it. At most one pair per test file, from the same record as `linked`; empty when there are none. The test file may have merged cleanly with both tests kept, so review them when resolving this file.",
+          "items": {
+            "type": "object",
+            "required": ["path", "block", "ours", "theirs", "entity"],
+            "additionalProperties": false,
+            "properties": {
+              "path": { "type": "string", "description": "The test file, relative to the repository root." },
+              "block": { "type": "string", "description": "Title of the `describe`, `context` or `suite` block both tests are in." },
+              "ours": { "type": "string", "description": "Title of the test ours added or changed." },
+              "theirs": { "type": "string", "description": "Title of the test theirs added or changed." },
+              "entity": { "type": "string", "description": "The entity conflicting in this file that both tests use." }
+            }
+          }
+        },
         "intent": {
           "type": "object",
           "description": "Both sides' commit subjects: the last commit on each side that touched the file.",

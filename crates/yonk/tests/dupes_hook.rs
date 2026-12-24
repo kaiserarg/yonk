@@ -478,6 +478,39 @@ fn grok_payload(repo: &Repo, tool: &str, input: Value) -> Vec<u8> {
     .into_bytes()
 }
 
+/// Agents write LF in `old_string` whatever the file has, and Claude Code and
+/// Grok Build both apply that to a CRLF file, so the hook must too.
+#[test]
+fn hook_warns_on_an_lf_edit_of_a_crlf_file() {
+    let repo = Repo::new("crlf");
+    repo.write("src/util/date.ts", HELPER);
+    repo.commit("add formatDate");
+    repo.write("src/b.ts", "export const x = 1;\r\nexport const y = 2;\r\n");
+    let lines = "export const x = 1;\nexport const y = 2;\n";
+    let input = json!({
+        "file_path": repo.path().join("src/b.ts"),
+        "old_string": lines,
+        "new_string": format!("{lines}\n{COPY}"),
+    });
+    let claude = json!({
+        "tool_name": "Edit",
+        "cwd": repo.path(),
+        "tool_input": input,
+    });
+    for (agent, payload) in [
+        ("Claude Code", claude.to_string().into_bytes()),
+        ("Grok Build", grok_payload(&repo, "search_replace", input)),
+    ] {
+        let out = hook(&repo, &payload, &[]);
+        assert!(!out.is_empty(), "{agent}: silent");
+        let ctx = context(&out);
+        assert!(
+            ctx.contains("formatDate at src/util/date.ts"),
+            "{agent}: {ctx}"
+        );
+    }
+}
+
 #[test]
 fn grok_build_edit_gets_additional_context_and_never_blocks() {
     let repo = Repo::new("grok");

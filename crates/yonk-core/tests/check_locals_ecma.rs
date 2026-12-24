@@ -6,7 +6,7 @@
 use std::path::Path;
 use yonk_core::checks::{check, check_merge, FileVersions, Finding, FindingKind, MergeSide};
 use yonk_core::line::{merge_lines, Labels};
-use yonk_core::merge::{merge_files_report, MergeOptions, MergeOutcome};
+use yonk_core::merge::{merge_files_report, MergeOptions, MergeOutcome, MergeReport, MergeStrategy};
 use yonk_core::{parse::parse_entities, Language};
 
 const LANGS: [Language; 3] = [Language::TypeScript, Language::Tsx, Language::JavaScript];
@@ -56,6 +56,14 @@ const CATCH: Case = Case {
     base: "try {\n  a();\n} catch (e) {\n  one(e);\n  two();\n  three();\n  four();\n}\n",
     remove: ("(e) {\n  one(e);", "(err) {\n  one(err);"),
     add: ("  four();\n", "  four();\n  five(e);\n"),
+};
+
+/// A block's local, in top-level code (a bare top-level `const` is an entity).
+const BLOCK: Case = Case {
+    name: "block local renamed",
+    base: "if (a) {\n  const x = g();\n  one(x);\n  two();\n  three();\n  four();\n}\n",
+    remove: RENAMED.remove,
+    add: RENAMED.add,
 };
 
 const MOVED: Case = Case {
@@ -458,8 +466,13 @@ fn a_merged_text_that_does_not_parse_is_not_reported() {
 
 /// The finding is for `yonk check`: it never turns git's clean merge into a
 /// conflict, also when validation reads it (a side deleted a definition).
-/// The code is in a function: at the top level, where it is no entity, a
-/// break next to a deleted definition can conflict, for a local too.
+/// The code is in a function. Top-level code right after a definition is part
+/// of that definition's unit, so there the entity merge conflicts when a side
+/// deletes the definition, and the finding keeps that conflict, on purpose:
+/// git's text is broken (bead yonk-u4red). See
+/// `a_break_folded_into_a_deleted_definition_conflicts`,
+/// `without_a_break_the_same_merge_stays_gits` and
+/// `a_break_outside_the_deleted_unit_stays_gits`.
 #[test]
 fn the_merge_itself_stays_gits() {
     let gone = "function gone() {\n  return 0;\n}\n\n";
@@ -497,6 +510,102 @@ fn the_merge_itself_stays_gits() {
                     case.name
                 );
             }
+        }
+    }
+}
+
+const GONE: &str = "function gone() {\n  return 0;\n}\n\n";
+
+/// Merges `case` with `head` before its code and `tail` after it, in every
+/// language and both side orders, and hands each result to `see`. First the
+/// remover, then the adder also deletes [`GONE`] from `head` and `tail`; if
+/// it is in neither, no side deletes anything.
+fn merge_around(case: &Case, head: &str, tail: &str, see: impl Fn(&Versions, MergeReport, &str)) {
+    let around = |code: &str| format!("{head}{code}{tail}");
+    let base = around(case.base);
+    let [removed, added] = [case.remove, case.add].map(|e| around(&edit(case, e)));
+    let without = |text: &str| text.replace(GONE, "");
+    for (deleter, removed, added) in [
+        ("remover", without(&removed), added.clone()),
+        ("adder", removed.clone(), without(&added)),
+    ] {
+        let case = Case {
+            name: case.name,
+            base: &base,
+            remove: (&base, &removed),
+            add: (&base, &added),
+        };
+        for (lang, path) in LANGS.into_iter().zip(["x.ts", "x.tsx", "x.js"]) {
+            for v in versions(&case, lang) {
+                let report = merge_files_report(
+                    Path::new(path),
+                    &v.base,
+                    &v.ours,
+                    &v.theirs,
+                    &MergeOptions::default(),
+                )
+                .expect("merges");
+                let what = format!(
+                    "{} in {path}, {:?} removes, the {deleter} deletes",
+                    case.name, v.remover
+                );
+                see(&v, report, &what);
+            }
+        }
+    }
+}
+
+fn assert_stays_gits(case: &Case, head: &str, tail: &str) {
+    merge_around(case, head, tail, |v, report, what| {
+        let git = MergeOutcome::Clean(v.merged.clone());
+        assert_eq!(report.outcome, git, "{what}");
+    });
+}
+
+/// The spare blank line keeps the deletion and the code's edits apart.
+fn gone_before() -> String {
+    format!("{GONE}\n")
+}
+
+#[test]
+fn a_break_folded_into_a_deleted_definition_conflicts() {
+    for (case, declared, used) in [
+        (BLOCK, "const y = g();", "five(x);"),
+        (LOOP, "const w of a", "five(v);"),
+        (CATCH, "catch (err)", "five(e);"),
+    ] {
+        merge_around(&case, &gone_before(), "", |_, report, what| {
+            let MergeOutcome::Conflict { merged, .. } = &report.outcome else {
+                panic!("{what}: {report:?}");
+            };
+            assert!(merged.contains(declared), "{what}\n{merged}");
+            assert!(merged.contains(used), "{what}\n{merged}");
+            assert_eq!(report.strategy, MergeStrategy::Entity, "{what}");
+            assert_eq!(report.breaks, 1, "{what}");
+            assert!(!report.refused_clean, "{what}");
+            assert_eq!(report.line_conflicts, Some(0), "{what}");
+        });
+    }
+}
+
+#[test]
+fn without_a_break_the_same_merge_stays_gits() {
+    for case in [BLOCK, LOOP, CATCH] {
+        let case = Case {
+            add: ("  four();\n", "  four();\n  five();\n"),
+            ..case
+        };
+        assert_stays_gits(&case, &gone_before(), "");
+    }
+}
+
+#[test]
+fn a_break_outside_the_deleted_unit_stays_gits() {
+    let after = format!("\n{GONE}");
+    let kept_between = format!("{GONE}function keep() {{\n  return 1;\n}}\n\n");
+    for case in [BLOCK, LOOP, CATCH] {
+        for (head, tail) in [("", ""), ("", after.as_str()), (&kept_between, "")] {
+            assert_stays_gits(&case, head, tail);
         }
     }
 }

@@ -14,11 +14,10 @@ on:
       - "Cargo.lock"
       - ".github/workflows/runner-image.yml"
   pull_request:
+    # Its own files only: changes to the crates are checked on main, so a pull
+    # request waits for the tests and not for every package.
     paths:
       - "packaging/runner/**"
-      - "crates/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
       - ".github/workflows/runner-image.yml"
   workflow_dispatch:
 
@@ -27,7 +26,9 @@ permissions:
 
 concurrency:
   group: runner-image-${{ github.ref }}
-  cancel-in-progress: true
+  # A run on main finishes even when the next merge comes in: it is how a broken
+  # main shows, and it saves the build cache that pull requests start from.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   image:

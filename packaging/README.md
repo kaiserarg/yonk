@@ -4,10 +4,13 @@ One-line installs:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kaiserarg/yonk/main/install.sh | sh
-brew install kaiserarg/yonk/yonk    # tap repo kaiserarg/homebrew-yonk
 yonk setup
 docker run --rm -v "$PWD:/repo" ghcr.io/kaiserarg/yonk --version
 ```
+
+Homebrew and PyPI are prepared but not published yet. Once the tap repo
+`kaiserarg/homebrew-yonk` has a formula, the Homebrew install is
+`brew install kaiserarg/yonk/yonk`.
 
 ## Release asset contract
 
@@ -147,7 +150,7 @@ and then `yonk --version` (on `pwsh` or `powershell` when found;
 `YONK_REQUIRE_PWSH=1` makes a missing PowerShell a failure).
 A `windows-latest` CI job that runs it is not wired up yet.
 
-## PyPI (`uvx yonk-cli`, `pipx install yonk-cli`)
+## PyPI (`uvx yonk-cli`, `pipx install yonk-cli`; not published yet)
 
 `pypi/pyproject.toml` builds the PyPI package `yonk-cli` with maturin
 `bindings = "bin"`. The name matches npm; `yonk` on PyPI is an unrelated

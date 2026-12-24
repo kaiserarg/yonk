@@ -203,7 +203,11 @@ fn lost_locals(
 
 /// The four versions of the function `merged` is, if both sides changed it,
 /// the merge took something of each, and its name is unique.
-fn edited_by_both<'f>(f: &'f FileAnalysis, merged: &'f Entity) -> Option<[&'f Entity; 4]> {
+/// Shared with the Python check (`locals_python`).
+pub(super) fn edited_by_both<'f>(
+    f: &'f FileAnalysis,
+    merged: &'f Entity,
+) -> Option<[&'f Entity; 4]> {
     if !matches!(merged.kind, EntityKind::Function | EntityKind::Method) {
         return None;
     }

@@ -26,6 +26,16 @@ pub fn resolve(runtime: Option<std::ffi::OsString>) -> PathBuf {
     }
 }
 
+/// Where this copy of the file starts counting. The integration tests are
+/// modules of one program (`tests/suite.rs`), each with its own copy of this
+/// file and its own counter, so each copy counts from its module path's hash.
+fn copy_base() -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    module_path!().hash(&mut h);
+    (h.finish() >> 40) * 1_000_000
+}
+
 /// A fresh scratch directory under the system temp dir, removed (with
 /// everything in it) when the guard drops: also when the test panics, so a
 /// failing run never leaves `yonk-*` dirs behind in `/tmp` (bead yonk-7vwt).
@@ -52,7 +62,7 @@ impl TempDir {
         let path = std::env::temp_dir().join(format!(
             "yonk-{tag}-{}-{}",
             std::process::id(),
-            N.fetch_add(1, Ordering::Relaxed)
+            copy_base() + N.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path)?;

@@ -4,7 +4,7 @@
 esbuild and Biome:
 
 - `yonk-cli/` is the main package. Its `bin/yonk.js` shim finds the native
-  binary in whichever `@yonk-cli/<os>-<arch>` optional dependency npm installed
+  binary in whichever `@yonk/<os>-<arch>` optional dependency npm installed
   and runs it with the same arguments and exit code. `YONK_BINARY` overrides
   the lookup.
 - `scripts/stage.mjs` writes those platform packages from built binaries:
@@ -25,7 +25,7 @@ Tests: `node --test npm/test/*.test.mjs` (Node 18+).
 
 `yonk-node/` packages the Node bindings (`crates/yonk-node`) the same way, as
 the napi-rs per-platform layout: `yonk-node` is the main package, and its
-`loader.js` picks the `@yonk-cli/node-<platform>` optional dependency that
+`loader.js` picks the `@yonk/node-<platform>` optional dependency that
 matches the machine (`darwin-arm64`, `darwin-x64`, `linux-{x64,arm64}-{gnu,musl}`,
 `win32-x64-msvc`; each platform package has `os`, `cpu` and, on Linux, `libc`
 fields). With no match it throws an `Error` with code `YONK_NODE_NO_ADDON`

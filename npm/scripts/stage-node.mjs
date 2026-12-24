@@ -10,7 +10,7 @@
 // cdylib cargo built (libyonk_node.so, libyonk_node.dylib, yonk_node.dll) or
 // a .node copy of it. For each addon it writes
 // DIR/node-<key>/{package.json,README.md,yonk.<key>.node} as package
-// @yonk-cli/node-<key>, with `os`, `cpu` and (Linux) `libc` fields so npm
+// @yonk/node-<key>, with `os`, `cpu` and (Linux) `libc` fields so npm
 // installs only the matching one. It also writes DIR/yonk-node, the main
 // package, with its version and optionalDependencies set to the same version.
 // The version defaults to the workspace Cargo.toml's. A release job then runs

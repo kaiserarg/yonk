@@ -42,9 +42,9 @@ function install(root, { withPlatform = true } = {}) {
   fs.mkdirSync(shimDir, { recursive: true });
   fs.copyFileSync(SHIM, path.join(shimDir, "yonk.js"));
   if (withPlatform) {
-    const pkg = path.join(nm, "@yonk-cli", HOST_KEY);
+    const pkg = path.join(nm, "@yonk", HOST_KEY);
     fakeBinary(path.join(pkg, "bin", shim.binaryName(process.platform)));
-    fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: `@yonk-cli/${HOST_KEY}`, version: "0.0.1" }));
+    fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: `@yonk/${HOST_KEY}`, version: "0.0.1" }));
   }
   return path.join(shimDir, "yonk.js");
 }
@@ -75,7 +75,7 @@ test("shim explains a missing platform package instead of crashing", { skip: HOS
   const script = install(tmpdir(t), { withPlatform: false });
   const r = run(script, ["--version"]);
   assert.equal(r.status, 1);
-  assert.match(r.stderr, new RegExp(`@yonk-cli/${HOST_KEY} is not installed`));
+  assert.match(r.stderr, new RegExp(`@yonk/${HOST_KEY} is not installed`));
   assert.match(r.stderr, /cargo install yonk/);
 });
 
@@ -97,10 +97,10 @@ test("YONK_BINARY overrides the platform package", { skip: POSIX_ONLY }, (t) => 
 });
 
 // Bead yonk-5s5v: Windows ARM64 resolves to its own platform package.
-test("findBinary picks @yonk-cli/win32-arm64 on Windows ARM64", () => {
-  assert.equal(shim.PLATFORMS["win32-arm64"], "@yonk-cli/win32-arm64");
+test("findBinary picks @yonk/win32-arm64 on Windows ARM64", () => {
+  assert.equal(shim.PLATFORMS["win32-arm64"], "@yonk/win32-arm64");
   assert.equal(shim.binaryName("win32"), "yonk.exe");
-  assert.throws(() => shim.findBinary("win32", "arm64", {}), /@yonk-cli\/win32-arm64 is not installed/);
+  assert.throws(() => shim.findBinary("win32", "arm64", {}), /@yonk\/win32-arm64 is not installed/);
 });
 
 test("findBinary rejects unsupported platforms with a clear message", () => {
@@ -113,7 +113,7 @@ test("shim, main package and stage script agree on the platform list", () => {
   const expected = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"];
   assert.deepEqual(Object.keys(shim.PLATFORMS).sort(), expected);
   assert.deepEqual(Object.keys(PLATFORMS).sort(), expected);
-  assert.deepEqual(Object.keys(main.optionalDependencies).sort(), expected.map((k) => `@yonk-cli/${k}`));
+  assert.deepEqual(Object.keys(main.optionalDependencies).sort(), expected.map((k) => `@yonk/${k}`));
   for (const v of Object.values(main.optionalDependencies)) assert.equal(v, main.version);
   assert.equal(main.name, "yonk-cli");
   assert.equal(main.bin.yonk, "bin/yonk.js");
@@ -151,7 +151,7 @@ test("stage writes platform packages with os, cpu and version", (t) => {
   assert.deepEqual(written.map((d) => path.basename(d)), ["linux-x64", "win32-x64", "yonk-cli"]);
 
   const lp = JSON.parse(fs.readFileSync(path.join(out, "linux-x64", "package.json"), "utf8"));
-  assert.equal(lp.name, "@yonk-cli/linux-x64");
+  assert.equal(lp.name, "@yonk/linux-x64");
   assert.equal(lp.version, "1.2.3");
   assert.deepEqual(lp.os, ["linux"]);
   assert.deepEqual(lp.cpu, ["x64"]);
@@ -179,9 +179,9 @@ test("staged packages run end to end through the shim", { skip: POSIX_ONLY || HO
   const out = path.join(dir, "dist");
   stage({ version: "0.0.1", outDir: out, binaries: { [HOST_KEY]: fakeBinary(path.join(dir, "yonk")) } });
   const nm = path.join(dir, "app", "node_modules");
-  fs.mkdirSync(path.join(nm, "@yonk-cli"), { recursive: true });
+  fs.mkdirSync(path.join(nm, "@yonk"), { recursive: true });
   fs.cpSync(path.join(out, "yonk-cli"), path.join(nm, "yonk-cli"), { recursive: true });
-  fs.cpSync(path.join(out, HOST_KEY), path.join(nm, "@yonk-cli", HOST_KEY), { recursive: true });
+  fs.cpSync(path.join(out, HOST_KEY), path.join(nm, "@yonk", HOST_KEY), { recursive: true });
   const r = run(path.join(nm, "yonk-cli", "bin", "yonk.js"), ["--version"]);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout.trim(), "yonk 0.0.1");
@@ -276,7 +276,7 @@ test("release.yml's npm staging step matches the PLATFORMS table", () => {
   const step = next === -1 ? rest : rest.slice(0, next);
 
   // Every Rust triple the step extracts and passes to stage.mjs.
-  const triples = [...step.matchAll(/for t in ([^;]+);/g)].flatMap((m) => m[1].replace(/\\\n/g, " ").trim().split(/\s+/));
+  const triples = [...step.matchAll(/for t in ([^;]+);/g)].flatMap((m) => m[1].replace(/\\\r?\n/g, " ").trim().split(/\s+/));
   assert.ok(triples.length > 0, "no `for t in ...;` target loops found in the staging step");
   const keys = triples.map((t) => platformKey(t));
   assert.equal(new Set(keys).size, keys.length, `duplicate targets in release.yml: ${triples.join(", ")}`);

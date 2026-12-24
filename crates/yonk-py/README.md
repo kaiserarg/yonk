@@ -6,7 +6,7 @@ such as OpenHands and SWE-agent. This is the library; the `yonk` command line
 tool is a separate package.
 
 ```bash
-pip install yonk-core      # from source: cd crates/yonk-py && maturin develop
+cd crates/yonk-py && maturin develop   # `pip install yonk-core` once it is on PyPI
 ```
 
 ## Example
@@ -79,5 +79,6 @@ and test but publish nothing.
 
 One-time setup, by a maintainer: on pypi.org add a (pending) trusted
 publisher for `yonk-core` (owner `kaiserarg`, repository `yonk`, workflow
-`pypi.yml`, environment `pypi`), and create the `pypi` environment in the
-repository settings.
+`pypi.yml`, environment `pypi`), create the `pypi` environment in the
+repository settings, and set the repository variable `PYPI_TRUSTED_PUBLISHER`
+to `true`. Until then the publish job is skipped.

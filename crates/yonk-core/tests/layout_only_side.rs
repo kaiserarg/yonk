@@ -32,6 +32,8 @@ struct Case {
 
 const JS: &[&str] = &["x.ts", "x.js"];
 const PY: &[&str] = &["x.py"];
+/// TypeScript only: a `<` there may be a generic (bead yonk-todgi).
+const TS: &[&str] = &["x.ts", "x.mts"];
 
 #[test]
 fn layout_side_gives_way_to_the_rewrite() {
@@ -105,6 +107,27 @@ fn layout_side_gives_way_to_the_rewrite() {
             base: "def run(o):\n    \"\"\"Run it.\n\n    Slowly.\n    \"\"\"\n\n\n    check_silent(o)\n    return start(o)\n",
             layout: "def run(o):\n    \"\"\"Run it.\n\n    Slowly.\n    \"\"\"\n\n    check_silent(o)\n    return start(o)\n",
             edit: "def run(o):\n    \"\"\"Start.\"\"\"\n    validate(o)\n    return start(o)\n",
+        },
+        Case {
+            name: "generics, blank line removed",
+            paths: TS,
+            base: "export function run(options: Array<string>): Promise<void> {\n  checkFormat(options);\n\n\n  checkSilent(options);\n  return start(options);\n}\n",
+            layout: "export function run(options: Array<string>): Promise<void> {\n  checkFormat(options);\n\n  checkSilent(options);\n  return start(options);\n}\n",
+            edit: "export function run(options: Array<string>): Promise<void> {\n  validateFlags(options);\n  return start(options);\n}\n",
+        },
+        Case {
+            name: "generics, blank line added",
+            paths: TS,
+            base: "export function run(options: Array<string>): Promise<void> {\n  checkFormat(options);\n  checkSilent(options);\n  return start(options);\n}\n",
+            layout: "export function run(options: Array<string>): Promise<void> {\n  checkFormat(options);\n\n  checkSilent(options);\n  return start(options);\n}\n",
+            edit: "export function run(options: Array<string>): Promise<void> {\n  validateFlags(options);\n  return start(options);\n}\n",
+        },
+        Case {
+            name: "generics, the generic itself re-spaced",
+            paths: TS,
+            base: "export function run(o: string) {\n  const a: Array<string> = load(o);\n  return a;\n}\n",
+            layout: "export function run(o: string) {\n  const a: Array< string > = load(o);\n  return a;\n}\n",
+            edit: "export function run(o: string) {\n  const a: Array<string> = load(o, 1);\n  return a;\n}\n",
         },
     ];
     for c in &cases {
@@ -194,6 +217,27 @@ fn anything_else_stays_a_conflict() {
             base: "def run(o):\n    check_format(o)\n\n\n    check_silent(o)\n    check_color(o)\n    return start(o)\n",
             layout: "def run(o):\n    check_format(o)\n\n    check_silent(o)\n    check_color(o, True)\n    return start(o)\n",
             edit: "def run(o):\n    validate(o)\n    return start(o)\n",
+        },
+        Case {
+            name: "JSX text re-spaced in a .ts file (parsed as TSX)",
+            paths: TS,
+            base: "export function A() {\n  return (\n    <p>\n      a b\n    </p>\n  );\n}\n",
+            layout: "export function A() {\n  return (\n    <p>\n      a  b\n    </p>\n  );\n}\n",
+            edit: "export function A() {\n  return (\n    <p>\n      a c\n    </p>\n  );\n}\n",
+        },
+        Case {
+            name: "generics, blank line removed inside a template literal",
+            paths: TS,
+            base: "export function run(options: Array<string>): Promise<void> {\n  const text = `usage:\n\n\n  run`;\n  return start(text);\n}\n",
+            layout: "export function run(options: Array<string>): Promise<void> {\n  const text = `usage:\n\n  run`;\n  return start(text);\n}\n",
+            edit: "export function run(options: Array<string>): Promise<void> {\n  const text = `flags: none`;\n  return start(text);\n}\n",
+        },
+        Case {
+            name: "generics, the layout side also changes a token in the region",
+            paths: TS,
+            base: "export function run(options: Array<string>): Promise<void> {\n  checkFormat(options);\n\n\n  checkSilent(options);\n  return start(options);\n}\n",
+            layout: "export function run(options: Array<string>): Promise<void> {\n  checkFormat(options);\n\n  checkSilent(options, true);\n  return start(options);\n}\n",
+            edit: "export function run(options: Array<string>): Promise<void> {\n  validateFlags(options);\n  return start(options);\n}\n",
         },
     ];
     for c in &cases {

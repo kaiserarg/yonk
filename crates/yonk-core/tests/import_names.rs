@@ -1,15 +1,19 @@
-//! One TS/JS `import { ... } from "m"` that both sides edit, merged name by
-//! name (bead `yonk-ccmsd.6`). Every case runs both ways round: swapping the
-//! sides must not change clean into conflict or back.
+//! One TS/JS `import { ... } from "m"` (bead `yonk-ccmsd.6`) or Python
+//! `from m import ...` (bead `yonk-qf75c`) that both sides edit, or in TS/JS
+//! both add (bead `yonk-9p6su`), merged name by name. Every case runs both ways
+//! round: swapping the sides must not change clean into conflict or back.
 
 use std::path::Path;
 use yonk_core::imports::merge_imports;
 use yonk_core::{merge_files, Language, MergeOptions, MergeOutcome};
 
+const TS: Language = Language::TypeScript;
+const PY: Language = Language::Python;
+
 /// The whole-file merge: the text when it is clean.
-fn merge(base: &str, ours: &str, theirs: &str) -> Option<String> {
+fn merge(lang: Language, base: &str, ours: &str, theirs: &str) -> Option<String> {
     match merge_files(
-        Path::new("a.ts"),
+        Path::new(if lang == PY { "a.py" } else { "a.ts" }),
         base,
         ours,
         theirs,
@@ -24,7 +28,7 @@ fn merge(base: &str, ours: &str, theirs: &str) -> Option<String> {
 
 /// The import block alone (the text before the first blank line), with the
 /// whole files to look for uses in.
-fn merge_block(files: [&str; 3]) -> Option<String> {
+fn merge_block(lang: Language, files: [&str; 3]) -> Option<String> {
     let [b, o, t] = files.map(|f| {
         let end = ["\n\n", "\n\r\n"]
             .iter()
@@ -33,11 +37,64 @@ fn merge_block(files: [&str; 3]) -> Option<String> {
             .map_or(f.len(), |i| i + 1);
         &f[..end]
     });
-    merge_imports(Language::TypeScript, b, o, t, files)
+    merge_imports(lang, b, o, t, files)
 }
 
 /// Unrelated code after the imports, which binds and uses none of the names.
 const TAIL: &str = "\nexport const tail = 1;\n";
+const PY_TAIL: &str = "\n\ndef tail():\n    return 1\n";
+
+/// (case, base, ours, theirs, merged import block).
+type Clean = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+);
+/// (case, base, ours, theirs): the whole files.
+type Conflict = (&'static str, &'static str, &'static str, &'static str);
+
+/// Every case, followed by `tail`, merges to its text both ways round.
+fn assert_clean(lang: Language, tail: &str, cases: &[Clean]) {
+    for (name, base, ours, theirs, want) in cases {
+        let tail = if base.contains('\r') {
+            tail.replace('\n', "\r\n")
+        } else {
+            tail.to_owned()
+        };
+        let [b, o, t, w] = [base, ours, theirs, want].map(|s| format!("{s}{tail}"));
+        for (way, o, t) in [("", &o, &t), (", swapped", &t, &o)] {
+            assert_eq!(
+                merge(lang, &b, o, t).as_deref(),
+                Some(w.as_str()),
+                "{name}{way}"
+            );
+            assert_eq!(
+                merge_block(lang, [&b, o, t]).as_deref(),
+                Some(*want),
+                "{name}{way}, block alone"
+            );
+        }
+    }
+}
+
+/// No case merges cleanly, either way round: the import block alone and,
+/// with `whole`, the whole file.
+fn assert_conflict(lang: Language, whole: bool, cases: &[Conflict]) {
+    let mut clean = Vec::new();
+    for (name, b, o, t) in cases {
+        for (way, o, t) in [("", o, t), (", swapped", t, o)] {
+            if let Some(text) = merge(lang, b, o, t).filter(|_| whole) {
+                clean.push(format!("{name}{way}: {text}"));
+            }
+            if let Some(text) = merge_block(lang, [b, o, t]) {
+                clean.push(format!("{name}{way}, block alone: {text}"));
+            }
+        }
+    }
+    assert!(clean.is_empty(), "{}", clean.join("\n"));
+}
 
 #[test]
 fn fixture_merges_both_ways() {
@@ -45,13 +102,13 @@ fn fixture_merges_both_ways() {
     let ours = include_str!("../../../tests/fixtures/ts_import_names_both_edit/ours.ts");
     let theirs = include_str!("../../../tests/fixtures/ts_import_names_both_edit/theirs.ts");
     let want = include_str!("../../../tests/fixtures/ts_import_names_both_edit/expected.ts");
-    assert_eq!(merge(base, ours, theirs).as_deref(), Some(want));
-    assert_eq!(merge(base, theirs, ours).as_deref(), Some(want));
+    assert_eq!(merge(TS, base, ours, theirs).as_deref(), Some(want));
+    assert_eq!(merge(TS, base, theirs, ours).as_deref(), Some(want));
 }
 
-/// (case, base, ours, theirs, merged import block), each followed by `TAIL`.
+/// Each followed by `TAIL`.
 #[rustfmt::skip]
-const CLEAN: &[(&str, &str, &str, &str, &str)] = &[
+const CLEAN: &[Clean] = &[
     ("both add a name",
      "import { b } from \"./m\";\n",
      "import { a, b } from \"./m\";\n",
@@ -131,20 +188,7 @@ const CLEAN: &[(&str, &str, &str, &str, &str)] = &[
 
 #[test]
 fn names_merge_as_a_set() {
-    for (name, base, ours, theirs, want) in CLEAN {
-        let tail = if base.contains('\r') {
-            TAIL.replace('\n', "\r\n")
-        } else {
-            TAIL.to_owned()
-        };
-        let [b, o, t, w] = [base, ours, theirs, want].map(|s| format!("{s}{tail}"));
-        assert_eq!(merge(&b, &o, &t).as_deref(), Some(w.as_str()), "{name}");
-        assert_eq!(
-            merge(&b, &t, &o).as_deref(),
-            Some(w.as_str()),
-            "{name}, swapped"
-        );
-    }
+    assert_clean(TS, TAIL, CLEAN);
 }
 
 /// An unsorted list keeps ours' order; theirs' names follow the name before
@@ -155,22 +199,21 @@ fn unsorted_names_keep_their_place() {
     let ours = format!("import {{ z, x, a, m }} from \"./m\";\n{TAIL}");
     let theirs = format!("import {{ k, z, y, a, m, b }} from \"./m\";\n{TAIL}");
     assert_eq!(
-        merge(&base, &ours, &theirs),
+        merge(TS, &base, &ours, &theirs),
         Some(format!(
             "import {{ k, z, x, y, a, m, b }} from \"./m\";\n{TAIL}"
         ))
     );
     assert_eq!(
-        merge(&base, &theirs, &ours),
+        merge(TS, &base, &theirs, &ours),
         Some(format!(
             "import {{ k, z, y, x, a, m, b }} from \"./m\";\n{TAIL}"
         ))
     );
 }
 
-/// (case, base, ours, theirs): the whole files.
 #[rustfmt::skip]
-const CONFLICT: &[(&str, &str, &str, &str)] = &[
+const CONFLICT: &[Conflict] = &[
     // A dropped name is still used.
     ("dropped name used in the other side's new code",
      "import { a, b } from \"./m\";\n\nexport const k = 1;\n",
@@ -293,18 +336,170 @@ const CONFLICT: &[(&str, &str, &str, &str)] = &[
 
 #[test]
 fn doubtful_names_stay_a_conflict() {
-    let mut clean = Vec::new();
-    for (name, b, o, t) in CONFLICT {
-        for (way, o, t) in [("", o, t), (", swapped", t, o)] {
-            if let Some(text) = merge(b, o, t) {
-                clean.push(format!("{name}{way}: {text}"));
-            }
-            if let Some(text) = merge_block([b, o, t]) {
-                clean.push(format!("{name}{way}, block alone: {text}"));
-            }
+    assert_conflict(TS, true, CONFLICT);
+}
+
+/// Both sides add the statement; base has none. Each followed by `TAIL`.
+#[rustfmt::skip]
+const ADDED_CLEAN: &[Clean] = &[
+    ("each adds a name",
+     "import z from \"./z\";\n",
+     "import z from \"./z\";\nimport { a } from \"./m\";\n",
+     "import z from \"./z\";\nimport { b } from \"./m\";\n",
+     "import z from \"./z\";\nimport { a, b } from \"./m\";\n"),
+    ("a shared name",
+     "import z from \"./z\";\n",
+     "import z from \"./z\";\nimport { a, both } from \"./m\";\n",
+     "import z from \"./z\";\nimport { both, c } from \"./m\";\n",
+     "import z from \"./z\";\nimport { a, both, c } from \"./m\";\n"),
+    ("type and as names",
+     "import z from \"./z\";\n",
+     "import z from \"./z\";\nimport { type T } from \"./m\";\n",
+     "import z from \"./z\";\nimport { a as b } from \"./m\";\n",
+     "import z from \"./z\";\nimport { type T, a as b } from \"./m\";\n"),
+    ("import type",
+     "import z from \"./z\";\n",
+     "import z from \"./z\";\nimport type { A } from \"./m\";\n",
+     "import z from \"./z\";\nimport type { B } from \"./m\";\n",
+     "import z from \"./z\";\nimport type { A, B } from \"./m\";\n"),
+    ("the same default import",
+     "import z from \"./z\";\n",
+     "import z from \"./z\";\nimport d, { a } from \"./m\";\n",
+     "import z from \"./z\";\nimport d, { b } from \"./m\";\n",
+     "import z from \"./z\";\nimport d, { a, b } from \"./m\";\n"),
+    ("one line against one name per line",
+     "import z from \"./z\";\n",
+     "import z from \"./z\";\nimport { a } from \"./m\";\n",
+     "import z from \"./z\";\nimport {\n  b,\n} from \"./m\";\n",
+     "import z from \"./z\";\nimport {\n  a,\n  b,\n} from \"./m\";\n"),
+    ("CRLF",
+     "import z from \"./z\";\r\n",
+     "import z from \"./z\";\r\nimport {\r\n  a,\r\n} from \"./m\";\r\n",
+     "import z from \"./z\";\r\nimport {\r\n  b,\r\n} from \"./m\";\r\n",
+     "import z from \"./z\";\r\nimport {\r\n  a,\r\n  b,\r\n} from \"./m\";\r\n"),
+    ("no imports in base",
+     "",
+     "import { a } from \"./m\";\n",
+     "import { b } from \"./m\";\n",
+     "import { a, b } from \"./m\";\n"),
+    ("a default import moved to the added names",
+     "import X from \"./old\";\n",
+     "import { X } from \"./m\";\n",
+     "import X from \"./old\";\nimport { c } from \"./m\";\n",
+     "import { X, c } from \"./m\";\n"),
+];
+
+#[test]
+fn names_of_an_added_statement_merge_as_a_set() {
+    assert_clean(TS, TAIL, ADDED_CLEAN);
+}
+
+#[test]
+fn names_of_an_added_statement_merge_in_js_and_tsx() {
+    let (_, base, ours, theirs, want) = ADDED_CLEAN[0];
+    for lang in [Language::JavaScript, Language::Tsx] {
+        for (o, t) in [(ours, theirs), (theirs, ours)] {
+            assert_eq!(merge_block(lang, [base, o, t]).as_deref(), Some(want));
         }
     }
-    assert!(clean.is_empty(), "{}", clean.join("\n"));
+}
+
+/// (ours, theirs, merged) after one shared import: the result follows ours'
+/// order, so each direction has its own text.
+#[test]
+fn added_statements_follow_ours_order() {
+    #[rustfmt::skip]
+    let cases = [
+        // The same names in another order.
+        ("import { a, b } from \"./m\";\n",
+         "import { b, a } from \"./m\";\n",
+         "import { a, b } from \"./m\";\n"),
+        ("import { b, a } from \"./m\";\n",
+         "import { a, b } from \"./m\";\n",
+         "import { b, a } from \"./m\";\n"),
+        // Each side also adds a module of its own.
+        ("import { a } from \"./m\";\nimport p from \"./p\";\n",
+         "import { b } from \"./m\";\nimport q from \"./q\";\n",
+         "import { a, b } from \"./m\";\nimport p from \"./p\";\nimport q from \"./q\";\n"),
+        ("import { b } from \"./m\";\nimport q from \"./q\";\n",
+         "import { a } from \"./m\";\nimport p from \"./p\";\n",
+         "import { a, b } from \"./m\";\nimport q from \"./q\";\nimport p from \"./p\";\n"),
+    ];
+    let file = |added: &str| format!("import z from \"./z\";\n{added}{TAIL}");
+    for (ours, theirs, want) in cases {
+        let merged = merge(TS, &file(""), &file(ours), &file(theirs));
+        assert_eq!(merged, Some(file(want)), "{ours}{theirs}");
+    }
+}
+
+/// Both sides add the statement at the same spot; base has none.
+#[rustfmt::skip]
+const ADDED_CONFLICT: &[Conflict] = &[
+    ("one name aliased two ways",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { A as X } from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { A as Y } from \"./m\";\n\nexport const k = 1;\n"),
+    ("two names under one alias",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { A as X } from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { B as X } from \"./m\";\n\nexport const k = 1;\n"),
+    ("a type and a value",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { type N } from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { N } from \"./m\";\n\nexport const k = 1;\n"),
+    ("one name from two modules",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { X } from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { c } from \"./m\";\nimport { X } from \"./n\";\n\nexport const k = 1;\n"),
+    ("added name declared as a function",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { X } from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { c } from \"./m\";\n\nexport const k = 1;\n\nfunction X() {\n  return 2;\n}\n"),
+    ("added name declared as a constant",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { X } from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { c } from \"./m\";\n\nexport const k = 1;\n\nconst X = 2;\n"),
+    ("a moved name used in the other side's new code",
+     "import X from \"./old\";\n\nexport const k = 1;\n",
+     "import { X } from \"./m\";\n\nexport const k = 1;\n",
+     "import X from \"./old\";\nimport { c } from \"./m\";\n\nexport const k = 1;\n\nexport const y = X;\n"),
+    ("a default import on one side",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport d, { a } from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { b } from \"./m\";\n\nexport const k = 1;\n"),
+    ("different default imports",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport d, { a } from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport e, { b } from \"./m\";\n\nexport const k = 1;\n"),
+    ("a namespace against names",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport * as ns from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { a } from \"./m\";\n\nexport const k = 1;\n"),
+    ("a default import against names",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport d from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { a } from \"./m\";\n\nexport const k = 1;\n"),
+    ("a comment between the braces",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport {\n  a, // why\n} from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport {\n  b,\n} from \"./m\";\n\nexport const k = 1;\n"),
+    ("a semicolon on one side",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { a } from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { b } from \"./m\"\n\nexport const k = 1;\n"),
+    ("no names on one side",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport {} from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport { a } from \"./m\";\n\nexport const k = 1;\n"),
+    ("several names per line",
+     "import z from \"./z\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport {\n  a, b,\n} from \"./m\";\n\nexport const k = 1;\n",
+     "import z from \"./z\";\nimport {\n  c,\n} from \"./m\";\n\nexport const k = 1;\n"),
+];
+
+#[test]
+fn doubtful_added_statements_stay_a_conflict() {
+    assert_conflict(TS, true, ADDED_CONFLICT);
 }
 
 /// A new code line can read just like a line of the multi-line import: it is
@@ -316,12 +511,12 @@ fn use_that_reads_like_an_import_line() {
     let ours = "import {\n  a,\n} from \"./m\";\n\nexport const k = 1;\n";
     let theirs =
         "import {\n  a,\n  b,\n  c,\n} from \"./m\";\n\nexport const k = 1;\n\nexport const l = [\n  b,\n];\n";
-    assert_eq!(merge_block([base, ours, theirs]), None);
-    assert_eq!(merge_block([base, theirs, ours]), None);
+    assert_eq!(merge_block(TS, [base, ours, theirs]), None);
+    assert_eq!(merge_block(TS, [base, theirs, ours]), None);
     // Without that code the same imports merge.
     let theirs = theirs.replace("  b,\n];", "];");
     assert_eq!(
-        merge_block([base, ours, &theirs]).as_deref(),
+        merge_block(TS, [base, ours, &theirs]).as_deref(),
         Some("import {\n  a,\n  c,\n} from \"./m\";\n")
     );
 }
@@ -340,10 +535,10 @@ fn use_that_reads_like_a_line_of_a_dropped_statement() {
             "} from \"./b\";\nimport { c } from \"./c\";\n",
         ) + code;
         for (way, o, t) in [("", &ours, &theirs), (", swapped", &theirs, &ours)] {
-            if let Some(text) = merge_block([base, o, t]) {
+            if let Some(text) = merge_block(TS, [base, o, t]) {
                 clean.push(format!("{code:?}{way}, block alone: {text}"));
             }
-            if let Some(text) = merge(base, o, t) {
+            if let Some(text) = merge(TS, base, o, t) {
                 clean.push(format!("{code:?}{way}: {text}"));
             }
         }
@@ -370,8 +565,8 @@ fn lines_of_a_dropped_statement_are_not_uses() {
         let base = format!("{imports}{b}");
         let ours = format!("{dropped}{o}");
         let theirs = format!("{added}{t}");
-        assert_eq!(merge_block([&base, &ours, &theirs]).as_deref(), want);
-        assert_eq!(merge_block([&base, &theirs, &ours]).as_deref(), want);
+        assert_eq!(merge_block(TS, [&base, &ours, &theirs]).as_deref(), want);
+        assert_eq!(merge_block(TS, [&base, &theirs, &ours]).as_deref(), want);
     }
 }
 
@@ -399,17 +594,17 @@ fn python_use_that_reads_like_a_line_of_a_dropped_statement() {
 }
 
 /// One side points a local at another name, the other uses it in new code.
-/// The names merge refuses; `merge/header.rs` then reads the import as a
-/// signature and merges it cleanly (as before this merge existed), so the
-/// whole file is not asserted here.
+/// The names merge refuses. The token merge in `merge/same_statement.rs` used
+/// to join the two edits anyway; `merge.rs` no longer asks it about imports.
+/// `import_rebind.rs` covers the whole files.
 #[test]
 fn rebound_local_is_refused() {
     let base = "import { A as X, b } from \"./m\";\n\nexport const k = 1;\n";
     let ours = "import { B as X, b } from \"./m\";\n\nexport const k = 1;\n";
     let theirs =
         "import { A as X, b, c } from \"./m\";\n\nexport const k = 1;\n\nexport const y = X;\n";
-    assert_eq!(merge_block([base, ours, theirs]), None);
-    assert_eq!(merge_block([base, theirs, ours]), None);
+    assert_eq!(merge_block(TS, [base, ours, theirs]), None);
+    assert_eq!(merge_block(TS, [base, theirs, ours]), None);
 }
 
 /// Code appended below base's last line does not make that line new code.
@@ -420,8 +615,8 @@ fn unchanged_last_line_is_not_new_code() {
     let theirs =
         "import { A as X, b, c } from \"./m\";\n\nexport const k = X;\n\nexport const y = c;\n";
     let want = Some("import { B as X, b, c } from \"./m\";\n");
-    assert_eq!(merge_block([base, ours, theirs]).as_deref(), want);
-    assert_eq!(merge_block([base, theirs, ours]).as_deref(), want);
+    assert_eq!(merge_block(TS, [base, ours, theirs]).as_deref(), want);
+    assert_eq!(merge_block(TS, [base, theirs, ours]).as_deref(), want);
 }
 
 /// The side that drops a name removes its use, while the other edits another
@@ -436,8 +631,14 @@ fn dropped_name_unused_after_its_side_edits_a_shared_function() {
     let want = theirs
         .replace("a, b, c }", "a, c }")
         .replace("  log(b);\n", "");
-    assert_eq!(merge(base, &ours, &theirs).as_deref(), Some(want.as_str()));
-    assert_eq!(merge(base, &theirs, &ours).as_deref(), Some(want.as_str()));
+    assert_eq!(
+        merge(TS, base, &ours, &theirs).as_deref(),
+        Some(want.as_str())
+    );
+    assert_eq!(
+        merge(TS, base, &theirs, &ours).as_deref(),
+        Some(want.as_str())
+    );
 }
 
 /// A local rebound by the side that owns every use left of it still merges.
@@ -449,6 +650,307 @@ fn rebound_local_merges_beside_unrelated_code() {
         .replace("A as X, b", "A as X, b, c")
         .replace("k = 1", "k = c");
     let want = theirs.replace("A as X, b, c", "B as X, b, c, e");
-    assert_eq!(merge(base, &ours, &theirs).as_deref(), Some(want.as_str()));
-    assert_eq!(merge(base, &theirs, &ours).as_deref(), Some(want.as_str()));
+    assert_eq!(
+        merge(TS, base, &ours, &theirs).as_deref(),
+        Some(want.as_str())
+    );
+    assert_eq!(
+        merge(TS, base, &theirs, &ours).as_deref(),
+        Some(want.as_str())
+    );
+}
+
+/// Each followed by `PY_TAIL`.
+#[rustfmt::skip]
+const PY_CLEAN: &[Clean] = &[
+    ("both add a name",
+     "from m import b\n",
+     "from m import a, b\n",
+     "from m import b, c\n",
+     "from m import a, b, c\n"),
+    ("one adds, the other drops",
+     "from m import a, b\n",
+     "from m import a, b, c\n",
+     "from m import b\n",
+     "from m import b, c\n"),
+    ("each drops a name",
+     "from m import a, b, c\n",
+     "from m import b, c\n",
+     "from m import a, b\n",
+     "from m import b\n"),
+    ("both add one same name and one of their own",
+     "from m import a\n",
+     "from m import a, both, x\n",
+     "from m import a, both, y\n",
+     "from m import a, both, x, y\n"),
+    ("as names",
+     "from m import a\n",
+     "from m import a, b as c\n",
+     "from m import a, d as e\n",
+     "from m import a, b as c, d as e\n"),
+    ("a relative module",
+     "from . import a\n",
+     "from . import a, b\n",
+     "from . import a, c\n",
+     "from . import a, b, c\n"),
+    ("a parent module",
+     "from ..p.q import a\n",
+     "from ..p.q import a, b\n",
+     "from ..p.q import a, c\n",
+     "from ..p.q import a, b, c\n"),
+    ("a module whose name starts with import",
+     "from importlib import x\n",
+     "from importlib import w, x\n",
+     "from importlib import x, y\n",
+     "from importlib import w, x, y\n"),
+    ("the same comment on every side",
+     "from m import a  # noqa: F401 (x)\n",
+     "from m import a, b  # noqa: F401 (x)\n",
+     "from m import a, c  # noqa: F401 (x)\n",
+     "from m import a, b, c  # noqa: F401 (x)\n"),
+    ("one line in parentheses",
+     "from m import (a)\n",
+     "from m import (a, b)\n",
+     "from m import (a, c)\n",
+     "from m import (a, b, c)\n"),
+    ("no space before the parenthesis",
+     "from m import(a)  # why (x)\n",
+     "from m import(a, b)  # why (x)\n",
+     "from m import(a, c)  # why (x)\n",
+     "from m import(a, b, c)  # why (x)\n"),
+    ("one name per line, trailing comma",
+     "from m import (\n    a,\n    d,\n)\n",
+     "from m import (\n    a,\n    b,\n    d,\n)\n",
+     "from m import (\n    a,\n    c,\n    d,\n)\n",
+     "from m import (\n    a,\n    b,\n    c,\n    d,\n)\n"),
+    ("one name per line, no trailing comma",
+     "from m import (\n    a\n)\n",
+     "from m import (\n    a,\n    b\n)\n",
+     "from m import (\n    a,\n    c\n)\n",
+     "from m import (\n    a,\n    b,\n    c\n)\n"),
+    ("CRLF, one name per line",
+     "from m import (\r\n    a,\r\n)\r\n",
+     "from m import (\r\n    a,\r\n    b,\r\n)\r\n",
+     "from m import (\r\n    a,\r\n    c,\r\n)\r\n",
+     "from m import (\r\n    a,\r\n    b,\r\n    c,\r\n)\r\n"),
+    ("CRLF, one line",
+     "from m import a\r\n",
+     "from m import a, b\r\n",
+     "from m import a, c\r\n",
+     "from m import a, b, c\r\n"),
+    ("one line against one name per line",
+     "from m import a\n",
+     "from m import a, b\n",
+     "from m import (\n    a,\n    c,\n)\n",
+     "from m import (\n    a,\n    b,\n    c,\n)\n"),
+    ("sorted without regard to case",
+     "from m import a, D\n",
+     "from m import a, B, D\n",
+     "from m import a, c, D\n",
+     "from m import a, B, c, D\n"),
+    ("one side aliases an unused name",
+     "from m import a, b\n",
+     "from m import a as x, b\n",
+     "from m import a, b, c\n",
+     "from m import a as x, b, c\n"),
+    ("a name moved to another module",
+     "from m import a, b\n",
+     "from m import b\nfrom n import a\n",
+     "from m import a, b, c\n",
+     "from m import b, c\nfrom n import a\n"),
+];
+
+#[test]
+fn python_names_merge_as_a_set() {
+    assert_clean(PY, PY_TAIL, PY_CLEAN);
+}
+
+/// As in `unsorted_names_keep_their_place`.
+#[test]
+fn unsorted_python_names_keep_their_place() {
+    let [base, ours, theirs, forward, reverse] = [
+        "z, a, m",
+        "z, x, a, m",
+        "k, z, y, a, m, b",
+        "k, z, x, y, a, m, b",
+        "k, z, y, x, a, m, b",
+    ]
+    .map(|names| format!("from m import {names}\n{PY_TAIL}"));
+    assert_eq!(merge(PY, &base, &ours, &theirs), Some(forward));
+    assert_eq!(merge(PY, &base, &theirs, &ours), Some(reverse));
+}
+
+#[rustfmt::skip]
+const PY_CONFLICT: &[Conflict] = &[
+    // A dropped name is still used.
+    ("dropped name used in the other side's new code",
+     "from m import a, b\n\n\nK = 1\n",
+     "from m import a\n\n\nK = 1\n",
+     "from m import a, b, c\n\n\nK = 1\n\n\ndef g():\n    return b()\n"),
+    ("dropped name used in the dropping side's own code",
+     "from m import a, b\n\n\nK = b\n",
+     "from m import a\n\n\nK = b\n",
+     "from m import a, b, c\n\n\nK = b\n"),
+    ("dropped name exported in __all__",
+     "from m import a, b\n\n\nK = 1\n",
+     "from m import a\n\n\nK = 1\n",
+     "from m import a, b, c\n\n\nK = 1\n\n__all__ = [\"b\"]\n"),
+    ("dropped name used in an f-string",
+     "from m import a, b\n\n\nK = 1\n",
+     "from m import a\n\n\nK = 1\n",
+     "from m import a, b, c\n\n\nK = 1\n\n\ndef g():\n    return f\"{b}\"\n"),
+    // A name would be bound twice.
+    ("one name imported from two modules",
+     "from m import a\n\n\nK = 1\n",
+     "from m import a, X\n\n\nK = 1\n",
+     "from m import a, c\nfrom n import X\n\n\nK = 1\n"),
+    ("a name that is also a package",
+     "from m import a\n\n\nK = 1\n",
+     "from m import a, os\n\n\nK = 1\n",
+     "from m import a, c\nimport os.path\n\n\nK = 1\n"),
+    ("added name declared as a function",
+     "from m import a\n\n\nK = 1\n",
+     "from m import a, X\n\n\nK = 1\n",
+     "from m import a, c\n\n\nK = 1\n\n\ndef X():\n    return 2\n"),
+    ("added name declared as a constant",
+     "from m import a\n\n\nK = 1\n",
+     "from m import a, X\n\n\nK = 1\n",
+     "from m import a, c\n\n\nK = 1\n\nX = 2\n"),
+    ("two names under one alias",
+     "from m import a\n\n\nK = 1\n",
+     "from m import a, A as X\n\n\nK = 1\n",
+     "from m import a, B as X\n\n\nK = 1\n"),
+    // One name bound two ways.
+    ("one name aliased two ways",
+     "from m import A, b\n\n\nK = 1\n",
+     "from m import A as X, b\n\n\nK = 1\n",
+     "from m import A as Y, b\n\n\nK = 1\n"),
+    ("one new name aliased two ways",
+     "from m import b\n\n\nK = 1\n",
+     "from m import A as X, b\n\n\nK = 1\n",
+     "from m import A as Y, b\n\n\nK = 1\n"),
+    ("a local rebound while the other side adds a use",
+     "from m import A as X, b\n\n\nK = 1\n",
+     "from m import B as X, b, d\n\n\nK = 1\n",
+     "from m import A as X, b, c\n\n\nK = 1\n\nY = X\n"),
+    ("a local rebound in parentheses while the other side adds a use",
+     "from m import (\n    A as X,\n    b,\n)\n\n\nK = 1\n",
+     "from m import (\n    B as X,\n    b,\n    e,\n)\n\n\nK = 1\n",
+     "from m import (\n    A as X,\n    b,\n    c,\n)\n\n\nK = 1\n\nY = X\n"),
+    ("a local rebound, used in a kept line of a replaced function",
+     "from m import A as X, b\n\n\nK = 1\n\n\ndef f():\n    log(X)\n",
+     "from m import B as X, b, e\n\n\nK = 1\n",
+     "from m import A as X, b, c\n\n\nK = 1\n\n\ndef g(x, y):\n    log(X)\n"),
+    ("a builtin shadowed while the other side adds a call to it",
+     "from m import a\n\n\nK = 1\n",
+     "from m import a, open\n\n\nK = 1\n",
+     "from m import a, c\n\n\nK = 1\n\n\ndef g():\n    return open(\"f\")\n"),
+    // Not understood, or not one edit of a list.
+    ("a comment between the parentheses",
+     "from m import (\n    a,  # why (x)\n)\n\n\nK = 1\n",
+     "from m import (\n    a,  # why (x)\n    b,\n)\n\n\nK = 1\n",
+     "from m import (\n    a,  # why (x)\n    c,\n)\n\n\nK = 1\n"),
+    ("a backslash continuation",
+     "from m import a, \\\n    z\n\n\nK = 1\n",
+     "from m import a, \\\n    b, z\n\n\nK = 1\n",
+     "from m import a, \\\n    c, z\n\n\nK = 1\n"),
+    ("a trailing semicolon",
+     "from m import a;\n\n\nK = 1\n",
+     "from m import a, b;\n\n\nK = 1\n",
+     "from m import a, c;\n\n\nK = 1\n"),
+    ("a second statement on the line",
+     "from m import a; k = 1\n\n\nK = 1\n",
+     "from m import a, b; k = 1\n\n\nK = 1\n",
+     "from m import a, c; k = 1\n\n\nK = 1\n"),
+    ("a star on one side",
+     "from m import a\n\n\nK = 1\n",
+     "from m import *\n\n\nK = 1\n",
+     "from m import a, c\n\n\nK = 1\n"),
+    ("a new star import from another module",
+     "from m import a\n\n\nK = 1\n",
+     "from m import a, b\nfrom n import *\n\n\nK = 1\n",
+     "from m import a, c\n\n\nK = 1\n"),
+    ("a new star import in the code below",
+     "from m import a\n\n\nK = 1\n",
+     "from m import a, b\n\n\nK = 1\n",
+     "from m import a, c\n\n\nK = 1\n\nif K:\n    from n import *\n"),
+    ("an unchanged star import beside the names",
+     "from k import *\nfrom m import a\n\n\nK = 1\n",
+     "from k import *\nfrom m import a, b\n\n\nK = 1\n",
+     "from k import *\nfrom m import a, c\n\n\nK = 1\n"),
+    ("a new star import after a colon",
+     "from m import a\n\n\nK = 1\n",
+     "from m import a, b\n\n\nK = 1\n",
+     "from m import a, c\n\n\nK = 1\n\nif K: from n import *\n"),
+    ("a new star import after a semicolon",
+     "from m import a\n\n\nK = 1\n",
+     "from m import a, b\n\n\nK = 1\n",
+     "from m import a, c\n\n\nK = 1\n\nx = 1; from n import *\n"),
+    ("a new star import after a backslash",
+     "from m import a\n\n\nK = 1\n",
+     "from m import a, b\n\n\nK = 1\n",
+     "from m import a, c\n\n\nK = 1\n\nfrom n import \\\n    *\n"),
+    ("a star import moved across the names",
+     "from k import *\nfrom m import a\n\n\nK = 1\n",
+     "from k import *\nfrom m import a, b\n\n\nK = 1\n",
+     "from m import a, c\nfrom k import *\n\n\nK = 1\n"),
+    ("different comments",
+     "from m import a\n\n\nK = 1\n",
+     "from m import a, b  # noqa: F401\n\n\nK = 1\n",
+     "from m import a, c  # noqa\n\n\nK = 1\n"),
+    ("a comment on one side",
+     "from m import a\n\n\nK = 1\n",
+     "from m import a, b  # noqa\n\n\nK = 1\n",
+     "from m import a, c\n\n\nK = 1\n"),
+    ("several names per line",
+     "from m import (\n    a, b,\n)\n\n\nK = 1\n",
+     "from m import (\n    a, b, c,\n)\n\n\nK = 1\n",
+     "from m import (\n    a, b, d,\n)\n\n\nK = 1\n"),
+    ("a __future__ import",
+     "from __future__ import annotations\n\n\nK = 1\n",
+     "from __future__ import annotations, division\n\n\nK = 1\n",
+     "from __future__ import annotations, generators\n\n\nK = 1\n"),
+    ("a statement both sides add differently",
+     "import os\n\n\nK = 1\n",
+     "import os\nfrom m import a\n\n\nK = 1\n",
+     "import os\nfrom m import b\n\n\nK = 1\n"),
+    ("every name dropped",
+     "from m import a, b\n\n\nK = 1\n",
+     "from m import a\n\n\nK = 1\n",
+     "from m import b\n\n\nK = 1\n"),
+    ("one name replaced by two different ones",
+     "from m import A, b\n\n\nK = 1\n",
+     "from m import b, x\n\n\nK = 1\n",
+     "from m import b, y\n\n\nK = 1\n"),
+];
+
+#[test]
+fn doubtful_python_names_stay_a_conflict() {
+    assert_conflict(PY, true, PY_CONFLICT);
+}
+
+/// As in `rebound_local_is_refused`: only the set merge is asked, and
+/// `import_rebind.rs` covers the whole files.
+#[test]
+fn rebound_python_local_is_refused() {
+    let base = "from m import A as X, b\n\n\nK = 1\n";
+    let ours = "from m import B as X, b\n\n\nK = 1\n";
+    let theirs = "from m import A as X, b, c\n\n\nK = 1\n\nY = X\n";
+    assert_eq!(merge_block(PY, [base, ours, theirs]), None);
+    assert_eq!(merge_block(PY, [base, theirs, ours]), None);
+}
+
+/// As in `use_that_reads_like_an_import_line`: only the set merge is asked.
+#[test]
+fn python_use_that_reads_like_an_import_line() {
+    let base = "from m import (\n    a,\n    b,\n)\n\n\nK = 1\n";
+    let ours = "from m import (\n    a,\n)\n\n\nK = 1\n";
+    let theirs = "from m import (\n    a,\n    b,\n    c,\n)\n\n\nK = 1\n\nprint(\n    b,\n)\n";
+    assert_eq!(merge_block(PY, [base, ours, theirs]), None);
+    assert_eq!(merge_block(PY, [base, theirs, ours]), None);
+    // Without that code the same imports merge.
+    let theirs = theirs.replace("print(\n    b,\n)", "print()");
+    let want = Some("from m import (\n    a,\n    c,\n)\n");
+    assert_eq!(merge_block(PY, [base, ours, &theirs]).as_deref(), want);
+    assert_eq!(merge_block(PY, [base, &theirs, ours]).as_deref(), want);
 }

@@ -16,7 +16,9 @@
 //! elsewhere), also of a type around it, whose member types are in scope; an
 //! annotation on the class, a superclass or a field of either (Lombok writes
 //! methods); an enum with constant bodies; and a method that any class or
-//! other interface reached declares, whatever its modifiers or types. A type
+//! other interface reached declares, whatever its modifiers or types. The
+//! JDK's `Serializable` and `Cloneable` have no members, so they are seen
+//! through, unless the name may mean another type. A type
 //! in another file is only found by package, so two source trees that declare
 //! the same package and name can't be told apart unless both are in the merge.
 //!
@@ -53,6 +55,12 @@ const ENUM_METHODS: &[&str] = &[
     "values",
     "getDeclaringClass",
     "describeConstable",
+];
+
+/// JDK interfaces without methods or member types: package, name, path.
+const MARKERS: &[(&str, &str, &str)] = &[
+    ("java.io", "Serializable", "java.io.Serializable"),
+    ("java.lang", "Cloneable", "java.lang.Cloneable"),
 ];
 
 /// A method: its name and parameter count.
@@ -279,6 +287,8 @@ struct Names<'a> {
     package: Option<&'a str>,
     /// Single-type and single static imports: the simple name, the full path.
     imports: Vec<(&'a str, &'a str)>,
+    /// The path before `.*` of each other import.
+    globs: Vec<&'a str>,
     type_params: HashSet<&'a str>,
 }
 
@@ -348,6 +358,31 @@ impl<'a> Version<'a> {
         (ty.top_level && found).then_some(t)
     }
 
+    /// Whether the interface `name` in `file` is one of [`MARKERS`]. An unseen
+    /// type of that name in the same package is an accepted risk: it matters
+    /// only if it extends the interface that grew and has the new method.
+    fn is_marker(&self, file: usize, name: &str) -> bool {
+        if MARKERS.iter().any(|(_, _, path)| *path == name) {
+            return true;
+        }
+        let Some((package, _, path)) = MARKERS.iter().find(|(_, n, _)| *n == name) else {
+            return false;
+        };
+        let Some(here) = self.files.get(file) else {
+            return false;
+        };
+        // `resolve` decides about a name the merge declares.
+        if self.by_name.contains_key(name) || here.type_params.contains(name) {
+            return false;
+        }
+        let mut imports = here.imports.iter().filter(|(n, _)| *n == name).peekable();
+        if imports.peek().is_some() {
+            imports.all(|(_, p)| p == path)
+        } else {
+            *package == "java.lang" || here.globs.contains(package)
+        }
+    }
+
     /// The interface methods that type `start` must have and lacks; `None`
     /// when it need not have them, or that is unclear.
     fn missing(&self, start: usize) -> Option<Vec<Member<'a>>> {
@@ -381,7 +416,11 @@ impl<'a> Version<'a> {
             }
             let mut next: Vec<(usize, bool)> = up.outer.map(|o| (o, false)).into_iter().collect();
             for name in &up.supers {
-                next.push((self.resolve(up.file, (*name)?, up.at)?, inherited));
+                let name = (*name)?;
+                if self.is_marker(up.file, name) {
+                    continue;
+                }
+                next.push((self.resolve(up.file, name, up.at)?, inherited));
             }
             todo.extend(next.into_iter().filter(|n| seen.insert(*n)));
         }
@@ -418,7 +457,12 @@ impl<'a> Version<'a> {
             }
             match node.kind() {
                 "package_declaration" => names.package = path(node).and_then(|n| text(n, src)),
-                "import_declaration" => names.imports.extend(import(node, src)),
+                "import_declaration" => {
+                    if children(node).iter().any(|c| c.kind() == "asterisk") {
+                        names.globs.extend(path(node).and_then(|n| text(n, src)));
+                    }
+                    names.imports.extend(import(node, src));
+                }
                 "type_parameter" => names.type_params.extend(
                     children(node)
                         .into_iter()
@@ -506,7 +550,10 @@ fn declared<'a>(node: Node, src: &'a str, outer: Option<usize>) -> Option<Type<'
     ty.unclear |= kind != Kind::Interface && has_modifier(node, is_annotation);
     for child in children(node) {
         match child.kind() {
-            "superclass" => ty.supers.extend(types(child, src)),
+            // A class is never one of `MARKERS`, so such a name is unclear.
+            "superclass" => ty.supers.extend(types(child, src).into_iter().map(|name| {
+                name.filter(|name| !MARKERS.iter().any(|(_, n, p)| n == name || p == name))
+            })),
             "super_interfaces" | "extends_interfaces" => {
                 for list in children(child) {
                     if list.kind() == "type_list" {
@@ -544,15 +591,21 @@ fn types<'a>(list: Node, src: &'a str) -> Vec<Option<&'a str>> {
         .collect()
 }
 
-/// The simple name of a type written `I` or `I<..>`.
+/// The simple name of a type written `I` or `I<..>`, or a path in [`MARKERS`].
 fn type_name<'a>(node: Node, src: &'a str) -> Option<&'a str> {
     let node = match node.kind() {
         "generic_type" => children(node).into_iter().next()?,
         _ => node,
     };
-    (node.kind() == "type_identifier")
-        .then(|| text(node, src))
-        .flatten()
+    let name = text(node, src)?;
+    match node.kind() {
+        "type_identifier" => Some(name),
+        "scoped_type_identifier" => MARKERS
+            .iter()
+            .any(|(_, _, path)| *path == name)
+            .then_some(name),
+        _ => None,
+    }
 }
 
 fn method<'a>(node: Node, src: &'a str) -> Option<Method<'a>> {

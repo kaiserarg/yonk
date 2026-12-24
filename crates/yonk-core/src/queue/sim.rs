@@ -674,3 +674,102 @@ fn a_backend_without_timeouts_refuses_one() {
     assert!(fake.runs.is_empty());
     assert_eq!(state, queued(1));
 }
+
+/// Builds only the first `built` PRs of each batch; the tests pass or not.
+struct Short {
+    built: usize,
+    pass: bool,
+    /// The PRs of each test run.
+    runs: Vec<Vec<u64>>,
+    landed: usize,
+}
+
+impl Backend for Short {
+    fn tip(&mut self) -> Result<String> {
+        Ok("tip".into())
+    }
+    fn build(&mut self, _: &str, _: &[&Entry]) -> Result<Build> {
+        panic!("the engine must call build_prefix")
+    }
+    fn build_prefix(&mut self, _: &str, _: &[&Entry]) -> Result<(Build, usize)> {
+        Ok((Build::Merged("c".into()), self.built))
+    }
+    fn test(&mut self, _: &str, _: &str, batch: &[&Entry]) -> Result<Verdict> {
+        self.runs.push(batch.iter().map(|e| e.pr).collect());
+        Ok(if self.pass {
+            Verdict::Pass
+        } else {
+            Verdict::Fail("red".into())
+        })
+    }
+    fn land(&mut self, _: &str, _: &str) -> Result<bool> {
+        self.landed += 1;
+        Ok(true)
+    }
+}
+
+#[test]
+fn only_the_prs_in_a_short_batch_are_tested_landed_or_split() {
+    let landed = Step::Landed {
+        prs: vec![(1, "h1".into())],
+        commit: "c".into(),
+        base: "tip".into(),
+    };
+    let ejected = Step::Ejected {
+        pr: 1,
+        head: "h1".into(),
+        reason: "red".into(),
+    };
+    let split = Step::Split {
+        left: vec![1],
+        right: vec![2],
+        reason: "red".into(),
+    };
+    // (built, pass, step, test runs, still queued, splits)
+    type Case = (usize, bool, Step, Vec<Vec<u64>>, Vec<u64>, Vec<Vec<u64>>);
+    let cases: [Case; 3] = [
+        (1, true, landed, vec![vec![1]], vec![2, 3], vec![]),
+        // Alone in the candidate, so it is retried and then ejected.
+        (1, false, ejected, vec![vec![1]; 2], vec![2, 3], vec![]),
+        (
+            2,
+            false,
+            split,
+            vec![vec![1, 2]],
+            vec![1, 2, 3],
+            vec![vec![1], vec![2]],
+        ),
+    ];
+    for (built, pass, step, runs, left, splits) in cases {
+        let mut fake = Short {
+            built,
+            pass,
+            runs: vec![],
+            landed: 0,
+        };
+        let mut state = queued(3);
+        let outcome = step_with(&mut state, &mut fake, 8, &retries(1)).unwrap();
+        assert_eq!(outcome, step.into());
+        assert_eq!(fake.runs, runs);
+        assert_eq!(fake.landed, usize::from(pass));
+        let prs: Vec<u64> = state.entries.iter().map(|e| e.pr).collect();
+        assert_eq!(prs, left);
+        assert_eq!(state.splits, splits);
+    }
+}
+
+#[test]
+fn an_impossible_batch_length_is_an_error() {
+    for built in [0, 4] {
+        let mut fake = Short {
+            built,
+            pass: true,
+            runs: vec![],
+            landed: 0,
+        };
+        let mut state = queued(3);
+        assert!(step(&mut state, &mut fake, 8).is_err(), "{built}");
+        assert_eq!(state, queued(3));
+        assert_eq!((fake.runs.len(), fake.landed), (0, 0));
+    }
+}

@@ -23,12 +23,25 @@ pub struct Stored {
     pub commit: Option<String>,
 }
 
+/// The id of the ref called exactly `name` in `listed`, lines of
+/// `<id>\t<ref>`. Git matches ref names loosely: `ls-remote` by suffix (so
+/// `refs/yonk/queue` also lists the branch `refs/heads/refs/yonk/queue`),
+/// `for-each-ref` by leading path components, and `rev-parse` falls back to
+/// such a branch.
+fn exact_ref<'a>(listed: &'a str, name: &str) -> Option<&'a str> {
+    listed
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .find_map(|(id, found)| (found == name).then_some(id))
+}
+
 /// Read the queue, from `remote` if given (its ref wins over the local one).
 pub fn load(git: &Git, remote: Option<&str>) -> Result<Stored> {
     let commit = match remote {
         Some(remote) => {
             let listed = git.run(&["ls-remote", "--", remote, QUEUE_REF])?;
-            match listed.split_whitespace().next() {
+            match exact_ref(&listed, QUEUE_REF) {
+                // No fetch: it would copy a lookalike into our queue ref.
                 None => None,
                 Some(id) => {
                     let spec = format!("+{QUEUE_REF}:{QUEUE_REF}");
@@ -37,7 +50,11 @@ pub fn load(git: &Git, remote: Option<&str>) -> Result<Stored> {
                 }
             }
         }
-        None => git.rev_parse(QUEUE_REF)?,
+        None => {
+            let format = "--format=%(objectname)%09%(refname)";
+            let listed = git.run(&["for-each-ref", format, QUEUE_REF])?;
+            exact_ref(&listed, QUEUE_REF).map(str::to_string)
+        }
     };
     let state = match &commit {
         None => State::default(),
@@ -312,6 +329,109 @@ fn number(obj: &Map<String, Value>, key: &str) -> Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempDir;
+
+    /// The branch `git push <remote> <id>:refs/heads/refs/yonk/queue` makes.
+    const DECOY_REF: &str = "refs/heads/refs/yonk/queue";
+
+    fn init(tag: &str, bare: bool) -> (TempDir, Git) {
+        let dir = TempDir::new(tag);
+        let git = Git {
+            repo: dir.path().to_path_buf(),
+        };
+        let mut args = vec!["init", "-q"];
+        if bare {
+            args.push("--bare");
+        }
+        git.run(&args).unwrap();
+        (dir, git)
+    }
+
+    fn state_with(pr: u64) -> State {
+        State {
+            entries: vec![Entry {
+                pr,
+                head: "abc".into(),
+                touches: vec![],
+            }],
+            ..State::default()
+        }
+    }
+
+    #[test]
+    fn exact_ref_ignores_other_refs() {
+        for (listed, want) in [
+            ("", None),
+            ("d\trefs/heads/refs/yonk/queue\n", None),
+            ("d\trefs/yonk/queue/x\n", None),
+            ("d\trefs/yonk/queue2\n", None),
+            ("refs/yonk/queue\n", None),
+            ("a\trefs/yonk/queue\n", Some("a")),
+            (
+                "a\trefs/yonk/queue\nd\trefs/heads/refs/yonk/queue\n",
+                Some("a"),
+            ),
+            (
+                "d\trefs/heads/refs/yonk/queue\na\trefs/yonk/queue\n",
+                Some("a"),
+            ),
+        ] {
+            assert_eq!(exact_ref(listed, QUEUE_REF), want, "{listed:?}");
+        }
+    }
+
+    #[test]
+    fn load_remote_ignores_a_branch_named_like_the_queue() {
+        let (_writer_dir, writer) = init("queue-decoy-writer", false);
+        let decoy = save(&writer, None, None, &state_with(666), "decoy").unwrap();
+        let push_decoy = format!("{decoy}:{DECOY_REF}");
+
+        // Only the decoy: the queue is empty, and nothing is fetched.
+        let (remote_dir, _remote) = init("queue-decoy-only", true);
+        let remote = remote_dir.path().to_str().unwrap();
+        writer.run(&["push", "-q", remote, &push_decoy]).unwrap();
+        let (_reader_dir, reader) = init("queue-decoy-reader", false);
+        let stored = load(&reader, Some(remote)).unwrap();
+        assert_eq!(stored.state, State::default());
+        assert_eq!(stored.commit, None);
+        assert_eq!(reader.run(&["for-each-ref", QUEUE_REF]).unwrap(), "");
+
+        // Both: the queue wins. It is saved first, as git refuses to push the
+        // queue ref while only the decoy exists.
+        let (remote_dir, _remote) = init("queue-decoy-both", true);
+        let remote = remote_dir.path().to_str().unwrap();
+        let real = save(&writer, Some(remote), None, &state_with(7), "real").unwrap();
+        writer.run(&["push", "-q", remote, &push_decoy]).unwrap();
+        let stored = load(&reader, Some(remote)).unwrap();
+        assert_eq!(stored.state, state_with(7));
+        assert_eq!(stored.commit, Some(real));
+    }
+
+    #[test]
+    fn load_local_ignores_a_branch_named_like_the_queue() {
+        let (_dir, git) = init("queue-decoy-local", false);
+        let decoy = save(&git, None, None, &state_with(666), "decoy").unwrap();
+        git.run(&["update-ref", DECOY_REF, &decoy]).unwrap();
+        git.run(&["update-ref", "-d", QUEUE_REF]).unwrap();
+        let stored = load(&git, None).unwrap();
+        assert_eq!(stored.state, State::default());
+        assert_eq!(stored.commit, None);
+
+        let real = save(&git, None, None, &state_with(7), "real").unwrap();
+        let stored = load(&git, None).unwrap();
+        assert_eq!(stored.state, state_with(7));
+        assert_eq!(stored.commit, Some(real));
+    }
+
+    #[test]
+    fn load_reports_a_failed_git_command() {
+        let (_dir, git) = init("queue-load-fails", false);
+        assert!(load(&git, Some("/nonexistent/yonk-remote")).is_err());
+        let gone = Git {
+            repo: "/nonexistent/yonk-repo".into(),
+        };
+        assert!(load(&gone, None).is_err());
+    }
 
     #[test]
     fn json_round_trip() {
