@@ -144,6 +144,7 @@ mod npm_lock;
 mod paths_rust;
 mod private_mod_rust;
 pub(crate) mod privates_ecma;
+mod py_deps;
 mod py_pins;
 #[cfg(test)]
 mod tests;
@@ -495,6 +496,7 @@ fn check_merge_budget(
     }
     npm_lock::lockfile_mismatches(files, repo, &mut out);
     py_pins::pin_mismatches(files, &mut out);
+    py_deps::removed_requirements(files, repo, &analyses, &mut out);
     out.sort();
     out.dedup();
     out
