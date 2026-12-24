@@ -910,6 +910,308 @@ fn a_spreading_file_that_is_deleted_or_conflicted_is_silent() {
     }
 }
 
+// Bead yonk-g9pbc: the use reaches `K` through a namespace import (`m.K.b`) or
+// a barrel file that re-exports `K`.
+
+/// `k.ts`, where one side removes `b` from `K`, and `u.ts`, to which the other
+/// adds `added`.
+fn k_and(head: &str, added: &str) -> Vec<File> {
+    vec![
+        object("k.ts", AB, A, ""),
+        user("u.ts", &format!("{head}\n"), added),
+    ]
+}
+
+/// [`k_and`] with more files that the merge has but that no side changed.
+fn k_with(head: &str, added: &str, others: &[(&'static str, &str)]) -> Vec<File> {
+    let mut files = k_and(head, added);
+    files.extend(others.iter().map(|(path, text)| same(path, text)));
+    files
+}
+
+const SPACE: &str = "import * as m from './k';";
+const FROM_BARREL: &str = "import { K } from './barrel';";
+const SPACE_BARREL: &str = "import * as m from './barrel';";
+
+#[test]
+fn a_use_through_a_namespace_import_is_reported() {
+    for (head, added) in [
+        (SPACE, "one(m.K.b);"),
+        (SPACE, "one(m.K['b']);"),
+        (SPACE, "one(m['K'].b);"),
+        (SPACE, "one((m.K).b);"),
+        (SPACE, "one((m)!.K!.b);"),
+        (SPACE, "one(m.K.b, m.other(m.K.a));\ntype T = m.T;"),
+        (SPACE, "type B = typeof m.K.b;"),
+        ("import type * as m from './k';", "type B = typeof m.K.b;"),
+        ("import d, * as m from './k';", "one(m.K.b);"),
+    ] {
+        assert_broken(&format!("{head} {added}"), &k_and(head, added), "u.ts");
+    }
+    let files = [
+        object("k.js", AB, A, ""),
+        user("u.js", "import * as m from './k.js';\n", "one(m.K.b);"),
+    ];
+    assert_broken("js", &files, "u.js");
+    let files = [
+        object("k.ts", AB, A, ""),
+        user("u.tsx", &format!("{SPACE}\n"), "const e = <m.K.b>x</m.K.b>;"),
+    ];
+    assert_broken("jsx", &files, "u.tsx");
+}
+
+#[test]
+fn a_use_through_a_namespace_import_that_is_not_certain_is_silent() {
+    for added in [
+        "one(m.K?.b);",
+        "one(m?.K.b);",
+        "one(m.K.b ?? 0);",
+        "one(m.K.a);",
+        "one(m.J.b);",
+        "one(x.m.K.b);",
+        "m.K.b = 1;",
+        "Object.assign(m.K, x);",
+        // `m` may be another one, or is out of sight.
+        "function h(m) {}\none(m.K.b);",
+        "function h(m) {\n  return m.K.b;\n}",
+        "function h() {\n  class m {}\n  return m.K.b;\n}",
+        "const n = m;\none(m.K.b);",
+        "one(m);\none(m.K.b);",
+        "one({ m }, m.K.b);",
+        "one(m[x], m.K.b);",
+        "export { m };\none(m.K.b);",
+    ] {
+        assert_silent(added, &k_and(SPACE, added));
+    }
+    for (head, added) in [
+        ("import * as m from './other';", "one(m.K.b);"),
+        ("import * as m from 'k';", "one(m.K.b);"),
+        ("import * as K from './k';", "one(K.b);"),
+    ] {
+        assert_silent(head, &k_and(head, added));
+    }
+    let hidden = |text: &str| text.replace("export ", "");
+    let files = [
+        object("k.ts", &hidden(AB), &hidden(A), ""),
+        user("u.ts", &format!("{SPACE}\n"), "one(m.K.b);"),
+    ];
+    assert_silent("not exported", &files);
+    let before = format!("{SPACE}\none(m.K.b);");
+    assert_silent("broken before", &k_and(&before, "one(m.K.b);"));
+}
+
+#[test]
+fn a_namespace_that_is_passed_along_does_not_silence_other_uses() {
+    for added in ["one(m);", "const n = m;", "function h(m) {}"] {
+        let files = [
+            object("k.ts", AB, A, USE),
+            user("u.ts", &format!("{SPACE}\n"), added),
+        ];
+        assert_broken(added, &files, "k.ts");
+    }
+}
+
+#[test]
+fn a_use_through_a_barrel_of_the_merge_is_reported() {
+    let barrels = [
+        "export { K } from './k';\n",
+        "export { J, K } from './k.js';\n",
+        "export * from './k';\n",
+        "import { K } from './k';\nexport { K };\n",
+        "export * from './unknown';\nexport * from './k';\n",
+        "export * from './k';\nexport * from 'package';\n",
+        // The name wins over a star.
+        "export * from './unknown';\nexport { K } from './k';\n",
+        "export * from './k';\nexport const J = { b: 1 };\n",
+    ];
+    for text in barrels {
+        for (head, added) in [(FROM_BARREL, USE), (SPACE_BARREL, "one(m.K.b);")] {
+            let files = k_with(head, added, &[("barrel.ts", text)]);
+            assert_broken(&format!("{head} {text}"), &files, "u.ts");
+        }
+    }
+    for (first, second) in [
+        ("export * from './two';\n", "export * from './k';\n"),
+        ("export { K } from './two';\n", "export * from './k';\n"),
+        ("export * from './two';\n", "export { K } from './k';\n"),
+        // A cycle that still reaches `k.ts`.
+        (
+            "export * from './two';\n",
+            "export * from './barrel';\nexport * from './k';\n",
+        ),
+    ] {
+        let files = k_with(FROM_BARREL, USE, &[("barrel.ts", first), ("two.ts", second)]);
+        assert_broken(&format!("{first}{second}"), &files, "u.ts");
+    }
+    let index = [("dir/index.ts", "export * from '../k';\n")];
+    let files = k_with("import { K } from './dir';", USE, &index);
+    assert_broken("index", &files, "u.ts");
+}
+
+#[test]
+fn a_use_through_a_barrel_of_the_merge_that_may_lead_elsewhere_is_silent() {
+    let own = "export const K = { b: 3 };\n";
+    for text in [
+        "export { K } from './other';\n",
+        "export const K = { b: 3 };\nexport * from './k';\n",
+        "export { J as K } from './k';\n",
+        "import { J as K } from './k';\nexport { K };\n",
+        "const K = { b: 3 };\nexport { K };\n",
+        "export { K as Z } from './k';\n",
+        "export * as K from './k';\n",
+        "export * from './k';\nexport * from './own';\n",
+        "export * from './own';\nexport * from './k';\n",
+        "export { K } from './own';\nexport * from './k';\n",
+        "export * from './unknown';\n",
+        "export * from './barrel';\n",
+        "export * from './cycle';\n",
+        "export { K } from './cycle';\n",
+        "export * from './k';\nconst = ;\n",
+        "two();\n",
+    ] {
+        for (head, added) in [(FROM_BARREL, USE), (SPACE_BARREL, "one(m.K.b);")] {
+            let others = [
+                ("barrel.ts", text),
+                ("own.ts", own),
+                ("cycle.ts", "export * from './barrel';\n"),
+            ];
+            let what = format!("{head} {text}");
+            assert_silent(&what, &k_with(head, added, &others));
+        }
+    }
+    // A write through the barrel still silences the key.
+    let others = [("barrel.ts", "export * from './k';\n")];
+    let files = k_with(FROM_BARREL, "K.b = 1;\none(K.b);", &others);
+    assert_silent("write", &files);
+    let before = format!("{FROM_BARREL}\none(K.b);");
+    assert_silent("broken before", &k_with(&before, USE, &others));
+}
+
+/// A chain of barrels is followed, but not without end.
+#[test]
+fn a_long_chain_of_barrels_is_silent() {
+    const PATHS: [&str; 12] = [
+        "b0.ts", "b1.ts", "b2.ts", "b3.ts", "b4.ts", "b5.ts", "b6.ts", "b7.ts", "b8.ts", "b9.ts",
+        "b10.ts", "b11.ts",
+    ];
+    for (length, reported) in [(5, true), (12, false)] {
+        let mut files = k_and("import { K } from './b0';", USE);
+        for (i, path) in PATHS.into_iter().take(length).enumerate() {
+            let next = match i + 1 {
+                n if n == length => "k".to_string(),
+                n => format!("b{n}"),
+            };
+            files.push(same(path, &format!("export * from './{next}';\n")));
+        }
+        if reported {
+            assert_broken("short chain", &files, "u.ts");
+        } else {
+            assert_silent("long chain", &files);
+        }
+    }
+}
+
+/// Exactly one finding, for `K.b` in `u.ts`, with the barrel read from `repo`.
+fn assert_broken_behind(what: &str, files: &[File], repo: &[(&str, &str)]) {
+    for side in SIDES {
+        let (found, reads) = check_in(files, repo, side, None);
+        assert_eq!(found.len(), 1, "{what} ({side:?}): {found:?}");
+        let f = &found[0];
+        assert_eq!(f.kind, FindingKind::BrokenReference, "{what}");
+        assert_eq!((f.symbol.as_str(), f.side), ("b", Some(side)), "{what}");
+        assert_eq!(f.path.as_deref(), Some("u.ts"), "{what}");
+        assert!(f.message.contains("`K.b`"), "{what}: {}", f.message);
+        assert!((1..=2).contains(&reads), "{what}: {reads} reads");
+    }
+}
+
+#[test]
+fn a_use_through_an_unchanged_barrel_is_reported() {
+    let named = "export { K } from './k';\n";
+    let star = "export * from './unknown';\nexport * from './k';\n";
+    for (head, added) in [
+        (FROM_BARREL, USE),
+        ("import { K as L } from './barrel.js';", "one(L.b);"),
+        (SPACE_BARREL, "one(m.K.b);"),
+        (SPACE_BARREL, "one(m['K']['b']);"),
+    ] {
+        for text in [named, star] {
+            let files = k_and(head, added);
+            assert_broken_behind(&format!("{head} {text}"), &files, &[("barrel.ts", text)]);
+            assert_silent("without the repository", &files);
+        }
+    }
+    let index = [("barrel/index.ts", "export * from '../k';\n")];
+    assert_broken_behind("index", &k_and(FROM_BARREL, USE), &index);
+
+    // What `run` reported already is not reported again.
+    let mut files = k_and(FROM_BARREL, USE);
+    files.push(user("w.ts", "import { K } from './k';\n", USE));
+    for side in SIDES {
+        let (found, _) = check_in(&files, &[("barrel.ts", named)], side, None);
+        let paths: Vec<_> = found.iter().filter_map(|f| f.path.as_deref()).collect();
+        assert_eq!(paths, ["u.ts", "w.ts"], "{found:?}");
+    }
+}
+
+#[test]
+fn a_use_through_an_unchanged_barrel_that_is_not_certain_is_silent() {
+    let star = "export * from './k';\n";
+    for (head, added) in [(FROM_BARREL, USE), (SPACE_BARREL, "one(m.K.b);")] {
+        let files = k_and(head, added);
+        for (what, repo) in [
+            ("no barrel", vec![]),
+            (
+                "two barrels",
+                vec![("barrel.ts", star), ("barrel/index.ts", star)],
+            ),
+            (
+                "from elsewhere",
+                vec![("barrel.ts", "export { K } from './other';\n")],
+            ),
+            (
+                "its own",
+                vec![("barrel.ts", "export const K = { b: 3 };\n")],
+            ),
+            (
+                "a syntax error",
+                vec![("barrel.ts", "export * from './k';\nconst = ;\n")],
+            ),
+            (
+                "behind another",
+                vec![("barrel.ts", "export * from './two';\n"), ("two.ts", star)],
+            ),
+        ] {
+            assert_silent_in(what, &files, &repo);
+        }
+        // A file of the merge is never read from the repository.
+        let files = k_with(head, added, &[("barrel.ts", star)]);
+        for side in SIDES {
+            let repo = [("barrel.ts", star)];
+            let (found, reads) = check_in(&files, &repo, side, Some("barrel.ts"));
+            assert!(found.is_empty(), "conflicted ({side:?}): {found:?}");
+            assert_eq!(reads, 0);
+        }
+    }
+}
+
+#[test]
+fn an_unchanged_barrel_is_only_read_for_a_lost_key() {
+    for (head, added) in [
+        (SPACE_BARREL, "one(m.K.a);"),
+        (SPACE_BARREL, "one(m.J.b);"),
+        ("import * as m from 'barrel';", "one(m.K.b);"),
+        (SPACE, "one(m.K.b);"),
+    ] {
+        for side in SIDES {
+            let repo = [("barrel.ts", "export * from './k';\n")];
+            let (found, reads) = check_in(&k_and(head, added), &repo, side, None);
+            assert_eq!(found.len(), usize::from(head == SPACE), "{found:?}");
+            assert_eq!(reads, 0, "{head} {added}");
+        }
+    }
+}
+
 // Bead yonk-z9wn5.15: an indexed access type of a member the other side
 // removed from an interface or type alias.
 
