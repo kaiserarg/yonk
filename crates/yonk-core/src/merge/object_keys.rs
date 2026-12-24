@@ -27,10 +27,10 @@
 //! meaning there, nor do map keys that aren't literals, since two names may
 //! hold one value. A key both sides added in different places merges clean by
 //! lines but is then there twice: [`clashes`] catches that for any Go literal,
-//! and it is kept once if both entries are alike, else a conflict. Known
-//! limit: `T{A: 1}` may be a named map type instead of a struct, which one
-//! unit can't show. Equal constant keys there don't compile, but equal
-//! variable keys would override each other silently.
+//! and it is kept once if both entries are alike, else a conflict. One unit
+//! can't show whether `T{A: 1}` is a struct or a named map type, whose
+//! variable keys may hold one value: `go_map_keys` reads the file's
+//! declarations for that, and lists what it can't see.
 //!
 //! The literal scanner ([`literal`]) is shared with the list-append merge.
 
@@ -241,7 +241,7 @@ fn python_value(stmt: Node) -> Option<Node> {
 /// The braces of the composite literal a Go `var x = T{...}` assigns, and
 /// whether its type is written as a map. `None` for a `var (...)` group,
 /// several names and slice or array types.
-fn go_value(root: Node) -> Option<(Node, bool)> {
+pub(super) fn go_value(root: Node) -> Option<(Node, bool)> {
     let decl = named_children(root)
         .into_iter()
         .find(|n| n.kind() != "comment")
