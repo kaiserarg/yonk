@@ -847,6 +847,7 @@ pub(crate) fn commands(root: &Path, plan: &Plan) -> Vec<RunCmd> {
             let by_pattern =
                 framework == Framework::Pytest && items.iter().any(|i| i.contains('['));
             let exact = !full && !whole_package && !by_pattern;
+            let gradle: String;
             let (program, mut args): (&str, Vec<String>) = match framework {
                 // `--no-install`: never fetch a runner from the network.
                 Framework::Vitest => ("npx", strs(&["--no-install", "vitest", "run"])),
@@ -857,10 +858,10 @@ pub(crate) fn commands(root: &Path, plan: &Plan) -> Vec<RunCmd> {
                 Framework::JUnit if root.join(&dir).join("pom.xml").is_file() => {
                     ("mvn", strs(&["test"]))
                 }
-                Framework::JUnit if root.join(&dir).join("gradlew").is_file() => {
-                    ("./gradlew", strs(&["test"]))
+                Framework::JUnit => {
+                    gradle = gradle_program(root, &dir);
+                    (gradle.as_str(), strs(&["test"]))
                 }
-                Framework::JUnit => ("gradle", strs(&["test"])),
             };
             if full {
                 if framework == Framework::GoTest {
@@ -1494,6 +1495,27 @@ fn nearest_any(root: &Path, dir: &str, markers: &[&str]) -> String {
     }
 }
 
+/// The Gradle to run in `dir`: the nearest wrapper at or above it, as a path
+/// relative to `dir` (a build usually has one `gradlew`, at its root), else
+/// the system `gradle`. Never looks above the repository root.
+fn gradle_program(root: &Path, dir: &str) -> String {
+    let mut at = dir;
+    let mut up = 0;
+    loop {
+        if root.join(at).join("gradlew").is_file() {
+            return match up {
+                0 => "./gradlew".into(),
+                _ => "../".repeat(up) + "gradlew",
+            };
+        }
+        if at.is_empty() {
+            return "gradle".into();
+        }
+        at = parent(at);
+        up += 1;
+    }
+}
+
 /// The parent directory of a repo-relative path (`""` for the root).
 fn parent(path: &str) -> &str {
     path.rfind('/').map_or("", |i| &path[..i])
@@ -1869,6 +1891,109 @@ mod tests {
         .map(|(d, c)| (d.to_string(), c.to_string()));
         assert_eq!(got, want);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gradle_wrapper_is_found_above_the_subproject() {
+        // (files, directories, build dir, program)
+        type Case<'a> = (&'a [&'a str], &'a [&'a str], &'a str, &'a str);
+        let cases: &[Case] = &[
+            (
+                &["sub/build.gradle", "sub/gradlew"],
+                &[],
+                "sub",
+                "./gradlew",
+            ),
+            (&["build.gradle", "gradlew"], &[], "", "./gradlew"),
+            (&["sub/build.gradle", "gradlew"], &[], "sub", "../gradlew"),
+            (
+                &["a/b/build.gradle.kts", "gradlew"],
+                &[],
+                "a/b",
+                "../../gradlew",
+            ),
+            // The nearest wrapper wins.
+            (
+                &["a/b/build.gradle", "a/gradlew", "gradlew"],
+                &[],
+                "a/b",
+                "../gradlew",
+            ),
+            // An included build shares its parent's wrapper.
+            (
+                &["sub/build.gradle", "sub/settings.gradle", "gradlew"],
+                &[],
+                "sub",
+                "../gradlew",
+            ),
+            (&["sub/build.gradle"], &[], "sub", "gradle"),
+            // A sibling's wrapper is not above the subproject.
+            (&["sub/build.gradle", "x/gradlew"], &[], "sub", "gradle"),
+            // A directory is not a wrapper.
+            (
+                &["sub/build.gradle"],
+                &["gradlew", "sub/gradlew"],
+                "sub",
+                "gradle",
+            ),
+            (&["sub/pom.xml", "gradlew"], &[], "sub", "mvn"),
+        ];
+        for (files, dirs, build, program) in cases {
+            // The repository is `repo`; the wrapper above it is never used.
+            let tmp = crate::test_support::TempDir::new("verify-gradlew");
+            std::fs::write(tmp.join("gradlew"), "").unwrap();
+            let root = tmp.join("repo");
+            for d in *dirs {
+                std::fs::create_dir_all(root.join(d)).unwrap();
+            }
+            for f in *files {
+                std::fs::create_dir_all(root.join(parent(f))).unwrap();
+                std::fs::write(root.join(f), "").unwrap();
+            }
+            let sep = if build.is_empty() { "" } else { "/" };
+            let test = format!("{build}{sep}src/test/java/ATest.java");
+            let got = |mode| -> Vec<(String, String, Vec<String>)> {
+                let tests = vec![tf(&test, Framework::JUnit)];
+                commands(&root, &plan_with(mode, tests))
+                    .into_iter()
+                    .map(|c| (c.dir, c.program, c.args))
+                    .collect()
+            };
+            let want = |args: &[&str]| [(build.to_string(), program.to_string(), strs(args))];
+            let selected: &[&str] = match *program {
+                "mvn" => &[
+                    "test",
+                    "-Dtest=ATest",
+                    "-Dsurefire.failIfNoSpecifiedTests=false",
+                ],
+                _ => &["test", "--tests", "ATest"],
+            };
+            assert_eq!(got(Mode::Selected), want(selected), "{files:?}");
+            assert_eq!(got(Mode::Full), want(&["test"]), "{files:?}");
+        }
+    }
+
+    /// The wrapper's path starts from the subproject, where it runs.
+    #[cfg(unix)]
+    #[test]
+    fn a_parent_gradle_wrapper_runs_in_the_subproject() {
+        let root = crate::test_support::TempDir::new("verify-gradlew-run");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        // A shell as the wrapper: `../gradlew test` runs the script `test`.
+        // (Running a script just written can fail with ETXTBSY.)
+        std::os::unix::fs::symlink("/bin/sh", root.join("gradlew")).unwrap();
+        std::fs::write(root.join("sub/build.gradle"), "").unwrap();
+        std::fs::write(root.join("sub/test"), "echo ran; pwd\n").unwrap();
+        let tests = vec![tf("sub/src/test/java/ATest.java", Framework::JUnit)];
+        let cmds = commands(&root, &plan_with(Mode::Full, tests));
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(cmds[0].program, "../gradlew");
+        let out = run_parallel(&root, &cmds).remove(0).unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{out:?}");
+        let lines: Vec<&str> = stdout.lines().collect();
+        assert_eq!(lines[0], "ran");
+        assert!(lines[1].ends_with("/sub"), "{stdout}");
     }
 
     #[test]
@@ -2767,20 +2892,30 @@ mod property {
     }
 
     /// The runner and un-narrowed arguments for `framework` in `dir`.
-    fn suite(
-        case: &Case,
-        framework: Framework,
-        dir: &str,
-    ) -> (&'static str, &'static [&'static str]) {
-        match framework {
+    fn suite(case: &Case, framework: Framework, dir: &str) -> (String, &'static [&'static str]) {
+        let (program, args): (&str, &[&str]) = match framework {
             Framework::Vitest => ("npx", &["--no-install", "vitest", "run"]),
             Framework::Jest => ("npx", &["--no-install", "jest"]),
             Framework::Pytest => ("pytest", &[]),
             Framework::GoTest => ("go", &["test"]),
             Framework::CargoTest => ("cargo", &["test"]),
             Framework::JUnit if case.has(dir, "pom.xml") => ("mvn", &["test"]),
-            Framework::JUnit if case.has(dir, "gradlew") => ("./gradlew", &["test"]),
-            Framework::JUnit => ("gradle", &["test"]),
+            Framework::JUnit => return (gradle(case, dir), &["test"]),
+        };
+        (program.to_string(), args)
+    }
+
+    /// The nearest wrapper at or above `dir`, relative to it.
+    fn gradle(case: &Case, dir: &str) -> String {
+        let wrappers = case.roots(dir, &["gradlew"]);
+        match wrappers.into_iter().max_by_key(|d| d.len()) {
+            None => "gradle".to_string(),
+            Some(at) if at == dir => "./gradlew".to_string(),
+            Some(at) => {
+                let mut path: Vec<&str> = relative(at, dir).split('/').map(|_| "..").collect();
+                path.push("gradlew");
+                path.join("/")
+            }
         }
     }
 
@@ -3041,8 +3176,11 @@ mod property {
             "a pytest path with a bracket",
         ];
         let seen: [Cell<u32>; SEEN.len()] = Default::default();
+        // Rarer than the shapes in `SEEN`, so it has a lower minimum.
+        let parent_wrapper = Cell::new(0u32);
         let config = config();
         let least = config.cases / 20;
+        let least_parent_wrapper = config.cases / 50;
         let result = TestRunner::new(config).run(&case(), |case| {
             let root = TempDir::new("verify-prop");
             case.write(&root);
@@ -3075,6 +3213,8 @@ mod property {
             for (n, hit) in seen.iter().zip(hits) {
                 n.set(n.get() + u32::from(hit));
             }
+            let hit = cmds.iter().any(|c| c.program.starts_with("../"));
+            parent_wrapper.set(parent_wrapper.get() + u32::from(hit));
             Ok(())
         });
         if let Err(e) = result {
@@ -3083,6 +3223,11 @@ mod property {
         for (what, n) in SEEN.iter().zip(&seen) {
             assert!(n.get() >= least, "{what}: only {} cases", n.get());
         }
+        let n = parent_wrapper.get();
+        assert!(
+            n >= least_parent_wrapper,
+            "a parent's gradlew: only {n} cases"
+        );
     }
 
     proptest! {
