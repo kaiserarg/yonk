@@ -189,8 +189,10 @@ fn no_element_is_lost_or_repeated() {
     for (name, base, ours, theirs) in cases {
         let (b, o, t) = (doc(&base), doc(&ours), doc(&theirs));
         for (o, t) in [(&o, &t), (&t, &o)] {
-            let got = yonk(&b, o, t);
-            assert!(is_conflict(&got), "{name}: {got:?}");
+            for alg in ALGORITHMS {
+                let got = yonk_with(alg, &b, o, t);
+                assert!(is_conflict(&got), "{name}, {alg:?}: {got:?}");
+            }
         }
     }
     // A lookalike deleted and its neighbour edited: both changes are kept.
