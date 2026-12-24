@@ -1,0 +1,177 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "istio/istio",
+ "yonk": "16146b979c3784091983b00239d431c72ec84347",
+ "breaks": [],
+ "sample": [
+  {
+   "merge": "8653ab88c8087b10569b3bf83bf43576ed65c336",
+   "status": "ok",
+   "exit": 0,
+   "files": 5,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b559dcc8372dd8c79a995f5b2829cedfef7e24b9",
+   "status": "ok",
+   "exit": 0,
+   "files": 4,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "328a06172db5800b997fd96ef9b1550f67720cba",
+   "status": "ok",
+   "exit": 0,
+   "files": 36,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "eba7550e4afe43bc7b16f5bb087deed48b49815a",
+   "status": "ok",
+   "exit": 0,
+   "files": 23,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "71c84bd010504e171e61801a50be7e19fd4abe7c",
+   "status": "ok",
+   "exit": 0,
+   "files": 118,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "ca33bd7a754d38113fb6c8e4e9ab6ca3e5d146f5",
+   "status": "ok",
+   "exit": 0,
+   "files": 12,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "e9a18b108549edda99a002647d8ec76ef04e62cb",
+   "status": "ok",
+   "exit": 0,
+   "files": 52,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "d271248a7f966d6e47669e1ad5414d00ad777763",
+   "status": "ok",
+   "exit": 0,
+   "files": 221,
+   "findings": [
+    {
+     "path": "cni/pkg/nodeagent/server.go",
+     "kind": "both-edited",
+     "symbol": "meshDataplane.addPodToHostNSIpset",
+     "side": null,
+     "message": "both sides edited `meshDataplane.addPodToHostNSIpset`; the combined change was never seen by either side, review it",
+     "line": 282
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "4f39d5f2daf626e3dd3145a64cd93e91549509dd",
+   "status": "ok",
+   "exit": 0,
+   "files": 5,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "2c0f4972c4b3c897057d88a9a547687cda233380",
+   "status": "ok",
+   "exit": 0,
+   "files": 16,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "784ffec3be0f835aa6d87cc3beaec7be7f430c1e",
+   "status": "ok",
+   "exit": 0,
+   "files": 17,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4d978e3a6c27cc88c2b231d88348938d6e916b8d",
+   "status": "ok",
+   "exit": 0,
+   "files": 6,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "d7fbd84290a88fafa39f2846466b2ebfc174480d",
+   "status": "ok",
+   "exit": 0,
+   "files": 42,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b59d3f59928046f3a0cc64563004f70152530888",
+   "status": "ok",
+   "exit": 0,
+   "files": 8,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "85bea8c9b0ae796c37dc48cf994a71be7cd1df53",
+   "status": "ok",
+   "exit": 0,
+   "files": 9,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "30efb2b4173e1c2d941019d5169a24d44235d434",
+   "status": "ok",
+   "exit": 0,
+   "files": 63,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "960ee0da8ba06ce6d91ff9168937df6d6b93f290",
+   "status": "ok",
+   "exit": 0,
+   "files": 25,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "8d5988954446622f8d58b4a074d7dec35c50fd95",
+   "status": "ok",
+   "exit": 0,
+   "files": 4,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "6dcaa0206bcaf20e3e3b4e45e9376f0f96365571",
+   "status": "ok",
+   "exit": 0,
+   "files": 3,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "130443a36a8251a601d24fd7728e424095d48ac1",
+   "status": "ok",
+   "exit": 0,
+   "files": 21,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

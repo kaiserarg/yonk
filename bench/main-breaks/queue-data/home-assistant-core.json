@@ -1,0 +1,1028 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "home-assistant/core",
+ "yonk": "d303a45ec871cc8ad738fa84af7f76a3935eb3f6",
+ "real": [
+  {
+   "start": "4e018052708b40e1916d7a29ee1670fae2b35723",
+   "heads": [
+    "90e422921ad6aa8979c4d578f8b3c7d9189a08b8",
+    "8c55b2f748b347c031ef375c18217d4cacbefc0d"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "3d19a36ace0553b22b469d91efb8ebe553559604"
+     },
+     "output": [
+      "landed #1 as 8e33222dac",
+      "ejected #2: PR #2 conflicts with main + #2: tests/components/solaredge/test_sensor.py",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "8e33222dac8e8da1ec1a37cdd22d6cb02f2c45db",
+       "base": "4e018052708b40e1916d7a29ee1670fae2b35723"
+      },
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "PR #2 conflicts with main + #2: tests/components/solaredge/test_sensor.py"
+      }
+     ],
+     "left": [],
+     "final": "8e33222dac8e8da1ec1a37cdd22d6cb02f2c45db",
+     "final_tree": "9241e863590bd4728d856de056849a4427f5df49",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "8e33222dac8e8da1ec1a37cdd22d6cb02f2c45db",
+        "status": "ok",
+        "exit": 0,
+        "files": 294,
+        "findings": [],
+        "conflicts": [
+         "tests/components/solaredge/test_sensor.py"
+        ]
+       },
+       "start": {
+        "base": "4e018052708b40e1916d7a29ee1670fae2b35723",
+        "status": "ok",
+        "exit": 0,
+        "files": 283,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 48
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "3d19a36ace0553b22b469d91efb8ebe553559604"
+     },
+     "output": [
+      "landed #2 as 22e318651b",
+      "ejected #1: PR #1 conflicts with main + #1: tests/components/solaredge/test_sensor.py",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "22e318651b9262b4fbc4fc6157861a82c8413917",
+       "base": "4e018052708b40e1916d7a29ee1670fae2b35723"
+      },
+      {
+       "event": "ejected",
+       "pr": 1,
+       "reason": "PR #1 conflicts with main + #1: tests/components/solaredge/test_sensor.py"
+      }
+     ],
+     "left": [],
+     "final": "22e318651b9262b4fbc4fc6157861a82c8413917",
+     "final_tree": "13e992457a6902788f0d543d4702347593eca1bf",
+     "checks": [
+      {
+       "pr": 1,
+       "then": {
+        "base": "22e318651b9262b4fbc4fc6157861a82c8413917",
+        "status": "ok",
+        "exit": 0,
+        "files": 284,
+        "findings": [],
+        "conflicts": [
+         "tests/components/solaredge/test_sensor.py"
+        ]
+       },
+       "start": {
+        "base": "4e018052708b40e1916d7a29ee1670fae2b35723",
+        "status": "ok",
+        "exit": 0,
+        "files": 280,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 39
+    }
+   ],
+   "check_now": {
+    "base": "de70d9ed82de3e548a37630a435ac04f51f868b1",
+    "status": "ok",
+    "exit": 0,
+    "files": 3866,
+    "findings": [],
+    "conflicts": [
+     "tests/components/solaredge/test_sensor.py"
+    ]
+   },
+   "id": "cd7fe836b0278fb8a818d058009ab96ef6968b54"
+  },
+  {
+   "start": "dc9837a95fbf49c55770da3f75de1b7fd627b921",
+   "heads": [
+    "feededf5261f9179dd5cf81dfb9a90dc9880a4e8",
+    "94774ba3d75cfbbd78fca36ad2e77375d4d6d0ed"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "f8aa2505c036466659472a9efa793ee8e1b6b3e5"
+     },
+     "output": [
+      "landed #1 #2 as a7c865be58",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "a7c865be580cba9259f93c4ad043ffe4258653ff",
+       "base": "dc9837a95fbf49c55770da3f75de1b7fd627b921"
+      }
+     ],
+     "left": [],
+     "final": "a7c865be580cba9259f93c4ad043ffe4258653ff",
+     "final_tree": "f8aa2505c036466659472a9efa793ee8e1b6b3e5",
+     "checks": [],
+     "seconds": 73
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "f8aa2505c036466659472a9efa793ee8e1b6b3e5"
+     },
+     "output": [
+      "landed #2 #1 as fc1b3285e4",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2,
+        1
+       ],
+       "commit": "fc1b3285e40c5eadc5ece98885043acc94b8e809",
+       "base": "dc9837a95fbf49c55770da3f75de1b7fd627b921"
+      }
+     ],
+     "left": [],
+     "final": "fc1b3285e40c5eadc5ece98885043acc94b8e809",
+     "final_tree": "f8aa2505c036466659472a9efa793ee8e1b6b3e5",
+     "checks": [],
+     "seconds": 80
+    }
+   ],
+   "check_now": {
+    "base": "82dab75ec5ffddb0677e52184e64bcd1f0df7627",
+    "status": "ok",
+    "exit": 2,
+    "files": 4255,
+    "findings": [
+     {
+      "path": "homeassistant/components/nobo_hub/switch.py",
+      "kind": "broken-reference",
+      "symbol": "via_device",
+      "side": "ours",
+      "message": "`via_device` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+      "line": 70
+     }
+    ],
+    "conflicts": []
+   },
+   "id": "9222c8f8fc113c3f679f0c402b57a0f1f95f6dba"
+  },
+  {
+   "start": "a9d4b1afe4555e74c7c52bf101b8cdb0077b8d53",
+   "heads": [
+    "e75f0429b9226b22e0502c3528deeda24d519d7b",
+    "2a6ebd71f55d78e9fabccfc116c45bf10142179a"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "6277b592fe3c1e218337c9fa8d9f0fcdedc7ef1a"
+     },
+     "output": [
+      "landed #1 as 6fb9077861",
+      "ejected #2: yonk check: 1 finding(s), first: both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "6fb907786107ff1259c6da7380eadcc34c3e7560",
+       "base": "a9d4b1afe4555e74c7c52bf101b8cdb0077b8d53"
+      },
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "yonk check: 1 finding(s), first: both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it"
+      }
+     ],
+     "left": [],
+     "final": "6fb907786107ff1259c6da7380eadcc34c3e7560",
+     "final_tree": "1c0584103121f38bd92457bcea25622770718370",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "6fb907786107ff1259c6da7380eadcc34c3e7560",
+        "status": "ok",
+        "exit": 0,
+        "files": 2029,
+        "findings": [
+         {
+          "path": "homeassistant/components/lg_thinq/select.py",
+          "kind": "both-edited",
+          "symbol": "DEVICE_TYPE_SELECT_MAP",
+          "side": null,
+          "message": "both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it",
+          "line": 86
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "a9d4b1afe4555e74c7c52bf101b8cdb0077b8d53",
+        "status": "ok",
+        "exit": 0,
+        "files": 2029,
+        "findings": [
+         {
+          "path": "homeassistant/components/lg_thinq/select.py",
+          "kind": "both-edited",
+          "symbol": "DEVICE_TYPE_SELECT_MAP",
+          "side": null,
+          "message": "both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it",
+          "line": 86
+         }
+        ],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 900
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "6277b592fe3c1e218337c9fa8d9f0fcdedc7ef1a"
+     },
+     "output": [
+      "ejected #2: yonk check: 1 finding(s), first: both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it",
+      "landed #1 as a02fad7cc7",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "yonk check: 1 finding(s), first: both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it"
+      },
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "a02fad7cc7615fd51006077bc3e83964803dfa11",
+       "base": "a9d4b1afe4555e74c7c52bf101b8cdb0077b8d53"
+      }
+     ],
+     "left": [],
+     "final": "a02fad7cc7615fd51006077bc3e83964803dfa11",
+     "final_tree": "1c0584103121f38bd92457bcea25622770718370",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "a9d4b1afe4555e74c7c52bf101b8cdb0077b8d53",
+        "status": "ok",
+        "exit": 0,
+        "files": 2029,
+        "findings": [
+         {
+          "path": "homeassistant/components/lg_thinq/select.py",
+          "kind": "both-edited",
+          "symbol": "DEVICE_TYPE_SELECT_MAP",
+          "side": null,
+          "message": "both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it",
+          "line": 86
+         }
+        ],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 185
+    }
+   ],
+   "check_now": {
+    "base": "b17d62177c836fb7ab921f67451fb3e22b9a1399",
+    "status": "ok",
+    "exit": 0,
+    "files": 4984,
+    "findings": [
+     {
+      "path": "homeassistant/components/lg_thinq/select.py",
+      "kind": "both-edited",
+      "symbol": "DEVICE_TYPE_SELECT_MAP",
+      "side": null,
+      "message": "both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it",
+      "line": 86
+     }
+    ],
+    "conflicts": []
+   },
+   "id": "4aade14c9ef30ae90afb0af0c1d0ec03f77db965"
+  },
+  {
+   "start": "3c1df38951409a3aa560d0f90aaf40610184fd11",
+   "heads": [
+    "1907577e39e6a0dd98b57e75d594f4c516a74a2d",
+    "3855b97717bb1c72242b65b1524694b4d4309485"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "e9e5f06a138a13a1cad894b56640aa8ad3732dd1"
+     },
+     "output": [
+      "landed #1 #2 as 543a5f9b91",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "543a5f9b9142800e27db6576b679bc31c58b66b3",
+       "base": "3c1df38951409a3aa560d0f90aaf40610184fd11"
+      }
+     ],
+     "left": [],
+     "final": "543a5f9b9142800e27db6576b679bc31c58b66b3",
+     "final_tree": "e9e5f06a138a13a1cad894b56640aa8ad3732dd1",
+     "checks": [],
+     "seconds": 403
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "e9e5f06a138a13a1cad894b56640aa8ad3732dd1"
+     },
+     "output": [
+      "landed #2 #1 as 98e68a60e5",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2,
+        1
+       ],
+       "commit": "98e68a60e57793e07dbc052c66213972dc354639",
+       "base": "3c1df38951409a3aa560d0f90aaf40610184fd11"
+      }
+     ],
+     "left": [],
+     "final": "98e68a60e57793e07dbc052c66213972dc354639",
+     "final_tree": "e9e5f06a138a13a1cad894b56640aa8ad3732dd1",
+     "checks": [],
+     "seconds": 186
+    }
+   ],
+   "check_now": {
+    "base": "e96b36819e685661cdbc21f773bf38131d94c848",
+    "status": "ok",
+    "exit": 0,
+    "files": 4847,
+    "findings": [],
+    "conflicts": []
+   },
+   "id": "52da429fb6cab96b6e7e8de697b304dd970516ac"
+  }
+ ],
+ "ordinary": [
+  {
+   "start": "ae75332656abc6e921f3e8a30e93ea6bf02bb602",
+   "heads": [
+    "5fda2bccbea4e91dc02a296f32185c6c0b5d03c8",
+    "201ac7e817ecbad7c1c23a9028ce81c6ba2c488a"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "bcd1205032f85d7be339cbc6877fd818a354d587"
+     },
+     "output": [
+      "landed #1 #2 as 526a1f7d63",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "526a1f7d63a6627b37a2f14d1b108dbcee9dd58f",
+       "base": "ae75332656abc6e921f3e8a30e93ea6bf02bb602"
+      }
+     ],
+     "left": [],
+     "final": "526a1f7d63a6627b37a2f14d1b108dbcee9dd58f",
+     "final_tree": "bcd1205032f85d7be339cbc6877fd818a354d587",
+     "checks": [],
+     "seconds": 16
+    }
+   ],
+   "id": "33e9f9a0ff9d4476623962da44b8121d725782b7"
+  },
+  {
+   "start": "cb0523660d7924af31f5a864fe757523cd620de9",
+   "heads": [
+    "5b503f21d79b04c46a2638f8be08b3d36c2ed7ca",
+    "577112a142a576aa0699da86e01732c85cf4bb58"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "d8cb10a6c667059c3dd884ba7e9dac3b46d60554"
+     },
+     "output": [
+      "landed #1 #2 as 10483c2b7f",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "10483c2b7f17de0ea677266894fdf754841c9105",
+       "base": "cb0523660d7924af31f5a864fe757523cd620de9"
+      }
+     ],
+     "left": [],
+     "final": "10483c2b7f17de0ea677266894fdf754841c9105",
+     "final_tree": "d8cb10a6c667059c3dd884ba7e9dac3b46d60554",
+     "checks": [],
+     "seconds": 8
+    }
+   ],
+   "id": "fa0bb35e6c91fbb1359219b872abbde693ace787"
+  },
+  {
+   "start": "dfb8c7edb876f1c84251778a3a104147bba51bd6",
+   "heads": [
+    "664354c4fe78a6c180c3f478257441dc5af509f7",
+    "9ed72b4b45de30923bfe7a447291b179a4893b99"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "0e85dc8bc5fb0a58b0fab51364bbf4503992a9db"
+     },
+     "output": [
+      "landed #1 #2 as c387471e6a",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "c387471e6a43b27b337e466bb6d912d51c97562f",
+       "base": "dfb8c7edb876f1c84251778a3a104147bba51bd6"
+      }
+     ],
+     "left": [],
+     "final": "c387471e6a43b27b337e466bb6d912d51c97562f",
+     "final_tree": "0e85dc8bc5fb0a58b0fab51364bbf4503992a9db",
+     "checks": [],
+     "seconds": 12
+    }
+   ],
+   "id": "1140d52735075820f207124406792aed99655f89"
+  },
+  {
+   "start": "4375c7d47cbd928fb5e0d8f3fd048a36a8402f55",
+   "heads": [
+    "2aefa905eea6c56914a128fc5347553f3e63ad98",
+    "95e12592a4eecef3af5ab81bd1660682673cec15"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "a5f66e7e79080e9f3d9a94c74366d6e138e604c5"
+     },
+     "output": [
+      "landed #1 #2 as db744916b3",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "db744916b3e4d84aaa20f2638439ee1e26e0b2a5",
+       "base": "4375c7d47cbd928fb5e0d8f3fd048a36a8402f55"
+      }
+     ],
+     "left": [],
+     "final": "db744916b3e4d84aaa20f2638439ee1e26e0b2a5",
+     "final_tree": "a5f66e7e79080e9f3d9a94c74366d6e138e604c5",
+     "checks": [],
+     "seconds": 10
+    }
+   ],
+   "id": "f8e7d9bfcb137a33b20e294c506121e61ede51ca"
+  },
+  {
+   "start": "1051f85ac0ec768ff92e15f9b2c9ad9d047a84d2",
+   "heads": [
+    "bab9ec99768c5a3c15cf60b620fac8ff8f3be403",
+    "b96ef15d7edc486afd2173c64d1a623aec4edf20"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "1d5ffe8358094ec6446f82b6ae450396800ac59d"
+     },
+     "output": [
+      "landed #1 #2 as 5536d84af6",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "5536d84af6d685f4b1b820ae8dbbd790affce49d",
+       "base": "1051f85ac0ec768ff92e15f9b2c9ad9d047a84d2"
+      }
+     ],
+     "left": [],
+     "final": "5536d84af6d685f4b1b820ae8dbbd790affce49d",
+     "final_tree": "1d5ffe8358094ec6446f82b6ae450396800ac59d",
+     "checks": [],
+     "seconds": 7
+    }
+   ],
+   "id": "7ff90ca49db53e245442ca3e8f3ee7b40bb6156f"
+  },
+  {
+   "start": "d206553a0da4bcafa2e840cebd29bd4baeba25bc",
+   "heads": [
+    "5286bd8f0c65deaa313cafa02b5b334ebc23c4c2",
+    "430776291c66718781e8627ae2dfea734ba06d47"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "69f5242e7d039ceef55b8d9bc29ce31171f39924"
+     },
+     "output": [
+      "landed #1 #2 as 807d2cdbb4",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "807d2cdbb4b36c26475360051777c04d9bbc5bbe",
+       "base": "d206553a0da4bcafa2e840cebd29bd4baeba25bc"
+      }
+     ],
+     "left": [],
+     "final": "807d2cdbb4b36c26475360051777c04d9bbc5bbe",
+     "final_tree": "69f5242e7d039ceef55b8d9bc29ce31171f39924",
+     "checks": [],
+     "seconds": 9
+    }
+   ],
+   "id": "edabf0f8dd5b52132f4043c686f63a1ba9f4b70f"
+  },
+  {
+   "start": "74fabca89023b2a41c96fc3326d92e3ac80cad1c",
+   "heads": [
+    "27969c34a53ad0cd4072bd109171936387d8d940",
+    "93b51e9f4fec197c61a57b4adbd75001f6e3a5f8"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "e50fe88e9aa7801e34469afa3d91c3eb5034026c"
+     },
+     "output": [
+      "landed #1 #2 as a9167f7cf8",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "a9167f7cf824c6e331736d92049311c66cad63ee",
+       "base": "74fabca89023b2a41c96fc3326d92e3ac80cad1c"
+      }
+     ],
+     "left": [],
+     "final": "a9167f7cf824c6e331736d92049311c66cad63ee",
+     "final_tree": "e50fe88e9aa7801e34469afa3d91c3eb5034026c",
+     "checks": [],
+     "seconds": 434
+    }
+   ],
+   "id": "86898f9111ce6bacf673f9d5e9f5b0f807cba2f2"
+  },
+  {
+   "start": "f44f2522efb69fef5f0630420502705c3a6912ee",
+   "heads": [
+    "7cb3c397b2b909bb61038e9232ecbd2e6e44e4a3",
+    "0970b9ca9aae2a0653362ef255610274ce492a18"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "5b74021826efecb2bca195064a44f3bb9c612734"
+     },
+     "output": [
+      "landed #1 #2 as f09564dd93",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "f09564dd93dd54b4d40e52cbcdc1ca51dbd8d573",
+       "base": "f44f2522efb69fef5f0630420502705c3a6912ee"
+      }
+     ],
+     "left": [],
+     "final": "f09564dd93dd54b4d40e52cbcdc1ca51dbd8d573",
+     "final_tree": "5b74021826efecb2bca195064a44f3bb9c612734",
+     "checks": [],
+     "seconds": 23
+    }
+   ],
+   "id": "8bf562b7b69a64f66b60f5653f14cf984a459dd5"
+  },
+  {
+   "start": "39004bd0a277318baa2ffd7cf33602587735dac3",
+   "heads": [
+    "2008972215325d20fa6e30bc08d1f64232f46a24",
+    "f911f4c90fc65c504f08e09f25317fc94c36fec3"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "f92fce43695846056ff0d0337849d361319130a7"
+     },
+     "output": [
+      "landed #1 #2 as ec2287fa3a",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "ec2287fa3ad777755d031fd485ba0b22f88c42da",
+       "base": "39004bd0a277318baa2ffd7cf33602587735dac3"
+      }
+     ],
+     "left": [],
+     "final": "ec2287fa3ad777755d031fd485ba0b22f88c42da",
+     "final_tree": "f92fce43695846056ff0d0337849d361319130a7",
+     "checks": [],
+     "seconds": 3
+    }
+   ],
+   "id": "2a54d4c3a9c2fc6b985006f1aaaa9c97f026bb2d"
+  },
+  {
+   "start": "1fa9a3353c11b497c5e1e472cf542d42dd4b4f3e",
+   "heads": [
+    "30148980e19436de5166cd42bd254eac175ddedf",
+    "0ef4a339be4d2bbadcb85fc9acd8510195618571"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "1e2443b3a1908dbe78e6223471e0545ee35a09a6"
+     },
+     "output": [
+      "landed #1 #2 as 655d3e6efe",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "655d3e6efe39ffa947fad056d4f618c62bed77b8",
+       "base": "1fa9a3353c11b497c5e1e472cf542d42dd4b4f3e"
+      }
+     ],
+     "left": [],
+     "final": "655d3e6efe39ffa947fad056d4f618c62bed77b8",
+     "final_tree": "1e2443b3a1908dbe78e6223471e0545ee35a09a6",
+     "checks": [],
+     "seconds": 7
+    }
+   ],
+   "id": "d234f65dd989e4457c79d7b21cc44d99db4926c2"
+  }
+ ]
+}
