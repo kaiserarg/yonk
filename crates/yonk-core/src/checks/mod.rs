@@ -3047,7 +3047,8 @@ mod parallel_tests {
     /// `n` files of each of Python, Rust, Go and TypeScript, about the same
     /// size, with changes that take the cross-file checks past their early
     /// exits: a new parameter, a new required trait item and enum variant,
-    /// a removed interface method and enum member, imported decorators.
+    /// a removed interface method and enum member, imported decorators, a
+    /// class of an interface in another file.
     fn wide_merge(n: usize) -> Vec<Fixture> {
         let mut files = Vec::new();
         let mut add = |path: String, text: &dyn Fn(bool, bool) -> String| {
@@ -3110,6 +3111,21 @@ mod parallel_tests {
                     ),
                 )
             });
+            add(format!("web/i{i}.ts"), &|ours, _| {
+                format!(
+                    "export interface Shape{i} {{\n  a(): void;\n{}}}\n",
+                    when(ours, "  b(): void;\n"),
+                )
+            });
+            add(format!("web/t{i}.ts"), &|_, theirs| {
+                format!(
+                    "import {{ Shape{i} }} from './i{i}';\n{}",
+                    when(
+                        theirs,
+                        &format!("\nexport class Impl{i} implements Shape{i} {{\n  a() {{}}\n}}\n")
+                    ),
+                )
+            });
         }
         files
     }
@@ -3136,6 +3152,12 @@ mod parallel_tests {
                 |f: &Finding| f.kind == kind && f.path.as_ref().is_some_and(|p| p.ends_with(ext));
             assert!(all.iter().any(found), "no {kind:?} in a .{ext} file");
         }
+        let implements = |f: &Finding| {
+            f.kind == FindingKind::MissingField
+                && f.path.as_ref().is_some_and(|p| p.ends_with(".ts"))
+                && f.message.contains("which implements it")
+        };
+        assert!(all.iter().any(implements), "no class lacks a member");
         for budget in [0, total / 4] {
             let keep = kept_trees(&v, budget);
             let analyses = analyze_files(&v, &keep, 4);
