@@ -49,6 +49,20 @@ const OTHER_FILE: Case = Case {
     ..CTOR
 };
 
+/// A superclass `B`, and a subclass whose constructor calls `super(..)`.
+const SUPER: Case = Case {
+    class: "class B {\n    B({P}) {}\n}\n{C}",
+    call: "\nclass Y extends B {\n    Y() {\n        super(1);\n    }\n}\n",
+    symbol: "B",
+    ..CTOR
+};
+
+/// A superclass `B` in package `p`, extended in another file.
+const SUPER_FILE: Case = Case {
+    class: "package p;\n\npublic class B {\n    public B({P}) {}\n}\n",
+    ..SUPER
+};
+
 const PATH: &str = "X.java";
 
 fn assert_parses(name: &str, path: &str, src: &str) {
@@ -206,6 +220,45 @@ fn a_constructor_call_for_the_old_parameters_is_reported() {
 
 #[rustfmt::skip]
 #[test]
+fn a_super_call_for_the_old_parameters_is_reported() {
+    one_finding(&[
+        Case { name: "parameter added", ..SUPER },
+        Case { name: "parameter removed", old: "int a, int b", new: "int a", call: "class Y extends B { Y() { super(1, 2); } }", ..SUPER },
+        Case { name: "implicit constructor replaced", class: "class B {\n    {P}\n}\n{C}", old: "", new: "B(int a) {}", call: "class Y extends B { Y() { super(); } }", ..SUPER },
+        Case { name: "type arguments", class: "class B<T> {\n    B({P}) {}\n}\n{C}", call: "class Y extends B<String> { Y() { super(1); } }", ..SUPER },
+        Case { name: "unknown interface", call: "class Y extends B implements I { Y() { super(1); } }", ..SUPER },
+        Case { name: "the superclass has an unknown superclass", class: "class B extends Far {\n    B({P}) {}\n}\n{C}", ..SUPER },
+        Case { name: "nested classes", class: "class O {\n    static class B {\n        B({P}) {}\n    }\n{C}}\n", call: "static class Y extends B { Y() { super(1); } }", ..SUPER },
+        Case { name: "with an outer object", call: "class Y extends B { Y(O o) { o.super(1); } }", ..SUPER },
+        Case { name: "an existing subclass is updated with it", class: "{P}\n{C}", old: "class B { B(int a) {} }\nclass Z extends B { Z() { super(1); } }", new: "class B { B(int a, int b) {} }\nclass Z extends B { Z() { super(1, 2); } }", ..SUPER },
+        Case { name: "same package", others: &[("Y.java", "package p;\n{C}")], ..SUPER_FILE },
+        Case { name: "imported", others: &[("Y.java", "package q;\n\nimport p.B;\n{C}")], ..SUPER_FILE },
+    ]);
+}
+
+#[rustfmt::skip]
+#[test]
+fn a_super_call_that_fits_or_is_unknown_is_not_reported() {
+    no_finding(&[
+        Case { name: "another overload takes it", class: "class B {\n    B(String z) {}\n    B({P}) {}\n}\n{C}", ..SUPER },
+        Case { name: "varargs added", new: "int a, int... b", ..SUPER },
+        Case { name: "only a type changed", new: "long a", ..SUPER },
+        Case { name: "another superclass", call: "class Y extends Far { Y() { super(1); } }", ..SUPER },
+        Case { name: "qualified superclass", call: "class Y extends a.B { Y() { super(1); } }", ..SUPER },
+        Case { name: "qualified superclass and an interface", class: "interface B2 {}\nclass B {\n    B({P}) {}\n}\n{C}", call: "class Y extends a.B implements B2 { Y() { super(1); } }", ..SUPER },
+        Case { name: "no superclass", old: "", new: "int a", call: "class Y { Y() { super(); } }", ..SUPER },
+        Case { name: "the superclass of the superclass", class: "class B {\n    B({P}) {}\n    B(int a, int b, int c) {}\n}\nclass M extends B {\n    M(int z) { super(1, 2, 3); }\n}\n{C}", call: "class Y extends M { Y() { super(1); } }", ..SUPER },
+        Case { name: "Lombok constructor", class: "@lombok.AllArgsConstructor\nclass B {\n    int z;\n    B({P}) {}\n}\n{C}", ..SUPER },
+        Case { name: "another package, no import", others: &[("Y.java", "package q;\n{C}")], ..SUPER_FILE },
+        Case { name: "a superclass declared twice", class: "class B {\n    B({P}) {}\n}\nclass B {}\n{C}", ..SUPER },
+        Case { name: "a nested type of the same name", others: &[("Y.java", "package p;\n{C}")], call: "class Y extends B { static class B { B(int z) {} } Y() { super(1); } }", ..SUPER_FILE },
+        Case { name: "a nested type of the same name is changed", class: "package p;\n\nclass Y extends B {\n    static class B {\n        B({P}) {}\n    }\n    Y() {{C}}\n}\n", call: " super(1); ", ..SUPER },
+        Case { name: "a super call that never fit", class: "class B {\n    B({P}) {}\n}\nclass Z extends B {\n    Z() { super(1, 2, 3); }\n}\n{C}", ..SUPER },
+    ]);
+}
+
+#[rustfmt::skip]
+#[test]
 fn an_unrelated_name_is_not_reported() {
     one_finding(&[Case { name: "control", others: &[("Y.java", "package p;\nclass Y { {C} }\n")], ..OTHER_FILE }]);
     no_finding(&[
@@ -334,6 +387,11 @@ fn the_message_lists_the_accepted_counts() {
     assert_eq!(
         message("int a", "int a, int b", METHOD.class, METHOD.call),
         "ours changed `k` to take 2 arguments, but theirs added 1 call with 1 argument that \
+         the merge kept"
+    );
+    assert_eq!(
+        message("int a", "int a, int b", SUPER.class, SUPER.call),
+        "ours changed `B` to take 2 arguments, but theirs added 1 call with 1 argument that \
          the merge kept"
     );
     let overloaded = "class X {\n    int k() { return 0; }\n    int k({P}) { return 1; }\n{C}}\n";

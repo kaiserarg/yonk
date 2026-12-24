@@ -341,7 +341,7 @@ fn rust_use<'a>(decl: Node, src: &'a str, crates: bool, out: &mut Vec<&'a str>) 
 /// What a Rust or Java name is looked up as: a local never hides a type or
 /// module of its name, nor a generic parameter a value.
 #[derive(Clone, Copy, PartialEq)]
-enum Space {
+pub(super) enum Space {
     /// A type, or the first segment of a path (`codec::run()`).
     Type,
     Value,
@@ -597,13 +597,14 @@ fn is_binder(mut n: Node, src: &str) -> bool {
     false
 }
 
-/// Whether `pattern` (or a parameter list) binds the local `name`.
-fn pattern_binds(pattern: Node, src: &str, name: &str) -> bool {
+/// Whether `visit` accepts an identifier that `pattern` (or a parameter list)
+/// may bind, or a macro in it, which may bind anything it mentions.
+pub(super) fn any_binder(pattern: Node, mut visit: impl FnMut(Node) -> bool) -> bool {
     let mut stack = vec![pattern];
     while let Some(n) = stack.pop() {
         let skip = match n.kind() {
-            "identifier" | "shorthand_field_identifier" => {
-                if src.get(n.byte_range()) == Some(name) && !starts_upper(n, src) {
+            "identifier" | "shorthand_field_identifier" | "macro_invocation" => {
+                if visit(n) {
                     return true;
                 }
                 continue;
@@ -618,95 +619,146 @@ fn pattern_binds(pattern: Node, src: &str, name: &str) -> bool {
             _ => continue,
         };
         let mut c = n.walk();
-        stack.extend(
-            n.named_children(&mut c)
-                .filter(|child| Some(*child) != skip),
-        );
+        stack.extend(n.named_children(&mut c).filter(|n| Some(*n) != skip));
     }
     false
 }
 
-/// Whether a `let` in `condition` (of an `if`, `while` or match guard) that
-/// ends before byte `at` binds `name`.
-fn condition_binds(condition: Option<Node>, at: usize, src: &str, name: &str) -> bool {
-    let Some(condition) = condition else {
-        return false;
-    };
-    let binds = |n: Node| {
-        n.kind() == "let_condition"
-            && n.end_byte() <= at
-            && n.child_by_field_name("pattern")
-                .is_some_and(|p| pattern_binds(p, src, name))
-    };
-    let mut c = condition.walk();
-    let chained = condition.kind() == "let_chain" && condition.named_children(&mut c).any(binds);
-    chained || binds(condition)
+/// A name to look up in the scopes around a use of it in the Rust source `src`.
+#[derive(Clone, Copy)]
+pub(super) struct RustName<'a> {
+    pub(super) src: &'a str,
+    pub(super) name: &'a str,
+    /// Whether a macro in a pattern binds every name it mentions; if not, it
+    /// binds none.
+    pub(super) pattern_macros: bool,
+}
+
+impl RustName<'_> {
+    fn is(self, n: Node) -> bool {
+        self.src.get(n.byte_range()) == Some(self.name)
+    }
+
+    /// Whether `pattern` (or a parameter list) binds the name as a local.
+    fn pattern_binds(self, pattern: Node) -> bool {
+        any_binder(pattern, |n| match n.kind() {
+            "macro_invocation" => {
+                self.pattern_macros
+                    && self
+                        .src
+                        .get(n.byte_range())
+                        .is_some_and(|t| super::mentions(t, self.name))
+            }
+            _ => self.is(n) && !starts_upper(n, self.src),
+        })
+    }
+
+    /// Whether a `let` in `condition` (of an `if`, `while` or match guard)
+    /// that ends before byte `at` binds the name.
+    fn condition_binds(self, condition: Option<Node>, at: usize) -> bool {
+        let Some(condition) = condition else {
+            return false;
+        };
+        let binds = |n: Node| {
+            n.kind() == "let_condition"
+                && n.end_byte() <= at
+                && n.child_by_field_name("pattern")
+                    .is_some_and(|p| self.pattern_binds(p))
+        };
+        let mut c = condition.walk();
+        let chained =
+            condition.kind() == "let_chain" && condition.named_children(&mut c).any(binds);
+        chained || binds(condition)
+    }
+
+    /// Whether `scope` binds the name as a local that a use at byte `at`, in
+    /// its child `child`, can see.
+    fn local_binds(self, scope: Node, child: Node, at: usize) -> bool {
+        let field = |f| scope.child_by_field_name(f);
+        let from = |f| field(f) == Some(child);
+        let binds = |p: Option<Node>| p.is_some_and(|p| self.pattern_binds(p));
+        match scope.kind() {
+            "function_item" | "closure_expression" => from("body") && binds(field("parameters")),
+            "for_expression" => from("body") && binds(field("pattern")),
+            "if_expression" => from("consequence") && self.condition_binds(field("condition"), at),
+            "while_expression" => from("body") && self.condition_binds(field("condition"), at),
+            "let_chain" => self.condition_binds(Some(scope), at),
+            "match_pattern" => from("condition") && binds(Some(scope)),
+            "match_arm" => {
+                let pattern = field("pattern");
+                let guard = pattern.and_then(|p| p.child_by_field_name("condition"));
+                from("value") && (binds(pattern) || self.condition_binds(guard, at))
+            }
+            "block" => {
+                let mut c = scope.walk();
+                let found = scope
+                    .named_children(&mut c)
+                    .take_while(|n| n.end_byte() <= at)
+                    .any(|n| {
+                        n.kind() == "let_declaration" && binds(n.child_by_field_name("pattern"))
+                    });
+                found
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether a scope around the use at `node` binds the name: as a local,
+    /// which only hides a [`Space::Value`], or in the way `other` looks for.
+    /// `other` gets each scope, innermost first, and whether the use sees the
+    /// locals and generics of that scope: an item inside a function sees
+    /// neither.
+    pub(super) fn bound(
+        self,
+        node: Node,
+        space: Space,
+        mut other: impl FnMut(Node, bool) -> bool,
+    ) -> bool {
+        let at = node.start_byte();
+        let mut child = node;
+        let mut inside = true;
+        while let Some(scope) = child.parent() {
+            if scope.kind() == "block" {
+                inside &= !is_item(child);
+            }
+            let local = inside && space == Space::Value && self.local_binds(scope, child, at);
+            if local || other(scope, inside) {
+                return true;
+            }
+            child = scope;
+        }
+        false
+    }
 }
 
 /// Whether something nearer than the file's imports binds `name` for the
 /// use at `node`.
 fn rust_hidden(node: Node, space: Space, src: &str, name: &str) -> bool {
-    let at = node.start_byte();
-    let binds = |p: Option<Node>| p.is_some_and(|p| pattern_binds(p, src, name));
-    let mut child = node;
-    // An item inside a function sees neither its locals nor its generics.
-    let mut inside = true;
-    while let Some(scope) = child.parent() {
-        let field = |f| scope.child_by_field_name(f);
-        let from = |f| field(f) == Some(child);
-        let local = inside && space == Space::Value;
-        let hidden = match scope.kind() {
-            "function_item" => local && from("body") && binds(field("parameters")),
-            "closure_expression" => local && from("body") && binds(field("parameters")),
-            "for_expression" => local && from("body") && binds(field("pattern")),
-            "if_expression" => {
-                local && from("consequence") && condition_binds(field("condition"), at, src, name)
-            }
-            "while_expression" => {
-                local && from("body") && condition_binds(field("condition"), at, src, name)
-            }
-            "let_chain" => local && condition_binds(Some(scope), at, src, name),
-            "match_pattern" => local && from("condition") && binds(Some(scope)),
-            "match_arm" => {
-                let guard = field("pattern").and_then(|p| p.child_by_field_name("condition"));
-                local
-                    && from("value")
-                    && (binds(field("pattern")) || condition_binds(guard, at, src, name))
-            }
-            "block" => {
-                inside &= !is_item(child);
-                block_binds(scope, at, space, local && inside, src, name)
-            }
-            "declaration_list" => {
-                scope.parent().is_some_and(|p| p.kind() == "mod_item")
-                    && block_binds(scope, at, space, false, src, name)
-            }
-            "source_file" => block_binds(scope, at, space, false, src, name),
+    let local = RustName {
+        src,
+        name,
+        pattern_macros: false,
+    };
+    local.bound(node, space, |scope, inside| {
+        let items = match scope.kind() {
+            "block" | "source_file" => true,
+            "declaration_list" => scope.parent().is_some_and(|p| p.kind() == "mod_item"),
             _ => false,
         };
-        if hidden || (inside && generic_binds(field("type_parameters"), space, src, name)) {
-            return true;
-        }
-        child = scope;
-    }
-    false
+        let generics = || scope.child_by_field_name("type_parameters");
+        (items && block_binds(scope, space, src, name))
+            || (inside && generic_binds(generics(), space, src, name))
+    })
 }
 
 /// Whether a direct child of `block` (a block, the body of an inline `mod`
-/// or the file) binds `name`: an item or a glob import anywhere in it, or, with
-/// `locals`, a `let` that ends before byte `at`.
-fn block_binds(block: Node, at: usize, space: Space, locals: bool, src: &str, name: &str) -> bool {
+/// or the file) binds `name`: an item or a glob import anywhere in it.
+fn block_binds(block: Node, space: Space, src: &str, name: &str) -> bool {
     let in_mod = block.kind() == "declaration_list";
     let mut c = block.walk();
     let found = block.named_children(&mut c).any(|n| {
         let spaces: &[Space] = match n.kind() {
             "use_declaration" => return has_glob(n, src, in_mod),
-            "let_declaration" => {
-                return locals
-                    && n.end_byte() <= at
-                    && n.child_by_field_name("pattern")
-                        .is_some_and(|p| pattern_binds(p, src, name));
-            }
             "struct_item" => &[Space::Type, Space::Value],
             "enum_item" | "union_item" | "trait_item" | "type_item" | "mod_item" => &[Space::Type],
             "function_item" | "const_item" | "static_item" => &[Space::Value],
@@ -726,7 +778,7 @@ fn is_item(n: Node) -> bool {
 }
 
 /// Whether the generics `list` declare `name`.
-fn generic_binds(list: Option<Node>, space: Space, src: &str, name: &str) -> bool {
+pub(super) fn generic_binds(list: Option<Node>, space: Space, src: &str, name: &str) -> bool {
     let Some(list) = list else {
         return false;
     };
@@ -748,7 +800,7 @@ fn generic_binds(list: Option<Node>, space: Space, src: &str, name: &str) -> boo
 /// Whether the `use_declaration` `decl` has a glob, which may bind any name.
 /// Directly in an inline `mod`, `use super::*` only passes on what the file
 /// binds, so it doesn't count there.
-fn has_glob(decl: Node, src: &str, in_mod: bool) -> bool {
+pub(super) fn has_glob(decl: Node, src: &str, in_mod: bool) -> bool {
     let mut stack = vec![decl];
     while let Some(n) = stack.pop() {
         if n.kind() == "use_wildcard" {
@@ -1598,6 +1650,27 @@ mod tests {
                 "fn g() { now() }",
                 1,
             ),
+            // When unsure whether something binds the name, it is free here;
+            // `locals_rust` takes the same sources as bound.
+            (
+                "now",
+                "fn g() {}",
+                "fn f() { let p!(now) = g(); four(now) }",
+                2,
+            ),
+            (
+                "now",
+                "fn g() {}",
+                "fn f<const now: usize>() { fn i() { four(now) } }",
+                1,
+            ),
+            (
+                "now",
+                "fn g() {}",
+                "extern \"C\" { static now: u8; } fn f() { four(now) }",
+                1,
+            ),
+            ("now", "fn g() {}", "use a::now; fn f() { four(now) }", 1),
         ];
         for (name, removing, used, want) in cases {
             let [r, u] = [removing, used].map(|s| parse_with_tree(rust(), s).unwrap().tree);

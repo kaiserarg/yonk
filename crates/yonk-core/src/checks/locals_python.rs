@@ -29,11 +29,9 @@
 //! merged tree is walked once, and the other three only if it has a name
 //! that nothing binds.
 
-use super::{
-    mentions, strip_dup_suffix, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS,
-    THEIRS,
-};
-use crate::{Entity, EntityKind, Language};
+use super::locals_go::edited_by_both;
+use super::{mentions, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
+use crate::{Entity, Language};
 use std::collections::{HashMap, HashSet};
 use tree_sitter::{Node, Tree};
 
@@ -290,23 +288,6 @@ fn lost_locals(f: &FileAnalysis, out: &mut Vec<Finding>) -> Option<()> {
         }
     }
     Some(())
-}
-
-/// The four versions of the function `merged` is, if both sides changed it,
-/// the merge took something of each, and its name is unique.
-fn edited_by_both<'f>(f: &'f FileAnalysis, merged: &'f Entity) -> Option<[&'f Entity; 4]> {
-    if !matches!(merged.kind, EntityKind::Function | EntityKind::Method) {
-        return None;
-    }
-    let name = strip_dup_suffix(&merged.name);
-    if f.defs.iter().any(|d| d.get(name) != Some(&1)) {
-        return None;
-    }
-    let find = |v: usize| f.entities[v].iter().find(|e| e.key() == merged.key());
-    let all = [find(BASE)?, find(OURS)?, find(THEIRS)?, merged];
-    let text = |v: usize| f.src[v].get(all[v].span.clone());
-    let [base, ours, theirs, result] = [text(BASE)?, text(OURS)?, text(THEIRS)?, text(MERGED)?];
-    (ours != base && theirs != base && result != ours && result != theirs).then_some(all)
 }
 
 /// Whether `name` may be bound without any binding in the file.

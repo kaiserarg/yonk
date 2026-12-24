@@ -45,5 +45,12 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "refactor"
+path = "fuzz_targets/refactor.rs"
+test = false
+doc = false
+bench = false
+
 [profile.release]
 debug = 1

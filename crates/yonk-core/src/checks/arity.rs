@@ -104,6 +104,8 @@
 //! - `new K(..)`, `this(..)` and enum constants to the constructors of the
 //!   type: the declared ones, a record's components, or the implicit one
 //!   without parameters. They are unknown when a Lombok annotation adds some.
+//!   `super(..)` and `o.super(..)` go to those of the direct superclass, if
+//!   it is in the merge.
 //! - A simple type name is the one type of that name in the file, if in
 //!   scope there, else the one a single-type import names, else the one of
 //!   the file's own package. Types of a file without a `package` are matched
@@ -112,25 +114,34 @@
 //!   class inherits from outside the merge is not seen.
 //!
 //! Not followed: calls on any other receiver (`x.k(1)`, whose type is not
-//! known), `super.k(..)`, `super(..)`, `o.new K(..)`, qualified type names
-//! (`a.K`) and method references. A syntax error in any Java file of the
-//! merge turns the Java check off.
+//! known), `super.k(..)`, `o.new K(..)`, qualified type names (`a.K`), method
+//! references, and the implicit `super()` of a constructor or class that
+//! writes none. A syntax error in any Java file of the merge turns the Java
+//! check off.
 //!
 //! # Rust
 //!
 //! Rust has no defaults and no overloads, so a function takes one exact
-//! count ([`RustSig`]). Each file is checked on its own, and a call is
-//! matched to a function of its module, type or trait, not just a name:
+//! count ([`RustSig`]). A call is matched to a function of its module, type
+//! or trait, not just a name, across all Rust files of the merge:
 //!
-//! - `k(..)` to the free function `k` of the module around it, or of the
-//!   parent module if it says `use super::k` or `use super::*`.
-//! - `T::k(..)` and `Self::k(..)` to the `k` of an `impl` of the type `T`, or
-//!   of the trait `T`, where `T` is declared once in the file and found like
-//!   a function. `self` is an argument of such a call.
+//! - `k(..)` to the free function `k` of the module around it, or to the one
+//!   a `use` of that module names (`use crate::m::k`, `use super::*`), also
+//!   through a re-export.
+//! - `m::k(..)`, `crate::m::k(..)`, `self::k(..)` and `super::k(..)` to the
+//!   `k` of that module, where `m` is found like a function.
+//! - `T::k(..)`, `m::T::k(..)` and `Self::k(..)` to the `k` of an `impl` of
+//!   the type `T`, or of the trait `T`, where `T` is declared once in its
+//!   module. `self` is an argument of such a call.
 //! - `x.k(..)` to the `k` of the type of `x`, for `self` and for a variable
 //!   that the function binds once, by a parameter or a `let` with the type
 //!   `T`, `&T` or `&mut T`, or by `let x = T { .. }` or `let x = T::f(..)`
 //!   where `f` returns `Self`.
+//!
+//! A file is the module its path below `src/` tells ([`rust_place`]), if the
+//! file of the parent module plainly declares it (`mod m;`) or is not in the
+//! merge. Any other file is a module tree of its own, in which `crate::` is
+//! known only for a crate root, such as `tests/x.rs`.
 //!
 //! A function is unknown when it is defined twice (as under two `#[cfg]`s),
 //! is variadic, or it, its `impl`, trait or module has an attribute that is
@@ -139,10 +150,14 @@
 //! declares or imports the name (see [`rust_bindings`]).
 //!
 //! Not followed: calls in the arguments of a macro (they have no syntax
-//! tree), any other path (`m::k(..)`, `crate::k(..)`, `<T>::k(..)`) or
-//! receiver (`self.x.k(..)`), a method a type takes from a trait's default,
-//! a tuple struct or variant, and functions declared in a function body. A
-//! syntax error turns the check off for the file.
+//! tree), names a `use` renames (`as`), imports by any glob but `super::*` or
+//! by a `use` in a function body, modules with a `#[path]`, names of other
+//! crates (`::m::k(..)`, also those of the same workspace), `<T>::k(..)`,
+//! any other receiver (`self.x.k(..)`, or an `x` whose type is written as a
+//! path, `x: m::T`), a method a type takes from a trait's default, a tuple
+//! struct or variant, functions declared in a function body, and modules that
+//! files of `tests/` share. A file with a syntax error in any version is left
+//! out.
 //!
 //! # Cost
 //!
@@ -3078,6 +3093,12 @@ impl<'a> JavaType<'a> {
             _ => member.counts = None,
         }
     }
+
+    /// The first supertype named, `None` for a form not read. The grammar
+    /// puts `extends` first; an interface has no constructor to match.
+    fn superclass(&self) -> Option<&'a str> {
+        *self.supers.first()?
+    }
 }
 
 /// What a Java call names.
@@ -3093,6 +3114,8 @@ enum JavaCallee<'a> {
     New(&'a str),
     /// `this(..)`, or an enum constant: a constructor of the type around it.
     Own,
+    /// `super(..)`: a constructor of the superclass of the type around it.
+    Super,
 }
 
 #[derive(Debug)]
@@ -3269,6 +3292,12 @@ impl<'a> JavaVersion<'a> {
             }
             JavaCallee::New(ty) => (self.resolve(file, ty, call.at)?, JAVA_INIT),
             JavaCallee::Own => ((file, call.within), JAVA_INIT),
+            JavaCallee::Super => {
+                // As the `extends` clause sees it: a type nested in the
+                // subclass is not in scope there.
+                let ty = self.ty((file, call.within))?;
+                (self.resolve(file, ty.superclass()?, ty.at)?, JAVA_INIT)
+            }
         };
         match self.owner(start, member) {
             JavaOwner::Found(id) => Some((id, member)),
@@ -3296,6 +3325,7 @@ impl<'a> JavaVersion<'a> {
                     | JavaCallee::Static(_, name)
                     | JavaCallee::New(name) => Some(name),
                     JavaCallee::Own => f.types.get(call.within).map(|ty| ty.name),
+                    JavaCallee::Super => f.types.get(call.within).and_then(JavaType::superclass),
                 };
                 symbol.is_some_and(|s| symbols.contains(s))
             })
@@ -3643,8 +3673,12 @@ fn java_callee<'a>(node: Node, src: &'a str) -> Option<JavaCallee<'a>> {
             java_simple_type(node.child_by_field_name("type")?, src).map(JavaCallee::New)
         }
         "explicit_constructor_invocation" => {
-            let own = node.child_by_field_name("constructor")?.kind() == "this";
-            own.then_some(JavaCallee::Own)
+            match node.child_by_field_name("constructor")?.kind() {
+                "this" => Some(JavaCallee::Own),
+                // `o.super(..)` too: it runs the same constructor.
+                "super" => Some(JavaCallee::Super),
+                _ => None,
+            }
         }
         _ => None,
     }
@@ -3870,26 +3904,60 @@ enum RustArgs {
 /// for a free function), and its name.
 type RustKey<'a> = (usize, &'a str, &'a str);
 
-/// [`RustKey`] with the path of the module, which all versions share.
-type RustPath<'a> = (String, &'a str, &'a str);
+/// [`RustKey`] with the file of the module and its path in that file, which
+/// all versions share however their files are linked.
+type RustPath<'a> = (usize, String, &'a str, &'a str);
 
-/// What one module of a file declares and imports.
+/// What one module declares and imports.
 #[derive(Debug, Default)]
 struct RustModule<'a> {
-    /// `::a::b`; empty for the file itself.
+    /// The file it is in; `None` for a placeholder: a module whose file is
+    /// not in the merge, so nothing but its linked children is known.
+    file: Option<usize>,
+    /// `::a::b` for a module inside a file; empty for the file itself.
     path: String,
     parent: Option<usize>,
+    /// Whether `crate::` means this module.
+    is_root: bool,
+    /// The modules inside the file, and the linked ones of other files.
     children: HashMap<&'a str, usize>,
+    /// Names of `mod m;` and `mod m {}` without an attribute that may change
+    /// what they mean.
+    mods: HashSet<&'a str>,
     /// Declarations per type name; an alias or a module counts twice, as it
     /// is no type to look methods up on.
     types: HashMap<&'a str, usize>,
     /// Names of functions, constants, statics and structs.
     values: HashSet<&'a str>,
-    /// Imported names: whether it is the parent's item of that name.
-    uses: HashMap<&'a str, bool>,
+    /// Imported names: the whole path, or `None` if it can't be followed.
+    uses: HashMap<&'a str, Option<Vec<&'a str>>>,
     /// `use super::*`.
     globs_super: bool,
 }
+
+impl RustModule<'_> {
+    /// Whether it declares the module `name` exactly once, and nothing else
+    /// of that name.
+    fn declares_mod(&self, name: &str) -> bool {
+        self.mods.contains(name)
+            && self.types.get(name) == Some(&2)
+            && !self.uses.contains_key(name)
+    }
+}
+
+/// Where a file is in its crate.
+#[derive(Debug, PartialEq)]
+enum RustPlace<'a> {
+    /// The `lib.rs` or `main.rs` of the crate in this directory.
+    Root(&'a str),
+    /// The root of a crate whose other files are not followed.
+    OwnRoot,
+    /// The module of this path, in the crate in this directory.
+    Module(&'a str, Vec<&'a str>),
+}
+
+/// The steps one lookup may take: imports can form a cycle.
+const RUST_LOOKUP_STEPS: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RustSpace {
@@ -3897,16 +3965,21 @@ enum RustSpace {
     Value,
 }
 
-/// One version of a Rust file.
-struct RustFile<'a> {
-    tree: &'a Tree,
-    src: &'a str,
+/// A function or variant in a type, trait or `impl`: the module around it,
+/// its container, its name, and its signature.
+type RustMember<'a> = (usize, &'a str, &'a str, Option<RustSig>);
+
+/// One version of all Rust files of the merge.
+#[derive(Default)]
+struct RustVersion<'a> {
     modules: Vec<RustModule<'a>>,
     /// `None` for a function whose parameters can't be read, or that is
     /// defined more than once.
     defs: HashMap<RustKey<'a>, Option<RustSig>>,
-    /// The functions of all traits of the file.
+    /// The functions of all traits of the merge.
     trait_fns: HashSet<&'a str>,
+    /// The module of each file; `None` if the version lacks the file.
+    roots: Vec<Option<usize>>,
 }
 
 /// What surrounds a node, for resolving a call in it.
@@ -3931,24 +4004,29 @@ struct RustScope<'t> {
 type RustBindings<'t> = Option<Vec<(Node<'t>, Range<usize>)>>;
 
 /// Resolves the calls of one version of a file.
-struct RustCalls<'f, 'a> {
-    file: &'f RustFile<'a>,
-    scopes: Vec<RustScope<'a>>,
+struct RustCalls<'f, 't, 'a> {
+    version: &'f RustVersion<'a>,
+    src: &'a str,
+    scopes: Vec<RustScope<'t>>,
     /// [`rust_bindings`] by region and name.
-    bindings: HashMap<(usize, &'a str), RustBindings<'a>>,
+    bindings: HashMap<(usize, &'a str), RustBindings<'t>>,
 }
 
-/// [`arity_mismatches`] for the Rust files of the merge, each on its own.
+/// [`arity_mismatches`] for the Rust files of the merge.
 fn rust_mismatches(files: &[FileAnalysis], out: &mut Vec<Finding>) {
-    for f in files.iter().filter(|f| f.lang.name() == "rust") {
-        rust_file_mismatches(f, out);
+    let files: Vec<&FileAnalysis> = files
+        .iter()
+        .filter(|f| f.lang.name() == "rust")
+        .filter(|f| [BASE, OURS, THEIRS, MERGED].iter().all(|&v| f.tree_ok(v)))
+        .collect();
+    if files.is_empty() {
+        return;
     }
-}
-
-fn rust_file_mismatches(f: &FileAnalysis, out: &mut Vec<Finding>) {
-    let trees = [BASE, OURS, THEIRS].map(|v| f.tree(v));
-    let read = |v: usize| rust_file(trees.get(v)?.as_ref()?, f.src[v]);
-    let (Some(base), Some(ours), Some(theirs)) = (read(BASE), read(OURS), read(THEIRS)) else {
+    let (Some(base), Some(ours), Some(theirs)) = (
+        RustVersion::new(&files, BASE),
+        RustVersion::new(&files, OURS),
+        RustVersion::new(&files, THEIRS),
+    ) else {
         return; // A version can't be read: report nothing.
     };
 
@@ -3969,49 +4047,60 @@ fn rust_file_mismatches(f: &FileAnalysis, out: &mut Vec<Finding>) {
     if changed.is_empty() {
         return;
     }
-    let Some(merged_tree) = f.tree(MERGED) else {
-        return;
-    };
-    let Some(merged) = rust_file(&merged_tree, f.src[MERGED]) else {
+    let Some(merged) = RustVersion::new(&files, MERGED) else {
         return;
     };
     let in_merged = merged.signatures();
     changed.retain(|key, (_, _, new)| in_merged.get(key).is_some_and(|m| m.same(*new)));
-    let names: HashSet<&str> = changed.keys().map(|k| k.2).collect();
+    let names: HashSet<&str> = changed.keys().map(|k| k.3).collect();
     if names.is_empty() {
         return;
     }
 
-    // Every existing call must fit the signature its author saw.
-    for (version, side) in [
-        (&base, None),
-        (&ours, Some(MergeSide::Ours)),
-        (&theirs, Some(MergeSide::Theirs)),
+    // Every existing call, in any file, must fit the signature its author saw.
+    for (version, v, side) in [
+        (&base, BASE, None),
+        (&ours, OURS, Some(MergeSide::Ours)),
+        (&theirs, THEIRS, Some(MergeSide::Theirs)),
     ] {
-        for (key, args) in version.calls_to(&names) {
-            let misfit = changed.get(&key).is_some_and(|&(changer, old, new)| {
-                let sig = if side == Some(changer) { new } else { old };
-                !sig.accepts(args)
-            });
-            if misfit {
-                changed.remove(&key);
+        for (i, f) in files.iter().enumerate() {
+            let Some(calls) = version.calls_to(i, f, v, &names) else {
+                return;
+            };
+            for (key, args) in calls {
+                let misfit = changed.get(&key).is_some_and(|&(changer, old, new)| {
+                    let sig = if side == Some(changer) { new } else { old };
+                    !sig.accepts(args)
+                });
+                if misfit {
+                    changed.remove(&key);
+                }
             }
         }
+    }
+    if changed.is_empty() {
+        return;
     }
 
-    let mut stale: BTreeMap<RustPath, usize> = BTreeMap::new();
-    for (key, args) in merged.calls_to(&names) {
-        if let Some((_, old, new)) = changed.get(&key) {
-            if old.accepts(args) && !new.accepts(args) {
-                *stale.entry(key).or_default() += 1;
+    // By the file of the calls and the function.
+    let mut stale: BTreeMap<(usize, RustPath), usize> = BTreeMap::new();
+    for (i, f) in files.iter().enumerate() {
+        let Some(calls) = merged.calls_to(i, f, MERGED, &names) else {
+            return;
+        };
+        for (key, args) in calls {
+            if let Some((_, old, new)) = changed.get(&key) {
+                if old.accepts(args) && !new.accepts(args) {
+                    *stale.entry((i, key)).or_default() += 1;
+                }
             }
         }
     }
-    for (key, extra) in stale {
-        let Some(&(side, old, new)) = changed.get(&key) else {
+    for ((caller, key), extra) in stale {
+        let (Some(&(side, old, new)), Some(f)) = (changed.get(&key), files.get(caller)) else {
             continue;
         };
-        let name = key.2;
+        let name = key.3;
         out.push(Finding {
             path: f.path.map(str::to_string),
             kind: FindingKind::ArityMismatch,
@@ -4030,119 +4119,162 @@ fn rust_file_mismatches(f: &FileAnalysis, out: &mut Vec<Finding>) {
     }
 }
 
-/// Read what one version of a Rust file declares outside function bodies;
-/// `None` if it has a syntax error.
-fn rust_file<'a>(tree: &'a Tree, src: &'a str) -> Option<RustFile<'a>> {
-    if tree.root_node().has_error() {
-        return None;
-    }
-    let mut file = RustFile {
-        tree,
-        src,
-        modules: vec![RustModule::default()],
-        defs: HashMap::new(),
-        trait_fns: HashSet::new(),
+/// Where the file `path` is in its crate; `None` if that is not certain.
+fn rust_place(path: &str) -> Option<RustPlace<'_>> {
+    let mut dirs: Vec<&str> = path.strip_suffix(".rs")?.split('/').collect();
+    let name = dirs.pop()?;
+    let Some(src) = dirs.iter().rposition(|d| *d == "src") else {
+        let own =
+            name == "build" || matches!(dirs.last(), Some(&("tests" | "benches" | "examples")));
+        return own.then_some(RustPlace::OwnRoot);
     };
-    // Functions and variants in a type, trait or `impl`, whose name can only
-    // be resolved once every module is read: module, container, name, sig.
-    let mut members: Vec<(usize, &str, &str, Option<RustSig>)> = Vec::new();
-    // Bodies to read: the node, its module, the `impl` or trait it is of, and
-    // whether the attributes around it keep signatures.
-    let mut bodies: Vec<(Node, usize, Option<Node>, bool)> =
-        vec![(tree.root_node(), 0, None, true)];
-    while let Some((body, module, container, kept)) = bodies.pop() {
-        let owner = container.map(|c| rust_container(c, src));
-        let inherent = container
-            .is_some_and(|c| c.kind() == "impl_item" && c.child_by_field_name("trait").is_none());
-        let in_trait = container.is_some_and(|c| c.kind() == "trait_item");
-        // The attributes before an item are its siblings.
-        let mut attributes_keep = true;
-        let mut cursor = body.walk();
-        for item in body.named_children(&mut cursor) {
-            if item.kind() == "attribute_item" {
-                attributes_keep &= rust_attribute_keeps(item, src);
-                continue;
-            }
-            if c_comment(item) {
-                continue;
-            }
-            let kept = kept && std::mem::replace(&mut attributes_keep, true);
-            let inner = item.child_by_field_name("body");
-            let name = item.child_by_field_name("name").and_then(|n| text(n, src));
-            match (item.kind(), name) {
-                ("function_item" | "function_signature_item", Some(name)) => {
-                    let sig = rust_sig(item, src, owner.flatten(), inherent).filter(|_| kept);
-                    if in_trait {
-                        file.trait_fns.insert(name);
-                    }
-                    match owner {
-                        Some(Some(owner)) => members.push((module, owner, name, sig)),
-                        Some(None) => {}
-                        None => file.define((module, "", name), sig),
-                    }
-                }
-                ("const_item" | "static_item", Some(name)) => match owner {
-                    Some(Some(owner)) => members.push((module, owner, name, None)),
-                    Some(None) => {}
-                    None => file.define((module, "", name), None),
-                },
-                ("mod_item", Some(name)) => {
-                    file.declare_type(module, name, 2);
-                    if let Some(inner) = inner {
-                        let child = file.child_module(module, name)?;
-                        bodies.push((inner, child, None, kept));
-                    }
-                }
-                ("foreign_mod_item", _) => {
-                    bodies.extend(inner.map(|b| (b, module, None, kept)));
-                }
-                ("impl_item", _) => {
-                    bodies.extend(inner.map(|b| (b, module, Some(item), kept)));
-                }
-                ("trait_item", Some(name)) => {
-                    file.declare_type(module, name, 1);
-                    bodies.extend(inner.map(|b| (b, module, Some(item), kept)));
-                }
-                ("struct_item", Some(name)) => {
-                    file.declare_type(module, name, 1);
-                    // A tuple struct is a function too.
-                    file.define((module, "", name), None);
-                }
-                ("union_item", Some(name)) => file.declare_type(module, name, 1),
-                ("enum_item", Some(name)) => {
-                    file.declare_type(module, name, 1);
-                    let Some(inner) = inner else { continue };
-                    let mut cursor = inner.walk();
-                    members.extend(
-                        inner
-                            .named_children(&mut cursor)
-                            .filter(|v| v.kind() == "enum_variant")
-                            .filter_map(|v| text(v.child_by_field_name("name")?, src))
-                            .map(|variant| (module, name, variant, None)),
-                    );
-                }
-                ("type_item", Some(name)) => file.declare_type(module, name, 2),
-                ("use_declaration", _) => file.import(module, item),
-                ("extern_crate_declaration", _) => {
-                    let alias = item.child_by_field_name("alias");
-                    let bound = alias.and_then(|n| text(n, src)).or(name);
-                    if let (Some(m), Some(bound)) = (file.modules.get_mut(module), bound) {
-                        m.uses.insert(bound, false);
-                    }
-                }
-                _ => {}
-            }
-        }
+    let mut module = dirs.split_off(src + 1);
+    dirs.pop();
+    // The directory of `src`, with its slash.
+    let krate = path.get(..dirs.iter().map(|d| d.len() + 1).sum())?;
+    match (module.as_slice(), name) {
+        ([], "lib" | "main") => return Some(RustPlace::Root(krate)),
+        (["bin"], _) | (["bin", _], "main") => return Some(RustPlace::OwnRoot),
+        (["bin", ..], _) | (_, "lib" | "main") | ([], "mod") => return None,
+        (_, "mod") => {}
+        _ => module.push(name),
     }
-    for (module, owner, name, sig) in members {
-        if let Some(home) = file.type_home(module, owner) {
-            file.define((home, owner, name), sig);
-        }
-    }
-    Some(file)
+    Some(RustPlace::Module(krate, module))
 }
 
-impl<'a> RustFile<'a> {
+impl<'a> RustVersion<'a> {
+    /// Read version `v` of all `files`; `None` if one has no tree.
+    fn new(files: &[&FileAnalysis<'a>], v: usize) -> Option<Self> {
+        let mut version = RustVersion::default();
+        // Their containers can only be resolved once every file is linked.
+        let mut members: Vec<RustMember> = Vec::new();
+        for (i, f) in files.iter().enumerate() {
+            let src = f.src[v];
+            let root = if src.trim().is_empty() {
+                None // The version may lack the file.
+            } else {
+                // One tree at a time: it may have been parsed just for this.
+                Some(version.read(i, &*f.tree(v)?, src, &mut members)?)
+            };
+            version.roots.push(root);
+        }
+        version.link(files);
+        for (module, owner, name, sig) in members {
+            if let Some(home) = version.type_home(module, owner, &mut { RUST_LOOKUP_STEPS }) {
+                version.define((home, owner, name), sig);
+            }
+        }
+        Some(version)
+    }
+
+    /// Read what a file declares outside function bodies; its module.
+    fn read(
+        &mut self,
+        file: usize,
+        tree: &Tree,
+        src: &'a str,
+        members: &mut Vec<RustMember<'a>>,
+    ) -> Option<usize> {
+        let root = self.modules.len();
+        self.modules.push(RustModule {
+            file: Some(file),
+            ..RustModule::default()
+        });
+        // Bodies to read: the node, its module, the `impl` or trait it is of, and
+        // whether the attributes around it keep signatures.
+        let mut bodies: Vec<(Node, usize, Option<Node>, bool)> =
+            vec![(tree.root_node(), root, None, true)];
+        while let Some((body, module, container, kept)) = bodies.pop() {
+            let owner = container.map(|c| rust_container(c, src));
+            let inherent = container.is_some_and(|c| {
+                c.kind() == "impl_item" && c.child_by_field_name("trait").is_none()
+            });
+            let in_trait = container.is_some_and(|c| c.kind() == "trait_item");
+            // The attributes before an item are its siblings.
+            let mut attributes_keep = true;
+            let mut cursor = body.walk();
+            for item in body.named_children(&mut cursor) {
+                if item.kind() == "attribute_item" {
+                    attributes_keep &= rust_attribute_keeps(item, src);
+                    continue;
+                }
+                if c_comment(item) {
+                    continue;
+                }
+                let kept = kept && std::mem::replace(&mut attributes_keep, true);
+                let inner = item.child_by_field_name("body");
+                let name = item.child_by_field_name("name").and_then(|n| text(n, src));
+                match (item.kind(), name) {
+                    ("function_item" | "function_signature_item", Some(name)) => {
+                        let sig = rust_sig(item, src, owner.flatten(), inherent).filter(|_| kept);
+                        if in_trait {
+                            self.trait_fns.insert(name);
+                        }
+                        match owner {
+                            Some(Some(owner)) => members.push((module, owner, name, sig)),
+                            Some(None) => {}
+                            None => self.define((module, "", name), sig),
+                        }
+                    }
+                    ("const_item" | "static_item", Some(name)) => match owner {
+                        Some(Some(owner)) => members.push((module, owner, name, None)),
+                        Some(None) => {}
+                        None => self.define((module, "", name), None),
+                    },
+                    ("mod_item", Some(name)) => {
+                        self.declare_type(module, name, 2);
+                        if let Some(m) = self.modules.get_mut(module).filter(|_| kept) {
+                            m.mods.insert(name);
+                        }
+                        if let Some(inner) = inner {
+                            let child = self.child_module(module, name)?;
+                            bodies.push((inner, child, None, kept));
+                        }
+                    }
+                    ("foreign_mod_item", _) => {
+                        bodies.extend(inner.map(|b| (b, module, None, kept)));
+                    }
+                    ("impl_item", _) => {
+                        bodies.extend(inner.map(|b| (b, module, Some(item), kept)));
+                    }
+                    ("trait_item", Some(name)) => {
+                        self.declare_type(module, name, 1);
+                        bodies.extend(inner.map(|b| (b, module, Some(item), kept)));
+                    }
+                    ("struct_item", Some(name)) => {
+                        self.declare_type(module, name, 1);
+                        // A tuple struct is a function too.
+                        self.define((module, "", name), None);
+                    }
+                    ("union_item", Some(name)) => self.declare_type(module, name, 1),
+                    ("enum_item", Some(name)) => {
+                        self.declare_type(module, name, 1);
+                        let Some(inner) = inner else { continue };
+                        let mut cursor = inner.walk();
+                        members.extend(
+                            inner
+                                .named_children(&mut cursor)
+                                .filter(|v| v.kind() == "enum_variant")
+                                .filter_map(|v| text(v.child_by_field_name("name")?, src))
+                                .map(|variant| (module, name, variant, None)),
+                        );
+                    }
+                    ("type_item", Some(name)) => self.declare_type(module, name, 2),
+                    ("use_declaration", _) => self.import(module, item, src),
+                    ("extern_crate_declaration", _) => {
+                        let alias = item.child_by_field_name("alias");
+                        let bound = alias.and_then(|n| text(n, src)).or(name);
+                        if let (Some(m), Some(bound)) = (self.modules.get_mut(module), bound) {
+                            m.uses.insert(bound, None);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Some(root)
+    }
+
     /// Record a definition; a second one of the same function, as under two
     /// `#[cfg]`s, makes it unknown even if it is equal.
     fn define(&mut self, key: RustKey<'a>, sig: Option<RustSig>) {
@@ -4169,8 +4301,9 @@ impl<'a> RustFile<'a> {
             return Some(child);
         }
         m.children.insert(name, next);
-        let path = format!("{}::{name}", m.path);
+        let (file, path) = (m.file, format!("{}::{name}", m.path));
         self.modules.push(RustModule {
+            file,
             path,
             parent: Some(parent),
             ..RustModule::default()
@@ -4178,45 +4311,201 @@ impl<'a> RustFile<'a> {
         Some(next)
     }
 
-    fn import(&mut self, module: usize, declaration: Node) {
+    fn import(&mut self, module: usize, declaration: Node, src: &'a str) {
         let Some(m) = self.modules.get_mut(module) else {
             return;
         };
-        rust_imports(declaration, self.src, |name, from_super| match name {
+        rust_imports(declaration, src, |name, path| match name {
             Some(name) => {
+                let path = path.filter(|p| p.len() > 1);
                 m.uses
                     .entry(name)
-                    .and_modify(|s| *s &= from_super)
-                    .or_insert(from_super);
+                    .and_modify(|p| {
+                        if *p != path {
+                            *p = None;
+                        }
+                    })
+                    .or_insert(path);
             }
-            None => m.globs_super |= from_super,
+            None => m.globs_super |= path.is_some_and(|p| p == ["super"]),
         });
     }
 
-    /// The module whose own item `name` is in `module`: that one, or a parent
-    /// it imports the name from. `None` if it is not known.
-    fn home(&self, mut module: usize, name: &str, space: RustSpace) -> Option<usize> {
+    /// Make the files modules of each other, as their paths and `mod` items
+    /// tell. A file whose place is not certain stays on its own.
+    fn link(&mut self, files: &[&FileAnalysis<'a>]) {
+        let mut crates: HashMap<&str, Vec<usize>> = HashMap::new();
+        // The files that claim a place, parents first.
+        let mut claims: BTreeMap<(usize, &str, Vec<&'a str>), Vec<usize>> = BTreeMap::new();
+        for (f, root) in files.iter().zip(&self.roots) {
+            let (Some(place), &Some(root)) = (f.path.and_then(rust_place), root) else {
+                continue;
+            };
+            if let RustPlace::Module(krate, path) = place {
+                let claim = claims.entry((path.len(), krate, path)).or_default();
+                claim.push(root);
+                continue;
+            }
+            if let Some(m) = self.modules.get_mut(root) {
+                m.is_root = true;
+            }
+            if let RustPlace::Root(krate) = place {
+                crates.entry(krate).or_default().push(root);
+            }
+        }
+        for ((_, krate, path), claim) in claims {
+            let &[file] = claim.as_slice() else { continue };
+            let roots = crates.entry(krate).or_insert_with(|| {
+                self.modules.push(RustModule {
+                    is_root: true,
+                    ..RustModule::default()
+                });
+                vec![self.modules.len() - 1]
+            });
+            let mut parents = roots.iter().filter(|r| self.has_room(**r, &path));
+            if let (Some(&root), None) = (parents.next(), parents.next()) {
+                self.attach(root, &path, file);
+            }
+        }
+    }
+
+    /// Whether a file can be the module `path` below `root`: every module on
+    /// the way that is known declares the next one, and the place is free.
+    fn has_room(&self, root: usize, path: &[&str]) -> bool {
+        let mut at = Some(root);
+        for name in path {
+            let Some(m) = at.and_then(|i| self.modules.get(i)) else {
+                return true;
+            };
+            if m.file.is_some() && !m.declares_mod(name) {
+                return false;
+            }
+            at = m.children.get(name).copied();
+        }
+        at.is_none()
+    }
+
+    /// Make `file` the module `path` below `root`, with placeholders for
+    /// the missing ones on the way.
+    fn attach(&mut self, root: usize, path: &[&'a str], file: usize) {
+        let Some((&last, way)) = path.split_last() else {
+            return;
+        };
+        let mut at = root;
+        for &name in way {
+            let next = self.modules.len();
+            let Some(m) = self.modules.get_mut(at) else {
+                return;
+            };
+            let child = *m.children.entry(name).or_insert(next);
+            if child == next {
+                self.modules.push(RustModule {
+                    parent: Some(at),
+                    ..RustModule::default()
+                });
+            }
+            at = child;
+        }
+        if let Some(m) = self.modules.get_mut(at) {
+            m.children.insert(last, file);
+        }
+        if let Some(m) = self.modules.get_mut(file) {
+            m.parent = Some(at);
+        }
+    }
+
+    /// The module that `path` means in the module `from`; `None` if it is
+    /// not known. Every lookup takes its steps from `steps`.
+    fn module_at(&self, from: usize, path: &[&str], steps: &mut usize) -> Option<usize> {
+        let mut at = from;
+        for &name in path {
+            *steps = steps.checked_sub(1)?;
+            at = match name {
+                "" => return None,
+                "self" => at,
+                "super" => self.modules.get(at)?.parent?,
+                "crate" => {
+                    while let Some(parent) = self.modules.get(at)?.parent {
+                        at = parent;
+                    }
+                    self.modules.get(at)?.is_root.then_some(at)?
+                }
+                _ => self.module_named(at, name, steps)?,
+            };
+        }
+        Some(at)
+    }
+
+    /// The module that the name `name` means in `module`.
+    fn module_named(&self, mut module: usize, name: &str, steps: &mut usize) -> Option<usize> {
         loop {
+            *steps = steps.checked_sub(1)?;
+            let m = self.modules.get(module)?;
+            if m.file.is_none() || m.declares_mod(name) {
+                return m.children.get(name).copied();
+            }
+            if m.types.contains_key(name) {
+                return None;
+            }
+            match m.uses.get(name) {
+                Some(path) => return self.module_at(module, path.as_ref()?, steps),
+                None if m.globs_super => module = m.parent?,
+                None => return None,
+            }
+        }
+    }
+
+    /// The module whose own item `name` is in `module`: that one, or one it
+    /// imports the name from. `None` if it is not known.
+    fn home(
+        &self,
+        mut module: usize,
+        name: &str,
+        space: RustSpace,
+        steps: &mut usize,
+    ) -> Option<usize> {
+        loop {
+            *steps = steps.checked_sub(1)?;
             let m = self.modules.get(module)?;
             let declared = match space {
                 RustSpace::Type => m.types.contains_key(name),
                 RustSpace::Value => m.values.contains(name),
             };
-            match (declared, m.uses.get(name)) {
+            module = match (declared, m.uses.get(name)) {
                 (true, None) => return Some(module),
-                (false, Some(true)) => {}
-                (false, None) if m.globs_super => {}
+                // An import that renames is not followed, so the path ends
+                // in `name`.
+                (false, Some(Some(path))) => {
+                    let (_, prefix) = path.split_last()?;
+                    self.module_at(module, prefix, steps)?
+                }
+                (false, None) if m.globs_super => m.parent?,
                 _ => return None,
-            }
-            module = m.parent?;
+            };
         }
     }
 
     /// [`home`](Self::home) of a struct, enum, union or trait that is
     /// declared once.
-    fn type_home(&self, module: usize, name: &str) -> Option<usize> {
-        let home = self.home(module, name, RustSpace::Type)?;
+    fn type_home(&self, module: usize, name: &str, steps: &mut usize) -> Option<usize> {
+        let home = self.home(module, name, RustSpace::Type, steps)?;
         (self.modules.get(home)?.types.get(name) == Some(&1)).then_some(home)
+    }
+
+    /// What `path::name` is, seen from `module`: the function of a type or
+    /// trait, else of a module.
+    fn function_at(&self, module: usize, path: &[&'a str], name: &'a str) -> Option<RustKey<'a>> {
+        let steps = &mut { RUST_LOOKUP_STEPS };
+        let (&last, prefix) = path.split_last()?;
+        if !rust_path_keyword(last) {
+            let around = self.module_at(module, prefix, steps)?;
+            if let Some(home) = self.type_home(around, last, steps) {
+                return Some((home, last, name));
+            }
+        }
+        let around = self.module_at(module, path, steps)?;
+        let home = self.home(around, name, RustSpace::Value, steps)?;
+        Some((home, "", name))
     }
 
     /// The known signature of a function.
@@ -4225,7 +4514,8 @@ impl<'a> RustFile<'a> {
     }
 
     fn path(&self, (module, container, name): RustKey<'a>) -> Option<RustPath<'a>> {
-        Some((self.modules.get(module)?.path.clone(), container, name))
+        let m = self.modules.get(module)?;
+        Some((m.file?, m.path.clone(), container, name))
     }
 
     /// Every function with a known signature.
@@ -4236,15 +4526,29 @@ impl<'a> RustFile<'a> {
             .collect()
     }
 
-    /// The calls that reach a function of the file with one of `names`, and
-    /// their arguments.
-    fn calls_to(&self, names: &HashSet<&str>) -> Vec<(RustPath<'a>, RustArgs)> {
+    /// The calls in version `v` of the file `f`, the `file`th, that reach a
+    /// function with one of `names`, and their arguments. `None` if the file
+    /// has no tree.
+    fn calls_to(
+        &self,
+        file: usize,
+        f: &FileAnalysis<'a>,
+        v: usize,
+        names: &HashSet<&str>,
+    ) -> Option<Vec<(RustPath<'a>, RustArgs)>> {
+        let src = f.src[v];
+        let root = self.roots.get(file).copied().flatten();
+        if root.is_none() || !names.iter().any(|name| mentions(src, name)) {
+            return Some(Vec::new());
+        }
+        let tree = f.tree(v)?;
         let mut calls = RustCalls {
-            file: self,
+            version: self,
+            src,
             scopes: vec![RustScope {
                 node: None,
                 parent: None,
-                module: Some(0),
+                module: root,
                 region: None,
                 function: None,
                 container: None,
@@ -4252,7 +4556,7 @@ impl<'a> RustFile<'a> {
             bindings: HashMap::new(),
         };
         let mut out = Vec::new();
-        let mut stack = vec![(self.tree.root_node(), 0)];
+        let mut stack = vec![(tree.root_node(), 0)];
         while let Some((node, scope)) = stack.pop() {
             if node.kind() == "call_expression" {
                 let call = calls.resolve(node, scope, names);
@@ -4262,13 +4566,13 @@ impl<'a> RustFile<'a> {
             let mut cursor = node.walk();
             stack.extend(node.named_children(&mut cursor).map(|c| (c, scope)));
         }
-        out
+        Some(out)
     }
 }
 
-impl<'a> RustCalls<'_, 'a> {
+impl<'t, 'a> RustCalls<'_, 't, 'a> {
     /// The scope of the children of `node`, which is itself in `outer`.
-    fn enter(&mut self, node: Node<'a>, outer: usize) -> usize {
+    fn enter(&mut self, node: Node<'t>, outer: usize) -> usize {
         let Some(&around) = self.scopes.get(outer) else {
             return outer;
         };
@@ -4285,8 +4589,8 @@ impl<'a> RustCalls<'_, 'a> {
                     node: None,
                     parent: None,
                     module: module.and_then(|m| {
-                        let name = text(name?, self.file.src)?;
-                        self.file.modules.get(m)?.children.get(name).copied()
+                        let name = text(name?, self.src)?;
+                        self.version.modules.get(m)?.children.get(name).copied()
                     }),
                     region: None,
                     function: None,
@@ -4305,15 +4609,15 @@ impl<'a> RustCalls<'_, 'a> {
         self.scopes.len() - 1
     }
 
-    /// The function of the file that `call` reaches, if its name is one of
+    /// The function of the merge that `call` reaches, if its name is one of
     /// `names`; `None` if that is not certain.
     fn resolve(
         &mut self,
-        call: Node<'a>,
+        call: Node<'t>,
         scope: usize,
         names: &HashSet<&str>,
     ) -> Option<(RustKey<'a>, RustArgs)> {
-        let src = self.file.src;
+        let src = self.src;
         let callee = rust_callee(call)?;
         let named = |field: &str| {
             let name = text(callee.child_by_field_name(field)?, src)?;
@@ -4331,15 +4635,26 @@ impl<'a> RustCalls<'_, 'a> {
                         return None;
                     }
                 }
-                let home = self.file.home(module?, name, RustSpace::Value)?;
+                let steps = &mut { RUST_LOOKUP_STEPS };
+                let home = self.version.home(module?, name, RustSpace::Value, steps)?;
                 Some(((home, "", name), args))
             }
             "scoped_identifier" => {
                 let name = named("name")?;
                 let args = RustArgs::Path(rust_arg_count(call)?);
-                let ty = rust_type_name(callee.child_by_field_name("path")?, src)?;
-                let (home, ty) = self.type_at(ty, scope)?;
-                Some(((home, ty, name), args))
+                let path = rust_segments(callee.child_by_field_name("path")?, src)?;
+                let first = *path.first()?;
+                if first == "Self" {
+                    // `Self::T::k(..)` is an associated type's.
+                    let (home, ty) = self.type_at(first, scope).filter(|_| path.len() == 1)?;
+                    return Some(((home, ty, name), args));
+                }
+                let module = if rust_path_keyword(first) {
+                    self.scopes.get(scope)?.module?
+                } else {
+                    self.module_seeing(first, scope)?
+                };
+                Some((self.version.function_at(module, &path, name)?, args))
             }
             "field_expression" => {
                 let name = named("field")?;
@@ -4348,33 +4663,36 @@ impl<'a> RustCalls<'_, 'a> {
                 let (home, ty) = self.type_at(ty, scope)?;
                 let key = (home, ty, name);
                 // A trait method may be found before an inherent one.
-                let sig = self.file.sig(key)?;
-                let ambiguous = sig.inherent && self.file.trait_fns.contains(name);
+                let sig = self.version.sig(key)?;
+                let ambiguous = sig.inherent && self.version.trait_fns.contains(name);
                 (!ambiguous).then_some((key, args))
             }
             _ => None,
         }
     }
 
-    /// The type of the file that `name` (or `Self`) means in a scope: its
+    /// The type of the merge that `name` (or `Self`) means in a scope: its
     /// module and its name.
     fn type_at(&mut self, name: &'a str, scope: usize) -> Option<(usize, &'a str)> {
-        let RustScope {
-            module,
-            region,
-            container,
-            ..
-        } = *self.scopes.get(scope)?;
         let name = if name == "Self" {
-            rust_container(container?, self.file.src)?
+            rust_container(self.scopes.get(scope)?.container?, self.src)?
         } else {
             name
         };
-        // A type parameter around it.
+        let module = self.module_seeing(name, scope)?;
+        let steps = &mut { RUST_LOOKUP_STEPS };
+        Some((self.version.type_home(module, name, steps)?, name))
+    }
+
+    /// The module around a scope, if the type or module `name` means the same
+    /// in the scope as in that module: no type parameter and no item or
+    /// import of a function body hides it.
+    fn module_seeing(&mut self, name: &'a str, scope: usize) -> Option<usize> {
+        let RustScope { module, region, .. } = *self.scopes.get(scope)?;
         let mut around = Some(scope);
         while let Some(s) = around.and_then(|i| self.scopes.get(i)) {
             if s.node
-                .is_some_and(|n| rust_has_type_param(n, name, self.file.src))
+                .is_some_and(|n| rust_has_type_param(n, name, self.src))
             {
                 return None;
             }
@@ -4383,13 +4701,13 @@ impl<'a> RustCalls<'_, 'a> {
         if let Some(region) = region {
             self.bindings(region, name).as_ref()?;
         }
-        Some((self.file.type_home(module?, name)?, name))
+        module
     }
 
     /// The name of the type of `x` in `x.k(..)`, for `self` and for a
     /// variable whose only binding in the function tells it.
-    fn receiver(&mut self, value: Node<'a>, scope: usize) -> Option<&'a str> {
-        let src = self.file.src;
+    fn receiver(&mut self, value: Node<'t>, scope: usize) -> Option<&'a str> {
+        let src = self.src;
         let function = self.scopes.get(scope)?.function?;
         if value.kind() == "self" {
             let params = function.child_by_field_name("parameters")?;
@@ -4427,7 +4745,7 @@ impl<'a> RustCalls<'_, 'a> {
                         let ty = rust_type_name(field("path")?, src)?;
                         let maker = text(field("name")?, src)?;
                         let (home, own) = self.type_at(ty, scope)?;
-                        let sig = self.file.sig((home, own, maker))?;
+                        let sig = self.version.sig((home, own, maker))?;
                         sig.returns_own.then_some(ty)
                     }
                     _ => None,
@@ -4437,8 +4755,8 @@ impl<'a> RustCalls<'_, 'a> {
         }
     }
 
-    fn bindings(&mut self, region: Node<'a>, name: &'a str) -> &RustBindings<'a> {
-        let src = self.file.src;
+    fn bindings(&mut self, region: Node<'t>, name: &'a str) -> &RustBindings<'t> {
+        let src = self.src;
         self.bindings
             .entry((region.id(), name))
             .or_insert_with(|| rust_bindings(region, name, src))
@@ -4507,52 +4825,97 @@ fn rust_bindings<'t>(region: Node<'t>, name: &str, src: &str) -> RustBindings<'t
     Some(out)
 }
 
-/// Call `bind` for every name a `use` binds, with whether it is exactly
-/// `super::name`; for a glob import, with no name and whether it is
-/// `super::*`.
-fn rust_imports<'a>(declaration: Node, src: &'a str, mut bind: impl FnMut(Option<&'a str>, bool)) {
-    // The path in front of a list: whether it is `super`, and its last name.
-    type Prefix<'a> = Option<(bool, Option<&'a str>)>;
+/// Call `bind` for every name a `use` binds, with its whole path (`None` if it
+/// is renamed or can't be read); for a glob import, with no name and the path
+/// before the `*`.
+fn rust_imports<'a>(
+    declaration: Node,
+    src: &'a str,
+    mut bind: impl FnMut(Option<&'a str>, Option<Vec<&'a str>>),
+) {
     let Some(argument) = declaration.child_by_field_name("argument") else {
         return;
     };
-    let last = |path: Node| match path.kind() {
-        "scoped_identifier" => text(path.child_by_field_name("name")?, src),
-        _ => text(path, src),
+    // `path` behind the path in front of a list.
+    let join = |prefix: &[&'a str], path: Node| {
+        let path = rust_segments(path, src)?;
+        Some([prefix, path.as_slice()].concat())
     };
-    let mut stack: Vec<(Node, Prefix)> = vec![(argument, None)];
+    let mut stack: Vec<(Node, Vec<&'a str>)> = vec![(argument, Vec::new())];
     while let Some((node, prefix)) = stack.pop() {
-        let under_super = prefix.is_some_and(|p| p.0);
-        let is_super = |path: Option<Node>| match path {
-            Some(path) => prefix.is_none() && path.kind() == "super",
-            None => under_super,
-        };
         match node.kind() {
-            "identifier" => bind(text(node, src), under_super),
             // `use a::k::{self}` binds `k`.
             "self" => {
-                if let Some(name) = prefix.and_then(|p| p.1) {
-                    bind(Some(name), false);
+                if let Some(&name) = prefix.last() {
+                    bind(Some(name), Some(prefix));
                 }
             }
-            "scoped_identifier" => bind(last(node), is_super(node.child_by_field_name("path"))),
+            "identifier" | "scoped_identifier" => {
+                let path = join(&prefix, node);
+                bind(path.as_ref().and_then(|p| p.last().copied()), path);
+            }
             "use_as_clause" => {
                 let alias = node.child_by_field_name("alias");
-                bind(alias.and_then(|n| text(n, src)), false);
+                bind(alias.and_then(|n| text(n, src)), None);
             }
-            "use_wildcard" => bind(None, is_super(node.named_child(0))),
+            "use_wildcard" => {
+                let path = match node.named_child(0) {
+                    Some(path) => join(&prefix, path),
+                    None => Some(prefix),
+                };
+                bind(None, path);
+            }
             "use_list" => {
                 let mut cursor = node.walk();
-                stack.extend(node.named_children(&mut cursor).map(|c| (c, prefix)));
+                stack.extend(
+                    node.named_children(&mut cursor)
+                        .map(|c| (c, prefix.clone())),
+                );
             }
             "scoped_use_list" => {
+                // Without a path it is `::{..}`; what can't be read is as
+                // unknown as another crate.
                 let path = node.child_by_field_name("path");
-                let inner = Some((is_super(path), path.and_then(last)));
+                let inner = path.and_then(|p| join(&prefix, p));
+                let inner = inner.unwrap_or_else(|| vec![""]);
                 stack.extend(node.child_by_field_name("list").map(|l| (l, inner)));
             }
             _ => {}
         }
     }
+}
+
+/// The names of a path such as `crate::m::T`, without the type arguments of
+/// the last. A leading `::` gives an empty first name, which no module has.
+/// `None` for a path with anything else in it.
+fn rust_segments<'a>(path: Node, src: &'a str) -> Option<Vec<&'a str>> {
+    let mut node = match path.kind() {
+        "generic_type" | "generic_type_with_turbofish" => path.child_by_field_name("type")?,
+        _ => path,
+    };
+    let mut names = Vec::new();
+    // A loop, as a path may be long.
+    while matches!(node.kind(), "scoped_identifier" | "scoped_type_identifier") {
+        names.push(text(node.child_by_field_name("name")?, src)?);
+        let Some(path) = node.child_by_field_name("path") else {
+            names.push("");
+            names.reverse();
+            return Some(names);
+        };
+        node = path;
+    }
+    let plain = matches!(
+        node.kind(),
+        "identifier" | "type_identifier" | "crate" | "self" | "super"
+    );
+    names.push(text(node, src).filter(|_| plain)?);
+    names.reverse();
+    Some(names)
+}
+
+/// Whether a name in a path means a module by its position.
+fn rust_path_keyword(name: &str) -> bool {
+    matches!(name, "crate" | "self" | "super")
 }
 
 /// The signature of a function of the type or trait `owner`; `None` if a
@@ -4700,6 +5063,32 @@ mod tests {
                 }
                 None => assert!(arity.is_empty(), "{}: {findings:#?}", c.name),
             }
+        }
+    }
+
+    #[test]
+    fn a_rust_file_has_a_place_in_its_crate() {
+        let module = |krate, path: &[&'static str]| Some(RustPlace::Module(krate, path.to_vec()));
+        for (path, place) in [
+            ("src/lib.rs", Some(RustPlace::Root(""))),
+            ("crates/x/src/main.rs", Some(RustPlace::Root("crates/x/"))),
+            ("src/a.rs", module("", &["a"])),
+            ("/w/src/a/b.rs", module("/w/", &["a", "b"])),
+            ("src/x/src/a/b/mod.rs", module("src/x/", &["a", "b"])),
+            ("src/bin/x.rs", Some(RustPlace::OwnRoot)),
+            ("src/bin/x/main.rs", Some(RustPlace::OwnRoot)),
+            ("x/tests/a.rs", Some(RustPlace::OwnRoot)),
+            ("benches/a.rs", Some(RustPlace::OwnRoot)),
+            ("examples/a.rs", Some(RustPlace::OwnRoot)),
+            ("build.rs", Some(RustPlace::OwnRoot)),
+            ("src/bin/x/a.rs", None),
+            ("src/a/lib.rs", None),
+            ("src/mod.rs", None),
+            ("tests/common/mod.rs", None),
+            ("a.rs", None),
+            ("src/a", None),
+        ] {
+            assert_eq!(rust_place(path), place, "{path}");
         }
     }
 

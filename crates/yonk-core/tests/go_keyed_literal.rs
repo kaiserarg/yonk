@@ -367,6 +367,9 @@ fn one_key_added_in_two_places_inside_a_nested_or_grouped_literal_conflicts() {
         ("var x = map[string]T{\n\t\"k\": {\n", "\t},\n}\n"),
         ("var x = &T{\n", "}\n"),
         ("var (\n\tx = T{\n", "\t}\n)\n"),
+        // On its own this spec is a syntax error (bead yonk-41dpo).
+        ("var (\n\tx T = T{\n", "\t}\n)\n"),
+        ("var (\n\tx = &T{\n", "\t}\n)\n"),
     ] {
         let unit = |entries: &[&str]| {
             let body: String = entries.iter().map(|e| format!("\t\t{e},\n")).collect();
@@ -399,4 +402,129 @@ fn keys_that_do_not_clash_stay_clean() {
         &lit(ty, &[a, "\"b\": {N: 4}", m, z, "\"c\": {N: 5}"]),
         &lit(ty, &[a, "\"b\": {N: 4}", m, z, "\"c\": {N: 5}"]),
     );
+}
+
+/// Where a literal can be besides `var x = T{...}` (bead yonk-41dpo): the
+/// text up to its brace, one entry's indent, and the text from its closing
+/// brace on.
+type Place = (&'static str, &'static str, &'static str);
+
+const PLACES: &[Place] = &[
+    ("var x = &T{\n", "\t", "}\n"),
+    ("var x = &pkg.T{\n", "\t", "}\n"),
+    ("var (\n\tx = T{\n", "\t\t", "\t}\n)\n"),
+    ("var (\n\tx M = M{\n", "\t\t", "\t}\n)\n"),
+    ("var (\n\tx = &T{\n", "\t\t", "\t}\n)\n"),
+    ("var (\n\tx *T = &T{\n", "\t\t", "\t}\n)\n"),
+    (
+        "var (\n\ta = 1\n\n\t// x is documented.\n\tx = T{\n",
+        "\t\t",
+        "\t}\n\n\tz = 2\n)\n",
+    ),
+];
+
+fn at((open, indent, close): Place, entries: &[&str]) -> String {
+    let body: String = entries.iter().map(|e| format!("{indent}{e},\n")).collect();
+    format!("{open}{body}{close}")
+}
+
+#[test]
+fn pointer_and_grouped_literals_merge_ours_first() {
+    for &place in PLACES {
+        clean(
+            place.0,
+            [
+                &at(place, &["A: 1"]),
+                &at(place, &["A: 1", "B: 2"]),
+                &at(place, &["A: 1", "C: 3"]),
+            ],
+            &at(place, &["A: 1", "B: 2", "C: 3"]),
+            &at(place, &["A: 1", "C: 3", "B: 2"]),
+        );
+    }
+    let map: Place = ("var (\n\tx = map[string]int{\n", "\t\t", "\t}\n)\n");
+    clean(
+        "grouped map",
+        [
+            &at(map, &["\"a\": 1"]),
+            &at(map, &["\"a\": 1", "\"b\": 2"]),
+            &at(map, &["\"a\": 1", "\"c\": 3"]),
+        ],
+        &at(map, &["\"a\": 1", "\"b\": 2", "\"c\": 3"]),
+        &at(map, &["\"a\": 1", "\"c\": 3", "\"b\": 2"]),
+    );
+    clean(
+        "inline in a group",
+        [
+            "var (\n\tx = T{A: 1}\n)\n",
+            "var (\n\tx = T{A: 1, B: 2}\n)\n",
+            "var (\n\tx = T{A: 1, C: 3}\n)\n",
+        ],
+        "var (\n\tx = T{A: 1, B: 2, C: 3}\n)\n",
+        "var (\n\tx = T{A: 1, C: 3, B: 2}\n)\n",
+    );
+}
+
+#[test]
+fn unprovable_pointer_and_grouped_literals_stay_conflicts() {
+    let conflicts = |name: &str, [b, o, t]: [&str; 3]| {
+        for (o, t) in [(o, t), (t, o)] {
+            let m = merge(b, o, t);
+            assert!(m.conflicts() > 0, "{name}: {}", m.text());
+        }
+    };
+    let cases: &[(&str, [&[&str]; 3])] = &[
+        (
+            "two values",
+            [&["A: 1"], &["A: 1", "B: 2"], &["A: 1", "B: 3"]],
+        ),
+        (
+            "repeated key",
+            [&["A: 1"], &["A: 1", "B: 2", "B: 3"], &["A: 1", "C: 4"]],
+        ),
+        ("unkeyed", [&["1"], &["1", "2"], &["1", "3"]]),
+        (
+            "comment between entries",
+            [&["A: 1"], &["A: 1", "// note\n\t\tB: 2"], &["A: 1", "C: 3"]],
+        ),
+    ];
+    for &place in PLACES {
+        for (name, sides) in cases {
+            let [b, o, t] = sides.map(|e| at(place, e));
+            conflicts(&format!("{name} in {}", place.0), [&b, &o, &t]);
+        }
+    }
+    // The opener in each version, and what closes them all.
+    let both = ["A: 1", "B: 2"];
+    for (opens, close) in [
+        (["var x = &[]T{\n"; 3], "}\n"),
+        (["var (\n\tx = &[]T{\n"; 3], "\t}\n)\n"),
+        (["var x, y = &T{\n"; 3], "}, 2\n"),
+        (["var (\n\tx, y = T{\n"; 3], "\t}, 2\n)\n"),
+        (["var x = T{\n", "var x = &T{\n", "var x = T{\n"], "}\n"),
+        (
+            [
+                "var (\n\tx = T{\n",
+                "var (\n\tx = &T{\n",
+                "var (\n\tx = T{\n",
+            ],
+            "\t}\n)\n",
+        ),
+    ] {
+        let [b, o, t] = opens.map(|open| (open, "\t\t", close));
+        conflicts(
+            opens[1],
+            [&at(b, &both[..1]), &at(o, &both), &at(t, &["A: 1", "C: 3"])],
+        );
+    }
+}
+
+#[test]
+fn one_entry_added_in_two_places_in_a_grouped_or_pointer_literal_is_kept_once() {
+    for &place in PLACES {
+        let b = at(place, &["A: 1", "M: 2", "N: 3", "Z: 4"]);
+        let o = at(place, &["A: 1", "B: 7", "M: 2", "N: 3", "Z: 4"]);
+        let t = at(place, &["A: 1", "M: 2", "N: 3", "Z: 4", "B: 7"]);
+        clean(place.0, [&b, &o, &t], &o, &t);
+    }
 }
