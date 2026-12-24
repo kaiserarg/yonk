@@ -2,7 +2,8 @@
 //! renames, deletes or moves functions and updates every use it knows, the
 //! other side adds uses. A broken reference must be reported exactly in the
 //! merged files that use an old name no merged file defines, and in those that
-//! import a moved TypeScript function by name from the file it left.
+//! import a moved TypeScript or Python function by name from the file it left,
+//! or a Python module whose file was moved as a whole.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
@@ -267,6 +268,12 @@ impl Case {
         };
         let needed = self.needed(&v.callers, resolved);
         v.imports.extend(needed.into_iter().filter(|i| !dropped(i)));
+        if self.qualified {
+            // So an added module import goes once every use of it is adapted.
+            let used = self.needed(&v.callers, |_| true);
+            v.imports
+                .retain(|i| removing.imports.contains(i) || used.contains(i));
+        }
         for (def, file) in self.restored.iter().enumerate() {
             v.defs.extend(file.map(|file| (file, def, false)));
         }
@@ -367,8 +374,9 @@ impl Case {
 
     /// The model's answer: each merged file that uses an old name which no
     /// merged file defines, with that name and the side that removed it. A
-    /// TypeScript import names a file too, so one of a function that is now
-    /// in another file is as broken.
+    /// TypeScript or Python import names a file too, so one of a function that
+    /// is now in another file is as broken, and so is a Python import of a
+    /// module that is gone.
     fn expected(&self) -> Broken {
         let merged = self.merged();
         let defined: BTreeSet<_> = merged.defs.iter().map(|d| name(d.1, d.2)).collect();
@@ -384,22 +392,62 @@ impl Case {
         out
     }
 
-    /// (file, name) of the TypeScript imports of a function from a file that
-    /// lacks it, while another file has it.
+    /// (file, symbol) of the imports from a file that lacks what they name,
+    /// while another file has it. The symbol is the function, or the module if
+    /// a Python one was moved as a whole. Go imports no functions.
     fn stale_imports(&self, v: &Version) -> BTreeSet<(usize, &'static str)> {
-        if self.lang != Ts || self.qualified {
-            return BTreeSet::new();
-        }
         let has = |name: &str, file: Option<usize>| {
             v.defs
                 .iter()
                 .any(|d| self::name(d.1, d.2) == name && file.map_or(true, |f| f == d.0))
         };
-        v.imports
-            .iter()
-            .filter(|(_, name, home)| has(name, None) && !has(name, Some(*home)))
-            .map(|(file, name, _)| (*file, *name))
-            .collect()
+        let moved = |name: &str, home: usize| has(name, None) && !has(name, Some(home));
+        match self.lang {
+            Ts if !self.qualified => v
+                .imports
+                .iter()
+                .filter(|(_, name, home)| moved(name, *home))
+                .map(|(file, name, _)| (*file, *name))
+                .collect(),
+            Python => {
+                // A home that uses the name imports it back, so it still has it.
+                let mentions = |name: &str, home: usize| {
+                    v.imports.iter().any(|i| i.0 == home && i.1 == name)
+                        || v.callers
+                            .iter()
+                            .any(|c| c.file == home && c.uses.iter().any(|u| u.name() == name))
+                };
+                let (base, removing) = (self.base().imports, self.removing().imports);
+                v.imports
+                    .iter()
+                    .filter(|i| !base.contains(i) && !removing.contains(i))
+                    .filter_map(|&(file, name, home)| {
+                        if self.module_moved(v, home) {
+                            return Some((file, MODULES[home]));
+                        }
+                        let stale = !self.qualified && moved(name, home) && !mentions(name, home);
+                        stale.then_some((file, name))
+                    })
+                    .collect()
+            }
+            Ts | Go => BTreeSet::new(),
+        }
+    }
+
+    /// Whether the removing side moved all of file `home` to one new file, so
+    /// that `home` is gone from it and from the merged version `v`.
+    fn module_moved(&self, v: &Version, home: usize) -> bool {
+        let exists = |v: &Version, file: usize| {
+            v.defs.iter().any(|d| d.0 == file) || v.callers.iter().any(|c| c.file == file)
+        };
+        let base = self.base();
+        let defs = || (0..self.ops.len()).filter(|def| self.homes[*def] == home);
+        defs().next().is_some()
+            && !exists(&self.removing(), home)
+            && !exists(v, home)
+            && (0..self.files)
+                .filter(|to| *to != home && !exists(&base, *to))
+                .any(|to| defs().all(|def| self.ops[def] == Op::Move(to)))
     }
 }
 
@@ -650,6 +698,92 @@ proptest! {
             text.replace_range(at..end, &garbage);
         }
         merge.findings();
+    }
+}
+
+/// Theirs moves a Python function or its whole module, and ours adds an import
+/// from the old place. A whole module rarely moves in the random cases.
+#[test]
+fn python_imports_from_the_old_place() {
+    let add = |def, file, adapted| Add {
+        def,
+        form: 0,
+        caller: None,
+        file,
+        adapted,
+    };
+    let case = |homes: &[usize], ops: &[Op], add: Add| Case {
+        lang: Python,
+        files: 4,
+        qualified: false,
+        mentioned: false,
+        homes: homes.to_vec(),
+        ops: ops.to_vec(),
+        restored: vec![None; ops.len()],
+        callers: vec![],
+        adds: vec![add],
+        remover: MergeSide::Theirs,
+    };
+    // `Fetch` is all of `users`, and moves to the new file `prices`.
+    let module = |qualified, adapted| Case {
+        qualified,
+        ..case(&[2], &[Op::Move(1)], add(0, 3, adapted))
+    };
+    let caller = Caller {
+        id: 0,
+        file: 2,
+        uses: vec![Use {
+            def: 0,
+            renamed: false,
+            home: 2,
+            form: 0,
+        }],
+    };
+    /// What it is, the case, and the (path, symbol) of each finding.
+    type Row = (&'static str, Case, &'static [(&'static str, &'static str)]);
+    let table: [Row; 6] = [
+        (
+            "a name moved to a file that was there",
+            case(
+                &[0, 0, 2],
+                &[Op::Rename, Op::Rename, Op::Move(0)],
+                add(2, 0, false),
+            ),
+            &[("pkg/orders.py", "Total")],
+        ),
+        (
+            "a name from a moved module",
+            module(false, false),
+            &[("pkg/report.py", "users")],
+        ),
+        (
+            "a moved module",
+            module(true, false),
+            &[("pkg/report.py", "users")],
+        ),
+        ("a moved module, adapted", module(true, true), &[]),
+        (
+            "a name its old home imports back",
+            Case {
+                callers: vec![caller],
+                ..module(false, false)
+            },
+            &[],
+        ),
+        (
+            "a name whose old home stays without it",
+            case(&[2, 2], &[Op::Move(1), Op::Leave], add(0, 3, false)),
+            &[("pkg/report.py", "Fetch")],
+        ),
+    ];
+    for (what, case, want) in table {
+        let want: Broken = want
+            .iter()
+            .map(|(path, symbol)| (path.to_string(), symbol.to_string(), Some(case.remover)))
+            .collect();
+        let merge = case.render();
+        assert_eq!(merge.broken(), want, "{what}\n{}", merge.show());
+        assert_eq!(case.expected(), want, "the model: {what}");
     }
 }
 
