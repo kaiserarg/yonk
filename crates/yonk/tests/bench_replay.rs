@@ -438,13 +438,13 @@ fn counts_merges_validation_rejected() {
     // Theirs adds a use of `foo`; ours renames `foo`. Entity by entity this
     // merges cleanly into a use of a function that no longer exists, so
     // validation rejects it and the driver returns git's line merge. (The
-    // use is an attribute name, which the name-only check still counts: a
-    // new call or read of a renamed function conflicts on the definition
+    // use is an attribute of a module, which may be this file: a new call
+    // or read of a renamed function conflicts on the definition
     // instead, beads yonk-pxp6, yonk-1a81 and yonk-7l79.)
     sb.git(&["checkout", "-q", "-b", "call"]);
     sb.write(
         "m.py",
-        "def foo():\n    return 1\n\n\ndef main(h):\n    return [h.foo]\n",
+        "def foo():\n    return 1\n\n\ndef main():\n    import h\n    return [h.foo]\n",
     );
     sb.commit("call foo");
     sb.git(&["checkout", "-q", "main"]);
