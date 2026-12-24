@@ -156,6 +156,7 @@ mod shape_python;
 #[cfg(test)]
 mod tests;
 mod unsafe_rust;
+mod unused_import_go;
 
 /// Files with any version larger than this are skipped, like the merge's own
 /// line-level fallback threshold.
@@ -1412,6 +1413,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     impls_python::run(files, opaque, &mut out);
     shape_python::run(files, opaque, &mut out);
     moved_import_ecma::run(files, opaque, &mut out);
+    unused_import_go::run(files, opaque, &mut out);
     // Last: it skips an import that another check reported.
     moved_import_python::run(files, opaque, &mut out);
     out.sort();
