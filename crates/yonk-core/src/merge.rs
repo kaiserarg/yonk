@@ -1200,9 +1200,10 @@ fn entity_merge(
         line_conflicts = Some(lm.conflicts);
         if let Some(text) = git_clean(lm, base, ours, theirs, &opts.line) {
             refused = true;
-            // A key doubled in git's result is a break caught.
+            // A key doubled in git's result is a break caught, counted as above.
             if doubles(&text) {
-                caught = breaks_parsed(lang, src, parses, &text);
+                caught = breaks_parsed(lang, src, parses, &text)
+                    + literal_clashes(lang, &changes, [&b, &o, &t], src);
             }
         }
     }
