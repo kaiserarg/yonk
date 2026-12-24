@@ -1,0 +1,985 @@
+//! A use of a TypeScript class member that no longer fits because the other
+//! side changed what kind of member it is (bead yonk-dxf04): a property became
+//! a method and the new code still computes with it (`u.size + 1`), or a method
+//! became a getter and the new code still calls it (`u.size()`).
+//!
+//! A finding here can make the merge driver refuse a clean merge, so every
+//! doubt means no finding:
+//!
+//! - The class is the only thing of its name in its file, and the member is
+//!   declared once per version, without `static`, `private`, `protected`,
+//!   `abstract`, `accessor` or a decorator.
+//! - The getter's written type, or the old property's type or value, can't be
+//!   a function ([`is_plain`], [`plain_field`]).
+//! - The receiver is a parameter or a `const` or `let` variable annotated with
+//!   exactly the class, and nothing in its scope may rebind its name
+//!   ([`is_read`]).
+//! - The class's name means the class everywhere in the using file
+//!   ([`is_class_use`]), which declares it or imports it by name through a
+//!   relative path that fits no other file of the merge.
+//! - A property use counts only where a function makes no sense
+//!   ([`needs_value`]): `g(u.size)` or `return u.size` may want the method.
+//!
+//! Limits: receivers without a written type (so all plain JavaScript uses),
+//! `this`, `?.`, a getter that became a method, barrel files, namespace and
+//! default imports and path aliases are not reported. Files the merge did not
+//! change are not seen.
+//!
+//! The kind is [`FindingKind::ArityMismatch`], the one for a call that no
+//! longer fits what it calls: the merge acts on a `BrokenReference` as if the
+//! name were gone.
+//!
+//! Cost: candidates come from the entities alone. Only when a side did change a
+//! member's kind, and the other side changed a file that names the class and
+//! the member, is a syntax tree read, one at a time.
+
+use super::keys_ecma::resolves_to;
+use super::{
+    count, mentions, node_field, plain_string, unwrapped, uses_ts, walk, FileAnalysis, Finding,
+    FindingKind, MergeSide, BASE, MERGED,
+};
+use crate::{Entity, EntityKind};
+use std::cmp::Reverse;
+use std::collections::HashMap;
+use std::ops::Range;
+use tree_sitter::{Node, Tree};
+
+/// Run this check over the analyzed files (see [`super::run`]).
+pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    for (home, f) in files.iter().enumerate() {
+        for side in [MergeSide::Ours, MergeSide::Theirs] {
+            for changed in changed_members(f, side) {
+                let target = Target {
+                    files,
+                    home,
+                    changed,
+                };
+                target.check(opaque, side, out);
+            }
+        }
+    }
+}
+
+/// What a class member is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Field,
+    Method,
+    Getter,
+}
+
+/// A member that one side made another kind of member.
+#[derive(Clone, Copy)]
+struct Changed<'f> {
+    class: &'f str,
+    member: &'f str,
+    /// What it is now: a method (it was a field) or a getter (it was a method).
+    now: Kind,
+}
+
+/// The members of `f` whose kind `side` changed, judged by the entities only.
+fn changed_members<'f>(f: &'f FileAnalysis, side: MergeSide) -> Vec<Changed<'f>> {
+    let (x, y) = (side.version(), side.other().version());
+    let mut out = Vec::new();
+    if !uses_ts(f.lang)
+        || f.src[x] == f.src[BASE]
+        || f.src[y] == f.src[MERGED]
+        || f.path.is_some_and(|p| p.contains(".d."))
+    {
+        return out;
+    }
+    // Of a repeated name any one does: `kind_in` wants exactly one.
+    let members = |v: usize| -> HashMap<&'f str, &'f Entity> {
+        f.entities[v]
+            .iter()
+            .filter(|e| e.kind == EntityKind::Method)
+            .map(|e| (e.name.as_str(), e))
+            .collect()
+    };
+    let base = members(BASE);
+    // The other two versions are only listed once something changed.
+    let mut others = None;
+    for e in f.entities[x].iter() {
+        if e.kind != EntityKind::Method {
+            continue;
+        }
+        let Some((class, name)) = e.name.split_once('.') else {
+            continue;
+        };
+        let member = name.strip_prefix("get ").unwrap_or(name);
+        let (was, now) = if member == name {
+            (Kind::Field, Kind::Method)
+        } else {
+            (Kind::Method, Kind::Getter)
+        };
+        if !is_identifier(class)
+            || !is_identifier(member)
+            || kind_in(f, BASE, &base, class, member) != Some(was)
+            || f.src[x].get(e.span.clone()).and_then(kind_of) != Some(now)
+        {
+            continue;
+        }
+        let (after, calling, merged) =
+            others.get_or_insert_with(|| (members(x), members(y), members(MERGED)));
+        if kind_in(f, x, after, class, member) == Some(now)
+            && kind_in(f, y, calling, class, member) == Some(was)
+            && kind_in(f, MERGED, merged, class, member) == Some(now)
+        {
+            out.push(Changed { class, member, now });
+        }
+    }
+    out
+}
+
+fn is_ident_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+fn is_identifier(name: &str) -> bool {
+    !name.starts_with(|c: char| c.is_ascii_digit())
+        && !name.is_empty()
+        && name.chars().all(is_ident_char)
+}
+
+/// The kind of `class.member` in version `v`, whose members are `members`;
+/// `None` unless both are declared exactly once. Only a getter may have a
+/// setter beside it.
+fn kind_in(
+    f: &FileAnalysis,
+    v: usize,
+    members: &HashMap<&str, &Entity>,
+    class: &str,
+    member: &str,
+) -> Option<Kind> {
+    let defs = &f.defs[v];
+    let plain = format!("{class}.{member}");
+    let getter = format!("{class}.get {member}");
+    let setter = count(defs, &format!("{class}.set {member}"));
+    let name = match (count(defs, &plain), count(defs, &getter), setter) {
+        (1, 0, 0) => &plain,
+        (0, 1, 0 | 1) => &getter,
+        _ => return None,
+    };
+    if count(defs, class) != 1 {
+        return None;
+    }
+    let kind = kind_of(f.src[v].get(members.get(name.as_str())?.span.clone())?)?;
+    ((kind == Kind::Getter) == (*name == getter)).then_some(kind)
+}
+
+/// `text` without the whitespace and comments it starts with; `None` if one
+/// doesn't end.
+fn skip_comments(text: &str) -> Option<&str> {
+    let mut rest = text.trim_start();
+    loop {
+        rest = if let Some(line) = rest.strip_prefix("//") {
+            line.split_once('\n').map_or("", |(_, r)| r)
+        } else if let Some(block) = rest.strip_prefix("/*") {
+            block.split_once("*/")?.1
+        } else {
+            return Some(rest);
+        }
+        .trim_start();
+    }
+}
+
+/// The kind of the class member whose source is `text`. `None` for a setter, a
+/// member this check leaves alone (`static`, not public, decorated, ..), and
+/// anything that can't be read.
+fn kind_of(text: &str) -> Option<Kind> {
+    let mut rest = skip_comments(text)?;
+    let mut getter = false;
+    loop {
+        if let Some(generator) = rest.strip_prefix('*') {
+            rest = skip_comments(generator)?;
+        }
+        let end = rest.find(|c| !is_ident_char(c)).unwrap_or(rest.len());
+        let (word, after) = rest.split_at(end);
+        if word.is_empty() {
+            return None;
+        }
+        let after = skip_comments(after)?;
+        // A modifier only if a name follows: `get = 1` and `async()` are names.
+        if after.starts_with(|c| is_ident_char(c) || matches!(c, '*' | '[' | '\'' | '"' | '#')) {
+            match word {
+                "public" | "override" | "readonly" | "async" | "declare" => {}
+                "get" => getter = true,
+                _ => return None,
+            }
+            rest = after;
+            continue;
+        }
+        let after = skip_comments(after.strip_prefix(['?', '!']).unwrap_or(after))?;
+        return match after.chars().next() {
+            Some('(') if getter => Some(Kind::Getter),
+            _ if getter => None,
+            Some('(' | '<') => Some(Kind::Method),
+            Some(':' | '=' | ';') | None => Some(Kind::Field),
+            _ => None,
+        };
+    }
+}
+
+/// The changed member `changed` of a class that `files[home]` declares.
+struct Target<'f, 'a> {
+    files: &'f [FileAnalysis<'a>],
+    home: usize,
+    changed: Changed<'f>,
+}
+
+/// What one version of a file does with the member.
+#[derive(Default)]
+struct Uses<'a> {
+    /// The receiver of each use that doesn't fit the member's new kind.
+    broken: Vec<&'a str>,
+    /// Every access to a member of that name, on anything.
+    all: usize,
+}
+
+/// A variable or parameter annotated with the class.
+struct Receiver<'a> {
+    name: &'a str,
+    /// The id of the node that declares it.
+    declared: usize,
+    scope: Range<usize>,
+    /// Nothing in its scope may rebind the name.
+    known: bool,
+    broken: usize,
+}
+
+impl<'a> Target<'_, 'a> {
+    fn check(&self, opaque: &[&str], side: MergeSide, out: &mut Vec<Finding>) {
+        let Changed { class, member, .. } = self.changed;
+        let (x, y) = (side.version(), side.other().version());
+        let users: Vec<usize> = (0..self.files.len())
+            .filter(|&i| {
+                let f = &self.files[i];
+                uses_ts(f.lang)
+                    && f.src[y] != f.src[BASE]
+                    && f.src[MERGED] != f.src[x]
+                    && mentions(f.src[MERGED], member)
+                    && mentions(f.src[MERGED], class)
+            })
+            .collect();
+        if users.is_empty()
+            || opaque.iter().any(|text| mentions(text, class))
+            || self.files.iter().any(|f| {
+                let text = f.src[MERGED];
+                (text.contains("declare module") || text.contains("declare global"))
+                    && mentions(text, class)
+            })
+        {
+            return;
+        }
+        let Some(exported) = self.confirm(x, y) else {
+            return;
+        };
+        for i in users {
+            if i != self.home && !exported {
+                continue;
+            }
+            if let Some((receiver, n)) = self.added(i, x, y) {
+                out.push(self.finding(self.files[i].path, side, receiver, n));
+            }
+        }
+    }
+
+    fn finding(&self, path: Option<&str>, side: MergeSide, receiver: &str, n: usize) -> Finding {
+        let Changed { class, member, now } = self.changed;
+        let (kind, added) = match (now, n) {
+            (Kind::Getter, 1) => ("getter", format!("a call `{receiver}.{member}()`")),
+            (Kind::Getter, _) => (
+                "getter",
+                format!("{n} calls of it, such as `{receiver}.{member}()`"),
+            ),
+            (_, 1) => (
+                "method",
+                format!("a use of it as a property, `{receiver}.{member}`"),
+            ),
+            _ => (
+                "method",
+                format!("{n} uses of it as a property, such as `{receiver}.{member}`"),
+            ),
+        };
+        Finding {
+            path: path.map(str::to_string),
+            kind: FindingKind::ArityMismatch,
+            symbol: format!("{class}.{member}"),
+            side: Some(side),
+            message: format!(
+                "{} made `{class}.{member}` a {kind}, but {} added {added}",
+                side.name(),
+                side.other().name(),
+            ),
+        }
+    }
+
+    /// Check the class and the member's type in the home file's trees: `None`
+    /// if in doubt, else whether the merged file exports the class by name.
+    fn confirm(&self, x: usize, y: usize) -> Option<bool> {
+        let Changed { class, member, now } = self.changed;
+        let f = self.files.get(self.home)?;
+        if !(0..4).all(|v| f.tree_ok(v)) {
+            return None;
+        }
+        let mut exported = false;
+        for v in [BASE, x, y, MERGED] {
+            let tree = &*f.tree(v)?;
+            let src = f.src[v];
+            let (node, by_name) = top_level_class(tree, src, class)?;
+            exported = by_name; // The last one is the merged file.
+                                // Its type counts where the member is no method.
+            let typed = (now == Kind::Getter) == (v == x || v == MERGED);
+            if typed && !has_plain_member(node, src, member, now == Kind::Getter) {
+                return None;
+            }
+        }
+        Some(exported)
+    }
+
+    /// How many broken uses version `y` added to file `i` that the merge has
+    /// and version `x` has not, and the receiver of one. `None` if none or
+    /// unknown.
+    fn added(&self, i: usize, x: usize, y: usize) -> Option<(&'a str, usize)> {
+        let merged = self.uses(i, MERGED).filter(|u| !u.broken.is_empty())?;
+        let after = self.uses(i, x)?;
+        let more = merged.broken.len().checked_sub(after.broken.len())?;
+        // An annotation added to an old use doesn't make the use new.
+        if more == 0 || merged.all <= after.all {
+            return None;
+        }
+        let (base, calling) = (self.uses(i, BASE)?, self.uses(i, y)?);
+        let added = calling.broken.len().checked_sub(base.broken.len())?;
+        if added == 0 || calling.all <= base.all {
+            return None;
+        }
+        let mut old = after.broken;
+        let receiver =
+            merged
+                .broken
+                .into_iter()
+                .find(|name| match old.iter().position(|o| o == name) {
+                    Some(at) => {
+                        old.swap_remove(at);
+                        false
+                    }
+                    None => true,
+                })?;
+        Some((receiver, more.min(added)))
+    }
+
+    /// The uses in version `v` of file `i`; `None` if it can't be judged.
+    fn uses(&self, i: usize, v: usize) -> Option<Uses<'a>> {
+        let Changed { class, member, .. } = self.changed;
+        let f = self.files.get(i)?;
+        let src: &'a str = f.src[v];
+        if !mentions(src, member) {
+            return Some(Uses::default());
+        }
+        if !f.tree_ok(v) {
+            return None;
+        }
+        let tree = &*f.tree(v)?;
+        // What the class is called here, and the id of the import that says so.
+        let (local, import) = if i == self.home {
+            (class, None)
+        } else {
+            let mut imports = imports(tree, src, class)
+                .into_iter()
+                .filter(|(_, _, source)| self.is_home(f.path, source));
+            match (imports.next(), imports.next()) {
+                (Some((id, local, _)), None) => (local, Some(id)),
+                (None, _) => (class, None),
+                _ => return None,
+            }
+        };
+        let mut all = 0;
+        let mut known = true;
+        let mut receivers: Vec<Receiver<'a>> = Vec::new();
+        walk(tree, |node| match node.kind() {
+            "member_expression" => {
+                all += usize::from(node_field(node, "property", src) == Some(member));
+            }
+            "required_parameter" | "optional_parameter" | "variable_declarator" => {
+                receivers.extend(receiver(node, src, local));
+            }
+            "identifier"
+            | "type_identifier"
+            | "shorthand_property_identifier"
+            | "shorthand_property_identifier_pattern"
+                if known && src.get(node.byte_range()) == Some(local) =>
+            {
+                known = match import {
+                    // Without an import any mention is of something unknown.
+                    None if i != self.home => false,
+                    _ => is_class_use(node, import),
+                };
+            }
+            _ => {}
+        });
+        if !known {
+            return None;
+        }
+        let broken = if receivers.is_empty() {
+            Vec::new()
+        } else {
+            self.broken(tree, src, receivers)
+        };
+        Some(Uses { broken, all })
+    }
+
+    /// Whether `source`, imported in the file at `importer`, is the declaring
+    /// file and no other file of the merge.
+    fn is_home(&self, importer: Option<&str>, source: &str) -> bool {
+        let names = |f: &FileAnalysis| {
+            uses_ts(f.lang) && resolves_to(importer, source, f.path) == Some(true)
+        };
+        self.files.get(self.home).is_some_and(names)
+            && self.files.iter().filter(|f| names(f)).count() == 1
+    }
+
+    /// The receiver of each broken use of the member on one of `receivers`.
+    fn broken(&self, tree: &Tree, src: &'a str, mut receivers: Vec<Receiver<'a>>) -> Vec<&'a str> {
+        // Nodes come in the order they start in, so the receivers in scope are
+        // a stack, the innermost last.
+        receivers.sort_by_key(|r| (r.scope.start, Reverse(r.scope.end)));
+        let mut next = 0;
+        let mut active: Vec<usize> = Vec::new();
+        walk(tree, |node| {
+            if !matches!(
+                node.kind(),
+                "identifier"
+                    | "type_identifier"
+                    | "shorthand_property_identifier"
+                    | "shorthand_property_identifier_pattern"
+            ) {
+                return;
+            }
+            let at = node.start_byte();
+            while receivers.get(next).is_some_and(|r| r.scope.start <= at) {
+                active.push(next);
+                next += 1;
+            }
+            active.retain(|&r| receivers.get(r).is_some_and(|r| at < r.scope.end));
+            let Some(name) = src.get(node.byte_range()) else {
+                return;
+            };
+            let mut read = None;
+            let mut innermost = true;
+            for &r in active.iter().rev() {
+                let Some(r) = receivers.get_mut(r).filter(|r| r.name == name) else {
+                    continue;
+                };
+                if r.declared != node.id() {
+                    r.known &= *read.get_or_insert_with(|| is_read(node, src));
+                    if innermost && self.is_broken(node, src) {
+                        r.broken += 1;
+                    }
+                }
+                innermost = false;
+            }
+        });
+        receivers
+            .iter()
+            .filter(|r| r.known)
+            .flat_map(|r| std::iter::repeat(r.name).take(r.broken))
+            .collect()
+    }
+
+    /// Whether `node`, a receiver, is the `u` of a use of the member that
+    /// doesn't fit its new kind.
+    fn is_broken(&self, node: Node, src: &str) -> bool {
+        let Some(access) = node.parent().filter(|p| {
+            p.kind() == "member_expression"
+                && is_field(*p, "object", node)
+                && node_field(*p, "property", src) == Some(self.changed.member)
+                && !is_optional(*p)
+        }) else {
+            return false;
+        };
+        let (value, Some(parent)) = outermost(access) else {
+            return false;
+        };
+        if self.changed.now == Kind::Getter {
+            parent.kind() == "call_expression"
+                && is_field(parent, "function", value)
+                && !is_optional(parent)
+                && parent
+                    .child_by_field_name("arguments")
+                    .is_some_and(|a| a.kind() == "arguments")
+        } else {
+            needs_value(value, parent, src)
+        }
+    }
+}
+
+/// The class declaration `name` at the top level of a file, and whether it is
+/// exported by that name. `None` unless every mention of the name in the file
+/// is of that class.
+fn top_level_class<'t>(tree: &'t Tree, src: &str, name: &str) -> Option<(Node<'t>, bool)> {
+    let root = tree.root_node();
+    let mut found = None;
+    let mut c = root.walk();
+    for statement in root.named_children(&mut c) {
+        let (declaration, exported) = if statement.kind() == "export_statement" {
+            let declaration = statement.child_by_field_name("declaration");
+            (declaration, !has_child(statement, "default"))
+        } else {
+            (Some(statement), false)
+        };
+        let class =
+            declaration.filter(|d| is_class(*d) && node_field(*d, "name", src) == Some(name));
+        if let Some(class) = class {
+            if found.replace((class, exported)).is_some() {
+                return None;
+            }
+        }
+    }
+    let found = found?;
+    let mut known = true;
+    walk(tree, |node| {
+        if known
+            && matches!(
+                node.kind(),
+                "identifier"
+                    | "type_identifier"
+                    | "shorthand_property_identifier"
+                    | "shorthand_property_identifier_pattern"
+            )
+            && src.get(node.byte_range()) == Some(name)
+        {
+            known = is_class_use(node, None);
+        }
+    });
+    known.then_some(found)
+}
+
+fn is_class(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "class_declaration" | "abstract_class_declaration"
+    )
+}
+
+/// Whether `node`, spelled like the class, is the class: its import (the
+/// specifier with id `import`), its declaration at the top level when it is not
+/// imported, or a place that can only use the name. Anything else, such as a
+/// type parameter, may give the name another meaning.
+fn is_class_use(node: Node, import: Option<usize>) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    match node.kind() {
+        "shorthand_property_identifier" => true,
+        "type_identifier" => match parent.kind() {
+            "class_declaration" | "abstract_class_declaration" => {
+                let around = match parent.parent() {
+                    Some(e) if e.kind() == "export_statement" => e.parent(),
+                    around => around,
+                };
+                import.is_none() && around.is_some_and(|p| p.kind() == "program")
+            }
+            "type_alias_declaration" => is_field(parent, "value", node),
+            "type_annotation"
+            | "type_arguments"
+            | "array_type"
+            | "union_type"
+            | "intersection_type"
+            | "parenthesized_type"
+            | "readonly_type"
+            | "optional_type"
+            | "rest_type"
+            | "tuple_type"
+            | "generic_type"
+            | "lookup_type"
+            | "index_type_query"
+            | "conditional_type"
+            | "function_type"
+            | "constraint"
+            | "default_type"
+            | "as_expression"
+            | "satisfies_expression"
+            | "implements_clause"
+            | "extends_type_clause" => true,
+            "type_predicate" => is_field(parent, "type", node),
+            _ => false,
+        },
+        "identifier" => match parent.kind() {
+            "import_specifier" => {
+                import == Some(parent.id())
+                    // `{ U as V }` of another module binds only `V`.
+                    || (is_field(parent, "name", node)
+                        && parent.child_by_field_name("alias").is_some())
+            }
+            // JavaScript's grammar names a class with an identifier.
+            "class_declaration" => {
+                let around = match parent.parent() {
+                    Some(e) if e.kind() == "export_statement" => e.parent(),
+                    around => around,
+                };
+                import.is_none()
+                    && is_field(parent, "name", node)
+                    && around.is_some_and(|p| p.kind() == "program")
+            }
+            "new_expression" => is_field(parent, "constructor", node),
+            "member_expression" => is_field(parent, "object", node),
+            "variable_declarator" | "pair" => is_field(parent, "value", node),
+            "extends_clause"
+            | "class_heritage"
+            | "binary_expression"
+            | "arguments"
+            | "array"
+            | "return_statement"
+            | "ternary_expression"
+            | "parenthesized_expression"
+            | "export_specifier"
+            | "export_statement"
+            | "type_query" => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Whether `class` has a member `name` (the getter, with `getter`) that can't
+/// hold a function.
+fn has_plain_member(class: Node, src: &str, name: &str, getter: bool) -> bool {
+    let Some(body) = class.child_by_field_name("body") else {
+        return false;
+    };
+    let mut c = body.walk();
+    let found = body.named_children(&mut c).any(|m| match m.kind() {
+        "method_definition" => {
+            getter
+                && node_field(m, "name", src) == Some(name)
+                && has_child(m, "get")
+                && annotated(m, "return_type").is_some_and(|t| is_plain(t, src))
+        }
+        "public_field_definition" => {
+            !getter && node_field(m, "name", src) == Some(name) && plain_field(m, src)
+        }
+        "field_definition" => {
+            !getter && node_field(m, "property", src) == Some(name) && plain_field(m, src)
+        }
+        _ => false,
+    });
+    found
+}
+
+/// Whether the type or else the value of field `node` is a plain one.
+fn plain_field(node: Node, src: &str) -> bool {
+    if node.child_by_field_name("type").is_some() {
+        return annotated(node, "type").is_some_and(|t| is_plain(t, src));
+    }
+    node.child_by_field_name("value").is_some_and(|v| {
+        matches!(
+            v.kind(),
+            "number" | "string" | "template_string" | "true" | "false"
+        )
+    })
+}
+
+/// The type in the annotation that is `node`'s field `field`.
+fn annotated<'t>(node: Node<'t>, field: &str) -> Option<Node<'t>> {
+    node.child_by_field_name(field)
+        .filter(|a| a.kind() == "type_annotation" && a.named_child_count() == 1)
+        .and_then(|a| a.named_child(0))
+}
+
+/// Whether type `node` is made of primitives, literals and arrays only.
+fn is_plain(node: Node, src: &str) -> bool {
+    let mut left = vec![node];
+    while let Some(node) = left.pop() {
+        match node.kind() {
+            "predefined_type" => {
+                if !matches!(
+                    src.get(node.byte_range()),
+                    Some("string" | "number" | "boolean" | "symbol" | "void")
+                ) {
+                    return false;
+                }
+            }
+            "literal_type" | "array_type" | "tuple_type" => {}
+            "union_type" | "parenthesized_type" => {
+                let mut c = node.walk();
+                left.extend(node.named_children(&mut c));
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Each `import { class }` or `import { class as local }`: the specifier's id,
+/// the local name and the module.
+fn imports<'a>(tree: &Tree, src: &'a str, class: &str) -> Vec<(usize, &'a str, &'a str)> {
+    let mut out = Vec::new();
+    let root = tree.root_node();
+    let mut c = root.walk();
+    for statement in root.named_children(&mut c) {
+        if statement.kind() != "import_statement" {
+            continue;
+        }
+        let Some(source) = statement
+            .child_by_field_name("source")
+            .and_then(|s| plain_string(s, src))
+        else {
+            continue;
+        };
+        let mut c = statement.walk();
+        for clause in statement.named_children(&mut c) {
+            let mut c = clause.walk();
+            for named in clause.named_children(&mut c) {
+                let mut c = named.walk();
+                for spec in named.named_children(&mut c) {
+                    if spec.kind() != "import_specifier"
+                        || node_field(spec, "name", src) != Some(class)
+                    {
+                        continue;
+                    }
+                    let local =
+                        node_field(spec, "alias", src).or_else(|| node_field(spec, "name", src));
+                    out.extend(local.map(|l| (spec.id(), l, source)));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The receiver that the parameter or declarator `node` declares, if it is a
+/// plain name annotated with exactly `class`.
+fn receiver<'a>(node: Node, src: &'a str, class: &str) -> Option<Receiver<'a>> {
+    let class = annotated(node, "type")
+        .filter(|t| t.kind() == "type_identifier" && src.get(t.byte_range()) == Some(class));
+    class?;
+    let (name, scope) = if node.kind() == "variable_declarator" {
+        // Not `var`, which outlives its block.
+        let declaration = node
+            .parent()
+            .filter(|d| d.kind() == "lexical_declaration")?;
+        let around = match declaration.parent()? {
+            e if e.kind() == "export_statement" => e.parent()?,
+            around => around,
+        };
+        (
+            node.child_by_field_name("name")?,
+            Some(around).filter(|a| matches!(a.kind(), "statement_block" | "program"))?,
+        )
+    } else {
+        let function = node.parent()?.parent().filter(|f| {
+            matches!(
+                f.kind(),
+                "function_declaration"
+                    | "function_expression"
+                    | "generator_function_declaration"
+                    | "generator_function"
+                    | "arrow_function"
+                    | "method_definition"
+            )
+        })?;
+        (node.child_by_field_name("pattern")?, function)
+    };
+    (name.kind() == "identifier").then_some(())?;
+    Some(Receiver {
+        name: src.get(name.byte_range())?,
+        declared: name.id(),
+        scope: scope.byte_range(),
+        known: true,
+        broken: 0,
+    })
+}
+
+/// Whether `node`, spelled like a receiver, certainly only reads a variable:
+/// it neither declares another one of that name nor assigns to it.
+fn is_read(node: Node, src: &str) -> bool {
+    match node.kind() {
+        "shorthand_property_identifier" => return true,
+        // A type of that name is no variable, a class is.
+        "type_identifier" => {
+            return node
+                .parent()
+                .is_some_and(|p| !is_class(p) && p.kind() != "class");
+        }
+        "identifier" => {}
+        _ => return false,
+    }
+    let (node, Some(parent)) = outermost(node) else {
+        return false;
+    };
+    match parent.kind() {
+        "member_expression" | "subscript_expression" => true,
+        "variable_declarator" | "pair" => is_field(parent, "value", node),
+        "assignment_expression" | "for_in_statement" => is_field(parent, "right", node),
+        "arrow_function" => is_field(parent, "body", node),
+        "unary_expression" => node_field(parent, "operator", src) != Some("delete"),
+        "arguments"
+        | "array"
+        | "as_expression"
+        | "await_expression"
+        | "binary_expression"
+        | "expression_statement"
+        | "if_statement"
+        | "jsx_expression"
+        | "return_statement"
+        | "satisfies_expression"
+        | "spread_element"
+        | "template_substitution"
+        | "ternary_expression"
+        | "type_query"
+        | "while_statement" => true,
+        _ => false,
+    }
+}
+
+/// Whether `value`, directly in `parent`, is used in a way that makes no sense
+/// for a function.
+fn needs_value(value: Node, parent: Node, src: &str) -> bool {
+    match parent.kind() {
+        "binary_expression" => match node_field(parent, "operator", src) {
+            Some("+" | "-" | "*" | "/" | "%" | "**" | "<" | ">" | "<=" | ">=") => true,
+            Some("===" | "!==" | "==" | "!=") => {
+                let other = if is_field(parent, "left", value) {
+                    "right"
+                } else {
+                    "left"
+                };
+                parent
+                    .child_by_field_name(other)
+                    .is_some_and(|o| matches!(unwrapped(o).kind(), "string" | "number"))
+            }
+            _ => false,
+        },
+        // A tag gets the value itself.
+        "template_substitution" => parent
+            .parent()
+            .and_then(|template| template.parent())
+            .is_some_and(|p| p.kind() != "call_expression"),
+        _ => false,
+    }
+}
+
+/// `node` with the parentheses and `!` around it, and the parent of that.
+fn outermost(mut node: Node) -> (Node, Option<Node>) {
+    loop {
+        match node.parent() {
+            Some(p) if matches!(p.kind(), "parenthesized_expression" | "non_null_expression") => {
+                node = p;
+            }
+            parent => return (node, parent),
+        }
+    }
+}
+
+fn is_optional(node: Node) -> bool {
+    has_child(node, "?.") || has_child(node, "optional_chain")
+}
+
+fn has_child(node: Node, kind: &str) -> bool {
+    let mut c = node.walk();
+    let found = node.children(&mut c).any(|n| n.kind() == kind);
+    found
+}
+
+fn is_field(parent: Node, field: &str, node: Node) -> bool {
+    parent
+        .child_by_field_name(field)
+        .is_some_and(|n| n.id() == node.id())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{analyze_file, reparsed, FileVersions};
+    use super::*;
+
+    #[test]
+    fn kinds_are_read_from_the_text() {
+        use Kind::{Field, Getter, Method};
+        for (text, want) in [
+            ("size = 1;", Some(Field)),
+            ("size: number;", Some(Field)),
+            ("size?: number", Some(Field)),
+            ("size!: number;", Some(Field)),
+            ("size;", Some(Field)),
+            ("size", Some(Field)),
+            ("public override readonly size = 1;", Some(Field)),
+            ("declare size: number;", Some(Field)),
+            ("get = 1;", Some(Field)),
+            ("static = 1;", Some(Field)),
+            (
+                "  // get size() {}\n  /* a */ size /* b */ = 1;\n",
+                Some(Field),
+            ),
+            ("size() {}", Some(Method)),
+            ("size<T>(a: T) {}", Some(Method)),
+            ("size?(): number;", Some(Method)),
+            ("public async size() {}", Some(Method)),
+            ("async *size() {}", Some(Method)),
+            ("*size() {}", Some(Method)),
+            ("async() {}", Some(Method)),
+            ("get() {}", Some(Method)),
+            ("get size() {}", Some(Getter)),
+            ("public get size(): number {}", Some(Getter)),
+            ("set size(v) {}", None),
+            ("static size = 1;", None),
+            ("static get size() {}", None),
+            ("private size = 1;", None),
+            ("protected size() {}", None),
+            ("abstract size: number;", None),
+            ("accessor size = 1;", None),
+            ("@dec size = 1;", None),
+            ("#size = 1;", None),
+            ("get #size() {}", None),
+            ("'size' = 1;", None),
+            ("[size] = 1;", None),
+            ("/* open", None),
+            ("", None),
+        ] {
+            assert_eq!(kind_of(text), want, "{text}");
+        }
+    }
+
+    /// The most source bytes parsed again at once while the check runs, and
+    /// its findings.
+    fn cost(files: &[FileVersions]) -> (usize, Vec<Finding>) {
+        let files: Vec<_> = files
+            .iter()
+            .map(|f| analyze_file(f, false).unwrap())
+            .collect();
+        let mut out = Vec::new();
+        let peak = reparsed::peak_of(|| run(&files, &[], &mut out));
+        (peak, out)
+    }
+
+    #[test]
+    fn no_tree_is_read_unless_a_member_changed_its_kind() {
+        let method = "export class U {\n  size(): number {\n    return 1;\n  }\n}\n";
+        let body = method.replace("return 1", "return 2");
+        let getter = method.replace("size()", "get size()");
+        let user = "import { U } from './u';\n\nexport const f = (u: U) => u.size() + 1;\n";
+        let u = |after: &'static str| FileVersions {
+            path: "u.ts",
+            base: method,
+            ours: after,
+            theirs: method,
+            merged: after,
+        };
+        let b = |added: &'static str| FileVersions {
+            path: "b.ts",
+            base: "",
+            ours: "",
+            theirs: added,
+            merged: added,
+        };
+        let (body, getter): (&'static str, &'static str) = (body.leak(), getter.leak());
+        let (peak, found) = cost(&[u(body), b(user)]);
+        assert_eq!((peak, found.len()), (0, 0), "a method body edit");
+        // Nor when the other side adds nothing that names the member.
+        let (peak, found) = cost(&[u(getter), b("export const g = 1;\n")]);
+        assert_eq!((peak, found.len()), (0, 0), "no possible use");
+        // The counter does see this check's trees, one at a time.
+        let (peak, found) = cost(&[u(getter), b(user)]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(peak, getter.len().max(user.len()));
+    }
+}
