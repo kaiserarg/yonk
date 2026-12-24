@@ -128,6 +128,10 @@ fn slid(kind: EntityKind, texts: [&str; 3], opts: &line::MergeOptions) -> bool {
 /// loses a list item (see `list_append::misplaced`) or holds a literal key the
 /// sides disagree on (see `object_keys::clashes`), as `unit_merge` checks. The
 /// clash is only reported, never resolved: the unit conflicts as a whole.
+///
+/// When a constant key is there twice, as `doubled_key` sees it, the caller
+/// refuses the localized result and the whole file conflicts. This check
+/// covers the other keys, such as a Go map key that is a name.
 fn literal_clash(texts: [&str; 3], merged: &str) -> bool {
     let [b, o, t] = texts;
     LANGS.into_iter().any(|lang| {

@@ -145,6 +145,19 @@ describe('last', () => {
 /// with either edit on either side, in every style. `added` is a line of
 /// each edit. The two are in conflict, or both merged outside the markers.
 fn check(frame: &Frame, units: [&str; 3], added: [&str; 2], conflicts: bool) {
+    check_in(frame, units, added, conflicts, true);
+}
+
+/// `check`, for a unit whose clash may also make the whole file conflict
+/// unless `localized`: `merge.rs` refuses any result, localized or not, when a
+/// unit's line merge holds one constant key twice.
+fn check_in(
+    frame: &Frame,
+    units: [&str; 3],
+    added: [&str; 2],
+    conflicts: bool,
+    localized: bool,
+) {
     let [unit, x, y] = units;
     let base = &(frame.files)(unit)[0];
     let mut failed = Vec::new();
@@ -168,7 +181,7 @@ fn check(frame: &Frame, units: [&str; 3], added: [&str; 2], conflicts: bool) {
                 assert!(r.outcome.conflicts() > 0, "{text}");
                 let (_, outside) = split(text);
                 assert!(
-                    outside.contains(frame.one_sided),
+                    !localized || outside.contains(frame.one_sided),
                     "the fixture is not localized:\n{text}"
                 );
                 if conflicts {
@@ -318,21 +331,40 @@ fn a_revived_object_key_in_a_unit_conflicts() {
     check(&TS, units, ["key_gone"; 2], true);
 }
 
-/// `go_maps` with literal keys for `A` and `B`.
-fn go_literal_keys([a, b]: [&str; 2]) -> [String; 3] {
+/// `go_maps` with other keys, names or literals, for `A` and `B`.
+fn go_keys([a, b]: [&str; 2]) -> [String; 3] {
     go_maps().map(|m| m.replace("A:", &format!("{a}:")).replace("B:", &format!("{b}:")))
 }
 
 #[test]
-fn one_go_map_key_twice_in_a_unit_conflicts() {
-    let units = go_literal_keys(["\"n\""; 2]);
+fn one_go_map_name_key_twice_in_a_unit_conflicts() {
+    let units = go_keys(["A"; 2]);
     let units = units.each_ref().map(String::as_str);
-    check(&GO, units, ["\"n\": 5", "\"n\": 6"], true);
+    check(&GO, units, ["A: 5", "A: 6"], true);
+}
+
+#[test]
+fn one_go_literal_key_twice_in_a_unit_conflicts() {
+    let units = go_keys(["\"n\""; 2]);
+    let units = units.each_ref().map(String::as_str);
+    check_in(&GO, units, ["\"n\": 5", "\"n\": 6"], true, false);
+}
+
+#[test]
+fn one_object_key_twice_in_a_unit_conflicts() {
+    let [a, b, c, d, e] = ["key_a: 1", "key_b: 2", "key_c: 3", "key_d: 4", "key_e: 5"];
+    let units = [
+        ts_literal(OBJECT, &[a, b, c, d, e]),
+        ts_literal(OBJECT, &[a, "key_new: 5", b, c, d, e]),
+        ts_literal(OBJECT, &[a, b, c, d, e, "key_new: 6"]),
+    ];
+    let units = units.each_ref().map(String::as_str);
+    check_in(&TS, units, ["key_new: 5", "key_new: 6"], true, false);
 }
 
 #[test]
 fn different_go_literal_keys_in_a_unit_merge() {
-    let units = go_literal_keys(["\"p\"", "\"q\""]);
+    let units = go_keys(["\"p\"", "\"q\""]);
     let units = units.each_ref().map(String::as_str);
     check(&GO, units, ["\"p\": 5", "\"q\": 6"], false);
 }
