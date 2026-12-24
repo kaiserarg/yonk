@@ -721,6 +721,241 @@ fn regex_end(line: &str, at: usize) -> Option<usize> {
     None
 }
 
+/// Two tests whose added lines use the same conflicted entity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RivalTests {
+    pub block: String,
+    pub ours: String,
+    pub theirs: String,
+    pub conflict: String,
+    pub entity: String,
+}
+
+impl RivalTests {
+    /// Describe the pair for review alongside the implementation conflict.
+    pub fn message(&self, path: &str) -> String {
+        format!("{path}: ours adds test `{}` and theirs adds test `{}` in `{}`; both use `{}`, which conflicts in {}: review them together",
+            self.ours, self.theirs, self.block, self.entity, self.conflict)
+    }
+}
+
+impl RunLog {
+    /// Find the first rival pair in source order, independent of how the test file merged.
+    pub fn rival_tests(
+        &self,
+        path: &str,
+        base: &str,
+        ours: &str,
+        theirs: &str,
+    ) -> Option<RivalTests> {
+        if self.conflicts.is_empty() {
+            return None;
+        }
+        self.first_rival(path, &test_sides(path, base, ours, theirs)?)
+    }
+
+    /// [`RunLog::rival_tests`] on the tests of each side.
+    fn first_rival(&self, path: &str, [ours, theirs]: &[Vec<SideTest>; 2]) -> Option<RivalTests> {
+        for a in ours {
+            for b in theirs {
+                if a.block != b.block || (a.title == b.title && a.lines == b.lines) {
+                    continue;
+                }
+                let used = a.ids.intersection(&b.ids).cloned().collect();
+                if let Some((file, entity)) = self.conflict_used_by(path, &used) {
+                    return Some(RivalTests {
+                        block: a.block.into(),
+                        ours: a.title.into(),
+                        theirs: b.title.into(),
+                        conflict: file.into(),
+                        entity: entity.into(),
+                    });
+                }
+            }
+        }
+        None
+    }
+
+    /// The first rival pair for each other file in conflict:
+    /// [`RunLog::rival_tests`] returns one pair whatever the number of
+    /// files, but each conflict wants its own listed next to it. A
+    /// conflicted assignment counts by its target ([`RunLog::rival_view`]).
+    pub fn rival_tests_by_conflict(
+        &self,
+        path: &str,
+        base: &str,
+        ours: &str,
+        theirs: &str,
+    ) -> Vec<RivalTests> {
+        if self.conflicts.is_empty() {
+            return Vec::new();
+        }
+        let Some(sides) = test_sides(path, base, ours, theirs) else {
+            return Vec::new();
+        };
+        let files: BTreeSet<&str> = self
+            .conflicts
+            .iter()
+            .map(|(p, _)| p.as_str())
+            .filter(|p| *p != path)
+            .collect();
+        files
+            .into_iter()
+            .filter_map(|file| self.rival_view(file).first_rival(path, &sides))
+            .collect()
+    }
+
+    /// A log that holds only the conflicts of the file at `path`, for
+    /// [`RunLog::rival_tests`]. A JS or TS assignment statement goes by its
+    /// target (`res.clearCookie = function ...` is the entity
+    /// `res.clearCookie =`), or no test could name it. Only the rival report
+    /// reads names so: [`short_name`] decides which files keep git's
+    /// conflict, and still takes no assignment.
+    pub fn rival_view(&self, path: &str) -> RunLog {
+        RunLog {
+            conflicts: self
+                .conflicts
+                .iter()
+                .filter(|(p, _)| p == path)
+                .map(|(p, name)| (p.clone(), assigned(name).to_owned()))
+                .collect(),
+            ..RunLog::default()
+        }
+    }
+}
+
+/// The target of an assignment statement's name (`exports.x =`, `n +=`);
+/// any other name as it is.
+fn assigned(name: &str) -> &str {
+    match name.split('#').next().and_then(|n| n.rsplit_once(' ')) {
+        Some((target, op)) if op.ends_with('=') && !target.contains('(') => target,
+        _ => name,
+    }
+}
+
+/// The names that tests changed by ours and tests changed by theirs both
+/// use: a later conflict in one of them can make a rival pair of the test
+/// file at `path`. Empty for a file that is not JS or TS.
+pub fn shared_test_names(path: &str, base: &str, ours: &str, theirs: &str) -> Vec<String> {
+    let Some(sides) = test_sides(path, base, ours, theirs) else {
+        return Vec::new();
+    };
+    let [ours, theirs] = sides.map(|tests| {
+        tests
+            .into_iter()
+            .flat_map(|t| t.ids)
+            .collect::<BTreeSet<_>>()
+    });
+    ours.intersection(&theirs).cloned().collect()
+}
+
+/// The tests with added lines on each side of a JS or TS file; `None` for
+/// another language, or when the sides are the same.
+fn test_sides<'a>(
+    path: &str,
+    base: &str,
+    ours: &'a str,
+    theirs: &'a str,
+) -> Option<[Vec<SideTest<'a>>; 2]> {
+    use crate::Language;
+    if ours == theirs
+        || !matches!(
+            Language::from_path(std::path::Path::new(path)),
+            Some(Language::JavaScript | Language::TypeScript | Language::Tsx)
+        )
+    {
+        return None;
+    }
+    let old = base.lines().map(str::trim).collect();
+    // The path says JS or TS, whatever its strings hold.
+    let rules = |side: &str| Rules {
+        slash_comments: true,
+        rust: false,
+        ..Rules::infer(base, side)
+    };
+    Some([ours, theirs].map(|side| side_tests(&old, side, rules(side))))
+}
+
+struct SideTest<'a> {
+    block: &'a str,
+    title: &'a str,
+    // Literal-only edits can have identical identifiers.
+    lines: Vec<&'a str>,
+    ids: BTreeSet<String>,
+}
+
+fn side_tests<'a>(
+    old: &std::collections::HashSet<&str>,
+    side: &'a str,
+    rules: Rules,
+) -> Vec<SideTest<'a>> {
+    let mut tests = Vec::new();
+    let mut block = None;
+    let mut current: Option<&mut SideTest> = None;
+    let mut test_indent = 0;
+    for raw in side.lines() {
+        let line = raw.trim();
+        if let Some(call) = ["describe(", "context(", "suite("]
+            .into_iter()
+            .find_map(|p| line.strip_prefix(p))
+        {
+            block = call_title(call);
+            current = None;
+            continue;
+        }
+        let indent = raw.len() - raw.trim_start().len();
+        let declaration = line
+            .strip_prefix("it(")
+            .or_else(|| line.strip_prefix("test("));
+        if let Some(call) = declaration {
+            current = None;
+            if let Some((block, title)) = block.zip(call_title(call)) {
+                tests.push(SideTest {
+                    block,
+                    title,
+                    lines: Vec::new(),
+                    ids: BTreeSet::new(),
+                });
+                current = tests.last_mut();
+                test_indent = indent;
+            }
+        }
+        let Some(test) = current.as_mut() else {
+            continue;
+        };
+        if !line.is_empty() && !old.contains(line) {
+            test.lines.push(line);
+            identifiers(line, rules, &mut test.ids);
+        }
+        // A deeper closing line can belong to a nested callback.
+        let inline = declaration.is_some() && line.trim_end_matches(';').ends_with(')');
+        if inline || (indent <= test_indent && line.starts_with("})")) {
+            current = None;
+        }
+    }
+    tests.retain(|test| !test.ids.is_empty());
+    tests
+}
+
+fn call_title(args: &str) -> Option<&str> {
+    let mut chars = args.trim_start().chars();
+    let quote = chars.next()?;
+    if !matches!(quote, '\'' | '"' | '`') {
+        return None;
+    }
+    let title = chars.as_str();
+    let mut chars = title.char_indices();
+    while let Some((i, c)) = chars.next() {
+        if c == quote {
+            return title.get(..i);
+        }
+        if c == '\\' {
+            chars.next();
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1263,239 +1498,4 @@ mod tests {
             assert_eq!(got, want, "{what}");
         }
     }
-}
-
-/// Two tests whose added lines use the same conflicted entity.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RivalTests {
-    pub block: String,
-    pub ours: String,
-    pub theirs: String,
-    pub conflict: String,
-    pub entity: String,
-}
-
-impl RivalTests {
-    /// Describe the pair for review alongside the implementation conflict.
-    pub fn message(&self, path: &str) -> String {
-        format!("{path}: ours adds test `{}` and theirs adds test `{}` in `{}`; both use `{}`, which conflicts in {}: review them together",
-            self.ours, self.theirs, self.block, self.entity, self.conflict)
-    }
-}
-
-impl RunLog {
-    /// Find the first rival pair in source order, independent of how the test file merged.
-    pub fn rival_tests(
-        &self,
-        path: &str,
-        base: &str,
-        ours: &str,
-        theirs: &str,
-    ) -> Option<RivalTests> {
-        if self.conflicts.is_empty() {
-            return None;
-        }
-        self.first_rival(path, &test_sides(path, base, ours, theirs)?)
-    }
-
-    /// [`RunLog::rival_tests`] on the tests of each side.
-    fn first_rival(&self, path: &str, [ours, theirs]: &[Vec<SideTest>; 2]) -> Option<RivalTests> {
-        for a in ours {
-            for b in theirs {
-                if a.block != b.block || (a.title == b.title && a.lines == b.lines) {
-                    continue;
-                }
-                let used = a.ids.intersection(&b.ids).cloned().collect();
-                if let Some((file, entity)) = self.conflict_used_by(path, &used) {
-                    return Some(RivalTests {
-                        block: a.block.into(),
-                        ours: a.title.into(),
-                        theirs: b.title.into(),
-                        conflict: file.into(),
-                        entity: entity.into(),
-                    });
-                }
-            }
-        }
-        None
-    }
-
-    /// The first rival pair for each other file in conflict:
-    /// [`RunLog::rival_tests`] returns one pair whatever the number of
-    /// files, but each conflict wants its own listed next to it. A
-    /// conflicted assignment counts by its target ([`RunLog::rival_view`]).
-    pub fn rival_tests_by_conflict(
-        &self,
-        path: &str,
-        base: &str,
-        ours: &str,
-        theirs: &str,
-    ) -> Vec<RivalTests> {
-        if self.conflicts.is_empty() {
-            return Vec::new();
-        }
-        let Some(sides) = test_sides(path, base, ours, theirs) else {
-            return Vec::new();
-        };
-        let files: BTreeSet<&str> = self
-            .conflicts
-            .iter()
-            .map(|(p, _)| p.as_str())
-            .filter(|p| *p != path)
-            .collect();
-        files
-            .into_iter()
-            .filter_map(|file| self.rival_view(file).first_rival(path, &sides))
-            .collect()
-    }
-
-    /// A log that holds only the conflicts of the file at `path`, for
-    /// [`RunLog::rival_tests`]. A JS or TS assignment statement goes by its
-    /// target (`res.clearCookie = function ...` is the entity
-    /// `res.clearCookie =`), or no test could name it. Only the rival report
-    /// reads names so: [`short_name`] decides which files keep git's
-    /// conflict, and still takes no assignment.
-    pub fn rival_view(&self, path: &str) -> RunLog {
-        RunLog {
-            conflicts: self
-                .conflicts
-                .iter()
-                .filter(|(p, _)| p == path)
-                .map(|(p, name)| (p.clone(), assigned(name).to_owned()))
-                .collect(),
-            ..RunLog::default()
-        }
-    }
-}
-
-/// The target of an assignment statement's name (`exports.x =`, `n +=`);
-/// any other name as it is.
-fn assigned(name: &str) -> &str {
-    match name.split('#').next().and_then(|n| n.rsplit_once(' ')) {
-        Some((target, op)) if op.ends_with('=') && !target.contains('(') => target,
-        _ => name,
-    }
-}
-
-/// The names that tests changed by ours and tests changed by theirs both
-/// use: a later conflict in one of them can make a rival pair of the test
-/// file at `path`. Empty for a file that is not JS or TS.
-pub fn shared_test_names(path: &str, base: &str, ours: &str, theirs: &str) -> Vec<String> {
-    let Some(sides) = test_sides(path, base, ours, theirs) else {
-        return Vec::new();
-    };
-    let [ours, theirs] = sides.map(|tests| {
-        tests
-            .into_iter()
-            .flat_map(|t| t.ids)
-            .collect::<BTreeSet<_>>()
-    });
-    ours.intersection(&theirs).cloned().collect()
-}
-
-/// The tests with added lines on each side of a JS or TS file; `None` for
-/// another language, or when the sides are the same.
-fn test_sides<'a>(
-    path: &str,
-    base: &str,
-    ours: &'a str,
-    theirs: &'a str,
-) -> Option<[Vec<SideTest<'a>>; 2]> {
-    use crate::Language;
-    if ours == theirs
-        || !matches!(
-            Language::from_path(std::path::Path::new(path)),
-            Some(Language::JavaScript | Language::TypeScript | Language::Tsx)
-        )
-    {
-        return None;
-    }
-    let old = base.lines().map(str::trim).collect();
-    // The path says JS or TS, whatever its strings hold.
-    let rules = |side: &str| Rules {
-        slash_comments: true,
-        rust: false,
-        ..Rules::infer(base, side)
-    };
-    Some([ours, theirs].map(|side| side_tests(&old, side, rules(side))))
-}
-
-struct SideTest<'a> {
-    block: &'a str,
-    title: &'a str,
-    // Literal-only edits can have identical identifiers.
-    lines: Vec<&'a str>,
-    ids: BTreeSet<String>,
-}
-
-fn side_tests<'a>(
-    old: &std::collections::HashSet<&str>,
-    side: &'a str,
-    rules: Rules,
-) -> Vec<SideTest<'a>> {
-    let mut tests = Vec::new();
-    let mut block = None;
-    let mut current: Option<&mut SideTest> = None;
-    let mut test_indent = 0;
-    for raw in side.lines() {
-        let line = raw.trim();
-        if let Some(call) = ["describe(", "context(", "suite("]
-            .into_iter()
-            .find_map(|p| line.strip_prefix(p))
-        {
-            block = call_title(call);
-            current = None;
-            continue;
-        }
-        let indent = raw.len() - raw.trim_start().len();
-        let declaration = line
-            .strip_prefix("it(")
-            .or_else(|| line.strip_prefix("test("));
-        if let Some(call) = declaration {
-            current = None;
-            if let Some((block, title)) = block.zip(call_title(call)) {
-                tests.push(SideTest {
-                    block,
-                    title,
-                    lines: Vec::new(),
-                    ids: BTreeSet::new(),
-                });
-                current = tests.last_mut();
-                test_indent = indent;
-            }
-        }
-        let Some(test) = current.as_mut() else {
-            continue;
-        };
-        if !line.is_empty() && !old.contains(line) {
-            test.lines.push(line);
-            identifiers(line, rules, &mut test.ids);
-        }
-        // A deeper closing line can belong to a nested callback.
-        let inline = declaration.is_some() && line.trim_end_matches(';').ends_with(')');
-        if inline || (indent <= test_indent && line.starts_with("})")) {
-            current = None;
-        }
-    }
-    tests.retain(|test| !test.ids.is_empty());
-    tests
-}
-
-fn call_title(args: &str) -> Option<&str> {
-    let mut chars = args.trim_start().chars();
-    let quote = chars.next()?;
-    if !matches!(quote, '\'' | '"' | '`') {
-        return None;
-    }
-    let title = chars.as_str();
-    let mut chars = title.char_indices();
-    while let Some((i, c)) = chars.next() {
-        if c == quote {
-            return title.get(..i);
-        }
-        if c == '\\' {
-            chars.next();
-        }
-    }
-    None
 }
