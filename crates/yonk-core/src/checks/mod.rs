@@ -146,14 +146,16 @@ mod moved_import_ecma;
 mod moved_import_python;
 pub mod npm_deps;
 mod npm_lock;
+mod override_java;
 mod paths_rust;
 mod private_mod_rust;
 pub(crate) mod privates_ecma;
 mod props_jsx;
 mod py_pins;
+mod shape_python;
 #[cfg(test)]
 mod tests;
-mod visibility_rust;
+mod unsafe_rust;
 
 /// Files with any version larger than this are skipped, like the merge's own
 /// line-level fallback threshold.
@@ -1404,9 +1406,11 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     interface_method_go::run(files, opaque, &mut out);
     impls_rust::run(files, opaque, &mut out);
     private_mod_rust::run(files, opaque, &mut out);
-    visibility_rust::run(files, opaque, &mut out);
+    unsafe_rust::run(files, opaque, &mut out);
     impls_java::run(files, opaque, &mut out);
+    override_java::run(files, opaque, &mut out);
     impls_python::run(files, opaque, &mut out);
+    shape_python::run(files, opaque, &mut out);
     moved_import_ecma::run(files, opaque, &mut out);
     // Last: it skips an import that another check reported.
     moved_import_python::run(files, opaque, &mut out);
