@@ -412,7 +412,8 @@ fn stacked_pr_that_keeps_the_break_of_an_ejected_pr_is_ejected_too() {
     assert_eq!(r.main_files(), NONE);
     assert_eq!(r.queued(), []);
     assert_eq!(r.log(), ["ejected 1", "ejected 2"]);
-    assert_eq!(r.tested(), ["1", "2"]);
+    // The empty run is main, tested before #1 is blamed.
+    assert_eq!(r.tested(), ["1", "", "2"]);
 }
 
 #[test]
@@ -428,7 +429,8 @@ fn stacked_pr_that_passes_brings_the_code_of_an_ejected_pr() {
     assert!(r.on_main(&one));
     assert_eq!(r.queued(), []);
     assert_eq!(r.log(), ["ejected 1", "landed [2]"]);
-    assert_eq!(r.tested(), ["1", "2"]);
+    // The empty run is main, tested before #1 is blamed.
+    assert_eq!(r.tested(), ["1", "", "2"]);
 
     r.enqueue(1, &one);
     assert_printed(&r.run(), &["ejected #1: already on main", "queue empty"]);
@@ -467,7 +469,8 @@ fn stacked_pr_is_tested_itself_when_the_pr_below_is_dequeued_mid_run() {
     assert_eq!(r.main_files(), ["one.txt=1", "two.txt=2"]);
     assert_eq!(r.queued(), []);
     assert_eq!(r.log(), ["landed [2]"]);
-    assert_eq!(r.tested(), ["1", "2"]);
+    // The empty run is main, tested before #1 is blamed.
+    assert_eq!(r.tested(), ["1", "", "2"]);
 }
 
 #[test]

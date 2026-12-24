@@ -738,7 +738,13 @@ fn check_history(tools: &Tools, reach: &Reach, plan: &Plan) -> TestCaseResult {
                         refs[k].pr
                     )));
                 };
-                let want = format!("PR #{} conflicts with main", refs[k].pr);
+                // It names the PRs merged before it, and only those.
+                let ahead: Vec<String> = refs[..k].iter().map(|e| format!("#{}", e.pr)).collect();
+                let with = match k {
+                    0 => "main".to_string(),
+                    _ => format!("main + {}", ahead.join(" ")),
+                };
+                let want = format!("PR #{} conflicts with {with}: ", refs[k].pr);
                 prop_assert!(why.starts_with(&want), "{} / {}", why, want);
                 bump(&reach.conflicts, 1);
                 git(&oracle, &["reset", "-q", "--hard", start.trim()]);
