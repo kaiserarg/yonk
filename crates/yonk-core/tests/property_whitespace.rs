@@ -573,6 +573,50 @@ fn python_body(text: &str) -> Option<Body> {
     None
 }
 
+/// [`python_base`] with `before[i]` blank lines above line `i`; the same with
+/// `after[i]`; and the first with `count` lines from `at` edited (`op` 0),
+/// replaced by one (1) or deleted (2). Last, the edit without blank lines.
+fn python_blanks(
+    before: &[usize],
+    after: &[usize],
+    at: usize,
+    count: usize,
+    op: u8,
+) -> [String; 4] {
+    let body = python_base();
+    let end = (at + count).min(body.len());
+    let lay = |blanks: &[usize], edit: bool| {
+        let mut out = Body::new();
+        for (i, (depth, line)) in body.iter().enumerate() {
+            let hit = edit && (at..end).contains(&i);
+            // The `if` and its body stay valid: a header is only edited, and
+            // a body never loses its last line.
+            let fixed = line.ends_with(':') || i == 3;
+            if hit && op == 2 && !fixed {
+                continue;
+            }
+            if hit && op == 1 && !fixed && i > at {
+                continue;
+            }
+            out.extend((0..blanks[i]).map(|_| (1, String::new())));
+            let line = match hit {
+                true if line.ends_with(':') => "if z:".to_owned(),
+                true => format!("new{i}(9)"),
+                false => line.clone(),
+            };
+            out.push((*depth, line));
+        }
+        // `python` indents blank lines too: make them empty.
+        python(&out, 4).replace("    \n", "\n")
+    };
+    [
+        lay(before, false),
+        lay(after, false),
+        lay(before, true),
+        lay(&[0; 6], true),
+    ]
+}
+
 // ---- properties ----
 
 /// Both sides changing one run of spaces in a literal or comment, `render`ed
@@ -721,6 +765,63 @@ proptest! {
         }
     }
 
+    /// Bead yonk-8v4xz: one side only adds or removes blank lines, the other
+    /// edits, replaces or deletes lines.
+    #[test]
+    fn python_blank_lines_never_decide_the_code(
+        before in prop::collection::vec(0usize..3, 6),
+        after in prop::collection::vec(0usize..3, 6),
+        at in 0usize..6,
+        count in 1usize..4,
+        op in 0u8..3,
+    ) {
+        let [bt, lt, et, want] = python_blanks(&before, &after, at, count, op);
+        let want = python_body(&want);
+        prop_assert!(want.is_some());
+        let left = merge("x.py", &bt, &lt, &et);
+        let right = merge("x.py", &bt, &et, &lt);
+        prop_assert_eq!(left.is_some(), right.is_some(), "{:?} {:?} {:?}", bt, lt, et);
+        // Git's own line merge can take a blank line swapped with `e(4)` for
+        // `e(4)` moved, and keep the line the edit deletes. That merge is
+        // clean before `whitespace::merge` is asked: not judged here.
+        if line::merge_lines(&bt, &lt, &et, &Default::default()).conflicts == 0 {
+            return Ok(());
+        }
+        for got in [left, right].into_iter().flatten() {
+            prop_assert_eq!(
+                python_body(&got),
+                want.clone(),
+                "{:?} {:?} {:?} {:?}", bt, lt, et, got
+            );
+        }
+    }
+
+    #[test]
+    fn damaged_python_never_panics(
+        before in prop::collection::vec(0usize..3, 6),
+        after in prop::collection::vec(0usize..3, 6),
+        cut in 0usize..200,
+        how in 0u8..3,
+        garbage in prop::collection::vec(
+            prop::sample::select(vec![
+                "\"\"\"", "'''", "\"", "'", "#", "\\", "f\"{", "f'''{", "{", "}", "é✓",
+                "\r", "\r\n", "\n", " ",
+            ]),
+            1..10,
+        ),
+    ) {
+        let [b, l, e, _] = python_blanks(&before, &after, 2, 3, 1);
+        let files = [b, l, e];
+        for i in 0..3 {
+            let bad = damage(&files[i], cut, &garbage.concat(), how);
+            let mut texts = files.each_ref().map(String::as_str);
+            texts[i] = &bad;
+            let [b, o, t] = texts;
+            merge("x.py", b, o, t);
+            merge("x.py", b, t, o);
+        }
+    }
+
     #[test]
     fn damaged_inputs_never_panic(
         seed in seed(),
@@ -776,4 +877,28 @@ fn generator_reaches_the_merger() {
     let above = |n: [usize; 3], floor: [usize; 3]| n.iter().zip(floor).all(|(&n, f)| n >= f);
     assert!(above(clean, [100, 100, 40]), "{clean:?}");
     assert!(above(relaid, [40, 40, 10]), "{relaid:?}");
+}
+
+/// The Python property is vacuous unless `whitespace::merge` takes some of
+/// its cases: count the clean results git's line merge would conflict on.
+/// 30 of 132 as written, and none with `whitespace::merge` off for Python.
+#[test]
+fn python_generator_reaches_the_merger() {
+    let (mut clean, mut conflicts) = (0, 0);
+    for at in 0..6 {
+        for count in 1..4 {
+            for op in 0..3 {
+                for gap in 0..6 {
+                    let mut after = [1; 6];
+                    after[gap] = 0;
+                    let [b, l, e, _] = python_blanks(&[1; 6], &after, at, count, op);
+                    if line::merge_lines(&b, &l, &e, &Default::default()).conflicts > 0 {
+                        conflicts += 1;
+                        clean += usize::from(merge("x.py", &b, &l, &e).is_some());
+                    }
+                }
+            }
+        }
+    }
+    assert!(clean >= 20, "{clean} of {conflicts}");
 }
