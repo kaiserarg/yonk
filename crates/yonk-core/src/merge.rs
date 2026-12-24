@@ -580,12 +580,12 @@ fn entity_merge(
             renamed,
         )
     };
-    // Whether a clean result has a key both sides added twice in one object
-    // literal, wherever that is (see `local_literal`).
-    let doubles = |text: &str| local_literal::doubled(lang, [base, ours, theirs], text);
-    // Whether a definition both sides changed gets such a key when merged by
-    // itself. Git's line merge of the file can hide that: it may put one of
-    // the entries in a similar literal that a side added elsewhere.
+    // Whether a clean result has a key or case both sides added twice in one
+    // object literal or `switch`, wherever that is (see `doubled_entry`).
+    let doubles = |text: &str| doubled_entry(lang, [base, ours, theirs], text);
+    // Whether a definition both sides changed gets such a key or case when
+    // merged by itself. Git's line merge of the file can hide that: it may put
+    // one of the entries in similar code that a side added elsewhere.
     let unit_doubles = |changes: &[EntityChange]| {
         changes.iter().any(|c| {
             if !c.ours.change.is_changed() || !c.theirs.change.is_changed() {
@@ -624,7 +624,7 @@ fn entity_merge(
                     )
             }
             // A conflict elsewhere in the file can leave a doubled key
-            // outside the markers.
+            // or case outside the markers.
             MergeOutcome::Conflict { merged, .. } => {
                 unit_doubles(changes)
                     || safe_parent_conflict(
@@ -1137,7 +1137,7 @@ fn entity_merge(
             });
         }
         // A unit that shares a line with others, or parses in no wrap, was not
-        // checked for doubled keys by itself: check the whole file.
+        // checked for doubled entries by itself: check the whole file.
         let both_changed = changes
             .iter()
             .any(|c| c.ours.change.is_changed() && c.theirs.change.is_changed());
@@ -3559,8 +3559,8 @@ struct Merged {
     /// (moved into or out of a block) and changed: that conflict
     /// stands even where git's line merge is clean, which keeps the moved
     /// code the delete meant to remove. So does the conflict of a unit whose
-    /// line merge holds one definition, or one key of an object literal,
-    /// twice (see [`refuse_doubled`]).
+    /// line merge holds one definition, or one key of an object literal
+    /// or case of a `switch`, twice (see [`refuse_doubled`]).
     rescoped: bool,
     /// One side deleted a unit that the other side kept but swapped with
     /// one other unit: the line merge decides.
@@ -4529,10 +4529,11 @@ fn unit_merge(
 }
 
 /// A clean [`unit_merge`] result that holds a definition both sides added
-/// twice (a function in a nested Rust `mod`, which is one unit), or a key both
-/// added twice in one object literal (see `local_literal`), becomes a
-/// conflict, one that stands where git's line merge is clean: git doubles it
-/// too, or puts one side's copy in similar code elsewhere.
+/// twice (a function in a nested Rust `mod`, which is one unit), or a key or
+/// case both added twice in one object literal or `switch` (see
+/// [`doubled_entry`]), becomes a conflict, one that stands where git's line
+/// merge is clean: git doubles it too, or puts one side's copy in similar code
+/// elsewhere.
 fn refuse_doubled(
     out: &mut Merged,
     [b, o, t]: [&str; 3],
@@ -4555,10 +4556,17 @@ fn refuse_doubled(
     (m, None)
 }
 
-/// [`local_literal::doubled`] for one unit of `kind`. Imports hold no
-/// literals: save the parse.
+/// Whether the clean merge `merged` of `texts` has a key twice in one object
+/// literal (`local_literal`) or a case twice in one `switch` (`local_cases`)
+/// where no input does.
+fn doubled_entry(lang: Language, texts: [&str; 3], merged: &str) -> bool {
+    local_literal::doubled(lang, texts, merged) || local_cases::doubled(lang, texts, merged)
+}
+
+/// [`doubled_entry`] for one unit of `kind`. Imports hold no literals and no
+/// `switch`: save the parse.
 fn doubled_key(lang: Language, kind: EntityKind, texts: [&str; 3], merged: &str) -> bool {
-    kind != EntityKind::Import && local_literal::doubled(lang, texts, merged)
+    kind != EntityKind::Import && doubled_entry(lang, texts, merged)
 }
 
 /// [`unit_merge`] before its result is checked for misplaced list items and
@@ -5259,6 +5267,11 @@ mod deleted_parent; // bead yonk-89pk
 mod go_map_keys; // bead yonk-ww9aa
 mod groups;
 mod list_append; // bead yonk-slg.24
+mod local_cases; // bead yonk-dmeoz
+mod local_cases_go; // bead yonk-dmeoz
+mod local_cases_java; // bead yonk-dmeoz
+mod local_cases_python; // bead yonk-dmeoz
+mod local_cases_rust; // bead yonk-dmeoz
 mod local_literal; // bead yonk-a1pyn
 mod localized; // bead yonk-pbxqb
 mod moved;

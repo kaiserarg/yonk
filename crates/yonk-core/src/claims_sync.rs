@@ -20,7 +20,9 @@
 //! local board, so [`who_synced`] still shows teammates' claims (those not
 //! yet expired) when the remote cannot be reached. Sync failures never stop
 //! local work: [`sync_or_local`] and [`who_synced`] fall back to local plus
-//! cached claims and return a warning instead of an error.
+//! cached claims and return a warning instead of an error. A remote that does
+//! not answer is such a failure too: the network calls of one sync share
+//! [`SyncOptions::network_timeout`].
 //!
 //! The local board file itself is never modified here: remote claims are
 //! only ever read from the cache, so a teammate's claim can't be pushed back
@@ -28,11 +30,12 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +47,14 @@ pub const CLAIMS_REF: &str = "refs/yonk/claims";
 const BLOB_NAME: &str = "claims.json";
 /// Default number of fetch-merge-push rounds before giving up.
 pub const DEFAULT_MAX_ATTEMPTS: u32 = 5;
+/// Default limit on the network time of one sync.
+pub const DEFAULT_NETWORK_TIMEOUT: Duration = Duration::from_secs(5);
+/// Bytes kept from each pipe of a network call; the rest is read and dropped.
+const MAX_CAPTURE: usize = 64 * 1024;
+/// How long to wait for the pipes to close once a network call has exited.
+const PIPE_GRACE: Duration = Duration::from_millis(500);
+/// How long a timed-out git gets to remove its lock files before it is killed.
+const TERM_GRACE: Duration = Duration::from_millis(100);
 
 /// Errors from syncing claims with a remote.
 #[derive(Debug, thiserror::Error)]
@@ -54,6 +65,10 @@ pub enum SyncError {
     Spawn(#[source] std::io::Error),
     #[error("git {args} failed: {stderr}")]
     Git { args: String, stderr: String },
+    /// The sync used up its [`SyncOptions::network_timeout`] (`after`) during
+    /// this call. A push may still have reached the remote.
+    #[error("git {args} timed out after {after:?}")]
+    Timeout { args: String, after: Duration },
     #[error("claims on {CLAIMS_REF} are not valid JSON: {0}")]
     CorruptRemote(#[source] serde_json::Error),
     #[error("claim sync state {path}: {source}")]
@@ -75,6 +90,9 @@ pub struct SyncOptions {
     pub remote: String,
     /// Fetch-merge-push rounds before giving up on a contended ref. At least 1.
     pub max_attempts: u32,
+    /// Total time one sync may spend in network calls (fetch, ls-remote and
+    /// push), retries included. Local git calls don't count.
+    pub network_timeout: Duration,
 }
 
 impl SyncOptions {
@@ -83,6 +101,7 @@ impl SyncOptions {
             repo: repo.into(),
             remote: remote.into(),
             max_attempts: DEFAULT_MAX_ATTEMPTS,
+            network_timeout: DEFAULT_NETWORK_TIMEOUT,
         }
     }
 }
@@ -274,9 +293,10 @@ fn sync_with_hook(
     let prev_pushed = read_state(&pushed_path).unwrap_or_default();
     let released: Vec<&Claim> = prev_pushed.iter().filter(|c| !local.contains(c)).collect();
 
+    let mut budget = Budget::new(opts.network_timeout);
     let attempts = opts.max_attempts.max(1);
     for attempt in 1..=attempts {
-        let fetched = fetch(opts)?;
+        let fetched = fetch(opts, &mut budget)?;
         let raw = match &fetched {
             Some(oid) => read_board(&opts.repo, oid)?,
             None => Vec::new(),
@@ -302,7 +322,7 @@ fn sync_with_hook(
 
         before_push(attempt);
         let commit = write_commit(&opts.repo, &merged)?;
-        if push(opts, &commit, fetched.as_deref())? {
+        if push(opts, &commit, fetched.as_deref(), &mut budget)? {
             write_state(&remote_path, &merged)?;
             write_state(&pushed_path, &local)?;
             return Ok(SyncReport {
@@ -328,13 +348,13 @@ fn tracking_ref(remote: &str) -> String {
 }
 
 /// Fetch the remote board; `None` when the remote has no claims ref yet.
-fn fetch(opts: &SyncOptions) -> Result<Option<String>, SyncError> {
+fn fetch(opts: &SyncOptions, budget: &mut Budget) -> Result<Option<String>, SyncError> {
     let tracking = tracking_ref(&opts.remote);
     let refspec = format!("+{CLAIMS_REF}:{tracking}");
-    let out = git(
+    let out = git_network(
         &opts.repo,
         &["fetch", "--no-tags", "--quiet", &opts.remote, &refspec],
-        None,
+        budget,
     )?;
     if out.status.success() {
         let oid = git_ok(
@@ -347,10 +367,10 @@ fn fetch(opts: &SyncOptions) -> Result<Option<String>, SyncError> {
     // The fetch failed: a missing ref (fine, empty board) or a real failure.
     // `ls-remote --exit-code` exits 2 when the remote is reachable but
     // has no matching ref.
-    let probe = git(
+    let probe = git_network(
         &opts.repo,
         &["ls-remote", "--exit-code", &opts.remote, CLAIMS_REF],
-        None,
+        budget,
     )?;
     if probe.status.code() == Some(2) {
         return Ok(None);
@@ -400,10 +420,15 @@ fn write_commit(repo: &Path, claims: &[Claim]) -> Result<String, SyncError> {
 
 /// Push `commit` to the claims ref only if the remote still holds `expected`
 /// (`None`: the ref must not exist). Ok(false) when the lease was lost.
-fn push(opts: &SyncOptions, commit: &str, expected: Option<&str>) -> Result<bool, SyncError> {
+fn push(
+    opts: &SyncOptions,
+    commit: &str,
+    expected: Option<&str>,
+    budget: &mut Budget,
+) -> Result<bool, SyncError> {
     let lease = format!("--force-with-lease={CLAIMS_REF}:{}", expected.unwrap_or(""));
     let refspec = format!("{commit}:{CLAIMS_REF}");
-    let out = git(
+    let out = git_network(
         &opts.repo,
         &[
             "push",
@@ -414,7 +439,7 @@ fn push(opts: &SyncOptions, commit: &str, expected: Option<&str>) -> Result<bool
             &opts.remote,
             &refspec,
         ],
-        None,
+        budget,
     )?;
     if out.status.success() {
         return Ok(true);
@@ -444,7 +469,7 @@ fn to_json(claims: &[Claim]) -> Vec<u8> {
     json
 }
 
-fn git(repo: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<Output, SyncError> {
+fn git_command(repo: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
     cmd.arg("-C")
         .arg(repo)
@@ -456,19 +481,158 @@ fn git(repo: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<Output, SyncE
         .env("GIT_AUTHOR_EMAIL", "yonk@localhost")
         .env("GIT_COMMITTER_NAME", "yonk")
         .env("GIT_COMMITTER_EMAIL", "yonk@localhost")
-        .stdin(if stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    cmd
+}
+
+/// Run a local git command. Anything that talks to the remote goes through
+/// [`git_network`] instead.
+fn git(repo: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<Output, SyncError> {
+    let mut cmd = git_command(repo, args);
+    cmd.stdin(if stdin.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    });
     let mut child = cmd.spawn().map_err(SyncError::Spawn)?;
     if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
         // Inputs are small (one claims file); drop closes the pipe.
         pipe.write_all(input).map_err(SyncError::Spawn)?;
     }
     child.wait_with_output().map_err(SyncError::Spawn)
+}
+
+/// The network time one sync may still use.
+struct Budget {
+    limit: Duration,
+    left: Duration,
+}
+
+impl Budget {
+    fn new(limit: Duration) -> Self {
+        Budget { limit, left: limit }
+    }
+}
+
+/// Run a git command that talks to the remote, for at most the time left in
+/// `budget`. When that runs out, git and the transport it started (ssh,
+/// upload-pack) are killed and the result is [`SyncError::Timeout`].
+fn git_network(repo: &Path, args: &[&str], budget: &mut Budget) -> Result<Output, SyncError> {
+    let timeout = || SyncError::Timeout {
+        args: args.join(" "),
+        after: budget.limit,
+    };
+    if budget.left.is_zero() {
+        return Err(timeout());
+    }
+    let mut cmd = git_command(repo, args);
+    cmd.stdin(Stdio::null());
+    // A group of its own, so that the transport can be killed with git.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+
+    let start = Instant::now();
+    let mut child = cmd.spawn().map_err(SyncError::Spawn)?;
+    let pipes = drain(child.stdout.take()).and_then(|o| Ok((o, drain(child.stderr.take())?)));
+    let (stdout, stderr) = match pipes {
+        Ok(pipes) => pipes,
+        Err(e) => {
+            kill_tree(&mut child);
+            return Err(SyncError::Spawn(e));
+        }
+    };
+    let mut pause = Duration::from_millis(1);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(e) => {
+                kill_tree(&mut child);
+                return Err(SyncError::Spawn(e));
+            }
+        }
+        let left = budget.left.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            kill_tree(&mut child);
+            return Err(timeout());
+        }
+        std::thread::sleep(pause.min(left));
+        pause = (pause * 2).min(Duration::from_millis(10));
+    };
+    // Not a join: a process that outlives git (an ssh ControlPersist master)
+    // can hold a pipe open for as long as it likes.
+    let exited = Instant::now();
+    let out = Output {
+        status,
+        stdout: collect(&stdout, exited),
+        stderr: collect(&stderr, exited),
+    };
+    budget.left = budget.left.saturating_sub(start.elapsed());
+    Ok(out)
+}
+
+/// Read `pipe` to its end on a thread, so that the child never blocks on a
+/// full pipe, and send on the first [`MAX_CAPTURE`] bytes.
+fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::io::Result<Receiver<Vec<u8>>> {
+    let (tx, rx) = mpsc::channel();
+    if let Some(mut pipe) = pipe {
+        std::thread::Builder::new().spawn(move || {
+            let mut buf = [0u8; 8192];
+            let mut room = MAX_CAPTURE;
+            loop {
+                match pipe.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let keep = n.min(room);
+                        if keep > 0 {
+                            room -= keep;
+                            // The receiver may have stopped listening.
+                            let _ = tx.send(buf[..keep].to_vec());
+                        }
+                    }
+                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+        })?;
+    }
+    Ok(rx)
+}
+
+/// What [`drain`] read, waiting for the pipe to close until [`PIPE_GRACE`]
+/// after `exited`.
+fn collect(chunks: &Receiver<Vec<u8>>, exited: Instant) -> Vec<u8> {
+    let mut all = Vec::new();
+    while let Ok(chunk) = chunks.recv_timeout(PIPE_GRACE.saturating_sub(exited.elapsed())) {
+        all.extend_from_slice(&chunk);
+    }
+    all
+}
+
+/// Kill `child` and, on Unix, its process group, then reap it. The group gets
+/// a TERM first: git then removes its lock files, and a ref lock left behind
+/// would fail every later sync.
+fn kill_tree(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        // Through `sh`, as std can't signal a group. The child is not reaped
+        // until the end, so its pid can't be reused as another group's id.
+        let signal = |name: &str| {
+            let _ = Command::new("sh")
+                .args(["-c", "kill -s \"$1\" -- \"-$2\"", "sh", name])
+                .arg(child.id().to_string())
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        };
+        signal("TERM");
+        std::thread::sleep(TERM_GRACE);
+        signal("KILL");
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn git_ok(repo: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<Vec<u8>, SyncError> {
@@ -975,6 +1139,126 @@ mod tests {
         // The ref still holds the unreadable board, untouched.
         let out = git(&w.root.join("remote.git"), &["rev-parse", CLAIMS_REF], None).unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), commit);
+    }
+
+    #[cfg(unix)]
+    impl World {
+        /// Make `clone`'s remote command `key` (`uploadpack` for a fetch,
+        /// `receivepack` for a push) record its pid and then hang.
+        fn hang(&self, clone: &Clone, key: &str) {
+            let pid = self.root.join("pid");
+            let hang = format!("echo $$ > '{}'; exec sleep 60 #", pid.display());
+            let key = format!("remote.origin.{key}");
+            run(&clone.opts.repo, &["config", &key, &hang]);
+        }
+
+        /// Assert that the hung remote command ran and is gone.
+        fn assert_hung_command_is_gone(&self) {
+            let pid = fs::read_to_string(self.root.join("pid")).expect("the command ran");
+            let start = Instant::now();
+            loop {
+                let out = Command::new("ps")
+                    .args(["-o", "stat=", "-p", pid.trim()])
+                    .output()
+                    .unwrap();
+                let stat = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                // An orphan stays a zombie where init doesn't reap.
+                if stat.is_empty() || stat.starts_with('Z') {
+                    return;
+                }
+                assert!(
+                    start.elapsed() < Duration::from_secs(2),
+                    "{pid} is still running: {stat}"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hanging_fetch_falls_back_to_local_claims() {
+        let w = World::new("hang-fetch");
+        let (a, mut b) = (w.clone("a"), w.clone("b"));
+        a.claim("alice", "a.rs", 3600, 1000);
+        a.sync(1000);
+        b.sync(1000);
+        b.claim("bob", "b.rs", 3600, 1001);
+        w.hang(&b, "uploadpack");
+        b.opts.network_timeout = Duration::from_secs(1);
+
+        let start = Instant::now();
+        let v = sync_or_local(&b.board, &b.opts, 1001).unwrap();
+        let took = start.elapsed();
+        assert!(
+            took < b.opts.network_timeout + Duration::from_secs(2),
+            "{took:?}"
+        );
+        w.assert_hung_command_is_gone();
+        let warning = v.warning.expect("a warning");
+        assert!(warning.contains("timed out"), "{warning}");
+        assert!(v.report.is_none());
+        let names: Vec<_> = v.claims.iter().map(|c| c.target().to_string()).collect();
+        assert_eq!(names, ["a.rs", "b.rs"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hanging_push_is_not_recorded_as_pushed() {
+        let w = World::new("hang-push");
+        let mut a = w.clone("a");
+        a.claim("alice", "a.rs", 3600, 1000);
+        a.sync(1000);
+        let paths = ["pushed", "remote"].map(|n| state_path(&a.board, n));
+        let state = || paths.each_ref().map(|p| fs::read(p).unwrap());
+        let before = state();
+        a.claim("alice", "b.rs", 3600, 1001);
+        w.hang(&a, "receivepack");
+        a.opts.network_timeout = Duration::from_secs(1);
+
+        let err = sync(&a.board, &a.opts, 1001).unwrap_err();
+        assert!(matches!(err, SyncError::Timeout { .. }), "{err}");
+        assert!(err.to_string().contains("git push"), "{err}");
+        w.assert_hung_command_is_gone();
+        assert_eq!(state(), before);
+        assert_eq!(w.remote_claims().len(), 1);
+
+        // The remote answers again: the next sync pushes the claim.
+        run(
+            &a.opts.repo,
+            &["config", "--unset", "remote.origin.receivepack"],
+        );
+        a.opts.network_timeout = DEFAULT_NETWORK_TIMEOUT;
+        assert!(a.sync(1002).pushed);
+        assert_eq!(w.remote_claims().len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_chatty_remote_does_not_block() {
+        let w = World::new("chatty");
+        let (a, b) = (w.clone("a"), w.clone("b"));
+        a.claim("alice", "a.rs", 3600, 1000);
+        a.sync(1000);
+        // Far more than a pipe holds.
+        let chatty = "head -c 1000000 /dev/zero >&2; git-upload-pack";
+        run(
+            &b.opts.repo,
+            &["config", "remote.origin.uploadpack", chatty],
+        );
+        assert_eq!(b.who(1001), ["alice a.rs"]);
+    }
+
+    #[test]
+    fn timeout_limits_do_not_panic() {
+        let w = World::new("limits");
+        let mut a = w.clone("a");
+        a.claim("alice", "a.rs", 3600, 1000);
+        a.opts.network_timeout = Duration::ZERO;
+        let err = sync(&a.board, &a.opts, 1000).unwrap_err();
+        assert!(matches!(err, SyncError::Timeout { .. }), "{err}");
+        a.opts.network_timeout = Duration::MAX;
+        assert!(a.sync(1000).pushed);
     }
 
     #[test]
