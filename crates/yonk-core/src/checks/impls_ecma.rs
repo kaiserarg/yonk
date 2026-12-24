@@ -45,19 +45,20 @@ fn check_file(f: &FileAnalysis, out: &mut Vec<Finding>) {
         return;
     }
     let [Some(base), Some(ours), Some(theirs), Some(tree)] =
-        [BASE, OURS, THEIRS, MERGED].map(|v| f.trees[v].as_deref())
+        [BASE, OURS, THEIRS, MERGED].map(|v| f.tree(v))
     else {
         return;
     };
-    let merged = Decls::new(tree, text);
-    let candidates = candidates(&merged, tree);
+    let merged = Decls::new(&tree, text);
+    let candidates = candidates(&merged, &tree);
     if candidates.is_empty() {
         return;
     }
-    let base = Decls::new(base, f.src[BASE]);
-    let ours = Decls::new(ours, f.src[OURS]);
-    let theirs = Decls::new(theirs, f.src[THEIRS]);
-    let inputs = [&base, &ours, &theirs];
+    let inputs = [
+        &Decls::new(&base, f.src[BASE]),
+        &Decls::new(&ours, f.src[OURS]),
+        &Decls::new(&theirs, f.src[THEIRS]),
+    ];
     for Candidate {
         class,
         iface,

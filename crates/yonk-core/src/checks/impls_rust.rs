@@ -31,9 +31,11 @@
 //! looked for when a trait requires more on one side, and in the merged text
 //! first.
 
-use super::{walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
+use super::{
+    walk, FileAnalysis, Finding, FindingKind, LazyTree, MergeSide, BASE, MERGED, OURS, THEIRS,
+};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use tree_sitter::{Node, Tree};
+use tree_sitter::Node;
 
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
@@ -45,7 +47,9 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     else {
         return;
     };
-    let traits = grown_traits(&files, opaque);
+    let Some(traits) = grown_traits(&files, opaque) else {
+        return; // A file can't be parsed again: it may define anything.
+    };
     let has = |word: &str| files.iter().any(|f| f.src.iter().any(|s| s.contains(word)));
     // With specialization, an impl may inherit items from another one.
     if traits.is_empty() || ["default fn", "default impl", "specialization"].map(has) != [false; 3]
@@ -60,7 +64,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     };
 
     let mut broken: Vec<(&str, Finding)> = Vec::new();
-    merge.bad_impls(MERGED, |file, name, node, missing| {
+    let read = merge.bad_impls(MERGED, |file, name, node, missing| {
         let Some(t) = traits.get(name) else { return };
         let sides = [MergeSide::Ours, MergeSide::Theirs];
         let Some((side, _)) = sides
@@ -84,12 +88,18 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
             },
         ));
     });
+    if read.is_none() {
+        return;
+    }
     for v in [BASE, OURS, THEIRS] {
         if broken.is_empty() {
             return;
         }
         // Broken before the merge.
-        merge.bad_impls(v, |_, name, _, _| broken.retain(|(n, _)| *n != name));
+        let read = merge.bad_impls(v, |_, name, _, _| broken.retain(|(n, _)| *n != name));
+        if read.is_none() {
+            return;
+        }
     }
     out.extend(broken.into_iter().map(|(_, finding)| finding));
 }
@@ -120,7 +130,7 @@ fn header(node: Node, src: &str) -> Option<String> {
 struct RustFile<'t, 'a> {
     path: Option<&'a str>,
     src: [&'a str; 4],
-    trees: [&'t Tree; 4],
+    trees: [LazyTree<'t>; 4],
     /// The path up to `src`, or the file itself when it is a crate root of
     /// its own (`tests/x.rs`, `src/bin/x.rs`); empty without a path.
     krate: String,
@@ -131,16 +141,15 @@ struct RustFile<'t, 'a> {
 impl<'t, 'a> RustFile<'t, 'a> {
     /// `None` when a version has no usable tree.
     fn new(f: &'t FileAnalysis<'a>) -> Option<Self> {
-        let tree = |v: usize| {
-            f.trees[v]
-                .as_deref()
-                .filter(|t: &&Tree| !t.root_node().has_error())
-        };
+        let versions = [BASE, OURS, THEIRS, MERGED];
+        if !versions.iter().all(|&v| f.tree_ok(v)) {
+            return None;
+        }
         let (krate, module) = place(f.path.unwrap_or_default());
         Some(RustFile {
             path: f.path,
             src: f.src,
-            trees: [tree(BASE)?, tree(OURS)?, tree(THEIRS)?, tree(MERGED)?],
+            trees: versions.map(|v| f.lazy_tree(v)),
             krate,
             module,
         })
@@ -259,7 +268,10 @@ struct Trait<'a> {
 
 /// The traits that every version defines once, in the same file, and that
 /// require a new item on one side.
-fn grown_traits<'a>(files: &[RustFile<'_, 'a>], opaque: &[&str]) -> BTreeMap<&'a str, Trait<'a>> {
+fn grown_traits<'a>(
+    files: &[RustFile<'_, 'a>],
+    opaque: &[&str],
+) -> Option<BTreeMap<&'a str, Trait<'a>>> {
     // Every definition by name and version; `None` for one we can't use.
     let mut found: BTreeMap<&str, [Vec<Option<Def>>; 4]> = BTreeMap::new();
     for (file, f) in files.iter().enumerate() {
@@ -268,7 +280,7 @@ fn grown_traits<'a>(files: &[RustFile<'_, 'a>], opaque: &[&str]) -> BTreeMap<&'a
             if !src.contains("trait") {
                 continue;
             }
-            walk(f.trees[v], |node| {
+            walk(&*f.trees[v].get()?, |node| {
                 if node.kind() == "trait_item" {
                     if let Some(name) = name(node, "name", src) {
                         found.entry(name).or_default()[v].push(definition(node, src, file));
@@ -306,7 +318,7 @@ fn grown_traits<'a>(files: &[RustFile<'_, 'a>], opaque: &[&str]) -> BTreeMap<&'a
         let defs = [base, ours, theirs, merged];
         out.insert(name, Trait { defs, added });
     }
-    out
+    Some(out)
 }
 
 /// The one usable definition of a version.
@@ -523,14 +535,15 @@ struct At<'n, 'a> {
     nested: bool,
 }
 
-impl<'t, 'a> Merge<'_, 't, 'a> {
+impl<'a> Merge<'_, '_, 'a> {
     /// Call `bad` with the file, the trait, the node and the missing items of
     /// each impl in version `v` that lacks an item its trait requires there.
+    /// `None` when a file can't be parsed again: some impl may be missed.
     fn bad_impls(
         &self,
         v: usize,
-        mut bad: impl FnMut(usize, &'a str, Node<'t>, &BTreeSet<Item<'a>>),
-    ) {
+        mut bad: impl FnMut(usize, &'a str, Node<'_>, &BTreeSet<Item<'a>>),
+    ) -> Option<()> {
         for (file, f) in self.files.iter().enumerate() {
             let src = f.src[v];
             if !src.contains("impl") {
@@ -538,7 +551,8 @@ impl<'t, 'a> Merge<'_, 't, 'a> {
             }
             let mut names = Names::default();
             let mut impls = Vec::new();
-            walk(f.trees[v], |node| match node.kind() {
+            let tree = f.trees[v].get()?;
+            walk(&tree, |node| match node.kind() {
                 "impl_item" => impls.push(node),
                 _ => names.add(node, src),
             });
@@ -550,6 +564,7 @@ impl<'t, 'a> Merge<'_, 't, 'a> {
                 }
             }
         }
+        Some(())
     }
 
     /// The trait an impl is of and the required items it lacks; `None` for an

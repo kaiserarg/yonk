@@ -114,7 +114,7 @@ fn lost_locals(
     if edited.is_empty() {
         return None;
     }
-    let names = |v: usize| Names::collect(f.trees[v].as_deref()?, f.src[v]);
+    let names = |v: usize| Names::collect(&*f.tree(v)?, f.src[v]);
     let merged = names(MERGED)?;
     let mut suspects: Vec<(usize, Name)> = merged
         .unbound
@@ -224,7 +224,7 @@ fn package_names<'a>(files: &[FileAnalysis<'a>]) -> Option<HashSet<&'a str>> {
     let mut out = HashSet::new();
     for f in files.iter().filter(|f| f.lang == Language::Go) {
         for v in 0..4 {
-            top_level_names(f.trees[v].as_deref()?, f.src[v], &mut out)?;
+            top_level_names(&*f.tree(v)?, f.src[v], &mut out)?;
         }
     }
     Some(out)
