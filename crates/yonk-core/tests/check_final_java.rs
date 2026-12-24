@@ -294,6 +294,46 @@ fn a_field_written_in_a_method_is_seen() {
     }
 }
 
+/// It is no blank `final`, so what a constructor may set does not matter.
+#[test]
+fn a_constructors_parameter_is_seen() {
+    let case = Case {
+        base: "class K {
+    K(int t) {
+        one();
+        two();
+        here();
+        three();
+    }
+}
+",
+        make: ("int t", "final int t"),
+        add: ("here();", "t = 1;"),
+    };
+    assert_found(&case, "t = 1");
+}
+
+#[test]
+fn a_local_of_a_switch_group_is_seen() {
+    let case = Case {
+        base: "class K {
+    void f(int n) {
+        switch (n) {
+            case 1:
+                int t = 1;
+                one();
+                two();
+                here();
+        }
+    }
+}
+",
+        make: ("int t = 1;", "final int t = 1;"),
+        add: ("here();", "t = 2;"),
+    };
+    assert_found(&case, "t = 2");
+}
+
 /// A setter added to a field that only the constructor set.
 #[test]
 fn a_blank_field_with_a_new_setter_is_seen() {
@@ -381,11 +421,24 @@ fn an_inner_variable_of_the_name_is_silent() {
 #[test]
 fn a_blank_final_local_is_silent() {
     let base = LOCAL.base.replace("int t = g();", "int t;");
-    assert_silent(&Case {
-        base: &base,
-        make: ("int t;", "final int t;"),
-        ..LOCAL
-    });
+    let branches =
+        "if (o == null) {\n            t = 1;\n        } else {\n            t = 2;\n        }";
+    for code in ["t = 2;", branches] {
+        assert_silent(&Case {
+            base: &base,
+            make: ("int t;", "final int t;"),
+            add: ("here();", code),
+        });
+    }
+}
+
+/// These pass the text gate, so the tree has to decide.
+#[test]
+fn a_write_in_a_comment_or_string_is_silent() {
+    for code in ["// t = 1;", "/* t = 1; */", "one(\"t = 1\");"] {
+        assert_silent(&local(code));
+        assert_silent(&field("here();", code));
+    }
 }
 
 #[test]
