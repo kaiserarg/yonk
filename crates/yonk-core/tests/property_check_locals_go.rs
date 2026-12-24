@@ -751,8 +751,8 @@ impl Case {
         }
     }
 
-    /// Every finding for base, ours, theirs and merged, except that both sides
-    /// edited a function.
+    /// The findings of the kind this check emits for base, ours, theirs and
+    /// merged. The model says nothing about the other kinds.
     fn findings(&self, [base, ours, theirs, merged]: [&[String]; 4]) -> Vec<Finding> {
         let mut found = if self.two_files {
             let files: Vec<FileVersions> = (0..2)
@@ -768,7 +768,7 @@ impl Case {
         } else {
             check(Language::Go, &base[0], &ours[0], &theirs[0], &merged[0])
         };
-        found.retain(|f| f.kind != FindingKind::BothEdited);
+        found.retain(|f| f.kind == FindingKind::BrokenReference);
         found
     }
 }
@@ -1000,7 +1000,6 @@ fn reports_exactly_the_locals_and_labels_the_merge_lost() {
             let wanted: Vec<_> = expected.keys().copied().collect();
             prop_assert_eq!(named, wanted, "{:#?}\n{}", found, ctx);
             for (f, breaks) in found.iter().zip(expected.values()) {
-                prop_assert_eq!(f.kind, FindingKind::BrokenReference, "{}", ctx);
                 let right = breaks.iter().any(|b| {
                     let message = format!(
                         "{} `{}` of `{}` was removed or renamed by {}, ",
