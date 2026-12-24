@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk queue wait --json",
+  "description": "One line of JSON on stdout when `yonk queue wait --pr N --json` ends: how the PR left the merge queue, or that the wait timed out.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "pr", "outcome", "commit", "reason"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/queue-wait" },
+    "schema_version": { "const": 1 },
+    "pr": { "type": "integer", "minimum": 0 },
+    "outcome": {
+      "enum": ["landed", "ejected", "dequeued", "timeout"],
+      "description": "`landed` exits 0, `ejected` and `dequeued` (taken out without landing) exit 1, `timeout` (still queued) exits 3."
+    },
+    "commit": { "type": ["string", "null"], "description": "The commit on main that landed the PR; null unless `landed`." },
+    "reason": { "type": ["string", "null"], "description": "Why the PR was ejected; null unless `ejected`." }
+  }
+}
