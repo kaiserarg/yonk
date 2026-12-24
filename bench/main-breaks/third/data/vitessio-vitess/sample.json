@@ -1,0 +1,233 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "vitessio/vitess",
+ "pool": 1650,
+ "merges": [
+  {
+   "merge": "2118bc35d4711f2070b3dd1ae2d14decc28ca060",
+   "pr": 17818,
+   "kind": "squash",
+   "base": "5c27b400a81fca6023e809985826e01976632e6a",
+   "head": "fc9a7e2645c81cf1127a9dbdc5c8720ae47388bf",
+   "merge_base": "67d081a7a33cac32d1639f22afad91b9a52d999c",
+   "title": "pool: reopen connection closed by idle timeout (#17818)",
+   "same_tree": true
+  },
+  {
+   "merge": "64de712832283130e69a2c40fa5214efcdee5e40",
+   "pr": 21805,
+   "kind": "squash",
+   "base": "c5c9d551c0b1729cd3e5b7c795a7991051a0a660",
+   "head": "764f13f5527f05fac2f2a864c8caa4e9c95a180a",
+   "merge_base": "630a892fc9723d47ea73046427eee64753d06ff6",
+   "title": "examples/backups: retry removing a tablet directory in upgrade_cluster.sh (#21805)",
+   "same_tree": true
+  },
+  {
+   "merge": "3f638eb55ec03fe5b01cd76850078c1ed1f59235",
+   "pr": 17968,
+   "kind": "squash",
+   "base": "e339eb5d411a60ed4495550dce1e7dd64f9f8ee8",
+   "head": "1ca1fd60040ae59158a7ac36c487575dd89fd595",
+   "merge_base": "eef0e475ae081695ab8977085a97945a999b9168",
+   "title": "VDiff: Fix bug with handling tables with no pks but only a unique key. (#17968)",
+   "same_tree": true
+  },
+  {
+   "merge": "2c8e70d0893ab5be58dabf3bf1c9f1e9c127b2f0",
+   "pr": 19904,
+   "kind": "squash",
+   "base": "51fe54a1ca5c522fa2d5ea7bacb86974be0a50e9",
+   "head": "66baf13681bc397317d61da491f5dd6384803a55",
+   "merge_base": "3e8c96b5b958ce750e72d20cc47084b5e0c00ec3",
+   "title": "VTOrc: Address panic uncovered by Antithesis (#19904)",
+   "same_tree": true
+  },
+  {
+   "merge": "184484e1cbd791f011b2bd801a22c89bb6638815",
+   "pr": 19808,
+   "kind": "squash",
+   "base": "eb4784cb9b4cd0491f0e87949a57352e18264630",
+   "head": "a299541dbe5156d0e5add2dca2344c0393800d13",
+   "merge_base": "0fb36dcf140219365c2f306ac45562c5ed5fe640",
+   "title": "vtbackup: handle MySQL termination during CLONE restart (#19808)",
+   "same_tree": true
+  },
+  {
+   "merge": "28c77040e4681d01206d24126bb1253f3489140f",
+   "pr": 20202,
+   "kind": "squash",
+   "base": "0a14015807acc02a8e00addf1fd53927c19cb092",
+   "head": "cab14d010c1c3c3b929af052addf551372bc4e28",
+   "merge_base": "a7f4ee4a4d8517781281a4407ff4bf73cd0f5606",
+   "title": "build(deps-dev): bump tmp from 0.2.5 to 0.2.7 in /web/vtadmin (#20202)",
+   "same_tree": true
+  },
+  {
+   "merge": "1c064271cc056f1a604d5d8ef326f27e12431b3c",
+   "pr": 17718,
+   "kind": "squash",
+   "base": "70114ad687660d8fe4d6cb50bf4bf890ee0c66f5",
+   "head": "880e10bb2b3313dd48e846154dc855d5d5f37289",
+   "merge_base": "747c3089c8055c8978d2259349e5c4fa460f7893",
+   "title": "`vtorc`: improve handling of partial cell topo results (#17718)",
+   "same_tree": true
+  },
+  {
+   "merge": "91f41e490757d7b1a697346eaba2192666eb2e54",
+   "pr": 20809,
+   "kind": "squash",
+   "base": "74844882a2bc068a92e0f98216117a5e9642feb4",
+   "head": "ae1ace703fca9895fd985acf21f5b79edd2393d7",
+   "merge_base": "64c2151f6e7ed7035d58964360d3dcf59eb547d1",
+   "title": "endtoend: add `VTOrcExtraArgs` to the cluster framework (#20809)",
+   "same_tree": true
+  },
+  {
+   "merge": "74082b98365d2f3195aa1f00e9ee9711d76efa14",
+   "pr": 21280,
+   "kind": "squash",
+   "base": "b20c5b8bae4cc6a17e3a923f9e2a8b9434db0b2b",
+   "head": "677604a78227de59e8fb2893833aaafceeba8fc9",
+   "merge_base": "d0544ea5f8d9833aef4208d0dc879d26dd946422",
+   "title": "sqlparser: merge a query hint into the first optimizer hint comment (#21280)",
+   "same_tree": true
+  },
+  {
+   "merge": "401301efe28545d2dfacb505014e96fb1dbda1ef",
+   "pr": 19773,
+   "kind": "squash",
+   "base": "ceef8153ff14e4d64a904c279e2fa368fa590530",
+   "head": "b607176e73aa1c7e0d5b47feb9655d3c10f447b8",
+   "merge_base": "a5d16af0dd79e76bb8b24e5693bdfeb29ac71a03",
+   "title": "Use existing maintainers for steering committee (#19773)",
+   "same_tree": true
+  },
+  {
+   "merge": "01a9b3dd9a0f6e49ae56b406bbe26ece9e7ce6cd",
+   "pr": 18829,
+   "kind": "squash",
+   "base": "b9dbf795d33e166cf5f6e6fb09ff573817fbd087",
+   "head": "9cd39640c955d28f1a5ae6ff3de01e29a807ffb8",
+   "merge_base": "987916b323d1726c529ee8bb8c191b8cd4d84481",
+   "title": "`golangci-lint`: add `copyloopvar` linter and auto-fixes  (#18829)",
+   "same_tree": true
+  },
+  {
+   "merge": "995d34e8af28b24fe5394066f80d1fad229cf8b9",
+   "pr": 21185,
+   "kind": "squash",
+   "base": "bbcfdb17bab554d36fc2b6232701bc30b7fecc96",
+   "head": "db9413cec8f214ea38ea6419b40f3fcacb9fabb9",
+   "merge_base": "64d6374324c57c166be090479aa81c7c506b0d28",
+   "title": "vtgate: fix `SHOW VARIABLES` in shard-targeted sessions and `SHOW GLOBAL VARIABLES` (#21185)",
+   "same_tree": true
+  },
+  {
+   "merge": "b72683dfb42b05c363d9ab1515a97d22858f3a56",
+   "pr": 17848,
+   "kind": "squash",
+   "base": "cfd4d29ce998b3c99626ad3cce7d072d884b1212",
+   "head": "4f62a40169ab9207aba8b9b298f9c9d778d92f5f",
+   "merge_base": "ef84b32ab63da596c69edd9af4d7e58965af0cbc",
+   "title": "VStream: Add `IS NULL` filter support (#17848)",
+   "same_tree": true
+  },
+  {
+   "merge": "8bd0f0392df5753c64547f883c476fc8c60b7ece",
+   "pr": 21593,
+   "kind": "squash",
+   "base": "a9490fb97b3a2c3bb784a6521a455a7eb3ad5d4e",
+   "head": "661da4682a19dd0e988f568b8c291e20e68c587f",
+   "merge_base": "84771885006c073c141ba409bd70b13082430eb4",
+   "title": "build(deps): bump the java group in /java with 2 updates (#21593)",
+   "same_tree": true
+  },
+  {
+   "merge": "40fc37b20072bca96c8859907ffaeccf14bf127e",
+   "pr": 18795,
+   "kind": "squash",
+   "base": "b1709cf180f86f0eb2f04cfa55f1748fabbebb09",
+   "head": "c06fda7bd25e3f34adfa2239396273891376f66e",
+   "merge_base": "f0738d1d4cdb7e14353b60e72789d9a4cfe7829d",
+   "title": "Fix expired MySQL GPG keys in Docker builds (#18795)",
+   "same_tree": true
+  },
+  {
+   "merge": "8ba7607230f7de31ff142c4aa16cad8ce80da00b",
+   "pr": 17460,
+   "kind": "squash",
+   "base": "b1f61476015085aab2d7c3b287c3301b22a8935b",
+   "head": "c75cbb2c45799e5e58512c265d3302a87b377a3b",
+   "merge_base": "9383943bde53a108e9a168388816812421d792d7",
+   "title": "vexplain to protect the log fields from concurrent writes (#17460)",
+   "same_tree": true
+  },
+  {
+   "merge": "0a38a6ee152170766732ac653eed237a0b281840",
+   "pr": 19049,
+   "kind": "squash",
+   "base": "0ce4e8ad95c5fbb3ecf239ae6bcac94438865770",
+   "head": "831e0f2c6b168965b8e3e29ffd9b55c658e4b558",
+   "merge_base": "fb13046576440f7764bf8c9d8d25ddfd4ff3c13e",
+   "title": "`golangci-lint`: fix stragglers from PR #18929 (#19049)",
+   "same_tree": true
+  },
+  {
+   "merge": "a809fae6ee10701fc137c65667c15f31421016f3",
+   "pr": 17599,
+   "kind": "squash",
+   "base": "a86d3d9dc7bdd919221fe2684c7b9def72cac1a4",
+   "head": "b0e7d71d9950e252de97d1b958bc21f63451beed",
+   "merge_base": "4370a480dd1755bf04acb3e16945850fafd052c2",
+   "title": "[main] Copy `v21.0.2` release notes (#17599)",
+   "same_tree": true
+  },
+  {
+   "merge": "e2af622b5b5cc5f0ae1e82f925f7f3cbf850ad55",
+   "pr": 19700,
+   "kind": "squash",
+   "base": "4a6bda1149a74d35fd8fd1e2f02a0f337b345baa",
+   "head": "0438ab6a482399dab8033dce2ee0141710db6bf8",
+   "merge_base": "3e92db9dca71b39963dc789a8618e56e53d9a5cf",
+   "title": "build(deps): bump the all group in /java with 2 updates (#19700)",
+   "same_tree": true
+  },
+  {
+   "merge": "e6aaec0ca7fa0c02e3c4b26d64509c40acce1633",
+   "pr": 18186,
+   "kind": "squash",
+   "base": "673e0d3e2d572acb78d4cfe7ab20e1ae32ca1042",
+   "head": "8498f4026756acc459f647d12641f9ceacd8f729",
+   "merge_base": "a8c0d32db1ab9ed0ad637c3e1ed07733e021a472",
+   "title": "copy edit release notes to prepare for v22 GA (#18186)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "ded4e01fdf9d1bc2a6d6f4a0b537d5149d9e2c1b",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "06def1405671266d64ac93832a755dc2c245fe32",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "8a5d7f95473a0a5deaa424c67596e6ba28014b12",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "dedea93b7f965cccef280c316225db45b9a1087e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "70443a011533354c7fe78b8d77e415481be22ea7",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "92235e94a1c9bb35b9de53cbc3e0278e0937fdac",
+   "reason": "main had not moved"
+  }
+ ]
+}

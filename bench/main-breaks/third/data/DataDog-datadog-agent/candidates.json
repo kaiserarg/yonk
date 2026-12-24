@@ -1,0 +1,5688 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "DataDog/datadog-agent",
+ "head": "be324f1cea8fc3aa70d6b262cbcc82f4e625b48e",
+ "first_parent_commits": 18123,
+ "matched": {
+  "repair": 78,
+  "revert": 298
+ },
+ "dropped": {
+  "old_target": 66,
+  "nothing_in_window": 86
+ },
+ "repair": [
+  {
+   "sha": "210fd6b5e3b97e6349be1910efc79521ba4107a4",
+   "group": "repair",
+   "pr": 38595,
+   "time": 1752073339,
+   "title": "[CWS] Fix CI job not running any host-based e2e tests (#38595)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1581c804f0afe71d6d4b327000b10e95fba7836f",
+     "pr": 38269,
+     "hours_before": 45.9,
+     "title": "add regression test for WINA-1556 (#38269)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "55a51ece790c957ddaa99213d8e22145f5069c69",
+   "group": "repair",
+   "pr": 59585,
+   "time": 1793814456,
+   "title": "fix(ci): Read CI Identities secrets with their full Vault path (#59585)",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "94006116ae84ebf20621a8c5d4fe1fb825d24c04",
+     "pr": 58502,
+     "hours_before": 43.2,
+     "title": "refactor: migrate rshell into datadog agent (#58502)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0f6eea252a416f8911037f20863d43c31b4ed4cd",
+   "group": "repair",
+   "pr": 42674,
+   "time": 1762256742,
+   "title": "add a patch to fix .S file compilation & reorganize gcc-toolchain patches (#42674)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8e3a29560f9b1924df815d3e3b6087f768160f59",
+     "pr": 42439,
+     "hours_before": 44.8,
+     "title": "[ABLD-184] Use hermetic python 3.12 for Bazel work (#42439)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c329967d9a9bcb3d89baf8e39208b37c0eecc010",
+   "group": "repair",
+   "pr": 48318,
+   "time": 1774389567,
+   "title": "Fix main ci breakage because of owners lint (#48318)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "12849c7b32bd19d96dd893307de5165ef8a40e44",
+     "pr": 48255,
+     "hours_before": 22.5,
+     "title": "Add macOS install ownership to windows-products (#48255)"
+    },
+    {
+     "sha": "3697d3b93bde62e2c3bf039e170ce69e49ef5294",
+     "pr": 48181,
+     "hours_before": 28.6,
+     "title": "Give ownership of macos tests and code to windows-products team. (#48181)"
+    },
+    {
+     "sha": "bfcf06345114823675e6aef915397b9b1040c0bb",
+     "pr": 48204,
+     "hours_before": 31.5,
+     "title": "Transfer file_inventory check ownerhip to agent-build (#48204)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "80b29cc0a7b8dc75447a6e2607c2fff7487b268d",
+   "group": "repair",
+   "pr": 38204,
+   "time": 1750803232,
+   "title": "dyninst/gosym: fix merge skew on snapshot file (#38204)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a9ce0008d1341306506c73fd821b6ae0cfb68e2c",
+     "pr": 38101,
+     "hours_before": 24.6,
+     "title": "[dyninst/gosym] Implement symbolication using pclntab (#38101)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "854d35eab7ca442d6b4f843bfc45c51504a948dd",
+   "group": "repair",
+   "pr": 45050,
+   "time": 1768395619,
+   "title": "Fix python lint pre-commit (#45050)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "9f6b3da32b406f02fb8295086874c2e36a95547a",
+     "pr": 45018,
+     "hours_before": 23.3,
+     "title": "linter.python should fix formatting issue locally (#45018)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4176286eb210f15469d5320a980ea006264bfbb9",
+   "group": "repair",
+   "pr": 53072,
+   "time": 1782946007,
+   "title": "fix(aix): add missing AIX stubs to fix lint failures (#53072)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "92f292bf27056472d5baeb4f6fbe1b8b6ef59a3e",
+     "pr": 52842,
+     "hours_before": 10.8,
+     "title": "[go migration] Migrate more packages (#52842)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4e47cd267969f931ff5bc000e6d1b6172372df56",
+   "group": "repair",
+   "pr": 39993,
+   "time": 1755682074,
+   "title": "[incident-42110] Fix gitlab ci compare to (#39993)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2c8aab9ff4de062cad8e21eeb89f3729aeccb8a7",
+     "pr": 39948,
+     "hours_before": 15.8,
+     "title": "change codeowners to be CNM (#39948)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "35a0d1cec368a8bea71acd55d18efb93136d6f71",
+   "group": "repair",
+   "pr": 34062,
+   "time": 1739895872,
+   "title": "fix build rc task (#34062)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bf4b7319e994a5b017b169bf4e650b369c02749e",
+     "pr": 34105,
+     "hours_before": 24.0,
+     "title": "Force the milestone name to the '0' patch when opening a PR (#34105)"
+    },
+    {
+     "sha": "99abc3a72a680cb4ac6796e28e28c0a39b72db20",
+     "pr": 34093,
+     "hours_before": 26.1,
+     "title": "Revert \"fix(release): Move the prelude creation with the changelog update\" (#34093)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "75ecb28276de061ae899fd6ae05c03bdb0cb12bc",
+   "group": "repair",
+   "pr": 57160,
+   "time": 1790772632,
+   "title": "Fix build constraint of system_info_windows_test.go (#57160)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7f03935057fc4dde89b21432a51ff267a5572412",
+     "pr": 57175,
+     "hours_before": 0.3,
+     "title": "Only expose PATH on macos on tests requiring ioreg (#57175)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "20ead36f1040197027c8e5bba3793dcc3daaf5e6",
+   "group": "repair",
+   "pr": 45396,
+   "time": 1769160262,
+   "title": "Fix CI rule to trigger fleet e2e tests (#45396)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "424f2e106238208db386032d7ce6fb3f7647ad7c",
+     "pr": 45284,
+     "hours_before": 15.0,
+     "title": "[BARX-1520] Add RST linter for release notes (#45284)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "59ff289df16cd4aee3e357be9be2d8899faccb6c",
+   "group": "repair",
+   "pr": 49184,
+   "time": 1776081664,
+   "title": "Fix build tag filtering for GOOS-based cross-compilation (#49184)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5e7d92ffef1ceba1eb1cd60ee7e147f26eb03043",
+     "pr": 49105,
+     "hours_before": 0.0,
+     "title": "Remove redundant build tags from platform exclusion lists (#49105)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "db6fccbd5d492548a0ef6f9ecb87abb4bade9711",
+   "group": "repair",
+   "pr": 38425,
+   "time": 1751501091,
+   "title": "dyninst/compiler: fix merge skew test updates (#38425)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d0c17900d634ca5da3ee65079815c9a83dc263bf",
+     "pr": 38323,
+     "hours_before": 6.2,
+     "title": "[pkg/dyninst] Switch from runtime compilation to static ebpf program and dynamic stack machine code (#38323)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4b168d40ef7be136a085b09f4549f5da9ebeead1",
+   "group": "repair",
+   "pr": 44889,
+   "time": 1767894667,
+   "title": "[SQG] Fix ancestor resolution in main (#44889)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "eac04680bdee892e1be35b15d3d2327243a38a62",
+     "pr": 44877,
+     "hours_before": 2.2,
+     "title": "[SQG] Extract PR number from commit msg in main (#44877)"
+    },
+    {
+     "sha": "099874ec562720dbc28a543027a4bc942896a86e",
+     "pr": 44462,
+     "hours_before": 4.9,
+     "title": "[SQG] Improve the PR reporting comments (#44462)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "9d38d9a1c7aa1c609072c8668af2312000569a66",
+   "group": "repair",
+   "pr": 36471,
+   "time": 1745594102,
+   "title": "fix(dmg): Prevent blocking pipeline on new dmg build failure (#36471)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d2705ff027c487d179d40ad3021fcfe44fac42b2",
+     "pr": 36409,
+     "hours_before": 31.2,
+     "title": "chore(deps): update dependency buildimages to v63051751 (#36409)"
+    },
+    {
+     "sha": "59cb01a091355f736dcd8225a91c5b06d3a9db74",
+     "pr": 36143,
+     "hours_before": 36.4,
+     "title": "[BARX-661] remove --use-release-entries and release_version from everywhere  (#36143)"
+    },
+    {
+     "sha": "9c7c7f88426d889ae99b1618f17429ec2f059ab1",
+     "pr": 33519,
+     "hours_before": 45.8,
+     "title": "Do macos build on gitlab amd64 runners (#33519)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "b4006c290d3afdff4234e1c4ef474cb75faf3016",
+   "group": "repair",
+   "pr": 40470,
+   "time": 1756909426,
+   "title": "Remove all linter TODOs and fix all linter issues in ALP owned files (#40470)",
+   "files": 101,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b79a98e8692b0429c58fe4e7c163225d07a1d00a",
+     "pr": 40350,
+     "hours_before": 21.7,
+     "title": "Remove MockParams/MockModule from config mock (#40350)"
+    },
+    {
+     "sha": "b160bb1c9574add1e7ec1523dfd3581bcdca0ae8",
+     "pr": 40389,
+     "hours_before": 24.8,
+     "title": "[AGNTLOG-188] Add additional endpoint metadata (#40389)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "9347881950a91ec4e1f65adc1d50ca86bd75ab55",
+   "group": "repair",
+   "pr": 35549,
+   "time": 1743174741,
+   "title": "[EBPF] build: fix system-probe build tags for tests/KMT (#35549)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "497252e9215f88bb5b5632ce1ac88b20bfb3ca4d",
+     "pr": 35586,
+     "hours_before": 1.7,
+     "title": "KMT: change default init behavior, images explicitly required (#35586)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "38b97cbaf2d3451e2d0d58312af9211203877e64",
+   "group": "repair",
+   "pr": 35520,
+   "time": 1743105680,
+   "title": "fix build tags for traceroute runner (#35520)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "78c8c19a9455cd4151935f9be5c7b5d7072f53c5",
+     "pr": 35499,
+     "hours_before": 25.4,
+     "title": "[ebpf] refactored util/kernel/netns pkg from util/kernel (#35499)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "04e94f0dbc86727055bb2ceff58d49f10986b097",
+   "group": "repair",
+   "pr": 53885,
+   "time": 1784672598,
+   "title": "fix(aix): harden embedded OpenSSL build flags (#53885)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "66dc776d18a89e05883d77fbec37e3946830b8f3",
+     "pr": 53886,
+     "hours_before": 7.1,
+     "title": "fix(aix): restrict /var/log/datadog to mode 0750 (#53886)"
+    },
+    {
+     "sha": "923b39a4d4d6724bfc37b58e0d17791ce66579c9",
+     "pr": 53893,
+     "hours_before": 9.1,
+     "title": "fix(aix): disable Python dbm module, document removing panel retention (#53893)"
+    },
+    {
+     "sha": "8b001562c3060e067b8c34145b6af9cb7d019d04",
+     "pr": 53883,
+     "hours_before": 9.2,
+     "title": "fix(aix): bump embedded Python to 3.13.14 (#53883)"
+    },
+    {
+     "sha": "571fe7a3761b9f74a91bdd07a92552caac1faa8a",
+     "pr": 53889,
+     "hours_before": 10.9,
+     "title": "fix(aix): add /usr/bin/datadog-agent convenience symlink (#53889)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "2daacf95ca178fd5becc63e855d92e6026fcb71f",
+   "group": "repair",
+   "pr": 49606,
+   "time": 1776781350,
+   "title": "[PROF-14303] fix: add compilation tag to remove unneeded imports (#49606)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "53e880c5ae08e096d30f0ddb531eff2a6233f21b",
+     "pr": 49457,
+     "hours_before": 30.1,
+     "title": "Force Linux platform for editor/IDE build tag configuration (#49457)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "435af28ad03a67c25010cd31099dcad80947815d",
+   "group": "repair",
+   "pr": 33513,
+   "time": 1738144176,
+   "title": "Fix the build-rc task (#33513)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e97a3a04ff17452c0a5d3f84a49f317d3ba59d21",
+     "pr": 33339,
+     "hours_before": 34.5,
+     "title": "add qualification phase for agent 6 (#33339)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b5fb8397a267982f4ea0ae2657cc6da851e70b36",
+   "group": "repair",
+   "pr": 56347,
+   "time": 1789752261,
+   "title": "fix(e2e): restore CI Visibility test instrumentation (#56347)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "20c571021b65bb49db420a79a89bb14dbb463edb",
+     "pr": 56379,
+     "hours_before": 2.2,
+     "title": "ci: trigger light pipeline outside main/release branches (#56379)"
+    },
+    {
+     "sha": "a891ee148ed5287bacfdecae1f96da65ee40785e",
+     "pr": 56573,
+     "hours_before": 4.3,
+     "title": "Update dependency linux-images to v137515717 (#56573)"
+    },
+    {
+     "sha": "34a195eb1551361082111a85a24525dd81d75b6d",
+     "pr": 56575,
+     "hours_before": 4.7,
+     "title": "Update dependency windows-images to v137515717 (#56575)"
+    },
+    {
+     "sha": "83b9910c0db80774ae9ace227e7319d2aef8cddf",
+     "pr": 56338,
+     "hours_before": 7.8,
+     "title": "ci: rename mergequeue rule mixins to light pipeline (#56338)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "bf19c87fa6015930a4c36adae17fd1f57d7cafc6",
+   "group": "repair",
+   "pr": 31817,
+   "time": 1733504327,
+   "title": "[ebpfless] Fix revive linter warnings in TCP processor (#31817)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "435a6e33276ee040f5553bfde7e03bfa05adb13c",
+     "pr": 31763,
+     "hours_before": 19.8,
+     "title": "[ebpfless] Implement connection duration and fix IsOpen (#31763)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d10bfd8bfe466509648140335b10a969fc3938ca",
+   "group": "repair",
+   "pr": 56475,
+   "time": 1789754904,
+   "title": "Fix Oracle CI (#56475)",
+   "files": 14,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "83b9910c0db80774ae9ace227e7319d2aef8cddf",
+     "pr": 56338,
+     "hours_before": 8.5,
+     "title": "ci: rename mergequeue rule mixins to light pipeline (#56338)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1eaadc26b2f8e2bfcb64dae39ab6ca5dfbaaeec8",
+   "group": "repair",
+   "pr": 36679,
+   "time": 1746536317,
+   "title": "Fix otel build on nightly (#36679)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "780a6c943e38beb5c906f7ae4e12db60adf100b2",
+     "pr": 36599,
+     "hours_before": 22.9,
+     "title": "Fix AGENT_BASE_IMAGE_TAG not targeting `-release` repos (#36599)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1f23ad50272f26002d68125695fdc57fe4128b3d",
+   "group": "repair",
+   "pr": 58398,
+   "time": 1792771264,
+   "title": "fix(tasks): deduplicate lint targets in linter.go -o for nested modules (#58398)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5d579c4c7abda2c992cfd45aeb7b576de75cc179",
+     "pr": 58683,
+     "hours_before": 0.1,
+     "title": "[OTAGENT-1305] check otel module go version against tagged contrib release (#58683)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9525ada1df4f6980824e579ab10ff199e16d88f6",
+   "group": "repair",
+   "pr": 56821,
+   "time": 1790352604,
+   "title": "fix(agent-health): avoid type errors for unresolved secret references (#56821)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c39e3c9cb5b9720780699e550334c90b4847372b",
+     "pr": 56383,
+     "hours_before": 23.7,
+     "title": "Add setting types and defaults to Agent Health configuration issues (#56383)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "12105229e37cfedebbb2132d51ae74b1404dc7bb",
+   "group": "repair",
+   "pr": 57488,
+   "time": 1791020414,
+   "title": "[OTel] Fix main build: replace removed attributeServiceInstanceID constant (#57488)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b3da0c10af8067da41026724240c4153073037b7",
+     "pr": 57323,
+     "hours_before": 11.2,
+     "title": "[OTel] Require replica for Azure Container Apps classification and running metric (#57323)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "1048cbc9b09f40bdf17d0bc31d9ab8ca54c8adfe",
+   "group": "revert",
+   "pr": 33747,
+   "time": 1738769665,
+   "title": "Revert \"feat(MQ): Grant merge permissions on release branches for agent-supply-chain (#32801)\" (#33747)",
+   "files": 1,
+   "target": "dc9c91d3bb3f66703d02b9eb113753b4026f94a8",
+   "same_files": [
+    {
+     "sha": "dc9c91d3bb3f66703d02b9eb113753b4026f94a8",
+     "pr": 32801,
+     "hours_before": 0.2,
+     "title": "feat(MQ): Grant merge permissions on release branches for agent-supply-chain (#32801)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "37d5a40ea2abde9e74c4d6282adcef1883d764b5",
+   "group": "revert",
+   "pr": 46795,
+   "time": 1771849333,
+   "title": "Revert \"[AGENTRUN-1039] Do not recreate the logger when changing log level\" (#46795)",
+   "files": 7,
+   "target": "cc055721fdcf6690c177d39714ae7953c8713dc4",
+   "same_files": [
+    {
+     "sha": "cc055721fdcf6690c177d39714ae7953c8713dc4",
+     "pr": 46600,
+     "hours_before": 2.2,
+     "title": "[AGENTRUN-1039] Do not recreate the logger when changing log level (#46600)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2b1e79a222f6277491e9c4c609ac6c0e0d9d55b0",
+   "group": "revert",
+   "pr": 46302,
+   "time": 1770891771,
+   "title": "Revert \"Remove the AuthorizedConfigPathsCore whitelist\" (#46302)",
+   "files": 4,
+   "target": "ab46bce0a765e55977268789b13dee6297844d7f",
+   "same_files": [
+    {
+     "sha": "ab46bce0a765e55977268789b13dee6297844d7f",
+     "pr": 46214,
+     "hours_before": 11.7,
+     "title": "Remove the AuthorizedConfigPathsCore whitelist (#46214)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "77aa534a067c2e17fb3ca3bf999a33f2f922aa90",
+   "group": "revert",
+   "pr": 33995,
+   "time": 1739390684,
+   "title": "Revert \"[EBPF] gpu: introduce lazy ELF section reader (#33902)\" (#33995)",
+   "files": 5,
+   "target": "7ca94a2c28115aa4cf5dabe72d71d133d3935546",
+   "same_files": [
+    {
+     "sha": "7ca94a2c28115aa4cf5dabe72d71d133d3935546",
+     "pr": 33902,
+     "hours_before": 3.6,
+     "title": "[EBPF] gpu: introduce lazy ELF section reader (#33902)"
+    },
+    {
+     "sha": "17a4cbf4fa0abd568b77f6ced8bce83142901251",
+     "pr": 33903,
+     "hours_before": 25.4,
+     "title": "[EBPF] gpu: parse kernels only for architectures present in the host (#33903)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "1a9833779ed9faecbc7b10afe846e6e6e7b39ae1",
+   "group": "revert",
+   "pr": 39601,
+   "time": 1754502556,
+   "title": "Revert \"Make agent-build team owners of various bazel config files\" (#39601)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c0f2971cb3763f25aada1b4d88c6c402e1e9cd05",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "Make agent-build team owners of various bazel config files"
+    },
+    {
+     "sha": "70658cb6dab750a857c00c55a91f8a90667bb9bd",
+     "pr": 39488,
+     "hours_before": 32.1,
+     "title": "[SINT-3833] on-board dd-octo-sts for PR handling in Github actions (#39488)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "8b2527f8005dc324e92f6a648fc0fa16d517d301",
+   "group": "revert",
+   "pr": 46057,
+   "time": 1770630965,
+   "title": "Revert \"[bot] Update E2E AMIs (1408478123)\" (#46057)",
+   "files": 1,
+   "target": "b1ae980255b745871ac5ca8fe6c2cad5fc14ebb1",
+   "same_files": [
+    {
+     "sha": "b1ae980255b745871ac5ca8fe6c2cad5fc14ebb1",
+     "pr": 46046,
+     "hours_before": 0.9,
+     "title": "[bot] Update E2E AMIs (1408478123) (#46046)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "db103915279bdf13ebb5717ded65492f42ea7458",
+   "group": "revert",
+   "pr": 40597,
+   "time": 1757016728,
+   "title": "Revert \"CXP-2600 [agent] update wlm process entity logs\" (#40597)",
+   "files": 3,
+   "target": "039d2f225e249caca983f2f5a31ed10dd8dd06b7",
+   "same_files": [
+    {
+     "sha": "039d2f225e249caca983f2f5a31ed10dd8dd06b7",
+     "pr": 40523,
+     "hours_before": 2.4,
+     "title": "CXP-2600 [agent] update wlm process entity logs (#40523)"
+    },
+    {
+     "sha": "bb185f63651a410a50e814dcad8d9f825a2ed9e7",
+     "pr": 40364,
+     "hours_before": 19.1,
+     "title": "CPU Management Tag (#40364)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "c049a32a279f2a7fb9724dece4bc5c0cf1fce0ee",
+   "group": "revert",
+   "pr": 50671,
+   "time": 1778588557,
+   "title": "Revert \"[ACIX-1497] Improve otel docker images caching performance\" (#50671)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "dd2412ffd1a5131bd19b764db52dace78e6f3f25",
+     "pr": 50173,
+     "hours_before": 0.5,
+     "title": "[ACIX-1497] Improve otel docker images caching performance (#50173)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "bb8a789b936485812bb302ab41ca471f16ad4106",
+   "group": "revert",
+   "pr": 34261,
+   "time": 1740079246,
+   "title": "Revert \"[CWS] Change rules override policy\" (#34261)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "48c1c140b1000dd2ad1360601c49158aebd5d988",
+     "pr": null,
+     "hours_before": 2.1,
+     "title": "Merge #34048: [CWS] Change rules override policy"
+    },
+    {
+     "sha": "5727606ae2b9115dbaa76f2bc67f9dfcecc7ce74",
+     "pr": null,
+     "hours_before": 6.1,
+     "title": "Merge #34230: [CWS] Improve variables output in security-agent status"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "95c9d7bb7779b573aef01a739d91a63fc919b1e3",
+   "group": "revert",
+   "pr": 47518,
+   "time": 1772809998,
+   "title": "Revert \"fix(fleet): set DD_CONFD_PATH in experiment agent systemd unit\" (#47518)",
+   "files": 7,
+   "target": "0446cf015ddfaa9ec8cc6f6bf5da85159f0b7409",
+   "same_files": [
+    {
+     "sha": "0446cf015ddfaa9ec8cc6f6bf5da85159f0b7409",
+     "pr": 47402,
+     "hours_before": 3.6,
+     "title": "fix(fleet): set DD_CONFD_PATH in experiment agent systemd unit (#47402)"
+    },
+    {
+     "sha": "490b999ea90bf54fd0a5df750e8ddf4274a294c6",
+     "pr": 47149,
+     "hours_before": 4.5,
+     "title": "fix(fleet): preserve integrations during OCI experiment (DEB→OCI) (#47149)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "cc466279fc56cf0b0f90dbe71d3520077b3d02c6",
+   "group": "revert",
+   "pr": 55894,
+   "time": 1788537412,
+   "title": "Revert \"fix(e2e): pause e2e_init cancellation pending stackcleaner fix (#55831)\" (#55894)",
+   "files": 7,
+   "target": "5aeffc7bf5610ff40df747fcf8cbadc6687c7d1d",
+   "same_files": [
+    {
+     "sha": "5aeffc7bf5610ff40df747fcf8cbadc6687c7d1d",
+     "pr": 55831,
+     "hours_before": 19.2,
+     "title": "fix(e2e): pause e2e_init cancellation pending stackcleaner fix (#55831)"
+    },
+    {
+     "sha": "74eedd6e43e7e41136a58456ec8db680d38b1586",
+     "pr": 55820,
+     "hours_before": 23.3,
+     "title": "fix(e2e): make the e2e test framework tasks work from a Datadog workspace (#55820)"
+    },
+    {
+     "sha": "afb16a36a034edc230e804074dc326ec29e28111",
+     "pr": 55468,
+     "hours_before": 25.2,
+     "title": "chore: deprecate GitLab-related tasks (#55468)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "f372702243194421d9444bcee6144dd1349db460",
+   "group": "revert",
+   "pr": 37735,
+   "time": 1749239933,
+   "title": "Revert \"Adding a optional CI job to run nodetreemodel tests\" (#37735)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d8b09524f5c127f1600b2cc2dfd0401c23b9772f",
+     "pr": 37698,
+     "hours_before": 3.6,
+     "title": "Adding a optional CI job to run unit tests with nodetreemodel config implementation (#37698)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e0282c3a470dce0997939118d5527a8ba977b2c6",
+   "group": "revert",
+   "pr": 41540,
+   "time": 1759438431,
+   "title": "Revert \"Add coat metric about state of trace-agent\" (#41540)",
+   "files": 8,
+   "target": "26978c537159e6f8856dd1da9d0dd77ba2357e3a",
+   "same_files": [
+    {
+     "sha": "26978c537159e6f8856dd1da9d0dd77ba2357e3a",
+     "pr": 41530,
+     "hours_before": 2.6,
+     "title": "Add coat metric about state of trace-agent (#41530)"
+    },
+    {
+     "sha": "dcc3c5f7d6f1d45d1067c7e904ec825f9c9498a5",
+     "pr": 41318,
+     "hours_before": 5.7,
+     "title": "[CONTP-985] chore(python_checks): Migrate Python Check Filtering to WorkloadFilter Component (#41318)"
+    },
+    {
+     "sha": "e9e4d5164fe4a642a45376cbb705254e3bbcbefa",
+     "pr": 40853,
+     "hours_before": 5.9,
+     "title": "[RC] Allow usage of remote configuration in FED if explicitly enabled (#40853)"
+    },
+    {
+     "sha": "494f9399af4c18874a6ca95597f4020a803d04cc",
+     "pr": 41132,
+     "hours_before": 29.6,
+     "title": "[tls-certs] Add parser for X509 DER certificates (#41132)"
+    },
+    {
+     "sha": "2107c5cca52514161b8dd8a301ed07dee9fcc87a",
+     "pr": 38556,
+     "hours_before": 34.6,
+     "title": "[EBPF] kmt: refactor environment setup code (#38556)"
+    },
+    {
+     "sha": "bbccfcd5d394ecf628a0d3d1ef21772df725468d",
+     "pr": 41403,
+     "hours_before": 37.0,
+     "title": "Remove unneeded arguments from start function in agent run subcommand (#41403)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "9ca69c934b182a793cbeb522994932b082f967c8",
+   "group": "revert",
+   "pr": 61131,
+   "time": 1795469662,
+   "title": "Revert \"[forwarder] Name the endpoint and the silent domains when process-like responses time out\" (#61131)",
+   "files": 2,
+   "target": "1f455b23b6bd22019973518f527cc8e487ab56ca",
+   "same_files": [
+    {
+     "sha": "716756128d25e3384867a099c8a8d384f967c894",
+     "pr": 61119,
+     "hours_before": 5.2,
+     "title": "[forwarder] Return at once when a process-like payload has no transactions (#61119)"
+    },
+    {
+     "sha": "1f455b23b6bd22019973518f527cc8e487ab56ca",
+     "pr": 61011,
+     "hours_before": 8.1,
+     "title": "[forwarder] Name the endpoint and the silent domains when process-like responses time out (#61011)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "90047385d2a5ea9ec640150b98f663377c48505b",
+   "group": "revert",
+   "pr": 42500,
+   "time": 1761832881,
+   "title": "Revert \"Revert \"(fleet) enable remote_updates by default\"\" (#42500)",
+   "files": 28,
+   "target": "274934ec676cfe809c91657ac62d249293634df1",
+   "same_files": [
+    {
+     "sha": "583e2b966cac22426131008f509bc7a1e7c3b676",
+     "pr": 42478,
+     "hours_before": 2.7,
+     "title": "[USMON-1496] Fix PerCPU eBPF map dumping in system-probe (#42478)"
+    },
+    {
+     "sha": "fd8704c421be603f032c919be2da420516d72a09",
+     "pr": 42447,
+     "hours_before": 4.7,
+     "title": "Rename `infra_basic_additional_checks` to `allowed_additional_integrations` (#42447)"
+    },
+    {
+     "sha": "274934ec676cfe809c91657ac62d249293634df1",
+     "pr": 42495,
+     "hours_before": 5.2,
+     "title": "Revert \"(fleet) enable remote_updates by default\" (#42495)"
+    },
+    {
+     "sha": "a01d0223304f2e972cf23265404f67886fad4d42",
+     "pr": 42003,
+     "hours_before": 17.0,
+     "title": "[AGENTRUN-782] Set disk and network v2 checks to default for windows and linux (#42003)"
+    },
+    {
+     "sha": "5e499f43927724d59dd8f934d89dee0e6f9fafe4",
+     "pr": 41712,
+     "hours_before": 17.6,
+     "title": "[ecs] Split launch type from deployment mode (#41712)"
+    },
+    {
+     "sha": "71902d3d262e49610450d90463fbb2d3d86febf9",
+     "pr": 41253,
+     "hours_before": 17.7,
+     "title": "(fleet) enable remote_updates by default (#41253)"
+    },
+    {
+     "sha": "6cc54542c96bd88841a3d5fab84d554201cca3b8",
+     "pr": 42471,
+     "hours_before": 20.8,
+     "title": "[CSPM] fix ownership of security agent CLI subcommands (#42471)"
+    },
+    {
+     "sha": "48459e7e5a3aa7a3a889b09bee52ae16606805af",
+     "pr": 37390,
+     "hours_before": 21.8,
+     "title": "[CWS] allow changing the gRPC connection direction (#37390)"
+    },
+    {
+     "sha": "6174f527460585a0fe6493c17a6d3f4414537052",
+     "pr": 42333,
+     "hours_before": 28.7,
+     "title": "(fleet) add experiment e2e tests for config (#42333)"
+    },
+    {
+     "sha": "3365f1fe4f95a1185216fac19f85b9158582ad66",
+     "pr": 42392,
+     "hours_before": 46.3,
+     "title": "notable events comp initial commit (#42392)"
+    }
+   ],
+   "same_files_total": 10
+  },
+  {
+   "sha": "f1ba530f4f4ebfad9c45cee96120591c50eab5c2",
+   "group": "revert",
+   "pr": 56888,
+   "time": 1790270862,
+   "title": "Revert \"CONTINT-5573: Add kube_apiserver.storage_objects to kubeapi server check\" (#56888)",
+   "files": 9,
+   "target": "b57a70dcb273a8534c33b60defbc3f7df0b6080f",
+   "same_files": [
+    {
+     "sha": "b57a70dcb273a8534c33b60defbc3f7df0b6080f",
+     "pr": 56692,
+     "hours_before": 25.4,
+     "title": "CONTINT-5573: Add kube_apiserver.storage_objects to kubeapi server check (#56692)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "02d2f08eb69c4ffc1228a7be82632da585cddb31",
+   "group": "revert",
+   "pr": 55909,
+   "time": 1788622581,
+   "title": "Revert \"fix(data plane): ADP preflight ignores DD_SITE (APMSP-3994)\" (#55909)",
+   "files": 4,
+   "target": "4f136f4315a84bcb6e64f362e360a7d027050c97",
+   "same_files": [
+    {
+     "sha": "4f136f4315a84bcb6e64f362e360a7d027050c97",
+     "pr": 55886,
+     "hours_before": 20.1,
+     "title": "fix(data plane): ADP preflight ignores DD_SITE (APMSP-3994) (#55886)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9f2e8a4e15c9ba8e2ef6586160d46bd8d769fd2f",
+   "group": "revert",
+   "pr": 46519,
+   "time": 1771260325,
+   "title": "Revert \"Rename e2e test files to avoid implicit os build tag\" (#46519)",
+   "files": 4,
+   "target": "5f7a9b3dd9b5c66fec86dd3f0f3473ef30b58c39",
+   "same_files": [
+    {
+     "sha": "5f7a9b3dd9b5c66fec86dd3f0f3473ef30b58c39",
+     "pr": 46484,
+     "hours_before": 1.6,
+     "title": "Rename e2e test files to avoid implicit os build tag (#46484)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f6ffa8c13bd9e7b52b2caf2dfd59ab625a18dfe5",
+   "group": "revert",
+   "pr": 33660,
+   "time": 1738584277,
+   "title": "Revert \"Update last_stable to 7.62.0 (#33539)\" (#33660)",
+   "files": 1,
+   "target": "fb05305b0661ed34fcf9d2313526eb8eeb872987",
+   "same_files": [
+    {
+     "sha": "fb05305b0661ed34fcf9d2313526eb8eeb872987",
+     "pr": 33539,
+     "hours_before": 4.7,
+     "title": "Update last_stable to 7.62.0 (#33539)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "428a91ee4754803b24c040eeb0a1e1bb993c30db",
+   "group": "revert",
+   "pr": 35041,
+   "time": 1741770027,
+   "title": "Revert \"usm: tests: Skipping tests as it fails on main\" (#35041)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1004fc8cacc4a302cee934b31b501b6354e3763b",
+     "pr": 35019,
+     "hours_before": 2.0,
+     "title": "usm: fix test full monitor with tracer (#35019)"
+    },
+    {
+     "sha": "215097e8782523c0928fa6ef43b1aa3effadd0f1",
+     "pr": 35013,
+     "hours_before": 17.3,
+     "title": "usm: tests: Skipping tests as it fails on main (#35013)"
+    },
+    {
+     "sha": "7df95a62a6aabd760bee86cdee484f54e32b0f08",
+     "pr": 34959,
+     "hours_before": 20.6,
+     "title": "[USMON-1425] usm: Fix sketches object pool cleanup order (#34959)"
+    },
+    {
+     "sha": "7741bb43ab2e5b3af8ce774cfb7a1e55da9c2467",
+     "pr": 34929,
+     "hours_before": 43.0,
+     "title": "usm: tests: Enable postgres, redis, and nodejs in TestFullMonitorWithTracer (#34929)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "1949ffc1787358e02692ad47c0f519ad396af83d",
+   "group": "revert",
+   "pr": 53484,
+   "time": 1783679023,
+   "title": "Revert \"[automated] Update Go version to 1.26.5\" (#53484)",
+   "files": 12,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e896847e35417c51090b53238a277fdd9d3f2700",
+     "pr": 53345,
+     "hours_before": 0.1,
+     "title": "Make macOS test jobs manual on dev branches, mandatory in the merge queue (#53345)"
+    },
+    {
+     "sha": "8c7a122d37cb4a4bec75bdff349b47403d00678f",
+     "pr": 51675,
+     "hours_before": 6.4,
+     "title": "PAR: enforce rshell allowlists from signed task fields (#51675)"
+    },
+    {
+     "sha": "2e207e896216b174b7c4aebe151f467a671db43f",
+     "pr": 53433,
+     "hours_before": 12.5,
+     "title": "[automated] Update Go version to 1.26.5 (#53433)"
+    },
+    {
+     "sha": "0d2426be2ff2a222d5a87f186f05e65246b4fda2",
+     "pr": 53026,
+     "hours_before": 15.5,
+     "title": "[ABLD-476] Do rtloader tests with bazel. (#53026)"
+    },
+    {
+     "sha": "479875c7e3c6488e197e67006aae623cc37867a1",
+     "pr": 53434,
+     "hours_before": 16.1,
+     "title": "Temporarily disable Bazel's `--disk_cache` in CI (#53434)"
+    },
+    {
+     "sha": "46531bbf22f920363fbd496e3940b03e9b785047",
+     "pr": 53414,
+     "hours_before": 34.8,
+     "title": "Update Rust crate time to v0.3.53 (#53414)"
+    },
+    {
+     "sha": "89e5539203c0c6447752d4138294940bbd863133",
+     "pr": 52563,
+     "hours_before": 38.7,
+     "title": "cspm: add host benchmarks e2e tests (#52563)"
+    },
+    {
+     "sha": "9f10edd7e5ece9eb2bd3e7853f0e840754edd351",
+     "pr": 53379,
+     "hours_before": 41.1,
+     "title": "Bump datadog-agent buildimages (#53379)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "bffaa29bb01b85ef2be4fa32c0005f46dbf13eac",
+   "group": "revert",
+   "pr": 47806,
+   "time": 1773399776,
+   "title": "Revert \"Use bazel to build ebpf parts\" (#47806)",
+   "files": 17,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cc5bc3933e18f9a5cc5063f513ced29e15750678",
+     "pr": 47400,
+     "hours_before": 2.4,
+     "title": "Use bazel to build ebpf parts (#47400)"
+    },
+    {
+     "sha": "2aae4367f4d97495c8e1575f1c40a1d598cfe236",
+     "pr": 47606,
+     "hours_before": 35.7,
+     "title": "use mirrored versions of kmt docker images (#47606)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "8a5e662d8c58c592bbba0766f66d04cabef762cf",
+   "group": "revert",
+   "pr": 32027,
+   "time": 1733929812,
+   "title": "Revert \"When running in CI, scrub e2e tests output to avoid leaking keys\" (#32027)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "04e117d5975a185843812b0829788e1e5b06dc72",
+     "pr": 31615,
+     "hours_before": 24.0,
+     "title": "Post process e2e tests logs to make them more readable (#31615)"
+    },
+    {
+     "sha": "e476cb30619e6e9c0ee7afa3649c8b124874f54b",
+     "pr": 31902,
+     "hours_before": 24.0,
+     "title": "When running in CI, scrub e2e tests output to avoid leaking keys (#31902)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "85a1ca499a419b6becd89725b7639e0ac680e4c4",
+   "group": "revert",
+   "pr": 39640,
+   "time": 1754598849,
+   "title": "Revert \"Global Datadog() can only read/write config, not build it\" (#39640)",
+   "files": 30,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b8b777aa9798ecc3ffaf3e501c4b1e896ebda094",
+     "pr": 39474,
+     "hours_before": 3.5,
+     "title": "Fetch Host CCRID for Azure, add to v5 Metadata Payload (#39474)"
+    },
+    {
+     "sha": "3fc02102f15fc9f9e2535b6011ea711f8e85ad32",
+     "pr": 39395,
+     "hours_before": 4.0,
+     "title": "Global Datadog() can only read/write config, not build it (#39395)"
+    },
+    {
+     "sha": "9cabcccacce0a97ea64ee6f5f5b0bc15c05d9435",
+     "pr": 39406,
+     "hours_before": 9.4,
+     "title": "Migrate secrets comp to new layout (#39406)"
+    },
+    {
+     "sha": "fb3a190a10b71b4cf31a913ae0dc439efce91987",
+     "pr": 39597,
+     "hours_before": 9.6,
+     "title": "Renaming 'pro' to 'full' for 'infrastructure_mode' (#39597)"
+    },
+    {
+     "sha": "cf5e31eb374793d18339d7d17459139ea3773a6d",
+     "pr": 38809,
+     "hours_before": 12.5,
+     "title": "[SBOM] Allow setting additional folders to scan (#38809)"
+    },
+    {
+     "sha": "ef8f6855e78beb6606b4e755ac1721642088d286",
+     "pr": 39575,
+     "hours_before": 18.2,
+     "title": "dyninst/module: plumb configuration for the DiskCache (#39575)"
+    },
+    {
+     "sha": "21fffed5bc1e7ddfa86849df5dadecec8e7a91d3",
+     "pr": 38593,
+     "hours_before": 20.0,
+     "title": "[EBPF] Split GPU core-check and GPU Probe (#38593)"
+    },
+    {
+     "sha": "d07dfbec8455969731f849e3d55c967ae970e60c",
+     "pr": 39404,
+     "hours_before": 27.7,
+     "title": "[AGENTRUN-602] Update CLCRunnerClient/DCAClient/RemoteTagger to support cross-node TLS verification (#39404)"
+    },
+    {
+     "sha": "a127fc588410d33ce3db2af8a9117b6ecd3d81f5",
+     "pr": 39548,
+     "hours_before": 30.0,
+     "title": "Add 'infrastructure_mode' setting to the Agent (#39548)"
+    },
+    {
+     "sha": "3368711a6c65eafad56b54401c206031c9806cb0",
+     "pr": 38481,
+     "hours_before": 36.0,
+     "title": "[CWS] cgroup / containers rework (#38481)"
+    }
+   ],
+   "same_files_total": 10
+  },
+  {
+   "sha": "5742833c52a291c9da842b1d67e7e587a63f9892",
+   "group": "revert",
+   "pr": null,
+   "time": 1762270434,
+   "title": "Revert \"Create macOS `$TMPDIR` below `$RUNNER_TEMP_PROJECT_DIR` (#426… (#42693)44)\"",
+   "files": 1,
+   "target": "9fc50efd8945b2369cad723813dd3a134b6f88cb",
+   "same_files": [
+    {
+     "sha": "9fc50efd8945b2369cad723813dd3a134b6f88cb",
+     "pr": 42644,
+     "hours_before": 2.3,
+     "title": "Create macOS `$TMPDIR` below `$RUNNER_TEMP_PROJECT_DIR` (#42644)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a7803a057c15c16b9ff0305d24ca3cf25502af86",
+   "group": "revert",
+   "pr": 49100,
+   "time": 1775734357,
+   "title": "Revert \"fix(trace): prevent empty dd_agent_bin from overwriting platform default\" (#49100)",
+   "files": 3,
+   "target": "f994b6a764300292b3bc2ad22d83166885268255",
+   "same_files": [
+    {
+     "sha": "f994b6a764300292b3bc2ad22d83166885268255",
+     "pr": 49022,
+     "hours_before": 2.6,
+     "title": "fix(trace): prevent empty dd_agent_bin from overwriting platform default (#49022)"
+    },
+    {
+     "sha": "b690843014ea237e8b8a38bbf4640f62b78b3a2d",
+     "pr": 48873,
+     "hours_before": 39.4,
+     "title": "[auto-jira][AGENTCFG-211] Fix trace-agent test to not use the Datadog() global (#48873)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "2d5820cd7016962021ee7da1fea495e56b853b97",
+   "group": "revert",
+   "pr": 33294,
+   "time": 1737627558,
+   "title": "Revert \"[ebpf-manager] Upgrade to 0.7.8\" (#33294)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cd260c8e4a4399518a9be4dad83c46e1d867c1f6",
+     "pr": 33280,
+     "hours_before": 7.8,
+     "title": "[ebpf-manager] Upgrade to 0.7.8 (#33280)"
+    },
+    {
+     "sha": "a861005d6906dcc3e344176817cc514465a9129f",
+     "pr": 33002,
+     "hours_before": 46.8,
+     "title": "fix(dependabot): Remove ignored dependency we should not ignore anymore (#33002)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "73b648669fbd81754bf0e296fc826988e7581dbe",
+   "group": "revert",
+   "pr": 54222,
+   "time": 1785396915,
+   "title": "Revert \"gohai: fall back to node IP for containerized agents without host networking\" (#54222)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "91e11345e8393ed66b99f4226fb14bedf7b1148d",
+     "pr": 54197,
+     "hours_before": 16.2,
+     "title": "gohai: fall back to node IP for containerized agents without host networking (#54197)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "fc889949ffc302eae896fe741838788c3ff4c267",
+   "group": "revert",
+   "pr": 40617,
+   "time": 1757067009,
+   "title": "Revert \"[CXP-2599] Enable WLM for process collection by default on linux (#40403)\" (#40617)",
+   "files": 14,
+   "target": "31aa5ddb1d82a4f0136d0d3207afea557055d6a0",
+   "same_files": [
+    {
+     "sha": "31aa5ddb1d82a4f0136d0d3207afea557055d6a0",
+     "pr": 40403,
+     "hours_before": 8.2,
+     "title": "[CXP-2599] Enable WLM for process collection by default on linux (#40403)"
+    },
+    {
+     "sha": "fd2b24d0b81874a8f7b8956d18009dcbaf6e57d6",
+     "pr": 39417,
+     "hours_before": 20.1,
+     "title": "discovery: remove old discovery check (#39417)"
+    },
+    {
+     "sha": "43f4ec16905cc4959a8f4720c62fa87930df0cf9",
+     "pr": 40429,
+     "hours_before": 43.4,
+     "title": "process: service: make service heartbeats do partial updates (#40429)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "a6464a43fdf9ece2de9be60e1ecf7641b72885e1",
+   "group": "revert",
+   "pr": 53274,
+   "time": 1783365434,
+   "title": "Revert \"fix(tests): build TestConfigHostname helper binary once\" (#53274)",
+   "files": 4,
+   "target": "981cae6c4428803aac72d5a93c473e4c8a9217b3",
+   "same_files": [
+    {
+     "sha": "981cae6c4428803aac72d5a93c473e4c8a9217b3",
+     "pr": 53200,
+     "hours_before": 5.9,
+     "title": "fix(tests): build TestConfigHostname helper binary once (#53200)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9bfd48afb602b4490b5751970509f76c3c60a5ae",
+   "group": "revert",
+   "pr": 40152,
+   "time": 1755872954,
+   "title": "Revert \"[incident-42248] Change git strategy to clone to some jobs\" (#40152)",
+   "files": 3,
+   "target": "c67f2cb5912abd280d85a3cda2c799421b2d138b",
+   "same_files": [
+    {
+     "sha": "c67f2cb5912abd280d85a3cda2c799421b2d138b",
+     "pr": 40150,
+     "hours_before": 0.5,
+     "title": "[incident-42248] Change git strategy to clone to some jobs (#40150)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "56724a6be4f41d6b7e7e24a2c1910de23ad074be",
+   "group": "revert",
+   "pr": 42304,
+   "time": 1761297358,
+   "title": "Revert \"[CWS] SECL variables refactoring\" (#42304)",
+   "files": 24,
+   "target": "0698bd098bb61316103f1192c8856057d1774653",
+   "same_files": [
+    {
+     "sha": "0698bd098bb61316103f1192c8856057d1774653",
+     "pr": 41893,
+     "hours_before": 17.7,
+     "title": "[CWS] SECL variables refactoring (#41893)"
+    },
+    {
+     "sha": "a13a905d1148c685390d473bdd07f9979ba14cc6",
+     "pr": 41742,
+     "hours_before": 19.6,
+     "title": "Notify tracer metadata memfd creation via eBPF (#41742)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "bf7e9dbf76b859ab4af30c592614ffe0ef9ce98c",
+   "group": "revert",
+   "pr": 34412,
+   "time": 1740488405,
+   "title": "Revert \"Revert \"(fleet) bundle the installer in the agent\"\" (#34412)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7c65a46e71be7ad4b684bc65294767b25419dc10",
+     "pr": 34410,
+     "hours_before": 0.6,
+     "title": "Revert \"(fleet) bundle the installer in the agent\" (#34410)"
+    },
+    {
+     "sha": "e6a5cbe9a5db5452703ce90957d8f338820771af",
+     "pr": 34326,
+     "hours_before": 2.5,
+     "title": "(fleet) bundle the installer in the agent (#34326)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "cff6d80981f806ebdb83bf1d6a545d8905388897",
+   "group": "revert",
+   "pr": 41547,
+   "time": 1759474896,
+   "title": "Revert \"Revert \"Add coat metric about state of trace-agent\"\" (#41547)",
+   "files": 8,
+   "target": "26978c537159e6f8856dd1da9d0dd77ba2357e3a",
+   "same_files": [
+    {
+     "sha": "fd18b1fe45f822387a6db70c6c893d2fc8a535ab",
+     "pr": 34085,
+     "hours_before": 2.5,
+     "title": "[AGENTRUN-41] Trace-agent loader for socket-activation (#34085)"
+    },
+    {
+     "sha": "e0282c3a470dce0997939118d5527a8ba977b2c6",
+     "pr": 41540,
+     "hours_before": 10.1,
+     "title": "Revert \"Add coat metric about state of trace-agent\" (#41540)"
+    },
+    {
+     "sha": "26978c537159e6f8856dd1da9d0dd77ba2357e3a",
+     "pr": 41530,
+     "hours_before": 12.7,
+     "title": "Add coat metric about state of trace-agent (#41530)"
+    },
+    {
+     "sha": "dcc3c5f7d6f1d45d1067c7e904ec825f9c9498a5",
+     "pr": 41318,
+     "hours_before": 15.9,
+     "title": "[CONTP-985] chore(python_checks): Migrate Python Check Filtering to WorkloadFilter Component (#41318)"
+    },
+    {
+     "sha": "e9e4d5164fe4a642a45376cbb705254e3bbcbefa",
+     "pr": 40853,
+     "hours_before": 16.1,
+     "title": "[RC] Allow usage of remote configuration in FED if explicitly enabled (#40853)"
+    },
+    {
+     "sha": "494f9399af4c18874a6ca95597f4020a803d04cc",
+     "pr": 41132,
+     "hours_before": 39.7,
+     "title": "[tls-certs] Add parser for X509 DER certificates (#41132)"
+    },
+    {
+     "sha": "2107c5cca52514161b8dd8a301ed07dee9fcc87a",
+     "pr": 38556,
+     "hours_before": 44.7,
+     "title": "[EBPF] kmt: refactor environment setup code (#38556)"
+    },
+    {
+     "sha": "bbccfcd5d394ecf628a0d3d1ef21772df725468d",
+     "pr": 41403,
+     "hours_before": 47.1,
+     "title": "Remove unneeded arguments from start function in agent run subcommand (#41403)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "35aea7d439d4cdbfbe85f6f877c80fcf15a098f1",
+   "group": "revert",
+   "pr": 41265,
+   "time": 1758801423,
+   "title": "Revert \"Re-enable OCB build test (#41043)\" (#41265)",
+   "files": 1,
+   "target": "309fac3b6dc8913d15a903151e6166a177992c9f",
+   "same_files": [
+    {
+     "sha": "309fac3b6dc8913d15a903151e6166a177992c9f",
+     "pr": 41043,
+     "hours_before": 2.3,
+     "title": "Re-enable OCB build test (#41043)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "825c6b21150da8ad3ec58acbec805ff8057f44c7",
+   "group": "revert",
+   "pr": 48335,
+   "time": 1774434130,
+   "title": "Revert \"Use nodetreemodel by default, instead of viper\" (#48335)",
+   "files": 2,
+   "target": "70db7a27ba42b943ddc8f9950b0cf030457e8e4f",
+   "same_files": [
+    {
+     "sha": "70db7a27ba42b943ddc8f9950b0cf030457e8e4f",
+     "pr": 48242,
+     "hours_before": 10.7,
+     "title": "Use nodetreemodel by default, instead of viper (#48242)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "cdf0a0aafab8ef0b1e74f33c5346241ffcd0765c",
+   "group": "revert",
+   "pr": 32492,
+   "time": 1734994412,
+   "title": "Revert \"[AMLII-2183] Logs From Integrations Rotation E2E Test and Yam… (#32492)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5bd602d21849fb0e17bb3fb6c545c3e40a977dd9",
+     "pr": 31812,
+     "hours_before": 5.3,
+     "title": "[AMLII-2183] Logs From Integrations Rotation E2E Test and Yaml Template (#31812)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "aa9740ea1feeca741f74cb641680623e9fa7bc84",
+   "group": "revert",
+   "pr": 54109,
+   "time": 1784924205,
+   "title": "Revert \"[ACTP] add dd-procmgr support private action runner executor mode\" (#54109)",
+   "files": 16,
+   "target": "b054eb10feaff106bf430f743d66a8ac14fdeba5",
+   "same_files": [
+    {
+     "sha": "b054eb10feaff106bf430f743d66a8ac14fdeba5",
+     "pr": 54038,
+     "hours_before": 6.7,
+     "title": "[ACTP] add dd-procmgr support private action runner executor mode (#54038)"
+    },
+    {
+     "sha": "a742b0f587a5404d789ee88dc2c9733abbe19137",
+     "pr": 53958,
+     "hours_before": 19.1,
+     "title": "Windows: preserve DDAGENTUSER_KEEP_RIGHTS across Fleet Automation upgrades (#53958)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "33ba7295520612e8d750c9b5a943675b985b99d6",
+   "group": "revert",
+   "pr": 44627,
+   "time": 1766755503,
+   "title": "Revert \"Handle invalid file data like how viper does with GetViperCombine\" (#44627)",
+   "files": 5,
+   "target": "00c32683d2b536cc428df16f0cb8f475122a204d",
+   "same_files": [
+    {
+     "sha": "00c32683d2b536cc428df16f0cb8f475122a204d",
+     "pr": 44605,
+     "hours_before": 43.6,
+     "title": "Handle invalid file data like how viper does with GetViperCombine (#44605)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b2cdb777d905f5f99589f2709f2545b974231012",
+   "group": "revert",
+   "pr": 35284,
+   "time": 1742419012,
+   "title": "Revert \"Update last_stable to 7.64.0\" (#35284)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ab06d6e110b3fb85a1563f5c110ba587955e8bbb",
+     "pr": 35252,
+     "hours_before": 0.5,
+     "title": "Update Windows Agent with ddprocmon 1.2.0 (#35252)"
+    },
+    {
+     "sha": "cec1b57a3dc9b8f4839869f893311cfb65c72fe9",
+     "pr": 35279,
+     "hours_before": 1.1,
+     "title": "Update last_stable to 7.64.0 (#35279)"
+    },
+    {
+     "sha": "cb3300f02dc0b0ef6031221f2c376d6c7e7b0ad3",
+     "pr": 34951,
+     "hours_before": 8.1,
+     "title": "chore(deps): update omnibus-ruby digest to 9563081 (#34951)"
+    },
+    {
+     "sha": "51f676baa26550d12be003c8635f5df36ce05161",
+     "pr": 35068,
+     "hours_before": 47.9,
+     "title": "Remove apm-inject driver from nightly builds (#35068)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "764874efe1600a92de13600bc481fde9df9082e8",
+   "group": "revert",
+   "pr": 47083,
+   "time": 1772241280,
+   "title": "Revert \"Extend progressive cache to `bazel`-managed Go and `pip` (#47007)\" (#47083)",
+   "files": 3,
+   "target": "16eda265b5adc7af5a0bd42c5c29f7fa0f43f455",
+   "same_files": [
+    {
+     "sha": "16eda265b5adc7af5a0bd42c5c29f7fa0f43f455",
+     "pr": 47007,
+     "hours_before": 6.5,
+     "title": "Extend progressive cache to `bazel`-managed Go and `pip` (#47007)"
+    },
+    {
+     "sha": "83d44cb10dd5f1d8be1f0ffc61a92ca56e7bc3c4",
+     "pr": 47034,
+     "hours_before": 10.9,
+     "title": "Drop generated `user.bazelrc` in `tools/bazel` (#47034)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "be49504db29bfe2394bea3555b48112277d4062a",
+   "group": "revert",
+   "pr": 54180,
+   "time": 1785310265,
+   "title": "Revert \"fix(gpu): disable deprecated eBPF probes by default\" (#54180)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ddec1476b35a6ba47de5de979c6a25e02c7bf189",
+     "pr": 54053,
+     "hours_before": 15.7,
+     "title": "fix(gpu): disable deprecated eBPF probes by default (#54053)"
+    },
+    {
+     "sha": "a247052f2322bbbfaace56dea38042bdc3af2e2c",
+     "pr": 54044,
+     "hours_before": 42.6,
+     "title": "Allow generating Go const from the schema (#54044)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "b419e639c8e81ac34aee5bda87381d8225af4872",
+   "group": "revert",
+   "pr": 47854,
+   "time": 1773597139,
+   "title": "Revert \"chore(deps): update docker.io/library/alpine docker tag to v3.23.3\" (#47854)",
+   "files": 1,
+   "target": "eb1a13db0a9587e5cd55ab0a833f210177512474",
+   "same_files": [
+    {
+     "sha": "da2e6a03771f9beffa38b9b6140b11a631613513",
+     "pr": 47847,
+     "hours_before": 31.0,
+     "title": "chore(deps): update docker.io/library/golang docker tag to v1.26.1 (#47847)"
+    },
+    {
+     "sha": "eb1a13db0a9587e5cd55ab0a833f210177512474",
+     "pr": 47840,
+     "hours_before": 31.4,
+     "title": "chore(deps): update docker.io/library/alpine docker tag to v3.23.3 (#47840)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "5e271ae56cde50f830ab72f498a0b40630737ded",
+   "group": "revert",
+   "pr": 46933,
+   "time": 1772043412,
+   "title": "Revert \"Fix template error\" (#46933)",
+   "files": 2,
+   "target": "10b883c93d009cb31169792a7b7da3a1709e009a",
+   "same_files": [
+    {
+     "sha": "10b883c93d009cb31169792a7b7da3a1709e009a",
+     "pr": 46850,
+     "hours_before": 2.7,
+     "title": "Fix template error (#46850)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f803a52458da24266aa502d72d27dfdafdef6fcf",
+   "group": "revert",
+   "pr": 32365,
+   "time": 1734554322,
+   "title": "Revert \"bump github.com/DataDog/go-sqllexer to v0.0.18\" (#32365)",
+   "files": 18,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "86c077224161ff41e04f438e7ddb0cc9152af0a1",
+     "pr": 32315,
+     "hours_before": 2.1,
+     "title": "bump github.com/DataDog/go-sqllexer to v0.0.18 (#32315)"
+    },
+    {
+     "sha": "c29edf5b7aaad704dd85a89e72f42efee9e7556d",
+     "pr": 32295,
+     "hours_before": 2.8,
+     "title": "feat(apm): implement external data resolution (#32295)"
+    },
+    {
+     "sha": "469bd66d6ad9bbb0b11af7b487d6f86c991782b6",
+     "pr": 32311,
+     "hours_before": 11.6,
+     "title": "[ASCII-2621] Update Scrubber package (#32311)"
+    },
+    {
+     "sha": "593c137a1db537f340ffb990c7d30386d7bec289",
+     "pr": 32288,
+     "hours_before": 29.2,
+     "title": "[test-infra-definitions][automated] Bump test-infra-definitions to 4b4112f5f64d18c33cc15eb1bc8eccb603b71a93 (#32288)"
+    },
+    {
+     "sha": "9c7198c00df845570cb75a5238fe19d443cdae00",
+     "pr": 31836,
+     "hours_before": 33.4,
+     "title": "feat(tagger): implement remote OriginInfo resolution (#31836)"
+    },
+    {
+     "sha": "fb6bdd392ef5ac747c00e5a61404f2a6e8d777ef",
+     "pr": 32184,
+     "hours_before": 35.2,
+     "title": "pkg/sbom: force disable the license file analyzer (#32184)"
+    },
+    {
+     "sha": "898efd46fa0034654361c3ed860826bcfde1fcbd",
+     "pr": 32007,
+     "hours_before": 47.6,
+     "title": "bump github.com/hectane/go-acl (#32007)"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "b245d2da14f6ece8f9c5db8de8a57ffa13ea4890",
+   "group": "revert",
+   "pr": 53703,
+   "time": 1784195892,
+   "title": "Revert \"APM: Enable convert-traces feature by default\" (#53703)",
+   "files": 35,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "20b8be2c5d98383102c01df97e6a535206e11fd6",
+     "pr": 53643,
+     "hours_before": 12.0,
+     "title": "[go migration] Switch comp/... to dd_agent_go_test (#53643)"
+    },
+    {
+     "sha": "282c2e685eab239b5dee2b6e5027cd087ad7d413",
+     "pr": 53339,
+     "hours_before": 15.0,
+     "title": "APM: Enable convert-traces feature by default (#53339)"
+    },
+    {
+     "sha": "b464cb5c39f20ac84cfb60b8c32aedfe0f1a431e",
+     "pr": 53687,
+     "hours_before": 15.7,
+     "title": "APM: Trace-Agent crash fixes (#53687)"
+    },
+    {
+     "sha": "42dc63b1b61cf9dbe89f3112825931feac596830",
+     "pr": 53599,
+     "hours_before": 44.3,
+     "title": "[apm/e2e] Filter fakeintake payloads by service in APM trace assertions (#53599)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "8add1e009ce760dee03d589e88899a9459839860",
+   "group": "revert",
+   "pr": 36413,
+   "time": 1745426735,
+   "title": "Revert \"[CONTP-698] fix bug in EntityID.Empty method (#35793)\" (#36413)",
+   "files": 9,
+   "target": "609c2de46a6338c745b07ca9c8bcd4beca00bbfb",
+   "same_files": [
+    {
+     "sha": "609c2de46a6338c745b07ca9c8bcd4beca00bbfb",
+     "pr": 35793,
+     "hours_before": 4.4,
+     "title": "[CONTP-698] fix bug in EntityID.Empty method (#35793)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "57de7ae35685d564a6c8a8318a529dc00ead4d37",
+   "group": "revert",
+   "pr": 38632,
+   "time": 1752085387,
+   "title": "Revert \"Set timezone of test to fix serialization\" (#38632)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "217bf68fa8baa0014ac715463ba0b8852b1de513",
+     "pr": 38560,
+     "hours_before": 25.3,
+     "title": "Set timezone of test to fix serialization (#38560)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "918f42875725fd67446666ac06e3c72973a73d3a",
+   "group": "revert",
+   "pr": 36146,
+   "time": 1744710116,
+   "title": "Revert \"[AGTMETRICS-16]API Key refresh for metric endpoints\" (#36146)",
+   "files": 21,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "706cbec82714a3b95c37e663a05687b6870b43b9",
+     "pr": 36024,
+     "hours_before": 0.3,
+     "title": "[AGENTRUN-214] Add `pkg/template` containing patched code from Go stdlib (#36024)"
+    },
+    {
+     "sha": "aaa32cc91528dc36041e5ac02a404d1a16aa5b45",
+     "pr": 35646,
+     "hours_before": 15.0,
+     "title": "[AGTMETRICS-16]API Key refresh for metric endpoints (#35646)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "0b7dd741f3488e23302c457fb1576b9ddee3add3",
+   "group": "revert",
+   "pr": 34468,
+   "time": 1740573387,
+   "title": "Revert \"use `github.com/mattn/go-sqlite3` instead of modernc for trivy\" (#34468)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "affd2a9911516e4e5c0ee6d65487108241bfa02e",
+     "pr": 34433,
+     "hours_before": 14.2,
+     "title": "Bump go-sqllexer to v0.1.1 (#34433)"
+    },
+    {
+     "sha": "2102a8e6c0ea9f6e00d92fe010e56f8f3cd754dd",
+     "pr": 34395,
+     "hours_before": 17.9,
+     "title": "[OTAGENT-203] make comp/otelcol/status a module (#34395)"
+    },
+    {
+     "sha": "153cd143979ee9acb303aa22608e636442089005",
+     "pr": 34368,
+     "hours_before": 23.5,
+     "title": "[automated] Update golang.org/x/... dependencies (#34368)"
+    },
+    {
+     "sha": "565c054734e9cc1f2ca02939feb6d99cf96047f4",
+     "pr": 34363,
+     "hours_before": 25.1,
+     "title": "use `github.com/mattn/go-sqlite3` instead of modernc for trivy (#34363)"
+    },
+    {
+     "sha": "e3f7cade9bcec8d5cf32910b6ed8856eb0b68156",
+     "pr": 34364,
+     "hours_before": 42.7,
+     "title": "revert #34271 (#34364)"
+    },
+    {
+     "sha": "6a6f052e05444c4459efc6ebb5b07e224838d1db",
+     "pr": 34324,
+     "hours_before": 42.9,
+     "title": "bump trivy version to reduce dependencies (#34324)"
+    },
+    {
+     "sha": "b07a03f0bf03688c72c9fb4cb8b6d21c00653173",
+     "pr": 34358,
+     "hours_before": 45.4,
+     "title": "[podman] Change sqlite backend (#34358)"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "727204d7d1cde9bd9aa4188a74c18ad731bbf321",
+   "group": "revert",
+   "pr": 58379,
+   "time": 1792414590,
+   "title": "Revert \"feat(private-action-runner): Route authored scripts across bundles\" (#58379)",
+   "files": 8,
+   "target": "e03148a0147f0450ec3a818e5e2ee57cd81582ce",
+   "same_files": [
+    {
+     "sha": "e03148a0147f0450ec3a818e5e2ee57cd81582ce",
+     "pr": 58263,
+     "hours_before": 3.7,
+     "title": "feat(private-action-runner): Route authored scripts across bundles (#58263)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "43be705c1c704f4bde9a5741e6678c2fa61b42e4",
+   "group": "revert",
+   "pr": 33829,
+   "time": 1738944716,
+   "title": "Revert \"feat(notification): Display the pipeline duration in the message (#33811)\" (#33829)",
+   "files": 2,
+   "target": "16bfa4fdf67f4c67a45582c254d1bef347dd1757",
+   "same_files": [
+    {
+     "sha": "16bfa4fdf67f4c67a45582c254d1bef347dd1757",
+     "pr": 33811,
+     "hours_before": 2.5,
+     "title": "feat(notification): Display the pipeline duration in the message (#33811)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "6bb724cac087aeec049ad5cd922a7f27bc6d42fb",
+   "group": "revert",
+   "pr": 32629,
+   "time": 1735905722,
+   "title": "Revert \"Add `apm_config.obfuscation.cache.max_size` to set the maximum size of obfuscation query cache\" (#32629)",
+   "files": 11,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cf041df845d4a39ccf1fca09acc89d11aa7c7e3f",
+     "pr": 32360,
+     "hours_before": 21.2,
+     "title": "[ASCII-2642] Rename package optional to option (#32360)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e4d5262e68a1d3a24821ed96b66b2a820b9033b4",
+   "group": "revert",
+   "pr": 43765,
+   "time": 1764761582,
+   "title": "[github] revert backport flow (#43765)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c9d5d769c4819add5b97692fd6a88061c44083e0",
+     "pr": 43721,
+     "hours_before": 20.1,
+     "title": "[github] checkout repo before installing dda (#43721)"
+    },
+    {
+     "sha": "dbbbc43dcc6a3049db73753658b5e4083d1c5c15",
+     "pr": 43399,
+     "hours_before": 23.9,
+     "title": "Sign backported commits (#43399)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "6d0ce2d61353b6fca280b60e157c06642515fc9c",
+   "group": "revert",
+   "pr": 32320,
+   "time": 1734513192,
+   "title": "Revert \"[ASCII-2587] Migrating TraceAgent to use IPC cert\" (#32320)",
+   "files": 13,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1c2598522c37ad6b0dc338331c8b02d3e48c1cf1",
+     "pr": 31847,
+     "hours_before": 10.2,
+     "title": "[ASCII-2587] Migrating TraceAgent to use IPC cert (#31847)"
+    },
+    {
+     "sha": "f9698b996a20fabee3532e54a4b2e8cfb3efced4",
+     "pr": 32174,
+     "hours_before": 39.2,
+     "title": "[ASCII-2613] Move SetupCoreDump to pkg/util/coredump to remove deps from trace-agent (#32174)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "6554a044e4f2839dd76614b5570cbe68c665cf64",
+   "group": "revert",
+   "pr": 57144,
+   "time": 1790746257,
+   "title": "Revert \"[CONS-8547] Fix the logs’ `service` when it comes from `kubernetesResourcesAnnotationsAsTags`\" (#57144)",
+   "files": 7,
+   "target": "e2058fb0a3690421a4c6f7e27725e5beba979377",
+   "same_files": [
+    {
+     "sha": "e2058fb0a3690421a4c6f7e27725e5beba979377",
+     "pr": 56519,
+     "hours_before": 8.3,
+     "title": "[CONS-8547] Fix the logs’ `service` when it comes from `kubernetesResourcesAnnotationsAsTags` (#56519)"
+    },
+    {
+     "sha": "4433f597621b519067184e8cbb7d00644ef324ad",
+     "pr": 56885,
+     "hours_before": 13.7,
+     "title": "[CONTP-2121] Fix flaky `TestDDI` E2E test (#56885)"
+    },
+    {
+     "sha": "c89e6f46236d7cd99de67443564bdf944f008468",
+     "pr": 56612,
+     "hours_before": 35.0,
+     "title": "[CONTINT-5442] Entity tags on contlcycle messages (#56612)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "96d5bd9f51323bf96717cf156e424599dbcf372e",
+   "group": "revert",
+   "pr": 50634,
+   "time": 1778569021,
+   "title": "Revert \"[config] Enable kubernetes metadata streaming by default\" (#50634)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a82e01ca31a6a501b1b752def4dde7b9e34c341d",
+     "pr": 47293,
+     "hours_before": 11.6,
+     "title": "[CONTP-1651] feat: add NCCL collective communication check (#47293)"
+    },
+    {
+     "sha": "3c0a84e8522ca35ab3ff8170b11f8e6a792f7028",
+     "pr": 50563,
+     "hours_before": 12.1,
+     "title": "NCM Component (#50563)"
+    },
+    {
+     "sha": "1d76516f48d69afca5a8ff30227d6f9f0dcc5a2e",
+     "pr": 50444,
+     "hours_before": 14.0,
+     "title": "AGTMETRICS-511 Sampled shadow for metrics series (#50444)"
+    },
+    {
+     "sha": "fd563722dfed0cceaf0313688e6aabb4e4d3a36b",
+     "pr": 50577,
+     "hours_before": 14.1,
+     "title": "[config] Enable kubernetes metadata streaming by default (#50577)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "dd8286ece2d9dc5743ad8c5af2270ee0fbf8b754",
+   "group": "revert",
+   "pr": 43628,
+   "time": 1764339032,
+   "title": "Revert \"Add bazel-built Python to Omnibus build\" (#43628)",
+   "files": 5,
+   "target": "71da3824baad2ac0439aaaa5a7cb198e959dc697",
+   "same_files": [
+    {
+     "sha": "71da3824baad2ac0439aaaa5a7cb198e959dc697",
+     "pr": 43340,
+     "hours_before": 2.3,
+     "title": "Add bazel-built Python to Omnibus build (#43340)"
+    },
+    {
+     "sha": "cbfd0436f57751b0e4b172fabf6b5cd87a968d51",
+     "pr": 42930,
+     "hours_before": 26.2,
+     "title": "Make bazel openssl build work in omnibus (#42930)"
+    },
+    {
+     "sha": "fc3769f314dd3b15a97d212c7c3468ff27091b76",
+     "pr": 43514,
+     "hours_before": 46.8,
+     "title": "Drop ad-hoc installation of vc redist 14 (#43514)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "a5fe2d116930ff52fae54e704ca1aa99c269b9f6",
+   "group": "revert",
+   "pr": 36286,
+   "time": 1744996648,
+   "title": "Revert \"Revert \"Backport OpenSSL update (#35875)\" (#36174)\" (#36286)",
+   "files": 2,
+   "target": "38b7a19ac090aff100586b99476bfca77dd457a7",
+   "same_files": [
+    {
+     "sha": "38b7a19ac090aff100586b99476bfca77dd457a7",
+     "pr": 36174,
+     "hours_before": 30.3,
+     "title": "Revert \"Backport OpenSSL update (#35875)\" (#36174)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2c9a37d7e7ba3c6e1fd28689fa7b5b2b97e5f615",
+   "group": "revert",
+   "pr": 35867,
+   "time": 1744037444,
+   "title": "Revert \"eBPF: strip the LBB* symbols from eBPF object files\" (#35867)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d0e875ad17d34cf9a050a97e3a38cbde3ff02e62",
+     "pr": 35837,
+     "hours_before": 3.4,
+     "title": "eBPF: strip the LBB* symbols from eBPF object files (#35837)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d95d5c8119551a942b64546dcf0a466b4caccbe6",
+   "group": "revert",
+   "pr": 43715,
+   "time": 1764669887,
+   "title": "Revert \"[gitlab] move install tools after deps fetching from cache\" (#43715)",
+   "files": 3,
+   "target": "c7023ae63198aec4246e2bf38f2d6db28916de5c",
+   "same_files": [
+    {
+     "sha": "c7023ae63198aec4246e2bf38f2d6db28916de5c",
+     "pr": 43686,
+     "hours_before": 0.5,
+     "title": "[gitlab] move install tools after deps fetching from cache (#43686)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "27fba771d837cdbe02825a65a2f9d1fa72d3b189",
+   "group": "revert",
+   "pr": 42420,
+   "time": 1761664667,
+   "title": "Revert \"chore(deps): update integrations-core digest to 50684a4\" (#42420)",
+   "files": 1,
+   "target": "eddc1e2c8dfa56dd0e6200708299120d0e7bb1ab",
+   "same_files": [
+    {
+     "sha": "eddc1e2c8dfa56dd0e6200708299120d0e7bb1ab",
+     "pr": 42213,
+     "hours_before": 22.5,
+     "title": "chore(deps): update integrations-core digest to 50684a4 (#42213)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2d29dddaa5c461bdf50900ee1c7cfe431eb6ea85",
+   "group": "revert",
+   "pr": 47991,
+   "time": 1773847133,
+   "title": "Revert \"[AGENTRUN-1079] Update install-tools to install in parallel\" (#47991)",
+   "files": 1,
+   "target": "7459adb8392c6bf08334f03d5412c208ef377573",
+   "same_files": [
+    {
+     "sha": "7459adb8392c6bf08334f03d5412c208ef377573",
+     "pr": 46812,
+     "hours_before": 7.0,
+     "title": "[AGENTRUN-1079] Update install-tools to install in parallel (#46812)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ce3867ed8df1cc87a2c70c3b004880408d021ff4",
+   "group": "revert",
+   "pr": 35298,
+   "time": 1742474576,
+   "title": "Revert \"Revert \"Mark k8s executor flake as a global flake\"\" (#35298)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "eb1b589c5922f0561164dd1833c9be003680e0e4",
+     "pr": 35281,
+     "hours_before": 16.3,
+     "title": "Revert \"Mark k8s executor flake as a global flake\" (#35281)"
+    },
+    {
+     "sha": "b4c55d7d17fc39e50bae3c75ad54db9261dbf9ec",
+     "pr": 35276,
+     "hours_before": 16.9,
+     "title": "Mark k8s executor flake as a global flake (#35276)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "34bd2f267d8685d52c2c3fec303be1fa5c9c1b17",
+   "group": "revert",
+   "pr": 43468,
+   "time": 1764095884,
+   "title": "Revert \"[CWS] add another scrubbing layer (#43292)\" (#43468)",
+   "files": 31,
+   "target": "1fdfbf8020004a4fefc128e34a23fe68f08956d8",
+   "same_files": [
+    {
+     "sha": "d6792efee7dbe0221367783c8cbdcda1849c8b4b",
+     "pr": 43333,
+     "hours_before": 7.7,
+     "title": "[kubernetes/kubelet] Disable pod list cache by default (#43333)"
+    },
+    {
+     "sha": "4bbd4e6c81ad550c8e81e72ffc08a3c3a662e7ca",
+     "pr": 42923,
+     "hours_before": 16.4,
+     "title": "Rename IsFargateInstance to IsSidecar (#42923)"
+    },
+    {
+     "sha": "d4c488eea5a75c652f912861073b0fe0ce3ec1a6",
+     "pr": 41589,
+     "hours_before": 20.9,
+     "title": "[AGENTCFG-35] Trigger a secret refresh on expired api key (#41589)"
+    },
+    {
+     "sha": "edef109f14dbee395e884c05682d4238b3f2b887",
+     "pr": 43398,
+     "hours_before": 25.2,
+     "title": "[CWS] Revert \"Re-apply \"[CWS] SECL variables refactoring\"\" (#43398)"
+    },
+    {
+     "sha": "1fdfbf8020004a4fefc128e34a23fe68f08956d8",
+     "pr": 43292,
+     "hours_before": 32.0,
+     "title": "[CWS] add another scrubbing layer (#43292)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "ceb50d2f5d670b94bcdf4c71e406495b59a52411",
+   "group": "revert",
+   "pr": 37627,
+   "time": 1748977831,
+   "title": "Revert \"[CWS] fix stat error not reported\" (#37627)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c7a0d0030d090aa088670a1a9e386020fa8e0e2f",
+     "pr": 37603,
+     "hours_before": 4.3,
+     "title": "[CWS] fix stat error not reported (#37603)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "99b1045fc32804201913dacfa5351fb474aa0101",
+   "group": "revert",
+   "pr": 61481,
+   "time": 1795703640,
+   "title": "Revert \"fix(packaging): Strip the iot-agent binary in Bazel packages\" (#61481)",
+   "files": 3,
+   "target": "2c32173148ae286ae7669220c3c725171205dc27",
+   "same_files": [
+    {
+     "sha": "5be6efe63ab39cb8813040072b28cbc4383114bf",
+     "pr": 61450,
+     "hours_before": 0.1,
+     "title": "fix(packages): Ship third-party licenses in the omnibus IoT agent (#61450)"
+    },
+    {
+     "sha": "2c32173148ae286ae7669220c3c725171205dc27",
+     "pr": 61442,
+     "hours_before": 0.3,
+     "title": "fix(packaging): Strip the iot-agent binary in Bazel packages (#61442)"
+    },
+    {
+     "sha": "3f045296ac5523ed4370a9c4ed5a172f8bed582b",
+     "pr": 60973,
+     "hours_before": 5.3,
+     "title": "fix(packaging): Bring the bazel heroku package to parity with omnibus (#60973)"
+    },
+    {
+     "sha": "1e8c83a1eeab1c9e040377d1df903d667c7ea80a",
+     "pr": 61114,
+     "hours_before": 20.5,
+     "title": "ci(bazel): Build iot-agent packages with bazel (#61114)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "2ba10ea2b420786e713f96d4cd5dcdda9fe5604c",
+   "group": "revert",
+   "pr": 37644,
+   "time": 1749127511,
+   "title": "Revert \"Revert \"(fleet) collect journalctl logs on error\" (#37616)\" (#37644)",
+   "files": 5,
+   "target": "3c9523619bf72e15fb0ea169a6a5135826f0dcdc",
+   "same_files": [
+    {
+     "sha": "3c9523619bf72e15fb0ea169a6a5135826f0dcdc",
+     "pr": 37616,
+     "hours_before": 45.9,
+     "title": "Revert \"(fleet) collect journalctl logs on error\" (#37616)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ac61bc80bd2f4eda3074a299dd41331b625b2de1",
+   "group": "revert",
+   "pr": 44359,
+   "time": 1765992760,
+   "title": "Revert \"Add Battery Check for Mac\" (#44359)",
+   "files": 12,
+   "target": "a539002530cf8aad7c89bd13dc946be1f2900cf4",
+   "same_files": [
+    {
+     "sha": "a539002530cf8aad7c89bd13dc946be1f2900cf4",
+     "pr": 43986,
+     "hours_before": 1.6,
+     "title": "Add Battery Check for Mac (#43986)"
+    },
+    {
+     "sha": "b7bf0cfaa176a91b9434f8d58a554a19e9923bc6",
+     "pr": 44221,
+     "hours_before": 20.9,
+     "title": "[ AGNTLOG-452 ] Remove all remaining SDS code (#44221)"
+    },
+    {
+     "sha": "007fe1bfe8528a402558f83115adbe72f72ca808",
+     "pr": 44017,
+     "hours_before": 25.8,
+     "title": "[ACTP-1046] create a separate binary entrypoint for the private action runner (#44017)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "56d355dde008d202d40bed271154d32f76183937",
+   "group": "revert",
+   "pr": 56824,
+   "time": 1790179471,
+   "title": "Revert \"feat(discovery): collect services immediately at startup\" (#56824)",
+   "files": 5,
+   "target": "853c6277df7327f19d8a6a494634c49825121019",
+   "same_files": [
+    {
+     "sha": "853c6277df7327f19d8a6a494634c49825121019",
+     "pr": 55935,
+     "hours_before": 2.4,
+     "title": "feat(discovery): collect services immediately at startup (#55935)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "efcdf21a2c14c21b1ce92e29327b1bd77380b74f",
+   "group": "revert",
+   "pr": 43871,
+   "time": 1764960504,
+   "title": "Revert \"Instrument otlp traffic (#42811)\" (#43871)",
+   "files": 20,
+   "target": "8c1fbff8ff198baed8ced886d7f8c1c377df3964",
+   "same_files": [
+    {
+     "sha": "8c1fbff8ff198baed8ced886d7f8c1c377df3964",
+     "pr": 42811,
+     "hours_before": 2.9,
+     "title": "Instrument otlp traffic (#42811)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a08f17a3dcdf61020450423d9155ca0f45349a04",
+   "group": "revert",
+   "pr": 41065,
+   "time": 1758286246,
+   "title": "[incident-43293] Revert \"[EBPF-808] gpu: optimize ringbuffer usage\" (#41065)",
+   "files": 14,
+   "target": "62f63026bc5e15814c16e826f6c52e0fb667a4da",
+   "same_files": [
+    {
+     "sha": "62f63026bc5e15814c16e826f6c52e0fb667a4da",
+     "pr": 41005,
+     "hours_before": 14.0,
+     "title": "[EBPF-808] gpu: optimize ringbuffer usage (#41005)"
+    },
+    {
+     "sha": "7a12f1ccad639e79a0c09f8eaa8c92cd08ce1ae1",
+     "pr": 40989,
+     "hours_before": 22.8,
+     "title": "process: discovery: make service collection interval configurable (#40989)"
+    },
+    {
+     "sha": "750093b0f331b4a2e87fb6665dd85af07a32f80c",
+     "pr": 40445,
+     "hours_before": 42.0,
+     "title": "[EBPF-808] gpu: use pools for spans and enriched kernel launches (#40445)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "c7f76a597341d06dd004981901bce46d108f0e4a",
+   "group": "revert",
+   "pr": 57902,
+   "time": 1791547937,
+   "title": "[CONTINT-3239] Revert \"[automated] Upgrade embedded Python patch version to 3.13.16\" (#57902)",
+   "files": 6,
+   "target": "a8c258b612513199b3417a2891f80a7dd407d355",
+   "same_files": [
+    {
+     "sha": "a8c258b612513199b3417a2891f80a7dd407d355",
+     "pr": 57594,
+     "hours_before": 17.0,
+     "title": "[automated] Upgrade embedded Python patch version to 3.13.16 (#57594)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "384cba95c3dac110b1e9f9c1e4765e547c9fbb53",
+   "group": "revert",
+   "pr": 53109,
+   "time": 1782978211,
+   "title": "Revert \"(clusteragent): Cluster Check Rebalancing Stickiness\" (#53109)",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "da515ef761dc4f87781c9e67eaaaafc865705792",
+     "pr": 52998,
+     "hours_before": 8.9,
+     "title": "(clusteragent): Cluster Check Rebalancing Stickiness (#52998)"
+    },
+    {
+     "sha": "89f7769ceb331b644985df7a0d2dd811eb086a27",
+     "pr": 52977,
+     "hours_before": 13.9,
+     "title": "Remove the schema exception for relative path in favor of GetPlatformDefault (#52977)"
+    },
+    {
+     "sha": "1f21d79abb083bb73c18a0a13c7461eaee5a6af1",
+     "pr": 53055,
+     "hours_before": 15.2,
+     "title": "Remove outdated comment for health_platform.invalidconfig_check.enabled (#53055)"
+    },
+    {
+     "sha": "a0ce8ab6182bed3272540d8007f91da0af685e25",
+     "pr": 52862,
+     "hours_before": 46.5,
+     "title": "[anomalydetection] Baseline analysis (#52862)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "2545fcb32f95bcff4bb3d7b18dea48402fbce4c9",
+   "group": "revert",
+   "pr": 51873,
+   "time": 1781194061,
+   "title": "[CWS] Revert subreaper reparenting, again (#51873)",
+   "files": 35,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "42a6677fb4014bca246f155585ffd98b39d50991",
+     "pr": 52095,
+     "hours_before": 0.5,
+     "title": "CWS: sync BTFHub constants (#52095)"
+    },
+    {
+     "sha": "9d85e6eea866439da02921500b1e7cf026b1de3f",
+     "pr": 52081,
+     "hours_before": 5.2,
+     "title": "[CWS] Disable capabilities usage monitoring a newer kernel versions (#52081)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "c7994bfd5f7e1cd26f45f741699a16abde748623",
+   "group": "revert",
+   "pr": 59910,
+   "time": 1794059623,
+   "title": "[incident-63311] Revert \"feat(agent): Enable jemalloc by default in Linux container images\" (#59910)",
+   "files": 6,
+   "target": "7592258126169869c64ff64616c5e605a37ab657",
+   "same_files": [
+    {
+     "sha": "7592258126169869c64ff64616c5e605a37ab657",
+     "pr": 58918,
+     "hours_before": 21.1,
+     "title": "feat(agent): Enable jemalloc by default in Linux container images (#58918)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "345902e22d702ae83d76b26311a2676ab0876dea",
+   "group": "revert",
+   "pr": 49561,
+   "time": 1776473420,
+   "title": "Revert \"ci(macos): Harden DMG signing\" (#49561)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d2c2f4e2fa566e9ab3a63cc986d606799d5dbb58",
+     "pr": 49268,
+     "hours_before": 3.8,
+     "title": "ci(macos): Harden DMG signing (#49268)"
+    },
+    {
+     "sha": "75594a4977507eeb2acfcbd9d6d05b1f90aa8d85",
+     "pr": 49511,
+     "hours_before": 7.2,
+     "title": "Add minimal credential helper for Buildbarn (#49511)"
+    },
+    {
+     "sha": "48e8f8d0ef5f8a627ade2da13af4424b5b2a5266",
+     "pr": 48723,
+     "hours_before": 39.8,
+     "title": "Update on_packaging_change paths to include more Bazel things (#48723)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "a29f1ee0c39d447f9f5648b6208632a011297b69",
+   "group": "revert",
+   "pr": 50831,
+   "time": 1778807759,
+   "title": "Revert \"feat(config): register missing data_plane config keys and regenerate schema\" (#50831)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1fa49c5ee78abbf8ee11dcc582ed79e31bda1174",
+     "pr": 50791,
+     "hours_before": 3.7,
+     "title": "feat(config): register missing data_plane config keys and regenerate schema (#50791)"
+    },
+    {
+     "sha": "55c0500b7fb4e5b8dbae7f2753ebd325e889f9b5",
+     "pr": 50813,
+     "hours_before": 4.2,
+     "title": "[AD] http-sd: support multiple endpoints via prometheus_http_sd.configs (#50813)"
+    },
+    {
+     "sha": "a01a88d81c4439f9bf3dcc47e41f95313c7d0579",
+     "pr": 44905,
+     "hours_before": 8.2,
+     "title": "fix(logs): prefer container-provided timestamps over ingestion time (#44905)"
+    },
+    {
+     "sha": "95c0fc5429e79c4120e0077367aeab23fa7dab3f",
+     "pr": 50806,
+     "hours_before": 9.7,
+     "title": "[AMCC-192] Only run tag filter when ADP is enabled. (#50806)"
+    },
+    {
+     "sha": "4d7a27a928b547db04d3771f2e4758430bac5280",
+     "pr": 50710,
+     "hours_before": 23.6,
+     "title": "tag truncated and multiline logs by default (#50710)"
+    },
+    {
+     "sha": "437ff4fdd6191b398aac25d719e6e5db1268189b",
+     "pr": 50131,
+     "hours_before": 27.9,
+     "title": "[AGNTLOG-586] Include and exclude filters for adaptive sampling (#50131)"
+    },
+    {
+     "sha": "46d02d7bc6296942f103a4f7d8788da99213b5b4",
+     "pr": 48004,
+     "hours_before": 30.0,
+     "title": "Disable Trivy cache for overlayfs (#48004)"
+    },
+    {
+     "sha": "398eb851c1333e51939472dd30447cc7d10f990f",
+     "pr": 50690,
+     "hours_before": 33.5,
+     "title": "[KXP] Enable improved terminated pods by default (#50690)"
+    },
+    {
+     "sha": "987a1605839c660b6ea16b7b1086ba4ee93cfa3d",
+     "pr": 50612,
+     "hours_before": 38.3,
+     "title": "[config] Expose ad_tag_completeness_max_wait (#50612)"
+    },
+    {
+     "sha": "44abfbe51a40c795892574b387babfc24ae003c9",
+     "pr": 50688,
+     "hours_before": 42.7,
+     "title": "[config] Enable kubernetes metadata streaming by default (#50688)"
+    }
+   ],
+   "same_files_total": 10
+  },
+  {
+   "sha": "f2a43851a864dc514c641a821f6ea235ccaeff4f",
+   "group": "revert",
+   "pr": 46232,
+   "time": 1770796070,
+   "title": "Revert \"[ACTP] add dd-scriptuser to agent image\" (#46232)",
+   "files": 1,
+   "target": "6bc0136bd6518c427b61faa94c33419c99869a5c",
+   "same_files": [
+    {
+     "sha": "6bc0136bd6518c427b61faa94c33419c99869a5c",
+     "pr": 45729,
+     "hours_before": 21.6,
+     "title": "[ACTP] add dd-scriptuser to agent image (#45729)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "beec431c352105819974f7b262c6689691f6b9c4",
+   "group": "revert",
+   "pr": 48483,
+   "time": 1774614954,
+   "title": "Revert \"feat(discovery): Enable discovery and system-probe-lite by default on Linux\" (#48483)",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bbe318d353c56e1f5b70817062f5da4ab65ace4b",
+     "pr": 48000,
+     "hours_before": 1.7,
+     "title": "feat(discovery): Enable discovery and system-probe-lite by default on Linux (#48000)"
+    },
+    {
+     "sha": "6a0ed3ae6eb9d97692bf0249f942b7357296a850",
+     "pr": 48367,
+     "hours_before": 21.5,
+     "title": "chore: add CLAUDECODE and RUNNER_TRACKING_ID env var value retrieval (#48367)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "623a352d44293511d8a511934c38619049e3a7ad",
+   "group": "revert",
+   "pr": 44046,
+   "time": 1765355555,
+   "title": "Revert \"[CWS] Add setsockopt approvers on level and optname\" (#44046)",
+   "files": 11,
+   "target": "4f0e82f54f946aec457ddcb0db33f3c52cc2eb77",
+   "same_files": [
+    {
+     "sha": "4f0e82f54f946aec457ddcb0db33f3c52cc2eb77",
+     "pr": 43681,
+     "hours_before": 15.4,
+     "title": "[CWS] Add setsockopt approvers on level and optname (#43681)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "8c5d91d72057d2407b25fcd661048dab37b58672",
+   "group": "revert",
+   "pr": 39140,
+   "time": 1753179691,
+   "title": "Revert \"Promote uds_dogstatsd_to_api_cpu to quality_gate_metrics_logs\" (#39140)",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "39b84dfa639cac0a8280d43429ce98082dd89687",
+     "pr": 38534,
+     "hours_before": 16.5,
+     "title": "Promote uds_dogstatsd_to_api_cpu to quality_gate_metrics_logs (#38534)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "053f87bd6728861c3e5795066e007846fe8b4822",
+   "group": "revert",
+   "pr": 38629,
+   "time": 1752082682,
+   "title": "Revert \"chore: Datadog URL connectivity\" (#38629)",
+   "files": 19,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1a58795577761dd836b4b6ca9adc7b3ea9309e2f",
+     "pr": 38507,
+     "hours_before": 2.7,
+     "title": "[AGTMETRICS-307] Use separate channel for configuration changes (#38507)"
+    },
+    {
+     "sha": "106bfc43a7077a851032bd53ae2251b75985d2ea",
+     "pr": 38493,
+     "hours_before": 2.9,
+     "title": "disable THP by default in system-probe and the security-agent (#38493)"
+    },
+    {
+     "sha": "879f159d5e12cf686ebeb546b6464ae026c898b9",
+     "pr": 37919,
+     "hours_before": 4.7,
+     "title": "chore: Datadog URL connectivity (#37919)"
+    },
+    {
+     "sha": "95e09bc3313f824f61c33aeaee0650c1098eb974",
+     "pr": 38465,
+     "hours_before": 21.9,
+     "title": "[kubelet] Collect ephemeral containers (#38465)"
+    },
+    {
+     "sha": "7d916b70c0c2489c76171f0e64356fade2f175d0",
+     "pr": 38497,
+     "hours_before": 24.3,
+     "title": "[SBOM] enable languages scanner by default for host scans (#38497)"
+    },
+    {
+     "sha": "02fb27ffb20ad2835d10e7f9bda7115f21c523d5",
+     "pr": 38416,
+     "hours_before": 44.3,
+     "title": "[ AGNTLOG-245 ] Allow users to configure the http timeout for the logs agent (#38416)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "eb1b589c5922f0561164dd1833c9be003680e0e4",
+   "group": "revert",
+   "pr": 35281,
+   "time": 1742415780,
+   "title": "Revert \"Mark k8s executor flake as a global flake\" (#35281)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b4c55d7d17fc39e50bae3c75ad54db9261dbf9ec",
+     "pr": 35276,
+     "hours_before": 0.5,
+     "title": "Mark k8s executor flake as a global flake (#35276)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d8b69badc0c39f04c3586fddd4f62b6eca85e3a0",
+   "group": "revert",
+   "pr": 48669,
+   "time": 1775058563,
+   "title": "[ACTP] revert opt-out for runPredefinedScript (#48669)",
+   "files": 4,
+   "target": "a95e33064a6af905ccbf53162529249cc6c3d21c",
+   "same_files": [
+    {
+     "sha": "eca7a0c0c31a5898fbeb9be5cf6a674032018704",
+     "pr": 48567,
+     "hours_before": 4.5,
+     "title": "Remove OS based documentation (#48567)"
+    },
+    {
+     "sha": "a95e33064a6af905ccbf53162529249cc6c3d21c",
+     "pr": 48100,
+     "hours_before": 47.8,
+     "title": "[WINA-2483] Update config template to show OS-appropriate allowlist (#48100)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "9419cbbcba6e76f5f99dbd52323cc1584f622270",
+   "group": "revert",
+   "pr": 32044,
+   "time": 1734007499,
+   "title": "Revert \"Revert \"When running in CI, scrub e2e tests output to avoid leaking keys\"\" (#32044)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8a5e662d8c58c592bbba0766f66d04cabef762cf",
+     "pr": 32027,
+     "hours_before": 21.6,
+     "title": "Revert \"When running in CI, scrub e2e tests output to avoid leaking keys\" (#32027)"
+    },
+    {
+     "sha": "04e117d5975a185843812b0829788e1e5b06dc72",
+     "pr": 31615,
+     "hours_before": 45.5,
+     "title": "Post process e2e tests logs to make them more readable (#31615)"
+    },
+    {
+     "sha": "e476cb30619e6e9c0ee7afa3649c8b124874f54b",
+     "pr": 31902,
+     "hours_before": 45.5,
+     "title": "When running in CI, scrub e2e tests output to avoid leaking keys (#31902)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "835a84819e77e468e350f1e88474436455031641",
+   "group": "revert",
+   "pr": 31755,
+   "time": 1733416596,
+   "title": "Revert \"Move containers integration tests to e2e provisioners\" (#31755)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "30859e8248b2219490bebf30e6c3d382cd79d40c",
+     "pr": 31757,
+     "hours_before": 21.4,
+     "title": "[E2E] Mark TestKindSuite as flaky (#31757)"
+    },
+    {
+     "sha": "a073af31ca58bdf2853f3a2ee7fe554bfaf0260d",
+     "pr": 31728,
+     "hours_before": 41.4,
+     "title": "[e2e] mark TestAdmissionControllerWithAutoDetectedLanguage (#31728)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "d90e7faefa441f6e68425f7b2c0ba63a61c04e0d",
+   "group": "revert",
+   "pr": 33357,
+   "time": 1737743484,
+   "title": "Revert \"assert detected language in agent workloadmeta in e2e test\" (#33357)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "50a3aa62009b763dda49d52700b159797298659c",
+     "pr": 33253,
+     "hours_before": 6.9,
+     "title": "[CONTP-547] assert detected language in agent workloadmeta in e2e test (#33253)"
+    },
+    {
+     "sha": "596dc72fb379a582cd6c22bd768ab2d8dc9d727b",
+     "pr": 31715,
+     "hours_before": 31.7,
+     "title": "[CONTINT-4295][KSM] Add capability to monitor custom resources (#31715)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "6556b7e62b65414b6714033f96ec4469ef978470",
+   "group": "revert",
+   "pr": 36689,
+   "time": 1746546284,
+   "title": "Revert \"chore(deps): update dependency buildimages to v64110916\" (#36689)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f72baf63573b792f9ff19f56c89a5aa67c0f1f71",
+     "pr": 36645,
+     "hours_before": 8.0,
+     "title": "chore(deps): update dependency buildimages to v64110916 (#36645)"
+    },
+    {
+     "sha": "a07b150f7a921c4672d3c8699c161a1a741d11ac",
+     "pr": 36621,
+     "hours_before": 27.8,
+     "title": "Update dependency buildimages to v64069358 (#36621)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "fe1a3c3ef34039005a2cf80cd12612757e9fe0a4",
+   "group": "revert",
+   "pr": 59569,
+   "time": 1793778351,
+   "title": "Revert \"feat(clusterchecks): Compact clusterchecks output, add --verbose and --json\" (#59569)",
+   "files": 8,
+   "target": "f6c4874ceb964f19cc845daff596c90ba77ada27",
+   "same_files": [
+    {
+     "sha": "f6c4874ceb964f19cc845daff596c90ba77ada27",
+     "pr": 59045,
+     "hours_before": 8.7,
+     "title": "feat(clusterchecks): Compact clusterchecks output, add --verbose and --json (#59045)"
+    },
+    {
+     "sha": "876cbf7f431bcc29b8b241f92e36ce5e8e365692",
+     "pr": 59044,
+     "hours_before": 11.5,
+     "title": "feat(clusterchecks): Enrich clusterchecks command output (#59044)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "b3689403a0cc263c7cdf2d8025c262c94ac1695f",
+   "group": "revert",
+   "pr": 48462,
+   "time": 1774606630,
+   "title": "Revert \"Revert \"feat(par): add default restricted shell paths with container-aware prefixing\"\" (#48462)",
+   "files": 4,
+   "target": "50b713817999585a58aecb6ff69a17331b4acb12",
+   "same_files": [
+    {
+     "sha": "50b713817999585a58aecb6ff69a17331b4acb12",
+     "pr": 48460,
+     "hours_before": 2.3,
+     "title": "Revert \"feat(par): add default restricted shell paths with container-aware prefixing\" (#48460)"
+    },
+    {
+     "sha": "273e2239fcd87de167f9a1700a3bb91fdcf8b99d",
+     "pr": 48236,
+     "hours_before": 18.8,
+     "title": "feat(par): add default restricted shell paths with container-aware prefixing (#48236)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "a1e9185270b9a30a7cfa58b843eda4f162b4d161",
+   "group": "revert",
+   "pr": 52080,
+   "time": 1781106350,
+   "title": "Revert \"Reapply \"Update helm chart version used by new-e2e tests\" + f… (#52080)",
+   "files": 8,
+   "target": "90e62046d8a8f3dff7ad9869b8c396f2e0bdd636",
+   "same_files": [
+    {
+     "sha": "90e62046d8a8f3dff7ad9869b8c396f2e0bdd636",
+     "pr": 51991,
+     "hours_before": 2.3,
+     "title": "Reapply \"Update helm chart version used by new-e2e tests\" + fix flakiness (#51991)"
+    },
+    {
+     "sha": "556b50df950d3852f75d605f68a6835c2e8502e3",
+     "pr": 51975,
+     "hours_before": 32.4,
+     "title": "Revert \"Update helm chart version used by new-e2e tests\" (#51975)"
+    },
+    {
+     "sha": "91f62654125e1b37ab9a58861c0a7d0bc2aaffda",
+     "pr": 51622,
+     "hours_before": 45.2,
+     "title": "Update helm chart version used by new-e2e tests (#51622)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "bcf98962d8dec810af6ec5310fadb0b5be86edc3",
+   "group": "revert",
+   "pr": 53733,
+   "time": 1784207054,
+   "title": "Revert \"Stop emitting uselists for ebpf programs (#53686)\" (#53733)",
+   "files": 1,
+   "target": "799eae90ae38240ff1ad2d98366c37c6e61f8ec5",
+   "same_files": [
+    {
+     "sha": "799eae90ae38240ff1ad2d98366c37c6e61f8ec5",
+     "pr": 53686,
+     "hours_before": 4.5,
+     "title": "Stop emitting uselists for ebpf programs (#53686)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "945803f39a07c53a22b3f060f6de5679edfab412",
+   "group": "revert",
+   "pr": null,
+   "time": 1768314404,
+   "title": "Revert \"tmp\"",
+   "files": 1,
+   "target": "5b57f341737d0037f7ce28c661da4b63895914ff",
+   "same_files": [
+    {
+     "sha": "5b57f341737d0037f7ce28c661da4b63895914ff",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "tmp"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9a1789dd2ae877693ac722ad90fb71c4071f563d",
+   "group": "revert",
+   "pr": 34266,
+   "time": 1740083048,
+   "title": "Revert \"move to posttrans\" (#34266)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e05e30fd04c48e4b28fecda4309f4363e74b204b",
+     "pr": null,
+     "hours_before": 1.1,
+     "title": "Merge #34248: move to posttrans"
+    },
+    {
+     "sha": "da828eb1333b560b7f12ff50743c5aae16ee1caa",
+     "pr": null,
+     "hours_before": 9.7,
+     "title": "Merge #34175: rpm cleanup preinst"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "b49aab42304e1948ac4209ac951258218debb469",
+   "group": "revert",
+   "pr": 46848,
+   "time": 1771931772,
+   "title": "Revert \"fix(ci): Fix skip-c check in merge queue to prevent CI bypass on main\" (#46848)",
+   "files": 2,
+   "target": "12e6f2c33b970034de758d084adb1ae9aa00d1df",
+   "same_files": [
+    {
+     "sha": "12e6f2c33b970034de758d084adb1ae9aa00d1df",
+     "pr": 46313,
+     "hours_before": 0.3,
+     "title": "fix(ci): Fix skip-ci check in merge queue to prevent CI bypass on main (#46313)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "891213ab2be5b361a7ead50fb024f3e923ac617a",
+   "group": "revert",
+   "pr": 34067,
+   "time": 1739581767,
+   "title": "Revert \"[ASCII-2591] Migrate Agent IPC clients to check IPC cert (#32369)\" (#34067)",
+   "files": 40,
+   "target": "6915a52da4c84e0dcd094166c9a5ae055350718d",
+   "same_files": [
+    {
+     "sha": "6915a52da4c84e0dcd094166c9a5ae055350718d",
+     "pr": 32369,
+     "hours_before": 9.7,
+     "title": "[ASCII-2591] Migrate Agent IPC clients to check IPC cert (#32369)"
+    },
+    {
+     "sha": "f81d11dc16d7629801ab58d059ee7150e0e46751",
+     "pr": 33956,
+     "hours_before": 43.6,
+     "title": "[OTAGENT-290] split ddflare extension types to a new module (#33956)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "ad1ae7551df518712eef3d240fe736469d70a364",
+   "group": "revert",
+   "pr": 42435,
+   "time": 1761689020,
+   "title": "Revert \"Replace batch processor with exporter helper: OTLP ingest (#4… (#42435)",
+   "files": 4,
+   "target": "57eccdf8326198ea54a44c411cf4de0c69e29460",
+   "same_files": [
+    {
+     "sha": "57eccdf8326198ea54a44c411cf4de0c69e29460",
+     "pr": 42229,
+     "hours_before": 32.4,
+     "title": "Replace batch processor with exporter helper: OTLP ingest (#42229)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d901bf2f75f802bb79d8e803d777b321d42cab08",
+   "group": "revert",
+   "pr": 42266,
+   "time": 1761217083,
+   "title": "Revert \"[clusteragent/admission] Decouple default label selectors from APM opts (#41977)\" (#42266)",
+   "files": 2,
+   "target": "7d80d42a4bb4f803af9aa12df99e36cce0070077",
+   "same_files": [
+    {
+     "sha": "7d80d42a4bb4f803af9aa12df99e36cce0070077",
+     "pr": 41977,
+     "hours_before": 21.1,
+     "title": "[clusteragent/admission] Decouple default label selectors from APM opts (#41977)"
+    },
+    {
+     "sha": "beff964840c65f5f6541e7069353a08145ed9d08",
+     "pr": 42068,
+     "hours_before": 22.3,
+     "title": "fix(ssi): merge target and namespace implementations (#42068)"
+    },
+    {
+     "sha": "dde380fb737d7f206618af29d7c74632dfceb7bc",
+     "pr": 41968,
+     "hours_before": 32.5,
+     "title": "[CONTP-1016] fix(mutation_webhook): Exclude default kube namespaces in mutation webhooks (#41968)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "5708138292d2e5c3b14a3fe22d860a9f3c3b0f01",
+   "group": "revert",
+   "pr": 37909,
+   "time": 1749755007,
+   "title": "[incident-39523] Revert \"(fleet) support upgrades on deb/rpm\" (#37909)",
+   "files": 10,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2ff55a43b67f5a84a0beda44c5bcec635303c02e",
+     "pr": 37257,
+     "hours_before": 1.9,
+     "title": "(fleet) support upgrades on deb/rpm (#37257)"
+    },
+    {
+     "sha": "3376e28c27501770ccf3e07fa68ee2d30401c453",
+     "pr": 37667,
+     "hours_before": 23.7,
+     "title": "background experiment hooks for Agent package on Windows (#37667)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "13dfb699d04a95f692de410279a91f95742633bc",
+   "group": "revert",
+   "pr": 37869,
+   "time": 1749668620,
+   "title": "Revert \"Enable persisting non-core integrations by default (#35636)\" (#37869)",
+   "files": 3,
+   "target": "950ae69f3fd5d2f7300db34c2023c9ca5d7e2ca8",
+   "same_files": [
+    {
+     "sha": "950ae69f3fd5d2f7300db34c2023c9ca5d7e2ca8",
+     "pr": 35636,
+     "hours_before": 3.9,
+     "title": "Enable persisting non-core integrations by default (#35636)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a82eb5d1ac9bb5c471eb9c5640539973a87c7845",
+   "group": "revert",
+   "pr": 36357,
+   "time": 1745321936,
+   "title": "Revert \"CAP-1917 make terminated resources collection flag true by default\" (#36357)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "335c148a42295408e63de344fb4471e4c23949fd",
+     "pr": 36114,
+     "hours_before": 0.9,
+     "title": "system-probe: Use longer timeouts for check clients (#36114)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b7f82491bcb72cffb668890a775c1f898fdfd6ab",
+   "group": "revert",
+   "pr": 43012,
+   "time": 1763030439,
+   "title": "Revert \"[AGENTRUN-859] Remove loader process from heroku package\" (#43012)",
+   "files": 1,
+   "target": "afa7f99caf7b7347873c0216757eb6b031e31c9e",
+   "same_files": [
+    {
+     "sha": "afa7f99caf7b7347873c0216757eb6b031e31c9e",
+     "pr": 42965,
+     "hours_before": 17.6,
+     "title": "[AGENTRUN-859] Remove loader process from heroku package (#42965)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "68b66393a0bcd6af4a8a29f450103c37cb512ea6",
+   "group": "revert",
+   "pr": 50460,
+   "time": 1778140502,
+   "title": "Revert \"Add NCM Config Store to NCM component\" (#50460)",
+   "files": 42,
+   "target": "f577f90cd40c15c525384ff76a3ed58955c8c6cb",
+   "same_files": [
+    {
+     "sha": "f8a86d4f6f224447e0b93217a58fd7f2c67ae01c",
+     "pr": 50363,
+     "hours_before": 13.2,
+     "title": "Migrate more Go packages to bazel (#50363)"
+    },
+    {
+     "sha": "c88f72e2c7b5c5ef34a5f3b35d83a2c5d65432af",
+     "pr": 50374,
+     "hours_before": 13.4,
+     "title": "Add explain-lading-config skill (#50374)"
+    },
+    {
+     "sha": "a00f465500c894dfc6c84adc5ad8ba1712f1e16f",
+     "pr": 50390,
+     "hours_before": 14.0,
+     "title": "[ABLD-387] `bazel`ify proto generation: `trace/idx` (#50390)"
+    },
+    {
+     "sha": "f577f90cd40c15c525384ff76a3ed58955c8c6cb",
+     "pr": 49258,
+     "hours_before": 16.7,
+     "title": "Add NCM Config Store to NCM component (#49258)"
+    },
+    {
+     "sha": "6e077b5ac06f44075fb8524b8be3ac85ed3c1fec",
+     "pr": 50373,
+     "hours_before": 17.6,
+     "title": "Setup CWS Quality Gates (#50373)"
+    },
+    {
+     "sha": "e2fe469bdda5d1f72da1932d0b85b2e36a032380",
+     "pr": 49918,
+     "hours_before": 40.0,
+     "title": "[ABLD-387] `bazel`ify proto generation: `languagedetection` (#49918)"
+    },
+    {
+     "sha": "8f67edd86065464ef412a437bda3923585ac7578",
+     "pr": 50379,
+     "hours_before": 41.0,
+     "title": "Revert \"[AGENTCFG-626] Adding a consumer component for streaming configuration updates from the core agent to remote agents registered via RAR\" (#50379)"
+    },
+    {
+     "sha": "8c42c0f3d7cb443232e8df18834a790b324d591d",
+     "pr": 50351,
+     "hours_before": 41.2,
+     "title": "Exclude vendor from gazelle. (#50351)"
+    },
+    {
+     "sha": "e919d70ec5fb331147c059e0bb93921956acb505",
+     "pr": 46206,
+     "hours_before": 42.9,
+     "title": "[AGENTCFG-626] Adding a consumer component for streaming configuration updates from the core agent to remote agents registered via RAR (#46206)"
+    },
+    {
+     "sha": "c97b1386ce0628ed85290ed7e8d4cfc000a70a58",
+     "pr": 50360,
+     "hours_before": 43.2,
+     "title": "Remove erroneous package exclusions (#50360)"
+    }
+   ],
+   "same_files_total": 10
+  },
+  {
+   "sha": "dd5c788010819976744e57225cc2da217fd5c695",
+   "group": "revert",
+   "pr": 47175,
+   "time": 1772472038,
+   "title": "Revert \"Patch install_name at the source instead of after build \" (#47175)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5ced52f79f56bcc9e51847c2ab0d4cb96d3863f3",
+     "pr": 47157,
+     "hours_before": 1.7,
+     "title": "Patch install_name at the source instead of after build  (#47157)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7c65a46e71be7ad4b684bc65294767b25419dc10",
+   "group": "revert",
+   "pr": 34410,
+   "time": 1740486398,
+   "title": "Revert \"(fleet) bundle the installer in the agent\" (#34410)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e6a5cbe9a5db5452703ce90957d8f338820771af",
+     "pr": 34326,
+     "hours_before": 2.0,
+     "title": "(fleet) bundle the installer in the agent (#34326)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f937a58f6652e37e69e6dd58346d0951f5601dd6",
+   "group": "revert",
+   "pr": 45539,
+   "time": 1769514039,
+   "title": "Revert \"fix(incident-48489): Allow failure of new-e2e-installer-ansible\" (#45539)",
+   "files": 1,
+   "target": "b6b0bd4d676c8e0feb9e3882d8723ac68836e62c",
+   "same_files": [
+    {
+     "sha": "b6b0bd4d676c8e0feb9e3882d8723ac68836e62c",
+     "pr": 45482,
+     "hours_before": 25.3,
+     "title": "fix(incident-48489): Allow failure of new-e2e-installer-ansible (#45482)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "cbb44977d3583c2f2bcdaab5da9eb8eb636e1572",
+   "group": "revert",
+   "pr": 39859,
+   "time": 1755193686,
+   "title": "Revert \"Enable cluster checks advanced dispatching in DCA by default\" (#39859)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f66ef6646224e9ee42d9589fdb677409904e33b1",
+     "pr": 39781,
+     "hours_before": 1.4,
+     "title": "Remove logging to syslog with TLS (#39781)"
+    },
+    {
+     "sha": "b19befd8e0bf9ce4b3cc64edcf7f06f561fbb220",
+     "pr": 39736,
+     "hours_before": 23.8,
+     "title": "Reapply: Global Datadog() can read/write config, not build it (#39736)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "c83f0f7fd20df20c052c915b080f7f5f1d901625",
+   "group": "revert",
+   "pr": 59605,
+   "time": 1793812555,
+   "title": "Revert \"chore(deps): update dependency datadog/lading to v0.34.0\" (#59605)",
+   "files": 1,
+   "target": "17e1bccee84f1a7fa31cce744f1bba7448f118d9",
+   "same_files": [
+    {
+     "sha": "17e1bccee84f1a7fa31cce744f1bba7448f118d9",
+     "pr": 59574,
+     "hours_before": 8.8,
+     "title": "chore(deps): update dependency datadog/lading to v0.34.0 (#59574)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "47d7d4ee6cd5134dd233f29d42cd8abd423bf827",
+   "group": "revert",
+   "pr": 44136,
+   "time": 1765557434,
+   "title": "Revert \"[CWS] Do not retry tests that are allowed to fail (#44072)\" (#44136)",
+   "files": 1,
+   "target": "5a2e13775e68b9ee0bc094712460049d5e3511a9",
+   "same_files": [
+    {
+     "sha": "5a2e13775e68b9ee0bc094712460049d5e3511a9",
+     "pr": 44072,
+     "hours_before": 29.4,
+     "title": "[CWS] Do not retry tests that are allowed to fail (#44072)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "99942ff26b6a7827448909fcd62733c145fa5c16",
+   "group": "revert",
+   "pr": 37910,
+   "time": 1749831384,
+   "title": "Revert \"[incident-39523] Revert \"(fleet) support upgrades on deb/rpm\"\" (#37910)",
+   "files": 11,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "31ecf81101f8ea6940902425279ede03167f5b51",
+     "pr": 37918,
+     "hours_before": 4.8,
+     "title": "Compress nightly build like stable builds (#37918)"
+    },
+    {
+     "sha": "5708138292d2e5c3b14a3fe22d860a9f3c3b0f01",
+     "pr": 37909,
+     "hours_before": 21.2,
+     "title": "[incident-39523] Revert \"(fleet) support upgrades on deb/rpm\" (#37909)"
+    },
+    {
+     "sha": "2ff55a43b67f5a84a0beda44c5bcec635303c02e",
+     "pr": 37257,
+     "hours_before": 23.1,
+     "title": "(fleet) support upgrades on deb/rpm (#37257)"
+    },
+    {
+     "sha": "3376e28c27501770ccf3e07fa68ee2d30401c453",
+     "pr": 37667,
+     "hours_before": 44.9,
+     "title": "background experiment hooks for Agent package on Windows (#37667)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "6d7bc6df330c9ed839a67e4a967c38a21ae72d95",
+   "group": "revert",
+   "pr": 48207,
+   "time": 1774270664,
+   "title": "Revert \"Work around intermittent Windows build failure (missing pyconfig.h, etc.)\" (#48207)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f9026689bca5ac06e10eba4e9c72f71ed62f71ac",
+     "pr": 48188,
+     "hours_before": 1.5,
+     "title": "Work around intermittent Windows build failure (missing pyconfig.h. etc.) (#48188)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c50e6cfb5894f25cc6c18f0fdd1b982fbc93d77d",
+   "group": "revert",
+   "pr": 32164,
+   "time": 1734114256,
+   "title": "Revert \"[snmp] Add agent_group tag for snmp integration\" (#32164)",
+   "files": 11,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bbbad328323faa7ff69ee252e4a07e4723f052dc",
+     "pr": 32004,
+     "hours_before": 4.1,
+     "title": "[snmp] Add agent_group tag for snmp integration (#32004)"
+    },
+    {
+     "sha": "8a25c9c36e8bca694ca2cb67a769a6edf180a7ad",
+     "pr": 31999,
+     "hours_before": 8.4,
+     "title": "[HA Agent] Add agent_group tag to host tags (#31999)"
+    },
+    {
+     "sha": "aee886d40941a1119ee8a2668ac1d4f9bb47a63f",
+     "pr": 31210,
+     "hours_before": 43.8,
+     "title": "[NDMII-2360] Replace the profile map with a profile provider (#31210)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "cd617e45893bb552ee02f6cfb73f1c18da8301ea",
+   "group": "revert",
+   "pr": 43017,
+   "time": 1763037460,
+   "title": "Revert \"[WP] Add user session ID as part of the process_context_t in kernel events (#41124)\" (#43017)",
+   "files": 9,
+   "target": "70e09c4bcb3fa7a5ac24e68655900aa43fdac2e0",
+   "same_files": [
+    {
+     "sha": "70e09c4bcb3fa7a5ac24e68655900aa43fdac2e0",
+     "pr": 41124,
+     "hours_before": 18.3,
+     "title": "[WP] Add user session ID as part of the process_context_t in kernel events (#41124)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "6315fb40bbd7858b5bc78dc6babdcac5454b9018",
+   "group": "revert",
+   "pr": 52501,
+   "time": 1781910505,
+   "title": "[#incident-56493] Revert \"[CWS-6596] Report each rule once per policy in the ruleset_loaded event\" (#52501)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e760793c795611c209f8fa1031c3c76e1526f36d",
+     "pr": 52457,
+     "hours_before": 5.3,
+     "title": "[CWS-6596] Report each rule once per policy in the ruleset_loaded event (#52457)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2cb62952574f38713f41ec9676ebf7f217863a7a",
+   "group": "revert",
+   "pr": 43750,
+   "time": 1764751146,
+   "title": "Revert \"CONTINT-4685 - Add e2e tests for host-tags presence and values\" (#43750)",
+   "files": 9,
+   "target": "f368d10a66a118501091fa5842f638ca0e985240",
+   "same_files": [
+    {
+     "sha": "f368d10a66a118501091fa5842f638ca0e985240",
+     "pr": 40777,
+     "hours_before": 22.8,
+     "title": "CONTINT-4685 - Add e2e tests for host-tags presence and values (#40777)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "edb1095f071323bf31073394f5eb58d9976acb27",
+   "group": "revert",
+   "pr": 33366,
+   "time": 1737741841,
+   "title": "Revert \"[NDM] Cache in Devicecheck (#32373)\" (#33366)",
+   "files": 13,
+   "target": "ec49b990ab57302d898fa7e366a2aad6da95a630",
+   "same_files": [
+    {
+     "sha": "ec49b990ab57302d898fa7e366a2aad6da95a630",
+     "pr": 32373,
+     "hours_before": 25.1,
+     "title": "[NDM] Cache in Devicecheck (#32373)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "28b37370144d20d72d7748e6207291ba962daccf",
+   "group": "revert",
+   "pr": 32089,
+   "time": 1734003433,
+   "title": "Revert \"[ASCII-2582] Add certificate generation and retrieval for IPC communications\" (#32089)",
+   "files": 13,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a35ae1abc227bde75767e24be08e5aa1158db6aa",
+     "pr": 31838,
+     "hours_before": 3.3,
+     "title": "[ASCII-2582] Add certificate generation and retrieval for IPC communications (#31838)"
+    },
+    {
+     "sha": "e49efd5a1b34f2f86d5c5b7d46d41c95a9c90fe7",
+     "pr": 32009,
+     "hours_before": 18.6,
+     "title": "[CWS] make the security-agent use the remote workload meta only (#32009)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "aa9e94fba263401c21434516418a98da1bb98bcf",
+   "group": "revert",
+   "pr": 42017,
+   "time": 1760599027,
+   "title": "Revert \"[ACIX-835] Update testify to v1.11.1\" (#42017)",
+   "files": 2,
+   "target": "2828d50287fec156488dfea8bf953f1d96286e23",
+   "same_files": [
+    {
+     "sha": "2828d50287fec156488dfea8bf953f1d96286e23",
+     "pr": 41981,
+     "hours_before": 14.0,
+     "title": "[ACIX-835] Update testify to v1.11.1 (#41981)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4632a30d9eb07ff0d58f87a74fb9392c5be8f0f4",
+   "group": "revert",
+   "pr": 41517,
+   "time": 1759420567,
+   "title": "Revert \"[CWS] Build go syscall tester for the target arch (#41436)\" (#41517)",
+   "files": 1,
+   "target": "086087951755e33b530603b5ebc297d4bf357326",
+   "same_files": [
+    {
+     "sha": "aceeaac0c6ca522cf42af5b6ecf43b426afb881a",
+     "pr": 41460,
+     "hours_before": 24.6,
+     "title": "[CWS] Use common git ancestor to test against upstream schema (#41460)"
+    },
+    {
+     "sha": "086087951755e33b530603b5ebc297d4bf357326",
+     "pr": 41436,
+     "hours_before": 27.9,
+     "title": "[CWS] Build go syscall tester for the target arch (#41436)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "6413e1a030774cc3fd4807295fcf992a6700fad6",
+   "group": "revert",
+   "pr": 38604,
+   "time": 1752078810,
+   "title": "Revert \"Update lading to 0.26, update and add RD experiments\" (#38604)",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "284be2aec1ef799c9d57542b2249ef31b164f34e",
+     "pr": 38338,
+     "hours_before": 43.6,
+     "title": "Update lading to 0.26, update and add RD experiments (#38338)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1a7913ed392b5305d01f2958e355303f06301c51",
+   "group": "revert",
+   "pr": null,
+   "time": 1752573721,
+   "title": "Revert \"wtf\"",
+   "files": 1,
+   "target": "2b44d7bd5f2c593c96af12e7f34e60d9eef8a8f0",
+   "same_files": [
+    {
+     "sha": "2b44d7bd5f2c593c96af12e7f34e60d9eef8a8f0",
+     "pr": null,
+     "hours_before": 0.9,
+     "title": "wtf"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "cfba37d0bc93a717c46bf3b6cddd14f4f5fe1751",
+   "group": "revert",
+   "pr": 37249,
+   "time": 1747859247,
+   "title": "Revert \"[test-infra-definitions][automated] Bump test-infra-definitions to a7f0811474e62d3d1c6245b18b50a7fb0d7cc03b\" (#37249)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fc4c27c06f3e9c4bf33982440dcffa95523249b3",
+     "pr": 36974,
+     "hours_before": 32.4,
+     "title": "[automated] Update Go version to 1.24.3 (#36974)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "18d4cdd89cf2578c8d01addf43a2e91bbe48ef70",
+   "group": "revert",
+   "pr": 31670,
+   "time": 1733159719,
+   "title": "Revert \"[JUnit] Raise error on `datadog-ci` command not found (#29458)\" (#31670)",
+   "files": 1,
+   "target": "067141b189314c6af5206a75e99303254f83095e",
+   "same_files": [
+    {
+     "sha": "067141b189314c6af5206a75e99303254f83095e",
+     "pr": 29458,
+     "hours_before": 2.8,
+     "title": "[JUnit] Raise error on `datadog-ci` command not found (#29458)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f34db0ef70c8d21831b749dbd9dd2746e00c55b2",
+   "group": "revert",
+   "pr": 41294,
+   "time": 1758877143,
+   "title": "Revert \"[CWS] do not return / on path resolution error (#41219)\" (#41294)",
+   "files": 3,
+   "target": "992f1903265ad94ebf889f224c0a94850ad17501",
+   "same_files": [
+    {
+     "sha": "992f1903265ad94ebf889f224c0a94850ad17501",
+     "pr": 41219,
+     "hours_before": 15.4,
+     "title": "[CWS] do not return / on path resolution error (#41219)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0ec010e115848af5d4cdd9f62ad1b242808f7286",
+   "group": "revert",
+   "pr": 56690,
+   "time": 1790061630,
+   "title": "Revert \"ci: package the Windows FIPS Agent as OCI\" (#56690)",
+   "files": 3,
+   "target": "a988f76a30731e79771cd6967fb28d4b86a6fbb1",
+   "same_files": [
+    {
+     "sha": "a988f76a30731e79771cd6967fb28d4b86a6fbb1",
+     "pr": 56623,
+     "hours_before": 16.4,
+     "title": "ci: package the Windows FIPS Agent as OCI (#56623)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d0e4a29c5f6d92a6b27c10c6b4f99e575eeead1f",
+   "group": "revert",
+   "pr": 59109,
+   "time": 1793198123,
+   "title": "Revert \"[procmgr] pass the supervisor environment to same-user children\" (#59109)",
+   "files": 10,
+   "target": "c0e91c54b917fe7e881b30c7ad8f4f4490a91643",
+   "same_files": [
+    {
+     "sha": "c0e91c54b917fe7e881b30c7ad8f4f4490a91643",
+     "pr": 59008,
+     "hours_before": 3.6,
+     "title": "[procmgr] pass the supervisor environment to same-user children (#59008)"
+    },
+    {
+     "sha": "b3b42ed95f510a973bc2b5b9c118d419eb87f1a8",
+     "pr": 58262,
+     "hours_before": 5.1,
+     "title": "[procmgr] add exit_with_supervisor for critical process exit (#58262)"
+    },
+    {
+     "sha": "112eb77d4af0126ac4fb8134354de23c0b3953ac",
+     "pr": 58261,
+     "hours_before": 15.6,
+     "title": "[procmgr] add Unix child reaper for container PID 1 (#58261)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "8f67edd86065464ef412a437bda3923585ac7578",
+   "group": "revert",
+   "pr": 50379,
+   "time": 1777992966,
+   "title": "Revert \"[AGENTCFG-626] Adding a consumer component for streaming configuration updates from the core agent to remote agents registered via RAR\" (#50379)",
+   "files": 23,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e919d70ec5fb331147c059e0bb93921956acb505",
+     "pr": 46206,
+     "hours_before": 1.9,
+     "title": "[AGENTCFG-626] Adding a consumer component for streaming configuration updates from the core agent to remote agents registered via RAR (#46206)"
+    },
+    {
+     "sha": "04fe28befa13c6914f952339bc5a58ac997c74ce",
+     "pr": 50202,
+     "hours_before": 19.5,
+     "title": "chore(ipc): increase gRPC API server max message size to avoid errors when sending large configs (#50202)"
+    },
+    {
+     "sha": "3ebc15a6095ad888bd04b313e48a86e276a17931",
+     "pr": 49053,
+     "hours_before": 23.1,
+     "title": "[APMLP-546] Add E2E tests for K8s SSI gradual rollout (happy path) (#49053)"
+    },
+    {
+     "sha": "874cceb7b53fe1c08704711cacfd7b3ac0766490",
+     "pr": 50185,
+     "hours_before": 25.8,
+     "title": "add agent-build as build_tags.py co owners (#50185)"
+    },
+    {
+     "sha": "b9c3f5ca6c86c8f0f43c808013a34816cb8d31a6",
+     "pr": 49783,
+     "hours_before": 26.0,
+     "title": "[FA] - Allow cluster agent to send flare from remote request (#49783)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "37259d57ca3fa04f3affeca5c2aec8e0cfd431e6",
+   "group": "revert",
+   "pr": 51789,
+   "time": 1780582010,
+   "title": "Revert \"[procmgr] Register process_manager.enabled in agent config schema and template\" (#51789)",
+   "files": 5,
+   "target": "19e0e4973818d894d9eefee1f60ca90a6e3a8075",
+   "same_files": [
+    {
+     "sha": "590d986c09fbea08372c20abb1433fb2ef094297",
+     "pr": 51714,
+     "hours_before": 0.3,
+     "title": "restore `serializer_max_series_points_per_payload` (#51714)"
+    },
+    {
+     "sha": "fda7e6a48b05b28f6b90b1f9c57ca8e97be227db",
+     "pr": 51730,
+     "hours_before": 0.5,
+     "title": "Remove AddOverrides and AddOverride function (#51730)"
+    },
+    {
+     "sha": "19e0e4973818d894d9eefee1f60ca90a6e3a8075",
+     "pr": 51647,
+     "hours_before": 2.3,
+     "title": "[procmgr] Register process_manager.enabled in agent config schema and template (#51647)"
+    },
+    {
+     "sha": "c8f020af3e6bb388033bfb0ae4905c8767e18bfa",
+     "pr": 51383,
+     "hours_before": 16.9,
+     "title": "docs(config): add gpu.enabled and gpu_monitoring.enabled to shipped config templates (#51383)"
+    },
+    {
+     "sha": "74b6c365f49787ecf1041fde6d8c1db36efa9181",
+     "pr": 51022,
+     "hours_before": 17.0,
+     "title": "[AGNTLOG-154] feat(logs): add observability_pipelines_worker.logs.dual_ship config (#51022)"
+    },
+    {
+     "sha": "27ced491981beda40545b337c454242c23083860",
+     "pr": 51558,
+     "hours_before": 25.7,
+     "title": "feat(cluster-agent): add hpa_label_selector to filter HPAs for external metrics autogen (#51558)"
+    },
+    {
+     "sha": "a5c8922a465d627db3844333d4c59500ea4c3a72",
+     "pr": 51178,
+     "hours_before": 39.4,
+     "title": "chore(serializer): remove unused `serializer_max_series_points_per_payload` setting (#51178)"
+    },
+    {
+     "sha": "8c345ccddd0ad5670b36753b0596ca2e11251b03",
+     "pr": 51028,
+     "hours_before": 43.6,
+     "title": "Split the schema into multi files (#51028)"
+    },
+    {
+     "sha": "4f967e754df746d09bc7105a67f7fc8f79a2e117",
+     "pr": 51522,
+     "hours_before": 46.2,
+     "title": "[ADP] Add data_plane.dogstatsd.aggregator_tag_filter_cache_capacity config setting (#51522)"
+    },
+    {
+     "sha": "99ac9f2c860a04448e2b25dd640b0a89ef9c04ad",
+     "pr": 51290,
+     "hours_before": 47.2,
+     "title": "trace-agent: subscribe to APM_SEMANTIC_CORE_DD with per-product RC gating (#51290)"
+    }
+   ],
+   "same_files_total": 10
+  },
+  {
+   "sha": "f3601e7ad8a8d82b8f746172d85137b8fe18b27d",
+   "group": "revert",
+   "pr": 47072,
+   "time": 1772215992,
+   "title": "Revert \"Implement `IsValueFromSecret` and split `Refresh` into `Refresh` and `RefreshNow`\" (#47072)",
+   "files": 14,
+   "target": "f6e6779f821f02bb3618cb4ce4b36a6774ccf294",
+   "same_files": [
+    {
+     "sha": "f6e6779f821f02bb3618cb4ce4b36a6774ccf294",
+     "pr": 46931,
+     "hours_before": 2.5,
+     "title": "Implement `IsValueFromSecret` and split `Refresh` into `Refresh` and `RefreshNow` (#46931)"
+    },
+    {
+     "sha": "e9f4b3d498287a317a88b765dd0d6c65d8239e7f",
+     "pr": 46742,
+     "hours_before": 19.8,
+     "title": "[AGENTRUN-1073] Replace gopkg.in/yaml with go.yaml.in/yaml (#46742)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "93a1c0c6df1d2d24e70213fef94a0abac4b95233",
+   "group": "revert",
+   "pr": 34396,
+   "time": 1740441436,
+   "title": "Revert \"[AGENTCFG-79] Remove usage of Viper from comp/logs/agent/config/parser.go\" (#34396)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6e5621744e46846fc73aa88c6e0786a8fd7dadf0",
+     "pr": 34065,
+     "hours_before": 5.1,
+     "title": "[AGENTCFG-79] Remove usage of Viper from comp/logs/agent/config/parser.go (#34065)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f20a1d486616491ad2199ee4c3113bc1e02f2a38",
+   "group": "revert",
+   "pr": 44384,
+   "time": 1766043521,
+   "title": "Revert \"Initialize WorkloadFilter on SystemProbe & Security Agent\" (#44384)",
+   "files": 14,
+   "target": "1d610b4633abe3e36dfe50702e24ae51fe25daa2",
+   "same_files": [
+    {
+     "sha": "1d610b4633abe3e36dfe50702e24ae51fe25daa2",
+     "pr": 44262,
+     "hours_before": 14.3,
+     "title": "Initialize WorkloadFilter on SystemProbe & Security Agent (#44262)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "389f0e31d257f88491f4050fb23de8600640b3d5",
+   "group": "revert",
+   "pr": 57372,
+   "time": 1790928363,
+   "title": "Revert \"Update module go.etcd.io/etcd/client/v2 to v3 (#56746)\" (#57372)",
+   "files": 9,
+   "target": "e8f755ead4573c919f11abc312c93bf0b6973ed3",
+   "same_files": [
+    {
+     "sha": "3703be86713534d74ae58da01d16e0a1ff8d0b64",
+     "pr": 57362,
+     "hours_before": 0.6,
+     "title": "Update module cloud.google.com/go/compute to v1.70.0 (#57362)"
+    },
+    {
+     "sha": "724123b5c319e553c3d6d925ef37b8a3be3ebc24",
+     "pr": 57365,
+     "hours_before": 1.6,
+     "title": "Update module gitlab.com/gitlab-org/api/client-go/v3 to v3.14.0 (#57365)"
+    },
+    {
+     "sha": "13aed698b68b10f70901fd87b89417730fd0e5d9",
+     "pr": 57316,
+     "hours_before": 2.3,
+     "title": "Update module github.com/DataDog/rshell to v0.0.30 (#57316)"
+    },
+    {
+     "sha": "01b2b294ab3851038a78dc9ba126b9cb9d068c2d",
+     "pr": 57318,
+     "hours_before": 3.4,
+     "title": "Update module github.com/golangci/golangci-lint/v2 to v2.14.0 (#57318)"
+    },
+    {
+     "sha": "e8f755ead4573c919f11abc312c93bf0b6973ed3",
+     "pr": 56746,
+     "hours_before": 3.4,
+     "title": "Update module go.etcd.io/etcd/client/v2 to v3 (#56746)"
+    },
+    {
+     "sha": "919900b9cbda7d5ccc370d665fde41fadffa0dfe",
+     "pr": 57196,
+     "hours_before": 14.1,
+     "title": "[CWS-6946] Add the initial user namespace capabilities to security profiles (#57196)"
+    },
+    {
+     "sha": "3df4718c9c5ea9de3561c54e51e40a3e7ede5f31",
+     "pr": 54501,
+     "hours_before": 15.0,
+     "title": "Collapse zlib and zstd go build tags (#54501)"
+    },
+    {
+     "sha": "8835fe5f1a7a464ac3365336ee09a572e626f616",
+     "pr": 57005,
+     "hours_before": 15.0,
+     "title": "Pull e2e workload apps from the internal registries (#57005)"
+    },
+    {
+     "sha": "0cf7812d1bf0d67bc260c59172f09129deb7085f",
+     "pr": 57255,
+     "hours_before": 19.1,
+     "title": "Replace last 2 `gopkg.in/yaml.v3` remnants by `go.yaml.in/yaml/v3` (#57255)"
+    },
+    {
+     "sha": "9440f858e1400bc17fdb556e0a229dd1cd111e9a",
+     "pr": 57258,
+     "hours_before": 26.8,
+     "title": "Update module github.com/beevik/ntp to v1.6.0 (#57258)"
+    },
+    {
+     "sha": "863738b96e081f045fc9eddc346980038ccbc996",
+     "pr": 57246,
+     "hours_before": 29.0,
+     "title": "Update module github.com/docker/cli to v29.8.2+incompatible (#57246)"
+    },
+    {
+     "sha": "3a773a1019037e3f8b2e9febf08545245f9e0114",
+     "pr": 57237,
+     "hours_before": 32.8,
+     "title": "fix(deps): update module github.com/aws/aws-sdk-go-v2/service/s3 to v1.113.3 (#57237)"
+    }
+   ],
+   "same_files_total": 14
+  },
+  {
+   "sha": "556b50df950d3852f75d605f68a6835c2e8502e3",
+   "group": "revert",
+   "pr": 51975,
+   "time": 1780989728,
+   "title": "Revert \"Update helm chart version used by new-e2e tests\" (#51975)",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "91f62654125e1b37ab9a58861c0a7d0bc2aaffda",
+     "pr": 51622,
+     "hours_before": 12.8,
+     "title": "Update helm chart version used by new-e2e tests (#51622)"
+    },
+    {
+     "sha": "e5870bd3449b831fe6c1cc45e8819e492ea6a597",
+     "pr": 51019,
+     "hours_before": 17.5,
+     "title": "[ACIX-1620] Wire RC inside E2E tests (#51019)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "94363f10626e317a76ab18af0bf879767814234b",
+   "group": "revert",
+   "pr": 51125,
+   "time": 1779311503,
+   "title": "Revert \"Update dependency linux-images to v114075546\" (#51125)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7496f20f92726db62ce45dd4c08cb26f5b9d674b",
+     "pr": 51030,
+     "hours_before": 4.1,
+     "title": "Update dependency linux-images to v114075546 (#51030)"
+    },
+    {
+     "sha": "bb3dfbe204b4f66e8027b0452d464d8910c93f92",
+     "pr": 51003,
+     "hours_before": 33.5,
+     "title": "Revert \"Stop building internal images when Dockerfiles are modified\" (#51003)"
+    },
+    {
+     "sha": "73c6aece43d76bddf6d3a3a42efc5e1bc9fc13cc",
+     "pr": 49765,
+     "hours_before": 47.9,
+     "title": "[AGTHEAL-119] refactor(core): migrate gui component to v2 (#49765)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "605a11245aa1c4a8d1d99518693824cea0d60bc1",
+   "group": "revert",
+   "pr": 48449,
+   "time": 1774598550,
+   "title": "Revert \"[EBPF] gpu: add validation task against live metrics\" (#48449)",
+   "files": 11,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "16d8819d716aa6b6215d4327e5f9b65475bdeb7c",
+     "pr": 48370,
+     "hours_before": 8.3,
+     "title": "Release macOS install script 1.6.0 (#48370)"
+    },
+    {
+     "sha": "b63ccef9a220ec0bce1ecbfdb7f3ac8931cebfe9",
+     "pr": 46885,
+     "hours_before": 15.4,
+     "title": "[EBPF] gpu: add validation task against live metrics (#46885)"
+    },
+    {
+     "sha": "e6511633d858e40a8a3cdb113170a42df0abb993",
+     "pr": 48410,
+     "hours_before": 16.7,
+     "title": "chore(codeowners): replace iglendd with DataDog/agent-health for agenttelemetry (#48410)"
+    },
+    {
+     "sha": "3d974521df51b9328343d243876b628a82c1e3a4",
+     "pr": 48388,
+     "hours_before": 29.1,
+     "title": "remove agent-build as an owner of cmd/agent/install_mac_os.sh (#48388)"
+    },
+    {
+     "sha": "25f0b9c096244baa1f0ed7675448e355360a06a4",
+     "pr": 47423,
+     "hours_before": 36.8,
+     "title": "add DO Query Actions agent component (#47423)"
+    },
+    {
+     "sha": "4ef98055b4332ec9fcdee9c8155da48ba12d1c7d",
+     "pr": 48347,
+     "hours_before": 38.1,
+     "title": "[PROF-14104] Rename binary from full-host-profiler to host-profiler (#48347)"
+    },
+    {
+     "sha": "68b433b0b5ed548572c3a5072a9f770a1bc740d3",
+     "pr": 48296,
+     "hours_before": 45.8,
+     "title": "Regenerate the sample Kubernetes manifests (#48296)"
+    },
+    {
+     "sha": "4c965f97b4a39a767ec71529b4ab474ee54ecc4a",
+     "pr": 48280,
+     "hours_before": 46.3,
+     "title": "Move files to break circular depedency between test/new-e2e and e2e-framework (#48280)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "b2637d237b99e79bc31bf70857dd45305e9a5d1c",
+   "group": "revert",
+   "pr": null,
+   "time": 1748469577,
+   "title": "Revert \"omnibus: update libffi from 3.2.1 to 3.4.8 (#37451)\"",
+   "files": 2,
+   "target": "0d51e095fee8fd5bca17d13bf279dc4a38e8c43e",
+   "same_files": [
+    {
+     "sha": "0d51e095fee8fd5bca17d13bf279dc4a38e8c43e",
+     "pr": 37451,
+     "hours_before": 6.4,
+     "title": "omnibus: update libffi from 3.2.1 to 3.4.8 (#37451)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d0fa8565882e5fcc956ebc1e33a5a612686d177a",
+   "group": "revert",
+   "pr": 44300,
+   "time": 1765906669,
+   "title": "Revert \"Fix aws.create-eks task for local usage (#44156)\" (#44300)",
+   "files": 2,
+   "target": "14662be5c6088d63932f45f27e5e5eeefff2db0a",
+   "same_files": [
+    {
+     "sha": "14662be5c6088d63932f45f27e5e5eeefff2db0a",
+     "pr": 44156,
+     "hours_before": 4.3,
+     "title": "Fix aws.create-eks task for local usage (#44156)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "39498dd6a427f22701fad2afdbbcffce584e70ac",
+   "group": "revert",
+   "pr": 33708,
+   "time": 1738690002,
+   "title": "Revert \"Static Quality Gates\" (#33708)",
+   "files": 14,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d6ef294c33388e2c94023d80d7fa5a4381862e09",
+     "pr": 32964,
+     "hours_before": 8.6,
+     "title": "Static Quality Gates (#32964)"
+    },
+    {
+     "sha": "8bf0527eda92155de7198bfc5518d33fcff8c915",
+     "pr": 33672,
+     "hours_before": 23.5,
+     "title": "Remove Old Team Name (SIT) from CODEOWNERS (#33672)"
+    },
+    {
+     "sha": "4b59e1d665703f7ffaf0bd017ee24243829ce0b8",
+     "pr": 33633,
+     "hours_before": 28.2,
+     "title": "Renaming agent-logs and agent-metrics to agent-log-pipelines and agent-metric-pipelines (#33633)"
+    },
+    {
+     "sha": "bffa65c0b68e40633f1fe8908fd45e9f111a28c4",
+     "pr": 33546,
+     "hours_before": 29.9,
+     "title": "[HA Agent][NDMII-3313] Add ha_agent_metadata (#33546)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "a3daf3881038995a45b4fb1cd9767ed16d90d1ae",
+   "group": "revert",
+   "pr": 49849,
+   "time": 1776973069,
+   "title": "Revert \"[ci] Dont allow oracle job to fail\" (#49849)",
+   "files": 1,
+   "target": "0ca3f7fb1cff99f07128f63c6ef47ae9a931e760",
+   "same_files": [
+    {
+     "sha": "0ca3f7fb1cff99f07128f63c6ef47ae9a931e760",
+     "pr": 49803,
+     "hours_before": 0.9,
+     "title": "[ci] Dont allow oracle job to fail (#49803)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e3f7cade9bcec8d5cf32910b6ed8856eb0b68156",
+   "group": "revert",
+   "pr": 34364,
+   "time": 1740419664,
+   "title": "revert #34271 (#34364)",
+   "files": 21,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6a6f052e05444c4459efc6ebb5b07e224838d1db",
+     "pr": 34324,
+     "hours_before": 0.2,
+     "title": "bump trivy version to reduce dependencies (#34324)"
+    },
+    {
+     "sha": "b07a03f0bf03688c72c9fb4cb8b6d21c00653173",
+     "pr": 34358,
+     "hours_before": 2.7,
+     "title": "[podman] Change sqlite backend (#34358)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "c7f4f4e228f546dfb60fdceb6cb6ae92a14bca88",
+   "group": "revert",
+   "pr": 32494,
+   "time": 1735025484,
+   "title": "Revert \"fix(notify): Handle case with undefined variable (#32165)\" (#32494)",
+   "files": 6,
+   "target": "e9991737cfde1391aab024e68cb0c332bd370c4c",
+   "same_files": [
+    {
+     "sha": "e9991737cfde1391aab024e68cb0c332bd370c4c",
+     "pr": 32165,
+     "hours_before": 16.5,
+     "title": "fix(notify): Handle case with undefined variable (#32165)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "274934ec676cfe809c91657ac62d249293634df1",
+   "group": "revert",
+   "pr": 42495,
+   "time": 1761814163,
+   "title": "Revert \"(fleet) enable remote_updates by default\" (#42495)",
+   "files": 27,
+   "target": "71902d3d262e49610450d90463fbb2d3d86febf9",
+   "same_files": [
+    {
+     "sha": "a01d0223304f2e972cf23265404f67886fad4d42",
+     "pr": 42003,
+     "hours_before": 11.8,
+     "title": "[AGENTRUN-782] Set disk and network v2 checks to default for windows and linux (#42003)"
+    },
+    {
+     "sha": "5e499f43927724d59dd8f934d89dee0e6f9fafe4",
+     "pr": 41712,
+     "hours_before": 12.4,
+     "title": "[ecs] Split launch type from deployment mode (#41712)"
+    },
+    {
+     "sha": "71902d3d262e49610450d90463fbb2d3d86febf9",
+     "pr": 41253,
+     "hours_before": 12.5,
+     "title": "(fleet) enable remote_updates by default (#41253)"
+    },
+    {
+     "sha": "6cc54542c96bd88841a3d5fab84d554201cca3b8",
+     "pr": 42471,
+     "hours_before": 15.6,
+     "title": "[CSPM] fix ownership of security agent CLI subcommands (#42471)"
+    },
+    {
+     "sha": "48459e7e5a3aa7a3a889b09bee52ae16606805af",
+     "pr": 37390,
+     "hours_before": 16.6,
+     "title": "[CWS] allow changing the gRPC connection direction (#37390)"
+    },
+    {
+     "sha": "6174f527460585a0fe6493c17a6d3f4414537052",
+     "pr": 42333,
+     "hours_before": 23.5,
+     "title": "(fleet) add experiment e2e tests for config (#42333)"
+    },
+    {
+     "sha": "3365f1fe4f95a1185216fac19f85b9158582ad66",
+     "pr": 42392,
+     "hours_before": 41.1,
+     "title": "notable events comp initial commit (#42392)"
+    },
+    {
+     "sha": "a51f35ac660559298283237ea1d083893d73ad2e",
+     "pr": 42272,
+     "hours_before": 42.8,
+     "title": "AGTMETRICS-385 Remove unused diagnosesendermanager component (#42272)"
+    },
+    {
+     "sha": "74e3712767edb835ec0ae7ba31229a16976f15d6",
+     "pr": 42328,
+     "hours_before": 42.9,
+     "title": "AGTMETRICS-385 Remove custom default handling, use config facility (#42328)"
+    }
+   ],
+   "same_files_total": 9
+  },
+  {
+   "sha": "3d622276f7f3a033b29e019ab5dd61cd06422e50",
+   "group": "revert",
+   "pr": 40400,
+   "time": 1756500755,
+   "title": "Revert \"Reapply \"Whitelist psycopg .so files (#38200)\" (#39355) (#39358)\" (#40400)",
+   "files": 4,
+   "target": "2560a51db98e69cbe52720d8315e55d25c0ccb2a",
+   "same_files": [
+    {
+     "sha": "f2c0967e73eca69accaf2d9ea451d4ead1d5e91f",
+     "pr": 40230,
+     "hours_before": 3.2,
+     "title": "[OTAGENT-510] bump otel versions to v0.133.0 (#40230)"
+    },
+    {
+     "sha": "2560a51db98e69cbe52720d8315e55d25c0ccb2a",
+     "pr": 40324,
+     "hours_before": 4.9,
+     "title": "Reapply \"Whitelist psycopg .so files (#38200)\" (#39355) (#39358) (#40324)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "4121872bb8636aca62cc0064dbf186ac444d5c5c",
+   "group": "revert",
+   "pr": 44495,
+   "time": 1766184417,
+   "title": "Revert \"Upgrade to datadog-traceroute (#44281)\" (#44495)",
+   "files": 2,
+   "target": "d950249f1db661d09876bae85661b1c2bb856c3d",
+   "same_files": [
+    {
+     "sha": "d950249f1db661d09876bae85661b1c2bb856c3d",
+     "pr": 44281,
+     "hours_before": 3.3,
+     "title": "Upgrade to datadog-traceroute (#44281)"
+    },
+    {
+     "sha": "1b8f37c619c5cf9316d51d4bd24b0167e6a7eea9",
+     "pr": 43981,
+     "hours_before": 11.9,
+     "title": "Bump github.com/safchain/ethtool from 0.6.2 to 0.7.0 (#43981)"
+    },
+    {
+     "sha": "a486e8402ba05f9bfb20743fa7e1b65cd31dfc24",
+     "pr": 44218,
+     "hours_before": 23.0,
+     "title": "[OTAGENT-729] bump otel to 0.142.0 (#44218)"
+    },
+    {
+     "sha": "063b010007a953a20e95dc2322003074bd16abb3",
+     "pr": 43935,
+     "hours_before": 26.7,
+     "title": "Bump the aws-sdk-go-v2 group with 5 updates (#43935)"
+    },
+    {
+     "sha": "d382fe4f9fc2934db19eb960301c957ad4c64d7b",
+     "pr": 43964,
+     "hours_before": 29.1,
+     "title": "Bump github.com/DataDog/datadog-go/v5 from 5.8.1 to 5.8.2 (#43964)"
+    },
+    {
+     "sha": "358dbf8d735ada876f63543e0e8dde6b092fdb3e",
+     "pr": 44246,
+     "hours_before": 30.0,
+     "title": "Bump github.com/godror/godror from 0.37.0 to 0.49.6 (#44246)"
+    },
+    {
+     "sha": "7394a652a8b3d29be8f78580b9778addbae8f1d6",
+     "pr": 44387,
+     "hours_before": 35.1,
+     "title": "Update expr to 1.17.7 to fix cve (#44387)"
+    },
+    {
+     "sha": "4c47c4010dfe0237f871564859561d6694d044f9",
+     "pr": 43861,
+     "hours_before": 36.1,
+     "title": "feat(cluster-agent): Implement MCP Server with Leader Election tool (#43861)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "f95df913d2b76227a296ed9df61d52a54c86e867",
+   "group": "revert",
+   "pr": 32163,
+   "time": 1734108847,
+   "title": "Revert \"feat(notify): Add conductor scheduled pipelines to the notification rules\" (#32163)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7c5ac02a974b6aad3ca7e73580ffa7f67aac3832",
+     "pr": 32094,
+     "hours_before": 2.8,
+     "title": "feat(notify): Add conductor scheduled pipelines to the notification rules (#32094)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7df785102be839765a1e879efd6545c6b1d91055",
+   "group": "revert",
+   "pr": 40054,
+   "time": 1755701608,
+   "title": "Revert \"[ACIX-616] Stack cleaner migration: enable it everywhere\" (#40054)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bd25c1e44989f31d7196b310204c7efaa3bb4443",
+     "pr": 39220,
+     "hours_before": 0.2,
+     "title": "[ACIX-616] Stack cleaner migration: enable it everywhere (#39220)"
+    },
+    {
+     "sha": "80a0e9a801865fb1ba1aa645c681a7b1b954b204",
+     "pr": 39619,
+     "hours_before": 2.3,
+     "title": "[ACIX-616] Update e2e cleanup for remote stack cleaning (#39619)"
+    },
+    {
+     "sha": "c2c7b146e25c6671a8367df889cfea81dd159992",
+     "pr": 39890,
+     "hours_before": 22.6,
+     "title": "Enable Test Singing For Windows Driver Testing (#39890)"
+    },
+    {
+     "sha": "64f30f3c9dfbc05efe8dd6259aefe162c0b67c37",
+     "pr": 39537,
+     "hours_before": 29.8,
+     "title": "Remove auth-anywhere on the fly install + bump test infra (#39537)"
+    },
+    {
+     "sha": "30b8d97b65c179c2f2205fc5cf1ce796cd883ecc",
+     "pr": 39922,
+     "hours_before": 31.8,
+     "title": "[ACIX-616] Enable stackcleaner on many jobs (3/4) (#39922)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "3d3ac19974a60cdd73d270207fce061a35190abe",
+   "group": "revert",
+   "pr": 33793,
+   "time": 1738861874,
+   "title": "Revert \"chore(apm): consolidate External Data Origin Detection (#33703)\" (#33793)",
+   "files": 8,
+   "target": "cfe926de0f631d29801ba6bc5079b6e0b1e552a4",
+   "same_files": [
+    {
+     "sha": "cfe926de0f631d29801ba6bc5079b6e0b1e552a4",
+     "pr": 33703,
+     "hours_before": 6.8,
+     "title": "chore(apm): consolidate External Data Origin Detection (#33703)"
+    },
+    {
+     "sha": "a9144c93995a2cbc2118b4aa0b4f8064957f5f48",
+     "pr": 33187,
+     "hours_before": 40.1,
+     "title": "Support obfuscation for valkey spans (#33187)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "42d4feca1ba373e15289beeef7631184e2b12ac7",
+   "group": "revert",
+   "pr": 34568,
+   "time": 1740741404,
+   "title": "Revert \"[test-infra-definitions][automated] Bump test-infra-definitions to 7bb6b18cdc7ec3e911c0730833c768acbcc45333\" (#34568)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "12b4ade7d881e4e52b95d3f83dca140d6a80e918",
+     "pr": 34562,
+     "hours_before": 1.2,
+     "title": "bump `github.com/cyphar/filepath-securejoin` to v0.4.1 (#34562)"
+    },
+    {
+     "sha": "67d134f3675ece3cb55dd93a008567119b5d3c33",
+     "pr": 34526,
+     "hours_before": 2.1,
+     "title": "[test-infra-definitions][automated] Bump test-infra-definitions to 7bb6b18cdc7ec3e911c0730833c768acbcc45333 (#34526)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "49e0feffd2c5b12d7dad55c0c297f0942a147f5a",
+   "group": "revert",
+   "pr": 32278,
+   "time": 1734430003,
+   "title": "Revert \"[ASCII-2586] Migrating SecurityAgent to use IPC cert\" (#32278)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1e3d0a9e0c7e8dfa74129243154b79062f655b6a",
+     "pr": 31845,
+     "hours_before": 13.8,
+     "title": "[ASCII-2586] Migrating SecurityAgent to use IPC cert (#31845)"
+    },
+    {
+     "sha": "f9698b996a20fabee3532e54a4b2e8cfb3efced4",
+     "pr": 32174,
+     "hours_before": 16.1,
+     "title": "[ASCII-2613] Move SetupCoreDump to pkg/util/coredump to remove deps from trace-agent (#32174)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "4c44df5a5e04c61d2febb7520e98af75895c408d",
+   "group": "revert",
+   "pr": 39310,
+   "time": 1753771593,
+   "title": "Revert \"Reapply \"Create custom MacOS temporary directory\" 39091\" (#39310)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0529c2e9aeafbc61aa28bcffc4f934627653850a",
+     "pr": 39091,
+     "hours_before": 17.2,
+     "title": "Reapply \"Create custom MacOS temporary directory\" (#39091)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "6a052b92c29529cbaf68c824215c9f9fb93174fd",
+   "group": "revert",
+   "pr": 48872,
+   "time": 1775242247,
+   "title": "Revert \"Remove error during DDOT installation if datadog.yaml doesn't exist\" (#48872)",
+   "files": 5,
+   "target": "ba75d061496b6b2796959471edcacbe5219c47ca",
+   "same_files": [
+    {
+     "sha": "ba75d061496b6b2796959471edcacbe5219c47ca",
+     "pr": 48668,
+     "hours_before": 7.6,
+     "title": "Remove error during DDOT installation if datadog.yaml doesn't exist (#48668)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b86aaa26e1fb82f9143a0ec3313b17188f263a43",
+   "group": "revert",
+   "pr": 41215,
+   "time": 1758714678,
+   "title": "Revert \"[ACIX-663] Pin all AMIs\" (#41215)",
+   "files": 55,
+   "target": "789d7e3f0a84d6ee349857eb378a8a36e65a2161",
+   "same_files": [
+    {
+     "sha": "789d7e3f0a84d6ee349857eb378a8a36e65a2161",
+     "pr": 40677,
+     "hours_before": 2.8,
+     "title": "[ACIX-663] Pin all AMIs (#40677)"
+    },
+    {
+     "sha": "4e8dd88bd0f0b564d644e5618c86a69bd99a8ce2",
+     "pr": 41181,
+     "hours_before": 2.8,
+     "title": "Fix flaky configuration e2e test (#41181)"
+    },
+    {
+     "sha": "ea6da4987831f8a2ca71eb8b427a6c4cd1f45af6",
+     "pr": 40958,
+     "hours_before": 16.1,
+     "title": "Bump google.golang.org/protobuf from 1.36.8 to 1.36.9 (#40958)"
+    },
+    {
+     "sha": "9fa6cff6ab14504381d83c5a1d36ef7426f1d5a5",
+     "pr": 40619,
+     "hours_before": 19.8,
+     "title": "[CSPM] bump opa to exclude graphql and plugins dependencies (#40619)"
+    },
+    {
+     "sha": "e43715712a437052f483d2dcf4dde26edc836216",
+     "pr": 41121,
+     "hours_before": 23.3,
+     "title": "[test-infra-definitions][automated] Bump test-infra-definitions to 7a85bf014679fddf15d0baecae15a40e1edd1c7f (#41121)"
+    },
+    {
+     "sha": "ed4adeae521a83bb519ac056db6e47fa7baef4d5",
+     "pr": 41171,
+     "hours_before": 25.6,
+     "title": "Update dependency linux-images to v77240728 (#41171)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "4f8f942ee430a2ec41c7210b0a8348293e35234d",
+   "group": "revert",
+   "pr": 36609,
+   "time": 1746435141,
+   "title": "[AGTMETRICS-179]Revert orchestrator settings. (#36609)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "780b7a68c166282639aea99a98f83e4cbf1ed0ab",
+     "pr": 36562,
+     "hours_before": 1.8,
+     "title": "[autodiscovery/configresolver] Add option to disable env var resolution (#36562)"
+    },
+    {
+     "sha": "7f57d1b6cac6b2bf499e434a91823d1efa81f38f",
+     "pr": 36606,
+     "hours_before": 39.1,
+     "title": "Update fips deprecation log (#36606)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "2a17f3101e049df1a2a8d6a98d77896e1c3d805a",
+   "group": "revert",
+   "pr": 34362,
+   "time": 1740411248,
+   "title": "Revert \"[AGENTRUN-139] migrate all agent start command to use createorfetch auth impl\" (#34362)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f146db91a35801a3d6210d70962a2e76b7c2f717",
+     "pr": 34258,
+     "hours_before": 2.6,
+     "title": "[AGENTRUN-139] migrate all agent start command to use createorfetch auth impl (#34258)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "09369daca5a72be2f23d6435cb7fbca242863581",
+   "group": "revert",
+   "pr": 36284,
+   "time": 1745347634,
+   "title": "Revert \"APM: Begin introducing new Trace Payload format\" (#36284)",
+   "files": 27,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "49bd714590cc147a7abbbe0bf832c28859e2d210",
+     "pr": 36277,
+     "hours_before": 7.0,
+     "title": "Use std os instead of external dependency for executable (#36277)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a614467d78d6ad60e51a74f37630e5807039fc62",
+   "group": "revert",
+   "pr": 54925,
+   "time": 1786760992,
+   "title": "Revert \"Fix: shim tools requiring `go` to use `rules_go`'s hermetic SDK\" (#54925)",
+   "files": 10,
+   "target": "c00e3f66848ed744f14fc9dd8a0d54348076fa54",
+   "same_files": [
+    {
+     "sha": "c00e3f66848ed744f14fc9dd8a0d54348076fa54",
+     "pr": 54887,
+     "hours_before": 11.6,
+     "title": "Fix: shim tools requiring `go` to use `rules_go`'s hermetic SDK (#54887)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "026a6ad78f4bfee0761390bb2f713bb4bf3cb50c",
+   "group": "revert",
+   "pr": 42242,
+   "time": 1761144168,
+   "title": "Revert \"[incident-44652] Temporarily allow `agent_dmg-$arch-a7` jobs to fail (#42225)\" (#42242)",
+   "files": 1,
+   "target": "e6d37f44dd11302d393f89f585cc07ff591fba31",
+   "same_files": [
+    {
+     "sha": "e6d37f44dd11302d393f89f585cc07ff591fba31",
+     "pr": 42225,
+     "hours_before": 4.1,
+     "title": "[incident-44652] Temporarily allow `agent_dmg-$arch-a7` jobs to fail (#42225)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d14ef14b5072bb629a552fcfa0d8dc01c227aaa5",
+   "group": "revert",
+   "pr": 49424,
+   "time": 1776315489,
+   "title": "Revert \"[CONTP-1583]Collect cluster check status in DCA metadata\" (#49424)",
+   "files": 3,
+   "target": "0b194a6de9b7688acffd5b324b33951dd8c1fcd4",
+   "same_files": [
+    {
+     "sha": "0b194a6de9b7688acffd5b324b33951dd8c1fcd4",
+     "pr": 49350,
+     "hours_before": 8.5,
+     "title": "[CONTP-1583]Collect cluster check status in DCA metadata (#49350)"
+    },
+    {
+     "sha": "993aaa1b8697cc3cbb8f8942e1766678b987be7e",
+     "pr": 48975,
+     "hours_before": 34.4,
+     "title": "[CONTP-1582] cluster check execution status collection in DCA (#48975)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "9618237dc61414ae09e6493d7e973affd87e329b",
+   "group": "revert",
+   "pr": 38404,
+   "time": 1751462592,
+   "title": "[USM] Revert \"[USM] Skip flaky test (#38395)\" (#38404)",
+   "files": 1,
+   "target": "f754280099314d62af697b47a7dc84451f82dd22",
+   "same_files": [
+    {
+     "sha": "f754280099314d62af697b47a7dc84451f82dd22",
+     "pr": 38395,
+     "hours_before": 4.9,
+     "title": "[USM] Skip flaky test (#38395)"
+    },
+    {
+     "sha": "717c7f4e016f9d037ede1c52e4af04bff3bb1c91",
+     "pr": 38069,
+     "hours_before": 21.7,
+     "title": "[USM]  Fix ssl_sock_by_ctx leak (#38069)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "18b13126d48880b5dd329be891eab10a2b6b893a",
+   "group": "revert",
+   "pr": 50502,
+   "time": 1778174849,
+   "title": "Revert \"Setup CWS Quality Gates (#50373)\" (#50502)",
+   "files": 25,
+   "target": "6e077b5ac06f44075fb8524b8be3ac85ed3c1fec",
+   "same_files": [
+    {
+     "sha": "4e43afbc40bebb51459706df5402961a04f28c28",
+     "pr": 46395,
+     "hours_before": 7.3,
+     "title": "Agent Remote Flags initial implementation (#46395)"
+    },
+    {
+     "sha": "68b66393a0bcd6af4a8a29f450103c37cb512ea6",
+     "pr": 50460,
+     "hours_before": 9.5,
+     "title": "Revert \"Add NCM Config Store to NCM component\" (#50460)"
+    },
+    {
+     "sha": "c88f72e2c7b5c5ef34a5f3b35d83a2c5d65432af",
+     "pr": 50374,
+     "hours_before": 23.0,
+     "title": "Add explain-lading-config skill (#50374)"
+    },
+    {
+     "sha": "f577f90cd40c15c525384ff76a3ed58955c8c6cb",
+     "pr": 49258,
+     "hours_before": 26.2,
+     "title": "Add NCM Config Store to NCM component (#49258)"
+    },
+    {
+     "sha": "6e077b5ac06f44075fb8524b8be3ac85ed3c1fec",
+     "pr": 50373,
+     "hours_before": 27.2,
+     "title": "Setup CWS Quality Gates (#50373)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "72de6df9babc4f31ba770ea8b45073eaccb0d259",
+   "group": "revert",
+   "pr": 34709,
+   "time": 1741092690,
+   "title": "Revert \"[AGENTRUN-17] adding e2e test to auth artifact creation flow\" (#34709)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "71a2dfef16a77eaf4642e360f78b5228070678c5",
+     "pr": 33918,
+     "hours_before": 3.6,
+     "title": "[AGENTRUN-17] adding e2e test to auth artifact creation flow (#33918)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4dc492013589540f3ba7fc19d791853a6c53a933",
+   "group": "revert",
+   "pr": 45186,
+   "time": 1768583158,
+   "title": "Revert \"Reapply \"feat(review): Automatically call for review when a PR become…\" (#45186)",
+   "files": 5,
+   "target": "661612b521f1fa750e70fa8bb44bde147bb544df",
+   "same_files": [
+    {
+     "sha": "661612b521f1fa750e70fa8bb44bde147bb544df",
+     "pr": 45126,
+     "hours_before": 23.8,
+     "title": "Reapply \"feat(review): Automatically call for review when a PR become… (#45126)"
+    },
+    {
+     "sha": "78bc8cd0b8feedf303396c0652bb5b77600c2e8e",
+     "pr": 45125,
+     "hours_before": 31.3,
+     "title": "Revert \"feat(review): Automatically call for review when a PR becomes ready_for_review or review_requested\" (#45125)"
+    },
+    {
+     "sha": "edf14f60fa92df113ccd3a192cb20d118f9faa88",
+     "pr": 40586,
+     "hours_before": 32.2,
+     "title": "feat(review): Automatically call for review when a PR becomes ready_for_review or review_requested (#40586)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "3cfd55b2bb7d0cc9d48a5d3527cc525d8d4d08e1",
+   "group": "revert",
+   "pr": 44065,
+   "time": 1765376841,
+   "title": "Revert \"[CWS] remove cgroup pointers\" (#44065)",
+   "files": 6,
+   "target": "8fe6743a74e4908fbcad5cb7d070ad6dbb23e663",
+   "same_files": [
+    {
+     "sha": "8fe6743a74e4908fbcad5cb7d070ad6dbb23e663",
+     "pr": 44004,
+     "hours_before": 3.5,
+     "title": "[CWS] remove cgroup pointers (#44004)"
+    },
+    {
+     "sha": "011122662262e93e55196e3e2a56d7047a133c57",
+     "pr": 44021,
+     "hours_before": 19.5,
+     "title": "[CWS] remove embedded structure (#44021)"
+    },
+    {
+     "sha": "d7a0da83ce604a49139cd60e6fe84f123b7d9cbf",
+     "pr": 43996,
+     "hours_before": 24.8,
+     "title": "[CWS] add fallback constant values for new mount related offsets (#43996)"
+    },
+    {
+     "sha": "0c7e5e45a5f2af52fd56ee7378ad5c730c706018",
+     "pr": 43992,
+     "hours_before": 27.2,
+     "title": "[CWS] make cgroup getter naming clear (#43992)"
+    },
+    {
+     "sha": "5e576f16449f2cc003d231ad50d54c920fdee08f",
+     "pr": 43865,
+     "hours_before": 28.8,
+     "title": "[CWS] send the source of event (#43865)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "274cdd873c71ba931b0bcd6f8dbada88048d7914",
+   "group": "revert",
+   "pr": 32657,
+   "time": 1735935167,
+   "title": "Revert \"Integrations Logs E2E Rotation Flaky Fix (#32586)\" (#32657)",
+   "files": 4,
+   "target": "ae3044eec5f3140794fc55926d7c5b45052fb530",
+   "same_files": [
+    {
+     "sha": "ae3044eec5f3140794fc55926d7c5b45052fb530",
+     "pr": 32586,
+     "hours_before": 4.1,
+     "title": "Integrations Logs E2E Rotation Flaky Fix (#32586)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7cbc0c96e13969321fdc0827869f89996d5c2e67",
+   "group": "revert",
+   "pr": null,
+   "time": 1768314388,
+   "title": "Revert \"Upgrade Bazel from 8.4.2 to 8.5.1\"",
+   "files": 1,
+   "target": "d6c5866827ea7c7416781083eb7d4cab4711b642",
+   "same_files": [
+    {
+     "sha": "d6c5866827ea7c7416781083eb7d4cab4711b642",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "Upgrade Bazel from 8.4.2 to 8.5.1"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7cff0bf9c30db2bc786fb5b6d90788ac9ab0d2bf",
+   "group": "revert",
+   "pr": 39224,
+   "time": 1753351913,
+   "title": "Revert \"check Windows agent user groups and account rights\" (#39224)",
+   "files": 19,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e9b8bd2cc7f5a3ca1c0768ac875d7e4a5ea1e67e",
+     "pr": 39222,
+     "hours_before": 0.5,
+     "title": "[incident-41121] Mark new-e2e-containers as flaky (#39222)"
+    },
+    {
+     "sha": "75eb65ce5386eb5f41ce1aa2121cd02dfac28bc3",
+     "pr": 38758,
+     "hours_before": 10.5,
+     "title": "check Windows agent user groups and account rights (#38758)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "7476aa16ccede4407a90b1fe8804c816554dd2f4",
+   "group": "revert",
+   "pr": 43862,
+   "time": 1764966706,
+   "title": "Revert \"chore(deps): update dependency datadog/datadog-agent-dev to v0.31.0 (#43844)\" (#43862)",
+   "files": 1,
+   "target": "1a86d6782d74c0bc1de88f6ff43730a3752def46",
+   "same_files": [
+    {
+     "sha": "1a86d6782d74c0bc1de88f6ff43730a3752def46",
+     "pr": 43844,
+     "hours_before": 10.8,
+     "title": "chore(deps): update dependency datadog/datadog-agent-dev to v0.31.0 (#43844)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "125eb1985e288a16d536a549244aa1ed4625a630",
+   "group": "revert",
+   "pr": 34404,
+   "time": 1740485048,
+   "title": "Revert \"[CNM] Use correct type for telemetry map key\" (#34404)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "11654de4a8b8642b57612da41a1ac55ce58bd55b",
+     "pr": 34365,
+     "hours_before": 17.1,
+     "title": "[CNM] Use correct type for telemetry map key (#34365)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "14d1f924517c0810b321cc708d0f9175afd4ccbe",
+   "group": "revert",
+   "pr": 35018,
+   "time": 1741718723,
+   "title": "Revert \"usm: Split tracepoint__net__netif_receive_skb (#34962)\" (#35018)",
+   "files": 8,
+   "target": "1f1e36c14be21260ad2111d0b3a4d9613da7a3cb",
+   "same_files": [
+    {
+     "sha": "1f1e36c14be21260ad2111d0b3a4d9613da7a3cb",
+     "pr": 34962,
+     "hours_before": 6.4,
+     "title": "usm: Split tracepoint__net__netif_receive_skb (#34962)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "51e1cb0e6808f6b1a0400658e4edc7a8d510ea8a",
+   "group": "revert",
+   "pr": 51419,
+   "time": 1779967334,
+   "title": "Revert \"[WP] Write cws-instrumentation on directoryForRemoteCopy folder if possible\" (#51419)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5d43c10b6d0b2e1be588aab240d581d7a64ecd0d",
+     "pr": 50462,
+     "hours_before": 1.7,
+     "title": "[WP] Write cws-instrumentation on directoryForRemoteCopy folder if possible (#50462)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e6516ef2cb8b0d923ac8c9bcda72a84b1c7a9b82",
+   "group": "revert",
+   "pr": 45217,
+   "time": 1768830861,
+   "title": "Revert \"migrate `datadog-secret-backend` to `datadog-agent`\" (#45217)",
+   "files": 66,
+   "target": "a85cb9764426a0f382ccbd8b76b2e391ef9a943e",
+   "same_files": [
+    {
+     "sha": "a85cb9764426a0f382ccbd8b76b2e391ef9a943e",
+     "pr": 44809,
+     "hours_before": 2.8,
+     "title": "migrate `datadog-secret-backend` to `datadog-agent` (#44809)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "40184228d7b59ce32c91378f45621273853289d7",
+   "group": "revert",
+   "pr": 57383,
+   "time": 1790929079,
+   "title": "Revert \"Update dependency DataDog/datadog-agent-dev to v0.39.1 - autoclosed\" (#57383)",
+   "files": 2,
+   "target": "7d57eb591a26f5a330a1ba7a041a574081776a13",
+   "same_files": [
+    {
+     "sha": "7d57eb591a26f5a330a1ba7a041a574081776a13",
+     "pr": 56325,
+     "hours_before": 3.6,
+     "title": "Update dependency DataDog/datadog-agent-dev to v0.39.1 (#56325)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "78bc8cd0b8feedf303396c0652bb5b77600c2e8e",
+   "group": "revert",
+   "pr": 45125,
+   "time": 1768470562,
+   "title": "Revert \"feat(review): Automatically call for review when a PR becomes ready_for_review or review_requested\" (#45125)",
+   "files": 5,
+   "target": "edf14f60fa92df113ccd3a192cb20d118f9faa88",
+   "same_files": [
+    {
+     "sha": "edf14f60fa92df113ccd3a192cb20d118f9faa88",
+     "pr": 40586,
+     "hours_before": 0.9,
+     "title": "feat(review): Automatically call for review when a PR becomes ready_for_review or review_requested (#40586)"
+    },
+    {
+     "sha": "59e5e7591826ad47691aab351ef91137ee9c0212",
+     "pr": 45024,
+     "hours_before": 43.9,
+     "title": "fix(ask-review): Stop duplicated review requests in slack (#45024)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "db3cd0e0765f34a0dfdae70f958343c9b803514a",
+   "group": "revert",
+   "pr": 43219,
+   "time": 1763561527,
+   "title": "Revert \"[ACIX-1036] Bumped test infra to get new AMIs\" (#43219)",
+   "files": 2,
+   "target": "88254c50da931e3a9ed051714772ce848d851390",
+   "same_files": [
+    {
+     "sha": "88254c50da931e3a9ed051714772ce848d851390",
+     "pr": 43210,
+     "hours_before": 1.0,
+     "title": "[ACIX-1036] Bumped test infra to get new AMIs (#43210)"
+    },
+    {
+     "sha": "a7e213e2efb1c5acbfd2ae8af9377af98c81d735",
+     "pr": 43194,
+     "hours_before": 3.2,
+     "title": "Bump github.com/opencontainers/selinux to v1.13.0 (#43194)"
+    },
+    {
+     "sha": "3178479ba3df7a8c4922afbd19bda4914ceafc9a",
+     "pr": 42832,
+     "hours_before": 28.4,
+     "title": "Use Linux image to execute E2E tests (#42832)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "49f0aaaffe4d996cb54538c5cd9a14243e6b867c",
+   "group": "revert",
+   "pr": 55598,
+   "time": 1788003819,
+   "title": "Revert \"[WP] Fix isolation re-apply mechanism\" (#55598)",
+   "files": 3,
+   "target": "ea725816456e990ee8142d84fee12ae42fc220dc",
+   "same_files": [
+    {
+     "sha": "dab48ca4cc241a76f34e7084db82d9fb73f1da07",
+     "pr": 55521,
+     "hours_before": 40.7,
+     "title": "[CWS] Fix TestCGroupWrite functional test on 4.14 kernels (#55521)"
+    },
+    {
+     "sha": "ea725816456e990ee8142d84fee12ae42fc220dc",
+     "pr": 54056,
+     "hours_before": 43.2,
+     "title": "[WP] Fix isolation re-apply mechanism (#54056)"
+    },
+    {
+     "sha": "46500f4719d34f1a73a76c7e9d41ecb25839f1aa",
+     "pr": 55403,
+     "hours_before": 46.4,
+     "title": "[WP] Add scope in action report raw packets (#55403)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "5117875031786b90b8211c7d09e405566e75cb08",
+   "group": "revert",
+   "pr": 57641,
+   "time": 1791315538,
+   "title": "Revert \"Add a Python route to the per-bounds histogram bucket path\" (#57641)",
+   "files": 15,
+   "target": "f408a5742d03d9d5bcb4d5004baed80eaf7b8d16",
+   "same_files": [
+    {
+     "sha": "f408a5742d03d9d5bcb4d5004baed80eaf7b8d16",
+     "pr": 57029,
+     "hours_before": 3.5,
+     "title": "Add a Python route to the per-bounds histogram bucket path (#57029)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2dbf3e89dbbda081dd6f17e3d328d483136d5da8",
+   "group": "revert",
+   "pr": 43716,
+   "time": 1764692448,
+   "title": "Revert \"Revert \"[gitlab] move install tools after deps fetching from cache\"\" (#43716)",
+   "files": 4,
+   "target": "d95d5c8119551a942b64546dcf0a466b4caccbe6",
+   "same_files": [
+    {
+     "sha": "d95d5c8119551a942b64546dcf0a466b4caccbe6",
+     "pr": 43715,
+     "hours_before": 6.3,
+     "title": "Revert \"[gitlab] move install tools after deps fetching from cache\" (#43715)"
+    },
+    {
+     "sha": "c7023ae63198aec4246e2bf38f2d6db28916de5c",
+     "pr": 43686,
+     "hours_before": 6.8,
+     "title": "[gitlab] move install tools after deps fetching from cache (#43686)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "2ca15491182e3b4ddb59826166cf9527dc4a1af5",
+   "group": "revert",
+   "pr": 46373,
+   "time": 1770974618,
+   "title": "Revert \"[APMLP-876] Enable tag-based gradual rollout and clean up remote config code\" (#46373)",
+   "files": 18,
+   "target": "a75702bdf6b8fbc50a8cf65d4dc4d90596444dd2",
+   "same_files": [
+    {
+     "sha": "a75702bdf6b8fbc50a8cf65d4dc4d90596444dd2",
+     "pr": 46224,
+     "hours_before": 12.8,
+     "title": "[APMLP-876] Enable tag-based gradual rollout and clean up remote config code (#46224)"
+    },
+    {
+     "sha": "bfda8f66d8e4a673846393f10495372e153d733c",
+     "pr": 46195,
+     "hours_before": 38.5,
+     "title": "[APMLP-876] Add config variables for `imageresolver.cache` TTL and enable/disable gradual rollout (#46195)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "d5b752a2a3e4ed0f67e8423cf890a308dd60b86f",
+   "group": "revert",
+   "pr": 33710,
+   "time": 1738711861,
+   "title": "Revert \"revert static quality gates\" (#33710)",
+   "files": 14,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "39498dd6a427f22701fad2afdbbcffce584e70ac",
+     "pr": 33708,
+     "hours_before": 6.1,
+     "title": "Revert \"Static Quality Gates\" (#33708)"
+    },
+    {
+     "sha": "d6ef294c33388e2c94023d80d7fa5a4381862e09",
+     "pr": 32964,
+     "hours_before": 14.7,
+     "title": "Static Quality Gates (#32964)"
+    },
+    {
+     "sha": "8bf0527eda92155de7198bfc5518d33fcff8c915",
+     "pr": 33672,
+     "hours_before": 29.5,
+     "title": "Remove Old Team Name (SIT) from CODEOWNERS (#33672)"
+    },
+    {
+     "sha": "4b59e1d665703f7ffaf0bd017ee24243829ce0b8",
+     "pr": 33633,
+     "hours_before": 34.3,
+     "title": "Renaming agent-logs and agent-metrics to agent-log-pipelines and agent-metric-pipelines (#33633)"
+    },
+    {
+     "sha": "bffa65c0b68e40633f1fe8908fd45e9f111a28c4",
+     "pr": 33546,
+     "hours_before": 36.0,
+     "title": "[HA Agent][NDMII-3313] Add ha_agent_metadata (#33546)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "17d4427dfe82307fa6835dbfbd120be3edbc1549",
+   "group": "revert",
+   "pr": 44634,
+   "time": 1767012980,
+   "title": "Revert \"[ACIX-1056] feat(ci): Bump buildimages to v88193244-a04427c8\" (#44634)",
+   "files": 1,
+   "target": "c48447c6fee932b769f83230bc1e4cd1cff22fa3",
+   "same_files": [
+    {
+     "sha": "c48447c6fee932b769f83230bc1e4cd1cff22fa3",
+     "pr": 44598,
+     "hours_before": 3.2,
+     "title": "[ACIX-1056] feat(ci): Bump buildimages to v88193244-a04427c8 (#44598)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "3c9523619bf72e15fb0ea169a6a5135826f0dcdc",
+   "group": "revert",
+   "pr": 37616,
+   "time": 1748962446,
+   "title": "Revert \"(fleet) collect journalctl logs on error\" (#37616)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "942fbdca7f8f2df032fd0665efa60f6c70dec28c",
+     "pr": 37382,
+     "hours_before": 3.2,
+     "title": "(fleet) collect journalctl logs on error (#37382)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "dcb4e423bdaa941aa4392d303c1d44d0567247ad",
+   "group": "revert",
+   "pr": 43175,
+   "time": 1763470028,
+   "title": "Revert \"Build libxml2 & lib(e)xslt with bazel\" (#43175)",
+   "files": 11,
+   "target": "fd5ae0039055f56baa20b6ab5fcccf86d4c444ce",
+   "same_files": [
+    {
+     "sha": "fd5ae0039055f56baa20b6ab5fcccf86d4c444ce",
+     "pr": 42523,
+     "hours_before": 5.1,
+     "title": "Build libxml2 & lib(e)xslt with bazel (#42523)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2d3fc29d33e2c1563cc9b01b5299d2c54425e486",
+   "group": "revert",
+   "pr": 34512,
+   "time": 1740649754,
+   "title": "revert enabling sysprobe on sysvinit systems (#34512)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2135b77ea7934f26f223b05b73919226c8b0bdc1",
+     "pr": 34305,
+     "hours_before": 19.5,
+     "title": "reordering fixes (#34305)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "75c542e63d99021b39372ea8b3d69ab090623d9b",
+   "group": "revert",
+   "pr": 42528,
+   "time": 1761842391,
+   "title": "Revert \"CAP-3054 apply RetrieveUnifiedServiceTags to pods\" (#42528)",
+   "files": 2,
+   "target": "984098365a8fb7e2aacd16c00d6a74f6c72f8411",
+   "same_files": [
+    {
+     "sha": "984098365a8fb7e2aacd16c00d6a74f6c72f8411",
+     "pr": 42417,
+     "hours_before": 32.2,
+     "title": "CAP-3054 apply RetrieveUnifiedServiceTags to pods (#42417)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "50b713817999585a58aecb6ff69a17331b4acb12",
+   "group": "revert",
+   "pr": 48460,
+   "time": 1774598487,
+   "title": "Revert \"feat(par): add default restricted shell paths with container-aware prefixing\" (#48460)",
+   "files": 4,
+   "target": "273e2239fcd87de167f9a1700a3bb91fdcf8b99d",
+   "same_files": [
+    {
+     "sha": "273e2239fcd87de167f9a1700a3bb91fdcf8b99d",
+     "pr": 48236,
+     "hours_before": 16.6,
+     "title": "feat(par): add default restricted shell paths with container-aware prefixing (#48236)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e89087f4f7ed5300722e3dd8556c096f0f859b54",
+   "group": "revert",
+   "pr": 48715,
+   "time": 1775002973,
+   "title": "Revert \"Bump `gcc_toolchain` and narrow down patches (#48624)\" (#48715)",
+   "files": 8,
+   "target": "b53dfa9db626fd049ba19aa019f972488066c4de",
+   "same_files": [
+    {
+     "sha": "b53dfa9db626fd049ba19aa019f972488066c4de",
+     "pr": 48624,
+     "hours_before": 1.2,
+     "title": "Bump `gcc_toolchain` and narrow down patches (#48624)"
+    },
+    {
+     "sha": "af001651e2bbbf45051215a2f77a78b129dca903",
+     "pr": 48666,
+     "hours_before": 11.2,
+     "title": "Move `bazelisk` check from build time to module extension (#48666)"
+    },
+    {
+     "sha": "86c491d9704548366c4b65ff8209a5de872ed989",
+     "pr": 48630,
+     "hours_before": 16.4,
+     "title": "[ABLD-415] Fix `No sum for …/bazel-gazelle/v22.0.0-1 found` (#48630)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "da92c565ee5ef847014255b3871456680cd8a9a6",
+   "group": "revert",
+   "pr": 55851,
+   "time": 1788529589,
+   "title": "Revert \"Enable config streaming by default\" (#55851)",
+   "files": 16,
+   "target": "f909961a3c2b66a0c61b2c594e8c86f2d18b2ed6",
+   "same_files": [
+    {
+     "sha": "cd0727a17afe881d910a8a249ebd09d3e601bf9f",
+     "pr": 51643,
+     "hours_before": 5.8,
+     "title": "[CWS] Use task_storage maps for inflight syscalls (#51643)"
+    },
+    {
+     "sha": "f909961a3c2b66a0c61b2c594e8c86f2d18b2ed6",
+     "pr": 55853,
+     "hours_before": 6.6,
+     "title": "Set OTLP span-name overrides on the core agent container (#55853)"
+    },
+    {
+     "sha": "5dc7e7b8c18ee4f03fc845e4fbb77a4633296510",
+     "pr": 55844,
+     "hours_before": 17.0,
+     "title": "default CNM direct send to true (#55844)"
+    },
+    {
+     "sha": "04ab513b1dd72618785d5e1f24fc367e9cca37c1",
+     "pr": 55817,
+     "hours_before": 18.1,
+     "title": "Enable config streaming by default (#55817)"
+    },
+    {
+     "sha": "ce16584274ef1eed416780724140e8f181802016",
+     "pr": 55622,
+     "hours_before": 24.7,
+     "title": "otlp ingest: metrics: add infra_tags_as_tags to promote custom tags  (#55622)"
+    },
+    {
+     "sha": "949a83380df21aa53140b3a0af3fef6b7b18e743",
+     "pr": 51869,
+     "hours_before": 47.6,
+     "title": "[CWS-5311] Resolve TC packet PID with bpf_sk_lookup (#51869)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "1f3f1b382d0ec1308bfc9b82d0f6e755b207ef8a",
+   "group": "revert",
+   "pr": 38688,
+   "time": 1752217233,
+   "title": "Revert \"chore: upgrade to go-libddwaf/v4\" (#38688)",
+   "files": 186,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cb991a73717e3d3bdca34a730cdfb0f1897bb5a8",
+     "pr": 38655,
+     "hours_before": 11.3,
+     "title": "Bump test-infra-definitions for fixing flaky dca e2e test (#38655)"
+    },
+    {
+     "sha": "69cf1c8073dcc60dbe8986485e8457bc3f212b5d",
+     "pr": 38494,
+     "hours_before": 13.3,
+     "title": "chore: upgrade to go-libddwaf/v4 (#38494)"
+    },
+    {
+     "sha": "8611f9de3685a5d7b1092d768749778ab138e645",
+     "pr": 38100,
+     "hours_before": 17.4,
+     "title": "Add First and Last Seen per version to activity tree nodes (#38100)"
+    },
+    {
+     "sha": "7f2bbe8d76cf8ddd8b8771cd94c94fe9ff235067",
+     "pr": 38588,
+     "hours_before": 42.5,
+     "title": "[ABLD-77] Bump `test-infra-definitions` for more recent `dda` (#38588)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "ac406f3782d4cca51eb9499cf343a8676880bc47",
+   "group": "revert",
+   "pr": 51677,
+   "time": 1780484397,
+   "title": "Revert \"Update Rust crate log to v0.4.31\" (#51677)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5012e7af38121f47cb90722a8892f451e7d2ffa2",
+     "pr": 51659,
+     "hours_before": 15.4,
+     "title": "Update Rust crate log to v0.4.31 (#51659)"
+    },
+    {
+     "sha": "008b724739378be5233f690f25f630dfec936aee",
+     "pr": 51616,
+     "hours_before": 27.1,
+     "title": "Update dependency rules_cc to v0.2.19 (#51616)"
+    },
+    {
+     "sha": "4bfc38e4e1a19d1f9a6ead1ac6ad3ab6c606e5b1",
+     "pr": 51410,
+     "hours_before": 44.1,
+     "title": "[ABLD-387] Bring Go `msgp` generator under `bazel` (#51410)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "dffb9b32875c59454ecd1e1e6375175cd5efa374",
+   "group": "revert",
+   "pr": 56399,
+   "time": 1789512580,
+   "title": "Revert \"fleet: remove legacy standalone datadog-agent-ddot package support\" (#56399)",
+   "files": 8,
+   "target": "e3c6bf2702bf003e6dcca43e9aac1d69809d8a15",
+   "same_files": [
+    {
+     "sha": "e3c6bf2702bf003e6dcca43e9aac1d69809d8a15",
+     "pr": 56177,
+     "hours_before": 3.4,
+     "title": "fleet: remove legacy standalone datadog-agent-ddot package support (#56177)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7ab98b7632f4436cba4b8770f510e2bdd1903dcb",
+   "group": "revert",
+   "pr": 34059,
+   "time": 1739551943,
+   "title": "Revert \"[clusteragent/admission/common/label_selectors] Depend only on mutate_unlabelled\" (#34059)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0a9dcc7a5fa01edccbb69737be5240dcf64ebbf4",
+     "pr": 34049,
+     "hours_before": 4.0,
+     "title": "[clusteragent/admission/common/label_selectors] Depend only on mutate_unlabelled (#34049)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c3afa07d850d4671084ca2fcf469c403d7c0025c",
+   "group": "revert",
+   "pr": 43013,
+   "time": 1763035174,
+   "title": "Revert \"AGTMETRICS-385 Factor out authorization differences between resolvers\" (#43013)",
+   "files": 6,
+   "target": "44fcf1e6cdf8b30cb3bba7f6143b55902726cc8e",
+   "same_files": [
+    {
+     "sha": "44fcf1e6cdf8b30cb3bba7f6143b55902726cc8e",
+     "pr": 42747,
+     "hours_before": 20.6,
+     "title": "AGTMETRICS-385 Factor out authorization differences between resolvers (#42747)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "02eba27c62c0690bafcb43dc14ffce479b665314",
+   "group": "revert",
+   "pr": 41057,
+   "time": 1758231624,
+   "title": "Revert \"[SQG] Measure docker image size in build job\" (#41057)",
+   "files": 7,
+   "target": "4ff810557fc3bb50616a5737e1305fe27ab3f9cf",
+   "same_files": [
+    {
+     "sha": "4ff810557fc3bb50616a5737e1305fe27ab3f9cf",
+     "pr": 39985,
+     "hours_before": 1.7,
+     "title": "[SQG] Measure docker image size in build job (#39985)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "3021b2f87e9f887c1434e16dd05175885f639205",
+   "group": "revert",
+   "pr": 41695,
+   "time": 1759847801,
+   "title": "Revert \"usm: http2: Change type and introduce static table\" (#41695)",
+   "files": 5,
+   "target": "0c0e6fe447e34851dd4a3023f0b633caf93b40a2",
+   "same_files": [
+    {
+     "sha": "0c0e6fe447e34851dd4a3023f0b633caf93b40a2",
+     "pr": 41604,
+     "hours_before": 26.5,
+     "title": "usm: http2: Change type and introduce static table (#41604)"
+    },
+    {
+     "sha": "6d3602d9b530c601b0948694d3ee889bd176c9f9",
+     "pr": 41600,
+     "hours_before": 31.5,
+     "title": "usm: http2: Introduce transaction wrapper and caching optimizations (#41600)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "7c3d5b51a46d01b85d4e02e7c05dc0641e0df5a5",
+   "group": "revert",
+   "pr": 38654,
+   "time": 1752179070,
+   "title": "Revert \"Mark the TestKindSuite flaky (#38644)\" (#38654)",
+   "files": 1,
+   "target": "df5bfcdff473492157dca4cf3bc3762cad62113a",
+   "same_files": [
+    {
+     "sha": "df5bfcdff473492157dca4cf3bc3762cad62113a",
+     "pr": 38644,
+     "hours_before": 11.8,
+     "title": "Mark the TestKindSuite flaky (#38644)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

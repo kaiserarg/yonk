@@ -1,0 +1,90 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "vitessio/vitess",
+ "head": "89b50ac691fff7d7699c11ad152351954289abcb",
+ "first_parent_commits": 1651,
+ "matched": {
+  "repair": 6,
+  "revert": 2
+ },
+ "dropped": {
+  "old_target": 0,
+  "nothing_in_window": 4
+ },
+ "repair": [
+  {
+   "sha": "4eb164e3dd81aed16a44f25a8d95d1622f9a6877",
+   "group": "repair",
+   "pr": 18110,
+   "time": 1743718508,
+   "title": "Fix golang-ci lint file to allow a version without preceding `v` (#18110)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f37393ef0cb403c0979572f3c1f28f69283d0324",
+     "pr": 18085,
+     "hours_before": 17.0,
+     "title": "[vttablet] Emit Constant “userLabelDisabled” When skip-user-metrics is Enabled (#18085)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "85660db2bc9624f0d9d27cfdcba0c2b36b54c7e2",
+   "group": "repair",
+   "pr": 20068,
+   "time": 1778264885,
+   "title": "Fix Antithesis build images workflow (#20068)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f3c44928c675733f0c1c0e7d51e544f19dc40130",
+     "pr": 19793,
+     "hours_before": 24.4,
+     "title": "Antithesis instrumentation clean (#19793)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c307c442f03c40893f972a82b09fb29f01523340",
+   "group": "repair",
+   "pr": 17972,
+   "time": 1742205345,
+   "title": "Fix `sync` import error in keyspace_shard_discovery.go (#17972)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8b925babab1695efe59c8232b39fb1a6fb833e1e",
+     "pr": 17857,
+     "hours_before": 18.3,
+     "title": "`vtorc`: use `errgroup` in keyspace/shard discovery (#17857)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "113642971087c5baa9a5bf6f2aaaf52ce6c25973",
+   "group": "revert",
+   "pr": 20223,
+   "time": 1780424596,
+   "title": "Revert preflight hostname resolution in 101_initial_cluster.sh (#20223)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "73272f84e6cf03f81dbf7dd72902d5bc2faab5a9",
+     "pr": 20221,
+     "hours_before": 22.7,
+     "title": "examples: preflight hostname resolution in 101_initial_cluster.sh (#20221)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

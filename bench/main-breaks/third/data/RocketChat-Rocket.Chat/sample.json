@@ -1,0 +1,265 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "RocketChat/Rocket.Chat",
+ "pool": 3477,
+ "merges": [
+  {
+   "merge": "2b4bd13a47e0534046044c070dbf8e78b4046ca8",
+   "pr": 40174,
+   "kind": "squash",
+   "base": "95a82f72dd45fc51d54bb1beed295315facf9109",
+   "head": "b0d822562dea38528cd13913358f162252de4a35",
+   "merge_base": "278b84f78360e53792a2e5d7620615039a0e15e9",
+   "title": "chore(deps): close ~36 Dependabot advisories via resolutions and direct bumps (#40174)",
+   "same_tree": true
+  },
+  {
+   "merge": "5bcabbbe673dc0bbd346ee41dbdf67e6a8b7a17e",
+   "pr": 42707,
+   "kind": "squash",
+   "base": "cd88334c72f7f2310706abc4d481a2712019e373",
+   "head": "20705f85a3968e31c5c51aa05b99d3920242e8c9",
+   "merge_base": "541804a27601ffdbc49ce59686ae98df95668c81",
+   "title": "chore: update AI search setting description (#42707)",
+   "same_tree": true
+  },
+  {
+   "merge": "fefd21a95fb31df4cc0d944c8556878f3e7e84d6",
+   "pr": 41912,
+   "kind": "squash",
+   "base": "02982b0c71bbb90ada371337fd30b91816a09610",
+   "head": "2ba8ad4cdac86dbdeba867dc249597db78701963",
+   "merge_base": "21623063afdbc67cbd6446425a242de827977b86",
+   "title": "test: remove outdated eslint directive (#41912)",
+   "same_tree": true
+  },
+  {
+   "merge": "2632182e429d337325fe3b1e28ea52ab12d99591",
+   "pr": 37161,
+   "kind": "squash",
+   "base": "f3649b22edfe6497ec2d7f3d7b8ec655466ad4a6",
+   "head": "0063c9ac232e4f4fd0142c1d58511af9bf3bb9b7",
+   "merge_base": "84c08532aa50371a189259e6872a3cc96bbe78c5",
+   "title": "chore: publish media-signaling package (#37161)",
+   "same_tree": true
+  },
+  {
+   "merge": "fb49d8906cdd4d36825b87ae7d6cf962647c12e6",
+   "pr": 43512,
+   "kind": "squash",
+   "base": "847f4a3400235c3d2d6fe50eb3cb54095112079a",
+   "head": "4fcf736a61bd661de9bcd069f0412965cda0b67b",
+   "merge_base": "05183d536c77118cdc84e53bb0330ef330d3dbc5",
+   "title": "refactor: convert nine more workspace packages to pure ESM (#43512)",
+   "same_tree": true
+  },
+  {
+   "merge": "fad6aa1071a76d36cb9f752f5db43961490f7ad4",
+   "pr": 42970,
+   "kind": "squash",
+   "base": "aa3ad515571152850b67ba8ac2f60ec7a51deab1",
+   "head": "11b2f5acdaa2f5b99c4b8078c06cee1d7856a9c2",
+   "merge_base": "ccdf32bcd05a05477f86087a90c114ce68e3954b",
+   "title": "regression: user mention tooltip covers the user card on hover (#42970)",
+   "same_tree": true
+  },
+  {
+   "merge": "7d7e2205bdfbbe86058c8e59d5bd1fc2edf94473",
+   "pr": 42610,
+   "kind": "squash",
+   "base": "527cc9d3f03d3afe6a4dc091a55f5a0e18f32682",
+   "head": "2a1fa0d985d92715ba5b91e49a973fb07c789146",
+   "merge_base": "cafe0b6e5e65fd51fd83e265bb5c87553f2d933e",
+   "title": "chore(api): add licenseRequired option to enforce a valid license (#42610)",
+   "same_tree": true
+  },
+  {
+   "merge": "819399c7b841a0d5e756462ad8b20c0c2d8f3a6c",
+   "pr": 39341,
+   "kind": "squash",
+   "base": "b8b8611a74dddf9c80ecc2b9d18c2b80dbfe2d79",
+   "head": "d06130b34a223cc08ae2d21d4147bba11667894d",
+   "merge_base": "c68ac536eadd3f0105923597342ff0795a9e1610",
+   "title": "chore(eslint): Consistent type imports/exports (#39341)",
+   "same_tree": true
+  },
+  {
+   "merge": "da1cf272a846530e748e5fa4224f7241d6c02aea",
+   "pr": 43299,
+   "kind": "squash",
+   "base": "cfeded83a5415564bc2a322fdd78d82e70c0dc1f",
+   "head": "3e51c96c7639c532337ff6883de9b47ac233c76a",
+   "merge_base": "1b938c75514705ef5bf419260160bc3a7384475f",
+   "title": "test(xmpp-server): run the account service and DDP streamer in the Openfire stack (#43299)",
+   "same_tree": true
+  },
+  {
+   "merge": "4f350b4ffb76024d9bf44c02f3322c8f9071f1cf",
+   "pr": 42677,
+   "kind": "squash",
+   "base": "e2f037838f6226f4894faa28613cc86f6d6f8e2d",
+   "head": "ec0cc44b589e783ac74cc564d1eada1411d904cb",
+   "merge_base": "869adc8916d51498d0477efec85101776f01825b",
+   "title": "feat: serve ABAC classification banners from rooms.info instead of public settings (#42677)",
+   "same_tree": true
+  },
+  {
+   "merge": "60d63d1784d90e8c066b5ea4e5d1a50741543695",
+   "pr": 38782,
+   "kind": "squash",
+   "base": "c84a78b40a64be176cec9daab06935aaff262276",
+   "head": "0d24d187fd64d4f3ebce3d80b89a35b4f0dc58b7",
+   "merge_base": "4fef5ac2b67424cc2b8a84ab9029a31aae6b7ba3",
+   "title": "fix: imported fixes 02-18-2026-004 (#38782)",
+   "same_tree": true
+  },
+  {
+   "merge": "f5f23749d2de7acb9fba768d6152cf428e0b2d14",
+   "pr": 39174,
+   "kind": "squash",
+   "base": "692a891e6e2485a50b9782fafec3de4ef0b718b6",
+   "head": "4c8bdc761d5ca40686c4ddb2c9492092f53c5286",
+   "merge_base": "79c712b8c74d0decb72513f7aa179115fa77c0c2",
+   "title": "chore: accept additional push tokens intended for voip to iOS devices (#39174)",
+   "same_tree": true
+  },
+  {
+   "merge": "2c23512cf8d3eced38bdf3768b383b325df6cac9",
+   "pr": 38893,
+   "kind": "squash",
+   "base": "7367e3bca4fd5e136bb844871e38aea68a09a131",
+   "head": "05355137e05852f0f23c7caf2c5ee6db20200fb1",
+   "merge_base": "3c3063612c7c1be72a5f25b94fe0acb1a4a1f999",
+   "title": "chore: migrate rooms.saveNotification endpoint to new API format w… (#38893)",
+   "same_tree": true
+  },
+  {
+   "merge": "9f38b54c671ba3f0583c0d248a2afe09652fcdf4",
+   "pr": 39985,
+   "kind": "squash",
+   "base": "31d34191e20f6967a82bd2e73e6189c0bcb26543",
+   "head": "8c33a6d3a57a8a6fad5f4d2657f632fb1280bf33",
+   "merge_base": "4235cd93a5b6e3a651e375436c9def1d63311b50",
+   "title": "fix(ui): Room mention click error without visual feedback (#39985)",
+   "same_tree": true
+  },
+  {
+   "merge": "3328a1da55541c95a8fede68737982aec8a8e3b9",
+   "pr": 42503,
+   "kind": "squash",
+   "base": "f6935185a672c8a632fff4f5886dd003ee6b0fbd",
+   "head": "f0698e455f8dcc4189c3c9c6f9a330bc1ad5a6a6",
+   "merge_base": "f5e483d062fed3e13b07ffd200ba5f04a88a4370",
+   "title": "fix: deliver live role updates to the UI (#42503)",
+   "same_tree": true
+  },
+  {
+   "merge": "9458e95d25c67dffa0d17470abe5883dd6d9ca95",
+   "pr": 42351,
+   "kind": "squash",
+   "base": "dd082311778ac467d36a72589bc675f1ab2b2cbe",
+   "head": "1545e6ea89441ac21be84cfff00a116db61dcbcc",
+   "merge_base": "f20aac015704760527ae7885dc000ca7068974b3",
+   "title": "chore(realtime composer): refactor renderComposerMarkup into gazzodown-alt (#42351)",
+   "same_tree": true
+  },
+  {
+   "merge": "4793aca8796d8a3b4c645a2ed685028067119d8d",
+   "pr": 37677,
+   "kind": "squash",
+   "base": "176d5eae3fb249d7d20c3e260d9fadc1a56a2fca",
+   "head": "444c5b761adba9d6291a29e7dbc0b3baa3b47ea6",
+   "merge_base": "1a8002512716a3b97ce40ead02173474419a0372",
+   "title": "fix(federation): previous states on initial state and remove emitter (#37677)",
+   "same_tree": true
+  },
+  {
+   "merge": "7324d9992056e2c07871f8adbe0de6532a5ea7d9",
+   "pr": 37813,
+   "kind": "squash",
+   "base": "a00c000f97528843fe4b6805eaff6910636370ca",
+   "head": "ff1c945af1d6cdb7dcd735e76f00013eb37287d9",
+   "merge_base": "d3538e7045c41f91b8c561d44e5485ff93b93745",
+   "title": "test: Enhance end-to-end tests for DMs (#37813)",
+   "same_tree": true
+  },
+  {
+   "merge": "26d0627fec99cfb1d1a3a23b5776268bd9ae8d4f",
+   "pr": 42836,
+   "kind": "squash",
+   "base": "e3c882606484dc660fe64c4c92c3aaf61c1f34fa",
+   "head": "efddc65a76b3a00ce9fae4f5de55cb14096405c9",
+   "merge_base": "3968900e5f03acf62101236e03552acb3f8c9d63",
+   "title": "test: cover the email two-factor code lifecycle (#42836)",
+   "same_tree": true
+  },
+  {
+   "merge": "509e3e05765cbeb37539ae669778740e6e9a46be",
+   "pr": 42660,
+   "kind": "squash",
+   "base": "18928da08bc03a0f6ba5448080974e01be4c705a",
+   "head": "0c59433f007d6eef4f6d7d7a5b780f50fbfca865",
+   "merge_base": "a6ae19882c0ff7b644ae80116c14d7ecf2491265",
+   "title": "fix: media session crashing when crypto.randomUUID is unavailable (#42660)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "e5cad0d9c369500d386a2004a5f9486bb7dd9503",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "f90c22bbea5c6d21932051b074379644d86ab6ac",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "bf64af2a643e510c1275caeafce2695db175f991",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "69fe4d5671eeabf5cd88c51f53e240572bcee764",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "86a21b5784ad676907dd8f90f45a3f7aacc4a97e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "3cf9cbfc76798539853965898281069da3d12cb9",
+   "reason": "backport"
+  },
+  {
+   "merge": "752e6d41463a1d24e6478e9a815d096c61bcccd9",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "6b9b1d1c5039c058ec55a391caab227e2b0ed87c",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "93f46117343612fe2624aa968fb20e21bde09784",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "d6ef0db96a60e3ad27b980af6df2e80fad1467be",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "683df295aa5d526ae25a49f6996e2da9a12f9daf",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "7d9eb6a0bc535ee788664e5e1719e85552a84276",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "dad0dba81eb2ea1aea4e1efff46b9b29309711aa",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "3913bd2b15771615e63c6e777adf4aeaa34df377",
+   "reason": "main had not moved"
+  }
+ ]
+}
