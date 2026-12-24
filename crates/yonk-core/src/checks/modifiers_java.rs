@@ -773,20 +773,28 @@ fn params<'a>(list: Node, src: &'a str) -> Option<Vec<Param<'a>>> {
 
 /// Add every type name in the type `node`. `None` for a dotted name, an
 /// annotation or a comment, which the text would not compare well.
+///
+/// Iterative, like [`walk`]: a deeply nested type must not overflow the stack.
 fn type_names<'a>(node: Node, src: &'a str, out: &mut Vec<&'a str>) -> Option<()> {
-    match node.kind() {
-        "type_identifier" => out.push(text(node, src)?),
-        "scoped_type_identifier" | "annotation" | "marker_annotation" => return None,
-        _ => {}
-    }
+    // The cursor can't leave `node`.
     let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if child.is_extra() {
-            return None;
+    loop {
+        let node = cursor.node();
+        match node.kind() {
+            "type_identifier" => out.push(text(node, src)?),
+            "scoped_type_identifier" | "annotation" | "marker_annotation" => return None,
+            _ if node.is_extra() => return None,
+            _ => {}
         }
-        type_names(child, src, out)?;
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return Some(());
+            }
+        }
     }
-    Some(())
 }
 
 // ----------------------------------------------------------------- Syntax

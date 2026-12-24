@@ -366,6 +366,21 @@ fn an_override_of_a_final_method_is_reported() {
     );
 }
 
+/// A parameter type nested this deep overflows the stack of a check that
+/// recurses into it, which aborts the process.
+#[test]
+fn a_deeply_nested_parameter_type_does_not_overflow() {
+    const DEPTH: usize = 20_000;
+    let deep = format!("{}A{} x", "A<".repeat(DEPTH), ">".repeat(DEPTH));
+    let unrelated = "package p;\n\npublic class B {\n}\n";
+    let k = final_method(&replaced(RUN, "run()", &format!("run({deep})")));
+    assert_found("unrelated class", &[k, new("p/B.java", unrelated)], &[]);
+    // The names in it are still read: `A` is a type of the package.
+    let mut files = with_params(&deep, &deep);
+    files.push(same("p/A.java", "package p;\n\npublic class A<T> {\n}\n"));
+    assert_found("override", &files, &[OVERRIDES]);
+}
+
 /// One file without a path, as the merge driver checks it.
 #[test]
 fn one_file_without_a_path_is_reported() {
