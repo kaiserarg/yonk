@@ -310,6 +310,7 @@ fn a_short_var_can_repeat_a_parameter_of_its_own_function_only() {
             "func k(x func(err error)) {",
             &[],
         ),
+        // Go rejects this one too; the check leaves type parameters out.
         ("type parameter", "func k() {", "func k[err any]() {", &[]),
     ];
     for &(name, before, after, want) in cases {
@@ -322,9 +323,10 @@ fn a_short_var_can_repeat_a_parameter_of_its_own_function_only() {
     }
 }
 
-/// These names are declared outside the block that has the `:=`.
+/// These names are declared outside the block that has the `:=`. Go does reject
+/// the type switch alias, but the check only looks at the block itself.
 #[test]
-fn a_short_var_may_shadow_an_outer_name() {
+fn a_name_from_outside_the_block_is_not_reported() {
     let cases = [
         (
             "outer parameter, closure",
