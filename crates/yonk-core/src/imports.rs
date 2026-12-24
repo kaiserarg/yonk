@@ -11,7 +11,8 @@
 //! - changed on one side only: that side's text;
 //! - deleted on one side and unchanged on the other: dropped;
 //! - a TS/JS `import { ... } from "m"` or Python `from m import ...` that both
-//!   sides edited: its names are merged as a set in turn (see `NameMerge`);
+//!   sides edited, or in TS/JS both added: its names are merged as a set in
+//!   turn (see `NameMerge`);
 //! - any other change (or deletion) on both sides, differently: not safe,
 //!   `None`.
 //!
@@ -115,7 +116,11 @@ pub fn merge_imports(
             ts
         } else if bs == ts {
             os
-        } else if let (true, Some(bs), Some(os), Some(ts)) = (has_names(syn, k), bs, os, ts) {
+        } else if let (true, Some(os), Some(ts)) = (
+            has_names(syn, k) && (bs.is_some() || syn == Syntax::Ecma),
+            os,
+            ts,
+        ) {
             // A star import can silently rebind any merged name.
             if syn == Syntax::Python && files.iter().any(|f| f.lines().any(imports_star)) {
                 return None;
@@ -133,7 +138,7 @@ pub fn merge_imports(
             Some(os)
         } else {
             // Changed or deleted on both sides, differently; or added on
-            // both sides with different text.
+            // both sides with different text, other than in TS/JS names.
             return None;
         };
         removed_both |= bs.is_some() && os.is_none() && ts.is_none();
@@ -695,8 +700,9 @@ impl<'a> Layout<'a> {
 }
 
 /// The names of one `import { ... } from "m"` or `from m import ...` statement
-/// that both sides edited, merged as a set: each imported name goes with the
-/// side that changed how it is bound (added, dropped, aliased, made a `type`).
+/// that both sides edited, or both added, merged as a set: each imported name
+/// goes with the side that changed how it is bound (added, dropped, aliased,
+/// made a `type`).
 struct NameMerge<'a> {
     text: String,
     base: Vec<Binding<'a>>,
@@ -705,13 +711,24 @@ struct NameMerge<'a> {
 }
 
 impl<'a> NameMerge<'a> {
-    /// `None` when the statement differs in more than its names, a name
-    /// changed differently on both sides, or the list has comments or an
-    /// unusual layout.
-    fn new(syn: Syntax, base: &'a str, ours: &'a str, theirs: &'a str) -> Option<Self> {
-        let b = NamedList::parse(syn, base)?;
+    /// Without a `base` statement every name is an addition. `None` when the
+    /// statement differs in more than its names, a name changed differently on
+    /// both sides, the list has comments or an unusual layout, or a side adds
+    /// a statement without names.
+    fn new(syn: Syntax, base: Option<&'a str>, ours: &'a str, theirs: &'a str) -> Option<Self> {
         let o = NamedList::parse(syn, ours)?;
         let t = NamedList::parse(syn, theirs)?;
+        let b = match base {
+            Some(text) => NamedList::parse(syn, text)?,
+            None if o.items.is_empty() || t.items.is_empty() => return None,
+            None => NamedList {
+                head: o.head,
+                brackets: o.brackets,
+                inner: "",
+                tail: o.tail,
+                items: Vec::new(),
+            },
+        };
         if [&o, &t]
             .iter()
             .any(|side| side.head != b.head || side.tail != b.tail)
