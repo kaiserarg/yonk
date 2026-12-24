@@ -139,6 +139,35 @@ the record's key names the current `HEAD` and `MERGE_HEAD` (bead yonk-0hko).
 `yonk check` flags a resolution that drops what a linked file relies on
 (bead yonk-slg.61).
 
+### Rival tests (beads yonk-qj2l, yonk-4olq)
+
+Two sides can add tests that expect opposite behaviour of the same code. In
+express dde1f7d6e8d8, `test/res.clearCookie.js`, one side tests that
+`clearCookie` honours `expires` and `maxAge`, the other that it ignores them
+(`tests/fixtures/js_describe_rival_case_adds_conflict`). Keeping both is a
+false clean merge.
+
+The driver catches this from the test file alone (`rival_adds` in
+`parse/ecma.rs`, JavaScript and TypeScript). When both sides add cases at one
+place in one suite, and their titles share a word that the suite's path and
+its base cases don't use, those cases and their neighbours added at that
+place conflict. The rest of the file merges as usual. If the merge can't pin
+the cases down, the line merge decides.
+
+`RunLog::rival_tests` (`checks::crossfile_conflicts`, JavaScript, TypeScript
+and TSX) uses cross-file context instead of titles. It pairs an `it(` or
+`test(` case from each side, in a `describe`, `context` or `suite` block of
+the same title, when the added lines of both name an entity (its last name
+segment) in conflict in another file of the merge. It covers changed tests as
+well as added ones, and skips a pair whose title and added lines are the same.
+It returns the first pair: both tests, the block, the entity and its file.
+
+No command calls it yet, so the driver's protection today is the title rule
+and the cross-file link rule above. The check is a text scan that never
+changes a merge result, and it sees only conflicts already recorded: git
+merges paths in reverse order, so the code under test can conflict after its
+test file has merged.
+
 ### Refactor replay (`yonk refactor`, `Yonk-Refactor:` trailers)
 
 `yonk refactor rename|signature` (CLI and MCP tool `refactor`) rewrites a

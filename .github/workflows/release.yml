@@ -9,6 +9,9 @@ name: Release
 # maturin bin bindings) is built for the same targets and uploaded only when
 # the PYPI_API_TOKEN secret is set.
 #
+# A release candidate (v1.2.3-rc.1) runs the same jobs but publishes no
+# package anywhere: it only creates a GitHub pre-release.
+#
 # Asset names follow the contract in packaging/README.md, which install.sh and
 # the Homebrew formula read: yonk-<target>.tar.gz (binary at the archive root,
 # no version in the name, so releases/latest/download/<asset> always works)
@@ -475,11 +478,21 @@ jobs:
     # Private repo: skipped (yonk-internal runs no CI); this runs in public after the 7 PM sync.
     runs-on: ubuntu-latest
     steps:
-      - name: Check for the PyPI token
-        id: token
+      # PyPI versions are permanent, so a pre-release tag (anything with a `-`)
+      # never uploads, with or without the token: its files are only checked.
+      - name: Decide whether to upload
+        id: mode
         env:
           PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+          TAG: ${{ github.ref_name }}
         run: |
+          case "$TAG" in
+            *-*)
+              echo "::notice::$TAG is a pre-release; checking the files without uploading them to PyPI."
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
           if [ -z "${PYPI_API_TOKEN}" ]; then
             echo "::warning::PYPI_API_TOKEN is not set; skipping the PyPI publish."
             echo "publish=false" >> "$GITHUB_OUTPUT"
@@ -488,20 +501,18 @@ jobs:
           fi
       # v4.3.0, pinned by commit.
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        if: steps.token.outputs.publish == 'true'
         with:
           pattern: pypi-*
           path: dist
           merge-multiple: true
-      - name: Upload the wheels and the sdist
-        if: steps.token.outputs.publish == 'true'
+      - name: Check the wheels and the sdist
         env:
           VERSION: ${{ needs.check-version.outputs.version }}
-          TWINE_USERNAME: __token__
-          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
         run: |
           set -euo pipefail
           ls -l dist
+          # Python spells 1.2.3-rc.1 as 1.2.3rc1 in file names.
+          VERSION=$(printf '%s\n' "$VERSION" | sed -E 's/-alpha\.?/a/; s/-beta\.?/b/; s/-rc\.?/rc/')
           # Every file must carry the tag's version (maturin reads Cargo.toml).
           for f in dist/*; do
             case "$(basename "$f")" in
@@ -510,7 +521,12 @@ jobs:
             esac
           done
           pipx run twine check --strict dist/*
-          pipx run twine upload --skip-existing --non-interactive dist/*
+      - name: Upload the wheels and the sdist
+        if: steps.mode.outputs.publish == 'true'
+        env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+        run: pipx run twine upload --skip-existing --non-interactive dist/*
 
   # ---------------------------------------------------------------------------
   # npm publish of `yonk-node` (the napi addon) from the node-build legs.
@@ -926,9 +942,9 @@ jobs:
   # (packaging/runner/Dockerfile, target `release`), linux/amd64 and
   # linux/arm64, from this release's linux-gnu binaries (checked against their
   # .sha256 sidecars), so the image runs exactly the released `yonk`. Like the
-  # other publishing jobs it waits for the GitHub Release step. Every tag pushes
-  # `<version>`; only stable tags also move `latest`, so a pre-release
-  # (v1.2.3-rc.1) never becomes the default pull. Pushes with GITHUB_TOKEN
+  # other publishing jobs it waits for the GitHub Release step. A stable tag
+  # pushes `<version>` and moves `latest`; a pre-release (v1.2.3-rc.1) builds
+  # and smoke-tests the image but pushes nothing. Pushes with GITHUB_TOKEN
   # (packages: write); a re-run of the same tag overwrites `<version>`.
   # ---------------------------------------------------------------------------
   runner-image:
@@ -973,10 +989,17 @@ jobs:
           version="${TAG#v}"
           tags="${IMAGE}:${version}"
           case "$version" in
-            *-*) echo "::notice::$TAG is a pre-release; pushing ${IMAGE}:${version} without moving latest." ;;
-            *) tags="${tags},${IMAGE}:latest" ;;
+            *-*)
+              push=false
+              echo "::notice::$TAG is a pre-release; building the image without pushing it."
+              ;;
+            *)
+              push=true
+              tags="${tags},${IMAGE}:latest"
+              ;;
           esac
           {
+            echo "push=${push}"
             echo "version=${version}"
             echo "tags=${tags}"
           } >> "$GITHUB_OUTPUT"
@@ -989,6 +1012,7 @@ jobs:
 
       # v4.8.0, pinned by commit.
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        if: steps.tags.outputs.push == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -1006,9 +1030,21 @@ jobs:
           labels: |
             org.opencontainers.image.version=${{ steps.tags.outputs.version }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          push: true
+          push: ${{ steps.tags.outputs.push == 'true' }}
 
-      - name: Smoke-test the pushed image (no network, non-root)
+      # Nothing was pushed, so load the image just built (from the build cache)
+      # for the smoke test. v7.4.0, pinned by commit.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        if: steps.tags.outputs.push != 'true'
+        with:
+          context: .
+          file: packaging/runner/Dockerfile
+          target: release
+          platforms: linux/amd64
+          tags: ${{ steps.tags.outputs.tags }}
+          load: true
+
+      - name: Smoke-test the image (no network, non-root)
         env:
           VERSION: ${{ steps.tags.outputs.version }}
         run: |

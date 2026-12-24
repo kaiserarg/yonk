@@ -2,7 +2,7 @@
 //! swarm/verify.sh and in CI. Guards `.github/workflows/yonkbench.yml` so it
 //! keeps building yonk, installing the task toolchains, running the tests,
 //! failing on skips and triggering on swarm branches (which get no
-//! pull_request run), and guards the verify.sh line.
+//! pull_request run), and guards that swarm/verify.sh runs them.
 
 #[path = "../src/test_support.rs"]
 mod test_support;
@@ -38,22 +38,24 @@ fn yonkbench_workflow_runs_the_self_tests() {
 }
 
 #[test]
-fn verify_sh_runs_the_yonkbench_self_tests_after_cargo_test() {
+fn verify_sh_runs_the_yonkbench_self_tests_inside_cargo_test() {
+    // They take minutes, so the gate runs them once: yonkbench_mock.rs, part
+    // of `cargo test --workspace`, runs the whole suite on the built binary.
+    assert!(
+        read("crates/yonk/tests/yonkbench_mock.rs")
+            .contains(r#""unittest", "discover", "-s", "bench/yonkbench""#),
+        "yonkbench_mock.rs must run the bench/yonkbench suite"
+    );
     if !test_support::manifest_dir().join("../../swarm").exists() {
         return; // the public export has no swarm/ (swarm/export/exclude.txt)
     }
     let v = read("swarm/verify.sh");
     let test = v
         .find("cargo test --workspace")
-        .expect("verify.sh runs cargo test");
-    let bench = v
-        .find("python3 -m unittest discover -s bench/yonkbench")
-        .expect("verify.sh must run the yonkbench self-tests");
-    // The yonk-mode tests use the debug binary cargo test builds.
-    assert!(bench > test, "yonkbench must run after cargo test");
+        .expect("verify.sh runs cargo test on every crate");
     assert!(
-        bench < v.find("verify: OK").expect("verify: OK line"),
-        "yonkbench must run before `verify: OK`"
+        test < v.find("verify: OK").expect("verify: OK line"),
+        "cargo test must run before `verify: OK`"
     );
 }
 

@@ -946,7 +946,10 @@ fn merge_facts(root: &Path, base: &str, head: &str) -> MergeFacts {
     match merge_tree(root, base, head) {
         Ok(found) => {
             for (path, stages) in found {
-                if facts.conflicts.contains(&path) {
+                // git moves a file out of a directory's way (`x~<rev>`); the
+                // preview reports it where it was.
+                let known = |p: &str| facts.conflicts.contains(p);
+                if known(&path) || moved_aside(&path, [base, head]).is_some_and(known) {
                     continue;
                 }
                 if driver.contains(&path) && stages.content_only() {
@@ -954,7 +957,7 @@ fn merge_facts(root: &Path, base: &str, head: &str) -> MergeFacts {
                 } else {
                     facts.errors.push(format!(
                         "git reports a conflict on {path} that Yonk does not model (such as \
-                         a file against a directory, file modes, or a rename)"
+                         a submodule against a directory, file modes, or a rename)"
                     ));
                 }
             }
@@ -1043,6 +1046,22 @@ fn why_unanalyzed(path: &Path, texts: [Option<&str>; 3]) -> Option<String> {
         }
     };
     why(&merged).map(|e| format!("once merged, {e}"))
+}
+
+/// The path a file had before git moved it out of a directory's way, when
+/// `path` is such a new name: `<path>~<rev>`, with each `/` of the merged
+/// revision as `_`, then `_<n>` if that name was taken.
+fn moved_aside<'a>(path: &'a str, revs: [&str; 2]) -> Option<&'a str> {
+    let strip = |path: &'a str| {
+        revs.iter()
+            .find_map(|rev| path.strip_suffix(&rev.replace('/', "_"))?.strip_suffix('~'))
+    };
+    // As it is first: a revision may itself end in `_<n>`.
+    strip(path).or_else(|| {
+        let (bare, n) = path.rsplit_once('_')?;
+        let number = !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+        strip(bare).filter(|_| number)
+    })
 }
 
 /// The modes of a conflicted path: merge base, base side, head side.
@@ -1952,11 +1971,50 @@ mod tests {
 
     #[test]
     fn repo_conflicts_only_git_sees_are_unknown() {
-        // A file where the change has a directory.
-        let r = Repo::forked(NOTES, &[("a/b", "x\n")], &[("a", "y\n")]);
+        // A submodule where the change has a directory.
+        let r = Repo::forked(NOTES, &[("a/b", "x\n")], &[]);
+        let id = r.git(&["rev-parse", "HEAD"]);
+        let link = format!("160000,{},a", id.trim());
+        r.git(&["update-index", "--add", "--cacheinfo", &link]);
+        std::fs::create_dir(r.0.join("a")).unwrap();
+        r.git(&["commit", "-q", "-m", "submodule"]);
         let (_, d) = r.ask();
         assert_eq!(top(&d), (Verdict::Unknown, Category::Conflict), "{d:#?}");
+    }
 
+    #[test]
+    fn repo_file_against_a_directory_blocks() {
+        // Either side may have the file; git moves it to `a~<commit>`.
+        let (file, dir) = (&[("a", "y\n")], &[("a/b", "x\n")]);
+        for (pr, main) in [(dir, file), (file, dir)] {
+            let (facts, d) = Repo::forked(NOTES, pr, main).ask();
+            assert_eq!(top(&d), (Verdict::Blocked, Category::Conflict), "{d:#?}");
+            assert!(facts.merge.conflicts.contains("a"), "{facts:#?}");
+            let aside = facts.merge.errors.iter().any(|e| e.contains("a~"));
+            assert!(!aside, "{facts:#?}");
+        }
+    }
+
+    #[test]
+    fn moved_aside_finds_the_path_before_git_moved_it() {
+        for (path, revs, want) in [
+            ("a~main", ["main", "pr"], Some("a")),
+            ("d/a~pr", ["main", "pr"], Some("d/a")),
+            ("a~main_0", ["main", "pr"], Some("a")),
+            ("a~feat_x", ["main", "feat/x"], Some("a")),
+            ("a~v_1", ["main", "v_1"], Some("a")),
+            ("a~v_1_2", ["main", "v_1"], Some("a")),
+            ("a~b", ["main", "pr"], None),
+            ("a~main_", ["main", "pr"], None),
+            ("a~main_x", ["main", "pr"], None),
+            ("a", ["main", "pr"], None),
+        ] {
+            assert_eq!(moved_aside(path, revs), want, "{path} {revs:?}");
+        }
+    }
+
+    #[test]
+    fn repo_mode_clash_on_a_new_file_blocks() {
         // The same new file, executable on one side only.
         let r = Repo::new(NOTES);
         r.write("tool.md", "x\n");
@@ -1965,8 +2023,9 @@ mod tests {
         r.git(&["commit", "-q", "-m", "c"]);
         r.git(&["checkout", "-q", "-f", "main"]);
         r.commit(&[("tool.md", "x\n")]);
-        let (_, d) = r.ask();
-        assert_eq!(top(&d), (Verdict::Unknown, Category::Conflict), "{d:#?}");
+        let (facts, d) = r.ask();
+        assert_eq!(top(&d), (Verdict::Blocked, Category::Conflict), "{d:#?}");
+        assert!(facts.merge.conflicts.contains("tool.md"), "{facts:#?}");
     }
 
     #[test]

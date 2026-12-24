@@ -696,7 +696,7 @@ fn save_run_log(file: &Path, log: &RunLog) {
 /// only what the trace has. A file whose versions do not all parse (a
 /// `ParseError` fallback) is named from the versions that do (bead
 /// yonk-lyo6); only when none parses are its blocks all loose.
-fn conflicted_names(
+pub(crate) fn conflicted_names(
     report: &MergeReport,
     trace: &Trace,
     packet: Option<&packet::Packet>,
@@ -866,7 +866,7 @@ fn cross_file_links(
     kept
 }
 
-fn kept_link_report(merged: line::LineMerge) -> MergeReport {
+pub(crate) fn kept_link_report(merged: line::LineMerge) -> MergeReport {
     MergeReport {
         outcome: MergeOutcome::Conflict {
             merged: merged.text,
@@ -1336,7 +1336,10 @@ fn merged_manifest(base: &str, ours: &str, theirs: &str) -> String {
 /// conflicts; the count is kept in `report.line_conflicts`, so the stats
 /// record (`stats_cmd::record_merge`) reuses it instead of merging the file
 /// a second time (bead yonk-e8v9).
-fn git_conflicts(report: &mut MergeReport, line_conflicts: impl FnOnce() -> usize) -> bool {
+pub(crate) fn git_conflicts(
+    report: &mut MergeReport,
+    line_conflicts: impl FnOnce() -> usize,
+) -> bool {
     if !matches!(report.strategy, MergeStrategy::Entity) {
         return false;
     }
@@ -1345,7 +1348,13 @@ fn git_conflicts(report: &mut MergeReport, line_conflicts: impl FnOnce() -> usiz
 
 /// Entity merge, with the whole-file line merge as the fallback; also
 /// which side won in each entity.
-fn merge_one(path: &Path, b: &str, o: &str, t: &str, opts: &MergeOptions) -> (MergeReport, Trace) {
+pub(crate) fn merge_one(
+    path: &Path,
+    b: &str,
+    o: &str,
+    t: &str,
+    opts: &MergeOptions,
+) -> (MergeReport, Trace) {
     let mut trace = Trace::default();
     let report = match merge_files_traced(path, b, o, t, opts, Some(&mut trace)) {
         Ok(mut report) => {
@@ -1413,7 +1422,7 @@ fn parse_marker_size(s: &str) -> usize {
 }
 
 /// A `merge.conflictStyle` value, as git spells it.
-fn parse_style(s: &str) -> Option<ConflictStyle> {
+pub(crate) fn parse_style(s: &str) -> Option<ConflictStyle> {
     match s.trim().to_ascii_lowercase().as_str() {
         "merge" => Some(ConflictStyle::Merge),
         "diff3" => Some(ConflictStyle::Diff3),

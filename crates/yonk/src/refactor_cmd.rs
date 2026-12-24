@@ -252,6 +252,10 @@ pub fn locate(cwd: &Path) -> Result<(PathBuf, String)> {
 /// out of the repository.
 pub fn repo_relative(prefix: &str, file: &str) -> std::result::Result<String, String> {
     let file = file.replace('\\', "/");
+    // Joined to a non-empty prefix, a leading `/` would no longer show.
+    if file.starts_with('/') {
+        return Err(format!("`{file}` must be a relative path"));
+    }
     let mut parts: Vec<String> = Vec::new();
     let joined = format!("{prefix}{file}");
     for c in Path::new(&joined).components() {
@@ -739,6 +743,30 @@ fn line_ops<'a>(a: &[&'a str], b: &[&'a str]) -> Vec<(Tag, &'a str)> {
     ops
 }
 
+/// `path` as a `---`/`+++` header names it: `a/path`, or C-quoted as git does
+/// when a control character, `"` or `\` in it would garble the header.
+/// An unquoted path with a space ends in a tab, also as git does: otherwise
+/// `git apply` reads a final date (`d 2020-01-01`) as a timestamp.
+fn header_path(side: char, path: &str) -> String {
+    let special = |c: char| c.is_ascii_control() || c == '"' || c == '\\';
+    if !path.contains(special) {
+        let end = if path.contains(' ') { "\t" } else { "" };
+        return format!("{side}/{path}{end}");
+    }
+    let mut out = format!("\"{side}/");
+    for c in path.chars() {
+        match c {
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '"' | '\\' => out.extend(['\\', c]),
+            c if c.is_ascii_control() => out.push_str(&format!("\\{:03o}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 /// A unified diff of `old` -> `new` for `path` (`a/`, `b/` prefixes, as git).
 pub fn unified_diff(path: &str, old: &str, new: &str) -> String {
     let a: Vec<&str> = old.split_inclusive('\n').collect();
@@ -749,7 +777,11 @@ pub fn unified_diff(path: &str, old: &str, new: &str) -> String {
     if changed.is_empty() {
         return out;
     }
-    out.push_str(&format!("--- a/{path}\n+++ b/{path}\n"));
+    out.push_str(&format!(
+        "--- {}\n+++ {}\n",
+        header_path('a', path),
+        header_path('b', path)
+    ));
     // Group changes whose gap is small enough to share context.
     let mut groups: Vec<(usize, usize)> = Vec::new();
     for &i in &changed {
@@ -1055,5 +1087,445 @@ mod tests {
             unified_diff("h", "", "x\n"),
             "--- a/h\n+++ b/h\n@@ -0,0 +1,1 @@\n+x\n"
         );
+        // A tab ends a name with a space, unless its quotes do.
+        assert_eq!(
+            unified_diff("d 2020-01-01", "x\n", "y\n"),
+            "--- a/d 2020-01-01\t\n+++ b/d 2020-01-01\t\n@@ -1,1 +1,1 @@\n-x\n+y\n"
+        );
+        assert_eq!(
+            unified_diff("a\tb c", "x\n", "y\n"),
+            "--- \"a/a\\tb c\"\n+++ \"b/a\\tb c\"\n@@ -1,1 +1,1 @@\n-x\n+y\n"
+        );
+    }
+}
+
+/// Random texts and paths: the diff applies with real `git apply`, and
+/// `repo_relative` stays inside the repository (bead yonk-jrbnw).
+#[cfg(test)]
+mod property_tests {
+    use std::cell::Cell;
+
+    use proptest::{
+        prelude::*,
+        sample::{select, Index},
+        test_runner::{Config, RngSeed, TestRunner},
+    };
+
+    use super::*;
+    use crate::test_support::TempDir;
+
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: env.cases.max(256),
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    /// Named counters, so a test can prove its generator reached the code.
+    struct Reach<const N: usize>([(&'static str, u32, Cell<u32>); N]);
+
+    impl<const N: usize> Reach<N> {
+        /// `(name, minimum)` for each counter.
+        fn new(want: [(&'static str, u32); N]) -> Self {
+            Reach(want.map(|(name, min)| (name, min, Cell::new(0))))
+        }
+
+        fn note(&self, name: &str, hit: bool) {
+            let (_, _, n) = self.0.iter().find(|c| c.0 == name).expect(name);
+            n.set(n.get() + u32::from(hit));
+        }
+
+        fn check(&self) {
+            for (name, min, n) in &self.0 {
+                println!("{name}: {} (minimum {min})", n.get());
+            }
+            for (name, min, n) in &self.0 {
+                assert!(n.get() >= *min, "{name}: only {} of {min}", n.get());
+            }
+        }
+    }
+
+    /// Few lines, so they repeat; many look like diff syntax once prefixed.
+    const LINES: [&str; 11] = [
+        "a",
+        "b",
+        "",
+        " x",
+        "\t",
+        "é",
+        "-- a/x",
+        "++ b/x",
+        "@@ -1 +1 @@",
+        "\\ No newline at end of file",
+        "diff --git a/x b/x",
+    ];
+
+    /// A line and whether it ends in CRLF when its text mixes line ends.
+    type Line = (&'static str, bool);
+
+    fn lines(max: usize) -> impl Strategy<Value = Vec<Line>> {
+        prop::collection::vec((select(&LINES[..]), any::<bool>()), 0..max)
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Ends {
+        Lf,
+        Crlf,
+        Mixed,
+    }
+
+    fn render(lines: &[Line], ends: Ends, final_newline: bool) -> String {
+        let mut s = String::new();
+        for (text, crlf) in lines {
+            let crlf = match ends {
+                Ends::Lf => false,
+                Ends::Crlf => true,
+                Ends::Mixed => *crlf,
+            };
+            s.push_str(text);
+            s.push_str(if crlf { "\r\n" } else { "\n" });
+        }
+        if !final_newline && s.ends_with('\n') {
+            s.pop();
+            if s.ends_with('\r') {
+                s.pop();
+            }
+        }
+        s
+    }
+
+    type Pair = (String, String);
+
+    /// A text and an edit of it. Each splice starts `gap` lines after the one
+    /// before: hunks merge over 6 unchanged lines and split at 7.
+    fn edited() -> impl Strategy<Value = Pair> {
+        let gap = prop_oneof![3 => 0usize..10, 1 => 0usize..30];
+        let splices = prop::collection::vec((gap, 0usize..4, lines(4)), 0..6);
+        let ends = select(vec![Ends::Lf, Ends::Crlf, Ends::Mixed]);
+        let newline = || prop::bool::weighted(0.7);
+        (lines(31), splices, ends, newline(), newline(), 0u8..12).prop_map(
+            |(old, splices, ends, old_newline, new_newline, shape)| {
+                let mut new = Vec::new();
+                let mut at = 0;
+                for (gap, del, ins) in splices {
+                    let keep = (at + gap).min(old.len());
+                    new.extend_from_slice(&old[at..keep]);
+                    new.extend(ins);
+                    at = (keep + del).min(old.len());
+                }
+                new.extend_from_slice(&old[at..]);
+                let old = render(&old, ends, old_newline);
+                let new = render(&new, ends, new_newline);
+                match shape {
+                    0 => (String::new(), new),
+                    1 => (old, String::new()),
+                    2 => (old.clone(), old),
+                    _ => (old, new),
+                }
+            },
+        )
+    }
+
+    fn garbage() -> impl Strategy<Value = String> {
+        let c = prop_oneof![
+            1 => any::<char>(),
+            2 => select(vec!['\n', '\r', '\0', ' ', '-', '+', '@', '\\', 'a']),
+        ];
+        prop::collection::vec(c, 0..40).prop_map(String::from_iter)
+    }
+
+    fn cut(s: &str, at: Index) -> String {
+        let mut end = at.index(s.len() + 1);
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s[..end].to_string()
+    }
+
+    fn pair() -> impl Strategy<Value = Pair> {
+        prop_oneof![
+            8 => edited(),
+            1 => (edited(), any::<Index>(), any::<Index>())
+                .prop_map(|((old, new), i, j)| (cut(&old, i), cut(&new, j))),
+            1 => (garbage(), garbage()),
+        ]
+    }
+
+    /// `git` in `dir`, away from the caller's repository and settings: exit
+    /// status and stderr.
+    fn git(dir: &Path, args: &[&str], stdin: &str) -> (bool, String) {
+        let mut child = Command::new("git")
+            .args(["-c", "core.autocrlf=false", "-c", "gc.auto=0"])
+            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .current_dir(dir)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("LC_ALL", "C")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut pipe = child.stdin.take().unwrap();
+        pipe.write_all(stdin.as_bytes()).unwrap();
+        drop(pipe);
+        let out = child.wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        (out.status.success(), err)
+    }
+
+    fn repo(tag: &str) -> TempDir {
+        let dir = TempDir::new(tag);
+        let (ok, err) = git(&dir, &["init", "-q"], "");
+        assert!(ok, "git init: {err}");
+        dir
+    }
+
+    /// Whether two changes share a hunk across 1 to 6 unchanged lines.
+    fn has_near_changes(old: &str, new: &str) -> bool {
+        let a: Vec<&str> = old.split_inclusive('\n').collect();
+        let b: Vec<&str> = new.split_inclusive('\n').collect();
+        let ops = line_ops(&a, &b);
+        let changed: Vec<usize> = (0..ops.len()).filter(|&i| ops[i].0 != Tag::Same).collect();
+        changed.windows(2).any(|w| (2..=7).contains(&(w[1] - w[0])))
+    }
+
+    #[test]
+    fn diff_applies_with_git() {
+        let dir = repo("refactor-diff-prop");
+        // Minimums are about a third of what 256 cases reach.
+        let reach = Reach::new([
+            ("changed", 300),
+            ("several hunks", 40),
+            ("near changes", 80),
+            ("equal", 45),
+            ("empty old", 30),
+            ("empty new", 25),
+            ("old without final newline", 110),
+            ("new without final newline", 115),
+            ("CRLF", 170),
+        ]);
+        let batch = prop::collection::vec(pair(), 1..=8);
+        let result = TestRunner::new(config()).run(&batch, |pairs| {
+            let path = |i: usize| match i {
+                1 => "f 1.ts".to_string(),
+                2 => "é2.ts".to_string(),
+                3 => "f3 2020-01-01".to_string(),
+                _ => format!("f{i}.ts"),
+            };
+            let mut patch = String::new();
+            for (i, (old, new)) in pairs.iter().enumerate() {
+                std::fs::write(dir.join(path(i)), old).unwrap();
+                let diff = unified_diff(&path(i), old, new);
+                prop_assert_eq!(diff.is_empty(), old == new);
+
+                let changed = old != new;
+                let cut_short = |s: &str| !s.is_empty() && !s.ends_with('\n');
+                // No generated line starts with `@@ -` and a comma'd range.
+                let hunks = diff
+                    .lines()
+                    .filter(|l| l.starts_with("@@ -") && l.contains(','));
+                reach.note("changed", changed);
+                reach.note("several hunks", hunks.count() > 1);
+                reach.note("near changes", has_near_changes(old, new));
+                reach.note("equal", !changed);
+                reach.note("empty old", changed && old.is_empty());
+                reach.note("empty new", changed && new.is_empty());
+                reach.note("old without final newline", changed && cut_short(old));
+                reach.note("new without final newline", changed && cut_short(new));
+                reach.note(
+                    "CRLF",
+                    changed && (old.contains("\r\n") || new.contains("\r\n")),
+                );
+                patch.push_str(&diff);
+            }
+            if !patch.is_empty() {
+                // Whitespace warnings on stderr are fine. A hunk that git had
+                // to move is not: its header names the wrong line.
+                let (ok, err) = git(&dir, &["apply", "-v", "-"], &patch);
+                prop_assert!(ok, "git apply: {err}\n{patch}");
+                prop_assert!(!err.contains("(offset "), "{err}\n{patch}");
+            }
+            for (i, (_, new)) in pairs.iter().enumerate() {
+                let got = std::fs::read(dir.join(path(i))).unwrap();
+                prop_assert_eq!(&got[..], new.as_bytes(), "{}\n{}", path(i), patch);
+            }
+            Ok(())
+        });
+        result.unwrap_or_else(|e| panic!("{e}"));
+        reach.check();
+    }
+
+    fn rebuilt(ops: &[(Tag, &str)], without: Tag) -> String {
+        let kept = ops.iter().filter(|(tag, _)| *tag != without);
+        kept.map(|(_, line)| *line).collect()
+    }
+
+    #[test]
+    fn line_ops_rebuilds_both_texts() {
+        let reach = Reach::new([("same", 60), ("del", 55), ("ins", 60)]);
+        let result = TestRunner::new(config()).run(&pair(), |(old, new)| {
+            let a: Vec<&str> = old.split_inclusive('\n').collect();
+            let b: Vec<&str> = new.split_inclusive('\n').collect();
+            let ops = line_ops(&a, &b);
+            prop_assert_eq!(rebuilt(&ops, Tag::Ins), &old[..]);
+            prop_assert_eq!(rebuilt(&ops, Tag::Del), &new[..]);
+            for (name, tag) in [("same", Tag::Same), ("del", Tag::Del), ("ins", Tag::Ins)] {
+                reach.note(name, ops.iter().any(|o| o.0 == tag));
+            }
+            Ok(())
+        });
+        result.unwrap_or_else(|e| panic!("{e}"));
+        reach.check();
+    }
+
+    /// Too many changed lines for the LCS table: delete all, then insert all.
+    #[test]
+    fn line_ops_rebuilds_a_huge_change() {
+        let text = |side: &str| -> String {
+            let middle = (0..2001).map(|i| format!("{side}{i}\n"));
+            ["top\n".to_string()]
+                .into_iter()
+                .chain(middle)
+                .chain(["end\n".to_string()])
+                .collect()
+        };
+        let (old, new) = (text("a"), text("b"));
+        let a: Vec<&str> = old.split_inclusive('\n').collect();
+        let b: Vec<&str> = new.split_inclusive('\n').collect();
+        let ops = line_ops(&a, &b);
+        assert_eq!(rebuilt(&ops, Tag::Ins), old);
+        assert_eq!(rebuilt(&ops, Tag::Del), new);
+        assert!(ops[1..2002].iter().all(|o| o.0 == Tag::Del));
+        assert!(ops[2002..4003].iter().all(|o| o.0 == Tag::Ins));
+    }
+
+    /// What `repo_relative` should answer for `parts`, each but the last
+    /// followed by a separator. `None` is an error.
+    fn model(prefix: &str, parts: &[&str]) -> Option<String> {
+        if parts.len() > 1 && parts[0].is_empty() {
+            return None; // a leading separator
+        }
+        let mut path = prefix.to_string(); // empty or `/`-terminated
+        for part in parts {
+            match *part {
+                "" | "." => {}
+                ".." => {
+                    let dir = path.strip_suffix('/')?;
+                    path.truncate(dir.rfind('/').map_or(0, |i| i + 1));
+                }
+                name => path.extend([name, "/"]),
+            }
+        }
+        path.strip_suffix('/').map(str::to_string)
+    }
+
+    fn is_inside(path: &str) -> bool {
+        path.split('/').all(|c| !matches!(c, "" | "." | ".."))
+    }
+
+    #[test]
+    fn repo_relative_stays_inside() {
+        let reach = Reach::new([("ok", 60), ("climbed", 25), ("refused", 25)]);
+        let part = select(vec!["..", "..", ".", "", "a", "a", "é", "x y"]);
+        let parts = prop::collection::vec((part, any::<bool>()), 1..7);
+        let prefix = select(vec!["", "src/", "a/b/"]);
+        let inputs = (prefix, parts, garbage());
+        let result = TestRunner::new(config()).run(&inputs, |(prefix, parts, garbage)| {
+            let mut file = String::new();
+            for (i, (part, backslash)) in parts.iter().enumerate() {
+                if i > 0 {
+                    file.push(if *backslash { '\\' } else { '/' });
+                }
+                file.push_str(part);
+            }
+            let names: Vec<&str> = parts.iter().map(|p| p.0).collect();
+            let got = repo_relative(prefix, &file);
+            prop_assert_eq!(got.clone().ok(), model(prefix, &names), "{:?}", file);
+            reach.note("ok", got.is_ok());
+            reach.note("climbed", got.is_ok() && names.contains(&".."));
+            reach.note("refused", got.is_err());
+            for file in [&garbage, &format!("{file}{garbage}")] {
+                if let Ok(path) = repo_relative(prefix, file) {
+                    prop_assert!(is_inside(&path), "{file:?} gave {path:?}");
+                }
+            }
+            Ok(())
+        });
+        result.unwrap_or_else(|e| panic!("{e}"));
+        reach.check();
+    }
+
+    /// With a prefix, `/etc/x` once became `sub/etc/x`.
+    #[test]
+    fn repo_relative_refuses_an_absolute_path_below_a_prefix() {
+        for (prefix, file) in [("", "/etc/x"), ("sub/", "/etc/x"), ("sub/", "\\etc\\x")] {
+            assert!(repo_relative(prefix, file).is_err(), "{prefix:?} {file:?}");
+        }
+    }
+
+    /// `git apply` rejected the header of a path with a tab or a newline.
+    #[cfg(unix)]
+    #[test]
+    fn diff_of_an_odd_path_applies_with_git() {
+        let dir = repo("refactor-diff-path");
+        for path in [
+            "a\tb.ts",
+            "a\nb.ts",
+            "\"é\".ts",
+            "a\\b.ts",
+            "a\u{1}\u{7f}7.ts",
+        ] {
+            std::fs::write(dir.join(path), "x\n").unwrap();
+            let patch = unified_diff(path, "x\n", "y\n");
+            let (ok, err) = git(&dir, &["apply", "-"], &patch);
+            assert!(ok, "{path:?}: {err}\n{patch}");
+            assert_eq!(std::fs::read(dir.join(path)).unwrap(), b"y\n", "{path:?}");
+        }
+    }
+
+    /// `git apply` took the date for a timestamp and patched `d` instead.
+    #[cfg(unix)]
+    #[test]
+    fn diff_of_a_path_ending_in_a_date_applies_with_git() {
+        let dir = repo("refactor-diff-date");
+        let decoys = ["d", "s x/d"];
+        for path in [
+            "d 2020-01-01",
+            "d 20-01-01",
+            "d  2020-01-01",
+            "d 2020-01-01 10:20:30 +0000",
+            "d 1970-01-01 00:00:00 +0000",
+            "d 2020-01-01 +00:00",
+            "s x/d 2020-01-01",
+            "d\t 2020-01-01",
+        ] {
+            for (old, new) in [("x\n", "y\n"), ("", "y\n"), ("x\n", "")] {
+                for file in decoys.iter().chain([&path]) {
+                    let file = dir.join(file);
+                    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                    std::fs::write(file, old).unwrap();
+                }
+                let patch = unified_diff(path, old, new);
+                let (ok, err) = git(&dir, &["apply", "-"], &patch);
+                assert!(ok, "{path:?}: {err}\n{patch}");
+                let read = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap();
+                assert_eq!(read(path), new, "{path:?}\n{patch}");
+                for decoy in decoys {
+                    assert_eq!(read(decoy), old, "{path:?} patched {decoy:?}\n{patch}");
+                }
+            }
+        }
     }
 }

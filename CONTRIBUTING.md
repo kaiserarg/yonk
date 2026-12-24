@@ -117,6 +117,20 @@ test: add Go fixture for both-sides import additions
 docs: explain the claim board TTL
 ```
 
+## Sign your commits off
+
+Every commit in a pull request from a fork needs a sign-off. It says you have
+the right to contribute the change, as the
+[Developer Certificate of Origin](https://developercertificate.org) puts it:
+
+```bash
+git commit -s                      # adds "Signed-off-by: Your Name <you@example.com>"
+git rebase --signoff origin/main   # adds it to the commits you already made
+```
+
+The email must be the commit author's. The `DCO` check on the pull request
+names any commit that lacks it.
+
 ## Pull requests
 
 A focused pull request, or a bug report, is welcome. Open an issue first for

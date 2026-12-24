@@ -10,7 +10,10 @@
 //! - added on one side, or on both sides with the same text: kept once;
 //! - changed on one side only: that side's text;
 //! - deleted on one side and unchanged on the other: dropped;
-//! - changed (or deleted) on both sides differently: not safe, `None`.
+//! - a TS/JS `import { ... } from "m"` that both sides edited: its names are
+//!   merged as a set in turn (see `NameMerge`);
+//! - any other change (or deletion) on both sides, differently: not safe,
+//!   `None`.
 //!
 //! A simple Python join or one-item-per-line split that preserves all
 //! imported items can also carry the other side's additions and removals.
@@ -24,23 +27,26 @@
 //! imports and Ecma side-effect imports disable sorted placement.
 //!
 //! Anything that is not clearly safe returns `None`, so the caller keeps the
-//! line merge: a statement edited on both sides, a multi-line statement that
-//! does not split cleanly, blank lines or comments between statements that
-//! differ between versions, code between statements, a Go `import (...)`
-//! group that was opened, closed or split differently, a block comment, a
-//! duplicate key, a changed `__future__` import, two statements in the
+//! line merge: a statement edited on both sides in more than its TS/JS names,
+//! a name that was dropped, added or bound anew on one side and is used in
+//! the other's new code, a multi-line statement that does not split cleanly,
+//! blank lines or comments between statements that differ between versions,
+//! code between statements, a Go `import (...)` group that was opened, closed
+//! or split differently, a block comment, a duplicate key, a changed `__future__` import, two statements in the
 //! result that bind the same name where neither side had that, or a name
 //! that one side still uses but the result no longer binds (one side removed
 //! `import * as sinon` while the other added a test calling `sinon.spy()`;
 //! see `still_used`). A false clean merge is the worst bug, so every doubt
 //! falls back.
 
-use crate::Language;
+use crate::parse::parse_entities_many;
+use crate::{Entity, EntityKind, Language};
+use std::cell::OnceCell;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 /// Merge three versions of one import block (the text of an
-/// [`EntityKind::Import`](crate::EntityKind::Import) unit, which may carry a
+/// [`EntityKind::Import`] unit, which may carry a
 /// prefix such as a file header and a suffix of trailing code). `base` may be
 /// empty when both sides added the block. `files` are the whole base, ours
 /// and theirs files the blocks come from: a name the result stops binding
@@ -94,6 +100,9 @@ pub fn merge_imports(
         .collect();
     let mut merged: HashMap<&str, Option<&str>> = HashMap::with_capacity(keys.len());
     let (mut removed_both, mut added) = (false, false);
+    // Statements both sides edited, with their names merged.
+    let mut named: HashMap<&str, String> = HashMap::new();
+    let mut code: Option<[SideCode; 2]> = None;
     for k in keys {
         if layouts.anchors.contains_key(k) {
             continue;
@@ -105,6 +114,18 @@ pub fn merge_imports(
             ts
         } else if bs == ts {
             os
+        } else if let (Syntax::Ecma, Some(bs), Some(os), Some(ts)) = (syn, bs, os, ts) {
+            let names = NameMerge::new(bs, os, ts)?;
+            let code = code.get_or_insert_with(|| {
+                let base = code_lines(files[0], &b);
+                [(&o, files[1]), (&t, files[2])]
+                    .map(|(side, file)| SideCode::new(lang, side, [files[0], file], &base))
+            });
+            if !names.fits(code) {
+                return None;
+            }
+            named.insert(k, names.text);
+            Some(os)
         } else {
             // Changed or deleted on both sides, differently; or added on
             // both sides with different text.
@@ -164,6 +185,7 @@ pub fn merge_imports(
                 if let Some(text) = layouts
                     .texts
                     .get(key)
+                    .or_else(|| named.get(key))
                     .map(String::as_str)
                     .or_else(|| merged.get(key).copied().flatten())
                 {
@@ -297,14 +319,422 @@ fn still_used(syn: Syntax, names: &[&str], block: &Block, base: &str, file: &str
 }
 
 /// Whether `name` occurs in `line` as a whole identifier that is not a
-/// property (`x.name`).
+/// property (`x.name`). A spread (`...name`) is a use.
 fn uses(syn: Syntax, line: &str, name: &str) -> bool {
     let ident = |c: char| c.is_alphanumeric() || c == '_' || (syn == Syntax::Ecma && c == '$');
     line.match_indices(name).any(|(i, _)| {
-        let before = line[..i].chars().next_back();
+        let head = &line[..i];
         let after = line[i + name.len()..].chars().next();
-        !before.is_some_and(|c| ident(c) || c == '.') && !after.is_some_and(ident)
+        let property = head.ends_with('.') && !head.ends_with("...");
+        !property && !head.ends_with(ident) && !after.is_some_and(ident)
     })
+}
+
+/// The lines of `file` outside the import statements of `block`, which are
+/// taken out as a multiset: a code line that reads like a line of a
+/// multi-line import (`  b,`) is kept.
+fn code_lines<'a>(file: &'a str, block: &Block<'a>) -> Vec<&'a str> {
+    let mut own: HashMap<&str, usize> = HashMap::new();
+    for line in block.stmts.iter().flat_map(|s| s.text.lines()) {
+        *own.entry(line).or_insert(0) += 1;
+    }
+    file.lines()
+        .filter(|line| match own.get_mut(line).filter(|n| **n > 0) {
+            Some(n) => {
+                *n -= 1;
+                false
+            }
+            None => true,
+        })
+        .collect()
+}
+
+/// What one side's file says outside its import statements.
+struct SideCode<'a> {
+    lines: Vec<&'a str>,
+    /// The `lines` a line diff from base inserts. A moved line counts too:
+    /// the other side may have deleted it where it was.
+    added: Vec<&'a str>,
+    /// Every name the side's import block binds.
+    bound: HashSet<&'a str>,
+    lang: Language,
+    /// The whole base file and this side's.
+    files: [&'a str; 2],
+    /// See [`SideCode::changed`]; parsed at most once, and only when needed.
+    changed: OnceCell<Option<Vec<Changed<'a>>>>,
+}
+
+/// An entity of one side's file that base does not have with the same text.
+struct Changed<'a> {
+    text: &'a str,
+    /// Base has an entity of this kind and name: edited, not new. Never set
+    /// for code between entities, which has no name to go by.
+    edited: bool,
+}
+
+impl<'a> SideCode<'a> {
+    fn new(lang: Language, block: &'a Block<'a>, files: [&'a str; 2], base: &[&'a str]) -> Self {
+        let [_, file] = files;
+        let lines = code_lines(file, block);
+        // Every line ends in a newline, so the last one compares like the rest.
+        let text = |lines: &[&str]| lines.iter().flat_map(|l| [*l, "\n"]).collect::<String>();
+        Self {
+            added: crate::line::inserted_hunks(&text(base), &text(&lines))
+                .into_iter()
+                .flat_map(|r| lines.get(r).unwrap_or_default())
+                .copied()
+                .collect(),
+            lines,
+            bound: block.names().into_keys().collect(),
+            lang,
+            files,
+            changed: OnceCell::new(),
+        }
+    }
+
+    /// The entities this side added or edited, imports aside. `None` when a
+    /// version does not parse.
+    fn changed(&self) -> Option<&[Changed<'a>]> {
+        self.changed
+            .get_or_init(|| {
+                let [base, side] = parse_entities_many(self.lang, self.files);
+                let (base, side) = (base.ok()?, side.ok()?);
+                // Code between entities is matched by its text alone.
+                fn name(e: &Entity) -> &str {
+                    if e.kind == EntityKind::Interstitial {
+                        ""
+                    } else {
+                        &e.name
+                    }
+                }
+                let keys: HashSet<_> = base.iter().map(|e| (e.kind, name(e))).collect();
+                let mut same: HashMap<_, usize> = HashMap::new();
+                for e in &base {
+                    let text = self.files[0].get(e.span.clone())?.trim();
+                    *same.entry((e.kind, name(e), text)).or_insert(0) += 1;
+                }
+                let mut changed = Vec::new();
+                for e in side.iter().filter(|e| e.kind != EntityKind::Import) {
+                    let text = self.files[1].get(e.span.clone())?.trim();
+                    match same.get_mut(&(e.kind, name(e), text)) {
+                        Some(n) if *n > 0 => *n -= 1,
+                        _ => changed.push(Changed {
+                            text,
+                            edited: e.kind != EntityKind::Interstitial
+                                && keys.contains(&(e.kind, name(e))),
+                        }),
+                    }
+                }
+                Some(changed)
+            })
+            .as_deref()
+    }
+
+    /// Whether code this side wrote may use `name`: a line it added, or any
+    /// line of an entity it added, even one that a line diff matches to a
+    /// line of the entity it replaced. With `edits`, any line of an entity
+    /// it edited counts too.
+    fn new_use(&self, name: &str, edits: bool) -> bool {
+        if !used(&self.lines, name) {
+            return false;
+        }
+        used(&self.added, name)
+            || self.changed().map_or(true, |changed| {
+                changed
+                    .iter()
+                    .any(|c| (edits || !c.edited) && uses(Syntax::Ecma, c.text, name))
+            })
+    }
+}
+
+/// Whether any of these TS/JS lines uses `name`.
+fn used(lines: &[&str], name: &str) -> bool {
+    lines.iter().any(|l| uses(Syntax::Ecma, l, name))
+}
+
+/// One name of an `import { ... }` list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Binding<'a> {
+    imported: &'a str,
+    local: &'a str,
+    typed: bool,
+}
+
+impl<'a> Binding<'a> {
+    /// `n`, `n as l`, `type n` or `type n as l`.
+    fn parse(item: &'a str) -> Option<Self> {
+        let words: Vec<&str> = item.split_whitespace().collect();
+        let (imported, local, typed) = match *words.as_slice() {
+            [n] => (n, n, false),
+            [n, "as", l] => (n, l, false),
+            ["type", n] => (n, n, true),
+            ["type", n, "as", l] => (n, l, true),
+            _ => return None,
+        };
+        // `type` and `as` are legal names, but make the forms ambiguous.
+        [imported, local]
+            .iter()
+            .all(|n| is_ident(n) && !matches!(*n, "type" | "as"))
+            .then_some(Self {
+                imported,
+                local,
+                typed,
+            })
+    }
+
+    fn render(&self) -> String {
+        let typed = if self.typed { "type " } else { "" };
+        if self.imported == self.local {
+            format!("{typed}{}", self.imported)
+        } else {
+            format!("{typed}{} as {}", self.imported, self.local)
+        }
+    }
+}
+
+/// An `import { ... } from "m"` statement split at its braces.
+struct NamedList<'a> {
+    head: &'a str,
+    inner: &'a str,
+    tail: &'a str,
+    items: Vec<Binding<'a>>,
+}
+
+impl<'a> NamedList<'a> {
+    fn parse(text: &'a str) -> Option<Self> {
+        let (head, rest) = text.split_once('{')?;
+        let (inner, tail) = rest.rsplit_once('}')?;
+        if head.contains(['"', '\'']) || inner.contains("//") {
+            return None;
+        }
+        let mut parts: Vec<&str> = inner.split(',').collect();
+        if parts.last().is_some_and(|p| p.trim().is_empty()) {
+            parts.pop();
+        }
+        let items: Vec<Binding> = parts
+            .into_iter()
+            .map(Binding::parse)
+            .collect::<Option<_>>()?;
+        distinct_locals(&items).then_some(Self {
+            head,
+            inner,
+            tail,
+            items,
+        })
+    }
+
+    /// The local names and `type` markers `imported` has here, sorted.
+    fn locals(&self, imported: &str) -> Vec<(&'a str, bool)> {
+        let mut v: Vec<_> = self
+            .items
+            .iter()
+            .filter(|i| i.imported == imported)
+            .map(|i| (i.local, i.typed))
+            .collect();
+        v.sort_unstable();
+        v
+    }
+
+    fn sorted(&self, cmp: fn(&str, &str) -> Ordering) -> bool {
+        self.items
+            .iter()
+            .zip(self.items.iter().skip(1))
+            .all(|(a, b)| cmp(a.imported, b.imported) != Ordering::Greater)
+    }
+}
+
+fn distinct_locals(items: &[Binding]) -> bool {
+    let mut seen = HashSet::new();
+    items.iter().all(|i| seen.insert(i.local))
+}
+
+/// How a list is written between its braces: what follows `{`, separates two
+/// names, and precedes `}`, and whether the last name has a comma.
+struct Layout<'a> {
+    open: String,
+    separator: String,
+    close: &'a str,
+    comma: bool,
+    multi_line: bool,
+}
+
+impl<'a> Layout<'a> {
+    /// All names on one line, or each on its own line with one indent and the
+    /// closing brace at the start of a line. `None` for anything else.
+    fn of(inner: &'a str) -> Option<Self> {
+        let comma = inner.trim_end().ends_with(',');
+        if !inner.contains(['\n', '\r']) {
+            let names = inner.trim_start();
+            return Some(Self {
+                open: inner[..inner.len() - names.len()].to_owned(),
+                separator: ", ".to_owned(),
+                close: &inner[inner.trim_end().len()..],
+                comma,
+                multi_line: false,
+            });
+        }
+        let eol = if inner.starts_with("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let body = inner.strip_prefix(eol)?.strip_suffix(eol)?;
+        let indent = &body[..body.len() - body.trim_start().len()];
+        let mut lines = body.split(eol).peekable();
+        while let Some(line) = lines.next() {
+            let item = line.strip_prefix(indent)?;
+            let name = match item.strip_suffix(',') {
+                Some(name) => name,
+                None if lines.peek().is_none() => item,
+                None => return None,
+            };
+            if name.is_empty() || name.trim() != name || name.contains([',', '\n', '\r']) {
+                return None;
+            }
+        }
+        Some(Self {
+            open: format!("{eol}{indent}"),
+            separator: format!(",{eol}{indent}"),
+            close: eol,
+            comma,
+            multi_line: true,
+        })
+    }
+}
+
+/// The names of one `import { ... } from "m"` statement that both sides
+/// edited, merged as a set: each imported name goes with the side that
+/// changed how it is bound (added, dropped, aliased, made a `type`).
+struct NameMerge<'a> {
+    text: String,
+    base: Vec<Binding<'a>>,
+    sides: [Vec<Binding<'a>>; 2],
+    result: Vec<Binding<'a>>,
+}
+
+impl<'a> NameMerge<'a> {
+    /// `None` when the statement differs in more than its names, a name
+    /// changed differently on both sides, or the list has comments or an
+    /// unusual layout.
+    fn new(base: &'a str, ours: &'a str, theirs: &'a str) -> Option<Self> {
+        let b = NamedList::parse(base)?;
+        let o = NamedList::parse(ours)?;
+        let t = NamedList::parse(theirs)?;
+        if [&o, &t]
+            .iter()
+            .any(|side| side.head != b.head || side.tail != b.tail)
+        {
+            return None;
+        }
+
+        let mut keep: HashSet<&str> = HashSet::new();
+        let mut from_theirs: HashSet<&str> = HashSet::new();
+        let (mut removed_both, mut added) = (false, false);
+        let mut seen = HashSet::new();
+        for i in b.items.iter().chain(&o.items).chain(&t.items) {
+            let name = i.imported;
+            if !seen.insert(name) {
+                continue;
+            }
+            let (bl, ol, tl) = (b.locals(name), o.locals(name), t.locals(name));
+            if ol == tl || bl == tl {
+                keep.insert(name);
+            } else if bl == ol {
+                from_theirs.insert(name);
+            } else {
+                return None;
+            }
+            removed_both |= ol.is_empty() && tl.is_empty();
+            added |= bl.is_empty();
+        }
+        // As for whole statements: likely one rename, made differently.
+        if removed_both && added {
+            return None;
+        }
+
+        // Ours' order. Each of theirs' names goes after the name before it in
+        // theirs, past ours' own additions there.
+        let mut result: Vec<Binding> = o
+            .items
+            .iter()
+            .filter(|i| keep.contains(i.imported) || t.items.contains(i))
+            .copied()
+            .collect();
+        let mut at = 0;
+        for i in &t.items {
+            if let Some(p) = result.iter().position(|r| r == i) {
+                at = p + 1;
+            } else if from_theirs.contains(i.imported) {
+                while result.get(at).is_some_and(|r| !t.items.contains(r)) {
+                    at += 1;
+                }
+                result.insert(at, *i);
+                at += 1;
+            }
+        }
+        if result.is_empty() || !distinct_locals(&result) {
+            return None;
+        }
+        let order = [
+            byte_order as fn(&str, &str) -> Ordering,
+            ascii_lowercase_order,
+        ]
+        .into_iter()
+        .find(|&cmp| [&b, &o, &t].iter().all(|l| l.sorted(cmp)));
+        if let Some(cmp) = order {
+            result.sort_by(|a, b| cmp(a.imported, b.imported));
+        }
+
+        // Read both layouts before choosing, so the sides can be swapped.
+        let (ol, tl) = (Layout::of(o.inner)?, Layout::of(t.inner)?);
+        let layout = if tl.multi_line && !ol.multi_line {
+            tl
+        } else {
+            ol
+        };
+        let names: Vec<String> = result.iter().map(Binding::render).collect();
+        let text = format!(
+            "{}{{{}{}{}{}}}{}",
+            o.head,
+            layout.open,
+            names.join(&layout.separator),
+            if layout.comma { "," } else { "" },
+            layout.close,
+            o.tail
+        );
+        Some(Self {
+            text,
+            base: b.items,
+            sides: [o.items, t.items],
+            result,
+        })
+    }
+
+    /// Whether each side's code still means the same with the merged names.
+    /// Strings and comments count as uses: a doubt falls back.
+    fn fits(&self, code: &[SideCode; 2]) -> bool {
+        self.sides.iter().zip(code).all(|(side, code)| {
+            // New code must not use, or declare, a name that the merge binds
+            // differently than its own side did. Where the name stays bound,
+            // no later check can notice, so edited entities count as new.
+            let rebound = side
+                .iter()
+                .filter(|i| !self.result.contains(i))
+                .chain(self.result.iter().filter(|i| !side.contains(i)))
+                .any(|i| {
+                    let still_bound = code.bound.contains(i.local)
+                        && self.result.iter().any(|r| r.local == i.local);
+                    code.new_use(i.local, still_bound)
+                });
+            // A name this side dropped must be gone from all of its code,
+            // unless another of its imports binds it.
+            let left_behind = self
+                .base
+                .iter()
+                .any(|i| !code.bound.contains(i.local) && used(&code.lines, i.local));
+            !rebound && !left_behind
+        })
+    }
 }
 
 fn text<'a>(m: &HashMap<&str, &Stmt<'a>>, k: &str) -> Option<&'a str> {
@@ -1359,12 +1789,13 @@ mod tests {
              "package p\n\nimport (\n\t\"fmt\"\n\t\"io\"\n)\n",
              "package p\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"sort\"\n)\n",
              Clean("package p\n\nimport (\n\t\"fmt\"\n\t\"io\"\n\t\"sort\"\n)\n")),
-            // Both sides edit the same import differently: conflict.
+            // Both sides edit the same import differently: TS/JS names merge
+            // as a set, the rest is a conflict.
             ("ts edit both", "a.ts",
              "import { a } from \"./a\";\nimport b from \"./b\";\n",
              "import { a, x } from \"./a\";\nimport b from \"./b\";\n",
              "import { a, y } from \"./a\";\nimport b from \"./b\";\n",
-             Conflict),
+             Clean("import { a, x, y } from \"./a\";\nimport b from \"./b\";\n")),
             ("py edit both", "a.py",
              "import os\nfrom typing import Any\n",
              "import os\nfrom typing import Any, Dict\n",
@@ -1573,6 +2004,7 @@ mod tests {
         let s = Syntax::Ecma;
         assert!(uses(s, "  const spy = sinon.spy();", "sinon"));
         assert!(!uses(s, "  this.sinon = 1;", "sinon"));
+        assert!(uses(s, "  return [...sinon];", "sinon"));
         assert!(!uses(s, "  const sinonx = $sinon;", "sinon"));
         assert!(uses(Syntax::Python, "    q = queue.Queue()", "queue"));
         assert!(!uses(Syntax::Python, "    q = myqueue.Queue()", "queue"));

@@ -52,6 +52,13 @@
 //! [`slide_insertions`]), more strictly: only over keyed lines. Neither
 //! slide passes a line the other side changed.
 //!
+//! When all of that finds no clean merge, a side that only added or removed
+//! blank lines, or re-indented lines too, inside a region the other side
+//! deleted or replaced gives way to it (bead yonk-ccmsd.10, see
+//! [`yield_layout`]). A blank line merely next to the other side's edit
+//! stays a conflict, and so does a region where the layout side also
+//! changed a token.
+//!
 //! None of this runs when one side moved the unit into or out of a block
 //! ([`same_block`], bead yonk-a9k0j). Its re-indentation is then not mere
 //! layout: undoing it next to a statement the other side added would merge
@@ -91,7 +98,143 @@ pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language)
         result.get_or_insert(text);
         false
     });
-    result
+    result.or_else(|| yield_layout(texts, opts, go))
+}
+
+/// Bead yonk-ccmsd.10: one side removed a blank line between two statements
+/// and the other side replaced both statements. A hunk that is
+/// [`layout_only`] and lies inside a region (base lines the other side
+/// deleted or replaced) is undone, and the line merge runs again. Undoing it
+/// leaves that side's tokens as they were, so the other side's rewrite wins
+/// and nothing else is decided here.
+///
+/// `None` when nothing is undone, when the side that would give way also
+/// made a real change that touches the region, or when the merge still
+/// conflicts. Both sides are judged on their original hunks, so swapping
+/// them gives the same status.
+fn yield_layout(texts: [&str; 3], opts: &line::MergeOptions, go: bool) -> Option<String> {
+    let [b, o, t] = texts.map(|text| lines(text, go));
+    if !same_block([&b, &o, &t]) {
+        return None;
+    }
+    let sides = [o, t];
+    let hunks = [1, 2].map(|i| line::diff_hunks(texts[0], texts[i], opts.diff_algorithm));
+    let layout = [0, 1].map(|me| {
+        hunks[me]
+            .iter()
+            .map(|h| layout_only(&b, &sides[me], h))
+            .collect::<Vec<bool>>()
+    });
+    let blank = |i: usize| b.get(i).is_some_and(is_blank);
+    let mut undone = false;
+    let mut out = [String::new(), String::new()];
+    for me in 0..2 {
+        let mut new: Vec<Option<Vec<&str>>> = vec![None; hunks[me].len()];
+        for ((region, _), _) in hunks[1 - me]
+            .iter()
+            .zip(&layout[1 - me])
+            .filter(|((oa, _), &layout)| !layout && !oa.is_empty())
+        {
+            let mut marked = false;
+            for (i, (a, _)) in hunks[me].iter().enumerate() {
+                let inside = if a.is_empty() {
+                    region.start < a.start && a.start < region.end
+                } else {
+                    a.start < region.end && region.start < a.end
+                };
+                if inside && layout[me][i] {
+                    new[i] = Some(b.get(a.clone())?.iter().map(|l| l.raw).collect());
+                    marked = true;
+                }
+            }
+            if !marked {
+                continue;
+            }
+            // Blank lines around the region don't separate it from a change.
+            let mut grown = region.clone();
+            while grown.start.checked_sub(1).is_some_and(blank) {
+                grown.start -= 1;
+            }
+            while blank(grown.end) {
+                grown.end += 1;
+            }
+            if hunks[me]
+                .iter()
+                .zip(&layout[me])
+                .any(|((a, _), &layout)| !layout && touches(a, &grown))
+            {
+                return None;
+            }
+        }
+        if new.iter().any(Option::is_some) {
+            if !one_reading(&b, &sides[me], &hunks[me]) {
+                return None;
+            }
+            undone = true;
+        }
+        out[me] = rebuild(&sides[me], &hunks[me], &new);
+    }
+    if !undone {
+        return None;
+    }
+    let m = super::line_merge(texts[0], &out[0], &out[1], opts);
+    m.is_clean().then_some(m.text)
+}
+
+/// A blank line whose whitespace is certain to be layout.
+fn is_blank(line: &Line) -> bool {
+    line.key.as_deref() == Some("")
+}
+
+/// Whether `hunk` of `side` changes only indentation, spacing or the number
+/// of blank lines: every line is keyed, the non-blank lines pair up with
+/// equal keys, and the code before the hunk leaves the same brackets open.
+///
+/// Not when a line ending or the final newline changes, nor when blank
+/// lines are added or removed after a comment: that blank line can carry
+/// meaning (it separates a Go build tag from the package doc, and a cgo
+/// preamble or a doc comment from the code below).
+fn layout_only(b: &[Line], side: &[Line], (a, s): &Hunk) -> bool {
+    let (Some(old), Some(new)) = (b.get(a.clone()), side.get(s.clone())) else {
+        return false;
+    };
+    let crlf = |l: &Line| l.raw.ends_with("\r\n");
+    let all = || old.iter().chain(new);
+    let Some(first) = all().next() else {
+        return false;
+    };
+    if !all().all(|l| l.key.is_some() && l.raw.ends_with('\n') && crlf(l) == crlf(first)) {
+        return false;
+    }
+    let code = |v: &[Line]| v.iter().filter(|l| !is_blank(l)).count();
+    let keys_match = old
+        .iter()
+        .filter(|l| !is_blank(l))
+        .zip(new.iter().filter(|l| !is_blank(l)))
+        .all(|(x, y)| x.key == y.key);
+    if code(old) != code(new) || !keys_match {
+        return false;
+    }
+    let depth = |v: &[Line], at: usize| {
+        at.checked_sub(1)
+            .and_then(|i| v.get(i))
+            .map_or(0, |l| l.depth)
+    };
+    if depth(b, a.start) != depth(side, s.start) {
+        return false;
+    }
+    let after_comment = |v: &[Line], r: &std::ops::Range<usize>| {
+        r.clone().filter(|&i| is_blank(&v[i])).any(|i| {
+            v[..i]
+                .iter()
+                .rev()
+                .map(|l| l.raw.trim())
+                .find(|l| !l.is_empty())
+                .is_some_and(|l| l.starts_with("//") || l.ends_with("*/"))
+        })
+    };
+    // The code lines pair up, so equal lengths mean equal blank counts.
+    old.len() == new.len() || !(after_comment(b, a) || after_comment(side, s))
 }
 
 /// Visit clean alignments in preference order until the visitor accepts one.
@@ -1244,6 +1387,82 @@ mod tests {
             assert_eq!(run([BASE, OURS, THEIRS], lang).as_deref(), Some(OURS));
             assert_eq!(run([BASE, THEIRS, OURS], lang).as_deref(), Some(OURS));
         }
+    }
+
+    #[test]
+    fn layout_only_hunks() {
+        let only = |b: &str, s: &str| {
+            let hunks = line::diff_hunks(b, s, Default::default());
+            let (b, s) = (lines(b, false), lines(s, false));
+            assert!(!hunks.is_empty());
+            hunks.iter().all(|h| layout_only(&b, &s, h))
+        };
+        let cases: &[(&str, &str, &str, bool)] = &[
+            ("blank removed", "a();\n\nb();\n", "a();\nb();\n", true),
+            ("blank added", "a();\nb();\n", "a();\n\nb();\n", true),
+            ("blank removed at line 0", "\na();\n", "a();\n", true),
+            (
+                "re-indented, blank removed",
+                "a();\n\nb();\n",
+                "  a();\n  b();\n",
+                true,
+            ),
+            ("token changed", "a();\n\nb();\n", "a();\nc();\n", false),
+            ("lines joined", "a();\nb();\n", "a(); b();\n", false),
+            (
+                "blank after a line comment",
+                "// x\n\nb();\n",
+                "// x\nb();\n",
+                false,
+            ),
+            (
+                "blank after a block comment",
+                "/*\n x\n*/\n\nb();\n",
+                "/*\n x\n*/\nb();\n",
+                false,
+            ),
+            (
+                "one of two blanks after a comment",
+                "// x\n\n\nb();\n",
+                "// x\n\nb();\n",
+                false,
+            ),
+            (
+                "re-indented comment and blank",
+                "// x\n\nb();\n",
+                "  // x\n  \n  b();\n",
+                true,
+            ),
+            ("final newline", "a();\nb();\n", "a();\n  b();", false),
+            ("line endings", "a();\nb();\n", "a();\r\nb();\n", false),
+            (
+                "blank in a template literal",
+                "x = `a\n\nb`;\n",
+                "x = `a\nb`;\n",
+                false,
+            ),
+            (
+                "unkeyed line",
+                "a();\nx = b / c;\n",
+                "a();\n  x = b / c;\n",
+                false,
+            ),
+        ];
+        for (name, b, s, want) in cases {
+            assert_eq!(only(b, s), *want, "{name}");
+            assert_eq!(only(s, b), *want, "{name}, reversed");
+        }
+    }
+
+    /// Bead yonk-ccmsd.10: only a blank line inside the other side's region
+    /// gives way, not one next to its edit.
+    #[test]
+    fn blank_line_next_to_an_edit_does_not_yield() {
+        let b = "function f() {\n  a(1);\n\n  b(1);\n}\n";
+        let o = "function f() {\n  a(1);\n  b(1);\n}\n";
+        let t = "function f() {\n  a(2);\n\n  b(1);\n}\n";
+        assert_eq!(run([b, o, t], Language::JavaScript), None);
+        assert_eq!(run([b, t, o], Language::JavaScript), None);
     }
 
     #[test]

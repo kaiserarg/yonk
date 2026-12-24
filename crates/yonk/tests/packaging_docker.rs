@@ -206,7 +206,7 @@ fn docker_image_runs_version() {
     assert!(publish.contains("github.event.workflow_run.conclusion == 'success'"));
     assert!(publish.contains("packages: write"));
     assert!(publish.contains("platforms: linux/amd64,linux/arm64"));
-    assert!(publish.contains("push: true"));
+    assert!(publish.contains("push: ${{ steps.version.outputs.push == 'true' }}"));
     assert!(publish.contains("registry: ghcr.io"));
     assert!(wf.contains("IMAGE: ghcr.io/kaiserarg/yonk"));
     assert!(publish.contains(r#"tags="${IMAGE}:${version}""#));

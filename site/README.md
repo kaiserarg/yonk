@@ -23,12 +23,17 @@ weight 600 and Berkeley Mono / JetBrains Mono for code (used only if
 installed: no web fonts), the green phosphor CRT logo in the header and
 footer, and green and red only inside the product views. The colour tokens
 are the design's, and `test_site.py` checks them, WCAG AA contrast, and that
-the product colours stay in the product views. The design's roadmap and
-pricing sections are left out: neither is a shipped product yet.
+the product colours stay in the product views. The page
+only describes what has shipped.
 
 The build also copies `docs/assets/demo.gif`, `llms.txt` and `llms-full.txt`
 into `dist/`. To change a benchmark number, change its source first
 (`docs/BENCHMARK.md` or `bench/results.json`), then the data file.
+
+The playground (`playground/`) is copied to `/playground/` and linked from the
+page once `bash site/playground/build.sh` has built its WebAssembly bundle.
+Without the bundle the site builds with no playground link;
+`--require-playground`, which the Pages workflow passes, fails instead.
 
 ## Deployment
 

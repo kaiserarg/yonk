@@ -392,27 +392,6 @@ fn neighbours() -> impl Strategy<Value = Neighbour> {
     })
 }
 
-/// The shape left out because git's line merge, which the file merger falls
-/// back to, merges it to a false clean result: Python, one side unwraps `f`
-/// and the other adds a statement after `f` in the block, with a blank line
-/// before it. The statement doesn't touch the unwrapped lines, so it stays,
-/// still indented, at the end of `f`'s body. Shrunk:
-///
-/// ```text
-/// base                 ours                theirs
-/// if not DEBUG:        def f(a):           if not DEBUG:
-///     def f(a):            return a            def f(a):
-///         return a                                 return a
-///
-///                                              setup()
-/// ```
-///
-/// each followed by two blank lines and `def g(a):`.
-fn known_bug(base: &File, moved: &File, n: Option<Neighbour>) -> bool {
-    let unwraps = base.wrapper.is_some() && moved.wrapper.is_none();
-    base.lang == Py && unwraps && n.is_some_and(|n| n.after && n.inside && n.gap)
-}
-
 fn cases() -> impl Strategy<Value = Case> {
     (
         base(),
@@ -435,9 +414,6 @@ fn cases() -> impl Strategy<Value = Case> {
             let mut edited = base.clone();
             edit_all(&mut edited, body);
             edited.neighbour = neighbour;
-            if known_bug(&base, &moved, neighbour) {
-                edited.neighbour = None;
-            }
             Case {
                 base,
                 moved,
@@ -783,4 +759,92 @@ fn generator_reaches_the_merger() {
     }
     eprintln!("reached [wrap, unwrap] per language {reached:?}");
     assert!(reached.iter().flatten().all(|n| *n >= 10), "{reached:?}");
+}
+
+/// Merge both ways round: `None` for a conflict. Both must agree on that.
+fn both_orders(b: &str, moved: &str, edited: &str) -> [Option<String>; 2] {
+    let r = [(moved, edited), (edited, moved)].map(|(o, t)| run(Py, b, o, t).expect("no error"));
+    assert_eq!(r[0].is_some(), r[1].is_some(), "{r:?}");
+    r
+}
+
+/// The statement added after `f` runs at the top level, once, or conflicts.
+fn assert_top_level_or_conflict(b: &str, moved: &str, edited: &str) {
+    for text in both_orders(b, moved, edited).into_iter().flatten() {
+        let at: Vec<&str> = text.lines().filter(|l| l.contains("y = f()")).collect();
+        assert_eq!(at, ["y = f()"], "--- theirs\n{edited}--- merged\n{text}");
+    }
+}
+
+const G: &str = "\n\ndef g():\n    return 2\n";
+
+#[test]
+fn statement_in_an_unwrapped_block_is_not_dead_code() {
+    let f = "    def f():\n        a = 1\n        return a\n";
+    let out = "def f():\n    a = 1\n    return a\n";
+    let blocks = [
+        ("if X:\n", ""),
+        ("while X:\n", ""),
+        ("with X:\n", ""),
+        ("try:\n", "finally:\n    pass\n"),
+        ("try:\n    pass\nfinally:\n", ""),
+    ];
+    for top in ["", "import os\n\n\n"] {
+        for (open, close) in blocks {
+            for gap in ["", "\n"] {
+                let base = format!("{top}{open}{f}{close}{G}");
+                let moved = format!("{top}{out}{G}");
+                let edited = format!("{top}{open}{f}{gap}    y = f()\n{close}{G}");
+                assert_top_level_or_conflict(&base, &moved, &edited);
+            }
+        }
+    }
+}
+
+#[test]
+fn statement_after_a_final_string_or_another_statement_is_not_dead_code() {
+    // The string's last line, `f`'s last, is the same in all versions.
+    let string = (
+        "    def f():\n        return \"\"\"a\n    b\"\"\"\n",
+        "def f():\n    return \"\"\"a\n    b\"\"\"\n",
+    );
+    let statement = (
+        "    def f():\n        return 1\n\n    x = 1\n",
+        "def f():\n    return 1\n\nx = 1\n",
+    );
+    for top in ["", "import os\n\n\n"] {
+        for (inner, out) in [string, statement] {
+            let base = format!("{top}if X:\n{inner}{G}");
+            let moved = format!("{top}{out}{G}");
+            let edited = format!("{top}if X:\n{inner}\n    y = f()\n{G}");
+            assert_top_level_or_conflict(&base, &moved, &edited);
+        }
+    }
+}
+
+#[test]
+fn statement_stays_guarded_when_only_the_function_leaves_the_block() {
+    let f = "    def f():\n        return 1\n";
+    let h = "\n    def h():\n        return 3\n";
+    for top in ["", "import os\n\n\n"] {
+        let base = format!("{top}if X:\n{f}{h}{G}");
+        let moved = format!("{top}def f():\n    return 1\n\n\nif X:{h}{G}");
+        let edited = format!("{top}if X:\n{f}\n    y = f()\n{h}{G}");
+        for text in both_orders(&base, &moved, &edited).into_iter().flatten() {
+            let rows = rows(Py, &text);
+            let y: Vec<_> = rows.iter().filter(|r| r.text.contains("y = f()")).collect();
+            assert!(y.len() == 1 && y[0].scope == ["if X:"], "{text}");
+        }
+    }
+}
+
+#[test]
+fn statement_after_the_unwrapped_block_merges_clean() {
+    let base = format!("if X:\n    def f():\n        return 1\n{G}");
+    let moved = format!("def f():\n    return 1\n{G}");
+    let edited = format!("if X:\n    def f():\n        return 1\n\n\ny = f()\n{G}");
+    let want = format!("def f():\n    return 1\n\n\ny = f()\n{G}");
+    for text in both_orders(&base, &moved, &edited) {
+        assert_eq!(text.as_deref(), Some(want.as_str()));
+    }
 }

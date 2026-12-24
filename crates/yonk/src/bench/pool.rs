@@ -10,6 +10,12 @@
 //! entry, and one half-created by another job made them fail). The merges
 //! themselves run in parallel.
 //!
+//! Memory: the steps that load every changed file of a merge share one byte
+//! budget ([`replay::ByteGate`]), so `jobs` very wide merges don't hold all
+//! their files at once; narrow merges still overlap. Each such step runs on
+//! a thread of its own ([`replay::on_fresh_thread`]), so the memory it frees
+//! doesn't pile up once per job.
+//!
 //! Cancellation (Ctrl-C): a shared flag stops the pool from handing out more
 //! work. Jobs already running finish or fail on their own (git children get
 //! the same SIGINT from the terminal), and each one's temp worktree is removed
@@ -25,7 +31,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use anyhow::{anyhow, Context, Result};
 
 use super::replay::{
-    self, BenchSummary, MergeCommit, MergeRecord, MergeView, ReplayOptions, Scratch,
+    self, BenchSummary, GateStats, MergeCommit, MergeRecord, MergeView, ReplayOptions, Scratch,
 };
 use super::report;
 
@@ -73,6 +79,7 @@ pub fn replay_parallel(
         opts,
         &merges,
         jobs,
+        replay::DEFAULT_BUDGET,
         cancel,
         &|done| relock(&progress).tick(done),
         |commit, err| {
@@ -82,7 +89,7 @@ pub fn replay_parallel(
         inspect,
     );
     relock(&progress).clear();
-    out
+    Ok(out?.0)
 }
 
 /// [`replay_parallel`] over an explicit list of merges, without progress or
@@ -95,41 +102,70 @@ pub fn replay_merges(
     cancel: &AtomicBool,
     on_error: impl FnMut(&str, &anyhow::Error),
 ) -> Result<Outcome> {
-    replay_merges_inspect(opts, merges, jobs, cancel, &|_| {}, on_error, &mut |_| {})
+    let budget = replay::DEFAULT_BUDGET;
+    Ok(replay_merges_budget(opts, merges, jobs, budget, cancel, on_error, &mut |_| {})?.0)
+}
+
+/// [`replay_merges`] with another byte budget and an inspector; also returns
+/// what the gate admitted.
+#[allow(dead_code)] // used by tests/bench_memory.rs
+pub fn replay_merges_budget(
+    opts: &ReplayOptions,
+    merges: &[MergeCommit],
+    jobs: usize,
+    budget: u64,
+    cancel: &AtomicBool,
+    on_error: impl FnMut(&str, &anyhow::Error),
+    inspect: &mut (dyn FnMut(&MergeView<'_>) + Send),
+) -> Result<(Outcome, GateStats)> {
+    replay_merges_inspect(
+        opts,
+        merges,
+        jobs,
+        budget,
+        cancel,
+        &|_| {},
+        on_error,
+        inspect,
+    )
 }
 
 /// The pool behind [`replay_parallel`] and [`replay_merges`]: `on_progress`
-/// gets the number of merges finished so far (from a worker thread).
+/// gets the number of merges finished so far (from a worker thread), and
+/// `budget` bounds the source bytes held at once.
+#[allow(clippy::too_many_arguments)]
 fn replay_merges_inspect(
     opts: &ReplayOptions,
     merges: &[MergeCommit],
     jobs: usize,
+    budget: u64,
     cancel: &AtomicBool,
     on_progress: &(dyn Fn(usize) + Sync),
     mut on_error: impl FnMut(&str, &anyhow::Error),
     inspect: &mut (dyn FnMut(&MergeView<'_>) + Send),
-) -> Result<Outcome> {
+) -> Result<(Outcome, GateStats)> {
     let finished = AtomicUsize::new(0);
     let inspect = Mutex::new(inspect);
-    let results = {
+    let (results, stats) = {
         // Dropped (temp dir removed) before the prune below.
-        let scratch = Scratch::new()?;
-        run_ordered(merges, jobs, cancel, |i, m| {
+        let scratch = Scratch::with_budget(budget)?;
+        let results = run_ordered(merges, jobs, cancel, |i, m| {
             let r = replay::replay_merge_inspect(
                 &opts.repo,
                 &scratch,
                 &opts.yonk_bin,
                 m,
                 i,
-                &mut |view| (*relock(&inspect))(view),
+                &mut |view| replay::on_fresh_thread(|| (*relock(&inspect))(view)),
             );
             on_progress(finished.fetch_add(1, Ordering::SeqCst) + 1);
             r
-        })
+        });
+        (results, scratch.gate_stats())
     };
     let Some(results) = results else {
         prune_worktrees(&opts.repo);
-        return Ok(Outcome::Cancelled);
+        return Ok((Outcome::Cancelled, stats));
     };
     let mut records = Vec::with_capacity(results.len());
     let mut skipped = 0;
@@ -143,7 +179,7 @@ fn replay_merges_inspect(
         }
     }
     let summary = BenchSummary::from_records(&records, skipped);
-    Ok(Outcome::Done(records, summary))
+    Ok((Outcome::Done(records, summary), stats))
 }
 
 /// Lock `m`, also after a panic in another holder: progress and inspector

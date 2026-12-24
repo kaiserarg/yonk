@@ -1020,3 +1020,409 @@ fn preview_keeps_a_file_blocked_by_a_deleted_or_own_side_path() {
         assert!(has(&files, p), "{p}: {files:?}");
     }
 }
+
+// ------------------------------------------------------- cross-file links
+
+/// Use the built binary as the merge driver for `*.ts`.
+fn install_driver(r: &Repo) {
+    let driver = format!(
+        "\"{}\" merge --marker-size %L %O %A %B %P",
+        env!("CARGO_BIN_EXE_yonk")
+    );
+    r.git(&["config", "merge.yonk.driver", &driver]);
+    let info = r.path().join(".git/info");
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(info.join("attributes"), "*.ts merge=yonk\n").unwrap();
+}
+
+/// The unmerged paths of a real `git merge feature`, which it then aborts.
+fn unmerged(r: &Repo) -> Vec<String> {
+    let out = Command::new("git")
+        .args(["merge", "--no-commit", "--no-ff", "-q", "feature"])
+        .current_dir(r.path())
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env("GIT_COMMITTER_NAME", "Tester")
+        .env("GIT_COMMITTER_EMAIL", "t@example.com")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(r.path().join(".git/MERGE_HEAD").exists(), "{stderr}");
+    let files = r.git(&["diff", "--name-only", "--diff-filter=U"]);
+    let files: Vec<String> = files.lines().map(str::to_string).collect();
+    assert_eq!(out.status.success(), files.is_empty(), "{stderr}");
+    r.git(&["merge", "--abort"]);
+    files
+}
+
+/// A file with `foo` returning `value` and enough other code for git to follow
+/// a rename.
+fn lib(value: &str) -> String {
+    format!(
+        "export function foo() {{\n  return {value};\n}}\n\n\
+         export function stays() {{\n  const a = 1;\n  const b = 2;\n  const c = 3;\n  \
+         return a + b + c;\n}}\n"
+    )
+}
+
+/// A file whose last function, `name`, calls `callee`; without a name, the
+/// file before it was added.
+fn user(name: &str, callee: &str) -> String {
+    let base = "export function first() {\n  const x = 1;\n  const y = 2;\n  \
+                return x + y;\n}\n";
+    if name.is_empty() {
+        return base.to_string();
+    }
+    format!("{base}\nexport function {name}() {{\n  return {callee}();\n}}\n")
+}
+
+/// Bead yonk-ttoqt: a file whose new code uses an entity that an earlier file
+/// of the merge left in conflict keeps git's conflict in the driver, so the
+/// preview must say so. Each case is checked against a real merge.
+#[test]
+fn preview_keeps_gits_conflict_for_a_cross_file_link() {
+    // `bar` and `foo` on one line each, and a broken last function.
+    let two = |f: u32, b: u32, end: &str| {
+        format!(
+            "export function bar() {{ return {b}; }}\nexport function foo() {{ return {f}; }}\n\n\
+             export function stays() {{\n  return 1;\n}}\n\nexport function last() {{\n  return {end};\n}}\n"
+        )
+    };
+    let broken = "((1";
+    // A path and its text; `""` for no file.
+    type Files = Vec<(&'static str, String)>;
+    struct Case {
+        name: &'static str,
+        style: &'static str,
+        base: Files,
+        ours: Files,
+        theirs: Files,
+        /// The unmerged paths of the merge.
+        unmerged: &'static [&'static str],
+        /// The file that uses the entity, and whether it stays clean.
+        user: (&'static str, bool),
+    }
+    // `foo` conflicts in `conflict`, and both sides add a caller of `callee`
+    // to `user`.
+    let plain = |conflict: &'static str, user_path: &'static str, callee: &str| {
+        [
+            vec![(conflict, lib("1")), (user_path, user("", ""))],
+            vec![(conflict, lib("2")), (user_path, user("ours", callee))],
+            vec![(conflict, lib("3")), (user_path, user("theirs", callee))],
+        ]
+    };
+    let case = |name, style, [base, ours, theirs]: [Files; 3], unmerged, user| Case {
+        name,
+        style,
+        base,
+        ours,
+        theirs,
+        unmerged,
+        user,
+    };
+    let styled = |callee: &str| {
+        [
+            vec![("z.ts", two(1, 1, "1")), ("b.ts", user("", ""))],
+            vec![("z.ts", two(2, 9, broken)), ("b.ts", user("ours", callee))],
+            vec![("z.ts", two(3, 9, "1")), ("b.ts", user("theirs", callee))],
+        ]
+    };
+    let cases = [
+        case(
+            "bead",
+            "merge",
+            plain("z.ts", "b.ts", "foo"),
+            &["b.ts", "z.ts"],
+            ("b.ts", false),
+        ),
+        case(
+            "user-merged-first",
+            "merge",
+            plain("a.ts", "z.ts", "foo"),
+            &["a.ts"],
+            ("z.ts", true),
+        ),
+        case(
+            "other-callee",
+            "merge",
+            plain("z.ts", "b.ts", "stays"),
+            &["z.ts"],
+            ("b.ts", true),
+        ),
+        case(
+            "path-prefix",
+            "merge",
+            plain("a.ts", "a.ts.ts", "foo"),
+            &["a.ts", "a.ts.ts"],
+            ("a.ts.ts", false),
+        ),
+        case(
+            "path-prefix-reversed",
+            "merge",
+            plain("a.ts.ts", "a.ts", "foo"),
+            &["a.ts.ts"],
+            ("a.ts", true),
+        ),
+        case(
+            "unparsable",
+            "merge",
+            [
+                vec![("z.ts", lib("1")), ("b.ts", user("", ""))],
+                vec![("z.ts", lib(broken)), ("b.ts", user("ours", "foo"))],
+                vec![("z.ts", lib("3")), ("b.ts", user("theirs", "foo"))],
+            ],
+            &["b.ts", "z.ts"],
+            ("b.ts", false),
+        ),
+        case(
+            "renamed-apart",
+            "merge",
+            [
+                vec![("a.ts", lib("1")), ("b.ts", user("", ""))],
+                vec![
+                    ("a.ts", String::new()),
+                    ("a1.ts", lib("2")),
+                    ("b.ts", user("ours", "foo")),
+                ],
+                vec![
+                    ("a.ts", String::new()),
+                    ("a2.ts", lib("3")),
+                    ("b.ts", user("theirs", "foo")),
+                ],
+            ],
+            &["a.ts", "a1.ts", "a2.ts", "b.ts"],
+            ("b.ts", false),
+        ),
+        // Merged after `m.ts` at its new path; before it at its old one.
+        case(
+            "renamed-user",
+            "merge",
+            [
+                vec![("m.ts", lib("1")), ("z.ts", user("", ""))],
+                vec![("m.ts", lib("2")), ("z.ts", user("ours", "foo"))],
+                vec![
+                    ("m.ts", lib("3")),
+                    ("z.ts", String::new()),
+                    ("b.ts", user("theirs", "foo")),
+                ],
+            ],
+            &["b.ts", "m.ts"],
+            ("b.ts", false),
+        ),
+        // Both sides change `bar` alike, just before the conflict in `foo`:
+        // only a diff3 block starts at `bar`, and is named after it.
+        case(
+            "style-merge",
+            "merge",
+            styled("bar"),
+            &["z.ts"],
+            ("b.ts", true),
+        ),
+        case(
+            "style-diff3",
+            "diff3",
+            styled("bar"),
+            &["b.ts", "z.ts"],
+            ("b.ts", false),
+        ),
+    ];
+    for c in cases {
+        let r = Repo::new(&format!("link-{}", c.name));
+        let put = |files: &Files, message: &str| {
+            for (path, text) in files {
+                if text.is_empty() {
+                    std::fs::remove_file(r.path().join(path)).unwrap();
+                } else {
+                    r.write(path, text);
+                }
+            }
+            r.commit(message);
+        };
+        put(&c.base, "base");
+        r.git(&["checkout", "-q", "-b", "feature"]);
+        put(&c.theirs, "feature");
+        r.git(&["checkout", "-q", "main"]);
+        put(&c.ours, "main");
+        r.git(&["config", "merge.conflictStyle", c.style]);
+        install_driver(&r);
+
+        let (code, doc) = json(&r, &["preview", "feature", "--json"]);
+        assert_eq!(unmerged(&r), c.unmerged, "{}: git", c.name);
+        assert_eq!(code, Some(1), "{}: {doc:#}", c.name);
+        let (path, clean) = c.user;
+        let f = by_path(&doc, path);
+        let want = if clean {
+            ("clean", "entity")
+        } else {
+            ("conflict", "line")
+        };
+        let got = (f["outcome"].as_str(), f["strategy"].as_str());
+        assert_eq!(got, (Some(want.0), Some(want.1)), "{}: {doc:#}", c.name);
+        assert_eq!(f["conflicts"], u32::from(!clean), "{}: {doc:#}", c.name);
+        assert_eq!(f["git_would_conflict"], true, "{}: {doc:#}", c.name);
+        // A file renamed apart is listed once, at its old path.
+        let conflicted: Vec<&str> = doc["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["outcome"] == "conflict")
+            .filter_map(|f| f["path"].as_str())
+            .collect();
+        let listed: Vec<&str> = c
+            .unmerged
+            .iter()
+            .copied()
+            .filter(|p| !["a1.ts", "a2.ts"].contains(p))
+            .collect();
+        assert_eq!(conflicted, listed, "{}: {doc:#}", c.name);
+    }
+}
+
+// ------------------------------------------------- a file against a directory
+
+type Step = fn(&Repo);
+/// The base's files: (path, text).
+type Base<'a> = &'a [(&'a str, &'a str)];
+
+#[test]
+fn preview_flags_a_file_where_the_merge_needs_a_directory() {
+    let keep = ("keep.ts", "export const keep = 1;\n");
+    let a = four(1, 4);
+    // (name, base, ours, theirs, the path in conflict)
+    let cases: [(&str, Base, Step, Step, &str); 5] = [
+        (
+            "file-dir",
+            &[keep],
+            |r| r.write("x", "file\n"),
+            |r| r.write("x/y.ts", "export const y = 1;\n"),
+            "x",
+        ),
+        (
+            "dir-file",
+            &[keep],
+            |r| r.write("x/y.ts", "export const y = 1;\n"),
+            |r| r.write("x", "file\n"),
+            "x",
+        ),
+        (
+            "file-dir-nested",
+            &[keep],
+            |r| r.write("x/d", "file\n"),
+            |r| r.write("x/d/y.ts", "export const y = 1;\n"),
+            "x/d",
+        ),
+        (
+            "file-dir-rename",
+            &[keep, ("a", &a)],
+            |r| r.write("x", "file\n"),
+            |r| mvp(r, "a", "x/a"),
+            "x",
+        ),
+        (
+            "file-dir-replaced",
+            &[keep, ("x/y.ts", "export const y = 1;\n")],
+            |r| {
+                r.git(&["rm", "-q", "-r", "x"]);
+                r.write("x", "file\n");
+            },
+            |r| r.write("x/z", "z\n"),
+            "x",
+        ),
+    ];
+    for (name, base, ours, theirs, path) in cases {
+        let r = branched(name, base, theirs, ours);
+        let (code, doc) = json(&r, &["preview", "feature", "--json"]);
+        assert_eq!(code, Some(1), "{name}: {doc:#}");
+        assert_eq!(paths(&doc), [path], "{name}: {doc:#}");
+        let f = by_path(&doc, path);
+        assert_eq!(f["outcome"], "conflict", "{name}: {doc:#}");
+        assert_eq!(f["strategy"], "location", "{name}: {doc:#}");
+        assert_eq!(f["conflicts"], 1, "{name}: {doc:#}");
+        assert_eq!(f["renamed_from"], serde_json::Value::Null, "{name}");
+        assert_eq!(f["git_would_conflict"], true, "{name}: {doc:#}");
+        assert_eq!(doc["total"]["both"], 1, "{name}: {doc:#}");
+        assert_eq!(doc["total"]["conflicted"], 1, "{name}: {doc:#}");
+        let (clean, files) = git_merge(&r);
+        assert!(!clean, "{name}: {files:?}");
+        let aside = [format!("{path}~HEAD"), format!("{path}~feature")];
+        assert!(
+            aside.iter().any(|p| has(&files, p)),
+            "{name}: git moves the file aside: {files:?}"
+        );
+    }
+}
+
+#[test]
+fn preview_keeps_a_file_and_directory_that_never_meet_clean() {
+    let keep = ("keep.ts", "export const keep = 1;\n");
+    let y = four(1, 4);
+    let cases: [(&str, Base, Step, Step); 4] = [
+        (
+            "untouched-file-replaced",
+            &[keep, ("x", "file\n")],
+            |r| r.write("keep.ts", "export const keep = 2;\n"),
+            |r| {
+                r.git(&["rm", "-q", "x"]);
+                r.write("x/y.ts", "export const y = 1;\n");
+            },
+        ),
+        (
+            "untouched-dir-replaced",
+            &[keep, ("x/y.ts", "export const y = 1;\n")],
+            |r| {
+                r.git(&["rm", "-q", "-r", "x"]);
+                r.write("x", "file\n");
+            },
+            |r| r.write("keep.ts", "export const keep = 2;\n"),
+        ),
+        (
+            "file-renamed-to-its-dir",
+            &[keep, ("x/y", &y)],
+            |r| {
+                mv(r, "x/y", "y.tmp");
+                let _ = std::fs::remove_dir(r.path().join("x"));
+                mv(r, "y.tmp", "x");
+            },
+            |r| r.write("x/y", &four(1, 5)),
+        ),
+        (
+            "name-sorted-between",
+            &[keep],
+            |r| r.write("x", "file\n"),
+            |r| r.write("x-1", "other\n"),
+        ),
+    ];
+    for (name, base, ours, theirs) in cases {
+        let r = branched(name, base, theirs, ours);
+        let (code, doc) = json(&r, &["preview", "feature", "--json"]);
+        assert_eq!(code, Some(0), "{name}: {doc:#}");
+        assert_eq!(doc["clean"], true, "{name}: {doc:#}");
+        let (clean, files) = git_merge(&r);
+        assert!(clean, "{name}: {files:?}");
+    }
+}
+
+#[test]
+fn preview_flags_an_unchanged_file_a_directory_rename_moves_below() {
+    // feature renames old/ to nu/, so main's new old/x/y follows to nu/x/y,
+    // but nu/x is a file neither side changed. Not compared with `git merge`:
+    // git 2.43 exits 0 here and silently loses nu/x.
+    let r = branched(
+        "moved-below-a-file",
+        &[("old/a", &four(1, 4)), ("nu/x", "file\n")],
+        |r| mvp(r, "old/a", "nu/a"),
+        |r| {
+            r.write("old/x/y", "y\n");
+            r.write("old/z", "z\n");
+        },
+    );
+    r.git(&["config", "merge.directoryRenames", "true"]);
+    let (code, doc) = json(&r, &["preview", "feature", "--json"]);
+    assert_eq!(code, Some(1), "{doc:#}");
+    let f = by_path(&doc, "nu/x");
+    assert_eq!(f["outcome"], "conflict", "{doc:#}");
+    assert_eq!(f["strategy"], "location", "{doc:#}");
+    assert_eq!(f["git_would_conflict"], true, "{doc:#}");
+    assert_eq!(by_path(&doc, "nu/z")["outcome"], "clean", "{doc:#}");
+}

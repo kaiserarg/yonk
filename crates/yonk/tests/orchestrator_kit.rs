@@ -345,15 +345,7 @@ fn orchestrator_readme_covers_four_tools() {
             "README needs a `## {tool}` section; found {headings:?}"
         );
     }
-    // Each tool gets an outreach note too, and the scripts the README names exist.
-    // OUTREACH.md stays out of the public export (swarm/export/exclude.txt).
-    if let Ok(outreach) =
-        std::fs::read_to_string(repo_root().join("integrations/orchestrators/OUTREACH.md"))
-    {
-        for tool in ["Conductor", "Vibe Kanban", "OpenHands", "Claude Squad"] {
-            assert!(outreach.contains(&format!("## {tool}")), "OUTREACH: {tool}");
-        }
-    }
+    // The scripts the README names exist.
     for script in ["yonk-worktree.sh", "yonk-worktree.ps1"] {
         assert!(readme.contains(script), "README mentions {script}");
         assert!(repo_root()

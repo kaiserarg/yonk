@@ -303,7 +303,7 @@ class Config(unittest.TestCase):
         self.assertEqual(repos["nestjs/swagger"].cases, 8)
 
     def test_shipped_typescript_results_cover_eight_cases_per_repo(self):
-        for f in ("results-ts.json", "results-ts-release.json"):
+        for f in ("results-ts.json", "results-ts-release.json", "results-ts-nest.json"):
             doc = json.loads((e2e.HERE / f).read_text())
             self.assertEqual(doc["schema"], "yonk-e2e-bench/1", f)
             # The summary is what the cases add up to, and the table renders.
@@ -314,6 +314,14 @@ class Config(unittest.TestCase):
             {r["name"]: len(r["cases"]) for r in doc["repos"]},
             {"typeorm/typeorm": 8, "nestjs/swagger": 8, "nestjs/typeorm": 8, "nestjs/config": 8},
         )
+        doc = json.loads((e2e.HERE / "results-ts-nest.json").read_text())
+        self.assertEqual([(r["name"], len(r["cases"])) for r in doc["repos"]], [("nestjs/nest", 8)])
+        nest = doc["repos"][0]
+        self.assertNotIn("error", nest)
+        heads = {r.name: r.head for r in e2e.load_config(e2e.HERE / "repos.toml")}
+        self.assertEqual(nest["head"], heads["nestjs/nest"])
+        self.assertTrue(doc["yonk_commit"])
+        self.assertFalse(doc["yonk_commit"].endswith("-dirty"), doc["yonk_commit"])
 
     def test_bad_deps_are_an_error(self):
         good = 'install = "npm ci", key = ["package-lock.json"], dirs = ["node_modules"]'
@@ -1354,6 +1362,80 @@ def build_fixture(root: Path) -> None:
     (root / "util.py").write_text((root / "util.py").read_text().replace("helper", "assist"))
     sh(root, "git", "add", ".")
     sh(root, "git", "commit", "-q", "--amend", "--no-edit")
+
+
+@unittest.skipUnless(YONK, "no yonk binary (set YONK_BIN or cargo build)")
+class Attributes(unittest.TestCase):
+    """The repo's own `-merge` lines win in mode `yonk`, as `yonk setup`
+    leaves them (beads yonk-9m6a, yonk-fpnu)."""
+
+    def test_yonk_attributes_repeat_the_repos_own_merge_lines_last(self):
+        plain = e2e.yonk_attributes(YONK).splitlines()
+        self.assertTrue(any("merge=yonk" in l for l in plain))
+        self.assertFalse(any("-merge" in l.split() for l in plain), plain)
+        lines = e2e.yonk_attributes(YONK, "package-lock.json -diff -merge\n").splitlines()
+        self.assertFalse(any(l.startswith("#") or not l.strip() for l in lines), lines)
+        own = [i for i, l in enumerate(lines) if l.split()[0] == "package-lock.json" and "-merge" in l.split()]
+        self.assertTrue(own, lines)
+        self.assertGreater(own[-1], max(i for i, l in enumerate(lines) if "merge=yonk" in l))
+
+    def test_markers_match_the_rust_source(self):
+        src = (e2e.ROOT / "crates" / "yonk" / "src" / "setup.rs").read_text()
+        self.assertIn(f'BLOCK_START: &str = "{e2e.ATTRS_START}"', src)
+        self.assertIn(f'BLOCK_END: &str = "{e2e.ATTRS_END}"', src)
+
+    def test_merge_follows_each_first_parents_gitattributes(self):
+        with tempfile.TemporaryDirectory(prefix="yonk-e2e-attrs-") as d:
+            root = Path(d) / "repo"
+            root.mkdir()
+
+            def lock(a, b):
+                pk = {f"node_modules/{n}": {"version": v} for n, v in (("a", a), ("m", "1.0.0"), ("z", b))}
+                doc = {"name": "x", "lockfileVersion": 3, "packages": pk}
+                (root / "package-lock.json").write_text(json.dumps(doc, indent=2) + "\n")
+
+            def rev(ref):
+                r = subprocess.run(["git", "rev-parse", ref], cwd=root, check=True, capture_output=True, text=True)
+                return r.stdout.strip()
+
+            def merge_commit(name, attributes):
+                """A merge whose sides change different lockfile keys."""
+                sh(root, "git", "checkout", "-q", "--orphan", name)
+                if attributes is None:
+                    (root / ".gitattributes").unlink(missing_ok=True)
+                else:
+                    (root / ".gitattributes").write_text(attributes)
+                lock("1.0.0", "1.0.0")
+                sh(root, "git", "add", "-A")
+                sh(root, "git", "commit", "-qm", "base")
+                sh(root, "git", "checkout", "-qb", f"{name}-side")
+                lock("1.0.0", "2.0.0")
+                sh(root, "git", "commit", "-qam", "z")
+                sh(root, "git", "checkout", "-q", name)
+                lock("2.0.0", "1.0.0")
+                sh(root, "git", "commit", "-qam", "a")
+                subprocess.run(["git", "merge", "-q", "--no-commit", f"{name}-side"], cwd=root,
+                               capture_output=True, env=e2e.git_env())
+                lock("2.0.0", "2.0.0")
+                sh(root, "git", "add", "-A")
+                sh(root, "git", "commit", "-qm", "merge")
+                return rev("HEAD")
+
+            sh(root, "git", "init", "-q", "-b", "main")
+            unset = merge_commit("unset", "package-lock.json -merge\n")
+            absent = merge_commit("absent", None)
+            work = Path(d) / "work"
+            work.mkdir()
+            cfg = e2e.RepoCfg(name="r", url=None, path=str(root), head=absent, build=["true"],
+                              setup=[], scan=10, cases=10, timeout=60, env={})
+            run = e2e.Runner(cfg, root, work, YONK, e2e.Tokenizer(force_estimate=True), lambda m: None)
+            run.prepare()
+            # Both orders on one Runner: no merge's lines leak into the next.
+            for commit, want in ((unset, ["package-lock.json"]), (absent, []), (unset, ["package-lock.json"])):
+                _, unmerged, ok = run.merge("yonk", commit)
+                self.assertTrue(ok)
+                self.assertEqual(unmerged, want)
+            self.assertEqual(len(run.attributes), 1, "one `yonk setup` per distinct .gitattributes")
 
 
 @unittest.skipUnless(YONK, "no yonk binary (set YONK_BIN or cargo build)")

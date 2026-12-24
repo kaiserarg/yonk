@@ -966,7 +966,7 @@ fn release_publishes_the_runner_image() {
         "file: packaging/runner/Dockerfile",
         "target: release",
         "platforms: linux/amd64,linux/arm64",
-        "push: true",
+        "push: ${{ steps.tags.outputs.push == 'true' }}",
         "--network none",
     ] {
         assert!(

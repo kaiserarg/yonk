@@ -50,6 +50,9 @@
 //! both sides edited one definition and its line merge alone conflicts,
 //! the sides edited different parts of a version, or
 //! one side moved a definition into a block that the other deleted.
+//! It also stands where stand-alone comments look alike and only `git
+//! merge-file` is clean: Myers can pair such comments wrongly, so there
+//! `git merge`'s result alone counts (`agreed_clean`).
 //! Likewise, a parse error or an ambiguous match falls back to `git
 //! merge`'s histogram result when `git merge-file`'s conflicts and it is
 //! clean, unless a semantic check flags a break in it.
@@ -221,7 +224,9 @@ pub struct MergeReport {
     /// the false clean merges git makes that the entity merge catches by
     /// structure alone (an edit to a definition the other side deleted or
     /// moved, a keyed statement both sides added differently, overlapping
-    /// edits git's whole-file merge lined up differently). Not counted as
+    /// edits git's whole-file merge lined up differently), or a clean Myers
+    /// merge between look-alike comments where histogram, as `git merge`
+    /// runs it, conflicts. Not counted as
     /// breaks, since nothing shows git's result is wrong, only that it hides
     /// a conflict. Recorded in `stats.jsonl` as `refused_clean`.
     pub refused_clean: bool,
@@ -519,7 +524,16 @@ fn entity_merge(
         units_with_ends(o, ours, nested, openers, &emptied, &ends),
         units_with_ends(t, theirs, nested, openers, &emptied, &ends),
     );
-    if openers.is_some() && !comments::stable(&b, &o, &t) {
+    let stable = openers.is_none() || comments::stable(&b, &o, &t);
+    // Nor is folding them always safe: where both sides changed the code
+    // around a comment, the line merge decides (bead yonk-sf1ln). Acted on
+    // below, once its result can be checked.
+    let contested = openers.is_some_and(|openers| {
+        let core_ends = cores.each_ref().map(|v| v.last().map(|r| r.end));
+        let units: [&[Entity]; 3] = [&b, &o, &t];
+        comments::unsafe_to_fold(units, [base, ours, theirs], core_ends, openers, stable)
+    });
+    if !stable {
         for v in [&mut b, &mut o, &mut t] {
             comments::join(v);
         }
@@ -626,6 +640,10 @@ fn entity_merge(
     }
     if rename_hinges_on_folded_code(&changes, [&b, &o, &t], &cores, src, &match_opts) {
         return checked(fallback(FallbackReason::Ambiguous), &changes);
+    }
+    if contested {
+        let r = contested_line_report(lang, src, &opts.line, FallbackReason::Ambiguous);
+        return checked(Ok(r), &changes);
     }
     // A folded call belongs to the unit next to it, which a side can change:
     // the units then can't say what the other side did to it, and folding
@@ -1010,7 +1028,8 @@ fn entity_merge(
     if !merged.relocated && !merged.rescoped {
         let lm = git.unwrap_or_else(|| line_merge(base, ours, theirs, &opts.line));
         line_conflicts = Some(lm.conflicts);
-        if let Some(text) = git_clean(lm, base, ours, theirs, &opts.line) {
+        let myers_clean = lm.is_clean();
+        if let Some(text) = agreed_clean(lm, src, openers, &opts.line) {
             caught = breaks_parsed(lang, src, parses, &text)
                 + literal_clashes(lang, &changes, [&b, &o, &t], src);
             if caught == 0 {
@@ -1033,6 +1052,9 @@ fn entity_merge(
                 }
                 refused = true;
             }
+        } else {
+            // Clean in the caller's diff only, between look-alike comments.
+            refused = myers_clean;
         }
     } else if merged.rescoped {
         // The conflict stands whatever git does; ask git only to tell a
@@ -1084,6 +1106,31 @@ fn git_clean(
     };
     let h = line_merge(base, ours, theirs, &histogram);
     h.is_clean().then_some(h.text)
+}
+
+/// [`git_clean`] after an entity conflict, except where stand-alone comments
+/// look alike ([`comments::look_alike`]): Myers can pair them wrongly and
+/// cleanly put a change on the wrong side of one, so a clean `lm` is replaced
+/// by the histogram merge `git merge` runs, or refused if that conflicts.
+fn agreed_clean(
+    lm: line::LineMerge,
+    src: Sources,
+    openers: Option<&[&str]>,
+    opts: &line::MergeOptions,
+) -> Option<String> {
+    let Sources { base, ours, theirs } = src;
+    if lm.is_clean()
+        && opts.diff_algorithm != line::DiffAlgorithm::Histogram
+        && openers.is_some_and(|o| comments::look_alike([base, ours, theirs], o))
+    {
+        let histogram = line::MergeOptions {
+            diff_algorithm: line::DiffAlgorithm::Histogram,
+            ..*opts
+        };
+        let h = line_merge(base, ours, theirs, &histogram);
+        return h.is_clean().then_some(h.text);
+    }
+    git_clean(lm, base, ours, theirs, opts)
 }
 
 /// Ignore changes to comments and statements folded into a version unit.
@@ -1947,6 +1994,31 @@ fn git_line_report(
         }
     }
     report(line_outcome(lm), MergeStrategy::Line(reason))
+}
+
+/// [`git_line_report`] for a file whose section comments both sides changed
+/// around ([`comments::unsafe_to_fold`]). Myers can pair a comment with a
+/// look-alike and cleanly put an addition on its wrong side, so a clean
+/// result only stands when the histogram diff, which `git merge` runs, gives
+/// the same text; else the histogram merge decides.
+fn contested_line_report(
+    lang: Language,
+    src: Sources,
+    opts: &line::MergeOptions,
+    reason: FallbackReason,
+) -> MergeReport {
+    let Sources { base, ours, theirs } = src;
+    let r = git_line_report(lang, base, ours, theirs, opts, reason);
+    if opts.diff_algorithm == line::DiffAlgorithm::Histogram
+        || !matches!(r.outcome, MergeOutcome::Clean(_))
+    {
+        return r;
+    }
+    let histogram = line::MergeOptions {
+        diff_algorithm: line::DiffAlgorithm::Histogram,
+        ..*opts
+    };
+    line_report(base, ours, theirs, &histogram, reason)
 }
 
 /// A line-merge fallback taken after parsing (an ambiguous match, a
@@ -3527,6 +3599,8 @@ fn merge_units(
     // (or other container) of the last named unit, and, for a Rust method
     // split into its match's arms, that method (`C.f` for arm `C.f.E::A`).
     let mut open: Vec<&str> = Vec::new();
+    // The top-level units the merge deleted so far, by name.
+    let mut deleted: Vec<&str> = Vec::new();
     // The last member emitted: a member scoped to it opens it.
     let mut last_member: Option<&str> = None;
     // With members of members (three levels), every emitted member is
@@ -3686,6 +3760,16 @@ fn merge_units(
             // this: git's conflict there comes only from where a leftover
             // blank line sits.
             (_, Some(o), Some(t)) if o == t => push(&mut out, o),
+            // One side unwrapped the definition from its block, the other added
+            // a statement after it there: git's clean result makes that dead
+            // code in the definition (see `reindent::strands_statement`).
+            (Some(b), Some(o), Some(t))
+                if lang == Language::Python
+                    && reindent::strands_statement([b, o, t], unit_names) =>
+            {
+                out.rescoped = true;
+                conflict(&mut out, opts, b, o, t);
+            }
             // A shared line contains multiple definitions. The single-unit
             // heuristics in unit_merge could silently combine competing edits.
             (Some(b), Some(o), Some(t)) if c.base.is_some_and(|i| joined.contains(&i)) => {
@@ -3873,12 +3957,29 @@ fn merge_units(
             }
         }
         let emitted = o.is_some() || t.is_some();
-        if nested && emitted && out.conflicts == before {
+        let wrote = out.text.len() > len_before;
+        // A class or other top-level unit the merge deleted wrote nothing,
+        // nor did that class's deleted members: they neither open, close nor
+        // leave a scope. Any other deleted member still counts: its class's
+        // header was written, and if that conflicted, the member has no
+        // place here.
+        let gone = nested
+            && match c.kind {
+                EntityKind::Interstitial => false,
+                EntityKind::Method => !wrote && deleted.iter().any(|d| within(scope(c, nested), d)),
+                _ => {
+                    let name = family(&c.name);
+                    deleted.retain(|&d| d != name);
+                    if !wrote {
+                        deleted.push(name);
+                    }
+                    !wrote
+                }
+            };
+        if nested && emitted && !gone && out.conflicts == before {
             match c.kind {
                 // The class closed: a member after this is outside it.
-                EntityKind::Interstitial
-                    if c.name.starts_with(CLASS_END) && out.text.len() > len_before =>
-                {
+                EntityKind::Interstitial if c.name.starts_with(CLASS_END) && wrote => {
                     // The scope closed, and every scope inside it. Its
                     // parent stays open only if the scope was a member.
                     let closed = family(&c.name[CLASS_END.len()..]);
@@ -3917,7 +4018,7 @@ fn merge_units(
                 }
             }
         }
-        if deep && emitted && c.kind == EntityKind::Method && out.text.len() > len_before {
+        if deep && wrote && c.kind == EntityKind::Method {
             let name = |e: Option<&Entity>| e.map(|e| family(&e.name).to_owned());
             let names = match reindented {
                 Some(1) => [name(ours_add), None],
@@ -4531,11 +4632,12 @@ fn insertion_order(changes: &[EntityChange], nested: bool) -> Vec<usize> {
 }
 
 /// Whether ours-only member `c` continues the scope that `last` (the unit
-/// emitted before theirs' `pending` additions) is in or opens, so it goes
+/// emitted before the `pending` units ours lacks) is in or opens, so it goes
 /// before them: theirs added a definition after the class (`interface Env`
 /// after `Window` in a `declare global` block), whose unit carries the
-/// class's closer, while ours added a member at the class's end. Only past
-/// pure additions: a unit ours deleted keeps its place.
+/// class's closer, while ours added a member at the class's end. Also past a
+/// definition ours deleted (the next class), but not past loose code from
+/// base, which can be the class's own closer.
 fn continues(
     changes: &[EntityChange],
     c: usize,
@@ -4548,7 +4650,10 @@ fn continues(
     };
     let s = scope(c, nested);
     !s.is_empty()
-        && pending.iter().all(|&p| changes[p].base.is_none())
+        && pending
+            .iter()
+            .map(|&p| &changes[p])
+            .all(|p| p.base.is_none() || p.kind != EntityKind::Interstitial)
         && ((is_container(last.kind) && family(&last.name) == s) || within(scope(last, nested), s))
 }
 
@@ -6741,6 +6846,21 @@ def g(y):
             ec(Some(1), Some(2), Some(2)),
         ];
         assert_eq!(insertion_order(&changes, true), vec![0, 2, 1, 3]);
+        // Class K0, theirs-added K0.no, K1 ours deleted, ours-added K0.nu
+        // ->  K0, nu, no, K1: also past a unit ours deleted.
+        let named = |kind, name: &str, c: EntityChange| EntityChange {
+            kind,
+            name: name.into(),
+            ..c
+        };
+        let (class, method) = (EntityKind::Class, EntityKind::Method);
+        let changes = [
+            named(class, "K0", ec(Some(0), Some(0), Some(0))),
+            named(method, "K0.no", ec(None, None, Some(1))),
+            named(class, "K1", ec(Some(1), None, Some(2))),
+            named(method, "K0.nu", ec(None, Some(1), None)),
+        ];
+        assert_eq!(insertion_order(&changes, true), vec![0, 3, 1, 2]);
     }
 
     /// A move made only by theirs (`g` moved above `f`) while ours edits a

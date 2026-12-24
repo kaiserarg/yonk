@@ -16,6 +16,8 @@
 //!    Across a `package.json`, also: an import a side added of an npm
 //!    package that the merged `package.json` no longer declares, as when
 //!    the other side removed it (see the `npm_deps` module).
+//!    A JavaScript private name (`#k`) is looked up in the classes around
+//!    each use instead (see the `privates_ecma` module).
 //! 2. [`FindingKind::DuplicateDefinition`]: both sides added a definition with
 //!    the same name and the merged file defines it more often than either
 //!    side does. Across files this is only reported for Go, where every file
@@ -103,12 +105,33 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tree_sitter::{Node, Tree};
 
 pub(crate) mod arity;
+mod attrs_python;
+mod cases_ecma;
+mod cases_go;
+mod cases_rust;
 pub mod crossfile_conflicts;
+mod dups_ecma;
+mod dups_go;
+mod dups_jsx;
+mod dups_python;
+mod exhaustive_rust;
 pub(crate) mod fields;
+mod impls_ecma;
+mod impls_go;
+mod impls_java;
+mod impls_python;
+mod impls_rust;
 mod imports;
 pub(crate) use imports::lost_uses;
+mod keys_ecma;
+mod kwargs_python;
+mod locals_ecma;
+mod locals_go;
+mod locals_python;
+mod locals_rust;
 pub mod npm_deps;
 mod npm_lock;
+mod privates_ecma;
 mod py_pins;
 #[cfg(test)]
 mod tests;
@@ -790,7 +813,8 @@ fn strip_dup_suffix(name: &str) -> &str {
 /// The plain identifier an entity name binds: `Class.method` -> `method`,
 /// `Class.get x` -> `x`, `Struct.field x` -> `x` (a Rust struct field),
 /// `if TYPE_CHECKING/f` -> `f` (a definition nested in a top-level block).
-/// `None` for names that are not identifiers.
+/// A JavaScript private name keeps its `#` (`Class.#k` -> `#k`), as its uses
+/// do: `k` is another member. `None` for names that are not identifiers.
 fn simple_name(name: &str) -> Option<&str> {
     let last = name.rsplit(['.', '/']).next().unwrap_or(name);
     let last = last
@@ -798,10 +822,11 @@ fn simple_name(name: &str) -> Option<&str> {
         .or_else(|| last.strip_prefix("set "))
         .or_else(|| last.strip_prefix("field "))
         .unwrap_or(last);
-    let ident = !last.is_empty()
+    let plain = last.strip_prefix('#').unwrap_or(last);
+    let ident = !plain.is_empty()
         && last != "default"
-        && !last.starts_with(|c: char| c.is_ascii_digit())
-        && last
+        && !plain.starts_with(|c: char| c.is_ascii_digit())
+        && plain
             .chars()
             .all(|c| c.is_alphanumeric() || c == '_' || c == '$');
     ident.then_some(last)
@@ -967,6 +992,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     broken_enum_members(files, opaque, &mut out);
     broken_references(files, opaque, &mut out);
     dropped_definitions(files, opaque, &mut out);
+    privates_ecma::run(files, opaque, &mut out);
     for f in files {
         broken_imports(f, context.rebound_imports, &mut out);
         duplicate_definitions(f, &mut out);
@@ -975,6 +1001,26 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     go_cross_file_duplicates(files, &mut out);
     arity::arity_mismatches(files, &context.go_modules, context.py_modules, &mut out);
     fields::missing_fields(files, &mut out);
+    locals_ecma::run(files, opaque, &mut out);
+    locals_python::run(files, opaque, &mut out);
+    locals_go::run(files, opaque, &mut out);
+    locals_rust::run(files, opaque, &mut out);
+    cases_ecma::run(files, opaque, &mut out);
+    cases_go::run(files, opaque, &mut out);
+    cases_rust::run(files, opaque, &mut out);
+    dups_go::run(files, opaque, &mut out);
+    dups_ecma::run(files, opaque, &mut out);
+    dups_python::run(files, opaque, &mut out);
+    dups_jsx::run(files, opaque, &mut out);
+    exhaustive_rust::run(files, opaque, &mut out);
+    kwargs_python::run(files, opaque, &mut out);
+    attrs_python::run(files, opaque, &mut out);
+    keys_ecma::run(files, opaque, &mut out);
+    impls_ecma::run(files, opaque, &mut out);
+    impls_go::run(files, opaque, &mut out);
+    impls_rust::run(files, opaque, &mut out);
+    impls_java::run(files, opaque, &mut out);
+    impls_python::run(files, opaque, &mut out);
     out.sort();
     out.dedup();
     out
@@ -989,6 +1035,9 @@ fn broken_references(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Find
     let base_names: BTreeSet<&str> = files
         .iter()
         .flat_map(|f| f.simple[BASE].iter().map(String::as_str))
+        // Only the classes around a use declare a private name: see
+        // `privates_ecma`.
+        .filter(|name| !name.starts_with('#'))
         .collect();
     let base_enums: OnceCell<Vec<Option<TsEnums>>> = OnceCell::new();
     let merged_enums: OnceCell<Vec<Option<TsEnums>>> = OnceCell::new();
@@ -1672,7 +1721,8 @@ fn dropped_definitions(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Fi
                 f.simple[v]
                     .iter()
                     .map(String::as_str)
-                    .filter(|n| !entity_in(BASE, n)),
+                    // Private names are `privates_ecma`'s.
+                    .filter(|n| !n.starts_with('#') && !entity_in(BASE, n)),
             );
         }
     }

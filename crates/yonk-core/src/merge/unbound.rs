@@ -14,7 +14,9 @@
 //! (bead yonk-pxp6) the definitions one side deleted or renamed while the
 //! other side added a call to them, a read through a member
 //! (`jsonCodec.encode`, bead yonk-1a81) or a plain value read (`[foo]`,
-//! `f(foo)`, bead yonk-7l79). The merge emits those
+//! `f(foo)`, bead yonk-7l79), and (bead yonk-6xidi) the methods one side
+//! deleted or renamed while the other side added a use through `self` or
+//! `this` in the same class (see [`members`]). The merge emits those
 //! as conflicts, so the person merging sees the removal next to the kept
 //! version and decides.
 
@@ -24,6 +26,7 @@ use crate::matching::{Change, EntityChange, Sources};
 use crate::parse::Parsed;
 use crate::{Entity, EntityKind, Language};
 use std::collections::HashSet;
+use tree_sitter::Node;
 
 mod reads;
 
@@ -45,6 +48,9 @@ fn scoped(lang: Language) -> bool {
 pub(super) struct Unresolved {
     names: Vec<String>,
     read: Vec<String>,
+    /// Methods of base (class, name) the merged text uses through `self` or
+    /// `this` in a class that no longer has them (see [`members`]).
+    members: Vec<(String, String)>,
 }
 
 impl std::ops::Deref for Unresolved {
@@ -106,7 +112,27 @@ pub(super) fn unresolved(
         .filter(|n| reads::reads(lang, merged, Some(&tree), n))
         .cloned()
         .collect();
-    Unresolved { names, read }
+    let mut members = Vec::new();
+    if let Some(oo) = Oo::of(lang) {
+        let root = tree.tree.root_node();
+        for e in b.entities.iter().filter(|e| e.kind == EntityKind::Method) {
+            let Some((owner, name)) = member(&e.name) else {
+                continue;
+            };
+            if names.iter().any(|n| n == name)
+                && !members.iter().any(|(o, n)| o == owner && n == name)
+                && self_use(oo, root, merged, owner, name)
+                && !may_have(oo, root, merged, owner, name)
+            {
+                members.push((owner.to_string(), name.to_string()));
+            }
+        }
+    }
+    Unresolved {
+        names,
+        read,
+        members,
+    }
 }
 
 /// The `names` ([`unresolved`]) a side lost a binding for: each is a real
@@ -182,7 +208,9 @@ pub(super) fn lost<'a>(
 /// needs), and the top-level definitions of one of `names` ([`unresolved`])
 /// that a side deleted or renamed while the other side added a bare call to
 /// it, a read through a member or a plain value read (beads yonk-pxp6,
-/// yonk-1a81 and yonk-7l79, see [`definitions`]). A lost definition whose
+/// yonk-1a81 and yonk-7l79, see [`definitions`]), and the methods a side
+/// deleted or renamed while their class gained a use of them through `self`
+/// or `this` (bead yonk-6xidi, see [`members`]). A lost definition whose
 /// only new uses the rules there do not count (a Go deletion the file never
 /// used, a read the other side's own local shadows) leaves git's clean
 /// result standing, flagged (bead yonk-7f1z). `parsed` are base's, ours'
@@ -216,7 +244,25 @@ pub(super) fn units(
     out.extend(definitions(
         lang, changes, units, parsed, src, names, merged,
     ));
+    out.extend(members(lang, changes, units, parsed, src, names));
     out
+}
+
+/// The side (1 ours, 2 theirs) that deleted or renamed the unit of `c` while
+/// the other side kept it in place under its name, and whether it was a
+/// rename.
+fn removed_by(c: &EntityChange) -> Option<(usize, bool)> {
+    let kept = |ch: &Change| matches!(ch, Change::Unchanged | Change::Modified);
+    let removed = |ch: &Change| match ch {
+        Change::Deleted => Some(false),
+        Change::Renamed { .. } => Some(true),
+        _ => None,
+    };
+    match (removed(&c.ours.change), removed(&c.theirs.change)) {
+        (Some(r), None) if kept(&c.theirs.change) => Some((1, r)),
+        (None, Some(r)) if kept(&c.ours.change) => Some((2, r)),
+        _ => None,
+    }
 }
 
 /// The definition units of [`units`]: a top-level definition named `n` (one
@@ -267,16 +313,8 @@ fn definitions(
         let Some(name) = names.iter().find(|n| **n == def.name) else {
             continue;
         };
-        let kept = |ch: &Change| matches!(ch, Change::Unchanged | Change::Modified);
-        let removed = |ch: &Change| match ch {
-            Change::Deleted => Some(false),
-            Change::Renamed { .. } => Some(true),
-            _ => None,
-        };
-        let (v, renamed) = match (removed(&c.ours.change), removed(&c.theirs.change)) {
-            (Some(r), None) if kept(&c.theirs.change) => (1, r),
-            (None, Some(r)) if kept(&c.ours.change) => (2, r),
-            _ => continue,
+        let Some((v, renamed)) = removed_by(c) else {
+            continue;
         };
         let own = units[v]
             .iter()
@@ -313,6 +351,701 @@ fn definitions(
         out.push(i);
     }
     out
+}
+
+/// The method units of [`units`] (bead yonk-6xidi): a method one side
+/// deleted or renamed and the other side kept, where git's clean result uses
+/// it on the class's own receiver ([`self_use`]) and nothing in the file
+/// suggests the class still has it ([`may_have`]); both are judged in
+/// [`unresolved`], which has the merged tree. A removing side that still
+/// uses the method that way gets it from elsewhere, and in Java a static
+/// import may bind the bare call: no conflict. Other imports bind a plain
+/// name, never a member. Any other receiver (`x.n()`) has an unknown type
+/// and stays with `yonk check`, except for a JavaScript private name, which
+/// only its class can declare ([`private_use`]).
+fn members(
+    lang: Language,
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    parsed: [&Parsed; 3],
+    src: Sources,
+    names: &Unresolved,
+) -> Vec<usize> {
+    let Some(oo) = Oo::of(lang).filter(|_| !names.members.is_empty()) else {
+        return Vec::new();
+    };
+    let side = |v: usize| match v {
+        1 => (units[1], parsed[1], src.ours),
+        _ => (units[2], parsed[2], src.theirs),
+    };
+    let lost = |c: &EntityChange| {
+        let def = units[0].get(c.base?)?;
+        let (owner, name) = member(&def.name)?;
+        if !names.members.iter().any(|(o, n)| o == owner && n == name) {
+            return None;
+        }
+        let (own, tree, text) = side(removed_by(c)?.0);
+        let imported = oo == Oo::Java
+            && own
+                .iter()
+                .filter(|e| e.kind == EntityKind::Import)
+                .filter_map(|e| text.get(e.span.clone()))
+                .flat_map(str::lines)
+                .any(|l| static_import_binds(l, name));
+        let elsewhere = imported || self_use(oo, tree.tree.root_node(), text, owner, name);
+        (!elsewhere).then_some(())
+    };
+    changes
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.kind == EntityKind::Method && lost(c).is_some())
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Whether the Java line `import static a.B.n;` (or `a.B.*`) may bind `name`.
+fn static_import_binds(line: &str, name: &str) -> bool {
+    line.trim_start()
+        .strip_prefix("import static ")
+        .and_then(|path| path.split(';').next())
+        .and_then(|path| path.rsplit('.').next())
+        .is_some_and(|last| last.trim() == "*" || last.trim() == name)
+}
+
+/// The languages whose methods [`members`] judges.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Oo {
+    Python,
+    Ecma,
+    Java,
+    Rust,
+}
+
+impl Oo {
+    fn of(lang: Language) -> Option<Oo> {
+        match lang.name() {
+            "python" => Some(Oo::Python),
+            "typescript" | "tsx" | "javascript" => Some(Oo::Ecma),
+            "java" => Some(Oo::Java),
+            "rust" => Some(Oo::Rust),
+            _ => None,
+        }
+    }
+
+    /// Whether `node` declares a class (in Rust, the type).
+    fn declares(self, node: Node) -> bool {
+        let kinds: &[&str] = match self {
+            Oo::Python => &["class_definition"],
+            Oo::Ecma => &["class_declaration", "abstract_class_declaration", "class"],
+            Oo::Java => &[
+                "class_declaration",
+                "interface_declaration",
+                "enum_declaration",
+                "record_declaration",
+                "annotation_type_declaration",
+            ],
+            Oo::Rust => &["struct_item", "enum_item", "union_item", "type_item"],
+        };
+        // The keyword `class` is an unnamed node of the kind `class`.
+        node.is_named() && kinds.contains(&node.kind())
+    }
+}
+
+/// The class and the plain name of the method an entity named `entity`
+/// (`K.n`, `K.get n`, `a::K<T>.n`, `Outer.K.n#2`) defines. `None` for one of
+/// a trait impl, whose methods the trait names.
+fn member(entity: &str) -> Option<(&str, &str)> {
+    let (owner, name) = super::family(entity).rsplit_once('.')?;
+    if owner.contains(" for ") {
+        return None;
+    }
+    let name = name
+        .strip_prefix("get ")
+        .or_else(|| name.strip_prefix("set "))
+        .unwrap_or(name);
+    let owner = simple_type(super::family(owner));
+    (!owner.is_empty() && !name.is_empty()).then_some((owner, name))
+}
+
+/// `a::K<T>` as `K`.
+fn simple_type(ty: &str) -> &str {
+    let ty = ty.split('<').next().unwrap_or(ty);
+    ty.rsplit(['.', '/', ':', ' ']).next().unwrap_or(ty).trim()
+}
+
+/// Whether `found` holds for `root` or a node below it, depth first.
+/// Iterative: deep trees must not overflow the stack.
+fn any<'t>(root: Node<'t>, mut found: impl FnMut(Node<'t>) -> bool) -> bool {
+    let mut cursor = root.walk();
+    loop {
+        if found(cursor.node()) {
+            return true;
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return false;
+            }
+        }
+    }
+}
+
+fn node_text<'a>(node: Node, src: &'a str) -> &'a str {
+    src.get(node.byte_range()).unwrap_or_default()
+}
+
+fn is_field(parent: Node, field: &str, node: Node) -> bool {
+    parent.child_by_field_name(field) == Some(node)
+}
+
+/// `node`'s ancestors, nearest first, each with its child on the way up.
+fn above<'t>(node: Node<'t>) -> impl Iterator<Item = (Node<'t>, Node<'t>)> {
+    std::iter::successors(node.parent().map(|p| (node, p)), |&(_, p)| {
+        p.parent().map(|up| (p, up))
+    })
+}
+
+/// Whether the code under `root` uses the member `name` of the class `owner`
+/// on that class's own receiver: `self.n`, `cls.n`, `this.n`, `Self::n`, or
+/// in Java the bare call `n()`. In Rust and Java `self.n` may be a field, so
+/// only calls and method references count.
+fn self_use(oo: Oo, root: Node, src: &str, owner: &str, name: &str) -> bool {
+    let named = |n: Node| n.is_named() && n.child_count() == 0 && node_text(n, src) == name;
+    any(root, |node| {
+        named(node)
+            && match oo {
+                Oo::Python => python_use(node, src, owner),
+                Oo::Ecma => ecma_use(node, src, owner),
+                Oo::Java => java_use(node, src, owner),
+                Oo::Rust => rust_use(node, src, owner),
+            }
+    })
+}
+
+fn python_use(node: Node, src: &str, owner: &str) -> bool {
+    let Some(attribute) = node.parent().filter(|p| p.kind() == "attribute") else {
+        return false;
+    };
+    let receiver = attribute
+        .child_by_field_name("object")
+        .filter(|o| o.kind() == "identifier")
+        .map_or("", |o| node_text(o, src));
+    if !is_field(attribute, "attribute", node)
+        || !matches!(receiver, "self" | "cls")
+        || assigned(node)
+    {
+        return false;
+    }
+    // The function that binds the receiver must be a method of the class.
+    for (_, f) in above(attribute) {
+        if !matches!(f.kind(), "function_definition" | "lambda") {
+            continue;
+        }
+        let Some(params) = f.child_by_field_name("parameters") else {
+            continue;
+        };
+        let mut cursor = params.walk();
+        let at = params
+            .named_children(&mut cursor)
+            .filter(|p| p.kind() != "comment")
+            .position(|p| {
+                let param = node_text(p, src).split([':', '=']).next();
+                param.is_some_and(|p| p.trim_start_matches('*').trim() == receiver)
+            });
+        match at {
+            None => continue,
+            Some(0) => {
+                let scope = above(f).map(|(_, p)| p).find(|p| {
+                    matches!(
+                        p.kind(),
+                        "class_definition" | "function_definition" | "lambda"
+                    )
+                });
+                return scope.is_some_and(|c| c.kind() == "class_definition" && is(c, src, owner));
+            }
+            Some(_) => return false,
+        }
+    }
+    false
+}
+
+/// Whether the class body `body` itself declares the private name `name`
+/// (`#k`), as a method, an accessor or a field.
+fn declares_private(body: Node, src: &str, name: &str) -> bool {
+    body.named_children(&mut body.walk()).any(|m| {
+        ["name", "property"].iter().any(|f| {
+            m.child_by_field_name(f)
+                .is_some_and(|n| node_text(n, src) == name)
+        })
+    })
+}
+
+/// Whether the private name `node` (`#k`) is a use inside the class `owner`
+/// that no class around it declares, `owner` included. Only those classes can
+/// declare it, so the receiver (`other.#k()`, `#k in o`), functions between
+/// and assignment don't matter: each such use is a syntax error.
+fn private_use(node: Node, src: &str, owner: &str) -> bool {
+    let declaration = node.parent().is_some_and(|p| {
+        p.parent().is_some_and(|b| b.kind() == "class_body")
+            && (is_field(p, "name", node) || is_field(p, "property", node))
+    });
+    if declaration {
+        return false;
+    }
+    let name = node_text(node, src);
+    let mut inside = false;
+    for (_, body) in above(node).filter(|(_, p)| p.kind() == "class_body") {
+        if declares_private(body, src, name) {
+            return false;
+        }
+        inside |= body.parent().is_some_and(|c| is(c, src, owner));
+    }
+    inside
+}
+
+fn ecma_use(node: Node, src: &str, owner: &str) -> bool {
+    if node.kind() == "private_property_identifier" {
+        return private_use(node, src, owner);
+    }
+    let this = node.parent().is_some_and(|p| {
+        p.kind() == "member_expression"
+            && is_field(p, "property", node)
+            && p.child_by_field_name("object")
+                .is_some_and(|o| o.kind() == "this")
+    });
+    if !this || assigned(node) {
+        return false;
+    }
+    for (_, p) in above(node) {
+        match p.kind() {
+            // Each has a `this` of its own.
+            "function_declaration"
+            | "function_expression"
+            | "generator_function"
+            | "generator_function_declaration" => return false,
+            "method_definition" if p.parent().is_some_and(|o| o.kind() == "object") => {
+                return false;
+            }
+            "class_body" => return p.parent().is_some_and(|c| is(c, src, owner)),
+            _ => {}
+        }
+    }
+    false
+}
+
+fn java_use(node: Node, src: &str, owner: &str) -> bool {
+    let Some(p) = node.parent() else {
+        return false;
+    };
+    let used = match p.kind() {
+        "method_invocation" => {
+            is_field(p, "name", node)
+                && p.child_by_field_name("object")
+                    .map_or(true, |o| o.kind() == "this")
+        }
+        "method_reference" => p.child(0).is_some_and(|o| o.kind() == "this"),
+        _ => false,
+    };
+    // An anonymous class or an enum constant's body is another class.
+    used && above(node)
+        .find(|(_, p)| {
+            Oo::Java.declares(*p)
+                || p.kind() == "enum_constant"
+                || p.kind() == "object_creation_expression"
+                    && p.named_children(&mut p.walk())
+                        .any(|b| b.kind() == "class_body" && encloses(b, node))
+        })
+        .is_some_and(|(_, c)| Oo::Java.declares(c) && is(c, src, owner))
+}
+
+fn encloses(outer: Node, inner: Node) -> bool {
+    outer.start_byte() <= inner.start_byte() && inner.end_byte() <= outer.end_byte()
+}
+
+fn rust_use(node: Node, src: &str, owner: &str) -> bool {
+    let Some(p) = node.parent() else {
+        return false;
+    };
+    let after = src.get(node.end_byte()..).unwrap_or_default().trim_start();
+    let called = after.starts_with('(') || after.starts_with("::<");
+    let used = match p.kind() {
+        "field_expression" => {
+            called
+                && is_field(p, "field", node)
+                && p.child_by_field_name("value")
+                    .is_some_and(|v| v.kind() == "self")
+        }
+        "scoped_identifier" => {
+            is_field(p, "name", node)
+                && p.child_by_field_name("path")
+                    .is_some_and(|q| node_text(q, src) == "Self")
+        }
+        // A macro's arguments are loose tokens.
+        "token_tree" => {
+            called
+                && node.prev_named_sibling().is_some_and(|r| {
+                    let link = src
+                        .get(r.end_byte()..node.start_byte())
+                        .unwrap_or_default()
+                        .trim();
+                    let before = src.get(..r.start_byte()).unwrap_or_default().trim_end();
+                    let member = before.ends_with('.') && !before.ends_with("..");
+                    !member && matches!((node_text(r, src), link), ("self", ".") | ("Self", "::"))
+                })
+        }
+        _ => false,
+    };
+    used && above(node)
+        .find(|(_, p)| matches!(p.kind(), "impl_item" | "trait_item"))
+        .is_some_and(|(_, i)| inherent(i, src, owner))
+}
+
+/// Whether `node` is an `impl` block of the type `owner`, not of a trait.
+fn inherent(node: Node, src: &str, owner: &str) -> bool {
+    node.kind() == "impl_item"
+        && node.child_by_field_name("trait").is_none()
+        && node
+            .child_by_field_name("type")
+            .is_some_and(|t| simple_type(node_text(t, src)) == owner)
+}
+
+/// Whether the class declaration `class` is the one entities name `owner`.
+fn is(class: Node, src: &str, owner: &str) -> bool {
+    match class.child_by_field_name("name") {
+        Some(name) => node_text(name, src) == owner,
+        None => {
+            owner == "default"
+                && class
+                    .parent()
+                    .is_some_and(|p| p.kind() == "export_statement")
+        }
+    }
+}
+
+/// Whether the member name `node` (`n` in `x.n`) is an assignment's target,
+/// alone or in a pattern.
+fn assigned(node: Node) -> bool {
+    for (child, p) in above(node).skip(1) {
+        match p.kind() {
+            "pattern_list"
+            | "tuple_pattern"
+            | "list_pattern"
+            | "list_splat_pattern"
+            | "array_pattern"
+            | "object_pattern"
+            | "pair_pattern"
+            | "rest_pattern"
+            | "assignment_pattern"
+            | "object_assignment_pattern" => {}
+            "assignment"
+            | "assignment_expression"
+            | "augmented_assignment_expression"
+            | "for_statement"
+            | "for_in_statement"
+            | "for_in_clause" => return is_field(p, "left", child),
+            "as_pattern_target" => return true,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Whether the class `owner`, which declares no method `name` any more, may
+/// have it all the same: from a base class, a trait, a decorator, a macro,
+/// or an attribute set at run time. When unsure, `true`: git's clean result
+/// then stands, flagged by `yonk check`. A JavaScript private name comes from
+/// none of these, only from the body of a class around the use, where
+/// [`private_use`] has already looked: never, even if two classes are named
+/// `owner`.
+fn may_have(oo: Oo, root: Node, src: &str, owner: &str, name: &str) -> bool {
+    if oo == Oo::Ecma && name.starts_with('#') {
+        return false;
+    }
+    let mut classes = Vec::new();
+    any(root, |n| {
+        if oo.declares(n) && is(n, src, owner) {
+            classes.push(n);
+        }
+        false
+    });
+    if oo == Oo::Rust {
+        // The type is in another file, and so are its derives.
+        return classes.len() > 1
+            || classes.is_empty() && DERIVES.iter().any(|(_, gives)| gives.contains(&name))
+            || rust_may_have(root, src, owner, name)
+            || classes.iter().any(|c| attribute_gives(*c, src, name));
+    }
+    let [class] = classes[..] else {
+        return true;
+    };
+    match oo {
+        Oo::Python => python_may_have(class, src, name) || set_at_run_time(root, src, name),
+        Oo::Ecma => {
+            ecma_may_have(root, class, src, owner, name) || set_at_run_time(root, src, name)
+        }
+        _ => java_may_have(class, src, name),
+    }
+}
+
+/// Whether the file sets a member `name` on some object: `x.n = ...`, the
+/// string `"n"` (`setattr`, `defineProperty`), or members unseen.
+fn set_at_run_time(root: Node, src: &str, name: &str) -> bool {
+    let unseen = [
+        "setattr(",
+        "__dict__",
+        "Object.assign(this",
+        "Object.defineProperties(",
+    ];
+    unseen.iter().any(|s| src.contains(s))
+        || ['"', '\'']
+            .iter()
+            .any(|q| src.contains(&format!("{q}{name}{q}")))
+        || any(root, |n| {
+            n.is_named()
+                && node_text(n, src) == name
+                && n.parent().is_some_and(|p| {
+                    is_field(p, "attribute", n)
+                        || p.kind() == "member_expression" && is_field(p, "property", n)
+                })
+                && assigned(n)
+        })
+}
+
+fn python_may_have(class: Node, src: &str, name: &str) -> bool {
+    let based = class.child_by_field_name("superclasses").is_some_and(|b| {
+        b.named_children(&mut b.walk())
+            .any(|c| c.kind() != "comment" && node_text(c, src) != "object")
+    });
+    let decorated = class
+        .parent()
+        .filter(|p| p.kind() == "decorated_definition")
+        .is_some_and(|p| {
+            p.named_children(&mut p.walk())
+                .filter(|d| d.kind() == "decorator")
+                .any(|d| {
+                    let text = node_text(d, src).trim_start_matches('@');
+                    let callee = text.split(['(', '#', '\n']).next().unwrap_or(text);
+                    let last = callee.rsplit('.').next().unwrap_or(callee).trim();
+                    !matches!(last, "dataclass" | "final")
+                })
+        });
+    // `__getattr__` and `__getattribute__`.
+    based
+        || decorated
+        || name.starts_with("__") && name.ends_with("__")
+        || node_text(class, src).contains("__getattr")
+        || any(class, |n| {
+            n.kind() == "identifier"
+                && node_text(n, src) == name
+                && !n.parent().is_some_and(|p| {
+                    is_field(p, "attribute", n)
+                        || p.kind() == "keyword_argument" && is_field(p, "name", n)
+                })
+                && in_class_scope(n, class)
+        })
+}
+
+/// Whether the Python identifier `node` stands in the scope of `class`
+/// itself, not in a function, lambda or class inside it. The name of a
+/// nested definition is bound outside that definition.
+fn in_class_scope(node: Node, class: Node) -> bool {
+    for (child, p) in above(node) {
+        if p == class {
+            return is_field(p, "body", child);
+        }
+        let scope = matches!(
+            p.kind(),
+            "function_definition" | "class_definition" | "lambda"
+        );
+        if scope && !is_field(p, "name", child) {
+            return false;
+        }
+    }
+    false
+}
+
+fn ecma_may_have(root: Node, class: Node, src: &str, owner: &str, name: &str) -> bool {
+    const OBJECT: &[&str] = &[
+        "constructor",
+        "hasOwnProperty",
+        "isPrototypeOf",
+        "propertyIsEnumerable",
+        "toLocaleString",
+        "toString",
+        "valueOf",
+    ];
+    // `implements` alone gives a class nothing.
+    let extends = class.named_children(&mut class.walk()).any(|h| {
+        h.kind() == "class_heritage" && !node_text(h, src).trim_start().starts_with("implements")
+    });
+    // A nested object, type or class has members of its own.
+    let direct = |n: Node| n.parent().and_then(|p| p.parent()) == Some(class);
+    let member = |n: Node| match n.kind() {
+        "index_signature" => direct(n),
+        "method_definition"
+        | "method_signature"
+        | "abstract_method_signature"
+        | "public_field_definition"
+        | "field_definition" => {
+            direct(n)
+                && ["name", "property"].iter().any(|f| {
+                    n.child_by_field_name(f)
+                        .is_some_and(|m| node_text(m, src) == name)
+                })
+        }
+        // `constructor(private n: T)` declares a field `n`.
+        "required_parameter" | "optional_parameter" => {
+            n.child_by_field_name("pattern")
+                .is_some_and(|p| node_text(p, src) == name)
+                && n.children(&mut n.walk()).any(|c| {
+                    matches!(
+                        c.kind(),
+                        "accessibility_modifier" | "override_modifier" | "readonly"
+                    )
+                })
+        }
+        _ => false,
+    };
+    // `applyMixins(K, [B])` copies B's members onto K.
+    let mixed_in = |n: Node| {
+        n.kind() == "call_expression"
+            && n.child_by_field_name("function")
+                .is_some_and(|f| node_text(f, src).to_lowercase().contains("mixin"))
+            && n.child_by_field_name("arguments").is_some_and(|args| {
+                args.named_children(&mut args.walk())
+                    .any(|a| a.kind() == "identifier" && node_text(a, src) == owner)
+            })
+    };
+    extends
+        || OBJECT.contains(&name)
+        || src.contains(&format!("{owner}.prototype"))
+        || any(class, member)
+        || any(root, mixed_in)
+        // Declaration merging: the interface's members are the class's too.
+        || any(root, |n| n.kind() == "interface_declaration" && is(n, src, owner))
+}
+
+fn java_may_have(class: Node, src: &str, name: &str) -> bool {
+    const OBJECT: &[&str] = &[
+        "clone",
+        "equals",
+        "finalize",
+        "getClass",
+        "hashCode",
+        "notify",
+        "notifyAll",
+        "toString",
+        "wait",
+    ];
+    const ENUM: &[&str] = &[
+        "compareTo",
+        "describeConstable",
+        "getDeclaringClass",
+        "name",
+        "ordinal",
+        "valueOf",
+        "values",
+    ];
+    // A record has an accessor for each component.
+    let based = |c: Node| {
+        c.kind() == "record_declaration"
+            || c.named_children(&mut c.walk()).any(|h| {
+                matches!(
+                    h.kind(),
+                    "superclass" | "super_interfaces" | "extends_interfaces"
+                )
+            })
+    };
+    OBJECT.contains(&name)
+        || class.kind() == "enum_declaration" && ENUM.contains(&name)
+        || src.contains("lombok")
+        || based(class)
+        // A bare call reaches the enclosing classes' methods too.
+        || above(class).any(|(_, p)| match p.kind() {
+            "object_creation_expression" | "enum_constant" => true,
+            _ => Oo::Java.declares(p) && based(p),
+        })
+}
+
+fn rust_may_have(root: Node, src: &str, owner: &str, name: &str) -> bool {
+    // Methods of std's blanket impls.
+    const BLANKET: &[&str] = &[
+        "borrow",
+        "borrow_mut",
+        "from",
+        "into",
+        "to_owned",
+        "to_string",
+        "try_from",
+        "try_into",
+        "type_id",
+    ];
+    BLANKET.contains(&name)
+        || any(root, |n| match n.kind() {
+            "impl_item" if n.child_by_field_name("trait").is_some() => {
+                let ty = n
+                    .child_by_field_name("type")
+                    .map_or("", |t| node_text(t, src));
+                let generic = n.child_by_field_name("type_parameters").is_some_and(|g| {
+                    g.named_children(&mut g.walk())
+                        .filter_map(|p| p.child_by_field_name("name"))
+                        .any(|p| ty.trim_start_matches(['&', ' ']) == node_text(p, src))
+                });
+                generic || mentions(ty, owner)
+            }
+            // A macro among the items may expand to an impl or a method.
+            "macro_invocation" => above(n)
+                .find(|(_, p)| p.kind() != "expression_statement")
+                .is_some_and(|(_, p)| {
+                    let item = matches!(p.kind(), "source_file" | "declaration_list");
+                    item && (mentions(node_text(n, src), owner)
+                        || p.parent().is_some_and(|i| inherent(i, src, owner)))
+                }),
+            _ => false,
+        })
+}
+
+/// The std derives and the methods each gives.
+const DERIVES: &[(&str, &[&str])] = &[
+    ("Clone", &["clone", "clone_from"]),
+    ("Copy", &[]),
+    ("Debug", &["fmt"]),
+    ("Default", &["default"]),
+    ("Eq", &[]),
+    ("Hash", &["hash", "hash_slice"]),
+    ("Ord", &["cmp", "max", "min", "clamp"]),
+    ("PartialEq", &["eq", "ne"]),
+    ("PartialOrd", &["partial_cmp", "lt", "le", "gt", "ge"]),
+];
+
+/// Whether an attribute on the Rust type `item` may give it a method `name`:
+/// a std derive that does, or any other derive or attribute macro.
+fn attribute_gives(item: Node, src: &str, name: &str) -> bool {
+    std::iter::successors(item.prev_named_sibling(), |n| n.prev_named_sibling())
+        .take_while(|n| n.kind() == "attribute_item" || n.kind().ends_with("comment"))
+        .filter(|n| n.kind() == "attribute_item")
+        .any(|n| {
+            let text = node_text(n, src).trim_start_matches(['#', '[', ' ']);
+            let (attribute, args) = text.split_once('(').unwrap_or((text, ""));
+            match attribute.trim_end_matches([']', ' ']) {
+                "derive" => args
+                    .split([',', ')', ']'])
+                    .map(|d| d.rsplit("::").next().unwrap_or(d).trim())
+                    .filter(|d| !d.is_empty())
+                    .any(|d| {
+                        DERIVES
+                            .iter()
+                            .find(|(derive, _)| *derive == d)
+                            .map_or(true, |(_, gives)| gives.contains(&name))
+                    }),
+                "cfg_attr" => args.contains("derive"),
+                "allow" | "cfg" | "deny" | "expect" | "must_use" | "non_exhaustive" | "repr"
+                | "warn" => false,
+                other => !other.starts_with("doc"),
+            }
+        })
 }
 
 /// A path or the original name of an aliased import doesn't rebind a

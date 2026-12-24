@@ -1,0 +1,7 @@
+package checker
+
+var features = map[string][]string{
+	"Array": {
+		"at",
+	},
+}

@@ -41,6 +41,7 @@
 //! Read-only: it moves no ref and does not touch the index or the worktree
 //! (`git merge-tree --write-tree` may write loose objects).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -313,7 +314,8 @@ fn next_step(
     packet: bool,
     restack: Option<&RestackHint>,
 ) -> String {
-    let q = shell_quote(path);
+    let arg = command_path(path);
+    let q = shell_quote(&arg);
     if let (Reason::SameEntityBothSides, Some(h)) = (&why.reason, restack) {
         if why.detail.as_deref() == Some(why::NESTED_INSERT) {
             let short = &h.parent[..h.parent.len().min(7)];
@@ -430,7 +432,7 @@ fn next_step(
         }
         Reason::SameEntityBothSides => match entity {
             Some(e) => {
-                let target = shell_quote(&format!("{path}::{e}"));
+                let target = shell_quote(&format!("{arg}::{e}"));
                 format!(
                     "both sides changed {e}: compare `yonk show {target} --rev :2` (ours) \
                      with `--rev :3` (theirs), then edit by hand"
@@ -508,6 +510,17 @@ fn is_lockfile(path: &str) -> bool {
     crate::lock_cmd::is_lockfile(name)
 }
 
+/// `path` as an argument of the commands `next_step` prints: `./` goes before
+/// a leading `-`, which would read as a switch, and a leading `:`, which git
+/// reads as pathspec magic. Quoting for the shell stops neither.
+fn command_path(path: &str) -> Cow<'_, str> {
+    if path.starts_with(['-', ':']) {
+        Cow::Owned(format!("./{path}"))
+    } else {
+        Cow::Borrowed(path)
+    }
+}
+
 /// Quote a path for a shell command line when it needs it.
 fn shell_quote(s: &str) -> String {
     let plain = s
@@ -529,12 +542,13 @@ fn merge_attrs(top: &Path, paths: &[&String]) -> Result<HashMap<String, String>>
 }
 
 /// `git check-attr -z` output (`<path>\0<attr>\0<value>\0` records): path ->
-/// value.
+/// value. A last record that is cut short is left out.
 fn parse_check_attrs(out: &[u8]) -> HashMap<String, String> {
-    let fields: Vec<&[u8]> = out.split(|&b| b == 0).collect();
+    let mut fields: Vec<&[u8]> = out.split(|&b| b == 0).collect();
+    // Every field ends with a NUL: what follows the last one is empty or cut.
+    fields.pop();
     fields
-        .chunks(3)
-        .filter(|c| c.len() == 3)
+        .chunks_exact(3)
         .map(|c| {
             (
                 String::from_utf8_lossy(c[0]).into_owned(),
@@ -1087,6 +1101,52 @@ mod tests {
         }
     }
 
+    /// Bead yonk-yd6i4: a path that starts with `-` or `:` is not a switch
+    /// or pathspec magic in the printed commands.
+    #[test]
+    fn option_like_paths_get_a_dot_slash() {
+        let w = |reason| FileWhy {
+            path: String::new(),
+            reason,
+            detail: None,
+            keys: Vec::new(),
+        };
+        for (path, want) in [
+            ("-A.py", "./-A.py"),
+            (":x.py", "./:x.py"),
+            ("-a b.py", "'./-a b.py'"),
+            ("a-b:c.py", "a-b:c.py"),
+        ] {
+            let deleted = w(Reason::DeleteVsChange);
+            let step = next_step(path, &deleted, true, None, None, false, None);
+            assert!(step.contains(&format!("`git add {want}`")), "{step}");
+            assert!(step.contains(&format!("`git rm {want}`")), "{step}");
+        }
+        let same = w(Reason::SameEntityBothSides);
+        let step = next_step("-A.py", &same, true, Some("f"), None, false, None);
+        assert!(step.contains("`yonk show ./-A.py::f --rev :2`"), "{step}");
+    }
+
+    /// Bead yonk-yd6i4: a record cut inside its value is dropped, not read
+    /// as a shorter value; a whole record with an empty value stays.
+    #[test]
+    fn cut_check_attr_output_gives_whole_records_only() {
+        type Pairs = &'static [(&'static str, &'static str)];
+        let cases: [(&[u8], Pairs); 4] = [
+            (b"a\0merge\0yonk\0b\0merge\0yo", &[("a", "yonk")]),
+            (b"a\0merge\0", &[]),
+            (b"a\0merge\0\0", &[("a", "")]),
+            (b"", &[]),
+        ];
+        for (out, want) in cases {
+            let want: HashMap<String, String> = want
+                .iter()
+                .map(|(p, v)| (p.to_string(), v.to_string()))
+                .collect();
+            assert_eq!(parse_check_attrs(out), want, "{out:?}");
+        }
+    }
+
     #[test]
     fn kept_repo_drivers_are_repo_attribute_not_setup() {
         // (path, merge attribute, setting reported as repo_attribute)
@@ -1201,5 +1261,329 @@ mod tests {
                     .starts_with(&format!("yonk-why-attrs-{}-", std::process::id()))
             });
         assert!(!left, "the temporary attributes file was left behind");
+    }
+}
+
+/// Bead yonk-yd6i4: the printed commands are safe to paste, and `git
+/// check-attr -z` output reads back, for any path.
+#[cfg(all(test, unix))]
+mod property {
+    use super::*;
+    use proptest::{
+        prelude::*,
+        test_runner::{Config, RngSeed, TestRunner},
+    };
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: env.cases.max(256),
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    /// How often the cases reached each shape, so no test passes vacuously.
+    #[derive(Default)]
+    struct Counts(RefCell<BTreeMap<String, usize>>);
+
+    impl Counts {
+        fn add(&self, key: impl Into<String>) {
+            *self.0.borrow_mut().entry(key.into()).or_default() += 1;
+        }
+
+        fn floor(&self, key: &str, min: usize) {
+            let counts = self.0.borrow();
+            let got = counts.get(key).copied().unwrap_or(0);
+            assert!(got >= min, "`{key}` {got} times, want {min}: {counts:?}");
+        }
+    }
+
+    /// In every generated path and in no other text a step is made of, so a
+    /// path that escaped its quotes shows.
+    const MARKER: &str = "zqj";
+
+    fn path() -> impl Strategy<Value = String> {
+        let prefix = prop_oneof![
+            6 => Just(""),
+            2 => Just("-"),
+            1 => Just("--"),
+            1 => Just(":"),
+        ];
+        let piece = prop::sample::select(vec![
+            " ", "'", "\"", "$(x)", "`", "\n", "\\", ";", "&", "*", "~", "!", "é", "日", "a", "/b",
+        ]);
+        let suffix = prop::sample::select(vec![
+            "",
+            ".py",
+            ".ts",
+            ".go",
+            ".txt",
+            ".json",
+            "/Cargo.lock",
+            "/package-lock.json",
+        ]);
+        (prefix, prop::collection::vec(piece, 0..8), suffix)
+            .prop_map(|(pre, mid, suf)| format!("{pre}{MARKER}{}{suf}", mid.concat()))
+    }
+
+    fn text_without_nul() -> impl Strategy<Value = String> {
+        any::<String>().prop_map(|s| s.replace('\0', ""))
+    }
+
+    /// What `sh` makes of `words`, each ended by a NUL.
+    fn sh_words(words: &[String]) -> Vec<u8> {
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg(format!("printf '%s\\0' {}", words.join(" ")))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{words:?}: {out:?}");
+        out.stdout
+    }
+
+    #[test]
+    fn quoted_paths_survive_a_shell() {
+        let counts = Counts::default();
+        let paths = prop::collection::vec(
+            prop_oneof![
+                3 => path().prop_map(|p| (true, p)),
+                1 => text_without_nul().prop_map(|p| (false, p)),
+            ],
+            1..16,
+        );
+        TestRunner::new(config())
+            .run(&paths, |paths| {
+                let mut words = Vec::new();
+                let mut want = Vec::new();
+                for (generated, p) in &paths {
+                    let arg = command_path(p);
+                    prop_assert!(*arg == **p || *arg == format!("./{p}"), "{arg:?}");
+                    prop_assert!(!arg.starts_with(['-', ':']), "{arg:?}");
+                    for s in [p.as_str(), &arg] {
+                        words.push(shell_quote(s));
+                        want.extend_from_slice(s.as_bytes());
+                        want.push(0);
+                    }
+                    if *generated {
+                        for (key, hit) in [
+                            ("quote", p.contains('\'')),
+                            ("newline", p.contains('\n')),
+                            ("substitution", p.contains("$(")),
+                            ("backtick", p.contains('`')),
+                            ("leading dash", p.starts_with('-')),
+                            ("non-ascii", !p.is_ascii()),
+                        ] {
+                            if hit {
+                                counts.add(key);
+                            }
+                        }
+                    }
+                }
+                let got = sh_words(&words);
+                prop_assert_eq!(
+                    String::from_utf8_lossy(&got),
+                    String::from_utf8_lossy(&want)
+                );
+                Ok(())
+            })
+            .unwrap();
+        for (key, min) in [
+            ("quote", 160),
+            ("newline", 140),
+            ("substitution", 150),
+            ("backtick", 140),
+            ("leading dash", 230),
+            ("non-ascii", 270),
+        ] {
+            counts.floor(key, min);
+        }
+    }
+
+    #[test]
+    fn next_steps_hold_the_path_only_quoted() {
+        const COMMANDS: [&str; 6] = [
+            "`git add ",
+            "`git rm ",
+            "`git checkout -m -- ",
+            "`yonk conflicts ",
+            "`yonk lock fix ",
+            "`yonk show ",
+        ];
+        let counts = Counts::default();
+        let hint = RestackHint {
+            branch: "my branch".into(),
+            onto: "main".into(),
+            parent: "abc1234def5678".into(),
+        };
+        let details = [
+            (None, None),
+            (Some(".py"), None),
+            (Some("-merge"), None),
+            (Some("package_lock:a"), None),
+            (Some("o.go::run"), None),
+            (Some(why::NESTED_INSERT), None),
+            (Some(why::NESTED_INSERT), Some(&hint)),
+        ];
+        let mut whys = Vec::new();
+        for reason in Reason::ALL {
+            for (detail, restack) in details {
+                let why = FileWhy {
+                    path: String::new(),
+                    reason,
+                    detail: detail.map(str::to_owned),
+                    keys: Vec::new(),
+                };
+                whys.push((why, restack));
+            }
+        }
+        let check = |path: &str, step: &str, entity: Option<&str>| {
+            // The rule spelled out again, not taken from `command_path`.
+            let want = if path.starts_with(['-', ':']) {
+                format!("./{path}")
+            } else {
+                path.to_owned()
+            };
+            let q = shell_quote(&want);
+            let t = entity.map(|e| shell_quote(&format!("{want}::{e}")));
+            for command in COMMANDS {
+                let arg = match (command, &t) {
+                    ("`yonk show ", Some(t)) => format!("{t} --rev :2`"),
+                    _ => format!("{q}`"),
+                };
+                for (at, _) in step.match_indices(command) {
+                    let rest = &step[at + command.len()..];
+                    prop_assert!(rest.starts_with(&arg), "{path:?}: {step}");
+                    counts.add(command);
+                }
+            }
+            // The entity form first: an unquoted `q` is a prefix of it.
+            let mut rest = step.to_owned();
+            if let Some(t) = &t {
+                rest = rest.replace(t.as_str(), "");
+            }
+            rest = rest.replace(&q, "");
+            prop_assert!(!rest.contains(MARKER), "{path:?}: {step}");
+            Ok(())
+        };
+        TestRunner::new(config())
+            .run(&path(), |path| {
+                for (why, restack) in &whys {
+                    for flags in 0..8 {
+                        let (routed, packet) = (flags & 1 != 0, flags & 2 != 0);
+                        let decider = (flags & 4 != 0).then_some("sub/.gitattributes");
+                        for entity in [None, Some("f"), Some("it's m")] {
+                            let step =
+                                next_step(&path, why, routed, entity, decider, packet, *restack);
+                            check(&path, &step, entity)?;
+                        }
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+        for (command, min) in COMMANDS
+            .into_iter()
+            .zip([21_000, 21_000, 8_000, 75_000, 5_000, 5_000])
+        {
+            counts.floor(command, min);
+        }
+    }
+
+    #[test]
+    fn check_attrs_give_every_path_back() {
+        let counts = Counts::default();
+        let value = prop::sample::select(vec![
+            "yonk",
+            "union",
+            "unset",
+            "unspecified",
+            "set",
+            "my-driver",
+            "",
+        ]);
+        let input = (
+            prop::collection::btree_map(path(), value, 0..6),
+            prop::collection::vec(any::<prop::sample::Index>(), 8),
+        );
+        TestRunner::new(config())
+            .run(&input, |(records, cuts)| {
+                let mut out = Vec::new();
+                let mut ends = Vec::new();
+                for (path, value) in &records {
+                    out.extend_from_slice(format!("{path}\0merge\0{value}\0").as_bytes());
+                    ends.push(out.len());
+                    counts.add("record");
+                }
+                let mut at = vec![0, out.len()];
+                at.extend(ends.iter().flat_map(|&end| [end - 1, end]));
+                at.extend(cuts.iter().map(|cut| cut.index(out.len() + 1)));
+                for cut in at {
+                    let want: HashMap<String, String> = records
+                        .iter()
+                        .zip(&ends)
+                        .filter(|(_, &end)| end <= cut)
+                        .map(|((p, v), _)| (p.clone(), v.to_string()))
+                        .collect();
+                    prop_assert_eq!(parse_check_attrs(&out[..cut]), want, "cut at {}", cut);
+                    if ends.contains(&(cut + 1)) {
+                        counts.add("cut before the last NUL");
+                    } else if cut != 0 && !ends.contains(&cut) {
+                        counts.add("cut inside a record");
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+        counts.floor("record", 300);
+        counts.floor("cut before the last NUL", 340);
+        counts.floor("cut inside a record", 750);
+    }
+
+    #[test]
+    fn garbage_never_panics() {
+        let counts = Counts::default();
+        let bytes = prop::collection::vec(prop_oneof![1 => Just(0u8), 3 => any::<u8>()], 0..64);
+        TestRunner::new(config())
+            .run(
+                &(bytes, any::<String>(), any::<String>()),
+                |(bytes, a, b)| {
+                    let parsed = parse_check_attrs(&bytes);
+                    let nuls = bytes.iter().filter(|&&b| b == 0).count();
+                    prop_assert!(parsed.len() <= nuls / 3, "{parsed:?}");
+                    if !parsed.is_empty() {
+                        counts.add("garbage record");
+                    }
+                    let lossy = String::from_utf8_lossy(&bytes);
+                    for (x, y) in [(&*a, &*b), (&*b, &*lossy), (&*lossy, &*a)] {
+                        shell_quote(x);
+                        command_path(x);
+                        repo_path(x, y);
+                        relative(x, y);
+                        covers(x, y);
+                        for reason in Reason::ALL {
+                            let why = FileWhy {
+                                path: String::new(),
+                                reason,
+                                detail: Some(y.to_owned()),
+                                keys: Vec::new(),
+                            };
+                            for on in [false, true] {
+                                next_step(x, &why, on, Some(y), on.then_some(y), on, None);
+                            }
+                        }
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+        counts.floor("garbage record", 100);
     }
 }

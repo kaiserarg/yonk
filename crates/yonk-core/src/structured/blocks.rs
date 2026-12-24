@@ -90,10 +90,12 @@ fn render<'s>(pre: &str, blocks: impl Iterator<Item = &'s str>, post: &str, cap:
 }
 
 /// Merge three parsed versions. `cmp` is the format's block order; `sub`
-/// allows [`merge_segments`] on blocks changed on both sides. `group` names the package a key is a version of (`None`: no
-/// grouping): per group, the merged keys must be exactly ours or exactly
-/// theirs, so two sides that each moved a package to a different version
-/// conflict instead of keeping both.
+/// allows [`merge_segments`] on blocks changed on both sides. `group` names
+/// the package a key is a version of (`None`: no grouping): per group, the
+/// merged keys must be exactly ours or exactly theirs, so two sides that each
+/// moved a package to a different version conflict instead of keeping both,
+/// and two sides that each removed a different version conflict instead of
+/// keeping none.
 pub(super) fn merge<K: Eq + Hash + Copy, G: Eq + Hash>(
     b: &Doc<'_, K>,
     o: &Doc<'_, K>,
@@ -145,9 +147,6 @@ pub(super) fn merge<K: Eq + Hash + Copy, G: Eq + Hash>(
             from_theirs.push((k, text));
         }
     }
-    if from_ours.is_empty() && from_theirs.is_empty() {
-        return Err(Failure::Unsupported);
-    }
     let groups = |keys: &mut dyn Iterator<Item = K>| {
         let mut g: HashMap<G, HashSet<K>> = HashMap::new();
         for k in keys {
@@ -160,11 +159,19 @@ pub(super) fn merge<K: Eq + Hash + Copy, G: Eq + Hash>(
     let go = groups(&mut o.blocks.iter().map(|b| b.key));
     let gt = groups(&mut t.blocks.iter().map(|b| b.key));
     let gm = groups(&mut from_ours.iter().chain(&from_theirs).map(|(k, _)| *k));
-    let split = gm
-        .iter()
-        .find(|(name, keys)| go.get(*name) != Some(*keys) && gt.get(*name) != Some(*keys));
-    if let Some(k) = split.and_then(|(_, keys)| keys.iter().next()) {
-        return Err(Failure::Conflict(Part::Block(*k)));
+    // Look up the names of both sides, not of the result: a name that is gone
+    // from the result has to be gone from one side too.
+    let split = o.blocks.iter().chain(&t.blocks).map(|b| b.key).find(|k| {
+        group(k).is_some_and(|name| {
+            let keys = gm.get(&name);
+            keys != go.get(&name) && keys != gt.get(&name)
+        })
+    });
+    if let Some(k) = split {
+        return Err(Failure::Conflict(Part::Block(k)));
+    }
+    if from_ours.is_empty() && from_theirs.is_empty() {
+        return Err(Failure::Unsupported);
     }
 
     // Both lists are in `cmp` order: merge them without sorting.
@@ -285,11 +292,13 @@ fn yaml_key(line: &str, n: usize) -> bool {
 /// Merge a block changed on both sides, where the two sides only changed
 /// which items are in its one-item-per-line arrays (`dependencies = [`, or
 /// yarn's `  dependencies:` map). Every other line must be the same in all
-/// three versions; each array's items must be in byte order (and, in TOML,
-/// end with `,`); per array, the items for
-/// each dependency name must all come from one side (so `{ name = "x",
-/// marker = "a" }` on one side and `{ name = "x", marker = "b" }` on the
-/// other is a conflict, not both). `None` when any of this does not hold.
+/// three versions; each array's items must be in byte order, end with a
+/// newline (and, in TOML, with `,` before it); per array, a dependency name
+/// whose items changed on both sides must be changed the same way (so
+/// `{ name = "x", marker = "a" }` on one side and `{ name = "x",
+/// marker = "b" }` on the other is a conflict, not both, and so is a name
+/// that one side removed and the other changed). `None` when any of this
+/// does not hold.
 pub(super) fn merge_segments(b: &str, o: &str, t: &str) -> Option<String> {
     let (sb, so, st) = (segments(b), segments(o), segments(t));
     if sb.len() != so.len() || so.len() != st.len() {
@@ -339,6 +348,8 @@ fn merge_items<'a>(
 ) -> Option<Vec<&'a str>> {
     for items in [b, o, t] {
         if items.windows(2).any(|w| w[0] >= w[1])
+            // Another item could end up on the same line.
+            || items.last().is_some_and(|i| !i.ends_with('\n'))
             || (commas && items.iter().any(|i| !i.trim_end().ends_with(',')))
         {
             return None;
@@ -370,9 +381,13 @@ fn merge_items<'a>(
         }
         g
     };
-    let (go, gt, gm) = (groups(o), groups(t), groups(&merged));
-    for (name, items) in &gm {
-        if go.get(name) != Some(items) && gt.get(name) != Some(items) {
+    let (gb, go, gt) = (groups(b), groups(o), groups(t));
+    // A name that both sides changed must be changed the same way; one that
+    // is gone from a side counts as changed. Otherwise the merged items of a
+    // name are those of one side, never a mix.
+    for name in go.keys().chain(gt.keys()) {
+        let (old, left, right) = (gb.get(name), go.get(name), gt.get(name));
+        if left != old && right != old && left != right {
             return None;
         }
     }
@@ -435,6 +450,153 @@ mod tests {
             merge(&b, &o, &t, cmp, group, false),
             Ok("app 2\n\nx 2\n".into())
         );
+    }
+
+    /// Each side removed a different version and kept the other, so no version
+    /// is left: neither side chose that.
+    #[test]
+    fn vanished_version_group_conflicts() {
+        let cmp = |a: &&str, b: &&str| a.cmp(b);
+        let group = |k: &&str| k.split('@').next().map(str::to_owned);
+        let (a1, a2, z) = (("a@1", "a 1\n"), ("a@2", "a 2\n"), ("z@1", "z 1\n"));
+        // With another block in the result, and with nothing left at all.
+        for rest in [&[z][..], &[]] {
+            let with = |own: &[(&'static str, &'static str)]| doc("", &[own, rest].concat(), "");
+            let (b, o, t) = (with(&[a1, a2]), with(&[a1]), with(&[a2]));
+            for (o, t, key) in [(&o, &t, "a@1"), (&t, &o, "a@2")] {
+                assert_eq!(
+                    merge(&b, o, t, cmp, group, true),
+                    Err(Failure::Conflict(Part::Block(key)))
+                );
+            }
+        }
+        // One side removed the package, the other one version: it is gone.
+        let (b, o, t) = (
+            doc("", &[a1, a2, z], ""),
+            doc("", &[z], ""),
+            doc("", &[a1, z], ""),
+        );
+        for (o, t) in [(&o, &t), (&t, &o)] {
+            assert_eq!(merge(&b, o, t, cmp, group, true), Ok("z 1\n".into()));
+        }
+    }
+
+    #[test]
+    fn vanished_dependency_name_conflicts() {
+        let toml = |items: &str| format!("dependencies = [\n{items}]\n");
+        let yarn = |items: &str| format!("  dependencies:\n{items}");
+        let cases = [
+            [
+                toml(" \"a 1\",\n \"a 2\",\n \"z\",\n"),
+                toml(" \"a 1\",\n \"z\",\n"),
+                toml(" \"a 2\",\n \"z\",\n"),
+            ],
+            [
+                yarn("    a \"1\"\n    a \"2\"\n    z \"1\"\n"),
+                yarn("    a \"1\"\n    z \"1\"\n"),
+                yarn("    a \"2\"\n    z \"1\"\n"),
+            ],
+        ];
+        for [b, o, t] in &cases {
+            assert_eq!(merge_segments(b, o, t), None);
+            assert_eq!(merge_segments(b, t, o), None);
+        }
+    }
+
+    /// Both sides changed one dependency, each in its own way (removing it
+    /// counts). Every case keeps an untouched `z`, so the result is not empty.
+    #[test]
+    fn divergent_dependency_conflicts() {
+        let toml = |items: &str| format!("dependencies = [\n{items}]\n");
+        let cargo = |items: &[&str]| {
+            let items = items.iter().map(|i| format!(" \"{i}\",\n"));
+            toml(&items.chain([" \"z\",\n".into()]).collect::<String>())
+        };
+        let uv = |a: &str| toml(&format!("{a}    {{ name = \"z\" }},\n"));
+        let yarn = |a: &str| format!("  peerDependencies:\n{a}    z \"1\"\n");
+        let wheels = |names: &[&str]| {
+            let items = names
+                .iter()
+                .map(|n| format!("    {{ url = \"{n}.whl\" }},\n"));
+            format!("wheels = [\n{}]\n", items.collect::<String>())
+        };
+        let cases = [
+            (
+                "cargo, removed and changed",
+                [cargo(&["a 1"]), cargo(&[]), cargo(&["a 2"])],
+            ),
+            (
+                "uv marker, removed and changed",
+                [
+                    uv("    { name = \"a\", marker = \"m1\" },\n"),
+                    uv(""),
+                    uv("    { name = \"a\", marker = \"m2\" },\n"),
+                ],
+            ),
+            (
+                "yarn range, removed and changed",
+                [yarn("    a \"1\"\n"), yarn(""), yarn("    a \"2\"\n")],
+            ),
+            (
+                "one adds an item, the other replaces with it",
+                [cargo(&["a 1"]), cargo(&["a 1", "a 2"]), cargo(&["a 2"])],
+            ),
+            (
+                "one drops both items, the other drops one",
+                [cargo(&["a 1", "a 2"]), cargo(&[]), cargo(&["a 1"])],
+            ),
+            (
+                // Items with no dependency name are one group.
+                "wheels, one side adds more than the other",
+                [
+                    wheels(&["a"]),
+                    wheels(&["a", "b"]),
+                    wheels(&["a", "b", "c"]),
+                ],
+            ),
+        ];
+        for (case, [b, o, t]) in &cases {
+            assert_eq!(merge_segments(b, o, t), None, "{case}");
+            assert_eq!(merge_segments(b, t, o), None, "{case}, swapped");
+        }
+        for (case, [b, o, t], want) in [
+            (
+                "different additions",
+                [cargo(&[]), cargo(&["a 1"]), cargo(&["c 1"])],
+                cargo(&["a 1", "c 1"]),
+            ),
+            (
+                "one removed, another changed",
+                [
+                    cargo(&["a 1", "c 1"]),
+                    cargo(&["c 1"]),
+                    cargo(&["a 1", "c 2"]),
+                ],
+                cargo(&["c 2"]),
+            ),
+            (
+                "the same change, and one more",
+                [cargo(&["a 1"]), cargo(&["a 2"]), cargo(&["a 2", "c 1"])],
+                cargo(&["a 2", "c 1"]),
+            ),
+        ] {
+            assert_eq!(merge_segments(&b, &o, &t).as_ref(), Some(&want), "{case}");
+            assert_eq!(
+                merge_segments(&b, &t, &o).as_ref(),
+                Some(&want),
+                "{case}, swapped"
+            );
+        }
+    }
+
+    /// An item without a newline must not run into the next one.
+    #[test]
+    fn unterminated_item_is_not_merged() {
+        let b = "  dependencies:\n    a \"1\"\n";
+        let o = format!("{b}    b \"1\"");
+        let t = format!("{b}    c \"1\"\n");
+        assert_eq!(merge_segments(b, &o, &t), None);
+        assert_eq!(merge_segments(b, &t, &o), None);
     }
 
     #[test]
@@ -540,5 +702,756 @@ mod tests {
         ] {
             assert_eq!(item_name(item), want, "{item}");
         }
+    }
+}
+
+/// Random documents against a small model of the merge rules.
+#[cfg(test)]
+mod property_tests {
+    use super::*;
+    use proptest::{
+        collection::{btree_map, btree_set, vec},
+        prelude::*,
+        sample::{select, Index},
+        test_runner::{Config, RngSeed, TestRunner},
+    };
+    use std::{cell::Cell, collections::BTreeSet};
+
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: env.cases.max(256),
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    /// The cases are cheap: run more, so the rare shapes come up often enough
+    /// to count. (Under a second each in a debug build.)
+    fn many() -> Config {
+        let config = config();
+        Config {
+            cases: config.cases.saturating_mul(8),
+            ..config
+        }
+    }
+
+    /// How often a run got to the code under test.
+    #[derive(Default)]
+    struct Seen(Cell<usize>);
+
+    impl Seen {
+        fn add(&self, hit: bool) {
+            self.0.set(self.0.get() + usize::from(hit));
+        }
+
+        fn at_least(&self, min: usize, what: &str) {
+            assert!(self.0.get() >= min, "{what}: {} < {min}", self.0.get());
+        }
+    }
+
+    // ---- The model. Every number is one digit, so the order of the sets is
+    // the byte order of the text.
+
+    /// A package's name and version.
+    type Key = (u8, u8);
+    /// A dependency's name and version.
+    type Deps = BTreeSet<(u8, u8)>;
+
+    #[derive(Clone, PartialEq, Debug)]
+    struct Val {
+        token: u8,
+        deps: Option<Deps>,
+    }
+
+    #[derive(Clone, PartialEq, Debug)]
+    struct File {
+        pre: u8,
+        blocks: BTreeMap<Key, Val>,
+        post: u8,
+    }
+
+    /// How to print and merge a case.
+    #[derive(Clone, Copy, Debug)]
+    struct Mode {
+        /// yarn's syntax, not TOML's.
+        yarn: bool,
+        grouped: bool,
+        sub: bool,
+    }
+
+    fn block_text(&(name, version): &Key, val: &Val, yarn: bool) -> String {
+        let token = val.token;
+        let mut s = if yarn {
+            format!("n{name}@{version}:\n  version \"{token}\"\n")
+        } else {
+            format!("[[package]]\nname = \"n{name}\"\nversion = \"{version}\"\nchecksum = \"{token}\"\n")
+        };
+        if let Some(deps) = &val.deps {
+            s += if yarn {
+                "  dependencies:\n"
+            } else {
+                "dependencies = [\n"
+            };
+            for (d, v) in deps {
+                s += &if yarn {
+                    format!("    d{d} \"{v}\"\n")
+                } else {
+                    format!(" \"d{d} {v}\",\n")
+                };
+            }
+            s += if yarn { "" } else { "]\n" };
+        }
+        s
+    }
+
+    /// The printed parts of a [`File`], for a [`Doc`] to borrow.
+    struct Text {
+        pre: String,
+        blocks: Vec<(Key, String)>,
+        post: String,
+    }
+
+    impl Text {
+        fn doc(&self) -> Doc<'_, Key> {
+            Doc {
+                pre: &self.pre,
+                blocks: self
+                    .blocks
+                    .iter()
+                    .map(|(key, text)| Block { key: *key, text })
+                    .collect(),
+                post: &self.post,
+            }
+        }
+    }
+
+    impl File {
+        /// yarn has no empty map: a block without dependencies has no array.
+        fn normal(mut self, yarn: bool) -> Self {
+            if yarn {
+                for v in self.blocks.values_mut() {
+                    v.deps = v.deps.take().filter(|d| !d.is_empty());
+                }
+            }
+            self
+        }
+
+        fn text(&self, yarn: bool) -> Text {
+            Text {
+                pre: format!("# pre {}\n\n", self.pre),
+                blocks: self
+                    .blocks
+                    .iter()
+                    .map(|(k, v)| (*k, block_text(k, v, yarn)))
+                    .collect(),
+                post: format!("\n# post {}\n", self.post),
+            }
+        }
+
+        /// The whole file, without the engine's `render`.
+        fn print(&self, yarn: bool) -> String {
+            let t = self.text(yarn);
+            let blocks: Vec<String> = t.blocks.into_iter().map(|(_, s)| s).collect();
+            format!("{}{}{}", t.pre, blocks.join("\n"), t.post)
+        }
+
+        fn versions(&self, name: u8) -> Vec<Key> {
+            let keys = self.blocks.keys().copied();
+            keys.filter(|k| k.0 == name).collect()
+        }
+    }
+
+    // ---- What the module docs say the result is.
+
+    #[derive(PartialEq, Debug)]
+    enum Want {
+        Clean(String),
+        Conflict,
+        Unsupported,
+    }
+
+    /// What the model did on the way, for the reach checks.
+    #[derive(Default)]
+    struct Trace {
+        sub_merged: bool,
+        /// Both sides changed one block, and it can't be sub-merged.
+        clash: bool,
+        /// A package's versions come from neither side.
+        split: bool,
+        /// As `split`, and no version is left at all.
+        vanished: bool,
+        dep_vanished: bool,
+    }
+
+    /// `None`: both sides changed it differently.
+    fn three<T: PartialEq + Clone>(b: &T, o: &T, t: &T) -> Option<T> {
+        if o == t || t == b {
+            Some(o.clone())
+        } else if o == b {
+            Some(t.clone())
+        } else {
+            None
+        }
+    }
+
+    fn want_deps(b: &Deps, o: &Deps, t: &Deps, trace: &mut Trace) -> Option<Deps> {
+        let all: Deps = b.iter().chain(o).chain(t).copied().collect();
+        let merged: Deps = all
+            .iter()
+            .filter(|d| three(&b.contains(d), &o.contains(d), &t.contains(d)).unwrap())
+            .copied()
+            .collect();
+        for (name, _) in &all {
+            let of = |s: &Deps| -> Deps { s.iter().filter(|d| d.0 == *name).copied().collect() };
+            let m = of(&merged);
+            if of(o) != of(b) && of(t) != of(b) && of(o) != of(t) {
+                trace.dep_vanished |= m.is_empty();
+                return None;
+            }
+        }
+        let emptied = merged.is_empty() && ![b, o, t].iter().any(|s| s.is_empty());
+        (!emptied).then_some(merged)
+    }
+
+    fn want_sub(b: &Val, o: &Val, t: &Val, trace: &mut Trace) -> Option<Val> {
+        let (Some(bd), Some(od), Some(td)) = (&b.deps, &o.deps, &t.deps) else {
+            return None;
+        };
+        if b.token != o.token || o.token != t.token {
+            return None;
+        }
+        let deps = want_deps(bd, od, td, trace)?;
+        trace.sub_merged = true;
+        Some(Val {
+            token: b.token,
+            deps: Some(deps),
+        })
+    }
+
+    fn expected(b: &File, o: &File, t: &File, mode: Mode) -> (Want, Trace) {
+        let mut trace = Trace::default();
+        if [b, o, t].iter().any(|f| f.blocks.is_empty()) {
+            return (Want::Unsupported, trace);
+        }
+        let pre = three(&b.pre, &o.pre, &t.pre);
+        let post = three(&b.post, &o.post, &t.post);
+        let mut blocks = BTreeMap::new();
+        let keys: BTreeSet<Key> = [b, o, t]
+            .iter()
+            .flat_map(|f| f.blocks.keys().copied())
+            .collect();
+        for k in keys {
+            let [bv, ov, tv] = [b, o, t].map(|f| f.blocks.get(&k));
+            let merged = three(&bv, &ov, &tv).map(|v| v.cloned());
+            let merged = merged.or_else(|| match (mode.sub, bv, ov, tv) {
+                (true, Some(b), Some(o), Some(t)) => want_sub(b, o, t, &mut trace).map(Some),
+                _ => None,
+            });
+            match merged {
+                Some(Some(v)) => {
+                    blocks.insert(k, v);
+                }
+                Some(None) => (),
+                None => trace.clash = true,
+            }
+        }
+        let (Some(pre), Some(post), false) = (pre, post, trace.clash) else {
+            return (Want::Conflict, trace);
+        };
+        let merged = File { pre, blocks, post };
+        if mode.grouped {
+            for name in 0..10 {
+                let m = merged.versions(name);
+                if m != o.versions(name) && m != t.versions(name) {
+                    trace.split = true;
+                    trace.vanished |= m.is_empty();
+                }
+            }
+        }
+        let want = if trace.split {
+            Want::Conflict
+        } else if merged.blocks.is_empty() {
+            Want::Unsupported
+        } else {
+            Want::Clean(merged.print(mode.yarn))
+        };
+        (want, trace)
+    }
+
+    fn run(b: &File, o: &File, t: &File, mode: Mode) -> Want {
+        let [b, o, t] = [b, o, t].map(|f| f.text(mode.yarn));
+        let group = |k: &Key| mode.grouped.then_some(k.0);
+        match merge(&b.doc(), &o.doc(), &t.doc(), Ord::cmp, group, mode.sub) {
+            Ok(text) => Want::Clean(text),
+            Err(Failure::Conflict(_)) => Want::Conflict,
+            Err(Failure::Unsupported) => Want::Unsupported,
+        }
+    }
+
+    // ---- The generator.
+
+    #[derive(Clone, Debug)]
+    enum Edit {
+        Put(Key, Val),
+        Remove(Index),
+        Token(Index, u8),
+        /// Add the dependency, or remove it if it is there.
+        Dep(Index, (u8, u8)),
+        /// Remove one of the dependencies.
+        DropDep(Index, Index),
+        /// Remove the other versions of one block's name.
+        Only(Index),
+        /// Remove the other versions of one dependency's name.
+        OnlyDep(Index, Index),
+        Pre(u8),
+        Post(u8),
+    }
+
+    fn pick<'a>(blocks: &'a mut BTreeMap<Key, Val>, at: &Index) -> Option<&'a mut Val> {
+        let n = blocks.len();
+        (n > 0).then(|| blocks.values_mut().nth(at.index(n)).unwrap())
+    }
+
+    impl File {
+        fn edited(&self, edits: &[Edit]) -> File {
+            let mut f = self.clone();
+            for e in edits {
+                match e {
+                    Edit::Put(k, v) => {
+                        f.blocks.insert(*k, v.clone());
+                    }
+                    Edit::Remove(at) if !f.blocks.is_empty() => {
+                        let k = *f.blocks.keys().nth(at.index(f.blocks.len())).unwrap();
+                        f.blocks.remove(&k);
+                    }
+                    Edit::Remove(_) => (),
+                    Edit::Token(at, token) => {
+                        if let Some(v) = pick(&mut f.blocks, at) {
+                            v.token = *token;
+                        }
+                    }
+                    Edit::Dep(at, dep) => {
+                        if let Some(v) = pick(&mut f.blocks, at) {
+                            let deps = v.deps.get_or_insert_with(Deps::new);
+                            if !deps.remove(dep) {
+                                deps.insert(*dep);
+                            }
+                        }
+                    }
+                    Edit::DropDep(at, dep) => {
+                        let deps = pick(&mut f.blocks, at).and_then(|v| v.deps.as_mut());
+                        if let Some(deps) = deps.filter(|d| !d.is_empty()) {
+                            let d = *deps.iter().nth(dep.index(deps.len())).unwrap();
+                            deps.remove(&d);
+                        }
+                    }
+                    Edit::Only(at) if !f.blocks.is_empty() => {
+                        let k = *f.blocks.keys().nth(at.index(f.blocks.len())).unwrap();
+                        f.blocks.retain(|x, _| x.0 != k.0 || *x == k);
+                    }
+                    Edit::Only(_) => (),
+                    Edit::OnlyDep(at, dep) => {
+                        let deps = pick(&mut f.blocks, at).and_then(|v| v.deps.as_mut());
+                        if let Some(deps) = deps.filter(|d| !d.is_empty()) {
+                            let d = *deps.iter().nth(dep.index(deps.len())).unwrap();
+                            deps.retain(|x| x.0 != d.0 || *x == d);
+                        }
+                    }
+                    Edit::Pre(v) => f.pre = *v,
+                    Edit::Post(v) => f.post = *v,
+                }
+            }
+            f
+        }
+    }
+
+    fn key() -> impl Strategy<Value = Key> {
+        (0u8..3, 0u8..3)
+    }
+
+    fn dep() -> impl Strategy<Value = (u8, u8)> {
+        (0u8..3, 0u8..3)
+    }
+
+    fn val() -> impl Strategy<Value = Val> {
+        let deps = prop::option::weighted(0.8, btree_set(dep(), 0..5));
+        (0u8..3, deps).prop_map(|(token, deps)| Val { token, deps })
+    }
+
+    fn file() -> impl Strategy<Value = File> {
+        (0u8..3, btree_map(key(), val(), 0..7), 0u8..3).prop_map(|(pre, blocks, post)| File {
+            pre,
+            blocks,
+            post,
+        })
+    }
+
+    fn edits() -> impl Strategy<Value = Vec<Edit>> {
+        let at = any::<Index>;
+        vec(
+            prop_oneof![
+                4 => (key(), val()).prop_map(|(k, v)| Edit::Put(k, v)),
+                4 => at().prop_map(Edit::Remove),
+                3 => (at(), 0u8..3).prop_map(|(i, t)| Edit::Token(i, t)),
+                12 => (at(), dep()).prop_map(|(i, d)| Edit::Dep(i, d)),
+                4 => (at(), at()).prop_map(|(i, d)| Edit::DropDep(i, d)),
+                1 => (0u8..3).prop_map(Edit::Pre),
+                1 => (0u8..3).prop_map(Edit::Post),
+            ],
+            0..6,
+        )
+    }
+
+    /// The edits of both sides. Some only remove: that is how each side can
+    /// keep a different version of one name.
+    fn sides() -> impl Strategy<Value = (Vec<Edit>, Vec<Edit>)> {
+        let at = any::<Index>;
+        let removals = move || {
+            let one = prop_oneof![
+                1 => at().prop_map(Edit::Remove),
+                1 => (at(), at()).prop_map(|(i, d)| Edit::DropDep(i, d)),
+                3 => at().prop_map(Edit::Only),
+                4 => (at(), at()).prop_map(|(i, d)| Edit::OnlyDep(i, d)),
+            ];
+            vec(one, 1..4)
+        };
+        prop_oneof![2 => (edits(), edits()), 1 => (removals(), removals())]
+    }
+
+    fn mode() -> impl Strategy<Value = Mode> {
+        // The formats always turn both on.
+        (
+            any::<bool>(),
+            prop::bool::weighted(0.7),
+            prop::bool::weighted(0.7),
+        )
+            .prop_map(|(yarn, grouped, sub)| Mode { yarn, grouped, sub })
+    }
+
+    #[test]
+    fn merge_matches_model() {
+        let seen: [Seen; 8] = Default::default();
+        let [clean, conflict, clash, sub, split, vanished, dep_vanished, removed] = &seen;
+        TestRunner::new(many())
+            .run(&(file(), sides(), mode()), |(b, (oe, te), mode)| {
+                let (o, t) = (b.edited(&oe), b.edited(&te));
+                let [b, o, t] = [b, o, t].map(|f| f.normal(mode.yarn));
+                let (want, trace) = expected(&b, &o, &t, mode);
+                prop_assert_eq!(&run(&b, &o, &t, mode), &want);
+                prop_assert_eq!(&run(&b, &t, &o, mode), &want, "swapped sides");
+
+                let both = o != b && t != b && o != t;
+                let is_clean = matches!(want, Want::Clean(_));
+                clean.add(both && is_clean);
+                conflict.add(want == Want::Conflict);
+                clash.add(trace.clash);
+                sub.add(is_clean && trace.sub_merged);
+                split.add(trace.split);
+                vanished.add(trace.vanished);
+                dep_vanished.add(trace.dep_vanished);
+                let gone = |k: &Key| o.blocks.contains_key(k) != t.blocks.contains_key(k);
+                removed.add(both && is_clean && b.blocks.keys().any(gone));
+                Ok(())
+            })
+            .unwrap();
+        clean.at_least(190, "clean, both sides changed");
+        conflict.at_least(220, "conflicts");
+        clash.at_least(200, "blocks changed differently");
+        sub.at_least(30, "clean sub-merges");
+        split.at_least(18, "versions from neither side");
+        vanished.at_least(10, "names with no version left");
+        dep_vanished.at_least(5, "dependency names with no item left");
+        removed.at_least(85, "clean, a block removed by one side");
+    }
+
+    #[test]
+    fn one_side_unchanged() {
+        let changed = Seen::default();
+        TestRunner::new(config())
+            .run(&(file(), edits(), mode()), |(b, e, mode)| {
+                let x = b.edited(&e).normal(mode.yarn);
+                let b = b.normal(mode.yarn);
+                if b.blocks.is_empty() || x.blocks.is_empty() {
+                    return Ok(());
+                }
+                changed.add(x != b);
+                let want = Want::Clean(x.print(mode.yarn));
+                prop_assert_eq!(&run(&b, &x, &b, mode), &want, "only ours changed");
+                prop_assert_eq!(&run(&b, &b, &x, mode), &want, "only theirs changed");
+                prop_assert_eq!(&run(&b, &x, &x, mode), &want, "the same change");
+                Ok(())
+            })
+            .unwrap();
+        changed.at_least(85, "a side that changed");
+    }
+
+    /// Whatever else the sides do, one block that they changed differently is
+    /// a conflict.
+    #[test]
+    fn divergent_block_conflicts() {
+        let input = (file(), sides(), key(), val(), dep(), mode());
+        TestRunner::new(config())
+            .run(&input, |(b, (oe, te), k, v, d, mode)| {
+                let (o, t) = (b.edited(&oe), b.edited(&te));
+                let token = |token: u8| {
+                    let deps = v.deps.clone();
+                    Some(Val { token, deps })
+                };
+                let mut deps = v.deps.clone().unwrap_or_default();
+                if !deps.remove(&d) {
+                    deps.insert(d);
+                }
+                let new_deps = Some(Val {
+                    token: 3,
+                    deps: Some(deps),
+                });
+                for (what, versions) in [
+                    ("two changes", [token(3), token(4), token(5)]),
+                    ("change and remove", [token(3), token(4), None]),
+                    ("deps and remove", [token(3), new_deps.clone(), None]),
+                    ("deps and change", [token(3), new_deps, token(4)]),
+                    ("two adds", [None, token(4), token(5)]),
+                ] {
+                    let mut files = [&b, &o, &t].map(File::clone);
+                    for (f, v) in files.iter_mut().zip(versions) {
+                        // No side ends up without blocks.
+                        f.blocks.insert(
+                            (9, 0),
+                            Val {
+                                token: 0,
+                                deps: None,
+                            },
+                        );
+                        match v {
+                            Some(v) => f.blocks.insert(k, v),
+                            None => f.blocks.remove(&k),
+                        };
+                    }
+                    let [b, o, t] = files.map(|f| f.normal(mode.yarn));
+                    for sub in [true, false] {
+                        let mode = Mode { sub, ..mode };
+                        prop_assert_eq!(run(&b, &o, &t, mode), Want::Conflict, "{}", what);
+                        prop_assert_eq!(run(&b, &t, &o, mode), Want::Conflict, "{}", what);
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    // ---- Text the formats' parsers would not all let through.
+
+    /// Lines and small arrays, good and bad.
+    const PIECES: &[&str] = &[
+        "deps = [\n \"a 1\",\n \"a 2\",\n \"c 1\",\n]\n",
+        "deps = [\n { name = \"a\", v = \"1\" },\n { name = \"b\" },\n]\n",
+        "deps = [\r\n \"b\",\r\n]\r\n",
+        "deps = [\n]\n",
+        "  dependencies:\n    a \"1\"\n    c \"1\"\n",
+        "  dependencies:\n    a: 1\n    b: 2\n",
+        "name = \"x\"\n",
+        "deps = [\n",
+        "]\n",
+        "  dependencies:\n",
+        "     nested: 1\n",
+        "\n",
+        "é = \"é\"\n",
+        "tail",
+    ];
+
+    /// Lines a side adds, mostly array items.
+    const LINES: &[&str] = &[
+        " \"a 1\",\n",
+        " \"a 3\",\n",
+        " \"b\",\n",
+        " \"d 1\",\n",
+        " \"é\",\n",
+        " \"b\",\r\n",
+        " \"no comma\"\n",
+        " { name = \"a\", v = \"2\" },\n",
+        " { name = \"c\" },\n",
+        " { name = \"",
+        "    a \"2\"\n",
+        "    b \"1\"\n",
+        "    d: 1\n",
+        "    b \"2\"",
+        "    map:\n",
+        "     five\n",
+        "]\n",
+        "x = [\n",
+        "\n",
+    ];
+
+    #[derive(Clone, Debug)]
+    enum LineEdit {
+        Insert(Index, &'static str),
+        Delete(Index),
+        /// Insert the line in order into the first run of indented lines that
+        /// has a place for it.
+        AddItem(&'static str),
+        /// Delete an indented line.
+        DropItem(Index),
+    }
+
+    fn edit_lines(base: &str, edits: &[LineEdit]) -> String {
+        let mut lines: Vec<&str> = base.split_inclusive('\n').collect();
+        for e in edits {
+            match e {
+                LineEdit::Insert(at, l) => lines.insert(at.index(lines.len() + 1), l),
+                LineEdit::Delete(at) if !lines.is_empty() => {
+                    lines.remove(at.index(lines.len()));
+                }
+                LineEdit::Delete(_) => (),
+                LineEdit::AddItem(l) => {
+                    let place = (1..=lines.len()).find(|&i| {
+                        let prev = lines[i - 1];
+                        let after = prev.ends_with("[\n") || prev.ends_with("s:\n");
+                        (after || (prev.starts_with(' ') && prev < *l))
+                            && lines.get(i).map_or(true, |n| !n.starts_with(' ') || l < n)
+                    });
+                    if let Some(i) = place {
+                        lines.insert(i, l);
+                    }
+                }
+                LineEdit::DropItem(at) => {
+                    let items: Vec<usize> = (0..lines.len())
+                        .filter(|&i| lines[i].starts_with(' ') && !lines[i].ends_with("s:\n"))
+                        .collect();
+                    if !items.is_empty() {
+                        lines.remove(items[at.index(items.len())]);
+                    }
+                }
+            }
+        }
+        lines.concat()
+    }
+
+    fn texts() -> impl Strategy<Value = [String; 3]> {
+        let edits = || {
+            let at = any::<Index>;
+            let edit = prop_oneof![
+                1 => (at(), select(LINES)).prop_map(|(i, l)| LineEdit::Insert(i, l)),
+                1 => at().prop_map(LineEdit::Delete),
+                6 => select(LINES).prop_map(LineEdit::AddItem),
+                4 => at().prop_map(LineEdit::DropItem),
+            ];
+            vec(edit, 1..3)
+        };
+        let near = (vec(select(PIECES), 0..4), edits(), edits()).prop_map(|(b, o, t)| {
+            let b = b.concat();
+            [edit_lines(&b, &o), edit_lines(&b, &t), b]
+        });
+        let near = near.prop_map(|[o, t, b]| [b, o, t]);
+        let line = || prop_oneof![select(PIECES), select(LINES)];
+        let mixed = || vec(line(), 0..12).prop_map(|v| v.concat());
+        let random = || "(?s).{0,40}";
+        prop_oneof![
+            16 => near,
+            1 => [mixed(), mixed(), mixed()],
+            1 => [random(), random(), random()],
+        ]
+    }
+
+    #[test]
+    fn segments_random_text() {
+        let (merged, refused) = (Seen::default(), Seen::default());
+        TestRunner::new(many())
+            .run(&texts(), |[b, o, t]| {
+                let got = merge_segments(&b, &o, &t);
+                prop_assert_eq!(&got, &merge_segments(&b, &t, &o), "swapped sides");
+                for x in [&o, &t] {
+                    for s in [merge_segments(&b, x, &b), merge_segments(&b, &b, x)] {
+                        prop_assert!(s.is_none() || s.as_ref() == Some(x), "{:?}", s);
+                    }
+                }
+                if let Some(s) = &got {
+                    let known: BTreeSet<&str> = [&o, &t]
+                        .iter()
+                        .flat_map(|s| s.split_inclusive('\n'))
+                        .collect();
+                    for l in s.split_inclusive('\n') {
+                        prop_assert!(known.contains(l), "made-up line {:?}", l);
+                    }
+                }
+                let both = o != b && t != b && o != t;
+                merged.add(both && got.is_some());
+                refused.add(both && got.is_none());
+                Ok(())
+            })
+            .unwrap();
+        merged.at_least(40, "merged, both sides changed");
+        refused.at_least(500, "refused, both sides changed");
+    }
+
+    type RawDoc = (String, Vec<(Key, String)>, String);
+
+    #[test]
+    fn garbage_docs_never_panic() {
+        let text = || prop_oneof![select(PIECES).prop_map(str::to_owned), "(?s).{0,12}"];
+        let raw = move || {
+            let blocks = vec((key(), text()), 0..4);
+            // Half of them in order, so that some get merged.
+            let blocks = (blocks, any::<bool>()).prop_map(|(mut v, sort)| {
+                if sort {
+                    v.sort_by_key(|b| b.0);
+                    v.dedup_by_key(|b| b.0);
+                }
+                v
+            });
+            (text(), blocks, text())
+        };
+        let seen: [Seen; 4] = Default::default();
+        let [clean, conflict, unordered, duplicate] = &seen;
+        // A third each: all three docs random, or one or two of them the base.
+        let input = ([raw(), raw(), raw()], 0u8..3, mode());
+        TestRunner::new(config())
+            .run(&input, |([b, o, t], same, mode)| {
+                let docs: [RawDoc; 3] = match same {
+                    0 => [b, o, t],
+                    1 => [b.clone(), o, b],
+                    _ => [b.clone(), b, t],
+                };
+                let texts = docs.map(|(pre, blocks, post)| Text { pre, blocks, post });
+                let [b, o, t] = texts.each_ref().map(Text::doc);
+                let group = |k: &Key| mode.grouped.then_some(k.0);
+
+                let sorted = |d: &Text| d.blocks.windows(2).all(|w| w[0].0 < w[1].0);
+                let empty = texts.iter().any(|d| d.blocks.is_empty());
+                let bad = !texts.iter().all(sorted);
+                let got = merge(&b, &o, &t, Ord::cmp, group, mode.sub);
+                let swapped = merge(&b, &t, &o, Ord::cmp, group, mode.sub);
+                prop_assert_eq!(got.as_ref().ok(), swapped.as_ref().ok(), "swapped sides");
+                if empty || bad {
+                    prop_assert_eq!(&got, &Err(Failure::Unsupported));
+                }
+
+                // With no real order, only the keys tell a duplicate.
+                let unique = |d: &Text| {
+                    let keys: BTreeSet<Key> = d.blocks.iter().map(|b| b.0).collect();
+                    keys.len() == d.blocks.len()
+                };
+                let dup = !texts.iter().all(unique);
+                let less = |_: &Key, _: &Key| Ordering::Less;
+                let any_order = merge(&b, &o, &t, less, group, mode.sub);
+                if empty || dup {
+                    prop_assert_eq!(&any_order, &Err(Failure::Unsupported));
+                }
+
+                clean.add(got.is_ok());
+                conflict.add(matches!(got, Err(Failure::Conflict(_))));
+                unordered.add(!empty && bad);
+                duplicate.add(!empty && dup);
+                Ok(())
+            })
+            .unwrap();
+        clean.at_least(28, "clean");
+        conflict.at_least(8, "conflicts");
+        unordered.at_least(32, "keys out of order");
+        duplicate.at_least(10, "duplicate keys");
     }
 }

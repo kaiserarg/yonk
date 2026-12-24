@@ -392,3 +392,349 @@ fn status_groups_mocha_chains_and_beats_git_status() {
         &"describe('res').describe('%2Emethod3(field, val)').it('should do the thing number 0 when given an existing single value')"
     ));
 }
+
+/// The JSON entry for `path`, if it is listed.
+#[cfg(unix)]
+fn file_for<'a>(v: &'a serde_json::Value, path: &str) -> Option<&'a serde_json::Value> {
+    v["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == path)
+}
+
+/// `git cat-file --batch` takes one name per line, so these paths need
+/// another way to `HEAD`.
+#[cfg(unix)]
+#[test]
+fn status_shows_a_deleted_file_with_a_newline_in_its_path() {
+    let r = Repo::new("newline-deleted");
+    r.write("src/x\ny.ts", TS);
+    r.write("d\ne/f.py", PY);
+    r.write("src/cr.ts\r", "carriage\n");
+    r.commit("odd names");
+    std::fs::remove_file(r.path().join("src/x\ny.ts")).unwrap();
+    r.git(&["rm", "-q", "d\ne/f.py"]);
+    std::fs::remove_file(r.path().join("src/cr.ts\r")).unwrap();
+    // Plain paths beside them keep their own replies.
+    r.write("src/a.ts", &TS.replace("return 1", "return 10"));
+    std::fs::remove_file(r.path().join("notes.txt")).unwrap();
+
+    let v = r.json();
+    assert_eq!(v["files"].as_array().unwrap().len(), 5, "{v}");
+    for (path, staged) in [
+        ("src/x\ny.ts", false),
+        ("d\ne/f.py", true),
+        ("src/cr.ts\r", false),
+        ("notes.txt", false),
+    ] {
+        let f = file_for(&v, path).unwrap_or_else(|| panic!("no {path:?} in {v}"));
+        assert_eq!(f["status"], "deleted", "{path:?}");
+        assert_eq!(f["staged"], staged, "{path:?}");
+        assert_eq!(f["unstaged"], !staged, "{path:?}");
+    }
+    let a = file_for(&v, "src/a.ts").unwrap();
+    assert_eq!(a["status"], "modified");
+    assert_eq!(a["entities"].as_array().unwrap().len(), 1, "{a}");
+    assert_eq!(a["entities"][0]["name"], "foo");
+    assert_eq!(a["entities"][0]["change"], "modified");
+
+    let out = r.yonk(&["status"]);
+    assert!(out.contains(r#"D "src/x\ny.ts""#), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn status_prints_a_path_with_control_characters_on_one_line() {
+    let r = Repo::new("control-chars");
+    r.write("src/x\ny.ts", TS);
+    r.write("src/old\nname.ts", &TS.replace("foo", "moved"));
+    r.commit("odd names");
+    let edited = TS.replace("return 1", "return 10");
+    r.write("src/a.ts", &edited);
+    r.write("src/x\ny.ts", &edited);
+    r.git(&["mv", "src/old\nname.ts", "src/new\tname.ts"]);
+    r.git(&["mv", "notes.txt", "memo.txt"]);
+    r.write("u\nM fake.ts", "tmp\n");
+    r.write("w\x1b[31m.txt", "tmp\n");
+
+    let out = r.yonk(&["status"]);
+    let lines: Vec<&str> = out.lines().skip(1).collect();
+    assert_eq!(
+        lines,
+        [
+            "R memo.txt <- notes.txt",
+            "M src/a.ts  ~foo",
+            r#"R "src/new\tname.ts" <- "src/old\nname.ts""#,
+            r#"M "src/x\ny.ts"  ~foo"#,
+            r#"? "u\nM fake.ts""#,
+            r#"? "w\033[31m.txt""#,
+        ],
+        "{out}"
+    );
+
+    let v = r.json();
+    for path in ["src/x\ny.ts", "u\nM fake.ts", "w\x1b[31m.txt"] {
+        assert!(file_for(&v, path).is_some(), "no {path:?} in {v}");
+    }
+    let f = file_for(&v, "src/new\tname.ts").unwrap();
+    assert_eq!(f["from"], "src/old\nname.ts");
+}
+
+#[cfg(unix)]
+#[test]
+fn status_compares_a_newline_path_with_head() {
+    let r = Repo::new("newline-modified");
+    r.write("src/x\ny.ts", TS);
+    r.write("src/old\nname.ts", &TS.replace("foo", "moved"));
+    r.commit("odd names");
+    r.write("src/x\ny.ts", &TS.replace("return 1", "return 10"));
+    r.git(&["mv", "src/old\nname.ts", "src/plain.ts"]);
+
+    let v = r.json();
+    assert_eq!(v["files"].as_array().unwrap().len(), 2, "{v}");
+    let f = file_for(&v, "src/x\ny.ts").unwrap();
+    assert_eq!(f["status"], "modified", "{f}");
+    assert_eq!(f["entities"].as_array().unwrap().len(), 1, "{f}");
+    assert_eq!(f["entities"][0]["name"], "foo");
+    assert_eq!(f["entities"][0]["change"], "modified");
+    let f = file_for(&v, "src/plain.ts").unwrap();
+    assert_eq!(f["status"], "renamed", "{f}");
+    assert_eq!(f["from"], "src/old\nname.ts");
+}
+
+#[cfg(unix)]
+#[test]
+fn status_hides_a_newline_path_added_then_removed() {
+    let r = Repo::new("newline-gone");
+    r.write("src/n\new.ts", TS);
+    r.git(&["add", "-A"]);
+    std::fs::remove_file(r.path().join("src/n\new.ts")).unwrap();
+    let v = r.json();
+    assert_eq!(v["clean"], true, "{v}");
+    assert_eq!(v["files"].as_array().unwrap().len(), 0, "{v}");
+}
+
+/// Paths that are not UTF-8. Linux only: macOS refuses to create them.
+#[cfg(target_os = "linux")]
+mod non_utf8 {
+    use super::*;
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    impl Repo {
+        fn at(&self, rel: &[u8]) -> PathBuf {
+            self.path().join(OsStr::from_bytes(rel))
+        }
+
+        fn write_bytes(&self, rel: &[u8], text: &str) {
+            let p = self.at(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+    }
+
+    /// `path`, `status` and the entity names of every file in the JSON.
+    fn files(v: &serde_json::Value) -> Vec<(&str, &str, Vec<&str>)> {
+        v["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| {
+                let names = f["entities"].as_array().unwrap().iter();
+                (
+                    f["path"].as_str().unwrap(),
+                    f["status"].as_str().unwrap(),
+                    names.map(|e| e["name"].as_str().unwrap()).collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn status_lists_a_modified_file() {
+        let r = Repo::new("bytes-modified");
+        r.write_bytes(b"caf\xe9.ts", TS);
+        r.write_bytes(b"d\xff/in.ts", TS);
+        r.commit("bytes");
+        r.write_bytes(b"caf\xe9.ts", &TS.replace("return 1", "return 10"));
+        r.write_bytes(b"d\xff/in.ts", &TS.replace("return 2", "return 20"));
+        let out = r.yonk(&["status"]);
+        assert!(
+            out.lines().next().unwrap().ends_with(": 2 changed"),
+            "{out}"
+        );
+        assert_eq!(
+            line_for(&out, "caf\u{fffd}.ts"),
+            "M caf\u{fffd}.ts  ~foo",
+            "{out}"
+        );
+        assert_eq!(
+            line_for(&out, "d\u{fffd}/in.ts"),
+            "M d\u{fffd}/in.ts  ~bar",
+            "{out}"
+        );
+    }
+
+    /// Also when a file is really named as the deleted one prints.
+    #[test]
+    fn status_lists_a_deleted_file() {
+        let r = Repo::new("bytes-deleted");
+        r.write_bytes(b"caf\xe9.ts", TS);
+        r.commit("bytes");
+        std::fs::remove_file(r.at(b"caf\xe9.ts")).unwrap();
+        let out = r.yonk(&["status"]);
+        assert_eq!(
+            line_for(&out, "caf\u{fffd}.ts"),
+            "D caf\u{fffd}.ts",
+            "{out}"
+        );
+
+        r.git(&["checkout", "-q", "--", "."]);
+        r.write("caf\u{fffd}.ts", TS);
+        r.commit("the look-alike");
+        std::fs::remove_file(r.at(b"caf\xe9.ts")).unwrap();
+        let v = r.json();
+        assert_eq!(files(&v), [("caf\u{fffd}.ts", "deleted", vec![])], "{v}");
+    }
+
+    #[test]
+    fn status_keeps_files_that_print_the_same_apart() {
+        let r = Repo::new("bytes-same");
+        r.write_bytes(b"caf\xe9.ts", TS);
+        r.write_bytes(b"caf\xea.ts", &TS.replace("foo", "baz"));
+        r.commit("bytes");
+        r.write_bytes(b"caf\xe9.ts", &TS.replace("return 1", "return 10"));
+        r.write_bytes(
+            b"caf\xea.ts",
+            &TS.replace("foo", "baz").replace("return 2", "return 20"),
+        );
+        let v = r.json();
+        let mut got = files(&v);
+        got.sort();
+        assert_eq!(
+            got,
+            [
+                ("caf\u{fffd}.ts", "modified", vec!["bar"]),
+                ("caf\u{fffd}.ts", "modified", vec!["foo"]),
+            ],
+            "{v}"
+        );
+    }
+
+    #[test]
+    fn status_compares_a_rename_with_its_source() {
+        let r = Repo::new("bytes-rename");
+        // Long enough for git to see a rename despite the edit.
+        let mut text = TS.to_string();
+        for i in 0..10 {
+            text.push_str(&format!(
+                "\nexport function f{i}() {{\n  return 5{i};\n}}\n"
+            ));
+        }
+        r.write_bytes(b"old\xe9.ts", &text);
+        r.commit("bytes");
+        std::fs::rename(r.at(b"old\xe9.ts"), r.at(b"new\xea.ts")).unwrap();
+        r.write_bytes(b"new\xea.ts", &text.replace("return 1;", "return 10;"));
+        r.git(&["add", "-A"]);
+        let v = r.json();
+        assert_eq!(
+            files(&v),
+            [("new\u{fffd}.ts", "renamed", vec!["foo"])],
+            "{v}"
+        );
+        assert_eq!(v["files"][0]["from"], "old\u{fffd}.ts");
+    }
+
+    #[test]
+    fn status_reads_the_conflicts_of_a_file() {
+        let r = Repo::new("bytes-conflict");
+        r.write_bytes(b"caf\xe9.ts", TS);
+        r.commit("bytes");
+        r.git(&["checkout", "-q", "-b", "other"]);
+        r.write_bytes(b"caf\xe9.ts", &TS.replace("return 1", "return 'theirs'"));
+        r.commit("theirs");
+        r.git(&["checkout", "-q", "main"]);
+        r.write_bytes(b"caf\xe9.ts", &TS.replace("return 1", "return 'ours'"));
+        r.commit("ours");
+        let merge = r.git_out(&["merge", "-q", "other"]);
+        assert!(!merge.status.success(), "the merge must conflict");
+        let v = r.json();
+        assert_eq!(
+            files(&v),
+            [("caf\u{fffd}.ts", "conflicted", vec!["foo"])],
+            "{v}"
+        );
+        assert_eq!(v["files"][0]["conflicts"], 1);
+    }
+
+    /// The staged retarget is undone in the worktree, so nothing changed.
+    #[test]
+    fn status_compares_a_symlink_target_by_its_bytes() {
+        let r = Repo::new("bytes-symlink");
+        let link = r.path().join("link");
+        let point_at = |target: &[u8]| {
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink(OsStr::from_bytes(target), &link).unwrap();
+        };
+        point_at(b"caf\xe9.ts");
+        r.commit("link");
+        point_at(b"caf\xea.ts");
+        r.git(&["add", "link"]);
+        let v = r.json();
+        assert_eq!(files(&v), [("link", "modified", vec![])], "{v}");
+        point_at(b"caf\xe9.ts");
+        let v = r.json();
+        assert_eq!(v["clean"], true, "{v}");
+    }
+
+    #[test]
+    fn status_works_in_a_repo_directory_with_such_a_name() {
+        let mut r = Repo::new("bytes-top");
+        let mut name = r.0.clone().into_os_string();
+        name.push(OsStr::from_bytes(b"-\xe9"));
+        let _ = std::fs::remove_dir_all(&name);
+        std::fs::rename(&r.0, &name).unwrap();
+        r.0 = name.into();
+        r.write("src/a.ts", &TS.replace("return 1", "return 10"));
+        let out = r.yonk(&["status"]);
+        assert_eq!(line_for(&out, "src/a.ts"), "M src/a.ts  ~foo", "{out}");
+    }
+
+    /// Such a path may also have a newline (or end in a carriage return), so
+    /// it is looked up by object id: by its bytes there too.
+    #[test]
+    fn status_finds_a_path_with_a_newline_too() {
+        let r = Repo::new("bytes-newline");
+        let named = |name: &str| TS.replace("bar", name);
+        r.write_bytes(b"x\xe9\ny.ts", &named("gone"));
+        r.write("x\u{fffd}\ny.ts", &named("alike"));
+        r.write_bytes(b"m\xe9\nz.ts", &named("kept"));
+        r.write_bytes(b"cr\xe9.ts\r", "carriage\n");
+        r.write_bytes(b"old\xe9\nn.ts", &PY.repeat(3));
+        r.commit("bytes");
+        std::fs::remove_file(r.at(b"x\xe9\ny.ts")).unwrap();
+        std::fs::remove_file(r.at(b"cr\xe9.ts\r")).unwrap();
+        r.write_bytes(
+            b"m\xe9\nz.ts",
+            &named("kept").replace("return 1", "return 10"),
+        );
+        std::fs::rename(r.at(b"old\xe9\nn.ts"), r.at(b"plain.ts")).unwrap();
+        r.git(&["add", "-A"]);
+        let v = r.json();
+        let mut got = files(&v);
+        got.sort();
+        assert_eq!(
+            got,
+            [
+                ("cr\u{fffd}.ts\r", "deleted", vec![]),
+                ("m\u{fffd}\nz.ts", "modified", vec!["foo"]),
+                ("plain.ts", "renamed", vec![]),
+                ("x\u{fffd}\ny.ts", "deleted", vec![]),
+            ],
+            "{v}"
+        );
+        let plain = file_for(&v, "plain.ts").unwrap();
+        assert_eq!(plain["from"], "old\u{fffd}\nn.ts");
+    }
+}

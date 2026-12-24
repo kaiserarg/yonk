@@ -8,7 +8,8 @@ name: Docker
 #   the build context, named like the release asset) and run `yonk --version`
 #   in it. Nothing is pushed.
 # - After a release: build linux/amd64 + linux/arm64 from the release assets
-#   and push the `<version>` tag, plus `latest` for non-prerelease versions.
+#   and push the `<version>` and `latest` tags. A pre-release (1.2.3-rc.1)
+#   is built and smoke-tested the same way but never pushed.
 #   release.yml creates the GitHub Release with GITHUB_TOKEN, and events made
 #   with that token do not start other workflows, so the trigger is the
 #   Release workflow finishing (workflow_run). `release: published` covers a
@@ -116,10 +117,17 @@ jobs:
           fi
           tags="${IMAGE}:${version}"
           case "$version" in
-            *-*) ;;                         # prerelease: no latest
-            *) tags="${tags},${IMAGE}:latest" ;;
+            *-*)
+              push=false
+              echo "::notice::$version is a pre-release; building the image without pushing it."
+              ;;
+            *)
+              push=true
+              tags="${tags},${IMAGE}:latest"
+              ;;
           esac
           {
+            echo "push=$push"
             echo "version=$version"
             echo "tags=$tags"
           } >> "$GITHUB_OUTPUT"
@@ -137,6 +145,7 @@ jobs:
 
       # v4.8.0, pinned by commit.
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        if: steps.version.outputs.push == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -153,9 +162,22 @@ jobs:
           tags: ${{ steps.version.outputs.tags }}
           labels: |
             org.opencontainers.image.version=${{ steps.version.outputs.version }}
-          push: true
+          push: ${{ steps.version.outputs.push == 'true' }}
 
-      - name: Run yonk --version in the pushed image
+      # Nothing was pushed, so load the image just built (from the build cache)
+      # for the check below. v7.4.0, pinned by commit.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        if: steps.version.outputs.push != 'true'
+        with:
+          context: packaging/docker
+          file: packaging/docker/Dockerfile
+          platforms: linux/amd64
+          build-args: |
+            YONK_VERSION=${{ steps.version.outputs.version }}
+          tags: ${{ steps.version.outputs.tags }}
+          load: true
+
+      - name: Run yonk --version in the image
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |

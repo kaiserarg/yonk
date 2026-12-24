@@ -64,7 +64,6 @@ const OTHER_FILES: &[&str] = &[
     "integrations/claude-plugin/README.md",
     "integrations/README.md",
     "integrations/orchestrators/README.md",
-    "integrations/orchestrators/OUTREACH.md",
     "integrations/vscode/README.md",
 ];
 
@@ -132,18 +131,6 @@ fn mentioned_commands(text: &str) -> BTreeSet<String> {
         }
     }
     found
-}
-
-/// [`OTHER_FILES`] that exist: OUTREACH.md stays out of the public export
-/// (swarm/export/exclude.txt).
-fn other_files() -> Vec<&'static str> {
-    OTHER_FILES
-        .iter()
-        .copied()
-        .filter(|rel| {
-            *rel != "integrations/orchestrators/OUTREACH.md" || repo_root().join(rel).exists()
-        })
-        .collect()
 }
 
 fn read(rel: &str) -> String {
@@ -350,7 +337,7 @@ fn compact_agent_files_name_the_core_commands_and_point_at_capabilities() {
 #[test]
 fn other_integration_files_mention_only_real_commands() {
     let cli = help_commands();
-    for rel in other_files() {
+    for rel in OTHER_FILES.iter().copied() {
         let mentioned = mentioned_commands(&read(rel));
         let unknown: Vec<_> = mentioned.difference(&cli).collect();
         assert!(
@@ -601,7 +588,7 @@ fn mcp_docs_point_at_the_ready_made_configs() {
     ] {
         assert!(docs.contains(rel), "docs/mcp.md does not mention {rel}");
     }
-    for rel in other_files() {
+    for rel in OTHER_FILES.iter().copied() {
         if rel.contains("cursor") || rel.contains("opencode") {
             let mentioned = mentioned_commands(&read(rel));
             assert!(

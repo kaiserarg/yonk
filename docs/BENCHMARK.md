@@ -121,6 +121,229 @@ Generated from run `20261221T201354Z`, Yonk `c0f86749`, `yonk bench --limit 300`
 | **Total** | **5,989** | **849** | **284** | **97** | **0** | **0** | **4** | **1** |
 <!-- /bench-table -->
 
+## 2026-12-23: agent PRs restacked over the absorbed parent tip (bead yonk-luig)
+
+All 26 files git conflicts on in the agent-PR corpus are in 5 PRs stacked on
+an earlier PR that was squash-merged first. How many are left when the merge
+uses the earlier PR's tip as its base instead of the recorded base?
+[STACKED_PR_RESTACK.md](bench/STACKED_PR_RESTACK.md) explains the shape and
+how git alone finds that tip (the "absorbed parent").
+
+Setup: release build of `92d6faf` (`yonk 0.0.1`), git 2.43.0, the 305 entries
+of `bench/agent-prs/corpus.toml`. Both columns are conflicted files from
+`git merge-tree` with Yonk as the merge driver; only the merge base differs.
+Counts for all 305: `bench/runs/20261223T155154Z-agent-prs-restacked.tsv`.
+
+| PR | Git, recorded base | Yonk, recorded base | Yonk, restacked | Parent tip used | Tree equals the human squash |
+|---|--:|--:|--:|---|---|
+| grafana #138976 | 3 | 3 | 0 | `25c4e73c` | yes |
+| grafana #139233 | 4 | 4 | 0 | `c6af01be` | yes |
+| next.js #102103 | 5 | 5 | 0 | `2f678d6d` | yes |
+| next.js #102113 | 7 | 6 | 0 | `f22cad8f` | yes |
+| next.js #102278 | 7 | 7 | 0 | `3a5a1cdd` | yes |
+| **Total** | **26** | **25** | **0** | | **5 of 5** |
+
+The last column compares the whole merged tree with the squash commit's, so
+none of the 5 is a false clean merge. Git's own line merge over the same tips
+gives the same 5 trees: the base does the work here, not the driver.
+
+The other 300 entries:
+
+- 299 show `-`: no absorbed parent was found. That is not a zero.
+- sentry #133760 has an absorbed parent (`04527f5d`) but no conflict over
+  either base (0 and 0). Its restacked tree also equals the human squash.
+- home-assistant/core #193399 has 1 conflict over the recorded base and no
+  absorbed parent. It is the caught break in `test_sensor.py` from the
+  December 14 runs below, where git merges cleanly to a broken file.
+- Restacking added no conflict anywhere. No entry was dropped or left unrun.
+
+**One file worse than December 14.** Over the recorded base, Yonk then left
+24 of the 26 files and now leaves 25. The extra one is
+`InfiniteScroll.test.tsx` in grafana #139233, which the December 14 build
+(`81c05c6f`) merged to the human's result. `yonk bench` on today's build
+leaves it conflicted too, so Yonk changed, not the measurement. Both sides
+add the same two `describe` blocks and the PR adds a third; Yonk now gives up
+on the entity merge (`fallback_reason: ambiguous`) and falls back to lines.
+The commit that changed this was not looked for.
+
+Limits:
+
+- `-` only says that nothing in the newest 201 commits of `<base>..<PR head>`
+  is absorbed.
+- Restacking is a workflow step, not a merge-driver rule. These numbers do not
+  replace the [head-to-head result](#agent-prs-17-repos-305-merges), which is
+  measured over the recorded base.
+- Only 5 PRs, in two stacks, conflict at all.
+
+```bash
+# Once per REPO of the corpus, each with its own DIR (needs network).
+cargo build --release -p yonk --locked
+python3 -I bench/runs/agent_prs_replay.py --cache DIR --only REPO --yonk target/release/yonk
+```
+
+The tree comparison was a throwaway script that called `absorbed_parent` and
+`merge_result` from `agent_prs_replay.py` and compared the tree with
+`git rev-parse <merge>^{tree}`.
+
+## 2026-12-23: git, Yonk, weave and Mergiraf on agent-PR pairs (bead yonk-9pd6z)
+
+The larger agent-PR corpus: besides the merges that landed, `bench/agent-prs/corpus.toml`
+lists `[[pair]]` entries, two agent PRs that were open at the same time and
+changed the same file. This run merges one into the other. It covers 865
+entries (216 landed merges, 649 pairs) of 14 repos. **Yonk does not
+lead on this corpus.** Mergiraf removes 117 of 336 conflicts (34.8%), weave
+88 and Yonk 68 (20.2%). Of the results read by hand, Mergiraf has 13 false
+clean merges, weave 3 and Yonk 0, with 2 of Yonk's unsure.
+
+| Tool | Removed | Of 336 | Added over git | Flagged by `yonk check` | Hand-checked | False clean, by hand | Unsure | Driver errors | Time (s) |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| git | 0 | 0% | 0 | 0 | | | | 0 | |
+| Yonk | 68 | 20.2% | 7 | 0 | 68 | 0 | 2 | 0 | 2,588 |
+| weave 0.7.1 | 88 | 26.1% | 33 | 2 | 83 | 3 | 0 | 0 | 2,503 |
+| Mergiraf 0.20.0 | 117 | 34.8% | 0 | 6 | 104 | 13 | 1 | 0 | 2,296 |
+
+- **Removed**: files git leaves conflicted that the tool merges cleanly.
+  **Added over git**: files git merges cleanly that the tool conflicts on.
+- **Clean, differs from human** is n/a for pairs: nobody made these merges, so
+  there is no result to compare with. The hand check replaces it: base, ours,
+  theirs and the result were read for every file `yonk check` flags and a
+  sample of the rest picked by hash. "False clean" counts only what was
+  read; `unsure` is never counted as right. Every code result also went
+  through a parser and a check for undefined and duplicate names (ruff, Go's
+  `go/types`, TypeScript).
+- The checker is Claude, working for Yonk, so weigh the verdicts with that in
+  mind; every one is in `checks.json` with its reason.
+- Times are sums over repos on a shared 4-CPU machine and are mostly git
+  checkouts, so they don't compare the tools' speed.
+
+**Not the whole corpus.** The corpus has 1,354 entries of 19 repos. The run
+stopped on a time limit, so these 5 repos are left out, each of them whole:
+BerriAI/litellm, getsentry/sentry, grafana/grafana, home-assistant/core, microsoft/vscode.
+They came last in the queue, before any of their results were known.
+grafana has the landed-merge conflicts this run lacks (the 2026-12-14
+agent-PR sections have them). BerriAI/litellm did start: `yonk bench` needs
+more than 7 GB on some of its pairs, and was killed for lack of memory in
+Yonk's step and in weave's. No number here contains a partial repo.
+
+Setup: release build of `main` at `2cb51cca` (`yonk 0.0.1`), weave-driver 0.7.1
+and mergiraf 0.20.0 (both the latest release on 2026-12-23), git 2.43. A pair
+is merged on a synthetic commit with the two PR heads as parents; git's
+conflict count matches the one recorded in the corpus for every pair. Mergiraf
+left one 27,000-line JSON file conflicted here and merged it on a second try,
+so its result there depends on load; it counts as conflicted.
+
+### Split by kind and by file type
+
+"Code" is TypeScript/JavaScript, Python and Go.
+
+| Files | Tool | Git conflicts | Removed | Added over git | Caught breaks | Flagged by `yonk check` |
+|---|---|--:|--:|--:|--:|--:|
+| all | yonk | 336 | 68 | 7 | 1 | 0 |
+| all | weave | 336 | 88 | 33 | 1 | 2 |
+| all | mergiraf | 336 | 117 | 0 | 0 | 6 |
+| merges | yonk | 19 | 1 | 0 | 0 | 0 |
+| merges | weave | 19 | 8 | 4 | 0 | 0 |
+| merges | mergiraf | 19 | 3 | 0 | 0 | 1 |
+| pairs | yonk | 317 | 67 | 7 | 1 | 0 |
+| pairs | weave | 317 | 80 | 29 | 1 | 2 |
+| pairs | mergiraf | 317 | 114 | 0 | 0 | 5 |
+| code | yonk | 196 | 48 | 1 | 1 | 0 |
+| code | weave | 196 | 69 | 30 | 1 | 2 |
+| code | mergiraf | 196 | 100 | 0 | 0 | 5 |
+
+### Hand checks
+
+| Tool | Hand-checked files | Number | Right | False clean | Unsure |
+|---|---|--:|--:|--:|--:|
+| yonk | flagged by `yonk check` | 0 | 0 | 0 | 0 |
+| yonk | picked by hash | 30 | 29 | 0 | 1 |
+| yonk | others read | 38 | 37 | 0 | 1 |
+| weave | flagged by `yonk check` | 2 | 0 | 2 | 0 |
+| weave | picked by hash | 30 | 30 | 0 | 0 |
+| weave | others read | 51 | 50 | 1 | 0 |
+| mergiraf | flagged by `yonk check` | 6 | 1 | 5 | 0 |
+| mergiraf | picked by hash | 30 | 29 | 1 | 0 |
+| mergiraf | others read | 68 | 60 | 7 | 1 |
+
+False clean and unsure results, all tools:
+
+| Tool | Verdict | Repo and merge | File | Why |
+|---|---|---|---|---|
+| Yonk | unsure | airbytehq/airbyte `6e07803ba696` | `airbyte-cdk/bulk/core/load/changelog.md` | both rows kept, but both PRs took version 1.0.5, so the changelog lists it twice; a person would renumber one |
+| Yonk | unsure | mlflow/mlflow `20e6e109ed68` | `.github/workflows/docs.yml` | both sides added the workflow; nothing is lost and it is valid, but ours' docs job and theirs' check job run the same lint twice, which neither side wrote |
+| weave 0.7.1 | false clean | microsoft/vscode-pull-request-github `b635b2f1f14b` | `src/github/activityBarViewProvider.ts` | theirs deleted updateReviewers from the class, ours added a call to it in readyForReviewAndMergeCommand; the result keeps the call without the method (flagged by yonk check) |
+| weave 0.7.1 | false clean | microsoft/vscode-pull-request-github `b635b2f1f14b` | `src/github/pullRequestOverview.ts` | theirs deleted updateReviewers from the class, ours added a call to it in readyForReviewAndMergeCommand; the result keeps the call without the method (flagged by yonk check) |
+| weave 0.7.1 | false clean | vercel/next.js `2d316fa3f30e` | `test/production/app-dir/switchyard-go/next.config.ts` | theirs had removed compress: false, the result brings it back; the merge that landed does not have it |
+| Mergiraf 0.20.0 | false clean | airbytehq/airbyte `eb9daf2a7c2c` | `airbyte-integrations/connectors/source-granola/unit_tests/mock_server/test_notes.py` | theirs deleted _SLICE_BOUNDS and _notes_within, the tests ours added still use them: NameError when they run (flagged by yonk check) |
+| Mergiraf 0.20.0 | false clean | calcom/cal.com `31e5ad97e653` | `packages/features/bookings/repositories/BookingRepository.ts` | BookingUpdateData, BookingWhereInput and BookingWhereUniqueInput are declared twice: Duplicate identifier |
+| Mergiraf 0.20.0 | false clean | calcom/cal.com `3ac4342a75d6` | `packages/emails/billing-email-service.ts` | sendProrationInvoiceEmails and sendProrationReminderEmails are each declared twice: does not compile |
+| Mergiraf 0.20.0 | false clean | calcom/cal.com `e08aa861ba54` | `packages/emails/billing-email-service.ts` | sendProrationInvoiceEmails and sendProrationReminderEmails are each declared twice: does not compile |
+| Mergiraf 0.20.0 | unsure | langchain-ai/langgraph `10ddd37a4fa7` | `libs/langgraph/pyproject.toml` | keeps both bounds of langgraph-checkpoint as two entries on one line; pip intersects them, but neither side wrote it |
+| Mergiraf 0.20.0 | false clean | microsoft/typescript-go `544f4d48a76a` | `testdata/baselines/reference/compiler/declarationEmitConstObjectLiteralGenericMethod1.js` | the code is merged right, but 8 lines neither side touched change from LF to CRLF in a baseline that is compared byte for byte |
+| Mergiraf 0.20.0 | false clean | microsoft/vscode-pull-request-github `5569a802f3d5` | `src/github/activityBarViewProvider.ts` | imports PR_SETTINGS_NAMESPACE twice from settingKeys: Duplicate identifier, does not compile |
+| Mergiraf 0.20.0 | false clean | microsoft/vscode-pull-request-github `b635b2f1f14b` | `src/github/pullRequestOverview.ts` | theirs deleted updateReviewers from the class, ours added a call to it in readyForReviewAndMergeCommand; the result keeps the call without the method (flagged by yonk check) |
+| Mergiraf 0.20.0 | false clean | microsoft/vscode-pull-request-github `c00fd6ed48b8` | `src/github/activityBarViewProvider.ts` | imports PR_SETTINGS_NAMESPACE twice from settingKeys: Duplicate identifier, does not compile |
+| Mergiraf 0.20.0 | false clean | microsoft/vscode-pull-request-github `e1d55e345cbc` | `src/@types/vscode.proposed.chatParticipantAdditions.d.ts` | keeps the namespace both sides added twice: onDidChangeChatRequestTools is declared twice, a compile error |
+| Mergiraf 0.20.0 | false clean | supabase/supabase `33b1077624c4` | `apps/studio/components/interfaces/Organization/OrganizationCard.tsx` | imports PartnerIcon twice, from components/ and @/components/: Duplicate identifier, does not compile |
+| Mergiraf 0.20.0 | false clean | supabase/supabase `33b1077624c4` | `apps/studio/components/layouts/OrganizationLayout.tsx` | drops the ButtonTooltip import theirs added and keeps its use: Cannot find name, does not compile |
+| Mergiraf 0.20.0 | false clean | supabase/supabase `589b4ac16410` | `apps/studio/components/ui/AiAssistantDropdown.tsx` | extraDropdownItems is declared twice (Duplicate identifier), does not compile |
+| Mergiraf 0.20.0 | false clean | vercel/next.js `2d316fa3f30e` | `packages/next/src/server/lib/switchyard-route-table.ts` | patternOf is defined twice (flagged by yonk check); the merge that landed has it once |
+
+Why Yonk leaves files that weave or Mergiraf merges, and the follow-ups:
+[bench/AGENT_PRS.md](bench/AGENT_PRS.md).
+
+### Rebuild the table, or run it again
+
+The data is in `bench/runs/20261223T132600Z-agent-prs-pairs/` (corpus, per-repo
+`yonk bench` output, tool versions, hand checks, fixtures) and combined in
+`bench/runs/20261223T132600Z-agent-prs-pairs.json`. The test
+`bench/runs/test_agent_pairs_run.py` rebuilds the JSON and these tables from it.
+
+```bash
+D=bench/runs/20261223T132600Z-agent-prs-pairs
+python3 -I bench/aggregate.py combine $D/corpus.toml $D out.json out.md --tools git,yonk,weave,mergiraf
+python3 -I bench/runs/agent_pairs_replay.py report $D     # the split, hand-check and loss tables
+
+# The run itself, for each repo of the corpus (`owner/name` and `owner/name+pairs`):
+R=bench/runs/agent_pairs_replay.py; T="--yonk YONK --weave PATH/weave-driver --mergiraf PATH/mergiraf"
+python3 -I $R corpus --out CORPUS
+python3 -I $R prepare --config CORPUS --work WORK --only REPO
+bash bench/run.sh --config CORPUS --only REPO --filter blob:none --jobs 2 --why \
+  --tools git,yonk,weave,mergiraf $T --work WORK --out WORK/out.json --markdown WORK/out.md
+python3 -I $R extract --config CORPUS --work WORK --only REPO $T   # the files for the hand check
+```
+
+## 2026-12-23: the flask cli.py false clean candidate is harmless (bead yonk-h3wo)
+
+Question: is the `content` candidate flask `6a2f545bfd8e` `src/flask/cli.py`
+a real false clean merge? **No.** Git has one conflict in the file, the
+`CertParamType` class header, and that line is also the only difference
+between Yonk's result and the human merge commit:
+
+| Version | Header |
+|---|---|
+| base `1d497472` | `class CertParamType(click.ParamType):` |
+| ours `36e4a824` | `class CertParamType(click.ParamType[t.Any]):` |
+| theirs `30d1c5d6`, and the human merge | `class CertParamType(click.ParamType):  # type: ignore[type-arg]` |
+| Yonk | `class CertParamType(click.ParamType[t.Any]):  # type: ignore[type-arg]` |
+
+- **Yonk keeps both edits; nothing is lost or duplicated.** The file stays a
+  `content` candidate because it still differs from the human's.
+- **Caveat: `[t.Any]` needs a newer click than flask's minimum.** The merge
+  commit declares `click>=8.1.3`. On click 8.1.3 a class with this base raises
+  `TypeError: type 'ParamType' is not subscriptable`; on 8.4.2 it works
+  (Python 3.13). Ours has this problem before any merge, so Yonk carries it
+  over and does not create it. The human's choice of theirs avoids it.
+- **Correction to the 2026-12-14 yonk-rctc section below.** It says the human
+  kept only the first edit (`[t.Any]`) and that Yonk's result does not break
+  the code. The human kept theirs, the ignore comment, and the second claim
+  holds only with the click caveat above.
+- The fixture `tests/fixtures/py_flask_6a2f545_cli_header/` (yonk-50nk) pins
+  the merge. mypy was not run on either result.
+
+The known false clean count is unchanged: flask's 1 in the headline table is
+`daca74d93a0e` `tests/test_basic.py`, not this file. No bench rerun.
+
 ## 2026-12-21: luxon, what Duration.toISO still reaches (bead yonk-fmbe)
 
 For `781d962d5e`, verify still selected **53/58 test files as committed
@@ -1632,9 +1855,26 @@ from 2026: nestjs/swagger (`tsc -p tsconfig.build.json`, `npm ci
 nestjs/config (`tsc -p tsconfig.json`). One install is 100 to 300 MB, so
 they fit where nest's does not. nestjs/nest was not re-run: on this shared
 machine its clone, two installs and npm's cache passed a 1.5 GB disk budget
-after the second merge (nest's 4-case run above stands). The swagger run
-kept 2 installs cached, the others 1 (`keep` only changes cache hits).
+after the second merge (its 8-case run is in the yonk-fpnu section below).
+The swagger run kept 2 installs cached, the others 1 (`keep` only changes
+cache hits).
 
+Tokens: bytes/4. Cases: merges where git or Yonk left a conflict and the human merge builds green.
+
+| Repo | Cases | Median time to green, git / Yonk (s) | Total time, git / Yonk (s) | Median tokens, git / Yonk | Total tokens, git / Yonk | Tokens saved | Red first builds, git / Yonk | Caught breaks | Yonk breaks |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| all repos | 32 | 3.08 / 2.93 | 175.67 / 178.54 | 711.5 / 310.5 | 1,013,612 / 909,163 | 10.3% | 2 / 4 | 0 | 3 |
+| typeorm/typeorm | 8 | 12.01 / 11.96 | 98.08 / 98.94 | 289.5 / 0 | 5,211 / 1,730 | 66.8% | 0 / 0 | 0 | 0 |
+| nestjs/swagger | 8 | 4.69 / 5.62 | 45.01 / 48.39 | 2,871.5 / 2,529.5 | 108,922 / 105,398 | 3.2% | 1 / 3 | 0 | 2 |
+| nestjs/typeorm | 8 | 2.51 / 2 | 19.87 / 17.18 | 901 / 310.5 | 126,099 / 38,103 | 69.8% | 1 / 1 | 0 | 1 |
+| nestjs/config | 8 | 1.63 / 1.76 | 12.72 / 14.04 | 48,471 / 47,846.5 | 773,380 / 763,932 | 1.2% | 0 / 0 | 0 | 0 |
+
+- nestjs/typeorm: 2 merges skipped (dependency install failed 2).
+- nestjs/config: 3 merges skipped (dependency install failed 1, human merge builds red 2).
+- typeorm/typeorm: dependencies installed 6 times (59.03 s, not in time to green), reused from the cache 18 times.
+- nestjs/swagger: dependencies installed 8 times (54.15 s, not in time to green), reused from the cache 19 times, 1 install failed.
+- nestjs/typeorm: dependencies installed 10 times (154.68 s, not in time to green), reused from the cache 14 times, 4 installs failed.
+- nestjs/config: dependencies installed 12 times (85.05 s, not in time to green), reused from the cache 14 times, 1 install failed.
 
 - **3 Yonk breaks, none of them a wrong merge of the code that both sides
   changed, but one is a real semantic break git only caught by chance.**
@@ -1699,6 +1939,61 @@ Yonk break is gone. Yonk leaves only the lockfile conflicted, regenerates it
 against the merged package.json (`@types/node` `24.12.2`, 4.8 s), and its
 first `tsc` build is green; git conflicts on package.json and the lockfile
 and takes the human's. The 8-case table above was not re-run.
+
+### nestjs/nest at 8 cases, release build (bead yonk-fpnu)
+
+Release build at `beb2617` (main `9b7f172` plus this bead's bench fix), node
+22.24, npm 10.9, 4 CPUs, `bench/e2e/results-ts-nest.json`. At the end of the
+run the work directory held 1.8 GB (two cached installs) and npm's cache had
+grown by about 270 MB, so 3 GB of free disk is enough on top of the build.
+
+**The bench now honours a repo's own `-merge` lines.** It used to give Yonk's
+clone the attributes `yonk setup` writes in an empty repo, in
+`info/attributes`, which outranks nest's `package-lock.json -diff -merge`.
+Real `yonk setup` repeats such lines so they still win (bead yonk-9m6a), and
+each merge now gets the lines setup writes for its first parent's
+`.gitattributes`. The TypeScript tables above predate this.
+
+Tokens: bytes/4. Cases: merges where git or Yonk left a conflict and the human merge builds green.
+
+| Repo | Cases | Median time to green, git / Yonk (s) | Total time, git / Yonk (s) | Median tokens, git / Yonk | Total tokens, git / Yonk | Tokens saved | Red first builds, git / Yonk | Caught breaks | Yonk breaks |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| all repos | 8 | 4.94 / 4.96 | 44.6 / 54.09 | 15 / 15 | 126,998 / 142,952 | -12.6% | 1 / 1 | 0 | 0 |
+| nestjs/nest | 8 | 4.94 / 4.96 | 44.6 / 54.09 | 15 / 15 | 126,998 / 142,952 | -12.6% | 1 / 1 | 0 | 0 |
+
+- nestjs/nest: 2 merges skipped (dependency install failed 2).
+- nestjs/nest: dependencies installed 6 times (70.46 s, not in time to green), reused from the cache 20 times, 2 installs failed.
+
+- **No Yonk break, and no saving either: Yonk costs 12.6% more tokens.** The
+  break in the 4-case run (`8f2d169be5ff`) is gone: with `-merge` honoured,
+  Yonk leaves the lockfile conflicted as git does.
+- **6 of the 8 cases are only that lockfile**: 15 tokens (one `git checkout`
+  command) in both modes, so Yonk cannot save anything. On `edb003497da0`
+  both leave one hunk (155 tokens with git, 137 with Yonk).
+- **The totals are one merge, `5d1b19bca65c`** (master into v12.0.0): 126,753
+  tokens with git, 142,725 with Yonk. Yonk conflicts in 66 files against 68.
+  It merges 5 files git conflicts on, and conflicts on the 3 caught `sinon`
+  breaks git merges silently (bead yonk-slg.44). The extra cost is one file,
+  `packages/core/test/router/router-response-controller.spec.ts`: 39 hunks
+  and 28,007 tokens with Yonk, 3 hunks and 7,699 with git. At least some of
+  those hunks are changes only ours made: in `it('should call send()')`
+  theirs equals the base, yet Yonk leaves a conflict. Why is not diagnosed
+  here (filed as a follow-up). At git's cost for that file, Yonk's total
+  would be 122,644, 3.4% below git's.
+- **Yonk's extra time is that merge too**: 9.5 s to merge against git's
+  0.13 s. A replay counted 115 driver calls, about 85 ms each and 224 ms at
+  most, run one after another. On the other cases time to green is within
+  0.25 s.
+- **One red first build in both modes**, on `5d1b19bca65c`:
+  `packages/common/decorators/http/sse-signal.decorator.ts`, new on master,
+  imports `'../../interfaces'` without the `/index.js` that v12's `nodenext`
+  resolution needs. Only one side has the file, so neither mode conflicts.
+- Skipped: `e3337210c3a6` and `1aa730df95d5`, whose human merge's own
+  lockfile fails `npm ci`.
+
+Reproduce: `python3 -I bench/e2e/run.py --only nestjs/nest --cases 8
+--estimate-tokens --fresh --yonk target/release/yonk --out
+results-ts-nest.json` (about 4.5 minutes; exit code 1 would mean a Yonk break).
 
 ## 2026-12-14: cross-file links, no open false clean merge
 

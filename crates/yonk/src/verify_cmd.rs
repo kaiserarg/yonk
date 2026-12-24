@@ -1381,8 +1381,19 @@ fn cargo_test_target(rel: &str) -> String {
 
 /// The class a JUnit test file holds: fully qualified under a `java/` source
 /// root (`src/test/java/a/b/CTest.java` -> `a.b.CTest`), else its file stem.
+/// A standard `src/<set>/java/` root wins over any other `java/` directory,
+/// which may be a package segment (`com.java.util`).
 fn java_class(rel: &str) -> String {
     let stem = rel.strip_suffix(".java").unwrap_or(rel);
+    let segs: Vec<&str> = stem.split('/').collect();
+    let source_root = segs
+        .windows(3)
+        .rposition(|w| w[0] == "src" && w[2] == "java");
+    if let Some(class) = source_root.and_then(|i| segs.get(i + 3..)) {
+        if !class.is_empty() {
+            return class.join(".");
+        }
+    }
     let qualified = stem
         .rfind("/java/")
         .map(|i| &stem[i + "/java/".len()..])
@@ -1783,6 +1794,26 @@ mod tests {
     }
 
     #[test]
+    fn java_class_table() {
+        for (rel, want) in [
+            // Shrunk by `property::selected_tests_are_all_run`: was `ATest`.
+            ("src/test/java/java/ATest.java", "java.ATest"),
+            (
+                "src/test/java/com/java/util/FooTest.java",
+                "com.java.util.FooTest",
+            ),
+            ("java/src/test/java/a/B.java", "a.B"),
+            ("sub/src/integrationTest/java/a/B.java", "a.B"),
+            ("java/a/C.java", "a.C"),
+            ("x/java/a/C.java", "a.C"),
+            ("src/test/java.java", "java"),
+            ("x/D.java", "D"),
+        ] {
+            assert_eq!(java_class(rel), want, "{rel}");
+        }
+    }
+
+    #[test]
     fn commands_carry_their_test_ids_and_exactness() {
         let dir = std::env::temp_dir().join(format!("yonk-verify-ids-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2174,5 +2205,693 @@ mod tests {
         let items: Vec<String> = (0..5).map(|i| i.to_string()).collect();
         assert_eq!(preview(&items), "0, 1, 2 and 2 more");
         assert_eq!(preview(&items[..2]), "0, 1");
+    }
+}
+
+/// Property tests (bead `yonk-3idqj`): a selected test no command runs is a
+/// skipped test nobody hears about. Commands are built, never run.
+#[cfg(test)]
+mod property {
+    use std::cell::Cell;
+
+    use proptest::{
+        prelude::*,
+        sample::{select, Index},
+        strategy::ValueTree,
+        test_runner::{Config, RngSeed, TestCaseError, TestRunner},
+    };
+
+    use super::*;
+    use crate::test_support::TempDir;
+
+    type Check = Result<(), TestCaseError>;
+
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: env.cases.max(256),
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    /// Every file that marks a project root or picks its runner.
+    const MARKERS: [&str; 7] = [
+        "package.json",
+        "go.mod",
+        "Cargo.toml",
+        "pom.xml",
+        "build.gradle",
+        "build.gradle.kts",
+        "gradlew",
+    ];
+
+    /// Few names, so packages share some. Within a package, one file at most
+    /// holds each.
+    const FUNCS: [&str; 8] = [
+        "TestA", "TestB", "TestC", "Test_d", "ExampleE", "FuzzF", "TestÄ", "Test世",
+    ];
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum GoKind {
+        Plain,
+        TestMain,
+        Suite,
+        Broken,
+        /// Selected, but not on disk.
+        Missing,
+    }
+
+    #[derive(Clone, Debug)]
+    struct GoFile {
+        kind: GoKind,
+        selected: bool,
+        funcs: Vec<&'static str>,
+    }
+
+    impl GoFile {
+        fn source(&self) -> String {
+            // Neither of these runs under `go test -run`.
+            let mut s = String::from(
+                "package p\n\nimport \"testing\"\n\nfunc Testify() {}\nfunc BenchmarkZ(b *testing.B) {}\n",
+            );
+            for f in &self.funcs {
+                let params = match &f[..1] {
+                    "E" => "",
+                    "F" => "f *testing.F",
+                    _ => "t *testing.T",
+                };
+                s.push_str(&format!("func {f}({params}) {{}}\n"));
+            }
+            s.push_str(match self.kind {
+                GoKind::Plain | GoKind::Missing => "",
+                GoKind::TestMain => "func TestMain(m *testing.M) {}\n",
+                GoKind::Suite => "func (s *S) TestSuite() {}\n",
+                GoKind::Broken => "func TestBroken(t *testing.T) {\n",
+            });
+            s
+        }
+    }
+
+    /// A directory: its markers, and its Go test files if it is a package.
+    #[derive(Clone, Debug)]
+    struct Dir {
+        path: String,
+        markers: Vec<&'static str>,
+        go: Vec<GoFile>,
+    }
+
+    /// A test file of any framework but Go, at `dir`/`rest`.
+    #[derive(Clone, Debug)]
+    struct Test {
+        framework: Framework,
+        dir: String,
+        rest: String,
+        /// JUnit: the class. Cargo: the integration test target, if `dir` is
+        /// the crate root (`None` for a file only a whole run reaches).
+        name: Option<String>,
+        /// JUnit: a package segment is `java`.
+        java_segment: bool,
+    }
+
+    #[derive(Clone, Debug)]
+    struct Case {
+        dirs: Vec<Dir>,
+        tests: Vec<Test>,
+    }
+
+    fn join(dir: &str, rest: &str) -> String {
+        if dir.is_empty() {
+            rest.to_string()
+        } else {
+            format!("{dir}/{rest}")
+        }
+    }
+
+    /// `path` relative to `dir`, which holds it.
+    fn relative<'a>(dir: &str, path: &'a str) -> &'a str {
+        if dir.is_empty() {
+            path
+        } else {
+            &path[dir.len() + 1..]
+        }
+    }
+
+    impl Case {
+        /// The deepest directory at or above `dir` holding one of `markers`.
+        fn root_of(&self, dir: &str, markers: &[&str]) -> &str {
+            let roots = self.roots(dir, markers);
+            roots.into_iter().max_by_key(|d| d.len()).unwrap_or("")
+        }
+
+        /// Every directory at or above `dir` holding one of `markers`.
+        fn roots(&self, dir: &str, markers: &[&str]) -> Vec<&str> {
+            self.dirs
+                .iter()
+                .filter(|d| markers.iter().any(|m| d.markers.contains(m)))
+                .map(|d| d.path.as_str())
+                .filter(|d| d.is_empty() || *d == dir || dir.starts_with(&format!("{d}/")))
+                .collect()
+        }
+
+        fn has(&self, dir: &str, marker: &str) -> bool {
+            self.dirs
+                .iter()
+                .any(|d| d.path == dir && d.markers.contains(&marker))
+        }
+
+        fn write(&self, root: &Path) {
+            for d in &self.dirs {
+                let dir = root.join(&d.path);
+                std::fs::create_dir_all(&dir).unwrap();
+                for m in &d.markers {
+                    std::fs::write(dir.join(m), "").unwrap();
+                }
+                for (i, f) in d.go.iter().enumerate() {
+                    if f.kind != GoKind::Missing {
+                        std::fs::write(dir.join(format!("f{i}_test.go")), f.source()).unwrap();
+                    }
+                }
+            }
+        }
+
+        fn plan(&self, mode: Mode) -> Plan {
+            let mut tests: Vec<TestFile> = self
+                .tests
+                .iter()
+                .map(|t| TestFile {
+                    path: join(&t.dir, &t.rest),
+                    framework: t.framework,
+                })
+                .collect();
+            for d in &self.dirs {
+                for (i, _) in d.go.iter().enumerate().filter(|(_, f)| f.selected) {
+                    tests.push(TestFile {
+                        path: join(&d.path, &format!("f{i}_test.go")),
+                        framework: Framework::GoTest,
+                    });
+                }
+            }
+            plan_of(mode, tests)
+        }
+
+        /// The packages with a selected file: module, package item, test id.
+        fn go_packages(&self) -> impl Iterator<Item = (&Dir, &str, String, String)> {
+            self.dirs
+                .iter()
+                .filter(|d| d.go.iter().any(|f| f.selected))
+                .map(|d| {
+                    let module = self.root_of(&d.path, &["go.mod"]);
+                    let item = if d.path == module {
+                        ".".to_string()
+                    } else {
+                        format!("./{}", relative(module, &d.path))
+                    };
+                    let id = if module.is_empty() {
+                        item.clone()
+                    } else {
+                        format!("{module}:{item}")
+                    };
+                    (d, module, item, id)
+                })
+        }
+    }
+
+    fn plan_of(mode: Mode, tests: Vec<TestFile>) -> Plan {
+        Plan {
+            base: "abc".into(),
+            mode,
+            reason: None,
+            changed: Vec::new(),
+            unmapped: Vec::new(),
+            total_tests: tests.len(),
+            tests,
+        }
+    }
+
+    fn text(alphabet: &'static str, max: usize) -> impl Strategy<Value = String> {
+        let chars: Vec<char> = alphabet.chars().collect();
+        prop::collection::vec(select(chars), 1..=max).prop_map(String::from_iter)
+    }
+
+    /// One directory name. The `x` keeps it from being `.`, `..`, `tests` or
+    /// `java`, which mean something to the code under test.
+    fn component() -> impl Strategy<Value = String> {
+        let fixed = select(vec!["a", "b", "web app", "c++(1)", "é世"]);
+        prop_oneof![fixed.prop_map(String::from), text("ab .+()[]{}^$é世", 4),]
+            .prop_map(|s| s + "x")
+    }
+
+    fn go_files() -> impl Strategy<Value = Vec<GoFile>> {
+        let kind = prop_oneof![
+            24 => Just(GoKind::Plain),
+            1 => Just(GoKind::TestMain),
+            1 => Just(GoKind::Suite),
+            1 => Just(GoKind::Broken),
+            1 => Just(GoKind::Missing),
+        ];
+        let count = prop_oneof![1 => Just(1usize), 4 => Just(2), 2 => Just(3)];
+        let files =
+            count.prop_flat_map(move |n| prop::collection::vec((kind.clone(), any::<bool>()), n));
+        // Which file holds each name; past the last file, none does.
+        let owners = prop::collection::vec(0usize..9, FUNCS.len());
+        (files, owners).prop_map(|(files, owners)| {
+            let funcs = |i| {
+                let owned = FUNCS.iter().zip(&owners).filter(move |(_, o)| **o == i);
+                owned.map(|(f, _)| *f).collect()
+            };
+            files
+                .iter()
+                .enumerate()
+                .map(|(i, &(kind, selected))| GoFile {
+                    kind,
+                    selected: selected || kind == GoKind::Missing,
+                    funcs: funcs(i),
+                })
+                .collect()
+        })
+    }
+
+    /// Up to eight directories, up to three deep, plus the root.
+    fn dirs() -> impl Strategy<Value = Vec<Dir>> {
+        // Few modules, so packages share one and can join a `-run` group.
+        let markers: Vec<_> = MARKERS
+            .iter()
+            .map(|m| prop::bool::weighted(if *m == "go.mod" { 0.1 } else { 0.3 }))
+            .collect();
+        let go = prop_oneof![1 => Just(Vec::new()), 3 => go_files()];
+        let dir = (any::<Index>(), component(), markers, go);
+        prop::collection::vec(dir, 4..=9).prop_map(|specs| {
+            let mut out: Vec<Dir> = Vec::new();
+            for (parent, name, markers, go) in specs {
+                let path = if out.is_empty() {
+                    String::new()
+                } else {
+                    let parent = &out[parent.index(out.len())].path;
+                    let deep = parent.matches('/').count() >= 2;
+                    join(if deep { "" } else { parent }, &name)
+                };
+                if out.iter().all(|d| d.path != path) {
+                    let present = MARKERS.iter().zip(markers).filter(|(_, on)| *on);
+                    out.push(Dir {
+                        path,
+                        markers: present.map(|(m, _)| *m).collect(),
+                        go,
+                    });
+                }
+            }
+            out
+        })
+    }
+
+    /// A test file's place below its directory: `Test` with no `dir` yet.
+    fn test_file() -> impl Strategy<Value = Test> {
+        let test = |framework, rest, name| Test {
+            framework,
+            dir: String::new(),
+            rest,
+            name,
+            java_segment: false,
+        };
+        let stem = || text("ab .+()[]{}^$é世*?|\\", 5);
+        let js = (stem(), any::<bool>()).prop_map(move |(s, jest)| {
+            let framework = if jest {
+                Framework::Jest
+            } else {
+                Framework::Vitest
+            };
+            test(framework, format!("{s}.test.ts"), None)
+        });
+        let py = stem().prop_map(move |s| test(Framework::Pytest, format!("test_{s}.py"), None));
+        let ident = select(vec!["api", "big_one", "main", "é"]);
+        let cargo = (ident, 0..4).prop_map(move |(n, layout)| {
+            let (rest, target) = match layout {
+                0 => (format!("tests/{n}.rs"), true),
+                1 => (format!("tests/{n}/main.rs"), true),
+                2 => (format!("tests/{n}/helper.rs"), false),
+                _ => (format!("src/{n}.rs"), false),
+            };
+            test(Framework::CargoTest, rest, target.then(|| n.to_string()))
+        });
+        let package = prop::collection::vec(select(vec!["a", "java", "util", "é"]), 0..4);
+        let source_set = prop::option::weighted(0.8, select(vec!["test", "integrationTest"]));
+        let class = select(vec!["ATest", "B$InnerTest", "ÉTest"]);
+        let junit = (source_set, package, class).prop_map(move |(set, package, class)| {
+            let Some(set) = set else {
+                // No source root: only the class name is known.
+                return test(
+                    Framework::JUnit,
+                    format!("{class}.java"),
+                    Some(class.into()),
+                );
+            };
+            let java_segment = package.contains(&"java");
+            let mut parts = package;
+            parts.push(class);
+            let rest = format!("src/{set}/java/{}.java", parts.join("/"));
+            Test {
+                java_segment,
+                ..test(Framework::JUnit, rest, Some(parts.join(".")))
+            }
+        });
+        prop_oneof![2 => js, 1 => py, 1 => cargo, 1 => junit]
+    }
+
+    fn case() -> impl Strategy<Value = Case> {
+        let tests = prop::collection::vec((any::<Index>(), test_file()), 0..=8);
+        (dirs(), tests).prop_map(|(dirs, tests)| {
+            let tests = tests
+                .into_iter()
+                .map(|(i, t)| Test {
+                    dir: i.get(&dirs).path.clone(),
+                    ..t
+                })
+                .collect();
+            Case { dirs, tests }
+        })
+    }
+
+    /// The literal a regexp matches, or `None` if it could match anything
+    /// else (or Go would split it at a `/`).
+    fn literal(pattern: &str) -> Option<String> {
+        let mut out = String::new();
+        let mut chars = pattern.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => out.push(chars.next().filter(char::is_ascii_punctuation)?),
+                c if r".+*?()|[]{}^$/".contains(c) => return None,
+                c => out.push(c),
+            }
+        }
+        Some(out)
+    }
+
+    /// The names `^(a|b)$` matches, or `None` for any other pattern.
+    fn run_names(pattern: &str) -> Option<BTreeSet<String>> {
+        let inner = pattern.strip_prefix("^(")?.strip_suffix(")$")?;
+        // No name in a case holds a `|`, so an escaped one ends in a lone
+        // `\`, which `literal` refuses.
+        inner.split('|').map(literal).collect()
+    }
+
+    /// The runner and un-narrowed arguments for `framework` in `dir`.
+    fn suite(
+        case: &Case,
+        framework: Framework,
+        dir: &str,
+    ) -> (&'static str, &'static [&'static str]) {
+        match framework {
+            Framework::Vitest => ("npx", &["--no-install", "vitest", "run"]),
+            Framework::Jest => ("npx", &["--no-install", "jest"]),
+            Framework::Pytest => ("pytest", &[]),
+            Framework::GoTest => ("go", &["test"]),
+            Framework::CargoTest => ("cargo", &["test"]),
+            Framework::JUnit if case.has(dir, "pom.xml") => ("mvn", &["test"]),
+            Framework::JUnit if case.has(dir, "gradlew") => ("./gradlew", &["test"]),
+            Framework::JUnit => ("gradle", &["test"]),
+        }
+    }
+
+    fn root_markers(framework: Framework) -> &'static [&'static str] {
+        match framework {
+            Framework::Vitest | Framework::Jest => &["package.json"],
+            Framework::Pytest => &[],
+            Framework::GoTest => &["go.mod"],
+            Framework::CargoTest => &["Cargo.toml"],
+            Framework::JUnit => &["pom.xml", "build.gradle", "build.gradle.kts"],
+        }
+    }
+
+    /// The one command that runs `framework` in `dir`, and its arguments
+    /// after the un-narrowed ones.
+    fn command_for<'a>(
+        case: &Case,
+        cmds: &'a [RunCmd],
+        framework: Framework,
+        dir: &str,
+    ) -> Result<(&'a RunCmd, &'a [String]), TestCaseError> {
+        let (program, args) = suite(case, framework, dir);
+        let found: Vec<_> = cmds
+            .iter()
+            .filter(|c| c.dir == dir && c.program == program)
+            .filter_map(|c| {
+                let head = c.args.get(..args.len())?;
+                (head == args).then(|| (c, &c.args[args.len()..]))
+            })
+            .collect();
+        prop_assert_eq!(found.len(), 1, "{:?} in {:?}: {:?}", framework, dir, cmds);
+        Ok(found[0])
+    }
+
+    /// Every selected test outside Go is an argument of its command.
+    fn check_selected(case: &Case, cmds: &[RunCmd]) -> Check {
+        for t in &case.tests {
+            let dir = case.root_of(&t.dir, root_markers(t.framework));
+            let (cmd, rest) = command_for(case, cmds, t.framework, dir)?;
+            let path = join(&t.dir, &t.rest);
+            let rel = relative(dir, &path);
+            let flagged = |flag: &str, name: &str| rest.chunks(2).any(|pair| pair == [flag, name]);
+            let runs = match (t.framework, &t.name) {
+                (Framework::Jest, _) => {
+                    rest[0] == "--runTestsByPath" && rest[1..].iter().any(|a| a == rel)
+                }
+                (Framework::CargoTest, Some(name)) if dir == t.dir => {
+                    rest.is_empty() || flagged("--test", name)
+                }
+                (Framework::CargoTest, _) => rest.is_empty(),
+                (Framework::JUnit, Some(class)) if cmd.program == "mvn" => rest[0]
+                    .strip_prefix("-Dtest=")
+                    .is_some_and(|list| list.split(',').any(|c| c == class)),
+                (Framework::JUnit, Some(class)) => flagged("--tests", class),
+                _ => rest.iter().any(|a| a == rel),
+            };
+            prop_assert!(runs, "{:?} is not run by {:?}", t, cmd);
+            prop_assert!(cmd.tests.contains(&path), "{:?} lacks {:?}", cmd, path);
+        }
+        Ok(())
+    }
+
+    /// The names a package's `-run` must match and all its names, or `None`
+    /// if it must run whole.
+    fn go_wanted(files: &[GoFile]) -> Option<(BTreeSet<String>, BTreeSet<String>)> {
+        let whole = files.iter().all(|f| f.selected)
+            || files.iter().any(|f| match f.kind {
+                GoKind::Plain => false,
+                GoKind::Suite => f.selected,
+                GoKind::TestMain | GoKind::Broken | GoKind::Missing => true,
+            });
+        let names = |selected: bool| -> BTreeSet<String> {
+            let files = files.iter().filter(|f| f.selected || !selected);
+            files
+                .flat_map(|f| f.funcs.iter().map(|n| n.to_string()))
+                .collect()
+        };
+        (!whole && !names(true).is_empty()).then(|| (names(true), names(false)))
+    }
+
+    /// Each selected Go package is in one command, whose `-run` matches the
+    /// package's selected functions and no other of its functions.
+    fn check_go(case: &Case, cmds: &[RunCmd]) -> Check {
+        // Per command: the names, and the history ids, its packages selected.
+        let mut wanted = vec![(BTreeSet::new(), BTreeSet::new()); cmds.len()];
+        for (d, module, item, id) in case.go_packages() {
+            let runs_it = |c: &RunCmd| {
+                let mut items = c.args.iter().skip(1).take_while(|a| *a != "-run");
+                c.program == "go" && c.dir == module && items.any(|a| *a == item)
+            };
+            let found: Vec<usize> = (0..cmds.len()).filter(|&i| runs_it(&cmds[i])).collect();
+            prop_assert_eq!(found.len(), 1, "{} in {:?}: {:?}", item, module, cmds);
+            let cmd = &cmds[found[0]];
+            prop_assert_eq!(&cmd.args[0], "test");
+            prop_assert!(cmd.tests.contains(&id), "{:?} lacks {}", cmd, id);
+            let run = cmd.args.iter().position(|a| a == "-run");
+            let Some((selected, all)) = go_wanted(&d.go) else {
+                prop_assert_eq!(run, None, "{} must run whole: {:?}", item, cmd);
+                continue;
+            };
+            prop_assert_eq!(run, Some(cmd.args.len() - 2), "{:?}", cmd);
+            let names = run_names(&cmd.args[cmd.args.len() - 1]);
+            prop_assert!(names.is_some(), "not a list of names: {:?}", cmd);
+            let ran: BTreeSet<String> = names.unwrap().intersection(&all).cloned().collect();
+            prop_assert_eq!(&ran, &selected, "{} in {:?}", item, cmd);
+            wanted[found[0]]
+                .1
+                .extend(selected.iter().map(|f| format!("{id}#{f}")));
+            wanted[found[0]].0.extend(selected);
+        }
+        for (cmd, (names, history)) in cmds.iter().zip(wanted) {
+            if cmd.args.iter().any(|a| a == "-run") {
+                prop_assert_eq!(run_names(&cmd.args[cmd.args.len() - 1]), Some(names));
+                prop_assert_eq!(BTreeSet::from_iter(cmd.history_ids()), history);
+            }
+        }
+        Ok(())
+    }
+
+    /// Full mode runs the whole suite wherever a test lives.
+    fn check_full(case: &Case, cmds: &[RunCmd]) -> Check {
+        let mut frameworks = BTreeSet::new();
+        for t in &case.tests {
+            let dir = case.root_of(&t.dir, root_markers(t.framework));
+            let (cmd, rest) = command_for(case, cmds, t.framework, dir)?;
+            prop_assert!(rest.is_empty(), "narrowed: {:?}", cmd);
+            prop_assert!(cmd.tests.contains(&join(&t.dir, &t.rest)), "{:?}", cmd);
+            frameworks.insert(t.framework);
+        }
+        for (_, module, _, id) in case.go_packages() {
+            let (cmd, rest) = command_for(case, cmds, Framework::GoTest, module)?;
+            prop_assert_eq!(rest, ["./..."]);
+            prop_assert!(cmd.tests.contains(&id), "{:?} lacks {}", cmd, id);
+            frameworks.insert(Framework::GoTest);
+        }
+        prop_assert!(cmds.len() >= frameworks.len());
+        Ok(())
+    }
+
+    /// The batches cover every command once, in order; only `go` commands of
+    /// one directory share a batch, and neighbours that can share one do.
+    fn check_batches(cmds: &[RunCmd]) -> Check {
+        let batches = parallel_batches(cmds);
+        let mut next = 0;
+        for b in &batches {
+            prop_assert_eq!(b.start, next);
+            prop_assert!(b.end > b.start);
+            next = b.end;
+        }
+        prop_assert_eq!(next, cmds.len());
+        for i in 1..cmds.len() {
+            let together = batches
+                .iter()
+                .any(|b| b.contains(&(i - 1)) && b.contains(&i));
+            let go = |c: &RunCmd| c.program == "go";
+            let may = go(&cmds[i - 1]) && go(&cmds[i]) && cmds[i - 1].dir == cmds[i].dir;
+            prop_assert_eq!(together, may, "commands {} and {}", i - 1, i);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn selected_tests_are_all_run() {
+        const SEEN: [&str; 13] = [
+            "vitest",
+            "jest",
+            "pytest",
+            "go",
+            "cargo",
+            "junit",
+            "a -run command",
+            "a -run command joining different selections",
+            "a whole-package go command",
+            "a root nested in another",
+            "a package segment named java",
+            "a batch of several commands",
+            "a cargo integration test run alone",
+        ];
+        let seen: [Cell<u32>; SEEN.len()] = Default::default();
+        let config = config();
+        let least = config.cases / 20;
+        let result = TestRunner::new(config).run(&case(), |case| {
+            let root = TempDir::new("verify-prop");
+            case.write(&root);
+            let plan = case.plan(Mode::Selected);
+            let cmds = commands(&root, &plan);
+            check_selected(&case, &cmds)?;
+            check_go(&case, &cmds)?;
+            check_batches(&cmds)?;
+            check_full(&case, &commands(&root, &case.plan(Mode::Full)))?;
+
+            let uses = |f| plan.tests.iter().any(|t| t.framework == f);
+            let is_run = |c: &RunCmd| c.args.iter().any(|a| a == "-run");
+            let nested = |dir, f| case.roots(dir, root_markers(f)).len() > 1;
+            let hits = [
+                uses(Framework::Vitest),
+                uses(Framework::Jest),
+                uses(Framework::Pytest),
+                uses(Framework::GoTest),
+                uses(Framework::CargoTest),
+                uses(Framework::JUnit),
+                cmds.iter().any(is_run),
+                cmds.iter().any(|c| !c.run_ids.is_empty()),
+                cmds.iter().any(|c| c.program == "go" && !is_run(c)),
+                case.tests.iter().any(|t| nested(&t.dir, t.framework)),
+                case.tests.iter().any(|t| t.java_segment),
+                parallel_batches(&cmds).iter().any(|b| b.len() > 1),
+                cmds.iter().any(|c| c.args.iter().any(|a| a == "--test")),
+            ];
+            for (n, hit) in seen.iter().zip(hits) {
+                n.set(n.get() + u32::from(hit));
+            }
+            Ok(())
+        });
+        if let Err(e) = result {
+            panic!("{e}");
+        }
+        for (what, n) in SEEN.iter().zip(&seen) {
+            assert!(n.get() >= least, "{what}: only {} cases", n.get());
+        }
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        #[test]
+        fn empty_selection_runs_nothing(dirs in dirs()) {
+            let root = TempDir::new("verify-prop-empty");
+            Case { dirs, tests: Vec::new() }.write(&root);
+            for mode in [Mode::Selected, Mode::Full, Mode::None] {
+                prop_assert_eq!(commands(&root, &plan_of(mode, Vec::new())), []);
+            }
+        }
+
+        #[test]
+        fn regex_quote_matches_only_its_name(
+            names in prop::collection::vec(text("ab\\.+*?()|[]{}^$/ é世", 4), 2..=8),
+        ) {
+            for a in &names {
+                let quoted = regex_quote(a);
+                let matched = literal(&quoted);
+                for b in &names {
+                    prop_assert_eq!(matched.as_ref() == Some(b), a == b, "{} on {}", quoted, b);
+                }
+            }
+            // A real regexp parser agrees: the pattern generates only the name.
+            let strategy = prop::string::string_regex(&regex_quote(&names[0]));
+            prop_assert!(strategy.is_ok(), "{:?}", strategy.err());
+            let strategy = strategy.unwrap();
+            let mut runner = TestRunner::deterministic();
+            for _ in 0..4 {
+                let sample = strategy.new_tree(&mut runner).unwrap().current();
+                prop_assert_eq!(&sample, &names[0]);
+            }
+        }
+
+        #[test]
+        fn parallel_batches_partition_commands(
+            cmds in prop::collection::vec(
+                (
+                    prop_oneof![2 => Just("go"), 1 => Just("npx"), 1 => Just("pytest")],
+                    select(vec!["", "a", "b"]),
+                ),
+                0..10,
+            ),
+        ) {
+            let cmds: Vec<RunCmd> = cmds
+                .into_iter()
+                .map(|(program, dir)| RunCmd {
+                    dir: dir.into(),
+                    program: program.into(),
+                    args: Vec::new(),
+                    tests: Vec::new(),
+                    exact: true,
+                    funcs: Vec::new(),
+                    run_ids: Vec::new(),
+                })
+                .collect();
+            check_batches(&cmds)?;
+        }
     }
 }

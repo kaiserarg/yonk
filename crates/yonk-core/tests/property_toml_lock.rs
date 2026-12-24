@@ -224,6 +224,46 @@ fn merge(f: Flavor, b: &str, o: &str, t: &str) -> Structured {
     structured::merge(Format::TomlLock(f), b, o, t)
 }
 
+/// Dependency names of [`render_deps`]' package `p`, with the number that
+/// stands for each one's version, marker or range.
+type Pins = BTreeMap<&'static str, u8>;
+
+/// A lock with a package `p` that has `deps` and an untouched `e`. Every
+/// dependency has the blocks it needs.
+fn render_deps(f: Flavor, deps: &Pins) -> String {
+    let block = |name: &str, v: u8| {
+        match f {
+        Cargo => format!("[[package]]\nname = \"{name}\"\nversion = \"{v}.0.0\"\nsource = \"{REGISTRY}\"\n"),
+        Uv => format!("[[package]]\nname = \"{name}\"\nversion = \"{v}.0.0\"\nsource = {{ registry = \"https://pypi.org/simple\" }}\n"),
+        Poetry => format!("[[package]]\nname = \"{name}\"\nversion = \"{v}.0.0\"\noptional = false\n"),
+    }
+    };
+    // A bare uv name must match exactly one block.
+    let versions = if f == Cargo { 1..=3 } else { 1..=1 };
+    let mut blocks: Vec<String> = NAMES
+        .iter()
+        .flat_map(|n| versions.clone().map(move |v| (n, v)))
+        .map(|(n, v)| block(n, v))
+        .collect();
+    let mut all = deps.clone();
+    all.insert("e", 1);
+    let items: String = all
+        .iter()
+        .map(|(n, v)| match f {
+            Cargo => format!(" \"{n} {v}.0.0\",\n"),
+            Uv => format!("    {{ name = \"{n}\", marker = \"m{v}\" }},\n"),
+            Poetry => format!("{n} = \">={v}\"\n"),
+        })
+        .collect();
+    let p = block("p", 1);
+    blocks.push(if f == Poetry {
+        format!("{p}\n[package.dependencies]\n{items}")
+    } else {
+        format!("{p}dependencies = [\n{items}]\n")
+    });
+    format!("version = 4\n\n{}", blocks.join("\n"))
+}
+
 fn config() -> Config {
     let env = Config::default();
     Config {
@@ -307,6 +347,45 @@ proptest! {
             (Structured::Clean(x), Structured::Clean(y)) => prop_assert_eq!((&x, &y), (&t, &t)),
             (Structured::Conflict(_), Structured::Conflict(_)) => (),
             results => prop_assert!(false, "{results:?}"),
+        }
+    }
+
+    /// Two different changes to one dependency conflict; changes to two
+    /// different ones merge (not in poetry, whose dependencies are plain
+    /// lines).
+    #[test]
+    fn divergent_dependency(
+        f in flavor(),
+        extra in prop::sample::subsequence(NAMES[..4].to_vec(), 0..=4),
+        pair in prop::sample::subsequence(NAMES[..4].to_vec(), 2).prop_shuffle(),
+        // `None` removes the dependency.
+        x_to in prop::option::of(2u8..=3),
+        y_to in prop::option::of(2u8..=3),
+    ) {
+        let (x, y) = (pair[0], pair[1]);
+        let base: Pins = extra.into_iter().chain([x, y]).map(|n| (n, 1)).collect();
+        let with = |changes: &[(&'static str, Option<u8>)]| {
+            let mut deps = base.clone();
+            for &(n, v) in changes {
+                match v {
+                    Some(v) => deps.insert(n, v),
+                    None => deps.remove(n),
+                };
+            }
+            render_deps(f, &deps)
+        };
+        let b = with(&[]);
+        for (l, r) in [(None, Some(2)), (Some(2), Some(3))] {
+            let (o, t) = (with(&[(x, l)]), with(&[(x, r)]));
+            for got in [merge(f, &b, &o, &t), merge(f, &b, &t, &o)] {
+                prop_assert!(matches!(got, Structured::Conflict(_)), "{got:?}");
+            }
+        }
+        if f != Poetry {
+            let (o, t) = (with(&[(x, x_to)]), with(&[(y, y_to)]));
+            let want = Structured::Clean(with(&[(x, x_to), (y, y_to)]));
+            prop_assert_eq!(&merge(f, &b, &o, &t), &want);
+            prop_assert_eq!(&merge(f, &b, &t, &o), &want, "swapped sides");
         }
     }
 

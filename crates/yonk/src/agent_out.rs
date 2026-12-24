@@ -428,46 +428,45 @@ pub fn args_key(argv: &[OsString]) -> u32 {
 }
 
 /// `text` without ANSI escape sequences (CSI `ESC [ ... final`, OSC
-/// `ESC ] ... BEL|ESC \`, `ESC ( B`-style and two-byte escapes).
+/// `ESC ] ... BEL|ESC \`, `ESC ( B`-style and two-byte escapes). A code never
+/// spans a newline, and a malformed or cut one never takes the text after it:
+/// a dropped line is something an agent never learns it missed.
 pub fn strip_ansi(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c != '\x1b' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('[') => {
-                for c in chars.by_ref() {
-                    if ('\x40'..='\x7e').contains(&c) {
-                        break;
-                    }
-                }
-            }
-            Some(']') => {
-                while let Some(c) = chars.next() {
-                    if c == '\x07' {
-                        break;
-                    }
-                    if c == '\x1b' && chars.peek() == Some(&'\\') {
-                        chars.next();
-                        break;
-                    }
-                }
-            }
-            // nF escapes (`ESC ( B`): intermediates, then one final byte.
-            Some(' '..='/') => {
-                for c in chars.by_ref() {
-                    if !(' '..='/').contains(&c) {
-                        break;
-                    }
-                }
-            }
-            _ => {}
-        }
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('\x1b') {
+        out.push_str(before);
+        rest = &after[escape_len(after.as_bytes())..];
     }
+    out.push_str(rest);
     out
+}
+
+/// How many of the bytes after an ESC belong to its code. All of them are
+/// ASCII, or an OSC payload up to its ASCII terminator, so the end is always
+/// a character boundary.
+fn escape_len(b: &[u8]) -> usize {
+    // `skip` bytes, those that `inside` accepts, then one byte in `last`.
+    let run = |skip: usize, inside: fn(&u8) -> bool, last: std::ops::RangeInclusive<u8>| {
+        let n = skip + b.iter().skip(skip).take_while(|c| inside(c)).count();
+        n + usize::from(b.get(n).is_some_and(|c| last.contains(c)))
+    };
+    match b.first() {
+        Some(b'[') => run(1, |c| matches!(c, 0x20..=0x3f), 0x40..=0x7e),
+        Some(b']') => {
+            let end = b.iter().position(|c| matches!(c, b'\n' | 0x07 | 0x1b));
+            match end.map(|n| (n, b[n], b.get(n + 1))) {
+                Some((n, 0x07, _)) => n + 1,
+                Some((n, 0x1b, Some(b'\\'))) => n + 2,
+                // Unterminated: drop the introducer, keep the payload as text.
+                _ => 1,
+            }
+        }
+        // nF escapes (`ESC ( B`): intermediates, then one final byte.
+        Some(0x20..=0x2f) => run(0, |c| matches!(c, 0x20..=0x2f), 0x30..=0x7e),
+        Some(0x30..=0x7e) => 1,
+        _ => 0,
+    }
 }
 
 #[cfg(test)]
@@ -711,6 +710,358 @@ mod tests {
         ];
         for (input, want) in cases {
             assert_eq!(strip_ansi(input), want, "{input:?}");
+        }
+    }
+
+    /// A malformed code never takes the text or the lines after it.
+    #[test]
+    fn strip_ansi_keeps_text_after_a_malformed_code() {
+        let cases = [
+            ("\x1b]0;t\nb\nc\n", "0;t\nb\nc\n"),
+            ("\x1b]0;t\x1b[31mred", "0;tred"),
+            ("\x1b]0;t", "0;t"),
+            ("\x1b[31\nb\n", "\nb\n"),
+            ("\x1b[31\r\nb\n", "\r\nb\n"),
+            ("\x1b[31é", "é"),
+            ("\x1b[31\x1b[0mx", "x"),
+            ("\x1b\n", "\n"),
+            ("\x1b(\n", "\n"),
+            ("\x1b(é", "é"),
+            ("\x1bé", "é"),
+            ("\x1b\x1b[31mx", "x"),
+            ("a\x1b", "a"),
+            ("a\x1b[", "a"),
+            ("a\x1b(", "a"),
+        ];
+        for (input, want) in cases {
+            assert_eq!(strip_ansi(input), want, "{input:?}");
+        }
+    }
+}
+
+/// Property test (bead yonk-6n4d2): paged output loses no line and cuts no
+/// character, whatever the text and the budget.
+#[cfg(test)]
+mod property {
+    use super::*;
+    use proptest::{
+        prelude::*,
+        sample::{select, Index},
+        test_runner::{Config, RngSeed, TestCaseError, TestRunner},
+    };
+    use std::cell::Cell;
+
+    /// At least 256 cases; a larger `PROPTEST_CASES` raises it.
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: env.cases.max(256),
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    // ---- generators ----
+
+    /// A piece of a line without ESC or newline; some look like the rest of a
+    /// code. None spells the `... truncated` trailer: a last line that
+    /// imitates it is ambiguous to any reader.
+    fn piece() -> impl Strategy<Value = String> {
+        let short = || {
+            select(
+                &[
+                    "", "a", "fn x()", "é", "日本", "🦀", "e\u{301}", "\t", "\r", "[31m", "]0;",
+                ][..],
+            )
+        };
+        prop_oneof![
+            30 => short().prop_map(str::to_string),
+            1 => short().prop_map(|s| s.repeat(4096 / s.len().max(1))),
+        ]
+    }
+
+    /// A complete ANSI code.
+    fn code() -> impl Strategy<Value = &'static str> {
+        prop_oneof![
+            3 => select(&["\x1b[0m", "\x1b[1;32m", "\x1b[2K", "\x1b[?25l", "\x1b[38:5:1m"][..]),
+            2 => select(
+                &[
+                    "\x1b]0;é t\x07",
+                    "\x1b]0;é\x1b\\",
+                    "\x1b]8;;http://x\x07",
+                    "\x1b]8;;\x1b\\",
+                ][..]
+            ),
+            1 => Just("\x1b(B"),
+            1 => select(&["\x1b7", "\x1b="][..]),
+        ]
+    }
+
+    /// Up to 40 lines, as `(plain, coded)`: the same text without and with
+    /// complete codes between its pieces.
+    fn document() -> impl Strategy<Value = (String, String)> {
+        let codes = || prop::option::weighted(0.3, code());
+        let line = (
+            prop::collection::vec((codes(), piece()), 0..8),
+            codes(),
+            select(&["\n", "\n", "\r\n"][..]),
+        );
+        (prop::collection::vec(line, 0..40), any::<bool>()).prop_map(|(lines, terminated)| {
+            let (mut plain, mut coded) = (String::new(), String::new());
+            let last = lines.len().saturating_sub(1);
+            for (i, (pieces, tail, end)) in lines.into_iter().enumerate() {
+                for (code, piece) in pieces {
+                    coded.push_str(code.unwrap_or(""));
+                    coded.push_str(&piece);
+                    plain.push_str(&piece);
+                }
+                coded.push_str(tail.unwrap_or(""));
+                if i < last || terminated {
+                    coded.push_str(end);
+                    plain.push_str(end);
+                }
+            }
+            (plain, coded)
+        })
+    }
+
+    /// Truncated documents, and fragments of codes joined at random.
+    fn garbage() -> impl Strategy<Value = String> {
+        let cut = (document(), any::<Index>()).prop_map(|((_, mut text), at)| {
+            let mut at = at.index(text.len() + 1);
+            while !text.is_char_boundary(at) {
+                at -= 1;
+            }
+            text.truncate(at);
+            text
+        });
+        let fragment = prop_oneof![
+            8 => select(
+                &[
+                    "\x1b", "\x1b[", "\x1b[31", "\x1b]", "\x1b]8;;x", "\x1b(", "\x07", "\\", "\n",
+                    "\r\n", "é", "m",
+                ][..]
+            )
+            .prop_map(str::to_string),
+            1 => any::<char>().prop_map(String::from),
+        ];
+        prop_oneof![
+            1 => cut,
+            2 => prop::collection::vec(fragment, 0..60).prop_map(|f| f.concat()),
+        ]
+    }
+
+    fn budget() -> impl Strategy<Value = u64> {
+        prop_oneof![
+            1 => Just(0),
+            1 => 0..10u64,
+            2 => 0..200u64,
+            2 => 0..10_000u64,
+            1 => Just(u64::MAX),
+        ]
+    }
+
+    // ---- helpers ----
+
+    fn records(text: &str) -> usize {
+        text.split_inclusive('\n').count()
+    }
+
+    /// Read `text` page by page as an agent would, following each trailer;
+    /// returns the pages without their trailers.
+    fn follow(text: &str, budget: u64, key: u32) -> Result<Vec<String>, TestCaseError> {
+        let total = records(text);
+        let mut bodies = Vec::new();
+        let mut start = 0;
+        // Bounded, so that a page without progress fails instead of hanging.
+        for _ in 0..=total {
+            let mut body = page(text, start, budget, key);
+            let last = body.split_inclusive('\n').next_back().unwrap_or("");
+            let Some(trailer) = last.strip_prefix("... truncated, ") else {
+                bodies.push(body);
+                return Ok(bodies);
+            };
+            let hint = trailer
+                .strip_suffix('\n')
+                .and_then(|t| t.split_once(" more; next: --cursor "));
+            prop_assert!(hint.is_some(), "bad trailer {last:?}");
+            let (more, cursor) = hint.unwrap();
+            let next = Cursor::parse(cursor).and_then(|c| c.resume(key));
+            prop_assert!(next.is_ok(), "bad cursor in {last:?}");
+            let next = next.unwrap();
+            let more = more.parse::<usize>().ok();
+            body.truncate(body.len() - last.len());
+            prop_assert!(next > start, "no progress from record {start}");
+            prop_assert_eq!(next, start + records(&body));
+            prop_assert_eq!(more, total.checked_sub(next));
+            bodies.push(body);
+            start = next;
+        }
+        Err(TestCaseError::fail("more pages than records"))
+    }
+
+    /// Whether `text` has `intro`, then bytes that `inside` accepts, then a
+    /// line end: a code cut short by the end of its line.
+    fn cut_by_newline(text: &str, intro: &str, inside: fn(char) -> bool) -> bool {
+        text.match_indices(intro).any(|(at, _)| {
+            let rest = text[at + intro.len()..].trim_start_matches(inside);
+            rest.starts_with('\n') || rest.starts_with("\r\n")
+        })
+    }
+
+    // ---- properties ----
+
+    proptest! {
+        #![proptest_config(config())]
+
+        #[test]
+        fn pages_give_every_line_once_in_order(
+            (plain, coded) in document(),
+            garbage in garbage(),
+            budget in budget(),
+            key in any::<u32>(),
+        ) {
+            for text in [plain, coded, garbage] {
+                let bodies = follow(&text, budget, key)?;
+                // Exactly: CRLF and a missing last newline count too.
+                prop_assert_eq!(bodies.concat(), text);
+                for body in &bodies[..bodies.len() - 1] {
+                    prop_assert!(body.ends_with('\n'), "cut mid-line: {body:?}");
+                }
+            }
+        }
+
+        #[test]
+        fn pages_fit_and_progress(
+            (plain, coded) in document(),
+            garbage in garbage(),
+            budget in budget(),
+            key in any::<u32>(),
+        ) {
+            for text in [plain, coded, garbage] {
+                if text.is_empty() {
+                    continue;
+                }
+                let bodies = follow(&text, budget, key)?;
+                for (i, body) in bodies.iter().enumerate() {
+                    let len = body.len() as u64;
+                    prop_assert!(!body.is_empty(), "page {i} has no record");
+                    prop_assert!(
+                        len <= budget || records(body) == 1,
+                        "page {i} has {len} bytes for a budget of {budget}"
+                    );
+                    if let Some(next) = bodies.get(i + 1) {
+                        let next = next.split_inclusive('\n').next().unwrap_or("");
+                        prop_assert!(
+                            len.saturating_add(next.len() as u64) > budget,
+                            "page {i} stopped early"
+                        );
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn strip_ansi_removes_exactly_the_codes(
+            (plain, coded) in document(),
+            budget in budget(),
+            key in any::<u32>(),
+        ) {
+            prop_assert_eq!(&strip_ansi(&plain), &plain);
+            let stripped = strip_ansi(&coded);
+            prop_assert_eq!(&stripped, &plain);
+            // What `run_paged` does with a lean child's output.
+            prop_assert_eq!(follow(&stripped, budget, key)?.concat(), plain);
+        }
+
+        #[test]
+        fn strip_ansi_loses_no_line_of_garbage(text in garbage()) {
+            let out = strip_ansi(&text);
+            prop_assert!(!out.contains('\x1b'), "ESC left in {out:?}");
+            prop_assert_eq!(&strip_ansi(&out), &out);
+            // No code reaches into the next line.
+            let by_line: String = text.split_inclusive('\n').map(strip_ansi).collect();
+            prop_assert_eq!(&by_line, &out);
+            prop_assert_eq!(out.matches('\n').count(), text.matches('\n').count());
+            // Only an OSC payload may hold non-ASCII characters.
+            if !text.contains("\x1b]") {
+                let wide = |s: &str| s.chars().filter(|c| !c.is_ascii()).collect::<String>();
+                prop_assert_eq!(wide(&out), wide(&text));
+            }
+        }
+
+        #[test]
+        fn never_panics(
+            text in garbage(),
+            start in prop_oneof![0..80usize, any::<usize>(), Just(usize::MAX)],
+            budget in budget(),
+            key in any::<u32>(),
+            (offset, tail) in (any::<u128>(), any::<String>()),
+        ) {
+            strip_ansi(&text);
+            page(&text, start, budget, key);
+            for cursor in [text, format!("{offset}.{tail}"), format!("{start}.{key:08x}")] {
+                let _ = Cursor::parse(&cursor);
+            }
+        }
+    }
+
+    /// The properties above can't pass vacuously: the generators reach every
+    /// outcome often enough.
+    #[test]
+    fn generator_reaches_every_outcome() {
+        const WHAT: [&str; 14] = [
+            "several pages",
+            "one page",
+            "a record over the budget",
+            "budget 0 with several records",
+            "CRLF",
+            "non-ASCII",
+            "last line without a newline",
+            "CSI code",
+            "OSC code",
+            "nF code",
+            "two-byte code",
+            "OSC cut by a newline",
+            "CSI cut by a newline",
+            "a very long line",
+        ];
+        let seen: [Cell<u32>; WHAT.len()] = Default::default();
+        let count = |i: usize, hit: bool| seen[i].set(seen[i].get() + u32::from(hit));
+        let config = config();
+        let least = config.cases / 50;
+        TestRunner::new(config)
+            .run(
+                &(document(), garbage(), budget()),
+                |((plain, coded), garbage, budget)| {
+                    let pages = follow(&plain, budget, 0)?.len();
+                    let longest = plain.split_inclusive('\n').map(str::len).max().unwrap_or(0);
+                    count(0, pages > 1);
+                    count(1, pages == 1 && !plain.is_empty());
+                    count(2, longest as u64 > budget);
+                    count(3, budget == 0 && records(&plain) > 1);
+                    count(4, plain.contains("\r\n"));
+                    count(5, !plain.is_ascii());
+                    count(6, !plain.is_empty() && !plain.ends_with('\n'));
+                    count(7, coded.contains("\x1b["));
+                    count(8, coded.contains("\x1b]"));
+                    count(9, coded.contains("\x1b("));
+                    count(10, coded.contains("\x1b7") || coded.contains("\x1b="));
+                    let payload = |c: char| !matches!(c, '\r' | '\n' | '\x07' | '\x1b');
+                    count(11, cut_by_newline(&garbage, "\x1b]", payload));
+                    let parameter = |c: char| (' '..='?').contains(&c);
+                    count(12, cut_by_newline(&garbage, "\x1b[", parameter));
+                    count(13, longest > 4000);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        for (what, seen) in WHAT.iter().zip(&seen) {
+            assert!(seen.get() >= least, "{what}: {} of {least}", seen.get());
         }
     }
 }

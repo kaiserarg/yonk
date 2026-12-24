@@ -27,7 +27,7 @@ docker run --rm -v "$PWD:/repo" ghcr.io/kaiserarg/yonk --version
 Asset names carry no version, so `releases/latest/download/<asset>` always
 points at the newest release. `.github/workflows/release.yml` builds exactly
 these names (it also attaches a `<asset>.sha256` sidecar per archive, which
-nothing here reads); `cargo test -p yonk --test packaging` fails if the
+nothing here reads, and the SBOM `yonk.cdx.json`); `cargo test -p yonk --test packaging` fails if the
 workflow, `install.sh`, the formula template or this table drift apart. Windows is served by npm (`yonk-cli`), the zip,
 `install.ps1` and the Scoop and winget manifests (see [Windows](#windows));
 `cargo test -p yonk --test packaging_windows` checks those against this table. `install.sh` also accepts the binary one directory deep
@@ -103,8 +103,8 @@ docker build --build-arg YONK_VERSION=0.1.0 -f packaging/docker/Dockerfile packa
 
 `.github/workflows/docker.yml` publishes it. After the Release workflow
 succeeds (or a release is published by hand, or on `workflow_dispatch` with a
-version) it builds `linux/amd64` and `linux/arm64` and pushes the
-`<version>` tag, plus `latest` unless the version is a prerelease. On pull
+version) it builds `linux/amd64` and `linux/arm64` and pushes the `<version>`
+and `latest` tags; a prerelease is built and tested but not pushed. On pull
 requests it builds the amd64 image from a freshly compiled binary staged under
 the release asset name and runs `yonk --version` in it, without pushing.
 `cargo test -p yonk --test packaging_docker` checks that the Dockerfile only

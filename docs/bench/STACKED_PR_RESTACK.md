@@ -163,6 +163,9 @@ commit, where `restack` already works.
    restacked result side by side. A restack is a workflow Yonk ships, not a
    different merge rule. On the 5 PRs, the restacked count is 0 conflicted
    files, against weave's 1 wrong merge.
+   Measured with the Yonk driver on 2026-12-23: 25 conflicted files over the
+   recorded base, 0 restacked, and all 5 trees equal the human squash commit
+   ([BENCHMARK.md](../BENCHMARK.md#2026-12-23-agent-prs-restacked-over-the-absorbed-parent-tip-bead-yonk-luig)).
 
 ## Follow-ups
 
@@ -179,9 +182,11 @@ commit, where `restack` already works.
   absorbed parent tip exists. If it does, make the next step the restack
   command. If not, say the shorter side may have deleted lines and leave
   it to a person. Drop the advice to keep the longer side.
-- [P3] Agent-PR replay (`bench/runs/agent_prs_replay.py`): add a restacked
-  column (merge over the absorbed parent tip, with the Yonk driver), and
-  publish it next to the recorded-base numbers in `docs/BENCHMARK.md`.
+- [P3] Done (yonk-e2sm, yonk-luig). The agent-PR replay
+  (`bench/runs/agent_prs_replay.py --yonk`) has a restacked column (merge
+  over the absorbed parent tip, with the Yonk driver), published next to the
+  recorded-base numbers in
+  [BENCHMARK.md](../BENCHMARK.md#2026-12-23-agent-prs-restacked-over-the-absorbed-parent-tip-bead-yonk-luig).
 - [P3] Done in `stacked_pr_restacked_deletion_ts` (yonk-zcu5). With
   #102113's tip as base, `next.config.ts` merges cleanly to theirs
   because only the PR deleted the setting and its comment.

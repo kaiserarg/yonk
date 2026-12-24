@@ -15,7 +15,10 @@ truth: its build must be green (a red baseline skips the case). Then, for
 each mode (`git`, `yonk`):
 
 1. merge: `git merge --no-commit` of the second parent into the first,
-   timed (wall clock, `merge_s`);
+   timed (wall clock, `merge_s`). In mode `yonk` the attributes are the
+   ones `yonk setup` would write into the first parent's .gitattributes,
+   so a line of the repo's own such as `package-lock.json -merge` still
+   wins, as it does for a user;
 2. resolve: every file left unmerged is resolved with the human's answer
    (M's version). Its token cost is what an agent pays to resolve it by hand,
    the bench/tokens model (`bench/tokens/tokens.mjs`, `resolutionCost`):
@@ -103,6 +106,9 @@ BUILD_TAIL_LINES = 60
 CONTEXT = 3
 MODES = ("git", "yonk")
 DEPS_FAILED = "dependency install failed"
+# Yonk's block in .gitattributes (BLOCK_START/BLOCK_END, crates/yonk/src/setup.rs).
+ATTRS_START = "# >>> yonk"
+ATTRS_END = "# <<< yonk"
 
 # ---------------------------------------------------------------------------
 # Token model (pure; unit-tested).
@@ -625,16 +631,27 @@ def load_config(path: Path) -> List[RepoCfg]:
     return repos
 
 
-def yonk_attributes(yonk: str) -> str:
-    """The attribute lines `yonk setup` writes, read from a dry run in a
-    scratch repository so this stays in step with the binary."""
+def yonk_attributes(yonk: str, before: str = "") -> str:
+    """The attribute lines of the block `yonk setup` writes into a
+    .gitattributes that holds `before`, read from a run in a scratch
+    repository so this stays in step with the binary. The block repeats the
+    repo's own driver and `-merge` lines last, so they win."""
     with tempfile.TemporaryDirectory(prefix="yonk-e2e-attr-") as d:
         git(Path(d), "init", "-q")
-        r = subprocess.run([yonk, "setup", "--no-merge-check"], cwd=d, capture_output=True, text=True, env=git_env())
         attrs = Path(d) / ".gitattributes"
+        if before:
+            attrs.write_text(before)
+        r = subprocess.run([yonk, "setup", "--no-merge-check"], cwd=d, capture_output=True, text=True, env=git_env())
         if r.returncode != 0 or not attrs.is_file():
             raise BenchError(f"`yonk setup` failed: {r.stderr.strip()}", output=r.stderr)
-        return "".join(l + "\n" for l in attrs.read_text().splitlines() if "merge=yonk" in l)
+        lines = [l.rstrip() for l in attrs.read_text().splitlines()]
+    if ATTRS_END not in lines:
+        raise BenchError("`yonk setup` wrote no yonk block to .gitattributes")
+    end = len(lines) - 1 - lines[::-1].index(ATTRS_END)
+    if ATTRS_START not in lines[:end]:
+        raise BenchError("`yonk setup` wrote no yonk block to .gitattributes")
+    start = end - 1 - lines[:end][::-1].index(ATTRS_START)
+    return "".join(l + "\n" for l in lines[start + 1 : end] if l.strip() and not l.lstrip().startswith("#"))
 
 
 def glob_match(path: str, g: str) -> bool:
@@ -797,6 +814,8 @@ class Runner:
         for k, v in cfg.env.items():
             self.env[k] = v.replace("{clone}", str(work / "build"))
         self.deps: Optional[DepsCache] = None
+        self.default_attributes = ""
+        self.attributes: Dict[str, str] = {}  # .gitattributes text -> Yonk's lines
 
     def prepare(self) -> None:
         """One scratch clone per mode (shared objects), plus one for builds:
@@ -813,9 +832,11 @@ class Runner:
         y = self.clones["yonk"]
         git(y, "config", "merge.yonk.driver", f"{shlex.quote(self.yonk)} merge --marker-size %L %O %A %B %P")
         git(y, "config", "merge.yonk.name", "yonk")
-        # info/attributes outranks the repo's own .gitattributes.
+        # info/attributes outranks the repo's own .gitattributes, so `merge`
+        # rewrites it for each merge from the first parent's .gitattributes.
+        self.default_attributes = yonk_attributes(self.yonk)
         (y / ".git" / "info").mkdir(parents=True, exist_ok=True)
-        (y / ".git" / "info" / "attributes").write_text(yonk_attributes(self.yonk))
+        (y / ".git" / "info" / "attributes").write_text(self.default_attributes)
         b = self.clones["build"]
         if self.cfg.deps is not None:
             self.deps = DepsCache(self.cfg.deps, self.work / "deps", b, self.env, self.cfg.timeout, self.log)
@@ -832,6 +853,15 @@ class Runner:
 
     # -- one mode -----------------------------------------------------------
 
+    def attributes_for(self, commit: str) -> str:
+        """Yonk's attribute lines for merging into `commit`^1."""
+        r = git(self.clones["yonk"], "cat-file", "blob", f"{commit}^1:.gitattributes", check=False)
+        if r.returncode != 0 or not r.stdout:
+            return self.default_attributes
+        if r.stdout not in self.attributes:
+            self.attributes[r.stdout] = yonk_attributes(self.yonk, r.stdout)
+        return self.attributes[r.stdout]
+
     def merge(self, mode: str, commit: str) -> Tuple[float, List[str], bool]:
         """Merge M^2 into M^1 in `mode`'s clone. Returns wall time, the
         unmerged paths, and whether git ran at all (False: an error that is
@@ -840,6 +870,8 @@ class Runner:
         git(d, "reset", "-q", "--hard")
         git(d, "checkout", "-q", "-f", "--detach", f"{commit}^1")
         git(d, "clean", "-qfdx")
+        if mode == "yonk":
+            (d / ".git" / "info" / "attributes").write_text(self.attributes_for(commit))
         t = time.perf_counter()
         r = git(d, "merge", "--no-commit", "--no-ff", "-q", f"{commit}^2", check=False, env=self.env)
         dt = time.perf_counter() - t

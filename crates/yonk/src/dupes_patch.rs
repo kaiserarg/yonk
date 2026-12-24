@@ -18,8 +18,9 @@
 //! ```
 //!
 //! Hunks are applied the way Codex applies them: in order, each one searched
-//! from where the last one ended, matched exactly, then ignoring trailing
-//! whitespace, then ignoring surrounding whitespace. A hunk that matches
+//! from where the last one ended (or at the end of the file, when it is marked
+//! `*** End of File`), matched exactly, then ignoring trailing whitespace, then
+//! ignoring surrounding whitespace. A hunk that matches
 //! nothing makes the whole file unknown (`None`): the hook says nothing about
 //! a patch Codex itself would reject.
 
@@ -50,6 +51,8 @@ pub(crate) struct Hunk {
     pub old: Vec<String>,
     /// Context and added lines: what it puts there.
     pub new: Vec<String>,
+    /// `*** End of File` follows: `old` is the end of the file.
+    pub eof: bool,
 }
 
 const ADD: &str = "*** Add File: ";
@@ -57,26 +60,21 @@ const DELETE: &str = "*** Delete File: ";
 const UPDATE: &str = "*** Update File: ";
 const MOVE: &str = "*** Move to: ";
 const END_OF_FILE: &str = "*** End of File";
+/// The first lines Codex accepts around a patch wrapped in a heredoc.
+const HEREDOC: [&str; 3] = ["<<EOF", "<<'EOF'", "<<\"EOF\""];
 
 /// The files `patch` adds or updates, in patch order (deleted files are left
 /// out: they hold no new function). `None` when it is not a patch.
 pub(crate) fn parse(patch: &str) -> Option<Vec<PatchedFile>> {
-    let mut lines = patch.lines().map(|l| l.trim_end_matches('\r')).peekable();
-    // Codex accepts whitespace around the envelope lines.
-    while lines.peek().is_some_and(|l| l.trim().is_empty()) {
-        lines.next();
-    }
-    if lines.next()?.trim() != "*** Begin Patch" {
-        return None;
-    }
+    let all: Vec<&str> = patch
+        .trim()
+        .lines()
+        .map(|l| l.trim_end_matches('\r'))
+        .collect();
+    let mut lines = body(&all)?.iter().copied().peekable();
     let mut out: Vec<PatchedFile> = Vec::new();
-    let mut ended = false;
     while let Some(line) = lines.next() {
         let head = line.trim();
-        if head == "*** End Patch" {
-            ended = true;
-            break;
-        }
         if let Some(path) = head.strip_prefix(ADD) {
             let mut text = String::new();
             while let Some(l) = lines.next_if(|l| l.starts_with('+')) {
@@ -93,22 +91,39 @@ pub(crate) fn parse(patch: &str) -> Option<Vec<PatchedFile>> {
         } else if let Some(path) = head.strip_prefix(UPDATE) {
             let path = path.trim().to_owned();
             let mut moved_to = None;
-            if let Some(l) = lines.next_if(|l| l.trim().starts_with(MOVE)) {
-                moved_to = Some(l.trim()[MOVE.len()..].trim().to_owned());
+            if let Some(l) = lines.next_if(|l| l.trim_end().starts_with(MOVE)) {
+                moved_to = Some(l[MOVE.len()..].trim().to_owned());
             }
             let mut hunks: Vec<Hunk> = Vec::new();
+            // Markers start their line: an indented one is a context line.
             while let Some(l) =
-                lines.next_if(|l| !l.trim_start().starts_with("*** ") || l.trim() == END_OF_FILE)
+                lines.next_if(|l| !l.trim_end().starts_with("*** ") || l.trim_end() == END_OF_FILE)
             {
-                if l.trim() == END_OF_FILE {
-                    continue;
-                }
                 if let Some(rest) = l.strip_prefix("@@") {
-                    let anchor = rest.trim();
+                    // Only one space is syntax: the rest is the anchor's indentation.
+                    let anchor = match rest.trim_end() {
+                        "" => None,
+                        a => Some(a.strip_prefix(' ')?.to_owned()),
+                    };
                     hunks.push(Hunk {
-                        anchor: (!anchor.is_empty()).then(|| anchor.to_owned()),
+                        anchor,
                         ..Hunk::default()
                     });
+                    continue;
+                }
+                if hunks.last().is_some_and(|h| h.eof) {
+                    // Nothing but blank lines and a new `@@` may follow the marker.
+                    if l.trim().is_empty() {
+                        continue;
+                    }
+                    return None;
+                }
+                if l.trim_end() == END_OF_FILE {
+                    let h = hunks.last_mut()?;
+                    if h.old.is_empty() && h.new.is_empty() {
+                        return None;
+                    }
+                    h.eof = true;
                     continue;
                 }
                 // The first hunk of a file may omit its `@@` line.
@@ -149,36 +164,80 @@ pub(crate) fn parse(patch: &str) -> Option<Vec<PatchedFile>> {
             return None;
         }
     }
-    (ended && out.iter().all(|f| !f.path.is_empty())).then_some(out)
+    out.iter().all(|f| !f.path.is_empty()).then_some(out)
 }
 
-/// `text` with `hunks` applied, or `None` when one does not match.
+/// The lines between the envelope lines. Codex accepts whitespace around those.
+/// The end marker is the last line: an earlier one is a context line, or an error.
+fn between_markers<'a, 'p>(lines: &'a [&'p str]) -> Option<&'a [&'p str]> {
+    match lines {
+        [first, body @ .., last]
+            if first.trim() == "*** Begin Patch" && last.trim() == "*** End Patch" =>
+        {
+            Some(body)
+        }
+        _ => None,
+    }
+}
+
+/// The patch's body: bare, or else unwrapped once from a heredoc. Like Codex,
+/// this takes only the exact opening lines, but any last line that ends in `EOF`.
+fn body<'a, 'p>(lines: &'a [&'p str]) -> Option<&'a [&'p str]> {
+    between_markers(lines).or_else(|| match lines {
+        [first, inner @ .., last] if HEREDOC.contains(first) && last.ends_with("EOF") => {
+            between_markers(inner)
+        }
+        _ => None,
+    })
+}
+
+/// `text` with `hunks` applied, or `None` when one does not match. The result
+/// has LF line ends and a final newline whatever `text` has: it is only
+/// fingerprinted, never written.
 pub(crate) fn apply(text: &str, hunks: &[Hunk]) -> Option<String> {
-    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let lines: Vec<&str> = text.lines().collect();
+    // Hunks match the original lines only, never what an earlier hunk added.
+    let mut edits: Vec<(usize, &Hunk)> = Vec::with_capacity(hunks.len());
     let mut at = 0;
     for h in hunks {
         if let Some(anchor) = &h.anchor {
-            let i = find(&lines, std::slice::from_ref(anchor), at)?;
-            at = i + 1;
+            at = find(&lines, std::slice::from_ref(anchor), at)? + 1;
         }
-        let start = if h.old.is_empty() {
-            // A hunk that only adds lines appends them (Codex does the same).
-            lines.len()
+        if h.old.is_empty() {
+            // A hunk that only adds lines appends them (Codex does the same),
+            // and the next hunk is still searched from here.
+            edits.push((lines.len(), h));
+            continue;
+        }
+        let from = if h.eof {
+            at.max(lines.len().saturating_sub(h.old.len()))
         } else {
-            find(&lines, &h.old, at)?
+            at
         };
-        let end = start + h.old.len();
-        lines.splice(start..end, h.new.iter().cloned());
-        at = start + h.new.len();
+        let start = find(&lines, &h.old, from)?;
+        edits.push((start, h));
+        at = start + h.old.len();
     }
-    let mut out = lines.join("\n");
-    out.push('\n');
-    Some(out)
+    // Stable: appended hunks go last, in patch order.
+    edits.sort_by_key(|&(start, _)| start);
+    let mut out: Vec<&str> = Vec::with_capacity(lines.len());
+    let mut done = 0;
+    for (start, h) in edits {
+        out.extend(&lines[done..start]);
+        out.extend(h.new.iter().map(String::as_str));
+        done = start + h.old.len();
+    }
+    out.extend(&lines[done..]);
+    let mut text = out.join("\n");
+    if !out.is_empty() {
+        text.push('\n');
+    }
+    Some(text)
 }
 
 /// Where `want` first occurs in `lines` at or after `from`: exact, then
 /// ignoring trailing whitespace, then ignoring surrounding whitespace.
-fn find(lines: &[String], want: &[String], from: usize) -> Option<usize> {
+fn find(lines: &[&str], want: &[String], from: usize) -> Option<usize> {
     type LineEq = fn(&str, &str) -> bool;
     let tries: [LineEq; 3] = [
         |a, b| a == b,
@@ -271,6 +330,7 @@ mod tests {
             anchor: anchor.map(str::to_owned),
             old: s(old),
             new: s(new),
+            ..Hunk::default()
         };
         let cases: Vec<(Vec<Hunk>, Option<&str>)> = vec![
             (
@@ -300,6 +360,652 @@ mod tests {
         ];
         for (hunks, want) in cases {
             assert_eq!(apply(text, &hunks).as_deref(), want, "{hunks:?}");
+        }
+    }
+
+    /// Patches the hook used to misread, each with the text Codex writes.
+    #[test]
+    fn reads_and_applies_the_awkward_patches() {
+        let cases: &[(&str, &str, &str, Option<&str>)] = &[
+            (
+                "the end of file marker picks the last copy",
+                "a\nb\na\n",
+                "@@\n-a\n+x\n*** End of File\n",
+                Some("a\nb\nx\n"),
+            ),
+            (
+                "blank lines after the marker are not context",
+                "a\nb\n",
+                "@@\n-b\n+x\n*** End of File\n\n",
+                Some("a\nx\n"),
+            ),
+            (
+                "a hunk after the marker needs its @@ line",
+                "a\nb\n",
+                "@@\n-b\n+x\n*** End of File\n+y\n",
+                None,
+            ),
+            (
+                "the marker needs a hunk before it",
+                "a\n",
+                "@@\n*** End of File\n",
+                None,
+            ),
+            (
+                "a block that is not at the end of the file",
+                "a\nb\n",
+                "@@\n-a\n+x\n*** End of File\n",
+                None,
+            ),
+            (
+                "an anchor keeps its indentation",
+                "    return a\nz\nreturn a\nz\n",
+                "@@     return a\n-z\n+y\n",
+                Some("    return a\ny\nreturn a\nz\n"),
+            ),
+            (
+                "an indented anchor skips an unindented copy",
+                "return a\nz\n    return a\nz\n",
+                "@@     return a\n-z\n+y\n",
+                Some("return a\nz\n    return a\ny\n"),
+            ),
+            ("@@ needs a space", "a\n", "@@a\n+x\n", None),
+            (
+                "context that looks like a marker",
+                "*** note\n*** End Patch\n*** End of File\na\n",
+                "@@\n *** note\n *** End Patch\n *** End of File\n-a\n+x\n",
+                Some("*** note\n*** End Patch\n*** End of File\nx\n"),
+            ),
+            (
+                "an end marker before the end",
+                "a\n",
+                "@@\n-a\n+x\n*** End Patch\n",
+                None,
+            ),
+            (
+                "an append before another hunk",
+                "a\nb\n",
+                "@@\n+z\n@@\n-a\n+x\n",
+                Some("x\nb\nz\n"),
+            ),
+            (
+                "a hunk does not match an added line",
+                "a\n",
+                "@@\n-a\n+x\n+y\n@@\n-y\n+z\n",
+                None,
+            ),
+            ("every line deleted", "a\n", "@@\n-a\n", Some("")),
+        ];
+        for (what, old, body, want) in cases {
+            let patch = format!("*** Begin Patch\n*** Update File: a.py\n{body}*** End Patch\n");
+            let got = parse(&patch).and_then(|files| match &files[0].op {
+                Op::Update(hunks) => apply(old, hunks),
+                Op::Add(_) => panic!("{what}: update"),
+            });
+            assert_eq!(got.as_deref(), *want, "{what}");
+        }
+    }
+
+    const BARE: &str = "*** Begin Patch\n*** Add File: a.ts\n+x\n*** End Patch";
+
+    #[test]
+    fn reads_a_patch_in_a_heredoc() {
+        let want = parse(BARE);
+        assert!(want.is_some());
+        for wrapped in [
+            format!("<<EOF\n{BARE}\nEOF\n"),
+            format!("<<'EOF'\n{BARE}\nEOF\n"),
+            format!("<<\"EOF\"\n{BARE}\nEOF\n"),
+            format!("<<'EOF'\n{BARE}\nEOF"),
+            format!("\n  <<'EOF'\n{BARE}\nEOF  \n\n"),
+            format!("<<'EOF'\n{BARE}\nEOF\n").replace('\n', "\r\n"),
+            format!("<<'EOF'\n{BARE}\n  EOF\n"),
+        ] {
+            assert_eq!(parse(&wrapped), want, "{wrapped:?}");
+        }
+
+        let update = "<<'EOF'\n*** Begin Patch\n*** Update File: a.py\n\
+                      @@\n a\n-b\n+x\n*** End Patch\nEOF\n";
+        let files = parse(update).unwrap();
+        let Op::Update(hunks) = &files[0].op else {
+            panic!("update")
+        };
+        assert_eq!(apply("a\nb\nc\n", hunks).as_deref(), Some("a\nx\nc\n"));
+    }
+
+    /// Codex rejects each of these, so the hook must stay silent.
+    #[test]
+    fn refuses_what_is_not_quite_a_heredoc() {
+        for bad in [
+            // The opening line.
+            format!("<<\"EOF'\n{BARE}\nEOF\n"),
+            format!("<<'PATCH'\n{BARE}\nPATCH\n"),
+            format!("<<-EOF\n{BARE}\nEOF\n"),
+            format!("<< 'EOF'\n{BARE}\nEOF\n"),
+            format!("<<'EOF' \n{BARE}\nEOF\n"),
+            format!("apply_patch <<'EOF'\n{BARE}\nEOF\n"),
+            format!("{BARE}\nEOF\n"),
+            // The closing line.
+            format!("<<'EOF'\n{BARE}\n"),
+            format!("<<'EOF'\n{BARE}\nEOF x\n"),
+            format!("<<'EOF'\n{BARE}\nEOF\necho done\n"),
+            format!("<<'EOF'\n{BARE}EOF\n"),
+            // What is inside.
+            "<<'EOF'\n*** Begin Patch\n*** Add File: a.ts\n+x\nEOF\n".to_owned(),
+            "<<'EOF'\n*** Add File: a.ts\n+x\n*** End Patch\nEOF\n".to_owned(),
+            format!("<<'EOF'\n\n{BARE}\nEOF\n"),
+            format!("<<'EOF'\n<<'EOF'\n{BARE}\nEOF\nEOF\n"),
+            // Too short.
+            "<<EOF".to_owned(),
+            "<<EOF\nEOF".to_owned(),
+            "<<EOF\n*** Begin Patch\nEOF".to_owned(),
+        ] {
+            assert_eq!(parse(&bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_bare_patch_wins_over_a_heredoc() {
+        let bare = "*** Begin Patch\n*** Add File: run.sh\n\
+                    +cat <<'EOF'\n+hi\n+EOF\n*** End Patch\n";
+        let want = Some(vec![PatchedFile {
+            path: "run.sh".into(),
+            moved_from: None,
+            op: Op::Add("cat <<'EOF'\nhi\nEOF\n".into()),
+        }]);
+        assert_eq!(parse(bare), want);
+        assert_eq!(parse(&format!("<<'EOF'\n{bare}EOF\n")), want);
+    }
+}
+
+#[cfg(test)]
+mod property {
+    //! Check `parse` and `apply` against edit scripts rendered as patches.
+    use super::*;
+    use proptest::{
+        prelude::*,
+        sample::{select, Index},
+        test_runner::{Config, RngSeed, TestRunner},
+    };
+    use std::cell::Cell;
+
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: env.cases.max(256),
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    const PATH: &str = "src/é x.py";
+    const ABSENT: &str = "<absent>";
+
+    // ---- Generator ------------------------------------------------------
+
+    /// Few enough lines that blocks repeat; some look like patch syntax. None
+    /// ends in whitespace, which an anchor can't carry.
+    const LINES: [&str; 12] = [
+        "",
+        "return a",
+        "    return a",
+        "}",
+        "  }",
+        "é",
+        "+x",
+        "-x",
+        "@@ x",
+        "*** note",
+        "*** End Patch",
+        "*** End of File",
+    ];
+
+    type Line = &'static str;
+
+    /// One line of an edit script: ` ` kept, `-` deleted, `+` added.
+    type Row = (char, Line);
+
+    #[derive(Debug, Clone)]
+    struct Script {
+        rows: Vec<Row>,
+        crlf_file: bool,
+        crlf_patch: bool,
+        final_newline: bool,
+        radius: usize,
+        anchor: bool,
+        eof: bool,
+        omit_first_header: bool,
+        bare_blank: bool,
+        append_first: bool,
+    }
+
+    fn scripts() -> impl Strategy<Value = Script> {
+        let row = (
+            prop_oneof![3 => Just(' '), 1 => Just('-'), 1 => Just('+')],
+            select(&LINES[..]),
+        );
+        // A kept copy of the old lines, so that blocks repeat: none, one before
+        // the edited lines or one after them.
+        let copy = prop_oneof![2 => Just(None), 2 => Just(Some(true)), 1 => Just(Some(false))];
+        let radius = prop_oneof![3 => Just(0usize), 1 => 1usize..4];
+        let tail = prop::collection::vec(select(&LINES[..]), 0..3);
+        (
+            (prop::collection::vec(row, 0..14), tail, radius, copy),
+            any::<[bool; 8]>(),
+        )
+            .prop_map(|((mut rows, tail, radius, copy), flags)| {
+                if let Some(before) = copy {
+                    let kept = side(&rows, '+').into_iter().map(|l| (' ', l));
+                    let at = if before { 0 } else { rows.len() };
+                    rows.splice(at..at, kept.collect::<Vec<_>>());
+                }
+                rows.extend(tail.into_iter().map(|l| ('+', l)));
+                if rows.iter().all(|r| r.0 == ' ') {
+                    rows.push(('+', "return a"));
+                }
+                let [crlf_file, crlf_patch, final_newline, anchor, eof, omit_first_header, bare_blank, append_first] =
+                    flags;
+                Script {
+                    rows,
+                    crlf_file,
+                    crlf_patch,
+                    final_newline,
+                    radius,
+                    anchor,
+                    eof,
+                    omit_first_header,
+                    bare_blank,
+                    append_first,
+                }
+            })
+    }
+
+    /// The lines of `rows` without those marked `skip`.
+    fn side(rows: &[Row], skip: char) -> Vec<Line> {
+        let kept = rows.iter().filter(|r| r.0 != skip);
+        kept.map(|r| r.1).collect()
+    }
+
+    /// A hunk as the patch's author means it.
+    #[derive(Debug, Clone)]
+    struct Chunk {
+        rows: Vec<Row>,
+        /// The old line it starts at.
+        start: usize,
+        anchor: Option<Line>,
+        eof: bool,
+    }
+
+    /// Whether the first exact match from `cursor` is where `chunk` belongs.
+    /// Kept apart from `find`, so the two can't share a bug.
+    fn lands(file: &[Line], cursor: usize, chunk: &Chunk) -> bool {
+        let old = side(&chunk.rows, '+');
+        if old.is_empty() {
+            return chunk.start == file.len();
+        }
+        let mut from = cursor;
+        if let Some(anchor) = chunk.anchor {
+            match (from..file.len()).find(|&i| file[i] == anchor) {
+                Some(i) => from = i + 1,
+                None => return false,
+            }
+        }
+        if chunk.eof {
+            from = from.max(file.len().saturating_sub(old.len()));
+        }
+        (from..file.len()).find(|&i| file[i..].starts_with(&old)) == Some(chunk.start)
+    }
+
+    impl Script {
+        fn old(&self) -> Vec<Line> {
+            side(&self.rows, '+')
+        }
+
+        fn new_text(&self) -> String {
+            let lines = side(&self.rows, '-');
+            lines.iter().map(|l| format!("{l}\n")).collect()
+        }
+
+        fn old_text(&self) -> String {
+            let old = self.old();
+            let eol = if self.crlf_file { "\r\n" } else { "\n" };
+            let mut text = old.join(eol);
+            // A last blank line exists only through its newline.
+            if old
+                .last()
+                .is_some_and(|l| self.final_newline || l.is_empty())
+            {
+                text.push_str(eol);
+            }
+            text
+        }
+
+        /// The script's hunks, with the least context (from `radius` up) that
+        /// puts each one in its place. A hunk of the whole file always lands.
+        fn chunks(&self) -> Vec<Chunk> {
+            (self.radius..=self.radius + self.rows.len())
+                .find_map(|radius| self.chunks_with(radius))
+                .expect("a hunk of the whole file lands")
+        }
+
+        fn chunks_with(&self, radius: usize) -> Option<Vec<Chunk>> {
+            let file = self.old();
+            let mut body = self.rows.as_slice();
+            let mut out = Vec::new();
+            if self.append_first {
+                let kept = body.iter().rposition(|r| r.0 != '+').map_or(0, |i| i + 1);
+                let (rest, tail) = body.split_at(kept);
+                if !tail.is_empty() {
+                    body = rest;
+                    out.push(Chunk {
+                        rows: tail.to_vec(),
+                        start: file.len(),
+                        anchor: None,
+                        eof: self.eof,
+                    });
+                }
+            }
+            let mut groups: Vec<(usize, usize)> = Vec::new();
+            for i in (0..body.len()).filter(|&i| body[i].0 != ' ') {
+                let (lo, hi) = (i.saturating_sub(radius), (i + radius + 1).min(body.len()));
+                match groups.last_mut() {
+                    Some(g) if lo <= g.1 => g.1 = hi,
+                    _ => groups.push((lo, hi)),
+                }
+            }
+            let mut cursor = 0;
+            for (lo, hi) in groups {
+                let start = side(&body[..lo], '+').len();
+                let end = side(&body[..hi], '+').len();
+                let plain = Chunk {
+                    rows: body[lo..hi].to_vec(),
+                    start,
+                    anchor: None,
+                    eof: self.eof && end == file.len(),
+                };
+                let anchored = (cursor..start)
+                    .rev()
+                    .filter(|&i| self.anchor && end > start && !file[i].is_empty())
+                    .map(|i| Chunk {
+                        anchor: Some(file[i]),
+                        ..plain.clone()
+                    })
+                    .find(|c| lands(&file, cursor, c));
+                let chunk = anchored.unwrap_or(plain);
+                if !lands(&file, cursor, &chunk) {
+                    return None;
+                }
+                if end > start {
+                    cursor = end;
+                }
+                out.push(chunk);
+            }
+            Some(out)
+        }
+
+        /// `chunks` as a patch; `header` replaces every `@@` line.
+        fn render(&self, chunks: &[Chunk], header: Option<&str>) -> String {
+            let mut lines = vec![
+                "*** Begin Patch".to_owned(),
+                format!("*** Update File: {PATH}"),
+            ];
+            for (i, c) in chunks.iter().enumerate() {
+                match (header, c.anchor) {
+                    (Some(h), _) => lines.push(h.to_owned()),
+                    (None, Some(a)) => lines.push(format!("@@ {a}")),
+                    (None, None) if i == 0 && self.omit_first_header => (),
+                    (None, None) => lines.push("@@".to_owned()),
+                }
+                for &(mark, l) in &c.rows {
+                    if self.bare_blank && mark == ' ' && l.is_empty() {
+                        lines.push(String::new());
+                    } else {
+                        lines.push(format!("{mark}{l}"));
+                    }
+                }
+                if c.eof {
+                    lines.push(END_OF_FILE.to_owned());
+                }
+            }
+            lines.push("*** End Patch\n".to_owned());
+            lines.join(if self.crlf_patch { "\r\n" } else { "\n" })
+        }
+    }
+
+    /// `patch`, which must parse as an update of `PATH` alone, applied to `old`.
+    fn patched(patch: &str, old: &str) -> Result<Option<String>, TestCaseError> {
+        let files = parse(patch);
+        prop_assert!(files.is_some(), "not a patch: {patch:?}");
+        let files = files.unwrap_or_default();
+        prop_assert_eq!(files.len(), 1);
+        prop_assert_eq!(&files[0].path, PATH);
+        prop_assert_eq!(&files[0].moved_from, &None);
+        match &files[0].op {
+            Op::Update(hunks) => Ok(apply(old, hunks)),
+            Op::Add(_) => Err(TestCaseError::fail("an update read as an add")),
+        }
+    }
+
+    /// `chunks` with one context or removed line that is not in the file, or
+    /// `None` when they only add lines.
+    fn with_absent_line(chunks: &[Chunk], pick: Index) -> Option<Vec<Chunk>> {
+        let mut chunks = chunks.to_vec();
+        let rows = chunks.iter_mut().flat_map(|c| &mut c.rows);
+        let mut old: Vec<&mut Row> = rows.filter(|r| r.0 != '+').collect();
+        if old.is_empty() {
+            return None;
+        }
+        let i = pick.index(old.len());
+        old[i].1 = ABSENT;
+        Some(chunks)
+    }
+
+    // ---- Damage ---------------------------------------------------------
+
+    #[derive(Debug, Clone)]
+    enum Damage {
+        Cut(Index),
+        Insert(Index, String),
+        DropLine(Index),
+        RepeatLine(Index),
+    }
+
+    fn garbage() -> impl Strategy<Value = String> {
+        let token = select(
+            &[
+                "é",
+                "\r",
+                "\n",
+                "\r\n",
+                "@@",
+                "@@ ",
+                "*** ",
+                " ",
+                "+",
+                "-",
+                "\u{2003}",
+                "*** End Patch",
+                "*** End of File",
+                "*** Move to: ",
+                "*** Add File: ",
+                "return a",
+            ][..],
+        );
+        let piece = prop_oneof![4 => token.prop_map(str::to_owned), 1 => any::<char>().prop_map(String::from)];
+        prop::collection::vec(piece, 0..8).prop_map(|v| v.concat())
+    }
+
+    fn damages() -> impl Strategy<Value = Damage> {
+        prop_oneof![
+            any::<Index>().prop_map(Damage::Cut),
+            (any::<Index>(), garbage()).prop_map(|(i, g)| Damage::Insert(i, g)),
+            any::<Index>().prop_map(Damage::DropLine),
+            any::<Index>().prop_map(Damage::RepeatLine),
+        ]
+    }
+
+    impl Damage {
+        fn to(&self, patch: &str) -> String {
+            let char_at = |i: &Index| {
+                let ends: Vec<usize> = patch.char_indices().map(|(at, _)| at).collect();
+                ends[i.index(ends.len())]
+            };
+            let mut lines: Vec<&str> = patch.split_inclusive('\n').collect();
+            match self {
+                Damage::Cut(i) => return patch[..char_at(i)].to_owned(),
+                Damage::Insert(i, g) => {
+                    let (a, b) = patch.split_at(char_at(i));
+                    return format!("{a}{g}{b}");
+                }
+                Damage::DropLine(i) => {
+                    lines.remove(i.index(lines.len()));
+                }
+                Damage::RepeatLine(i) => {
+                    let i = i.index(lines.len());
+                    lines.insert(i, lines[i]);
+                }
+            }
+            lines.concat()
+        }
+    }
+
+    fn is_closed(patch: &str) -> bool {
+        let last = patch.trim().lines().last();
+        last.is_some_and(|l| l.trim() == "*** End Patch")
+    }
+
+    // ---- Properties -----------------------------------------------------
+
+    proptest! {
+        #![proptest_config(config())]
+
+        #[test]
+        fn apply_gives_the_new_text(script in scripts()) {
+            let patch = script.render(&script.chunks(), None);
+            let got = patched(&patch, &script.old_text())?;
+            prop_assert_eq!(got, Some(script.new_text()), "{}", patch);
+        }
+
+        #[test]
+        fn a_heredoc_changes_nothing(script in scripts()) {
+            let patch = script.render(&script.chunks(), None);
+            let bare = parse(&patch);
+            prop_assert!(bare.is_some(), "not a patch: {patch:?}");
+            prop_assert_eq!(parse(&format!("<<'EOF'\n{patch}EOF\n")), bare, "{}", patch);
+        }
+
+        #[test]
+        fn absent_context_is_none(script in scripts(), pick in any::<Index>()) {
+            let old = script.old_text();
+            let chunks = script.chunks();
+            if let Some(absent) = with_absent_line(&chunks, pick) {
+                let patch = script.render(&absent, None);
+                prop_assert_eq!(patched(&patch, &old)?, None, "{}", patch);
+            }
+            let mut unanchored = chunks.clone();
+            let i = pick.index(unanchored.len());
+            unanchored[i].anchor = Some(ABSENT);
+            let patch = script.render(&unanchored, None);
+            prop_assert_eq!(patched(&patch, &old)?, None, "{}", patch);
+
+            // Line numbers are not part of the format: they read as an anchor.
+            let numbers = "@@ -9,3 +7,4 @@";
+            let patch = script.render(&chunks, Some(numbers));
+            prop_assert_eq!(patched(&patch, &old)?, None, "{}", patch);
+
+            let rows = chunks.iter().flat_map(|c| &c.rows);
+            let body: String = rows.map(|(mark, l)| format!("{mark}{l}\n")).collect();
+            let diff = format!("--- a/{PATH}\n+++ b/{PATH}\n{numbers}\n{body}");
+            prop_assert_eq!(parse(&diff), None);
+        }
+
+        #[test]
+        fn damaged_patches_never_panic(
+            script in scripts(),
+            damage in damages(),
+            text in garbage(),
+        ) {
+            let patch = damage.to(&script.render(&script.chunks(), None));
+            let files = parse(&patch);
+            if matches!(damage, Damage::Cut(_)) && !is_closed(&patch) {
+                prop_assert_eq!(&files, &None, "{}", patch);
+            }
+            for file in files.into_iter().flatten() {
+                if let Op::Update(hunks) = file.op {
+                    apply(&script.old_text(), &hunks);
+                    apply(&text, &hunks);
+                }
+            }
+            parse(&text);
+        }
+    }
+
+    /// The generators must reach each situation in a sixteenth of the cases,
+    /// so the properties above can't pass without testing anything.
+    #[test]
+    fn generator_reaches_the_code() {
+        const WHAT: [&str; 11] = [
+            "several hunks",
+            "repeated old block",
+            "repeated old block found by its anchor or the end of the file",
+            "anchor",
+            "end of file marker",
+            "append before another hunk",
+            "CRLF file",
+            "no final newline",
+            "context that looks like a marker",
+            "absent context refused",
+            "cut patch refused",
+        ];
+        let hits: [Cell<u32>; WHAT.len()] = Default::default();
+        TestRunner::new(config())
+            .run(
+                &(scripts(), any::<Index>(), damages()),
+                |(script, pick, damage)| {
+                    let file = script.old();
+                    let text = script.old_text();
+                    let chunks = script.chunks();
+                    let patch = script.render(&chunks, None);
+                    let repeats = |c: &Chunk| {
+                        let old = side(&c.rows, '+');
+                        let copies = (0..file.len()).filter(|&i| file[i..].starts_with(&old));
+                        !old.is_empty() && copies.count() > 1
+                    };
+                    let appends = |c: &Chunk| c.rows.iter().all(|r| r.0 == '+');
+                    let marker = |r: &Row| r.0 == ' ' && r.1.starts_with("*** ");
+                    let refused = match with_absent_line(&chunks, pick) {
+                        Some(absent) => patched(&script.render(&absent, None), &text)?.is_none(),
+                        None => false,
+                    };
+                    let reached = [
+                        chunks.len() > 1,
+                        chunks.iter().any(repeats),
+                        chunks
+                            .iter()
+                            .any(|c| repeats(c) && (c.eof || c.anchor.is_some())),
+                        chunks.iter().any(|c| c.anchor.is_some()),
+                        chunks.iter().any(|c| c.eof),
+                        chunks.len() > 1 && appends(&chunks[0]),
+                        text.contains("\r\n"),
+                        !text.is_empty() && !text.ends_with('\n'),
+                        chunks.iter().flat_map(|c| &c.rows).any(marker),
+                        refused,
+                        matches!(damage, Damage::Cut(_)) && parse(&damage.to(&patch)).is_none(),
+                    ];
+                    for (n, hit) in hits.iter().zip(reached) {
+                        n.set(n.get() + u32::from(hit));
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+        for (what, n) in WHAT.iter().zip(&hits) {
+            println!("{what}: {}", n.get());
+            assert!(n.get() >= config().cases / 16, "{what}: only {}", n.get());
         }
     }
 }

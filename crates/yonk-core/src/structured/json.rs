@@ -13,16 +13,24 @@
 //! reformats a file.
 //!
 //! Keys match by their spelling. A key may hold backslash escapes (a jest
-//! `transform` pattern like `"^.+\\.(t|j)s$"`) as long as no two keys of one
-//! object decode to the same string, in any version or in the merged
-//! result; otherwise the merge is [`Structured::Unsupported`].
+//! `transform` pattern like `"^.+\\.(t|j)s$"`).
+//!
+//! Two keys of one object that decode to the same string are ambiguous, so
+//! they make the merge [`Structured::Unsupported`], with one exception: old
+//! duplicates. When every copy is in base and both sides kept all of them,
+//! unchanged and in the same order, they are printed back as they are and
+//! the rest of the file still merges by key (see `old_duplicates_kept`,
+//! which checks the three versions and then the merged result).
 //!
 //! Merge rules, value by value: equal on both sides, or changed on one side
 //! only, takes that value; objects changed on both sides (or added on both
 //! sides) merge key by key; anything else changed on both sides (the same
 //! key with different scalars or arrays, or changed on one side and removed
-//! on the other) is a [`Structured::Conflict`]. Arrays are atomic, except
-//! in [`merge_config`], which merges an array changed on both sides as lines.
+//! on the other) is a [`Structured::Conflict`]. Arrays are atomic in
+//! lockfiles ([`merge_lock`]). [`merge_config`] and [`merge`] merge an array
+//! changed on both sides as lines; [`merge`] also checks the result element
+//! by element (see `items_kept`), so two edits to one element, or an element
+//! lost or repeated, stay a conflict.
 //!
 //! Key order follows ours. A key only theirs added goes right after the key
 //! that precedes it in theirs (after any keys ours added at the same place).
@@ -53,7 +61,7 @@
 use super::bump::{self, Scheme, Side};
 use super::Structured;
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Deepest nesting parsed; deeper input is left to the line merge.
 const MAX_DEPTH: usize = 128;
@@ -97,16 +105,20 @@ struct Doc<'a> {
     trailer: &'a str,
     /// Whether any member key has a backslash escape.
     escaped_keys: bool,
+    /// Whether any object has two keys that decode to the same string.
+    has_dups: bool,
 }
 
-/// Merge three versions of a `package.json`. See the module docs.
+/// Merge three versions of a `package.json`. See the module docs. An array
+/// changed on both sides merges as lines when every element of the result is
+/// one that base, ours and theirs account for; otherwise it is a conflict.
 pub fn merge(base: &str, ours: &str, theirs: &str) -> Structured {
-    let (Some(b), Some(mut o), Some(mut t)) = (parse_doc(base), parse_doc(ours), parse_doc(theirs))
-    else {
+    let Some((b, mut o, mut t)) = parse_all(base, ours, theirs) else {
         return Structured::Unsupported;
     };
     resolve_bumps(&b.root, &mut o.root, &mut t.root);
-    merge_docs(&b, &o, &t, ours.len() + theirs.len() / 8, None)
+    let lines = ArrayLines::package_json(o.indent);
+    merge_docs(&b, &o, &t, ours.len() + theirs.len() / 8, Some(lines))
 }
 
 /// Merge three versions of a JSON config file with no rule of its own
@@ -117,9 +129,13 @@ pub fn merge(base: &str, ours: &str, theirs: &str) -> Structured {
 /// version-bump rule, and an array changed on both sides merges as lines, as
 /// git would, on that array's own text: the result must parse back as one
 /// array printed the same way, with no duplicate keys, or it is a conflict.
+/// Unlike in [`merge`], both sides may edit different lines of one element.
+/// A duplicate key elsewhere is kept as it is when neither side touched any
+/// of its copies.
 ///
 /// Anything this merge cannot read (comments, as `tsconfig.json` allows;
-/// trailing commas; a layout it would not print back byte for byte) is
+/// trailing commas; a layout it would not print back byte for byte; a
+/// duplicate key a side added, removed, moved or edited) is
 /// [`Structured::Unsupported`], so the caller runs the line merge.
 pub fn merge_config(base: &str, ours: &str, theirs: &str) -> Structured {
     merge_config_with(base, ours, theirs, crate::line::DiffAlgorithm::default())
@@ -133,16 +149,15 @@ pub fn merge_config_with(
     theirs: &str,
     diff_algorithm: crate::line::DiffAlgorithm,
 ) -> Structured {
-    let (Some(b), Some(o), Some(t)) = (parse_doc(base), parse_doc(ours), parse_doc(theirs)) else {
+    let Some((b, o, t)) = parse_all(base, ours, theirs) else {
         return Structured::Unsupported;
     };
-    merge_docs(
-        &b,
-        &o,
-        &t,
-        ours.len() + theirs.len() / 8,
-        Some(diff_algorithm),
-    )
+    let lines = ArrayLines {
+        indent: o.indent,
+        alg: diff_algorithm,
+        whole_items: false,
+    };
+    merge_docs(&b, &o, &t, ours.len() + theirs.len() / 8, Some(lines))
 }
 
 /// Every key of a `package.json` that both sides changed differently, as
@@ -151,16 +166,19 @@ pub fn merge_config_with(
 /// [`Structured::clash_key`] (`version`, `dependencies.typescript`,
 /// `(root)`), in ours' order, then keys only theirs has. `settled` is true
 /// when the bump rule (`resolve_bumps`) takes the higher version there, so
-/// [`merge`] does not conflict on it. `None` when [`merge`] would return
+/// [`merge`] does not conflict on it. An array [`merge`] merges as lines is
+/// not listed. `None` when [`merge`] would return
 /// [`Structured::Unsupported`] (a layout it does not handle).
 pub fn clashes(base: &str, ours: &str, theirs: &str) -> Option<Vec<Clash>> {
-    let (b, o, t) = (parse_doc(base)?, parse_doc(ours)?, parse_doc(theirs)?);
+    let (b, o, t) = parse_all(base, ours, theirs)?;
+    let lines = ArrayLines::package_json(o.indent);
     let mut raw = Vec::new();
     collect_clashes(
         Some(&b.root),
         Some(&o.root),
         Some(&t.root),
         &mut Vec::new(),
+        lines,
         &mut raw,
     );
     let (mut o, mut t) = (o, t);
@@ -171,6 +189,7 @@ pub fn clashes(base: &str, ours: &str, theirs: &str) -> Option<Vec<Clash>> {
         Some(&o.root),
         Some(&t.root),
         &mut Vec::new(),
+        lines,
         &mut left,
     );
     Some(
@@ -199,10 +218,17 @@ fn collect_clashes<'a>(
     o: Option<&Value<'a>>,
     t: Option<&Value<'a>>,
     path: &mut Vec<&'a str>,
+    lines: ArrayLines<'_>,
     out: &mut Vec<String>,
 ) {
     if o == t || t == b || o == b {
         return;
+    }
+    if let (Some(b), Some(o), Some(t)) = (b, o, t) {
+        // `None` for anything but three arrays.
+        if merge_array_lines(b, o, t, path.len(), lines).is_some() {
+            return;
+        }
     }
     let empty = Vec::new();
     let base_members = match b.map(|v| &v.kind) {
@@ -221,13 +247,13 @@ fn collect_clashes<'a>(
     }
     for (k, ov) in om {
         path.push(k);
-        collect_clashes(find(bm, k), Some(ov), find(tm, k), path, out);
+        collect_clashes(find(bm, k), Some(ov), find(tm, k), path, lines, out);
         path.pop();
     }
     for (k, tv) in tm {
         if find(om, k).is_none() {
             path.push(k);
-            collect_clashes(find(bm, k), None, Some(tv), path, out);
+            collect_clashes(find(bm, k), None, Some(tv), path, lines, out);
             path.pop();
         }
     }
@@ -439,11 +465,9 @@ fn unquote(s: &str) -> Option<&str> {
 /// conflict, as [`merge`] does for `package.json`'s own version. Any other
 /// value changed on both sides is still a [`Structured::Conflict`].
 pub fn merge_lock(base: &str, ours: &str, theirs: &str) -> Structured {
-    let (Some(b), Some(o), Some(mut t)) = (parse_doc(base), parse_doc(ours), parse_doc(theirs))
-    else {
+    let Some((b, mut o, mut t)) = parse_all(base, ours, theirs) else {
         return Structured::Unsupported;
     };
-    let mut o = o;
     for path in [
         &["\"version\""][..],
         &["\"packages\"", "\"\"", "\"version\""],
@@ -453,23 +477,45 @@ pub fn merge_lock(base: &str, ours: &str, theirs: &str) -> Structured {
     merge_docs(&b, &o, &t, ours.len() + theirs.len() / 8, None)
 }
 
-/// Merge three parsed versions; with `arrays` (a line diff), merge arrays
-/// changed on both sides as lines (see [`merge_config`]) instead of
+/// How an array changed on both sides merges as lines.
+#[derive(Clone, Copy)]
+struct ArrayLines<'i> {
+    /// The indent unit the array is printed with.
+    indent: &'i str,
+    alg: crate::line::DiffAlgorithm,
+    /// Whether each element must come out whole (see [`items_kept`]).
+    whole_items: bool,
+}
+
+impl<'i> ArrayLines<'i> {
+    /// The rule for `package.json`, shared by [`merge`] and [`clashes`].
+    fn package_json(indent: &'i str) -> Self {
+        ArrayLines {
+            indent,
+            alg: crate::line::DiffAlgorithm::default(),
+            whole_items: true,
+        }
+    }
+}
+
+/// Merge three parsed versions; with `lines`, merge arrays changed on both
+/// sides as lines (see [`merge`] and [`merge_config`]) instead of
 /// conflicting on them.
 fn merge_docs(
     b: &Doc<'_>,
     o: &Doc<'_>,
     t: &Doc<'_>,
     cap: usize,
-    arrays: Option<crate::line::DiffAlgorithm>,
+    lines: Option<ArrayLines<'_>>,
 ) -> Structured {
-    let lines = arrays.map(|alg| (o.indent, alg));
     match merge_value(Some(&b.root), Some(&o.root), Some(&t.root), 0, lines) {
         Ok(Some(root)) => {
             // Keys match by their spelling, so two spellings of one key
             // (`"a"` and `"\u0061"`) from different sides could both land in
-            // one object: a duplicate key, which is not a clean merge.
-            if (b.escaped_keys || o.escaped_keys || t.escaped_keys) && has_duplicate_keys(&root) {
+            // one object: a new duplicate key, which is not a clean merge.
+            // Base's own untouched duplicates must all still be there.
+            let check = [b, o, t].iter().any(|d| d.escaped_keys || d.has_dups);
+            if check && !old_duplicates_kept(&b.root, &root, &root) {
                 return Structured::Unsupported;
             }
             let mut out = String::with_capacity(cap);
@@ -552,6 +598,19 @@ fn scalar_slot<'v, 'a>(v: &'v mut Value<'a>, path: &[&str]) -> Option<&'v mut &'
     }
 }
 
+/// Parse the three versions of a merge. `None` when one of them is outside
+/// what this merge reads, or when a duplicate key is not provably untouched
+/// on both sides (see [`old_duplicates_kept`]).
+fn parse_all<'a>(
+    base: &'a str,
+    ours: &'a str,
+    theirs: &'a str,
+) -> Option<(Doc<'a>, Doc<'a>, Doc<'a>)> {
+    let (b, o, t) = (parse_doc(base)?, parse_doc(ours)?, parse_doc(theirs)?);
+    let has_dups = b.has_dups || o.has_dups || t.has_dups;
+    (!has_dups || old_duplicates_kept(&b.root, &o.root, &t.root)).then_some((b, o, t))
+}
+
 /// Parse `text` and check it prints back byte for byte.
 fn parse_doc(text: &str) -> Option<Doc<'_>> {
     let (body, trailer) = match text.strip_suffix('\n') {
@@ -563,6 +622,7 @@ fn parse_doc(text: &str) -> Option<Doc<'_>> {
         b: body.as_bytes(),
         i: 0,
         escaped_keys: false,
+        has_dups: false,
     };
     let root = p.value(0)?;
     p.ws();
@@ -577,6 +637,7 @@ fn parse_doc(text: &str) -> Option<Doc<'_>> {
         indent,
         trailer,
         escaped_keys: p.escaped_keys,
+        has_dups: p.has_dups,
     })
 }
 
@@ -590,15 +651,26 @@ fn decode_key(key: &str) -> Option<Cow<'_, str>> {
     }
 }
 
-/// Whether two keys of one object decode to the same string. Every key
-/// decodes, since all were checked when parsed.
-fn duplicate_keys(members: &[(&str, Value<'_>)]) -> bool {
-    let mut keys: Vec<Option<Cow<'_, str>>> = members.iter().map(|(k, _)| decode_key(k)).collect();
-    if keys.iter().any(Option::is_none) {
-        return true;
-    }
+/// Whether two keys of one object decode to the same string; `None` when a
+/// key does not decode.
+fn duplicate_keys(members: &[(&str, Value<'_>)]) -> Option<bool> {
+    repeated_keys(members).map(|keys| !keys.is_empty())
+}
+
+/// The decoded keys that `members` holds more than once; `None` when a key
+/// does not decode.
+fn repeated_keys<'m>(members: &'m [(&str, Value<'_>)]) -> Option<Vec<Cow<'m, str>>> {
+    let mut keys = members
+        .iter()
+        .map(|(k, _)| decode_key(k))
+        .collect::<Option<Vec<_>>>()?;
     keys.sort_unstable();
-    keys.windows(2).any(|w| w[0] == w[1])
+    Some(
+        keys.windows(2)
+            .filter(|w| w[0] == w[1])
+            .map(|w| w[0].clone())
+            .collect(),
+    )
 }
 
 /// Whether any object in `v` has two keys that decode to the same string.
@@ -607,9 +679,94 @@ fn has_duplicate_keys(v: &Value<'_>) -> bool {
         Kind::Scalar(_) | Kind::Merged(_) => false,
         Kind::Array(items) => items.iter().any(has_duplicate_keys),
         Kind::Object(members) => {
-            duplicate_keys(members) || members.iter().any(|(_, v)| has_duplicate_keys(v))
+            duplicate_keys(members).unwrap_or(true)
+                || members.iter().any(|(_, v)| has_duplicate_keys(v))
         }
     }
+}
+
+/// Whether two values are the same text, layout included (`==` ignores
+/// whether an array or object sits on one line).
+fn same_text(a: &Value<'_>, b: &Value<'_>) -> bool {
+    let print = |v: &Value<'_>| {
+        let mut s = String::new();
+        write_value(&mut s, v, 0, "  ");
+        s
+    };
+    print(a) == print(b)
+}
+
+/// Whether every duplicate key in the three values is an old one that
+/// neither `o` nor `t` touched: each copy is in `b`, and both sides hold the
+/// same copies with the same text, in the same order, also relative to the
+/// other keys they share with `b`. Anything less certain is `false`.
+fn old_duplicates_kept(b: &Value<'_>, o: &Value<'_>, t: &Value<'_>) -> bool {
+    if ![b, o, t].into_iter().any(has_duplicate_keys) {
+        return true;
+    }
+    if same_text(b, o) && same_text(b, t) {
+        return true;
+    }
+    // Changed somewhere: only multi-line objects are looked into. An array
+    // has no keys to match its items by.
+    if [b, o, t].iter().any(|v| v.inline.is_some()) {
+        return false;
+    }
+    let (Kind::Object(bm), Kind::Object(om), Kind::Object(tm)) = (&b.kind, &o.kind, &t.kind) else {
+        return false;
+    };
+    let mut dups: HashSet<Cow<'_, str>> = HashSet::new();
+    for m in [bm, om, tm] {
+        let Some(keys) = repeated_keys(m) else {
+            return false;
+        };
+        dups.extend(keys);
+    }
+    let is_dup = |k: &str| decode_key(k).is_some_and(|k| dups.contains(&k));
+    let by_key = [bm, om, tm]
+        .map(|m| -> HashMap<&str, &Value<'_>> { m.iter().map(|(k, v)| (*k, v)).collect() });
+    let [bk, ok, tk] = &by_key;
+    if !dups.is_empty() {
+        for (s, sk) in [(om, ok), (tm, tk)] {
+            let copies = |m| members_where(m, &is_dup);
+            let (bc, sc) = (copies(bm), copies(s));
+            let same = bc.len() == sc.len()
+                && bc
+                    .iter()
+                    .zip(&sc)
+                    .all(|((bk, bv), (sk, sv))| bk == sk && same_text(bv, sv));
+            // A copy moved past another key.
+            let in_order = || {
+                bm.iter()
+                    .map(|(k, _)| *k)
+                    .filter(|k| sk.contains_key(k))
+                    .eq(s.iter().map(|(k, _)| *k).filter(|k| bk.contains_key(k)))
+            };
+            if !same || !in_order() {
+                return false;
+            }
+        }
+    }
+    // The other keys, each once per version: look inside their values.
+    [bm, om, tm]
+        .into_iter()
+        .flatten()
+        .filter(|(k, _)| !is_dup(k))
+        .all(|(k, v)| match (bk.get(k), ok.get(k), tk.get(k)) {
+            // Once per key: every key all three have is in `b`.
+            (Some(bv), Some(ov), Some(tv)) => {
+                !std::ptr::eq(*bv, v) || old_duplicates_kept(bv, ov, tv)
+            }
+            _ => !has_duplicate_keys(v),
+        })
+}
+
+/// The members of `m` whose key passes `keep`, in order.
+fn members_where<'m, 'a>(
+    m: &'m Members<'a>,
+    keep: &dyn Fn(&str) -> bool,
+) -> Vec<&'m (&'a str, Value<'a>)> {
+    m.iter().filter(|(k, _)| keep(k)).collect()
 }
 
 /// The indent unit: the leading whitespace of the second line.
@@ -634,6 +791,9 @@ struct Parser<'a> {
     i: usize,
     /// Set once a member key with a backslash escape is parsed.
     escaped_keys: bool,
+    /// Set once an object with two keys that decode to the same string is
+    /// parsed.
+    has_dups: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -690,19 +850,20 @@ impl<'a> Parser<'a> {
                         }
                     }
                 }
-                // Duplicate keys are ambiguous. An escaped key could equal
+                // Duplicate keys are ambiguous: flag them for the caller to
+                // check (see `parse_all`). An escaped key could equal
                 // another key spelled differently, so then keys compare
                 // decoded (an escape that does not decode is unsupported).
                 if escaped {
                     self.escaped_keys = true;
-                    if duplicate_keys(&members) {
-                        return None;
+                    if duplicate_keys(&members)? {
+                        self.has_dups = true;
                     }
                 } else {
                     let mut keys: Vec<&str> = members.iter().map(|(k, _)| *k).collect();
                     keys.sort_unstable();
                     if keys.windows(2).any(|w| w[0] == w[1]) {
-                        return None;
+                        self.has_dups = true;
                     }
                 }
                 Kind::Object(members)
@@ -835,15 +996,14 @@ fn write_value(out: &mut String, v: &Value<'_>, depth: usize, indent: &str) {
 struct Conflict<'a>(Vec<&'a str>);
 
 /// 3-way merge of one value at nesting `depth`; `None` is "absent".
-/// `Ok(None)` means the merged value is absent (removed). With `lines` (the
-/// indent unit and line diff), an array changed on both sides merges as
-/// lines.
+/// `Ok(None)` means the merged value is absent (removed). With `lines`,
+/// an array changed on both sides merges as lines.
 fn merge_value<'a>(
     b: Option<&Value<'a>>,
     o: Option<&Value<'a>>,
     t: Option<&Value<'a>>,
     depth: usize,
-    lines: Option<(&str, crate::line::DiffAlgorithm)>,
+    lines: Option<ArrayLines<'_>>,
 ) -> Result<Option<Value<'a>>, Conflict<'a>> {
     if o == t || t == b {
         return Ok(o.cloned());
@@ -859,8 +1019,8 @@ fn merge_value<'a>(
         Some(Kind::Object(m)) => m,
         Some(Kind::Array(_)) => {
             return match (b, o, t, lines) {
-                (Some(b), Some(o), Some(t), Some((indent, alg))) => {
-                    merge_array_lines(b, o, t, depth, indent, alg)
+                (Some(b), Some(o), Some(t), Some(lines)) => {
+                    merge_array_lines(b, o, t, depth, lines)
                         .map(Some)
                         .ok_or(Conflict(Vec::new()))
                 }
@@ -881,15 +1041,16 @@ fn merge_value<'a>(
 /// Line merge of an array changed on both sides, each version printed as it
 /// sits at `depth`. `None` (a conflict) unless the line merge is clean and
 /// its result parses back as one array that prints the same way and holds no
-/// object with two keys that decode to the same string.
+/// object with two keys that decode to the same string. With
+/// `whole_items`, [`items_kept`] must hold too.
 fn merge_array_lines<'a>(
     b: &Value<'a>,
     o: &Value<'a>,
     t: &Value<'a>,
     depth: usize,
-    indent: &str,
-    diff_algorithm: crate::line::DiffAlgorithm,
+    lines: ArrayLines<'_>,
 ) -> Option<Value<'a>> {
+    let indent = lines.indent;
     if !matches!(
         (&b.kind, &o.kind, &t.kind),
         (Kind::Array(_), Kind::Array(_), Kind::Array(_))
@@ -903,7 +1064,7 @@ fn merge_array_lines<'a>(
         s
     };
     let opts = crate::line::MergeOptions {
-        diff_algorithm,
+        diff_algorithm: lines.alg,
         ..crate::line::MergeOptions::default()
     };
     let lm = crate::line::merge_lines_with_options(
@@ -922,6 +1083,7 @@ fn merge_array_lines<'a>(
         b: text.as_bytes(),
         i: 0,
         escaped_keys: false,
+        has_dups: false,
     };
     let v = p.value(depth)?;
     if p.i != text.len() || !matches!(v.kind, Kind::Array(_)) || has_duplicate_keys(&v) {
@@ -929,9 +1091,39 @@ fn merge_array_lines<'a>(
     }
     let mut again = String::with_capacity(text.len());
     write_value(&mut again, &v, depth, indent);
-    (again == text).then(|| Value {
+    if again != text || (lines.whole_items && !items_kept(b, o, t, &v, indent)) {
+        return None;
+    }
+    Some(Value {
         kind: Kind::Merged(text.to_owned()),
         inline: None,
+    })
+}
+
+/// Whether array `m`, a merge of `o` and `t` over `b`, holds each element
+/// exactly as often as a 3-way merge of its number of copies says. Elements
+/// are compared by their printed text, layout included. A mix of two edits
+/// to one element, an element both sides added or moved to different places
+/// (kept twice), and copies both sides changed the number of differently all
+/// fail.
+fn items_kept(b: &Value<'_>, o: &Value<'_>, t: &Value<'_>, m: &Value<'_>, indent: &str) -> bool {
+    let mut copies: HashMap<String, [usize; 4]> = HashMap::new();
+    for (version, v) in [b, o, t, m].into_iter().enumerate() {
+        let Kind::Array(items) = &v.kind else {
+            return false;
+        };
+        for item in items {
+            let mut text = String::new();
+            write_value(&mut text, item, 0, indent);
+            copies.entry(text).or_default()[version] += 1;
+        }
+    }
+    copies.values().all(|&[b, o, t, m]| {
+        if o == t || t == b {
+            m == o
+        } else {
+            o == b && m == t
+        }
     })
 }
 
@@ -942,7 +1134,7 @@ fn merge_members<'a>(
     o: &Members<'a>,
     t: &Members<'a>,
     depth: usize,
-    lines: Option<(&str, crate::line::DiffAlgorithm)>,
+    lines: Option<ArrayLines<'_>>,
 ) -> Result<Members<'a>, Conflict<'a>> {
     let index = |m: &'_ Members<'a>| -> HashMap<&'a str, usize> {
         m.iter().enumerate().map(|(i, (k, _))| (*k, i)).collect()
@@ -953,6 +1145,9 @@ fn merge_members<'a>(
     };
 
     let mut out: Members<'a> = Vec::with_capacity(o.len().max(t.len()));
+    // `index` finds the last copy of a duplicate key. Duplicates only get
+    // here untouched (see `parse_all`), so that copy is the same in base and
+    // theirs, and each copy in ours is pushed as it is.
     for (k, ov) in o {
         let (bv, tv) = (get(b, &bi, k), get(t, &ti, k));
         let merged =
@@ -968,10 +1163,10 @@ fn merge_members<'a>(
     let keep_sorted = sorted(o) && sorted(t) && sorted(b);
 
     // Keys only theirs has: added by theirs, or removed by ours.
-    let mut prev: Option<&str> = None;
-    for (k, tv) in t {
+    let mut prev: Option<usize> = None;
+    for (i, (k, tv)) in t.iter().enumerate() {
         if oi.contains_key(k) {
-            prev = Some(k);
+            prev = Some(i);
             continue;
         }
         let bv = get(b, &bi, k);
@@ -986,8 +1181,15 @@ fn merge_members<'a>(
             out.push((k, v));
         } else {
             // After the key before it in theirs, then past keys only ours
-            // added there.
-            let mut at = match prev.and_then(|p| out.iter().position(|(ok, _)| *ok == p)) {
+            // added there. Of a duplicate key, after the same copy as in
+            // theirs.
+            let anchor = prev.and_then(|p| {
+                let key = t[p].0;
+                let copy = t[..p].iter().filter(|(tk, _)| *tk == key).count();
+                let mut copies = out.iter().enumerate().filter(|(_, (ok, _))| *ok == key);
+                copies.nth(copy).map(|(at, _)| at)
+            });
+            let mut at = match anchor {
                 Some(i) => i + 1,
                 None => 0,
             };
@@ -996,7 +1198,7 @@ fn merge_members<'a>(
             }
             out.insert(at, (k, v));
         }
-        prev = Some(k);
+        prev = Some(i);
     }
     if keep_sorted {
         out.sort_by(|x, y| x.0.cmp(y.0));
@@ -1036,7 +1238,7 @@ pub(super) fn version_parts_split(base: &str, ours: &str, theirs: &str) -> bool 
         }
         left && right
     }
-    let (Some(b), Some(o), Some(t)) = (parse_doc(base), parse_doc(ours), parse_doc(theirs)) else {
+    let Some((b, o, t)) = parse_all(base, ours, theirs) else {
         return false;
     };
     visit(&b.root, &o.root, &t.root, None)
@@ -1096,8 +1298,8 @@ mod tests {
             config(base, ours, theirs),
             "{\n  \"files\": [\n    \"a0\",\n    \"b\",\n    \"c0\"\n  ]\n}\n"
         );
-        // `package.json` keeps arrays atomic.
-        assert!(merge(base, ours, theirs).is_conflict());
+        // `package.json` merges separate elements the same way.
+        assert_eq!(clean(base, ours, theirs), config(base, ours, theirs));
         // Nested arrays print at their own depth.
         let nest = |x: &str, y: &str| {
             format!("{{\n  \"o\": {{\n    \"f\": [\n      \"{x}\",\n      \"b\",\n      \"{y}\"\n    ]\n  }}\n}}\n")
@@ -1212,6 +1414,16 @@ mod tests {
         );
         // The first key agrees with merge's clash key.
         assert_eq!(merge(base, ours, theirs).clash_key(), Some("a"));
+        // An array that merges as lines is not listed; one that doesn't is.
+        let files = |a: &str, b: &str, c: &str| {
+            format!("{{\n  \"files\": [\n    \"{a}\",\n    \"{b}\",\n    \"{c}\"\n  ]\n}}\n")
+        };
+        let (fb, fo) = (files("a", "b", "c"), files("a0", "b", "c"));
+        assert_eq!(clashes(&fb, &fo, &files("a", "b", "c0")), Some(vec![]));
+        assert_eq!(
+            clashes(&fb, &fo, &files("a1", "b", "c")),
+            Some(vec![c("files", false)])
+        );
         // A layout merge does not handle: None, as merge is Unsupported.
         let odd = "{\n  \"a\" : 2\n}\n";
         assert_eq!(clashes(base, odd, theirs), None);
@@ -1378,7 +1590,7 @@ mod tests {
     }
 
     #[test]
-    fn arrays_are_atomic() {
+    fn adjacent_array_edits_conflict() {
         let base = "{\n  \"files\": [\n    \"a\",\n    \"b\"\n  ]\n}\n";
         let ours = "{\n  \"files\": [\n    \"z\",\n    \"b\"\n  ]\n}\n";
         let theirs = "{\n  \"files\": [\n    \"a\",\n    \"y\"\n  ]\n}\n";

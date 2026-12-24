@@ -176,8 +176,10 @@ after the GitHub Release already exists.
    for linux/amd64 and linux/arm64 from the release's two linux-gnu archives
    (checked against their `.sha256` sidecars), pushes it to
    `ghcr.io/kaiserarg/yonk-runner` with `GITHUB_TOKEN`, then runs
-   `yonk --version` in the pushed image with no network. Every tag pushes
-   `<version>`; only stable tags move `latest`. Needs no secret. The first
+   `yonk --version` in the image with no network. A stable tag pushes
+   `<version>` and moves `latest`; a pre-release tag builds and tests the
+   image but pushes nothing (`docker.yml` does the same for
+   `ghcr.io/kaiserarg/yonk`). Needs no secret. The first
    push creates a private package: make it public once under the package's
    settings on GitHub (Packages > `yonk-runner` > Package settings > Change
    visibility).
@@ -200,6 +202,13 @@ rm -rf "/tmp/yonk-v$VERSION" && gh release download "v$VERSION" --repo kaiserarg
 ls "/tmp/yonk-v$VERSION"
 (cd "/tmp/yonk-v$VERSION" && sha256sum -c SHA256SUMS)
 (cd "/tmp/yonk-v$VERSION" && shasum -a 256 -c SHA256SUMS)
+```
+
+Build provenance of every archive and of the SBOM (`yonk.cdx.json`), signed by
+the `release` job:
+
+```sh
+for f in "/tmp/yonk-v$VERSION"/yonk-*.tar.gz "/tmp/yonk-v$VERSION"/yonk-*.zip "/tmp/yonk-v$VERSION/yonk.cdx.json"; do gh attestation verify "$f" --repo kaiserarg/yonk || break; done
 ```
 
 The install script, against the new release, into a scratch directory:
@@ -372,6 +381,13 @@ it stages every package and runs `npm publish --dry-run` on each, with the
 dist-tag `next`, and ends green with a `::notice::`. Without `NPM_TOKEN` it
 ends green with a `::warning::` and does nothing else.
 
+PyPI, Homebrew, the AUR files, the `v0` action tag and both container images
+follow the same rule: the `pypi` job checks the wheels without uploading them,
+the images are built and run but not pushed, and the other jobs are skipped.
+So the only public trace of a release candidate is its GitHub pre-release and
+the build provenance GitHub records for its files
+(`cargo test -p yonk --test release_prerelease`).
+
 ### 8.2 Local checks (no network writes)
 
 From a clean checkout of `main`. These were run when this section was written
@@ -430,9 +446,11 @@ The workflow runs from the tag's commit, so the branch does not have to be on
    publishes nothing (8.1); `publish the runner image` passes with the
    pre-release notice and its smoke test prints `yonk 0.0.1-rc.1`.
 2. **Release page.** It is marked *Pre-release*, titled `Yonk v0.0.1-rc.1`,
-   and has exactly 11 assets: five archives (`yonk-<target>.tar.gz` for the
-   four Unix targets, `yonk-x86_64-pc-windows-msvc.zip`), one `.sha256`
-   sidecar per archive, and `SHA256SUMS` with five lines.
+   and has exactly 14 assets: six archives (`yonk-<target>.tar.gz` for the
+   four Unix targets, `yonk-<target>.zip` for Windows x64 and ARM64), one
+   `.sha256` sidecar per archive, `SHA256SUMS` with six lines, and the SBOM
+   `yonk.cdx.json`. The provenance check in section 5 passes for each archive
+   and the SBOM.
 
    ```sh
    gh release view "v$VERSION" --repo kaiserarg/yonk --json isPrerelease,name,assets --jq '.isPrerelease, .name, (.assets | length), .assets[].name'
@@ -459,14 +477,13 @@ The workflow runs from the tag's commit, so the branch does not have to be on
    ```
 
 5. **crates.io and npm** have no `0.0.1-rc.1` (8.1); `npm view` must fail
-   with `E404`. The runner image is pushed as `0.0.1-rc.1` and `latest` does
-   not move (delete the package version afterwards under Packages >
-   `yonk-runner` on GitHub):
+   with `E404`. No container image was pushed:
 
    ```sh
    cargo search yonk --limit 2
    npm view yonk-cli@"$VERSION" version
-   docker run --rm --network none --entrypoint yonk "ghcr.io/kaiserarg/yonk-runner:$VERSION" --version
+   docker manifest inspect "ghcr.io/kaiserarg/yonk-runner:$VERSION"   # must fail
+   docker manifest inspect "ghcr.io/kaiserarg/yonk:$VERSION"          # must fail
    ```
 
 6. **Homebrew formula renders** from the real `SHA256SUMS` (do not push it to

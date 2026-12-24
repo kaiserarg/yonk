@@ -467,7 +467,13 @@ fn post_edit(payload: &Value, current: Option<&str>) -> Option<String> {
 }
 
 /// One `Edit` (`old_string`, `new_string`, `replace_all`) applied to `text`,
-/// as Claude Code applies it. An empty `old_string` creates a new file.
+/// as Claude Code applies it
+/// (https://code.claude.com/docs/en/tools-reference#edit-tool-behavior):
+/// - `old_string` must match exactly as written, and exactly once unless
+///   `replace_all` is true. An edit that matches several places fails, so it
+///   writes nothing to warn about.
+/// - An edit whose `new_string` equals its `old_string` fails.
+/// - An empty `old_string` creates a new file.
 fn apply_edit(text: &str, edit: &Value) -> Option<String> {
     let old = edit.get("old_string")?.as_str()?;
     let new = edit.get("new_string")?.as_str()?;
@@ -475,10 +481,15 @@ fn apply_edit(text: &str, edit: &Value) -> Option<String> {
         .get("replace_all")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    if old == new {
+        return None;
+    }
     if old.is_empty() {
         return text.is_empty().then(|| new.to_owned());
     }
-    if !text.contains(old) {
+    let mut found = text.matches(old);
+    found.next()?;
+    if !all && found.next().is_some() {
         return None;
     }
     Some(if all {
@@ -718,8 +729,39 @@ mod tests {
             ),
             (
                 json!({"tool_name":"Edit","tool_input":{"old_string":"a","new_string":"b"}}),
+                Some("a c"),
+                Some("b c"),
+            ),
+            // Several matches without `replace_all`: the edit fails.
+            (
+                json!({"tool_name":"Edit","tool_input":{"old_string":"a","new_string":"b"}}),
                 Some("a a"),
-                Some("b a"),
+                None,
+            ),
+            (
+                json!({"tool_name":"MultiEdit","tool_input":{"edits":[
+                    {"old_string":"c","new_string":"a"},
+                    {"old_string":"a","new_string":"b"}
+                ]}}),
+                Some("a c"),
+                None,
+            ),
+            // Matches do not overlap: `aa` is in `aaa` once.
+            (
+                json!({"tool_name":"Edit","tool_input":{"old_string":"aa","new_string":"b"}}),
+                Some("aaa"),
+                Some("ba"),
+            ),
+            // An edit that changes nothing fails.
+            (
+                json!({"tool_name":"Edit","tool_input":{"old_string":"a","new_string":"a"}}),
+                Some("a"),
+                None,
+            ),
+            (
+                json!({"tool_name":"Edit","tool_input":{"old_string":"","new_string":""}}),
+                None,
+                None,
             ),
             (
                 json!({"tool_name":"Edit","tool_input":{"old_string":"a","new_string":"b","replace_all":true}}),
@@ -852,5 +894,1087 @@ mod tests {
         assert_eq!(percent(1.0), "100%");
         assert_eq!(percent(0.999), "99%");
         assert_eq!(percent(0.8), "80%");
+    }
+}
+
+#[cfg(test)]
+mod properties {
+    //! Check the text the hook works out against a model of the edit tools.
+    use super::*;
+    use crate::test_support::TempDir;
+    use proptest::{
+        prelude::*,
+        sample::{select, Index},
+        test_runner::{Config, RngSeed, TestRunner},
+    };
+    use std::cell::Cell;
+
+    fn config() -> Config {
+        let env = Config::default();
+        Config {
+            cases: env.cases.max(256),
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    fn count(hits: &Cell<u32>, hit: bool) {
+        hits.set(hits.get() + u32::from(hit));
+    }
+
+    /// The generator must reach each named situation in one of `share` cases.
+    fn assert_reached(share: u32, hits: &[(&str, &Cell<u32>)]) {
+        for (what, n) in hits {
+            let want = config().cases / share;
+            assert!(n.get() >= want, "{what}: only {} of {want}", n.get());
+        }
+    }
+
+    // ---- Edits and their model ------------------------------------------
+
+    /// A field that should hold a string.
+    #[derive(Debug, Clone)]
+    enum Field {
+        Text(String),
+        Missing,
+        Wrong(Value),
+    }
+
+    impl Field {
+        fn text(&self) -> Option<&str> {
+            match self {
+                Field::Text(t) => Some(t),
+                _ => None,
+            }
+        }
+
+        fn put(&self, out: &mut Value, key: &str) {
+            match self {
+                Field::Text(t) => out[key] = json!(t),
+                Field::Missing => {}
+                Field::Wrong(v) => out[key] = v.clone(),
+            }
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    enum All {
+        Absent,
+        Is(bool),
+        Wrong(Value),
+    }
+
+    #[derive(Debug, Clone)]
+    struct EditSpec {
+        old: Field,
+        new: Field,
+        all: All,
+    }
+
+    impl EditSpec {
+        /// The edit's fields under Claude Code's names, or in Grok Build's
+        /// camelCase.
+        fn put(&self, out: &mut Value, camel: bool) {
+            let [old, new, all] = if camel {
+                ["oldString", "newString", "replaceAll"]
+            } else {
+                ["old_string", "new_string", "replace_all"]
+            };
+            self.old.put(out, old);
+            self.new.put(out, new);
+            match &self.all {
+                All::Absent => {}
+                All::Is(b) => out[all] = json!(b),
+                All::Wrong(v) => out[all] = v.clone(),
+            }
+        }
+
+        fn json(&self) -> Value {
+            let mut out = json!({});
+            self.put(&mut out, false);
+            out
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    enum Call {
+        Write(Field),
+        Edit(EditSpec),
+        Multi(Vec<EditSpec>),
+        /// `MultiEdit` whose `edits` is missing or not a list.
+        BadMulti(Field),
+        /// A Codex patch.
+        Patch(Field),
+    }
+
+    #[derive(Debug, Clone)]
+    struct Case {
+        /// The tool under Grok Build's name.
+        tool: &'static str,
+        current: Option<String>,
+        call: Call,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Fail {
+        BadField,
+        NoChange,
+        Missing,
+        Repeated,
+        /// An empty `old_string` on a file with text.
+        NotEmpty,
+    }
+
+    /// Where `old` occurs in `text`, left to right and without overlaps.
+    fn find(text: &str, old: &str) -> Vec<usize> {
+        let (mut at, mut out) = (0, Vec::new());
+        while let Some(c) = text[at..].chars().next() {
+            if text[at..].starts_with(old) {
+                out.push(at);
+                at += old.len();
+            } else {
+                at += c.len_utf8();
+            }
+        }
+        out
+    }
+
+    fn model_edit(text: &str, edit: &EditSpec) -> Result<String, Fail> {
+        let (Some(old), Some(new)) = (edit.old.text(), edit.new.text()) else {
+            return Err(Fail::BadField);
+        };
+        if old == new {
+            return Err(Fail::NoChange);
+        }
+        if old.is_empty() {
+            return if text.is_empty() {
+                Ok(new.to_owned())
+            } else {
+                Err(Fail::NotEmpty)
+            };
+        }
+        let found = find(text, old);
+        match found.len() {
+            0 => return Err(Fail::Missing),
+            1 => {}
+            _ if matches!(edit.all, All::Is(true)) => {}
+            _ => return Err(Fail::Repeated),
+        }
+        let (mut out, mut from) = (String::new(), 0);
+        for at in found {
+            out.push_str(&text[from..at]);
+            out.push_str(new);
+            from = at + old.len();
+        }
+        out.push_str(&text[from..]);
+        Ok(out)
+    }
+
+    /// One edit of a call: the text it meets, and what it does to it.
+    struct Step<'a> {
+        before: String,
+        edit: &'a EditSpec,
+        after: Result<String, Fail>,
+    }
+
+    /// The edits of `case` up to the first that fails, and the final text.
+    fn model(case: &Case) -> (Vec<Step<'_>>, Option<String>) {
+        let mut text = case.current.clone().unwrap_or_default();
+        let edits = match &case.call {
+            Call::Write(content) => return (Vec::new(), content.text().map(str::to_owned)),
+            Call::BadMulti(_) | Call::Patch(_) => return (Vec::new(), None),
+            Call::Edit(e) => std::slice::from_ref(e),
+            Call::Multi(edits) => edits,
+        };
+        let mut steps = Vec::new();
+        for edit in edits {
+            let after = model_edit(&text, edit);
+            steps.push(Step {
+                before: text.clone(),
+                edit,
+                after: after.clone(),
+            });
+            match after {
+                Ok(t) => text = t,
+                Err(_) => return (steps, None),
+            }
+        }
+        (steps, Some(text))
+    }
+
+    // ---- Generator ------------------------------------------------------
+
+    const PIECES: &[&str] = &["a", "aa", "ab", "b", " ", "\n", "\r\n", "é"];
+
+    fn text(max: usize) -> impl Strategy<Value = String> {
+        prop::collection::vec(select(PIECES), 0..=max).prop_map(|p| p.concat())
+    }
+
+    fn wrong_text() -> impl Strategy<Value = Field> {
+        prop_oneof![
+            1 => Just(Field::Missing),
+            2 => select(vec![json!(null), json!(3), json!(["a"]), json!({"a": "b"}), json!(true)])
+                .prop_map(Field::Wrong),
+        ]
+    }
+
+    /// How to pick an `old_string` once the text it meets is known.
+    #[derive(Debug, Clone)]
+    enum Pick {
+        /// The shortest run from here that occurs once.
+        Unique(Index),
+        /// A run of up to four characters that is so, if there is one.
+        Run(Index, fn(&str, &str) -> bool),
+        Fixed(&'static str),
+    }
+
+    fn repeats(text: &str, old: &str) -> bool {
+        find(text, old).len() > 1
+    }
+
+    /// Whether some occurrence of `old` starts inside another one.
+    fn overlaps(text: &str, old: &str) -> bool {
+        let starts = text.char_indices();
+        let all = starts.filter(|(at, _)| text[*at..].starts_with(old));
+        all.count() > find(text, old).len()
+    }
+
+    impl Pick {
+        fn resolve(&self, text: &str) -> String {
+            let chars: Vec<char> = text.chars().collect();
+            if chars.is_empty() && !matches!(self, Pick::Fixed(_)) {
+                return String::new();
+            }
+            let run = |from: usize, len: usize| chars[from..].iter().take(len).collect::<String>();
+            let (at, fits) = match self {
+                Pick::Unique(at) => (at, None),
+                Pick::Run(at, fits) => (at, Some(fits)),
+                Pick::Fixed(old) => return (*old).to_owned(),
+            };
+            if let Some(fits) = fits {
+                let runs: Vec<String> = (0..chars.len())
+                    .flat_map(|from| (1..=4.min(chars.len() - from)).map(move |len| (from, len)))
+                    .map(|(from, len)| run(from, len))
+                    .filter(|old| fits(text, old))
+                    .collect();
+                if !runs.is_empty() {
+                    return at.get(&runs).clone();
+                }
+            }
+            let from = at.index(chars.len());
+            (1..=chars.len() - from)
+                .map(|len| run(from, len))
+                .find(|old| find(text, old).len() == 1)
+                .unwrap_or_else(|| text.to_owned())
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    struct RawEdit {
+        old: Pick,
+        new: String,
+        all: All,
+        /// `new_string` repeats `old_string`.
+        same: bool,
+        bad_old: Option<Field>,
+        bad_new: Option<Field>,
+    }
+
+    fn raw_edit() -> impl Strategy<Value = RawEdit> {
+        let old = prop_oneof![
+            4 => any::<Index>().prop_map(Pick::Unique),
+            4 => any::<Index>().prop_map(|at| Pick::Run(at, repeats)),
+            2 => any::<Index>().prop_map(|at| Pick::Run(at, overlaps)),
+            2 => any::<Index>().prop_map(|at| Pick::Run(at, |_, old| old.contains("\r\n"))),
+            1 => select(PIECES).prop_map(Pick::Fixed),
+            2 => Just(Pick::Fixed("")),
+            2 => Just(Pick::Fixed("zz")),
+        ];
+        let all = prop_oneof![
+            5 => Just(All::Absent),
+            4 => Just(All::Is(true)),
+            1 => Just(All::Is(false)),
+            2 => select(vec![json!("true"), json!(1), json!(null), json!([true])])
+                .prop_map(All::Wrong),
+        ];
+        let bad = || prop::option::weighted(0.06, wrong_text());
+        let same = prop::bool::weighted(0.07);
+        (old, text(3), all, same, bad(), bad()).prop_map(
+            |(old, new, all, same, bad_old, bad_new)| RawEdit {
+                old,
+                new,
+                all,
+                same,
+                bad_old,
+                bad_new,
+            },
+        )
+    }
+
+    /// An edit that mostly applies, so that a `MultiEdit` gets past its first.
+    fn good_edit() -> impl Strategy<Value = RawEdit> {
+        let at = any::<Index>;
+        let how = prop_oneof![
+            2 => at().prop_map(|at| (Pick::Unique(at), All::Absent)),
+            1 => at().prop_map(|at| (Pick::Run(at, repeats), All::Is(true))),
+        ];
+        (how, text(3)).prop_map(|((old, all), new)| RawEdit {
+            old,
+            new,
+            all,
+            same: false,
+            bad_old: None,
+            bad_new: None,
+        })
+    }
+
+    /// `raw` against the text each edit meets, so later edits of a
+    /// `MultiEdit` can target what earlier ones wrote.
+    fn resolve(current: &str, raw: &[RawEdit]) -> Vec<EditSpec> {
+        let mut text = current.to_owned();
+        raw.iter()
+            .map(|r| {
+                let old = r.old.resolve(&text);
+                let new = if r.same { &old } else { &r.new }.clone();
+                let edit = EditSpec {
+                    old: r.bad_old.clone().unwrap_or(Field::Text(old)),
+                    new: r.bad_new.clone().unwrap_or(Field::Text(new)),
+                    all: r.all.clone(),
+                };
+                if let Ok(t) = model_edit(&text, &edit) {
+                    text = t;
+                }
+                edit
+            })
+            .collect()
+    }
+
+    /// Calls of `tools` (Grok Build's names).
+    fn case(tools: Vec<&'static str>) -> impl Strategy<Value = Case> {
+        let field = || prop_oneof![5 => text(8).prop_map(Field::Text), 1 => wrong_text()];
+        (
+            select(tools),
+            prop::option::weighted(0.85, text(12)),
+            field(),
+            prop::collection::vec(prop_oneof![5 => good_edit(), 1 => raw_edit()], 4),
+            0usize..=4,
+            prop::option::weighted(0.32, wrong_text()),
+        )
+            .prop_map(|(tool, current, content, raw, n, bad_edits)| {
+                let edits = |n: usize| resolve(current.as_deref().unwrap_or(""), &raw[..n]);
+                let call = match tool {
+                    "write" | "Write" => Call::Write(content),
+                    "apply_patch" => Call::Patch(match content {
+                        Field::Text(t) => Field::Text(add_patch(&t)),
+                        bad => bad,
+                    }),
+                    "MultiEdit" => match bad_edits {
+                        // A list is what `edits` should be.
+                        Some(Field::Wrong(Value::Array(_))) | None => Call::Multi(edits(n)),
+                        Some(bad) => Call::BadMulti(bad),
+                    },
+                    _ => Call::Edit(edits(1).remove(0)),
+                };
+                Case {
+                    tool,
+                    current,
+                    call,
+                }
+            })
+    }
+
+    fn add_patch(text: &str) -> String {
+        let mut out = String::from("*** Begin Patch\n*** Add File: a.ts\n");
+        for line in text.lines() {
+            out.push_str(&format!("+{line}\n"));
+        }
+        out + "*** End Patch"
+    }
+
+    // ---- Envelopes ------------------------------------------------------
+
+    /// `tool_input` of `case`, with the field names of Grok Build's tool
+    /// `case.tool` or of Claude Code.
+    fn input(case: &Case, path: &str, grok: bool) -> Value {
+        let camel = grok && case.tool == "edit";
+        let mut out = json!({ (if camel { "filePath" } else { "file_path" }): path });
+        match &case.call {
+            Call::Write(content) => content.put(&mut out, "content"),
+            Call::Edit(edit) => edit.put(&mut out, camel),
+            Call::Multi(edits) => {
+                out["edits"] = edits.iter().map(EditSpec::json).collect();
+            }
+            Call::BadMulti(edits) => edits.put(&mut out, "edits"),
+            Call::Patch(patch) => {
+                out = json!({});
+                patch.put(&mut out, if grok { "patch" } else { "command" });
+            }
+        }
+        out
+    }
+
+    fn claude(case: &Case, path: &str, cwd: &str) -> Value {
+        let tool = match &case.call {
+            Call::Write(_) => "Write",
+            Call::Edit(_) => "Edit",
+            Call::Multi(_) | Call::BadMulti(_) => "MultiEdit",
+            Call::Patch(_) => "apply_patch",
+        };
+        json!({
+            "hook_event_name": "PreToolUse",
+            "tool_name": tool,
+            "tool_input": input(case, path, false),
+            "cwd": cwd,
+        })
+    }
+
+    /// The same call from Grok Build, with the snake_case copies it sends.
+    /// `cwd`: `None` leaves the directory to `workspaceRoot`.
+    fn grok(case: &Case, path: &str, root: &str, cwd: Option<&str>) -> Value {
+        let input = input(case, path, true);
+        let mut out = json!({
+            "hookEventName": "PreToolUse",
+            "toolName": case.tool,
+            "toolInput": input,
+            "tool_name": case.tool,
+            "tool_input": input,
+            "workspaceRoot": root,
+        });
+        if let Some(cwd) = cwd {
+            out["cwd"] = json!(cwd);
+        }
+        out
+    }
+
+    fn put_file(dir: &Path, current: Option<&str>) {
+        let file = dir.join("a.ts");
+        match current {
+            Some(text) => std::fs::write(file, text).unwrap(),
+            None => {
+                if let Err(e) = std::fs::remove_file(file) {
+                    assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+                }
+            }
+        }
+    }
+
+    // ---- Properties -----------------------------------------------------
+
+    #[test]
+    fn edits_match_the_model() {
+        let hits: [Cell<u32>; 14] = Default::default();
+        let [applied, repeated, missing, creates, many, overlap, crlf, bad, bad_all, multi, write, no_change, not_empty, bad_multi] =
+            &hits;
+        // Repeated names weigh the tools.
+        let tools = vec![
+            "Edit",
+            "Edit",
+            "Edit",
+            "MultiEdit",
+            "MultiEdit",
+            "MultiEdit",
+            "MultiEdit",
+            "Write",
+            "Write",
+        ];
+        // Single edits of the same file, next to the call's own.
+        let singles = prop::collection::vec(raw_edit(), 4);
+        TestRunner::new(config())
+            .run(&(case(tools), singles), |(case, singles)| {
+                let (mut steps, want) = model(&case);
+                let in_call = steps.len();
+                let text = case.current.as_deref().unwrap_or("");
+                let singles: Vec<EditSpec> = singles
+                    .iter()
+                    .flat_map(|raw| resolve(text, std::slice::from_ref(raw)))
+                    .collect();
+                steps.extend(singles.iter().map(|edit| Step {
+                    before: text.to_owned(),
+                    edit,
+                    after: model_edit(text, edit),
+                }));
+                for s in &steps {
+                    prop_assert_eq!(
+                        apply_edit(&s.before, &s.edit.json()),
+                        s.after.clone().ok(),
+                        "{:?} on {:?}",
+                        s.edit,
+                        s.before
+                    );
+                }
+                let payload = claude(&case, "a.ts", "");
+                prop_assert_eq!(post_edit(&payload, case.current.as_deref()), want.clone());
+
+                let any = |f: &dyn Fn(&Step) -> bool| steps.iter().any(f);
+                let failed = |why: Fail| any(&|s| s.after == Err(why));
+                // Applied by replacing text, with these matches of `old`.
+                let replaced = |f: &dyn Fn(&str, &str, usize) -> bool| {
+                    any(&|s| {
+                        let old = s.edit.old.text().unwrap_or("");
+                        s.after.is_ok()
+                            && !old.is_empty()
+                            && f(&s.before, old, find(&s.before, old).len())
+                    })
+                };
+                count(applied, replaced(&|_, _, _| true));
+                count(many, replaced(&|_, _, n| n > 1));
+                count(crlf, replaced(&|_, old, _| old.contains("\r\n")));
+                count(repeated, failed(Fail::Repeated));
+                count(missing, failed(Fail::Missing));
+                count(bad, failed(Fail::BadField));
+                count(no_change, failed(Fail::NoChange));
+                count(not_empty, failed(Fail::NotEmpty));
+                count(
+                    creates,
+                    any(&|s| s.after.is_ok() && s.edit.old.text() == Some("")),
+                );
+                count(overlap, replaced(&|text, old, _| overlaps(text, old)));
+                count(bad_all, any(&|s| matches!(s.edit.all, All::Wrong(_))));
+                count(multi, want.is_some() && in_call > 1);
+                count(write, matches!(case.call, Call::Write(Field::Text(_))));
+                count(bad_multi, matches!(case.call, Call::BadMulti(_)));
+                Ok(())
+            })
+            .unwrap();
+        assert_reached(
+            8,
+            &[
+                ("applied", applied),
+                ("not unique", repeated),
+                ("wrong-typed replace_all", bad_all),
+            ],
+        );
+        assert_reached(
+            16,
+            &[
+                ("missing", missing),
+                ("creates a file", creates),
+                ("replace_all with several matches", many),
+                ("overlapping old_string", overlap),
+                ("CRLF in a match", crlf),
+                ("missing or wrong-typed string", bad),
+                ("MultiEdit applying several edits", multi),
+                ("Write", write),
+                ("old_string equals new_string", no_change),
+                ("empty old_string on a file with text", not_empty),
+                ("missing or wrong-typed edits", bad_multi),
+            ],
+        );
+    }
+
+    type EditedTuple = (PathBuf, Option<String>, String, Option<PathBuf>);
+
+    fn tuples(files: Option<Vec<Edited>>) -> Option<Vec<EditedTuple>> {
+        let tuple = |e: Edited| (e.file, e.current, e.after, e.moved_from);
+        files.map(|files| files.into_iter().map(tuple).collect())
+    }
+
+    #[test]
+    fn grok_payload_edits_the_same_files() {
+        let tmp = TempDir::new("dupes-hook-grok");
+        let root = tmp.path().to_str().unwrap();
+        let tools: Vec<&'static str> = GROK_TOOLS.iter().map(|(t, _)| *t).collect();
+        // `MultiEdit` fails more often than the others, so it comes twice.
+        let weighted = [&tools[..], &["MultiEdit"]].concat();
+        let by_tool: Vec<Cell<u32>> = tools.iter().map(|_| Cell::new(0)).collect();
+        let (some, none) = (Cell::new(0), Cell::new(0));
+        let call = (case(weighted), any::<bool>(), 0usize..3);
+        // Two calls a case, so that each tool has its share.
+        let strategy = prop::collection::vec(call, 2);
+        TestRunner::new(config())
+            .run(&strategy, |calls| {
+                for (case, absolute, cwd) in calls {
+                    put_file(tmp.path(), case.current.as_deref());
+                    let file = tmp.path().join("a.ts");
+                    let path = if absolute {
+                        file.to_str().unwrap()
+                    } else {
+                        "a.ts"
+                    };
+                    let cwd = [Some(root), None, Some("")][cwd];
+                    let grok = grok_payload(&grok(&case, path, root, cwd));
+                    prop_assert!(grok.is_some());
+                    let got = tuples(edited_files(&grok.unwrap()));
+                    let want = tuples(edited_files(&claude(&case, path, root)));
+                    prop_assert_eq!(&got, &want);
+                    // Both could be wrong alike, so check them with the model too.
+                    if !matches!(case.call, Call::Patch(_)) {
+                        let model = model(&case).1;
+                        let model =
+                            model.map(|after| vec![(file, case.current.clone(), after, None)]);
+                        prop_assert_eq!(&got, &model);
+                    }
+                    let tool = tools.iter().position(|t| *t == case.tool).unwrap();
+                    count(&by_tool[tool], got.is_some());
+                    count(&some, got.is_some());
+                    count(&none, got.is_none());
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert_reached(8, &[("edited files", &some), ("no edit", &none)]);
+        for (tool, hits) in tools.iter().zip(&by_tool) {
+            assert_reached(16, &[(tool, hits)]);
+        }
+    }
+
+    // ---- Functions ------------------------------------------------------
+
+    /// A TypeScript function, big enough to be fingerprinted.
+    #[derive(Debug, Clone)]
+    struct Func {
+        id: usize,
+        renames: usize,
+        shape: usize,
+        /// The method it calls that others call too.
+        shared: Option<&'static str>,
+        // Not structure: none of these may count as a change.
+        literal: usize,
+        note: usize,
+        local: usize,
+        blank_lines: usize,
+    }
+
+    impl Func {
+        fn new(id: usize, shared: bool) -> Func {
+            Func {
+                id,
+                renames: 0,
+                shape: 0,
+                shared: shared.then_some("shared"),
+                literal: 0,
+                note: 0,
+                local: 0,
+                blank_lines: 0,
+            }
+        }
+
+        fn name(&self) -> String {
+            format!("f{}_{}", self.id, self.renames)
+        }
+        fn method(&self) -> String {
+            format!("m{}_{}", self.id, self.shape)
+        }
+        fn literal(&self) -> String {
+            format!("\"lit{}_{}\"", self.id, self.literal)
+        }
+        fn note(&self) -> String {
+            format!("// note{}_{}", self.id, self.note)
+        }
+        fn local(&self) -> String {
+            format!("loc{}_{}", self.id, self.local)
+        }
+
+        fn render(&self, eol: &str) -> String {
+            let local = self.local();
+            let mut lines = vec![
+                format!("export function {}(x: any): string {{", self.name()),
+                format!("  {}", self.note()),
+            ];
+            lines.extend((0..self.blank_lines).map(|_| String::new()));
+            lines.push(format!("  const {local} = x.{}();", self.method()));
+            if let Some(shared) = self.shared {
+                lines.push(format!("  x.{shared}();"));
+            }
+            lines.push(format!("  if ({local} > x.low && {local} < x.high) {{"));
+            lines.push(format!("    x.log({}, {local});", self.literal()));
+            lines.push("  }".into());
+            lines.push(format!("  return x.show({local}, x.width);"));
+            lines.push("}".into());
+            lines.push(String::new());
+            lines.iter().map(|l| format!("{l}{eol}")).collect()
+        }
+
+        /// What the hook compares: the name and the structure.
+        fn structure(&self) -> (String, usize, Option<&'static str>) {
+            (self.name(), self.shape, self.shared)
+        }
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Change {
+        Shape,
+        Rename,
+        Append,
+        Delete,
+        Shared,
+        Literal,
+        Comment,
+        Local,
+        Layout,
+    }
+
+    const CHANGES: &[Change] = &[
+        Change::Shape,
+        Change::Rename,
+        Change::Append,
+        Change::Delete,
+        Change::Shared,
+        Change::Literal,
+        Change::Comment,
+        Change::Local,
+        Change::Layout,
+    ];
+
+    /// Make `change` to function `at` of `funcs`, and return the edit that
+    /// makes it in the text. `None` when it does not fit.
+    fn change(funcs: &mut Vec<Func>, change: Change, at: Index, eol: &str) -> Option<EditSpec> {
+        let i = at.index(funcs.len());
+        let before = funcs[i].clone();
+        let f = &mut funcs[i];
+        let mut all = All::Absent;
+        let (old, new) = match change {
+            Change::Shape => {
+                f.shape += 1;
+                (before.method(), f.method())
+            }
+            Change::Rename => {
+                f.renames += 1;
+                (before.name(), f.name())
+            }
+            Change::Append => {
+                let id = 100 + funcs.len() + funcs.iter().map(|f| f.id).max()?;
+                let new = Func::new(id, false);
+                let last = funcs.last()?.render(eol);
+                let both = format!("{last}{}", new.render(eol));
+                funcs.push(new);
+                (last, both)
+            }
+            Change::Delete => {
+                if funcs.len() == 1 {
+                    return None;
+                }
+                funcs.remove(i);
+                (before.render(eol), String::new())
+            }
+            Change::Shared => {
+                let mut any = false;
+                for f in funcs.iter_mut().filter(|f| f.shared == Some("shared")) {
+                    f.shared = Some("other");
+                    any = true;
+                }
+                if !any {
+                    return None;
+                }
+                all = All::Is(true);
+                ("x.shared()".into(), "x.other()".into())
+            }
+            Change::Literal => {
+                f.literal += 1;
+                (before.literal(), f.literal())
+            }
+            Change::Comment => {
+                f.note += 1;
+                (before.note(), f.note())
+            }
+            Change::Local => {
+                f.local += 1;
+                all = All::Is(true);
+                (before.local(), f.local())
+            }
+            Change::Layout => {
+                f.blank_lines += 1;
+                (before.note(), format!("{}{eol}", before.note()))
+            }
+        };
+        Some(EditSpec {
+            old: Field::Text(old),
+            new: Field::Text(new),
+            all,
+        })
+    }
+
+    #[derive(Debug, Clone)]
+    struct FuncCase {
+        before: Vec<Func>,
+        after: Vec<Func>,
+        made: Vec<Change>,
+        eol: &'static str,
+        case: Case,
+    }
+
+    fn render(funcs: &[Func], eol: &str) -> String {
+        funcs.iter().map(|f| f.render(eol)).collect()
+    }
+
+    fn func_case() -> impl Strategy<Value = FuncCase> {
+        (
+            prop::collection::vec(any::<bool>(), 2..=6),
+            prop::collection::vec((select(CHANGES), any::<Index>()), 1..=3),
+            select(vec!["\n", "\r\n"]),
+        )
+            .prop_map(|(shared, changes, eol)| {
+                let before: Vec<Func> = (0..shared.len())
+                    .map(|id| Func::new(id, shared[id]))
+                    .collect();
+                let mut after = before.clone();
+                let (mut made, mut edits) = (Vec::new(), Vec::new());
+                for (what, at) in changes {
+                    if let Some(edit) = change(&mut after, what, at, eol) {
+                        made.push(what);
+                        edits.push(edit);
+                    }
+                }
+                let (tool, call) = if edits.len() == 1 {
+                    ("search_replace", Call::Edit(edits.remove(0)))
+                } else {
+                    ("MultiEdit", Call::Multi(edits))
+                };
+                let case = Case {
+                    tool,
+                    current: Some(render(&before, eol)),
+                    call,
+                };
+                FuncCase {
+                    before,
+                    after,
+                    made,
+                    eol,
+                    case,
+                }
+            })
+    }
+
+    /// `changed` compares structure by design: an edit to only a literal, a
+    /// comment, a local name or the layout lists nothing. A deleted function
+    /// is not listed either, since the edit writes no code for it.
+    #[test]
+    fn changed_lists_exactly_the_edited_functions() {
+        let by_change: Vec<Cell<u32>> = CHANGES.iter().map(|_| Cell::new(0)).collect();
+        let hits: [Cell<u32>; 5] = Default::default();
+        let [lf, crlf, nothing, one, several] = &hits;
+        let opts = DupesOptions::default();
+        TestRunner::new(config())
+            .run(&func_case(), |c| {
+                let current = c.case.current.as_deref().unwrap();
+                let after = post_edit(&claude(&c.case, "a.ts", ""), Some(current));
+                let text = render(&c.after, c.eol);
+                prop_assert_eq!(after.as_deref(), Some(text.as_str()));
+
+                let prints = |src: &str| fingerprint_source(Language::TypeScript, src, &opts);
+                let names = |prints: &[FnPrint]| -> Vec<String> {
+                    prints.iter().map(|f| f.name.clone()).collect()
+                };
+                let all = |funcs: &[Func]| funcs.iter().map(Func::name).collect::<Vec<_>>();
+                let before_prints = prints(current).unwrap();
+                let after_prints = prints(&text).unwrap();
+                prop_assert_eq!(names(&before_prints), all(&c.before));
+                prop_assert_eq!(names(&after_prints), all(&c.after));
+
+                let old: Vec<_> = c.before.iter().map(Func::structure).collect();
+                let want: Vec<String> = c
+                    .after
+                    .iter()
+                    .filter(|f| !old.contains(&f.structure()))
+                    .map(Func::name)
+                    .collect();
+                let got: Vec<String> = changed(&before_prints, &after_prints)
+                    .iter()
+                    .map(|f| f.name.clone())
+                    .collect();
+                prop_assert_eq!(&got, &want);
+
+                for (what, hits) in CHANGES.iter().zip(&by_change) {
+                    count(hits, c.made.contains(what));
+                }
+                count(lf, c.eol == "\n");
+                count(crlf, c.eol == "\r\n");
+                count(nothing, got.is_empty() && !c.made.is_empty());
+                count(one, got.len() == 1);
+                count(several, got.len() > 1);
+                Ok(())
+            })
+            .unwrap();
+        assert_reached(
+            8,
+            &[
+                ("LF", lf),
+                ("CRLF", crlf),
+                ("nothing listed", nothing),
+                ("one listed", one),
+                ("several listed", several),
+            ],
+        );
+        for (what, hits) in CHANGES.iter().zip(&by_change) {
+            assert_reached(16, &[(&format!("{what:?}"), hits)]);
+        }
+    }
+
+    // ---- Garbage --------------------------------------------------------
+
+    #[derive(Debug, Clone)]
+    enum Damage {
+        Replace(Index, Value),
+        Drop(Index),
+        Swap(Index, Index),
+        /// Cut a string short.
+        Cut(Index, Index),
+    }
+
+    #[derive(Debug, Clone)]
+    enum Bytes {
+        Keep,
+        Cut(Index),
+        Flip(Index, u8),
+    }
+
+    fn damage() -> impl Strategy<Value = Damage> {
+        let at = any::<Index>;
+        let junk = select(vec![
+            json!(null),
+            json!(-1),
+            json!(1.5e300),
+            json!(""),
+            json!("é\u{0}*** Begin Patch"),
+            json!([]),
+            json!([{}, "a"]),
+            json!({}),
+            json!({"old_string": "a"}),
+            json!(true),
+        ]);
+        prop_oneof![
+            (at(), junk).prop_map(|(i, v)| Damage::Replace(i, v)),
+            at().prop_map(Damage::Drop),
+            (at(), at()).prop_map(|(a, b)| Damage::Swap(a, b)),
+            (at(), at()).prop_map(|(i, n)| Damage::Cut(i, n)),
+        ]
+    }
+
+    /// JSON pointers of every value under `v`, but not of `v` itself.
+    fn pointers(v: &Value, at: &str, out: &mut Vec<String>) {
+        let children: Vec<(String, &Value)> = match v {
+            Value::Object(m) => m.iter().map(|(k, v)| (k.clone(), v)).collect(),
+            Value::Array(a) => (0..a.len()).map(|i| (i.to_string(), &a[i])).collect(),
+            _ => Vec::new(),
+        };
+        for (key, child) in children {
+            let at = format!("{at}/{key}");
+            pointers(child, &at, out);
+            out.push(at);
+        }
+    }
+
+    fn apply_damage(v: &mut Value, damage: &Damage) {
+        let mut all = Vec::new();
+        pointers(v, "", &mut all);
+        if all.is_empty() {
+            return;
+        }
+        let pick = |i: &Index| all[i.index(all.len())].as_str();
+        match damage {
+            Damage::Replace(i, new) => *v.pointer_mut(pick(i)).unwrap() = new.clone(),
+            Damage::Drop(i) => {
+                let (parent, key) = pick(i).rsplit_once('/').unwrap();
+                match v.pointer_mut(parent).unwrap() {
+                    Value::Object(m) => {
+                        m.remove(key);
+                    }
+                    Value::Array(a) => {
+                        a.remove(key.parse().unwrap());
+                    }
+                    _ => unreachable!("a value's parent holds values"),
+                }
+            }
+            Damage::Swap(a, b) => {
+                let (a, b) = (pick(a), pick(b));
+                let (va, vb) = (v.pointer(a).cloned(), v.pointer(b).cloned());
+                *v.pointer_mut(a).unwrap() = vb.unwrap();
+                // Gone when `b` was inside `a`.
+                if let Some(slot) = v.pointer_mut(b) {
+                    *slot = va.unwrap();
+                }
+            }
+            Damage::Cut(i, n) => {
+                if let Value::String(s) = v.pointer_mut(pick(i)).unwrap() {
+                    let keep = n.index(s.chars().count() + 1);
+                    *s = s.chars().take(keep).collect();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn never_panics_on_cut_or_garbage_payloads() {
+        let tmp = TempDir::new("dupes-hook-garbage");
+        let root = tmp.path().to_str().unwrap();
+        let hits: [Cell<u32>; 4] = Default::default();
+        let [parsed, unparsed, edits, prints] = &hits;
+        let tools: Vec<&'static str> = GROK_TOOLS.iter().map(|(t, _)| *t).collect();
+        let case = prop_oneof![1 => case(tools), 2 => func_case().prop_map(|c| c.case)];
+        let at = any::<Index>;
+        let bytes = prop_oneof![
+            4 => Just(Bytes::Keep),
+            1 => at().prop_map(Bytes::Cut),
+            2 => (at(), any::<u8>()).prop_map(|(i, b)| Bytes::Flip(i, b)),
+        ];
+        let strategy = (
+            case,
+            any::<bool>(),
+            prop::collection::vec(damage(), 0..3),
+            bytes,
+            at(),
+        );
+        TestRunner::new(config())
+            .run(&strategy, |(case, from_grok, damage, bytes, cut)| {
+                put_file(tmp.path(), case.current.as_deref());
+                let mut payload = if from_grok {
+                    grok(&case, "a.ts", root, Some(root))
+                } else {
+                    claude(&case, "a.ts", root)
+                };
+                let whole = serde_json::to_vec(&payload).unwrap();
+                // Only cut payloads, which never parse, go through `from_hook`:
+                // one that parses with a damaged `cwd` would index this repo.
+                prop_assert_eq!(from_hook(&whole[..cut.index(whole.len())]), None);
+
+                for d in &damage {
+                    apply_damage(&mut payload, d);
+                }
+                let mut input = serde_json::to_vec(&payload).unwrap();
+                match bytes {
+                    Bytes::Keep => {}
+                    Bytes::Cut(i) => input.truncate(i.index(input.len())),
+                    Bytes::Flip(i, b) => {
+                        let i = i.index(input.len());
+                        input[i] ^= b;
+                    }
+                }
+                let value = serde_json::from_slice::<Value>(&input).ok();
+                count(parsed, value.is_some());
+                count(unparsed, value.is_none());
+                let Some(value) = value else { return Ok(()) };
+                let (mut any_edit, mut any_print) = (false, false);
+                for payload in [grok_payload(&value), Some(value)].into_iter().flatten() {
+                    let _ = post_edit(&payload, case.current.as_deref());
+                    for e in edited_files(&payload).unwrap_or_default() {
+                        any_edit = true;
+                        let opts = DupesOptions::default();
+                        let lang = language(&e.file).unwrap();
+                        let print =
+                            |src: &str| fingerprint_source(lang, src, &opts).unwrap_or_default();
+                        let before = print(e.current.as_deref().unwrap_or(""));
+                        let after = print(&e.after);
+                        any_print |= !after.is_empty();
+                        prop_assert!(changed(&before, &after).len() <= after.len());
+                    }
+                }
+                count(edits, any_edit);
+                count(prints, any_print);
+                Ok(())
+            })
+            .unwrap();
+        assert_reached(
+            8,
+            &[
+                ("still parses", parsed),
+                ("no longer parses", unparsed),
+                ("edited files", edits),
+                ("fingerprinted functions", prints),
+            ],
+        );
     }
 }

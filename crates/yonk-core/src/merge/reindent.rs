@@ -20,6 +20,11 @@
 //! longer under it). Anything else returns `None`, and the caller keeps the
 //! plain line merge's conflict.
 //!
+//! In Python that line merge can be clean and wrong: a statement added after
+//! the definition, in the block the other side removed, keeps its indentation
+//! and becomes the end of the definition's body. [`strands_statement`] finds
+//! that shape, and the caller conflicts and refuses git's clean result.
+//!
 //! Inside a multi-line string indentation is content, not layout, so those
 //! lines are merged as they are and never re-indented. Only when the
 //! re-indenting side itself moved every string along with the block, as
@@ -128,6 +133,72 @@ pub(super) fn merge(
         out.push_str(l);
     }
     Some((out, side))
+}
+
+/// Whether one side moved the Python definition named `names` out of its
+/// block (or to a shallower one) while the other, which left it where it was,
+/// added code after it in that block. `texts` are base, ours and theirs. A
+/// line merge would leave the added code at its old indentation, as dead code
+/// at the end of the definition. Whether it belongs at the new indentation or
+/// still under the block's opener can't be told from this unit alone.
+pub(super) fn strands_statement(texts: [&str; 3], names: [&str; 3]) -> bool {
+    if texts[1] == texts[0] || texts[2] == texts[0] {
+        return false;
+    }
+    let lines = texts.map(|t| t.split_inclusive('\n').collect::<Vec<_>>());
+    let mut headers = [0usize; 3];
+    let mut indents = [""; 3];
+    for i in 0..3 {
+        let Some(h) = header(&lines[i], names[i]) else {
+            return false;
+        };
+        headers[i] = h;
+        indents[i] = indent_of(lines[i][h]);
+    }
+    let other = match [1, 2].map(|i| indents[i] == indents[0]) {
+        [false, true] => 2,
+        [true, false] => 1,
+        _ => return false,
+    };
+    let moved = indents[3 - other];
+    if moved.len() >= indents[0].len() || !indents[0].starts_with(moved) {
+        return false;
+    }
+    let tail = |i: usize| block_tail(texts[i], &lines[i], headers[i], indents[i]);
+    let (Some(mut was), Some(is)) = (tail(0), tail(other)) else {
+        return false;
+    };
+    // A line base's tail doesn't have, or not as often.
+    is.iter().any(|l| match was.iter().position(|w| w == l) {
+        Some(at) => {
+            was.swap_remove(at);
+            false
+        }
+        None => true,
+    })
+}
+
+/// The code lines after the Python definition with header line `header` but
+/// still in its block: from the first one at the header's indentation `at` to
+/// the first one outside the block. Blank lines, comments, the insides of
+/// multi-line strings and lines that close a bracket (the end of a multi-line
+/// signature) don't count. `None` when a string never closes.
+fn block_tail<'a>(text: &str, lines: &[&'a str], header: usize, at: &str) -> Option<Vec<&'a str>> {
+    let raw = inside(lines, &multiline_strings(text, true)?);
+    let mut tail = Vec::new();
+    for (l, raw) in lines.iter().zip(raw).skip(header + 1) {
+        let code = l.trim();
+        if raw || code.is_empty() || code.starts_with(['#', ')', ']', '}']) {
+            continue;
+        }
+        if !l.starts_with(at) {
+            break;
+        }
+        if !tail.is_empty() || indent_of(l) == at {
+            tail.push(l.trim_end());
+        }
+    }
+    Some(tail)
 }
 
 /// The 3-way merge of a value: the side (1 ours, 2 theirs) whose value wins
@@ -574,6 +645,61 @@ mod tests {
         let before = PY_BASE.replace("def f", "setup()\ndef f");
         for t in [after, before] {
             assert_eq!(run(PY_BASE, PY_WRAPPED, &t, "f"), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn strands_statement_cases() {
+        let base = "if X:\n    def f():\n        return 1\n";
+        let ours = "def f():\n    return 1\n";
+        let add = |s: &str| format!("{base}{s}");
+        let sig = "if X:\n    def f(\n        a,\n    ):\n        return a\n";
+        let sig_out = "def f(\n    a,\n):\n    return a\n";
+        let string = "if X:\n    def f():\n        return \"\"\"a\n    b\"\"\"\n";
+        let string_out = "def f():\n    return \"\"\"a\n    b\"\"\"\n";
+        let tabs = "if X:\n\tdef f():\n\t\treturn 1\n";
+        let two = add("    y = 1\n");
+        let two_out = format!("{ours}y = 1\n");
+        let deep = "if X:\n    if Y:\n        def f():\n            return 1\n";
+        let yes = [
+            (base, ours, add("\n    y = f()\n")),
+            (base, ours, add("    y = f()\n")),
+            (base, ours, add("    # why\n    y = f()\n")),
+            // The opener is a unit of its own.
+            (&base[6..], ours, add("\n    y = f()\n")[6..].to_owned()),
+            (sig, sig_out, format!("{sig}\n    y = f(1)\n")),
+            (string, string_out, format!("{string}\n    y = f()\n")),
+            (tabs, ours, format!("{tabs}\n\ty = f()\n")),
+            (&two, &two_out, format!("{two}\n    z = 2\n")),
+            // The same statement once more.
+            (&two, &two_out, format!("{two}\n    y = 1\n")),
+            (deep, base, format!("{deep}\n        y = f()\n")),
+        ];
+        for (b, o, t) in &yes {
+            assert!(strands_statement([b, o, t], ["f"; 3]), "{t}");
+            assert!(strands_statement([b, t, o], ["f"; 3]), "swapped {t}");
+        }
+        let no = [
+            (base, ours, base.to_owned()),
+            // After the block, a comment, the body.
+            (base, ours, add("\ny = f()\n")),
+            (base, ours, add("\n    # note\n")),
+            (base, ours, base.replace("return 1", "return 2")),
+            (base, ours, add("        more()\n")),
+            (sig, sig_out, sig.replace("return a", "return a + 1")),
+            (&two, &two_out, two.replace("return 1", "return 2")),
+            // Wrapped, not unwrapped; not re-indented at all.
+            (ours, base, format!("{ours}\ny = f()\n")),
+            (base, base, add("\n    y = f()\n")),
+            // A string that never closes, no definition, nothing.
+            (base, ours, add("\n    y = \"\"\"a\n")),
+            (base, ours, "x = 1\n".to_owned()),
+            (base, ours, String::new()),
+            ("", "", String::new()),
+        ];
+        for (b, o, t) in &no {
+            assert!(!strands_statement([b, o, t], ["f"; 3]), "{t}");
+            assert!(!strands_statement([b, t, o], ["f"; 3]), "swapped {t}");
         }
     }
 

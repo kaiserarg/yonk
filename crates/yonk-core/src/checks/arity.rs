@@ -2,8 +2,8 @@
 //! parameter of a function, the other side added calls with the old number
 //! of arguments, and the merge kept them. Git merges this cleanly, and so
 //! does an entity merge (the call and the definition are different
-//! entities), but the result fails to compile (TypeScript, Go) or raises a
-//! `TypeError` (Python).
+//! entities), but the result fails to compile (TypeScript, Go, Java, Rust)
+//! or raises a `TypeError` (Python).
 //!
 //! # What counts
 //!
@@ -62,14 +62,85 @@
 //! new one; and the merged file has more calls that fit the old signature
 //! but not the new one than the changing side had.
 //!
-//! Only TypeScript, JavaScript, Python and Go are checked; other languages
-//! yield no findings. Definitions and calls in files outside the merge are
-//! invisible. A Go function is keyed by its package: a bare call `F(..)`
-//! reaches the `F` of its own file's package, and a call `pkg.F(..)`
+//! Only TypeScript, JavaScript, Python, Go, Java and Rust are checked; other
+//! languages yield no findings. Definitions and calls in files outside the
+//! merge are invisible. A Go function is keyed by its package: a bare call
+//! `F(..)` reaches the `F` of its own file's package, and a call `pkg.F(..)`
 //! through an import reaches the `F` of the package of the merge whose
 //! directory ends that import path (`example.com/m/internal/util` names
 //! `internal/util`); a call through an import of a package outside the
-//! merge is not matched to anything, not even to methods named `F`.
+//! merge is not matched to anything, not even to methods named `F`. Nor is
+//! one whose package name a local hides (`func h(pkg T) { pkg.F(1) }`).
+//!
+//! # Go results
+//!
+//! Go has no way to take only some of a function's results, so the number of
+//! results is checked like the number of parameters, as a signature of its
+//! own ([`Callee::Results`]), against the number of variables a call is
+//! assigned to (`_` is one). Only a call that is the whole right side of
+//! `a, b := f()`, `a = f()` or `var a = f()` is judged. A call statement, a
+//! call passed on (`g(f())`, `return f()`), an operand (`f() + 1`), `a += f()`
+//! and `range f()` are not, and neither are the results of methods, which
+//! match by name only.
+//!
+//! # Java
+//!
+//! Java overloads by argument count, so a name of a type has a set of
+//! accepted counts ([`JavaCounts`]), a varargs parameter accepting every
+//! count from its position on, and a call breaks only if no overload of the
+//! merged type takes its count. Methods and constructors belong to their
+//! type (by file and path, `Outer.Inner`), and a call is matched to a type,
+//! not just a name:
+//!
+//! - `k(..)` to the innermost type around it that has a `k`, `this.k(..)` to
+//!   the innermost type, `X.k(..)` to the type `X` unless the file has a
+//!   variable `X`. Methods inherited from types of the merge are followed. A
+//!   type with a supertype outside the merge may inherit an overload, so
+//!   such calls on it are skipped; so are calls inside an anonymous class,
+//!   methods `Object` or every enum has, and a method that a type and its
+//!   supertype both declare.
+//! - `new K(..)`, `this(..)` and enum constants to the constructors of the
+//!   type: the declared ones, a record's components, or the implicit one
+//!   without parameters. They are unknown when a Lombok annotation adds some.
+//! - A simple type name is the one type of that name in the file, if in
+//!   scope there, else the one a single-type import names, else the one of
+//!   the file's own package. Types of a file without a `package` are matched
+//!   only within that file. A type parameter of that name hides it, and two
+//!   declarations of it in the file make it ambiguous. A nested type that a
+//!   class inherits from outside the merge is not seen.
+//!
+//! Not followed: calls on any other receiver (`x.k(1)`, whose type is not
+//! known), `super.k(..)`, `super(..)`, `o.new K(..)`, qualified type names
+//! (`a.K`) and method references. A syntax error in any Java file of the
+//! merge turns the Java check off.
+//!
+//! # Rust
+//!
+//! Rust has no defaults and no overloads, so a function takes one exact
+//! count ([`RustSig`]). Each file is checked on its own, and a call is
+//! matched to a function of its module, type or trait, not just a name:
+//!
+//! - `k(..)` to the free function `k` of the module around it, or of the
+//!   parent module if it says `use super::k` or `use super::*`.
+//! - `T::k(..)` and `Self::k(..)` to the `k` of an `impl` of the type `T`, or
+//!   of the trait `T`, where `T` is declared once in the file and found like
+//!   a function. `self` is an argument of such a call.
+//! - `x.k(..)` to the `k` of the type of `x`, for `self` and for a variable
+//!   that the function binds once, by a parameter or a `let` with the type
+//!   `T`, `&T` or `&mut T`, or by `let x = T { .. }` or `let x = T::f(..)`
+//!   where `f` returns `Self`.
+//!
+//! A function is unknown when it is defined twice (as under two `#[cfg]`s),
+//! is variadic, or it, its `impl`, trait or module has an attribute that is
+//! not in [`RUST_KEEPS_SIGNATURE`]: a macro may rewrite it. A call is skipped
+//! when an argument has an attribute, or when the function around it binds,
+//! declares or imports the name (see [`rust_bindings`]).
+//!
+//! Not followed: calls in the arguments of a macro (they have no syntax
+//! tree), any other path (`m::k(..)`, `crate::k(..)`, `<T>::k(..)`) or
+//! receiver (`self.x.k(..)`), a method a type takes from a trait's default,
+//! a tuple struct or variant, and functions declared in a function body. A
+//! syntax error turns the check off for the file.
 //!
 //! # Cost
 //!
@@ -79,10 +150,12 @@
 //! walked again for locals and imports only when it calls a function or class
 //! whose signature did, or defines such a class.
 
-use super::{mentions, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
+use super::{
+    mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
+};
 use crate::Language;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use tree_sitter::{Node, Tree};
 
@@ -113,6 +186,9 @@ enum Callee {
     Function,
     Method,
     New,
+    /// Go: the results a function returns, against the variables a call is
+    /// assigned to. Its [`Sig`] counts results, not arguments.
+    Results,
 }
 
 /// The positional argument counts a definition accepts.
@@ -132,14 +208,15 @@ impl Sig {
         }
     }
 
-    fn describe(self) -> String {
+    /// The count for a message, in `noun`s (`"argument"` or `"result"`).
+    fn describe(self, noun: &str) -> String {
         match self {
-            Sig::Known { min, max: None } => format!("at least {min} argument{}", plural(min)),
+            Sig::Known { min, max: None } => format!("at least {min} {noun}{}", plural(min)),
             Sig::Known { min, max: Some(m) } if m == min => {
-                format!("{min} argument{}", plural(min))
+                format!("{min} {noun}{}", plural(min))
             }
-            Sig::Known { min, max: Some(m) } => format!("{min} to {m} arguments"),
-            Sig::Unknown => "an unknown number of arguments".to_string(),
+            Sig::Known { min, max: Some(m) } => format!("{min} to {m} {noun}s"),
+            Sig::Unknown => format!("an unknown number of {noun}s"),
         }
     }
 }
@@ -187,6 +264,8 @@ pub(super) fn arity_mismatches(
     py_repo: &[(&str, &str)],
     out: &mut Vec<Finding>,
 ) {
+    java_mismatches(files, out);
+    rust_mismatches(files, out);
     // Go packages in the merge, per version, so `pkg.F(..)` reaches `F`.
     let packages = [BASE, OURS, THEIRS, MERGED].map(|v| GoPackages {
         dirs: go_packages(files, v),
@@ -363,21 +442,30 @@ pub(super) fn arity_mismatches(
                 continue;
             }
             let extra = kept - own;
-            let (_, _, name) = key;
+            let (callee, _, name) = key;
+            let (changer, caller) = (side.name(), side.other().name());
+            let s = plural(extra);
+            let message = if callee == Callee::Results {
+                format!(
+                    "{changer} changed `{name}` to return {}, but {caller} added {extra} \
+                     assignment{s} for {} that the merge kept",
+                    new.describe("result"),
+                    old.describe("result"),
+                )
+            } else {
+                format!(
+                    "{changer} changed `{name}` to take {}, but {caller} added {extra} call{s} \
+                     with {} that the merge kept",
+                    new.describe("argument"),
+                    old.describe("argument"),
+                )
+            };
             out.push(Finding {
                 path: f.path.map(str::to_string),
                 kind: FindingKind::ArityMismatch,
                 symbol: name.to_string(),
                 side: Some(side),
-                message: format!(
-                    "{} changed `{name}` to take {}, but {} added {extra} call{} with {} that \
-                     the merge kept",
-                    side.name(),
-                    new.describe(),
-                    side.other().name(),
-                    plural(extra),
-                    old.describe(),
-                ),
+                message,
             });
         }
     }
@@ -544,11 +632,25 @@ fn drop_shadowed<'a>(
     names: &HashSet<Key<'a>>,
     c: &mut Collected<'a>,
 ) {
+    // The identifier of a call that a local could hide: the name itself, or
+    // the package of Go's `pkg.F(..)`, whose `F` is a field no local hides.
+    let hideable = |key: Key, at: usize| {
+        let name = tree
+            .root_node()
+            .descendant_for_byte_range(at, at + key.2.len())?;
+        if name.kind() == "identifier" {
+            return Some(name);
+        }
+        name.parent()
+            .filter(|p| p.kind() == "selector_expression")?
+            .child_by_field_name("operand")
+            .filter(|o| o.kind() == "identifier")
+    };
     let called: HashSet<&str> = c
         .calls
         .iter()
         .filter(|(key, ..)| names.contains(key))
-        .map(|(key, ..)| key.2)
+        .filter_map(|&(key, _, at)| text(hideable(key, at)?, src))
         .collect();
     if called.is_empty() {
         return;
@@ -559,12 +661,11 @@ fn drop_shadowed<'a>(
     }
     c.calls.retain(|&(key, _, at)| {
         !names.contains(&key)
-            || !shadows.get(key.2).is_some_and(|s| s.hides(at))
-            // Go's `pkg.F(..)` names a field, which no local hides.
-            || tree
-                .root_node()
-                .descendant_for_byte_range(at, at + key.2.len())
-                .map_or(true, |n| n.kind() != "identifier")
+            || !hideable(key, at).is_some_and(|n| {
+                text(n, src)
+                    .and_then(|name| shadows.get(name))
+                    .is_some_and(|s| s.hides(n.start_byte()))
+            })
     });
 }
 
@@ -1646,7 +1747,7 @@ const PY_KEEPS_SIGNATURE: &[(&str, bool, bool)] = &[
 /// top-level imports (`from functools import wraps`, `import pytest as pt`).
 /// A name no import binds is never trusted as a library decorator: it may be
 /// a decorator of the project's own.
-fn py_keeps_signature(decorator: Node, src: &str, py: PyScope) -> bool {
+pub(super) fn py_keeps_signature(decorator: Node, src: &str, py: PyScope) -> bool {
     let Some(module) = py_module(decorator) else {
         return false;
     };
@@ -1673,7 +1774,7 @@ fn py_keeps_signature(decorator: Node, src: &str, py: PyScope) -> bool {
 /// read from the repository, by path, for decorators imported from another
 /// module (see [`py_imported_wrapper`]).
 #[derive(Debug, Default)]
-struct PyModules<'f> {
+pub(super) struct PyModules<'f> {
     /// Path -> (root node, source). Files that don't exist in the version
     /// (empty) or don't parse cleanly are left out.
     files: HashMap<&'f str, (Node<'f>, &'f str)>,
@@ -1685,7 +1786,11 @@ struct PyModules<'f> {
 impl<'f> PyModules<'f> {
     /// The modules of `files` in version `v`, and the unchanged modules of
     /// `repo` (path, source, tree) that no file of the merge shadows.
-    fn new(files: &'f [FileAnalysis<'_>], v: usize, repo: &'f [(&'f str, &'f str, Tree)]) -> Self {
+    pub(super) fn new(
+        files: &'f [FileAnalysis<'_>],
+        v: usize,
+        repo: &'f [(&'f str, &'f str, Tree)],
+    ) -> Self {
         let mut out = PyModules::default();
         let mut add = |path: &'f str, src: &'f str, tree: &'f Tree| {
             let root = tree.root_node();
@@ -1735,9 +1840,9 @@ impl<'f> PyModules<'f> {
 /// the modules of the merge in the same version. The default (no path, no
 /// modules) resolves no imported decorator.
 #[derive(Debug, Clone, Copy, Default)]
-struct PyScope<'s, 'f> {
-    path: Option<&'s str>,
-    modules: Option<&'s PyModules<'f>>,
+pub(super) struct PyScope<'s, 'f> {
+    pub(super) path: Option<&'s str>,
+    pub(super) modules: Option<&'s PyModules<'f>>,
 }
 
 /// Whether the bare `@name` is a pass-through wrapper (see
@@ -1901,7 +2006,7 @@ fn py_only_imported(module: Node, stmt: Node, name: &str, src: &str) -> bool {
 /// The paths the module named by `module_name` (the `module_name` of a
 /// `from .. import`, imported by the file at `importer`) may live at.
 /// `None` when it can't be read or climbs above the repository root.
-fn py_module_paths(module_name: Node, importer: &str, src: &str) -> Option<Vec<String>> {
+pub(super) fn py_module_paths(module_name: Node, importer: &str, src: &str) -> Option<Vec<String>> {
     let dotted = |n: Node| -> Option<Vec<&str>> {
         let mut c = n.walk();
         let parts: Option<Vec<&str>> = n
@@ -2361,27 +2466,12 @@ fn go_node<'a>(node: Node, src: &'a str, defs: bool, go: &GoFile<'a>, out: &mut 
             ) else {
                 return;
             };
-            let key = match func.kind() {
-                "identifier" => (Callee::Function, go.package, func),
-                "selector_expression" => {
-                    let Some(field) = func.child_by_field_name("field") else {
-                        return;
-                    };
-                    let operand = func
-                        .child_by_field_name("operand")
-                        .filter(|o| o.kind() == "identifier")
-                        .and_then(|o| text(o, src));
-                    match operand.and_then(|o| go.imports.get(o)) {
-                        // `pkg.F(..)`: a function of that package.
-                        Some(&Some(package)) => (Callee::Function, package, field),
-                        // A package outside the merge: nothing to match.
-                        Some(None) => return,
-                        None => (Callee::Method, "", field),
-                    }
-                }
-                _ => return,
+            let Some((callee, package, name_node)) = go_callee(func, src, go) else {
+                return;
             };
-            let Some(name) = text(key.2, src) else { return };
+            let Some(name) = text(name_node, src) else {
+                return;
+            };
             let mut c = args.walk();
             let mut n = 0;
             let mut only_call = false;
@@ -2399,15 +2489,123 @@ fn go_node<'a>(node: Node, src: &'a str, defs: bool, go: &GoFile<'a>, out: &mut 
                 return; // `f(g())` may spread a multi-value result.
             }
             out.calls
-                .push(((key.0, key.1, name), n, key.2.start_byte()));
+                .push(((callee, package, name), n, name_node.start_byte()));
+        }
+        "short_var_declaration" => {
+            if let Some(left) = node.child_by_field_name("left") {
+                go_assigned_call(node, "right", go_operands(left).len(), src, go, out);
+            }
+        }
+        "assignment_statement" => {
+            let plain = node
+                .child_by_field_name("operator")
+                .is_some_and(|o| text(o, src) == Some("="));
+            if let Some(left) = node.child_by_field_name("left").filter(|_| plain) {
+                go_assigned_call(node, "right", go_operands(left).len(), src, go, out);
+            }
+        }
+        "var_spec" => {
+            let mut c = node.walk();
+            let n = node.children_by_field_name("name", &mut c).count();
+            go_assigned_call(node, "value", n, src, go, out);
         }
         "function_declaration" if defs => {
             go_define(node, (Callee::Function, go.package), src, out);
+            if let Some(name) = node.child_by_field_name("name").and_then(|n| text(n, src)) {
+                let key = (Callee::Results, go.package, name);
+                define(&mut out.defs, key, go_results(node));
+            }
         }
         "method_declaration" | "method_elem" if defs => {
             go_define(node, (Callee::Method, ""), src, out);
         }
         _ => {}
+    }
+}
+
+/// What the `function` of a Go call names: how it is called, its package,
+/// and the node of its name. `None` for a form not matched to definitions,
+/// and for a function of a package outside the merge.
+fn go_callee<'a, 't>(
+    func: Node<'t>,
+    src: &str,
+    go: &GoFile<'a>,
+) -> Option<(Callee, &'a str, Node<'t>)> {
+    match func.kind() {
+        "identifier" => Some((Callee::Function, go.package, func)),
+        "selector_expression" => {
+            let field = func.child_by_field_name("field")?;
+            let operand = func
+                .child_by_field_name("operand")
+                .filter(|o| o.kind() == "identifier")
+                .and_then(|o| text(o, src));
+            match operand.and_then(|o| go.imports.get(o)) {
+                // `pkg.F(..)`: a function of that package.
+                Some(&Some(package)) => Some((Callee::Function, package, field)),
+                // A package outside the merge: nothing to match.
+                Some(None) => None,
+                None => Some((Callee::Method, "", field)),
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The expressions of a Go `expression_list`, comments dropped.
+fn go_operands<'t>(list: Node<'t>) -> Vec<Node<'t>> {
+    let mut c = list.walk();
+    list.named_children(&mut c)
+        .filter(|n| n.kind() != "comment")
+        .collect()
+}
+
+/// Record the function call that is all of the `right` field of `statement`,
+/// which assigns to `n` variables.
+fn go_assigned_call<'a>(
+    statement: Node,
+    right: &str,
+    n: usize,
+    src: &'a str,
+    go: &GoFile<'a>,
+    out: &mut Collected<'a>,
+) {
+    let Some(right) = statement.child_by_field_name(right) else {
+        return;
+    };
+    let &[call] = go_operands(right).as_slice() else {
+        return;
+    };
+    if call.kind() != "call_expression" {
+        return;
+    }
+    let callee = call
+        .child_by_field_name("function")
+        .and_then(|f| go_callee(f, src, go));
+    let Some((Callee::Function, package, name_node)) = callee else {
+        return;
+    };
+    if let Some(name) = text(name_node, src) {
+        let key = (Callee::Results, package, name);
+        out.calls.push((key, n, name_node.start_byte()));
+    }
+}
+
+/// How many results the Go function `func` returns, as a signature.
+fn go_results(func: Node) -> Sig {
+    let n = match func.child_by_field_name("result") {
+        None => 0,
+        Some(list) if list.kind() == "parameter_list" => {
+            let results = go_param_list(list);
+            if results.iter().any(|r| r.role != ParamRole::Required) {
+                return Sig::Unknown;
+            }
+            results.len()
+        }
+        Some(_) => 1,
+    };
+    Sig::Known {
+        min: n,
+        max: Some(n),
     }
 }
 
@@ -2672,6 +2870,1734 @@ pub(crate) fn go_param_list(params: Node) -> Vec<Param> {
         }
     }
     out
+}
+
+// ---------------------------------------------------------------- Java
+
+/// The name constructors are kept under among a type's members.
+const JAVA_INIT: &str = "<init>";
+
+/// Lombok annotations that generate constructors.
+const LOMBOK_CONSTRUCTORS: &[&str] = &[
+    "Data",
+    "Value",
+    "Builder",
+    "SuperBuilder",
+    "AllArgsConstructor",
+    "RequiredArgsConstructor",
+    "NoArgsConstructor",
+    "StandardException",
+];
+
+/// Methods every type inherits from `Object`.
+const JAVA_OBJECT_METHODS: &[&str] = &[
+    "equals",
+    "hashCode",
+    "toString",
+    "getClass",
+    "notify",
+    "notifyAll",
+    "wait",
+    "clone",
+    "finalize",
+];
+
+/// Methods every enum has besides those.
+const JAVA_ENUM_METHODS: &[&str] = &[
+    "name",
+    "ordinal",
+    "compareTo",
+    "valueOf",
+    "values",
+    "getDeclaringClass",
+    "describeConstable",
+];
+
+/// The argument counts the overloads of one name accept together.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct JavaCounts {
+    /// Exact counts, all below `from`, so that equal sets compare equal.
+    fixed: BTreeSet<usize>,
+    /// Every count from here on, by a varargs overload.
+    from: Option<usize>,
+}
+
+impl JavaCounts {
+    /// Add an overload with `n` parameters before its varargs one, if any.
+    fn add(&mut self, n: usize, varargs: bool) {
+        if varargs {
+            let from = self.from.map_or(n, |f| f.min(n));
+            self.from = Some(from);
+            self.fixed.retain(|&x| x < from);
+        } else if !matches!(self.from, Some(f) if n >= f) {
+            self.fixed.insert(n);
+        }
+    }
+
+    fn accepts(&self, n: usize) -> bool {
+        self.fixed.contains(&n) || matches!(self.from, Some(f) if n >= f)
+    }
+
+    /// `1 argument`, `1 or 3 arguments`, `0 or at least 2 arguments`.
+    fn describe(&self) -> String {
+        let mut parts: Vec<String> = self.fixed.iter().map(usize::to_string).collect();
+        parts.extend(self.from.map(|f| format!("at least {f}")));
+        let last = parts.pop().unwrap_or_default();
+        if parts.is_empty() {
+            let n = self.from.or(self.fixed.first().copied()).unwrap_or(0);
+            return format!("{last} argument{}", plural(n));
+        }
+        format!("{} or {last} arguments", parts.join(", "))
+    }
+}
+
+/// Which subtypes inherit a method.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum JavaReach {
+    /// None: `private`, or `static` in an interface.
+    Own,
+    /// Those of the same package.
+    Package,
+    All,
+}
+
+/// The overloads of one name that a type declares.
+#[derive(Debug)]
+struct JavaMember {
+    /// `None` if one of them can't be read.
+    counts: Option<JavaCounts>,
+    /// The narrowest reach of any of them.
+    reach: JavaReach,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JavaKind {
+    Class,
+    Enum,
+    Record,
+    Interface,
+}
+
+#[derive(Debug)]
+struct JavaType<'a> {
+    /// Empty for an anonymous class.
+    name: &'a str,
+    /// `Outer.Inner`.
+    path: String,
+    kind: JavaKind,
+    /// The path names this type alone, in every version: false for an
+    /// anonymous class, a type inside one, and a path declared twice.
+    known: bool,
+    top_level: bool,
+    /// The type whose body it is in.
+    outer: Option<usize>,
+    /// Where its declaration starts.
+    at: usize,
+    /// Where its simple name reaches it.
+    scope: Range<usize>,
+    /// Superclass and interfaces; `None` for a form not read.
+    supers: Vec<Option<&'a str>>,
+    members: HashMap<&'a str, JavaMember>,
+}
+
+impl<'a> JavaType<'a> {
+    /// Add an overload; `params` as [`java_params`] reads them.
+    fn add(&mut self, name: &'a str, params: Option<(usize, bool)>, reach: JavaReach) {
+        let member = self.members.entry(name).or_insert_with(|| JavaMember {
+            counts: Some(JavaCounts::default()),
+            reach,
+        });
+        member.reach = member.reach.min(reach);
+        match (params, &mut member.counts) {
+            (Some((n, varargs)), Some(counts)) => counts.add(n, varargs),
+            _ => member.counts = None,
+        }
+    }
+}
+
+/// What a Java call names.
+#[derive(Debug, Clone, Copy)]
+enum JavaCallee<'a> {
+    /// `k(..)`
+    Bare(&'a str),
+    /// `this.k(..)`
+    This(&'a str),
+    /// `X.k(..)`: the type, the method.
+    Static(&'a str, &'a str),
+    /// `new K(..)`
+    New(&'a str),
+    /// `this(..)`, or an enum constant: a constructor of the type around it.
+    Own,
+}
+
+#[derive(Debug)]
+struct JavaCall<'a> {
+    callee: JavaCallee<'a>,
+    args: usize,
+    at: usize,
+    /// The type whose body it is in.
+    within: usize,
+}
+
+/// What one version of one Java file declares and calls.
+#[derive(Debug, Default)]
+struct JavaFile<'a> {
+    package: Option<&'a str>,
+    /// Single-type imports: simple name to package, `None` if ambiguous.
+    imports: HashMap<&'a str, Option<&'a str>>,
+    type_params: HashSet<&'a str>,
+    /// Fields, locals, parameters and pattern variables, and what a static
+    /// import may bind.
+    variables: HashSet<&'a str>,
+    types: Vec<JavaType<'a>>,
+    by_name: HashMap<&'a str, Vec<usize>>,
+    calls: Vec<JavaCall<'a>>,
+}
+
+/// A type: its file (an index among the Java files), its index there.
+type JavaTypeId = (usize, usize);
+
+/// One version of all Java files of the merge.
+struct JavaVersion<'a> {
+    files: Vec<JavaFile<'a>>,
+    /// Top-level types by package and name.
+    top: HashMap<(&'a str, &'a str), Vec<JavaTypeId>>,
+}
+
+/// Which type's `k` a call of `k` on some type reaches.
+enum JavaOwner {
+    Found(JavaTypeId),
+    NotFound,
+    /// It may be inherited from a type not seen, or overloaded across types.
+    Unknown,
+}
+
+impl<'a> JavaVersion<'a> {
+    /// `None` if a file has no tree or a syntax error.
+    fn new(files: &[&FileAnalysis<'a>], v: usize) -> Option<Self> {
+        let files = files
+            .iter()
+            .map(|f| java_file(f.trees[v].as_ref()?, f.src[v]))
+            .collect::<Option<Vec<_>>>()?;
+        let mut top: HashMap<_, Vec<_>> = HashMap::new();
+        for (i, f) in files.iter().enumerate() {
+            let Some(package) = f.package else { continue };
+            for (t, ty) in f.types.iter().enumerate().filter(|(_, ty)| ty.top_level) {
+                top.entry((package, ty.name)).or_default().push((i, t));
+            }
+        }
+        Some(JavaVersion { files, top })
+    }
+
+    fn ty(&self, (file, t): JavaTypeId) -> Option<&JavaType<'a>> {
+        self.files.get(file)?.types.get(t)
+    }
+
+    /// The readable overload sets: (file, type path, member) to (the name a
+    /// call uses, the counts).
+    fn members(&self) -> HashMap<(usize, &str, &'a str), (&'a str, &JavaCounts)> {
+        let mut out = HashMap::new();
+        for (i, f) in self.files.iter().enumerate() {
+            for ty in f.types.iter().filter(|ty| ty.known) {
+                for (&name, member) in &ty.members {
+                    let symbol = if name == JAVA_INIT { ty.name } else { name };
+                    if let Some(counts) = &member.counts {
+                        out.insert((i, ty.path.as_str(), name), (symbol, counts));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The type of the merge that the simple name `name` means at `at` in
+    /// `file`, if that is certain.
+    fn resolve(&self, file: usize, name: &str, at: usize) -> Option<JavaTypeId> {
+        let f = self.files.get(file)?;
+        if f.type_params.contains(name) {
+            return None;
+        }
+        if let Some(declared) = f.by_name.get(name) {
+            let &[t] = declared.as_slice() else {
+                return None;
+            };
+            let ty = f.types.get(t)?;
+            return ty.scope.contains(&at).then_some((file, t));
+        }
+        let package = match f.imports.get(name) {
+            Some(&package) => package?,
+            None => f.package?,
+        };
+        match self.top.get(&(package, name))?.as_slice() {
+            &[id] => Some(id),
+            _ => None,
+        }
+    }
+
+    /// The type that declares the `member` of `start`: itself or a supertype.
+    fn owner(&self, start: JavaTypeId, member: &str) -> JavaOwner {
+        let Some(ty) = self.ty(start).filter(|ty| ty.known) else {
+            return JavaOwner::Unknown;
+        };
+        if member == JAVA_INIT {
+            return if ty.members.contains_key(member) {
+                JavaOwner::Found(start)
+            } else {
+                JavaOwner::NotFound
+            };
+        }
+        if JAVA_OBJECT_METHODS.contains(&member)
+            || (ty.kind == JavaKind::Enum && JAVA_ENUM_METHODS.contains(&member))
+        {
+            return JavaOwner::Unknown;
+        }
+        let package = |id: JavaTypeId| self.files.get(id.0).and_then(|f| f.package);
+        let mut owner = JavaOwner::NotFound;
+        let mut seen = HashSet::from([start]);
+        let mut todo = vec![start];
+        while let Some(id) = todo.pop() {
+            let Some(ty) = self.ty(id).filter(|ty| ty.known) else {
+                return JavaOwner::Unknown;
+            };
+            if let Some(m) = ty.members.get(member) {
+                let inherited = match m.reach {
+                    JavaReach::Own => false,
+                    JavaReach::Package => package(id) == package(start),
+                    JavaReach::All => true,
+                };
+                if (id != start && !inherited) || matches!(owner, JavaOwner::Found(_)) {
+                    return JavaOwner::Unknown;
+                }
+                owner = JavaOwner::Found(id);
+            }
+            for name in &ty.supers {
+                let Some(up) = name.and_then(|name| self.resolve(id.0, name, ty.at)) else {
+                    return JavaOwner::Unknown;
+                };
+                if seen.insert(up) {
+                    todo.push(up);
+                }
+            }
+        }
+        owner
+    }
+
+    /// The type and member that `call` in `file` runs, if that is certain.
+    fn target(&self, file: usize, call: &JavaCall<'a>) -> Option<(JavaTypeId, &'a str)> {
+        let (start, member) = match call.callee {
+            JavaCallee::Bare(name) => {
+                let mut t = call.within;
+                loop {
+                    match self.owner((file, t), name) {
+                        JavaOwner::Found(id) => return Some((id, name)),
+                        JavaOwner::NotFound => t = self.ty((file, t))?.outer?,
+                        JavaOwner::Unknown => return None,
+                    }
+                }
+            }
+            JavaCallee::This(name) => ((file, call.within), name),
+            JavaCallee::Static(ty, name) => {
+                if self.files.get(file)?.variables.contains(ty) {
+                    return None;
+                }
+                (self.resolve(file, ty, call.at)?, name)
+            }
+            JavaCallee::New(ty) => (self.resolve(file, ty, call.at)?, JAVA_INIT),
+            JavaCallee::Own => ((file, call.within), JAVA_INIT),
+        };
+        match self.owner(start, member) {
+            JavaOwner::Found(id) => Some((id, member)),
+            _ => None,
+        }
+    }
+
+    /// The calls of `file` to one of the overload sets in `changed`, each
+    /// with that set's change and its argument count.
+    fn calls_to<'c, C>(
+        &'c self,
+        file: usize,
+        symbols: &HashSet<&str>,
+        changed: &'c BTreeMap<(usize, &'c str, &'c str), C>,
+    ) -> Vec<(&'c C, usize)> {
+        let Some(f) = self.files.get(file) else {
+            return Vec::new();
+        };
+        f.calls
+            .iter()
+            .filter(|call| {
+                let symbol = match call.callee {
+                    JavaCallee::Bare(name)
+                    | JavaCallee::This(name)
+                    | JavaCallee::Static(_, name)
+                    | JavaCallee::New(name) => Some(name),
+                    JavaCallee::Own => f.types.get(call.within).map(|ty| ty.name),
+                };
+                symbol.is_some_and(|s| symbols.contains(s))
+            })
+            .filter_map(|call| {
+                let (id, member) = self.target(file, call)?;
+                let change = changed.get(&(id.0, self.ty(id)?.path.as_str(), member))?;
+                Some((change, call.args))
+            })
+            .collect()
+    }
+}
+
+/// An overload set that exactly one side changed.
+struct JavaChange<'v> {
+    /// Its place among the changes.
+    index: usize,
+    symbol: &'v str,
+    side: MergeSide,
+    old: &'v JavaCounts,
+    new: &'v JavaCounts,
+}
+
+/// [`arity_mismatches`] for the Java files of the merge.
+fn java_mismatches(files: &[FileAnalysis], out: &mut Vec<Finding>) {
+    let files: Vec<&FileAnalysis> = files.iter().filter(|f| f.lang.name() == "java").collect();
+    if files.is_empty() {
+        return;
+    }
+    let (Some(base), Some(ours), Some(theirs)) = (
+        JavaVersion::new(&files, BASE),
+        JavaVersion::new(&files, OURS),
+        JavaVersion::new(&files, THEIRS),
+    ) else {
+        return; // A version can't be read: report nothing.
+    };
+
+    let (in_ours, in_theirs) = (ours.members(), theirs.members());
+    let mut changed: BTreeMap<(usize, &str, &str), JavaChange> = BTreeMap::new();
+    for (key, (symbol, old)) in base.members() {
+        let (Some(&(_, o)), Some(&(_, t))) = (in_ours.get(&key), in_theirs.get(&key)) else {
+            continue;
+        };
+        let (side, new) = match (o != old, t != old) {
+            (true, false) => (MergeSide::Ours, o),
+            (false, true) => (MergeSide::Theirs, t),
+            _ => continue,
+        };
+        let change = JavaChange {
+            index: 0,
+            symbol,
+            side,
+            old,
+            new,
+        };
+        changed.insert(key, change);
+    }
+    if changed.is_empty() {
+        return;
+    }
+    let Some(merged) = JavaVersion::new(&files, MERGED) else {
+        return;
+    };
+    let in_merged = merged.members();
+    changed.retain(|key, c| in_merged.get(key).is_some_and(|&(_, m)| m == c.new));
+    for (i, c) in changed.values_mut().enumerate() {
+        c.index = i;
+    }
+    let symbols: HashSet<&str> = changed.values().map(|c| c.symbol).collect();
+
+    // Every existing call must fit the signature its author saw.
+    let mut fits = vec![true; changed.len()];
+    for (version, side) in [
+        (&base, None),
+        (&ours, Some(MergeSide::Ours)),
+        (&theirs, Some(MergeSide::Theirs)),
+    ] {
+        for file in 0..files.len() {
+            for (c, args) in version.calls_to(file, &symbols, &changed) {
+                let sig = if side == Some(c.side) { c.new } else { c.old };
+                fits[c.index] &= sig.accepts(args);
+            }
+        }
+    }
+
+    for (file, f) in files.iter().enumerate() {
+        let mut stale = vec![0; changed.len()];
+        for (c, args) in merged.calls_to(file, &symbols, &changed) {
+            if fits[c.index] && c.old.accepts(args) && !c.new.accepts(args) {
+                stale[c.index] += 1;
+            }
+        }
+        for (c, &extra) in changed.values().zip(&stale) {
+            if extra == 0 {
+                continue;
+            }
+            out.push(Finding {
+                path: f.path.map(str::to_string),
+                kind: FindingKind::ArityMismatch,
+                symbol: c.symbol.to_string(),
+                side: Some(c.side),
+                message: format!(
+                    "{} changed `{}` to take {}, but {} added {extra} call{} with {} that \
+                     the merge kept",
+                    c.side.name(),
+                    c.symbol,
+                    c.new.describe(),
+                    c.side.other().name(),
+                    plural(extra),
+                    c.old.describe(),
+                ),
+            });
+        }
+    }
+}
+
+/// Read one version of a Java file; `None` if it has a syntax error.
+fn java_file<'a>(tree: &Tree, src: &'a str) -> Option<JavaFile<'a>> {
+    if tree.root_node().has_error() {
+        return None;
+    }
+    let mut out = JavaFile::default();
+    // The types around the current node, innermost last: end byte, index.
+    let mut around: Vec<(usize, usize)> = Vec::new();
+    walk(tree, |node| {
+        while around.last().is_some_and(|a| node.start_byte() >= a.0) {
+            around.pop();
+        }
+        let within = around.last().map(|a| a.1);
+        if let Some(t) = java_type(node, src, within, &mut out) {
+            around.push((node.end_byte(), t));
+            return;
+        }
+        java_node(node, src, within, &mut out);
+    });
+    // A path declared twice names neither.
+    let mut paths: HashMap<&str, usize> = HashMap::new();
+    for ty in &out.types {
+        *paths.entry(ty.path.as_str()).or_default() += 1;
+    }
+    let twice: Vec<bool> = out
+        .types
+        .iter()
+        .map(|ty| paths.get(ty.path.as_str()) != Some(&1))
+        .collect();
+    for (ty, twice) in out.types.iter_mut().zip(twice) {
+        ty.known &= !twice;
+        let implicit = matches!(ty.kind, JavaKind::Class | JavaKind::Enum);
+        if implicit && !ty.members.contains_key(JAVA_INIT) {
+            ty.add(JAVA_INIT, Some((0, false)), JavaReach::Own);
+        }
+    }
+    Some(out)
+}
+
+/// Record `node` if it declares a type or is the body of an anonymous class;
+/// its index.
+fn java_type<'a>(
+    node: Node,
+    src: &'a str,
+    outer: Option<usize>,
+    out: &mut JavaFile<'a>,
+) -> Option<usize> {
+    let kind = match node.kind() {
+        "class_declaration" => JavaKind::Class,
+        "enum_declaration" => JavaKind::Enum,
+        "record_declaration" => JavaKind::Record,
+        "interface_declaration" | "annotation_type_declaration" => JavaKind::Interface,
+        "class_body"
+            if node.parent().is_some_and(|p| {
+                matches!(p.kind(), "object_creation_expression" | "enum_constant")
+            }) =>
+        {
+            out.types.push(JavaType {
+                name: "",
+                path: "?".to_string(),
+                kind: JavaKind::Class,
+                known: false,
+                top_level: false,
+                outer,
+                at: node.start_byte(),
+                scope: 0..0,
+                supers: Vec::new(),
+                members: HashMap::new(),
+            });
+            return Some(out.types.len() - 1);
+        }
+        _ => return None,
+    };
+    let name = text(node.child_by_field_name("name")?, src)?;
+    let parent = node.parent()?;
+    let scope = match parent.kind() {
+        "program" | "class_body" | "interface_body" | "annotation_type_body" | "enum_body" => {
+            parent.byte_range()
+        }
+        "enum_body_declarations" => parent.parent()?.byte_range(),
+        // A local class, from its declaration on.
+        _ => node.start_byte()..parent.end_byte(),
+    };
+    let around = outer.and_then(|t| out.types.get(t));
+    let mut ty = JavaType {
+        name,
+        path: around.map_or_else(|| name.to_string(), |o| format!("{}.{name}", o.path)),
+        kind,
+        known: around.map_or(true, |o| o.known),
+        top_level: parent.kind() == "program",
+        outer,
+        at: node.start_byte(),
+        scope,
+        supers: Vec::new(),
+        members: HashMap::new(),
+    };
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        match child.kind() {
+            "superclass" | "super_interfaces" | "extends_interfaces" => {
+                java_supers(child, src, &mut ty.supers);
+            }
+            "modifiers" if java_generates_constructors(child, src) => {
+                ty.add(JAVA_INIT, None, JavaReach::Own);
+            }
+            "formal_parameters" => {
+                ty.add(JAVA_INIT, java_params(child), JavaReach::Own);
+                let mut cursor = child.walk();
+                for component in child.named_children(&mut cursor) {
+                    if let Some(name) = java_param_name(component, src) {
+                        ty.add(name, Some((0, false)), JavaReach::All);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out.types.push(ty);
+    let t = out.types.len() - 1;
+    out.by_name.entry(name).or_default().push(t);
+    Some(t)
+}
+
+/// Record what `node`, in the body of the type `within`, declares or calls.
+fn java_node<'a>(node: Node, src: &'a str, within: Option<usize>, out: &mut JavaFile<'a>) {
+    let field = |name: &str| node.child_by_field_name(name);
+    match node.kind() {
+        "package_declaration" => {
+            let mut cursor = node.walk();
+            out.package = node
+                .named_children(&mut cursor)
+                .find(|c| matches!(c.kind(), "identifier" | "scoped_identifier"))
+                .and_then(|c| text(c, src));
+        }
+        "import_declaration" => java_import(node, src, out),
+        "type_parameter" => {
+            let mut cursor = node.walk();
+            let name = node
+                .named_children(&mut cursor)
+                .find(|c| matches!(c.kind(), "type_identifier" | "identifier"));
+            out.type_params.extend(name.and_then(|n| text(n, src)));
+        }
+        "method_declaration" | "constructor_declaration" => {
+            let Some(ty) = within.and_then(|t| out.types.get_mut(t)) else {
+                return;
+            };
+            let name = if node.kind() == "constructor_declaration" {
+                Some(JAVA_INIT)
+            } else {
+                field("name").and_then(|n| text(n, src))
+            };
+            if let Some(name) = name {
+                let params = field("parameters").and_then(java_params);
+                ty.add(name, params, java_reach(node, ty.kind));
+            }
+        }
+        "variable_declarator"
+        | "formal_parameter"
+        | "catch_formal_parameter"
+        | "resource"
+        | "enhanced_for_statement"
+        | "instanceof_expression" => {
+            out.variables
+                .extend(field("name").and_then(|n| text(n, src)));
+        }
+        "inferred_parameters" | "type_pattern" | "record_pattern_component" => {
+            let mut cursor = node.walk();
+            out.variables.extend(
+                node.named_children(&mut cursor)
+                    .filter(|c| c.kind() == "identifier")
+                    .filter_map(|c| text(c, src)),
+            );
+        }
+        "lambda_expression" => {
+            let single = field("parameters").filter(|p| p.kind() == "identifier");
+            out.variables.extend(single.and_then(|n| text(n, src)));
+        }
+        "enum_constant" => {
+            out.variables
+                .extend(field("name").and_then(|n| text(n, src)));
+            let args = field("arguments").map_or(0, java_arg_count);
+            java_call(node, within, Some(JavaCallee::Own), args, out);
+        }
+        "method_invocation" | "object_creation_expression" | "explicit_constructor_invocation" => {
+            if let Some(args) = field("arguments").map(java_arg_count) {
+                java_call(node, within, java_callee(node, src), args, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn java_call<'a>(
+    node: Node,
+    within: Option<usize>,
+    callee: Option<JavaCallee<'a>>,
+    args: usize,
+    out: &mut JavaFile<'a>,
+) {
+    if let (Some(within), Some(callee)) = (within, callee) {
+        out.calls.push(JavaCall {
+            callee,
+            args,
+            at: node.start_byte(),
+            within,
+        });
+    }
+}
+
+/// What a call expression names; `None` for a form that is not followed.
+fn java_callee<'a>(node: Node, src: &'a str) -> Option<JavaCallee<'a>> {
+    match node.kind() {
+        "method_invocation" => {
+            let name = text(node.child_by_field_name("name")?, src)?;
+            let mut cursor = node.walk();
+            if node.children(&mut cursor).any(|c| c.kind() == "super") {
+                return None;
+            }
+            match node.child_by_field_name("object") {
+                None => Some(JavaCallee::Bare(name)),
+                Some(o) if o.kind() == "this" => Some(JavaCallee::This(name)),
+                Some(o) if o.kind() == "identifier" => {
+                    Some(JavaCallee::Static(text(o, src)?, name))
+                }
+                Some(_) => None,
+            }
+        }
+        // `o.new K(1)` starts with `o`.
+        "object_creation_expression" if node.child(0)?.kind() == "new" => {
+            java_simple_type(node.child_by_field_name("type")?, src).map(JavaCallee::New)
+        }
+        "explicit_constructor_invocation" => {
+            let own = node.child_by_field_name("constructor")?.kind() == "this";
+            own.then_some(JavaCallee::Own)
+        }
+        _ => None,
+    }
+}
+
+fn java_arg_count(args: Node) -> usize {
+    let mut cursor = args.walk();
+    args.named_children(&mut cursor)
+        .filter(|c| !c_comment(*c))
+        .count()
+}
+
+/// A comment of Java or Rust.
+fn c_comment(node: Node) -> bool {
+    matches!(node.kind(), "line_comment" | "block_comment")
+}
+
+/// The parameters before a varargs one, and whether there is one; `None` for
+/// a form not known.
+fn java_params(params: Node) -> Option<(usize, bool)> {
+    let (mut n, mut varargs) = (0, false);
+    let mut cursor = params.walk();
+    for p in params.named_children(&mut cursor) {
+        match p.kind() {
+            "formal_parameter" => n += 1,
+            "spread_parameter" => varargs = true,
+            "receiver_parameter" => {}
+            _ if c_comment(p) => {}
+            _ => return None,
+        }
+    }
+    Some((n, varargs))
+}
+
+/// The name of a record component.
+fn java_param_name<'a>(param: Node, src: &'a str) -> Option<&'a str> {
+    let named = if param.kind() == "spread_parameter" {
+        let mut cursor = param.walk();
+        let found = param
+            .named_children(&mut cursor)
+            .find(|c| c.kind() == "variable_declarator")?;
+        found
+    } else {
+        param
+    };
+    text(named.child_by_field_name("name")?, src)
+}
+
+/// `K` for the types `K` and `K<..>`.
+fn java_simple_type<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+    let node = match node.kind() {
+        "generic_type" => node.named_child(0)?,
+        _ => node,
+    };
+    (node.kind() == "type_identifier").then(|| text(node, src))?
+}
+
+/// Add the types an `extends` or `implements` clause names.
+fn java_supers<'a>(clause: Node, src: &'a str, out: &mut Vec<Option<&'a str>>) {
+    let mut cursor = clause.walk();
+    for child in clause.named_children(&mut cursor) {
+        if child.kind() == "type_list" {
+            let mut cursor = child.walk();
+            let types = child.named_children(&mut cursor);
+            out.extend(
+                types
+                    .filter(|t| !c_comment(*t))
+                    .map(|t| java_simple_type(t, src)),
+            );
+        } else if !c_comment(child) {
+            out.push(java_simple_type(child, src));
+        }
+    }
+}
+
+/// Whether `modifiers` have a Lombok annotation that adds a constructor.
+fn java_generates_constructors(modifiers: Node, src: &str) -> bool {
+    let mut cursor = modifiers.walk();
+    let found = modifiers.named_children(&mut cursor).any(|a| {
+        a.child_by_field_name("name")
+            .and_then(|n| text(n, src))
+            .and_then(|n| n.rsplit('.').next())
+            .is_some_and(|n| LOMBOK_CONSTRUCTORS.contains(&n.trim()))
+    });
+    found
+}
+
+/// Which subtypes inherit the method `node` of a type of `kind`.
+fn java_reach(node: Node, kind: JavaKind) -> JavaReach {
+    let mut reach = match kind {
+        JavaKind::Interface => JavaReach::All,
+        _ => JavaReach::Package,
+    };
+    let mut cursor = node.walk();
+    let modifiers = node
+        .named_children(&mut cursor)
+        .find(|c| c.kind() == "modifiers");
+    if let Some(modifiers) = modifiers {
+        let mut cursor = modifiers.walk();
+        for m in modifiers.children(&mut cursor) {
+            match m.kind() {
+                "private" => return JavaReach::Own,
+                "static" if kind == JavaKind::Interface => return JavaReach::Own,
+                "public" | "protected" => reach = JavaReach::All,
+                _ => {}
+            }
+        }
+    }
+    reach
+}
+
+/// Record the name a single-type or single-static import binds.
+fn java_import<'a>(node: Node, src: &'a str, out: &mut JavaFile<'a>) {
+    let (mut path, mut is_static) = (None, false);
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        match child.kind() {
+            "asterisk" => return,
+            "static" => is_static = true,
+            "scoped_identifier" => path = Some(child),
+            _ => {}
+        }
+    }
+    let part = |field: &str| path?.child_by_field_name(field).and_then(|n| text(n, src));
+    let (Some(package), Some(name)) = (part("scope"), part("name")) else {
+        return;
+    };
+    if is_static {
+        out.variables.insert(name);
+    }
+    out.imports
+        .entry(name)
+        .and_modify(|p| {
+            if *p != Some(package) {
+                *p = None;
+            }
+        })
+        .or_insert(Some(package));
+}
+
+// ----------------------------------------------------------------- Rust
+
+/// Attributes that leave the parameters of a function alone. Any other may
+/// be a macro that rewrites them.
+const RUST_KEEPS_SIGNATURE: &[&str] = &[
+    "inline",
+    "must_use",
+    "allow",
+    "warn",
+    "deny",
+    "expect",
+    "forbid",
+    "doc",
+    "cfg",
+    "cold",
+    "track_caller",
+    "deprecated",
+    "no_mangle",
+    "test",
+    "ignore",
+    "should_panic",
+    "target_feature",
+    "async_trait",
+];
+
+/// The parameters of a Rust function.
+#[derive(Debug, Clone, Copy)]
+struct RustSig {
+    /// Without `self`.
+    params: usize,
+    has_self: bool,
+    /// Its return type is `Self`, or its container by name.
+    returns_own: bool,
+    /// Declared in an `impl` without a trait.
+    inherent: bool,
+}
+
+impl RustSig {
+    fn same(self, other: RustSig) -> bool {
+        (self.params, self.has_self) == (other.params, other.has_self)
+    }
+
+    /// What a path call (`k(..)`, `T::k(..)`) passes: `self` is an argument.
+    fn path_args(self) -> usize {
+        self.params + usize::from(self.has_self)
+    }
+
+    fn accepts(self, call: RustArgs) -> bool {
+        match call {
+            RustArgs::Path(n) => n == self.path_args(),
+            RustArgs::Dot(n) => self.has_self && n == self.params,
+        }
+    }
+
+    /// The count for a message, next to the signature `other`: with `self`
+    /// only if one of the two lacks it.
+    fn describe(self, other: RustSig) -> String {
+        let both = self.has_self && other.has_self;
+        let n = if both { self.params } else { self.path_args() };
+        let count = Sig::Known {
+            min: n,
+            max: Some(n),
+        }
+        .describe("argument");
+        if self.has_self && !both {
+            format!("{count} (`self` included)")
+        } else {
+            count
+        }
+    }
+}
+
+/// The arguments of a call, by its form.
+#[derive(Debug, Clone, Copy)]
+enum RustArgs {
+    /// `k(..)`, `T::k(..)`.
+    Path(usize),
+    /// `x.k(..)`.
+    Dot(usize),
+}
+
+/// A function: its module (an index), the type or trait it belongs to (empty
+/// for a free function), and its name.
+type RustKey<'a> = (usize, &'a str, &'a str);
+
+/// [`RustKey`] with the path of the module, which all versions share.
+type RustPath<'a> = (String, &'a str, &'a str);
+
+/// What one module of a file declares and imports.
+#[derive(Debug, Default)]
+struct RustModule<'a> {
+    /// `::a::b`; empty for the file itself.
+    path: String,
+    parent: Option<usize>,
+    children: HashMap<&'a str, usize>,
+    /// Declarations per type name; an alias or a module counts twice, as it
+    /// is no type to look methods up on.
+    types: HashMap<&'a str, usize>,
+    /// Names of functions, constants, statics and structs.
+    values: HashSet<&'a str>,
+    /// Imported names: whether it is the parent's item of that name.
+    uses: HashMap<&'a str, bool>,
+    /// `use super::*`.
+    globs_super: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RustSpace {
+    Type,
+    Value,
+}
+
+/// One version of a Rust file.
+struct RustFile<'a> {
+    tree: &'a Tree,
+    src: &'a str,
+    modules: Vec<RustModule<'a>>,
+    /// `None` for a function whose parameters can't be read, or that is
+    /// defined more than once.
+    defs: HashMap<RustKey<'a>, Option<RustSig>>,
+    /// The functions of all traits of the file.
+    trait_fns: HashSet<&'a str>,
+}
+
+/// What surrounds a node, for resolving a call in it.
+#[derive(Debug, Clone, Copy)]
+struct RustScope<'t> {
+    /// The function, `impl` or `trait` that opened the scope, if one did.
+    node: Option<Node<'t>>,
+    parent: Option<usize>,
+    /// `None` in a module that a function body declares.
+    module: Option<usize>,
+    /// The outermost function, constant or static of the module around it.
+    region: Option<Node<'t>>,
+    /// The innermost function.
+    function: Option<Node<'t>>,
+    /// The innermost `impl` or `trait`.
+    container: Option<Node<'t>>,
+}
+
+/// The patterns that bind a name in a region: the identifier, and where the
+/// binding is in reach. `None` if the region may declare or import an item of
+/// that name.
+type RustBindings<'t> = Option<Vec<(Node<'t>, Range<usize>)>>;
+
+/// Resolves the calls of one version of a file.
+struct RustCalls<'f, 'a> {
+    file: &'f RustFile<'a>,
+    scopes: Vec<RustScope<'a>>,
+    /// [`rust_bindings`] by region and name.
+    bindings: HashMap<(usize, &'a str), RustBindings<'a>>,
+}
+
+/// [`arity_mismatches`] for the Rust files of the merge, each on its own.
+fn rust_mismatches(files: &[FileAnalysis], out: &mut Vec<Finding>) {
+    for f in files.iter().filter(|f| f.lang.name() == "rust") {
+        rust_file_mismatches(f, out);
+    }
+}
+
+fn rust_file_mismatches(f: &FileAnalysis, out: &mut Vec<Finding>) {
+    let read = |v: usize| rust_file(f.trees[v].as_ref()?, f.src[v]);
+    let (Some(base), Some(ours), Some(theirs)) = (read(BASE), read(OURS), read(THEIRS)) else {
+        return; // A version can't be read: report nothing.
+    };
+
+    // Functions that exactly one side changed: that side, old, new.
+    let (in_ours, in_theirs) = (ours.signatures(), theirs.signatures());
+    let mut changed: BTreeMap<RustPath, (MergeSide, RustSig, RustSig)> = BTreeMap::new();
+    for (key, old) in base.signatures() {
+        let (Some(&o), Some(&t)) = (in_ours.get(&key), in_theirs.get(&key)) else {
+            continue;
+        };
+        let (side, new) = match (o.same(old), t.same(old)) {
+            (false, true) => (MergeSide::Ours, o),
+            (true, false) => (MergeSide::Theirs, t),
+            _ => continue,
+        };
+        changed.insert(key, (side, old, new));
+    }
+    if changed.is_empty() {
+        return;
+    }
+    let Some(merged) = read(MERGED) else {
+        return;
+    };
+    let in_merged = merged.signatures();
+    changed.retain(|key, (_, _, new)| in_merged.get(key).is_some_and(|m| m.same(*new)));
+    let names: HashSet<&str> = changed.keys().map(|k| k.2).collect();
+    if names.is_empty() {
+        return;
+    }
+
+    // Every existing call must fit the signature its author saw.
+    for (version, side) in [
+        (&base, None),
+        (&ours, Some(MergeSide::Ours)),
+        (&theirs, Some(MergeSide::Theirs)),
+    ] {
+        for (key, args) in version.calls_to(&names) {
+            let misfit = changed.get(&key).is_some_and(|&(changer, old, new)| {
+                let sig = if side == Some(changer) { new } else { old };
+                !sig.accepts(args)
+            });
+            if misfit {
+                changed.remove(&key);
+            }
+        }
+    }
+
+    let mut stale: BTreeMap<RustPath, usize> = BTreeMap::new();
+    for (key, args) in merged.calls_to(&names) {
+        if let Some((_, old, new)) = changed.get(&key) {
+            if old.accepts(args) && !new.accepts(args) {
+                *stale.entry(key).or_default() += 1;
+            }
+        }
+    }
+    for (key, extra) in stale {
+        let Some(&(side, old, new)) = changed.get(&key) else {
+            continue;
+        };
+        let name = key.2;
+        out.push(Finding {
+            path: f.path.map(str::to_string),
+            kind: FindingKind::ArityMismatch,
+            symbol: name.to_string(),
+            side: Some(side),
+            message: format!(
+                "{} changed `{name}` to take {}, but {} added {extra} call{} with {} that \
+                 the merge kept",
+                side.name(),
+                new.describe(old),
+                side.other().name(),
+                plural(extra),
+                old.describe(new),
+            ),
+        });
+    }
+}
+
+/// Read what one version of a Rust file declares outside function bodies;
+/// `None` if it has a syntax error.
+fn rust_file<'a>(tree: &'a Tree, src: &'a str) -> Option<RustFile<'a>> {
+    if tree.root_node().has_error() {
+        return None;
+    }
+    let mut file = RustFile {
+        tree,
+        src,
+        modules: vec![RustModule::default()],
+        defs: HashMap::new(),
+        trait_fns: HashSet::new(),
+    };
+    // Functions and variants in a type, trait or `impl`, whose name can only
+    // be resolved once every module is read: module, container, name, sig.
+    let mut members: Vec<(usize, &str, &str, Option<RustSig>)> = Vec::new();
+    // Bodies to read: the node, its module, the `impl` or trait it is of, and
+    // whether the attributes around it keep signatures.
+    let mut bodies: Vec<(Node, usize, Option<Node>, bool)> =
+        vec![(tree.root_node(), 0, None, true)];
+    while let Some((body, module, container, kept)) = bodies.pop() {
+        let owner = container.map(|c| rust_container(c, src));
+        let inherent = container
+            .is_some_and(|c| c.kind() == "impl_item" && c.child_by_field_name("trait").is_none());
+        let in_trait = container.is_some_and(|c| c.kind() == "trait_item");
+        // The attributes before an item are its siblings.
+        let mut attributes_keep = true;
+        let mut cursor = body.walk();
+        for item in body.named_children(&mut cursor) {
+            if item.kind() == "attribute_item" {
+                attributes_keep &= rust_attribute_keeps(item, src);
+                continue;
+            }
+            if c_comment(item) {
+                continue;
+            }
+            let kept = kept && std::mem::replace(&mut attributes_keep, true);
+            let inner = item.child_by_field_name("body");
+            let name = item.child_by_field_name("name").and_then(|n| text(n, src));
+            match (item.kind(), name) {
+                ("function_item" | "function_signature_item", Some(name)) => {
+                    let sig = rust_sig(item, src, owner.flatten(), inherent).filter(|_| kept);
+                    if in_trait {
+                        file.trait_fns.insert(name);
+                    }
+                    match owner {
+                        Some(Some(owner)) => members.push((module, owner, name, sig)),
+                        Some(None) => {}
+                        None => file.define((module, "", name), sig),
+                    }
+                }
+                ("const_item" | "static_item", Some(name)) => match owner {
+                    Some(Some(owner)) => members.push((module, owner, name, None)),
+                    Some(None) => {}
+                    None => file.define((module, "", name), None),
+                },
+                ("mod_item", Some(name)) => {
+                    file.declare_type(module, name, 2);
+                    if let Some(inner) = inner {
+                        let child = file.child_module(module, name)?;
+                        bodies.push((inner, child, None, kept));
+                    }
+                }
+                ("foreign_mod_item", _) => {
+                    bodies.extend(inner.map(|b| (b, module, None, kept)));
+                }
+                ("impl_item", _) => {
+                    bodies.extend(inner.map(|b| (b, module, Some(item), kept)));
+                }
+                ("trait_item", Some(name)) => {
+                    file.declare_type(module, name, 1);
+                    bodies.extend(inner.map(|b| (b, module, Some(item), kept)));
+                }
+                ("struct_item", Some(name)) => {
+                    file.declare_type(module, name, 1);
+                    // A tuple struct is a function too.
+                    file.define((module, "", name), None);
+                }
+                ("union_item", Some(name)) => file.declare_type(module, name, 1),
+                ("enum_item", Some(name)) => {
+                    file.declare_type(module, name, 1);
+                    let Some(inner) = inner else { continue };
+                    let mut cursor = inner.walk();
+                    members.extend(
+                        inner
+                            .named_children(&mut cursor)
+                            .filter(|v| v.kind() == "enum_variant")
+                            .filter_map(|v| text(v.child_by_field_name("name")?, src))
+                            .map(|variant| (module, name, variant, None)),
+                    );
+                }
+                ("type_item", Some(name)) => file.declare_type(module, name, 2),
+                ("use_declaration", _) => file.import(module, item),
+                ("extern_crate_declaration", _) => {
+                    let alias = item.child_by_field_name("alias");
+                    let bound = alias.and_then(|n| text(n, src)).or(name);
+                    if let (Some(m), Some(bound)) = (file.modules.get_mut(module), bound) {
+                        m.uses.insert(bound, false);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    for (module, owner, name, sig) in members {
+        if let Some(home) = file.type_home(module, owner) {
+            file.define((home, owner, name), sig);
+        }
+    }
+    Some(file)
+}
+
+impl<'a> RustFile<'a> {
+    /// Record a definition; a second one of the same function, as under two
+    /// `#[cfg]`s, makes it unknown even if it is equal.
+    fn define(&mut self, key: RustKey<'a>, sig: Option<RustSig>) {
+        if let (true, Some(m)) = (key.1.is_empty(), self.modules.get_mut(key.0)) {
+            m.values.insert(key.2);
+        }
+        self.defs
+            .entry(key)
+            .and_modify(|s| *s = None)
+            .or_insert(sig);
+    }
+
+    fn declare_type(&mut self, module: usize, name: &'a str, times: usize) {
+        if let Some(m) = self.modules.get_mut(module) {
+            *m.types.entry(name).or_default() += times;
+        }
+    }
+
+    /// The module `name` in the module `parent`, added if it is new.
+    fn child_module(&mut self, parent: usize, name: &'a str) -> Option<usize> {
+        let next = self.modules.len();
+        let m = self.modules.get_mut(parent)?;
+        if let Some(&child) = m.children.get(name) {
+            return Some(child);
+        }
+        m.children.insert(name, next);
+        let path = format!("{}::{name}", m.path);
+        self.modules.push(RustModule {
+            path,
+            parent: Some(parent),
+            ..RustModule::default()
+        });
+        Some(next)
+    }
+
+    fn import(&mut self, module: usize, declaration: Node) {
+        let Some(m) = self.modules.get_mut(module) else {
+            return;
+        };
+        rust_imports(declaration, self.src, |name, from_super| match name {
+            Some(name) => {
+                m.uses
+                    .entry(name)
+                    .and_modify(|s| *s &= from_super)
+                    .or_insert(from_super);
+            }
+            None => m.globs_super |= from_super,
+        });
+    }
+
+    /// The module whose own item `name` is in `module`: that one, or a parent
+    /// it imports the name from. `None` if it is not known.
+    fn home(&self, mut module: usize, name: &str, space: RustSpace) -> Option<usize> {
+        loop {
+            let m = self.modules.get(module)?;
+            let declared = match space {
+                RustSpace::Type => m.types.contains_key(name),
+                RustSpace::Value => m.values.contains(name),
+            };
+            match (declared, m.uses.get(name)) {
+                (true, None) => return Some(module),
+                (false, Some(true)) => {}
+                (false, None) if m.globs_super => {}
+                _ => return None,
+            }
+            module = m.parent?;
+        }
+    }
+
+    /// [`home`](Self::home) of a struct, enum, union or trait that is
+    /// declared once.
+    fn type_home(&self, module: usize, name: &str) -> Option<usize> {
+        let home = self.home(module, name, RustSpace::Type)?;
+        (self.modules.get(home)?.types.get(name) == Some(&1)).then_some(home)
+    }
+
+    /// The known signature of a function.
+    fn sig(&self, key: RustKey<'a>) -> Option<RustSig> {
+        self.defs.get(&key).copied().flatten()
+    }
+
+    fn path(&self, (module, container, name): RustKey<'a>) -> Option<RustPath<'a>> {
+        Some((self.modules.get(module)?.path.clone(), container, name))
+    }
+
+    /// Every function with a known signature.
+    fn signatures(&self) -> HashMap<RustPath<'a>, RustSig> {
+        self.defs
+            .iter()
+            .filter_map(|(&key, &sig)| Some((self.path(key)?, sig?)))
+            .collect()
+    }
+
+    /// The calls that reach a function of the file with one of `names`, and
+    /// their arguments.
+    fn calls_to(&self, names: &HashSet<&str>) -> Vec<(RustPath<'a>, RustArgs)> {
+        let mut calls = RustCalls {
+            file: self,
+            scopes: vec![RustScope {
+                node: None,
+                parent: None,
+                module: Some(0),
+                region: None,
+                function: None,
+                container: None,
+            }],
+            bindings: HashMap::new(),
+        };
+        let mut out = Vec::new();
+        let mut stack = vec![(self.tree.root_node(), 0)];
+        while let Some((node, scope)) = stack.pop() {
+            if node.kind() == "call_expression" {
+                let call = calls.resolve(node, scope, names);
+                out.extend(call.and_then(|(key, args)| Some((self.path(key)?, args))));
+            }
+            let scope = calls.enter(node, scope);
+            let mut cursor = node.walk();
+            stack.extend(node.named_children(&mut cursor).map(|c| (c, scope)));
+        }
+        out
+    }
+}
+
+impl<'a> RustCalls<'_, 'a> {
+    /// The scope of the children of `node`, which is itself in `outer`.
+    fn enter(&mut self, node: Node<'a>, outer: usize) -> usize {
+        let Some(&around) = self.scopes.get(outer) else {
+            return outer;
+        };
+        let mut scope = RustScope {
+            node: Some(node),
+            parent: Some(outer),
+            ..around
+        };
+        match node.kind() {
+            "mod_item" => {
+                let name = node.child_by_field_name("name");
+                let module = around.module.filter(|_| around.region.is_none());
+                scope = RustScope {
+                    node: None,
+                    parent: None,
+                    module: module.and_then(|m| {
+                        let name = text(name?, self.file.src)?;
+                        self.file.modules.get(m)?.children.get(name).copied()
+                    }),
+                    region: None,
+                    function: None,
+                    container: None,
+                };
+            }
+            "function_item" => {
+                scope.region = around.region.or(Some(node));
+                scope.function = Some(node);
+            }
+            "const_item" | "static_item" => scope.region = around.region.or(Some(node)),
+            "impl_item" | "trait_item" => scope.container = Some(node),
+            _ => return outer,
+        }
+        self.scopes.push(scope);
+        self.scopes.len() - 1
+    }
+
+    /// The function of the file that `call` reaches, if its name is one of
+    /// `names`; `None` if that is not certain.
+    fn resolve(
+        &mut self,
+        call: Node<'a>,
+        scope: usize,
+        names: &HashSet<&str>,
+    ) -> Option<(RustKey<'a>, RustArgs)> {
+        let src = self.file.src;
+        let callee = rust_callee(call)?;
+        let named = |field: &str| {
+            let name = text(callee.child_by_field_name(field)?, src)?;
+            names.contains(name).then_some(name)
+        };
+        match callee.kind() {
+            "identifier" => {
+                let name = text(callee, src).filter(|n| names.contains(n))?;
+                let args = RustArgs::Path(rust_arg_count(call)?);
+                let RustScope { module, region, .. } = *self.scopes.get(scope)?;
+                if let Some(region) = region {
+                    let at = callee.start_byte();
+                    let bound = self.bindings(region, name).as_ref()?;
+                    if bound.iter().any(|(_, r)| r.contains(&at)) {
+                        return None;
+                    }
+                }
+                let home = self.file.home(module?, name, RustSpace::Value)?;
+                Some(((home, "", name), args))
+            }
+            "scoped_identifier" => {
+                let name = named("name")?;
+                let args = RustArgs::Path(rust_arg_count(call)?);
+                let ty = rust_type_name(callee.child_by_field_name("path")?, src)?;
+                let (home, ty) = self.type_at(ty, scope)?;
+                Some(((home, ty, name), args))
+            }
+            "field_expression" => {
+                let name = named("field")?;
+                let args = RustArgs::Dot(rust_arg_count(call)?);
+                let ty = self.receiver(callee.child_by_field_name("value")?, scope)?;
+                let (home, ty) = self.type_at(ty, scope)?;
+                let key = (home, ty, name);
+                // A trait method may be found before an inherent one.
+                let sig = self.file.sig(key)?;
+                let ambiguous = sig.inherent && self.file.trait_fns.contains(name);
+                (!ambiguous).then_some((key, args))
+            }
+            _ => None,
+        }
+    }
+
+    /// The type of the file that `name` (or `Self`) means in a scope: its
+    /// module and its name.
+    fn type_at(&mut self, name: &'a str, scope: usize) -> Option<(usize, &'a str)> {
+        let RustScope {
+            module,
+            region,
+            container,
+            ..
+        } = *self.scopes.get(scope)?;
+        let name = if name == "Self" {
+            rust_container(container?, self.file.src)?
+        } else {
+            name
+        };
+        // A type parameter around it.
+        let mut around = Some(scope);
+        while let Some(s) = around.and_then(|i| self.scopes.get(i)) {
+            if s.node
+                .is_some_and(|n| rust_has_type_param(n, name, self.file.src))
+            {
+                return None;
+            }
+            around = s.parent;
+        }
+        if let Some(region) = region {
+            self.bindings(region, name).as_ref()?;
+        }
+        Some((self.file.type_home(module?, name)?, name))
+    }
+
+    /// The name of the type of `x` in `x.k(..)`, for `self` and for a
+    /// variable whose only binding in the function tells it.
+    fn receiver(&mut self, value: Node<'a>, scope: usize) -> Option<&'a str> {
+        let src = self.file.src;
+        let function = self.scopes.get(scope)?.function?;
+        if value.kind() == "self" {
+            let params = function.child_by_field_name("parameters")?;
+            let mut cursor = params.walk();
+            let own = params
+                .named_children(&mut cursor)
+                .find(|p| rust_is_self(*p))?;
+            return match own.child_by_field_name("type") {
+                Some(ty) => rust_pointee_name(ty, src),
+                None => Some("Self"),
+            };
+        }
+        if value.kind() != "identifier" {
+            return None;
+        }
+        let name = text(value, src)?;
+        let [(binding, reach)] = self.bindings(function, name).as_ref()?.as_slice() else {
+            return None;
+        };
+        let holder = binding.parent()?;
+        if !reach.contains(&value.start_byte())
+            || holder.child_by_field_name("pattern") != Some(*binding)
+        {
+            return None;
+        }
+        match (holder.kind(), holder.child_by_field_name("type")) {
+            ("parameter" | "let_declaration", Some(ty)) => rust_pointee_name(ty, src),
+            ("let_declaration", None) => {
+                let value = holder.child_by_field_name("value")?;
+                match value.kind() {
+                    "struct_expression" => rust_type_name(value.child_by_field_name("name")?, src),
+                    "call_expression" => {
+                        let callee = rust_callee(value).filter(|c| c.kind() == "scoped_identifier");
+                        let field = |f: &str| callee?.child_by_field_name(f);
+                        let ty = rust_type_name(field("path")?, src)?;
+                        let maker = text(field("name")?, src)?;
+                        let (home, own) = self.type_at(ty, scope)?;
+                        let sig = self.file.sig((home, own, maker))?;
+                        sig.returns_own.then_some(ty)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn bindings(&mut self, region: Node<'a>, name: &'a str) -> &RustBindings<'a> {
+        let src = self.file.src;
+        self.bindings
+            .entry((region.id(), name))
+            .or_insert_with(|| rust_bindings(region, name, src))
+    }
+}
+
+/// See [`RustBindings`]. A binding whose reach is not certain reaches the
+/// whole region.
+fn rust_bindings<'t>(region: Node<'t>, name: &str, src: &str) -> RustBindings<'t> {
+    let is_name = |n: Node| text(n, src) == Some(name);
+    let mut out = Vec::new();
+    // A node, the reach of what it binds if it is in a pattern, and the end
+    // of the block around it.
+    let mut stack = vec![(region, None::<Range<usize>>, region.end_byte())];
+    while let Some((node, bound, end)) = stack.pop() {
+        let kind = node.kind();
+        match kind {
+            "identifier" | "shorthand_field_identifier" => {
+                if let Some(reach) = bound.filter(|_| is_name(node)) {
+                    out.push((node, reach));
+                }
+                continue;
+            }
+            "function_item" | "const_item" | "static_item" | "struct_item" | "enum_item"
+            | "union_item" | "trait_item" | "type_item" | "mod_item" | "const_parameter"
+            | "type_parameter"
+                if node != region && node.child_by_field_name("name").is_some_and(is_name) =>
+            {
+                return None;
+            }
+            "use_declaration" => {
+                let mut hides = false;
+                rust_imports(node, src, |n, _| hides |= n.is_none() || n == Some(name));
+                if hides {
+                    return None;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        let end = if kind == "block" {
+            node.end_byte()
+        } else {
+            end
+        };
+        let mut cursor = node.walk();
+        let mut more = cursor.goto_first_child();
+        while more {
+            let child = cursor.node();
+            let reach = match (kind, cursor.field_name()) {
+                // Code, or the path of a pattern: it binds nothing.
+                ("match_pattern", Some("condition"))
+                | ("tuple_struct_pattern" | "struct_pattern", Some("type")) => None,
+                _ if child.kind() == "block" => None,
+                ("let_declaration", Some("pattern")) => Some(node.end_byte()..end),
+                ("closure_expression", Some("parameters")) => Some(node.byte_range()),
+                (_, Some("pattern")) => bound.clone().or_else(|| Some(region.byte_range())),
+                _ => bound.clone(),
+            };
+            if child.is_named() {
+                stack.push((child, reach, end));
+            }
+            more = cursor.goto_next_sibling();
+        }
+    }
+    Some(out)
+}
+
+/// Call `bind` for every name a `use` binds, with whether it is exactly
+/// `super::name`; for a glob import, with no name and whether it is
+/// `super::*`.
+fn rust_imports<'a>(declaration: Node, src: &'a str, mut bind: impl FnMut(Option<&'a str>, bool)) {
+    // The path in front of a list: whether it is `super`, and its last name.
+    type Prefix<'a> = Option<(bool, Option<&'a str>)>;
+    let Some(argument) = declaration.child_by_field_name("argument") else {
+        return;
+    };
+    let last = |path: Node| match path.kind() {
+        "scoped_identifier" => text(path.child_by_field_name("name")?, src),
+        _ => text(path, src),
+    };
+    let mut stack: Vec<(Node, Prefix)> = vec![(argument, None)];
+    while let Some((node, prefix)) = stack.pop() {
+        let under_super = prefix.is_some_and(|p| p.0);
+        let is_super = |path: Option<Node>| match path {
+            Some(path) => prefix.is_none() && path.kind() == "super",
+            None => under_super,
+        };
+        match node.kind() {
+            "identifier" => bind(text(node, src), under_super),
+            // `use a::k::{self}` binds `k`.
+            "self" => {
+                if let Some(name) = prefix.and_then(|p| p.1) {
+                    bind(Some(name), false);
+                }
+            }
+            "scoped_identifier" => bind(last(node), is_super(node.child_by_field_name("path"))),
+            "use_as_clause" => {
+                let alias = node.child_by_field_name("alias");
+                bind(alias.and_then(|n| text(n, src)), false);
+            }
+            "use_wildcard" => bind(None, is_super(node.named_child(0))),
+            "use_list" => {
+                let mut cursor = node.walk();
+                stack.extend(node.named_children(&mut cursor).map(|c| (c, prefix)));
+            }
+            "scoped_use_list" => {
+                let path = node.child_by_field_name("path");
+                let inner = Some((is_super(path), path.and_then(last)));
+                stack.extend(node.child_by_field_name("list").map(|l| (l, inner)));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The signature of a function of the type or trait `owner`; `None` if a
+/// parameter is of a form not known.
+fn rust_sig(function: Node, src: &str, owner: Option<&str>, inherent: bool) -> Option<RustSig> {
+    let list = function.child_by_field_name("parameters")?;
+    let (mut params, mut has_self) = (0, false);
+    let mut cursor = list.walk();
+    for p in list.named_children(&mut cursor) {
+        match p.kind() {
+            _ if rust_is_self(p) => has_self = true,
+            "parameter" => params += 1,
+            _ if c_comment(p) => {}
+            _ => return None,
+        }
+    }
+    let returned = function
+        .child_by_field_name("return_type")
+        .and_then(|t| rust_type_name(t, src));
+    let mut cursor = function.walk();
+    // The call of an `async fn` returns a future.
+    let is_async = function
+        .named_children(&mut cursor)
+        .filter(|c| c.kind() == "function_modifiers")
+        .filter_map(|c| text(c, src))
+        .any(|m| m.contains("async"));
+    let own = returned.is_some_and(|t| t == "Self" || Some(t) == owner);
+    Some(RustSig {
+        params,
+        has_self,
+        returns_own: own && !is_async,
+        inherent,
+    })
+}
+
+/// Whether a parameter is `self`, `&mut self` or `self: ..`.
+fn rust_is_self(param: Node) -> bool {
+    param.kind() == "self_parameter"
+        || param
+            .child_by_field_name("pattern")
+            .is_some_and(|p| p.kind() == "self")
+}
+
+fn rust_attribute_keeps(item: Node, src: &str) -> bool {
+    item.named_child(0)
+        .and_then(|attribute| attribute.named_child(0))
+        .and_then(|path| text(path, src))
+        .is_some_and(|name| RUST_KEEPS_SIGNATURE.contains(&name))
+}
+
+/// The name of the type of an `impl`, or of a trait; `None` for a type that
+/// is not a plain name, or is a type parameter of the `impl`.
+fn rust_container<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+    let field = if node.kind() == "impl_item" {
+        "type"
+    } else {
+        "name"
+    };
+    let name = rust_type_name(node.child_by_field_name(field)?, src)?;
+    (!rust_has_type_param(node, name, src)).then_some(name)
+}
+
+/// `T` for `T` and `T<..>`, as a type or in a path.
+fn rust_type_name<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+    let node = match node.kind() {
+        "generic_type" | "generic_type_with_turbofish" => node.child_by_field_name("type")?,
+        _ => node,
+    };
+    matches!(node.kind(), "type_identifier" | "identifier").then(|| text(node, src))?
+}
+
+/// `T` for `T`, `&T` and `&mut T`.
+fn rust_pointee_name<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+    let node = match node.kind() {
+        "reference_type" => node.child_by_field_name("type")?,
+        _ => node,
+    };
+    rust_type_name(node, src)
+}
+
+fn rust_has_type_param(item: Node, name: &str, src: &str) -> bool {
+    let Some(params) = item.child_by_field_name("type_parameters") else {
+        return false;
+    };
+    let mut cursor = params.walk();
+    let found = params
+        .named_children(&mut cursor)
+        .filter_map(|p| p.child_by_field_name("name"))
+        .any(|n| text(n, src) == Some(name));
+    found
+}
+
+/// What a call calls, without type arguments (`k::<u8>`).
+fn rust_callee(call: Node) -> Option<Node> {
+    let callee = call.child_by_field_name("function")?;
+    match callee.kind() {
+        "generic_function" => callee.child_by_field_name("function"),
+        _ => Some(callee),
+    }
+}
+
+/// `None` if an argument has an attribute, which may remove it.
+fn rust_arg_count(call: Node) -> Option<usize> {
+    let args = call.child_by_field_name("arguments")?;
+    let mut n = 0;
+    let mut cursor = args.walk();
+    for arg in args.named_children(&mut cursor) {
+        match arg.kind() {
+            "attribute_item" => return None,
+            _ if c_comment(arg) => {}
+            _ => n += 1,
+        }
+    }
+    Some(n)
 }
 
 #[cfg(test)]
@@ -3549,13 +5475,13 @@ mod tests {
     }
 
     #[test]
-    fn rust_and_other_languages_yield_no_findings() {
+    fn other_languages_yield_no_findings() {
         let base = "fn g(a: i32) -> i32 {\n    a\n}\n\nfn main() {}\n";
         let ours = "fn g(a: i32, b: i32) -> i32 {\n    a + b\n}\n\nfn main() {}\n";
         let theirs = "fn g(a: i32) -> i32 {\n    a\n}\n\nfn main() {\n    g(1);\n}\n";
         let merged = "fn g(a: i32, b: i32) -> i32 {\n    a + b\n}\n\nfn main() {\n    g(1);\n}\n";
         let findings = check_merge(&[FileVersions {
-            path: "src/lib.rs",
+            path: "notes.txt",
             base,
             ours,
             theirs,

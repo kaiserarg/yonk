@@ -48,11 +48,12 @@
 //!   (bead yonk-1u56). A worktree still dirty after that is an error (a
 //!   skipped merge), never a result.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Condvar, Mutex, MutexGuard};
 
 use anyhow::{bail, Context, Result};
 
@@ -483,6 +484,8 @@ pub struct Scratch {
     attributes: PathBuf,
     /// Whether git supports `GIT_ATTR_SOURCE` (git 2.42+).
     attr_source: bool,
+    /// Bounds the source text the run's merges load at once.
+    gate: ByteGate,
 }
 
 /// Per-process sequence number for [`Scratch`] roots: `<pid>-<nanos>` alone
@@ -492,6 +495,11 @@ static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
 impl Scratch {
     pub fn new() -> Result<Scratch> {
+        Scratch::with_budget(DEFAULT_BUDGET)
+    }
+
+    /// [`Scratch::new`] with another [`ByteGate`] budget, in bytes.
+    pub fn with_budget(budget: u64) -> Result<Scratch> {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.subsec_nanos())
@@ -508,11 +516,17 @@ impl Scratch {
             attr_source: git_supports_attr_source(),
             root,
             tag,
+            gate: ByteGate::new(budget),
         };
         std::fs::create_dir(&scratch.hooks).context("creating the empty hooks dir")?;
         std::fs::write(&scratch.attributes, yonk_attr_text())
             .context("writing the attributes file")?;
         Ok(scratch)
+    }
+
+    /// What the run's [`ByteGate`] has admitted so far.
+    pub fn gate_stats(&self) -> GateStats {
+        self.gate.stats()
     }
 }
 
@@ -520,6 +534,249 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
     }
+}
+
+/// The default [`ByteGate`] budget: 32 MiB of source text. The semantic
+/// checks keep every version of every changed file and its syntax trees
+/// until they end, measured at 50 to 60 times the source text, so this is up
+/// to about 2 GB of live memory. The process can hold more: glibc keeps
+/// freed trees in per-thread arenas (`MALLOC_ARENA_MAX=1` avoids that).
+pub const DEFAULT_BUDGET: u64 = 32 << 20;
+
+/// Bounds the source text held at once by the merges of a `--jobs N` run.
+/// Only the steps that load every changed file of a merge take a [`Permit`]
+/// (the checks on Yonk's result and `classify_added`), so narrow merges
+/// still run in parallel and only wide ones wait for each other.
+///
+/// A merge wider than the whole budget runs alone: the bound is
+/// max(budget, widest merge), in estimated source bytes ([`merge_weight`]).
+/// Nothing is skipped or truncated to fit, so results don't depend on it.
+///
+/// Lock order: take a permit before the pool's inspector lock, never while
+/// holding it, and never two permits in one job.
+pub struct ByteGate {
+    budget: u64,
+    state: Mutex<GateState>,
+    freed: Condvar,
+}
+
+#[derive(Default)]
+struct GateState {
+    /// `u128`, so that no sum of weights can overflow.
+    held: u128,
+    running: usize,
+    stats: GateStats,
+}
+
+/// What a [`ByteGate`] admitted over a run.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct GateStats {
+    /// The most bytes held at once.
+    pub peak: u128,
+    /// The heaviest single permit.
+    pub widest: u64,
+    /// The most permits held at once.
+    pub max_running: usize,
+}
+
+impl ByteGate {
+    pub fn new(budget: u64) -> ByteGate {
+        ByteGate {
+            budget,
+            state: Mutex::default(),
+            freed: Condvar::new(),
+        }
+    }
+
+    /// Wait until `weight` bytes fit in the budget, or nothing is held.
+    pub fn acquire(&self, weight: u64) -> Permit<'_> {
+        let mut st = self
+            .freed
+            .wait_while(self.lock(), |st| {
+                st.running > 0 && st.held + u128::from(weight) > u128::from(self.budget)
+            })
+            .unwrap_or_else(|e| e.into_inner());
+        st.held += u128::from(weight);
+        st.running += 1;
+        st.stats.peak = st.stats.peak.max(st.held);
+        st.stats.widest = st.stats.widest.max(weight);
+        st.stats.max_running = st.stats.max_running.max(st.running);
+        Permit { gate: self, weight }
+    }
+
+    pub fn stats(&self) -> GateStats {
+        self.lock().stats
+    }
+
+    fn lock(&self) -> MutexGuard<'_, GateState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Bytes held in a [`ByteGate`], given back on drop (also on a panic).
+#[must_use]
+pub struct Permit<'a> {
+    gate: &'a ByteGate,
+    weight: u64,
+}
+
+impl Drop for Permit<'_> {
+    fn drop(&mut self) {
+        let mut st = self.gate.lock();
+        st.held -= u128::from(self.weight);
+        st.running -= 1;
+        drop(st);
+        self.gate.freed.notify_all();
+    }
+}
+
+/// Run `f` on a thread of its own and wait for it. A step that loads every
+/// changed file leaves freed memory behind in its thread's malloc arena
+/// (glibc). On the pool's long-lived workers that adds up once per job; the
+/// arena of a thread that ended goes to the next one instead. A panic in
+/// `f` goes on in the caller; if no thread can start, `f` runs here.
+pub fn on_fresh_thread<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+    let f = Mutex::new(Some(f));
+    let run = || {
+        let f = f.lock().unwrap_or_else(|e| e.into_inner()).take();
+        f.map(|f| f())
+    };
+    std::thread::scope(|s| {
+        match std::thread::Builder::new().spawn_scoped(s, run) {
+            Ok(t) => t.join().unwrap_or_else(|p| std::panic::resume_unwind(p)),
+            Err(_) => run(),
+        }
+        .expect("the closure is taken once")
+    })
+}
+
+/// One merge's way into the run's [`ByteGate`]; its weight is computed on
+/// first use, so a merge that never loads its files costs nothing.
+struct MergeGate<'a> {
+    gate: &'a ByteGate,
+    wt: &'a Path,
+    hooks: &'a Path,
+    merge: &'a MergeCommit,
+    weight: OnceCell<u64>,
+}
+
+impl<'a> MergeGate<'a> {
+    fn new(gate: &'a ByteGate, wt: &'a Path, hooks: &'a Path, merge: &'a MergeCommit) -> Self {
+        MergeGate {
+            gate,
+            wt,
+            hooks,
+            merge,
+            weight: OnceCell::new(),
+        }
+    }
+
+    /// A merge that can't be weighed takes the whole budget (it runs
+    /// alone); its result is not affected.
+    fn acquire(&self) -> Permit<'a> {
+        let weight = *self.weight.get_or_init(|| {
+            merge_weight(self.wt, self.hooks, self.merge).unwrap_or(self.gate.budget)
+        });
+        self.gate.acquire(weight)
+    }
+}
+
+/// The source text the checks load for `m`, in bytes: base, ours, theirs
+/// and the merged text (taken as the larger side) of every file either side
+/// changed. Sizes come from git's object headers; no blob is read.
+fn merge_weight(wt: &Path, hooks: &Path, m: &MergeCommit) -> Result<u64> {
+    let out = run_ok(
+        git_cmd(wt, Some(hooks)).args(["merge-base", &m.parent1, &m.parent2]),
+        "finding the merge base",
+    )?;
+    let base = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    // Path -> blob ids (base, ours, theirs); an unchanged side has the base's.
+    let mut paths: BTreeMap<Vec<u8>, [Option<String>; 3]> = BTreeMap::new();
+    for (slot, side) in [(1, &m.parent1), (2, &m.parent2)] {
+        let raw = run_ok(
+            git_cmd(wt, Some(hooks)).args([
+                "diff",
+                "--raw",
+                "-z",
+                "--no-renames",
+                "--no-abbrev",
+                "--no-ext-diff",
+                &base,
+                side,
+            ]),
+            "listing changed files",
+        )?
+        .stdout;
+        // `:<old mode> <new mode> <old id> <new id> <status>\0<path>\0`
+        let mut fields = raw.split(|&b| b == 0);
+        while let (Some(meta), Some(path)) = (fields.next(), fields.next()) {
+            let meta = String::from_utf8_lossy(meta);
+            let parts: Vec<&str> = meta.trim_start_matches(':').split(' ').collect();
+            let [old_mode, new_mode, old, new, _] = parts[..] else {
+                bail!("unexpected git diff --raw output: {meta}");
+            };
+            // A submodule's id names a commit, not text; all zeros is absent.
+            let blob = |mode: &str, id: &str| {
+                (mode != "160000" && id.bytes().any(|b| b != b'0')).then(|| id.to_owned())
+            };
+            let old = blob(old_mode, old);
+            paths
+                .entry(path.to_vec())
+                .or_insert_with(|| [old.clone(), old.clone(), old])[slot] = blob(new_mode, new);
+        }
+    }
+    let ids: BTreeSet<&str> = paths.values().flatten().flatten().map(|s| &**s).collect();
+    let sizes = blob_sizes(wt, hooks, &ids)?;
+    let mut total = 0u64;
+    for ids in paths.values() {
+        let mut size = [0u64; 3];
+        for (n, id) in size.iter_mut().zip(ids) {
+            if let Some(id) = id {
+                *n = *sizes.get(id).context("git cat-file left out a blob")?;
+            }
+        }
+        let [b, o, t] = size;
+        for n in [b, o, t, o.max(t)] {
+            total = total.saturating_add(n);
+        }
+    }
+    Ok(total)
+}
+
+/// The size of each object in `ids`, with one `git cat-file --batch-check`.
+fn blob_sizes(wt: &Path, hooks: &Path, ids: &BTreeSet<&str>) -> Result<HashMap<String, u64>> {
+    use std::io::Write;
+    let mut child = git_cmd(wt, Some(hooks))
+        .args(["cat-file", "--batch-check=%(objectname) %(objectsize)"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .context("running git cat-file")?;
+    let mut stdin = child.stdin.take().context("git cat-file's stdin")?;
+    // Written from another thread: with thousands of ids both pipes fill up,
+    // and writing before reading would deadlock.
+    let out = std::thread::scope(|s| {
+        s.spawn(move || {
+            // A failed write shows up as a missing size.
+            let _ = ids.iter().try_for_each(|id| writeln!(stdin, "{id}"));
+        });
+        child.wait_with_output()
+    })
+    .context("reading blob sizes")?;
+    if !out.status.success() {
+        bail!("git cat-file failed");
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|line| {
+            let (id, size) = line.split_once(' ').context("a git cat-file line")?;
+            let size = size
+                .parse()
+                .with_context(|| format!("unexpected git cat-file output: {line}"))?;
+            Ok((id.to_owned(), size))
+        })
+        .collect()
 }
 
 /// Serializes `git worktree add` and `git worktree remove` across the
@@ -802,10 +1059,12 @@ pub fn replay_merge_inspect(
         check_without_attr_source(&wt.path, &scratch.hooks, m)?;
         None
     };
+    let gate = MergeGate::new(&scratch.gate, &wt.path, &scratch.hooks, m);
     let both = BothRuns {
         wt: &wt.path,
         hooks: &scratch.hooks,
         merge: m,
+        gate: &gate,
         yonk: &yonk,
         yonk_attr_source: attr_tree.as_deref(),
         rejections: &rejections,
@@ -844,7 +1103,9 @@ pub fn replay_merge_inspect(
             config: &[],
             attr_source: None,
         };
-        super::checked::classify_added(&view, &git_clean, &added).unwrap_or_default()
+        let _permit = gate.acquire();
+        on_fresh_thread(|| super::checked::classify_added(&view, &git_clean, &added))
+            .unwrap_or_default()
     };
     let mut clean_diffs = Vec::new();
     for (path, yonk_oid) in &yonk_clean {
@@ -902,6 +1163,7 @@ struct BothRuns<'a> {
     wt: &'a Path,
     hooks: &'a Path,
     merge: &'a MergeCommit,
+    gate: &'a MergeGate<'a>,
     /// `-c` options of the Yonk run.
     yonk: &'a [String],
     /// The tree the Yonk run reads attributes from (see the module docs).
@@ -1020,6 +1282,13 @@ impl BothRuns<'_> {
         let validation_rejected = std::fs::read_to_string(self.rejections)
             .map(|t| t.lines().count())
             .unwrap_or(0);
+        // The checks load every changed file, but only when Yonk removed a
+        // conflict (`Checked::inspect`). Freed at the end of this function,
+        // before the caller's own permit.
+        let _permit = git_conflicted
+            .iter()
+            .any(|f| !yonk_conflicted.contains(f))
+            .then(|| self.gate.acquire());
         inspect(&MergeView {
             run: Run::Yonk,
             merge: m,
@@ -1528,6 +1797,63 @@ mod tests {
         assert!(scratches.iter().all(|s| s.root.is_dir()));
     }
 
+    #[test]
+    fn a_fresh_thread_returns_the_value_and_passes_panics_on() {
+        let here = std::thread::current().id();
+        let id = on_fresh_thread(|| std::thread::current().id());
+        assert_ne!(id, here);
+        let r = std::panic::catch_unwind(|| on_fresh_thread(|| panic!("step panic")));
+        let payload = r.unwrap_err();
+        assert_eq!(payload.downcast_ref::<&str>(), Some(&"step panic"));
+    }
+
+    /// Run `weights` through a gate, one thread each; its stats.
+    fn crowd(budget: u64, weights: &[u64]) -> GateStats {
+        let gate = ByteGate::new(budget);
+        std::thread::scope(|s| {
+            for &w in weights {
+                let gate = &gate;
+                s.spawn(move || {
+                    let _permit = gate.acquire(w);
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                });
+            }
+        });
+        let st = gate.lock();
+        assert_eq!((st.held, st.running), (0, 0));
+        st.stats
+    }
+
+    #[test]
+    fn gate_never_holds_more_than_its_budget() {
+        let weights: Vec<u64> = (0..64).map(|i| i % 10 + 1).collect();
+        let stats = crowd(25, &weights);
+        assert!(stats.peak <= 25, "{stats:?}");
+        assert_eq!(stats.widest, 10);
+    }
+
+    #[test]
+    fn gate_runs_an_oversized_weight_alone() {
+        let stats = crowd(10, &[50, 50, 50, 50]);
+        assert_eq!((stats.peak, stats.max_running), (50, 1));
+        // Beside small ones too, and with sums past `u64`.
+        assert_eq!(crowd(10, &[1, 2, 50, 3, 4]).peak, 50);
+        let huge = crowd(u64::MAX, &[u64::MAX, u64::MAX, 1]);
+        assert_eq!(huge.peak, u128::from(u64::MAX));
+    }
+
+    #[test]
+    fn a_panic_gives_its_permit_back() {
+        let gate = ByteGate::new(10);
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _permit = gate.acquire(10);
+            panic!("job panic");
+        }));
+        assert!(r.is_err());
+        let _permit = gate.acquire(10); // hangs if it was kept
+        assert_eq!(gate.stats().max_running, 1);
+    }
+
     fn rec(git: &[&str], yonk: &[&str], human: Option<bool>) -> MergeRecord {
         MergeRecord {
             commit: "c".into(),
@@ -1883,10 +2209,12 @@ mod tests {
         // git's own text merge here, so no binary is needed.
         let rejections = scratch.root.join("rejected");
         std::fs::write(&rejections, "stale\ta.txt\n").unwrap();
+        let gate = MergeGate::new(&scratch.gate, &wt.path, &scratch.hooks, &m);
         let both = BothRuns {
             wt: &wt.path,
             hooks: &scratch.hooks,
             merge: &m,
+            gate: &gate,
             yonk: &plain,
             yonk_attr_source: None,
             rejections: &rejections,
@@ -1957,10 +2285,12 @@ mod tests {
         let plain = [format!("merge.yonk.driver={PLAIN_GIT_DRIVER}")];
         let rejections = scratch.root.join("rejected");
         let retry_index = scratch.root.join("retry-index");
+        let gate = MergeGate::new(&scratch.gate, &wt.path, &scratch.hooks, &m);
         let both = BothRuns {
             wt: &wt.path,
             hooks: &scratch.hooks,
             merge: &m,
+            gate: &gate,
             yonk: &plain,
             yonk_attr_source: Some(&yonk_tree),
             rejections: &rejections,
@@ -2178,10 +2508,12 @@ mod tests {
         };
         let plain = [format!("merge.yonk.driver={PLAIN_GIT_DRIVER}")];
         let rejections = scratch.root.join("rejected");
+        let gate = MergeGate::new(&scratch.gate, &wt.path, &scratch.hooks, &bad);
         let both = BothRuns {
             wt: &wt.path,
             hooks: &scratch.hooks,
             merge: &bad,
+            gate: &gate,
             yonk: &plain,
             yonk_attr_source: None,
             rejections: &rejections,

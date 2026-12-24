@@ -308,8 +308,13 @@ the entity merge caught. That is when
   the other side deleted.
 
 Then the entity conflict stands (`entity_caught` and `git_clean` in
-[`merge.rs`](../crates/yonk-core/src/merge.rs)). On the
-[2026-12-12 benchmark](BENCHMARK.md#2026-12-12-five-repos-after-never-worse-than-git-bead-yonk-9h9)
+[`merge.rs`](../crates/yonk-core/src/merge.rs)).
+
+Where stand-alone comments look alike (the same first line), Myers can pair
+them wrongly, so a clean `git merge-file` result is replaced by `git merge`'s
+histogram result, or refused if histogram conflicts (`agreed_clean`).
+
+On the [2026-12-12 benchmark](BENCHMARK.md#2026-12-12-five-repos-after-never-worse-than-git-bead-yonk-9h9)
 of 1,500 real merges in five repositories, Yonk added no conflict that Git did
 not have.
 

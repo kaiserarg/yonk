@@ -38,8 +38,8 @@ on the `PATH`; run `yonk demo`:
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/kaiserarg/yonk?quickstart=1)
 
 Or paste three versions of a file into the WebAssembly
-[playground](site/playground/) (Yonk's merge engine running in the page; build
-it with `bash site/playground/build.sh`, it is not hosted yet).
+[playground](https://kaiserarg.github.io/yonk/playground/): Yonk's merge engine
+running in the page, with nothing uploaded.
 
 More in motion: [the radar hook stopping an agent's edit](docs/assets/radar-hook.gif)
 and [a real conflict, scoped to one function and fixed](docs/assets/conflict-fix.gif).

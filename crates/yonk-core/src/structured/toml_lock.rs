@@ -1100,6 +1100,172 @@ mod tests {
         }
     }
 
+    /// A `Cargo.lock` whose package `p` has `deps`. Every version of `a` and
+    /// `c` the cases name has a block, so no reference dangles.
+    fn cargo_p(deps: &[&str]) -> String {
+        cargo(&[
+            pkg("a", "1.0.0", &[]),
+            pkg("a", "2.0.0", &[]),
+            pkg("a", "3.0.0", &[]),
+            pkg("b", "1.0.0", &[]),
+            pkg("c", "1.0.0", &[]),
+            pkg("p", "1.0.0", deps),
+            pkg("z", "1.0.0", &[]),
+            pkg("z", "2.0.0", &[]),
+        ])
+    }
+
+    /// A `uv.lock` whose package `p` has the array `head` with `(name,
+    /// marker)` items.
+    fn uv_p(head: &str, deps: &[(&str, &str)]) -> String {
+        let block = |name: &str| {
+            format!("[[package]]\nname = \"{name}\"\nversion = \"1.0\"\nsource = {{ registry = \"https://pypi.org/simple\" }}\n")
+        };
+        let items: String = deps
+            .iter()
+            .map(|(n, m)| format!("    {{ name = \"{n}\", marker = \"{m}\" }},\n"))
+            .collect();
+        let p = format!("{}{head} = [\n{items}]\n", block("p"));
+        let blocks = [block("a"), block("b"), block("c"), p, block("z")];
+        format!("version = 1\n\n{}", blocks.join("\n"))
+    }
+
+    /// A `poetry.lock` whose package `p` has `deps` as its dependencies.
+    fn poetry_p(deps: &str) -> String {
+        poetry(&[
+            poetry_pkg("a", "1.0", ""),
+            poetry_pkg("numpy", "1.0", ""),
+            poetry_pkg("p", "1.0", deps),
+            poetry_pkg("z", "1.0", ""),
+        ])
+    }
+
+    /// One side removes `p`'s dependency and the other changes it, or both
+    /// change it differently.
+    #[test]
+    fn divergent_dependency_conflicts() {
+        const DEPS: &str = "dependencies";
+        const EXTRA: &str = "\n[package.optional-dependencies]\nfast";
+        let z = ("z", "m1");
+        let uv = |head: &str, marker: &str| uv_p(head, &[("a", marker), z]);
+        let line = |range: &str| poetry_p(&format!("a = \"{range}\"\nz = \"*\"\n"));
+        let array = |items: &[(&str, &str)]| {
+            let items: String = items
+                .iter()
+                .map(|(v, m)| format!("    {{version = \"{v}\", markers = \"{m}\"}},\n"))
+                .collect();
+            poetry_p(&format!("numpy = [\n{items}]\nz = \"*\"\n"))
+        };
+        let kept = (">=1.26", "new");
+        let cases = [
+            (
+                "uv, removed and changed",
+                Flavor::Uv,
+                [uv(DEPS, "m1"), uv_p(DEPS, &[z]), uv(DEPS, "m2")],
+            ),
+            (
+                "uv, changed two ways",
+                Flavor::Uv,
+                [uv(DEPS, "m1"), uv(DEPS, "m2"), uv(DEPS, "m3")],
+            ),
+            (
+                "uv extra, removed and changed",
+                Flavor::Uv,
+                [uv(EXTRA, "m1"), uv_p(EXTRA, &[z]), uv(EXTRA, "m2")],
+            ),
+            (
+                "cargo, removed and changed",
+                Flavor::Cargo,
+                [
+                    cargo_p(&["a 1.0.0", "b"]),
+                    cargo_p(&["b"]),
+                    cargo_p(&["a 2.0.0", "b"]),
+                ],
+            ),
+            (
+                "cargo, changed two ways",
+                Flavor::Cargo,
+                [
+                    cargo_p(&["a 1.0.0", "b"]),
+                    cargo_p(&["a 2.0.0", "b"]),
+                    cargo_p(&["a 3.0.0", "b"]),
+                ],
+            ),
+            (
+                "poetry, removed and changed",
+                Flavor::Poetry,
+                [line(">=1"), poetry_p("z = \"*\"\n"), line(">=2")],
+            ),
+            (
+                "poetry, changed two ways",
+                Flavor::Poetry,
+                [line(">=1"), line(">=2"), line(">=3")],
+            ),
+            (
+                "poetry marker array, one entry removed and changed",
+                Flavor::Poetry,
+                [
+                    array(&[(">=1.22", "old"), kept]),
+                    array(&[kept]),
+                    array(&[(">=1.23", "old"), kept]),
+                ],
+            ),
+        ];
+        for (case, flavor, [base, ours, theirs]) in &cases {
+            for (o, t) in [(ours, theirs), (theirs, ours)] {
+                let got = merge(*flavor, base, o, t);
+                assert_eq!(got.clash_key(), Some("package.p"), "{case}: {got:?}");
+            }
+        }
+    }
+
+    /// Changes to different dependencies of `p` merge.
+    #[test]
+    fn different_dependency_changes_merge() {
+        let uv = |deps: &[(&str, &str)]| uv_p("dependencies", deps);
+        let (a, z) = (("a", "m1"), ("z", "m1"));
+        let cases = [
+            (
+                "uv, different additions",
+                Flavor::Uv,
+                [uv(&[z]), uv(&[a, z]), uv(&[("c", "m1"), z])],
+                uv(&[a, ("c", "m1"), z]),
+            ),
+            (
+                "uv, one removed, another changed",
+                Flavor::Uv,
+                [uv(&[a, z]), uv(&[z]), uv(&[a, ("z", "m2")])],
+                uv(&[("z", "m2")]),
+            ),
+            (
+                "cargo, different additions",
+                Flavor::Cargo,
+                [
+                    cargo_p(&["b"]),
+                    cargo_p(&["a 1.0.0", "b"]),
+                    cargo_p(&["b", "c"]),
+                ],
+                cargo_p(&["a 1.0.0", "b", "c"]),
+            ),
+            (
+                "cargo, one removed, another changed",
+                Flavor::Cargo,
+                [
+                    cargo_p(&["a 1.0.0", "z 1.0.0"]),
+                    cargo_p(&["z 1.0.0"]),
+                    cargo_p(&["a 1.0.0", "z 2.0.0"]),
+                ],
+                cargo_p(&["z 2.0.0"]),
+            ),
+        ];
+        for (case, flavor, [base, ours, theirs], want) in cases {
+            for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+                let got = merge(flavor, &base, o, t);
+                assert_eq!(got, Structured::Clean(want.clone()), "{case}");
+            }
+        }
+    }
+
     #[test]
     fn uv_refs() {
         let block = "[[package]]\nname = \"x\"\ndependencies = [\n    { name = \"a\" },\n    { name = \"b\", version = \"1.0\", source = { registry = \"r\" }, marker = \"m\" },\n]\nwheels = [\n    { name = \"no\" },\n]\n\n[package.optional-dependencies]\nfast = [\n    { name = \"c\" },\n]\n\n[package.metadata]\nrequires-dist = [\n    { name = \"no\" },\n]\n";
