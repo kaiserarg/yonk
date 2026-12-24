@@ -20,9 +20,6 @@
 //! - a Java file that mentions `K` has a syntax error, declares `K` in a
 //!   package that can't be read, or could not be analyzed at all, or a file in
 //!   another language mentions `K` (Kotlin can declare it);
-//! - a file the merge did not change still declares `p.K`, in another source
-//!   tree, or it is named like `K` and can't be read, or the repository's files
-//!   can't be listed ([`super::check_merge_in`], which the CLI uses);
 //! - the moving side itself still imports `p.K`: it was broken already, or a
 //!   file the merge doesn't show declares the class;
 //! - the import is in another source tree than the class was, unless it is a
@@ -31,35 +28,26 @@
 //!
 //! # Known limits
 //!
-//! [`super::check_merge`] sees only the files of the merge, so it can't tell
-//! that an unchanged file declares a second `p.K`. In the repository, only
-//! files named like the class are read (`K.java`, `K.kt`): a Kotlin file with
-//! another name that declares it is missed.
+//! The check sees only the files of the merge. An unchanged `p.K` in another
+//! source tree is not among them, so an import that still resolves there can be
+//! reported. Fixing that needs a way to list files in [`super::RepoFiles`].
 //!
 //! # Cost
 //!
 //! Only the entities of the Java files a side changed are read, unless a class
 //! left one package for another. Trees are read only for files where the other
-//! side changed the imports and names such a class in them. The repository is
-//! listed once, and read at most once, only when there is an import to report.
+//! side changed the imports and names such a class in them.
 
 use super::{
-    analyze, mentions, strip_dup_suffix, FileAnalysis, FileVersions, Finding, FindingKind,
-    MergeSide, RepoFiles, BASE, MERGED, OURS, THEIRS,
+    mentions, strip_dup_suffix, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS,
+    THEIRS,
 };
-use crate::{EntityKind, Language};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use crate::EntityKind;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tree_sitter::Node;
 
-/// Run this check over the analyzed files. `versions` are all files of the
-/// merge; `repo` has those it did not change, if the caller can read them.
-pub(super) fn run(
-    versions: &[FileVersions],
-    files: &[FileAnalysis],
-    opaque: &[&str],
-    repo: Option<&dyn RepoFiles>,
-    out: &mut Vec<Finding>,
-) {
+/// Run this check over the analyzed files (see [`super::run`]).
+pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     let files: Vec<&FileAnalysis> = files
         .iter()
         .filter(|f| f.lang.name() == "java" && f.path.is_some())
@@ -67,112 +55,30 @@ pub(super) fn run(
     if files.len() < 2 {
         return;
     }
-    let sides = [MergeSide::Ours, MergeSide::Theirs].map(|side| (side, moved(&files, side)));
-    let mut broken = Vec::new();
-    for (side, moves) in &sides {
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        let moves = moved(&files, side);
         if moves.is_empty() {
             continue;
         }
         let merge = Merge {
             files: &files,
             opaque,
-            side: *side,
+            side,
         };
         // Whether a move is certain, once an import asks for it.
         let mut certain: HashMap<(&str, &str), bool> = HashMap::new();
         for f in &files {
-            for (mv, import) in merge.added(f, moves).unwrap_or_default() {
+            for (mv, import) in merge.added(f, &moves).unwrap_or_default() {
                 let sure = *certain
                     .entry((&mv.from, mv.name))
                     .or_insert_with(|| merge.is_certain(mv));
                 if sure && merge.breaks(f, mv, &import) == Some(true) {
-                    broken.push((*f, *side, mv, import));
+                    report(f, side, mv, &import, out);
                 }
             }
         }
     }
-    if let (Some(repo), Some((f, ..))) = (repo, broken.first()) {
-        let Some(unchanged) = Unchanged::read(f.lang, versions, repo, &broken) else {
-            return;
-        };
-        broken.retain(|(_, _, mv, _)| !unchanged.may_declare(mv));
-    }
-    for (f, side, mv, import) in &broken {
-        report(f, *side, mv, import, out);
-    }
 }
-
-/// The files the merge did not change that are named like a moved class: a
-/// public class `K`, the only kind another package can import, is in a
-/// `K.java`.
-struct Unchanged {
-    lang: Language,
-    /// Each path and its text, `None` if it can't be read.
-    files: Vec<(String, Option<String>)>,
-}
-
-impl Unchanged {
-    /// One listing of the repository, and one read if it has such files.
-    /// `None` if they can't be listed.
-    fn read(
-        lang: Language,
-        versions: &[FileVersions],
-        repo: &dyn RepoFiles,
-        broken: &[(&FileAnalysis, MergeSide, &Move, Import)],
-    ) -> Option<Self> {
-        let classes: BTreeSet<&str> = broken.iter().map(|(_, _, mv, _)| mv.name).collect();
-        let names: Vec<String> = classes
-            .iter()
-            .flat_map(|class| JVM_EXTENSIONS.map(|ext| format!("{class}.{ext}")))
-            .collect();
-        let in_merge: HashSet<&str> = versions.iter().map(|f| f.path).collect();
-        let mut paths = repo.files_named(&names)?;
-        paths.retain(|p| !in_merge.contains(p.as_str()));
-        if paths.is_empty() {
-            return Some(Unchanged {
-                lang,
-                files: Vec::new(),
-            });
-        }
-        let texts = repo.read(&paths);
-        Some(Unchanged {
-            lang,
-            files: paths.into_iter().zip(texts).collect(),
-        })
-    }
-
-    /// Whether one of the files declares the class at its old place, or can't
-    /// be read well enough to tell.
-    fn may_declare(&self, mv: &Move) -> bool {
-        let named = self.files.iter().filter(|(path, _)| {
-            let file = path.rsplit('/').next().unwrap_or(path);
-            file.rsplit_once('.').is_some_and(|(n, _)| n == mv.name)
-        });
-        named.into_iter().any(|(path, text)| {
-            let Some(text) = text else {
-                return true;
-            };
-            if !mentions(text, mv.name) {
-                return false;
-            }
-            if !path.ends_with(".java") {
-                return true;
-            }
-            let Some(f) = analyze(self.lang, Some(path), [text, "", "", ""]) else {
-                return true;
-            };
-            if !f.tree_ok(BASE) {
-                return true;
-            }
-            let package = package_of(&f, BASE);
-            let declares = classes(&f, BASE).any(|name| name == mv.name);
-            declares && package.map_or(true, |p| p == mv.from)
-        })
-    }
-}
-
-/// The extensions of the languages that can declare a class Java imports.
-const JVM_EXTENSIONS: [&str; 4] = ["java", "kt", "scala", "groovy"];
 
 /// Add the finding, unless the file has one about the class already.
 fn report(f: &FileAnalysis, side: MergeSide, mv: &Move, import: &Import, out: &mut Vec<Finding>) {
@@ -582,6 +488,7 @@ fn children(n: Node) -> Vec<Node> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checks::{analyze, analyze_file, FileVersions};
     use std::path::Path;
 
     const OLD: &str = "package p;\n\npublic class K {\n    int a;\n}\n";
@@ -627,6 +534,50 @@ mod tests {
         ] {
             assert!(moves(old, new).is_empty(), "{what}");
         }
+    }
+
+    /// The findings when theirs changes `p/K.java` to `old` and `q/K.java` to
+    /// `new`, and ours adds a file with `import`, and how many parses they took.
+    fn check(old: &str, new: &str, import: &str) -> (usize, usize) {
+        let user = format!("package r;\n\n{import}\n\npublic class B {{\n}}\n");
+        let file = |path, base, ours, theirs, merged| FileVersions {
+            path,
+            base,
+            ours,
+            theirs,
+            merged,
+        };
+        let versions = [
+            file("p/K.java", OLD, OLD, old, old),
+            file("q/K.java", "", "", new, new),
+            file("r/B.java", "", &user, "", &user),
+        ];
+        // Without kept trees, every tree the check asks for is a parse.
+        let files: Vec<_> = versions
+            .iter()
+            .map(|f| analyze_file(f, false).expect("parses"))
+            .collect();
+        let parses = || crate::parse::CACHED_PARSES.with(|n| n.get());
+        let before = parses();
+        let mut out = Vec::new();
+        run(&files, &[], &mut out);
+        (out.len(), parses() - before)
+    }
+
+    #[test]
+    fn it_parses_nothing_unless_a_moved_class_is_imported() {
+        let edited = OLD.replace("int a", "int b");
+        for (what, old, new, import) in [
+            ("a body edit", edited.as_str(), "", "import p.K;"),
+            ("no import", "", NEW, ""),
+            ("another import", "", NEW, "import java.util.List;"),
+            ("the whole package", "", NEW, "import p.*;"),
+        ] {
+            assert_eq!(check(old, new, import), (0, 0), "{what}");
+        }
+        let (found, parses) = check("", NEW, "import p.K;");
+        assert_eq!(found, 1);
+        assert!(parses > 0, "the count above would miss a parse");
     }
 
     #[test]

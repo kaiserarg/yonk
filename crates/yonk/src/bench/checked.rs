@@ -424,22 +424,6 @@ struct ViewTree<'a> {
 }
 
 impl RepoFiles for ViewTree<'_> {
-    fn files_named(&self, names: &[String]) -> Option<Vec<String>> {
-        let args = [
-            "ls-tree",
-            "-r",
-            "-z",
-            "--full-tree",
-            "--name-only",
-            self.rev,
-        ];
-        let tree = self.view.git_stdout(&args, "listing a tree").ok()?;
-        let tree = String::from_utf8(tree).ok()?;
-        let named = |p: &&str| names.iter().any(|n| p.rsplit('/').next() == Some(n));
-        let paths = tree.split_terminator('\0').filter(named);
-        Some(paths.map(str::to_owned).collect())
-    }
-
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {
         let specs = tree_specs(self.rev, paths, self.skip);
         let ids: Vec<&str> = specs.iter().flatten().map(String::as_str).collect();
