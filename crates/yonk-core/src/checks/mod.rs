@@ -128,6 +128,7 @@ mod config_dups;
 mod const_ecma;
 pub mod crossfile_conflicts;
 mod dataclass_python;
+mod dict_dups_python;
 mod dups_ecma;
 mod dups_go;
 mod dups_jsx;
@@ -1464,6 +1465,7 @@ fn run_go(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
 
 /// The checks of Python.
 fn run_python(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    dict_dups_python::run(files, opaque, out);
     dups_python::run(files, opaque, out);
 }
 
