@@ -146,6 +146,12 @@ const SYMLINK: &str = "120000";
 /// repository, never a blob to read.
 const SUBMODULE: &str = "160000";
 
+/// The id of the empty blob, in a SHA-1 and in a SHA-256 repository.
+const EMPTY_BLOBS: [&str; 2] = [
+    "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+    "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813",
+];
+
 /// The variables that point git at another repository than the one asked for.
 const REPO_VARS: [&str; 6] = [
     "GIT_DIR",
@@ -335,8 +341,18 @@ pub fn preview(repo: &Path, rev: &str, into: &str) -> Result<Report> {
     // path for a file the base lacks.
     let mut slots: BTreeMap<String, Slot> = BTreeMap::new();
     let diffs = [
-        diff_raw_with_submodules(repo, &base, &ours, Renames::Detect)?,
-        diff_raw_with_submodules(repo, &base, &theirs, Renames::Detect)?,
+        split_empty_renames(diff_raw_with_submodules(
+            repo,
+            &base,
+            &ours,
+            Renames::Detect,
+        )?),
+        split_empty_renames(diff_raw_with_submodules(
+            repo,
+            &base,
+            &theirs,
+            Renames::Detect,
+        )?),
     ];
     let mode = dir_rename_mode(repo);
     let dir_renames = if mode == DirRenames::Off {
@@ -1127,6 +1143,29 @@ fn parse_dir_rename_mode(value: Option<&str>) -> DirRenames {
         Some("false" | "no" | "off" | "0") => DirRenames::Off,
         _ => DirRenames::Conflict,
     }
+}
+
+/// A side's changes with each rename of an empty file as a delete and an add.
+/// `git diff` pairs empty files, but merge-ort never does (it turns
+/// `rename_empty` off): to `git merge` the old path is deleted, the new one is
+/// a new file, and no directory rename follows from the two.
+fn split_empty_renames(entries: Vec<RawEntry>) -> Vec<RawEntry> {
+    let empty = |id: &Option<String>| id.as_deref().is_some_and(|id| EMPTY_BLOBS.contains(&id));
+    let mut split = Vec::with_capacity(entries.len());
+    for mut e in entries {
+        if empty(&e.old) || empty(&e.new) {
+            if let Some(from) = e.from.take() {
+                split.push(RawEntry {
+                    path: from,
+                    from: None,
+                    old: e.old.take(),
+                    new: None,
+                });
+            }
+        }
+        split.push(e);
+    }
+    split
 }
 
 /// The parent directory of a path (`""` at the top level).
@@ -2021,6 +2060,42 @@ mod tests {
     }
 
     #[test]
+    fn splits_renames_of_empty_files_only() {
+        type Entry<'a> = (&'a str, Option<&'a str>, Option<&'a str>, Option<&'a str>);
+        let split = |(path, from, old, new): Entry| -> Vec<[Option<String>; 4]> {
+            let own = |s: Option<&str>| s.map(str::to_string);
+            let entry = RawEntry {
+                path: path.to_string(),
+                from: own(from),
+                old: own(old),
+                new: own(new),
+            };
+            split_empty_renames(vec![entry])
+                .into_iter()
+                .map(|e| [Some(e.path), e.from, e.old, e.new])
+                .collect()
+        };
+        let row = |(path, from, old, new): Entry| {
+            [Some(path), from, old, new].map(|s| s.map(str::to_string))
+        };
+        for id in EMPTY_BLOBS.map(Some) {
+            assert_eq!(
+                split(("b", Some("a"), id, id)),
+                [row(("a", None, id, None)), row(("b", None, None, id))]
+            );
+        }
+        let (empty, full) = (Some(EMPTY_BLOBS[0]), Some("1234"));
+        for same in [
+            ("b", Some("a"), full, full),
+            ("b", None, None, empty),
+            ("b", None, empty, None),
+            ("b", None, empty, full),
+        ] {
+            assert_eq!(split(same), [row(same)]);
+        }
+    }
+
+    #[test]
     fn names_the_conflicted_entity_only() {
         let base = "function a() {\n  return 1;\n}\n\nfunction b() {\n  return 2;\n}\n";
         let ours = "function a() {\n  return 10;\n}\n\nfunction b() {\n  return 20;\n}\n";
@@ -2377,6 +2452,8 @@ mod property {
         /// A first line in Latin-1, so not UTF-8; the rest stays, and merges.
         /// With a NUL byte in that line, the file is binary.
         Latin1 { nul: bool },
+        /// No bytes at all: git follows no rename of an empty file.
+        Empty,
     }
 
     /// The kind of garbage that is not UTF-8.
@@ -2391,6 +2468,7 @@ mod property {
                 0u8..2
             )
                 .prop_map(|(kind, v)| Damage::Garbage(kind, v)),
+            1 => Just(Damage::Empty),
         ]
     }
 
@@ -2481,7 +2559,8 @@ mod property {
             }
         }
 
-        /// The file's bytes, for a symlink its target: never empty.
+        /// The file's bytes, for a symlink its target. Only [`Damage::Empty`]
+        /// leaves none, and a symlink always has some.
         fn render(&self) -> Vec<u8> {
             if let Some(raw) = &self.raw {
                 return raw.clone().into_bytes();
@@ -2544,6 +2623,7 @@ mod property {
             };
             match self.damage {
                 None => text.into_bytes(),
+                Some(Damage::Empty) => Vec::new(),
                 Some(Damage::Latin1 { nul }) => {
                     let end: &[u8] = if nul { b"\0\n" } else { b"\n" };
                     [b"// caf\xe9", end, text.as_bytes()].concat()
@@ -2635,7 +2715,7 @@ mod property {
             3 => (f(), 10u8..12, 0u8..2, 0usize..6)
                 .prop_map(|(f, id, v, at)| Op::AddEntity { f, id, v, at, calls: None }),
             2 => (f(), 0usize..5).prop_map(|(f, e)| Op::DeleteEntity { f, e }),
-            4 => (0usize..3, 0usize..2, 0usize..3, 0u8..2, prop::bool::weighted(0.25))
+            5 => (0usize..3, 0usize..2, 0usize..3, 0u8..2, prop::bool::weighted(0.4))
                 .prop_map(|(dir, name, ext, v, exec)| Op::AddFile { dir, name, ext, v, exec }),
             1 => f().prop_map(|f| Op::Chmod { f }),
             1 => f().prop_map(|f| Op::Symlink { f }),
@@ -2807,10 +2887,14 @@ mod property {
         // `package.json` and edits another function of `f`: (f, whether ours
         // imports it).
         let npm = (0..4usize, any::<bool>());
+        // `f` is empty in the base. One side first renames it, the other
+        // deletes or fills it: (f, whether ours renames, whether the other
+        // deletes).
+        let empty = (0..4usize, any::<bool>(), any::<bool>());
         (
             prop::collection::vec(file, 4..=MAX_FILES),
             prop::option::weighted(0.15, meet),
-            prop::option::weighted(0.3, link),
+            prop::option::weighted(0.4, link),
             prop::collection::vec(op(), 3..14),
             prop::collection::vec(op(), 3..14),
             prop::sample::select(&["conflict", "true", "false"][..]),
@@ -2818,6 +2902,7 @@ mod property {
             prop::option::weighted(0.1, types),
             prop::option::weighted(0.2, npm),
             prop::option::weighted(0.2, refactor),
+            prop::option::weighted(0.15, empty),
         )
             .prop_map(
                 |(
@@ -2831,6 +2916,7 @@ mod property {
                     types,
                     npm,
                     refactor,
+                    empty,
                 )| {
                     if let Some((f, _)) = npm {
                         files[f].1 = 0;
@@ -2920,6 +3006,27 @@ mod property {
                         };
                         let mut ops = [Op::Import { f }, edit];
                         if !ours_imports {
+                            ops.reverse();
+                        }
+                        let [o, t] = ops;
+                        ours.insert(0, o);
+                        theirs.insert(0, t);
+                    }
+                    if let Some((f, ours_renames, deletes)) = empty {
+                        files[f].3 = Some(Damage::Empty);
+                        let rename = Op::RenameFile {
+                            f,
+                            dir: 3,
+                            name: None,
+                        };
+                        let other = if deletes {
+                            Op::DeleteFile { f }
+                        } else {
+                            let damage = Damage::Garbage(0, 0);
+                            Op::Damage { f, damage }
+                        };
+                        let mut ops = [rename, other];
+                        if !ours_renames {
                             ops.reverse();
                         }
                         let [o, t] = ops;
@@ -3288,7 +3395,12 @@ mod property {
             // The same change on both sides, a deletion included, or edited
             // on one side and only renamed on the other.
             "trivial" => {
-                let (b, o, t) = (bytes(b), bytes(o), bytes(t));
+                let (mut b, o, t) = (bytes(b), bytes(o), bytes(t));
+                if b.is_none() && o.is_some() && t.is_some() {
+                    // Both add it: git merges them on an empty base, so an
+                    // empty file and another one give the other one.
+                    b = Some(Vec::new());
+                }
                 assert!(o == t || o == b || t == b, "{}: not trivial", f.path);
                 if o == b {
                     t
@@ -3370,7 +3482,7 @@ mod property {
     }
 
     /// The names and counters of what [`predicts_git_merge`] must reach.
-    const REACH: [&str; 22] = [
+    const REACH: [&str; 23] = [
         "clean entity merge",
         "clean line or structured merge",
         "content conflict",
@@ -3393,16 +3505,17 @@ mod property {
         "npm dependency break",
         "replayed a refactor",
         "clean merge of two different files at one path",
+        "empty file renamed and deleted",
     ];
 
     /// The least count of each in [`GIT_CASES`] cases: half of what the fixed
     /// seed gives.
     const LEAST: [u32; REACH.len()] = [
-        45, 27, 62, 42, 59, 7, 4, 6, 93, 30, 18, 12, 16, 96, 5, 6, 5, 3, 23, 15, 4, 2,
+        40, 26, 65, 57, 52, 14, 5, 4, 89, 27, 20, 9, 6, 98, 6, 5, 5, 3, 23, 14, 6, 1, 6,
     ];
 
     /// The same for [`never_panics_on_garbage`], in 256 cases.
-    const LEAST_GARBAGE: [u32; 5] = [10, 27, 36, 18, 16];
+    const LEAST_GARBAGE: [u32; 5] = [18, 29, 23, 22, 18];
 
     fn check(case: &Case, seen: &[Cell<u32>; REACH.len()]) -> Result<Report, TestCaseError> {
         let tmp = build(case);
@@ -3509,6 +3622,11 @@ mod property {
                 .files
                 .windows(2)
                 .any(|w| w[0].path == w[1].path && w.iter().all(|f| is(f, "clean", &content))),
+            case.base.iter().any(|(path, file)| {
+                let at = case.sides.each_ref().map(|t| path_of(t, &file.tag));
+                file.render().is_empty()
+                    && matches!(at, [Some(to), None] | [None, Some(to)] if to != path)
+            }),
         ];
         for (count, yes) in seen.iter().zip(reached) {
             count.set(count.get() + u32::from(yes));
@@ -3554,6 +3672,9 @@ mod property {
         /// A symlink, and one to another target.
         const LINK: u8 = 101;
         const LINK2: u8 = 102;
+        /// An empty file, and an executable one.
+        const EMPTY: u8 = 103;
+        const EMPTY_EXEC: u8 = 104;
         /// Added to a value: the same edit under a Latin-1 first line.
         const LATIN1: u8 = 50;
         /// The same with a NUL byte in that line.
@@ -3567,6 +3688,10 @@ mod property {
                     LINK | LINK2 => {
                         file.link = true;
                         file.entities[0].values[0] = v - LINK;
+                    }
+                    EMPTY | EMPTY_EXEC => {
+                        file.damage = Some(Damage::Empty);
+                        file.exec = v == EMPTY_EXEC;
                     }
                     LATIN1.. => {
                         let nul = v >= NUL;
@@ -3582,7 +3707,7 @@ mod property {
         };
         // (name, merge.directoryRenames, base, ours, theirs, want)
         type Want = &'static [(&'static str, &'static str, bool)];
-        let cases: [(&str, &str, Files, Files, Files, Want); 39] = [
+        let cases: [(&str, &str, Files, Files, Files, Want); 48] = [
             (
                 "one file added on both sides, met through a directory rename, is clean",
                 "true",
@@ -3996,6 +4121,122 @@ mod property {
                     ("lib/one.ts", "pkg/base1.ts", false),
                     ("lib/one.ts", "pkg/base2.ts", false),
                 ],
+            ),
+            (
+                "an empty file ours renames and theirs deletes is clean",
+                "conflict",
+                &[
+                    ("src/base0.ts", "base0", EMPTY),
+                    ("src/base1.ts", "base1", 0),
+                ],
+                &[("src/one.ts", "base0", EMPTY), ("src/base1.ts", "base1", 0)],
+                &[("src/base1.ts", "base1", 0)],
+                &[("src/base0.ts", "", true)],
+            ),
+            (
+                "an empty file theirs renames and ours deletes is clean",
+                "conflict",
+                &[
+                    ("src/base0.ts", "base0", EMPTY),
+                    ("src/base1.ts", "base1", 0),
+                ],
+                &[("src/base1.ts", "base1", 0)],
+                &[("src/one.ts", "base0", EMPTY), ("src/base1.ts", "base1", 0)],
+                &[("src/base0.ts", "", true)],
+            ),
+            (
+                "an empty file ours renames and theirs fills",
+                "conflict",
+                &[
+                    ("src/base0.ts", "base0", EMPTY),
+                    ("src/base1.ts", "base1", 0),
+                ],
+                &[("src/one.ts", "base0", EMPTY), ("src/base1.ts", "base1", 0)],
+                &[("src/base0.ts", "base0", 1), ("src/base1.ts", "base1", 0)],
+                &[("src/base0.ts", "", false)],
+            ),
+            (
+                "an empty file theirs renames and ours fills",
+                "conflict",
+                &[
+                    ("src/base0.ts", "base0", EMPTY),
+                    ("src/base1.ts", "base1", 0),
+                ],
+                &[("src/base0.ts", "base0", 1), ("src/base1.ts", "base1", 0)],
+                &[("src/one.ts", "base0", EMPTY), ("src/base1.ts", "base1", 0)],
+                &[("src/base0.ts", "", false)],
+            ),
+            (
+                "an empty file ours renames and theirs makes executable",
+                "conflict",
+                &[
+                    ("src/base0.ts", "base0", EMPTY),
+                    ("src/base1.ts", "base1", 0),
+                ],
+                &[("src/one.ts", "base0", EMPTY), ("src/base1.ts", "base1", 0)],
+                &[
+                    ("src/base0.ts", "base0", EMPTY_EXEC),
+                    ("src/base1.ts", "base1", 0),
+                ],
+                &[("src/base0.ts", "", false)],
+            ),
+            (
+                "an empty file renamed apart is clean",
+                "conflict",
+                &[
+                    ("src/base0.ts", "base0", EMPTY),
+                    ("src/base1.ts", "base1", 0),
+                ],
+                &[("src/one.ts", "base0", EMPTY), ("src/base1.ts", "base1", 0)],
+                &[("src/base1.ts", "base1", 0), ("src/two.ts", "base0", EMPTY)],
+                &[("src/base0.ts", "", true)],
+            ),
+            (
+                "an empty file renamed onto an added one is clean",
+                "conflict",
+                &[
+                    ("src/base0.ts", "base0", EMPTY),
+                    ("src/base1.ts", "base1", 0),
+                ],
+                &[("src/one.ts", "base0", EMPTY), ("src/base1.ts", "base1", 0)],
+                &[
+                    ("src/base0.ts", "base0", EMPTY),
+                    ("src/base1.ts", "base1", 0),
+                    ("src/one.ts", "new", 0),
+                ],
+                &[("src/one.ts", "", true)],
+            ),
+            (
+                "a moved empty file renames no directory",
+                "conflict",
+                &[
+                    ("pkg/base1.ts", "base1", 0),
+                    ("src/base0.ts", "base0", EMPTY),
+                ],
+                &[
+                    ("lib/base0.ts", "base0", EMPTY),
+                    ("pkg/base1.ts", "base1", 0),
+                ],
+                &[
+                    ("pkg/base1.ts", "base1", 0),
+                    ("src/base0.ts", "base0", EMPTY),
+                    ("src/one.ts", "new", 0),
+                ],
+                &[],
+            ),
+            (
+                "an empty file moved into a renamed directory is a new file there",
+                "conflict",
+                &[
+                    ("pkg/base0.ts", "base0", EMPTY),
+                    ("src/base1.ts", "base1", 0),
+                ],
+                &[("src/base1.ts", "base1", 0), ("src/one.ts", "base0", EMPTY)],
+                &[
+                    ("lib/base1.ts", "base1", 0),
+                    ("pkg/base0.ts", "base0", EMPTY),
+                ],
+                &[("lib/one.ts", "src/one.ts", false)],
             ),
         ];
         for (name, mode, base, ours, theirs, want) in cases {
