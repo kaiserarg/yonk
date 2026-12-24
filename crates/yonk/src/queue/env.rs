@@ -53,6 +53,14 @@ impl<B: Backend, E: Environment> Backend for EnvChecked<B, E> {
     fn land(&mut self, tip: &str, candidate: &str) -> queue::Result<bool> {
         self.inner.land(tip, candidate)
     }
+    /// Main's tests only: a PR whose environment fails is still blamed for it.
+    fn test_main(
+        &mut self,
+        tip: &str,
+        timeout: Option<Duration>,
+    ) -> queue::Result<Option<Verdict>> {
+        self.inner.test_main(tip, timeout)
+    }
     fn test(&mut self, tip: &str, candidate: &str, batch: &[&Entry]) -> queue::Result<Verdict> {
         self.test_within(tip, candidate, batch, None)
     }
@@ -218,6 +226,14 @@ mod tests {
             self.timeout = timeout;
             self.test(tip, candidate, batch)
         }
+        fn test_main(
+            &mut self,
+            tip: &str,
+            timeout: Option<Duration>,
+        ) -> queue::Result<Option<Verdict>> {
+            self.timeout = timeout;
+            self.test(tip, tip, &[]).map(Some)
+        }
         fn land(&mut self, tip: &str, candidate: &str) -> queue::Result<bool> {
             assert_eq!(tip, self.main);
             assert!(!candidate.contains('2'));
@@ -306,6 +322,27 @@ mod tests {
         assert_eq!(backend.env.calls, ["up", "smoke", "down"]);
         assert_eq!(backend.test("", "1", &[])?, Verdict::Pass);
         assert_eq!(backend.inner.timeout, None);
+        Ok(())
+    }
+
+    #[test]
+    fn main_is_tested_by_the_inner_backend_without_an_environment() -> Result<()> {
+        for (fail, expected) in [
+            (false, Verdict::Pass),
+            (true, Verdict::Fail("tests".into())),
+        ] {
+            let mut backend = EnvChecked {
+                inner: Fake {
+                    fail,
+                    ..Default::default()
+                },
+                env: FakeEnv::default(),
+            };
+            let limit = Some(Duration::from_secs(7));
+            assert_eq!(backend.test_main("", limit)?, Some(expected));
+            assert_eq!(backend.inner.timeout, limit);
+            assert!(backend.env.calls.is_empty());
+        }
         Ok(())
     }
 
