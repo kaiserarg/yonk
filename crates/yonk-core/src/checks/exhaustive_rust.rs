@@ -26,8 +26,9 @@
 //! module that no file of the merge or more than one holds, or a macro call
 //! that may define the name a glob would bring in. A glob that can't be
 //! followed is skipped instead: rustc rejects a name that two globs bind to
-//! different items. Re-exported modules (`use crate::m; m::E::A`) are not
-//! followed.
+//! different items. A `use super::*` next to the match, with the enum in the
+//! parent module of the same file, counts despite macro calls and `#[cfg]`.
+//! Re-exported modules (`use crate::m; m::E::A`) are not followed.
 //!
 //! # Cost
 //!
@@ -765,7 +766,12 @@ impl<'a> Merge<'_, '_, 'a> {
         *hops += 1;
         let hop = *hops > 1;
         let names = at.all.get(at.file)?;
-        if *hops > MAX_HOPS || names.others.contains(name) || !names.has_module(&at.scope) {
+        if *hops > MAX_HOPS || names.others.contains(name) {
+            return None;
+        }
+        // A match is in its own module, even if `#[cfg]` picks one of two.
+        let once = names.has_module(&at.scope);
+        if hop && !once {
             return None;
         }
         let here = self.files.get(at.file)?.full(&at.scope);
@@ -788,9 +794,12 @@ impl<'a> Merge<'_, '_, 'a> {
                 return None;
             }
             self.resolve_modules(&u.path, at, hops)?
+        } else if let Some(found) = self.in_parent(name, at).filter(|_| !hop) {
+            found
         } else {
-            if names.macros.contains(&at.scope) {
-                return None; // It may define `name`, which shadows the globs.
+            // A macro may define `name`, which shadows the globs.
+            if !once || names.macros.contains(&at.scope) {
+                return None;
             }
             let importers = [from, std::slice::from_ref(&here)].concat();
             let mut found = None;
@@ -810,6 +819,20 @@ impl<'a> Merge<'_, '_, 'a> {
         };
         // An enum in a function here may shadow an alias of another one.
         (found == name || !names.enum_names.contains(name)).then_some(found)
+    }
+
+    /// The enum `name` that the parent module defines in the same file, if
+    /// module `at.scope` has a `use super::*`. At a match this is clear enough
+    /// even next to a macro call or under `#[cfg]`: test modules look so.
+    fn in_parent(&self, name: &str, at: &At<'_, 'a>) -> Option<&'a str> {
+        let (_, parent) = at.scope.split_last()?;
+        let (found, e) = self.enums.get_key_value(name)?;
+        let def = &e.defs[at.v];
+        let mut globs = at.all.get(at.file)?.globs.iter();
+        (def.file == at.file
+            && def.scope == parent
+            && globs.any(|g| g.scope == at.scope && g.path == ["super"]))
+        .then_some(*found)
     }
 
     /// The enum that `name` means in the module with full path `module` of

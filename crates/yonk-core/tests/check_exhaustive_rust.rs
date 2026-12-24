@@ -381,6 +381,52 @@ fn a_match_through_a_re_export_is_reported() {
     assert_found("a cycle through the enum's module", &files, &["src/n.rs"]);
 }
 
+/// Macro calls and `#[cfg]` don't hide an enum of the parent module.
+#[test]
+fn a_match_under_use_super_is_reported_despite_macros_and_cfg() {
+    let tests = format!(
+        "{BASE}\n#[cfg(test)]\nmod tests {{\n    use super::*;\n\n    proptest! {{ fn p() {{}} }}\n\n    fn pad2() {{}}\n}}\n"
+    );
+    let mut in_tests = file(&tests, "");
+    let added = format!("    fn pad2() {{}}\n{NEW_MATCH}");
+    in_tests.matching = tests.replace("    fn pad2() {}\n", &added);
+    assert_ne!(in_tests.matching, tests);
+
+    let twice = |head: &str| {
+        format!(
+            "\n#[cfg(unix)]{}\n#[cfg(windows)]\nmod t {{\n    fn other() {{}}\n}}\n",
+            in_mod(head)
+        )
+    };
+    let child = |head: &str| vec![file(BASE, &in_mod(head))];
+    one_finding(vec![
+        ("m! { .. }", child("use super::*;\n    proptest! { fn p() {} }")),
+        ("m!(..);", child("use super::*;\n    thread_local!(static X: u8 = 0);")),
+        ("existing test module with a macro", vec![in_tests]),
+        ("`#[cfg]` glob", child("#[cfg(feature = \"x\")]\n    use super::*;")),
+        ("module written twice", vec![file(BASE, &twice("use super::*;"))]),
+        (
+            "module written twice, by name",
+            vec![file(BASE, &twice("use super::E;"))],
+        ),
+    ]);
+    assert_found(
+        "module written twice, enum in another file",
+        &two_files("", &twice("use crate::m::E;")),
+        &["src/n.rs"],
+    );
+    no_finding(vec![
+        (
+            "an explicit import shadows the glob",
+            child("use super::*;\n    use other::E;"),
+        ),
+        (
+            "module written twice, glob of another file",
+            two_files("", &twice("use crate::m::*;")),
+        ),
+    ]);
+}
+
 #[test]
 fn an_unclear_re_export_is_not_reported() {
     let lib = "src/lib.rs";
