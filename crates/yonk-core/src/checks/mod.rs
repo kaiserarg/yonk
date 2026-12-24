@@ -557,6 +557,7 @@ fn check_merge_budget(
         npm_deps::missing_dependencies(m, &npm_repo, repo, &analyses, &mut out);
     }
     npm_lock::lockfile_mismatches(files, repo, &mut out);
+    proto_numbers::reused_numbers(files, &mut out);
     py_pins::pin_mismatches(files, &mut out);
     go_deps::removed_modules(&known, &analyses, repo, &mut out);
     cargo_deps::run(files, &analyses, repo, &mut out);
@@ -1489,7 +1490,6 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     object_args_ecma::run(files, opaque, &mut out);
     package_clause_go::run(files, opaque, &mut out);
     package_moved_go::run(files, opaque, &mut out);
-    proto_numbers::run(files, opaque, &mut out);
     readonly_ecma::run(files, opaque, &mut out);
     receiver_go::run(files, opaque, &mut out);
     results_python::run(files, opaque, &mut out);
