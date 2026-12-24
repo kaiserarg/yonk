@@ -189,15 +189,15 @@ fn expected(f: Flavor, b: &Lock, o: &Lock, t: &Lock) -> Option<Lock> {
             out.insert(name, winner.clone());
             continue;
         }
-        // Only existing arrays with identical surrounding text sub-merge.
-        if f == Poetry
-            || [base, ours, theirs]
-                .iter()
-                .any(|e| e.major != base.major || e.token != base.token || e.deps.is_empty())
-        {
+        // Only existing dependency lists with identical surrounding text
+        // sub-merge. Poetry's token is in `files`, which merges beside them.
+        if [base, ours, theirs].iter().any(|e| {
+            e.major != base.major || (f != Poetry && e.token != base.token) || e.deps.is_empty()
+        }) {
             return None;
         }
-        let mut merged = entry(base.major, &base.token);
+        let token = choose(&base.token, &ours.token, &theirs.token)?;
+        let mut merged = entry(base.major, token);
         for n in NAMES {
             if choose(
                 base.deps.contains(n),
@@ -381,8 +381,7 @@ proptest! {
     }
 
     /// Two different changes to one dependency conflict; changes to two
-    /// different ones merge (not in poetry, whose dependencies are plain
-    /// lines).
+    /// different ones merge.
     #[test]
     fn divergent_dependency(
         f in flavor(),
@@ -411,12 +410,10 @@ proptest! {
                 prop_assert!(matches!(got, Structured::Conflict(_)), "{got:?}");
             }
         }
-        if f != Poetry {
-            let (o, t) = (with(&[(x, x_to)]), with(&[(y, y_to)]));
-            let want = Structured::Clean(with(&[(x, x_to), (y, y_to)]));
-            prop_assert_eq!(&merge(f, &b, &o, &t), &want);
-            prop_assert_eq!(&merge(f, &b, &t, &o), &want, "swapped sides");
-        }
+        let (o, t) = (with(&[(x, x_to)]), with(&[(y, y_to)]));
+        let want = Structured::Clean(with(&[(x, x_to), (y, y_to)]));
+        prop_assert_eq!(&merge(f, &b, &o, &t), &want);
+        prop_assert_eq!(&merge(f, &b, &t, &o), &want, "swapped sides");
     }
 
     /// `wheels` and `files` merge exactly like a map from file name to line.
