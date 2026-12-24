@@ -25,7 +25,8 @@
 //!   else, has a star import, or mentions `setattr`, `patch` or `globals`;
 //! - a call with `*args`, `**kwargs` or a generator argument, or one that may
 //!   be there to fail: in a `try`, a lambda, a `with` that expects an
-//!   exception, or a test marked `xfail`.
+//!   exception, a test marked `xfail` or `expectedFailure`, or a file whose
+//!   `pytestmark` may mark every test `xfail`.
 //!
 //! Not followed: a call through a module (`a.P(1)`) or an aliased import, a
 //! class with any base class, a subclass, and `namedtuple(..)`.
@@ -320,6 +321,10 @@ fn calls<'a>(
     {
         return None;
     }
+    // `pytestmark = pytest.mark.xfail` marks every test in the file.
+    if mentions(src, "pytestmark") && mentions(src, "xfail") {
+        return None;
+    }
     let tree = f.tree(v)?;
     let uses = uses(&tree, src, name)?;
     let reached = match uses.binding {
@@ -394,7 +399,7 @@ fn may_fail(call: Node, src: &str) -> bool {
         "with_statement" => has(n, &["aises", "suppress"]),
         "decorated_definition" => children(n)
             .into_iter()
-            .any(|d| d.kind() == "decorator" && has(d, &["xfail", "aises"])),
+            .any(|d| d.kind() == "decorator" && has(d, &["xfail", "aises", "expectedFailure"])),
         _ => false,
     })
 }

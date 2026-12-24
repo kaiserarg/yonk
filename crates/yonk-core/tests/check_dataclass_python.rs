@@ -309,6 +309,8 @@ fn quiet_when_the_call_is_unsure() {
         ("try", "from a import P\n\ntry:\n    O = P(1)\nexcept TypeError:\n    O = None\n"),
         ("lambda", "from a import P\n\nO = lambda: P(1)\n"),
         ("xfail", "from a import P\n\n\n@pytest.mark.xfail\ndef test():\n    P(1)\n"),
+        ("expectedFailure", "import unittest\nfrom a import P\n\n\nclass T(unittest.TestCase):\n    @unittest.expectedFailure\n    def test(self):\n        P(1)\n"),
+        ("pytestmark xfail", "import pytest\nfrom a import P\n\npytestmark = pytest.mark.xfail\n\n\ndef test():\n    P(1)\n"),
         ("another module", "from c import P\n\nO = P(1)\n"),
         ("no import", "O = P(1)\n"),
         ("star import", "from a import *\n\nO = P(1)\n"),
