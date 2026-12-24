@@ -1,7 +1,9 @@
 //! A conflict localized to the units both sides changed (`merge/localized.rs`,
 //! bead yonk-ndxor): the text of a unit whose line merge is clean must not
-//! hold two insertions in a guessed order (`merge/slid_insert.rs`), nor two
-//! Go map keys that are one key (`merge/go_map_keys.rs`).
+//! hold two insertions in a guessed order (`merge/slid_insert.rs`), two Go map
+//! keys that are one key (`merge/go_map_keys.rs`), one literal key twice
+//! (`merge/object_keys.rs`), nor a list item one side moved and the other
+//! removed or moved elsewhere (`merge/list_append.rs`; bead yonk-pmbwb).
 
 use std::path::Path;
 use yonk_core::line::{ConflictStyle, MergeOptions as LineOptions};
@@ -256,4 +258,81 @@ fn different_go_map_keys_in_a_unit_merge() {
     let units = go_maps().map(|m| format!("var A, B = \"x\", \"y\"\n\n{m}"));
     let units = units.each_ref().map(String::as_str);
     check(&GO, units, ["A: 5", "B: 6"], false);
+}
+
+/// A top-level TypeScript literal with one entry per line.
+fn ts_literal([open, close]: [&str; 2], entries: &[&str]) -> String {
+    let rows: String = entries.iter().map(|e| format!("  {e},\n")).collect();
+    format!("export const X = {open}\n{rows}{close};\n")
+}
+
+const LIST: [&str; 2] = ["[", "]"];
+const OBJECT: [&str; 2] = ["{", "}"];
+
+/// One side removes an item, the other moves it: by lines it comes back.
+#[test]
+fn a_revived_list_item_in_a_unit_conflicts() {
+    let units = [
+        ts_literal(LIST, &["'item_gone'", "'item_b'", "'item_c'"]),
+        ts_literal(LIST, &["'item_b'", "'item_c'"]),
+        ts_literal(LIST, &["'item_b'", "'item_c'", "'item_gone'"]),
+    ];
+    let units = units.each_ref().map(String::as_str);
+    check(&TS, units, ["item_gone"; 2], true);
+}
+
+/// The sides move one item to different places: by lines it is there twice.
+#[test]
+fn a_doubled_list_item_in_a_unit_conflicts() {
+    let [a, b, c, d, e] = ["'item_a'", "'item_b'", "'item_c'", "'item_d'", "'item_e'"];
+    let units = [
+        ts_literal(LIST, &[a, b, c, d, e]),
+        ts_literal(LIST, &[b, c, a, d, e]),
+        ts_literal(LIST, &[b, c, d, e, a]),
+    ];
+    let units = units.each_ref().map(String::as_str);
+    check(&TS, units, ["item_a"; 2], true);
+}
+
+#[test]
+fn list_items_added_apart_in_a_unit_merge() {
+    let [a, b, c, d, e] = ["'item_a'", "'item_b'", "'item_c'", "'item_d'", "'item_e'"];
+    let units = [
+        ts_literal(LIST, &[a, b, c, d, e]),
+        ts_literal(LIST, &[a, "'item_new1'", b, c, d, e]),
+        ts_literal(LIST, &[a, b, c, d, e, "'item_new2'"]),
+    ];
+    let units = units.each_ref().map(String::as_str);
+    check(&TS, units, ["item_new1", "item_new2"], false);
+}
+
+/// The object form of a revived list item.
+#[test]
+fn a_revived_object_key_in_a_unit_conflicts() {
+    let units = [
+        ts_literal(OBJECT, &["key_gone: 1", "key_b: 2", "key_c: 3"]),
+        ts_literal(OBJECT, &["key_b: 2", "key_c: 3"]),
+        ts_literal(OBJECT, &["key_b: 2", "key_c: 3", "key_gone: 1"]),
+    ];
+    let units = units.each_ref().map(String::as_str);
+    check(&TS, units, ["key_gone"; 2], true);
+}
+
+/// `go_maps` with literal keys for `A` and `B`.
+fn go_literal_keys([a, b]: [&str; 2]) -> [String; 3] {
+    go_maps().map(|m| m.replace("A:", &format!("{a}:")).replace("B:", &format!("{b}:")))
+}
+
+#[test]
+fn one_go_map_key_twice_in_a_unit_conflicts() {
+    let units = go_literal_keys(["\"n\""; 2]);
+    let units = units.each_ref().map(String::as_str);
+    check(&GO, units, ["\"n\": 5", "\"n\": 6"], true);
+}
+
+#[test]
+fn different_go_literal_keys_in_a_unit_merge() {
+    let units = go_literal_keys(["\"p\"", "\"q\""]);
+    let units = units.each_ref().map(String::as_str);
+    check(&GO, units, ["\"p\": 5", "\"q\": 6"], false);
 }

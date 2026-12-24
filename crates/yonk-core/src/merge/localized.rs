@@ -12,14 +12,17 @@
 //! unit in every version, and otherwise conflicts, even where its line merge
 //! would be clean: units were added, deleted or renamed there, and the
 //! caller already doubts how they pair up. So does one unit whose clean line
-//! merge would hold two insertions in a guessed order (see `slid_insert`) or
-//! two Go map keys that are one key (see `go_map_keys`), as it would in
-//! `merge.rs` (bead yonk-ndxor).
+//! merge would hold two insertions in a guessed order (see `slid_insert`),
+//! two Go map keys that are one key (see `go_map_keys`), one literal key
+//! twice (see `object_keys::clashes`) or a list item that was moved or
+//! removed (see `list_append::misplaced`), as it would in `merge.rs` (beads
+//! yonk-ndxor and yonk-pmbwb).
 //!
 //! The result is never clean, and the caller checks it with
 //! `safe_parent_conflict` like any other conflict before using it.
 
-use super::{conflict, family, go_map_keys, line_merge, push, separator, slid_insert, Merged};
+use super::{conflict, family, go_map_keys, line_merge, list_append, object_keys, push, separator};
+use super::{slid_insert, Merged};
 use crate::line;
 use crate::matching::{EntityChange, Sources};
 use crate::parse::parse_with_tree;
@@ -79,6 +82,7 @@ pub(super) fn localized(
             let unit = from.map(|c| c[0]).filter(|_| m.is_clean());
             let kind = unit.and_then(|i| units[0].get(i)).map(|e| e.kind);
             let clash = kind.is_some_and(|kind| slid(kind, parts, opts))
+                || (kind == Some(EntityKind::Constant) && literal_clash(parts, &m.text))
                 || (kind == Some(EntityKind::Constant)
                     && unit.is_some_and(|i| {
                         go_keys
@@ -100,20 +104,35 @@ pub(super) fn localized(
     (out.conflicts > forced).then_some(out)
 }
 
+/// The languages the checks of one unit read. The file's own isn't known here,
+/// so each is tried. A wrong grammar mostly fails to parse, which is no clash,
+/// and can only add a conflict, to a file that conflicts anyway: a Rust or
+/// Java unit may conflict here too.
+const LANGS: [Language; 5] = [
+    Language::TypeScript,
+    Language::Tsx,
+    Language::JavaScript,
+    Language::Python,
+    Language::Go,
+];
+
 /// Whether the sides of one unit slid different insertions to one place (see
-/// `slid_insert`). The file's language isn't known here, so each one that
-/// check reads is tried. A wrong grammar can only add a conflict, to a file
-/// that conflicts anyway: a Rust or Java unit may conflict here too.
+/// `slid_insert`).
 fn slid(kind: EntityKind, texts: [&str; 3], opts: &line::MergeOptions) -> bool {
-    [
-        Language::TypeScript,
-        Language::Tsx,
-        Language::JavaScript,
-        Language::Python,
-        Language::Go,
-    ]
-    .into_iter()
-    .any(|lang| slid_insert::clashes(lang, kind, texts, opts))
+    LANGS
+        .into_iter()
+        .any(|lang| slid_insert::clashes(lang, kind, texts, opts))
+}
+
+/// Whether `merged`, the clean line merge of one constant, revives, doubles or
+/// loses a list item (see `list_append::misplaced`) or holds a literal key the
+/// sides disagree on (see `object_keys::clashes`), as `unit_merge` checks. The
+/// clash is only reported, never resolved: the unit conflicts as a whole.
+fn literal_clash(texts: [&str; 3], merged: &str) -> bool {
+    let [b, o, t] = texts;
+    LANGS.into_iter().any(|lang| {
+        list_append::misplaced(lang, texts, merged) || object_keys::clashes(lang, b, o, t)
+    })
 }
 
 /// The base units that are Go literals to which the sides add one key under
@@ -220,10 +239,14 @@ mod tests {
 
     /// `localized` on whole files, units folded as the merge folds them.
     fn direct(files: [&str; 3], whole_units: bool) -> Option<Merged> {
+        direct_in(Language::TypeScript, files, whole_units)
+    }
+
+    fn direct_in(lang: Language, files: [&str; 3], whole_units: bool) -> Option<Merged> {
         let [base, ours, theirs] = files;
         let src = Sources { base, ours, theirs };
         let [b, o, t] = files.map(|s| {
-            let parsed = parse_entities(Language::TypeScript, s).unwrap();
+            let parsed = parse_entities(lang, s).unwrap();
             units(parsed, s, true, None, &HashSet::new())
         });
         let changes = match_entities(&b, &o, &t, src);
@@ -439,6 +462,63 @@ describe('last', () => {
                 assert!(!outside.contains("one(x)"), "{}", m.text);
                 assert!(!outside.contains("two(x)"), "{}", m.text);
                 assert_eq!(line_picks(&m.text, 0).unwrap(), [o, t]);
+            }
+        }
+    }
+
+    /// A literal's clean line merge that revives an item or doubles a key
+    /// conflicts, but on its own it localizes nothing either.
+    #[test]
+    fn a_literal_clash_conflicts_only_beside_another_conflict() {
+        let ts = |rows: &str| format!("{A}const X = [\n{rows}];\n\n{C}");
+        let py =
+            |unit: &str| format!("def a():\n    return 1\n\n\n{unit}\n\ndef c():\n    return 3\n");
+        let list = |rows: &str| py(&format!("X = [\n{rows}]\n"));
+        let dict = |rows: &str| py(&format!("X = {{\n{rows}}}\n"));
+        let (rest, gone) = ("  'b',\n  'c',\n", "  'gone',\n");
+        let moved = [
+            format!("{gone}{rest}"),
+            rest.to_owned(),
+            format!("{rest}{gone}"),
+        ];
+        let pairs = "  'b': 2,\n  'c': 3,\n  'd': 4,\n";
+        let doubled = [
+            pairs.to_owned(),
+            pairs.replace("  'c'", "  'gone': 5,\n  'c'"),
+            format!("{pairs}  'gone': 6,\n"),
+        ];
+        for (name, lang, [base, one, two]) in [
+            (
+                "TS list",
+                Language::TypeScript,
+                moved.each_ref().map(|s| ts(s)),
+            ),
+            (
+                "Python list",
+                Language::Python,
+                moved.each_ref().map(|s| list(s)),
+            ),
+            (
+                "Python dict",
+                Language::Python,
+                doubled.each_ref().map(|s| dict(s)),
+            ),
+        ] {
+            let m = line_merge(&base, &one, &two, &line::MergeOptions::default());
+            assert!(m.is_clean() && m.text.contains("'gone'"), "{name}");
+            for (o, t) in [(&one, &two), (&two, &one)] {
+                for whole_units in [false, true] {
+                    assert!(
+                        direct_in(lang, [&base, o, t], whole_units).is_none(),
+                        "{name}"
+                    );
+                    let o = o.replace("return 3", "return 30");
+                    let t = t.replace("return 3", "return 31");
+                    let m = direct_in(lang, [&base, &o, &t], whole_units).unwrap();
+                    let (_, outside) = split(&m.text);
+                    assert!(!outside.contains("'gone'"), "{name}: {}", m.text);
+                    assert_eq!(line_picks(&m.text, 0).unwrap(), [o, t], "{name}");
+                }
             }
         }
     }
