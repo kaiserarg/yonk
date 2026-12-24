@@ -1059,6 +1059,7 @@
       },
       "flags": [
         "--pr <N>",
+        "--mine",
         "--json",
         "--repo <REPO>",
         "--remote <REMOTE>",
