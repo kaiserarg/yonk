@@ -1,0 +1,70 @@
+# Frozen before any run history was read (see the commit that adds this file).
+# Never swap a repo, or change the dates, after seeing its numbers.
+#
+# `workflow` is the one we count as required: the repo's main test workflow. On
+# 24 December 2026 each ran on every push to the default branch with no path
+# filter. The PR counts are from commit titles, 10 to 23 December.
+
+since = 2026-12-10       # UTC
+until = 2026-12-24       # not included
+job_sample = 200
+
+[[repo]]
+name = "pnpm/pnpm"
+lang = "TypeScript"
+workflow = "ci.yml"
+why = "Package manager with many PRs a day; `ci.yml` has a `merge_group` trigger"  # about 281 PRs
+
+[[repo]]
+name = "vitejs/vite"
+lang = "TypeScript"
+workflow = "ci.yml"
+why = "Build tool; no `merge_group` trigger"  # about 69 PRs
+
+[[repo]]
+name = "vitest-dev/vitest"
+lang = "TypeScript"
+workflow = "ci.yml"
+why = "Test runner; no `merge_group` trigger"  # about 63 PRs
+
+[[repo]]
+name = "withastro/astro"
+lang = "TypeScript"
+workflow = "ci.yml"
+why = "Web framework; `ci.yml` has a `merge_group` trigger"  # about 67 PRs
+
+[[repo]]
+name = "langchain-ai/langchain"
+lang = "Python"
+workflow = "check_diffs.yml"
+why = "Monorepo of LLM packages; `check_diffs.yml` has a `merge_group` trigger"  # about 74 PRs
+
+[[repo]]
+name = "pandas-dev/pandas"
+lang = "Python"
+workflow = "unit-tests.yml"
+why = "Data library with a long test run; no `merge_group` trigger"  # about 104 PRs
+
+[[repo]]
+name = "scikit-learn/scikit-learn"
+lang = "Python"
+workflow = "unit-tests.yml"
+why = "Machine learning library; no `merge_group` trigger"  # about 50 PRs
+
+[[repo]]
+name = "argoproj/argo-cd"
+lang = "Go"
+workflow = "ci-build.yaml"
+why = "Kubernetes deployment tool; no `merge_group` trigger"  # about 64 PRs
+
+[[repo]]
+name = "open-telemetry/opentelemetry-collector"
+lang = "Go"
+workflow = "build-and-test.yml"
+why = "Telemetry service; `build-and-test.yml` has a `merge_group` trigger"  # about 63 PRs
+
+[[repo]]
+name = "temporalio/temporal"
+lang = "Go"
+workflow = "run-tests.yml"
+why = "Workflow server; no `merge_group` trigger"  # about 117 PRs
