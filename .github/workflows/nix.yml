@@ -6,12 +6,11 @@ name: Nix
 
 on:
   pull_request:
+    # Its own files only: changes to the crates are checked on main, so a pull
+    # request waits for the tests and not for every package.
     paths:
       - flake.nix
       - flake.lock
-      - Cargo.toml
-      - Cargo.lock
-      - crates/**
       - .github/workflows/nix.yml
   push:
     branches: [main]
@@ -29,7 +28,9 @@ permissions:
 
 concurrency:
   group: nix-${{ github.ref }}
-  cancel-in-progress: true
+  # A run on main finishes even when the next merge comes in: it is how a broken
+  # main shows, and it saves the build cache that pull requests start from.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   nix-flake:

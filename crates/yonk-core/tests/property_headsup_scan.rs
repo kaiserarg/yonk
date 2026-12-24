@@ -87,7 +87,7 @@ impl Repo {
     fn new<T: AsRef<[u8]>>(base: &[(String, T)], agents: usize) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("yonk-prop-headsup-{}-{n}", std::process::id());
+        let name = format!("yonk-prop-headsup-scan-{}-{n}", std::process::id());
         let root = std::env::temp_dir().join(name);
         fs::create_dir_all(&root).unwrap();
         let mut repo = Repo {
