@@ -132,6 +132,8 @@ mod config_dups;
 mod const_ecma;
 pub mod crossfile_conflicts;
 mod dataclass_python;
+mod deleted_file_import_ecma;
+mod derives_rust;
 mod dict_dups_python;
 mod dict_keys_python;
 mod discriminants_rust;
@@ -143,6 +145,7 @@ mod dups_test_go;
 mod exhaustive_rust;
 mod field_dups_rust;
 pub(crate) mod fields;
+mod file_refs;
 mod final_java;
 mod foreign_ecma;
 mod foreign_go;
@@ -168,8 +171,10 @@ mod locals_python;
 mod locals_rust;
 mod member_kind_ecma;
 mod member_kind_go;
+mod member_kind_python;
 mod migrations_alembic;
 mod migrations_django;
+mod migrations_sql;
 mod modifiers_java;
 mod moved_import_ecma;
 mod moved_import_go;
@@ -180,6 +185,7 @@ mod mut_rust;
 mod new_ecma;
 pub mod npm_deps;
 mod npm_lock;
+mod npm_scripts;
 mod object_args_ecma;
 mod override_java;
 mod package_clause_go;
@@ -189,6 +195,7 @@ mod private_mod_rust;
 pub(crate) mod privates_ecma;
 mod props_jsx;
 mod proto_numbers;
+mod py_deps;
 mod py_pins;
 mod readonly_ecma;
 mod receiver_go;
@@ -200,11 +207,14 @@ mod static_ecma;
 #[cfg(test)]
 mod tests;
 mod throws_java;
+mod type_only_ecma;
 mod union_ecma;
 mod unsafe_rust;
 mod unused_import_go;
 mod variant_kind_rust;
+mod visibility_java;
 mod visibility_rust;
+mod workflow_needs;
 
 /// Files with any version larger than this are skipped, like the merge's own
 /// line-level fallback threshold.
@@ -552,9 +562,18 @@ fn check_merge_budget(
         npm_deps::missing_dependencies(m, &npm_repo, repo, &analyses, &mut out);
     }
     npm_lock::lockfile_mismatches(files, repo, &mut out);
+    proto_numbers::reused_numbers(files, &mut out);
     py_pins::pin_mismatches(files, &mut out);
+    py_deps::removed_requirements(files, repo, &analyses, &mut out);
     go_deps::removed_modules(&known, &analyses, repo, &mut out);
+    cargo_deps::run(files, &analyses, repo, &mut out);
     config_dups::repeated_keys(files, &mut out);
+    workflow_needs::removed_needs(files, &mut out);
+    // After `run`: it skips an import that another check reported.
+    deleted_file_import_ecma::run(files, &analyses, repo, &mut out);
+    file_refs::run(files, repo, &mut out);
+    migrations_sql::run(files, repo, &mut out);
+    npm_scripts::run(files, repo, &mut out);
     out.sort();
     out.dedup();
     out
@@ -1461,10 +1480,10 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     unsafe_rust::run(files, opaque, &mut out);
     impls_java::run(files, opaque, &mut out);
     override_java::run(files, opaque, &mut out);
+    visibility_java::run(files, opaque, &mut out);
     impls_python::run(files, opaque, &mut out);
     shape_python::run(files, opaque, &mut out);
     async_rust::run(files, opaque, &mut out);
-    cargo_deps::run(files, opaque, &mut out);
     commonjs::run(files, opaque, &mut out);
     compose_refs::run(files, opaque, &mut out);
     dict_keys_python::run(files, opaque, &mut out);
@@ -1482,7 +1501,6 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     object_args_ecma::run(files, opaque, &mut out);
     package_clause_go::run(files, opaque, &mut out);
     package_moved_go::run(files, opaque, &mut out);
-    proto_numbers::run(files, opaque, &mut out);
     readonly_ecma::run(files, opaque, &mut out);
     receiver_go::run(files, opaque, &mut out);
     results_python::run(files, opaque, &mut out);
@@ -1511,6 +1529,7 @@ fn run_ecma(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     dups_jsx::run(files, opaque, out);
     new_ecma::run(files, out);
     props_jsx::run(files, out);
+    type_only_ecma::run(files, out);
 }
 
 /// The checks of Go.
@@ -1524,11 +1543,13 @@ fn run_go(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
 fn run_python(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     dict_dups_python::run(files, opaque, out);
     dups_python::run(files, opaque, out);
+    member_kind_python::run(files, opaque, out);
 }
 
 /// The checks of Rust.
 fn run_rust(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     cases_rust::run(files, opaque, out);
+    derives_rust::run(files, opaque, out);
     exhaustive_rust::run(files, opaque, out);
     field_dups_rust::run(files, opaque, out);
 }
@@ -1796,13 +1817,10 @@ fn only_top_level(files: &[FileAnalysis], name: &str) -> bool {
                     return false;
                 }
             }
-            // Go's fields and interface methods are no entities.
-            if f.lang == Language::Go
-                && f.src[v].contains(name)
-                && f.members(v).map_or(true, |m| m.contains(name))
-            {
-                return false;
-            }
+        }
+        // Go's fields and interface methods are no entities.
+        if f.lang == Language::Go && !foreign_go::members_kept(f, name) {
+            return false;
         }
     }
     defined

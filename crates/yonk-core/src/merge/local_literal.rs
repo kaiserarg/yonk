@@ -1,5 +1,7 @@
 //! A key that both sides added to one object literal inside a function, a
-//! method or a class field, at different places (bead yonk-a1pyn).
+//! method or a class field, at different places (bead yonk-a1pyn), or to one
+//! Python dict or the keyword arguments of one Python call (bead yonk-kzrpo),
+//! or to one Go map or struct literal (bead yonk-7c8so).
 //!
 //! ```ts
 //! export function f() {
@@ -12,9 +14,11 @@
 //! ```
 //!
 //! The line merge keeps both entries: JavaScript silently uses the last one,
-//! TypeScript doesn't compile. `object_keys` compares the entries of top-level
-//! literals only, as those can be matched by name. [`doubled`] matches no
-//! literals between versions: it looks at a clean result and asks whether more
+//! TypeScript doesn't compile. Python also uses the last entry of a dict, and
+//! can't load a file that repeats a keyword argument. Go doesn't compile.
+//!
+//! `object_keys` compares the entries of top-level literals only, as those can
+//! be matched by name. [`doubled`] matches no literals between versions: it looks at a clean result and asks whether more
 //! of its literals repeat a key than the inputs explain, so two literals in
 //! one function are never mixed up, and a repeat that base or a side already
 //! has is left alone.
@@ -22,12 +26,19 @@
 //! It can only refuse a clean result, never make one. Text that doesn't parse
 //! is not judged.
 //!
-//! A language needs [`Rules`]: a module like [`ecma`] and an arm in [`rules`].
+//! A language needs [`Rules`]: a module like [`ecma`], [`python`] or [`go`] and
+//! an arm in [`rules`].
 
 use crate::parse::{named_children, parse_with_tree};
 use crate::Language;
 use std::collections::HashMap;
 use tree_sitter::Node;
+
+// Declared by path: next to this file, not in a directory of its own.
+#[path = "local_literal_go.rs"]
+mod go;
+#[path = "local_literal_python.rs"]
+mod python;
 
 /// What an entry of a literal defines for its key.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -37,11 +48,20 @@ enum Role {
     Value,
 }
 
+/// A key: its sort, for a language where keys that read the same can differ
+/// (Python's `1` and `"1"`), and its text.
+type Key<'a> = (&'static str, &'a str);
+
 /// The key an entry sets, and what it defines for it.
-type Entry<'a> = (&'a str, Role);
+type Entry<'a> = (Key<'a>, Role);
+
+/// How many literals repeat each key.
+type Repeats = HashMap<(&'static str, String), usize>;
 
 /// How to read the literals of one language.
 struct Rules {
+    /// What opens a literal: text with none of these is not parsed.
+    open: &'static [char],
     /// Code to put before and after a unit so that it parses, tried in order:
     /// a unit may be a class member or only the opening of a block.
     wraps: &'static [(&'static str, &'static str)],
@@ -54,6 +74,8 @@ struct Rules {
 fn rules(lang: Language) -> Option<&'static Rules> {
     match lang {
         Language::TypeScript | Language::Tsx | Language::JavaScript => Some(&ecma::RULES),
+        Language::Python => Some(&python::RULES),
+        Language::Go => Some(&go::RULES),
         _ => None,
     }
 }
@@ -64,7 +86,7 @@ pub(super) fn doubled(lang: Language, texts: [&str; 3], merged: &str) -> bool {
     let Some(rules) = rules(lang) else {
         return false;
     };
-    if !merged.contains('{') {
+    if !merged.contains(rules.open) {
         return false;
     }
     // The inputs are parsed only when there is a repeat to explain.
@@ -74,7 +96,7 @@ pub(super) fn doubled(lang: Language, texts: [&str; 3], merged: &str) -> bool {
     let [Some(base), Some(ours), Some(theirs)] = texts.map(|t| repeats(rules, lang, t)) else {
         return false;
     };
-    let count = |m: &HashMap<String, usize>, key: &str| m.get(key).copied().unwrap_or(0);
+    let count = |m: &Repeats, key| m.get(key).copied().unwrap_or(0);
     found.iter().any(|(key, &n)| {
         n > (count(&ours, key) + count(&theirs, key)).saturating_sub(count(&base, key))
     })
@@ -82,7 +104,7 @@ pub(super) fn doubled(lang: Language, texts: [&str; 3], merged: &str) -> bool {
 
 /// For each key that a literal of `text` repeats, how many literals do.
 /// `None` if `text` parses in none of the wraps.
-fn repeats(rules: &Rules, lang: Language, text: &str) -> Option<HashMap<String, usize>> {
+fn repeats(rules: &Rules, lang: Language, text: &str) -> Option<Repeats> {
     // A unit can start with the end of the block above it.
     let text = text.trim_start_matches(|c: char| c.is_whitespace() || "})];,".contains(c));
     rules.wraps.iter().find_map(|(before, after)| {
@@ -91,8 +113,8 @@ fn repeats(rules: &Rules, lang: Language, text: &str) -> Option<HashMap<String, 
         let mut out = HashMap::new();
         let mut work = vec![parsed.tree.root_node()];
         while let Some(node) = work.pop() {
-            for key in (rules.entries)(node, &wrapped).map_or_else(Vec::new, repeated) {
-                *out.entry(key.to_owned()).or_insert(0) += 1;
+            for (sort, key) in (rules.entries)(node, &wrapped).map_or_else(Vec::new, repeated) {
+                *out.entry((sort, key.to_owned())).or_insert(0) += 1;
             }
             work.extend(named_children(node));
         }
@@ -102,8 +124,8 @@ fn repeats(rules: &Rules, lang: Language, text: &str) -> Option<HashMap<String, 
 
 /// The keys that `entries`, those of one literal, set more than once. A
 /// getter with its setter is one property.
-fn repeated(entries: Vec<Entry<'_>>) -> Vec<&str> {
-    let mut by_key: HashMap<&str, [usize; 3]> = HashMap::new();
+fn repeated(entries: Vec<Entry<'_>>) -> Vec<Key<'_>> {
+    let mut by_key: HashMap<Key, [usize; 3]> = HashMap::new();
     for (key, role) in entries {
         let [values, getters, setters] = by_key.entry(key).or_default();
         *match role {
@@ -125,6 +147,7 @@ mod ecma {
     use tree_sitter::Node;
 
     pub(super) const RULES: Rules = Rules {
+        open: &['{'],
         wraps: &[
             ("", ""),
             // A method or a field.
@@ -142,7 +165,7 @@ mod ecma {
         (node.kind() == "object").then(|| {
             named_children(node)
                 .into_iter()
-                .filter_map(|e| Some((key(e, src)?, role(e))))
+                .filter_map(|e| Some((("", key(e, src)?), role(e))))
                 .collect()
         })
     }
@@ -237,8 +260,8 @@ mod tests {
             ["f({ (", "f({ n: 1 });", "f({ n: 9 });"],
             twice
         ));
-        assert!(!filled(Language::Python, "x = { $ }\n"));
-        assert!(!filled(Language::Go, "var x = T{ $ }\n"));
+        let rust = Language::from_name("rust").expect("built in");
+        assert!(!filled(rust, "const X: T = T { $ };\n"));
         assert!(!doubled(TS, ["", "", ""], ""));
     }
 

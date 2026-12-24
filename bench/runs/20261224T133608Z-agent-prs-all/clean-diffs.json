@@ -1,0 +1,38 @@
+[
+ {
+  "tool": "yonk",
+  "repo": "apache/airflow+pairs",
+  "merge": "b2cf56e39c70a74c61d7993cb0a876ef63d1e257",
+  "path": "airflow-core/src/airflow/ui/src/components/MarkAs/TaskInstance/MarkTaskInstanceAsDialog.test.tsx",
+  "verdict": "right",
+  "reason": "same imports and code as git's merge; the blank line stands after the new import instead of before it",
+  "result_sha256": "6aea14fddad4ef088b76f9e6ba3701d409e5a643bb5c64c29d1ea07002e3edb4"
+ },
+ {
+  "tool": "yonk",
+  "repo": "apache/airflow+pairs",
+  "merge": "a6d3be0c62d487421fcb74c06edf3fb592232333",
+  "path": "task-sdk/src/airflow/sdk/execution_time/supervisor.py",
+  "verdict": "right",
+  "reason": "same imports and code as git's merge; the blank line stands after the new import instead of before it",
+  "result_sha256": "edb2d717f9cf7ac1d2eaca1377936f424abdab66770972a1f82cb18cd11cdf2d"
+ },
+ {
+  "tool": "yonk",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "34b030efe76e792b07241828742f41f48f9f9572",
+  "path": "packages/app-store/_utils/payments/handlePaymentSuccess.ts",
+  "verdict": "right",
+  "reason": "both sides added the safeStringify import; git keeps it twice (Duplicate identifier), Yonk once; the other imports only change order",
+  "result_sha256": "8225c1ed3df50c227fb05a5bf2f3ca20a2752ef0ba4cc4006125e623203fc462"
+ },
+ {
+  "tool": "yonk",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "b99b44f4af51b6c35dda9dd9767bb779e09387b9",
+  "path": "mlflow/server/js/src/lang/default/en.json",
+  "verdict": "right",
+  "reason": "all 3,074 keys and values equal git's merge, none twice; only the newline at the end of the file, which theirs had added, is missing",
+  "result_sha256": "9c4bb7df7acc143a923db382f3af5c1a7f3f37652db09aacdea4cf1e297537bc"
+ }
+]
