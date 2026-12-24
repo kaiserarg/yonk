@@ -171,6 +171,7 @@ mod shape_python;
 #[cfg(test)]
 mod tests;
 mod unsafe_rust;
+mod unused_local_go;
 mod visibility_rust;
 
 /// Files with any version larger than this are skipped, like the merge's own
@@ -1454,6 +1455,7 @@ fn run_ecma(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
 fn run_go(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     cases_go::run(files, opaque, out);
     dups_go::run(files, opaque, out);
+    unused_local_go::run(files, out);
 }
 
 /// The checks of Python.
