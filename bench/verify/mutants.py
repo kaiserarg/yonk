@@ -21,15 +21,27 @@ Results are merged into --out as each repo finishes, and a finished repo is
 not run again. The clean runs that give the test times run alone; bugs are
 then tried in --workers clones at once, and used in seed order whatever
 order they finish in.
+
+A config with `lang = "ts"` (`mutants-ts.toml`, bead yonk-z9wn5.11) does the
+same in TypeScript monorepos that use Vitest, next to `vitest --changed`:
+
+    python3 -I bench/verify/mutants.py --config bench/verify/mutants-ts.toml --workers 2
+    python3 -I bench/verify/mutants.py --render bench/verify/mutants-ts.json
+
+There a unit is `path::full test name`, at least half of the bugs are in
+packages that another workspace package imports, and the share skipped is of
+test files, which is what both tools pick.
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
+import fnmatch
 import io
 import json
 import os
+import platform
 import queue
 import random
 import shlex
@@ -61,6 +73,9 @@ MAX_CLEAN_FAILURES = 0.05
 # Per process, so that three runaway bugs at once still fit in 16 GB.
 MEMORY_KB = 4 * 1024 * 1024
 TOOLS = [("yonk", "Yonk"), ("astgraph", "pytest-astgraph")]
+TS_TOOLS = [("yonk", "Yonk"), ("vitest", "`vitest --changed`")]
+# Per Node process. Not `ulimit -v`: Node reserves far more than it uses.
+NODE_HEAP = "--max-old-space-size=3072"
 BEGIN, END = "<!-- table:begin -->", "<!-- table:end -->"
 
 
@@ -178,6 +193,172 @@ def ordered_sites(clone: Path, package: str, seed: int, name: str) -> list[dict]
     return out
 
 
+# Lists the places in TypeScript and JavaScript a bug can go, and checks edits.
+# Run as `node ts_sites.cjs TYPESCRIPT_DIR sites|check CLONE INPUT_JSON`.
+TS_SITES = r'''
+"use strict";
+const fs = require("fs"), path = require("path");
+const [typescript, mode, root, input] = process.argv.slice(2);
+const ts = require(path.resolve(typescript));
+const K = ts.SyntaxKind;
+const COMPARE = new Map([
+  [K.EqualsEqualsEqualsToken, "!=="], [K.ExclamationEqualsEqualsToken, "==="],
+  [K.EqualsEqualsToken, "!="], [K.ExclamationEqualsToken, "=="],
+  [K.LessThanToken, ">="], [K.GreaterThanEqualsToken, "<"],
+  [K.GreaterThanToken, "<="], [K.LessThanEqualsToken, ">"],
+]);
+const ARITH = new Map([[K.PlusToken, "-"], [K.MinusToken, "+"], [K.PlusEqualsToken, "-="], [K.MinusEqualsToken, "+="]]);
+const read = (file) => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(path.join(root, file)));
+const parse = (file, text) => ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+
+// TypeScript counts UTF-16 units, the benchmark UTF-8 bytes.
+function byteOffsets(text) {
+  if (Buffer.byteLength(text) === text.length) return (pos) => pos;
+  const at = new Uint32Array(text.length + 1);
+  for (let i = 0, bytes = 0; i < text.length; ) {
+    const width = text.codePointAt(i) > 0xffff ? 2 : 1;
+    bytes += Buffer.byteLength(text.slice(i, i + width));
+    for (let k = 0; k < width; k++) at[++i] = bytes;
+  }
+  return (pos) => at[pos];
+}
+
+function bare(node) {
+  while (ts.isParenthesizedExpression(node)) node = node.expression;
+  return node;
+}
+const isFlippable = (node) => ts.isBinaryExpression(node) && COMPARE.has(node.operatorToken.kind);
+
+function changedConstant(node) {
+  if (node.kind === K.TrueKeyword) return "false";
+  if (node.kind === K.FalseKeyword) return "true";
+  if (ts.isNumericLiteral(node)) return String(Number(node.text) + 1);
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text ? '""' : '"x"';
+  return null;
+}
+
+function sites(file) {
+  const text = read(file), sf = parse(file, text), bytes = byteOffsets(text), found = [];
+  const add = (kind, node, replacement) => {
+    const start = node.getStart(sf);
+    found.push({ line: sf.getLineAndCharacterOfPosition(start).line + 1, kind, start: bytes(start), end: bytes(node.end), new: replacement });
+  };
+  const condition = (node) => {  // a lone comparison is already flipped: the same bug
+    if (!isFlippable(bare(node))) add("condition", node, `!(${node.getText(sf)})`);
+  };
+  const visit = (node) => {
+    if (ts.isIfStatement(node) && node.expression.getText(sf).includes("import.meta.vitest")) {
+      if (node.elseStatement) visit(node.elseStatement);  // the body is a test
+      return;
+    }
+    if (ts.isBinaryExpression(node)) {
+      const op = node.operatorToken;
+      if (COMPARE.has(op.kind)) add("compare", op, COMPARE.get(op.kind));
+      else if (ARITH.has(op.kind)) add("arithmetic", op, ARITH.get(op.kind));
+    } else if (ts.isIfStatement(node) || ts.isWhileStatement(node)) condition(node.expression);
+    else if (ts.isConditionalExpression(node)) condition(node.condition);
+    else if (ts.isReturnStatement(node) && node.expression) {
+      const replacement = changedConstant(node.expression);
+      if (replacement !== null) add("constant", node.expression, replacement);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return { sites: found, imports: ts.preProcessFile(text, true, true).importedFiles.map((f) => f.fileName) };
+}
+
+const errors = (file, text) => parse(file, text).parseDiagnostics.length;
+
+const request = JSON.parse(fs.readFileSync(input, "utf8"));
+let out;
+if (mode === "sites") {
+  out = Object.fromEntries(request.map((file) => [file, sites(file)]));
+} else {  // check: is the file with the edit still valid code?
+  out = request.map(({ file, start, end, new: replacement }) => {
+    const src = fs.readFileSync(path.join(root, file));
+    const edited = Buffer.concat([src.subarray(0, start), Buffer.from(replacement), src.subarray(end)]);
+    return errors(file, edited.toString("utf8")) <= errors(file, src.toString("utf8"));
+  });
+}
+fs.writeFileSync(1, JSON.stringify(out));
+'''
+TS_EXTS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+
+
+@dataclass
+class TsTools:
+    """The pinned TypeScript the sites come from and the Node all suites run on."""
+
+    script: Path
+    typescript: str
+    node_bin: Path | None = None
+
+    def ask(self, mode: str, clone: Path, request):
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+            json.dump(request, f)
+            f.flush()
+            node = str(self.node_bin / "node") if self.node_bin else "node"
+            out = run.sh([node, str(self.script), self.typescript, mode, str(clone), f.name], cwd=self.script.parent)
+        return json.loads(out.stdout)
+
+
+def ts_tools(work: Path, typescript: str, node_bin: Path | None = None) -> TsTools:
+    work.mkdir(parents=True, exist_ok=True)
+    script = work / "ts_sites.cjs"
+    script.write_text(TS_SITES)
+    return TsTools(script, typescript, node_bin)
+
+
+def install_ts_tools(work: Path, cfg: dict) -> TsTools:
+    system = f"node-{platform.system().lower()}-{ {'x86_64': 'x64', 'aarch64': 'arm64'}.get(platform.machine(), platform.machine()) }"
+    home = work / "tools"
+    home.mkdir(parents=True, exist_ok=True)
+    run.sh(["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-save", "--prefix", str(home),
+            f"typescript@{cfg['typescript']}", f"{system}@{cfg['node']}"], cwd=home)
+    return ts_tools(work, str(home / "node_modules" / "typescript"), home / "node_modules" / system / "bin")
+
+
+def ts_package(clone: Path, file: str) -> str | None:
+    """The name of the workspace package a file is in."""
+    for parent in Path(file).parents:
+        manifest = clone / parent / "package.json"
+        if manifest.is_file():
+            name = json.loads(manifest.read_text()).get("name")
+            if name:
+                return name
+    return None
+
+
+def ordered_ts_sites(clone: Path, cfg: dict, seed: int, tools: TsTools, limit: int) -> tuple[list[dict], int]:
+    """The first `limit` sites in the seed's order, and how many there are.
+    `shared` marks a package that non-test code in another package imports by
+    name; `invalid` marks an edit that is not valid code."""
+    def matches(f, globs):
+        return any(fnmatch.fnmatchcase(f, g) for g in globs)
+
+    files = sorted(
+        f for f in run.git(clone, "ls-files", "-z").split("\0")
+        if f.endswith(TS_EXTS) and not f.endswith((".d.ts", ".d.mts", ".d.cts")) and not run.is_test_path(f)
+        and matches(f, cfg["code"]) and not matches(f, cfg.get("exclude", []))
+    )
+    found = tools.ask("sites", clone, files)
+    package = {f: ts_package(clone, f) for f in files}
+    names = {n for n in package.values() if n}
+    imported = set()
+    for f in files:
+        for spec in found[f]["imports"]:
+            name = "/".join(spec.split("/")[: 2 if spec.startswith("@") else 1])
+            if name in names and name != package[f]:
+                imported.add(name)
+    out = [{"file": f, "package": package[f], "shared": package[f] in imported, **s} for f in files for s in found[f]["sites"]]
+    out.sort(key=lambda s: (s["file"], s["start"], s["end"], s["kind"]))
+    random.Random(f"{seed}:{cfg['name']}").shuffle(out)
+    first = out[:limit]
+    for site, ok in zip(first, tools.ask("check", clone, first)):
+        site["invalid"] = not ok
+    return first, len(out)
+
+
 def excerpt(src: bytes, start: int, end: int) -> str:
     """The whole source lines around a byte range, on one line."""
     a = src.rfind(b"\n", 0, start) + 1
@@ -268,15 +449,76 @@ class Clone(run.Repo):
     def clean(self):
         self.reset(self.head)
 
+    def suite(self, keep: list[str] | None = None, timeout: float | None = None) -> dict:
+        return pytest_run(self, keep=keep, timeout=timeout)
+
+    def apply(self, src: bytes, site: dict) -> bytes | None:
+        return apply_site(src, site)
+
+    def before_selector(self, site: dict):
+        """Raise if a selector would see more than the bug."""
+
     def seed(self, site: dict) -> bool:
         """Put the clone in the state "clean plus this bug"."""
         self.clean()
         path = self.clone / site["file"]
-        out = apply_site(path.read_bytes(), site)
+        out = self.apply(path.read_bytes(), site)
         if out is None:
             return False
         path.write_bytes(out)
         return True
+
+
+class TsClone(Clone):
+    """One clone of a TypeScript monorepo, with its own node_modules."""
+
+    tools: TsTools
+
+    def __init__(self, cfg: dict, work: Path, yonk: str, tools: TsTools):
+        super().__init__(cfg, work, yonk)
+        self.tools = tools
+        self.test_files: set[str] = set()  # of the first clean run
+
+    def env(self) -> dict:
+        env = super().env()
+        if self.tools.node_bin:
+            env["PATH"] = f"{self.tools.node_bin}{os.pathsep}{env['PATH']}"
+        env["NODE_OPTIONS"] = f"{env.get('NODE_OPTIONS', '')} {NODE_HEAP}".strip()
+        env["CI"] = "true"  # a missing snapshot fails instead of being written
+        return env
+
+    def suite(self, keep: list[str] | None = None, timeout: float | None = None) -> dict:
+        return vitest_run(self, keep, timeout)
+
+    def apply(self, src: bytes, site: dict) -> bytes | None:
+        if site.get("invalid"):
+            return None
+        return src[: site["start"]] + site["new"].encode() + src[site["end"] :]
+
+    def before_selector(self, site: dict):
+        # A stray lockfile or config change can make either tool run it all.
+        status = run.git(self.clone, "status", "--porcelain").splitlines()
+        if status != [f" M {site['file']}"]:
+            raise RuntimeError(f"the tree has more than the bug in {site['file']}: {status}")
+
+    def vitest(self, *args: str) -> list[str]:
+        return [str(self.clone / "node_modules" / ".bin" / "vitest"), *args, *self.cfg.get("vitest_args", [])]
+
+
+def run_killing_group(cmd: list[str], cwd: Path, env: dict, log: Path, timeout: float) -> int | None:
+    """The exit code, or None after `timeout`. Kills whatever is left behind."""
+    with open(log, "wb") as out:
+        p = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+        try:
+            return p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return None
+        finally:
+            try:  # the servers and shells a suite can leave behind, too
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            p.wait()
 
 
 def pytest_run(repo: Clone, keep: list[str] | None = None, extra: tuple = (), timeout: float | None = None) -> dict:
@@ -297,18 +539,7 @@ def pytest_run(repo: Clone, keep: list[str] | None = None, extra: tuple = (), ti
     cmd += ["-q", "--continue-on-collection-errors", "-p", "mutants_recorder", *extra]
     limit = ["bash", "-c", f'ulimit -v {MEMORY_KB}; exec "$@"', "pytest-run"]
     start = time.monotonic()
-    with open(log, "wb") as out:
-        p = subprocess.Popen(limit + cmd, cwd=repo.clone, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
-        try:
-            code = p.wait(timeout=timeout or repo.timeout)
-        except subprocess.TimeoutExpired:
-            code = None
-        finally:
-            try:  # the servers and shells a suite can leave behind, too
-                os.killpg(p.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            p.wait()
+    code = run_killing_group(limit + cmd, repo.clone, env, log, timeout or repo.timeout)
     result = {"seconds": round(time.monotonic() - start, 3), "report": None}
     if code is None:
         return {**result, "status": "timeout"}
@@ -317,6 +548,51 @@ def pytest_run(repo: Clone, keep: list[str] | None = None, extra: tuple = (), ti
     if code not in (0, 1, 5):  # interrupted or an internal error: not every test ran
         return {**result, "status": f"pytest exit {code}"}
     return {**result, "status": "ok", "report": json.loads(report.read_text())}
+
+
+def read_vitest(report: dict, clone: Path) -> dict:
+    """Vitest's JSON report in the recorder's shape. A test that runs in two
+    projects, or has a namesake in its file, is one unit: it fails if any
+    fails. A file that fails without a failing test is a unit of its own."""
+    files, errors, failed, seconds = set(), set(), set(), {}
+    for f in report["testResults"]:
+        path = Path(os.path.relpath(f["name"], clone.resolve())).as_posix()
+        files.add(path)
+        bad = 0
+        for t in f["assertionResults"]:
+            if t["status"] not in ("passed", "failed"):
+                continue
+            unit = f"{path}::{t['fullName']}"
+            seconds[unit] = seconds.get(unit, 0) + (t.get("duration") or 0) / 1000
+            if t["status"] == "failed":
+                failed.add(unit)
+                bad += 1
+        if f["status"] == "failed" and not bad:
+            errors.add(path)
+    return {"files": sorted(files), "errors": sorted(errors), "failed": sorted(failed), "seconds": seconds}
+
+
+def vitest_run(repo: TsClone, keep: list[str] | None = None, timeout: float | None = None) -> dict:
+    """`pytest_run` for Vitest. `keep` runs the files of those units."""
+    report = repo.dir / "report.json"
+    report.unlink(missing_ok=True)
+    cmd = repo.vitest("run", "--reporter=json", f"--outputFile={report}", "--retry=0", "--maxWorkers=2")
+    if keep is not None:
+        cmd += sorted({unit_file(u) for u in keep})
+    start = time.monotonic()
+    code = run_killing_group(cmd, repo.clone, repo.env(), repo.dir / "vitest.log", timeout or repo.timeout)
+    result = {"seconds": round(time.monotonic() - start, 3), "report": None}
+    if code is None:
+        return {**result, "status": "timeout"}
+    try:
+        data = read_vitest(json.loads(report.read_text()), repo.clone)
+    except (OSError, ValueError, KeyError, TypeError):
+        return {**result, "status": "no report from Vitest"}
+    if keep is None and not repo.test_files <= set(data["files"]):
+        return {**result, "status": "a test file is missing from the report"}
+    if code != 0 and not failing_units(data):  # an unhandled error, say
+        return {**result, "status": f"Vitest exit {code} without a failing test"}
+    return {**result, "status": "ok", "report": data}
 
 
 def failing_units(report: dict) -> list[str]:
@@ -371,7 +647,31 @@ def select_astgraph(repo: Clone) -> Selection:
     return Selection("selected" if kept or files else "none", None, lambda u: u in kept if u in known else unit_file(u) in files)
 
 
+def select_vitest_changed(repo: TsClone) -> Selection:
+    out = repo.dir / "changed.json"
+    out.unlink(missing_ok=True)
+    cmd = repo.vitest("list", "--filesOnly", f"--json={out}", "--changed=HEAD")
+    p = subprocess.run(cmd, cwd=repo.clone, env=repo.env(), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=MIN_TIMEOUT)
+    try:
+        listed = json.loads(out.read_text())
+        files = {Path(os.path.relpath(t["file"], repo.clone.resolve())).as_posix() for t in listed}
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise RuntimeError(f"vitest list --changed: unreadable output ({e!r}), exit {p.returncode}: {p.stderr.strip()[-300:]}") from e
+    if p.returncode != 0:
+        raise RuntimeError(f"vitest list --changed exit {p.returncode}: {p.stderr.strip()[-300:]}")
+    mode = "none" if not files else "full" if repo.test_files and repo.test_files <= files else "selected"
+    return Selection(mode, None, lambda unit: unit_file(unit) in files)
+
+
+def check_vitest_changed(repo: TsClone):
+    """On the clean tree nothing changed; a list then means the flag is ignored."""
+    repo.clean()
+    if select_vitest_changed(repo).mode != "none":
+        raise RuntimeError("vitest list --changed lists files on the clean tree")
+
+
 SELECTORS = {"yonk": select_yonk, "astgraph": select_astgraph}
+TS_SELECTORS = {"yonk": select_yonk, "vitest": select_vitest_changed}
 
 
 # ---------------------------------------------------------------------------
@@ -384,7 +684,7 @@ def clean_baseline(repo: Clone) -> dict:
     slowest = 0.0
     for i in range(CLEAN_RUNS):
         repo.clean()
-        r = pytest_run(repo, timeout=run.DEFAULT_TIMEOUT)
+        r = repo.suite(timeout=run.DEFAULT_TIMEOUT)
         if r["status"] != "ok":
             raise RuntimeError(f"clean run: {r['status']}")
         if i == 0:
@@ -396,7 +696,10 @@ def clean_baseline(repo: Clone) -> dict:
         unstable_files |= set(r["report"]["errors"])
     if len(bad) > MAX_CLEAN_FAILURES * len(seconds) or unstable_files:
         raise RuntimeError(f"clean run: {len(bad)} of {len(seconds)} tests fail, {len(unstable_files)} files don't collect")
-    return {"seconds": seconds, "excluded": sorted(bad), "suite_seconds": slowest}
+    out = {"seconds": seconds, "excluded": sorted(bad), "suite_seconds": slowest}
+    if "files" in r["report"]:
+        out["files"] = r["report"]["files"]
+    return out
 
 
 def unstable_tests(clones: list[Clone], pool: ThreadPoolExecutor, baseline: dict) -> dict[str, int]:
@@ -407,7 +710,7 @@ def unstable_tests(clones: list[Clone], pool: ThreadPoolExecutor, baseline: dict
         counts: Counter = Counter()
         for _ in range(i, STABILITY_RUNS, len(clones)):
             clones[i].clean()
-            r = pytest_run(clones[i])
+            r = clones[i].suite()
             if r["status"] != "ok":
                 raise RuntimeError(f"clean run: {r['status']}")
             counts.update(failing_units(r["report"]))
@@ -424,17 +727,17 @@ def try_site(repo: Clone, site: dict, baseline: dict, selectors: dict) -> dict:
     `survived`, `flaky`, `invalid` or `discarded` (with a `reason`)."""
     if not repo.seed(site):
         return {"result": "invalid"}
-    full = pytest_run(repo)
+    full = repo.suite()
     if full["status"] != "ok":
         return {"result": "discarded", "reason": full["status"]}
-    if any(not e.endswith(".py") for e in full["report"]["errors"]):
+    if not isinstance(repo, TsClone) and any(not e.endswith(".py") for e in full["report"]["errors"]):
         return {"result": "discarded", "reason": "a conftest.py no longer loads"}
     units = [u for u in failing_units(full["report"]) if u not in set(baseline["excluded"])]
     if not units:
         return {"result": "survived"}
 
     repo.clean()
-    again = pytest_run(repo, keep=units)
+    again = repo.suite(keep=units)
     if again["status"] != "ok":
         return {"result": "discarded", "reason": f"rerun on the clean tree: {again['status']}"}
     flaky = sorted(set(units) & set(failing_units(again["report"])))
@@ -446,6 +749,7 @@ def try_site(repo: Clone, site: dict, baseline: dict, selectors: dict) -> dict:
     tools = {}
     for name, select in selectors.items():
         repo.seed(site)  # again each time: the suite may leave files behind
+        repo.before_selector(site)
         start = time.monotonic()
         chosen = select(repo)
         tools[name] = {
@@ -455,6 +759,8 @@ def try_site(repo: Clone, site: dict, baseline: dict, selectors: dict) -> dict:
             "skipped_seconds": round(sum(s for t, s in baseline["seconds"].items() if not chosen.covers(t)), 4),
             "missed": [u for u in units if not chosen.covers(u)],
         }
+        if "files" in baseline:
+            tools[name]["skipped_files"] = sum(not chosen.covers(f) for f in baseline["files"])
     out = {
         "result": "detected",
         "failing": len(units),
@@ -468,16 +774,29 @@ def try_site(repo: Clone, site: dict, baseline: dict, selectors: dict) -> dict:
         # Does it fail without the rest of the suite? A hint for the cause;
         # it changes no count.
         repo.seed(site)
-        alone = pytest_run(repo, keep=missed)
+        alone = repo.suite(keep=missed)
         failed = set(failing_units(alone["report"])) if alone["report"] else set()
         out["fails_alone"] = {u: u in failed for u in missed} if alone["report"] else alone["status"]
     return out
 
 
-def run_repo(cfg: dict, opts: dict, selectors: dict, work: Path, yonk: str, workers: int = 1, keep: bool = False) -> dict:
+def ts_versions(repo: TsClone) -> dict:
+    def version(*cmd):
+        return run.sh(cmd, cwd=repo.clone, env=repo.env()).stdout.strip().split("\n")[-1]
+
+    manager = json.loads((repo.clone / "package.json").read_text()).get("packageManager")
+    return {
+        "node": version("node", "--version"),
+        "vitest": version(str(repo.clone / "node_modules" / ".bin" / "vitest"), "--version"),
+        "package_manager": manager or f"npm@{version('npm', '--version')}",
+    }
+
+
+def run_repo(cfg: dict, opts: dict, selectors: dict, work: Path, yonk: str, workers: int = 1, keep: bool = False, tools: TsTools | None = None) -> dict:
+    """`tools` makes it a TypeScript repo."""
     name = cfg["name"]
     out = {"name": name, "url": cfg.get("url") or cfg.get("path"), "head": cfg.get("head"), "seed": opts["seed"], "wanted": opts["bugs"]}
-    clones = [Clone(cfg, work / f"w{i}", yonk) for i in range(workers)]
+    clones = [TsClone(cfg, work / f"w{i}", yonk, tools) if tools else Clone(cfg, work / f"w{i}", yonk) for i in range(workers)]
     pool = ThreadPoolExecutor(workers)
     try:
         first = clones[0]
@@ -486,7 +805,9 @@ def run_repo(cfg: dict, opts: dict, selectors: dict, work: Path, yonk: str, work
         for c in clones[1:]:
             c.cfg = local
         list(pool.map(lambda c: c.prepare(), clones[1:]))
-        if cfg.get("setup"):
+        if tools:
+            out["versions"] = ts_versions(first)
+        elif cfg.get("setup"):
             frozen = run.sh(["uv", "pip", "freeze", "-q"], cwd=first.clone, env=first.env()).stdout.split("\n")
             out["packages"] = [p for p in frozen if p and not p.startswith("-e ")]
             out["python"] = run.sh([first.env()["UV_PYTHON"], "--version"], cwd=first.clone).stdout.strip()
@@ -495,6 +816,10 @@ def run_repo(cfg: dict, opts: dict, selectors: dict, work: Path, yonk: str, work
         baseline = clean_baseline(first)
         for c in clones:
             c.timeout = max(MIN_TIMEOUT, 5 * baseline["suite_seconds"])
+            if tools:
+                c.test_files = set(baseline["files"])
+        if "vitest" in selectors:
+            check_vitest_changed(first)
         unstable = unstable_tests(clones, pool, baseline)
         baseline["excluded"] = sorted({*baseline["excluded"], *unstable})
         out["clean"] = {
@@ -504,9 +829,14 @@ def run_repo(cfg: dict, opts: dict, selectors: dict, work: Path, yonk: str, work
             "stability_runs": STABILITY_RUNS,
             "stability_failures": unstable,
         }
-        todo = ordered_sites(first.clone, cfg["package"], opts["seed"], name)
-        out["sites"] = len(todo)
-        todo = todo[: opts["max_tries"]]
+        if tools:
+            out["clean"].update(files=len(baseline["files"]), suite_seconds=baseline["suite_seconds"])
+            first.clean()
+            todo, out["sites"] = ordered_ts_sites(first.clone, cfg, opts["seed"], tools, opts["max_tries"])
+        else:
+            todo = ordered_sites(first.clone, cfg["package"], opts["seed"], name)
+            out["sites"] = len(todo)
+            todo = todo[: opts["max_tries"]]
         source = {s["file"]: (first.clone / s["file"]).read_bytes() for s in todo}
 
         free: queue.Queue = queue.Queue()
@@ -520,11 +850,19 @@ def run_repo(cfg: dict, opts: dict, selectors: dict, work: Path, yonk: str, work
             finally:
                 free.put(c)
 
-        futures, bugs, counts = {}, [], Counter()
+        futures, bugs, counts, passed_over = {}, [], Counter(), 0
+
+        def wanted(site) -> bool:
+            """At most half of the bugs outside the packages others import."""
+            return site.get("shared", True) or sum(not b["shared"] for b in bugs) < opts["bugs"] // 2
+
         for i, site in enumerate(todo):
             if len(bugs) == opts["bugs"]:
                 break
-            for j in range(i, min(i + workers, len(todo))):
+            if not wanted(site):
+                passed_over += 1
+                continue
+            for j in [j for j in range(i, len(todo)) if wanted(todo[j])][:workers]:
                 if j not in futures:
                     futures[j] = pool.submit(attempt, todo[j])
             r = futures[i].result()
@@ -532,12 +870,13 @@ def run_repo(cfg: dict, opts: dict, selectors: dict, work: Path, yonk: str, work
             counts[result if result != "discarded" else f"discarded: {r['reason']}"] += 1
             if result == "detected":
                 src = source[site["file"]]
-                after = apply_site(src, site)
+                after = first.apply(src, site)
                 bugs.append({
                     "id": f"{name}-{len(bugs) + 1:02}",
                     "file": site["file"], "line": site["line"], "kind": site["kind"],
                     "before": excerpt(src, site["start"], site["end"]),
                     "after": excerpt(after, site["start"], site["start"] + len(site["new"].encode())),
+                    **({"package": site["package"], "shared": site["shared"]} if tools else {}),
                     **r,
                 })
             note = result
@@ -545,6 +884,8 @@ def run_repo(cfg: dict, opts: dict, selectors: dict, work: Path, yonk: str, work
                 note = f"{r['failing']} failing; " + ", ".join(f"{k} {t['mode']} missed {len(t['missed'])}" for k, t in r["tools"].items())
             print(f"  [{name} {len(bugs)}/{opts['bugs']}, try {i + 1}] {site['file']}:{site['line']} {site['kind']}: {note}", file=sys.stderr, flush=True)
         out["tried"] = sum(counts.values())
+        if tools:
+            out["passed_over"] = passed_over
         out["outcomes"] = dict(sorted(counts.items()))
         out["bugs"] = bugs
         if not bugs:
@@ -571,9 +912,40 @@ def tool_totals(repos: list[dict], tool: str) -> dict:
     return {"caught": failing - missed, "missed": missed, "skipped": skipped / clean if clean else 0.0}
 
 
+def ts_table(result: dict) -> str:
+    """Per repo: missed first, then the share of test files skipped. No total:
+    the repos differ too much for one number to mean anything."""
+    cells = ["Repo (commit)"]
+    for _, label in TS_TOOLS:
+        cells += [f"{label}: missed", "test files skipped", "caught"]
+    cells += ["Failing tests", "Bugs (in imported packages)"]
+    rows = ["| " + " | ".join(cells) + " |", "|---|" + "---:|" * (len(cells) - 1)]
+    by_name = {r["name"]: r for r in result["repos"]}
+    for name in result["expected"]:
+        r = by_name.get(name, {"error": "not run"})
+        if r.get("error"):
+            rows.append(f"| {name} | none: {r['error']} |" + " |" * (len(cells) - 2))
+            continue
+        bugs = r["bugs"]
+        failing = sum(b["failing"] for b in bugs)
+        cells = [f"{name} (`{r['head'][:10]}`)"]
+        for tool, _ in TS_TOOLS:
+            if any(tool not in b["tools"] for b in bugs):  # not a Vitest repo
+                cells += ["n/a"] * 3
+                continue
+            missed = sum(len(b["tools"][tool]["missed"]) for b in bugs)
+            skipped = sum(b["tools"][tool]["skipped_files"] for b in bugs) / (len(bugs) * r["clean"]["files"])
+            cells += [f"{missed:,}", f"{100 * skipped:.1f}%", f"{failing - missed:,}"]
+        cells += [f"{failing:,}", f"{len(bugs)} ({sum(b['shared'] for b in bugs)})"]
+        rows.append("| " + " | ".join(cells) + " |")
+    return "\n".join(rows) + "\n"
+
+
 def table(result: dict) -> str:
     """The report's table, from the saved JSON alone. Every repo of the
     config has a row; one without a result says why."""
+    if result.get("lang") == "ts":
+        return ts_table(result)
     head = "| Repo (commit) | Bugs | Failing tests |"
     rule = "|---|---:|---:|"
     for _, label in TOOLS:
@@ -626,7 +998,7 @@ def main(argv=None) -> int:
     ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--work", type=Path, default=Path(tempfile.gettempdir()) / "yonk-mutants")
     ap.add_argument("--yonk", default=os.environ.get("YONK_BIN", ""))
-    ap.add_argument("--out", type=Path, default=HERE / "mutants-py.json")
+    ap.add_argument("--out", type=Path, help="default: mutants-py.json, or mutants-ts.json for lang = \"ts\"")
     ap.add_argument("--keep", action="store_true", help="keep clones under --work")
     ap.add_argument("--render", type=Path, help="print the table of a results JSON and exit")
     args = ap.parse_args(argv)
@@ -640,11 +1012,14 @@ def main(argv=None) -> int:
         yonk = str(run.ROOT / "target" / "release" / "yonk")
     yonk = str(Path(yonk).resolve())
     cfg = tomllib.loads(args.config.read_text())
-    opts = {k: cfg[k] for k in ("seed", "bugs", "max_tries", "astgraph")}
+    ts = cfg.get("lang") == "ts"
+    args.out = args.out or HERE / ("mutants-ts.json" if ts else "mutants-py.json")
+    opts = {k: cfg[k] for k in ("seed", "bugs", "max_tries", *(() if ts else ("astgraph",)))}
     opts["bugs"] = args.bugs or opts["bugs"]
     only = {n for n in args.only.split(",") if n}
     commit = run.git(run.ROOT, "rev-parse", "HEAD", check=False).strip()
     failed = False
+    tools = install_ts_tools(args.work.resolve(), cfg) if ts else None
     for r in cfg["repo"]:
         if only and r["name"] not in only:
             continue
@@ -653,10 +1028,12 @@ def main(argv=None) -> int:
             print(f"== {r['name']}: already in {args.out}", file=sys.stderr)
             continue
         print(f"== {r['name']}", file=sys.stderr, flush=True)
-        rec = run_repo(r, opts, SELECTORS, args.work.resolve(), yonk, args.workers, args.keep)
-        rec.update(yonk=run.yonk_version(yonk), yonk_commit=commit, astgraph=opts["astgraph"])
+        rec = run_repo(r, opts, TS_SELECTORS if ts else SELECTORS, args.work.resolve(), yonk, args.workers, args.keep, tools)
+        rec.update(yonk=run.yonk_version(yonk), yonk_commit=commit, **({"typescript": cfg["typescript"]} if ts else {"astgraph": opts["astgraph"]}))
         failed |= bool(rec.get("error"))
         result = load(args.out)
+        if ts:
+            result["lang"] = "ts"
         result["expected"] = [x["name"] for x in cfg["repo"]]
         result["repos"] = [x for x in result["repos"] if x["name"] != r["name"]] + [rec]
         result["repos"].sort(key=lambda x: result["expected"].index(x["name"]))
