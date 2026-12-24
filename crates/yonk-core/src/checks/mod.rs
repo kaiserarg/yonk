@@ -205,6 +205,7 @@ mod union_ecma;
 mod unsafe_rust;
 mod unused_import_go;
 mod variant_kind_rust;
+mod visibility_java;
 mod visibility_rust;
 
 /// Files with any version larger than this are skipped, like the merge's own
@@ -1463,6 +1464,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     unsafe_rust::run(files, opaque, &mut out);
     impls_java::run(files, opaque, &mut out);
     override_java::run(files, opaque, &mut out);
+    visibility_java::run(files, opaque, &mut out);
     impls_python::run(files, opaque, &mut out);
     shape_python::run(files, opaque, &mut out);
     async_rust::run(files, opaque, &mut out);

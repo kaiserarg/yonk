@@ -172,3 +172,86 @@ python3 -I bench/runs/agent_pairs_replay.py strip $W
 python3 -I bench/runs/agent_pairs_replay.py extract --config $W/corpus.toml --work $W --only $REPO \
   --yonk target/release/yonk
 ```
+
+## 2026-12-24: the rerun after the fixes (bead yonk-ccmsd.13)
+
+The run, its totals and the repos it leaves out are in
+[BENCHMARK.md](../BENCHMARK.md#2026-12-24-git-yonk-weave-and-mergiraf-on-agent-prs-run-again-bead-yonk-ccmsd13).
+The data is in `bench/runs/20261224T133608Z-agent-prs-all/`. On its 11 repos Yonk removes
+35 of 199 conflicts, Mergiraf 59 and weave 40. This section explains the
+43 files that a rival merges and Yonk leaves conflicted. The columns are those
+of "The losses by reason" above.
+
+| Why Yonk leaves it | Files | weave merges | Mergiraf merges | Checked right | False clean | Unsure |
+|---|--:|--:|--:|--:|--:|--:|
+| same_entity_both_sides | 19 | 4 | 17 | 17 | 2 | 2 |
+| toplevel_region | 7 | 5 | 6 | 6 | 5 | 0 |
+| delete_vs_edit | 6 | 3 | 6 | 7 | 1 | 1 |
+| same_entity_both_sides / nested_insert | 5 | 5 | 3 | 5 | 3 | 0 |
+| structured_clash / json_config | 2 | 2 | 0 | 2 | 0 | 0 |
+| parse_error | 1 | 0 | 1 | 0 | 1 | 0 |
+| same_entity_both_sides / both_inserted | 1 | 1 | 0 | 1 | 0 | 0 |
+| structured_clash / package_lock_json | 1 | 0 | 1 | 1 | 0 | 0 |
+| structured_clash / toml_config | 1 | 0 | 1 | 0 | 0 | 1 |
+
+### The five shapes of 2026-12-23: the fixtures merge, the real files don't
+
+Yonk now writes `expected` for all five fixtures of the earlier run. The files
+they were cut from still conflict, which is why the total barely moves. Each
+real file has one more detail than its fixture:
+
+| Shape | Its fixture | The real file | What still blocks it |
+|---|---|---|---|
+| Names of one import | merges | `5569a802f3d5` conflicts | theirs also turned the file from LF to CRLF |
+| `if` condition and body | merges | `d3c05279e1b4` conflicts | the new condition has two lines and a comment above it |
+| Keyed entries | merges | `2bb4ef156371` conflicts | the map is returned from a function passed to a call |
+| Old duplicate JSON key | merges | `55ee17465b6c` conflicts | ours adds new duplicate keys; it should stay a conflict |
+| Layout-only side | merges | `49754406b3d2` conflicts | ours drops a blank line inside a block theirs rewrites |
+
+The blockers were found by dropping edits from both sides of the real file, one
+at a time, for as long as Yonk still conflicted. temporal and cal.com are not
+in this run; for their files, here and below, today's Yonk merged the file
+alone, taken from the same merge.
+
+### What to merge next
+
+Ordered by how safe the rule is. Each has a fixture in
+`bench/runs/20261224T133608Z-agent-prs-all/fixtures/` that Yonk leaves
+conflicted on main at `f99cb53`, and all of them are settled by the three
+versions alone. Cut the next fixtures from the real file, not from a sketch of
+the shape.
+
+1. **Compare lines without their line endings when one side converts a file.**
+   One side changes every line from LF to CRLF, or back, and the other edits
+   some lines. Merge the text, then write the converted side's ending. Keep the
+   conflict when both sides convert. Fixture `fixtures/line-endings-one-side`;
+   vscode-pull-request-github, merge `5569a802f3d5` (`pullRequestOverview.ts` and
+   `activityBarViewProvider.ts`; `c00fd6ed48b8` has the same two). With the
+   endings made equal, today's Yonk merges all four files. Mergiraf imports a
+   name twice in one file of each merge.
+2. **Merge a class that one side only re-indented.** Compare the members without
+   indentation; where a member differs only in layout, take the other side's
+   edit in the new layout. Keep the conflict in Python, and in strings and
+   templates that span lines. Fixture `fixtures/reindented-class`; cal.com, merge
+   `9d991139ed93` (three `*AuditActionService.ts` files).
+3. **Merge code added just before a comment that the other side only rewords.**
+   Fixture `fixtures/insert-before-reworded-comment`; claude-code-action, merge
+   `f71e811ce5e6` (`src/modes/tag/index.ts`).
+4. **Merge new keyed entries in a map inside a function literal.** The rule for
+   maps exists; it does not reach a map returned from a function that is an
+   argument. Keep the conflict when both sides add one key. Fixture
+   `fixtures/keyed-entries-in-closure`; typescript-go, merge `2bb4ef156371`
+   (`internal/checker/utilities.go`).
+5. **Merge a changed `if` header of several lines, comment included, with a changed
+   body.** Keep the conflict when the body uses a name the old header declared.
+   Fixture `fixtures/if-condition-with-comment`; temporal, merge `d3c05279e1b4`
+   (`physical_task_queue_manager.go`).
+
+### What should stay a conflict
+
+- claude-code-action `e8531714a896` (`src/entrypoints/run.ts`): one side adds a
+  statement beside a line the other edits, which Yonk merges on its own. Here ours
+  also removes an early `return` in the same function. That guard is a
+  safety rule and stays.
+- The groups under "What stays a conflict" above: `nested_insert`,
+  `both_inserted`, `delete_vs_edit`, and two values for one key.
