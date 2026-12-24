@@ -474,6 +474,17 @@ fn post_edit(payload: &Value, current: Option<&str>) -> Option<String> {
 ///   writes nothing to warn about.
 /// - An edit whose `new_string` equals its `old_string` fails.
 /// - An empty `old_string` creates a new file.
+/// - In a file with a CRLF, line endings do not count: the file and both
+///   strings are matched with CRLF read as LF, so an LF `old_string`, which is
+///   what an agent writes, applies. Seen in Claude Code 2.1.358 (undocumented),
+///   which also counts matches that way. Grok Build's `search_replace` does the
+///   same (`grok_build/search_replace/mod.rs` at 2bdd1d6a).
+///
+/// The result of an edit to such a file is all CRLF, as Grok Build writes it.
+/// Claude Code keeps the LF lines of a file that mixes the two, and Grok
+/// Build's `edit` matches exactly, so it may fail where this applies. Neither
+/// matters here: the hook compares only structure, and a warning about an edit
+/// that then fails is harmless.
 fn apply_edit(text: &str, edit: &Value) -> Option<String> {
     let old = edit.get("old_string")?.as_str()?;
     let new = edit.get("new_string")?.as_str()?;
@@ -487,6 +498,22 @@ fn apply_edit(text: &str, edit: &Value) -> Option<String> {
     if old.is_empty() {
         return text.is_empty().then(|| new.to_owned());
     }
+    if !text.contains("\r\n") {
+        return replace_exact(text, old, new, all);
+    }
+    let fold = |s: &str| s.replace("\r\n", "\n");
+    let (old, new) = (fold(old), fold(new));
+    if old == new {
+        return None;
+    }
+    let edited = replace_exact(&fold(text), &old, &new, all)?;
+    // Fold again: the edit may have put an LF after a lone CR.
+    Some(fold(&edited).replace('\n', "\r\n"))
+}
+
+/// `text` with `old` replaced by `new`: every match if `all`, else the only
+/// one. `None` if there is no match, or several without `all`.
+fn replace_exact(text: &str, old: &str, new: &str, all: bool) -> Option<String> {
     let mut found = text.matches(old);
     found.next()?;
     if !all && found.next().is_some() {
@@ -798,6 +825,55 @@ mod tests {
             ),
             (json!({"tool_name":"Write","tool_input":{}}), None, None),
             (json!([1]), None, None),
+            // An LF edit applies to a CRLF file, which stays CRLF.
+            (
+                json!({"tool_name":"Edit","tool_input":{"old_string":"a\nb","new_string":"x\ny\nz"}}),
+                Some("a\r\nb\r\nc\r\n"),
+                Some("x\r\ny\r\nz\r\nc\r\n"),
+            ),
+            // So does a CRLF edit, but not to an LF file.
+            (
+                json!({"tool_name":"Edit","tool_input":{"old_string":"a\r\nb","new_string":"x\r\ny"}}),
+                Some("a\r\nb\r\nc\r\n"),
+                Some("x\r\ny\r\nc\r\n"),
+            ),
+            (
+                json!({"tool_name":"Edit","tool_input":{"old_string":"a\r\nb","new_string":"x"}}),
+                Some("a\nb\n"),
+                None,
+            ),
+            // Mixed line endings: matches are counted with CRLF read as LF.
+            (
+                json!({"tool_name":"Edit","tool_input":{"old_string":"a\nb","new_string":"x"}}),
+                Some("a\r\nb\na\nb\n"),
+                None,
+            ),
+            (
+                json!({"tool_name":"Edit","tool_input":{"old_string":"a\nb","new_string":"x","replace_all":true}}),
+                Some("a\r\nb\na\nb\n"),
+                Some("x\r\nx\r\n"),
+            ),
+            // Only the line ending differs: nothing changes.
+            (
+                json!({"tool_name":"Edit","tool_input":{"old_string":"a\n","new_string":"a\r\n"}}),
+                Some("a\r\nb\r\n"),
+                None,
+            ),
+            // An LF put after a lone CR makes one line ending, not two CRs.
+            (
+                json!({"tool_name":"Edit","tool_input":{"old_string":"b","new_string":"\nb"}}),
+                Some("a\rb\r\n"),
+                Some("a\r\nb\r\n"),
+            ),
+            // The second edit targets what the first one wrote.
+            (
+                json!({"tool_name":"MultiEdit","tool_input":{"edits":[
+                    {"old_string":"a\nb","new_string":"x\ny"},
+                    {"old_string":"x\ny\nc","new_string":"z\nc"}
+                ]}}),
+                Some("a\r\nb\r\nc\r\n"),
+                Some("z\r\nc\r\n"),
+            ),
         ];
         for (payload, current, want) in cases {
             assert_eq!(post_edit(&payload, current).as_deref(), want, "{payload}");
@@ -1043,6 +1119,27 @@ mod properties {
         out
     }
 
+    /// `text` with each CRLF as LF.
+    fn lf(text: &str) -> String {
+        text.split("\r\n").collect::<Vec<_>>().join("\n")
+    }
+
+    /// `text` and `old` as the edit tools compare them: in a text with a
+    /// CRLF, line endings do not count.
+    fn compared(text: &str, old: &str) -> (String, String) {
+        if text.contains("\r\n") {
+            (lf(text), lf(old))
+        } else {
+            (text.to_owned(), old.to_owned())
+        }
+    }
+
+    /// How often an edit tool finds `old` in `text`.
+    fn occurrences(text: &str, old: &str) -> usize {
+        let (text, old) = compared(text, old);
+        find(&text, &old).len()
+    }
+
     fn model_edit(text: &str, edit: &EditSpec) -> Result<String, Fail> {
         let (Some(old), Some(new)) = (edit.old.text(), edit.new.text()) else {
             return Err(Fail::BadField);
@@ -1057,7 +1154,13 @@ mod properties {
                 Err(Fail::NotEmpty)
             };
         }
-        let found = find(text, old);
+        let crlf = text.contains("\r\n");
+        let new = if crlf { lf(new) } else { new.to_owned() };
+        let (text, old) = compared(text, old);
+        if old == new {
+            return Err(Fail::NoChange);
+        }
+        let found = find(&text, &old);
         match found.len() {
             0 => return Err(Fail::Missing),
             1 => {}
@@ -1067,10 +1170,13 @@ mod properties {
         let (mut out, mut from) = (String::new(), 0);
         for at in found {
             out.push_str(&text[from..at]);
-            out.push_str(new);
+            out.push_str(&new);
             from = at + old.len();
         }
         out.push_str(&text[from..]);
+        if crlf {
+            out = lf(&out).split('\n').collect::<Vec<_>>().join("\r\n");
+        }
         Ok(out)
     }
 
@@ -1129,18 +1235,21 @@ mod properties {
         Unique(Index),
         /// A run of up to four characters that is so, if there is one.
         Run(Index, fn(&str, &str) -> bool),
+        /// A run of up to four characters with a CRLF, written with LF.
+        Lf(Index),
         Fixed(&'static str),
     }
 
     fn repeats(text: &str, old: &str) -> bool {
-        find(text, old).len() > 1
+        occurrences(text, old) > 1
     }
 
     /// Whether some occurrence of `old` starts inside another one.
     fn overlaps(text: &str, old: &str) -> bool {
+        let (text, old) = compared(text, old);
         let starts = text.char_indices();
-        let all = starts.filter(|(at, _)| text[*at..].starts_with(old));
-        all.count() > find(text, old).len()
+        let all = starts.filter(|(at, _)| text[*at..].starts_with(&old));
+        all.count() > find(&text, &old).len()
     }
 
     impl Pick {
@@ -1153,6 +1262,10 @@ mod properties {
             let (at, fits) = match self {
                 Pick::Unique(at) => (at, None),
                 Pick::Run(at, fits) => (at, Some(fits)),
+                Pick::Lf(at) => {
+                    let crlf = Pick::Run(*at, |_, old| old.contains("\r\n"));
+                    return lf(&crlf.resolve(text));
+                }
                 Pick::Fixed(old) => return (*old).to_owned(),
             };
             if let Some(fits) = fits {
@@ -1168,7 +1281,7 @@ mod properties {
             let from = at.index(chars.len());
             (1..=chars.len() - from)
                 .map(|len| run(from, len))
-                .find(|old| find(text, old).len() == 1)
+                .find(|old| occurrences(text, old) == 1)
                 .unwrap_or_else(|| text.to_owned())
         }
     }
@@ -1190,6 +1303,7 @@ mod properties {
             4 => any::<Index>().prop_map(|at| Pick::Run(at, repeats)),
             2 => any::<Index>().prop_map(|at| Pick::Run(at, overlaps)),
             2 => any::<Index>().prop_map(|at| Pick::Run(at, |_, old| old.contains("\r\n"))),
+            4 => any::<Index>().prop_map(Pick::Lf),
             1 => select(PIECES).prop_map(Pick::Fixed),
             2 => Just(Pick::Fixed("")),
             2 => Just(Pick::Fixed("zz")),
@@ -1366,8 +1480,8 @@ mod properties {
 
     #[test]
     fn edits_match_the_model() {
-        let hits: [Cell<u32>; 14] = Default::default();
-        let [applied, repeated, missing, creates, many, overlap, crlf, bad, bad_all, multi, write, no_change, not_empty, bad_multi] =
+        let hits: [Cell<u32>; 15] = Default::default();
+        let [applied, repeated, missing, creates, many, overlap, crlf, lf_on_crlf, bad, bad_all, multi, write, no_change, not_empty, bad_multi] =
             &hits;
         // Repeated names weigh the tools.
         let tools = vec![
@@ -1417,12 +1531,16 @@ mod properties {
                         let old = s.edit.old.text().unwrap_or("");
                         s.after.is_ok()
                             && !old.is_empty()
-                            && f(&s.before, old, find(&s.before, old).len())
+                            && f(&s.before, old, occurrences(&s.before, old))
                     })
                 };
                 count(applied, replaced(&|_, _, _| true));
                 count(many, replaced(&|_, _, n| n > 1));
                 count(crlf, replaced(&|_, old, _| old.contains("\r\n")));
+                count(
+                    lf_on_crlf,
+                    replaced(&|text, old, _| old.contains('\n') && !text.contains(old)),
+                );
                 count(repeated, failed(Fail::Repeated));
                 count(missing, failed(Fail::Missing));
                 count(bad, failed(Fail::BadField));
@@ -1456,6 +1574,7 @@ mod properties {
                 ("replace_all with several matches", many),
                 ("overlapping old_string", overlap),
                 ("CRLF in a match", crlf),
+                ("LF old_string on CRLF text", lf_on_crlf),
                 ("missing or wrong-typed string", bad),
                 ("MultiEdit applying several edits", multi),
                 ("Write", write),
@@ -1693,7 +1812,10 @@ mod properties {
         before: Vec<Func>,
         after: Vec<Func>,
         made: Vec<Change>,
+        /// The file's line ending.
         eol: &'static str,
+        /// The line ending of the edit's strings.
+        edit_eol: &'static str,
         case: Case,
     }
 
@@ -1705,16 +1827,16 @@ mod properties {
         (
             prop::collection::vec(any::<bool>(), 2..=6),
             prop::collection::vec((select(CHANGES), any::<Index>()), 1..=3),
-            select(vec!["\n", "\r\n"]),
+            select(vec![("\n", "\n"), ("\r\n", "\r\n"), ("\r\n", "\n")]),
         )
-            .prop_map(|(shared, changes, eol)| {
+            .prop_map(|(shared, changes, (eol, edit_eol))| {
                 let before: Vec<Func> = (0..shared.len())
                     .map(|id| Func::new(id, shared[id]))
                     .collect();
                 let mut after = before.clone();
                 let (mut made, mut edits) = (Vec::new(), Vec::new());
                 for (what, at) in changes {
-                    if let Some(edit) = change(&mut after, what, at, eol) {
+                    if let Some(edit) = change(&mut after, what, at, edit_eol) {
                         made.push(what);
                         edits.push(edit);
                     }
@@ -1734,6 +1856,7 @@ mod properties {
                     after,
                     made,
                     eol,
+                    edit_eol,
                     case,
                 }
             })
@@ -1745,8 +1868,8 @@ mod properties {
     #[test]
     fn changed_lists_exactly_the_edited_functions() {
         let by_change: Vec<Cell<u32>> = CHANGES.iter().map(|_| Cell::new(0)).collect();
-        let hits: [Cell<u32>; 5] = Default::default();
-        let [lf, crlf, nothing, one, several] = &hits;
+        let hits: [Cell<u32>; 6] = Default::default();
+        let [lf, crlf, lf_on_crlf, nothing, one, several] = &hits;
         let opts = DupesOptions::default();
         TestRunner::new(config())
             .run(&func_case(), |c| {
@@ -1782,7 +1905,8 @@ mod properties {
                     count(hits, c.made.contains(what));
                 }
                 count(lf, c.eol == "\n");
-                count(crlf, c.eol == "\r\n");
+                count(crlf, c.edit_eol == "\r\n");
+                count(lf_on_crlf, c.eol != c.edit_eol);
                 count(nothing, got.is_empty() && !c.made.is_empty());
                 count(one, got.len() == 1);
                 count(several, got.len() > 1);
@@ -1794,6 +1918,7 @@ mod properties {
             &[
                 ("LF", lf),
                 ("CRLF", crlf),
+                ("LF edit of a CRLF file", lf_on_crlf),
                 ("nothing listed", nothing),
                 ("one listed", one),
                 ("several listed", several),
