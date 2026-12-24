@@ -773,15 +773,58 @@ mod tests {
         }
     }
 
+    fn modified(path: &Path) -> SystemTime {
+        fs::metadata(path).unwrap().modified().unwrap()
+    }
+
     #[test]
     fn an_uncontended_release_does_not_wait() {
         let dir = temp_dir("uncontended");
-        let data = dir.join(DATA);
-        let start = Instant::now();
-        for _ in 0..20 {
-            drop(Lock::acquire(&data).expect("lock"));
+        let mut fastest = Duration::MAX;
+        for round in 0..20 {
+            // A new file each round: a process forked by another test can
+            // hold on to the last round's OS lock for a moment.
+            let data = dir.join(format!("{round}.json"));
+            let lock = Lock::acquire(&data).expect("lock");
+            assert!(!lock.contended, "nobody else locks this file");
+            // Make a handoff gap due, so only `contended` keeps it away.
+            let os_path = os_lock_path(&data);
+            let before = lock.holds_os_lock().then(|| {
+                make_stale(&os_path);
+                modified(&os_path)
+            });
+            let start = Instant::now();
+            drop(lock);
+            fastest = fastest.min(start.elapsed());
+            if let Some(before) = before {
+                let after = modified(&os_path);
+                assert_eq!(after, before, "the release left a handoff gap");
+            }
         }
-        assert!(start.elapsed() < HANDOFF_GAP, "{:?}", start.elapsed());
+        // A release that waits does so every round; a busy machine doesn't
+        // slow down all of them.
+        assert!(fastest < HANDOFF_GAP, "fastest release: {fastest:?}");
+    }
+
+    /// The control for the test above: the same release, but contended, does
+    /// leave the gap and stamps the OS lock's file.
+    #[test]
+    fn a_contended_release_leaves_a_due_handoff_gap() {
+        let dir = temp_dir("contended");
+        let data = dir.join(DATA);
+        let mut lock = Lock::acquire(&data).expect("lock");
+        if !lock.holds_os_lock() {
+            return;
+        }
+        let os_path = os_lock_path(&data);
+        make_stale(&os_path);
+        let before = modified(&os_path);
+        lock.contended = true;
+        let start = Instant::now();
+        drop(lock);
+        let elapsed = start.elapsed();
+        assert!(elapsed >= HANDOFF_GAP, "{elapsed:?}");
+        assert_ne!(modified(&os_path), before, "the gap was not recorded");
     }
 
     #[cfg(unix)]
