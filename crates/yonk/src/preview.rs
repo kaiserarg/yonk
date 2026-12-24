@@ -62,7 +62,10 @@
 //! git conflicts: it runs the driver on the two files, without a base, and that
 //! may merge them. A renamed file the other side edited is merged at its old
 //! path first, and both merges have to be clean. Both files are then listed as
-//! clean. More than two files at one path, or a renamed file the other side
+//! clean. A file the sides renamed apart is merged first too, and meets the
+//! other file at either new path. That is always a conflict, but the names the
+//! second merge leaves in conflict count for the files merged later, as they do
+//! for any pair that conflicts. More than two files at one path, or a renamed file the other side
 //! deleted, are always a conflict.
 //!
 //! File modes merge too: a file both sides add, one of them executable, is a
@@ -534,6 +537,10 @@ pub fn preview(repo: &Path, rev: &str, into: &str) -> Result<Report> {
             // git merges its contents first, at its old path. Unless it is in
             // a pair, the file is a `rename` conflict anyway: only its
             // conflicts' names count.
+            if in_pair.contains(key.as_str()) {
+                // Its markers are in what the second merge reads.
+                nested_opts.line.style = *links.style.get_or_insert_with(|| conflict_style(repo));
+            }
             let ids = [&driver_base(key, slot), o, t];
             let merge = merge_blobs(repo, &ours, key, ids, &blobs, &nested_opts, &mut links);
             nested.insert(key, merge);
@@ -559,13 +566,29 @@ pub fn preview(repo: &Path, rev: &str, into: &str) -> Result<Report> {
             Last::Pair(keys) => {
                 // Also when the pair conflicts anyway: the names its merge
                 // leaves in conflict count for the files after it.
-                let side = |s: usize| match nested.get(keys[s]) {
-                    Some((_, bytes)) => bytes.clone(),
-                    None => read_blob(repo, &slots[keys[s]].sides[s].1, &blobs),
+                let side = |s: usize| {
+                    let slot = &slots[keys[s]];
+                    let own = match nested.get(keys[s]) {
+                        Some((_, Some(bytes))) => return Some(bytes.clone()),
+                        // The driver refused the first merge: git goes on with
+                        // our version, or with each side's own at its own path
+                        // when the sides renamed the file apart.
+                        Some((_, None)) if !slot.renamed_apart(keys[s]) => 0,
+                        _ => s,
+                    };
+                    read_blob(repo, &slot.sides[own].1, &blobs)
                 };
                 let (Some(o), Some(t)) = (side(0), side(1)) else {
                     continue;
                 };
+                // Two files that are the same as committed: git takes one and
+                // runs no second merge, even if a first merge changed it. The
+                // pair stays a conflict here.
+                let committed = |s: usize| (&slots[keys[s]].sides[s].1, &modes[keys[s]][s + 1]);
+                let in_place = (0..2).all(|s| slots[keys[s]].moved[s].is_none());
+                if o != t && in_place && committed(0) == committed(1) {
+                    continue;
+                }
                 let mut f = merge_pair(repo, &ours, path, [&o, &t], &mut links);
                 let merges = |key: &str| {
                     let slot = &slots[key];
@@ -829,8 +852,8 @@ fn same_file(path: &str, keys: &[&str], slots: &BTreeMap<String, Slot>, mode: Di
 /// The two files (their keys, ours and theirs) that meet at `path`, one from
 /// each side, as when one side renames a file there and the other adds one. Git
 /// runs the driver on such a pair, without a base; a renamed file the other side
-/// also changed, at its old path, is merged there first. `None` for any other
-/// files at one path.
+/// also changed, at its old path or renamed to another one, is merged there
+/// first. `None` for any other files at one path.
 fn met_at<'a>(
     path: &str,
     keys: &[&'a str],
@@ -849,7 +872,7 @@ fn met_at<'a>(
                 && blob.is_some()
                 && (other.is_none()
                     || !slot.changed[1 - s]
-                    || (slot.base.is_some() && *key != path && slot.sides[1 - s].0 == **key))
+                    || (slot.base.is_some() && *key != path && slot.sides[1 - s].0 != path))
         })
     };
     let met = [from(0)?, from(1)?];
@@ -1836,9 +1859,37 @@ fn merge_text(
         MergeOutcome::Conflict { merged, conflicts } => {
             let entities = conflicted_entities(file, versions, opts);
             let f = file_outcome(path, strategy, conflicts.max(1), entities, git);
-            (f, merged)
+            // Only a first merge's text (longer markers) is merged again.
+            if opts.line.marker_size == merge_options().line.marker_size {
+                return (f, merged);
+            }
+            let text = name_markers(path, versions, &merged, opts).unwrap_or(merged);
+            (f, text)
         }
     }
+}
+
+/// `merged` with the entity and the packet of each conflict named in its opening
+/// marker, as the driver writes them (`merge_cmd::annotate`). `None` when the
+/// path has no packet.
+fn name_markers(
+    path: &str,
+    [base, ours, theirs]: [&str; 3],
+    merged: &str,
+    opts: &MergeOptions,
+) -> Option<String> {
+    let file = packet::packet_file(Path::new(".git"), path)?;
+    let shown = file.to_string_lossy().replace('\\', "/");
+    let input = PacketInput {
+        path,
+        base,
+        ours,
+        theirs,
+        merged,
+        marker_size: opts.line.marker_size,
+    };
+    let built = packet::build(&input, packet::Intent::default());
+    Some(packet::annotate_entity_markers(merged, &built, &shown))
 }
 
 /// How many leading bytes git, and the driver, look for a NUL in to call a
@@ -4069,6 +4120,285 @@ mod property {
             let f = f.unwrap_or_else(|| panic!("{name}: {report:#?}"));
             assert_eq!((f.outcome, f.strategy), ("conflict", "line"), "{name}");
             sides.reverse();
+        }
+    }
+
+    /// A base file as [`File::new`] makes it, with these first values set:
+    /// (function, value).
+    fn edited(n: usize, values: &[(usize, u8)]) -> File {
+        let mut file = File::new(tag(n), 0, 3, 0);
+        for &(e, v) in values {
+            file.entities[e].values[0] = v;
+        }
+        file
+    }
+
+    /// `src/base2.ts` with a new function that calls `base1_f0`.
+    fn calls_base1(id: u8) -> File {
+        let mut file = edited(2, &[]);
+        file.entities.push(Entity {
+            id,
+            values: [id, id],
+            calls: Some(1),
+        });
+        file
+    }
+
+    /// A case from the files next to `src/base2.ts`, which calls `base1_f0`
+    /// from a different new function on each side.
+    fn meeting(base: &[(&str, File)], sides: [&[(&str, File)]; 2], style: &'static str) -> Case {
+        let tree = |files: &[(&str, File)], caller: File| -> Tree {
+            let files = files.iter().map(|(p, f)| (p.to_string(), f.clone()));
+            files.chain([("src/base2.ts".into(), caller)]).collect()
+        };
+        Case {
+            base: tree(base, edited(2, &[])),
+            sides: [
+                tree(sides[0], calls_base1(21)),
+                tree(sides[1], calls_base1(22)),
+            ],
+            mode: "false",
+            style,
+            trailers: Default::default(),
+        }
+    }
+
+    fn base2(report: &Report) -> (&'static str, &'static str) {
+        let f = report.files.iter().find(|f| f.path == "src/base2.ts");
+        let f = f.unwrap_or_else(|| panic!("{report:#?}"));
+        (f.outcome, f.strategy)
+    }
+
+    /// As [`links_to_two_files_at_one_path`], when the other side also edited
+    /// the renamed file: git merges that one first, at its old path, and the
+    /// result meets the other file (bead yonk-eykqp).
+    #[test]
+    fn links_to_a_merged_file_at_a_shared_path() {
+        const OLD: &str = "src/base1.ts";
+        const ONE: &str = "src/one.ts";
+        const TWO: &str = "src/two.ts";
+        let one = |values: &[(usize, u8)]| edited(1, values);
+        let base = [(OLD, one(&[]))];
+        // (name, style, ours, theirs)
+        type Row<'a> = (
+            &'a str,
+            &'static str,
+            Vec<(&'a str, File)>,
+            Vec<(&'a str, File)>,
+        );
+        let mut rows: Vec<Row> = vec![
+            (
+                "only renamed on one side",
+                "merge",
+                vec![(ONE, one(&[]))],
+                vec![(OLD, one(&[(0, 1)])), (ONE, one(&[(0, 2)]))],
+            ),
+            (
+                "a clean first merge",
+                "merge",
+                vec![(ONE, one(&[(2, 1)]))],
+                vec![(OLD, one(&[(0, 1)])), (ONE, one(&[(0, 2), (2, 1)]))],
+            ),
+            (
+                "a clean first merge, renamed apart",
+                "merge",
+                vec![(ONE, one(&[(2, 1)]))],
+                vec![(TWO, one(&[(0, 1)])), (ONE, one(&[(0, 2), (2, 1)]))],
+            ),
+        ];
+        for style in ["merge", "diff3", "zdiff3"] {
+            rows.push((
+                "a conflicted first merge",
+                style,
+                vec![(ONE, one(&[(1, 1)]))],
+                vec![(OLD, one(&[(0, 1), (1, 2)])), (ONE, one(&[]))],
+            ));
+        }
+        for (name, style, ours, theirs) in &rows {
+            let mut sides = [&ours[..], &theirs[..]];
+            for way in ["ours renames", "theirs renames"] {
+                let case = meeting(&base, sides, style);
+                let name = format!("{name}, {style}, {way}");
+                let report =
+                    check(&case, &Default::default()).unwrap_or_else(|e| panic!("{name}: {e}"));
+                // Under zdiff3 the driver finds no name in the blocks of a
+                // file with nested markers, so git links nothing either.
+                let want = match *style {
+                    "zdiff3" => ("clean", "entity"),
+                    _ => ("conflict", "line"),
+                };
+                assert_eq!(base2(&report), want, "{name}: {report:#?}");
+                sides.reverse();
+            }
+        }
+    }
+
+    /// Both sides rename a file to one path, and each edits the file the other
+    /// side renamed: two first merges, one of them in conflict, then one of
+    /// their results.
+    #[test]
+    fn two_merged_files_at_a_shared_path() {
+        let base = [
+            ("src/base0.ts", edited(0, &[])),
+            ("src/base1.ts", edited(1, &[])),
+        ];
+        let ours = [
+            ("src/base0.ts", edited(0, &[(0, 1)])),
+            ("src/one.ts", edited(1, &[(0, 2)])),
+        ];
+        let theirs = [
+            ("src/one.ts", edited(0, &[(2, 1)])),
+            ("src/base1.ts", edited(1, &[(0, 1)])),
+        ];
+        let mut sides = [&ours[..], &theirs[..]];
+        for name in ["one way", "the other way"] {
+            let case = meeting(&base, sides, "merge");
+            let report =
+                check(&case, &Default::default()).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(base2(&report), ("conflict", "line"), "{name}: {report:#?}");
+            sides.reverse();
+        }
+    }
+
+    /// No conflict to link to: the added file is what the first merge gives, or
+    /// what the other side's file was before it (git then runs no second
+    /// merge). The preview calls the shared path clean for "the result" only;
+    /// for the others it is still a conflict, which git doesn't have, so
+    /// [`check`] can't compare them.
+    #[test]
+    fn no_link_when_git_takes_one_of_the_two_files() {
+        let base = [("src/base1.ts", edited(1, &[]))];
+        for (name, renamed, added) in [
+            ("the result", &[(2, 1)][..], &[(0, 1), (2, 1)][..]),
+            ("only renamed", &[], &[]),
+            ("as committed", &[(2, 1)], &[(2, 1)]),
+        ] {
+            let ours = [("src/one.ts", edited(1, renamed))];
+            let theirs = [
+                ("src/base1.ts", edited(1, &[(0, 1)])),
+                ("src/one.ts", edited(1, added)),
+            ];
+            let mut sides = [&ours[..], &theirs[..]];
+            for way in ["ours renames", "theirs renames"] {
+                let tmp = build(&meeting(&base, sides, "merge"));
+                let report = preview(&tmp.0, "feature", "main").unwrap();
+                assert_eq!(base2(&report).0, "clean", "{name}, {way}: {report:#?}");
+                let mut shared = report.files.iter().filter(|f| f.path == "src/one.ts");
+                let clean = shared.all(|f| f.outcome == "clean");
+                assert_eq!(clean, name == "the result", "{name}, {way}: {report:#?}");
+                let merge = merge_feature(&tmp.0);
+                assert!(merge.status.success(), "{name}, {way}: {merge:?}");
+                sides.reverse();
+            }
+        }
+    }
+
+    /// A renamed file that is not text, in every version or in the base only,
+    /// goes through the first merge too.
+    #[test]
+    fn first_merge_of_no_text() {
+        let one = |nul: Option<bool>, values: &[(usize, u8)]| File {
+            damage: nul.map(|nul| Damage::Latin1 { nul }),
+            ..edited(1, values)
+        };
+        for (nul, everywhere) in [(false, true), (true, true), (false, false), (true, false)] {
+            let side = everywhere.then_some(nul);
+            let base = [("src/base1.ts", one(Some(nul), &[]))];
+            for renamed in [&[][..], &[(2, 1)]] {
+                let ours = [("src/one.ts", one(side, renamed))];
+                let theirs = [
+                    ("src/base1.ts", one(side, &[(0, 1)])),
+                    ("src/one.ts", one(None, &[(0, 2)])),
+                ];
+                let mut sides = [&ours[..], &theirs[..]];
+                for way in ["ours renames", "theirs renames"] {
+                    let name = format!("nul: {nul}, everywhere: {everywhere}, {renamed:?}, {way}");
+                    let case = meeting(&base, sides, "merge");
+                    check(&case, &Default::default()).unwrap_or_else(|e| panic!("{name}: {e}"));
+                    sides.reverse();
+                }
+            }
+        }
+    }
+
+    /// As [`first_merge_of_no_text`], when the other side renames the file too,
+    /// to a path of its own: git gives each path its own side's version, and
+    /// only that one meets the file added there.
+    #[test]
+    fn first_merge_of_no_text_renamed_apart() {
+        let base = File {
+            damage: Some(Damage::Latin1 { nul: true }),
+            ..edited(1, &[])
+        };
+        let base = [("src/base1.ts", base)];
+        let ours = [
+            ("src/two.ts", edited(1, &[])),
+            ("src/one.ts", edited(1, &[(2, 1)])),
+        ];
+        let theirs = [("src/one.ts", edited(1, &[(0, 1)]))];
+        let mut sides = [&ours[..], &theirs[..]];
+        for way in ["theirs meets", "ours meets"] {
+            let case = meeting(&base, sides, "merge");
+            let report = check(&case, &Default::default()).unwrap_or_else(|e| panic!("{way}: {e}"));
+            if way == "theirs meets" {
+                assert_eq!(base2(&report), ("conflict", "line"), "{way}: {report:#?}");
+            }
+            sides.reverse();
+        }
+    }
+
+    /// As [`two_merged_files_at_a_shared_path`], with both first merges in
+    /// conflict: two files with markers meet, and the driver has named the
+    /// entities in them.
+    #[test]
+    fn two_conflicted_files_at_a_shared_path() {
+        let base = [
+            ("src/base0.ts", edited(0, &[])),
+            ("src/base1.ts", edited(1, &[])),
+        ];
+        let ours = [
+            ("src/base0.ts", edited(0, &[(0, 1)])),
+            ("src/one.ts", edited(1, &[(0, 2)])),
+        ];
+        let theirs = [
+            ("src/one.ts", edited(0, &[(0, 2), (2, 1)])),
+            ("src/base1.ts", edited(1, &[(0, 1)])),
+        ];
+        for style in ["merge", "diff3"] {
+            let mut sides = [&ours[..], &theirs[..]];
+            for way in ["one way", "the other way"] {
+                let case = meeting(&base, sides, style);
+                check(&case, &Default::default()).unwrap_or_else(|e| panic!("{style}, {way}: {e}"));
+                // The index holds what the two first merges gave.
+                let tmp = build(&case);
+                let dir = &tmp.0;
+                merge_feature(dir);
+                let mut opts = merge_options();
+                opts.line.marker_size += 1;
+                opts.line.style = conflict_style(dir);
+                for (stage, side) in [(2, 0), (3, 1)] {
+                    // The one file this side renamed.
+                    let (old, old_file) = base
+                        .iter()
+                        .find(|(p, _)| !case.sides[side].contains_key(*p))
+                        .unwrap();
+                    let at_tag = |s: usize| {
+                        let tree = &case.sides[s];
+                        tree[path_of(tree, &old_file.tag).unwrap()].render()
+                    };
+                    let versions = [old_file.render(), at_tag(0), at_tag(1)]
+                        .map(|v| String::from_utf8(v).unwrap());
+                    let mut links = Links::new(["base", "main", "feature"]);
+                    let versions = versions.each_ref().map(String::as_str);
+                    let (_, mine) = merge_text(dir, "main", old, versions, &opts, &mut links);
+                    let blob = format!(":{stage}:src/one.ts");
+                    let git = git_ok(dir, &["cat-file", "blob", &blob], b"");
+                    let git = String::from_utf8(git).unwrap();
+                    assert!(git.contains("<<<<<<<< ours (yonk: "), "{git}");
+                    assert_eq!(mine, git, "{style}, {way}, stage {stage}");
+                }
+                sides.reverse();
+            }
         }
     }
 
