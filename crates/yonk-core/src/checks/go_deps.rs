@@ -18,9 +18,10 @@
 //! path provides the package. Nothing is reported when that is not certain:
 //! another `require` or a `replace` covers the import, the main module holds
 //! it, a `go.work` or `vendor/` is around, a `go.mod` or Go file does not
-//! parse, or the `go` line is missing or below 1.17 (such a `go.mod` need not
-//! list the modules its dependencies bring in). Nor when the removing side
-//! still imports the module itself: that was broken before the merge.
+//! parse, a `go.mod` has an `ignore` directive, or the `go` line is missing or
+//! below 1.17 (such a `go.mod` need not list the modules its dependencies bring
+//! in). Nor when the removing side still imports the module itself: that was
+//! broken before the merge.
 //!
 //! Cost: only the `go.mod` files of the merge are read up front. Go files
 //! are looked at only once one lost a `require`, their trees only when they
@@ -72,7 +73,8 @@ impl GoMod {
         (block.is_none() && !out.module.is_empty()).then_some(out)
     }
 
-    /// Reads one directive; `None` if a known one is malformed.
+    /// Reads one directive; `None` if a known one is malformed, or for
+    /// `ignore`, which leaves directories out of the build.
     fn directive(&mut self, verb: &str, args: &[&str]) -> Option<()> {
         match (verb, args) {
             ("module", [path]) if self.module.is_empty() => self.module = (*path).to_string(),
@@ -84,7 +86,7 @@ impl GoMod {
             | ("replace", [path, "=>", _, _] | [path, _, "=>", _, _]) => {
                 self.replaces.insert((*path).to_string());
             }
-            ("module" | "go" | "require" | "replace", _) => return None,
+            ("module" | "go" | "require" | "replace" | "ignore", _) => return None,
             _ => {}
         }
         Some(())

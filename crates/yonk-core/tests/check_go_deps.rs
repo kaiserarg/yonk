@@ -520,6 +520,18 @@ fn quiet_for_files_outside_the_modules_build() {
 }
 
 #[test]
+fn quiet_with_an_ignore_directive() {
+    let with_line = |line: &str| example_mod("go 1.22\n", &format!("go 1.22\n\n{line}"));
+    for ignore in ["ignore ./a\n", "ignore (\n\t./a\n\t./b\n)\n"] {
+        assert_quiet_early(ignore, &with_line(ignore));
+    }
+    // Other directives do not silence the check.
+    for other in ["toolchain go1.22.1\n", "exclude github.com/x/y v0.9.0\n"] {
+        assert_found(other, &with_line(other), "a/b.go", ERRORS, ERRORS);
+    }
+}
+
+#[test]
 fn reads_nothing_without_a_removed_require() {
     let bumped = MOD.replace("v0.9.1", "v0.9.2");
     let mut files = example();
@@ -538,6 +550,8 @@ fn odd_go_mod_texts_do_not_panic() {
         "\r\n",
         "require (",
         "require",
+        "ignore",
+        "ignore (",
         "replace =>",
         "replace a =>",
         "\"",
