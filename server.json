@@ -8,13 +8,13 @@
     "source": "github"
   },
   "websiteUrl": "https://github.com/kaiserarg/yonk",
-  "version": "0.0.1",
+  "version": "0.0.1-rc.1",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "yonk-cli",
-      "version": "0.0.1",
+      "version": "0.0.1-rc.1",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
