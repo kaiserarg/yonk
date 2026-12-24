@@ -245,7 +245,7 @@ fn new_head_stays_queued_when_its_old_head_lands() {
     let new = r.commit(&old, &[("one.txt", Some("new"))]);
     r.enqueue(1, &old);
     let out = r.step_while(|| r.enqueue(1, &new));
-    assert_printed(&out, &["landed #1"]);
+    assert_printed(&out, &["landed #1", "stopped after 1 step; 1 still queued: #1"]);
     assert_eq!(r.main_files(), ["one.txt=old"]);
     assert!(r.on_main(&old) && !r.on_main(&new));
     assert_eq!(r.queued(), [(1, new.clone())]);
@@ -268,7 +268,7 @@ fn new_head_stays_queued_when_its_old_head_fails() {
     r.enqueue(1, &old);
     let out = r.step_while(|| r.enqueue(1, &new));
     // The line is about the old head; the PR is not out of the queue.
-    assert_printed(&out, &[FAILED_1]);
+    assert_printed(&out, &[FAILED_1, "stopped after 1 step; 1 still queued: #1"]);
     assert_eq!(r.main_files(), NONE);
     assert_eq!(r.queued(), [(1, new.clone())]);
     assert_eq!(r.log(), NONE);
@@ -289,7 +289,7 @@ fn new_head_stays_queued_when_a_batch_with_its_old_head_lands() {
     r.enqueue(1, &one);
     r.enqueue(2, &old);
     let out = r.step_while(|| r.enqueue(2, &new));
-    assert_printed(&out, &["landed #1 #2"]);
+    assert_printed(&out, &["landed #1 #2", "stopped after 1 step; 1 still queued: #2"]);
     assert_eq!(r.main_files(), ["one.txt=1", "two.txt=old"]);
     assert!(!r.on_main(&new));
     assert_eq!(r.queued(), [(2, new)]);
@@ -312,7 +312,7 @@ fn new_head_is_tested_after_a_batch_with_its_old_head_fails() {
     r.enqueue(2, &old);
     let out = r.step_while(|| r.enqueue(2, &new));
     let split = "batch failed (tests failed (exit status: 1)); bisecting [1] | [2]";
-    assert_printed(&out, &[split]);
+    assert_printed(&out, &[split, "stopped after 1 step; 2 still queued: #1 #2"]);
     assert_eq!(r.main_files(), NONE);
     assert_eq!(r.queued(), [(1, one), (2, new.clone())]);
     assert_eq!(r.status()["splits"], json!([[1], [2]]));
@@ -333,7 +333,7 @@ fn pr_dequeued_while_its_tests_pass_still_lands() {
     r.enqueue(1, &one);
     let out = r.step_while(|| r.dequeue(1));
     // Today a dequeue doesn't stop a run that has started.
-    assert_printed(&out, &["landed #1"]);
+    assert_printed(&out, &["landed #1", "queue empty"]);
     assert_eq!(r.main_files(), ["one.txt=1"]);
     assert_eq!(r.queued(), []);
     assert_eq!(r.log(), ["landed [1]"]);
@@ -346,7 +346,7 @@ fn pr_dequeued_while_its_tests_fail_is_not_logged_as_ejected() {
     let one = r.commit("main", &[("BROKEN", Some("x"))]);
     r.enqueue(1, &one);
     let out = r.step_while(|| r.dequeue(1));
-    assert_printed(&out, &[FAILED_1]);
+    assert_printed(&out, &[FAILED_1, "queue empty"]);
     assert_eq!(r.main_files(), NONE);
     assert_eq!(r.queued(), []);
     assert_eq!(r.log(), NONE);
@@ -362,7 +362,7 @@ fn pr_dequeued_from_a_failing_batch_is_not_tested_again() {
     r.enqueue(2, &two);
     let out = r.step_while(|| r.dequeue(2));
     let split = "batch failed (tests failed (exit status: 1)); bisecting [1] | [2]";
-    assert_printed(&out, &[split]);
+    assert_printed(&out, &[split, "stopped after 1 step; 1 still queued: #1"]);
     assert_eq!(r.main_files(), NONE);
     assert_eq!(r.queued(), [(1, one)]);
     assert_eq!(r.status()["splits"], json!([[1]]));
@@ -460,7 +460,7 @@ fn stacked_pr_is_tested_itself_when_the_pr_below_is_dequeued_mid_run() {
         &[("two.txt", Some("2")), ("BROKEN", None)],
     );
     let out = r.step_while(|| r.dequeue(1));
-    assert_printed(&out, &[FAILED_1]);
+    assert_printed(&out, &[FAILED_1, "stopped after 1 step; 1 still queued: #2"]);
     assert_eq!(r.main_files(), NONE);
     assert_eq!(r.queued(), [(2, two)]);
     assert_eq!(r.log(), NONE);

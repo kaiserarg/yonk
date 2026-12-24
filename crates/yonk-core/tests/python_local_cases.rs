@@ -124,6 +124,10 @@ fn every_spelling_of_a_case_is_that_case() {
         ("case -1: return 10", "case -1: return 90"),
         ("case (1, 2): return 10", "case [1, 2]: return 90"),
         ("case P(a): return 10", "case P(b): return 90"),
+        ("case P(1,): return 10", "case P(1): return 90"),
+        ("case P(1): return 10", "case P(1,): return 90"),
+        ("case {'a': 1,}: return 10", "case {'a': 1}: return 90"),
+        ("case {'a': 1}: return 10", "case {'a': 1,}: return 90"),
         ("case 'n' if y: return 10", "case 'n' if y: return 90"),
         ("case 'n' if (y): return 10", "case 'n' if y: return 90"),
     ] {
@@ -160,6 +164,9 @@ fn different_cases_merge_clean() {
             ("case 1: return 10", "case '1': return 90"),
             ("case 'n' if y: return 10", "case 'n': return 90"),
             ("case 'n' if y: return 10", "case 'n' if z: return 90"),
+            ("case P(1,): return 10", "case P(2): return 90"),
+            ("case P((1,)): return 10", "case P(1,): return 90"),
+            ("case {'a': 1,}: return 10", "case {'b': 1}: return 90"),
         ] {
             let ours = fill(shell, first, "");
             let theirs = fill(shell, "", last);
@@ -207,6 +214,13 @@ fn a_case_that_an_input_repeats_is_left_alone() {
         BOTH,
         [&twice, &other(&twice), &edit(&twice)],
         &other(&edit(&twice)),
+    );
+    let commas = fill(FUNCTION, "case P(1,): return 10", "case P(1): return 90");
+    assert_clean(
+        "base repeats it with another comma",
+        BOTH,
+        [&commas, &other(&commas), &edit(&commas)],
+        &other(&edit(&commas)),
     );
     assert_clean(
         "one side repeats it",

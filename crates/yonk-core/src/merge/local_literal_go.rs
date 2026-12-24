@@ -1,8 +1,11 @@
-//! Go composite literals for [`local_literal`](super) (bead yonk-7c8so): Go
-//! refuses to compile a constant map key, an index or a field name that is
-//! there twice.
+//! Go composite literals (bead yonk-7c8so) and struct types (bead yonk-6l8tz)
+//! for [`local_literal`](super): Go refuses to compile a constant map key, an
+//! index or a field name that is there twice.
 //!
-//! A unit can't show everything, so:
+//! In a struct type an embedded field is named after its type, so `a.Reader`
+//! and `b.Reader` are one name, and `_` may be there many times.
+//!
+//! A unit can't show everything, so in a literal:
 //! - Constants are compared as written: `1` and `0x1`, or `"n"` and `"\x6e"`,
 //!   count as different keys.
 //! - A name counts only as a struct field. In a literal whose type is written
@@ -12,6 +15,7 @@
 //!   variable `k` added by both sides conflicts, though it might compile.
 
 use super::{Entry, Key, Role, Rules};
+use crate::checks::fields::go_struct_members;
 use crate::parse::named_children;
 use std::collections::HashSet;
 use tree_sitter::Node;
@@ -22,6 +26,8 @@ pub(super) const RULES: Rules = Rules {
         ("", ""),
         // A spec of a `var (...)` group, such as `x T = T{...}`.
         ("var (\n", "\n)\n"),
+        // A field of a struct type, such as ``In struct{...} `json:"in"` ``.
+        ("type Y struct {\n", "\n}\n"),
     ],
     entries,
 };
@@ -30,8 +36,10 @@ pub(super) const RULES: Rules = Rules {
 const MAX_ELIDED: usize = 16;
 
 fn entries<'a>(node: Node, src: &'a str) -> Option<Vec<Entry<'a>>> {
-    if node.kind() != "literal_value" {
-        return None;
+    match node.kind() {
+        "literal_value" => {}
+        "field_declaration_list" => return Some(members(node, src)),
+        _ => return None,
     }
     let mut constants = Vec::new();
     let mut names = Vec::new();
@@ -52,6 +60,17 @@ fn entries<'a>(node: Node, src: &'a str) -> Option<Vec<Entry<'a>>> {
         constants.extend(names.into_iter().map(|name| ("field", name)));
     }
     Some(constants.into_iter().map(|k| (k, Role::Value)).collect())
+}
+
+/// The names a struct type declares. Their sort is not that of a literal's
+/// fields: a repeat in a literal explains none in a declaration.
+fn members<'a>(list: Node, src: &'a str) -> Vec<Entry<'a>> {
+    go_struct_members(list, src)
+        .into_iter()
+        .filter_map(|field| field.name)
+        .filter(|&name| name != "_")
+        .map(|name| (("member", name), Role::Value))
+        .collect()
 }
 
 fn code_children(node: Node) -> impl Iterator<Item = Node> {
@@ -285,6 +304,49 @@ mod tests {
             assert!(!refused(&text), "{text}");
         }
         assert!(refused("var x = M{n: 1, n: 9, \"a\": 2, \"a\": 3}\n"));
+    }
+
+    #[test]
+    fn struct_members() {
+        let cases = [
+            ("N int; N string", true),
+            ("N int; N int", true),
+            ("n int; B int; n string", true),
+            ("N, N int", true),
+            ("N, M int; N string", true),
+            ("N int `a:\"1\"`; N int `a:\"2\"`", true),
+            ("a.Reader; b.Reader", true),
+            ("Mutex int; sync.Mutex", true),
+            ("T; *T", true),
+            ("*p.T; T int", true),
+            ("T[int]; T[string]", true),
+            ("*p.T[int]; T int", true),
+            ("A int; In struct{ N int; N string }", true),
+            ("A int; In *[]struct{ N int; N string }", true),
+            // Different names.
+            ("N int; n int", false),
+            ("a.Reader; a.Writer", false),
+            ("N int; p.T[N]", false),
+            ("_ int; _ string", false),
+            ("_, _ int", false),
+            ("N int; In struct{ N int }", false),
+            ("A struct{ N int }; B struct{ N int }", false),
+            ("N func(N int); M func(N int)", false),
+            ("", false),
+        ];
+        for (fields, want) in cases {
+            for text in [
+                "func f() {\n\ttype T struct{ $ }\n}\n",
+                "func f(x struct{ $ }) {}\n",
+                "type T struct{ $ }\n",
+                "\tIn struct{ $ } `json:\"in\"`\n",
+                "}\n\n\tIn []struct{ $ } `json:\"in\"`\n",
+            ] {
+                let text = text.replace('$', fields);
+                assert_eq!(refused(&text), want, "{text}");
+            }
+        }
+        assert!(!refused("func f( { type T struct{ N int; N int } }\n"));
     }
 
     #[test]

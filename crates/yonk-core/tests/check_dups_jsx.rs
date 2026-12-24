@@ -308,18 +308,20 @@ fn check_merge_names_the_file() {
     }
 }
 
-/// The finding reports the merge; it doesn't turn it into a conflict.
+/// Git's merge is only reported; `yonk merge` conflicts instead of making the
+/// same mistake (bead yonk-6eepw).
 #[test]
-fn yonk_merge_stays_clean() {
+fn yonk_merge_conflicts() {
     for (path, lang) in [("x.tsx", Language::Tsx), ("x.jsx", Language::JavaScript)] {
         for [base, ours, theirs, _] in versions(lang, &BEAD) {
             let opts = MergeOptions::default();
             let out = merge_files(Path::new(path), &base, &ours, &theirs, &opts).unwrap();
-            let MergeOutcome::Clean(merged) = out else {
-                panic!("{path}: {}", out.text());
+            let MergeOutcome::Conflict { merged, .. } = out else {
+                panic!("{path} merges clean:\n{}", out.text());
             };
-            let found = duplicates(check(lang, &base, &ours, &theirs, &merged));
-            assert_eq!(found.len(), 1, "{path}: {found:?}\n{merged}");
+            for value in ["z={8}", "z={9}"] {
+                assert!(merged.contains(value), "{path} lost {value}:\n{merged}");
+            }
         }
     }
 }

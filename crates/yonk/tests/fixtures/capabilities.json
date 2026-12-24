@@ -442,6 +442,7 @@
         "--head <HEAD>",
         "--format <FORMAT>",
         "--repo <REPO>",
+        "--history <N>",
         "--fix",
         "--onto <REV>",
         "--from <REV>",
@@ -1061,6 +1062,7 @@
       },
       "flags": [
         "--pr <N>",
+        "--mine",
         "--json",
         "--repo <REPO>",
         "--remote <REMOTE>",

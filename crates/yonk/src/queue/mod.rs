@@ -24,6 +24,7 @@
 //!   Exit codes: 0 done, 2 error, 3 PRs are held because main is broken.
 //! - `yonk queue status` and `yonk queue dequeue --pr N`. `status --pr N` says
 //!   why the PR was ejected: the failing tests, the end of the log, the clash.
+//!   `status --mine` says what became of the PRs this agent queued ([`mine`]).
 //! - `yonk queue wait --pr N` ends when the PR has landed or was ejected.
 //!
 //! With `--remote origin` the queue ref, main and PR heads are fetched from
@@ -49,6 +50,7 @@ use yonk_core::queue::git::{self, Check, Git, GitBackend, QuickBackend};
 use yonk_core::queue::{state, Error};
 
 pub mod env;
+pub mod mine;
 pub mod wait;
 
 /// `yonk queue run` stopped with PRs held because main fails its own tests.
@@ -96,6 +98,14 @@ pub enum QueueCmd {
         /// some: don't print secrets in tests.
         #[arg(long, value_name = "N")]
         pr: Option<u64>,
+        /// Show what became of the PRs this agent queued from this clone:
+        /// landed and as which commit, sent back and why, or still queued. A PR
+        /// that left the queue is shown once, then forgotten (not with
+        /// `--dry-run`, `--budget` or `--cursor`). Prints nothing if there is
+        /// none. The agent is $YONK_AGENT_ID, else $YONK_AGENT, else the
+        /// worktree's `yonk.agent` setting, else the worktree path.
+        #[arg(long, conflicts_with = "pr")]
+        mine: bool,
         /// Print JSON.
         #[arg(long)]
         json: bool,
@@ -179,6 +189,10 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                     touches: touches.clone(),
                 })
             })?;
+            // The PR is queued: a note that can't be written is no failure.
+            if let Err(e) = mine::remember(&git, pr, &head, remote, &args.main) {
+                eprintln!("yonk: warning: `yonk queue status --mine` won't show #{pr}: {e:#}");
+            }
             println!("queued #{pr} at {} ({n} touches)", short(&head));
             Ok(ExitCode::SUCCESS)
         }
@@ -195,7 +209,10 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                 Ok(ExitCode::from(1))
             }
         }
-        QueueCmd::Status { pr, json } => {
+        QueueCmd::Status { pr, mine, json } => {
+            if mine {
+                return mine::run(&git, remote, json);
+            }
             let stored = state::load(&git, remote)?;
             // Only a note: never fail `status` over it.
             let broken = stored
@@ -294,6 +311,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                 None => why,
             };
             let mut watch = MainWatch::default();
+            let mut out_of_steps = true;
             for n in 0..steps {
                 let stored = state::load(&git, remote)?;
                 if n == 0 {
@@ -340,6 +358,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                             update(&git, remote, &why, |s| s.splits.clear())?;
                         }
                         if matches!(progress, Progress::Stopped(_)) {
+                            out_of_steps = false;
                             break;
                         }
                         continue;
@@ -351,7 +370,10 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                 let note = flaky.as_ref().map(|f| flaky_note(&f.reason));
                 println!("{}{}", describe_step(&step), note.unwrap_or_default());
                 let why = match (&step, &flaky) {
-                    (Step::Idle, _) => break,
+                    (Step::Idle, _) => {
+                        out_of_steps = false;
+                        break;
+                    }
                     (Step::MainMoved, _) => continue,
                     (Step::Landed { commit, .. }, Some(f)) => {
                         state::flaky_message(commit, &f.reason)
@@ -373,6 +395,17 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                 let (old, report) = (stored.commit.as_deref(), report.as_ref());
                 if state::save_step(&git, remote, old, &state, &why, &step, report).is_err() {
                     save_again(&git, remote, &why, &step, report)?;
+                }
+            }
+            if out_of_steps {
+                // Loaded again: a PR may have been queued during the last step.
+                // Only a note: the steps are done, so never fail the run over it.
+                match state::load(&git, remote) {
+                    Ok(stored) => println!("{}", describe_stop(steps, &stored.state.entries)),
+                    Err(e) => {
+                        let e = anyhow::Error::from(e);
+                        eprintln!("yonk: warning: can't tell which PRs are still queued: {e:#}");
+                    }
                 }
             }
             Ok(match watch.broken() {
@@ -638,4 +671,18 @@ fn describe_step(step: &Step) -> String {
         } => format!("batch failed ({reason}); bisecting {left:?} | {right:?}"),
         Step::MainMoved => "main moved before landing; rebuilding".into(),
     }
+}
+
+/// The last line of a run that used up its `steps` with `left` in the queue.
+fn describe_stop(steps: usize, left: &[Entry]) -> String {
+    if left.is_empty() {
+        return describe_step(&Step::Idle);
+    }
+    let s = if steps == 1 { "" } else { "s" };
+    let prs: Vec<String> = left.iter().map(|e| format!("#{}", e.pr)).collect();
+    format!(
+        "stopped after {steps} step{s}; {} still queued: {}",
+        prs.len(),
+        prs.join(" ")
+    )
 }

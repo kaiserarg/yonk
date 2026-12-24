@@ -1,6 +1,789 @@
 //! A Go use written for a field or variable that the other side turned into a
-//! method or function. Not built yet: it reports nothing.
+//! method or function: one side turns the field `Timeout` of `C` into
+//! `func (c C) Timeout() int`, or `var Root` into `func Root() string`, and
+//! the other adds `c.Timeout + 1` or `Root + "/b"`. Git merges this cleanly,
+//! but the result does not compile.
+//!
+//! # What counts
+//!
+//! In one package (a directory and a package name) of the merge's files, the
+//! field or variable must be declared in base and on the side that adds the
+//! use, the method or function on the other side and in the merge, and
+//! neither anywhere else. The side that made the change must have no such use
+//! left, or it was broken before the merge.
+//!
+//! A method or function is a value too, so only a use that no such value
+//! allows counts: an operand of an arithmetic, bitwise or comparison operator
+//! (`==` and `!=` only if the other operand is not `nil`), or the operand of
+//! an index or slice expression.
+//!
+//! - *Field to method*: `v.Timeout` counts if `v` is a parameter, receiver,
+//!   named result or local variable whose type `C` or `*C` is written where
+//!   it is declared, and `C` is a struct in every version.
+//! - *Variable to function*: `Root` counts unless the file gives the name to
+//!   something else where the use is.
+//!
+//! Missed on purpose: uses from other packages (`a.Root`), operands of
+//! unknown type (a call result, a package-level variable, the field in
+//! `a.b.Timeout`), `&&`, `||` and unary operators, assignments (`+=`, `++`),
+//! constants, names like a builtin's, and packages with build constraints or
+//! files that can't be read where they matter.
+//!
+//! # Cost
+//!
+//! A look at the names that changed Go files define. Trees are read only when
+//! one side seems to have converted a field or variable and the other side
+//! changed a file that has its name; then only those of the files in that
+//! directory that have the names involved, each distinct version once.
 
-use super::{FileAnalysis, Finding};
+use super::{
+    count, fields::go_struct_members, go_dir, mentions, node_field, strip_dup_suffix, walk,
+    FileAnalysis, Finding, FindingKind, GoUses, MergeSide, BASE, MERGED, OURS, THEIRS,
+};
+use crate::entity::EntityKind;
+use crate::Language;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
+use tree_sitter::Node;
 
-pub(super) fn run(_files: &[FileAnalysis], _opaque: &[&str], _out: &mut Vec<Finding>) {}
+/// `GOOS` and `GOARCH` values that constrain a file by its name
+/// (`x_linux.go`), from Go's `internal/syslist`.
+const PLATFORMS: &str = "aix android darwin dragonfly freebsd hurd illumos ios js linux nacl \
+    netbsd openbsd plan9 solaris wasip1 windows zos 386 amd64 amd64p32 arm armbe arm64 arm64be \
+    loong64 mips mipsle mips64 mips64le mips64p32 mips64p32le ppc ppc64 ppc64le riscv riscv64 \
+    s390 s390x sparc sparc64 wasm";
+
+/// Names that are never looked at: Go's special ones, and the predeclared
+/// ones, which still mean something without a declaration.
+const SKIPPED: &str = "_ init main any append bool byte cap clear close comparable complex \
+    complex128 complex64 copy delete error false float32 float64 imag int int16 int32 int64 int8 \
+    iota len make max min new nil panic print println real recover rune string true uint uint16 \
+    uint32 uint64 uint8 uintptr";
+
+/// A name whose definition `side` seems to have converted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Candidate<'a> {
+    name: &'a str,
+    side: MergeSide,
+    /// The type that had the field and has the method; `None` for a variable
+    /// that became a function.
+    ty: Option<&'a str>,
+}
+
+/// Run this check over the analyzed files (see [`super::run`]).
+pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    let mut dirs: BTreeMap<&str, Vec<&FileAnalysis>> = BTreeMap::new();
+    for f in files.iter().filter(|f| f.lang == Language::Go) {
+        if let Some(path) = f.path {
+            dirs.entry(go_dir(path)).or_default().push(f);
+        }
+    }
+    for (dir, files) in dirs {
+        let candidates = candidates(&files);
+        // A file that can't be read may declare anything.
+        if candidates.is_empty()
+            || skipped_dir(dir)
+            || !files.iter().all(|f| (0..4).all(|v| f.tree_ok(v)))
+        {
+            continue;
+        }
+        let names: BTreeSet<&str> = candidates
+            .iter()
+            .flat_map(|c| [Some(c.name), c.ty])
+            .flatten()
+            .collect();
+        let facts: Option<Vec<Versions>> = files.iter().map(|f| read(f, &names)).collect();
+        let Some(facts) = facts else { continue };
+        let package = Package {
+            files: &files,
+            facts: &facts,
+        };
+        for c in &candidates {
+            // `None` means something is unclear: report nothing.
+            let _ = package.judge(c, opaque, out);
+        }
+    }
+}
+
+/// The conversions in one directory, when the other side changed a file that
+/// has the name. Reads no tree.
+fn candidates<'f>(files: &[&'f FileAnalysis]) -> BTreeSet<Candidate<'f>> {
+    let mut found = BTreeSet::new();
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        let (x, y) = (side.version(), side.other().version());
+        let versions = [BASE, y, x, MERGED];
+        // Whether every version defines the name once, as anything.
+        let once = |name: &str| {
+            versions.iter().all(|&v| {
+                let all = files.iter().map(|f| count(&f.defs[v], name));
+                all.sum::<usize>() == 1
+            })
+        };
+        // How often the name is defined as a `kind`, in each version.
+        let totals = |kind: EntityKind, name: &str| {
+            versions.map(|v| {
+                let has = files.iter().filter(|f| count(&f.defs[v], name) > 0);
+                has.flat_map(|f| definitions(f, v))
+                    .filter(|d| *d == (kind, name))
+                    .count()
+            })
+        };
+        let came = |kind, name: &str| totals(kind, name) == [0, 0, 1, 1];
+        for f in files.iter().filter(|f| f.src[x] != f.src[BASE]) {
+            for (kind, full) in definitions(f, x) {
+                let c = match kind {
+                    EntityKind::Method => {
+                        let Some((ty, name)) = full.split_once('.') else {
+                            continue;
+                        };
+                        let had_field = |v: usize| files.iter().any(|f| type_has(f, v, ty, name));
+                        if !once(ty) || !had_field(BASE) || !had_field(y) || !came(kind, full) {
+                            continue;
+                        }
+                        let ty = Some(ty);
+                        Candidate { name, side, ty }
+                    }
+                    EntityKind::Function => {
+                        if !once(full)
+                            || !came(kind, full)
+                            || totals(EntityKind::Constant, full) != [1, 1, 0, 0]
+                        {
+                            continue;
+                        }
+                        Candidate {
+                            name: full,
+                            side,
+                            ty: None,
+                        }
+                    }
+                    _ => continue,
+                };
+                let used = files.iter().any(|f| {
+                    f.src[y] != f.src[BASE]
+                        && mentions(f.src[y], c.name)
+                        && mentions(f.src[MERGED], c.name)
+                });
+                if used && !SKIPPED.split(' ').any(|s| s == c.name) {
+                    found.insert(c);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Whether the text of the type `ty`, or of a member split from it, has
+/// `name` in version `v`.
+fn type_has(f: &FileAnalysis, v: usize, ty: &str, name: &str) -> bool {
+    count(&f.defs[v], ty) > 0
+        && f.entities[v].iter().any(|e| {
+            e.kind == EntityKind::Type
+                && strip_dup_suffix(&e.name)
+                    .strip_prefix(ty)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+                && f.src[v]
+                    .get(e.span.clone())
+                    .is_some_and(|text| mentions(text, name))
+        })
+}
+
+/// The definitions of version `v`, by kind and name.
+fn definitions<'f>(
+    f: &'f FileAnalysis<'_>,
+    v: usize,
+) -> impl Iterator<Item = (EntityKind, &'f str)> {
+    f.entities[v]
+        .iter()
+        .map(|e| (e.kind, strip_dup_suffix(&e.name)))
+}
+
+/// The Go files of a directory, and what their versions say.
+struct Package<'p, 'a> {
+    files: &'p [&'p FileAnalysis<'a>],
+    facts: &'p [Versions<'a>],
+}
+
+impl<'a> Package<'_, 'a> {
+    /// What version `v` of file `i` says, if it is in package `package`.
+    fn at(&self, i: usize, v: usize, package: &str) -> Option<&Facts<'a>> {
+        let facts = self.facts.get(i)?[v].as_deref()?;
+        (facts.package == package).then_some(facts)
+    }
+
+    /// The facts of the file that defines the entity in version `v`. `None`
+    /// if some builds leave it out.
+    fn defined(&self, v: usize, kind: EntityKind, name: &str) -> Option<&Facts<'a>> {
+        let i = self.files.iter().position(|f| {
+            count(&f.defs[v], name) > 0 && definitions(f, v).any(|d| d == (kind, name))
+        })?;
+        if constrained(self.files.get(i)?) {
+            return None;
+        }
+        self.facts.get(i)?[v].as_deref()
+    }
+
+    /// Report the uses that `c` breaks, once per file.
+    fn judge(&self, c: &Candidate, opaque: &[&str], out: &mut Vec<Finding>) -> Option<()> {
+        let (x, y) = (c.side.version(), c.side.other().version());
+        let name = c.name;
+        let package = match c.ty {
+            Some(ty) => self.field_to_method(ty, name, x, y)?,
+            None => self.var_to_func(name, x, y)?,
+        };
+        if opaque.iter().any(|t| in_package(t, package)) {
+            return None;
+        }
+        let uses = |f: &Facts<'a>| match c.ty {
+            Some(ty) => f.field_uses(name, ty),
+            None => f.var_uses(name),
+        };
+        for i in 0..self.files.len() {
+            // Broken before the merge.
+            if let Some(f) = self.at(i, x, package) {
+                if !uses(f)?.is_empty() {
+                    return None;
+                }
+            }
+        }
+        for (i, f) in self.files.iter().enumerate() {
+            let (Some(merged), Some(user)) = (self.at(i, MERGED, package), self.at(i, y, package))
+            else {
+                continue;
+            };
+            let base = match self.facts.get(i)?[BASE].as_deref() {
+                Some(base) => uses(base),
+                None => Some(Vec::new()),
+            };
+            let (Some(merged), Some(user), Some(base)) = (uses(merged), uses(user), base) else {
+                continue;
+            };
+            let times = |all: &[String], text: &String| all.iter().filter(|u| *u == text).count();
+            let added = merged
+                .iter()
+                .find(|text| times(&user, text) > times(&base, text));
+            let Some(text) = added.filter(|_| user.len() > base.len() && !constrained(f)) else {
+                continue;
+            };
+            let reported = out.iter().any(|o| {
+                o.kind != FindingKind::BothEdited && o.path.as_deref() == f.path && o.symbol == name
+            });
+            if reported {
+                continue;
+            }
+            let (old, new) = match c.ty {
+                Some(_) => ("field", "method"),
+                None => ("variable", "function"),
+            };
+            out.push(Finding {
+                path: f.path.map(str::to_string),
+                kind: FindingKind::ArityMismatch,
+                symbol: name.to_string(),
+                side: Some(c.side),
+                message: format!(
+                    "{} made the {old} `{name}` a {new}, but {} reads it without a call: `{text}`",
+                    c.side.name(),
+                    c.side.other().name(),
+                ),
+            });
+        }
+        Some(())
+    }
+
+    /// The package in which side `x` surely turned the field `name` of the
+    /// struct `ty` into a method.
+    fn field_to_method(&self, ty: &str, name: &str, x: usize, y: usize) -> Option<&'a str> {
+        let method = format!("{ty}.{name}");
+        let package = self.defined(x, EntityKind::Method, &method)?.package;
+        let merged = self.defined(MERGED, EntityKind::Method, &method)?;
+        let known = merged.package == package
+            && [(BASE, true), (y, true), (x, false), (MERGED, false)]
+                .into_iter()
+                .all(|(v, field)| self.has_field(ty, name, v, package) == Some(field));
+        known.then_some(package)
+    }
+
+    /// The package in which side `x` surely turned the variable `name` into a
+    /// function.
+    fn var_to_func(&self, name: &str, x: usize, y: usize) -> Option<&'a str> {
+        let package = self.defined(x, EntityKind::Function, name)?.package;
+        for v in [BASE, y] {
+            let facts = self.defined(v, EntityKind::Constant, name)?;
+            if facts.package != package || !facts.vars.contains(name) {
+                return None;
+            }
+        }
+        for v in [x, MERGED] {
+            let facts = self.defined(v, EntityKind::Function, name)?;
+            if facts.package != package || facts.generic.contains(name) {
+                return None;
+            }
+        }
+        let declared_again = (0..self.files.len())
+            .filter_map(|i| self.at(i, MERGED, package)?.uses.bindings.get(name))
+            .flatten()
+            .any(|b| b.range.start == 0);
+        (!declared_again).then_some(package)
+    }
+
+    /// Whether the struct `ty` has a field `name` in version `v`. `None`
+    /// unless the package declares `ty` once, for every build, as a struct.
+    fn has_field(&self, ty: &str, name: &str, v: usize, package: &str) -> Option<bool> {
+        let mut decls = self.files.iter().enumerate().flat_map(|(i, f)| {
+            let facts = self.at(i, v, package);
+            let decls = facts.and_then(|facts| facts.types.get(ty));
+            decls.into_iter().flatten().map(move |d| (f, d))
+        });
+        match (decls.next(), decls.next()) {
+            (Some((f, Some(fields))), None) if !constrained(f) => Some(fields.contains(&name)),
+            _ => None,
+        }
+    }
+}
+
+/// Whether a line of `text` starts with the clause `package <name>`.
+fn in_package(text: &str, name: &str) -> bool {
+    text.lines().any(|l| {
+        l.trim_start()
+            .strip_prefix("package")
+            .is_some_and(|rest| rest.starts_with([' ', '\t']) && mentions(rest, name))
+    })
+}
+
+/// Whether `./...` leaves the directory out, or it holds others' code.
+fn skipped_dir(dir: &str) -> bool {
+    dir.split('/')
+        .any(|d| matches!(d, "testdata" | "vendor") || d.starts_with(['_', '.']))
+}
+
+/// Whether some builds leave the file out, in any version: by a build
+/// constraint, or by its name (`x_linux.go`, `_x.go`).
+fn constrained(f: &FileAnalysis) -> bool {
+    let Some(path) = f.path else { return true };
+    let name = path.rsplit_once('/').map_or(path, |(_, n)| n);
+    let stem = name.strip_suffix(".go").unwrap_or(name);
+    let stem = stem.strip_suffix("_test").unwrap_or(stem);
+    name.starts_with(['_', '.'])
+        || stem
+            .rsplit_once('_')
+            .is_some_and(|(_, last)| PLATFORMS.split(' ').any(|p| p == last))
+        || f.src.iter().flat_map(|s| s.lines()).any(|l| {
+            l.trim_start()
+                .strip_prefix("//")
+                .is_some_and(|l| l.starts_with("go:build") || l.trim_start().starts_with("+build"))
+        })
+}
+
+// ----------------------------------------------------------------- Files
+
+/// The facts of a file's four versions; `None` for one whose text has none of
+/// the wanted names.
+type Versions<'a> = [Option<Rc<Facts<'a>>>; 4];
+
+/// `None` if a version can't be read. Equal versions are read once.
+fn read<'a>(f: &FileAnalysis<'a>, names: &BTreeSet<&str>) -> Option<Versions<'a>> {
+    let mut out: Versions = Default::default();
+    for v in [BASE, OURS, THEIRS, MERGED] {
+        let src = f.src[v];
+        out[v] = if let Some(same) = (0..v).find(|&w| f.src[w] == src) {
+            out[same].clone()
+        } else if names.iter().any(|n| mentions(src, n)) {
+            Some(Rc::new(Facts::read(f, v, names)?))
+        } else {
+            None
+        };
+    }
+    Some(out)
+}
+
+/// A use of `name`, or of `on.name` for a plain identifier `on`, where no
+/// method or function value can be.
+struct Use<'a> {
+    on: Option<&'a str>,
+    name: &'a str,
+    at: usize,
+    /// The expression around it: `c.Timeout + 1`.
+    text: &'a str,
+}
+
+/// What one version of a file says, apart from any tree.
+struct Facts<'a> {
+    package: &'a str,
+    /// What the file binds, and where.
+    uses: GoUses<'a>,
+    /// The type `T` of the bindings in `uses` that are written as a `T` or
+    /// `*T`, by name and start of the range.
+    typed: HashMap<(&'a str, usize), &'a str>,
+    /// The uses of the wanted names as a plain value.
+    values: Vec<Use<'a>>,
+    /// The package-level variables.
+    vars: HashSet<&'a str>,
+    /// The functions with type parameters.
+    generic: HashSet<&'a str>,
+    /// The package-level types: their field names, or `None` for one that is
+    /// no plain struct.
+    types: HashMap<&'a str, Vec<Option<Vec<&'a str>>>>,
+    type_identifiers: HashSet<&'a str>,
+    type_parameters: HashSet<&'a str>,
+    /// The type arguments of the methods' receivers, which bind names too:
+    /// `[K, V]` of `func (m *Map[K, V])`.
+    receiver_arguments: Vec<&'a str>,
+    dot_import: bool,
+}
+
+impl<'a> Facts<'a> {
+    /// `None` if the version can't be read.
+    fn read(f: &FileAnalysis<'a>, v: usize, names: &BTreeSet<&str>) -> Option<Self> {
+        let src = f.src[v];
+        let tree = f.tree(v)?;
+        let text = |n: Node| src.get(n.byte_range());
+        let root = children(tree.root_node());
+        let clause = root.iter().find(|n| n.kind() == "package_clause")?;
+        let mut facts = Self {
+            package: text(*children(*clause).first()?)?,
+            uses: GoUses::new(&tree, src, ""),
+            typed: HashMap::new(),
+            values: Vec::new(),
+            vars: HashSet::new(),
+            generic: HashSet::new(),
+            types: HashMap::new(),
+            type_identifiers: HashSet::new(),
+            type_parameters: HashSet::new(),
+            receiver_arguments: Vec::new(),
+            dot_import: false,
+        };
+        for decl in root {
+            match decl.kind() {
+                "type_declaration" => {
+                    for spec in children(decl) {
+                        if let Some(name) = node_field(spec, "name", src) {
+                            let all = facts.types.entry(name).or_default();
+                            all.push(field_names(spec, src));
+                        }
+                    }
+                }
+                "var_declaration" => {
+                    let specs = children(decl).into_iter().flat_map(|n| match n.kind() {
+                        "var_spec_list" => children(n),
+                        _ => vec![n],
+                    });
+                    for spec in specs {
+                        let mut c = spec.walk();
+                        let names = spec.children_by_field_name("name", &mut c);
+                        facts.vars.extend(names.filter_map(text));
+                    }
+                }
+                "function_declaration" if decl.child_by_field_name("type_parameters").is_some() => {
+                    facts.generic.extend(node_field(decl, "name", src));
+                }
+                _ => {}
+            }
+        }
+        walk(&tree, |node| match node.kind() {
+            "binary_expression" | "index_expression" | "slice_expression" => {
+                let uses = value_operands(node, src)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|operand| value_use(operand, node, src));
+                facts.values.extend(uses.filter(|u| names.contains(u.name)));
+            }
+            "function_declaration" | "method_declaration" | "func_literal" => {
+                let receiver = node.child_by_field_name("receiver");
+                if let Some((_, args)) = receiver.and_then(text).and_then(|t| t.split_once('[')) {
+                    facts.receiver_arguments.push(args);
+                }
+                let Some(body) = node.child_by_field_name("body") else {
+                    return;
+                };
+                for list in ["receiver", "parameters", "result"] {
+                    let list = node.child_by_field_name(list);
+                    for p in list.map(children).unwrap_or_default() {
+                        if p.kind() == "parameter_declaration" {
+                            facts.type_names(p, body.start_byte(), src);
+                        }
+                    }
+                }
+            }
+            "var_spec" => facts.type_names(node, node.end_byte(), src),
+            "short_var_declaration" => {
+                if let Some((name, ty)) = typed_value(node, src) {
+                    facts.typed.insert((name, node.end_byte()), ty);
+                }
+            }
+            "type_identifier" => facts.type_identifiers.extend(text(node)),
+            "type_parameter_declaration" => {
+                let mut c = node.walk();
+                let names = node.children_by_field_name("name", &mut c);
+                facts.type_parameters.extend(names.filter_map(text));
+            }
+            "import_spec" => {
+                let name = node.child_by_field_name("name");
+                facts.dot_import |= name.is_some_and(|n| n.kind() == "dot");
+            }
+            _ => {}
+        });
+        Some(facts)
+    }
+
+    /// Note the written type of the names of a parameter or `var` spec, bound
+    /// from `start`.
+    fn type_names(&mut self, node: Node, start: usize, src: &'a str) {
+        let Some(ty) = node
+            .child_by_field_name("type")
+            .and_then(|t| type_name(t, src))
+        else {
+            return;
+        };
+        let mut c = node.walk();
+        for name in node.children_by_field_name("name", &mut c) {
+            if let Some(name) = src.get(name.byte_range()) {
+                self.typed.insert((name, start), ty);
+            }
+        }
+    }
+
+    /// The uses of the package's variable `name`. `None` if the file may give
+    /// the name to something else.
+    fn var_uses(&self, name: &str) -> Option<Vec<String>> {
+        if self.dot_import
+            || self.uses.imports.contains_key(name)
+            || self.type_identifiers.contains(name)
+            || self.binds_type(name)
+        {
+            return None;
+        }
+        // The variable itself is bound from 0.
+        let bound = self.uses.bindings.get(name).map_or(&[][..], Vec::as_slice);
+        let local = |at: usize| {
+            bound
+                .iter()
+                .any(|b| b.range.start != 0 && b.range.contains(&at))
+        };
+        Some(self.texts(|u| u.on.is_none() && u.name == name && !local(u.at)))
+    }
+
+    /// The uses of the field `name` of variables of the package's type `ty`.
+    /// `None` if the file gives `ty` to something else.
+    fn field_uses(&self, name: &str, ty: &str) -> Option<Vec<String>> {
+        let bound = self.uses.bindings.get(ty);
+        if bound.is_some_and(|all| all.iter().any(|b| b.range.start != 0))
+            || self.uses.imports.contains_key(ty)
+            || self.binds_type(ty)
+        {
+            return None;
+        }
+        Some(self.texts(|u| u.name == name && self.type_of(u) == Some(ty)))
+    }
+
+    /// Whether a type parameter of the file has the name.
+    fn binds_type(&self, name: &str) -> bool {
+        let mut arguments = self.receiver_arguments.iter();
+        self.type_parameters.contains(name) || arguments.any(|args| mentions(args, name))
+    }
+
+    /// The type of the variable that `u` reads a field of, if it is written.
+    fn type_of(&self, u: &Use<'a>) -> Option<&'a str> {
+        let on = u.on?;
+        let start = self
+            .uses
+            .bindings
+            .get(on)?
+            .iter()
+            .filter(|b| b.range.contains(&u.at))
+            .map(|b| b.range.start)
+            .max()?;
+        self.typed.get(&(on, start)).copied()
+    }
+
+    /// The texts of the uses that `keep` picks, each on one line.
+    fn texts(&self, keep: impl Fn(&Use<'a>) -> bool) -> Vec<String> {
+        self.values
+            .iter()
+            .filter(|u| keep(u))
+            .map(|u| u.text.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect()
+    }
+}
+
+/// The operands of a binary, index or slice expression that can't be a method
+/// or function value, without parentheses.
+fn value_operands<'t>(node: Node<'t>, src: &str) -> [Option<Node<'t>>; 2] {
+    let operand = |field: &str| node.child_by_field_name(field).and_then(unwrapped);
+    if node.kind() != "binary_expression" {
+        return [operand("operand"), None];
+    }
+    let sides = [operand("left"), operand("right")];
+    let is_nil = |n: &Option<Node>| n.is_some_and(|n| src.get(n.byte_range()) == Some("nil"));
+    match node_field(node, "operator", src) {
+        Some(
+            "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "&^" | "<<" | ">>" | "<" | "<=" | ">"
+            | ">=",
+        ) => sides,
+        // A function can be compared to `nil`.
+        Some("==" | "!=") if !sides.iter().any(is_nil) => sides,
+        _ => [None, None],
+    }
+}
+
+/// The expression inside any parentheses.
+fn unwrapped(mut node: Node) -> Option<Node> {
+    while node.kind() == "parenthesized_expression" {
+        node = *children(node).first()?;
+    }
+    Some(node)
+}
+
+/// The use that `operand` of the expression `around` is, if it is a plain
+/// name or a member of one.
+fn value_use<'a>(operand: Node, around: Node, src: &'a str) -> Option<Use<'a>> {
+    let (on, name) = match operand.kind() {
+        "identifier" => (None, src.get(operand.byte_range())?),
+        "selector_expression" => {
+            let on = operand.child_by_field_name("operand")?;
+            if on.kind() != "identifier" {
+                return None;
+            }
+            let name = node_field(operand, "field", src)?;
+            (Some(src.get(on.byte_range())?), name)
+        }
+        _ => return None,
+    };
+    Some(Use {
+        on,
+        name,
+        at: operand.start_byte(),
+        text: src.get(around.byte_range())?,
+    })
+}
+
+/// `T` for the type `T` or `*T`, where `T` is a plain name.
+fn type_name<'a>(ty: Node, src: &'a str) -> Option<&'a str> {
+    let ty = match ty.kind() {
+        "pointer_type" => *children(ty).first()?,
+        _ => ty,
+    };
+    (ty.kind() == "type_identifier")
+        .then(|| src.get(ty.byte_range()))
+        .flatten()
+}
+
+/// The name and type `T` of `v := T{..}`, `v := &T{..}` or `v := new(T)`.
+fn typed_value<'a>(node: Node, src: &'a str) -> Option<(&'a str, &'a str)> {
+    let only = |field: &str| match children(node.child_by_field_name(field)?).as_slice() {
+        [one] => Some(*one),
+        _ => None,
+    };
+    let (name, mut value) = (only("left")?, only("right")?);
+    if value.kind() == "call_expression" {
+        if node_field(value, "function", src) != Some("new") {
+            return None;
+        }
+        let args = children(value.child_by_field_name("arguments")?);
+        let ty = args.first().filter(|t| t.kind() == "type_identifier")?;
+        return Some((src.get(name.byte_range())?, src.get(ty.byte_range())?));
+    }
+    if value.kind() == "unary_expression" && node_field(value, "operator", src) == Some("&") {
+        value = value.child_by_field_name("operand")?;
+    }
+    if value.kind() != "composite_literal" {
+        return None;
+    }
+    let ty = value.child_by_field_name("type")?;
+    (ty.kind() == "type_identifier")
+        .then(|| Some((src.get(name.byte_range())?, src.get(ty.byte_range())?)))
+        .flatten()
+}
+
+/// The field names of a struct type, including embedded fields. A promoted
+/// member can't be mistaken for one of these: the struct's own field or method
+/// hides it. `None` for an alias, a generic type and anything that is no
+/// struct.
+fn field_names<'a>(spec: Node, src: &'a str) -> Option<Vec<&'a str>> {
+    if spec.kind() != "type_spec" || spec.child_by_field_name("type_parameters").is_some() {
+        return None;
+    }
+    let ty = spec.child_by_field_name("type")?;
+    if ty.kind() != "struct_type" {
+        return None;
+    }
+    children(ty)
+        .into_iter()
+        .flat_map(|list| go_struct_members(list, src))
+        .map(|f| f.name)
+        .collect()
+}
+
+/// The named children, without comments.
+fn children(node: Node) -> Vec<Node> {
+    let mut c = node.walk();
+    node.named_children(&mut c)
+        .filter(|n| n.kind() != "comment")
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{analyze_file, reparsed, FileVersions};
+    use super::*;
+
+    /// The findings, and whether a dropped tree was parsed again.
+    fn cost(files: &[[&str; 4]]) -> (usize, bool) {
+        let files: Vec<FileAnalysis> = files
+            .iter()
+            .zip(["a/a.go", "a/b.go"])
+            .map(|(&[base, ours, theirs, merged], path)| {
+                let f = FileVersions {
+                    path,
+                    base,
+                    ours,
+                    theirs,
+                    merged,
+                };
+                analyze_file(&f, false).unwrap()
+            })
+            .collect();
+        let mut out = Vec::new();
+        let peak = reparsed::peak_of(|| run(&files, &[], &mut out));
+        (out.len(), peak > 0)
+    }
+
+    #[test]
+    fn trees_are_read_only_after_a_conversion() {
+        const FIELD: &str = "package a\n\ntype C struct{ Timeout int }\n";
+        const METHOD: &str =
+            "package a\n\ntype C struct{ t int }\n\nfunc (c C) Timeout() int { return c.t }\n";
+        const OTHER_METHOD: &str =
+            "package a\n\ntype C struct{ Timeout int }\n\nfunc (c C) Wait() int { return 1 }\n";
+        const FIELD_USE: &str = "package a\n\nfunc use(c C) int { return c.Timeout + 1 }\n";
+        const VAR: &str = "package a\n\nvar Root = \"x\"\n";
+        const EDITED: &str = "package a\n\nvar Root = \"y\"\n";
+        const FUNC: &str = "package a\n\nfunc Root() string { return \"x\" }\n";
+        const GONE: &str = "package a\n";
+        const VAR_USE: &str = "package a\n\nfunc use() string { return Root + \"/b\" }\n";
+        const NO_USE: &str = "package a\n\nfunc use() int { return 1 }\n";
+        let ours = |base, ours| [base, ours, base, ours];
+        let added = |text| ["", "", text, text];
+        for (name, files, want) in [
+            ("field", [ours(FIELD, METHOD), added(FIELD_USE)], (1, true)),
+            ("variable", [ours(VAR, FUNC), added(VAR_USE)], (1, true)),
+            ("an edit", [ours(VAR, EDITED), added(VAR_USE)], (0, false)),
+            (
+                "an unrelated method",
+                [ours(FIELD, OTHER_METHOD), added(FIELD_USE)],
+                (0, false),
+            ),
+            ("deleted", [ours(VAR, GONE), added(VAR_USE)], (0, false)),
+            (
+                "field without a use",
+                [ours(FIELD, METHOD), added(NO_USE)],
+                (0, false),
+            ),
+            (
+                "variable without a use",
+                [ours(VAR, FUNC), added(NO_USE)],
+                (0, false),
+            ),
+        ] {
+            assert_eq!(cost(&files), want, "{name}");
+        }
+    }
+}

@@ -664,6 +664,9 @@ Options:
   -C, --repo <REPO>
           PR mode: the repository to check (default: the current directory)
 
+      --history <N>
+          Replay the last N merged changes of `HEAD` and list the ones with a break, and how many were checked, skipped or failed to run. A squashed change needs its pull request's head (`refs/pull/N/head`) in the clone
+
       --fix
           Rewrite the working tree's broken callers with the refactors the other side recorded (`Yonk-Refactor:` trailers), then check again. For a merge (in progress or at HEAD), a rebase or cherry-pick (`--onto`), or a forge merge pulled in. A file whose rewrite is refused is left as is
 
@@ -1468,6 +1471,7 @@ Usage: yonk queue status [OPTIONS]
 Options:
       --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
       --pr <N>                     Show only this PR, and why it failed if it was ejected: the stage, the failing tests, the end of the log and what it clashed with. The queue keeps this for the last 50 ejected PRs in `refs/yonk/queue`, where anyone who can read the repository can read it. What looks like a secret is removed from the log first, but that can miss some: don't print secrets in tests
+      --mine                       Show what became of the PRs this agent queued from this clone: landed and as which commit, sent back and why, or still queued. A PR that left the queue is shown once, then forgotten (not with `--dry-run`, `--budget` or `--cursor`). Prints nothing if there is none. The agent is $YONK_AGENT_ID, else $YONK_AGENT, else the worktree's `yonk.agent` setting, else the worktree path
       --json                       Print JSON
   -C, --repo <REPO>                The repository (default: the current directory)
       --remote <REMOTE>            Fetch and push the queue, main and PR heads through this remote (default: work on local refs only)
