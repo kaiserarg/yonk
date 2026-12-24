@@ -3729,7 +3729,12 @@ fn merge_units(
     // The scopes whose members may come next, innermost last: the class
     // (or other container) of the last named unit, and, for a Rust method
     // split into its match's arms, that method (`C.f` for arm `C.f.E::A`).
+    // A container only theirs renamed is open under ours' name until a member
+    // one side added settles which name's additions belong in it: never both,
+    // as the matcher may have paired two unrelated containers.
     let mut open: Vec<&str> = Vec::new();
+    // That container's names (ours', theirs') while it is unsettled.
+    let mut renamed_open: Option<(&str, &str)> = None;
     // The top-level units the merge deleted so far, by name.
     let mut deleted: Vec<&str> = Vec::new();
     // The last member emitted: a member scoped to it opens it.
@@ -3784,6 +3789,7 @@ fn merge_units(
             };
             if let Some(mut name) = enclosing {
                 open.clear();
+                renamed_open = None;
                 // Dots in labels need not delimit scopes. Only restore
                 // ancestors backed by actual headers in the base.
                 for header in base.get(..c.base?)?.iter().rev() {
@@ -4035,7 +4041,14 @@ fn merge_units(
             let (emitted, rest) = split_blank_prefix(piece);
             let closer = rest.trim_start().starts_with(['}', ')', ']']);
             if !closer {
-                let first = opens_scope(prev_out, &c.name, c.kind, nested);
+                // Theirs' first member of a container only theirs renamed.
+                let opens_renamed = renamed_open.is_some_and(|(old, new)| {
+                    unit_scope(&c.name, c.kind, nested) == new
+                        && prev_out.is_some_and(|(p, kind)| {
+                            kind != EntityKind::Interstitial && family(p) == old
+                        })
+                });
+                let first = opens_renamed || opens_scope(prev_out, &c.name, c.kind, nested);
                 let versions = [
                     (src.ours, ours, c.ours.index),
                     (src.theirs, theirs, c.theirs.index),
@@ -4132,10 +4145,26 @@ fn merge_units(
                 kind if is_container(kind) => {
                     open.clear();
                     open.push(family(&c.name));
+                    let theirs_only = matches!(c.theirs.change, Change::Renamed { .. })
+                        && c.ours.index.is_some()
+                        && !matches!(c.ours.change, Change::Renamed { .. });
+                    renamed_open = theirs_add
+                        .filter(|_| theirs_only)
+                        .map(|e| (family(&c.name), family(&e.name)));
                     last_member = None;
                 }
                 EntityKind::Method => {
                     let s = scope(c, nested);
+                    if let Some((old, new)) = renamed_open.filter(|&(old, _)| open == [old]) {
+                        match (b, o, t) {
+                            (None, None, Some(_)) if s == new => {
+                                open[0] = new;
+                                renamed_open = None;
+                            }
+                            (None, Some(_), None) if s == old => renamed_open = None,
+                            _ => {}
+                        }
+                    }
                     if last_member == Some(s) {
                         // The first member of a member (an arm of `C.f`).
                         open.push(s);
