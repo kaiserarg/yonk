@@ -246,6 +246,170 @@ fn a_lost_member_is_reported() {
     }
 }
 
+/// `before` replaced by `after` in `p/use.go`, which also has `T`, while
+/// `def` is deleted from `p/def.go`.
+#[track_caller]
+fn assert_replaced(def: &str, before: &str, after: &str, reported: bool) {
+    let with = format!("package p\n\n{def}\n");
+    let base = format!("{USE}{T}{before}\n");
+    let adding = format!("{USE}{T}{after}\n");
+    let files = [
+        ("p/def.go", with.as_str(), "package p\n", with.as_str()),
+        ("p/use.go", &base, &base, &adding),
+    ];
+    let paths: &[&str] = if reported { &["p/use.go"] } else { &[] };
+    assert_broken(&files, "Slug", paths);
+    if reported {
+        for side in [MergeSide::Ours, MergeSide::Theirs] {
+            let found = findings(&files, side);
+            assert!(found[0].message.contains("added 1 use of it"), "{found:?}");
+        }
+    }
+}
+
+/// An unproven use that is gone doesn't make up for a new use, even if what
+/// replaced it is proven to be of something else.
+#[test]
+fn a_lost_use_does_not_hide_a_new_one() {
+    for (def, before, after) in [
+        // A key, a selector, a local.
+        (
+            FUNC,
+            "func g() any { return U{Slug: 1} }",
+            "func g() any { return T{Slug: Slug()} }",
+        ),
+        (
+            FUNC,
+            "func g() int { return v.Slug }",
+            "func g(t T) int { return t.Slug + Slug() }",
+        ),
+        (
+            FUNC,
+            "func g() int { Slug := h(); return Slug }",
+            "func g(t T) int { x := Slug(); return x + t.Slug + t.Slug }",
+        ),
+        // A declared name and an assigned one, a local and the definition.
+        (
+            "var Slug int",
+            "func g() { for Slug := range x { h() } }",
+            "func g(t T) { for Slug = range x { h(t.Slug) } }",
+        ),
+        (
+            CONST,
+            "func g(Slug int) { h(Slug) }",
+            "func g(t T) { h(Slug); h(t.Slug, t.Slug) }",
+        ),
+        // Type parameters, of a function and of a receiver.
+        (
+            TYPE,
+            "func g[Slug any](a Slug) {}",
+            "func g(t T, a Slug) { h(t.Slug, t.Slug) }",
+        ),
+        (
+            TYPE,
+            "func (r R[Slug]) g(a Slug) {}",
+            "func (r R[X]) g(t T, a Slug) { h(t.Slug, t.Slug) }",
+        ),
+        // The literal of another type, and another place of the same one.
+        (
+            CONST,
+            "var k = []U{{Slug: 1}}",
+            "var k = []M{{Slug: T{Slug: 1}}}",
+        ),
+        (
+            CONST,
+            "var k = map[U]M{{Slug: 1}: {}}",
+            "var k = map[U]M{{}: {Slug: T{Slug: 1}}}",
+        ),
+    ] {
+        assert_replaced(def, before, after, true);
+    }
+}
+
+#[test]
+fn a_lost_use_of_another_package_does_not_hide_a_new_one() {
+    let with = format!("package p\n\n{TYPE}\n");
+    let head = "package r\n\nimport (\n\t\"example.com/m/p\"\n\t\"example.com/m/q\"\n)\n\nvar o, e = p.Other, q.Other\n\n";
+    let base = format!("{head}{T}var a q.Slug\n");
+    let adding = format!("{head}{T}var a p.Slug\n\nvar t = T{{Slug: 1}}\n");
+    let files = [
+        ("p/def.go", with.as_str(), "package p\n", with.as_str()),
+        ("r/use.go", &base, &base, &adding),
+    ];
+    assert_broken(&files, "Slug", &["r/use.go"]);
+}
+
+/// Unproven uses that stay are no new ones.
+#[test]
+fn kept_unproven_uses_are_not_reported() {
+    let kept = "var a = U{Slug: 1}\n\nvar b = v.Slug\n\nvar c = []T{{Slug: 1}}\n\nfunc g(Slug int) { Slug := Slug; h(Slug) }";
+    let after = format!("{kept}\n\nvar t = T{{Slug: 1}}");
+    for def in [FUNC, CONST, TYPE] {
+        assert_replaced(def, kept, &after, false);
+    }
+}
+
+/// The deleting side changes `p/types.go` from `before` to `after`, the other
+/// adds `code`, whose selector `Slug` may have needed what is gone.
+#[track_caller]
+fn check_types(before: &str, after: &str, code: &str, reported: bool) {
+    let with = format!("package p\n\n{FUNC}\n");
+    let before = format!("package p\n\n{before}\n");
+    let after = format!("package p\n\n{after}\n");
+    let adding = format!("{USE}{code}\n");
+    let files = [
+        ("p/def.go", with.as_str(), "package p\n", with.as_str()),
+        ("p/types.go", &before, &after, &before),
+        ("p/use.go", USE, USE, &adding),
+    ];
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        let found = findings(&files, side);
+        let has = found
+            .iter()
+            .any(|f| f.symbol == "Slug" && f.path.as_deref() == Some("p/use.go"));
+        assert_eq!(has, reported, "{before}\n{after}\n{found:#?}");
+    }
+}
+
+#[test]
+fn a_member_out_of_reach_is_reported() {
+    let selector = "func f(t T) { g(t.Slug) }";
+    let s = "type S struct{ Slug int }";
+    let i = "type S interface{ Slug() int }";
+    for (before, after) in [
+        // An embed, with the type in this file or in one not changed.
+        (format!("{s}\n\ntype T struct{{ S }}"), format!("{s}\n\ntype T struct{{}}")),
+        ("type T struct{ S }".into(), "type T struct{}".into()),
+        ("type T struct{ *S }".into(), "type T struct{}".into()),
+        ("type T struct{ a.S }".into(), "type T struct{ b.S }".into()),
+        (format!("{i}\n\ntype T interface{{ S }}"), format!("{i}\n\ntype T interface{{}}")),
+        ("type T interface{ S }".into(), "type T interface{}".into()),
+        // The type that `T` is.
+        ("type T S".into(), "type T R".into()),
+        ("type T = S".into(), "type T = R".into()),
+    ] {
+        check_types(&before, &after, selector, true);
+    }
+    check_types(
+        "type T struct {\n\ta struct{ Slug int }\n\tb struct{ x int }\n}",
+        "type T struct {\n\ta struct{ x int }\n\tb struct{ Slug int }\n}",
+        "func f(t T) { g(t.a.Slug) }",
+        true,
+    );
+}
+
+/// An embed that stays, beside another change of its type.
+#[test]
+fn an_unrelated_change_of_a_type_is_fine() {
+    let s = "type S struct{ Slug int }\n\ntype T struct";
+    for (before, after) in [
+        (format!("{s}{{ S }}"), format!("{s} {{\n\tS\n\tb int\n}}")),
+        (format!("{s} {{\n\tS\n\tb int\n}}"), format!("{s}{{ S }}")),
+    ] {
+        check_types(&before, &after, "func f(t T) { g(t.Slug) }", false);
+    }
+}
+
 /// Merges whose texts may not even parse: nothing here may panic, or take long.
 #[test]
 fn hostile_texts_do_not_panic() {
