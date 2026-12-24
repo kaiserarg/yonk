@@ -343,6 +343,55 @@ fn strict_check_ejects_a_pr_that_breaks_main() {
     assert_eq!(git(&dir, &["rev-parse", "main"]), main);
 }
 
+const STEPS: &str = "export function steps(n: number) {\n  const a = n + 1;\n  const b = a * 2;\n  \
+                     const c = b - 3;\n  const d = c * 5;\n  const e = d + 7;\n  return e;\n}\n\n\
+                     export function old() {\n  return 1;\n}\n";
+
+/// Main and PR 1 both edit `steps`, on lines apart. With `break_it`, PR 1 also
+/// deletes `old`, which main calls from a new file. Returns the run's output.
+fn both_edit_steps(name: &str, break_it: bool) -> (PathBuf, String) {
+    let dir = repo(name);
+    git(&dir, &["checkout", "-q", "main"]);
+    std::fs::write(dir.join("steps.ts"), STEPS).unwrap();
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "add steps"]);
+    git(&dir, &["checkout", "-q", "scratch"]);
+    let change = |s: &str| {
+        let s = s.replace("n + 1", "n + 10");
+        match break_it {
+            true => s.replace("\nexport function old() {\n  return 1;\n}\n", ""),
+            false => s,
+        }
+    };
+    let head = pr(&dir, 1, &[("steps.ts", &change)]);
+    git(&dir, &["checkout", "-q", "main"]);
+    std::fs::write(dir.join("steps.ts"), STEPS.replace("d + 7", "d + 70")).unwrap();
+    let caller = "import { old } from \"./steps\";\n\nexport function k() {\n  return old();\n}\n";
+    std::fs::write(dir.join("caller.ts"), caller).unwrap();
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "edit steps, call old"]);
+    git(&dir, &["checkout", "-q", "scratch"]);
+    ok(yonk(&dir, &["enqueue", "--pr", "1", "--head", &head]));
+    let out = ok(yonk(&dir, &["run", "--strict-check", "--test-cmd", "true"]));
+    (dir, out)
+}
+
+#[test]
+fn strict_check_lands_a_pr_that_only_edits_the_same_function() {
+    let (dir, out) = both_edit_steps("strict-both-edited", false);
+    assert!(out.contains("landed #1 as "), "{out}");
+    let steps = show(&dir, "main:steps.ts");
+    assert!(steps.contains("n + 10") && steps.contains("d + 70"), "{steps}");
+}
+
+#[test]
+fn strict_check_names_the_break_and_not_the_shared_edit() {
+    let (_, out) = both_edit_steps("strict-both-edited-break", true);
+    let ejected = ejection(&out, 1);
+    assert!(ejected.contains("1 finding(s)") && ejected.contains("old"), "{out}");
+    assert!(!ejected.contains("both sides edited"), "{out}");
+}
+
 const LIB: &str = "export function total(xs: number[]): number {\n  return xs.length;\n}\n";
 
 /// A repo whose main has `lib.ts` with `total`, PR 1 that renames it and PR 2
