@@ -18,9 +18,14 @@
 //! methods); an enum with constant bodies; and a method that any class or
 //! other interface reached declares, whatever its modifiers or types. The
 //! JDK's `Serializable` and `Cloneable` have no members, so they are seen
-//! through, unless the name may mean another type. A type
-//! in another file is only found by package, so two source trees that declare
-//! the same package and name can't be told apart unless both are in the merge.
+//! through, unless the name may mean another type.
+//!
+//! A type in another file is found by package, and only in the same source tree
+//! (the path without the package's directories) or, from a test tree, in the
+//! main tree of the same module (`src/test/java` and `src/main/java`). Another
+//! tree may see its own type of that package and name, which the merge need not
+//! show. Paths can't tell which modules depend on each other, so a class that
+//! implements an interface of another module is deliberately not reported.
 //!
 //! # Cost
 //!
@@ -284,6 +289,8 @@ impl<'a> Type<'a> {
 /// The names one version of a file binds, besides its types.
 #[derive(Default)]
 struct Names<'a> {
+    /// The source tree the file is in; `None` without a path.
+    root: Option<&'a str>,
     package: Option<&'a str>,
     /// Single-type and single static imports: the simple name, the full path.
     imports: Vec<(&'a str, &'a str)>,
@@ -309,6 +316,10 @@ impl<'a> Version<'a> {
         };
         for (file, f) in files.iter().enumerate() {
             out.read(file, &*f.tree(v)?, f.src.get(v)?)?;
+            if let Some(names) = out.files.last_mut() {
+                let package = names.package;
+                names.root = f.path.map(|path| source_root(path, package));
+            }
         }
         for (t, ty) in out.types.iter().enumerate() {
             if !ty.name.is_empty() {
@@ -346,7 +357,11 @@ impl<'a> Version<'a> {
         if ty.file == file {
             return ty.scope.contains(&at).then_some(t);
         }
-        let package = self.files.get(ty.file)?.package?;
+        let there = self.files.get(ty.file)?;
+        if !sees(here.root?, there.root?) {
+            return None;
+        }
+        let package = there.package?;
         let from = here.package?;
         let mut imports = here.imports.iter().filter(|(n, _)| *n == name).peekable();
         let found = if imports.peek().is_some() {
@@ -492,6 +507,36 @@ impl<'a> Version<'a> {
         self.files.push(names);
         Some(())
     }
+}
+
+/// The source tree of the file at `path`: its directory without those of its
+/// package, or the whole directory when that doesn't end in them.
+fn source_root<'a>(path: &'a str, package: Option<&str>) -> &'a str {
+    let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let Some(package) = package.map(|p| p.replace('.', "/")) else {
+        return dir;
+    };
+    match dir.strip_suffix(package.as_str()) {
+        Some("") => "",
+        // `ap` does not end in the directory `p`.
+        Some(root) => root.strip_suffix('/').unwrap_or(dir),
+        None => dir,
+    }
+}
+
+/// Whether code in the source tree `from` surely sees the types of the tree
+/// `to`: the same tree, or the main tree of the module `from` tests.
+fn sees(from: &str, to: &str) -> bool {
+    let tests = || {
+        let module = to.strip_suffix("src/main/java")?;
+        let set = from
+            .strip_prefix(module)?
+            .strip_prefix("src/")?
+            .strip_suffix("/java")?;
+        let is_test = set == "test" || (set.ends_with("Test") && !set.contains('/'));
+        Some(is_test && (module.is_empty() || module.ends_with('/')))
+    };
+    from == to || tests() == Some(true)
 }
 
 /// The type `node` declares, or whose body it is when that has no name.
