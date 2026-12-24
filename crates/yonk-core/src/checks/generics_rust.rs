@@ -1,6 +1,731 @@
-//! A Rust type written with the old number of type arguments. Not built yet: it
-//! reports nothing.
+//! Part of check 1, [`FindingKind::BrokenReference`]: one side changes how many
+//! generic parameters a Rust type takes, the other adds a use with the old
+//! number of arguments. Git merges this cleanly, but the result does not
+//! compile (`E0107`, wrong number of generic arguments).
+//!
+//! # What counts
+//!
+//! A struct, enum or union is followed when every version of the merge defines
+//! it once, in the same place, one side changed its parameters, and the merge
+//! kept that. A use is a path with written arguments (`S<i32>`, `S::<i32>`)
+//! that leads there. A file is reported when the merged text has a use that
+//! doesn't fit the new parameters, and the other side added it and it did fit
+//! there. The side that changed the type must have no such use at all:
+//! otherwise it was broken before the merge, or misread here.
+//!
+//! # What is left out
+//!
+//! The finding can reject a clean entity merge, so anything unclear is left
+//! out: a type (or a module around it) under `#[cfg]` or an attribute not known
+//! to leave it alone, any `#[path]` in the merge, a type that an unreadable file
+//! mentions, and a bare name that the file also gives to something else.
+//! Parameters with a default may be missing, and so may all lifetimes, and in
+//! an expression (`S::<'a>::new()`) all types.
+//!
+//! Known misses: a bare `S` where a type is needed, `S::<i32>(..)` (it may be a
+//! function), a macro's arguments, a glob import other than `super::*`, a
+//! re-export, a path that starts with an imported name (`use crate::a;
+//! a::S<i32>`), an argument of the wrong kind (a type for a constant), and a
+//! type under `#[cfg]`.
+//!
+//! # Cost
+//!
+//! One text scan for type headers in the files a side changed. Only when a
+//! generic type of the base has other parameters on one side, and the other
+//! side changed a file with its name: one walk of each version of the files
+//! with that name for the definitions, then of the merged ones for the uses,
+//! and then, only if one doesn't fit, of the other versions.
 
-use super::{FileAnalysis, Finding};
+use super::paths_rust::{
+    children, field_text, name, scope, segments, text, At, Home, Names, Resolver, RustFile,
+    Target as Strict, Versions,
+};
+use super::{
+    mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
+};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use tree_sitter::Node;
 
-pub(super) fn run(_files: &[FileAnalysis], _opaque: &[&str], _out: &mut Vec<Finding>) {}
+/// Attributes that neither remove a type nor change its parameters.
+const HARMLESS: &[&str] = &[
+    "allow",
+    "clap",
+    "deny",
+    "deprecated",
+    "derive",
+    "diesel",
+    "doc",
+    "expect",
+    "forbid",
+    "must_use",
+    "non_exhaustive",
+    "repr",
+    "serde",
+    "sqlx",
+    "strum",
+    "warn",
+];
+
+/// Run this check over the analyzed files (see [`super::run`]).
+pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    let rust = || files.iter().filter(|f| f.lang.name() == "rust");
+    let mut names = BTreeSet::new();
+    for f in rust() {
+        for (name, side) in candidates(&f.src) {
+            let other = side.other().version();
+            if rust().any(|f| f.src[other] != f.src[BASE] && mentions(f.src[other], name)) {
+                names.insert(name);
+            }
+        }
+    }
+    // What a file that can't be parsed says about a name is unknown.
+    names.retain(|name| !opaque.iter().any(|t| mentions(t, name)));
+    if names.is_empty() {
+        return;
+    }
+    let Some(files) = rust().map(RustFile::new).collect::<Option<Vec<_>>>() else {
+        return;
+    };
+    let mut texts = files.iter().flat_map(|f| &f.src).chain(opaque);
+    if texts.any(|s| moves_modules(s)) {
+        return;
+    }
+    // `None`: a file can't be parsed again, so its uses are unknown.
+    if let Some(found) = findings(&files, &names) {
+        out.extend(found);
+    }
+}
+
+fn findings(files: &[RustFile], names: &BTreeSet<&str>) -> Option<Vec<Finding>> {
+    let targets = targets(files, names)?;
+    let mut out = Vec::new();
+    if targets.is_empty() {
+        return Some(out);
+    }
+    let merged = uses(files, &targets, MERGED)?;
+    let misfits = |u: &Use| targets.get(u.name).is_some_and(|t| !u.fits(t.new));
+    if !merged.iter().any(misfits) {
+        return Some(out);
+    }
+    let base = uses(files, &targets, BASE)?;
+    let ours = uses(files, &targets, OURS)?;
+    let theirs = uses(files, &targets, THEIRS)?;
+
+    for (&name, t) in &targets {
+        let (side, other) = match t.side {
+            MergeSide::Ours => (&ours, &theirs),
+            MergeSide::Theirs => (&theirs, &ours),
+        };
+        if side.iter().any(|u| u.name == name && misfits(u)) {
+            continue; // Broken before the merge.
+        }
+        for (file, f) in files.iter().enumerate() {
+            let count = |uses: &[Use], key: &str| {
+                uses.iter()
+                    .filter(|u| u.file == file && u.name == name && u.key() == key)
+                    .count()
+            };
+            let added = merged
+                .iter()
+                .filter(|u| u.file == file && u.name == name && misfits(u) && u.fits(t.old))
+                .find(|u| {
+                    let key = u.key();
+                    count(other, &key) > count(&base, &key)
+                });
+            if let Some(added) = added {
+                out.push(Finding {
+                    path: f.path.map(str::to_string),
+                    kind: FindingKind::BrokenReference,
+                    symbol: name.to_string(),
+                    side: Some(t.side),
+                    message: format!(
+                        "{} {}, but {} added `{}`",
+                        t.side.name(),
+                        change(name, t.old, t.new),
+                        t.side.other().name(),
+                        added.text.split_whitespace().collect::<Vec<_>>().join(" "),
+                    ),
+                });
+            }
+        }
+    }
+    Some(out)
+}
+
+/// What a side did to the parameters of the type `name`.
+fn change(name: &str, old: Params, new: Params) -> String {
+    let only_types = old.lifetimes == new.lifetimes && old.consts == new.consts;
+    let (kind, from, to) = if only_types {
+        ("type", old.max - old.consts, new.max - new.consts)
+    } else {
+        let all = |p: Params| p.lifetimes + p.max;
+        ("generic", all(old), all(new))
+    };
+    let nth = match to {
+        2 => "second",
+        3 => "third",
+        4 => "fourth",
+        _ => "",
+    };
+    if from + 1 == to && !nth.is_empty() {
+        format!("gave `{name}` a {nth} {kind} parameter")
+    } else if from == to {
+        format!("changed the {kind} parameters of `{name}`")
+    } else {
+        let s = if from == 1 { "" } else { "s" };
+        format!("changed `{name}` from {from} {kind} parameter{s} to {to}")
+    }
+}
+
+/// Whether a module may not be where its file's path says.
+fn moves_modules(src: &str) -> bool {
+    src.contains("#[path") || (src.contains("cfg_attr") && src.contains("path ="))
+}
+
+// ---------------------------------------------------------------- Parameters
+
+/// How many generic parameters a type has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Params {
+    lifetimes: usize,
+    /// Type and constant parameters without a default.
+    required: usize,
+    /// All type and constant parameters.
+    max: usize,
+    /// The constants among them.
+    consts: usize,
+}
+
+impl Params {
+    fn add(&mut self, is_const: bool, has_default: bool) {
+        self.max += 1;
+        self.required += usize::from(!has_default);
+        self.consts += usize::from(is_const);
+    }
+}
+
+// ---------------------------------------------------------------- Text
+
+/// The generic types of the base whose parameters only one side may have
+/// changed, and that side, by a look at the text alone.
+fn candidates<'a>(src: &[&'a str; 4]) -> Vec<(&'a str, MergeSide)> {
+    let [base, ours, theirs, _] = *src;
+    if ours == base && theirs == base {
+        return Vec::new();
+    }
+    let mut old = headers(base);
+    old.retain(|_, all| all.iter().any(|p| *p != Some(Params::default())));
+    if old.is_empty() {
+        return Vec::new();
+    }
+    let [in_ours, in_theirs] = [ours, theirs].map(|s| (s != base).then(|| headers(s)));
+    old.iter()
+        .filter_map(|(name, params)| {
+            let changed = |side: &Option<HashMap<&str, Vec<Option<Params>>>>| {
+                side.as_ref()
+                    .and_then(|all| all.get(name))
+                    .is_some_and(|new| new != params)
+            };
+            match (changed(&in_ours), changed(&in_theirs)) {
+                (true, false) => Some((*name, MergeSide::Ours)),
+                (false, true) => Some((*name, MergeSide::Theirs)),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// The parameters of everything that looks like a type definition, by name;
+/// `None` for a list that does not end.
+fn headers(src: &str) -> HashMap<&str, Vec<Option<Params>>> {
+    let mut out: HashMap<&str, Vec<Option<Params>>> = HashMap::new();
+    for word in ["struct", "enum", "union"] {
+        for (i, _) in src.match_indices(word) {
+            let (before, rest) = src.split_at(i);
+            if before.chars().next_back().is_some_and(is_word) {
+                continue;
+            }
+            if let Some((name, params)) = header(rest, word) {
+                out.entry(name).or_default().push(params);
+            }
+        }
+    }
+    out
+}
+
+/// The name and parameters of the `word` definition that `text` starts with.
+fn header<'a>(text: &'a str, word: &str) -> Option<(&'a str, Option<Params>)> {
+    let rest = text.strip_prefix(word)?;
+    let name = rest.trim_start();
+    if name.len() == rest.len() {
+        return None;
+    }
+    let name = name.strip_prefix("r#").unwrap_or(name);
+    let (name, rest) = name.split_at(name.find(|c| !is_word(c)).unwrap_or(name.len()));
+    if name.is_empty() {
+        return None;
+    }
+    let params = match rest.trim_start().strip_prefix('<') {
+        Some(list) => parameters(list),
+        None => Some(Params::default()),
+    };
+    Some((name, params))
+}
+
+/// The parameters in `list`, which starts after the `<`.
+fn parameters(list: &str) -> Option<Params> {
+    let mut out = Params::default();
+    let mut depth = 0usize;
+    let mut start = 0;
+    let mut has_default = false;
+    let mut previous = ' ';
+    for (i, c) in list.char_indices() {
+        let arrow = c == '>' && previous == '-'; // `Fn() -> T`
+        let ends = depth == 0 && !arrow && matches!(c, ',' | '>');
+        match c {
+            _ if ends => {
+                let one = list.get(start..i)?.trim();
+                if one.starts_with('\'') {
+                    out.lifetimes += 1;
+                } else if !one.is_empty() {
+                    let is_const = one
+                        .strip_prefix("const")
+                        .is_some_and(|rest| rest.starts_with(char::is_whitespace));
+                    out.add(is_const, has_default);
+                }
+                if c == '>' {
+                    return Some(out);
+                }
+                start = i + 1;
+                has_default = false;
+            }
+            '<' | '(' | '[' | '{' => depth += 1,
+            _ if arrow => {}
+            '>' | ')' | ']' | '}' => depth = depth.checked_sub(1)?,
+            '=' if depth == 0 => has_default = true,
+            _ => {}
+        }
+        previous = c;
+    }
+    None
+}
+
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+// ---------------------------------------------------------------- Types
+
+/// A type whose parameters one side changed. Its place is the same in every
+/// version.
+struct Target<'a> {
+    home: Home<'a>,
+    side: MergeSide,
+    old: Params,
+    new: Params,
+}
+
+impl<'a> Versions<'a> for Target<'a> {
+    fn home(&self, _: usize) -> &Home<'a> {
+        &self.home
+    }
+}
+
+/// One definition: its file, the inline modules around it, and its parameters.
+type Definition<'a> = (usize, Vec<&'a str>, Params);
+
+/// The types out of `names` whose parameters only one side changed; `None` when
+/// a file can't be parsed again.
+fn targets<'a>(
+    files: &[RustFile<'_, 'a>],
+    names: &BTreeSet<&str>,
+) -> Option<BTreeMap<&'a str, Target<'a>>> {
+    // By version; `None` for a definition we can't use.
+    type Definitions<'a> = [Vec<Option<Definition<'a>>>; 4];
+    let mut found: BTreeMap<&'a str, Definitions<'a>> = BTreeMap::new();
+    for (file, f) in files.iter().enumerate() {
+        for v in [BASE, OURS, THEIRS, MERGED] {
+            let src = f.src[v];
+            if !names.iter().any(|n| mentions(src, n)) {
+                continue;
+            }
+            walk(&*f.trees[v].get()?, |node| {
+                if !matches!(
+                    node.kind(),
+                    "struct_item" | "enum_item" | "union_item" | "type_item" | "trait_item"
+                ) {
+                    return;
+                }
+                if let Some(name) = name(node, "name", src).filter(|n| names.contains(n)) {
+                    let definition =
+                        definition(node, src).map(|(scope, params)| (file, scope, params));
+                    found.entry(name).or_default()[v].push(definition);
+                }
+            });
+        }
+    }
+    let mut out = BTreeMap::new();
+    for (name, definitions) in found {
+        let [[Some(base)], [Some(ours)], [Some(theirs)], [Some(merged)]] =
+            definitions.each_ref().map(Vec::as_slice)
+        else {
+            continue;
+        };
+        let place = |d: &Definition<'a>| (d.0, d.1.clone());
+        if [ours, theirs, merged]
+            .iter()
+            .any(|d| place(d) != place(base))
+        {
+            continue;
+        }
+        let (old, new) = (base.2, merged.2);
+        let side = match (ours.2 == old, theirs.2 == old) {
+            (false, true) if ours.2 == new => MergeSide::Ours,
+            (true, false) if theirs.2 == new => MergeSide::Theirs,
+            _ => continue,
+        };
+        let (file, scope) = place(base);
+        let target = Target {
+            home: Home { file, scope },
+            side,
+            old,
+            new,
+        };
+        out.insert(name, target);
+    }
+    Some(out)
+}
+
+/// The inline modules around the type `item` and its parameters, if both are
+/// clear.
+fn definition<'a>(item: Node, src: &'a str) -> Option<(Vec<&'a str>, Params)> {
+    if !matches!(item.kind(), "struct_item" | "enum_item" | "union_item")
+        || !always_there(item, src)
+    {
+        return None;
+    }
+    let (scope, false) = scope(item, src)? else {
+        return None; // Inside a function.
+    };
+    let mut params = Params::default();
+    if let Some(list) = item.child_by_field_name("type_parameters") {
+        for n in children(list).into_iter().filter(Node::is_named) {
+            match n.kind() {
+                "lifetime_parameter" => params.lifetimes += 1,
+                "type_parameter" => {
+                    params.add(false, n.child_by_field_name("default_type").is_some());
+                }
+                "const_parameter" => params.add(true, n.child_by_field_name("value").is_some()),
+                // `#[cfg]` may remove the next one.
+                _ => return None,
+            }
+        }
+    }
+    Some((scope, params))
+}
+
+/// Whether `item` and the modules around it have only [`HARMLESS`]
+/// attributes: no `#[cfg]`, and no macro that may rewrite it.
+fn always_there(item: Node, src: &str) -> bool {
+    let mut next = Some(item);
+    while let Some(n) = next {
+        let mut above = n.prev_sibling();
+        while let Some(a) = above.filter(|a| a.is_extra() || a.kind() == "attribute_item") {
+            let harmless = || {
+                let path = a.named_child(0).and_then(|a| a.named_child(0));
+                path.and_then(|p| text(p, src))
+                    .is_some_and(|p| HARMLESS.contains(&p))
+            };
+            if a.kind() == "attribute_item" && !harmless() {
+                return false;
+            }
+            above = a.prev_sibling();
+        }
+        next = n.parent();
+    }
+    true
+}
+
+// ---------------------------------------------------------------- Uses
+
+/// A path to a target with generic arguments.
+struct Use<'a> {
+    /// The target's name.
+    name: &'a str,
+    file: usize,
+    text: &'a str,
+    args: Args,
+}
+
+impl Use<'_> {
+    fn fits(&self, p: Params) -> bool {
+        let Args {
+            lifetimes,
+            others,
+            inferred,
+        } = self.args;
+        (lifetimes == 0 || lifetimes == p.lifetimes)
+            && (inferred || (p.required..=p.max).contains(&others))
+    }
+
+    /// The text without whitespace, to find the same use in another version.
+    fn key(&self) -> String {
+        self.text.split_whitespace().collect()
+    }
+}
+
+/// The arguments a use has.
+#[derive(Clone, Copy)]
+struct Args {
+    lifetimes: usize,
+    /// Types and constants.
+    others: usize,
+    /// Whether types and constants are left to the compiler: `S::<'a>::new()`.
+    inferred: bool,
+}
+
+/// The uses of `targets` in version `v`, in source order by file; `None` when a
+/// file can't be parsed again.
+fn uses<'a>(
+    files: &[RustFile<'_, 'a>],
+    targets: &BTreeMap<&'a str, Target<'a>>,
+    v: usize,
+) -> Option<Vec<Use<'a>>> {
+    let resolver = Resolver::new(files, targets);
+    let mut out = Vec::new();
+    for (file, f) in files.iter().enumerate() {
+        let src = f.src[v];
+        if !targets.keys().any(|n| mentions(src, n)) {
+            continue;
+        }
+        let mut names = Names::new(Strict::Enum);
+        // `Names` leaves enums out, but one may hide an import's `as` name.
+        let mut enums = HashSet::new();
+        let mut generic = Vec::new();
+        let tree = f.trees[v].get()?;
+        walk(&tree, |node| match node.kind() {
+            // Every type with a target's name is the target ([`targets`]).
+            "struct_item" | "union_item" | "enum_item"
+                if name(node, "name", src).is_some_and(|n| targets.contains_key(n)) => {}
+            "enum_item" => enums.extend(name(node, "name", src)),
+            "generic_type" | "generic_type_with_turbofish" => generic.push(node),
+            _ => names.add(node, src),
+        });
+        for node in generic {
+            let Some(path) = field_text(node, "type", src).map(segments) else {
+                continue;
+            };
+            if matches!(path[..], [one] if enums.contains(one)) {
+                continue;
+            }
+            let Some((scope, nested)) = scope(node, src) else {
+                continue;
+            };
+            let at = At {
+                v,
+                file,
+                names: &names,
+                scope,
+                nested,
+            };
+            let Some(name) = resolver.resolve(&path, &at) else {
+                continue;
+            };
+            if let (Some(args), Some(text)) = (arguments(node, src), text(node, src)) {
+                out.push(Use {
+                    name,
+                    file,
+                    text,
+                    args,
+                });
+            }
+        }
+    }
+    Some(out)
+}
+
+/// The arguments of a generic type; `None` for any that a struct, enum or
+/// union can't have.
+fn arguments(node: Node, src: &str) -> Option<Args> {
+    let list = node.child_by_field_name("type_arguments")?;
+    let (mut lifetimes, mut others) = (0, 0);
+    for n in children(list).into_iter().filter(Node::is_named) {
+        match n.kind() {
+            "lifetime" => lifetimes += 1,
+            "type_binding" | "trait_bounds" => return None,
+            _ if n.is_error() || n.is_missing() => return None,
+            _ => others += 1,
+        }
+    }
+    let path = src.get(node.start_byte()..list.start_byte())?;
+    Some(Args {
+        lifetimes,
+        others,
+        inferred: others == 0 && path.trim_end().ends_with("::"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{analyze_file, reparsed, FileVersions};
+    use super::*;
+
+    fn params(lifetimes: usize, required: usize, max: usize, consts: usize) -> Params {
+        Params {
+            lifetimes,
+            required,
+            max,
+            consts,
+        }
+    }
+
+    #[test]
+    fn headers_are_read_from_the_text() {
+        for (src, name, want) in [
+            ("struct S;", "S", Some(params(0, 0, 0, 0))),
+            ("pub struct S<T>(T);", "S", Some(params(0, 1, 1, 0))),
+            ("enum r#S <'a, T,> {}", "S", Some(params(1, 1, 1, 0))),
+            (
+                "union S<\n    T,\n    U,\n> {}",
+                "S",
+                Some(params(0, 2, 2, 0)),
+            ),
+            ("struct S<T, U = Vec<T>>(T);", "S", Some(params(0, 1, 2, 0))),
+            (
+                "struct S<F: Fn(i32, u8) -> T, T>(F);",
+                "S",
+                Some(params(0, 2, 2, 0)),
+            ),
+            (
+                "struct S<I: Iterator<Item = u8>>(I);",
+                "S",
+                Some(params(0, 1, 1, 0)),
+            ),
+            (
+                "struct S<const N: usize, const M: usize = 3>;",
+                "S",
+                Some(params(0, 1, 2, 2)),
+            ),
+            (
+                "struct S<T = [u8; { 1 + 2 }]>(T);",
+                "S",
+                Some(params(0, 0, 1, 0)),
+            ),
+            (
+                "struct S<constant>(constant);",
+                "S",
+                Some(params(0, 1, 1, 0)),
+            ),
+            ("struct S<>;", "S", Some(params(0, 0, 0, 0))),
+            ("struct é<é>(é);", "é", Some(params(0, 1, 1, 0))),
+            ("struct S<T", "S", None),
+            ("struct S<é", "S", None),
+            ("struct S<T)>", "S", None),
+        ] {
+            assert_eq!(headers(src), HashMap::from([(name, vec![want])]), "{src}");
+        }
+        for src in [
+            "",
+            "struct",
+            "struct ",
+            "é",
+            "structS<T>",
+            "my_struct S<T>",
+            "éenum S<T>",
+            "a.union(b)",
+        ] {
+            assert_eq!(headers(src), HashMap::new(), "{src}");
+        }
+    }
+
+    #[test]
+    fn a_change_is_put_into_words() {
+        let types = |n| params(0, n, n, 0);
+        for (old, new, want) in [
+            (types(1), types(2), "gave `S` a second type parameter"),
+            (types(2), types(3), "gave `S` a third type parameter"),
+            (types(1), types(3), "changed `S` from 1 type parameter to 3"),
+            (
+                types(4),
+                types(5),
+                "changed `S` from 4 type parameters to 5",
+            ),
+            (
+                types(2),
+                types(1),
+                "changed `S` from 2 type parameters to 1",
+            ),
+            (types(1), types(0), "changed `S` from 1 type parameter to 0"),
+            (
+                types(1),
+                params(0, 2, 2, 1),
+                "gave `S` a second generic parameter",
+            ),
+            (
+                params(1, 0, 0, 0),
+                params(2, 0, 0, 0),
+                "gave `S` a second generic parameter",
+            ),
+            (
+                params(1, 1, 1, 0),
+                types(1),
+                "changed `S` from 2 generic parameters to 1",
+            ),
+            (
+                params(0, 1, 2, 0),
+                types(2),
+                "changed the type parameters of `S`",
+            ),
+        ] {
+            assert_eq!(change("S", old, new), want);
+        }
+    }
+
+    /// The findings, and whether a dropped tree was parsed again.
+    fn cost(files: &[[&str; 4]]) -> (usize, bool) {
+        let files: Vec<FileAnalysis> = files
+            .iter()
+            .zip(["src/a.rs", "src/b.rs"])
+            .map(|(&[base, ours, theirs, merged], path)| {
+                let f = FileVersions {
+                    path,
+                    base,
+                    ours,
+                    theirs,
+                    merged,
+                };
+                analyze_file(&f, false).unwrap()
+            })
+            .collect();
+        let mut out = Vec::new();
+        let peak = reparsed::peak_of(|| run(&files, &[], &mut out));
+        (out.len(), peak > 0)
+    }
+
+    #[test]
+    fn trees_are_read_only_after_a_type_changed_its_parameters() {
+        const ONE: &str = "pub struct S<T>(pub T);\n";
+        const TWO: &str = "pub struct S<T, U>(pub T, pub U);\n";
+        const RENAMED: &str = "pub struct S<X>(pub X);\n";
+        const FIELD: &str = "pub struct S<T>(pub T, pub T);\n";
+        const PLAIN: &str = "pub struct S(pub i32);\n";
+        const USE: &str = "use crate::a::S;\n\npub fn b(s: S<i32>) {}\n";
+        const OTHER: &str = "pub fn b(s: i32) {}\n";
+        let used = ["", "", USE, USE];
+        let changed = [ONE, TWO, ONE, TWO];
+        assert_eq!(cost(&[changed, used]), (1, true));
+        for (name, files) in [
+            ("a body edit", [[ONE, FIELD, ONE, FIELD], used]),
+            ("a renamed parameter", [[ONE, RENAMED, ONE, RENAMED], used]),
+            ("a new generic type", [["", ONE, "", ONE], used]),
+            ("not generic before", [[PLAIN, ONE, PLAIN, ONE], used]),
+            ("a deleted type", [[ONE, "", ONE, ""], used]),
+            ("nothing changed", [[ONE; 4], used]),
+            ("no use of the name", [changed, ["", "", OTHER, OTHER]]),
+            ("a use on the same side", [changed, ["", USE, "", USE]]),
+            ("an old use", [changed, [USE; 4]]),
+        ] {
+            assert_eq!(cost(&files), (0, false), "{name}");
+        }
+    }
+}
