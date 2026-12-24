@@ -9,6 +9,15 @@
 //!   only if the tests passed and main has not moved. A failing batch is
 //!   bisected; a PR that fails alone is tested once more (`--retries`) and
 //!   ejected if it fails again. `--test-timeout` stops tests that hang.
+//!   Before a PR whose tests failed is ejected, the tests run on main itself
+//!   (once per commit of main), with `YONK_QUEUE_PRS` empty and every file
+//!   changed since `YONK_QUEUE_BASE`. If main fails too, the PR is held: it
+//!   keeps its place, `status` shows `main is broken at <commit>`, and a PR
+//!   that passes, and so repairs main, still lands. The hold ends when main
+//!   moves. The next run of the same test command skips the held PRs while
+//!   there are others to try, so `--once` gets past them too; when all are
+//!   held, it starts over.
+//!   Exit codes: 0 done, 2 error, 3 PRs are held because main is broken.
 //! - `yonk queue status` and `yonk queue dequeue --pr N`.
 //! - `yonk queue wait --pr N` ends when the PR has landed or was ejected.
 //!
@@ -25,12 +34,17 @@ use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use serde_json::json;
 use yonk_core::checks::FindingKind;
-use yonk_core::queue::engine::{self, apply, Entry, Event, Options, Outcome, Step};
+use yonk_core::queue::engine::{
+    self, apply, BrokenMain, Entry, Event, MainWatch, Options, Outcome, Progress, Step,
+};
 use yonk_core::queue::git::{self, Check, Git, GitBackend};
 use yonk_core::queue::{state, Error};
 
 pub mod env;
 pub mod wait;
+
+/// `yonk queue run` stopped with PRs held because main fails its own tests.
+const MAIN_BROKEN: u8 = 3;
 
 #[derive(Args, Debug)]
 pub struct QueueArgs {
@@ -159,12 +173,29 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
         QueueCmd::Status { json } => {
             let stored = state::load(&git, remote)?;
             let next = stored.state.next_batch(8);
+            // Only a note: never fail `status` over it.
+            let broken = stored
+                .commit
+                .as_deref()
+                .and_then(|at| state::last_hold(&git, at).ok().flatten())
+                .map(|hold| hold.main)
+                .filter(|main| {
+                    let tip =
+                        backend(None, false).and_then(|mut b| Ok(engine::Backend::tip(&mut b)?));
+                    tip.map_or(true, |tip| tip == main.commit)
+                });
             if json {
                 let mut v = state::to_json(&stored.state);
                 v["next_batch"] = json!(next);
+                if let Some(BrokenMain { commit, reason }) = &broken {
+                    v["main_broken"] = json!({"commit": commit, "reason": reason});
+                }
                 let v = crate::json_out::stamp("queue-status", v);
                 println!("{}", serde_json::to_string_pretty(&v)?);
             } else {
+                if let Some(main) = &broken {
+                    println!("{}", describe_broken(main));
+                }
                 println!(
                     "{} queued; next batch: {next:?}",
                     stored.state.entries.len()
@@ -215,11 +246,57 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                 test_timeout: test_timeout.map(Duration::from_secs),
             };
             let steps = if once { 1 } else { max_steps };
-            for _ in 0..steps {
+            // A hold is only good for the tests that found main broken.
+            let tests = format!("{:?} {}", options.test_timeout, backend.test_cmd);
+            // Hashed only when a hold is read or saved: most runs have none.
+            let tests_id = || -> Result<String> {
+                let id = git.run_stdin(&["hash-object", "--stdin"], tests.as_bytes())?;
+                Ok(id.trim().to_string())
+            };
+            let mut watch = MainWatch::default();
+            for n in 0..steps {
                 let stored = state::load(&git, remote)?;
+                if n == 0 {
+                    let at = stored.commit.as_deref();
+                    // Only saves work: never fail the run over it.
+                    let hold = at.and_then(|at| state::last_hold(&git, at).ok().flatten());
+                    let same_tests =
+                        |hold: &state::Hold| tests_id().is_ok_and(|id| id == hold.tests);
+                    if let Some(hold) = hold.filter(same_tests) {
+                        watch = MainWatch::resume(hold.main, hold.held, &stored.state);
+                    }
+                }
                 let mut state = stored.state.clone();
-                let Outcome { step, flaky } =
-                    engine::step_with(&mut state, &mut backend, max_batch, &options)?;
+                let progress = engine::step_holding(
+                    &mut state,
+                    &mut backend,
+                    max_batch,
+                    &options,
+                    &mut watch,
+                )?;
+                let Outcome { step, flaky } = match progress {
+                    Progress::Done(outcome) => outcome,
+                    Progress::Held { ref main, .. } | Progress::Stopped(ref main) => {
+                        let broken = describe_broken(main);
+                        match progress {
+                            Progress::Held { pr, .. } => println!("held #{pr}: {broken}"),
+                            _ => println!("{broken}; every queued PR is held"),
+                        }
+                        let why = state::hold_message(&state::Hold {
+                            main: main.clone(),
+                            tests: tests_id()?,
+                            held: watch.held().to_vec(),
+                        });
+                        let old = stored.commit.as_deref();
+                        if state::save(&git, remote, old, &state, &why).is_err() {
+                            update(&git, remote, &why, |s| s.splits.clear())?;
+                        }
+                        if matches!(progress, Progress::Stopped(_)) {
+                            break;
+                        }
+                        continue;
+                    }
+                };
                 let note = flaky.as_ref().map(|f| flaky_note(&f.reason));
                 println!("{}{}", describe_step(&step), note.unwrap_or_default());
                 let why = match (&step, &flaky) {
@@ -228,6 +305,11 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                     (Step::Landed { commit, .. }, Some(f)) => {
                         state::flaky_message(commit, &f.reason)
                     }
+                    // Clears a hold recorded for this same commit.
+                    (Step::Ejected { .. }, _) => match watch.passed() {
+                        Some(main) => state::main_message(main, None),
+                        None => "run".into(),
+                    },
                     _ => "run".into(),
                 };
                 // Save; if the queue changed meanwhile (an enqueue during the
@@ -236,7 +318,10 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                     update(&git, remote, &why, |s| apply(s, &step))?;
                 }
             }
-            Ok(ExitCode::SUCCESS)
+            Ok(match watch.broken() {
+                Some(_) => ExitCode::from(MAIN_BROKEN),
+                None => ExitCode::SUCCESS,
+            })
         }
     }
 }
@@ -289,6 +374,10 @@ fn short(id: &str) -> &str {
 
 fn flaky_note(reason: &str) -> String {
     format!(" (flaky: passed on retry after {reason})")
+}
+
+fn describe_broken(main: &BrokenMain) -> String {
+    format!("main is broken at {}: {}", short(&main.commit), main.reason)
 }
 
 fn describe(ev: &Event) -> String {
