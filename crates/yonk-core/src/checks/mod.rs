@@ -18,6 +18,8 @@
 //!    the other side removed it (see the `npm_deps` module).
 //!    A JavaScript private name (`#k`) is looked up in the classes around
 //!    each use instead (see the `privates_ecma` module).
+//!    A Python import a side added of a name or module that the other side
+//!    moved elsewhere counts too (see the `moved_import_python` module).
 //! 2. [`FindingKind::DuplicateDefinition`]: both sides added a definition with
 //!    the same name and the merged file defines it more often than either
 //!    side does. Across files this is only reported for Go, where every file
@@ -139,7 +141,7 @@ mod locals_go;
 mod locals_python;
 mod locals_rust;
 mod moved_import_ecma;
-mod moved_import_go;
+mod moved_import_python;
 pub mod npm_deps;
 mod npm_lock;
 mod paths_rust;
@@ -344,7 +346,9 @@ pub fn check_merge(files: &[FileVersions]) -> Vec<Finding> {
 /// for context the checks need beyond the merge's own files: the `go.mod`
 /// files that decide how Go import paths resolve (bead yonk-x9h4), and the
 /// Python modules imported decorators come from (bead yonk-hpd5), and
-/// the `package.json` or npm lockfile beside a changed one (bead yonk-g848).
+/// the `package.json` or npm lockfile beside a changed one (bead yonk-g848),
+/// and modules with a constant object that spreads a changed one, or is spread
+/// beside it (bead yonk-z9wn5.20).
 /// Such files are only consulted, never checked, and never count as a
 /// place a symbol is still used.
 pub trait RepoFiles {
@@ -366,9 +370,13 @@ pub trait RepoFiles {
 /// pass-through decorator there (bead yonk-hpd5), and, when a merged
 /// `package.json` lost a declaration, each unchanged `package.json` above a
 /// script of the merge (bead yonk-o8vv), and the unchanged `package.json`
-/// or npm lockfile beside a changed one (bead yonk-g848). At most three calls
-/// to [`RepoFiles::read`] (one for Go, Python and npm-dependency context,
-/// one for workspace members after listing paths, one for the lockfile check), and none when no such file is wanted.
+/// or npm lockfile beside a changed one (bead yonk-g848), and, when a file of
+/// the merge reads a key that a changed TypeScript or JavaScript constant
+/// object lost, the modules that may declare the object it reads it off, and
+/// those of the objects that one spreads (bead yonk-z9wn5.20). At most five
+/// calls to [`RepoFiles::read`] (one for Go, Python and npm-dependency context,
+/// two for such modules, one for workspace members after listing paths, one
+/// for the lockfile check), and none when no such file is wanted.
 pub fn check_merge_in(files: &[FileVersions], repo: &dyn RepoFiles) -> Vec<Finding> {
     check_merge_with(files, Some(repo))
 }
@@ -482,6 +490,9 @@ fn check_merge_budget(
         rebound_imports: false,
     };
     let mut out = run(&analyses, &opaque, &context);
+    if let Some(repo) = repo {
+        keys_ecma::spread_from_repo(files, &analyses, &opaque, repo, &mut out);
+    }
     if let Some(m) = manifests {
         npm_deps::missing_dependencies(m, &npm_repo, repo, &analyses, &mut out);
     }
@@ -1389,7 +1400,8 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     impls_java::run(files, opaque, &mut out);
     impls_python::run(files, opaque, &mut out);
     moved_import_ecma::run(files, opaque, &mut out);
-    moved_import_go::run(files, opaque, &context.go_modules, &mut out);
+    // Last: it skips an import that another check reported.
+    moved_import_python::run(files, opaque, &mut out);
     out.sort();
     out.dedup();
     out
