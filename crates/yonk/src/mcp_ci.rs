@@ -583,41 +583,12 @@ fn policy_reasons(facts: &Facts) -> Vec<Reason> {
 }
 
 fn test_reasons(tests: &TestFacts) -> Vec<Reason> {
-    let one = |severity, message: String| vec![reason(Category::Tests, severity, message)];
-    if let Some(e) = &tests.error {
-        return one(
-            Severity::Unknown,
-            format!("could not select the affected tests: {e}"),
-        );
-    }
-    let n = tests.selected.len();
-    if n == 0 {
-        let why = tests.mode_reason.as_deref().unwrap_or("no reason given");
-        return match tests.mode {
-            Mode::None => one(Severity::Info, format!("no affected tests ({why})")),
-            _ => one(
-                Severity::Warn,
-                format!("no tests Yonk recognizes cover this change ({why})"),
-            ),
-        };
-    }
-    if let Some(why) = &tests.skipped {
-        return one(
-            Severity::Unknown,
-            format!("{n} affected test file(s) not run: {why}"),
-        );
-    }
-    if tests.runs.is_empty() {
-        return one(
-            Severity::Unknown,
-            format!("no runner for the {n} affected test file(s)"),
-        );
-    }
     let place = if tests.temporary {
         " (in a temporary worktree of head, without untracked files such as node_modules)"
     } else {
         ""
     };
+    // The runs first: whatever else is known, a failed one must block.
     let mut out = Vec::new();
     for r in &tests.runs {
         match &r.result {
@@ -634,12 +605,40 @@ fn test_reasons(tests: &TestFacts) -> Vec<Reason> {
             )),
         }
     }
-    if out.is_empty() {
-        out = one(
+    let n = tests.selected.len();
+    let (severity, message) = if let Some(e) = &tests.error {
+        (
+            Severity::Unknown,
+            format!("could not select the affected tests: {e}"),
+        )
+    } else if n == 0 {
+        let why = tests.mode_reason.as_deref().unwrap_or("no reason given");
+        match tests.mode {
+            Mode::None => (Severity::Info, format!("no affected tests ({why})")),
+            _ => (
+                Severity::Warn,
+                format!("no tests Yonk recognizes cover this change ({why})"),
+            ),
+        }
+    } else if let Some(why) = &tests.skipped {
+        (
+            Severity::Unknown,
+            format!("{n} affected test file(s) not run: {why}"),
+        )
+    } else if tests.runs.is_empty() {
+        (
+            Severity::Unknown,
+            format!("no runner for the {n} affected test file(s)"),
+        )
+    } else if out.is_empty() {
+        (
             Severity::Info,
             format!("{n} of {} test file(s) affected, all passed", tests.total),
-        );
-    }
+        )
+    } else {
+        return out;
+    };
+    out.push(reason(Category::Tests, severity, message));
     out
 }
 
@@ -1103,7 +1102,16 @@ fn merge_tree(root: &Path, base: &str, head: &str) -> Result<BTreeMap<String, St
 }
 
 /// Parse `<tree>NUL`, then `<mode> <object> <stage>TAB<path>NUL` entries.
+///
+/// Text cut anywhere but at the end of an entry is an error. A cut exactly
+/// there can't be seen here: with `-z --no-messages` git prints nothing after
+/// the last entry, so what is left is well-formed. [`merge_tree`] covers it by
+/// trusting only exit codes 0 and 1, which a killed git doesn't return.
 fn parse_merge_tree(text: &str) -> Result<BTreeMap<String, Stages>> {
+    // Every entry ends in NUL: without it, the last path may be cut short.
+    if !text.ends_with('\0') {
+        bail!("`git merge-tree` output is truncated");
+    }
     let mut found: BTreeMap<String, Stages> = BTreeMap::new();
     for entry in text.split('\0').skip(1).filter(|e| !e.is_empty()) {
         let parsed = entry.split_once('\t').and_then(|(meta, path)| {
@@ -1621,6 +1629,25 @@ mod tests {
             Category::Tests,
         ),
         (
+            "a failed run counts with nothing selected",
+            |f| {
+                f.tests.mode = Mode::None;
+                f.tests.selected.clear();
+                f.tests.runs = vec![ran(RunResult::Failed)];
+            },
+            Verdict::Blocked,
+            Category::Tests,
+        ),
+        (
+            "a failed run outweighs a failed selection",
+            |f| {
+                f.tests = TestFacts::failed("no merge base".into());
+                f.tests.runs.push(ran(RunResult::Failed));
+            },
+            Verdict::Blocked,
+            Category::Tests,
+        ),
+        (
             "gates unreadable",
             |f| f.gates.error = Some("line 1: missing main".into()),
             Verdict::Unknown,
@@ -1743,7 +1770,13 @@ mod tests {
         ] {
             assert_eq!(content_only(stages), want, "{stages:?}");
         }
-        for bad in ["tree\0", "tree\0nonsense\0", "tree\x00100644 abc 9\ta\0"] {
+        for bad in [
+            "tree\0",
+            "tree\0nonsense\0",
+            "tree\x00100644 abc 9\ta\0",
+            // Cut inside the last path: it was read as a conflict on `a`.
+            "tree\x00100644 abc 1\ta.ts\x00100644 abc 2\ta",
+        ] {
             assert!(parse_merge_tree(bad).is_err(), "{bad:?}");
         }
     }
@@ -2264,5 +2297,706 @@ mod tests {
         let error = facts.claims.error.expect("claims were not checked");
         assert!(error.contains("no common history"), "{error}");
         assert!(error.contains("merge-base"), "{error}");
+    }
+}
+
+/// `can_land` never says yes over a blocking fact or a gate that could not be
+/// evaluated, checked against a model written from the module's doc comment.
+#[cfg(test)]
+mod property {
+    use std::cell::Cell;
+
+    use proptest::prelude::*;
+    use proptest::sample::{select, Index};
+    use proptest::test_runner::{RngSeed, TestRunner};
+
+    use super::*;
+
+    type Check = Result<(), TestCaseError>;
+
+    /// 256 cases unless `PROPTEST_CASES` is set, which may also lower it.
+    fn config() -> ProptestConfig {
+        let env = ProptestConfig::default();
+        ProptestConfig {
+            cases: if std::env::var_os("PROPTEST_CASES").is_some() {
+                env.cases
+            } else {
+                256
+            },
+            rng_seed: match env.rng_seed {
+                RngSeed::Random => RngSeed::Fixed(0x594f_4e4b),
+                fixed => fixed,
+            },
+            failure_persistence: None,
+            ..env
+        }
+    }
+
+    /// Runs the property, then checks that each counter reached its minimum.
+    /// Minimums are for 256 cases and scale with the case count; a run of
+    /// fewer than 128 is too small to judge.
+    fn check<S: Strategy>(
+        strategy: S,
+        reach: &[(&str, &Cell<u32>, u32)],
+        test: impl Fn(S::Value) -> Check,
+    ) {
+        let config = config();
+        let cases = config.cases;
+        if let Err(e) = TestRunner::new(config).run(&strategy, test) {
+            panic!("{e}");
+        }
+        for (what, seen, min) in reach {
+            let seen = seen.get();
+            println!("{what}: {seen} in {cases} cases");
+            assert!(
+                cases < 128 || u64::from(seen) * 256 >= u64::from(*min) * u64::from(cases),
+                "{what}: only {seen} in {cases} cases, want {min} per 256"
+            );
+        }
+    }
+
+    fn count(c: &Cell<u32>, hit: bool) {
+        c.set(c.get() + u32::from(hit));
+    }
+
+    // ---------------------------------------------------------- generator
+
+    /// Every kind: `model` lists them too, and stops compiling on a new one.
+    const KINDS: [FindingKind; 7] = [
+        FindingKind::BrokenReference,
+        FindingKind::DuplicateDefinition,
+        FindingKind::BothEdited,
+        FindingKind::ArityMismatch,
+        FindingKind::MissingField,
+        FindingKind::LockfileMismatch,
+        FindingKind::PinMismatch,
+    ];
+
+    /// A name from a small pool, so that repeats happen. No name contains
+    /// another, nor any of the fixed text of a reason.
+    fn name(pool: [&'static str; 3]) -> impl Strategy<Value = String> {
+        select(pool.to_vec()).prop_map(String::from)
+    }
+
+    /// Mostly nothing: with this many sources of trouble, an even chance of
+    /// each would block nearly every case.
+    fn few<T: std::fmt::Debug + Clone + 'static>(
+        item: impl Strategy<Value = T> + 'static,
+    ) -> impl Strategy<Value = Vec<T>> {
+        prop_oneof![9 => Just(Vec::new()), 1 => prop::collection::vec(item, 1..4)]
+    }
+
+    fn rarely(pool: [&'static str; 3]) -> impl Strategy<Value = Option<String>> {
+        prop::option::weighted(0.05, name(pool))
+    }
+
+    fn gates() -> impl Strategy<Value = Gates> {
+        let step = (
+            name(["<lint>", "<docs>", "<bench>"]),
+            select(vec![StepKind::Run, StepKind::Env]),
+            any::<bool>(),
+        )
+            .prop_map(|(name, kind, required)| StepNotRun {
+                name,
+                kind,
+                required,
+            });
+        (
+            rarely(["<gates-1>", "<gates-2>", "<gates-3>"]),
+            any::<bool>(),
+            any::<bool>(),
+            any::<bool>(),
+            select(vec![None, Some(true), Some(false)]),
+            few(step),
+        )
+            .prop_map(
+                |(error, claims_block, check_optional, check_strict, policy_required, not_run)| {
+                    Gates {
+                        source: "generated".into(),
+                        error,
+                        claims_block,
+                        check_optional,
+                        check_strict,
+                        policy_required,
+                        not_run,
+                    }
+                },
+            )
+    }
+
+    fn merge() -> impl Strategy<Value = MergeFacts> {
+        let finding = (
+            prop::option::of(name(["x.py", "y.go", "z.ts"])),
+            prop::option::of(1usize..99),
+            select(KINDS.to_vec()),
+            name(["<finding-1>", "<finding-2>", "<finding-3>"]),
+        )
+            .prop_map(|(path, line, kind, message)| FindingFact {
+                path,
+                line,
+                kind,
+                symbol: "foo".into(),
+                message,
+            });
+        (
+            few(name(["<merge-1>", "<merge-2>", "<merge-3>"])),
+            few(name(["a.ts", "b.py", "c d.go"])),
+            few(name(["e.ts", "f.py", "g.go"])),
+            few(finding),
+        )
+            .prop_map(|(errors, conflicts, needs_driver, findings)| MergeFacts {
+                errors,
+                conflicts: conflicts.into_iter().collect(),
+                needs_driver,
+                findings,
+            })
+    }
+
+    fn claims() -> impl Strategy<Value = ClaimFacts> {
+        let held = (
+            name(["h.ts::login", "i.py", "j.go::Run"]),
+            name(["agent-1", "agent-2", "agent-3"]),
+        )
+            .prop_map(|(target, agent)| HeldClaim {
+                target,
+                branch: format!("branch/{agent}"),
+                agent,
+            });
+        (rarely(["<board-1>", "<board-2>", "<board-3>"]), few(held)).prop_map(|(error, held)| {
+            ClaimFacts {
+                error,
+                held: held.into_iter().collect(),
+            }
+        })
+    }
+
+    fn hit() -> impl Strategy<Value = PolicyHit> {
+        (
+            name(["<rule-1>", "<rule-2>", "<rule-3>"]),
+            any::<bool>(),
+            name(["k.ts", "l.py::pay", "m.go"]),
+            prop::option::of(name(["why", "because", "so"])),
+        )
+            .prop_map(|(rule, review, target, message)| PolicyHit {
+                rule,
+                review,
+                target,
+                message,
+            })
+    }
+
+    fn policy() -> impl Strategy<Value = PolicyFacts> {
+        let error = rarely(["<policy-1>", "<policy-2>", "<policy-3>"]);
+        (error, few(hit())).prop_map(|(error, hits)| PolicyFacts { error, hits })
+    }
+
+    fn run(result: impl Strategy<Value = RunResult>) -> impl Strategy<Value = TestRun> {
+        (name(["<pytest>", "<vitest>", "<gotest>"]), result).prop_map(|(command, result)| TestRun {
+            command,
+            result,
+            output: String::new(),
+        })
+    }
+
+    /// Every field on its own, so also mixes `gather` does not build today:
+    /// runs with nothing selected, or beside a failed selection.
+    fn tests() -> impl Strategy<Value = TestFacts> {
+        let result = prop_oneof![
+            Just(RunResult::Passed),
+            Just(RunResult::Failed),
+            name(["<killed>", "<missing>", "<signal>"]).prop_map(RunResult::Unknown),
+        ];
+        let runs = prop_oneof![
+            12 => prop::collection::vec(run(Just(RunResult::Passed)), 1..4),
+            1 => Just(Vec::new()),
+            3 => prop::collection::vec(run(result), 1..4),
+        ];
+        let test = name(["test_a.py", "b.test.ts", "c_test.go"]);
+        (
+            rarely(["<select-1>", "<select-2>", "<select-3>"]),
+            select(vec![Mode::Selected, Mode::Full, Mode::None]),
+            prop::option::of(name(["docs only", "config changed", "lockfile"])),
+            prop_oneof![1 => Just(Vec::new()), 3 => prop::collection::vec(test, 1..4)],
+            0usize..9,
+            rarely(["<skip-1>", "<skip-2>", "<skip-3>"]),
+            any::<bool>(),
+            runs,
+        )
+            .prop_map(
+                |(error, mode, mode_reason, selected, total, skipped, temporary, runs)| TestFacts {
+                    error,
+                    mode,
+                    mode_reason,
+                    selected,
+                    total,
+                    skipped,
+                    temporary,
+                    runs,
+                },
+            )
+    }
+
+    fn facts() -> impl Strategy<Value = Facts> {
+        let dirty = prop::bool::weighted(0.2);
+        (gates(), merge(), claims(), policy(), tests(), dirty).prop_map(
+            |(gates, merge, claims, policy, tests, dirty)| Facts {
+                base: "main".into(),
+                base_commit: "b".repeat(40),
+                head_commit: "h".repeat(40),
+                dirty,
+                gates,
+                merge,
+                claims,
+                policy,
+                tests,
+            },
+        )
+    }
+
+    // -------------------------------------------------------------- model
+
+    /// What the module's doc comment says of some facts. Each entry is a
+    /// category and a text its reason must contain.
+    #[derive(Debug, Default)]
+    struct Model {
+        blocks: Vec<(&'static str, String)>,
+        unknowns: Vec<(&'static str, String)>,
+        warns: Vec<(&'static str, String)>,
+    }
+
+    impl Model {
+        fn verdict(&self) -> Verdict {
+            if !self.blocks.is_empty() {
+                Verdict::Blocked
+            } else if !self.unknowns.is_empty() {
+                Verdict::Unknown
+            } else if !self.warns.is_empty() {
+                Verdict::ReadyWithWarnings
+            } else {
+                Verdict::Ready
+            }
+        }
+    }
+
+    fn model(facts: &Facts) -> Model {
+        let mut m = Model::default();
+        let gates = &facts.gates;
+
+        for path in &facts.merge.conflicts {
+            m.blocks.push(("conflict", path.clone()));
+        }
+        for f in &facts.merge.findings {
+            let blocks = match f.kind {
+                FindingKind::BothEdited => gates.check_strict,
+                // No `_`: a new kind must be classified here (and generated).
+                FindingKind::BrokenReference
+                | FindingKind::DuplicateDefinition
+                | FindingKind::ArityMismatch
+                | FindingKind::MissingField
+                | FindingKind::LockfileMismatch
+                | FindingKind::PinMismatch => !gates.check_optional,
+            };
+            let to = if blocks { &mut m.blocks } else { &mut m.warns };
+            to.push(("finding", f.message.clone()));
+        }
+        for c in &facts.claims.held {
+            let to = if gates.claims_block {
+                &mut m.blocks
+            } else {
+                &mut m.warns
+            };
+            to.push(("claim", format!("{} is claimed by {}", c.target, c.agent)));
+        }
+        for h in &facts.policy.hits {
+            let to = if gates.policy_required == Some(false) {
+                &mut m.warns
+            } else {
+                &mut m.blocks
+            };
+            let what = if h.review {
+                "needs human review"
+            } else {
+                "is denied"
+            };
+            to.push((
+                "policy",
+                format!("{} {what} by rule `{}`", h.target, h.rule),
+            ));
+        }
+
+        // A check that could not run never reads as a pass, optional or not.
+        for e in &facts.merge.errors {
+            m.unknowns.push(("conflict", e.clone()));
+        }
+        for (category, error) in [
+            ("claim", &facts.claims.error),
+            ("policy", &facts.policy.error),
+            ("pipeline", &gates.error),
+            ("tests", &facts.tests.error),
+        ] {
+            m.unknowns.extend(error.clone().map(|e| (category, e)));
+        }
+        for s in gates.not_run.iter().filter(|s| s.required) {
+            m.unknowns.push(("pipeline", s.name.clone()));
+        }
+
+        let tests = &facts.tests;
+        for r in &tests.runs {
+            match &r.result {
+                RunResult::Passed => {}
+                RunResult::Failed => m.blocks.push(("tests", r.command.clone())),
+                RunResult::Unknown(why) => m.unknowns.push(("tests", why.clone())),
+            }
+        }
+        if tests.error.is_none() {
+            if tests.selected.is_empty() {
+                if tests.mode != Mode::None {
+                    m.warns.push(("tests", "no tests".into()));
+                }
+            } else if let Some(why) = &tests.skipped {
+                m.unknowns.push(("tests", why.clone()));
+            } else if tests.runs.is_empty() {
+                m.unknowns.push(("tests", "no runner".into()));
+            }
+        }
+
+        if facts.dirty {
+            m.warns.push(("worktree", "uncommitted".into()));
+        }
+        m
+    }
+
+    /// Whether `reasons` of `severity` are exactly the `want`ed ones, each
+    /// matched to a reason of its own.
+    fn explained(d: &Decision, severity: Severity, want: &[(&'static str, String)]) -> bool {
+        let mut left: Vec<&Reason> = d
+            .reasons
+            .iter()
+            .filter(|r| r.severity == severity)
+            .collect();
+        want.iter().all(|(category, needle)| {
+            let at = left
+                .iter()
+                .position(|r| r.category.as_str() == *category && r.message.contains(needle));
+            at.map(|i| left.swap_remove(i)).is_some()
+        }) && left.is_empty()
+    }
+
+    // --------------------------------------------------------- the verdict
+
+    /// The shapes `verdict_matches_the_model` must reach, with their minimum
+    /// per 256 cases: about half of what is usual, or a quarter for the rare
+    /// ones, whose counts vary more from seed to seed.
+    const SHAPES: [(&str, u32); 19] = [
+        ("ready", 30),
+        ("ready with warnings", 20),
+        ("unknown", 25),
+        ("blocked", 40),
+        ("blocking conflict", 7),
+        ("blocking finding", 2),
+        ("blocking claim", 3),
+        ("blocking policy hit", 4),
+        ("failed run", 5),
+        ("merge error", 6),
+        ("claims error", 2),
+        ("policy error", 2),
+        ("gates error", 4),
+        ("tests error", 2),
+        ("required step not run", 4),
+        ("run without a result", 6),
+        ("skipped with tests selected", 1),
+        ("no runs with tests selected", 2),
+        ("runs with nothing selected or a failed selection", 28),
+    ];
+
+    fn shapes(facts: &Facts, model: &Model) -> [bool; SHAPES.len()] {
+        let verdict = model.verdict();
+        let blocks = |category| model.blocks.iter().any(|(c, _)| *c == category);
+        let tests = &facts.tests;
+        let selected = tests.error.is_none() && !tests.selected.is_empty();
+        [
+            verdict == Verdict::Ready,
+            verdict == Verdict::ReadyWithWarnings,
+            verdict == Verdict::Unknown,
+            verdict == Verdict::Blocked,
+            blocks("conflict"),
+            blocks("finding"),
+            blocks("claim"),
+            blocks("policy"),
+            blocks("tests"),
+            !facts.merge.errors.is_empty(),
+            facts.claims.error.is_some(),
+            facts.policy.error.is_some(),
+            facts.gates.error.is_some(),
+            tests.error.is_some(),
+            facts.gates.not_run.iter().any(|s| s.required),
+            tests
+                .runs
+                .iter()
+                .any(|r| matches!(r.result, RunResult::Unknown(_))),
+            selected && tests.skipped.is_some(),
+            selected && tests.skipped.is_none() && tests.runs.is_empty(),
+            !tests.runs.is_empty() && !selected,
+        ]
+    }
+
+    #[test]
+    fn verdict_matches_the_model() {
+        let seen: [Cell<u32>; SHAPES.len()] = Default::default();
+        let reach: Vec<_> = SHAPES
+            .iter()
+            .zip(&seen)
+            .map(|((what, min), seen)| (*what, seen, *min))
+            .collect();
+        check(facts(), &reach, |facts| {
+            let model = model(&facts);
+            let want = model.verdict();
+            let d = decide(&facts);
+            prop_assert_eq!(d.verdict, want, "{:#?}\n{:#?}", model, d);
+            let can_land = model.blocks.is_empty() && model.unknowns.is_empty();
+            prop_assert_eq!(d.verdict.can_land(), can_land);
+            let doc = report(&facts, &d);
+            prop_assert_eq!(&doc["can_land"], &json!(can_land));
+            prop_assert_eq!(&doc["verdict"], &json!(want.as_str()));
+            for (seen, hit) in seen.iter().zip(shapes(&facts, &model)) {
+                count(seen, hit);
+            }
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn every_blocking_fact_has_a_reason() {
+        let [blocks, unknowns, warns]: [Cell<u32>; 3] = Default::default();
+        let reach = [
+            ("several blocks", &blocks, 20),
+            ("several unknowns", &unknowns, 8),
+            ("several warnings", &warns, 8),
+        ];
+        check(facts(), &reach, |facts| {
+            let m = model(&facts);
+            let d = decide(&facts);
+            for (severity, want, seen) in [
+                (Severity::Block, &m.blocks, &blocks),
+                (Severity::Unknown, &m.unknowns, &unknowns),
+                (Severity::Warn, &m.warns, &warns),
+            ] {
+                prop_assert!(
+                    explained(&d, severity, want),
+                    "{severity:?}: {want:#?}\n{d:#?}"
+                );
+                count(seen, want.len() > 1);
+            }
+            Ok(())
+        });
+    }
+
+    /// How strongly a verdict speaks against landing.
+    fn rank(v: Verdict) -> usize {
+        match v {
+            Verdict::Ready => 0,
+            Verdict::ReadyWithWarnings => 1,
+            Verdict::Unknown => 2,
+            Verdict::Blocked => 3,
+        }
+    }
+
+    #[test]
+    fn adding_a_blocker_never_weakens() {
+        let [landable, unknown, untested]: [Cell<u32>; 3] = Default::default();
+        let reach = [
+            ("starts landable", &landable, 50),
+            ("starts unknown", &unknown, 35),
+            (
+                "failed run beside no, failed or skipped tests",
+                &untested,
+                40,
+            ),
+        ];
+        check((facts(), hit()), &reach, |(facts, hit)| {
+            let before = decide(&facts).verdict;
+            count(&landable, before.can_land());
+            count(&unknown, before == Verdict::Unknown);
+            let tests = &facts.tests;
+            count(
+                &untested,
+                tests.error.is_some() || tests.skipped.is_some() || tests.selected.is_empty(),
+            );
+
+            let mut conflict = facts.clone();
+            conflict.merge.conflicts.insert("new.ts".into());
+            let mut failed = facts.clone();
+            failed.tests.runs.push(TestRun {
+                command: "<new>".into(),
+                result: RunResult::Failed,
+                output: String::new(),
+            });
+            let advisory = facts.gates.policy_required == Some(false);
+            let mut denied = facts;
+            denied.policy.hits.push(hit);
+
+            for (name, facts, blocks) in [
+                ("conflict", conflict, true),
+                ("failed run", failed, true),
+                ("policy hit", denied, !advisory),
+            ] {
+                let after = decide(&facts).verdict;
+                prop_assert!(
+                    rank(after) >= rank(before),
+                    "{name}: {before:?} to {after:?}"
+                );
+                prop_assert!(!blocks || after == Verdict::Blocked, "{name}: {after:?}");
+            }
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn order_does_not_matter() {
+        fn turn<T>(v: &mut [T], by: Index, reverse: bool) {
+            if !v.is_empty() {
+                v.rotate_left(by.index(v.len()));
+            }
+            if reverse {
+                v.reverse();
+            }
+        }
+        fn reasons(d: &Decision) -> Vec<(Severity, &'static str, &str)> {
+            let mut out: Vec<_> = d
+                .reasons
+                .iter()
+                .map(|r| (r.severity, r.category.as_str(), r.message.as_str()))
+                .collect();
+            out.sort_unstable();
+            out
+        }
+        let moved = Cell::new(0);
+        check(
+            (facts(), any::<Index>(), any::<bool>()),
+            &[("reordered", &moved, 60)],
+            |(facts, by, reverse)| {
+                let mut other = facts.clone();
+                turn(&mut other.merge.errors, by, reverse);
+                turn(&mut other.merge.needs_driver, by, reverse);
+                turn(&mut other.merge.findings, by, reverse);
+                turn(&mut other.policy.hits, by, reverse);
+                turn(&mut other.tests.selected, by, reverse);
+                turn(&mut other.tests.runs, by, reverse);
+                turn(&mut other.gates.not_run, by, reverse);
+                count(&moved, other != facts);
+                // Not the summary: it names the first reasons.
+                let (a, b) = (decide(&facts), decide(&other));
+                prop_assert_eq!(a.verdict, b.verdict);
+                prop_assert_eq!(reasons(&a), reasons(&b));
+                Ok(())
+            },
+        );
+    }
+
+    // --------------------------------------------------- git merge-tree text
+
+    /// A path, its stage (0 to 2) and its mode there.
+    type Entry = (String, usize, &'static str);
+
+    fn entries() -> impl Strategy<Value = Vec<Entry>> {
+        let chars = vec!['a', 'b', '.', '1', ' ', '\t', '\n', 'é', '/', '~'];
+        let path = prop::collection::vec(select(chars), 1..9).prop_map(String::from_iter);
+        let mode = select(vec!["100644", "100755", "120000", "160000"]);
+        // The bits of the mask are the stages the path has.
+        let stages = (1u8..8, prop::array::uniform3(mode));
+        prop::collection::btree_map(path, stages, 1..5)
+            .prop_map(|paths| {
+                let mut out = Vec::new();
+                for (path, (mask, modes)) in paths {
+                    for (stage, mode) in modes.into_iter().enumerate() {
+                        if mask & (1 << stage) != 0 {
+                            out.push((path.clone(), stage, mode));
+                        }
+                    }
+                }
+                out
+            })
+            .prop_shuffle()
+    }
+
+    fn stages(entries: &[Entry]) -> BTreeMap<String, Stages> {
+        let mut out: BTreeMap<String, Stages> = BTreeMap::new();
+        for (path, stage, mode) in entries {
+            out.entry(path.clone()).or_default().0[*stage] = Some(mode.to_string());
+        }
+        out
+    }
+
+    #[test]
+    fn merge_tree_text_round_trips_or_errors() {
+        let [mid_path, between]: [Cell<u32>; 2] = Default::default();
+        let reach = [
+            ("cut inside a path", &mid_path, 120),
+            ("cut between entries", &between, 110),
+        ];
+        check(entries(), &reach, |entries| {
+            let mut text = format!("{}\0", "0123456789".repeat(4));
+            // Where each entry's path starts, and where the entry ends, past
+            // its NUL.
+            let mut spans = Vec::new();
+            for (path, stage, mode) in &entries {
+                let id = "abcdef0123".repeat(4);
+                text.push_str(&format!("{mode} {id} {}\t", stage + 1));
+                let path_at = text.len();
+                text.push_str(&format!("{path}\0"));
+                spans.push((path_at, text.len()));
+            }
+            prop_assert_eq!(parse_merge_tree(&text).unwrap(), stages(&entries));
+
+            // Every cut: none, inside the tree id, after its NUL, and on.
+            let (mut in_path, mut at_end) = (false, false);
+            for cut in (0..text.len()).filter(|c| text.is_char_boundary(*c)) {
+                let got = parse_merge_tree(&text[..cut]);
+                if let Some(i) = spans.iter().position(|(_, end)| *end == cut) {
+                    // Whole entries are well-formed text themselves: only
+                    // git's exit status can tell that more was due.
+                    prop_assert_eq!(got.unwrap(), stages(&entries[..=i]));
+                    at_end = true;
+                } else {
+                    prop_assert!(got.is_err(), "{:?}: {:?}", &text[..cut], got);
+                    in_path |= spans.iter().any(|(at, end)| *at < cut && cut < end - 1);
+                }
+            }
+            count(&mid_path, in_path);
+            count(&between, at_end);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn arbitrary_text_never_panics() {
+        let fragments = vec![
+            "\0",
+            "\t",
+            " ",
+            "100644",
+            "0",
+            "4",
+            "99999999999999999999999999",
+            "é",
+            "100644 abc 1\ta\0",
+        ];
+        let text = prop_oneof![
+            any::<String>(),
+            prop::collection::vec(select(fragments), 0..12).prop_map(|f| f.concat()),
+            prop::collection::vec(select(vec!["\0", "100644 abc 1\ta\0"]), 0..6)
+                .prop_map(|f| format!("tree\0{}", f.concat())),
+        ];
+        let [accepted, refused]: [Cell<u32>; 2] = Default::default();
+        let reach = [("accepted", &accepted, 28), ("refused", &refused, 100)];
+        check(text, &reach, |text| {
+            let got = parse_merge_tree(&text);
+            count(&accepted, got.is_ok());
+            count(&refused, got.is_err());
+            if let Ok(found) = got {
+                prop_assert!(!found.is_empty() && text.ends_with('\0'), "{found:?}");
+            }
+            Ok(())
+        });
     }
 }
