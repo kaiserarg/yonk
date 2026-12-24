@@ -3,11 +3,14 @@
 //! and the result is broken. Every case checks git's own merged text, with
 //! the removal on either side.
 
+use std::cell::Cell;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use yonk_core::checks::{check, check_merge, FileVersions, Finding, FindingKind, MergeSide};
+use yonk_core::checks::{
+    check, check_merge, check_merge_in, FileVersions, Finding, FindingKind, MergeSide, RepoFiles,
+};
 use yonk_core::merge::{merge_files_report, MergeOptions, MergeOutcome};
 use yonk_core::Language;
 
@@ -423,6 +426,333 @@ fn a_file_that_cannot_be_read_silences_the_key() {
                 },
             ]);
             assert_eq!(found.len(), count, "{text}: {found:?}");
+        }
+    }
+}
+
+// Bead yonk-z9wn5.20: `K` spreads `L`, and one side removes `b` from `L`. The
+// real case is vscode's `Codicon.extensionLarge`: `Codicon`, in a file the
+// merge did not change, spreads `codiconsLibrary`, whose key was renamed.
+
+/// The merge's tree beyond its own files, counting the reads.
+struct Repo<'a> {
+    files: &'a [(&'a str, &'a str)],
+    reads: Cell<usize>,
+}
+
+impl RepoFiles for Repo<'_> {
+    fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+        self.reads.set(self.reads.get() + 1);
+        let text = |p: &String| self.files.iter().find(|(path, _)| path == p);
+        paths
+            .iter()
+            .map(|p| text(p).map(|(_, text)| text.to_string()))
+            .collect()
+    }
+}
+
+/// The findings with `repo` as the unchanged files, and how often it was read.
+/// `marked` is a file whose merged text gets conflict markers.
+fn check_in(
+    files: &[File],
+    repo: &[(&str, &str)],
+    side: MergeSide,
+    marked: Option<&str>,
+) -> (Vec<Finding>, usize) {
+    let mut sides: Vec<_> = files.iter().map(|f| f.sides(side)).collect();
+    for (f, (.., merged)) in files.iter().zip(&mut sides) {
+        if marked == Some(f.path) {
+            merged.push_str("<<<<<<< ours\none();\n=======\ntwo();\n>>>>>>> theirs\n");
+        }
+    }
+    let versions: Vec<FileVersions> = files
+        .iter()
+        .zip(&sides)
+        .map(|(f, (ours, theirs, merged))| FileVersions {
+            path: f.path,
+            base: &f.base,
+            ours,
+            theirs,
+            merged,
+        })
+        .collect();
+    let repo = Repo {
+        files: repo,
+        reads: Cell::new(0),
+    };
+    let found = check_merge_in(&versions, &repo);
+    (found, repo.reads.get())
+}
+
+/// Exactly one finding, for `K.b` in `u.ts`, in both orders, with one read.
+fn assert_broken_in(what: &str, files: &[File], repo: &[(&str, &str)]) {
+    for side in SIDES {
+        let (found, reads) = check_in(files, repo, side, None);
+        assert_eq!(found.len(), 1, "{what} ({side:?}): {found:?}");
+        let f = &found[0];
+        assert_eq!(f.kind, FindingKind::BrokenReference, "{what}");
+        assert_eq!((f.symbol.as_str(), f.side), ("b", Some(side)), "{what}");
+        assert_eq!(f.path.as_deref(), Some("u.ts"), "{what}");
+        assert!(f.message.contains("`K.b`"), "{what}: {}", f.message);
+        assert!(f.message.contains("`L`, which"), "{what}: {}", f.message);
+        assert_eq!(reads, 1, "{what}");
+    }
+}
+
+fn assert_silent_in(what: &str, files: &[File], repo: &[(&str, &str)]) {
+    for side in SIDES {
+        let (found, reads) = check_in(files, repo, side, None);
+        assert!(found.is_empty(), "{what} ({side:?}): {found:?}");
+        assert!(reads <= 1, "{what}: {reads} reads");
+    }
+}
+
+const LIB: &str = "import { register } from './util.js';
+
+export const L = {
+  a: register('a', 1),
+  b: register('b', 2),
+} as const;
+";
+
+/// The declaring file of the real case.
+const ICONS: &str = "import { register } from './util.js';
+import { L } from './lib.js';
+
+export function all() {
+  return Object.values(K);
+}
+
+export const D = {
+  c: register('c', 'a'),
+} as const;
+
+/** Every icon. */
+export const K = {
+  ...L,
+  ...D
+
+} as const;
+";
+
+/// `lib.ts`, where one side renames `b` to `bs`.
+fn lib() -> File {
+    let after = LIB.replace("b: register('b', 2)", "bs: register('bs', 2)");
+    object("lib.ts", LIB, &after, "")
+}
+
+/// `u.ts`, to which the other side adds a use of `K.b`.
+fn using() -> File {
+    user("u.ts", "import { K } from './icons.js';\n", USE)
+}
+
+/// `text` with `from`, which it must have, replaced.
+fn swap(text: &str, from: &str, to: &str) -> String {
+    assert!(text.contains(from), "{from}");
+    text.replace(from, to)
+}
+
+#[test]
+fn a_key_lost_through_a_spread_in_an_unchanged_file_is_reported() {
+    assert_broken_in("real case", &[lib(), using()], &[("icons.ts", ICONS)]);
+
+    let alias = swap(ICONS, "{ L }", "{ L as Lib }");
+    let alias = swap(&alias, "...L,", "...Lib,");
+    assert_broken_in("alias of L", &[lib(), using()], &[("icons.ts", &alias)]);
+
+    let head = "import { K as Icons } from './icons';\n";
+    let files = [lib(), user("u.ts", head, "one(Icons.b);")];
+    assert_broken_in("alias of K", &files, &[("icons.ts", ICONS)]);
+
+    let index = swap(ICONS, "'./lib.js'", "'../lib.js'");
+    let files = [lib(), user("u.ts", "import { K } from './dir';\n", USE)];
+    assert_broken_in("index", &files, &[("dir/index.ts", &index)]);
+
+    // An import with `.js` can't name a directory.
+    let repo = [("icons.ts", ICONS), ("icons/index.ts", ICONS)];
+    assert_broken_in("unrelated index", &[lib(), using()], &repo);
+}
+
+#[test]
+fn a_key_lost_through_a_spread_in_a_file_of_the_merge_is_reported() {
+    let icons = object("icons.ts", ICONS, ICONS, "two();");
+    assert_broken("changed file", &[lib(), icons, using()], "u.ts");
+
+    let k = "export const K = {\n  c: 3,\n  ...L,\n};\n";
+    let l = swap(AB, "export const K", "const L");
+    let after = swap(&l, "  b: 2,\n", "");
+    let f = object("x.ts", &format!("{l}{k}"), &format!("{after}{k}"), USE);
+    assert_broken("one file", std::slice::from_ref(&f), "x.ts");
+    for side in SIDES {
+        let (ours, theirs, merged) = f.sides(side);
+        let found = check(Language::TypeScript, &f.base, ours, theirs, &merged);
+        assert_eq!(found.len(), 1, "{found:?}");
+    }
+}
+
+#[test]
+fn a_key_another_spread_or_key_may_supply_is_silent() {
+    let d = "  c: register('c', 'a'),\n";
+    for (from, to) in [
+        // It is there.
+        (d, "  c: 1,\n  b: 2,\n"),
+        ("  ...L,\n", "  b: 1,\n  ...L,\n"),
+        ("  ...L,\n", "  ...L,\n  b: 1,\n"),
+        // It may be there.
+        ("  ...D\n", "  ...two()\n"),
+        ("  ...D\n", "  ...(x ? D : {})\n"),
+        ("  ...D\n", "  ...D,\n  ...x.y\n"),
+        ("  ...D\n", "  ...D,\n  ...unknown\n"),
+        ("  ...L,\n", "  ...L,\n  [two()]: 1,\n"),
+        (d, "  ...two(),\n"),
+        (d, "  ...L,\n"),
+        (d, "  [two()]: 1,\n"),
+        ("const D =", "const D: Record<string, number> ="),
+        ("const D =", "let D ="),
+        ("const K =", "const K: Record<string, number> ="),
+    ] {
+        let icons = swap(ICONS, from, to);
+        let what = format!("{from} -> {to}");
+        assert_silent_in(&what, &[lib(), using()], &[("icons.ts", &icons)]);
+        // The same in a file of the merge.
+        let changed = object("icons.ts", &icons, &icons, "two();");
+        assert_silent(&what, &[lib(), changed, using()]);
+    }
+    // `D` comes from a package, a default import or an unchanged file.
+    let own = "export const D = {\n  c: register('c', 'a'),\n} as const;\n";
+    for import in [
+        "import { D } from 'd';",
+        "import { D } from './d.js';",
+        "import D from './d.js';",
+        "import * as D from './d.js';",
+    ] {
+        let icons = format!("{import}\n{}", swap(ICONS, own, ""));
+        let repo = [("icons.ts", icons.as_str()), ("d.ts", AB)];
+        assert_silent_in(import, &[lib(), using()], &repo);
+    }
+}
+
+#[test]
+fn a_side_that_supplies_the_key_again_is_silent() {
+    for (from, to) in [
+        ("  ...L,\n", "  ...L,\n  b: 1,\n"),
+        ("  c: register", "  b: 1,\n  c: register"),
+    ] {
+        let with = swap(ICONS, from, to);
+        let icons = object("icons.ts", ICONS, &with, "");
+        assert_silent("removing side", &[lib(), icons, using()]);
+        let icons = File {
+            path: "icons.ts",
+            base: ICONS.into(),
+            removing: ICONS.into(),
+            using: with,
+        };
+        assert_silent("using side", &[lib(), icons, using()]);
+    }
+    // `D` is in a file of the merge too, which adds the key.
+    let own = "export const D = {\n  c: register('c', 'a'),\n} as const;\n";
+    let icons = format!("import {{ D }} from './d.js';\n{}", swap(ICONS, own, ""));
+    let (before, after) = (swap(A, "K", "D"), swap(AB, "K", "D"));
+    let files = [lib(), object("d.ts", &before, &after, ""), using()];
+    assert_silent_in("D in the merge", &files, &[("icons.ts", &icons)]);
+}
+
+#[test]
+fn a_spread_that_is_not_certain_is_silent() {
+    for (from, to) in [
+        ("/** Every icon. */", "Object.assign(D, two());"),
+        ("/** Every icon. */", "Object.assign(L, two());"),
+        ("/** Every icon. */", "one(K);"),
+        ("/** Every icon. */", "one([...K]);"),
+        ("Object.values(K)", "(K.b = 1)"),
+        ("export const K", "const K"),
+        ("/** Every icon. */", "const = ;"),
+        ("'./lib.js'", "'./other.js'"),
+        ("'./lib.js'", "'lib'"),
+        // The unchanged file has a use itself.
+        ("Object.values(K)", "K.b"),
+    ] {
+        let icons = swap(ICONS, from, to);
+        let what = format!("{from} -> {to}");
+        assert_silent_in(&what, &[lib(), using()], &[("icons.ts", &icons)]);
+    }
+
+    // Which file an import names is not certain.
+    let files = [lib(), user("u.ts", "import { K } from './icons';\n", USE)];
+    let repo = [("icons.ts", ICONS), ("icons/index.ts", ICONS)];
+    assert_silent_in("two files for K", &files, &repo);
+    let repo = [("icons.ts", ICONS), ("lib.js", LIB)];
+    assert_silent_in("two files for L", &[lib(), using()], &repo);
+    assert_silent_in("no file for K", &[lib(), using()], &[]);
+
+    // Written to in a file of the merge.
+    let writes = user("w.ts", "import { D } from './icons.js';\n", "D.b = 1;");
+    let files = [lib(), using(), writes];
+    assert_silent_in("write to D", &files, &[("icons.ts", ICONS)]);
+
+    // `L` is not exported.
+    let hidden = swap(LIB, "export const", "const");
+    let after = swap(&hidden, "b: register('b', 2)", "bs: 2");
+    let files = [object("lib.ts", &hidden, &after, ""), using()];
+    assert_silent_in("L not exported", &files, &[("icons.ts", ICONS)]);
+}
+
+#[test]
+fn a_file_of_the_merge_is_never_read_from_the_repository() {
+    let icons = object("icons.ts", ICONS, ICONS, "two();");
+    let files = [lib(), icons, using()];
+    for side in SIDES {
+        let (found, reads) = check_in(&files, &[("icons.ts", ICONS)], side, Some("icons.ts"));
+        assert!(found.is_empty(), "{found:?}");
+        assert_eq!(reads, 0);
+    }
+    // Deleted by the merge: that `K` is gone is another finding.
+    let gone = File {
+        path: "icons.ts",
+        base: ICONS.into(),
+        removing: String::new(),
+        using: ICONS.into(),
+    };
+    let files = [lib(), gone, using()];
+    for side in SIDES {
+        let (found, reads) = check_in(&files, &[("icons.ts", ICONS)], side, None);
+        assert!(found.iter().all(|f| f.symbol == "K"), "{found:?}");
+        assert_eq!(reads, 0);
+    }
+}
+
+#[test]
+fn a_use_through_a_spread_that_did_not_break_is_silent() {
+    let head = "import { K } from './icons.js';\n";
+    for added in [
+        "one(K?.b);",
+        "one(K.b ?? 0);",
+        "one(K.a, K.bs);",
+        "function h(K) {\n  return K.b;\n}",
+        "K.b = 1;\none(K.b);",
+    ] {
+        let files = [lib(), user("u.ts", head, added)];
+        assert_silent_in(added, &files, &[("icons.ts", ICONS)]);
+    }
+    // The removing side has a use itself.
+    let files = [lib(), user("u.ts", &format!("{head}one(K.b);\n"), USE)];
+    assert_silent_in("broken before", &files, &[("icons.ts", ICONS)]);
+    // `L` still has the key.
+    let after = swap(LIB, "register('b', 2)", "register('b', 3)");
+    let files = [object("lib.ts", LIB, &after, ""), using()];
+    assert_silent_in("kept", &files, &[("icons.ts", ICONS)]);
+}
+
+#[test]
+fn the_repository_is_only_read_for_a_lost_key() {
+    let kept = object("lib.ts", LIB, &swap(LIB, "'b', 2", "'b', 3"), "");
+    let other = user("u.ts", "import { K } from './icons.js';\n", "one(K.a);");
+    let package = user("u.ts", "import { K } from 'icons';\n", USE);
+    for files in [[kept, using()], [lib(), other], [lib(), package]] {
+        for side in SIDES {
+            let (found, reads) = check_in(&files, &[("icons.ts", ICONS)], side, None);
+            assert!(found.is_empty(), "{found:?}");
+            assert_eq!(reads, 0);
         }
     }
 }
