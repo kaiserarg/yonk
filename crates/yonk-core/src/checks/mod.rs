@@ -122,6 +122,7 @@ mod cases_go;
 mod cases_rust;
 mod const_ecma;
 pub mod crossfile_conflicts;
+mod dataclass_python;
 mod dups_ecma;
 mod dups_go;
 mod dups_jsx;
@@ -1402,6 +1403,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     exhaustive_rust::run(files, opaque, &mut out);
     kwargs_python::run(files, opaque, context.py_modules, &mut out);
     attrs_python::run(files, opaque, &mut out);
+    dataclass_python::run(files, opaque, &mut out);
     keys_ecma::run(files, opaque, &mut out);
     async_ecma::run(files, &mut out);
     async_python::run(files, &mut out);
