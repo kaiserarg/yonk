@@ -8,10 +8,12 @@ without it."""
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -294,6 +296,346 @@ class Report(unittest.TestCase):
         for name in ("boltons", "rich", "starlette", "click", "werkzeug"):
             self.assertRegex(text, rf"(?m)^\| {name} ")
         self.assertNotIn("not run", text)  # the placeholder for a missing entry
+
+    def test_every_miss_has_a_cause(self):
+        causes = self.md.split("## Every miss and its cause")[1]
+        for r in self.result["repos"]:
+            for b in r.get("bugs", []):
+                if any(t["missed"] for t in b["tools"].values()):
+                    self.assertIn(f"`{b['id']}`", causes)
+
+
+# ---------------------------------------------------------------------------
+# TypeScript mode. A stub stands in for Vitest; the sites need Node and
+# TypeScript, and those tests are skipped without them.
+
+
+def find_typescript() -> str | None:
+    found = os.environ.get("MUTANTS_TYPESCRIPT")
+    if not found and shutil.which("npm") and shutil.which("node"):
+        root = subprocess.run(["npm", "root", "-g"], capture_output=True, text=True).stdout.strip()
+        found = str(Path(root) / "typescript")
+    return found if found and (Path(found) / "package.json").is_file() else None
+
+
+TYPESCRIPT = find_typescript()
+TS_OPTS = {"seed": 0, "bugs": 2, "max_tries": 50}
+
+# A test is a comment, `// test NAME: FILE has TEXT`, and passes while it holds.
+# `--changed` lists only the tests in the changed file's own package.
+STUB_VITEST = r"""#!/usr/bin/env python3
+import glob, json, os, re, subprocess, sys
+args = sys.argv[1:]
+value = lambda flag: next((a.split("=", 1)[1] for a in args if a.startswith(flag + "=")), None)
+files = sorted(glob.glob("packages/*/test/*.test.ts"))
+if args[0] == "--version":
+    print("vitest/0-stub")
+elif args[0] == "list":
+    changed = subprocess.run(["git", "diff", "--name-only", "HEAD"], capture_output=True, text=True).stdout.split()
+    kept = [f for f in files if any(c.split("/")[1] == f.split("/")[1] for c in changed)]
+    json.dump([{"file": os.path.abspath(f)} for f in kept], open(value("--json"), "w"))
+else:
+    keep = [a for a in args[1:] if not a.startswith("-")]
+    results, failed = [], False
+    for f in files:
+        if keep and f not in keep:
+            continue
+        tests = []
+        for name, path, text in re.findall(r"// test (.+?): (\S+) has (.+)", open(f).read()):
+            ok = text in open(path).read()
+            failed |= not ok
+            tests.append({"fullName": name, "status": "passed" if ok else "failed", "duration": 100})
+        bad = any(t["status"] == "failed" for t in tests)
+        results.append({"name": os.path.abspath(f), "status": "failed" if bad else "passed", "assertionResults": tests})
+    json.dump({"testResults": results}, open(value("--outputFile"), "w"))
+    sys.exit(failed)
+"""
+
+
+def vitest_report(root: Path, **files) -> dict:
+    return {"testResults": [{"name": str(root / f), "status": status, "assertionResults": [
+        {"fullName": n, "status": s, "duration": 500} for n, s in tests]} for f, (status, tests) in files.items()]}
+
+
+@unittest.skipUnless(TYPESCRIPT, "needs Node and TypeScript (MUTANTS_TYPESCRIPT)")
+class TsSites(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.tools = mutants.ts_tools(self.tmp / "work", TYPESCRIPT)
+
+    def bugs(self, sources: list[str], ext="ts") -> list[list[tuple[str, str]]]:
+        """Per source: each bug's kind and the source with it in."""
+        names = [f"f{i}.{ext}" for i in range(len(sources))]
+        for name, src in zip(names, sources):
+            (self.tmp / name).write_bytes(src.encode())
+        found = self.tools.ask("sites", self.tmp, names)
+        sites = [{"file": n, **s} for n in names for s in found[n]["sites"]]
+        for s, ok in zip(sites, self.tools.ask("check", self.tmp, sites)):
+            s["invalid"] = not ok
+        clone = mutants.TsClone({"name": "x"}, self.tmp, "yonk", self.tools)
+        return [[(s["kind"], (clone.apply(src.encode(), s) or b"INVALID").decode()) for s in sites if s["file"] == n]
+                for n, src in zip(names, sources)]
+
+    def test_each_kind(self):
+        cases = [
+            ("a === b;", "compare", "a !== b;"),
+            ("a !== b;", "compare", "a === b;"),
+            ("a == b;", "compare", "a != b;"),
+            ("a != b;", "compare", "a == b;"),
+            ("a < b;", "compare", "a >= b;"),
+            ("a >= b;", "compare", "a < b;"),
+            ("a > b;", "compare", "a <= b;"),
+            ("a <= b;", "compare", "a > b;"),
+            ("a + b;", "arithmetic", "a - b;"),
+            ("a - b;", "arithmetic", "a + b;"),
+            ("a += 1;", "arithmetic", "a -= 1;"),
+            ("a -= 1;", "arithmetic", "a += 1;"),
+            ("if (a) {}", "condition", "if (!(a)) {}"),
+            ("while (a && b) {}", "condition", "while (!(a && b)) {}"),
+            ("x = a ? 1 : 2;", "condition", "x = !(a) ? 1 : 2;"),
+            ("if (a instanceof B) {}", "condition", "if (!(a instanceof B)) {}"),
+            ("function f() { return true }", "constant", "function f() { return false }"),
+            ("function f() { return false }", "constant", "function f() { return true }"),
+            ("function f() { return 1 }", "constant", "function f() { return 2 }"),
+            ("function f() { return 'a' }", "constant", 'function f() { return "" }'),
+            ("function f() { return `a` }", "constant", 'function f() { return "" }'),
+            ("function f() { return '' }", "constant", 'function f() { return "x" }'),
+            # Comments between the operands, and offsets after text of 2, 3 and
+            # 4 UTF-8 bytes a character (the last is two UTF-16 units).
+            ("a /* !== */ === b;", "compare", "a /* !== */ !== b;"),
+            ("x = 'é→😀' === b;", "compare", "x = 'é→😀' !== b;"),
+            ("\ufeffa === b;", "compare", "\ufeffa !== b;"),
+            # An edit that isn't valid code is never tried.
+            ("a+-b;", "arithmetic", "INVALID"),
+        ]
+        for (src, kind, want), got in zip(cases, self.bugs([c[0] for c in cases])):
+            with self.subTest(src):
+                self.assertEqual(got, [(kind, want)])
+
+    def test_passed_over(self):
+        sources = [
+            "a * b;",
+            "a && b;",
+            "function f() { return null }",
+            "function f() { return x }",
+            "type T<A> = A extends string ? 1 : 2;",
+            "const f = (x: Array<number>): x is any => g<string>(x);",
+            "if (import.meta.vitest) { x = a + b }",
+        ]
+        self.assertEqual(self.bugs(sources), [[]] * len(sources))
+
+    def test_a_lone_comparison_is_one_bug(self):
+        for got in self.bugs(["if (a === b) {}", "while ((a < b)) {}", "x = a > b ? 1 : 2;"]):
+            self.assertEqual([k for k, _ in got], ["compare"])
+
+    def test_jsx(self):
+        self.assertEqual(self.bugs(["x = <A b={c === d} />;"], "tsx"), [[("compare", "x = <A b={c !== d} />;")]])
+
+    def test_which_files_and_which_packages_are_imported(self):
+        code = "export const f = (a, b) => a + b;\n"
+        root = git_repo(self.tmp / "repo", {
+            "packages/a/package.json": '{"name": "@x/a"}',
+            "packages/a/src/index.ts": code,
+            "packages/a/src/index.test.ts": "import '@x/c';\n" + code,
+            "packages/a/src/types.d.ts": code,
+            "packages/b/package.json": '{"name": "@x/b"}',
+            "packages/b/src/index.ts": "import { f } from '@x/a/sub';\nimport '@x/b';\n" + code,
+            "packages/c/package.json": '{"name": "@x/c"}',  # only a test imports it
+            "packages/c/src/index.ts": code,
+            "packages/d/package.json": '{"name": "@x/d"}',
+            "packages/d/src/index.ts": code,
+        })
+        cfg = {"name": "x", "code": ["packages/*/src/*"], "exclude": ["packages/d/*"]}
+        first, count = mutants.ordered_ts_sites(root, cfg, 0, self.tools, 2)
+        self.assertEqual((len(first), count), (2, 3))
+        sites, _ = mutants.ordered_ts_sites(root, cfg, 0, self.tools, 50)
+        self.assertEqual({(s["package"], s["shared"]) for s in sites}, {("@x/a", True), ("@x/b", False), ("@x/c", False)})
+        self.assertEqual(sites[:2], first)
+        self.assertEqual(sites, mutants.ordered_ts_sites(root, cfg, 0, self.tools, 50)[0])
+        self.assertTrue(any(sites != mutants.ordered_ts_sites(root, cfg, n, self.tools, 50)[0] for n in range(1, 6)))
+
+
+class TsLocal(unittest.TestCase):
+    """A workspace where `lib` is imported by `app`, with a stub Vitest."""
+
+    FILES = {
+        ".gitignore": "ignored/\n",
+        "package.json": '{"packageManager": "pnpm@0"}',
+        "node_modules/.bin/vitest": STUB_VITEST,
+        "packages/lib/package.json": '{"name": "@x/lib"}',
+        "packages/lib/src/add.ts": "export const add = (a, b) => a + b;\n",
+        "packages/lib/src/same.ts": "export const same = (a, b) => a === b;\n",
+        "packages/lib/test/add.test.ts": "// test adds: packages/lib/src/add.ts has a + b\n// test runs: packages/lib/src/add.ts has add\n",
+        "packages/app/package.json": '{"name": "@x/app"}',
+        "packages/app/src/one.ts": "import '@x/lib';\nexport const one = (a, b) => a < b;\n",
+        "packages/app/src/two.ts": "export const two = (a, b) => a > b;\n",
+        "packages/app/src/three.ts": "export const three = (a, b) => a - b;\n",
+        "packages/app/test/app.test.ts": "// test sums: packages/lib/src/add.ts has a + b\n// test same: packages/lib/src/same.ts has ===\n"
+        "// test one: packages/app/src/one.ts has a < b\n// test two: packages/app/src/two.ts has a > b\n// test three: packages/app/src/three.ts has a - b\n",
+    }
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.tools = mutants.ts_tools(self.tmp / "tools", TYPESCRIPT or "")
+
+    def cfg(self, extra: dict | None = None) -> dict:
+        root = self.tmp / "origin"
+        stub = root / "node_modules/.bin/vitest"
+        stub.parent.mkdir(parents=True)
+        stub.touch(0o755)
+        return {"name": "demo", "path": str(git_repo(root, {**self.FILES, **(extra or {})})), "code": ["packages/*/src/*"]}
+
+    def clone(self, stub: str | None = None) -> mutants.TsClone:
+        c = mutants.TsClone(self.cfg({"node_modules/.bin/vitest": stub} if stub else None), self.tmp / "work", "yonk", self.tools)
+        c.prepare()
+        return c
+
+
+@unittest.skipUnless(TYPESCRIPT, "needs Node and TypeScript (MUTANTS_TYPESCRIPT)")
+class TsEndToEnd(TsLocal):
+    def run_repo(self, bugs):
+        return mutants.run_repo(self.cfg(), {**TS_OPTS, "bugs": bugs}, {
+            "yonk": only_files("packages/app/test/app.test.ts"),
+            "vitest": mutants.select_vitest_changed,
+        }, self.tmp / "work", "yonk", workers=2, tools=self.tools)
+
+    def test_caught_missed_and_skipped_files(self):
+        # Two bugs in lib (imported by app), and one of app's three.
+        r = self.run_repo(3)
+        self.assertNotIn("error", r)
+        self.assertEqual((r["clean"]["tests"], r["clean"]["files"], r["versions"]["package_manager"]), (7, 2, "pnpm@0"))
+        self.assertEqual(sorted((b["package"], b["shared"]) for b in r["bugs"]), [("@x/app", False), ("@x/lib", True), ("@x/lib", True)])
+        by_file = {b["file"]: b for b in r["bugs"]}
+        add = by_file["packages/lib/src/add.ts"]
+        self.assertEqual((add["before"], add["after"]), ("export const add = (a, b) => a + b;", "export const add = (a, b) => a - b;"))
+        self.assertEqual(add["failing"], 2)
+        self.assertEqual(add["tools"]["yonk"]["missed"], ["packages/lib/test/add.test.ts::adds"])
+        self.assertEqual(add["tools"]["vitest"]["missed"], ["packages/app/test/app.test.ts::sums"])
+        self.assertEqual(add["fails_alone"], {"packages/lib/test/add.test.ts::adds": True, "packages/app/test/app.test.ts::sums": True})
+        self.assertEqual([t["skipped_files"] for t in add["tools"].values()], [1, 1])
+
+        out = self.tmp / "out.json"
+        mutants.save(out, {"lang": "ts", "expected": ["demo", "gone"], "repos": [r]})
+        text = subprocess.run([sys.executable, "-I", str(HERE / "mutants.py"), "--render", str(out)], capture_output=True, text=True, check=True).stdout
+        self.assertIn(f"| demo (`{r['head'][:10]}`) | 1 | 50.0% | 3 | 2 | 50.0% | 2 | 4 | 3 (2) |", text)
+        self.assertIn("| gone | none: not run |", text)
+        self.assertNotIn("Total", text)
+
+    def test_at_least_half_of_the_bugs_are_shared(self):
+        # Five sites, two of them in lib: app's third is passed over.
+        r = self.run_repo(5)
+        self.assertEqual([b["shared"] for b in r["bugs"]].count(True), 2)
+        self.assertEqual((len(r["bugs"]), r["passed_over"], r["tried"]), (4, 1, 4))
+
+
+class TsRunner(TsLocal):
+    def test_report(self):
+        root = self.tmp
+        report = vitest_report(root, **{
+            "a.test.ts": ("failed", [("x", "passed"), ("x", "failed"), ("y", "passed"), ("later", "todo"), ("off", "skipped")]),
+            "broken.test.ts": ("failed", []),
+            "hook.test.ts": ("failed", [("z", "skipped")]),
+            "good.test.ts": ("passed", [("x", "passed")]),
+        })
+        report["testResults"] += vitest_report(root, **{"good.test.ts": ("failed", [("x", "failed")])})["testResults"]  # a second project
+        r = mutants.read_vitest(report, root)
+        self.assertEqual(r["files"], ["a.test.ts", "broken.test.ts", "good.test.ts", "hook.test.ts"])
+        self.assertEqual(mutants.failing_units(r), ["a.test.ts::x", "broken.test.ts", "good.test.ts::x", "hook.test.ts"])
+        self.assertEqual(r["seconds"], {"a.test.ts::x": 1.0, "a.test.ts::y": 0.5, "good.test.ts::x": 1.0})
+
+    def test_runs_that_cannot_be_used(self):
+        head = "#!/usr/bin/env python3\nimport json, sys, time\nout = next(a[13:] for a in sys.argv if a.startswith('--outputFile='))\n"
+        empty = head + "json.dump({'testResults': []}, open(out, 'w'))\n"
+        for i, (stub, expected, want) in enumerate([
+            (head, set(), "no report from Vitest"),
+            (head + "open(out, 'w').write('{')\n", set(), "no report from Vitest"),
+            (empty, {"a.test.ts"}, "a test file is missing from the report"),
+            (empty + "sys.exit(1)\n", set(), "Vitest exit 1 without a failing test"),
+            (head + "time.sleep(60)\n", set(), "timeout"),
+        ]):
+            with self.subTest(want), tempfile.TemporaryDirectory() as t:
+                self.tmp = Path(t)
+                c = self.clone(stub)
+                c.test_files = expected
+                r = c.suite(timeout=1 if want == "timeout" else 30)
+                self.assertEqual((r["status"], r["report"]), (want, None))
+
+    def test_environment(self):
+        with mock.patch.dict(os.environ, {"NODE_OPTIONS": "--no-warnings"}):
+            env = self.clone().env()
+        self.assertEqual(env["NODE_OPTIONS"], f"--no-warnings {mutants.NODE_HEAP}")
+        self.assertEqual(env["CI"], "true")  # or a missing snapshot is written
+
+    def test_vitest_changed(self):
+        c = self.clone()
+        c.test_files = {"packages/app/test/app.test.ts", "packages/lib/test/add.test.ts"}
+        mutants.check_vitest_changed(c)
+        site = {"file": "packages/lib/src/add.ts", "start": 0, "end": 0, "new": "// bug\n"}
+        self.assertTrue(c.seed(site))
+        c.before_selector(site)
+        s = mutants.select_vitest_changed(c)
+        self.assertEqual((s.mode, s.covers("packages/lib/test/add.test.ts::adds"), s.covers("packages/app/test/app.test.ts")), ("selected", True, False))
+
+    def test_vitest_changed_with_bad_output_raises(self):
+        head = "#!/usr/bin/env python3\nimport json, os, sys\nout = next(a[7:] for a in sys.argv if a.startswith('--json='))\n"
+        for body in ["", "open(out, 'w').write('nonsense')\n", "json.dump([{}], open(out, 'w'))\n", "json.dump([], open(out, 'w')); sys.exit(1)\n"]:
+            with self.subTest(body), tempfile.TemporaryDirectory() as t:
+                self.tmp = Path(t)
+                with self.assertRaisesRegex(RuntimeError, "vitest list --changed"):
+                    mutants.select_vitest_changed(self.clone(head + body))
+
+    def test_vitest_that_ignores_changed_raises(self):
+        c = self.clone("#!/usr/bin/env python3\nimport json, os, sys\nout = next(a[7:] for a in sys.argv if a.startswith('--json='))\n"
+                       "json.dump([{'file': os.path.abspath('a.test.ts')}], open(out, 'w'))\n")
+        with self.assertRaisesRegex(RuntimeError, "on the clean tree"):
+            mutants.check_vitest_changed(c)
+
+    def test_a_tree_with_more_than_the_bug_raises(self):
+        site = {"file": "packages/lib/src/add.ts", "start": 0, "end": 0, "new": "// bug\n"}
+        c = self.clone()
+        c.seed(site)
+        (c.clone / "pnpm-lock.yaml").write_text("x")
+        with self.assertRaisesRegex(RuntimeError, "more than the bug"):
+            c.before_selector(site)
+        c.seed(site)  # which cleans up
+        c.before_selector(site)
+
+
+class TsReport(unittest.TestCase):
+    """The committed JSON and `mutants-ts.md` agree."""
+
+    def setUp(self):
+        self.result = json.loads((HERE / "mutants-ts.json").read_text())
+        self.md = (HERE / "mutants-ts.md").read_text()
+        self.table = mutants.table(self.result)
+        self.names = [r["name"] for r in tomllib.loads((HERE / "mutants-ts.toml").read_text())["repo"]]
+
+    def test_table_is_rebuilt_from_the_json(self):
+        text = subprocess.run([sys.executable, "-I", str(HERE / "mutants.py"), "--render", str(HERE / "mutants-ts.json")], capture_output=True, text=True, check=True).stdout
+        block = self.md.split(mutants.BEGIN)[1].split(mutants.END)[0].strip()
+        self.assertEqual(block, text.strip())
+
+    def test_missed_then_skipped_per_repo_with_no_total(self):
+        lines = self.table.splitlines()
+        header = [c.strip() for c in lines[0].strip("|").split("|")]
+        self.assertEqual(header[1:3], ["Yonk: missed", "test files skipped"])
+        self.assertEqual(len(lines) - 2, len(self.names))
+        self.assertNotIn("total", self.table.lower())
+
+    def test_every_repo_has_a_row_or_a_reason(self):
+        self.assertEqual(len(self.names), 3)
+        self.assertNotIn("not run", self.table)  # the placeholder for a missing entry
+        for name in self.names:
+            self.assertRegex(self.table, rf"(?m)^\| {name} (\(`|\| none: \S)")
+
+    def test_at_least_half_of_the_bugs_are_in_imported_packages(self):
+        for r in self.result["repos"]:
+            bugs = r.get("bugs", [])
+            self.assertGreaterEqual(2 * sum(b["shared"] for b in bugs), len(bugs), r["name"])
 
     def test_every_miss_has_a_cause(self):
         causes = self.md.split("## Every miss and its cause")[1]
