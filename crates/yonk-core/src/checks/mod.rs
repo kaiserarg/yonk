@@ -131,6 +131,7 @@ mod impls_python;
 mod impls_rust;
 mod imports;
 pub(crate) use imports::lost_uses;
+mod interface_method_go;
 mod keys_ecma;
 mod kwargs_python;
 mod locals_ecma;
@@ -1381,6 +1382,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     async_ecma::run(files, &mut out);
     impls_ecma::run(files, opaque, &mut out);
     impls_go::run(files, opaque, &mut out);
+    interface_method_go::run(files, opaque, &mut out);
     impls_rust::run(files, opaque, &mut out);
     private_mod_rust::run(files, opaque, &mut out);
     impls_java::run(files, opaque, &mut out);
