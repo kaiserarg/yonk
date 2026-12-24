@@ -1,6 +1,1706 @@
 {
  "repos": [
   {
+   "name": "core",
+   "url": "https://github.com/vuejs/core",
+   "head": "cb2be66e95121a26a3ed27eda0810cd397b95ac5",
+   "seed": 0,
+   "wanted": 40,
+   "versions": {
+    "node": "v24.22.2",
+    "vitest": "vitest/4.1.12 linux-x64 node-v24.22.2",
+    "package_manager": "pnpm@12.29.0"
+   },
+   "clean": {
+    "tests": 4485,
+    "seconds": 18.2008,
+    "excluded": [],
+    "stability_runs": 20,
+    "stability_failures": {},
+    "files": 189,
+    "suite_seconds": 60.595
+   },
+   "sites": 8376,
+   "tried": 50,
+   "passed_over": 0,
+   "outcomes": {
+    "detected": 40,
+    "discarded: timeout": 1,
+    "survived": 9
+   },
+   "bugs": [
+    {
+     "id": "core-01",
+     "file": "packages/runtime-core/src/directives.ts",
+     "line": 145,
+     "kind": "compare",
+     "before": "for (let i = 0; i < directives.length; i++) {",
+     "after": "for (let i = 0; i >= directives.length; i++) {",
+     "package": "@vue/runtime-core",
+     "shared": true,
+     "failing": 110,
+     "failing_by_file": {
+      "packages/runtime-core/__tests__/apiCreateApp.spec.ts": 1,
+      "packages/runtime-core/__tests__/components/Suspense.spec.ts": 1,
+      "packages/runtime-core/__tests__/components/Teleport.spec.ts": 2,
+      "packages/runtime-core/__tests__/directives.spec.ts": 11,
+      "packages/runtime-core/__tests__/hydration.spec.ts": 12,
+      "packages/runtime-dom/__tests__/directives/vModel.spec.ts": 48,
+      "packages/runtime-dom/__tests__/directives/vShow.spec.ts": 21,
+      "packages/server-renderer/__tests__/ssrDirectives.spec.ts": 9,
+      "packages/server-renderer/__tests__/ssrDynamicComponent.spec.ts": 1,
+      "packages/vue-compat/__tests__/misc.spec.ts": 1,
+      "packages/vue-compat/__tests__/renderFn.spec.ts": 1,
+      "packages/vue/__tests__/index.spec.ts": 2
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 1.653,
+       "skipped_seconds": 7.2816,
+       "missed": [],
+       "skipped_files": 93
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.53,
+       "skipped_seconds": 7.2916,
+       "missed": [],
+       "skipped_files": 94
+      }
+     }
+    },
+    {
+     "id": "core-02",
+     "file": "packages/compiler-core/src/transforms/cacheStatic.ts",
+     "line": 270,
+     "kind": "compare",
+     "before": "if (codegenNode.type !== NodeTypes.VNODE_CALL) {",
+     "after": "if (codegenNode.type === NodeTypes.VNODE_CALL) {",
+     "package": "@vue/compiler-core",
+     "shared": true,
+     "failing": 80,
+     "failing_by_file": {
+      "packages/compiler-core/__tests__/transforms/cacheStatic.spec.ts": 19,
+      "packages/compiler-core/__tests__/transforms/vOnce.spec.ts": 1,
+      "packages/compiler-dom/__tests__/transforms/stringifyStatic.spec.ts": 46,
+      "packages/compiler-sfc/__tests__/compileScript.spec.ts": 1,
+      "packages/compiler-sfc/__tests__/templateTransformAssetUrl.spec.ts": 2,
+      "packages/compiler-sfc/__tests__/templateTransformSrcset.spec.ts": 5,
+      "packages/runtime-core/__tests__/hydration.spec.ts": 2,
+      "packages/vue/__tests__/index.spec.ts": 4
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 1.561,
+       "skipped_seconds": 2.7183,
+       "missed": [],
+       "skipped_files": 27
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 5.244,
+       "skipped_seconds": 6.8156,
+       "missed": [],
+       "skipped_files": 78
+      }
+     }
+    },
+    {
+     "id": "core-03",
+     "file": "packages/compiler-core/src/transforms/transformExpression.ts",
+     "line": 167,
+     "kind": "compare",
+     "before": "} else if (type === BindingTypes.SETUP_LET) {",
+     "after": "} else if (type !== BindingTypes.SETUP_LET) {",
+     "package": "@vue/compiler-core",
+     "shared": true,
+     "failing": 24,
+     "failing_by_file": {
+      "packages/compiler-core/__tests__/transforms/transformExpressions.spec.ts": 2,
+      "packages/compiler-sfc/__tests__/compileScript.spec.ts": 8,
+      "packages/compiler-sfc/__tests__/compileScript/definePropsDestructure.spec.ts": 5,
+      "packages/compiler-sfc/__tests__/cssVars.spec.ts": 9
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.493,
+       "skipped_seconds": 2.7183,
+       "missed": [],
+       "skipped_files": 27
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.513,
+       "skipped_seconds": 6.8156,
+       "missed": [],
+       "skipped_files": 78
+      }
+     }
+    },
+    {
+     "id": "core-04",
+     "file": "packages/compiler-sfc/src/script/importUsageCheck.ts",
+     "line": 106,
+     "kind": "condition",
+     "before": "if (!isBuiltInDirective(prop.name)) {",
+     "after": "if (!(!isBuiltInDirective(prop.name))) {",
+     "package": "@vue/compiler-sfc",
+     "shared": false,
+     "failing": 1,
+     "failing_by_file": {
+      "packages/compiler-sfc/__tests__/compileScript/importUsageCheck.spec.ts": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.633,
+       "skipped_seconds": 12.701,
+       "missed": [],
+       "skipped_files": 149
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.486,
+       "skipped_seconds": 15.8127,
+       "missed": [],
+       "skipped_files": 171
+      }
+     }
+    },
+    {
+     "id": "core-05",
+     "file": "packages/compiler-sfc/src/script/defineExpose.ts",
+     "line": 11,
+     "kind": "condition",
+     "before": "if (isCallOf(node, DEFINE_EXPOSE)) {",
+     "after": "if (!(isCallOf(node, DEFINE_EXPOSE))) {",
+     "package": "@vue/compiler-sfc",
+     "shared": false,
+     "failing": 28,
+     "failing_by_file": {
+      "packages/compiler-sfc/__tests__/compileScript.spec.ts": 15,
+      "packages/compiler-sfc/__tests__/compileScript/defineExpose.spec.ts": 1,
+      "packages/compiler-sfc/__tests__/compileScript/defineModel.spec.ts": 1,
+      "packages/compiler-sfc/__tests__/compileScript/definePropsDestructure.spec.ts": 11
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.445,
+       "skipped_seconds": 12.701,
+       "missed": [],
+       "skipped_files": 149
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.704,
+       "skipped_seconds": 15.8127,
+       "missed": [],
+       "skipped_files": 171
+      }
+     }
+    },
+    {
+     "id": "core-06",
+     "file": "packages/compiler-sfc/src/compileScript.ts",
+     "line": 997,
+     "kind": "condition",
+     "before": "if (!options.inlineTemplate && !__TEST__) {",
+     "after": "if (!(!options.inlineTemplate && !__TEST__)) {",
+     "package": "@vue/compiler-sfc",
+     "shared": false,
+     "failing": 185,
+     "failing_by_file": {
+      "packages/compiler-sfc/__tests__/compileScript.spec.ts": 62,
+      "packages/compiler-sfc/__tests__/compileScript/defineEmits.spec.ts": 17,
+      "packages/compiler-sfc/__tests__/compileScript/defineExpose.spec.ts": 2,
+      "packages/compiler-sfc/__tests__/compileScript/defineModel.spec.ts": 17,
+      "packages/compiler-sfc/__tests__/compileScript/defineOptions.spec.ts": 2,
+      "packages/compiler-sfc/__tests__/compileScript/defineProps.spec.ts": 25,
+      "packages/compiler-sfc/__tests__/compileScript/definePropsDestructure.spec.ts": 27,
+      "packages/compiler-sfc/__tests__/compileScript/defineSlots.spec.ts": 3,
+      "packages/compiler-sfc/__tests__/compileScript/hoistStatic.spec.ts": 9,
+      "packages/compiler-sfc/__tests__/compileScript/importUsageCheck.spec.ts": 15,
+      "packages/compiler-sfc/__tests__/compileTemplate.spec.ts": 1,
+      "packages/compiler-sfc/__tests__/cssVars.spec.ts": 5
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.5,
+       "skipped_seconds": 12.701,
+       "missed": [],
+       "skipped_files": 149
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.687,
+       "skipped_seconds": 15.8127,
+       "missed": [],
+       "skipped_files": 171
+      }
+     }
+    },
+    {
+     "id": "core-07",
+     "file": "packages/compiler-sfc/src/script/resolveType.ts",
+     "line": 1423,
+     "kind": "condition",
+     "before": "...(__TEST__ ? { ...fs, useCaseSensitiveFileNames: true } : ts.sys),",
+     "after": "...(!(__TEST__) ? { ...fs, useCaseSensitiveFileNames: true } : ts.sys),",
+     "package": "@vue/compiler-sfc",
+     "shared": false,
+     "failing": 7,
+     "failing_by_file": {
+      "packages/compiler-sfc/__tests__/compileScript/resolveType.spec.ts": 7
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.877,
+       "skipped_seconds": 12.701,
+       "missed": [],
+       "skipped_files": 149
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 6.753,
+       "skipped_seconds": 15.8127,
+       "missed": [],
+       "skipped_files": 171
+      }
+     }
+    },
+    {
+     "id": "core-08",
+     "file": "packages/compiler-ssr/src/transforms/ssrTransformElement.ts",
+     "line": 328,
+     "kind": "condition",
+     "before": "if (staticStyleBinding) {",
+     "after": "if (!(staticStyleBinding)) {",
+     "package": "@vue/compiler-ssr",
+     "shared": true,
+     "failing": 20,
+     "failing_by_file": {
+      "packages/compiler-ssr/__tests__/ssrElement.spec.ts": 3,
+      "packages/compiler-ssr/__tests__/ssrVShow.spec.ts": 5,
+      "packages/runtime-core/__tests__/hydration.spec.ts": 9,
+      "packages/server-renderer/__tests__/render.spec.ts": 3
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.565,
+       "skipped_seconds": 10.5076,
+       "missed": [],
+       "skipped_files": 130
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 6.795,
+       "skipped_seconds": 12.2602,
+       "missed": [],
+       "skipped_files": 140
+      }
+     }
+    },
+    {
+     "id": "core-09",
+     "file": "packages/compiler-ssr/src/transforms/ssrTransformElement.ts",
+     "line": 124,
+     "kind": "compare",
+     "before": "i => i.type === NodeTypes.DIRECTIVE && i.name === 'show',",
+     "after": "i => i.type === NodeTypes.DIRECTIVE && i.name !== 'show',",
+     "package": "@vue/compiler-ssr",
+     "shared": true,
+     "failing": 32,
+     "failing_by_file": {
+      "packages/compiler-ssr/__tests__/ssrElement.spec.ts": 11,
+      "packages/compiler-ssr/__tests__/ssrInjectCssVars.spec.ts": 5,
+      "packages/compiler-ssr/__tests__/ssrVModel.spec.ts": 2,
+      "packages/compiler-ssr/__tests__/ssrVShow.spec.ts": 5,
+      "packages/server-renderer/__tests__/render.spec.ts": 3,
+      "packages/server-renderer/__tests__/ssrAttrFallthrough.spec.ts": 3,
+      "packages/server-renderer/__tests__/ssrDirectives.spec.ts": 3
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.635,
+       "skipped_seconds": 10.5076,
+       "missed": [],
+       "skipped_files": 130
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 7.964,
+       "skipped_seconds": 12.2602,
+       "missed": [],
+       "skipped_files": 140
+      }
+     }
+    },
+    {
+     "id": "core-10",
+     "file": "packages/compiler-sfc/src/sourceMap.ts",
+     "line": 422,
+     "kind": "arithmetic",
+     "before": "const lineDelta = line - prevGenLine",
+     "after": "const lineDelta = line + prevGenLine",
+     "package": "@vue/compiler-sfc",
+     "shared": false,
+     "failing": 2,
+     "failing_by_file": {
+      "packages/compiler-sfc/__tests__/compileScript.spec.ts": 1,
+      "packages/compiler-sfc/__tests__/sourceMap.spec.ts": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.592,
+       "skipped_seconds": 12.6248,
+       "missed": [],
+       "skipped_files": 147
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 7.096,
+       "skipped_seconds": 15.7933,
+       "missed": [],
+       "skipped_files": 170
+      }
+     }
+    },
+    {
+     "id": "core-11",
+     "file": "packages/runtime-core/src/hydration.ts",
+     "line": 1005,
+     "kind": "constant",
+     "before": "return true",
+     "after": "return false",
+     "package": "@vue/runtime-core",
+     "shared": true,
+     "failing": 13,
+     "failing_by_file": {
+      "packages/runtime-core/__tests__/hydration.spec.ts": 13
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.503,
+       "skipped_seconds": 9.1257,
+       "missed": [],
+       "skipped_files": 99
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.894,
+       "skipped_seconds": 7.2916,
+       "missed": [],
+       "skipped_files": 94
+      }
+     }
+    },
+    {
+     "id": "core-12",
+     "file": "packages/compiler-core/src/transforms/transformExpression.ts",
+     "line": 197,
+     "kind": "condition",
+     "before": "const postfix = isPrefix ? `` : operator",
+     "after": "const postfix = !(isPrefix) ? `` : operator",
+     "package": "@vue/compiler-core",
+     "shared": true,
+     "failing": 1,
+     "failing_by_file": {
+      "packages/compiler-sfc/__tests__/compileScript.spec.ts": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.501,
+       "skipped_seconds": 2.7183,
+       "missed": [],
+       "skipped_files": 27
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 5.556,
+       "skipped_seconds": 6.8156,
+       "missed": [],
+       "skipped_files": 78
+      }
+     }
+    },
+    {
+     "id": "core-13",
+     "file": "packages/compiler-sfc/src/compileScript.ts",
+     "line": 615,
+     "kind": "compare",
+     "before": "node.type === 'TSEnumDeclaration') &&",
+     "after": "node.type !== 'TSEnumDeclaration') &&",
+     "package": "@vue/compiler-sfc",
+     "shared": false,
+     "failing": 4,
+     "failing_by_file": {
+      "packages/compiler-sfc/__tests__/compileScript.spec.ts": 3,
+      "packages/compiler-sfc/__tests__/compileScript/hoistStatic.spec.ts": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.502,
+       "skipped_seconds": 12.701,
+       "missed": [],
+       "skipped_files": 149
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.597,
+       "skipped_seconds": 15.8127,
+       "missed": [],
+       "skipped_files": 171
+      }
+     }
+    },
+    {
+     "id": "core-14",
+     "file": "packages/compiler-core/src/utils.ts",
+     "line": 432,
+     "kind": "condition",
+     "before": "if (!hasProp(prop, first)) {",
+     "after": "if (!(!hasProp(prop, first))) {",
+     "package": "@vue/compiler-core",
+     "shared": true,
+     "failing": 2,
+     "failing_by_file": {
+      "packages/compiler-core/__tests__/transforms/vIf.spec.ts": 2
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.484,
+       "skipped_seconds": 2.7692,
+       "missed": [],
+       "skipped_files": 30
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.833,
+       "skipped_seconds": 6.715,
+       "missed": [],
+       "skipped_files": 77
+      }
+     }
+    },
+    {
+     "id": "core-15",
+     "file": "packages/compiler-core/src/codegen.ts",
+     "line": 314,
+     "kind": "condition",
+     "before": "if (!__BROWSER__ && mode === 'module') {",
+     "after": "if (!(!__BROWSER__ && mode === 'module')) {",
+     "package": "@vue/compiler-core",
+     "shared": true,
+     "failing": 819,
+     "failing_by_file": {
+      "packages/compiler-core/__tests__/codegen.spec.ts": 25,
+      "packages/compiler-core/__tests__/compile.spec.ts": 3,
+      "packages/compiler-core/__tests__/scopeId.spec.ts": 3,
+      "packages/compiler-core/__tests__/transforms/cacheStatic.spec.ts": 26,
+      "packages/compiler-core/__tests__/transforms/transformElement.spec.ts": 16,
+      "packages/compiler-core/__tests__/transforms/transformExpressions.spec.ts": 7,
+      "packages/compiler-core/__tests__/transforms/transformText.spec.ts": 8,
+      "packages/compiler-core/__tests__/transforms/vFor.spec.ts": 16,
+      "packages/compiler-core/__tests__/transforms/vIf.spec.ts": 10,
+      "packages/compiler-core/__tests__/transforms/vMemo.spec.ts": 8,
+      "packages/compiler-core/__tests__/transforms/vModel.spec.ts": 8,
+      "packages/compiler-core/__tests__/transforms/vOnce.spec.ts": 5,
+      "packages/compiler-core/__tests__/transforms/vSlot.spec.ts": 19,
+      "packages/compiler-dom/__tests__/index.spec.ts": 1,
+      "packages/compiler-dom/__tests__/transforms/Transition.spec.ts": 3,
+      "packages/compiler-dom/__tests__/transforms/stringifyStatic.spec.ts": 19,
+      "packages/compiler-dom/__tests__/transforms/vModel.spec.ts": 13,
+      "packages/compiler-dom/__tests__/transforms/vShow.spec.ts": 1,
+      "packages/compiler-sfc/__tests__/compileScript.spec.ts": 11,
+      "packages/compiler-sfc/__tests__/compileScript/definePropsDestructure.spec.ts": 5,
+      "packages/compiler-sfc/__tests__/compileTemplate.spec.ts": 6,
+      "packages/compiler-sfc/__tests__/templateTransformAssetUrl.spec.ts": 14,
+      "packages/compiler-sfc/__tests__/templateTransformSrcset.spec.ts": 13,
+      "packages/compiler-ssr/__tests__/ssrComponent.spec.ts": 16,
+      "packages/compiler-ssr/__tests__/ssrElement.spec.ts": 3,
+      "packages/compiler-ssr/__tests__/ssrFallthroughAttrs.spec.ts": 7,
+      "packages/compiler-ssr/__tests__/ssrInjectCssVars.spec.ts": 12,
+      "packages/compiler-ssr/__tests__/ssrPortal.spec.ts": 2,
+      "packages/compiler-ssr/__tests__/ssrScopeId.spec.ts": 5,
+      "packages/compiler-ssr/__tests__/ssrSlotOutlet.spec.ts": 11,
+      "packages/compiler-ssr/__tests__/ssrSuspense.spec.ts": 2,
+      "packages/compiler-ssr/__tests__/ssrText.spec.ts": 2,
+      "packages/compiler-ssr/__tests__/ssrTransition.spec.ts": 2,
+      "packages/compiler-ssr/__tests__/ssrTransitionGroup.spec.ts": 8,
+      "packages/compiler-ssr/__tests__/ssrVFor.spec.ts": 7,
+      "packages/compiler-ssr/__tests__/ssrVIf.spec.ts": 10,
+      "packages/compiler-ssr/__tests__/ssrVModel.spec.ts": 7,
+      "packages/compiler-ssr/__tests__/ssrVShow.spec.ts": 7,
+      "packages/runtime-core/__tests__/apiOptions.spec.ts": 1,
+      "packages/runtime-core/__tests__/componentProps.spec.ts": 5,
+      "packages/runtime-core/__tests__/components/BaseTransition.spec.ts": 33,
+      "packages/runtime-core/__tests__/components/Suspense.spec.ts": 12,
+      "packages/runtime-core/__tests__/components/Teleport.spec.ts": 8,
+      "packages/runtime-core/__tests__/helpers/withMemo.spec.ts": 9,
+      "packages/runtime-core/__tests__/hmr.spec.ts": 23,
+      "packages/runtime-core/__tests__/hydration.spec.ts": 57,
+      "packages/runtime-core/__tests__/rendererAttrsFallthrough.spec.ts": 1,
+      "packages/runtime-dom/__tests__/directives/vModel.spec.ts": 9,
+      "packages/runtime-dom/__tests__/directives/vShow.spec.ts": 11,
+      "packages/runtime-dom/__tests__/nodeOps.spec.ts": 1,
+      "packages/server-renderer/__tests__/render.spec.ts": 54,
+      "packages/server-renderer/__tests__/ssrAttrFallthrough.spec.ts": 9,
+      "packages/server-renderer/__tests__/ssrCompilerOptions.spec.ts": 12,
+      "packages/server-renderer/__tests__/ssrDirectives.spec.ts": 68,
+      "packages/server-renderer/__tests__/ssrDynamicComponent.spec.ts": 5,
+      "packages/server-renderer/__tests__/ssrRender.spec.ts": 2,
+      "packages/server-renderer/__tests__/ssrSlot.spec.ts": 13,
+      "packages/server-renderer/__tests__/ssrTeleport.spec.ts": 4,
+      "packages/vue-compat/__tests__/compiler.spec.ts": 9,
+      "packages/vue-compat/__tests__/componentAsync.spec.ts": 3,
+      "packages/vue-compat/__tests__/componentFunctional.spec.ts": 2,
+      "packages/vue-compat/__tests__/componentVModel.spec.ts": 5,
+      "packages/vue-compat/__tests__/filters.spec.ts": 17,
+      "packages/vue-compat/__tests__/global.spec.ts": 11,
+      "packages/vue-compat/__tests__/globalConfig.spec.ts": 3,
+      "packages/vue-compat/__tests__/instance.spec.ts": 18,
+      "packages/vue-compat/__tests__/misc.spec.ts": 9,
+      "packages/vue-compat/__tests__/options.spec.ts": 5,
+      "packages/vue/__tests__/customElementCasing.spec.ts": 1,
+      "packages/vue/__tests__/index.spec.ts": 46,
+      "packages/vue/__tests__/mathmlNamespace.spec.ts": 2,
+      "packages/vue/__tests__/runtimeCompilerOptions.spec.ts": 8,
+      "packages/vue/__tests__/svgNamespace.spec.ts": 2
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.513,
+       "skipped_seconds": 2.8269,
+       "missed": [],
+       "skipped_files": 31
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.745,
+       "skipped_seconds": 6.8373,
+       "missed": [],
+       "skipped_files": 79
+      }
+     }
+    },
+    {
+     "id": "core-16",
+     "file": "packages/compiler-sfc/src/compileScript.ts",
+     "line": 1088,
+     "kind": "condition",
+     "before": "const importSrc = runtimeModuleName",
+     "after": "const importSrc = !(runtimeModuleName)",
+     "package": "@vue/compiler-sfc",
+     "shared": false,
+     "failing": 117,
+     "failing_by_file": {
+      "packages/compiler-sfc/__tests__/compileScript.spec.ts": 23,
+      "packages/compiler-sfc/__tests__/compileScript/defineEmits.spec.ts": 16,
+      "packages/compiler-sfc/__tests__/compileScript/defineModel.spec.ts": 17,
+      "packages/compiler-sfc/__tests__/compileScript/defineProps.spec.ts": 22,
+      "packages/compiler-sfc/__tests__/compileScript/definePropsDestructure.spec.ts": 16,
+      "packages/compiler-sfc/__tests__/compileScript/defineSlots.spec.ts": 3,
+      "packages/compiler-sfc/__tests__/compileScript/hoistStatic.spec.ts": 1,
+      "packages/compiler-sfc/__tests__/compileScript/importUsageCheck.spec.ts": 13,
+      "packages/compiler-sfc/__tests__/compileTemplate.spec.ts": 1,
+      "packages/compiler-sfc/__tests__/cssVars.spec.ts": 5
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.562,
+       "skipped_seconds": 12.701,
+       "missed": [],
+       "skipped_files": 149
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 5.399,
+       "skipped_seconds": 15.8127,
+       "missed": [],
+       "skipped_files": 171
+      }
+     }
+    },
+    {
+     "id": "core-17",
+     "file": "packages/compiler-core/src/compat/transformFilter.ts",
+     "line": 189,
+     "kind": "compare",
+     "before": "args !== ')' ? ',' + args : args",
+     "after": "args === ')' ? ',' + args : args",
+     "package": "@vue/compiler-core",
+     "shared": true,
+     "failing": 2,
+     "failing_by_file": {
+      "packages/vue-compat/__tests__/filters.spec.ts": 2
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.516,
+       "skipped_seconds": 3.2025,
+       "missed": [],
+       "skipped_files": 38
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 5.327,
+       "skipped_seconds": 6.8373,
+       "missed": [],
+       "skipped_files": 79
+      }
+     }
+    },
+    {
+     "id": "core-18",
+     "file": "packages/compiler-sfc/src/compileScript.ts",
+     "line": 927,
+     "kind": "arithmetic",
+     "before": "`get ${key}() { return ${key} }, ` +",
+     "after": "`get ${key}() { return ${key} }, ` -",
+     "package": "@vue/compiler-sfc",
+     "shared": false,
+     "failing": 8,
+     "failing_by_file": {
+      "packages/compiler-sfc/__tests__/compileScript.spec.ts": 3,
+      "packages/compiler-sfc/__tests__/compileScript/definePropsDestructure.spec.ts": 4,
+      "packages/compiler-sfc/__tests__/cssVars.spec.ts": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.502,
+       "skipped_seconds": 12.701,
+       "missed": [],
+       "skipped_files": 149
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.786,
+       "skipped_seconds": 15.8127,
+       "missed": [],
+       "skipped_files": 171
+      }
+     }
+    },
+    {
+     "id": "core-19",
+     "file": "packages/compiler-sfc/src/script/resolveType.ts",
+     "line": 2183,
+     "kind": "compare",
+     "before": "if (node.typeName.name === 'MaybeRefOrGetter') {",
+     "after": "if (node.typeName.name !== 'MaybeRefOrGetter') {",
+     "package": "@vue/compiler-sfc",
+     "shared": false,
+     "failing": 1,
+     "failing_by_file": {
+      "packages/compiler-sfc/__tests__/compileScript/resolveType.spec.ts": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.636,
+       "skipped_seconds": 12.701,
+       "missed": [],
+       "skipped_files": 149
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.527,
+       "skipped_seconds": 15.8127,
+       "missed": [],
+       "skipped_files": 171
+      }
+     }
+    },
+    {
+     "id": "core-20",
+     "file": "packages/compiler-sfc/src/style/pluginTrim.ts",
+     "line": 10,
+     "kind": "condition",
+     "before": "if ('after' in raws && raws.after) raws.after = '\\n'",
+     "after": "if (!('after' in raws && raws.after)) raws.after = '\\n'",
+     "package": "@vue/compiler-sfc",
+     "shared": false,
+     "failing": 17,
+     "failing_by_file": {
+      "packages/compiler-sfc/__tests__/compileStyle.spec.ts": 15,
+      "packages/compiler-sfc/__tests__/cssVars.spec.ts": 2
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.481,
+       "skipped_seconds": 13.7452,
+       "missed": [],
+       "skipped_files": 160
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 5.001,
+       "skipped_seconds": 15.483,
+       "missed": [],
+       "skipped_files": 170
+      }
+     }
+    },
+    {
+     "id": "core-21",
+     "file": "packages/reactivity/src/effect.ts",
+     "line": 580,
+     "kind": "arithmetic",
+     "before": "`onEffectCleanup() was called when there was no active effect` +",
+     "after": "`onEffectCleanup() was called when there was no active effect` -",
+     "package": "@vue/reactivity",
+     "shared": true,
+     "failing": 1,
+     "failing_by_file": {
+      "packages/reactivity/__tests__/effect.spec.ts": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.553,
+       "skipped_seconds": 0.0244,
+       "missed": [],
+       "skipped_files": 2
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 5.083,
+       "skipped_seconds": 0.0438,
+       "missed": [],
+       "skipped_files": 3
+      }
+     }
+    },
+    {
+     "id": "core-22",
+     "file": "packages/runtime-core/src/components/Teleport.ts",
+     "line": 464,
+     "kind": "compare",
+     "before": "if ((targetAnchor as Comment).data === 'teleport start anchor') {",
+     "after": "if ((targetAnchor as Comment).data !== 'teleport start anchor') {",
+     "package": "@vue/runtime-core",
+     "shared": true,
+     "failing": 21,
+     "failing_by_file": {
+      "packages/runtime-core/__tests__/hydration.spec.ts": 21
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.652,
+       "skipped_seconds": 7.2816,
+       "missed": [],
+       "skipped_files": 93
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 5.185,
+       "skipped_seconds": 7.2916,
+       "missed": [],
+       "skipped_files": 94
+      }
+     }
+    },
+    {
+     "id": "core-23",
+     "file": "packages/reactivity/src/arrayInstrumentations.ts",
+     "line": 26,
+     "kind": "condition",
+     "before": "if (isShallow(array)) return raw",
+     "after": "if (!(isShallow(array))) return raw",
+     "package": "@vue/reactivity",
+     "shared": true,
+     "failing": 10,
+     "failing_by_file": {
+      "packages/reactivity/__tests__/reactiveArray.spec.ts": 4,
+      "packages/reactivity/__tests__/readonly.spec.ts": 6
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.523,
+       "skipped_seconds": 0.0244,
+       "missed": [],
+       "skipped_files": 2
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.717,
+       "skipped_seconds": 0.0438,
+       "missed": [],
+       "skipped_files": 3
+      }
+     }
+    },
+    {
+     "id": "core-24",
+     "file": "packages/runtime-core/src/compat/instance.ts",
+     "line": 130,
+     "kind": "condition",
+     "before": "if (!isCompatEnabled(DeprecationTypes.PRIVATE_APIS, i)) {",
+     "after": "if (!(!isCompatEnabled(DeprecationTypes.PRIVATE_APIS, i))) {",
+     "package": "@vue/runtime-core",
+     "shared": true,
+     "failing": 4,
+     "failing_by_file": {
+      "packages/runtime-core/__tests__/apiOptions.spec.ts": 1,
+      "packages/runtime-core/__tests__/componentPublicInstance.spec.ts": 1,
+      "packages/vue-compat/__tests__/instance.spec.ts": 2
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.587,
+       "skipped_seconds": 7.2816,
+       "missed": [],
+       "skipped_files": 93
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.711,
+       "skipped_seconds": 7.2916,
+       "missed": [],
+       "skipped_files": 94
+      }
+     }
+    },
+    {
+     "id": "core-25",
+     "file": "packages/compiler-sfc/src/compileScript.ts",
+     "line": 1063,
+     "kind": "condition",
+     "before": "if (defaultExport || definedOptions) {",
+     "after": "if (!(defaultExport || definedOptions)) {",
+     "package": "@vue/compiler-sfc",
+     "shared": false,
+     "failing": 96,
+     "failing_by_file": {
+      "packages/compiler-sfc/__tests__/compileScript.spec.ts": 52,
+      "packages/compiler-sfc/__tests__/compileScript/defineEmits.spec.ts": 1,
+      "packages/compiler-sfc/__tests__/compileScript/defineExpose.spec.ts": 2,
+      "packages/compiler-sfc/__tests__/compileScript/defineModel.spec.ts": 5,
+      "packages/compiler-sfc/__tests__/compileScript/defineOptions.spec.ts": 2,
+      "packages/compiler-sfc/__tests__/compileScript/defineProps.spec.ts": 3,
+      "packages/compiler-sfc/__tests__/compileScript/definePropsDestructure.spec.ts": 16,
+      "packages/compiler-sfc/__tests__/compileScript/defineSlots.spec.ts": 1,
+      "packages/compiler-sfc/__tests__/compileScript/hoistStatic.spec.ts": 8,
+      "packages/compiler-sfc/__tests__/cssVars.spec.ts": 6
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.475,
+       "skipped_seconds": 12.701,
+       "missed": [],
+       "skipped_files": 149
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 5.177,
+       "skipped_seconds": 15.8127,
+       "missed": [],
+       "skipped_files": 171
+      }
+     }
+    },
+    {
+     "id": "core-26",
+     "file": "packages/reactivity/src/watch.ts",
+     "line": 364,
+     "kind": "condition",
+     "before": "if (depth <= 0 || !isObject(value) || (value as any)[ReactiveFlags.SKIP]) {",
+     "after": "if (!(depth <= 0 || !isObject(value) || (value as any)[ReactiveFlags.SKIP])) {",
+     "package": "@vue/reactivity",
+     "shared": true,
+     "failing": 33,
+     "failing_by_file": {
+      "packages/reactivity/__tests__/watch.spec.ts": 9,
+      "packages/runtime-core/__tests__/apiOptions.spec.ts": 2,
+      "packages/runtime-core/__tests__/apiWatch.spec.ts": 19,
+      "packages/runtime-dom/__tests__/directives/vModel.spec.ts": 2,
+      "packages/vue-compat/__tests__/misc.spec.ts": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.58,
+       "skipped_seconds": 0.0244,
+       "missed": [],
+       "skipped_files": 2
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 5.123,
+       "skipped_seconds": 0.0438,
+       "missed": [],
+       "skipped_files": 3
+      }
+     }
+    },
+    {
+     "id": "core-27",
+     "file": "packages/compiler-core/src/transforms/vFor.ts",
+     "line": 148,
+     "kind": "compare",
+     "before": "children.length !== 1 || children[0].type !== NodeTypes.ELEMENT",
+     "after": "children.length !== 1 || children[0].type === NodeTypes.ELEMENT",
+     "package": "@vue/compiler-core",
+     "shared": true,
+     "failing": 76,
+     "failing_by_file": {
+      "packages/compiler-core/__tests__/compile.spec.ts": 3,
+      "packages/compiler-core/__tests__/transforms/cacheStatic.spec.ts": 5,
+      "packages/compiler-core/__tests__/transforms/transformElement.spec.ts": 24,
+      "packages/compiler-core/__tests__/transforms/transformText.spec.ts": 1,
+      "packages/compiler-core/__tests__/transforms/vFor.spec.ts": 16,
+      "packages/compiler-core/__tests__/transforms/vMemo.spec.ts": 4,
+      "packages/compiler-ssr/__tests__/ssrComponent.spec.ts": 1,
+      "packages/runtime-core/__tests__/helpers/withMemo.spec.ts": 4,
+      "packages/runtime-core/__tests__/hmr.spec.ts": 1,
+      "packages/runtime-core/__tests__/hydration.spec.ts": 6,
+      "packages/runtime-dom/__tests__/directives/vModel.spec.ts": 1,
+      "packages/vue-compat/__tests__/instance.spec.ts": 1,
+      "packages/vue/__tests__/index.spec.ts": 9
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.503,
+       "skipped_seconds": 2.817,
+       "missed": [],
+       "skipped_files": 31
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.683,
+       "skipped_seconds": 6.8156,
+       "missed": [],
+       "skipped_files": 78
+      }
+     }
+    },
+    {
+     "id": "core-28",
+     "file": "packages/compiler-core/src/codegen.ts",
+     "line": 910,
+     "kind": "compare",
+     "before": "properties.some(p => p.value.type !== NodeTypes.SIMPLE_EXPRESSION))",
+     "after": "properties.some(p => p.value.type === NodeTypes.SIMPLE_EXPRESSION))",
+     "package": "@vue/compiler-core",
+     "shared": true,
+     "failing": 129,
+     "failing_by_file": {
+      "packages/compiler-core/__tests__/codegen.spec.ts": 8,
+      "packages/compiler-core/__tests__/compile.spec.ts": 3,
+      "packages/compiler-core/__tests__/scopeId.spec.ts": 1,
+      "packages/compiler-core/__tests__/transforms/cacheStatic.spec.ts": 16,
+      "packages/compiler-core/__tests__/transforms/transformElement.spec.ts": 4,
+      "packages/compiler-core/__tests__/transforms/transformExpressions.spec.ts": 6,
+      "packages/compiler-core/__tests__/transforms/vFor.spec.ts": 4,
+      "packages/compiler-core/__tests__/transforms/vIf.spec.ts": 7,
+      "packages/compiler-core/__tests__/transforms/vMemo.spec.ts": 6,
+      "packages/compiler-core/__tests__/transforms/vOnce.spec.ts": 3,
+      "packages/compiler-core/__tests__/transforms/vSlot.spec.ts": 6,
+      "packages/compiler-dom/__tests__/index.spec.ts": 1,
+      "packages/compiler-dom/__tests__/transforms/Transition.spec.ts": 2,
+      "packages/compiler-dom/__tests__/transforms/stringifyStatic.spec.ts": 5,
+      "packages/compiler-dom/__tests__/transforms/vModel.spec.ts": 10,
+      "packages/compiler-sfc/__tests__/compileScript.spec.ts": 6,
+      "packages/compiler-sfc/__tests__/compileTemplate.spec.ts": 3,
+      "packages/compiler-sfc/__tests__/templateTransformAssetUrl.spec.ts": 9,
+      "packages/compiler-sfc/__tests__/templateTransformSrcset.spec.ts": 2,
+      "packages/compiler-ssr/__tests__/ssrComponent.spec.ts": 8,
+      "packages/compiler-ssr/__tests__/ssrElement.spec.ts": 7,
+      "packages/compiler-ssr/__tests__/ssrFallthroughAttrs.spec.ts": 1,
+      "packages/compiler-ssr/__tests__/ssrInjectCssVars.spec.ts": 2,
+      "packages/compiler-ssr/__tests__/ssrScopeId.spec.ts": 1,
+      "packages/compiler-ssr/__tests__/ssrVModel.spec.ts": 1,
+      "packages/compiler-ssr/__tests__/ssrVShow.spec.ts": 7
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.493,
+       "skipped_seconds": 2.8269,
+       "missed": [],
+       "skipped_files": 31
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.675,
+       "skipped_seconds": 6.8373,
+       "missed": [],
+       "skipped_files": 79
+      }
+     }
+    },
+    {
+     "id": "core-29",
+     "file": "packages/compiler-sfc/src/parse.ts",
+     "line": 338,
+     "kind": "condition",
+     "before": "if (descriptor.script && descriptor.script.src) {",
+     "after": "if (!(descriptor.script && descriptor.script.src)) {",
+     "package": "@vue/compiler-sfc",
+     "shared": false,
+     "failing": 264,
+     "failing_by_file": {
+      "packages/compiler-sfc/__tests__/compileScript.spec.ts": 77,
+      "packages/compiler-sfc/__tests__/compileScript/defineEmits.spec.ts": 19,
+      "packages/compiler-sfc/__tests__/compileScript/defineExpose.spec.ts": 2,
+      "packages/compiler-sfc/__tests__/compileScript/defineModel.spec.ts": 19,
+      "packages/compiler-sfc/__tests__/compileScript/defineOptions.spec.ts": 7,
+      "packages/compiler-sfc/__tests__/compileScript/defineProps.spec.ts": 37,
+      "packages/compiler-sfc/__tests__/compileScript/definePropsDestructure.spec.ts": 50,
+      "packages/compiler-sfc/__tests__/compileScript/defineSlots.spec.ts": 3,
+      "packages/compiler-sfc/__tests__/compileScript/hoistStatic.spec.ts": 10,
+      "packages/compiler-sfc/__tests__/compileScript/importUsageCheck.spec.ts": 16,
+      "packages/compiler-sfc/__tests__/compileScript/resolveTypeTS7.spec.ts": 2,
+      "packages/compiler-sfc/__tests__/compileScript/resolveTypeTS7Native.spec.ts": 12,
+      "packages/compiler-sfc/__tests__/cssVars.spec.ts": 8,
+      "packages/compiler-sfc/__tests__/parse.spec.ts": 2
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.505,
+       "skipped_seconds": 12.2684,
+       "missed": [],
+       "skipped_files": 146
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.328,
+       "skipped_seconds": 15.8127,
+       "missed": [],
+       "skipped_files": 171
+      }
+     }
+    },
+    {
+     "id": "core-30",
+     "file": "packages/compiler-sfc/src/template/templateUtils.ts",
+     "line": 9,
+     "kind": "compare",
+     "before": "firstChar === '~' ||",
+     "after": "firstChar !== '~' ||",
+     "package": "@vue/compiler-sfc",
+     "shared": false,
+     "failing": 10,
+     "failing_by_file": {
+      "packages/compiler-sfc/__tests__/compileTemplate.spec.ts": 1,
+      "packages/compiler-sfc/__tests__/templateTransformAssetUrl.spec.ts": 4,
+      "packages/compiler-sfc/__tests__/templateTransformSrcset.spec.ts": 4,
+      "packages/compiler-sfc/__tests__/templateUtils.spec.ts": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.475,
+       "skipped_seconds": 12.5664,
+       "missed": [],
+       "skipped_files": 145
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.511,
+       "skipped_seconds": 15.7349,
+       "missed": [],
+       "skipped_files": 168
+      }
+     }
+    },
+    {
+     "id": "core-31",
+     "file": "packages/compiler-core/src/tokenizer.ts",
+     "line": 1171,
+     "kind": "condition",
+     "before": "if (this.baseState !== State.Text && this.baseState !== State.InRCDATA) {",
+     "after": "if (!(this.baseState !== State.Text && this.baseState !== State.InRCDATA)) {",
+     "package": "@vue/compiler-core",
+     "shared": true,
+     "failing": 16,
+     "failing_by_file": {
+      "packages/compiler-core/__tests__/parse.spec.ts": 1,
+      "packages/compiler-core/__tests__/transforms/vSlot.spec.ts": 1,
+      "packages/compiler-dom/__tests__/parse.spec.ts": 5,
+      "packages/compiler-dom/__tests__/transforms/stringifyStatic.spec.ts": 3,
+      "packages/compiler-ssr/__tests__/ssrElement.spec.ts": 2,
+      "packages/compiler-ssr/__tests__/ssrText.spec.ts": 1,
+      "packages/server-renderer/__tests__/render.spec.ts": 3
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.493,
+       "skipped_seconds": 2.6177,
+       "missed": [],
+       "skipped_files": 26
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.398,
+       "skipped_seconds": 6.715,
+       "missed": [],
+       "skipped_files": 77
+      }
+     }
+    },
+    {
+     "id": "core-32",
+     "file": "packages/compiler-core/src/tokenizer.ts",
+     "line": 387,
+     "kind": "arithmetic",
+     "before": "this.cbs.oninterpolation(this.sectionStart, this.index + 1)",
+     "after": "this.cbs.oninterpolation(this.sectionStart, this.index - 1)",
+     "package": "@vue/compiler-core",
+     "shared": true,
+     "failing": 261,
+     "failing_by_file": {
+      "packages/compiler-core/__tests__/compile.spec.ts": 3,
+      "packages/compiler-core/__tests__/parse.spec.ts": 11,
+      "packages/compiler-core/__tests__/scopeId.spec.ts": 1,
+      "packages/compiler-core/__tests__/transforms/cacheStatic.spec.ts": 7,
+      "packages/compiler-core/__tests__/transforms/transformElement.spec.ts": 6,
+      "packages/compiler-core/__tests__/transforms/transformExpressions.spec.ts": 38,
+      "packages/compiler-core/__tests__/transforms/transformText.spec.ts": 6,
+      "packages/compiler-core/__tests__/transforms/vFor.spec.ts": 6,
+      "packages/compiler-core/__tests__/transforms/vSlot.spec.ts": 9,
+      "packages/compiler-dom/__tests__/parse.spec.ts": 2,
+      "packages/compiler-dom/__tests__/transforms/stringifyStatic.spec.ts": 4,
+      "packages/compiler-sfc/__tests__/compileScript.spec.ts": 5,
+      "packages/compiler-sfc/__tests__/compileScript/definePropsDestructure.spec.ts": 5,
+      "packages/compiler-sfc/__tests__/compileScript/hoistStatic.spec.ts": 1,
+      "packages/compiler-sfc/__tests__/compileScript/importUsageCheck.spec.ts": 4,
+      "packages/compiler-sfc/__tests__/compileTemplate.spec.ts": 3,
+      "packages/compiler-ssr/__tests__/ssrComponent.spec.ts": 2,
+      "packages/compiler-ssr/__tests__/ssrElement.spec.ts": 1,
+      "packages/compiler-ssr/__tests__/ssrInjectCssVars.spec.ts": 1,
+      "packages/compiler-ssr/__tests__/ssrSlotOutlet.spec.ts": 1,
+      "packages/compiler-ssr/__tests__/ssrText.spec.ts": 2,
+      "packages/compiler-ssr/__tests__/ssrVFor.spec.ts": 5,
+      "packages/compiler-ssr/__tests__/ssrVModel.spec.ts": 1,
+      "packages/runtime-core/__tests__/componentProps.spec.ts": 3,
+      "packages/runtime-core/__tests__/components/Suspense.spec.ts": 2,
+      "packages/runtime-core/__tests__/components/Teleport.spec.ts": 2,
+      "packages/runtime-core/__tests__/helpers/withMemo.spec.ts": 9,
+      "packages/runtime-core/__tests__/hmr.spec.ts": 16,
+      "packages/runtime-core/__tests__/hydration.spec.ts": 7,
+      "packages/runtime-core/__tests__/rendererAttrsFallthrough.spec.ts": 1,
+      "packages/runtime-dom/__tests__/directives/vModel.spec.ts": 4,
+      "packages/runtime-dom/__tests__/directives/vShow.spec.ts": 2,
+      "packages/server-renderer/__tests__/render.spec.ts": 21,
+      "packages/server-renderer/__tests__/ssrCompilerOptions.spec.ts": 4,
+      "packages/server-renderer/__tests__/ssrDynamicComponent.spec.ts": 1,
+      "packages/server-renderer/__tests__/ssrRender.spec.ts": 2,
+      "packages/server-renderer/__tests__/ssrSlot.spec.ts": 2,
+      "packages/vue-compat/__tests__/compiler.spec.ts": 2,
+      "packages/vue-compat/__tests__/componentVModel.spec.ts": 5,
+      "packages/vue-compat/__tests__/filters.spec.ts": 15,
+      "packages/vue-compat/__tests__/global.spec.ts": 4,
+      "packages/vue-compat/__tests__/instance.spec.ts": 1,
+      "packages/vue-compat/__tests__/misc.spec.ts": 1,
+      "packages/vue-compat/__tests__/options.spec.ts": 3,
+      "packages/vue/__tests__/index.spec.ts": 28,
+      "packages/vue/__tests__/runtimeCompilerOptions.spec.ts": 2
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.693,
+       "skipped_seconds": 2.6177,
+       "missed": [],
+       "skipped_files": 26
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.845,
+       "skipped_seconds": 6.715,
+       "missed": [],
+       "skipped_files": 77
+      }
+     }
+    },
+    {
+     "id": "core-33",
+     "file": "packages/compiler-dom/src/transforms/stringifyStatic.ts",
+     "line": 125,
+     "kind": "compare",
+     "before": "if (currentChunk.length > 1) {",
+     "after": "if (currentChunk.length <= 1) {",
+     "package": "@vue/compiler-dom",
+     "shared": true,
+     "failing": 9,
+     "failing_by_file": {
+      "packages/compiler-dom/__tests__/transforms/stringifyStatic.spec.ts": 8,
+      "packages/vue/__tests__/index.spec.ts": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.515,
+       "skipped_seconds": 8.006,
+       "missed": [],
+       "skipped_files": 104
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.913,
+       "skipped_seconds": 8.006,
+       "missed": [],
+       "skipped_files": 104
+      }
+     }
+    },
+    {
+     "id": "core-34",
+     "file": "packages/compiler-core/src/transforms/vOn.ts",
+     "line": 137,
+     "kind": "condition",
+     "before": "if (isInlineStatement || (shouldCache && isMemberExp)) {",
+     "after": "if (!(isInlineStatement || (shouldCache && isMemberExp))) {",
+     "package": "@vue/compiler-core",
+     "shared": true,
+     "failing": 99,
+     "failing_by_file": {
+      "packages/compiler-core/__tests__/transforms/cacheStatic.spec.ts": 2,
+      "packages/compiler-core/__tests__/transforms/transformElement.spec.ts": 1,
+      "packages/compiler-core/__tests__/transforms/transformExpressions.spec.ts": 6,
+      "packages/compiler-core/__tests__/transforms/vOn.spec.ts": 26,
+      "packages/compiler-core/__tests__/transforms/vSlot.spec.ts": 1,
+      "packages/compiler-dom/__tests__/transforms/vOn.spec.ts": 8,
+      "packages/compiler-sfc/__tests__/compileScript.spec.ts": 4,
+      "packages/compiler-sfc/__tests__/compileTemplate.spec.ts": 1,
+      "packages/compiler-ssr/__tests__/ssrComponent.spec.ts": 1,
+      "packages/runtime-core/__tests__/components/Suspense.spec.ts": 9,
+      "packages/runtime-core/__tests__/hmr.spec.ts": 9,
+      "packages/runtime-core/__tests__/hydration.spec.ts": 4,
+      "packages/runtime-dom/__tests__/directives/vShow.spec.ts": 6,
+      "packages/vue-compat/__tests__/compiler.spec.ts": 2,
+      "packages/vue-compat/__tests__/componentVModel.spec.ts": 5,
+      "packages/vue-compat/__tests__/globalConfig.spec.ts": 1,
+      "packages/vue-compat/__tests__/instance.spec.ts": 6,
+      "packages/vue-compat/__tests__/misc.spec.ts": 1,
+      "packages/vue/__tests__/customElementCasing.spec.ts": 1,
+      "packages/vue/__tests__/index.spec.ts": 5
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.604,
+       "skipped_seconds": 2.9667,
+       "missed": [],
+       "skipped_files": 34
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 5.102,
+       "skipped_seconds": 6.8373,
+       "missed": [],
+       "skipped_files": 79
+      }
+     }
+    },
+    {
+     "id": "core-35",
+     "file": "packages/compiler-core/src/transforms/vIf.ts",
+     "line": 112,
+     "kind": "condition",
+     "before": "if (__DEV__ && __BROWSER__ && dir.exp) {",
+     "after": "if (!(__DEV__ && __BROWSER__ && dir.exp)) {",
+     "package": "@vue/compiler-core",
+     "shared": true,
+     "failing": 55,
+     "failing_by_file": {
+      "packages/compiler-core/__tests__/compile.spec.ts": 3,
+      "packages/compiler-core/__tests__/transforms/vIf.spec.ts": 13,
+      "packages/compiler-core/__tests__/transforms/vMemo.spec.ts": 1,
+      "packages/compiler-core/__tests__/transforms/vOnce.spec.ts": 1,
+      "packages/compiler-dom/__tests__/transforms/Transition.spec.ts": 5,
+      "packages/compiler-ssr/__tests__/ssrFallthroughAttrs.spec.ts": 1,
+      "packages/compiler-ssr/__tests__/ssrInjectCssVars.spec.ts": 3,
+      "packages/compiler-ssr/__tests__/ssrVIf.spec.ts": 3,
+      "packages/compiler-ssr/__tests__/ssrVModel.spec.ts": 1,
+      "packages/runtime-core/__tests__/components/BaseTransition.spec.ts": 10,
+      "packages/runtime-core/__tests__/components/Suspense.spec.ts": 2,
+      "packages/runtime-core/__tests__/helpers/withMemo.spec.ts": 1,
+      "packages/runtime-core/__tests__/hydration.spec.ts": 5,
+      "packages/runtime-dom/__tests__/directives/vModel.spec.ts": 1,
+      "packages/runtime-dom/__tests__/nodeOps.spec.ts": 1,
+      "packages/server-renderer/__tests__/ssrAttrFallthrough.spec.ts": 2,
+      "packages/server-renderer/__tests__/ssrRender.spec.ts": 1,
+      "packages/vue/__tests__/index.spec.ts": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.532,
+       "skipped_seconds": 2.9153,
+       "missed": [],
+       "skipped_files": 33
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 5.103,
+       "skipped_seconds": 6.8156,
+       "missed": [],
+       "skipped_files": 78
+      }
+     }
+    },
+    {
+     "id": "core-36",
+     "file": "packages/reactivity/src/collectionHandlers.ts",
+     "line": 206,
+     "kind": "condition",
+     "before": "if (!hadKey) {",
+     "after": "if (!(!hadKey)) {",
+     "package": "@vue/reactivity",
+     "shared": true,
+     "failing": 6,
+     "failing_by_file": {
+      "packages/reactivity/__tests__/collections/Map.spec.ts": 4,
+      "packages/reactivity/__tests__/collections/WeakMap.spec.ts": 1,
+      "packages/reactivity/__tests__/effect.spec.ts": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.504,
+       "skipped_seconds": 0.0244,
+       "missed": [],
+       "skipped_files": 2
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.635,
+       "skipped_seconds": 0.0438,
+       "missed": [],
+       "skipped_files": 3
+      }
+     }
+    },
+    {
+     "id": "core-37",
+     "file": "packages/runtime-core/src/component.ts",
+     "line": 1115,
+     "kind": "condition",
+     "before": "const attrsProxyHandlers = __DEV__",
+     "after": "const attrsProxyHandlers = !(__DEV__)",
+     "package": "@vue/runtime-core",
+     "shared": true,
+     "failing": 1,
+     "failing_by_file": {
+      "packages/runtime-core/__tests__/rendererAttrsFallthrough.spec.ts": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.476,
+       "skipped_seconds": 9.1257,
+       "missed": [],
+       "skipped_files": 99
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.396,
+       "skipped_seconds": 7.2916,
+       "missed": [],
+       "skipped_files": 94
+      }
+     }
+    },
+    {
+     "id": "core-38",
+     "file": "packages/compiler-core/src/utils.ts",
+     "line": 415,
+     "kind": "compare",
+     "before": "props.type === NodeTypes.JS_CALL_EXPRESSION",
+     "after": "props.type !== NodeTypes.JS_CALL_EXPRESSION",
+     "package": "@vue/compiler-core",
+     "shared": true,
+     "failing": 1,
+     "failing_by_file": {
+      "packages/compiler-core/__tests__/transforms/vIf.spec.ts": 1
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.572,
+       "skipped_seconds": 2.7692,
+       "missed": [],
+       "skipped_files": 30
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.504,
+       "skipped_seconds": 6.715,
+       "missed": [],
+       "skipped_files": 77
+      }
+     }
+    },
+    {
+     "id": "core-39",
+     "file": "packages/runtime-core/src/componentPublicInstance.ts",
+     "line": 497,
+     "kind": "condition",
+     "before": "} else if (ctx !== EMPTY_OBJ && hasOwn(ctx, key)) {",
+     "after": "} else if (!(ctx !== EMPTY_OBJ && hasOwn(ctx, key))) {",
+     "package": "@vue/runtime-core",
+     "shared": true,
+     "failing": 8,
+     "failing_by_file": {
+      "packages/runtime-core/__tests__/apiCreateApp.spec.ts": 1,
+      "packages/runtime-core/__tests__/componentPublicInstance.spec.ts": 3,
+      "packages/runtime-core/__tests__/rendererComponent.spec.ts": 1,
+      "packages/server-renderer/__tests__/render.spec.ts": 3
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.562,
+       "skipped_seconds": 7.2816,
+       "missed": [],
+       "skipped_files": 93
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.897,
+       "skipped_seconds": 7.2916,
+       "missed": [],
+       "skipped_files": 94
+      }
+     }
+    },
+    {
+     "id": "core-40",
+     "file": "packages/compiler-core/src/transforms/vFor.ts",
+     "line": 301,
+     "kind": "condition",
+     "before": "if (!__BROWSER__ && context.prefixIdentifiers) {",
+     "after": "if (!(!__BROWSER__ && context.prefixIdentifiers)) {",
+     "package": "@vue/compiler-core",
+     "shared": true,
+     "failing": 50,
+     "failing_by_file": {
+      "packages/compiler-core/__tests__/compile.spec.ts": 2,
+      "packages/compiler-core/__tests__/transforms/cacheStatic.spec.ts": 2,
+      "packages/compiler-core/__tests__/transforms/transformElement.spec.ts": 7,
+      "packages/compiler-core/__tests__/transforms/vFor.spec.ts": 7,
+      "packages/compiler-core/__tests__/transforms/vMemo.spec.ts": 6,
+      "packages/compiler-core/__tests__/transforms/vModel.spec.ts": 2,
+      "packages/compiler-core/__tests__/transforms/vOn.spec.ts": 1,
+      "packages/compiler-core/__tests__/transforms/vSlot.spec.ts": 1,
+      "packages/compiler-ssr/__tests__/ssrInjectCssVars.spec.ts": 1,
+      "packages/compiler-ssr/__tests__/ssrVFor.spec.ts": 5,
+      "packages/compiler-ssr/__tests__/ssrVModel.spec.ts": 1,
+      "packages/runtime-core/__tests__/hydration.spec.ts": 10,
+      "packages/runtime-dom/__tests__/directives/vModel.spec.ts": 1,
+      "packages/server-renderer/__tests__/ssrSlot.spec.ts": 1,
+      "packages/vue/__tests__/index.spec.ts": 3
+     },
+     "flaky": [],
+     "not_on_clean_tree": [],
+     "tools": {
+      "yonk": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 0.466,
+       "skipped_seconds": 2.817,
+       "missed": [],
+       "skipped_files": 31
+      },
+      "vitest": {
+       "mode": "selected",
+       "reason": null,
+       "seconds": 4.972,
+       "skipped_seconds": 6.8156,
+       "missed": [],
+       "skipped_files": 78
+      }
+     }
+    }
+   ],
+   "yonk": "yonk 0.0.1",
+   "yonk_commit": "b83820eb21e40bb959e5f2a0b2968c1a8ccb243d",
+   "typescript": "6.0.3"
+  },
+  {
    "name": "apollo-server",
    "url": "https://github.com/apollographql/apollo-server",
    "head": "a1803e74b8039cfb0b470a112e48d326ddb73e93",
