@@ -562,3 +562,43 @@ fn flags_a_python_subclass_missing_an_abstract_method_of_an_imported_base() {
     assert_eq!(findings[0]["symbol"], "T");
     assert_eq!(findings[0]["side"], "ours");
 }
+
+/// A Java class moved to another package and a new import of it from the old
+/// one (bead yonk-g4j6f). An unchanged file that still declares the class in
+/// another source tree keeps the check silent.
+#[test]
+fn java_import_of_a_moved_class() {
+    let class = |package: &str| format!("package {package};\n\npublic class K {{\n}}\n");
+    for twin in [false, true] {
+        for mover_is_ours in [false, true] {
+            let r = Repo::new(&format!("java-moved-{twin}-{mover_is_ours}"));
+            r.write("a/src/main/java/p/K.java", &class("p"));
+            if twin {
+                r.write("b/src/main/java/p/K.java", &class("p"));
+            }
+            r.commit("base");
+            r.git(&["checkout", "-q", "-b", "mover"]);
+            r.git(&["rm", "-q", "a/src/main/java/p/K.java"]);
+            r.write("a/src/main/java/q/K.java", &class("q"));
+            r.commit("move");
+            r.git(&["checkout", "-q", "-b", "user", "main"]);
+            r.write(
+                "a/src/main/java/r/B.java",
+                "package r;\n\nimport p.K;\n\npublic class B {\n    K k;\n}\n",
+            );
+            r.commit("import");
+            let (ours, theirs) = if mover_is_ours {
+                ("mover", "user")
+            } else {
+                ("user", "mover")
+            };
+            r.git(&["checkout", "-q", ours]);
+            r.git(&["merge", "-q", "--no-edit", theirs]);
+            let out = r.check(&[]);
+            let text = stdout(&out);
+            let code = if twin { 0 } else { 2 };
+            assert_eq!(out.status.code(), Some(code), "{ours} <- {theirs}: {text}");
+            assert_eq!(text.contains("moved `p.K` to `q.K`"), !twin, "{text}");
+        }
+    }
+}

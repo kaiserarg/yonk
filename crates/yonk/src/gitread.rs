@@ -247,20 +247,33 @@ pub struct TreeFiles<'a> {
     pub skip: &'a dyn Fn(&str) -> bool,
 }
 
+/// The `git` arguments that list every path of `rev`'s tree, NUL-terminated.
+pub fn list_tree_args(rev: &str) -> [&str; 7] {
+    [
+        "ls-tree",
+        "-r",
+        "-z",
+        "--full-tree",
+        "--name-only",
+        rev,
+        "--",
+    ]
+}
+
+/// The paths in the output of [`list_tree_args`] whose file name is in `names`.
+pub fn paths_named(tree: &str, names: &[String]) -> Vec<String> {
+    tree.split_terminator('\0')
+        .filter(|p| {
+            let file = p.rsplit('/').next().unwrap_or(p);
+            names.iter().any(|n| n == file)
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
 /// List tracked manifests without consulting the working tree.
 pub fn package_manifests(repo: &Path, rev: &str) -> Result<Vec<String>> {
-    let tree = git(
-        repo,
-        &[
-            "ls-tree",
-            "-r",
-            "-z",
-            "--full-tree",
-            "--name-only",
-            rev,
-            "--",
-        ],
-    )?;
+    let tree = git(repo, &list_tree_args(rev))?;
     Ok(tree
         .split_terminator('\0')
         .filter(|p| p.ends_with("/package.json") || *p == "package.json")
@@ -276,6 +289,11 @@ impl yonk_core::checks::RepoFiles for TreeFiles<'_> {
             .into_iter()
             .filter(|p| !(self.skip)(p))
             .collect()
+    }
+
+    fn files_named(&self, names: &[String]) -> Option<Vec<String>> {
+        let tree = git(self.repo, &list_tree_args(self.rev)).ok()?;
+        Some(paths_named(&tree, names))
     }
 
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {

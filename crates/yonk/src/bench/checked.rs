@@ -424,6 +424,13 @@ struct ViewTree<'a> {
 }
 
 impl RepoFiles for ViewTree<'_> {
+    fn files_named(&self, names: &[String]) -> Option<Vec<String>> {
+        let args = crate::gitread::list_tree_args(self.rev);
+        let tree = self.view.git_stdout(&args, "listing a tree").ok()?;
+        let tree = String::from_utf8(tree).ok()?;
+        Some(crate::gitread::paths_named(&tree, names))
+    }
+
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {
         let specs = tree_specs(self.rev, paths, self.skip);
         let ids: Vec<&str> = specs.iter().flatten().map(String::as_str).collect();
