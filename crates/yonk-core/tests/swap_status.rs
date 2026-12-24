@@ -355,3 +355,43 @@ fn a_deleted_member_edited_in_a_second_new_block_conflicts() {
         assert_conflict("x.rs", [&base, &a, &b]);
     }
 }
+
+/// A suite with a case `t` whose body is `body`.
+fn suite(name: &str, body: &[&str]) -> String {
+    let body: String = body.iter().map(|l| format!("    {l};\n")).collect();
+    format!("describe('{name}', function(){{\n  it('t', function(){{\n{body}  }})\n}})\n")
+}
+
+/// A new suite shares a case's name with a deleted one, but none of its
+/// code: it is no renamed copy, so git's clean merge stands (bead yonk-7k9ki).
+#[test]
+fn an_unrelated_suite_added_beside_a_deleted_one_stays_clean() {
+    let u0 = suite("u0", &["v0x0", "v0x1", "v0x2"]);
+    let u1 = suite("u1", &["v1x0", "v1x1", "v1x2"]);
+    let u2 = suite("u2", &["v2x0", "v2x1", "v2x2"]);
+    let u3 = suite("u3", &["v3x0", "v3x1", "v3x2"]);
+    let new = suite("new_t0", &["n_t0", "m_t0"]);
+    let renamed = u2.replace("'u2'", "'u2_t'");
+    let base = [&*u0, &u1, &u2, &u3].join("\n");
+    let a = [&*u0, &u1, &u2].join("\n");
+    let b = [&*u0, &new, &u1, &renamed].join("\n");
+    for got in merge("x.js", [&base, &a, &b]) {
+        assert_eq!(got.as_deref(), Some(&*b));
+    }
+}
+
+/// The edited copy of a deleted block's member still conflicts when the
+/// block it moved to has a new name and shares no whole line with it.
+#[test]
+fn an_edited_copy_of_a_deleted_blocks_member_conflicts() {
+    for lang in &LANGS {
+        for sep in SEPS {
+            let c = lang.container;
+            let g1 = (lang.def)("g1");
+            let base = [&*c("K1", &[]), &g1, &c("K2", &["m1"])].join(sep);
+            let a = [&*c("K1", &[]), &g1].join(sep);
+            let b = [&*edited(&c("b1", &["m1"]), "m1"), &g1].join(sep);
+            assert_conflict(lang.path, [&base, &a, &b]);
+        }
+    }
+}
