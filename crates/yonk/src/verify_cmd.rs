@@ -926,13 +926,18 @@ fn bun_runs_only(tests: &[TestFile], dir: &str, items: &[String]) -> bool {
                 .strip_prefix(dir)
                 .is_some_and(|rest| rest.starts_with('/'))
     };
-    let js = tests.iter().filter(|t| {
-        matches!(
-            t.framework,
-            Framework::Vitest | Framework::Jest | Framework::Bun
-        ) && below(&t.path)
-    });
-    js.count() == items.len() && items.iter().all(|item| bun_finds(item))
+    // Distinct tests: `items` is a set, and one path may have two runners.
+    let js: BTreeSet<_> = tests
+        .iter()
+        .filter(|t| {
+            matches!(
+                t.framework,
+                Framework::Vitest | Framework::Jest | Framework::Bun
+            ) && below(&t.path)
+        })
+        .map(|t| (t.framework, t.path.as_str()))
+        .collect();
+    js.len() == items.len() && items.iter().all(|item| bun_finds(item))
 }
 
 /// Whether Bun finds the test file at `path` by name.
@@ -1719,6 +1724,18 @@ mod tests {
                 &[("__tests__/t.ts", Bun)],
                 &[": bun|test|./__tests__/t.ts"],
                 &[": bun|test|./__tests__/t.ts"],
+            ),
+            (
+                "the same file twice counts once",
+                &[("z_test.ts", Bun), ("z_test.ts", Bun)],
+                &[": bun|test|./z_test.ts"],
+                &[": bun|test"],
+            ),
+            (
+                "brackets in a path need no escaping",
+                &[("app/[id]/p.test.ts", Bun)],
+                &[": bun|test|./app/[id]/p.test.ts"],
+                &[": bun|test"],
             ),
             (
                 "Jest is unchanged",
@@ -3188,7 +3205,7 @@ mod property {
 
     #[test]
     fn selected_tests_are_all_run() {
-        const SEEN: [&str; 14] = [
+        const SEEN: [&str; 15] = [
             "vitest",
             "jest",
             "bun",

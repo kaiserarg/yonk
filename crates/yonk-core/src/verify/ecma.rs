@@ -1219,6 +1219,16 @@ mod bun_tests {
                 &[("p/a.test.ts", Bun)],
             ),
             (
+                "the nearest package that names a runner wins",
+                &[
+                    ("package.json", JEST_PKG),
+                    ("a.test.ts", GLOBAL),
+                    ("p/package.json", BUN_PKG),
+                    ("p/b.test.ts", GLOBAL),
+                ],
+                &[("a.test.ts", Jest), ("p/b.test.ts", Bun)],
+            ),
+            (
                 "Bun's names, and helpers that are no tests",
                 &[
                     ("package.json", BUN_PKG),
