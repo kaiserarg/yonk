@@ -25,11 +25,8 @@
 //! the same in all versions (`go_provable`), [`merge`] returns `None`.
 //! Unkeyed elements, slices and arrays never qualify, since position carries
 //! meaning there. Map keys that aren't literals may hold one value under two
-//! names, so they merge only as far as that can be ruled out ([`GoKey`]):
-//! `pkg.Name` keys when at most one side adds any, and names in a `map[...]`
-//! also when the sides add different ones. In that last case a clean result
-//! of [`merge`] is safe only because `go_map_keys::clashing` vets the added
-//! names and conflicts unless all are constants of the file.
+//! names, so literals keyed by `pkg.Name`, or by names in a `map[...]`, merge
+//! only when at most one side changes which keys there are ([`GoKey`]).
 //!
 //! A key both sides added in different places merges clean by lines but is
 //! then there twice: [`clashes`] catches that for any Go literal, and it is
@@ -335,11 +332,11 @@ fn plain_int(text: &str) -> bool {
 /// no base entry changed two ways, and a key both sides added added alike.
 ///
 /// Keys that may be equal under two names need more, as the order of their
-/// entries decides which one wins. When at most one side changed the sequence
-/// of keys, the merge has exactly that side's sequence and is safe whatever
-/// the keys hold. Otherwise `pkg.Name` keys never qualify, and names in a
-/// `map[...]` only if no added one is on both sides: `go_map_keys::clashing`
-/// then checks each pair the merge brings together, but skips shared keys.
+/// entries decides which one wins: at most one side may have changed the
+/// sequence of keys. The merge then has exactly that side's sequence and is
+/// safe whatever the keys hold. `go_map_keys::clashing` can't stand in for
+/// this rule: it compares the units with their leading blank lines, which the
+/// merge of a moved unit leaves out, so it may miss what is merged here.
 fn go_provable(b: &Literal, o: &Literal, t: &Literal) -> bool {
     let [bt, ot, tt] = [b, o, t].map(|l| -> HashMap<&str, &str> {
         l.items.iter().map(|i| (i.key.as_str(), i.text)).collect()
@@ -359,10 +356,7 @@ fn go_provable(b: &Literal, o: &Literal, t: &Literal) -> bool {
     let one_sided = || same_keys(o, b) || same_keys(t, b) || same_keys(o, t);
     let order_is_safe = match class {
         None | Some(GoKey::Basic | GoKey::Field) => true,
-        Some(GoKey::Selector) => one_sided(),
-        Some(GoKey::Name) => {
-            one_sided() || !ot.keys().any(|k| !bt.contains_key(k) && tt.contains_key(k))
-        }
+        Some(GoKey::Name | GoKey::Selector) => one_sided(),
     };
     order_is_safe
         && b.pre == o.pre
