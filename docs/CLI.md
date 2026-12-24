@@ -1522,7 +1522,7 @@ Options:
   -C, --repo <REPO>                The repository (default: the current directory)
       --once                       Run one step only
       --remote <REMOTE>            Fetch and push the queue, main and PR heads through this remote (default: work on local refs only)
-      --strict-check               Eject PRs that `yonk check` reports semantic findings for
+      --strict-check               Eject PRs that `yonk check` finds would break main
       --main <MAIN>                The branch PRs land on [default: main]
       --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
       --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
