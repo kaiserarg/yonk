@@ -245,6 +245,51 @@ fn a_name_something_else_binds_is_not_reported() {
         ("", "", "let Some(x) = h() else { return }; four(x);"),
         ("", "", "fn i(x: u8) { four(x); }"),
         ("", "", "fn i<const x: u8>() { four(x); }"),
+        // No inline format argument.
+        ("", "", r#"four("{x}");"#),
+        ("", "", r#"println!("{{x}}");"#),
+        ("", "", r#"println!("{:x}", 1);"#),
+        ("", "", r#"println!("{0:x?}", 1);"#),
+        ("", "", r#"println!("{:x<5}", 1);"#),
+        ("", "", r#"println!("{:x>5}", 1);"#),
+        ("", "", r#"println!("{xs}");"#),
+        ("", "", r#"println!("\u{7b}{x}}");"#),
+        ("", "", r#"println!("\x7b{x}}");"#),
+        // Not the string the macro formats.
+        ("", "", r#"println!("{}", "{x}");"#),
+        ("", "", r#"println!("{}", ("{x}"));"#),
+        ("", "", r#"println!(b"{x}");"#),
+        ("", "", r#"println!(concat!("{x}"));"#),
+        ("", "", r#"vec!["{x}"];"#),
+        ("", "", r#"dbg!("{x}");"#),
+        ("", "", r#"write!("{x}", "m");"#),
+        ("", "", r#"assert_eq!(a, "{x}");"#),
+        ("", "", r#"assert_eq!(f::<A, B>(), "{x}");"#),
+        ("", "", r#"info!(a = "{x}", "m");"#),
+        ("", "", r#"info!(target: "{x}", "m");"#),
+        ("", "", r#"info!("{x}" = 1, "m");"#),
+        ("", "", r#"info!("{}", "{x}");"#),
+        ("", "", r#"info_span!("{x}");"#),
+        // One that is bound, or may be.
+        ("", "", r#"println!("{x}", x = 1);"#),
+        ("", "", r#"println!("{x} {}", 1, x = 1,);"#),
+        ("", "", r#"info!("{x}", x = 1);"#),
+        ("", "", r#"other!("{x}");"#),
+        ("", "", r#"let s = other!("{x}");"#),
+        ("", "", r#"let x = 1; println!("{x}");"#),
+        ("", "", r#"println!("{}", h().map(|x| format!("{x}")));"#),
+        ("const x: u8 = 1;", "", r#"println!("{x}");"#),
+        ("use a::*;", "", r#"println!("{x}");"#),
+        (
+            "macro_rules! println { ($a:expr) => {}; }",
+            "",
+            r#"println!("{x}");"#,
+        ),
+        (
+            "macro_rules! format { ($a:expr) => { 1 }; }",
+            "",
+            r#"println!("{}", format!("{x}"));"#,
+        ),
         // A shadowing binding the rename left.
         ("", "let x = 0;", "four(x);"),
     ];
@@ -295,15 +340,87 @@ fn a_use_in_a_logging_macro_is_reported() {
         "info!(x = 1); four(x);",
     ];
     for add in adds {
-        let text = BEAD.text.replace("four(x);", add);
+        assert_added(add, "1 use of it");
+    }
+}
+
+/// The bead's case with `add` as the added line has one finding, for `x`, that
+/// says `uses`.
+fn assert_added(add: &str, uses: &str) {
+    let text = BEAD.text.replace("four(x);", add);
+    let [base, renames, adds] =
+        [(false, false), (true, false), (false, true)].map(|(r, a)| version(&text, r, a));
+    for (all, side) in merges(add, &base, &renames, &adds) {
+        let found = run(&all);
+        assert_eq!(found.len(), 1, "{add}: {found:?}\n{}", all[3]);
+        assert_eq!(found[0].symbol, "x", "{add}");
+        assert_eq!(found[0].side, Some(side), "{add}");
+        assert!(found[0].message.contains(uses), "{found:?}");
+    }
+}
+
+#[test]
+fn an_inline_format_argument_is_reported() {
+    let adds = [
+        r#"println!("{x}");"#,
+        r#"println!("{x:?}");"#,
+        r#"println!("{x:>5}");"#,
+        r#"println!("{:x$}", 1);"#,
+        r#"println!("{:.x$}", 1.0);"#,
+        r#"println!("{{{x}}}");"#,
+        r#"println!("\n\u{2713}\x1b[1m é {x}");"#,
+        r##"println!(r#"{x}"#);"##,
+        r#"println!("{x} {b}", b = 1);"#,
+        r#"std::println!("{x}");"#,
+        // Every position of a format string.
+        r#"write!(w, "{x}");"#,
+        r#"assert!(a < b, "{x}");"#,
+        r#"assert_eq!(a, b, "{x}");"#,
+        r#"panic!("{x}");"#,
+        r#"println!("{}", format!("{x}"));"#,
+        r#"let x = format!("{x}");"#,
+        // Logging macros.
+        r#"info!("{x}");"#,
+        r#"info!(a = 1, "{x}");"#,
+        r#"info!(target: "t", "{x}");"#,
+        r#"log::info!(a = 1; "{x}");"#,
+        r#"event!(Level::INFO, "{x}");"#,
+    ];
+    for add in adds {
+        assert_added(add, "1 use of it");
+    }
+    assert_added(r#"println!("{x} {x}");"#, "2 uses of it");
+}
+
+#[test]
+fn an_inline_format_argument_in_another_version() {
+    // The side that renames left one behind, so that side is broken already.
+    assert_none(&case(
+        "left behind",
+        "fn f() {\n    let <x|y> = g();\n    println!(\"{x}\");\n    two();\n    three();\n+    four(x);\n}\n",
+    ));
+    // One with an argument of its own is no use of a local, nor is the name of
+    // that argument.
+    let named = [
+        r#"println!("{x}", x = 1);"#,
+        r#"println!("{}", format!("{x}", x = 1));"#,
+        r#"info!("{x}", x = 1);"#,
+    ];
+    for named in named {
+        let text = control(&format!("fn e() {{ {named} }}"), "", "four(x);");
         let [base, renames, adds] =
             [(false, false), (true, false), (false, true)].map(|(r, a)| version(&text, r, a));
-        for (all, side) in merges(add, &base, &renames, &adds) {
-            let found = run(&all);
-            assert_eq!(found.len(), 1, "{add}: {found:?}\n{}", all[3]);
-            assert_eq!(found[0].symbol, "x", "{add}");
-            assert_eq!(found[0].side, Some(side), "{add}");
-            assert!(found[0].message.contains("1 use of it"), "{found:?}");
+        for (all, _) in merges(named, &base, &renames, &adds) {
+            assert_eq!(run(&all).len(), 1, "{}", all[3]);
+        }
+    }
+    // An assignment is a use, so the name was unbound before the merge.
+    for assigns in ["dbg!(a, x = 1);", r#"println!("{:?}", (a, x = 1));"#] {
+        let text = control(&format!("fn e() {{ {assigns} }}"), "", "four(x);");
+        let [base, renames, adds] =
+            [(false, false), (true, false), (false, true)].map(|(r, a)| version(&text, r, a));
+        for (all, _) in merges(assigns, &base, &renames, &adds) {
+            assert!(run(&all).is_empty(), "{}", all[3]);
         }
     }
 }

@@ -27,7 +27,7 @@
         "properties": {
           "id": { "type": "string", "description": "The test's runnable id." },
           "path": { "type": "string" },
-          "framework": { "enum": ["vitest", "jest", "pytest", "go-test", "cargo-test", "junit"] }
+          "framework": { "enum": ["vitest", "jest", "bun", "pytest", "go-test", "cargo-test", "junit"] }
         }
       }
     }

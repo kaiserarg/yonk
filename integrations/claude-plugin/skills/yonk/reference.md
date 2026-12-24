@@ -57,6 +57,12 @@ committed head onto the base in memory). Exit code 2 means a finding: fix it
 before you push. The GitHub Action `kaiserarg/yonk/action` runs the same check
 on every pull request and posts the findings as annotations.
 
+**After you queue a pull request** with `yonk queue enqueue --pr N`, run
+`yonk queue wait --pr N` (add `--remote origin` to both if the queue lives on
+the remote). It ends when the PR has landed (exit 0) or left the queue without
+landing (exit 1, with the reason). On exit 1, fix what it says, push, then
+enqueue and wait again. `--timeout <secs>` exits 3 if the PR is still queued.
+
 The same claim and who tools are exposed over MCP: run `yonk mcp` (stdio).
 
 ## Command reference

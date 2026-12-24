@@ -759,3 +759,281 @@ fn one_named_key_added_alike_by_both_sides_is_kept_once() {
         &want,
     );
 }
+
+/// Entries padded the way gofmt pads them (bead yonk-hn04x): each version's
+/// alignment depends on its longest key.
+#[test]
+fn entries_realigned_by_gofmt_on_both_sides_merge() {
+    // Name, then base, ours, theirs, the merge, and the merge swapped.
+    type Entries = &'static [&'static str];
+    let fields: &[(&str, [Entries; 5])] = &[
+        (
+            "both sides realign",
+            [
+                &["A: 1"],
+                &["A:      1", "Longer: 2"],
+                &["A:   1", "Bbb: 3"],
+                &["A:      1", "Longer: 2", "Bbb:    3"],
+                &["A:      1", "Bbb:    3", "Longer: 2"],
+            ],
+        ),
+        (
+            "ours realigns, theirs edits the value and adds",
+            [
+                &["A: 1"],
+                &["A:      1", "Longer: 2"],
+                &["A:   5", "Bbb: 3"],
+                &["A:      5", "Longer: 2", "Bbb:    3"],
+                &["A:      5", "Bbb:    3", "Longer: 2"],
+            ],
+        ),
+        (
+            "both make the same edit",
+            [
+                &["A: 1"],
+                &["A:      5", "Longer: 2"],
+                &["A:   5", "Bbb: 3"],
+                &["A:      5", "Longer: 2", "Bbb:    3"],
+                &["A:      5", "Bbb:    3", "Longer: 2"],
+            ],
+        ),
+        (
+            "both add one entry, padded differently",
+            [
+                &["A: 1"],
+                &["A:      1", "Same:   9", "Longer: 2"],
+                &["A:    1", "Same: 9", "Bbb:  3"],
+                &["A:      1", "Same:   9", "Longer: 2", "Bbb:    3"],
+                &["A:      1", "Same:   9", "Bbb:    3", "Longer: 2"],
+            ],
+        ),
+        (
+            "only one side realigns",
+            [
+                &["A: 1"],
+                &["A:      1", "Longer: 2"],
+                &["A: 1", "B: 3"],
+                &["A:      1", "Longer: 2", "B:      3"],
+                &["A:      1", "B:      3", "Longer: 2"],
+            ],
+        ),
+        (
+            "an entry over several lines ends a run",
+            [
+                &["A: 1", "M: f(\n\t\t1,\n\t)", "Z: 1"],
+                &["A:      1", "Longer: 2", "M: f(\n\t\t1,\n\t)", "Z: 1"],
+                &["A:   1", "Bbb: 3", "M: f(\n\t\t1,\n\t)", "Z: 1"],
+                &[
+                    "A:      1",
+                    "Longer: 2",
+                    "Bbb:    3",
+                    "M: f(\n\t\t1,\n\t)",
+                    "Z: 1",
+                ],
+                &[
+                    "A:      1",
+                    "Bbb:    3",
+                    "Longer: 2",
+                    "M: f(\n\t\t1,\n\t)",
+                    "Z: 1",
+                ],
+            ],
+        ),
+        (
+            "a key's width is counted in characters",
+            [
+                &["A: 1"],
+                &["A:    1", "Éééé: 2"],
+                &["A:   1", "Bbb: 3"],
+                &["A:    1", "Éééé: 2", "Bbb:  3"],
+                &["A:    1", "Bbb:  3", "Éééé: 2"],
+            ],
+        ),
+        (
+            "unaligned versions keep their padding",
+            [
+                &["A: 1"],
+                &["A:  1", "Longer: 2"],
+                &["A:   1", "Bbb: 3"],
+                &["A:  1", "Longer: 2", "Bbb: 3"],
+                &["A:   1", "Bbb: 3", "Longer: 2"],
+            ],
+        ),
+    ];
+    for (name, sides) in fields {
+        for &place in PLACES {
+            let [b, o, t, want, swapped] = sides.map(|e| at(place, e));
+            clean(
+                &format!("{name} in {}", place.0),
+                [&b, &o, &t],
+                &want,
+                &swapped,
+            );
+        }
+    }
+    let map = "map[string]int";
+    clean(
+        "string keys, one with a colon",
+        [
+            &lit(map, &["\"a\": 1"]),
+            &lit(map, &["\"a\":      1", "\"lo:ger\": 2"]),
+            &lit(map, &["\"a\":   1", "\"bbb\": 3"]),
+        ],
+        &lit(map, &["\"a\":      1", "\"lo:ger\": 2", "\"bbb\":    3"]),
+        &lit(map, &["\"a\":      1", "\"bbb\":    3", "\"lo:ger\": 2"]),
+    );
+    clean(
+        "a blank line ends a run",
+        [
+            "var x = T{\n\tA: 1,\n\n\tZ: 1,\n}\n",
+            "var x = T{\n\tA:      1,\n\tLonger: 2,\n\n\tZ: 1,\n}\n",
+            "var x = T{\n\tA:   1,\n\tBbb: 3,\n\n\tZ: 1,\n}\n",
+        ],
+        "var x = T{\n\tA:      1,\n\tLonger: 2,\n\tBbb:    3,\n\n\tZ: 1,\n}\n",
+        "var x = T{\n\tA:      1,\n\tBbb:    3,\n\tLonger: 2,\n\n\tZ: 1,\n}\n",
+    );
+    // One side only realigned the named key, so its order is safe.
+    let kinds = "map[ast.Kind]int";
+    let want = lit(kinds, &["ast.A:      5", "ast.Longer: 2"]);
+    clean(
+        "a named key added on one side",
+        [
+            &lit(kinds, &["ast.A: 1"]),
+            &lit(kinds, &["ast.A:      1", "ast.Longer: 2"]),
+            &lit(kinds, &["ast.A: 5"]),
+        ],
+        &want,
+        &want,
+    );
+}
+
+/// gofmt compares key lengths past 40 bytes, so the padding stays as picked.
+#[test]
+fn a_very_long_key_keeps_the_padding_of_its_side() {
+    let long = format!("L{}: 2", "o".repeat(44));
+    clean(
+        "long key",
+        [
+            &lit("T", &["A: 1"]),
+            &lit("T", &["A: 1", &long]),
+            &lit("T", &["A:   1", "Bbb: 3"]),
+        ],
+        &lit("T", &["A:   1", &long, "Bbb: 3"]),
+        &lit("T", &["A:   1", "Bbb: 3", &long]),
+    );
+}
+
+#[test]
+fn realigned_entries_that_really_differ_stay_conflicts() {
+    type Entries = &'static [&'static str];
+    let var_keys = "type M map[K]int\n\nvar Longer = f()\n\nvar Bbb = g()\n\n";
+    // Name, declarations, type, then base, ours and theirs.
+    let cases: &[(&str, &str, &str, [Entries; 3])] = &[
+        (
+            "one entry edited to two values",
+            "",
+            "T",
+            [
+                &["A: 1"],
+                &["A:      5", "Longer: 2"],
+                &["A:   6", "Bbb: 3"],
+            ],
+        ),
+        (
+            "one key added with two values",
+            "",
+            "T",
+            [
+                &["A: 1"],
+                &["A:      1", "Longer: 2", "Same:   8"],
+                &["A:    1", "Same: 9"],
+            ],
+        ),
+        (
+            "a key repeated within one side",
+            "",
+            "T",
+            [
+                &["A: 1"],
+                &["A:      1", "Longer: 2", "Longer: 3"],
+                &["A:   1", "Bbb: 3"],
+            ],
+        ),
+        (
+            "spaces inside a string",
+            "",
+            "T",
+            [
+                &["A: \"x\""],
+                &["A:      \"x: y\"", "Longer: 2"],
+                &["A:   \"x:  y\"", "Bbb: 3"],
+            ],
+        ),
+        (
+            "a base key deleted on one side",
+            "",
+            "T",
+            [
+                &["A: 1", "B: 1"],
+                &["A:      1", "Longer: 2"],
+                &["A:   1", "B:   1", "Bbb: 3"],
+            ],
+        ),
+        (
+            "imported names added on both sides",
+            "",
+            "map[ast.Kind]int",
+            [
+                &["ast.A: 1"],
+                &["ast.A:      1", "ast.Longer: 2"],
+                &["ast.A:   1", "ast.Bbb: 3"],
+            ],
+        ),
+        (
+            "names in a written map type",
+            "",
+            "map[Kind]int",
+            [
+                &["A: 1"],
+                &["A:      1", "Longer: 2"],
+                &["A:   1", "Bbb: 3"],
+            ],
+        ),
+        (
+            "variables in a named map type",
+            var_keys,
+            "M",
+            [
+                &["A: 1"],
+                &["A:      1", "Longer: 2"],
+                &["A:   1", "Bbb: 3"],
+            ],
+        ),
+        (
+            "trailing comments",
+            "",
+            "T",
+            [
+                &["A: 1, // note\n\tB: 1"],
+                &["A:      1, // note\n\tB:      1", "Longer: 2"],
+                &["A:   1, // note\n\tB:   1", "Bbb: 3"],
+            ],
+        ),
+    ];
+    for (name, decls, ty, sides) in cases {
+        let [b, o, t] = sides.map(|e| with_decls(decls, ty, e));
+        for (o, t) in [(&o, &t), (&t, &o)] {
+            let m = merge(&b, o, t);
+            assert!(m.conflicts() > 0, "{name}: {}", m.text());
+        }
+    }
+    let [b, o, t] = [
+        lit("T", &["A: 1"]),
+        lit("U", &["A:      1", "Longer: 2"]),
+        lit("T", &["A:   1", "Bbb: 3"]),
+    ];
+    for (o, t) in [(&o, &t), (&t, &o)] {
+        let m = merge(&b, o, t);
+        assert!(m.conflicts() > 0, "changed type: {}", m.text());
+    }
+}

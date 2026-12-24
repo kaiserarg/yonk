@@ -1,0 +1,1170 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "n8n-io/n8n",
+ "head": "80e3a7fbf735e0f727592d6aed420b399dfca50b",
+ "first_parent_commits": 15792,
+ "matched": {
+  "repair": 60,
+  "revert": 8
+ },
+ "dropped": {
+  "old_target": 1,
+  "nothing_in_window": 25
+ },
+ "repair": [
+  {
+   "sha": "d248db1cacb50785bb886b6fa2ed0fed429e2d90",
+   "group": "repair",
+   "pr": 36984,
+   "time": 1787643800,
+   "title": "build: Fix Docker build chain after DHI base drift and the pnpm 11 upgrade (#36984)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f6b4e48d32f40eb75292e9eb826f49b128139074",
+     "pr": 36424,
+     "hours_before": 1.6,
+     "title": "chore: Move CI and repo configurations to use pnpm 11 (#36424)"
+    },
+    {
+     "sha": "24e6873dab202d0602f7609abc94d05f66412f9f",
+     "pr": 36427,
+     "hours_before": 17.5,
+     "title": "build(editor): Add the n8n/module-cli module scaffolder (no-changelog) (#36427)"
+    },
+    {
+     "sha": "6170b2bf186d1b4e326c7326dfb1dd462419eb86",
+     "pr": 36635,
+     "hours_before": 18.1,
+     "title": "build(core): Update Instance AI dependencies (#36635)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "60e78a4fec467313eab24b875359edba5eb4a7cb",
+   "group": "repair",
+   "pr": 16958,
+   "time": 1751550348,
+   "title": "fix: Docker build push stable fix (no-changelog) (#16958)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cfe36997827467d6af7bf4d752dac6297902545d",
+     "pr": 16778,
+     "hours_before": 1.4,
+     "title": "feat(LangChain Nodes): Upgrade LangChain and improve proxy handling for LLM nodes (#16778)"
+    },
+    {
+     "sha": "91fe5109b5b83b3fbd8bc91cdbf4ca7cdae32a16",
+     "pr": 16952,
+     "hours_before": 4.1,
+     "title": "fix: Add cleaner logging to build script (no-changelog) (#16952)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "8259b5f5c68847ca8254f253533b8197ffaea6c2",
+   "group": "repair",
+   "pr": 18341,
+   "time": 1755169866,
+   "title": "fix: Add missing type check, updated turbo config (#18341)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ed2a4903519dced3f4f6ea72c47c9e293a77e00c",
+     "pr": 18287,
+     "hours_before": 26.0,
+     "title": "fix(editor): Stricter type check in `DataStoreBreadcrumbs` (no-changelog) (#18287)"
+    },
+    {
+     "sha": "57590e5e167f6e58196fb13a024227dee57d9310",
+     "pr": 18259,
+     "hours_before": 44.0,
+     "title": "chore(editor): Fix typecheck to fix CI again (#18259)"
+    },
+    {
+     "sha": "98dc71e6a7391b2cf58fd69e5238dcb6dea4ae6e",
+     "pr": 17824,
+     "hours_before": 46.3,
+     "title": "feat(core): Add Data Store Backend API (no-changelog) (#17824)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "af25a0e7eb24c8d44cb30ea9747857a5abb3a069",
+   "group": "repair",
+   "pr": 28965,
+   "time": 1776943328,
+   "title": "ci: Fix urlencoding in set-latest ci script (#28965)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "50dab4663a8ce6b1ab01b2c88fbd38a22a764a84",
+     "pr": 28898,
+     "hours_before": 5.9,
+     "title": "ci: Use npm registry HTTP API for dist-tag promotion (no-changelog) (#28898)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d9e4474133e7e2b616366861144c02f7a4c0c81c",
+   "group": "repair",
+   "pr": 33962,
+   "time": 1783675891,
+   "title": "build: Fix intermittent insights extension build failure (no-changelog) (#33962)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cbf2d2027ba1a44840b5eab7c4d2c4081a73ef44",
+     "pr": 33890,
+     "hours_before": 23.2,
+     "title": "chore: Set up repository for TypeScript 7 migration (#33890)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a0585d84ba49c9206fa2d4aacaa4ae5e6322f3e6",
+   "group": "repair",
+   "pr": 37398,
+   "time": 1788248458,
+   "title": "ci: Add additional alerts for CI failures (#37398)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "46613e4a127e7255d99b58a3ecb894a0dfa5b815",
+     "pr": 37467,
+     "hours_before": 0.7,
+     "title": "chore: CI: Remove the SQLite Sanity Check job from PR CI (#37467)"
+    },
+    {
+     "sha": "cc6cf06cbe17b9460e98930c914c3c7b8ccaa553",
+     "pr": 37424,
+     "hours_before": 16.8,
+     "title": "ci: Gate the Docker smoke build on native pins instead of re-verifying pushed images (no-changelog) (#37424)"
+    },
+    {
+     "sha": "03d27b7da7ec25fa83544ac861df02e00d1db1ba",
+     "pr": 37344,
+     "hours_before": 21.7,
+     "title": "ci: Scan release images with syft instead of cdxgen (no-changelog) (#37344)"
+    },
+    {
+     "sha": "f97eb7bd2f80b6a8c98f46fc4b9ca96c45400ffc",
+     "pr": 37356,
+     "hours_before": 23.2,
+     "title": "build: Reduce repeated work in the Docker image builds (#37356)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "e776bcf6ea8eb13644af2a558fdb31aaadcfef2d",
+   "group": "repair",
+   "pr": 18846,
+   "time": 1756282869,
+   "title": "fix(editor): Fix dev build by exporting filter as type (no-changelog) (#18846)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "46432da41b85b4f7593f4a7c93066c4fabaa4c4b",
+     "pr": 18755,
+     "hours_before": 18.3,
+     "title": "feat(core): Add support for like match filters (no-changelog) (#18755)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "8b54333739d0c7e8622539dfa06039ecd0fb6754",
+   "group": "repair",
+   "pr": 29864,
+   "time": 1778064991,
+   "title": "fix(core): Lint package.json in community node tooling (no-changelog) (#29864)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f3a21e14a1567f14a2c013f145a530bd2e1725aa",
+     "pr": 29838,
+     "hours_before": 1.9,
+     "title": "chore(core): Scaffold n8n/engine package (no-changelog) (#29838)"
+    },
+    {
+     "sha": "5af9d0729fb22c0c110add70e04ff03a650ec18f",
+     "pr": 29834,
+     "hours_before": 4.9,
+     "title": "chore: Bump simple-git to 3.36.0 (#29834)"
+    },
+    {
+     "sha": "804f51cf0d8411b4d4df6f593fdea787b97fad51",
+     "pr": 29667,
+     "hours_before": 25.5,
+     "title": "fix(core): Check npm provenance in community package scanner (#29667)"
+    },
+    {
+     "sha": "74c256c1c1d0307b2d3ce1c22c501314053464f4",
+     "pr": null,
+     "hours_before": 25.2,
+     "title": "Merge tag 'n8n2.20.0'"
+    },
+    {
+     "sha": "9ab58df3946b3791f5e81a6994f0a3c75149c944",
+     "pr": 28950,
+     "hours_before": 26.5,
+     "title": "chore: Migrate n8n/nodes-langchain from Jest to Vitest (#28950)"
+    },
+    {
+     "sha": "fdceec21b996a1456ceb44389e760a80d75d49a1",
+     "pr": 29123,
+     "hours_before": 45.5,
+     "title": "feat: Add pairwise workflow eval pipeline (#29123)"
+    },
+    {
+     "sha": "4c76aa1467d08d5f188cf8b7716b52b410f2bd65",
+     "pr": 29412,
+     "hours_before": 45.6,
+     "title": "feat(core): Run evaluation test cases in parallel behind PostHog rollout flag (#29412)"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "daba5946549120da2eea4680961bcf9a1202258e",
+   "group": "repair",
+   "pr": 35823,
+   "time": 1786098901,
+   "title": "fix: Preserve Agent build intent and refresh artifact names (#35823)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "53841f1b0e6bf5517526415d87860a633fff7d9e",
+     "pr": 35056,
+     "hours_before": 1.2,
+     "title": "feat: Add Simplified Custom Auth credential with recipe-guided setup in the AI Assistant (#35056)"
+    },
+    {
+     "sha": "c79bd8871e5e67da25f5bd4fd07f763b31e3b607",
+     "pr": 35634,
+     "hours_before": 3.3,
+     "title": "fix(core): Gate error workflows behind primary readiness (#35634)"
+    },
+    {
+     "sha": "0df0041019fcd035f5c610ff5f08ddea7af56e70",
+     "pr": 35731,
+     "hours_before": 20.3,
+     "title": "feat(core): Add HITL to agent builder test runs (#35731)"
+    },
+    {
+     "sha": "b660ebef3894e80dade73c87db486e23d2b64cb1",
+     "pr": 35716,
+     "hours_before": 21.9,
+     "title": "feat(core): Add Agent Builder test runs (#35716)"
+    },
+    {
+     "sha": "b4736b738cf4385fabecf5e5e6b3ab54a3093da2",
+     "pr": 35690,
+     "hours_before": 24.3,
+     "title": "fix(core): Keep agent workflow tools linked after renames (#35690)"
+    },
+    {
+     "sha": "fa694eb5daa3760f2ab0f604a8015aa4e6935b41",
+     "pr": 35584,
+     "hours_before": 24.5,
+     "title": "feat(ai-builder): Emit an agent-snapshot trace event for eval seeding (no-changelog) (#35584)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "b10effb3fc9efa55c1cb10019305eee69c9fb9aa",
+   "group": "repair",
+   "pr": 16222,
+   "time": 1749632898,
+   "title": "build: Update pnpm to 10.12.1 to fix docker build (pnpm deploy command) (#16222)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b7c9d4e3b295921aff7086a068f6a54f2ebf48e8",
+     "pr": 16174,
+     "hours_before": 17.5,
+     "title": "build: Fix docker build after Node 22 update (#16174)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a7792684a6e4828bb06e8ba4a0d0ec3c67c6cf7e",
+   "group": "repair",
+   "pr": 13067,
+   "time": 1738752819,
+   "title": "chore: Fix CI type-checking issue (no-changelog) (#13067)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "21773764d37c37a6464a3885d3fa548a5feb4fd8",
+     "pr": 12587,
+     "hours_before": 3.2,
+     "title": "feat(editor): Easy $fromAI Button for AI Tools (#12587)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e36572e582cd6013519a9022883a261cf368d2d5",
+   "group": "repair",
+   "pr": 38231,
+   "time": 1789570611,
+   "title": "fix(core): Return available build errors in one tool result (#38231)",
+   "files": 17,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8dd2b78935627b33f76fd19ae992920d95e8dc85",
+     "pr": 38422,
+     "hours_before": 27.8,
+     "title": "fix(editor): Clarify n8n Assistant approval details (#38422)"
+    },
+    {
+     "sha": "66a8f2046bb97c06dab035e0cda2386d4b6f3147",
+     "pr": null,
+     "hours_before": 28.7,
+     "title": "Merge tag 'n8n2.40.0'"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "5b78e8b655452adea7dd0a7199480f2cf773bd35",
+   "group": "repair",
+   "pr": 40715,
+   "time": 1791494111,
+   "title": "fix(ai-builder): Run each eval build in its own empty project (no-changelog) (#40715)",
+   "files": 27,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e67e5a9ef1827f3f517999d59606550266461a99",
+     "pr": 40378,
+     "hours_before": 5.7,
+     "title": "test(core): Run routing cases that start with state (no-changelog) (#40378)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "918bcddb4f2144f668f39b912d137ae242375eee",
+   "group": "repair",
+   "pr": 39823,
+   "time": 1790664477,
+   "title": "fix(core): Build email templates on Windows (no-changelog) (#39823)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "41dbfd987b6467b34c572d3b63962213e6befec4",
+     "pr": 39736,
+     "hours_before": 17.5,
+     "title": "ci: Speed up the PR build job and move the E2E matrix off its path (no-changelog) (#39736)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d3ead6805981140decf7f26ccda40cc9c1248356",
+   "group": "repair",
+   "pr": 13664,
+   "time": 1741096770,
+   "title": "fix(editor): Fix code node displays lint messages in wrong location (#13664)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0a570f9bc8307b502c6e0eb1c6709469c4252d42",
+     "pr": null,
+     "hours_before": 19.6,
+     "title": "Merge tag 'n8n1.82.0'"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "25cecafef79dcafca56a669c34f3ad307abc3006",
+   "group": "repair",
+   "pr": 33276,
+   "time": 1782901788,
+   "title": "chore: Fix hoisted type errors on vite configurations (#33276)",
+   "files": 39,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "df970538889933872440eb1ab0d6878bfb701f76",
+     "pr": 33282,
+     "hours_before": 1.4,
+     "title": "chore: Remove references to Jest (#33282)"
+    },
+    {
+     "sha": "f22651132ed7c2788af3eee476612d0a96fc4b66",
+     "pr": 33304,
+     "hours_before": 1.8,
+     "title": "feat(core): Switch AWS request signing from aws4 to smithy/signature-v4 with a legacy fallback (no-changelog) (#33304)"
+    },
+    {
+     "sha": "2ad33a1303ec7e6cc975e4c9aaa4d6e27da4fc34",
+     "pr": 33323,
+     "hours_before": 1.9,
+     "title": "fix(ai-builder): Fix AI-node eval mock-execution timeouts (no-changelog) (#33323)"
+    },
+    {
+     "sha": "de7743fc61181033d86a124907aaee64f0a405a6",
+     "pr": 33294,
+     "hours_before": 18.6,
+     "title": "feat: Add n8n/scheduler package scaffold for Durable Scheduler (no-changelog) (#33294)"
+    },
+    {
+     "sha": "c8b00edf829cbbc9fd57ae5878821dcca0f0caed",
+     "pr": 32990,
+     "hours_before": 25.2,
+     "title": "refactor(core): Replace hand-written STS AssumeRole with AWS SDK (#32990)"
+    },
+    {
+     "sha": "f4880b0287f5cd5a2742788b87a82c776c767732",
+     "pr": null,
+     "hours_before": 26.4,
+     "title": "Merge tag 'n8n2.29.0'"
+    },
+    {
+     "sha": "ec48b83bedd3e16d8cb8ea49793ce7e9263032e8",
+     "pr": 32898,
+     "hours_before": 39.6,
+     "title": "chore: Bring typeORM fork to monorepo (#32898)"
+    },
+    {
+     "sha": "0d465d4428319d2d546a62f42f9f0fbae83f26fe",
+     "pr": 31804,
+     "hours_before": 40.2,
+     "title": "test: Migrate cli package from Jest to Vitest (#31804)"
+    },
+    {
+     "sha": "77b54e63125bdea2f21a2dbb745ab143fbc93c90",
+     "pr": 33159,
+     "hours_before": 42.0,
+     "title": "feat(core): Support skill references and allowed tools (#33159)"
+    },
+    {
+     "sha": "aa67c064f2796266e1f1d13c5620db06f12508cf",
+     "pr": 32937,
+     "hours_before": 44.2,
+     "title": "feat(core): Use the AWS SDK to read system credentials (no-changelog) (#32937)"
+    }
+   ],
+   "same_files_total": 10
+  },
+  {
+   "sha": "b7c9d4e3b295921aff7086a068f6a54f2ebf48e8",
+   "group": "repair",
+   "pr": 16174,
+   "time": 1749569992,
+   "title": "build: Fix docker build after Node 22 update (#16174)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e3675bdfb41d372ddd5dcb9f8609416274b96309",
+     "pr": 16092,
+     "hours_before": 3.0,
+     "title": "fix(core): Fix HTTP proxy support in all nodes and other axios requests (#16092)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0b992c8ac1a5b6d4e4fff076fd71d916a38bc0ba",
+   "group": "repair",
+   "pr": 33178,
+   "time": 1782724437,
+   "title": "fix(ai-builder): Send eval build traces to a separate LangSmith project (no-changelog) (#33178)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c3741ce12a11012aae65600f73e98103f50a42a1",
+     "pr": 33148,
+     "hours_before": 3.2,
+     "title": "feat(ai-builder): Re-run Instance AI evals against the PR head on demand (no-changelog) (#33148)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b1c84f766783c1c5ff1092e88ca3c92cda0152ac",
+   "group": "repair",
+   "pr": 23912,
+   "time": 1767705256,
+   "title": "chore: Fix lint and typecheck on CI (#23912)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "760701c45dc0be9765ce399b125a26e49f571586",
+     "pr": null,
+     "hours_before": 0.8,
+     "title": "Merge commit from fork"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "595aae498c86beb64cd8dd0131f77f61e75aab15",
+   "group": "repair",
+   "pr": 29584,
+   "time": 1777883439,
+   "title": "fix(editor): Don't paint main sidebar on top of instance AI workflow artifact NDVs (no-changelog) (#29584)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8c0faa27c4f660eb2ed84147f8950311c25b76ae",
+     "pr": 29463,
+     "hours_before": 1.2,
+     "title": "feat(editor): Polish Instance AI chat list sidebar (no-changelog) (#29463)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "32b42dd2f62e981c0ce2d271003e78de21934f2b",
+   "group": "repair",
+   "pr": 16482,
+   "time": 1750258749,
+   "title": "chore: Move typecheck exemption to fix intermittent build issue (#16482)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "9850a560b4ba100f6a0bc2ae90de0d9f0a10834e",
+     "pr": 16420,
+     "hours_before": 27.7,
+     "title": "chore(core): Add exemptions to fix intermittent type error on build (#16420)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a74e5a67b846533ebd2fe2932ca34085a2848986",
+   "group": "repair",
+   "pr": 43046,
+   "time": 1794479113,
+   "title": "fix(ai-builder): Count a build's own Agents in the eval foreign-read check (no-changelog) (#43046)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "34900ce3dee2a3ae9b483b8514b9d9d5175e9ef1",
+     "pr": 43247,
+     "hours_before": 46.5,
+     "title": "feat(ai-builder): Add tool catalog mode to the agents SDK and use it in Instance AI (#43247)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "6495e08c79217604df49ec3bf4f5dac0bad7e6fe",
+   "group": "repair",
+   "pr": 18050,
+   "time": 1754488361,
+   "title": "chore(editor): Fix typecheck to fix CI (#18050)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d6ee6067cf8e5cd5ed2f9a2dff850d45217bbedf",
+     "pr": 18000,
+     "hours_before": 17.1,
+     "title": "feat(editor): Update data store front-end (no-changelog) (#18000)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "af563c69b2b02598a52caef52a3de36f1e9a2cc0",
+   "group": "repair",
+   "pr": 32581,
+   "time": 1781786578,
+   "title": "fix: Cap ci-filter deepen value and fall back to --unshallow (#32581)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "94cf7464be8568ec6e920c8101c313fce5fe64db",
+     "pr": 32549,
+     "hours_before": 0.3,
+     "title": "ci: Skip runtime + unit jobs for workflow-only tooling scripts (#32549)"
+    },
+    {
+     "sha": "ec9487e9cff5999ae8f083beb95556205b1f022f",
+     "pr": 32459,
+     "hours_before": 25.6,
+     "title": "ci: Deepen CI filter fetch until merge base is reachable (#32459)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "98534c6db9889d2d8c013359c4dc10f58f0c7c59",
+   "group": "repair",
+   "pr": 28262,
+   "time": 1775811914,
+   "title": "ci: Fix Node 25 build failure and benchmark OOM on master (no-changelog) (#28262)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "09c9b11fff069c50c98b7fa750c93d2d5f26b978",
+     "pr": 28121,
+     "hours_before": 18.2,
+     "title": "fix: Update lodash, lodash-es, and xmldom to latest stable versions (#28121)"
+    },
+    {
+     "sha": "c2fbf9d64322db8bf78b724e6c32c0482181b23a",
+     "pr": 28100,
+     "hours_before": 43.7,
+     "title": "fix(ai-builder): Expose credential account context to prevent prompt/credential mismatch (#28100)"
+    },
+    {
+     "sha": "6bb90d43b6587380123bf4f65a382cca4b5b67e3",
+     "pr": 27898,
+     "hours_before": 44.1,
+     "title": "feat: Rename extension to \"Browser Use\" and prepare for publishing (#27898)"
+    },
+    {
+     "sha": "94b463e2a0e11979dae4197838eb03f1ef0c7a4a",
+     "pr": 28117,
+     "hours_before": 45.1,
+     "title": "fix(core): Avoid permanent deactivation on transient isolate errors (#28117)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "ed2a4903519dced3f4f6ea72c47c9e293a77e00c",
+   "group": "repair",
+   "pr": 18287,
+   "time": 1755076341,
+   "title": "fix(editor): Stricter type check in `DataStoreBreadcrumbs` (no-changelog) (#18287)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "57590e5e167f6e58196fb13a024227dee57d9310",
+     "pr": 18259,
+     "hours_before": 18.0,
+     "title": "chore(editor): Fix typecheck to fix CI again (#18259)"
+    },
+    {
+     "sha": "98dc71e6a7391b2cf58fd69e5238dcb6dea4ae6e",
+     "pr": 17824,
+     "hours_before": 20.3,
+     "title": "feat(core): Add Data Store Backend API (no-changelog) (#17824)"
+    },
+    {
+     "sha": "ecc4f41a113c772cc87726c1e61fafdc8941cc05",
+     "pr": 18211,
+     "hours_before": 23.9,
+     "title": "feat(editor): Add initial data-store details page (no-changelog) (#18211)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "332d2df44e7504d0a5084a1423fe2cf3c1ca0648",
+   "group": "repair",
+   "pr": 31412,
+   "time": 1780416360,
+   "title": "fix(core): Move instance AI builds to a skill (#31412)",
+   "files": 90,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ee3b277ff0169076a144d44f91607183b1c2c515",
+     "pr": 31325,
+     "hours_before": 0.6,
+     "title": "feat(core): Add support for per-user connections to MCP servers from the registry in instance AI (#31325)"
+    },
+    {
+     "sha": "8a245a5a889023d115e4d020ad11a0accf664cb5",
+     "pr": 31551,
+     "hours_before": 2.1,
+     "title": "feat(core): Add knowledge base to snapshot image (#31551)"
+    },
+    {
+     "sha": "2a1f3d6b2db3b1a2565eeded84a0cc1b55e1a48d",
+     "pr": 31429,
+     "hours_before": 2.6,
+     "title": "feat(ai-builder): Add `datasets` field for PR-tier suite (no-changelog) (#31429)"
+    },
+    {
+     "sha": "64f25b2ad88f0af0f9f7b275e3d5ef55a11d4f1b",
+     "pr": 31244,
+     "hours_before": 2.9,
+     "title": "feat(core): Show eval-mock executions in canvas list (no-changelog) (#31244)"
+    },
+    {
+     "sha": "b170b07aec5b2ec9bcfb6e6b2af830adb0b2c182",
+     "pr": null,
+     "hours_before": 4.9,
+     "title": "Merge tag 'n8n2.25.1'"
+    },
+    {
+     "sha": "790a8da6afac9c13356cda6b263088f3b3e1f222",
+     "pr": 31544,
+     "hours_before": 5.8,
+     "title": "Revert \"feat(core): Add knowledge base to snapshot image\" (#31544)"
+    },
+    {
+     "sha": "9b76fbcc07a1b783c1d203b49997b5480dc79773",
+     "pr": null,
+     "hours_before": 5.8,
+     "title": "Merge tag 'n8n2.24.0'"
+    },
+    {
+     "sha": "a1369e77367f1700f66f1bf2a7be1cd5fd1172f6",
+     "pr": 30989,
+     "hours_before": 7.2,
+     "title": "fix(core): Preserve execution output fidelity in eval verifier artifact (no-changelog) (#30989)"
+    },
+    {
+     "sha": "43f7446c1e4ae832909f08899dfb59efaf13083c",
+     "pr": 31298,
+     "hours_before": 24.4,
+     "title": "feat(core): Introduce `mcp-apps` package (no-changelog) (#31298)"
+    },
+    {
+     "sha": "ce886a21a3601e5e9d005047a5add86cca2540c3",
+     "pr": 31397,
+     "hours_before": 26.0,
+     "title": "feat(core): Add knowledge base to snapshot image (#31397)"
+    },
+    {
+     "sha": "f4914ff386d642eea109d48d7202d916e3d4d829",
+     "pr": 31479,
+     "hours_before": 27.8,
+     "title": "chore(editor): Fix flaky credentials test in instance AI (#31479)"
+    },
+    {
+     "sha": "e413a7740d7a170df271473dd997d90b02f6a49c",
+     "pr": 31052,
+     "hours_before": 30.2,
+     "title": "feat(core): Persist pending confirmations on database (#31052)"
+    }
+   ],
+   "same_files_total": 14
+  },
+  {
+   "sha": "29f7b128d47c5614ba367d92e4b7349261deda37",
+   "group": "repair",
+   "pr": 36418,
+   "time": 1786968562,
+   "title": "fix(core): Build AI proxy dispatchers on undici v7 (no-changelog) (#36418)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3beabfb66f27de4091a33b65d2a014641da4fb32",
+     "pr": 36131,
+     "hours_before": 1.9,
+     "title": "build(editor): Resolve frontend workspace packages from source in Vite (no-changelog) (#36131)"
+    },
+    {
+     "sha": "ac9df5ec17ef0c3971b71312d9b2f4be2e383122",
+     "pr": 34681,
+     "hours_before": 4.5,
+     "title": "chore: Add single-instance dependency duplication checks (#34681)"
+    },
+    {
+     "sha": "972bb640f9d892c591948decde9efbbd5ddd4ed0",
+     "pr": 36379,
+     "hours_before": 16.3,
+     "title": "chore: Bump vue/shared 3.5.26 → 3.5.40 (patch) to clear 1 Aikido finding (#36379)"
+    },
+    {
+     "sha": "d0face3152fbba560acb7e46772d38f65ad82809",
+     "pr": 36366,
+     "hours_before": 17.5,
+     "title": "chore: Bump mammoth 1.12.0 → 1.12.1 (patch) to clear 2 Aikido findings (#36366)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "57590e5e167f6e58196fb13a024227dee57d9310",
+   "group": "repair",
+   "pr": 18259,
+   "time": 1755011618,
+   "title": "chore(editor): Fix typecheck to fix CI again (#18259)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "98dc71e6a7391b2cf58fd69e5238dcb6dea4ae6e",
+     "pr": 17824,
+     "hours_before": 2.3,
+     "title": "feat(core): Add Data Store Backend API (no-changelog) (#17824)"
+    },
+    {
+     "sha": "ecc4f41a113c772cc87726c1e61fafdc8941cc05",
+     "pr": 18211,
+     "hours_before": 6.0,
+     "title": "feat(editor): Add initial data-store details page (no-changelog) (#18211)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "e2275fbd5867e141a57d7e92cc9a3d3cb9a33481",
+   "group": "repair",
+   "pr": 20704,
+   "time": 1760426099,
+   "title": "build: Fix lint:styles command for windows (#20704)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cf0ae60159d1ce236128b1998133e8626e792561",
+     "pr": null,
+     "hours_before": 17.5,
+     "title": "Merge tag 'n8n1.116.0'"
+    },
+    {
+     "sha": "dbe9f9f9230fa6b9973d84bbf830471176df38fe",
+     "pr": 20715,
+     "hours_before": 18.9,
+     "title": "ci: Generalize pattern for excluding minimum age packages (#20715)"
+    },
+    {
+     "sha": "6cb36b5194ec684ab515ad4b6d78d305ace2b07e",
+     "pr": 20266,
+     "hours_before": 20.2,
+     "title": "feat: Add docs to `n8n/eslint-plugin-community-nodes` (#20266)"
+    },
+    {
+     "sha": "f178a59702ac8803cbf01ac4cf6e0e1500b67f91",
+     "pr": 19428,
+     "hours_before": 20.5,
+     "title": "feat(Redis Vector Store Node): Redis vector store node implementation (#19428)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "f31d33cd10894f7d28b2c3265efadf1ae9b8a1fe",
+   "group": "repair",
+   "pr": 20436,
+   "time": 1759764214,
+   "title": "fix(editor): Fix type error in `RunDataAi.test.ts` (no-changelog) (#20436)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0fe2f4d1d01935a39343220a5faf89026ebb8498",
+     "pr": 20261,
+     "hours_before": 1.7,
+     "title": "refactor(editor): Consolidate AI logs view (#20261)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d2e623e2050e20e6cc44cb0233958ff0186e1e1e",
+   "group": "repair",
+   "pr": 21521,
+   "time": 1762250783,
+   "title": "fix(editor): Fix main button create variable disable state based on scopes (#21521)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2eb1de6c82cd3d642ff3bbb50489c9c1b552ca4a",
+     "pr": 21387,
+     "hours_before": 19.5,
+     "title": "feat(core): Just in time role provisioning for SAML login (#21387)"
+    },
+    {
+     "sha": "32671e7484de13f7702b9de82644a023a8e22d84",
+     "pr": 21468,
+     "hours_before": 22.6,
+     "title": "feat(editor): Add dynamic modal text support (no-changelog) (#21468)"
+    },
+    {
+     "sha": "342ec9c59282066c7bbd5a4fb17302e75c498845",
+     "pr": 21228,
+     "hours_before": 25.3,
+     "title": "feat(editor): Tweak command bar labels (no-changelog) (#21228)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "8997c5baacee722b42db03fae52bc3281279e55e",
+   "group": "repair",
+   "pr": 42484,
+   "time": 1793209432,
+   "title": "fix(ai-builder): Run each eval build in a team project when the license allows it (no-changelog) (#42484)",
+   "files": 14,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6bd4cd653d6e9d5efae1383dcf7b58b1f19a98ae",
+     "pr": 42005,
+     "hours_before": 4.5,
+     "title": "feat(core): Reduce n8n Assistant context per model call (parts 2–6) (no-changelog) (#42005)"
+    },
+    {
+     "sha": "b63bf7f963745fabad2871b6d3dc0bfbc413d40d",
+     "pr": 42333,
+     "hours_before": 7.2,
+     "title": "refactor(core): Split the workflows tool into one tool for each action (#42333)"
+    },
+    {
+     "sha": "dd5f870ecc38344951fb3956f1a7ba7852612c70",
+     "pr": 41975,
+     "hours_before": 20.8,
+     "title": "feat(ai-builder): Restore recorded failed runs in eval case seeds (no-changelog) (#41975)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "e67fac66f7c9e8c8798d705ef4660627d031c26f",
+   "group": "repair",
+   "pr": 20460,
+   "time": 1759826323,
+   "title": "ci: Fix intermittent build issue (#20460)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2f38db86b50d0ff4b2b4cd302d69982601adb200",
+     "pr": 20369,
+     "hours_before": 17.3,
+     "title": "feat: Add status check for project json files in git folder (#20369)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "152310b7a0f1fb7fc1ccf41e37e2977bb2532e61",
+   "group": "repair",
+   "pr": 12921,
+   "time": 1738161558,
+   "title": "ci: Fix ci-master workflow (#12921)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "323e87825e78f83f6e70e45592c70bb481b0553b",
+     "pr": 12748,
+     "hours_before": 0.8,
+     "title": "ci: Use blacksmith in build, lint and test workflows (#12748)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "d17a15ef9a560a0b0d7b327e247e1a7635316d04",
+   "group": "revert",
+   "pr": 16169,
+   "time": 1749548048,
+   "title": "Revert \"feat(editor): Change default node names depending on node ope… (#16169)",
+   "files": 21,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d68a776e5c336e2014948e5159f7fa6e59ee6075",
+     "pr": 15606,
+     "hours_before": 1.3,
+     "title": "refactor(editor): Clean up feature flag for the log view (#15606)"
+    },
+    {
+     "sha": "9cf729399093d46d207d89c60de8472e9d2043a7",
+     "pr": 15959,
+     "hours_before": 2.7,
+     "title": "fix(editor): Mark workflow as unsaved when reverting deletion of a node (#15959)"
+    },
+    {
+     "sha": "c92701cbdff41bd951b1b2ef55e4991876da5045",
+     "pr": 15954,
+     "hours_before": 2.7,
+     "title": "feat(editor): Change default node names depending on node operation and resource (#15954)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "4e2682af62b9fe68d35a32913369a4babe36f82e",
+   "group": "revert",
+   "pr": 19471,
+   "time": 1757683850,
+   "title": "Revert \"feat(core): Add HTTPS protocol support for repository connections\" (#19471)",
+   "files": 16,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "10fa3a9b0114e511587bf695b04f5116d1a99947",
+     "pr": 18875,
+     "hours_before": 0.6,
+     "title": "feat: Send node execution finished and node execution data in separate events (no-changelog) (#18875)"
+    },
+    {
+     "sha": "b6abd1ef69454fd6413224656f75cda29eae5d8f",
+     "pr": 19366,
+     "hours_before": 5.2,
+     "title": "fix: Show correct \"canceled\" node status for chat model nodes (#19366)"
+    },
+    {
+     "sha": "c4d26982e3cc6b2f564afeb9db961bc3c469da9b",
+     "pr": 19175,
+     "hours_before": 6.7,
+     "title": "feat(editor): Show data table storage limit banners (no-changelog) (#19175)"
+    },
+    {
+     "sha": "a0d92a72b929753497b2bc5ba7c7a2715bb0943f",
+     "pr": 19343,
+     "hours_before": 30.6,
+     "title": "chore: Remove AI WF Builder planner step (no-changelog) (#19343)"
+    },
+    {
+     "sha": "8f60b52533878a8c43b1985243787ae8f8e7a0f5",
+     "pr": 19252,
+     "hours_before": 46.2,
+     "title": "fix(editor): Optimize workflow selector search performance by implementing pagination (#19252)"
+    },
+    {
+     "sha": "5c6094dfd7ac012133cb6540929f2b962523f458",
+     "pr": 18250,
+     "hours_before": 47.4,
+     "title": "feat(core): Add HTTPS protocol support for repository connections (#18250)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "bb9bec3ba419d46450122411839f20cd614db920",
+   "group": "revert",
+   "pr": 28538,
+   "time": 1776339742,
+   "title": "revert: Make Wait node fully durable by removing in-memory execution path (#28538)",
+   "files": 14,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "59edd6ae5421aa6be34ee009a3024e0ca9843467",
+     "pr": 28329,
+     "hours_before": 47.4,
+     "title": "feat: Add deployment_key table, entity, repository, and migration (#28329)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "51c867fb668c3ed84dd75f5dec8f2b980bf7052c",
+   "group": "revert",
+   "pr": 18577,
+   "time": 1755683921,
+   "title": "Revert \"fix(core): Check all node outputs when using \"Always Output Data\" before adding an empty object\" (#18577)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1d675f9ccc72ffa25e6e58ce458d0ae89de2f854",
+     "pr": 18536,
+     "hours_before": 20.5,
+     "title": "refactor(core): Implement remaining feedback from #17864 (#18536)"
+    },
+    {
+     "sha": "dd55201ee601af25be0186d9183c48adb3b69d3d",
+     "pr": 17864,
+     "hours_before": 24.6,
+     "title": "refactor(core): Split `WorkflowExecute.runNode` into smaller methods (#17864)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "790a8da6afac9c13356cda6b263088f3b3e1f222",
+   "group": "revert",
+   "pr": 31544,
+   "time": 1780395563,
+   "title": "Revert \"feat(core): Add knowledge base to snapshot image\" (#31544)",
+   "files": 21,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ce886a21a3601e5e9d005047a5add86cca2540c3",
+     "pr": 31397,
+     "hours_before": 20.2,
+     "title": "feat(core): Add knowledge base to snapshot image (#31397)"
+    },
+    {
+     "sha": "e413a7740d7a170df271473dd997d90b02f6a49c",
+     "pr": 31052,
+     "hours_before": 24.4,
+     "title": "feat(core): Persist pending confirmations on database (#31052)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "a0176ae973eb7dbfdafbb27dc4ce9da5931f4b69",
+   "group": "revert",
+   "pr": 16261,
+   "time": 1749717142,
+   "title": "Revert \"fix: Fix paired item handling of multiple inputs\" (#16261)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "50e00cdd6ac9f36e445f2b290e3b39ee7848fa13",
+     "pr": 16153,
+     "hours_before": 1.7,
+     "title": "fix: Fix paired item handling of multiple inputs (#16153)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2fa24369f8401d991d8180dcf83a998a4f2959b9",
+   "group": "revert",
+   "pr": 16472,
+   "time": 1750244526,
+   "title": "Revert \"fix: Fix paired item handling of multiple inputs\" (#16472)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "083073e541ccb91c1c77d1ec3442655e843aed3d",
+     "pr": 16309,
+     "hours_before": 0.4,
+     "title": "fix: Fix paired item handling of multiple inputs (#16309)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

@@ -1,0 +1,211 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "microsoft/typescript-go",
+ "yonk": "16146b979c3784091983b00239d431c72ec84347",
+ "breaks": [
+  {
+   "candidate": "123f8efb914f1d0c9408bad00e39c0df2150c359",
+   "merge": "35f27d3144b32107b4c84e0bb7705573e802f821",
+   "pr": 385,
+   "kind": "squash",
+   "base": "a18d1c0be95b744f991aa85acc9d6215ba77bf3d",
+   "head": "7813b97fb4ff2bc742b9b3012c79f0575e32023d",
+   "merge_base": "b49d2d638285487c41d9e0659345033df23e62aa",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 19722,
+   "findings": [
+    {
+     "path": "internal/tsoptions/parsinghelpers.go",
+     "kind": "both-edited",
+     "symbol": "ParseCompilerOptions",
+     "side": null,
+     "message": "both sides edited `ParseCompilerOptions`; the combined change was never seen by either side, review it",
+     "line": 141
+    }
+   ],
+   "conflicts": []
+  }
+ ],
+ "sample": [
+  {
+   "merge": "a74f64bc45663c1a817377024dfffd6fe62884b4",
+   "status": "ok",
+   "exit": 0,
+   "files": 1228,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "8f53d32680afe3644e682711d613367a455dc955",
+   "status": "ok",
+   "exit": 0,
+   "files": 39511,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "e82299401a34fb312e225cb8fba4a97bec1a5f00",
+   "status": "ok",
+   "exit": 0,
+   "files": 7,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "01d9399d9cd79fc014ffd54474624f1a74903b63",
+   "status": "ok",
+   "exit": 0,
+   "files": 467,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "87dd83df0703754b091a6661f224438d15aaff15",
+   "status": "ok",
+   "exit": 0,
+   "files": 3658,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "0a3c816da9be581f3b567df9f05b73533f5c9384",
+   "status": "ok",
+   "exit": 0,
+   "files": 63,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "eebe33a6ab59ff40f74e7d123fdbeba4ab1c7f3e",
+   "status": "ok",
+   "exit": 0,
+   "files": 108,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "a78bc7ee9f4fd2a9144cac7002ed44577bd1bcd8",
+   "status": "ok",
+   "exit": 0,
+   "files": 14,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "7f337376819499df40666341b1e31c090590167e",
+   "status": "ok",
+   "exit": 0,
+   "files": 42,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "988462e77ed531e3543c211737787edec1012993",
+   "status": "ok",
+   "exit": 0,
+   "files": 31,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "a7b568522ca53f73db0f6fc57c145879d3d77fd8",
+   "status": "ok",
+   "exit": 0,
+   "files": 54,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "07196f28573f67f84954b05b4222423e1162235a",
+   "status": "ok",
+   "exit": 0,
+   "files": 42,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "af2ec353e7a6bfbcac2e71393b1b4f92d0e2f552",
+   "status": "ok",
+   "exit": 0,
+   "files": 92,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "f60e5fc23ad7b5de5bb85e174c7bd8c3b5b7bd0f",
+   "status": "ok",
+   "exit": 0,
+   "files": 38,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "7ee8b4e44f88f92c5691683f4a0fb8c8c9bfdffd",
+   "status": "ok",
+   "exit": 0,
+   "files": 335,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "49eb28a37a9df49bf8906c0221304b8333a6e5b0",
+   "status": "ok",
+   "exit": 0,
+   "files": 328,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "a35bda0f7371f11a40fb8b0041591e638e05e142",
+   "status": "ok",
+   "exit": 0,
+   "files": 301,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "ab14d131a70c25a09f713506345a2c130fec4be1",
+   "status": "ok",
+   "exit": 0,
+   "files": 29,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "de4267a77abb87a0a5be8d9a836982ff658c2392",
+   "status": "ok",
+   "exit": 0,
+   "files": 153,
+   "findings": [
+    {
+     "path": "internal/ls/hover.go",
+     "kind": "both-edited",
+     "symbol": "getQuickInfoAndDeclarationAtLocation",
+     "side": null,
+     "message": "both sides edited `getQuickInfoAndDeclarationAtLocation`; the combined change was never seen by either side, review it",
+     "line": 87
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "e783fa39d039b67271cc91f75af42a0b70d401c6",
+   "status": "ok",
+   "exit": 0,
+   "files": 16,
+   "findings": [
+    {
+     "path": "internal/printer/printer_test.go",
+     "kind": "both-edited",
+     "symbol": "TestEmit",
+     "side": null,
+     "message": "both sides edited `TestEmit`; the combined change was never seen by either side, review it",
+     "line": 14
+    }
+   ],
+   "conflicts": []
+  }
+ ]
+}

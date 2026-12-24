@@ -1,0 +1,112 @@
+# The second sample. Frozen before any repository was cloned or scanned (see the
+# commit that adds this file). Every data file stores this file's sha256: a change
+# here makes all saved results stale. Never swap a repo after seeing its result.
+# [rules], [groups] and [stop] are those of ../repos.toml, except `seed` and
+# `max_rounds` (6, not 4: the first sample ran out of rounds at 27 breaks).
+# agent_heavy: many of the newest 60 commits on main carried a coding agent's
+# trailer when the repos were picked. Nothing else was looked at.
+
+[rules]
+since = 2024-12-01T00:00:00Z   # committer date on the first-parent chain
+until = 2026-12-01T00:00:00Z
+window_hours = 48              # the second change merged at most this long before the repair
+seed = "yonk-1lp83.15"
+sample_per_repo = 20           # ordinary merges per repo, 200 in all
+causes = ["two_changes", "flaky_test", "single_bad_change", "config", "generated_file",
+          "numeric_threshold", "external_dependency", "not_a_break", "unclear"]
+
+# A candidate is a first-parent commit in [since, until) whose title matches a
+# group below, or whose whole message matches `repair_anywhere`. The title of a
+# "Merge pull request #N from ..." commit is the first line of its body. A commit
+# that matches both groups is a revert. It must also share a changed file with a
+# first-parent commit merged in the window before it (the thing it repairs).
+# A revert that names its target is dropped when the target is older than the
+# window, and kept when it is inside it, shared file or not.
+[groups]
+revert_title = ['^\s*(\[[^\]]*\]\s*)*(re-?)?revert(s|ed|ing)?\b']
+repair_title = [
+  '\b(fix(es|ed|ing)?|repair(s|ed|ing)?|unbreak(s|ing)?)(\([^)]*\))?!?:?\s+(\S+\s+){0,3}(main|master|trunk|build|builds|ci|compile|compilation|compiling|typecheck|typechecks|typechecking|type-check|type\s+check|mypy|tsc|lint|linter)\b',
+  '\b(broken|failing|red)\s+(\S+\s+){0,2}(main|master|trunk|build|ci|compile|compilation|typecheck|type-check|lint)\b',
+  '\b(main|master|trunk|build|ci)\s+(is\s+)?(break|breaks|breakage|broken|failure|failures)\b',
+  '\bfix(es|ed|ing)?(\([^)]*\))?!?:?\s+(\S+\s+){0,2}(compile|compilation|build|type|typing|import)\s+errors?\b',
+]
+repair_anywhere = [
+  '\b(semantic|logical)\s+(merge\s+)?conflicts?\b',
+  '\bmerge\s+(skew|race)\b',
+  '\b(landed|merged)\s+(\S+\s+){0,3}(at|around|about)\s+the\s+same\s+time\b',
+  '\b(broke|broken\s+on|breaking)\s+(main|master|trunk)\b',
+]
+
+# Reading order: sha256("<seed>:<repo>:<sha>"), ascending, per repo and group.
+# A round reads the next `repairs` and `reverts` of every repo. Stop after the
+# round in which the kept breaks reach `target`, or after `max_rounds`.
+[stop]
+repairs = 15
+reverts = 5
+target = 30
+max_rounds = 6
+
+[[repo]]
+name = "langfuse/langfuse"
+lang = "ts"
+licence = "MIT, but ee/ directories apart"
+head = "6e96cfb3bb70f01f0e02550ae960cca9917d9f4b"
+agent_heavy = true
+
+[[repo]]
+name = "cline/cline"
+lang = "ts"
+licence = "Apache-2.0"
+head = "9989d14323e87ca176c90916100e9437751b9129"
+agent_heavy = true
+
+[[repo]]
+name = "getsentry/sentry"
+lang = "python"
+licence = "FSL-1.1-Apache-2.0"
+head = "ddccb6d063456cee76bd6909ff618e9c31a99bd2"
+agent_heavy = true
+
+[[repo]]
+name = "grafana/grafana"
+lang = "go"
+licence = "AGPL-3.0"
+head = "377c1a81724a1a9033056708e914593a3427a0cc"
+agent_heavy = true
+
+[[repo]]
+name = "microsoft/typescript-go"
+lang = "go"
+licence = "Apache-2.0"
+head = "89d5d5b2849a0db0957065889ca58536fa6d2e4a"
+agent_heavy = true
+
+[[repo]]
+name = "n8n-io/n8n"
+lang = "ts"
+licence = "Sustainable Use License, but .ee files apart"
+head = "80e3a7fbf735e0f727592d6aed420b399dfca50b"
+
+[[repo]]
+name = "vllm-project/vllm"
+lang = "python"
+licence = "Apache-2.0"
+head = "39ad5a25ce8ebb4434110d4301e9156ce1e93c00"
+
+[[repo]]
+name = "ray-project/ray"
+lang = "python"
+licence = "Apache-2.0"
+head = "c2733e63e7849485cb2fd34fb35d93976d7b4d98"
+
+[[repo]]
+name = "pingcap/tidb"
+lang = "go"
+licence = "Apache-2.0"
+head = "fba6dd2aa6988ead62d87dee551af7296095573d"
+
+[[repo]]
+name = "istio/istio"
+lang = "go"
+licence = "Apache-2.0"
+head = "43a028f4e2e57ef67adbde32691726717cfcc26b"
