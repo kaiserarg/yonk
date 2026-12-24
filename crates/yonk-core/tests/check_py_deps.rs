@@ -198,12 +198,19 @@ fn silent_on_a_module_of_the_repository() {
     for path in ["requests.py", "lib/requests/api.py", "requests/__init__.pyi"] {
         assert_silent(path, &[LOST, NEW, removed(path, "", "y = 1\n")]);
     }
+    let submodule = [LOST, added("b.py", "", "from requests import hooks\n")];
+    assert_silent_in("a named submodule", &submodule, &[("requests/hooks.py", "")]);
     let files = [LOST, added("app/b.py", "", USE)];
     for path in [
         "requests.py",
         "app/requests.py",
         "requests/__init__.py",
         "src/requests/__init__.py",
+        "lib/requests/__init__.py",
+        "python/requests.py",
+        "app/lib/requests.py",
+        // A namespace package.
+        "requests/api.py",
     ] {
         assert_silent_in(path, &files, &[(path, "")]);
     }
@@ -224,6 +231,12 @@ fn silent_when_another_manifest_lists_it() {
         ("Pipfile", "[packages]\nrequests = \"*\"\n"),
         ("environment.yml", "dependencies:\n  - requests=2.31\n"),
         ("uv.lock", "[[package]]\nname = \"requests\"\n"),
+        ("requirements-prod.txt", "requests==2.31\n"),
+        ("requirements-ci.txt", "requests==2.31\n"),
+        ("requirements/ci.txt", "requests==2.31\n"),
+        ("ci_requirements.txt", "requests==2.31\n"),
+        ("docs/requirements.txt", "requests==2.31\n"),
+        ("backend/pyproject.toml", "[project]\ndependencies = [\"requests\"]\n"),
         ("poetry.lock", "[[package]]\nname = \"requests\"\n"),
     ] {
         assert_silent(path, &[LOST, NEW, removed(path, "", text)]);

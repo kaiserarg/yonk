@@ -25,6 +25,11 @@
 //!   read with certainty;
 //! - the repository may have a module of that name.
 //!
+//! Known limit: [`RepoFiles`] can't list the Python files of a repository, so
+//! an unchanged dependency file or module under a name or directory that is
+//! not a usual one ([`wanted`]) is not seen, and the import is reported anyway.
+//! So is one an unchanged file of the removing side already had.
+//!
 //! A package that another listed one pulls in without naming it (`numpy`
 //! through `pandas`) can't be seen from here.
 //!
@@ -59,30 +64,17 @@ const PROVIDERS: [(&str, &str); 7] = [
     ("tensorflow", "tf-nightly"),
 ];
 
-/// Dependency files looked for, unchanged, in each directory above an import.
-const USUAL_FILES: [&str; 32] = [
+/// Dependency files looked for, unchanged, in each directory above an import
+/// and in its [`PROJECT_DIRS`].
+const USUAL_FILES: [&str; 18] = [
     "requirements.txt",
     "requirements-dev.txt",
     "requirements-test.txt",
-    "requirements_dev.txt",
-    "requirements_test.txt",
-    "dev-requirements.txt",
-    "test-requirements.txt",
     "requirements.in",
-    "requirements-dev.in",
     "constraints.txt",
-    "requirements/base.txt",
-    "requirements/common.txt",
-    "requirements/dev.txt",
-    "requirements/local.txt",
-    "requirements/main.txt",
-    "requirements/prod.txt",
-    "requirements/production.txt",
     "requirements/requirements.txt",
-    "requirements/test.txt",
-    "requirements/tests.txt",
-    "requirements/base.in",
-    "requirements/dev.in",
+    "requirements/base.txt",
+    "requirements/dev.txt",
     "pyproject.toml",
     "setup.py",
     "setup.cfg",
@@ -93,6 +85,45 @@ const USUAL_FILES: [&str; 32] = [
     "uv.lock",
     "poetry.lock",
     "pdm.lock",
+];
+
+/// What the requirements files of one directory are usually split by: each
+/// is looked for as `requirements-ci.txt`, `ci-requirements.txt`,
+/// `requirements/ci.txt` and so on in each directory above an import.
+#[rustfmt::skip]
+const REQUIREMENT_KINDS: [&str; 28] = [
+    "all", "base", "build", "ci", "common", "core", "dev", "develop",
+    "development", "doc", "docs", "extra", "extras", "lint", "local", "main",
+    "min", "minimal", "optional", "prod", "production", "release", "runtime",
+    "staging", "test", "testing", "tests", "tools",
+];
+
+/// Directories that often hold a dependency file of their own.
+#[rustfmt::skip]
+const PROJECT_DIRS: [&str; 18] = [
+    ".github", "api", "app", "backend", "ci", "deploy", "doc", "docker", "docs",
+    "examples", "scripts", "server", "service", "src", "test", "tests", "tools",
+    "web",
+];
+
+/// Directories that are often a source root.
+const SOURCE_ROOTS: [&str; 10] = [
+    "app",
+    "backend",
+    "lib",
+    "libs",
+    "packages",
+    "py",
+    "python",
+    "src",
+    "third_party",
+    "vendor",
+];
+
+/// Usual files of a package, to see one without an `__init__.py` too.
+const PACKAGE_FILES: [&str; 12] = [
+    "__init__", "__main__", "api", "base", "client", "config", "core", "main", "models", "types",
+    "utils", "version",
 ];
 
 /// Lowercase modules no requirement is needed for, sorted: the standard
@@ -784,15 +815,48 @@ fn is_module_path(path: &str, module: &str) -> bool {
 }
 
 /// The unchanged files that decide whether `c` is a break: usual dependency
-/// files and modules of that name.
+/// files and modules of that name. [`RepoFiles`] can't list the Python paths of
+/// a repository, so one under an unusual name or directory stays unseen.
 fn wanted(c: &Candidate, merge: &Listed, in_merge: &HashMap<&str, &str>) -> BTreeSet<String> {
     let mut out = merge.includes.clone();
     let module = &c.import;
+    // `from requests import api` may name a file of a namespace package.
+    let named = c
+        .statement
+        .split(|ch: char| !ch.is_alphanumeric() && ch != '_')
+        .filter(|w| !w.is_empty());
+    let mut modules = vec![format!("{module}.py"), format!("{module}.pyi")];
+    modules.extend(
+        PACKAGE_FILES
+            .into_iter()
+            .chain(named)
+            .map(|file| format!("{module}/{file}.py")),
+    );
     for dir in ancestors(c.file) {
         out.extend(USUAL_FILES.iter().map(|name| join(dir, name)));
-        for name in [format!("{module}.py"), format!("{module}/__init__.py")] {
-            out.insert(join(dir, &format!("src/{name}")));
-            out.insert(join(dir, &name));
+        for kind in REQUIREMENT_KINDS {
+            for name in [
+                format!("requirements-{kind}.txt"),
+                format!("requirements_{kind}.txt"),
+                format!("requirements.{kind}.txt"),
+                format!("{kind}-requirements.txt"),
+                format!("{kind}_requirements.txt"),
+                format!("requirements/{kind}.txt"),
+                format!("requirements/requirements-{kind}.txt"),
+                format!("requirements-{kind}.in"),
+                format!("requirements/{kind}.in"),
+            ] {
+                out.insert(join(dir, &name));
+            }
+        }
+        for sub in PROJECT_DIRS {
+            let sub = join(dir, sub);
+            out.extend(USUAL_FILES.iter().map(|name| join(&sub, name)));
+        }
+        out.extend(modules.iter().map(|name| join(dir, name)));
+        for root in SOURCE_ROOTS {
+            let root = join(dir, root);
+            out.extend(modules.iter().map(|name| join(&root, name)));
         }
     }
     out.retain(|p| !in_merge.contains_key(p.as_str()));
