@@ -246,7 +246,6 @@ fn readme_install_table_lists_every_channel() {
     let table = table.join("\n").replace("\\|", "|");
     for cmd in [
         "npx yonk-cli",
-        "brew install kaiserarg/yonk/yonk",
         "curl -fsSL https://raw.githubusercontent.com/kaiserarg/yonk/main/install.sh | sh",
         "cargo binstall yonk",
         "irm https://raw.githubusercontent.com/kaiserarg/yonk/main/install.ps1 | iex",
@@ -256,6 +255,8 @@ fn readme_install_table_lists_every_channel() {
             "README install table lacks `{cmd}`:\n{table}"
         );
     }
+    // No tap yet.
+    assert!(!readme.contains("brew install"));
     // The PyPI name `yonk` belongs to an unrelated project, so these commands
     // would install someone else's package.
     for cmd in ["uvx yonk", "pipx install yonk", "uv tool install yonk"] {
