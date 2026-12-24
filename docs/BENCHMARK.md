@@ -121,6 +121,103 @@ Generated from run `20261221T201354Z`, Yonk `c0f86749`, `yonk bench --limit 300`
 | **Total** | **5,989** | **849** | **284** | **97** | **0** | **0** | **4** | **1** |
 <!-- /bench-table -->
 
+## 2026-12-24: the layout-only rule on agent-PR pairs (bead yonk-tn9j6)
+
+**The rule removes no conflict here: Yonk removes 69 of 317 with it and 69 without it.**
+The rule (bead yonk-ccmsd.10, `yield_layout` in `merge/whitespace.rs`) lets a
+side that only changed blank lines or indentation give way to the side that
+rewrote the same lines. It came out of the
+[agent-PR pairs run](#2026-12-23-git-yonk-weave-and-mergiraf-on-agent-pr-pairs-bead-yonk-9pd6z)
+below, as follow-up 5 of [bench/AGENT_PRS.md](bench/AGENT_PRS.md).
+
+That run used an older Yonk, so comparing with it would mix this rule with
+every other change since. Here one commit, `e8898dd0`, is built twice and replays
+the same 649 pairs of 14 repos: `on` is the commit as it is, `off` has the rule
+switched off by one edit, never committed, at the end of `merge` in
+`crates/yonk-core/src/merge/whitespace.rs`:
+
+```diff
+-    result.or_else(|| yield_layout(texts, opts, go))
++    let _ = yield_layout;
++    result
+```
+
+| Repo | Git conflicts | Removed, off | Removed, on | Added, off | Added, on | Hunks left, off | Hunks left, on |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| airbytehq-airbyte-pairs | 60 | 5 | 5 | 0 | 0 | 77 | 77 |
+| anthropics-claude-code-action-pairs | 15 | 6 | 6 | 1 | 1 | 13 | 13 |
+| apache-airflow-pairs | 2 | 1 | 1 | 2 | 2 | 5 | 5 |
+| calcom-cal.com-pairs | 51 | 11 | 11 | 0 | 0 | 59 | 59 |
+| cline-cline-pairs | 5 | 1 | 1 | 0 | 0 | 10 | 10 |
+| continuedev-continue-pairs | 4 | 1 | 1 | 0 | 0 | 3 | 3 |
+| langchain-ai-langgraph-pairs | 4 | 1 | 1 | 0 | 0 | 3 | 3 |
+| microsoft-typescript-go-pairs | 21 | 4 | 4 | 0 | 0 | 22 | 22 |
+| microsoft-vscode-pull-request-github-pairs | 23 | 7 | 7 | 0 | 0 | 30 | 30 |
+| mlflow-mlflow-pairs | 41 | 11 | 11 | 1 | 1 | 58 | 58 |
+| prometheus-prometheus-pairs | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| supabase-supabase-pairs | 29 | 5 | 5 | 1 | 1 | 27 | 27 |
+| temporalio-temporal-pairs | 56 | 16 | 16 | 0 | 0 | 123 | 123 |
+| vercel-next.js-pairs | 6 | 0 | 0 | 0 | 0 | 6 | 6 |
+| total | 317 | 69 | 69 | 5 | 5 | 436 | 436 |
+
+| Repo | Merge | File | Off to on |
+|---|---|---|---|
+| none | | | |
+
+- **Removed**: files git leaves conflicted that Yonk merges cleanly. **Added**:
+  files git merges cleanly that Yonk conflicts on.
+- **The merged text is the same too.** The bench can't see a file that both
+  builds merge cleanly to different texts, so every pair was also merged with
+  `git merge-tree` by both builds: the result trees differ for 0 of 649 pairs.
+  That call leaves the same files conflicted as the bench in all pairs but one:
+  in temporal `8b7fe00d20c1` the bench also holds back `statemachine_test.go`, by
+  the cross-file check it runs after the merge.
+- With no changed file there was nothing to read by hand, so `checks.json` is
+  empty. The rule makes no false clean merge here, but only because it never
+  decided a result: this run says nothing about whether its results are right.
+- The two builds do differ: on `fixtures/layout-only-side` of the earlier run,
+  `on` writes `expected.ts` and `off` conflicts, both with `yonk merge` and with
+  the `git merge-tree` call used above.
+
+**What changed since the earlier run is not this rule.** It removed 67 of 317
+and added 7; `off` removes 69 and adds 5. That step is the other changes
+between `2cb51cca` and `e8898dd0`: `chat-session.ts` (cline `0a4a3533c01d`) and
+`rendererFunctions.tsx` (mlflow `5187b9dff426`) now merge, and `package.json` is no
+longer an added conflict in two vscode-pull-request-github pairs. Those four
+results were not read by hand. The step from `off` to `on` is the rule. weave and
+Mergiraf were not run again: on the same pairs they removed 80 and 114 in the earlier run.
+
+**Why it misses the file it was made for.** The fixture is a cut-down
+`src/index.ts` of continue `49754406b3d2`. The real file still conflicts. Its
+command-line setup is one long statement with strings such as
+`"--format <format>"` and `<stdin>`, and the whitespace merge skips any
+JavaScript or TypeScript unit that might hold JSX, which `<format>` looks like.
+With every `<word>` and `</word>` in the three versions changed to `[word]` and
+`[/word]`, `on` merges the file and `off` does not; that result keeps both sides'
+edits. The guard is right to exist (whitespace in JSX text is
+content), but here the tags are inside strings of a `.ts` file, where JSX can't occur.
+The cal.com files named in the same follow-up are another shape: the side that
+reindented `RejectedAuditActionService.ts` also changed code in it, so it is
+not a layout-only side.
+
+Setup: release builds, git 2.43.0, `--jobs 2`, one build and one repo at a time, because
+the parser has a time limit and load could change a result. The data is in
+`bench/runs/20261224T051525Z-layout-only-rule/`; `bench/runs/test_layout_only_run.py`
+rebuilds the tables from it.
+
+```bash
+D=bench/runs/20261223T132600Z-agent-prs-pairs; R=bench/runs/agent_pairs_replay.py
+# OFF and ON are two work directories; OFF/repos is a symlink to ON/repos.
+# For each `owner/name+pairs` of the corpus:
+python3 -I $R prepare --config $D/corpus.toml --work ON --only REPO
+bash bench/run.sh --config $D/corpus.toml --only REPO --filter blob:none --jobs 2 --why \
+  --yonk YONK_OFF --work OFF --out OFF/out.json --markdown OFF/out.md   # then the same with YONK_ON and ON
+python3 -I $R trees --config $D/corpus.toml --work ON --only REPO --off YONK_OFF --on YONK_ON
+# Then once:
+python3 -I $R strip OFF; python3 -I $R strip ON
+python3 -I $R compare OFF ON
+```
+
 ## 2026-12-23: agent PRs restacked over the absorbed parent tip (bead yonk-luig)
 
 All 26 files git conflicts on in the agent-PR corpus are in 5 PRs stacked on

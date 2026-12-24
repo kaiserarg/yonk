@@ -74,6 +74,10 @@ On all five, Yonk conflicts today and at least one rival writes `expected`.
    edit.** Fixture `fixtures/layout-only-side`; continue, merge `49754406b3d2`
    (`src/index.ts`). In cal.com one PR also reindented whole files that the
    other edited, such as `RejectedAuditActionService.ts`.
+   Built since (bead yonk-ccmsd.10) and measured on the same pairs: it removes
+   none of the 317 conflicts. In `src/index.ts` strings such as
+   `"--format <format>"` look like JSX, so the rule skips the file; see
+   [the rerun](../BENCHMARK.md#2026-12-24-the-layout-only-rule-on-agent-pr-pairs-bead-yonk-tn9j6).
 
 ## What stays a conflict
 

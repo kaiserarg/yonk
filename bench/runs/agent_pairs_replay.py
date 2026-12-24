@@ -575,12 +575,16 @@ def merge_tree(clone, yonk, parents):
 
 def trees(entries, work, off, on, jobs=1):
     clone = os.path.join(work, "repos", slug(entries[0]["repo"]))
+    for y in (off, on):
+        if not os.access(y, os.X_OK):  # git would report every file as conflicted
+            raise SystemExit(f"{y}: not an executable")
 
     def one(e):
         (a, left_off), (b, left_on) = (merge_tree(clone, y, e["parents"]) for y in (off, on))
         if (a, left_off) == (b, left_on):
             return None
-        paths = set(out(clone, "diff-tree", "-r", "--name-only", a, b).splitlines())
+        # -z as in merge_tree: without it git quotes a path that isn't ASCII.
+        paths = {p for p in out(clone, "diff-tree", "-r", "-z", "--name-only", a, b).split("\0") if p}
         return {"merge": e["merge"], "paths": sorted(paths | (set(left_off) ^ set(left_on))),
                 "conflicted_off": left_off, "conflicted_on": left_on}
 

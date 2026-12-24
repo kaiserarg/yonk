@@ -6,6 +6,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -103,6 +104,22 @@ class PairsTest(unittest.TestCase):
             self.assertEqual((r["repo"], r["pairs"]), ("o/r+pairs", 1))
             self.assertEqual(r["changed"], [{"merge": entry["merge"], "paths": ["a.py"],
                                             "conflicted_off": left, "conflicted_on": []}])
+        # Git would call a driver that isn't there a conflict in every file.
+        with self.assertRaises(SystemExit):
+            pairs.trees([entry], work, ours, os.path.join(self.tmp.name, "no-such-build"))
+
+    def test_trees_does_not_quote_a_path_that_is_not_ascii(self):
+        clone = os.path.join(self.tmp.name, "w5", "repos", "o-r-pairs")
+        os.makedirs(clone)
+        git(clone, "init", "--quiet")
+        trees = []
+        for text in (b"1", b"2"):
+            blob = pairs.out(clone, "hash-object", "-w", "--stdin", data=text)
+            trees.append(pairs.out(clone, "mktree", data=f"100644 blob {blob}\té.py\n".encode()))
+        with mock.patch.object(pairs, "merge_tree", side_effect=[(t, []) for t in trees]):
+            r = pairs.trees([{"repo": "o/r+pairs", "merge": "m", "parents": []}],
+                            os.path.join(self.tmp.name, "w5"), sys.executable, sys.executable)
+        self.assertEqual(r["changed"][0]["paths"], ["é.py"])
 
     def test_strip_leaves_no_human_comparison_in_pairs_only(self):
         doc = {

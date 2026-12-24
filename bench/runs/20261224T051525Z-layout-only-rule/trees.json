@@ -1,0 +1,72 @@
+[
+ {
+  "repo": "airbytehq/airbyte+pairs",
+  "pairs": 41,
+  "changed": []
+ },
+ {
+  "repo": "anthropics/claude-code-action+pairs",
+  "pairs": 35,
+  "changed": []
+ },
+ {
+  "repo": "apache/airflow+pairs",
+  "pairs": 28,
+  "changed": []
+ },
+ {
+  "repo": "calcom/cal.com+pairs",
+  "pairs": 80,
+  "changed": []
+ },
+ {
+  "repo": "cline/cline+pairs",
+  "pairs": 15,
+  "changed": []
+ },
+ {
+  "repo": "continuedev/continue+pairs",
+  "pairs": 9,
+  "changed": []
+ },
+ {
+  "repo": "langchain-ai/langgraph+pairs",
+  "pairs": 4,
+  "changed": []
+ },
+ {
+  "repo": "microsoft/typescript-go+pairs",
+  "pairs": 80,
+  "changed": []
+ },
+ {
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "pairs": 80,
+  "changed": []
+ },
+ {
+  "repo": "mlflow/mlflow+pairs",
+  "pairs": 80,
+  "changed": []
+ },
+ {
+  "repo": "prometheus/prometheus+pairs",
+  "pairs": 3,
+  "changed": []
+ },
+ {
+  "repo": "supabase/supabase+pairs",
+  "pairs": 80,
+  "changed": []
+ },
+ {
+  "repo": "temporalio/temporal+pairs",
+  "pairs": 80,
+  "changed": []
+ },
+ {
+  "repo": "vercel/next.js+pairs",
+  "pairs": 34,
+  "changed": []
+ }
+]
