@@ -1205,6 +1205,11 @@ fn json_outputs_match_schemas() {
         String::from_utf8_lossy(&o.stderr)
     );
     run(&case("queue-status", &["queue", "status", "--json"], &[0]));
+    run(&case(
+        "queue-wait",
+        &["queue", "wait", "--pr", "7", "--timeout", "1", "--json"],
+        &[3],
+    ));
     // Conflict packets (bead yonk-dff.3.2): the driver leaves `total` in
     // conflict for m/conf.py, whose work-tree copy keeps the markers.
     repo.write("m/c-base.py", APP);

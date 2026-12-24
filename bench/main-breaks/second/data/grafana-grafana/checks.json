@@ -1,0 +1,441 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "grafana/grafana",
+ "yonk": "16146b979c3784091983b00239d431c72ec84347",
+ "breaks": [
+  {
+   "candidate": "30321a59a99887b4d2a6cbf1abad58d238982d5f",
+   "merge": "40a9f7162aafa59d659fcdea972f542ef3dee377",
+   "pr": 98074,
+   "kind": "squash",
+   "base": "a7273725730b2b3e8db14b4a54e11210118103e0",
+   "head": "6c330bbcb2d75b99787a282ba032c7899f0507cd",
+   "merge_base": "1180ea07b77965c4ab1882a017acda0496a4174c",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 353,
+   "findings": [
+    {
+     "path": "pkg/services/authz/rbac/service.go",
+     "kind": "both-edited",
+     "symbol": "Service.checkPermission",
+     "side": null,
+     "message": "both sides edited `Service.checkPermission`; the combined change was never seen by either side, review it",
+     "line": 87
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "d553da53371cf9d1abffe984aef97c2ea3c4dbf6",
+   "merge": "2d545184948c83372d8bd9dfedb6c1d7a43e1146",
+   "pr": 130573,
+   "kind": "squash",
+   "base": "965cb9f3aee479df801e8c4dd9e242ef950c15b9",
+   "head": "35d7aa998eb7fb68962bd8a391bd3861c48720a2",
+   "merge_base": "7d521fd910e30265cb23b0fd33bd5b47ccfd1b0c",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 2,
+   "files": 693,
+   "findings": [
+    {
+     "path": "pkg/services/apiserver/searchroutes/searchroutes_test.go",
+     "kind": "both-edited",
+     "symbol": "TestBuild_MountsEveryServedVersion",
+     "side": null,
+     "message": "both sides edited `TestBuild_MountsEveryServedVersion`; the combined change was never seen by either side, review it",
+     "line": 126
+    },
+    {
+     "path": "pkg/services/apiserver/searchroutes/searchroutes_test.go",
+     "kind": "arity-mismatch",
+     "symbol": "Build",
+     "side": "ours",
+     "message": "ours changed `Build` to take 6 arguments, but theirs added 1 call with 5 arguments that the merge kept",
+     "line": 18
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "de50c5a497a4c085462c5fb7cab5da1c438579f4",
+   "merge": "c93fd3ee9eb652cc2afbc72f6c4ad341828ebe92",
+   "pr": 107592,
+   "kind": "squash",
+   "base": "d15e1ad8d06b3092f358d7965122593d296fc3e1",
+   "head": "c9b263ecce8f0c6af3cce7813823889f8ef4628b",
+   "merge_base": "a59ec345c2d33cd463681f0f4560b2e7d7a2d9b5",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 2,
+   "files": 811,
+   "findings": [
+    {
+     "path": "pkg/services/ngalert/notifier/crypto.go",
+     "kind": "both-edited",
+     "symbol": "ExtraConfigsCrypto.DecryptExtraConfigs",
+     "side": null,
+     "message": "both sides edited `ExtraConfigsCrypto.DecryptExtraConfigs`; the combined change was never seen by either side, review it",
+     "line": 34
+    },
+    {
+     "path": "pkg/services/ngalert/notifier/crypto.go",
+     "kind": "both-edited",
+     "symbol": "ExtraConfigsCrypto.EncryptExtraConfigs",
+     "side": null,
+     "message": "both sides edited `ExtraConfigsCrypto.EncryptExtraConfigs`; the combined change was never seen by either side, review it",
+     "line": 33
+    },
+    {
+     "path": "pkg/services/ngalert/notifier/crypto_test.go",
+     "kind": "broken-reference",
+     "symbol": "expectedError",
+     "side": "ours",
+     "message": "`expectedError` was renamed or deleted by ours, but theirs added 4 uses of it that the merge kept",
+     "line": 62
+    },
+    {
+     "path": "pkg/services/ngalert/notifier/crypto_test.go",
+     "kind": "missing-field",
+     "symbol": "alertmanagerCrypto",
+     "side": "ours",
+     "message": "ours added field `ExtraConfigsCrypto` and removed field `secrets` of `alertmanagerCrypto`, but theirs added 2 `alertmanagerCrypto` literals written for the old fields that the merge kept",
+     "line": 38
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "9927298e12f3ccf24cee1f44af58ae02e0e6a0dc",
+   "merge": "46c8a51c7fdc1fe294ff7857d377b69c948721d5",
+   "pr": 138405,
+   "kind": "squash",
+   "base": "34da74e38d8efa384d0a726ce0ae6907918b870c",
+   "head": "72cab54606543279d0f6c82696d0490ccc0c7cd4",
+   "merge_base": "d5e983df6ad7b29dead708f663568ad2787ed6b0",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 83,
+   "findings": [
+    {
+     "path": "pkg/services/ngalert/rules/legacy/service.go",
+     "kind": "both-edited",
+     "symbol": "LegacyRuleService.CreateAlertRule",
+     "side": null,
+     "message": "both sides edited `LegacyRuleService.CreateAlertRule`; the combined change was never seen by either side, review it",
+     "line": 427
+    },
+    {
+     "path": "pkg/services/ngalert/rules/legacy/service.go",
+     "kind": "both-edited",
+     "symbol": "LegacyRuleService.UpdateAlertRule",
+     "side": null,
+     "message": "both sides edited `LegacyRuleService.UpdateAlertRule`; the combined change was never seen by either side, review it",
+     "line": 559
+    },
+    {
+     "path": "pkg/services/ngalert/rules/legacy/service_test.go",
+     "kind": "both-edited",
+     "symbol": "TestDeleteAlertRules",
+     "side": null,
+     "message": "both sides edited `TestDeleteAlertRules`; the combined change was never seen by either side, review it",
+     "line": 254
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "46d07a97f84118e6cf018f000ab869db03ef00b4",
+   "merge": "cc684569ec622ca9c735d7898c2852a9559b0976",
+   "pr": 126268,
+   "kind": "squash",
+   "base": "aaf9036529d75e543a4293e62c8c787ab7c54f79",
+   "head": "f4a8fb688d1640ec8ad0982c0683ee5aab08c69d",
+   "merge_base": "e2d51ff0e51624b413b39cde013d389fc68dcaaa",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 675,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "2365a206812a85b221f82422aff6efd8dab8375e",
+   "merge": "e84330a28e25dabcf480c8736097ea2b0c969597",
+   "pr": 121415,
+   "kind": "squash",
+   "base": "74563c11dcc150b1e43006fcc9cbb2941f0bef40",
+   "head": "7bf49850fc219cce5196c937f2d4fb6218e0b730",
+   "merge_base": "d13e330b91c7f8987ad00dadabf0e8de54a8839a",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 6595,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "f8fc3d2db23f7146ff4a36d65b34fc1b16f66c94",
+   "merge": "42dd2336b9b17fd0d72ce3e1bbebb8526b3f3a23",
+   "pr": 103623,
+   "kind": "squash",
+   "base": "b4442b4f22139ecca436db0ef8c4230b52e4ac52",
+   "head": "72fe8cbb199a47f6de081e89fd1da0eafd80e60b",
+   "merge_base": "c4a0eb396be246966dc73d6a96f4ebd4df82d69e",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 417,
+   "findings": [
+    {
+     "path": "pkg/services/accesscontrol/resourcepermissions/api.go",
+     "kind": "both-edited",
+     "symbol": "api.setUserPermission",
+     "side": null,
+     "message": "both sides edited `api.setUserPermission`; the combined change was never seen by either side, review it",
+     "line": 78
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "5cef2a02f705528010acf437af07c3625b75f769",
+   "merge": "baecb53262dc6eaf7531aeb883ac680645c40b43",
+   "pr": 114686,
+   "kind": "squash",
+   "base": "23d6e3dba2dd74afd2befcf1e15f67241da8d84f",
+   "head": "fd639281aa8e234e8b9dccde8ed999f4369f5678",
+   "merge_base": "95630a764c44e40928fb3f1c2fc6c0600ca6d6d0",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 178,
+   "findings": [],
+   "conflicts": []
+  }
+ ],
+ "sample": [
+  {
+   "merge": "3ed13f987d94179c47112d2ce75f7f324a1870a3",
+   "status": "ok",
+   "exit": 0,
+   "files": 4,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "1795a2b4e3a88d0fcdf562d6fdfffbd47ef8bdab",
+   "status": "ok",
+   "exit": 0,
+   "files": 144,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "eaadd24ca1025f791a66749c637cda0dbea25c1f",
+   "status": "ok",
+   "exit": 0,
+   "files": 179,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "c0574832126357dd554b14f1d0120b717edaec2e",
+   "status": "ok",
+   "exit": 2,
+   "files": 1136,
+   "findings": [
+    {
+     "path": "public/app/features/expressions/components/hysteresis.test.ts",
+     "kind": "broken-reference",
+     "symbol": "initialState",
+     "side": "ours",
+     "message": "`initialState` was renamed or deleted by ours, but theirs added 10 uses of it that the merge kept",
+     "line": 135
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "69eda7bcd4f8b721951a21f7b5835f98eaadbfa0",
+   "status": "ok",
+   "exit": 0,
+   "files": 4,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "3c6146fd95835a2d7365b7491ff24ce32ec6d65b",
+   "status": "ok",
+   "exit": 0,
+   "files": 1473,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "8ec162afec5a16073ea0cff99a0c79062615530c",
+   "status": "ok",
+   "exit": 0,
+   "files": 199,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "2f785a14c8ccdc0c4f2f93eb32a765ec2d3f60ff",
+   "status": "ok",
+   "exit": 0,
+   "files": 51,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "65f4203d945cec207a133acafbe12976b1d6e10a",
+   "status": "ok",
+   "exit": 0,
+   "files": 19,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "f2d8356875ed9e13e4e855b9a6167081189cbfec",
+   "status": "ok",
+   "exit": 0,
+   "files": 773,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "04ac3960def3c9a7adbcb45cf0ac74a6a191ed5a",
+   "status": "ok",
+   "exit": 0,
+   "files": 656,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "51629f6d44d849b3ac93c3b1fb00161416bedb46",
+   "status": "ok",
+   "exit": 0,
+   "files": 8,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "8f465f12492461c7f32e7d4b7babd018fd77f9f7",
+   "status": "ok",
+   "exit": 0,
+   "files": 3,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "43d9fbc0563c829a7fdbd596bdd9730a1c68d580",
+   "status": "ok",
+   "exit": 0,
+   "files": 201,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "31d0c5334a665f46acba362fe05b754afe2c0879",
+   "status": "ok",
+   "exit": 0,
+   "files": 47,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "d2c82807ee32e2f31c977f9f8f9ccca79d490fd8",
+   "status": "ok",
+   "exit": 0,
+   "files": 134,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "d0ee5744217db6ffe374530058d156b913db1fa2",
+   "status": "ok",
+   "exit": 0,
+   "files": 346,
+   "findings": [
+    {
+     "path": "packages/grafana-data/src/types/featureToggles.gen.ts",
+     "kind": "both-edited",
+     "symbol": "FeatureToggles",
+     "side": null,
+     "message": "both sides edited `FeatureToggles`; the combined change was never seen by either side, review it",
+     "line": 20
+    },
+    {
+     "path": "packages/grafana-runtime/src/internal/openFeature/openfeature-types.gen.d.ts",
+     "kind": "both-edited",
+     "symbol": "\"@openfeature/core\"",
+     "side": null,
+     "message": "both sides edited `\"@openfeature/core\"`; the combined change was never seen by either side, review it",
+     "line": 9
+    },
+    {
+     "path": "packages/grafana-runtime/src/internal/openFeature/openfeature.gen.ts",
+     "kind": "both-edited",
+     "symbol": "FlagKeys",
+     "side": null,
+     "message": "both sides edited `FlagKeys`; the combined change was never seen by either side, review it",
+     "line": 15
+    },
+    {
+     "path": "pkg/services/featuremgmt/registry.go",
+     "kind": "both-edited",
+     "symbol": "standardFeatureFlags",
+     "side": null,
+     "message": "both sides edited `standardFeatureFlags`; the combined change was never seen by either side, review it",
+     "line": 19
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "0e4f06d4528d52516ef1b6cf259f3adb0918ef39",
+   "status": "ok",
+   "exit": 0,
+   "files": 879,
+   "findings": [
+    {
+     "path": "public/app/features/explore/TraceView/components/TraceTimelineViewer/SpanDetail/AccordianLogs.tsx",
+     "kind": "both-edited",
+     "symbol": "AccordianLogs",
+     "side": null,
+     "message": "both sides edited `AccordianLogs`; the combined change was never seen by either side, review it",
+     "line": 32
+    },
+    {
+     "path": "public/app/features/explore/TraceView/components/TraceTimelineViewer/SpanDetail/index.tsx",
+     "kind": "both-edited",
+     "symbol": "SpanDetail",
+     "side": null,
+     "message": "both sides edited `SpanDetail`; the combined change was never seen by either side, review it",
+     "line": 216
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "7bc97d5fa8af96a32aaf9787fd5a492253b069cf",
+   "status": "ok",
+   "exit": 0,
+   "files": 488,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "f85df2e4968f54df8aa291ef84b1c164d3c7bd62",
+   "status": "ok",
+   "exit": 0,
+   "files": 11,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

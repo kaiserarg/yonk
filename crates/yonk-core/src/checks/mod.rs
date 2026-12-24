@@ -1373,7 +1373,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     dups_python::run(files, opaque, &mut out);
     dups_jsx::run(files, opaque, &mut out);
     exhaustive_rust::run(files, opaque, &mut out);
-    kwargs_python::run(files, opaque, &mut out);
+    kwargs_python::run(files, opaque, context.py_modules, &mut out);
     attrs_python::run(files, opaque, &mut out);
     keys_ecma::run(files, opaque, &mut out);
     async_ecma::run(files, &mut out);

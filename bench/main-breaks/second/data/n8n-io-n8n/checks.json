@@ -1,0 +1,205 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "n8n-io/n8n",
+ "yonk": "16146b979c3784091983b00239d431c72ec84347",
+ "breaks": [
+  {
+   "candidate": "f31d33cd10894f7d28b2c3265efadf1ae9b8a1fe",
+   "merge": "0fe2f4d1d01935a39343220a5faf89026ebb8498",
+   "pr": 20261,
+   "kind": "squash",
+   "base": "fcfb2d20a1f5b7e0fdec75b1d368a31e4fc8e29c",
+   "head": "426963230dd96e023119e968e43e542bb4171d5b",
+   "merge_base": "4842539aa0f9efcadb611d067c16eae9f4ada1a4",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 880,
+   "findings": [
+    {
+     "path": "packages/frontend/editor-ui/src/features/logs/composables/useLogsExecutionData.ts",
+     "kind": "both-edited",
+     "symbol": "useLogsExecutionData",
+     "side": null,
+     "message": "both sides edited `useLogsExecutionData`; the combined change was never seen by either side, review it",
+     "line": 40
+    }
+   ],
+   "conflicts": []
+  }
+ ],
+ "sample": [
+  {
+   "merge": "f2e35869c143d15ea79017ec103370c4aa92a92f",
+   "status": "ok",
+   "exit": 0,
+   "files": 116,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "2735ebd8ab2056ee52f061f9ce584a8b472f62ca",
+   "status": "ok",
+   "exit": 0,
+   "files": 471,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "f150f79ad6c7d43e036688b1de8d6c2c8140aca9",
+   "status": "ok",
+   "exit": 0,
+   "files": 232,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4582daeb9a2932dfc99b8aa1e06282ff62d1a4b6",
+   "status": "ok",
+   "exit": 0,
+   "files": 281,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "3e9f24ddf462349145d89fe183313c95512c699b",
+   "status": "ok",
+   "exit": 0,
+   "files": 23,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "35d110fbc76307b08fc74c7f3bfc6cdde5ebb687",
+   "status": "ok",
+   "exit": 0,
+   "files": 13,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "acaa281c5461757ae703d359be6fd978885c027b",
+   "status": "ok",
+   "exit": 0,
+   "files": 74,
+   "findings": [],
+   "conflicts": [
+    "packages/frontend/editor-ui/src/app/views/NodeView.test.ts",
+    "packages/frontend/editor-ui/src/app/views/NodeView.vue"
+   ]
+  },
+  {
+   "merge": "478d4998a8055a3d5f81b93120d67282546f125a",
+   "status": "ok",
+   "exit": 0,
+   "files": 146,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "e85fe4abec30e3c27a2570dcfd9b09263bc89aa8",
+   "status": "ok",
+   "exit": 0,
+   "files": 9,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "c1f55776edc6d552190fa9978fb45611284f9986",
+   "status": "ok",
+   "exit": 0,
+   "files": 2337,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "6ab84e8d7b377956b07d752ee920f136e765335b",
+   "status": "ok",
+   "exit": 0,
+   "files": 109,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "3bf5fbef5e3ebe200de1beedef0cda86a4e91f2b",
+   "status": "ok",
+   "exit": 0,
+   "files": 1262,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "6ef8882a108c672ab097c9dd1c590d4e9e7f3bcc",
+   "status": "ok",
+   "exit": 0,
+   "files": 267,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b4a92f32f607394788be5f389371f1e8020d0ed2",
+   "status": "ok",
+   "exit": 0,
+   "files": 105,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "f69aea389909b742dbb1c225b840abd40943b059",
+   "status": "ok",
+   "exit": 0,
+   "files": 227,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "9ac2daebb227cf43a10678e9e31477bb90f184f3",
+   "status": "ok",
+   "exit": 0,
+   "files": 1200,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "0254343de3c716537373ac572c9e6338e94819fb",
+   "status": "ok",
+   "exit": 0,
+   "files": 80,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4aba06d78e23cac40a662cc15cffe93fc0a51502",
+   "status": "ok",
+   "exit": 0,
+   "files": 224,
+   "findings": [
+    {
+     "path": "packages/frontend/editor-ui/src/features/ai/assistant/builder.store.ts",
+     "kind": "both-edited",
+     "symbol": "useBuilderStore",
+     "side": null,
+     "message": "both sides edited `useBuilderStore`; the combined change was never seen by either side, review it",
+     "line": 166
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "a625a183f063b1b0fe929fd9b299feaf58edff6d",
+   "status": "ok",
+   "exit": 0,
+   "files": 57,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "00b01195c4075c7549cfa55d50df871e154480bc",
+   "status": "ok",
+   "exit": 0,
+   "files": 909,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}
