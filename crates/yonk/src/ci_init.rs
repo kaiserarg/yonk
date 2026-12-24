@@ -262,7 +262,8 @@ fn toolchain_steps(root: &Path, cmds: &[RunCmd]) -> Result<Vec<String>> {
                     uses("actions/setup-go@v5", &[("go-version", "stable")])
                 });
             }
-            "mvn" | "gradle" | "./gradlew" => add(uses(
+            // A Gradle wrapper may be a parent's: `../gradlew`.
+            p if matches!(p, "mvn" | "gradle") || p.ends_with("/gradlew") => add(uses(
                 "actions/setup-java@v4",
                 &[("distribution", "temurin"), ("java-version", "\"21\"")],
             )),
@@ -731,7 +732,7 @@ mod property {
                     };
                     ("go", setup("actions/setup-go@v5", with))
                 }
-                "mvn" | "gradle" | "./gradlew" => {
+                "mvn" | "gradle" | "./gradlew" | "../gradlew" => {
                     let with = [
                         ("distribution", plain("temurin")),
                         ("java-version", quoted("21")),
@@ -1031,7 +1032,7 @@ mod property {
             let runs = cmds.iter().filter(|c| programs.contains(&&*c.program));
             runs.count()
         };
-        let java = ["mvn", "gradle", "./gradlew"];
+        let java = ["mvn", "gradle", "./gradlew", "../gradlew"];
         for (tool, n) in [
             ("node", runs(&["npx"])),
             ("python", runs(&["pytest"])),
@@ -1112,6 +1113,7 @@ mod property {
             "mvn",
             "gradle",
             "./gradlew",
+            "../gradlew",
             "cargo",
         ];
         let counts = Counts::default();
