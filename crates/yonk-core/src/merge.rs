@@ -622,13 +622,17 @@ fn entity_merge(
         }
     };
     // The units git must not merge clean: versions both sides bumped in part,
-    // and Go maps both sides added one key to under two names.
+    // Go maps both sides added one key to under two names, and members of a
+    // container the other side replaced.
     let mixed_units = |changes: &[EntityChange]| {
         let units: [&[Entity]; 3] = [&b, &o, &t];
         let mut mixed = mixed_version(changes, units, src, &cores);
         mixed.extend(go_map_keys::clashing(
             lang, changes, units, src, parses, &opts.line,
         ));
+        if nested {
+            mixed.extend(replaced_members(changes, units, base));
+        }
         mixed
     };
     let checked = |r: Result<MergeReport, MergeError>, changes: &[EntityChange]| {
@@ -905,6 +909,17 @@ fn entity_merge(
     }
     if merged.misplaced {
         return checked(git_fallback(FallbackReason::Ambiguous), &changes);
+    }
+    // The matcher's guess that theirs renamed a container placed its new
+    // members: only a valid clean result, where git has none, rests on that.
+    if merged.settled {
+        let lm = git
+            .take()
+            .unwrap_or_else(|| line_merge(base, ours, theirs, &opts.line));
+        if lm.is_clean() || !matches!(valid, Some(Ok(_))) {
+            return checked(git_fallback(FallbackReason::Ambiguous), &changes);
+        }
+        git = Some(lm);
     }
     if merged.passed {
         // A delete against a unit swapped with one other: git merge-file's
@@ -1348,6 +1363,108 @@ fn renamed_containers<'a>(
         }
     }
     renamed
+}
+
+/// The members one side added that can't merge clean because a side renamed
+/// or replaced their container (the matcher pairs both alike):
+/// - an edited copy of a member the other side deleted, in a new container, or
+///   any member when the other side deleted the container it was renamed from;
+/// - a member added to a container the other side replaced: nothing of base's
+///   is left in the new one, so the member has no place there.
+fn replaced_members(changes: &[EntityChange], units: [&[Entity]; 3], base: &str) -> Vec<usize> {
+    let at = |c: &EntityChange, side: usize| match side {
+        0 => c.base,
+        1 => c.ours.index,
+        _ => c.theirs.index,
+    };
+    let entity = |c: &EntityChange, side: usize| units[side].get(at(c, side)?);
+    let has = |side: usize, name: &str| units[side].iter().any(|e| family(&e.name) == name);
+    // A member's container and its own name there.
+    let member = |e: &Entity| -> Option<(String, String)> {
+        let (scope, name) = family(&e.name).rsplit_once('.')?;
+        (e.kind == EntityKind::Method).then(|| (scope.to_owned(), name.to_owned()))
+    };
+    // The side that renamed the container; base's, that side's and the other
+    // side's name for it; whether it was replaced; and the other containers
+    // of base that side no longer has and the renamed one holds members of
+    // (what it really was, if the matcher paired it wrong).
+    let mut renamed = Vec::new();
+    for c in changes.iter().filter(|c| is_container(c.kind)) {
+        let [Some(b), Some(o), Some(t)] = [0, 1, 2].map(|side| entity(c, side)) else {
+            continue;
+        };
+        for (side, now, other) in [(1, o, t), (2, t, o)] {
+            let [was, now, other] = [b, now, other].map(|e| family(&e.name));
+            if was == now || has(side, was) || has(0, now) {
+                continue;
+            }
+            // Only a header, so fields can't show it is the same container.
+            let bare = base.get(b.span.clone()).is_some_and(|text| {
+                let code = |l: &&str| {
+                    !l.is_empty() && !l.starts_with(['}', '/', '*']) && !l.starts_with("#[")
+                };
+                text.lines().map(str::trim).filter(code).count() <= 1
+            });
+            // A member still there, in this or another new container (the
+            // one it was really renamed to, if the matcher paired it wrong).
+            let kept = || {
+                changes.iter().any(|d| {
+                    let of_was = entity(d, 0).and_then(member);
+                    of_was.is_some_and(|(scope, name)| {
+                        scope == was
+                            && (at(d, side).is_some()
+                                || units[side]
+                                    .iter()
+                                    .filter_map(member)
+                                    .any(|(scope, n)| n == name && !has(0, &scope)))
+                    })
+                })
+            };
+            let mut sources: Vec<String> = units[0]
+                .iter()
+                .filter_map(member)
+                .filter(|(scope, name)| {
+                    scope != was && has(side, &format!("{now}.{name}")) && !has(side, scope)
+                })
+                .map(|(scope, _)| scope)
+                .collect();
+            sources.dedup();
+            renamed.push((side, was, now, other, bare && !kept(), sources));
+        }
+    }
+    if renamed.is_empty() {
+        return Vec::new();
+    }
+    let blocked = |c: &EntityChange| {
+        let side = match (c.base, c.ours.index, c.theirs.index) {
+            (None, Some(_), None) => 1,
+            (None, None, Some(_)) => 2,
+            _ => return false,
+        };
+        let Some((scope, name)) = entity(c, side).and_then(member) else {
+            return false;
+        };
+        renamed
+            .iter()
+            .any(|(by, was, now, other, replaced, sources)| {
+                if *by == side {
+                    let lost = |was: &str, other: &str| {
+                        has(0, &format!("{was}.{name}"))
+                            && !has(3 - side, &format!("{other}.{name}"))
+                    };
+                    (lost(was, other) && !has(0, &scope))
+                        || (scope == *now
+                            && sources
+                                .iter()
+                                .any(|from| !has(3 - side, from) || lost(from, from)))
+                } else {
+                    *replaced && scope == *other
+                }
+            })
+    };
+    (0..changes.len())
+        .filter(|&i| blocked(&changes[i]))
+        .collect()
 }
 
 /// [`entity_caught`] for one reading of an empty container's unit: with
@@ -2150,6 +2267,7 @@ fn whole_file_conflict(base: &str, ours: &str, theirs: &str, opts: &line::MergeO
         conflicted: 0,
         conflicted_at: Vec::new(),
         misplaced: false,
+        settled: false,
         import_sets: 0,
         relocated: false,
         rescoped: false,
@@ -3353,6 +3471,9 @@ struct Merged {
     conflicted_at: Vec<usize>,
     /// A class member was emitted outside its class.
     misplaced: bool,
+    /// A container only theirs renamed took theirs' name for its members
+    /// (see `renamed_open` in [`merge_units`]).
+    settled: bool,
     /// Import blocks merged as a set (see [`crate::imports`]).
     import_sets: usize,
     /// A unit carrying code that one side moved and the other deleted got a
@@ -3643,6 +3764,7 @@ fn merge_units(
         conflicted: 0,
         conflicted_at: Vec::new(),
         misplaced: false,
+        settled: false,
         import_sets: 0,
         relocated: false,
         rescoped: false,
@@ -4159,6 +4281,7 @@ fn merge_units(
                         match (b, o, t) {
                             (None, None, Some(_)) if s == new => {
                                 open[0] = new;
+                                out.settled = true;
                                 renamed_open = None;
                             }
                             (None, Some(_), None) if s == old => renamed_open = None,

@@ -209,3 +209,149 @@ fn a_member_added_to_a_replaced_block_conflicts() {
         }
     }
 }
+
+/// `file` with every edited member's call changed.
+fn edited(file: &str, member: &str) -> String {
+    let call = format!("run({member}_b)");
+    assert!(file.contains(&call), "{file}");
+    file.replace(&call, &format!("run({member}_edited)"))
+}
+
+/// One side deletes a member, the other edits it and renames its container:
+/// the edited copy is no new member, so the delete is not dropped.
+#[test]
+fn a_deleted_member_edited_in_a_renamed_block_conflicts() {
+    for lang in &LANGS {
+        for sep in SEPS {
+            let c = lang.container;
+            let base = c("K0", &["m1"]);
+            let b = edited(&c("b1", &["m1"]), "m1");
+            assert_conflict(lang.path, [&base, &c("K0", &[]), &b]);
+
+            // With a member both keep, and changes after the block.
+            let base = [c("K0", &["m1", "m2"]), (lang.def)("g1")].join(sep);
+            let a = [c("K0", &["m1"]), (lang.def)("g1"), (lang.def)("a1")].join(sep);
+            let b = edited(&c("b1", &["m1", "m2"]), "m2");
+            assert_conflict(lang.path, [&base, &a, &b]);
+        }
+    }
+}
+
+/// The same when the matcher can pair the renamed block with an emptier one:
+/// the other side deleted the block it was renamed from.
+#[test]
+fn a_deleted_block_renamed_and_extended_conflicts() {
+    for lang in &LANGS {
+        for sep in SEPS {
+            let c = lang.container;
+            let base = [c("K1", &[]), c("K2", &["m1", "m2"])].join(sep);
+            let b = c("b1", &["new", "m1", "m2"]);
+            assert_conflict(lang.path, [&base, &c("K1", &[]), &b]);
+            let b = edited(&c("b1", &["m1", "m2"]), "m1");
+            assert_conflict(lang.path, [&base, &c("K1", &[]), &b]);
+        }
+    }
+}
+
+/// A member added to one of two adjacent blocks the other side replaced
+/// belongs in neither replacement.
+#[test]
+fn a_member_added_to_one_of_two_replaced_blocks_conflicts() {
+    for lang in &LANGS {
+        for sep in SEPS {
+            let c = lang.container;
+            let base = [c("K1", &[]), c("K2", &["m3"])].join(sep);
+            for (k1, k2) in [(&[][..], &["m3", "a2"][..]), (&["a2"], &["m3"])] {
+                let a = [c("K1", k1), c("K2", k2)].join(sep);
+                for b in [
+                    [c("b2", &["b3"]), c("b1", &[])],
+                    [c("b1", &[]), c("b2", &["b3"])],
+                ] {
+                    assert_conflict(lang.path, [&base, &a, &b.join(sep)]);
+                }
+            }
+        }
+    }
+}
+
+/// An empty block has nothing but its name, so renaming it replaces it.
+#[test]
+fn a_member_added_to_a_renamed_empty_block_conflicts() {
+    for lang in &LANGS {
+        let c = lang.container;
+        assert_conflict(
+            lang.path,
+            [&c("K0", &[]), &c("K0", &["x"]), &c("nu", &[])],
+        );
+    }
+}
+
+/// A block that keeps a member is renamed, not replaced: a member the other
+/// side added away from the header follows it.
+#[test]
+fn a_member_added_to_a_renamed_block_follows_it() {
+    for lang in &LANGS {
+        let c = lang.container;
+        let v = [
+            c("K0", &["m1", "m2"]),
+            c("K0", &["m1", "m2", "x"]),
+            c("nu", &["m1", "m2"]),
+        ];
+        let mut names = vec!["nu", "nu.m1", "nu.m2", "nu.x"];
+        names.sort_unstable();
+        assert_defs(lang.path, [&v[0], &v[1], &v[2]], &names);
+    }
+}
+
+/// Git's line merge was already right here: both orders keep it.
+#[test]
+fn java_classes_appended_beside_a_deleted_one_stay_clean() {
+    let c = java_class;
+    let sep = "\n";
+    let base = [c("K0", &[]), c("K1", &["m1", "m2"]), c("K2", &[])].join(sep);
+    let a = [
+        c("K0", &[]),
+        c("K2", &[]),
+        c("a3", &["fa3"]),
+        c("a1", &["a2"]),
+    ]
+    .join(sep);
+    let b = [
+        c("K0", &["b1"]),
+        c("K1", &["m1", "m2"]),
+        c("K2", &["b3"]),
+        c("b2", &["fb2"]),
+    ]
+    .join(sep);
+    let names = [
+        "K0", "K0.b1", "K2", "K2.b3", "a1", "a1.a2", "a3", "a3.fa3", "b2", "b2.fb2",
+    ];
+    assert_defs("X.java", [&base, &a, &b], &names);
+}
+
+/// The same with an unrelated empty block added before the renamed one.
+#[test]
+fn a_member_follows_a_block_renamed_beside_a_new_one() {
+    let base = ts_class("K4", &["m2", "m3"]);
+    let a = edited(&ts_class("K4", &["m2", "a22", "m3", "a23"]), "m2");
+    let b = [ts_class("b25", &[]), ts_class("b24", &["m2", "m3"])].join("\n");
+    let names = ["b24", "b24.a22", "b24.a23", "b24.m2", "b24.m3", "b25"];
+    assert_defs("x.ts", [&base, &a, &b], &names);
+}
+
+/// The edited copy of a deleted member can sit in a second new block.
+#[test]
+fn a_deleted_member_edited_in_a_second_new_block_conflicts() {
+    for sep in SEPS {
+        let base = rust_impl("K3", &["m2"]);
+        let a21 = edited(&rust_impl("a21", &["m2"]), "m2");
+        let a = [rust_impl("a23", &["fa230"]), a21].join(sep);
+        let b = [
+            rust_impl("K3", &[]),
+            rust_impl("b25", &[]),
+            rust_fn("b26"),
+        ]
+        .join(sep);
+        assert_conflict("x.rs", [&base, &a, &b]);
+    }
+}
