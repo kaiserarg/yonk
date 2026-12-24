@@ -4215,9 +4215,11 @@ fn unit_merge_unchecked(
             // one statement in different tokens (`same_statement`); not for a
             // top-level literal (`object_keys` and `list_append` own those)
             // nor a type: a struct field or interface method both sides
-            // changed two ways (params and result) is a conflict.
+            // changed two ways (params and result) is a conflict; nor an
+            // import: `import_set` already refused it name by name, and only
+            // it sees new code that uses a rebound name.
             None => match whitespace::merge(texts, opts, lang).or_else(|| {
-                (!constant && kind != EntityKind::Type)
+                (!constant && !matches!(kind, EntityKind::Type | EntityKind::Import))
                     .then(|| same_statement::merge(texts, opts, lang))
                     .flatten()
             }) {
