@@ -27,7 +27,8 @@
 //! nothing:
 //!
 //! - a function that takes `**kwargs`, is defined twice, or has a decorator
-//!   that may change its signature (arity's rules);
+//!   that may change its signature (arity's rules: an imported decorator is
+//!   read from its module, in the merge or unchanged in the repository);
 //! - a file that uses the name in any way but calling it, passing it on or
 //!   returning it (a parameter, an assignment, a nested `def`, an import
 //!   under another name, ...), or that has a star import;
@@ -57,7 +58,8 @@
 //! unless one side changed some parameters. Then the merged trees that
 //! mention the name are walked (again for calls through a module, if they
 //! mention the module too), and the other versions only if a call there no
-//! longer fits.
+//! longer fits. Only then are the unchanged decorator modules of the
+//! repository parsed, once each.
 
 use super::arity::{
     py_keeps_signature, py_module_paths, py_param_list, ParamRole, PyModules, PyScope,
@@ -66,6 +68,7 @@ use super::{
     mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
 };
 use crate::Language;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tree_sitter::{Node, Tree};
 
@@ -152,8 +155,16 @@ struct Call<'a> {
     keywords: Vec<&'a str>,
 }
 
-pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Finding>) {
-    // Built only once a call no longer fits.
+/// `py_repo` holds the unchanged modules decorators of the merge are imported
+/// from, as (path, text).
+pub(super) fn run(
+    files: &[FileAnalysis],
+    _opaque: &[&str],
+    py_repo: &[(&str, &str)],
+    out: &mut Vec<Finding>,
+) {
+    // Both built only once a call no longer fits. `modules` borrows the trees.
+    let repo_trees: OnceCell<Vec<(&str, &str, Tree)>> = OnceCell::new();
     let mut modules: Option<[PyModules; 4]> = None;
     let start = out.len();
     for home in files.iter().filter(|f| readable(f)) {
@@ -207,7 +218,17 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
                 continue;
             }
             let modules = modules.get_or_insert_with(|| {
-                [BASE, OURS, THEIRS, MERGED].map(|v| PyModules::new(files, v, &[]))
+                let trees = repo_trees.get_or_init(|| {
+                    py_repo
+                        .iter()
+                        .filter_map(|&(path, src)| {
+                            let parsed =
+                                crate::parse::parse_with_tree(Language::Python, src).ok()?;
+                            Some((path, src, parsed.tree))
+                        })
+                        .collect()
+                });
+                [BASE, OURS, THEIRS, MERGED].map(|v| PyModules::new(files, v, trees))
             });
             let plain = [(BASE, b), (OURS, o), (THEIRS, t), (MERGED, m)]
                 .into_iter()

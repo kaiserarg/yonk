@@ -1,0 +1,560 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "mlflow/mlflow",
+ "yonk": "d303a45ec871cc8ad738fa84af7f76a3935eb3f6",
+ "real": [],
+ "ordinary": [
+  {
+   "start": "2aca0aae423fc8d2742ec11dca1a50557ebffc53",
+   "heads": [
+    "0ba31551a83c7b5028b0ac9ac8e7af5db4384e02",
+    "b155e83c11dccb6297ede1e0b2d855375e49ecc5"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "771e859fa80e5cb3b65d78592446f656760c9f35"
+     },
+     "output": [
+      "landed #1 #2 as 48d3299d65",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "48d3299d650dd51173668eb37d117b331aa739c8",
+       "base": "2aca0aae423fc8d2742ec11dca1a50557ebffc53"
+      }
+     ],
+     "left": [],
+     "final": "48d3299d650dd51173668eb37d117b331aa739c8",
+     "final_tree": "771e859fa80e5cb3b65d78592446f656760c9f35",
+     "checks": [],
+     "seconds": 8
+    }
+   ],
+   "id": "ee0778fe46937055801daa680ff236fa31762511"
+  },
+  {
+   "start": "21a531c5328605ffc4446b32eae18a71331916a0",
+   "heads": [
+    "3f296a4b5de3296fd48fa12358d6059ec4c81208",
+    "1f1946b1be4deda3d21787b69d367a345d08c038"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "5178164e3dd9de6e0088143675a1a32e67892f99"
+     },
+     "output": [
+      "landed #1 #2 as 68475d429a",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "68475d429a03b9806ea5a52cf2453fcca76b2da9",
+       "base": "21a531c5328605ffc4446b32eae18a71331916a0"
+      }
+     ],
+     "left": [],
+     "final": "68475d429a03b9806ea5a52cf2453fcca76b2da9",
+     "final_tree": "5178164e3dd9de6e0088143675a1a32e67892f99",
+     "checks": [],
+     "seconds": 28
+    }
+   ],
+   "id": "e0189fa1ab4f58b2a6d2190139a3bb6bb4a1029c"
+  },
+  {
+   "start": "d7badf3cb2993053ab2039ebbe3e0a83554e4697",
+   "heads": [
+    "f6a9479b6fb26d0ece6cb41eb2f38d81f9e28a71",
+    "70a7977b9242f7650fd2e0bfec50c4fdef89b414"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "bf272f12bc5a716c127f6b0337b9c8b915559ef0"
+     },
+     "output": [
+      "landed #1 #2 as eaaa6478e4",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "eaaa6478e48f9000a3dd48b5b34840994319fcc7",
+       "base": "d7badf3cb2993053ab2039ebbe3e0a83554e4697"
+      }
+     ],
+     "left": [],
+     "final": "eaaa6478e48f9000a3dd48b5b34840994319fcc7",
+     "final_tree": "bf272f12bc5a716c127f6b0337b9c8b915559ef0",
+     "checks": [],
+     "seconds": 104
+    }
+   ],
+   "id": "62580995448a29d89ae6f7b39dda50f0cc7badf8"
+  },
+  {
+   "start": "9d75f75b4f16a8e2e6cc3085c08e36845ea434b9",
+   "heads": [
+    "4940b99ea82b39fd4f4840f1004d6fa721be0f4b",
+    "196d6f908633d413f134abf49e5fcef591fc1b5f"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "c2d959b1b89dabf4bdc8136ab6d6d3f283bf727e"
+     },
+     "output": [
+      "ejected #2: yonk check: 1 finding(s), first: both sides edited `ChatAgentToolNode._parse_input`; the combined change was never seen by either side, review it",
+      "landed #1 as caf7cd79bf",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "yonk check: 1 finding(s), first: both sides edited `ChatAgentToolNode._parse_input`; the combined change was never seen by either side, review it"
+      },
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "caf7cd79bf4f1b13e6c586296e4ea4499b188b16",
+       "base": "9d75f75b4f16a8e2e6cc3085c08e36845ea434b9"
+      }
+     ],
+     "left": [],
+     "final": "caf7cd79bf4f1b13e6c586296e4ea4499b188b16",
+     "final_tree": "b2fb0601e808ac35d3c2187aa478a10801c137de",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "9d75f75b4f16a8e2e6cc3085c08e36845ea434b9",
+        "status": "ok",
+        "exit": 0,
+        "files": 121,
+        "findings": [
+         {
+          "path": "mlflow/langchain/chat_agent_langgraph.py",
+          "kind": "both-edited",
+          "symbol": "ChatAgentToolNode._parse_input",
+          "side": null,
+          "message": "both sides edited `ChatAgentToolNode._parse_input`; the combined change was never seen by either side, review it",
+          "line": 128
+         }
+        ],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 62
+    }
+   ],
+   "id": "1df2a4ed82b4763fb4c30e187763906fda5d254d"
+  },
+  {
+   "start": "1b6f01a573d4b34921b313e8c044c9228825b0fc",
+   "heads": [
+    "74c2e60a3040c59d036bb640f6806f9c9c1a9a2e",
+    "2336e24120725855c5ab216f47aa39059a843b1a"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "b78b31ef1701fc755e7c7bb922ac0c175aab2e97"
+     },
+     "output": [
+      "landed #1 #2 as 5745a65f82",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "5745a65f827752f045d365e527aae04b2cd2e683",
+       "base": "1b6f01a573d4b34921b313e8c044c9228825b0fc"
+      }
+     ],
+     "left": [],
+     "final": "5745a65f827752f045d365e527aae04b2cd2e683",
+     "final_tree": "b78b31ef1701fc755e7c7bb922ac0c175aab2e97",
+     "checks": [],
+     "seconds": 7
+    }
+   ],
+   "id": "0bed6fa233b3ef4f6841bbd305ca89685ff58d20"
+  },
+  {
+   "start": "fc28fd5dd627811f9f302d8ecd66597653cad7cf",
+   "heads": [
+    "e744adfca55370ea12d0789e68dd5f03058d1f03",
+    "07cfdf55ea6791489276cdda3057359e59d2f896"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "a0e7159dbcdfd26a9227eaa8346b0e742eb171c4"
+     },
+     "output": [
+      "landed #1 #2 as bb3a53a20a",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "bb3a53a20a13609c0d7d865b8bd6615d6bf38036",
+       "base": "fc28fd5dd627811f9f302d8ecd66597653cad7cf"
+      }
+     ],
+     "left": [],
+     "final": "bb3a53a20a13609c0d7d865b8bd6615d6bf38036",
+     "final_tree": "a0e7159dbcdfd26a9227eaa8346b0e742eb171c4",
+     "checks": [],
+     "seconds": 8
+    }
+   ],
+   "id": "b4291f9b0f8d4af9f0f8e9f7e93c1f0cc7b28e74"
+  },
+  {
+   "start": "a197e385dc7ded5499e7d927206cbc1f11dec428",
+   "heads": [
+    "bafb3b7da639cec25b8c8e614c806ed68951233d",
+    "6d07acb84d7947b334d84d58df7cb9a7b98f0121"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "df945110b3842fde407bc6b5a6c3ed30f0f9068d"
+     },
+     "output": [
+      "landed #1 #2 as 76603c5ef2",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "76603c5ef2b75570a73c05b1b0f98328546f85a6",
+       "base": "a197e385dc7ded5499e7d927206cbc1f11dec428"
+      }
+     ],
+     "left": [],
+     "final": "76603c5ef2b75570a73c05b1b0f98328546f85a6",
+     "final_tree": "df945110b3842fde407bc6b5a6c3ed30f0f9068d",
+     "checks": [],
+     "seconds": 7
+    }
+   ],
+   "id": "6256e74b7e5f1bca70367de392ab3bbbc1c3dda3"
+  },
+  {
+   "start": "551b76c53680409b9c4493a8acd9839fdfd209b5",
+   "heads": [
+    "cb9529c09653ae7b0205bb5f9762510f172e90bf",
+    "b8ff6676a6aa7fd69a4735724adb097632f783e6"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "dce01068dd053bff4fb133fdf60668347bcfb64e"
+     },
+     "output": [
+      "landed #1 #2 as 9de4f3acd0",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "9de4f3acd078297e3102fefc1f13b71a7fca95fe",
+       "base": "551b76c53680409b9c4493a8acd9839fdfd209b5"
+      }
+     ],
+     "left": [],
+     "final": "9de4f3acd078297e3102fefc1f13b71a7fca95fe",
+     "final_tree": "dce01068dd053bff4fb133fdf60668347bcfb64e",
+     "checks": [],
+     "seconds": 9
+    }
+   ],
+   "id": "e408fdb826f6a1c87d635d2f4970f6dbfbdb76bb"
+  },
+  {
+   "start": "86d879949d0100692102065b41d31f6d81e181f9",
+   "heads": [
+    "020af8fbc863fc96fd9f7619f0a976a42305c35f",
+    "0db311b255ddef694d161c4efdee262444b3c753"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "4a45cfda9382456e8848e1b457670676057c377c"
+     },
+     "output": [
+      "landed #1 #2 as 4a92b7208d",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "4a92b7208d1c8dca1ec59fcbc5d5a398e3d2eb23",
+       "base": "86d879949d0100692102065b41d31f6d81e181f9"
+      }
+     ],
+     "left": [],
+     "final": "4a92b7208d1c8dca1ec59fcbc5d5a398e3d2eb23",
+     "final_tree": "4a45cfda9382456e8848e1b457670676057c377c",
+     "checks": [],
+     "seconds": 64
+    }
+   ],
+   "id": "891e866606c94e509fbc1fb9939228c5d0bafaa8"
+  },
+  {
+   "start": "dafc35bd48c1434853a0fd079f9f2f90084736dd",
+   "heads": [
+    "99ab875127a0f0e0bb6d6aedcc3190be5672d8d5",
+    "02c633910894fdf73fb5dacb9f50842d3b097665"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "4251d026366f98b40dcd3feb09c1e4021f7be89a"
+     },
+     "output": [
+      "ejected #2: yonk check: 1 finding(s), first: both sides edited `spark_udf`; the combined change was never seen by either side, review it",
+      "landed #1 as 75c23eb1bb",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "yonk check: 1 finding(s), first: both sides edited `spark_udf`; the combined change was never seen by either side, review it"
+      },
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "75c23eb1bb5075b4ff657d524ca32e835cffc8a2",
+       "base": "dafc35bd48c1434853a0fd079f9f2f90084736dd"
+      }
+     ],
+     "left": [],
+     "final": "75c23eb1bb5075b4ff657d524ca32e835cffc8a2",
+     "final_tree": "b8fc864303115d904e8e05ed4d8d991e89117042",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "dafc35bd48c1434853a0fd079f9f2f90084736dd",
+        "status": "ok",
+        "exit": 0,
+        "files": 921,
+        "findings": [
+         {
+          "path": "mlflow/pyfunc/__init__.py",
+          "kind": "both-edited",
+          "symbol": "spark_udf",
+          "side": null,
+          "message": "both sides edited `spark_udf`; the combined change was never seen by either side, review it",
+          "line": 1179
+         }
+        ],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 215
+    }
+   ],
+   "id": "fd4399f1fc7077581b0d9f3bbc3380deb956fab2"
+  }
+ ]
+}

@@ -1,0 +1,675 @@
+//! Part of check 1, [`FindingKind::BrokenReference`]: one side makes a Rust
+//! module private (`pub mod convert;` to `mod convert;`), the other adds a use
+//! of a path through it (`use crate::a::convert::f;`) from outside its parent
+//! module. Git merges this cleanly, but the result does not compile (`E0603`,
+//! module is private).
+//!
+//! # What counts
+//!
+//! A module is followed when every version of the merge declares it once, in
+//! the same file, one side narrowed who can see it, the other side did not
+//! touch that, and the merge kept the narrower form. A use is *out of reach*
+//! when it sits in the module's crate, but outside the module that can still
+//! see it. A file is reported when the other side added such a use to it and
+//! the merged text has one. The narrowing side must have none at all:
+//! otherwise it was broken before the merge, or misread here.
+//!
+//! Modules are placed by their files' paths, so the merge need not contain the
+//! `mod` items that lead to them.
+//!
+//! # What is left out
+//!
+//! The finding can reject a clean entity merge, so anything unclear is left
+//! out: a `mod` under `#[cfg]` or declared twice, `pub(in ..)`, any `#[path]`
+//! in the merge, a parent module that two files or an import may hold, and an
+//! import that may be of a function with the module's name. `crate::` leads
+//! nowhere in a file without a path or outside `src` (or under `src/bin`): the
+//! file may be any module of its crate. A path into `lib.rs` or `main.rs`,
+//! which are roots of two crates, only counts in that file itself.
+//!
+//! Known misses: a path in a macro's arguments or in `#[derive(..)]`, one that
+//! starts with an imported name (`use crate::a; a::convert::f()`), and one from
+//! another crate, such as a file in `tests/`.
+//!
+//! # Cost
+//!
+//! One walk of each version of a file that a side changed and whose four
+//! versions all have the word `mod`. Only when a module was narrowed: one walk
+//! of every merged file, and then, only if one has a use out of reach, of the
+//! other versions that have the module's name.
+
+use super::paths_rust::{children, may_define, name, scope, segments, text, RustFile};
+use super::{walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
+use std::collections::{BTreeMap, HashSet};
+use tree_sitter::Node;
+
+/// Run this check over the analyzed files (see [`super::run`]).
+pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    let Some(files) = files
+        .iter()
+        .filter(|f| f.lang.name() == "rust")
+        .map(RustFile::new)
+        .collect::<Option<Vec<_>>>()
+    else {
+        return;
+    };
+    // `None`: a file can't be parsed again, so its uses are unknown.
+    if let Some(found) = findings(&files, opaque) {
+        out.extend(found);
+    }
+}
+
+fn findings(files: &[RustFile], opaque: &[&str]) -> Option<Vec<Finding>> {
+    let places: Vec<Place> = files
+        .iter()
+        .map(|f| place(f.path.unwrap_or_default()))
+        .collect();
+    let mut targets = narrowed(files, &places, opaque)?;
+    if targets.is_empty() || files.iter().any(|f| f.src.iter().any(|s| moves_modules(s))) {
+        return Some(Vec::new());
+    }
+    let names: HashSet<&str> = targets.iter().map(|t| t.name).collect();
+
+    let merged = Version::new(files, &places, MERGED, &names)?;
+    targets.retain(|t| {
+        (0..files.len()).any(|file| merged.out_of_reach(t, file, true) > 0) && !merged.unclear(t)
+    });
+    if targets.is_empty() {
+        return Some(Vec::new());
+    }
+    let base = Version::new(files, &places, BASE, &names)?;
+    let ours = Version::new(files, &places, OURS, &names)?;
+    let theirs = Version::new(files, &places, THEIRS, &names)?;
+
+    let mut out = Vec::new();
+    for t in &targets {
+        let (side, other) = match t.side {
+            MergeSide::Ours => (&ours, &theirs),
+            MergeSide::Theirs => (&theirs, &ours),
+        };
+        let only_mod = [&base, &ours, &theirs, &merged]
+            .iter()
+            .all(|v| v.only_a_module(t));
+        let count = |v: &Version, file| v.out_of_reach(t, file, only_mod);
+        if (0..files.len()).any(|file| count(side, file) > 0) {
+            continue; // Broken before the merge.
+        }
+        for (file, f) in files.iter().enumerate() {
+            if count(&merged, file) > 0 && count(other, file) > count(&base, file) {
+                out.push(Finding {
+                    path: f.path.map(str::to_string),
+                    kind: FindingKind::BrokenReference,
+                    symbol: t.name.to_string(),
+                    side: Some(t.side),
+                    message: t.message(),
+                });
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Whether a module may not be where its file's path says.
+fn moves_modules(src: &str) -> bool {
+    src.contains("#[path") || (src.contains("cfg_attr") && src.contains("path ="))
+}
+
+// ---------------------------------------------------------------- Modules
+
+/// Where a file sits in its crate, as [`RustFile`] has it.
+struct Place<'a> {
+    /// The path up to `src`, or the file itself when it is a crate root of
+    /// its own (`tests/x.rs`, `src/bin/x.rs`); empty without a path.
+    krate: String,
+    /// The module path in that crate (`src/a/b.rs` -> `[a, b]`).
+    module: Vec<&'a str>,
+}
+
+/// The crate and module path of the file at `path`.
+fn place(path: &str) -> Place<'_> {
+    let own_crate = || Place {
+        krate: path.to_string(),
+        module: Vec::new(),
+    };
+    let comps: Vec<&str> = path
+        .split(['/', '\\'])
+        .filter(|c| !c.is_empty() && *c != ".")
+        .collect();
+    let Some(i) = comps.iter().rposition(|c| *c == "src") else {
+        return own_crate();
+    };
+    let (krate, module) = comps.split_at(i + 1);
+    let mut module = module.to_vec();
+    if module.is_empty() || (module.len() > 1 && module.first() == Some(&"bin")) {
+        return own_crate();
+    }
+    if let Some(last) = module.last_mut() {
+        *last = last.strip_suffix(".rs").unwrap_or(last);
+    }
+    match module.as_slice() {
+        ["lib" | "main"] => module.clear(),
+        [.., "mod"] => {
+            module.pop();
+        }
+        _ => {}
+    }
+    Place {
+        krate: krate.join("/"),
+        module,
+    }
+}
+
+/// A module that one side made harder to see.
+struct Target<'a> {
+    name: &'a str,
+    /// The file that declares it, and the inline modules around it there.
+    file: usize,
+    scope: Vec<&'a str>,
+    /// The full path of its parent module; never empty.
+    parent: Vec<&'a str>,
+    /// The module that can still see it, with everything below.
+    reach: Vec<&'a str>,
+    side: MergeSide,
+}
+
+impl Target<'_> {
+    fn message(&self) -> String {
+        let name = self.name;
+        let parent = self.parent.last().copied().unwrap_or_default();
+        let (narrowed, outside) = if self.reach == self.parent {
+            (
+                format!("made `mod {name}` private"),
+                "outside its parent module",
+            )
+        } else {
+            (
+                format!("limited `mod {name}` to `pub(super)`"),
+                "outside its reach",
+            )
+        };
+        format!(
+            "{} {narrowed}, but {} added a use of `{parent}::{name}` from {outside}",
+            self.side.name(),
+            self.side.other().name(),
+        )
+    }
+}
+
+/// The modules only one side narrowed; `None` when a file can't be parsed
+/// again.
+fn narrowed<'a>(
+    files: &[RustFile<'_, 'a>],
+    places: &[Place<'a>],
+    opaque: &[&str],
+) -> Option<Vec<Target<'a>>> {
+    let mut out = Vec::new();
+    for (file, (f, place)) in files.iter().zip(places).enumerate() {
+        let changed = f.src[OURS] != f.src[BASE] || f.src[THEIRS] != f.src[BASE];
+        if !changed || !f.src.iter().all(|s| s.contains("mod")) {
+            continue;
+        }
+        // The reach of each declaration by version; `None` for one we can't use.
+        type Reaches<'a> = [Vec<Option<Vec<&'a str>>>; 4];
+        let mut found: BTreeMap<(Vec<&'a str>, &'a str), Reaches<'a>> = BTreeMap::new();
+        for v in [BASE, OURS, THEIRS, MERGED] {
+            let src = f.src[v];
+            walk(&*f.trees[v].get()?, |node| {
+                if node.kind() != "mod_item" {
+                    return;
+                }
+                let (Some(name), Some((scope, false))) =
+                    (name(node, "name", src), scope(node, src))
+                else {
+                    return;
+                };
+                let parent = [place.module.as_slice(), &scope].concat();
+                let reach = (!under_cfg(node, src))
+                    .then(|| reach(node, src, parent))
+                    .flatten();
+                found.entry((scope, name)).or_default()[v].push(reach);
+            });
+        }
+        for ((scope, name), reaches) in found {
+            let [Some(base), Some(ours), Some(theirs), Some(merged)] = reaches.map(only) else {
+                continue;
+            };
+            let (side, reach) = if theirs == base {
+                (MergeSide::Ours, ours)
+            } else if ours == base {
+                (MergeSide::Theirs, theirs)
+            } else {
+                continue;
+            };
+            let narrower = reach.len() > base.len() && reach.starts_with(&base);
+            let parent = [place.module.as_slice(), &scope].concat();
+            // All of the crate sees into its root.
+            if !narrower || merged != reach || parent.is_empty() || may_define(opaque, "mod", name)
+            {
+                continue;
+            }
+            out.push(Target {
+                name,
+                file,
+                scope,
+                parent,
+                reach,
+                side,
+            });
+        }
+    }
+    Some(out)
+}
+
+/// The one usable declaration of a version.
+fn only<T>(mut found: Vec<Option<T>>) -> Option<T> {
+    match found.len() {
+        1 => found.pop()?,
+        _ => None,
+    }
+}
+
+/// The module of this crate that can see the `mod` item `node` of `parent`,
+/// with everything below it: `[]` for the whole crate. `None` when unclear.
+fn reach<'a>(node: Node, src: &str, mut parent: Vec<&'a str>) -> Option<Vec<&'a str>> {
+    let Some(vis) = children(node)
+        .into_iter()
+        .find(|n| n.kind() == "visibility_modifier")
+    else {
+        return Some(parent);
+    };
+    let vis: String = text(vis, src)?.split_whitespace().collect();
+    match vis.as_str() {
+        "pub(self)" => Some(parent),
+        "pub(super)" => {
+            parent.pop()?;
+            Some(parent)
+        }
+        "pub" | "pub(crate)" | "crate" => Some(Vec::new()),
+        _ => None,
+    }
+}
+
+/// Whether `#[cfg]` decides if `item` or a module around it exists.
+fn under_cfg(item: Node, src: &str) -> bool {
+    let mut next = Some(item);
+    while let Some(n) = next {
+        if n.kind() == "mod_item" && has_cfg(n, src) {
+            return true;
+        }
+        next = n.parent();
+    }
+    false
+}
+
+/// Whether a `#[cfg(..)]` or `#[cfg_attr(..)]` is above `item`.
+fn has_cfg(item: Node, src: &str) -> bool {
+    let mut above = item.prev_sibling();
+    while let Some(n) = above.filter(|n| n.is_extra() || n.kind() == "attribute_item") {
+        let is_cfg = n.kind() == "attribute_item"
+            && text(n, src).is_some_and(|t| {
+                t.trim_start_matches(|c: char| c == '#' || c == '[' || c.is_whitespace())
+                    .starts_with("cfg")
+            });
+        if is_cfg {
+            return true;
+        }
+        above = n.prev_sibling();
+    }
+    false
+}
+
+// ---------------------------------------------------------------- Uses
+
+/// What a path that ends at a module's name means.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// `use a::m::{self}` or `use a::m::*`: the module.
+    Module,
+    /// `use a::m`: everything called `m`, which may be a function too.
+    Import,
+    /// `a::m` in code: never a module.
+    Code,
+}
+
+/// A path as it is written.
+struct Written<'a> {
+    path: Vec<&'a str>,
+    end: End,
+    /// The inline modules around it.
+    scope: Vec<&'a str>,
+    /// Inside another item of that module (a function, an `impl`).
+    nested: bool,
+}
+
+/// What one version of a file declares, and its paths with a target's name.
+#[derive(Default)]
+struct Facts<'a> {
+    paths: Vec<Written<'a>>,
+    /// Each `mod`: the inline modules around it, its name, and whether it has
+    /// a body.
+    mods: Vec<(Vec<&'a str>, &'a str, bool)>,
+    /// Each name an import binds, and the inline modules around it.
+    aliases: Vec<(Vec<&'a str>, &'a str)>,
+    /// The inline modules with a glob import or a macro call among their
+    /// items: they may hold any name.
+    open: Vec<Vec<&'a str>>,
+    /// Functions, constants, statics and macros, wherever they are.
+    values: HashSet<&'a str>,
+    /// What imports and items inside functions bind.
+    locals: HashSet<&'a str>,
+    local_glob: bool,
+}
+
+impl<'a> Facts<'a> {
+    fn new(f: &RustFile<'_, 'a>, v: usize, names: &HashSet<&str>) -> Option<Self> {
+        let mut facts = Facts::default();
+        let src = f.src[v];
+        // The end of the last `use` or visibility: their paths are no code.
+        let mut skip = 0;
+        walk(&*f.trees[v].get()?, |node| match node.kind() {
+            "use_declaration" => {
+                skip = node.end_byte();
+                facts.add_use(node, src, names);
+            }
+            "visibility_modifier" => skip = skip.max(node.end_byte()),
+            "scoped_identifier" | "scoped_type_identifier" => {
+                if node.start_byte() >= skip && !is_prefix(node) {
+                    let path = text(node, src).map(segments).unwrap_or_default();
+                    facts.add_path(path, End::Code, node, src, names);
+                }
+            }
+            _ => facts.add_item(node, src),
+        });
+        Some(facts)
+    }
+
+    fn add_path(
+        &mut self,
+        path: Vec<&'a str>,
+        end: End,
+        node: Node,
+        src: &'a str,
+        names: &HashSet<&str>,
+    ) {
+        if !path.iter().any(|s| names.contains(s)) {
+            return;
+        }
+        if let Some((scope, nested)) = scope(node, src) {
+            self.paths.push(Written {
+                path,
+                end,
+                scope,
+                nested,
+            });
+        }
+    }
+
+    fn add_item(&mut self, node: Node, src: &'a str) {
+        match node.kind() {
+            "mod_item" => {
+                let Some(name) = name(node, "name", src) else {
+                    return;
+                };
+                match scope(node, src) {
+                    Some((scope, false)) => {
+                        let inline = node.child_by_field_name("body").is_some();
+                        self.mods.push((scope, name, inline));
+                    }
+                    _ => {
+                        self.locals.insert(name);
+                    }
+                }
+            }
+            "struct_item" | "union_item" | "enum_item" | "type_item" | "trait_item"
+            | "type_parameter" => self.locals.extend(name(node, "name", src)),
+            "extern_crate_declaration" => {
+                let bound = name(node, "alias", src).or_else(|| name(node, "name", src));
+                self.bind(bound, scope(node, src));
+            }
+            "function_item"
+            | "function_signature_item"
+            | "const_item"
+            | "static_item"
+            | "macro_definition" => self.values.extend(name(node, "name", src)),
+            "macro_invocation" => {
+                // `m!();` at the top of a file is an expression.
+                let item = node
+                    .parent()
+                    .filter(|p| p.kind() == "expression_statement")
+                    .unwrap_or(node);
+                if let Some((scope, false)) = scope(item, src) {
+                    self.open.push(scope);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// An import binds `name` in `scope`, as [`scope`] gives it.
+    fn bind(&mut self, name: Option<&'a str>, scope: Option<(Vec<&'a str>, bool)>) {
+        let Some(name) = name else { return };
+        match scope {
+            Some((scope, false)) => self.aliases.push((scope, name)),
+            _ => {
+                self.locals.insert(name);
+            }
+        }
+    }
+
+    fn add_use(&mut self, item: Node, src: &'a str, names: &HashSet<&str>) {
+        let Some(arg) = item.child_by_field_name("argument") else {
+            return;
+        };
+        let scope = scope(item, src);
+        let mut todo = vec![(arg, Vec::new())];
+        while let Some((node, prefix)) = todo.pop() {
+            let joined = |n: Option<Node>| {
+                let mut path: Vec<&'a str> = prefix.clone();
+                path.extend(n.and_then(|n| text(n, src)).into_iter().flat_map(segments));
+                path
+            };
+            match node.kind() {
+                "use_list" => {
+                    todo.extend(children(node).into_iter().map(|n| (n, prefix.clone())));
+                }
+                "scoped_use_list" => {
+                    let path = match node.child_by_field_name("path") {
+                        Some(path) => joined(Some(path)),
+                        None => vec![""], // `use ::{a::b}`: other crates.
+                    };
+                    todo.extend(node.child_by_field_name("list").map(|l| (l, path)));
+                }
+                "use_wildcard" => {
+                    match &scope {
+                        Some((s, false)) => self.open.push(s.clone()),
+                        _ => self.local_glob = true,
+                    }
+                    let path = joined(node.named_child(0));
+                    self.add_path(path, End::Module, item, src, names);
+                }
+                "identifier" | "scoped_identifier" | "self" | "use_as_clause" => {
+                    let mut path = joined(match node.kind() {
+                        "use_as_clause" => node.child_by_field_name("path"),
+                        _ => Some(node),
+                    });
+                    let mut end = End::Import;
+                    if path.last() == Some(&"self") {
+                        path.pop(); // `use a::{self}` binds the module `a`.
+                        end = End::Module;
+                    }
+                    let bound = name(node, "alias", src).or(path.last().copied());
+                    self.bind(bound, scope.clone());
+                    self.add_path(path, end, item, src, names);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn declares(&self, scope: &[&str], name: &str) -> bool {
+        self.mods.iter().any(|(s, n, _)| s == scope && *n == name)
+    }
+
+    /// The full path that `w`, written in module `at` of the file at `place`,
+    /// leads to through modules. `None` when that is unclear.
+    fn resolve(
+        &self,
+        w: &Written<'a>,
+        at: &[&'a str],
+        place: &Place<'a>,
+        file: &RustFile<'_, 'a>,
+    ) -> Option<Vec<&'a str>> {
+        let (first, rest) = w.path.split_first()?;
+        let mut path = at.to_vec();
+        match *first {
+            // The file may be any module of its crate, not the root.
+            "crate" if place.krate == file.path.unwrap_or_default() => return None,
+            "crate" => path.clear(),
+            "self" => {}
+            "super" => {
+                path.pop()?;
+            }
+            child => {
+                let shadowed = w.nested && (self.local_glob || self.locals.contains(child));
+                if shadowed || !self.declares(&w.scope, child) {
+                    return None; // Another crate, an import or a local item.
+                }
+                path.push(child);
+            }
+        }
+        for seg in rest {
+            match *seg {
+                "super" => {
+                    path.pop()?;
+                }
+                seg => path.push(seg),
+            }
+        }
+        Some(path)
+    }
+}
+
+/// Whether a scoped name is only the start of a longer path, also of one with
+/// type arguments (`a::T::<u8>::new`).
+fn is_prefix(node: Node) -> bool {
+    let generic = |n: &Node| {
+        matches!(
+            n.kind(),
+            "generic_type" | "generic_type_with_turbofish" | "generic_function"
+        )
+    };
+    let parent = node.parent();
+    let above = match parent.filter(generic) {
+        Some(n) => n.parent(),
+        None => parent,
+    };
+    above.is_some_and(|n| matches!(n.kind(), "scoped_identifier" | "scoped_type_identifier"))
+}
+
+/// The files of the merge in one version.
+struct Version<'m, 't, 'a> {
+    files: &'m [RustFile<'t, 'a>],
+    places: &'m [Place<'a>],
+    /// What each file holds, empty for one that matters to no target.
+    facts: Vec<Facts<'a>>,
+}
+
+impl<'m, 't, 'a> Version<'m, 't, 'a> {
+    /// Read version `v`: all files of the merged text, and of the others only
+    /// those with one of the targets' `names`.
+    fn new(
+        files: &'m [RustFile<'t, 'a>],
+        places: &'m [Place<'a>],
+        v: usize,
+        names: &HashSet<&str>,
+    ) -> Option<Self> {
+        let facts = files
+            .iter()
+            .map(|f| {
+                let src = f.src[v];
+                if src.is_empty() || (v != MERGED && !names.iter().any(|n| src.contains(n))) {
+                    return Some(Facts::default());
+                }
+                Facts::new(f, v, names)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Version {
+            files,
+            places,
+            facts,
+        })
+    }
+
+    /// How many paths in `file` lead through `t` from where it can't be seen.
+    /// `only_mod`: nothing else has its name ([`only_a_module`](Self::only_a_module)).
+    fn out_of_reach(&self, t: &Target<'a>, file: usize, only_mod: bool) -> usize {
+        let (Some(f), Some(place), Some(home), Some(facts)) = (
+            self.files.get(file),
+            self.places.get(file),
+            self.places.get(t.file),
+            self.facts.get(file),
+        ) else {
+            return 0;
+        };
+        // `lib.rs` and `main.rs` are roots of two crates.
+        if file != t.file && (place.krate != home.krate || home.module.is_empty()) {
+            return 0;
+        }
+        let through = |w: &&Written<'a>| {
+            let at = [place.module.as_slice(), &w.scope].concat();
+            if at.starts_with(&t.reach) {
+                return false;
+            }
+            let Some(path) = facts.resolve(w, &at, place, f) else {
+                return false;
+            };
+            match path.strip_prefix(t.parent.as_slice()) {
+                Some([name]) if *name == t.name => match w.end {
+                    End::Module => true,
+                    End::Import => only_mod,
+                    End::Code => false,
+                },
+                Some([name, ..]) => *name == t.name,
+                _ => false,
+            }
+        };
+        facts.paths.iter().filter(through).count()
+    }
+
+    /// Whether an import of `t`'s name from its parent can only mean `t`.
+    fn only_a_module(&self, t: &Target<'a>) -> bool {
+        self.facts.get(t.file).is_some_and(|f| {
+            !f.values.contains(t.name)
+                && !f.open.contains(&t.scope)
+                && !f.aliases.iter().any(|(s, n)| *s == t.scope && *n == t.name)
+        })
+    }
+
+    /// Whether the path of `t`'s parent may lead somewhere else: another file
+    /// may be that module, or bind it or a module above it.
+    fn unclear(&self, t: &Target<'a>) -> bool {
+        let Some(home) = self.places.get(t.file) else {
+            return true;
+        };
+        let leads_to_parent = |place: &Place<'a>, scope: &[&'a str], name: &'a str| {
+            t.parent
+                .starts_with(&[place.module.as_slice(), scope, &[name]].concat())
+        };
+        self.files
+            .iter()
+            .zip(self.places)
+            .zip(&self.facts)
+            .enumerate()
+            .filter(|(_, ((f, place), _))| place.krate == home.krate && !f.src[MERGED].is_empty())
+            .any(|(file, ((_, place), facts))| {
+                let other = file != t.file;
+                (other && place.module == home.module)
+                    || facts.mods.iter().any(|(scope, name, inline)| {
+                        other && *inline && leads_to_parent(place, scope, name)
+                    })
+                    || facts.aliases.iter().any(|(scope, name)| {
+                        leads_to_parent(place, scope, name) && !facts.declares(scope, name)
+                    })
+            })
+    }
+}
