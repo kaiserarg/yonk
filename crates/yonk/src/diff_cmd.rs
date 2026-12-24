@@ -21,7 +21,6 @@
 //! One `git diff --raw`, one `git cat-file --batch`, and each version parsed
 //! once ([`yonk_core::entity_diff::diff_file`]).
 
-use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -36,6 +35,7 @@ use yonk_core::entity_diff::{
 
 use crate::gitread;
 use crate::outline::kind_label;
+use crate::status::shown;
 
 /// Entities at most this many lines long (old plus new) are shown whole by
 /// `--entity`; longer ones as hunks.
@@ -346,36 +346,6 @@ fn counts(added: usize, removed: usize) -> String {
         (0, r) => format!(" -{r}"),
         (a, r) => format!(" +{a} -{r}"),
     }
-}
-
-/// A path for text output: C-quoted as git does when it holds a control
-/// character, `"` or `\`, so that no name can break or forge a line.
-fn shown(path: &str) -> Cow<'_, str> {
-    if !path.contains(|c: char| c.is_control() || matches!(c, '"' | '\\')) {
-        return Cow::Borrowed(path);
-    }
-    let mut out = String::from("\"");
-    for c in path.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\x07' => out.push_str("\\a"),
-            '\x08' => out.push_str("\\b"),
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\x0b' => out.push_str("\\v"),
-            '\x0c' => out.push_str("\\f"),
-            '\r' => out.push_str("\\r"),
-            c if c.is_control() => {
-                for b in c.encode_utf8(&mut [0; 4]).bytes() {
-                    let _ = write!(out, "\\{b:03o}");
-                }
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    Cow::Owned(out)
 }
 
 /// `U` shows as `M`, like `status` in the JSON (whose schema has no name for

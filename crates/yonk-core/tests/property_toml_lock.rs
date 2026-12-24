@@ -189,15 +189,15 @@ fn expected(f: Flavor, b: &Lock, o: &Lock, t: &Lock) -> Option<Lock> {
             out.insert(name, winner.clone());
             continue;
         }
-        // Only existing arrays with identical surrounding text sub-merge.
-        if f == Poetry
-            || [base, ours, theirs]
-                .iter()
-                .any(|e| e.major != base.major || e.token != base.token || e.deps.is_empty())
-        {
+        // Only existing dependency lists with identical surrounding text
+        // sub-merge. Poetry's token is in `files`, which merges beside them.
+        if [base, ours, theirs].iter().any(|e| {
+            e.major != base.major || (f != Poetry && e.token != base.token) || e.deps.is_empty()
+        }) {
             return None;
         }
-        let mut merged = entry(base.major, &base.token);
+        let token = choose(&base.token, &ours.token, &theirs.token)?;
+        let mut merged = entry(base.major, token);
         for n in NAMES {
             if choose(
                 base.deps.contains(n),
@@ -262,6 +262,36 @@ fn render_deps(f: Flavor, deps: &Pins) -> String {
         format!("{p}dependencies = [\n{items}]\n")
     });
     format!("version = 4\n\n{}", blocks.join("\n"))
+}
+
+/// File name to hash digit.
+type Files = BTreeMap<&'static str, u8>;
+
+/// A lock whose package `p` has `files`. The uv lines are in file name order
+/// but not in byte order.
+fn render_files(f: Flavor, files: &Files) -> String {
+    let items: String = files
+        .iter()
+        .map(|(n, h)| match f {
+            Poetry => format!("    {{file = \"p-{n}.whl\", hash = \"sha256:{h}\"}},\n"),
+            _ => {
+                let dir = b'z' - n.as_bytes()[0];
+                format!("    {{ url = \"https://f/{dir}/p-{n}.whl\", hash = \"sha256:{h}\" }},\n")
+            }
+        })
+        .collect();
+    let (field, head) = match f {
+        Poetry => ("optional = false", "files"),
+        _ => (
+            "source = { registry = \"https://pypi.org/simple\" }",
+            "wheels",
+        ),
+    };
+    format!("version = 1\n\n[[package]]\nname = \"p\"\nversion = \"1.0.0\"\n{field}\n{head} = [\n{items}]\n")
+}
+
+fn files() -> impl Strategy<Value = Files> {
+    prop::collection::btree_map(prop::sample::select(NAMES.to_vec()), 1u8..=2, 1..=5)
 }
 
 fn config() -> Config {
@@ -351,8 +381,7 @@ proptest! {
     }
 
     /// Two different changes to one dependency conflict; changes to two
-    /// different ones merge (not in poetry, whose dependencies are plain
-    /// lines).
+    /// different ones merge.
     #[test]
     fn divergent_dependency(
         f in flavor(),
@@ -381,11 +410,32 @@ proptest! {
                 prop_assert!(matches!(got, Structured::Conflict(_)), "{got:?}");
             }
         }
-        if f != Poetry {
-            let (o, t) = (with(&[(x, x_to)]), with(&[(y, y_to)]));
-            let want = Structured::Clean(with(&[(x, x_to), (y, y_to)]));
-            prop_assert_eq!(&merge(f, &b, &o, &t), &want);
-            prop_assert_eq!(&merge(f, &b, &t, &o), &want, "swapped sides");
+        let (o, t) = (with(&[(x, x_to)]), with(&[(y, y_to)]));
+        let want = Structured::Clean(with(&[(x, x_to), (y, y_to)]));
+        prop_assert_eq!(&merge(f, &b, &o, &t), &want);
+        prop_assert_eq!(&merge(f, &b, &t, &o), &want, "swapped sides");
+    }
+
+    /// `wheels` and `files` merge exactly like a map from file name to line.
+    #[test]
+    fn file_arrays(
+        f in prop::sample::select(vec![Uv, Poetry]),
+        base in files(),
+        ours in files(),
+        theirs in files(),
+    ) {
+        let want: Option<Files> = NAMES
+            .into_iter()
+            .map(|n| choose(base.get(n), ours.get(n), theirs.get(n)).map(|v| (n, v)))
+            .collect::<Option<Vec<_>>>()
+            .map(|all| all.into_iter().filter_map(|(n, v)| Some((n, *v?))).collect())
+            .filter(|m: &Files| !m.is_empty());
+        let (b, o, t) = (render_files(f, &base), render_files(f, &ours), render_files(f, &theirs));
+        for got in [merge(f, &b, &o, &t), merge(f, &b, &t, &o)] {
+            match &want {
+                Some(m) => prop_assert_eq!(got, Structured::Clean(render_files(f, m))),
+                None => prop_assert!(matches!(got, Structured::Conflict(_)), "{got:?}"),
+            }
         }
     }
 

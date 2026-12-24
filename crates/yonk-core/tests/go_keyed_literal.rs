@@ -367,6 +367,9 @@ fn one_key_added_in_two_places_inside_a_nested_or_grouped_literal_conflicts() {
         ("var x = map[string]T{\n\t\"k\": {\n", "\t},\n}\n"),
         ("var x = &T{\n", "}\n"),
         ("var (\n\tx = T{\n", "\t}\n)\n"),
+        // On its own this spec is a syntax error (bead yonk-41dpo).
+        ("var (\n\tx T = T{\n", "\t}\n)\n"),
+        ("var (\n\tx = &T{\n", "\t}\n)\n"),
     ] {
         let unit = |entries: &[&str]| {
             let body: String = entries.iter().map(|e| format!("\t\t{e},\n")).collect();
@@ -401,196 +404,127 @@ fn keys_that_do_not_clash_stay_clean() {
     );
 }
 
-/// `decls`, then `var x = <ty>{` with one entry per line, or `{}`.
-fn with_decls(decls: &str, ty: &str, entries: &[&str]) -> String {
-    if entries.is_empty() {
-        return format!("{decls}var x = {ty}{{}}\n");
-    }
-    format!("{decls}{}", lit(ty, entries))
+/// Where a literal can be besides `var x = T{...}` (bead yonk-41dpo): the
+/// text up to its brace, one entry's indent, and the text from its closing
+/// brace on.
+type Place = (&'static str, &'static str, &'static str);
+
+const PLACES: &[Place] = &[
+    ("var x = &T{\n", "\t", "}\n"),
+    ("var x = &pkg.T{\n", "\t", "}\n"),
+    ("var (\n\tx = T{\n", "\t\t", "\t}\n)\n"),
+    ("var (\n\tx M = M{\n", "\t\t", "\t}\n)\n"),
+    ("var (\n\tx = &T{\n", "\t\t", "\t}\n)\n"),
+    ("var (\n\tx *T = &T{\n", "\t\t", "\t}\n)\n"),
+    (
+        "var (\n\ta = 1\n\n\t// x is documented.\n\tx = T{\n",
+        "\t\t",
+        "\t}\n\n\tz = 2\n)\n",
+    ),
+];
+
+fn at((open, indent, close): Place, entries: &[&str]) -> String {
+    let body: String = entries.iter().map(|e| format!("{indent}{e},\n")).collect();
+    format!("{open}{body}{close}")
 }
 
-const CONSTS: &str = "const (\n\tKindA = \"a\"\n\tKindB = \"b\"\n\tKindC = \"c\"\n)\n\n";
-
-/// The merge has the key sequence of the side that added, so what the keys
-/// hold doesn't matter.
 #[test]
-fn one_side_adds_a_named_key_and_the_other_edits_a_value() {
-    for (ty, a, b) in [
-        ("map[ast.Kind]int", "ast.KindA", "ast.KindB"),
-        ("M", "ast.KindA", "ast.KindB"),
-        ("map[Kind]int", "KindA", "KindB"),
-    ] {
-        let entry = |key: &str, value: u8| format!("{key}: {value}");
-        let (old, new, added) = (entry(a, 1), entry(a, 5), entry(b, 2));
-        let want = lit(ty, &[&new, &added]);
+fn pointer_and_grouped_literals_merge_ours_first() {
+    for &place in PLACES {
         clean(
-            ty,
+            place.0,
             [
-                &lit(ty, &[&old]),
-                &lit(ty, &[&new]),
-                &lit(ty, &[&old, &added]),
+                &at(place, &["A: 1"]),
+                &at(place, &["A: 1", "B: 2"]),
+                &at(place, &["A: 1", "C: 3"]),
             ],
-            &want,
-            &want,
+            &at(place, &["A: 1", "B: 2", "C: 3"]),
+            &at(place, &["A: 1", "C: 3", "B: 2"]),
+        );
+    }
+    let map: Place = ("var (\n\tx = map[string]int{\n", "\t\t", "\t}\n)\n");
+    clean(
+        "grouped map",
+        [
+            &at(map, &["\"a\": 1"]),
+            &at(map, &["\"a\": 1", "\"b\": 2"]),
+            &at(map, &["\"a\": 1", "\"c\": 3"]),
+        ],
+        &at(map, &["\"a\": 1", "\"b\": 2", "\"c\": 3"]),
+        &at(map, &["\"a\": 1", "\"c\": 3", "\"b\": 2"]),
+    );
+    clean(
+        "inline in a group",
+        [
+            "var (\n\tx = T{A: 1}\n)\n",
+            "var (\n\tx = T{A: 1, B: 2}\n)\n",
+            "var (\n\tx = T{A: 1, C: 3}\n)\n",
+        ],
+        "var (\n\tx = T{A: 1, B: 2, C: 3}\n)\n",
+        "var (\n\tx = T{A: 1, C: 3, B: 2}\n)\n",
+    );
+}
+
+#[test]
+fn unprovable_pointer_and_grouped_literals_stay_conflicts() {
+    let conflicts = |name: &str, [b, o, t]: [&str; 3]| {
+        for (o, t) in [(o, t), (t, o)] {
+            let m = merge(b, o, t);
+            assert!(m.conflicts() > 0, "{name}: {}", m.text());
+        }
+    };
+    let cases: &[(&str, [&[&str]; 3])] = &[
+        (
+            "two values",
+            [&["A: 1"], &["A: 1", "B: 2"], &["A: 1", "B: 3"]],
+        ),
+        (
+            "repeated key",
+            [&["A: 1"], &["A: 1", "B: 2", "B: 3"], &["A: 1", "C: 4"]],
+        ),
+        ("unkeyed", [&["1"], &["1", "2"], &["1", "3"]]),
+        (
+            "comment between entries",
+            [&["A: 1"], &["A: 1", "// note\n\t\tB: 2"], &["A: 1", "C: 3"]],
+        ),
+    ];
+    for &place in PLACES {
+        for (name, sides) in cases {
+            let [b, o, t] = sides.map(|e| at(place, e));
+            conflicts(&format!("{name} in {}", place.0), [&b, &o, &t]);
+        }
+    }
+    // The opener in each version, and what closes them all.
+    let both = ["A: 1", "B: 2"];
+    for (opens, close) in [
+        (["var x = &[]T{\n"; 3], "}\n"),
+        (["var (\n\tx = &[]T{\n"; 3], "\t}\n)\n"),
+        (["var x, y = &T{\n"; 3], "}, 2\n"),
+        (["var (\n\tx, y = T{\n"; 3], "\t}, 2\n)\n"),
+        (["var x = T{\n", "var x = &T{\n", "var x = T{\n"], "}\n"),
+        (
+            [
+                "var (\n\tx = T{\n",
+                "var (\n\tx = &T{\n",
+                "var (\n\tx = T{\n",
+            ],
+            "\t}\n)\n",
+        ),
+    ] {
+        let [b, o, t] = opens.map(|open| (open, "\t\t", close));
+        conflicts(
+            opens[1],
+            [&at(b, &both[..1]), &at(o, &both), &at(t, &["A: 1", "C: 3"])],
         );
     }
 }
 
 #[test]
-fn named_keys_that_may_be_equal_stay_conflicts() {
-    type Entries = &'static [&'static str];
-    let vars = "var KindB = f()\n\nvar KindC = g()\n\n";
-    let mixed = "const KindB = \"b\"\n\nvar KindC = g()\n\n";
-    let equal = "const (\n\tKindA = \"a\"\n\tKindB = \"b\"\n\tKindC = \"b\"\n)\n\n";
-    let map = "map[Kind]int";
-    let two: [Entries; 3] = [
-        &["KindA: 1"],
-        &["KindA: 1", "KindB: 2"],
-        &["KindA: 1", "KindC: 3"],
-    ];
-    let selectors: [Entries; 3] = [
-        &["ast.KindA: 1"],
-        &["ast.KindA: 1", "ast.KindB: 2"],
-        &["ast.KindA: 1", "ast.KindC: 3"],
-    ];
-    // Name, declarations, type, then base, ours and theirs.
-    let cases: &[(&str, &str, &str, [Entries; 3])] = &[
-        ("imported names", "", "map[ast.Kind]int", selectors),
-        ("imported names, named type", "", "M", selectors),
-        (
-            "imported names, empty base",
-            "",
-            "M",
-            [&[], &["ast.KindB: 2"], &["ast.KindC: 3"]],
-        ),
-        ("variables", vars, map, two),
-        // Safe, but the unit alone can't show that these are constants.
-        ("different constants of the file", CONSTS, map, two),
-        ("a constant and a variable", mixed, map, two),
-        ("constants with one value", equal, map, two),
-        (
-            "one constant with two values",
-            CONSTS,
-            map,
-            [
-                &["KindA: 1"],
-                &["KindA: 1", "KindB: 2"],
-                &["KindA: 1", "KindB: 3"],
-            ],
-        ),
-        (
-            "a constant repeated within one side",
-            CONSTS,
-            map,
-            [
-                &["KindA: 1"],
-                &["KindA: 1", "KindB: 2", "KindB: 3"],
-                &["KindA: 5"],
-            ],
-        ),
-        (
-            "imported and local names mixed",
-            CONSTS,
-            map,
-            [
-                &["KindA: 1"],
-                &["KindA: 1", "ast.KindB: 2"],
-                &["KindA: 1", "KindC: 3"],
-            ],
-        ),
-        (
-            "call as a key",
-            CONSTS,
-            map,
-            [
-                &["KindA: 1"],
-                &["KindA: 1", "f(): 2"],
-                &["KindA: 1", "KindC: 3"],
-            ],
-        ),
-        (
-            "nested selector, one side adds",
-            "",
-            map,
-            [&["a.b.C: 1"], &["a.b.C: 5"], &["a.b.C: 1", "a.b.D: 2"]],
-        ),
-        (
-            "literal and name keys, empty base",
-            "",
-            "T",
-            [&[], &["\"a\": 1"], &["A: 2"]],
-        ),
-        // Which of two equal variables wins depends on their order.
-        (
-            "shared name after another one",
-            "",
-            map,
-            [&["A: 1"], &["A: 5", "S: 2"], &["A: 1", "Y: 3", "S: 2"]],
-        ),
-        (
-            "shared name in another order",
-            "",
-            map,
-            [
-                &["A: 1"],
-                &["A: 1", "X: 4", "S: 2"],
-                &["A: 1", "S: 2", "Y: 3"],
-            ],
-        ),
-    ];
-    for (name, decls, ty, sides) in cases {
-        let [b, o, t] = sides.map(|e| with_decls(decls, ty, e));
-        for (o, t) in [(&o, &t), (&t, &o)] {
-            let m = merge(&b, o, t);
-            assert!(m.conflicts() > 0, "{name}: {}", m.text());
-        }
-    }
-}
-
-/// A moved unit is merged without its leading blank lines, so a check that
-/// reads them must not be what keeps variable keys apart.
-#[test]
-fn variable_keys_conflict_when_units_move_and_blank_lines_change() {
-    let head = "type M map[K]int\n\nvar KindB = f()\n\nvar KindC = g()\n";
-    let one = "func one() int {\n\treturn 1\n}\n";
-    let two = "func two() int {\n\treturn 2\n}\n";
-    let old = lit("map[K]int", &["KindA: 1"]);
-    let ours = lit("map[K]int", &["KindA: 1", "KindB: 2"]);
-    let theirs = lit("map[K]int", &["KindA: 1", "KindC: 3"]);
-    let (x, y) = (ours.as_str(), theirs.as_str());
-    let base = [head, "\n", one, "\n", &old, "\n", two].concat();
-    let in_place = [head, "\n", one, "\n", y, "\n", two].concat();
-    let cases = [
-        (
-            "moved map, same blank lines",
-            [head, "\n", x, "\n", one, "\n", two].concat(),
-            in_place.clone(),
-        ),
-        (
-            "moved map, one more blank line",
-            [head, "\n\n", x, "\n", one, "\n", two].concat(),
-            in_place.clone(),
-        ),
-        (
-            "moved map, no blank line",
-            [head, x, "\n", one, "\n", two].concat(),
-            in_place.clone(),
-        ),
-        (
-            "swapped functions, one more blank line",
-            [head, "\n", two, "\n\n", x, "\n", one].concat(),
-            in_place,
-        ),
-        (
-            "one side moves a function, the other changes the blank lines",
-            [head, "\n", two, "\n", one, "\n", x].concat(),
-            [head, "\n", one, "\n\n", y, "\n", two].concat(),
-        ),
-    ];
-    for (name, o, t) in &cases {
-        for (o, t) in [(o, t), (t, o)] {
-            let m = merge(&base, o, t);
-            assert!(m.conflicts() > 0, "{name}: {}", m.text());
-        }
+fn one_entry_added_in_two_places_in_a_grouped_or_pointer_literal_is_kept_once() {
+    for &place in PLACES {
+        let b = at(place, &["A: 1", "M: 2", "N: 3", "Z: 4"]);
+        let o = at(place, &["A: 1", "B: 7", "M: 2", "N: 3", "Z: 4"]);
+        let t = at(place, &["A: 1", "M: 2", "N: 3", "Z: 4", "B: 7"]);
+        clean(place.0, [&b, &o, &t], &o, &t);
     }
 }

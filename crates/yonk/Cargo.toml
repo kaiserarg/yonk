@@ -2,6 +2,7 @@
 name = "yonk"
 default-run = "yonk"
 description = "Agent-native semantic merge: merges code function by function so parallel AI agents stop hitting false conflicts."
+autotests = false # one test program: see tests/suite.rs
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -60,6 +61,85 @@ rustix = { version = "1", default-features = false, features = ["process", "std"
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
+
+# Integration tests are modules of one program, `suite` (see suite_gen.rs). The
+# others are named on their own by a workflow or a doc, or build sources that
+# expect to be a crate root.
+[[test]]
+name = "suite"
+path = "tests/suite.rs"
+
+[[test]]
+name = "bench_memory"
+path = "tests/bench_memory.rs"
+
+[[test]]
+name = "bench_pool"
+path = "tests/bench_pool.rs"
+
+[[test]]
+name = "bench_replay"
+path = "tests/bench_replay.rs"
+
+[[test]]
+name = "cli_docs"
+path = "tests/cli_docs.rs"
+
+[[test]]
+name = "env_e2e"
+path = "tests/env_e2e.rs"
+
+[[test]]
+name = "env_postgres"
+path = "tests/env_postgres.rs"
+
+[[test]]
+name = "install_channels"
+path = "tests/install_channels.rs"
+
+[[test]]
+name = "jj_e2e"
+path = "tests/jj_e2e.rs"
+
+[[test]]
+name = "orchestrator_kit"
+path = "tests/orchestrator_kit.rs"
+
+[[test]]
+name = "packaging"
+path = "tests/packaging.rs"
+
+[[test]]
+name = "packaging_aur"
+path = "tests/packaging_aur.rs"
+
+[[test]]
+name = "packaging_docker"
+path = "tests/packaging_docker.rs"
+
+[[test]]
+name = "packaging_hbcore"
+path = "tests/packaging_hbcore.rs"
+
+[[test]]
+name = "packaging_windows"
+path = "tests/packaging_windows.rs"
+
+[[test]]
+name = "release_prerelease"
+path = "tests/release_prerelease.rs"
+
+[[test]]
+name = "runner_packaging"
+path = "tests/runner_packaging.rs"
+
+[[test]]
+name = "setup_action"
+path = "tests/setup_action.rs"
+
+[[test]]
+name = "workflows"
+path = "tests/workflows.rs"
 
 [lints]
 workspace = true

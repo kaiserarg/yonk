@@ -21,6 +21,13 @@
 //!   or trailing commas (JSONC, as `tsconfig.json` allows), go to the
 //!   private `jsonc` module: the same rules on the shared `keyed` core,
 //!   comments kept with the key after them.
+//! - **Old duplicate keys in strict JSON** (all the JSON files above): a key
+//!   that base already holds more than once does not stop the key-wise merge
+//!   when both sides kept every copy, unchanged and in the same order. The
+//!   copies are printed back as they are and the rest merges by key. A
+//!   duplicate key a side added, removed, moved or edited is still
+//!   [`Structured::Unsupported`] in [`json`]. The `jsonc` module accepts no
+//!   duplicate keys in the objects it merges by key.
 //! - **TOML config files** (any `*.toml` but the lockfiles:
 //!   `pyproject.toml`, `Cargo.toml`, `ruff.toml`; [`toml::merge`]): tables
 //!   and their keys merge key by key (the shared `keyed` core), keeping ours'
@@ -114,8 +121,9 @@
 //!
 //! Fallback is sacred: every format returns [`Structured::Unsupported`] on
 //! anything it does not fully understand (a parse error, a layout it cannot
-//! reproduce byte for byte, duplicate keys, an unknown line), and the caller
-//! then runs the ordinary line merge. A structural conflict
+//! reproduce byte for byte, duplicate keys other than the old JSON ones
+//! described above, an unknown line), and the caller then runs the ordinary
+//! line merge. A structural conflict
 //! ([`Structured::Conflict`]) is never turned into a clean merge: the caller
 //! writes the line merge's conflicts, or one whole-file conflict when the line
 //! merge would have been clean. In `package.json`, where the only clashes are
@@ -351,8 +359,10 @@ pub fn merge(format: Format, base: &str, ours: &str, theirs: &str) -> Structured
     merge_with(format, base, ours, theirs, line::DiffAlgorithm::default())
 }
 
-/// [`merge`] with the caller's line diff, for the formats that line the
-/// versions up by lines (changelogs, Markdown); the others ignore it.
+/// [`merge`] with the caller's line diff, for the formats that line up all or
+/// part of the versions by lines (changelogs, Markdown, XML dependencies,
+/// YAML config, arrays in `package.json` and JSON config); the others ignore
+/// it.
 pub fn merge_with(
     format: Format,
     base: &str,
@@ -361,7 +371,7 @@ pub fn merge_with(
     diff_algorithm: line::DiffAlgorithm,
 ) -> Structured {
     let result = match format {
-        Format::Json => json::merge(base, ours, theirs),
+        Format::Json => json::merge_with(base, ours, theirs, diff_algorithm),
         Format::NpmLock => json::merge_lock(base, ours, theirs),
         Format::JsonConfig => match json::merge_config_with(base, ours, theirs, diff_algorithm) {
             // Comments or trailing commas (`tsconfig.json`): the JSONC merge.

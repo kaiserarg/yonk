@@ -18,6 +18,16 @@
 //! lines are spliced with [`yonk_core::edit`] (new text is re-indented to
 //! where it lands), and the edited file is re-parsed before it is written:
 //! an edit that leaves a syntax error is refused and the file is untouched.
+//!
+//! A name with several definitions (overloads, a property and its setter)
+//! never means the whole set: replacing `f` would leave the other signatures
+//! behind in a file that still parses. The bare name is refused with the key
+//! of each one, `f#1`, `f#2`, and so on, `f#1` being the first. That goes for
+//! `patch` too: its old text may be in several of them. Only `insert-before`
+//! and `rename --file-wide` take the bare name, as the first one. The first
+//! one is claimed as `f`. The numbers are positions in the file, so they
+//! shift when a definition before them is deleted or renamed on its own.
+//!
 //! In a git repository the entity is claimed for this agent first (like
 //! `yonk claim`, intent replace/extend/remove), so `yonk radar` and `yonk
 //! who` warn other agents; a clashing claim by another agent refuses the
@@ -159,6 +169,17 @@ impl Op {
         }
     }
 
+    /// Whether the op needs a name with only one definition. If not, the
+    /// first of several is a safe reading of the bare name.
+    fn needs_one(&self) -> bool {
+        match self {
+            // After the first of several is between them.
+            Op::Replace(_) | Op::Delete | Op::InsertAfter(_) | Op::Patch { .. } => true,
+            Op::Rename { file_wide, .. } => !file_wide,
+            Op::InsertBefore(_) => false,
+        }
+    }
+
     fn intent(&self) -> Intent {
         match self {
             Op::Replace(_) | Op::Rename { .. } | Op::Patch { .. } => Intent::Replace,
@@ -242,6 +263,9 @@ pub(crate) fn edit(args: &CommonArgs, op: &Op) -> Result<Outcome> {
         .ok_or_else(|| anyhow!("expected <path>::<entity>, got `{}`", args.target))?;
     let src = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
     let found = symbol::resolve(path, &src, name).map_err(|e| anyhow!("{path}: {e}"))?;
+    if op.needs_one() && !found.repeats.is_empty() {
+        bail!("{}", several(path, name, &found.repeats));
+    }
     let splices = splices(&src, &found, op)?;
     let new_src = edit::apply(&src, &splices)?;
     if let Err(err) = edit::verify(found.lang, &new_src) {
@@ -286,6 +310,25 @@ pub(crate) fn edit(args: &CommonArgs, op: &Op) -> Result<Outcome> {
         code: 0,
         out: report(path, &found, op, &new_src, landed.as_ref(), &claimed, args),
     })
+}
+
+/// The refusal of a bare `name` with several definitions.
+fn several(path: &str, name: &str, repeats: &[(String, usize, usize)]) -> String {
+    let keys: Vec<String> = repeats
+        .iter()
+        .map(|(key, start, end)| {
+            if start == end {
+                format!("{path}::{key} (line {start})")
+            } else {
+                format!("{path}::{key} (lines {start}-{end})")
+            }
+        })
+        .collect();
+    format!(
+        "{path}: `{name}` is ambiguous: it names {} definitions; nothing was written; use one of: {}",
+        keys.len(),
+        keys.join(", ")
+    )
 }
 
 fn splices(src: &str, found: &Resolved, op: &Op) -> Result<Vec<Splice>> {
@@ -988,7 +1031,11 @@ mod property {
     impl Source {
         /// The definition `target` names: by full name, else by its last
         /// part; or what the error must say.
+        ///
+        /// `x#1` is `x` when there is an `x#2`.
         fn find(&self, target: &str) -> Result<&Def, &'static str> {
+            let first = target.strip_suffix("#1");
+            let target = first.filter(|x| self.repeats(x)).unwrap_or(target);
             let pick = |hit: &dyn Fn(&&Def) -> bool| -> Vec<&Def> {
                 self.defs.iter().filter(|d| hit(d)).collect()
             };
@@ -1001,6 +1048,12 @@ mod property {
                 [one] => Ok(one),
                 _ => Err("ambiguous"),
             }
+        }
+
+        /// Whether `name` is the bare name of several definitions.
+        fn repeats(&self, name: &str) -> bool {
+            let second = format!("{name}#2");
+            self.defs.iter().any(|d| d.name == second)
         }
 
         /// Bytes of `d`'s lines, the last newline included.
@@ -1160,7 +1213,7 @@ mod property {
     fn case() -> impl Strategy<Value = Case> {
         (
             source(),
-            0u8..8,
+            0u8..10,
             any::<Index>(),
             what(),
             any::<Index>(),
@@ -1173,6 +1226,7 @@ mod property {
                     0..=3 => named.clone(),
                     4..=5 => last(named).to_string(),
                     6 => "f0#2".to_string(),
+                    7..=8 => "f0#1".to_string(),
                     _ => "nope".to_string(),
                 };
                 // A target that must fail still gets a plausible op.
@@ -1421,6 +1475,7 @@ mod property {
         let by_lang: [Cell<u32>; 4] = Default::default();
         let by_op: [Cell<u32>; 6] = Default::default();
         let [ambiguous, missing, broken, crlf, open_end, existing] = <[Cell<u32>; 6]>::default();
+        let [several, first] = <[Cell<u32>; 2]>::default();
         let add = |c: &Cell<u32>, yes: bool| c.set(c.get() + u32::from(yes));
         TestRunner::new(many())
             .run(&case(), |c| {
@@ -1435,6 +1490,16 @@ mod property {
                         return Ok(());
                     }
                 };
+                if c.src.repeats(&c.target) && c.op.needs_one() {
+                    let msg = got.expect_err("several definitions");
+                    prop_assert!(msg.contains("ambiguous"), "{msg}");
+                    for key in ["#1", "#2"] {
+                        let key = format!("::{}{key} (line", c.target);
+                        prop_assert!(msg.contains(&key), "{msg}");
+                    }
+                    add(&several, true);
+                    return Ok(());
+                }
                 let want = must_work(&c, def);
                 match got {
                     Err(msg) => {
@@ -1455,6 +1520,7 @@ mod property {
                             What::Patch(..) => 5,
                         };
                         add(&by_op[op], true);
+                        add(&first, c.target.ends_with("#1"));
                         add(&crlf, c.src.crlf);
                         add(&open_end, !c.src.final_newline);
                         add(&existing, matches!(c.what, What::Rename(Name::Existing, _)));
@@ -1466,6 +1532,8 @@ mod property {
         for (what, n, min) in [
             ("ambiguous", &ambiguous, 45),
             ("missing", &missing, 110),
+            ("a bare name of several", &several, 20),
+            ("edited the first of several", &first, 15),
             ("refused for syntax", &broken, 28),
             ("CRLF", &crlf, 110),
             ("no final newline", &open_end, 110),
@@ -1621,6 +1689,7 @@ mod property {
                     .collect();
                 prop_assume!(!defs.is_empty());
                 let def = *at.get(&defs);
+                let number = if src.repeats(&def.name) { "#1" } else { "" };
                 let dir = TempDir::new("edit-claims");
                 let git = std::process::Command::new("git")
                     .args(["init", "-q", "-b", "main"])
@@ -1630,7 +1699,7 @@ mod property {
                 let file = dir.path().join(format!("a.{}", src.ext));
                 std::fs::write(&file, &src.text).unwrap();
                 let args = |agent: &str, force: bool| CommonArgs {
-                    target: format!("{}::{}", file.display(), def.name),
+                    target: format!("{}::{}{number}", file.display(), def.name),
                     agent: Some(agent.into()),
                     force,
                     ..Default::default()
@@ -1694,7 +1763,204 @@ mod property {
         let src = "def f():\n    return 1\n\n\nclass C:\n    def f(self):\n        return 2\n";
         assert_eq!(one("py", src, "f", g()).0.unwrap()["after"], Value::Null);
         let src = "def f():\n    return 1\n\n\ndef f():\n    return 2\n";
-        assert_eq!(one("py", src, "f", g()).0.unwrap()["after"], Value::Null);
+        assert_eq!(one("py", src, "f#1", g()).0.unwrap()["after"], Value::Null);
+    }
+
+    /// Names with several definitions: extension, source, bare name, and the
+    /// lines of each definition.
+    type Several = (
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static [(usize, usize)],
+    );
+    const SEVERAL: [Several; 4] = [
+        (
+            "ts",
+            "function f(a: string): void;\nfunction f(a: number): void;\nfunction f(a: any) {\n  g(a);\n}\n",
+            "f",
+            &[(1, 1), (2, 2), (3, 5)],
+        ),
+        (
+            "ts",
+            "class C {\n  f(a: string): void;\n  f(a: any) {\n    g(a);\n  }\n}\n",
+            "C.f",
+            &[(2, 2), (3, 5)],
+        ),
+        (
+            "java",
+            "class C {\n  int f(int a) {\n    return a;\n  }\n\n  int f(long a) {\n    return 1;\n  }\n}\n",
+            "C.f",
+            &[(2, 4), (6, 8)],
+        ),
+        (
+            "py",
+            "class C:\n    @property\n    def f(self):\n        return 1\n\n    @f.setter\n    def f(self, v):\n        g(v)\n",
+            "C.f",
+            &[(2, 4), (6, 8)],
+        ),
+    ];
+
+    /// One more definition of `f`, as `SEVERAL`'s sources write it.
+    fn another(ext: &str, name: &str) -> String {
+        match (ext, name) {
+            ("java", _) => "int f(char a) {\n  return 9;\n}\n",
+            ("py", _) => "def f(self):\n    return 9\n",
+            (_, "f") => "function f(a: Date): void;\n",
+            _ => "f(a: Date): void;\n",
+        }
+        .to_string()
+    }
+
+    #[test]
+    fn a_bare_name_of_several_is_refused() {
+        for (ext, src, name, spans) in SEVERAL {
+            let text = another(ext, name);
+            let ops = [
+                Op::Replace(text.clone()),
+                Op::InsertAfter(text),
+                Op::Delete,
+                rename_to("h"),
+                Op::Patch {
+                    old: "f".into(),
+                    new: "h".into(),
+                },
+            ];
+            for op in ops {
+                for (dry_run, force) in [(false, false), (true, false), (false, true)] {
+                    let dir = TempDir::new("edit-several");
+                    let file = dir.path().join(format!("a.{ext}"));
+                    std::fs::write(&file, src).unwrap();
+                    let path = file.display();
+                    let args = CommonArgs {
+                        target: format!("{path}::{name}"),
+                        dry_run,
+                        force,
+                        ..Default::default()
+                    };
+                    let msg = attempt(&args, &op).expect_err(name);
+                    let keys: Vec<String> = (1..)
+                        .zip(spans)
+                        .map(|(n, (a, b))| match a == b {
+                            true => format!("{path}::{name}#{n} (line {a})"),
+                            false => format!("{path}::{name}#{n} (lines {a}-{b})"),
+                        })
+                        .collect();
+                    let want = format!(
+                        "{path}: `{name}` is ambiguous: it names {} definitions; nothing was written; use one of: {}",
+                        spans.len(),
+                        keys.join(", ")
+                    );
+                    assert_eq!(msg, want, "{op:?}");
+                    assert_eq!(std::fs::read_to_string(&file).unwrap(), src);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_numbered_key_edits_only_its_own_lines() {
+        for (ext, src, name, spans) in SEVERAL {
+            let lines: Vec<&str> = src.split_inclusive('\n').collect();
+            for (n, (first, last)) in (1..).zip(spans) {
+                let key = format!("{name}#{n}");
+                let (head, tail) = (lines[..first - 1].concat(), lines[*last..].concat());
+                for op in [Op::Replace(another(ext, name)), rename_to("h")] {
+                    let (got, new) = one(ext, src, &key, op.clone());
+                    let v = got.unwrap_or_else(|e| panic!("{key} {op:?}: {e}"));
+                    assert_eq!(v["before"], json!({ "start": first, "end": last }));
+                    let own = new
+                        .strip_prefix(&head)
+                        .and_then(|rest| rest.strip_suffix(&tail))
+                        .unwrap_or_else(|| panic!("{key} {op:?} changed other lines:\n{new}"));
+                    assert_ne!(own, lines[first - 1..*last].concat(), "{key} {op:?}");
+                }
+                let (got, new) = one(ext, src, &key, Op::Delete);
+                assert!(got.is_ok(), "{key}: {got:?}");
+                let kept = |s: &str| -> Vec<String> {
+                    let full = s.lines().filter(|l| !l.trim().is_empty());
+                    full.map(String::from).collect()
+                };
+                assert_eq!(kept(&new), kept(&(head + &tail)), "{key}");
+            }
+        }
+    }
+
+    /// Ops the first of several is a safe reading for.
+    #[test]
+    fn some_ops_take_a_bare_name_of_several() {
+        let (ext, src, name, _) = SEVERAL[0];
+        let before = Op::InsertBefore("const K = 1;\n".into());
+        let rename = Op::Rename {
+            new: "h".into(),
+            file_wide: true,
+        };
+        let (got, new) = one(ext, src, name, before);
+        assert!(got.is_ok(), "{got:?}");
+        assert!(new.starts_with("const K = 1;\n") && new.ends_with(src));
+        let (got, new) = one(ext, src, name, rename);
+        assert!(got.is_ok(), "{got:?}");
+        assert_eq!(new, src.replace("function f", "function h"));
+    }
+
+    /// Old text in only one definition still needs that one's key: nothing
+    /// says the first is the one meant.
+    #[test]
+    fn patch_needs_the_key_of_one_of_several() {
+        let (ext, src, name, _) = SEVERAL[0];
+        let patch = |old: &str, new: &str| Op::Patch {
+            old: old.into(),
+            new: new.into(),
+        };
+        for old in ["string", "g(a)", "function"] {
+            let (got, new) = one(ext, src, name, patch(old, "x"));
+            let msg = got.unwrap_err();
+            assert!(msg.contains("is ambiguous"), "{old}: {msg}");
+            assert_eq!(new, src);
+        }
+        for (key, old, new) in [("f#1", "string", "Date"), ("f#3", "g(a)", "h(a)")] {
+            let (got, after) = one(ext, src, key, patch(old, new));
+            assert!(got.is_ok(), "{key}: {got:?}");
+            assert_eq!(after, src.replace(old, new), "{key}");
+        }
+        // `a: ` is in all three; only the named one changes.
+        let (got, after) = one(ext, src, "f#1", patch("a: ", "b: "));
+        assert!(got.is_ok(), "{got:?}");
+        assert_eq!(after, src.replacen("a: ", "b: ", 1));
+        // The text of the third one is not in the first.
+        let (got, after) = one(ext, src, "f#1", patch("g(a)", "h(a)"));
+        assert!(got.unwrap_err().contains("matches nothing"));
+        assert_eq!(after, src);
+    }
+
+    #[test]
+    fn a_refused_bare_name_leaves_no_claim() {
+        let dir = TempDir::new("edit-several-claim");
+        let git = std::process::Command::new("git")
+            .args(["init", "-q", "-b", "main"])
+            .current_dir(dir.path())
+            .status();
+        assert!(git.is_ok_and(|s| s.success()), "git init");
+        let (_, src, ..) = SEVERAL[0];
+        let file = dir.path().join("a.ts");
+        std::fs::write(&file, src).unwrap();
+        let args = |name: &str| CommonArgs {
+            target: format!("{}::{name}", file.display()),
+            agent: Some("a".into()),
+            json: true,
+            ..Default::default()
+        };
+        let claimed = || -> Vec<String> {
+            let repo = crate::autoclaim::Repo::open(dir.path()).unwrap();
+            let claims = repo.board().who(None, claims::now_secs()).unwrap();
+            claims.iter().map(|c| c.target().to_string()).collect()
+        };
+        let op = Op::Replace(another("ts", "f"));
+        assert!(attempt(&args("f"), &op).is_err());
+        assert_eq!(claimed(), Vec::<String>::new());
+        let v = attempt(&args("f#1"), &op).unwrap();
+        assert_eq!(v["claimed"], json!(["a.ts::f"]));
+        assert_eq!(claimed(), ["a.ts::f"]);
     }
 
     /// The `#2` of a second definition is the key's, not the identifier's.

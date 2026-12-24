@@ -12,7 +12,9 @@
 //! same key with different text on the two sides is a
 //! [`super::Structured::Conflict`], unless the format allows a sub-merge and the two
 //! sides only changed the membership of one-item-per-line arrays (a crate
-//! that gained a dependency on each side; see [`merge_segments`]). The
+//! that gained a dependency on each side; see [`merge_segments`]). The files of
+//! a package (uv's `wheels`, poetry's `files`) merge by file name, and the
+//! entries of poetry's `[package.dependencies]` table by dependency name. The
 //! preamble and postamble merge the same way, without the sub-merge. Blocks
 //! are written in the format's order; every input must already be in that
 //! order, or the merge is [`super::Structured::Unsupported`].
@@ -226,15 +228,120 @@ fn merge_value<'a>(
 }
 
 /// A piece of a block: one line, or a multi-line array (`key = [`, one item
-/// per line, `]`).
+/// per line, `]`), or poetry's `[package.dependencies]` table.
 #[derive(Debug, PartialEq, Eq)]
 enum Seg<'a> {
     Line(&'a str),
+    Table {
+        head: &'a str,
+        entries: Vec<Entry<'a>>,
+    },
     Array {
         head: &'a str,
         items: Vec<&'a str>,
         close: &'a str,
     },
+}
+
+/// A dependency in a [`Seg::Table`]: its [`pep503`] name and its whole text.
+type Entry<'a> = (Cow<'a, str>, &'a str);
+
+/// A Python package name as PEP 503 normalizes it: lower case, with each run
+/// of `-`, `_` and `.` as one `-`.
+pub(super) fn pep503(name: &str) -> Cow<'_, str> {
+    if !name
+        .bytes()
+        .any(|b| matches!(b, b'_' | b'.') || b.is_ascii_uppercase())
+        && !name.contains("--")
+    {
+        return Cow::Borrowed(name);
+    }
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        match c {
+            '-' | '_' | '.' => {
+                if !out.ends_with('-') {
+                    out.push('-');
+                }
+            }
+            c => out.push(c.to_ascii_lowercase()),
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// The entries of a `[package.dependencies]` table and the number of lines
+/// they take, given the text after its header. `None` unless the table looks
+/// exactly as Poetry writes it: at least one entry, in strict order of
+/// normalized name, up to the end of the block or a blank line before the
+/// next table.
+fn dependency_table(mut rest: &str) -> Option<(Vec<Entry<'_>>, usize)> {
+    let mut entries: Vec<Entry<'_>> = Vec::new();
+    let mut count = 0;
+    while !rest.is_empty() {
+        if let Some(next) = rest.strip_prefix('\n') {
+            if !next.starts_with('[') {
+                return None;
+            }
+            break;
+        }
+        let mut lines = rest.split_inclusive('\n');
+        let line = lines.next()?;
+        let (name, value) = dependency_line(line)?;
+        let mut len = line.len();
+        count += 1;
+        if value == "[" {
+            // An array with one item per marker: indented lines, then `]`.
+            let mut items = 0;
+            loop {
+                let item = lines.next()?;
+                len += item.len();
+                count += 1;
+                if item == "]\n" && items > 0 {
+                    break;
+                }
+                if !item.starts_with([' ', '\t']) || item.contains('\r') {
+                    return None;
+                }
+                items += 1;
+            }
+        }
+        let name = pep503(name);
+        if entries.last().is_some_and(|(last, _)| *last >= name) {
+            return None;
+        }
+        entries.push((name, rest.get(..len)?));
+        rest = rest.get(len..)?;
+    }
+    (!entries.is_empty()).then_some((entries, count))
+}
+
+/// The name and value of a `name = value` line in `[package.dependencies]`.
+/// The value is a string, inline table or array on this line, or the `[` of
+/// an array that goes on.
+fn dependency_line(line: &str) -> Option<(&str, &str)> {
+    let line = line.strip_suffix('\n')?;
+    let (name, value, quoted) = match line.strip_prefix('"') {
+        Some(rest) => {
+            let (name, rest) = rest.split_once('"')?;
+            (name, rest.strip_prefix(" = ")?, true)
+        }
+        None => {
+            let (name, value) = line.split_once(" = ")?;
+            (name, value, false)
+        }
+    };
+    // A dot in a bare key would be a nested table.
+    let named = !name.is_empty()
+        && name.bytes().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_') || (quoted && c == b'.')
+        });
+    let whole = [('"', '"'), ('{', '}'), ('[', ']')]
+        .iter()
+        .any(|&(open, close)| {
+            value.len() >= 2 && value.starts_with(open) && value.ends_with(close)
+        });
+    (named && !line.contains('\r') && (whole || value == "[")).then_some((name, value))
 }
 
 fn segments(text: &str) -> Vec<Seg<'_>> {
@@ -244,6 +351,17 @@ fn segments(text: &str) -> Vec<Seg<'_>> {
     while i < lines.len() {
         let line = lines[i];
         let body = line.trim_end();
+        if line == "[package.dependencies]\n" {
+            let start: usize = lines[..=i].iter().map(|l| l.len()).sum();
+            if let Some((entries, count)) = dependency_table(&text[start..]) {
+                out.push(Seg::Table {
+                    head: line,
+                    entries,
+                });
+                i += 1 + count;
+                continue;
+            }
+        }
         // A TOML array: `key = [`, items indented, `]`.
         if !line.starts_with([' ', '\t']) && body.ends_with(" = [") {
             let mut j = i + 1;
@@ -299,16 +417,44 @@ fn yaml_key(line: &str, n: usize) -> bool {
 /// marker = "b" }` on the other is a conflict, not both, and so is a name
 /// that one side removed and the other changed). `None` when any of this
 /// does not hold.
+///
+/// A package's own `wheels = [` or `files = [` array is keyed and ordered by
+/// file name instead (see [`merge_files`]), when every item names a file.
+/// Under a `[package.*]` subtable those are the names of an extra or a
+/// dependency, and the rule above applies.
+///
+/// Poetry's `[package.dependencies]` table is keyed by dependency name (see
+/// [`merge_table`]), when it looks as Poetry writes it; otherwise its lines
+/// are plain lines. A block where that table and an array of a later
+/// subtable (an extra) both changed is not merged: the extra could name a
+/// dependency that the other side removed.
 pub(super) fn merge_segments(b: &str, o: &str, t: &str) -> Option<String> {
     let (sb, so, st) = (segments(b), segments(o), segments(t));
     if sb.len() != so.len() || so.len() != st.len() {
         return None;
     }
     let mut out = String::with_capacity(o.len() + t.len() / 4);
+    // Before the block's first `[package.*]` subtable.
+    let mut top = true;
+    let (mut tables, mut table_changed, mut extra_changed) = (0, false, false);
     for ((xb, xo), xt) in sb.iter().zip(&so).zip(&st) {
         match (xb, xo, xt) {
             (Seg::Line(lb), Seg::Line(lo), Seg::Line(lt)) if lb == lo && lo == lt => {
+                top &= !lo.starts_with("[package.");
                 out.push_str(lo)
+            }
+            (
+                Seg::Table { head, entries: eb },
+                Seg::Table { entries: eo, .. },
+                Seg::Table { entries: et, .. },
+            ) => {
+                top = false;
+                tables += 1;
+                table_changed |= eo != eb || et != eb;
+                out.push_str(head);
+                for entry in merge_table(eb, eo, et)? {
+                    out.push_str(entry);
+                }
             }
             (
                 Seg::Array {
@@ -327,8 +473,20 @@ pub(super) fn merge_segments(b: &str, o: &str, t: &str) -> Option<String> {
                     close: ct,
                 },
             ) if hb == ho && ho == ht && cb == co && co == ct => {
+                extra_changed |= !top && (io != ib || it != ib);
                 out.push_str(ho);
-                for item in merge_items(ib, io, it, !co.is_empty())? {
+                let files = top
+                    && matches!(ho.trim_end(), "wheels = [" | "files = [")
+                    && [ib, io, it]
+                        .into_iter()
+                        .flatten()
+                        .all(|i| file_name(ho, i).is_some());
+                let items = if files {
+                    merge_files(ho, ib, io, it)?
+                } else {
+                    merge_items(ib, io, it, !co.is_empty())?
+                };
+                for item in items {
                     out.push_str(item);
                 }
                 out.push_str(co);
@@ -336,7 +494,45 @@ pub(super) fn merge_segments(b: &str, o: &str, t: &str) -> Option<String> {
             _ => return None,
         }
     }
-    Some(out)
+    (tables <= 1 && !(table_changed && extra_changed)).then_some(out)
+}
+
+/// 3-way merge of the entries of a `[package.dependencies]` table, keyed by
+/// normalized name. A dependency that both sides changed (removing it counts)
+/// must be changed the same way; an entry is never merged inside.
+fn merge_table<'a>(b: &[Entry<'a>], o: &[Entry<'a>], t: &[Entry<'a>]) -> Option<Vec<&'a str>> {
+    let texts = |entries: &[Entry<'a>]| entries.iter().map(|e| e.1).collect();
+    if o == t || t == b {
+        return Some(texts(o));
+    }
+    if o == b {
+        return Some(texts(t));
+    }
+    let mut by_name: BTreeMap<&str, [Option<&'a str>; 3]> = BTreeMap::new();
+    for (side, entries) in [b, o, t].into_iter().enumerate() {
+        for (name, text) in entries {
+            by_name.entry(name).or_default()[side] = Some(text);
+        }
+    }
+    let merged = merge_named(by_name.into_values())?;
+    // An empty table is not written at all.
+    (!merged.is_empty()).then_some(merged)
+}
+
+/// 3-way merge of values given as `[base, ours, theirs]`. `None` if both
+/// sides changed one differently.
+fn merge_named<'a>(values: impl Iterator<Item = [Option<&'a str>; 3]>) -> Option<Vec<&'a str>> {
+    let mut merged = Vec::with_capacity(values.size_hint().0);
+    for [b, o, t] in values {
+        merged.extend(if o == t || t == b {
+            o
+        } else if o == b {
+            t
+        } else {
+            return None;
+        });
+    }
+    Some(merged)
 }
 
 /// 3-way set merge of array items. See [`merge_segments`].
@@ -392,6 +588,95 @@ fn merge_items<'a>(
         }
     }
     Some(merged)
+}
+
+/// 3-way merge of a package's files, keyed by [`file_name`]. An array that
+/// only one side changed is copied as it is. Otherwise all three must be in
+/// strict file name order, and a file that both sides changed (a different
+/// hash or URL, or removed on one side) must be changed the same way.
+fn merge_files<'a>(
+    head: &str,
+    b: &[&'a str],
+    o: &[&'a str],
+    t: &[&'a str],
+) -> Option<Vec<&'a str>> {
+    if o == t || t == b {
+        return Some(o.to_vec());
+    }
+    if o == b {
+        return Some(t.to_vec());
+    }
+    // Each file's whole line in base, ours and theirs.
+    let mut files: BTreeMap<Cow<'a, str>, [Option<&'a str>; 3]> = BTreeMap::new();
+    for (side, items) in [b, o, t].into_iter().enumerate() {
+        let mut last: Option<Cow<'a, str>> = None;
+        for &item in items {
+            let name = file_name(head, item)?;
+            if !item.ends_with('\n')
+                || !item.trim_end().ends_with(',')
+                || last.as_ref().is_some_and(|l| *l >= name)
+            {
+                return None;
+            }
+            files.entry(name.clone()).or_default()[side] = Some(item);
+            last = Some(name);
+        }
+    }
+    let merged = merge_named(files.into_values())?;
+    if merged.is_empty() && !b.is_empty() && !o.is_empty() && !t.is_empty() {
+        return None;
+    }
+    Some(merged)
+}
+
+/// The file an item of a `wheels = [` (uv) or `files = [` (poetry) array is
+/// about. `None` if the item is not one inline table in the form those tools
+/// write.
+fn file_name<'a>(head: &str, item: &'a str) -> Option<Cow<'a, str>> {
+    let item = item.trim();
+    // Two tables on one line: the first one's name does not cover the second.
+    if item
+        .split("},")
+        .skip(1)
+        .any(|rest| rest.trim_start().starts_with('{'))
+    {
+        return None;
+    }
+    let (rest, url) = match head.trim_end() {
+        "files = [" => (
+            item.strip_prefix("{file = \"")
+                .or_else(|| item.strip_prefix("{ file = \""))?,
+            false,
+        ),
+        "wheels = [" => match item.strip_prefix("{ filename = \"") {
+            Some(rest) => (rest, false),
+            None => (
+                item.strip_prefix("{ url = \"")
+                    .or_else(|| item.strip_prefix("{ path = \""))?,
+                true,
+            ),
+        },
+        _ => return None,
+    };
+    let (value, _) = rest.split_once('"')?;
+    if value.contains('\\') {
+        return None;
+    }
+    let mut name = Cow::Borrowed(value);
+    if url {
+        let path = value.split(['?', '#']).next()?;
+        let last = path.rsplit('/').next()?;
+        name = Cow::Borrowed(last);
+        // PyTorch's index escapes the `+` of a local version.
+        if last.contains('%') {
+            let plain = last.replace("%2B", "+").replace("%2b", "+");
+            if plain.contains('%') {
+                return None;
+            }
+            name = Cow::Owned(plain);
+        }
+    }
+    (!name.is_empty()).then_some(name)
 }
 
 /// The dependency name an array item is about: `name = "x"` in an inline
@@ -545,15 +830,6 @@ mod tests {
                 "one drops both items, the other drops one",
                 [cargo(&["a 1", "a 2"]), cargo(&[]), cargo(&["a 1"])],
             ),
-            (
-                // Items with no dependency name are one group.
-                "wheels, one side adds more than the other",
-                [
-                    wheels(&["a"]),
-                    wheels(&["a", "b"]),
-                    wheels(&["a", "b", "c"]),
-                ],
-            ),
         ];
         for (case, [b, o, t]) in &cases {
             assert_eq!(merge_segments(b, o, t), None, "{case}");
@@ -579,6 +855,15 @@ mod tests {
                 [cargo(&["a 1"]), cargo(&["a 2"]), cargo(&["a 2", "c 1"])],
                 cargo(&["a 2", "c 1"]),
             ),
+            (
+                "wheels, one side adds more than the other",
+                [
+                    wheels(&["a"]),
+                    wheels(&["a", "b"]),
+                    wheels(&["a", "b", "c"]),
+                ],
+                wheels(&["a", "b", "c"]),
+            ),
         ] {
             assert_eq!(merge_segments(&b, &o, &t).as_ref(), Some(&want), "{case}");
             assert_eq!(
@@ -586,6 +871,110 @@ mod tests {
                 Some(&want),
                 "{case}, swapped"
             );
+        }
+    }
+
+    /// A poetry block with `deps` as its `[package.dependencies]` entries and
+    /// `rest` after them.
+    fn poetry(deps: &str, rest: &str) -> String {
+        format!("[[package]]\nname = \"p\"\n\n[package.dependencies]\n{deps}{rest}")
+    }
+
+    /// Two sides that each add a dependency merge only in a table that looks
+    /// as Poetry writes it.
+    #[test]
+    fn dependency_table_shapes() {
+        let extras = "\n[package.extras]\nfast = [\"x\"]\n";
+        let extra = |items: &str| format!("\n[package.extras]\nfast = [\n{items}]\n");
+        // `b` in base; ours adds `a` before it and theirs `z` after it.
+        let sides = |b: &str, rest: &str| {
+            [
+                poetry(b, rest),
+                poetry(&format!("a = \"1\"\n{b}"), rest),
+                poetry(&format!("{b}z = \"1\"\n"), rest),
+            ]
+        };
+        for (case, [b, o, t], want) in [
+            (
+                "last in the block",
+                sides("b = \"1\"\n", ""),
+                poetry("a = \"1\"\nb = \"1\"\nz = \"1\"\n", ""),
+            ),
+            (
+                "another table follows",
+                sides("\"b.c\" = {version = \"*\"}\n", extras),
+                poetry(
+                    "a = \"1\"\n\"b.c\" = {version = \"*\"}\nz = \"1\"\n",
+                    extras,
+                ),
+            ),
+            (
+                "extras changed alone",
+                [
+                    poetry("b = \"1\"\n", &extra("    \"b\",\n")),
+                    poetry("b = \"1\"\n", &extra("    \"a\",\n    \"b\",\n")),
+                    poetry("b = \"1\"\n", &extra("    \"b\",\n    \"c\",\n")),
+                ],
+                poetry(
+                    "b = \"1\"\n",
+                    &extra("    \"a\",\n    \"b\",\n    \"c\",\n"),
+                ),
+            ),
+        ] {
+            assert_eq!(merge_segments(&b, &o, &t).as_ref(), Some(&want), "{case}");
+            assert_eq!(
+                merge_segments(&b, &t, &o).as_ref(),
+                Some(&want),
+                "{case}, swapped"
+            );
+        }
+
+        let twice = "\n[package.dependencies]\nq = \"1\"\n";
+        let [b, o, t] = sides("b = \"1\"\n", "");
+        for (case, [b, o, t]) in [
+            ("unsorted", sides("c = \"1\"\nb = \"1\"\n", "")),
+            (
+                "one name in two spellings",
+                sides("b-c = \"1\"\nB_c = \"1\"\n", ""),
+            ),
+            ("comment", sides("# note\nb = \"1\"\n", "")),
+            ("dotted key", sides("b.c = \"1\"\n", "")),
+            ("value that goes on", sides("b = {\n", "")),
+            ("empty array", sides("b = [\n]\n", "")),
+            ("open array", sides("b = [\n    \"1\",\n", "")),
+            ("carriage return", sides("b = \"1\"\r\n", "")),
+            (
+                "entries after a blank line",
+                sides("b = \"1\"\n", "\ny = \"1\"\n"),
+            ),
+            (
+                "next table without a blank line",
+                sides("b = \"1\"\n", &extras[1..]),
+            ),
+            ("two tables", sides("b = \"1\"\n", twice)),
+            (
+                "unterminated last line",
+                [
+                    b.clone(),
+                    o.clone(),
+                    t.strip_suffix('\n').unwrap().to_owned(),
+                ],
+            ),
+            (
+                "no table on one side",
+                [b, o, "[[package]]\nname = \"p\"\n".into()],
+            ),
+            (
+                "dependency removed, extra added",
+                [
+                    poetry("a = \"1\"\nb = \"1\"\n", &extra("    \"b\",\n")),
+                    poetry("b = \"1\"\n", &extra("    \"b\",\n")),
+                    poetry("a = \"1\"\nb = \"1\"\n", &extra("    \"a\",\n    \"b\",\n")),
+                ],
+            ),
+        ] {
+            assert_eq!(merge_segments(&b, &o, &t), None, "{case}");
+            assert_eq!(merge_segments(&b, &t, &o), None, "{case}, swapped");
         }
     }
 
@@ -686,6 +1075,55 @@ mod tests {
             "  dependenciesMeta:\n    a:\n      optional: true\n    b:\n      optional: true\n",
         );
         assert_eq!(merge_segments(&b, &o, &t), None);
+    }
+
+    #[test]
+    fn file_names() {
+        const W: &str = "wheels = [\n";
+        const F: &str = "files = [\n";
+        for (head, item, want) in [
+            (
+                W,
+                "    { url = \"https://f/9a/0b/a-1.whl\", hash = \"sha256:0\" },\n",
+                Some("a-1.whl"),
+            ),
+            (
+                W,
+                "{ url = \"https://f/a.whl\", zstd = { hash = \"h\" }, size = 1 },",
+                Some("a.whl"),
+            ),
+            (
+                W,
+                "{ url = \"https://f/a.whl#sha256=x/y\" },",
+                Some("a.whl"),
+            ),
+            (W, "{ url = \"https://f/a.whl?x=/y\" },", Some("a.whl")),
+            (
+                W,
+                "{ url = \"https://f/t-2%2Bcpu%2b1.whl\" },",
+                Some("t-2+cpu+1.whl"),
+            ),
+            (W, "{ url = \"https://f/a%20b.whl\" },", None),
+            (W, "{ url = \"https://f%20/a.whl\" },", Some("a.whl")),
+            (W, "{ path = \"dist/a.whl\" },", Some("a.whl")),
+            (W, "{ filename = \"a.whl\" },", Some("a.whl")),
+            (W, "{ url = \"https://f/\u{e9}.whl\" },", Some("\u{e9}.whl")),
+            (W, "{ url = \"https://f/\" },", None),
+            (W, "{ url = \"https://f/a.whl", None),
+            (W, "{ url = \"https://f/a\\u0062.whl\" },", None),
+            (W, "{ url = \"a.whl\" }, { url = \"b.whl\" },", None),
+            (W, "{ name = \"x\" },", None),
+            (W, "{file = \"a.whl\"},", None),
+            (F, "    {file = \"a.whl\", hash = \"h\"},\n", Some("a.whl")),
+            (F, "{ file = \"a.whl\" },", Some("a.whl")),
+            (F, "{file = \"\"},", None),
+            (F, "{file = \"a.whl},", None),
+            (F, "{ url = \"a.whl\" },", None),
+            (F, "\u{e9}", None),
+            ("dependencies = [\n", "{ url = \"a.whl\" },", None),
+        ] {
+            assert_eq!(file_name(head, item).as_deref(), want, "{item}");
+        }
     }
 
     #[test]
@@ -1385,6 +1823,69 @@ mod property_tests {
             })
             .unwrap();
         merged.at_least(40, "merged, both sides changed");
+        refused.at_least(500, "refused, both sides changed");
+    }
+
+    /// Lines of a `[package.dependencies]` table, good and bad.
+    const ENTRIES: &[&str] = &[
+        "a = \"1\"\n",
+        "a = \"2\"\n",
+        "A = \"1\"\n",
+        "b-c = \"1\"\n",
+        "\"b.c\" = {version = \"1\"}\n",
+        "d = [\n    {version = \"1\"},\n    {version = \"2\"},\n]\n",
+        "d = [\n    {version = \"1\"},\n]\n",
+        "e = \"1\"\n",
+        "e = \"2\"\n",
+        "f = \"1\"\n",
+    ];
+    const ODD: &[&str] = &[
+        "\"é\" = \"1\"\n",
+        "\" = \"\n",
+        "f = \"\n",
+        "g = [\n",
+        "    \"é\n",
+        "]\n",
+        "\n",
+        "# é\n",
+        "[package.dependencies]\n",
+        "\n[package.extras]\nx = [\n    \"a\",\n]\n",
+        "h = \"1\"",
+    ];
+
+    #[test]
+    fn dependency_table_random_text() {
+        let (merged, refused) = (Seen::default(), Seen::default());
+        let text = || {
+            // In order (`ENTRIES` is), with now and then an odd line.
+            let good = proptest::sample::subsequence(ENTRIES, 1..=5);
+            let odd = proptest::option::weighted(0.1, (any::<Index>(), select(ODD)));
+            (good, odd).prop_map(|(mut lines, odd)| {
+                if let Some((at, l)) = odd {
+                    lines.insert(at.index(lines.len() + 1), l);
+                }
+                format!(
+                    "[[package]]\nname = \"p\"\n\n[package.dependencies]\n{}",
+                    lines.concat()
+                )
+            })
+        };
+        TestRunner::new(many())
+            .run(&[text(), text(), text()], |[b, o, t]| {
+                let got = merge_segments(&b, &o, &t);
+                prop_assert_eq!(&got, &merge_segments(&b, &t, &o), "swapped sides");
+                for x in [&o, &t] {
+                    for s in [merge_segments(&b, x, &b), merge_segments(&b, &b, x)] {
+                        prop_assert!(s.is_none() || s.as_ref() == Some(x), "{:?}", s);
+                    }
+                }
+                let both = o != b && t != b && o != t;
+                merged.add(both && got.is_some());
+                refused.add(both && got.is_none());
+                Ok(())
+            })
+            .unwrap();
+        merged.at_least(20, "merged, both sides changed");
         refused.at_least(500, "refused, both sides changed");
     }
 

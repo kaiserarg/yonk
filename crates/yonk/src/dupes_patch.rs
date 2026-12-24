@@ -22,9 +22,10 @@
 //! `*** End of File`), matched exactly, then ignoring trailing whitespace, then
 //! ignoring surrounding whitespace, then also reading Unicode dashes, quotes
 //! and spaces as their ASCII forms. A hunk matched that last way keeps the
-//! file's own text for its context lines. A hunk that matches nothing makes the
-//! whole file unknown (`None`): the hook says nothing about a patch Codex
-//! itself would reject.
+//! file's own text for its context lines. A hunk that matches in none of these
+//! ways and whose last old line is empty is searched once more without that
+//! line. A hunk that still matches nothing makes the whole file unknown
+//! (`None`): the hook says nothing about a patch Codex itself would reject.
 
 /// One file a patch writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,14 +198,23 @@ fn body<'a, 'p>(lines: &'a [&'p str]) -> Option<&'a [&'p str]> {
     })
 }
 
+/// A located hunk: `new` replaces the `old_len` lines at `start`.
+struct Edit<'h> {
+    start: usize,
+    old_len: usize,
+    new: &'h [String],
+    /// The context lines that keep the file's text: none unless the match was
+    /// loose. May still hold pairs for a trailing blank line that was dropped.
+    context: &'h [(usize, usize)],
+}
+
 /// `text` with `hunks` applied, or `None` when one does not match. The result
 /// has LF line ends and a final newline whatever `text` has: it is only
 /// fingerprinted, never written.
 pub(crate) fn apply(text: &str, hunks: &[Hunk]) -> Option<String> {
     let lines: Vec<&str> = text.lines().collect();
     // Hunks match the original lines only, never what an earlier hunk added.
-    // The flag marks a loose match, whose context lines keep the file's text.
-    let mut edits: Vec<(usize, &Hunk, bool)> = Vec::with_capacity(hunks.len());
+    let mut edits: Vec<Edit> = Vec::with_capacity(hunks.len());
     let mut at = 0;
     for h in hunks {
         if let Some(anchor) = &h.anchor {
@@ -213,32 +223,47 @@ pub(crate) fn apply(text: &str, hunks: &[Hunk]) -> Option<String> {
         if h.old.is_empty() {
             // A hunk that only adds lines appends them (Codex does the same),
             // and the next hunk is still searched from here.
-            edits.push((lines.len(), h, false));
+            edits.push(Edit {
+                start: lines.len(),
+                old_len: 0,
+                new: &h.new,
+                context: &[],
+            });
             continue;
         }
-        let from = if h.eof {
-            at.max(lines.len().saturating_sub(h.old.len()))
-        } else {
-            at
-        };
-        let (start, loose) = find(&lines, &h.old, from)?;
-        edits.push((start, h, loose));
-        at = start + h.old.len();
+        let (mut old, mut new) = (h.old.as_slice(), h.new.as_slice());
+        let mut found = seek(&lines, old, at, h.eof);
+        if found.is_none() {
+            // Codex's one retry: the blank line may only stand for the file's
+            // final newline, or separate this hunk from the next.
+            old = without_trailing_blank(old)?;
+            new = without_trailing_blank(new).unwrap_or(new);
+            found = seek(&lines, old, at, h.eof);
+        }
+        let (start, loose) = found?;
+        edits.push(Edit {
+            start,
+            old_len: old.len(),
+            new,
+            context: if loose { &h.context } else { &[] },
+        });
+        at = start + old.len();
     }
     // Stable: appended hunks go last, in patch order.
-    edits.sort_by_key(|&(start, ..)| start);
+    edits.sort_by_key(|e| e.start);
     let mut out: Vec<&str> = Vec::with_capacity(lines.len());
     let mut done = 0;
-    for (start, h, loose) in edits {
-        out.extend(&lines[done..start]);
+    for e in edits {
+        out.extend(&lines[done..e.start]);
         let base = out.len();
-        out.extend(h.new.iter().map(String::as_str));
-        if loose {
-            for &(old, new) in &h.context {
-                out[base + new] = lines[start + old];
+        out.extend(e.new.iter().map(String::as_str));
+        for &(old, new) in e.context {
+            if old >= e.old_len || new >= e.new.len() {
+                break; // The dropped blank line: pairs are in line order.
             }
+            out[base + new] = lines[e.start + old];
         }
-        done = start + h.old.len();
+        done = e.start + e.old_len;
     }
     out.extend(&lines[done..]);
     let mut text = out.join("\n");
@@ -246,6 +271,29 @@ pub(crate) fn apply(text: &str, hunks: &[Hunk]) -> Option<String> {
         text.push('\n');
     }
     Some(text)
+}
+
+/// `lines` without its last line, when that line is exactly empty.
+fn without_trailing_blank(lines: &[String]) -> Option<&[String]> {
+    match lines {
+        [rest @ .., last] if last.is_empty() => Some(rest),
+        _ => None,
+    }
+}
+
+/// Where a hunk's old lines are, at or after `at`, or only at the end of the
+/// file with `eof`. No lines at all match right at `at`, even with `eof`: Codex
+/// inserts there. The flag is `find`'s.
+fn seek(lines: &[&str], want: &[String], at: usize, eof: bool) -> Option<(usize, bool)> {
+    if want.is_empty() {
+        return Some((at, false));
+    }
+    let from = if eof {
+        at.max(lines.len().saturating_sub(want.len()))
+    } else {
+        at
+    };
+    find(lines, want, from)
 }
 
 /// Where `want` first occurs in `lines` at or after `from`: exact, then
@@ -639,6 +687,98 @@ mod tests {
         ];
         for (what, old, body, want) in cases {
             assert_eq!(updated(old, body).as_deref(), *want, "{what}");
+        }
+    }
+
+    /// Codex searches once more without a hunk's trailing blank line, but only
+    /// when the whole hunk matches nothing.
+    #[test]
+    fn retries_without_the_trailing_blank_line() {
+        let cases: &[(&str, &str, &str, Option<&str>)] = &[
+            ("end of file", "a\n", "@@\n-a\n+x\n\n", Some("x\n")),
+            ("mid-file", "b\nc\n", "@@\n-b\n+x\n\n", Some("x\nc\n")),
+            (
+                "with the end of file marker",
+                "a\nb\na\n",
+                "@@\n-a\n+x\n\n*** End of File\n",
+                Some("a\nb\nx\n"),
+            ),
+            (
+                "new lines that do not end blank stay whole",
+                "a\n",
+                "@@\n a\n\n+x\n",
+                Some("a\n\nx\n"),
+            ),
+            (
+                "the next hunk starts right after the trimmed one",
+                "a\nb\n",
+                "@@\n-a\n+x\n\n@@\n-b\n+y\n",
+                Some("x\ny\n"),
+            ),
+            (
+                "only a blank line: insert at the cursor",
+                "a\nb\n",
+                "@@ a\n\n+x\n",
+                Some("a\n\nx\nb\n"),
+            ),
+            (
+                "only a blank line, with the marker",
+                "a\nb\n",
+                "@@ a\n\n+x\n*** End of File\n",
+                Some("a\n\nx\nb\n"),
+            ),
+            ("empty file", "", "@@\n-\n+x\n", Some("x\n")),
+            (
+                "loose match, context dropped from old only",
+                "a\u{2013}b\n",
+                "@@\n a-b\n\n+x\n",
+                Some("a\u{2013}b\n\nx\n"),
+            ),
+            (
+                "loose match, context dropped from new only",
+                "a\u{2013}b\n\n",
+                "@@\n a-b\n\n-\n",
+                Some("a\u{2013}b\n"),
+            ),
+            // The full hunk wins over the retry, wherever and however it matches.
+            (
+                "a later exact match beats an earlier retry",
+                "a\nz\na\n\n",
+                "@@\n-a\n+x\n\n",
+                Some("a\nz\nx\n\n"),
+            ),
+            (
+                "a later loose full match beats an exact retry",
+                "a-b\nz\na\u{2013}b\n\n",
+                "@@\n-a-b\n\n+x\n",
+                Some("a-b\nz\n\nx\n"),
+            ),
+            // Near misses Codex refuses.
+            ("two trailing blank lines", "a\n", "@@\n-a\n+x\n\n\n", None),
+            (
+                "the last line is a space, not empty",
+                "a\n",
+                "@@\n-a\n+x\n  \n",
+                None,
+            ),
+            ("the blank line comes first", "a\n", "@@\n\n-a\n+x\n", None),
+            ("only the new lines end blank", "a\n", "@@\n-b\n+\n", None),
+            ("another line is absent", "a\n", "@@\n a\n-b\n+x\n\n", None),
+            (
+                "the marker, but not at the end",
+                "a\nb\n",
+                "@@\n-a\n+x\n\n*** End of File\n",
+                None,
+            ),
+            (
+                "the only match is before the previous hunk",
+                "a\nb\n",
+                "@@\n-b\n+c\n@@\n-a\n+x\n\n",
+                None,
+            ),
+        ];
+        for (name, old, body, want) in cases {
+            assert_eq!(updated(old, body).as_deref(), *want, "{name}");
         }
     }
 
