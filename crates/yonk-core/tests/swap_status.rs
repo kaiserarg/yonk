@@ -396,7 +396,11 @@ fn a_new_suite_beside_one_both_sides_deleted_stays_clean() {
 #[test]
 fn a_new_suite_holding_a_deleted_case_edited_conflicts() {
     for added in [
-        &["v3x0", "e1", "e2"][..], &["e0", "e1", "e2", "v3x2"], &["v3x0_edited"], &[]] {
+        &["v3x0", "e1", "e2"][..],
+        &["e0", "e1", "e2", "v3x2"],
+        &["v3x0_edited"],
+        &[],
+    ] {
         let [base, a, b] = suites_beside_a_deleted_one(added);
         assert_conflict("x.js", [&base, &a, &b]);
     }
