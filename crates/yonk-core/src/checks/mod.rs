@@ -147,6 +147,7 @@ mod npm_lock;
 mod paths_rust;
 mod private_mod_rust;
 pub(crate) mod privates_ecma;
+mod props_jsx;
 mod py_pins;
 #[cfg(test)]
 mod tests;
@@ -1387,6 +1388,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     dups_ecma::run(files, opaque, &mut out);
     dups_python::run(files, opaque, &mut out);
     dups_jsx::run(files, opaque, &mut out);
+    props_jsx::run(files, &mut out);
     exhaustive_rust::run(files, opaque, &mut out);
     kwargs_python::run(files, opaque, context.py_modules, &mut out);
     attrs_python::run(files, opaque, &mut out);
