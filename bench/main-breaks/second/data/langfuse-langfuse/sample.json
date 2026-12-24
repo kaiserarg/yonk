@@ -1,0 +1,261 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "langfuse/langfuse",
+ "pool": 8094,
+ "merges": [
+  {
+   "merge": "ab62ac7eaa31b33eb9eeb053038943b4f68a7a2d",
+   "pr": 14289,
+   "kind": "squash",
+   "base": "c5f1090eed190015042948f010cae057da892289",
+   "head": "e79083c1d9aaa80d6e8eea59bed6cfd000c72efd",
+   "merge_base": "c33213f92e204edbc41d36fe51f93a22fe642fdb",
+   "title": "feat(pricing): add default model price audit workflow (#14289)",
+   "same_tree": true
+  },
+  {
+   "merge": "ea6b1e3190a38d134df07c2175a2e1041fdff737",
+   "pr": 14381,
+   "kind": "squash",
+   "base": "fb15b22c9352dde375622a4d1dc71b722ee7da06",
+   "head": "34f2284c7a82b6fd6db03d741c8118115ded47cf",
+   "merge_base": "98eb8d3e47b2156c0167dc72a5b48ac2b3fce6b2",
+   "title": "feat(events): metadata value filter shortcuts in JSON view (#14381)",
+   "same_tree": true
+  },
+  {
+   "merge": "f0cf0ce774e3e4f35405e8cd6910652c33afc115",
+   "pr": 16913,
+   "kind": "squash",
+   "base": "f6c78e0f0d933e8008a125884a50708501f6ce12",
+   "head": "534d6bb18cc8bb8c7ce28a329b6c228b3e75a4ed",
+   "merge_base": "94428222e4cf0023c105c25b18b8d24261313135",
+   "title": "feat(experiments): show the score columns, and make a score cell readable (#16913)",
+   "same_tree": true
+  },
+  {
+   "merge": "2ba080996b359a2c0aae98bde334b5c8c3e2f1e6",
+   "pr": 17742,
+   "kind": "squash",
+   "base": "21fb09d7910cbd6776417701eda06db809a1bcd5",
+   "head": "5539309a01225b54bcf17f33a114a33d22a481cf",
+   "merge_base": "96f58d09955a5ad9e6d2bbb902184bc715a53d8b",
+   "title": "chore(worker): cover OTEL replay with provider fixtures and properties (#17742)",
+   "same_tree": true
+  },
+  {
+   "merge": "204948db448e002c8b5c26c729767ff7486d4e0c",
+   "pr": 8489,
+   "kind": "squash",
+   "base": "d42ba5fc99fbbb64a6459647cd131d315fdd8ed6",
+   "head": "64e0598859f120940f7d5a088e838fba676a0256",
+   "merge_base": "bc2dc4d89ce74b7e5e0196c67102180280c7b527",
+   "title": "perf: skip FINAL for traces all route without metrics (#8489)",
+   "same_tree": true
+  },
+  {
+   "merge": "7997b7212bfa3cf7d003f407e3dceb862d7d4f81",
+   "pr": 14885,
+   "kind": "squash",
+   "base": "8ddc3bfa70f293df4fa9732a090e71bd27f8df74",
+   "head": "ac630e129b040f6361d992ef1bca291a5ef4bc9b",
+   "merge_base": "ed96d4a02ceeb63d672b0910e318544eeff932cb",
+   "title": "chore(deps): bump nodemailer to v8.0.11 (#14885)",
+   "same_tree": true
+  },
+  {
+   "merge": "c1759cbc1aa2db765644b5cd4e269f83c1b5b7a7",
+   "pr": 12884,
+   "kind": "squash",
+   "base": "6c11c651d21ca05f1a53c8f64fcf89f363b5c8c2",
+   "head": "0166a5cecfc6fffa3fac9896228dfe9fbd25e73e",
+   "merge_base": "46c1d9239e437025931d655ddc0fe2ae9f9947d1",
+   "title": "chore(deps): bump mcp to 1.28 (#12884)",
+   "same_tree": true
+  },
+  {
+   "merge": "55f9fc78fe70562d44c42152ea37baa7ca8e271a",
+   "pr": 16076,
+   "kind": "squash",
+   "base": "dde55d0cfa079bfed793fdbd476138f96917c123",
+   "head": "a054b9aa7df317561849c6a64553070539021238",
+   "merge_base": "5bc4e662634efaf3e4fa5dc5a73ed95f460d3771",
+   "title": "fix(batch-export): route batch export ClickHouse reads to a read replica (#16076)",
+   "same_tree": true
+  },
+  {
+   "merge": "af8f4f192355a53374ee9d9db84770d08e23098f",
+   "pr": 17442,
+   "kind": "squash",
+   "base": "8b68bb1ebcb848a5266be39a5318c5a2b0e19841",
+   "head": "a84095a4895c4e91bb5366f73304b5558238239a",
+   "merge_base": "791c7db5c2d63a1ce01535e5989cab44e3d60b45",
+   "title": "feat(ai-gateway): capture Responses facts in debug logs (#17442)",
+   "same_tree": true
+  },
+  {
+   "merge": "233f371661a4aac703f12e498303b7919302628f",
+   "pr": 17132,
+   "kind": "squash",
+   "base": "56154bd6d075b53a1d50675373e799756b4ca3bc",
+   "head": "60d3a2288819cff45c2fc1c1563614dc55182ee8",
+   "merge_base": "aa5f60aa8e7bfcb319d9e287fd00eb3f52faf6d0",
+   "title": "fix(ci): keep runtime report in issue output (#17132)",
+   "same_tree": true
+  },
+  {
+   "merge": "ca6e4f06055d6f9f7c42cfd7cd957ed29a2260b2",
+   "pr": 20755,
+   "kind": "squash",
+   "base": "cbb6355bfd442372f28d63865666a2061a099b43",
+   "head": "81d67f4dddb3f34e067227bb078ebb683e4c1bab",
+   "merge_base": "8c50660ebe2103a814d46d73ee765cc0e8f50acc",
+   "title": "fix(web): Add no-capture to session entity header (#20755)",
+   "same_tree": true
+  },
+  {
+   "merge": "f24a24129c287bdf17a6e85de9b8592ab55d269f",
+   "pr": 19170,
+   "kind": "squash",
+   "base": "c978cf4a28a262112330cdaf1ff391e3ecfcc278",
+   "head": "071c30a979b3546dd9405975cf7f55a18555a51f",
+   "merge_base": "61937211f01a84029b3fcca558a16a57b3da3cb2",
+   "title": "fix(entitlements): restrict audit logs to enterprise plans (#19170)",
+   "same_tree": true
+  },
+  {
+   "merge": "4c18421abb66958f01cbc325edd7442303d6b3fe",
+   "pr": 14536,
+   "kind": "squash",
+   "base": "331116146357044e75862aa03d0a8f5461de9cb6",
+   "head": "75703b51f7cc2b136f816584ac4d04594053f19f",
+   "merge_base": "216d422635f5634bfaa8a295041f92c81a1c2aed",
+   "title": "fix(date-picker): first calendar click starts a new range (LFE-8156) (#14536)",
+   "same_tree": true
+  },
+  {
+   "merge": "44fd65a74bee9e46e83b714b6f85f20e1b259717",
+   "pr": 14474,
+   "kind": "squash",
+   "base": "310f13caa088da1acd39c4018a0bd0c364c21ad8",
+   "head": "0ff0ac0bcbe1744709482dc98058b1b4f524d3eb",
+   "merge_base": "202bc18636eafb4fe9d8ad479fb76a68e96490f6",
+   "title": "chore(web): Add `no-unneccessary-cn` eslint rule (#14474)",
+   "same_tree": true
+  },
+  {
+   "merge": "394285887bda9599fdfd6e37eb32065f202b0a03",
+   "pr": 14287,
+   "kind": "squash",
+   "base": "86ed9cd34c2d347a0feb5d8329ac1bb3ad79901b",
+   "head": "874004c6a58c7153d180f7fdc2b7240aefdf06ec",
+   "merge_base": "c33213f92e204edbc41d36fe51f93a22fe642fdb",
+   "title": "chore(deps): bump form-data to 4.0.6 (#14287)",
+   "same_tree": true
+  },
+  {
+   "merge": "904cbeabada221f03cd117c25217a27342fa8998",
+   "pr": 14188,
+   "kind": "squash",
+   "base": "543465bcd16a5f790ba0bcd5ceae3da6029fa4ed",
+   "head": "e267409b004daf894ac050f590c4b630651bf43b",
+   "merge_base": "eff2306c81164ba20c84560f0fb539a60d33d2a2",
+   "title": "feat(agent): Add conversation starters (#14188)",
+   "same_tree": true
+  },
+  {
+   "merge": "56c27d4a63cc5c391fb0750203eb5a003bb60e48",
+   "pr": 13152,
+   "kind": "squash",
+   "base": "7c150e7f77be724ed3c67cf7bd1323ad468932e9",
+   "head": "3364004c8f075602440a641438bedc1637bab2a0",
+   "merge_base": "e91a046d40af3bdbddb67091c0efb5f084e55f12",
+   "title": "fix(slack): remove redundant timestamp footer from Slack notifications (#13152)",
+   "same_tree": true
+  },
+  {
+   "merge": "fecf37f994be69490b35b686b46784749e01455d",
+   "pr": 21011,
+   "kind": "squash",
+   "base": "dda9180ac2dfccbf7aaac43ce351ee158aba33df",
+   "head": "51d4327fb5bc4dc5beeb70e4c3bac8922ff79853",
+   "merge_base": "538bd15fbaf6046a9d265f919655e57b7db2418c",
+   "title": "feat(ai-gateway): redesign guardrails empty state (#21011)",
+   "same_tree": true
+  },
+  {
+   "merge": "ae145dc54458c8fb509bb468a8630e0f3492e7b2",
+   "pr": 18790,
+   "kind": "squash",
+   "base": "6dbd0524db7fe50228fd46b91bb495f63dbcaeac",
+   "head": "1be3039fac310c4196eff9d53f1ed37f374e89f4",
+   "merge_base": "d3f0f7abdb83cc5097782f562374ab1b9b0c2bad",
+   "title": "chore: add code owner for REVIEW.md (#18790)",
+   "same_tree": true
+  },
+  {
+   "merge": "b62153aae718549215480bf764da6df76eed7aa7",
+   "pr": 15760,
+   "kind": "squash",
+   "base": "9ea1d895a71ac6954caf496235cefe4dfe23b39e",
+   "head": "6b06f805555b906c5bd336f6f25b4ad01c4e43cc",
+   "merge_base": "c92edd87a01572c155da234d665b5f4af43ffb92",
+   "title": "fix: prevent NextAuth callback URLs from causing server errors (#15760)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "bc8923485e6003c02486f86e22c225b7c50dbe08",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "2a2ddf08d5564f7752ad5883dd07208c2ef76799",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "1b2a2c01fae7b6edd69bbab90ccd1f983767bed1",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "f89342393ef8df7262937398ba97eda8fe1f5a45",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "993127015bffeab37632cb17ce0b0798f56f83ba",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "95af77184786a343f5f00641ba4ad3a0ace8f22b",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "b8a5d4aea96ef0913688c61bb5b3e9e22a943f5b",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "2f5553910bfc0eff0e2ed694d6b4382cdfb454bd",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "b0481b4ae117953b8f050610c459f683f83af783",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "1354e0937f3aa8f2d989d482758c59bb4670df73",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "a967d54303c81dbb52f68ba188edd9dc0a1dbe16",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "d43f30a40f428a86cd39e68265d98f95aca830a4",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "31b230d3e03ec4ffb6faac7602dec66fce524ce2",
+   "reason": "main had not moved"
+  }
+ ]
+}

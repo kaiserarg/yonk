@@ -1,0 +1,177 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "langfuse/langfuse",
+ "yonk": "16146b979c3784091983b00239d431c72ec84347",
+ "breaks": [],
+ "sample": [
+  {
+   "merge": "ab62ac7eaa31b33eb9eeb053038943b4f68a7a2d",
+   "status": "ok",
+   "exit": 0,
+   "files": 296,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "ea6b1e3190a38d134df07c2175a2e1041fdff737",
+   "status": "ok",
+   "exit": 0,
+   "files": 94,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "f0cf0ce774e3e4f35405e8cd6910652c33afc115",
+   "status": "ok",
+   "exit": 0,
+   "files": 352,
+   "findings": [
+    {
+     "path": "web/src/features/experiments/components/table/ExperimentsTable.tsx",
+     "kind": "both-edited",
+     "symbol": "ExperimentsTable",
+     "side": null,
+     "message": "both sides edited `ExperimentsTable`; the combined change was never seen by either side, review it",
+     "line": 115
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "2ba080996b359a2c0aae98bde334b5c8c3e2f1e6",
+   "status": "ok",
+   "exit": 0,
+   "files": 15,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "204948db448e002c8b5c26c729767ff7486d4e0c",
+   "status": "ok",
+   "exit": 0,
+   "files": 6,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "7997b7212bfa3cf7d003f407e3dceb862d7d4f81",
+   "status": "ok",
+   "exit": 0,
+   "files": 77,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "c1759cbc1aa2db765644b5cd4e269f83c1b5b7a7",
+   "status": "ok",
+   "exit": 0,
+   "files": 9,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "55f9fc78fe70562d44c42152ea37baa7ca8e271a",
+   "status": "ok",
+   "exit": 0,
+   "files": 101,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "af8f4f192355a53374ee9d9db84770d08e23098f",
+   "status": "ok",
+   "exit": 0,
+   "files": 68,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "233f371661a4aac703f12e498303b7919302628f",
+   "status": "ok",
+   "exit": 0,
+   "files": 4,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "ca6e4f06055d6f9f7c42cfd7cd957ed29a2260b2",
+   "status": "ok",
+   "exit": 0,
+   "files": 384,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "f24a24129c287bdf17a6e85de9b8592ab55d269f",
+   "status": "ok",
+   "exit": 0,
+   "files": 176,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4c18421abb66958f01cbc325edd7442303d6b3fe",
+   "status": "ok",
+   "exit": 0,
+   "files": 192,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "44fd65a74bee9e46e83b714b6f85f20e1b259717",
+   "status": "ok",
+   "exit": 0,
+   "files": 27,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "394285887bda9599fdfd6e37eb32065f202b0a03",
+   "status": "ok",
+   "exit": 0,
+   "files": 2,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "904cbeabada221f03cd117c25217a27342fa8998",
+   "status": "ok",
+   "exit": 0,
+   "files": 96,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "56c27d4a63cc5c391fb0750203eb5a003bb60e48",
+   "status": "ok",
+   "exit": 0,
+   "files": 13,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "fecf37f994be69490b35b686b46784749e01455d",
+   "status": "ok",
+   "exit": 0,
+   "files": 38,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "ae145dc54458c8fb509bb468a8630e0f3492e7b2",
+   "status": "ok",
+   "exit": 0,
+   "files": 42,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b62153aae718549215480bf764da6df76eed7aa7",
+   "status": "ok",
+   "exit": 0,
+   "files": 107,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}
