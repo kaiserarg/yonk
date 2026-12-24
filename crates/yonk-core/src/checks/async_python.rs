@@ -9,13 +9,18 @@
 //! - The function is top-level, undecorated, defined once, and sync in base
 //!   and on the calling side. It has no `yield`: an async generator is not
 //!   awaited.
+//! - Its sync version doesn't seem to return an awaitable, which a call
+//!   without `await` misused before the merge ([`may_return_awaitable`]).
 //! - The result is used in a way no coroutine supports, right where the call
 //!   is ([`is_broken`]): arithmetic, an attribute, an index, iteration, or a
 //!   bare statement, which never runs the function. `await`, `return load()`,
 //!   `g(load())`, `x = load()` and anything unknown are not on the list.
 //! - The name has no other meaning in the calling file or the defining one,
 //!   and neither may replace it at run time ([`REPLACES`]).
-//! - The import can only mean the defining file ([`reaches`]).
+//! - The import is a statement of the module, or of the body of the function
+//!   the call is in, and can only mean the defining file ([`Target::reaches`]).
+//!   `from a import load` in `pkg/b.py` may also mean `pkg/a.py`, if `b.py`
+//!   is run as a script.
 //! - The merge has more such calls than the async side alone, over all files:
 //!   a call that only moved to another file was broken before the merge.
 //!
@@ -34,7 +39,18 @@ use crate::{EntityKind, Language};
 use tree_sitter::Node;
 
 /// Words of a file that may bind a name to something else at run time.
-const REPLACES: [&str; 4] = ["setattr", "patch", "globals", "sys.modules"];
+const REPLACES: [&str; 7] = [
+    "setattr",
+    "patch",
+    "globals",
+    "sys.modules",
+    "__dict__",
+    "vars",
+    "exec",
+];
+
+/// Words of a return type that may be awaited.
+const AWAITABLE: [&str; 5] = ["Awaitable", "Coroutine", "Future", "Task", "Any"];
 
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], out: &mut Vec<Finding>) {
@@ -81,7 +97,10 @@ fn check_home(files: &[FileAnalysis], home: usize, side: MergeSide, out: &mut Ve
                 added.push((caller.path, count));
             }
         }
-        if added.is_empty() || target.adds_overall(x) != Some(true) {
+        if added.is_empty()
+            || target.adds_overall(x) != Some(true)
+            || may_return_awaitable(f, x, y, name)
+        {
             continue;
         }
         for (path, count) in added {
@@ -112,6 +131,86 @@ fn is_async(f: &FileAnalysis, v: usize, name: &str) -> Option<bool> {
         ("async", Some("def")) => Some(true),
         _ => None,
     }
+}
+
+/// Whether the sync function `name` of version `y` may already return an
+/// awaitable, so that a call without `await` was broken before version `x`
+/// made it async. Its return type tells; without one, it does if it returns
+/// the result of a function that `x` awaits there, unless `x` made that one
+/// async too. True if a definition can't be found.
+fn may_return_awaitable(f: &FileAnalysis, x: usize, y: usize, name: &str) -> bool {
+    // The function, then those made async with it whose result it returns.
+    let mut names = vec![name];
+    // Indices into `names`, with another function whose result that returns.
+    let mut returned: Vec<(usize, &str)> = Vec::new();
+    let src = f.src[y];
+    {
+        let Some(tree) = f.tree(y) else {
+            return true;
+        };
+        let mut at = 0;
+        while let Some(&name) = names.get(at) {
+            let Some(def) = top_level_def(tree.root_node(), src, name) else {
+                return true;
+            };
+            if def.child_by_field_name("return_type").is_some() {
+                let declared = node_field(def, "return_type", src);
+                if declared.map_or(true, |t| AWAITABLE.iter().any(|word| mentions(t, word))) {
+                    return true;
+                }
+            } else {
+                any_under(def, |n| {
+                    if let Some(callee) = callee_under(n, "return_statement", src) {
+                        let made_async = is_async(f, y, callee) == Some(false)
+                            && is_async(f, x, callee) == Some(true);
+                        if !made_async {
+                            returned.push((at, callee));
+                        } else if !names.contains(&callee) {
+                            names.push(callee);
+                        }
+                    }
+                    false
+                });
+            }
+            at += 1;
+        }
+    } // One tree at a time.
+    if returned.is_empty() {
+        return false;
+    }
+    let src = f.src[x];
+    let Some(tree) = f.tree(x) else {
+        return true;
+    };
+    names.iter().enumerate().any(|(at, name)| {
+        top_level_def(tree.root_node(), src, name).map_or(true, |def| {
+            any_under(def, |n| {
+                callee_under(n, "await", src).is_some_and(|c| returned.contains(&(at, c)))
+            })
+        })
+    })
+}
+
+/// The function that `node`, if it is of `kind`, calls to return or await the
+/// result.
+fn callee_under<'s>(node: Node, kind: &str, src: &'s str) -> Option<&'s str> {
+    if node.kind() != kind {
+        return None;
+    }
+    let mut value = node.named_child(0)?;
+    while value.kind() == "parenthesized_expression" {
+        value = value.named_child(0)?;
+    }
+    (value.kind() == "call").then(|| node_field(value, "function", src))?
+}
+
+/// The undecorated function `name` that is a statement of the module `root`.
+fn top_level_def<'t>(root: Node<'t>, src: &str, name: &str) -> Option<Node<'t>> {
+    let mut c = root.walk();
+    let def = root
+        .named_children(&mut c)
+        .find(|n| n.kind() == "function_definition" && node_field(*n, "name", src) == Some(name));
+    def
 }
 
 fn finding(path: Option<&str>, name: &str, side: MergeSide, count: usize) -> Finding {
@@ -150,12 +249,7 @@ impl Target<'_, '_> {
         let Some(tree) = f.tree(MERGED) else {
             return false;
         };
-        let root = tree.root_node();
-        let mut c = root.walk();
-        let def = root.named_children(&mut c).find(|n| {
-            n.kind() == "function_definition"
-                && node_field(*n, "name", f.src[MERGED]) == Some(self.name)
-        });
+        let def = top_level_def(tree.root_node(), f.src[MERGED], self.name);
         def.is_some_and(|def| !any_under(def, |n| n.kind() == "yield"))
     }
 
@@ -220,7 +314,7 @@ impl Target<'_, '_> {
                 "attribute" => unsure = is_field(parent, "attribute", node) && is_target(parent),
                 "function_definition" if top_level(parent) => defs += 1,
                 "dotted_name" if parent.named_child_count() == 1 => match imported_from(parent) {
-                    Some(module) => imports.push(module),
+                    Some(import) => imports.push(import),
                     None => unsure = true,
                 },
                 _ => unsure = true,
@@ -231,10 +325,14 @@ impl Target<'_, '_> {
         }
         match (defs, imports.as_slice()) {
             (1, []) if i == self.home => {}
-            (0, [module]) if i != self.home => {
-                if !self.reaches(f, v, *module) {
+            (1, []) => return Some(0), // Its own function of that name.
+            (0, [(module, statement)]) if i != self.home => {
+                if !self.reaches(f, v, *module)? {
                     return Some(0);
                 }
+                // Elsewhere the name is a builtin, or not defined.
+                let scope = binding_scope(*statement)?.byte_range();
+                calls.retain(|call| scope.contains(&call.start_byte()));
             }
             _ => return None,
         }
@@ -249,16 +347,35 @@ impl Target<'_, '_> {
     }
 
     /// Whether `module`, the name of a module that `f` imports, is the
-    /// defining file in version `v` and no other file of the merge.
-    fn reaches(&self, f: &FileAnalysis, v: usize, module: Node) -> bool {
-        let paths = f.path.and_then(|p| py_module_paths(module, p, f.src[v]));
-        let mut present = self.files.iter().enumerate().filter(|(_, m)| {
-            m.lang == Language::Python
-                && !m.src[v].is_empty()
-                && m.path
-                    .is_some_and(|p| paths.iter().flatten().any(|c| c == p))
-        });
-        matches!((present.next(), present.next()), (Some((i, _)), None) if i == self.home)
+    /// defining file in version `v`. `None` if that depends on the directory
+    /// Python runs in, or more than one file of the merge may be meant.
+    fn reaches(&self, f: &FileAnalysis, v: usize, module: Node) -> Option<bool> {
+        let paths = py_module_paths(module, f.path?, f.src[v])?;
+        let absolute = module.kind() == "dotted_name";
+        let mut found = None;
+        for (i, m) in self.files.iter().enumerate() {
+            let Some(path) = m.path else {
+                continue;
+            };
+            if m.lang != Language::Python || m.src[v].is_empty() {
+                continue;
+            }
+            let exact = paths.iter().any(|p| p == path);
+            let below = |p: &String| {
+                path.strip_suffix(p.as_str())
+                    .is_some_and(|dir| dir.ends_with('/'))
+            };
+            if !exact && !(absolute && paths.iter().any(below)) {
+                continue;
+            }
+            if found.replace((i, exact)).is_some() {
+                return None;
+            }
+        }
+        match found {
+            Some((i, exact)) if i == self.home => exact.then_some(true),
+            _ => Some(false),
+        }
     }
 }
 
@@ -363,13 +480,23 @@ fn top_level(def: Node) -> bool {
 }
 
 /// The module of the `from M import name` that `name`, a `dotted_name`, is
-/// imported by without an alias.
-fn imported_from(name: Node) -> Option<Node> {
+/// imported by without an alias, and that statement.
+fn imported_from(name: Node) -> Option<(Node, Node)> {
     let statement = name
         .parent()
         .filter(|s| s.kind() == "import_from_statement")?;
     let module = statement.child_by_field_name("module_name")?;
-    (module.id() != name.id()).then_some(module)
+    (module.id() != name.id()).then_some((module, statement))
+}
+
+/// The module or function body where the import `statement` certainly binds
+/// its names. `None` if it is in a class, or under an `if`, a `try` or the
+/// like.
+fn binding_scope(statement: Node) -> Option<Node> {
+    let scope = statement.parent()?;
+    let whole = scope.kind() == "module"
+        || (scope.kind() == "block" && scope.parent()?.kind() == "function_definition");
+    whole.then_some(scope)
 }
 
 /// Whether `call` is in a `try` or `with` statement that names the error a

@@ -385,6 +385,131 @@ fn a_function_that_is_not_certainly_a_plain_coroutine_is_silent() {
 }
 
 #[test]
+fn a_function_that_already_returned_an_awaitable_is_silent() {
+    let import = "from c import fetch\n\n\n";
+    let chain = |a: &str, w: &str| {
+        format!("{import}{a}def get():\n    return {w}fetch()\n\n\n{a}def load():\n    return {w}get()\n")
+    };
+    for (what, before, after) in [
+        (
+            "imported",
+            format!("{import}def load():\n    return fetch()\n"),
+            format!("{import}async def load():\n    return await fetch()\n"),
+        ),
+        (
+            "awaited into a variable",
+            format!("{import}def load():\n    return (fetch())\n"),
+            format!("{import}async def load():\n    x = await fetch(1)\n    return x\n"),
+        ),
+        (
+            "async in the same file",
+            "async def fetch():\n    return 1\n\n\ndef load():\n    return fetch()\n".into(),
+            "async def fetch():\n    return 1\n\n\nasync def load():\n    return await fetch()\n"
+                .into(),
+        ),
+        (
+            "sync in the same file, but awaited",
+            format!("{import}def get():\n    return fetch()\n\n\ndef load():\n    return get()\n"),
+            format!(
+                "{import}def get():\n    return fetch()\n\n\nasync def load():\n    return await get()\n"
+            ),
+        ),
+        ("through another", chain("", ""), chain("async ", "await ")),
+        (
+            "annotated",
+            "def load() -> Awaitable[int]:\n    return x\n".into(),
+            "async def load() -> int:\n    return await x\n".into(),
+        ),
+        (
+            "annotated with a string",
+            "def load() -> 'asyncio.Future[int]':\n    return x\n".into(),
+            "async def load() -> int:\n    return await x\n".into(),
+        ),
+    ] {
+        let files = [
+            declares("a.py", &before, &after, ""),
+            user("b.py", IMPORT, &caller("load()")),
+        ];
+        assert_silent(what, &files);
+    }
+}
+
+#[test]
+fn a_function_that_returned_a_plain_value_is_reported() {
+    let both = |a: &str, w: &str| {
+        format!("{a}def fetch():\n    return 1\n\n\n{a}def load():\n    return {w}fetch()\n")
+    };
+    for (what, before, after) in [
+        ("made async too", both("", ""), both("async ", "await ")),
+        (
+            "annotated",
+            "def load() -> int:\n    return fetch()\n".to_string(),
+            "async def load() -> int:\n    return await fetch()\n".to_string(),
+        ),
+        (
+            "ran the coroutine",
+            "def load():\n    return asyncio.run(fetch())\n".to_string(),
+            "async def load():\n    return await fetch()\n".to_string(),
+        ),
+    ] {
+        let files = [
+            declares("a.py", &before, &after, ""),
+            user("b.py", IMPORT, &caller("load()")),
+        ];
+        assert_broken(what, &files, "b.py");
+    }
+}
+
+#[test]
+fn an_import_that_may_not_bind_the_called_name_is_silent() {
+    let call = caller("return load() + 1");
+    for (what, head) in [
+        (
+            "in another function",
+            "def other():\n    from a import load\n\n    return g(load())\n",
+        ),
+        (
+            "under a try",
+            "try:\n    from a import load\nexcept ImportError:\n    pass\n",
+        ),
+        ("under an if", "if FAST:\n    from a import load\n"),
+        ("in a class", "class K:\n    from a import load\n"),
+    ] {
+        assert_silent(what, &[home(), user("b.py", head, &call)]);
+    }
+    let default = "\n\ndef use(x=load() + 1):\n    from a import load\n\n    return x\n";
+    let files = [home(), user("b.py", "import os\n", default)];
+    assert_silent("a default of the importing function", &files);
+}
+
+#[test]
+fn an_absolute_import_that_may_mean_two_files_is_silent() {
+    let call = caller("return load() + 1");
+    let files = |import: &str| {
+        [
+            home(),
+            user("pkg/a.py", SYNC, "\n\nother()\n"),
+            user("pkg/b.py", import, &call),
+        ]
+    };
+    assert_silent("root or sibling", &files(IMPORT));
+    assert_broken("relative", &files("from ..a import load\n"), "pkg/b.py");
+
+    // The name of a file next to the caller, which only a script can import.
+    let sibling = declares("pkg/a.py", SYNC, ASYNC, "");
+    assert_silent("sibling", &[sibling, user("pkg/b.py", IMPORT, &call)]);
+
+    // A call that moves out of such a file was perhaps broken before.
+    let old = format!("{IMPORT}{PADS}{call}");
+    let files = [
+        declares("pkg/a.py", SYNC, ASYNC, ""),
+        file("pkg/b.py", &old, &old, &format!("{IMPORT}{PADS}")),
+        file("pkg/c.py", "", "", &format!("from .a import load\n{call}")),
+    ];
+    assert_silent("moved from a script", &files);
+}
+
+#[test]
 fn a_name_that_may_mean_something_else_is_silent() {
     let call = caller("return load() + 1");
     for (what, head, added) in [
@@ -447,6 +572,17 @@ fn a_name_that_may_mean_something_else_is_silent() {
             "from unittest.mock import patch\nfrom a import load\n",
             call.clone(),
         ),
+        (
+            "module namespace",
+            "import a\nfrom a import load\n\na.__dict__['load'] = fake\n",
+            call.clone(),
+        ),
+        (
+            "vars",
+            "import a\nfrom a import load\n\nvars(a)['load'] = fake\n",
+            call.clone(),
+        ),
+        ("exec", "from a import load\n\nexec(CODE)\n", call.clone()),
         (
             "setattr",
             IMPORT,
