@@ -307,6 +307,77 @@ fn hostile_branch_names_in_the_inputs_run_nothing() {
     assert!(mark.exists());
 }
 
+/// The arguments of the last `yonk` call when the queue step runs with these
+/// inputs, from a stand-in for `yonk` that only writes them down.
+fn yonk_args(f: &Fixture, inputs: &[(&str, &str)]) -> Vec<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let (fake, log) = (f.tmp.join("fake-yonk"), f.tmp.join("args"));
+    std::fs::write(&fake, "#!/bin/sh\nprintf '%s\\0' \"$@\" > \"$ARGS_LOG\"\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = [
+        ("YONK", fake.to_str().unwrap()),
+        ("ARGS_LOG", log.to_str().unwrap()),
+    ];
+    ok(&f.step(QUEUE, inputs, "", &env));
+    let args = std::fs::read_to_string(&log).unwrap();
+    args.split_terminator('\0').map(str::to_string).collect()
+}
+
+#[test]
+fn test_timeout_and_retries_reach_yonk_as_flags_of_run() {
+    let f = Fixture::new();
+    let queue = ["queue", "--remote", "origin", "--main", "main"];
+    let hostile = "1 $(touch pwned) `touch pwned`; touch pwned #'\" *";
+    for (timeout, retries, flags) in [
+        ("", "", &[][..]),
+        ("600", "", &["--test-timeout", "600"]),
+        ("", "0", &["--retries", "0"]),
+        (
+            "600",
+            "3",
+            &["--test-timeout", "600", "--retries", "3"],
+        ),
+        (
+            hostile,
+            hostile,
+            &["--test-timeout", hostile, "--retries", hostile],
+        ),
+    ] {
+        let mut inputs = vec![
+            ("command", "run"),
+            ("pr", ""),
+            ("head", ""),
+            ("test-timeout", timeout),
+            ("retries", retries),
+        ];
+        let run = [&queue[..], &["run", "--max-batch", "8"], flags].concat();
+        assert_eq!(yonk_args(&f, &inputs), run);
+        // The other commands don't take them.
+        inputs[0].1 = "status";
+        assert_eq!(yonk_args(&f, &inputs), [&queue[..], &["status"]].concat());
+    }
+    assert!(!f.clone_dir().join("pwned").exists());
+}
+
+#[test]
+fn test_timeout_stops_a_test_command_that_hangs() {
+    let f = Fixture::new();
+    f.enqueue("1");
+    let start = std::time::Instant::now();
+    let run = f.action(&[
+        ("command", "run"),
+        ("pr", ""),
+        ("head", ""),
+        // Only the pull request hangs, not main without it.
+        ("test-command", "if [ -e one.txt ]; then sleep 300; fi"),
+        ("test-timeout", "1"),
+        ("retries", "0"),
+    ]);
+    assert!(start.elapsed().as_secs() < 120, "{run:?}");
+    assert!(!ok(&run).contains("landed #1"), "{run:?}");
+    assert!(f.queued().is_empty(), "sent back: {run:?}");
+}
+
 #[test]
 fn values_reach_the_scripts_through_the_environment_only() {
     let text = action();

@@ -664,6 +664,9 @@ Options:
   -C, --repo <REPO>
           PR mode: the repository to check (default: the current directory)
 
+      --history <N>
+          Replay the last N merged changes of `HEAD` and list the ones with a break, and how many were checked, skipped or failed to run. A squashed change needs its pull request's head (`refs/pull/N/head`) in the clone
+
       --fix
           Rewrite the working tree's broken callers with the refactors the other side recorded (`Yonk-Refactor:` trailers), then check again. For a merge (in progress or at HEAD), a rebase or cherry-pick (`--onto`), or a forge merge pulled in. A file whose rewrite is refused is left as is
 
