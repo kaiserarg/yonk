@@ -127,7 +127,11 @@ version over 8 times the size limit, means Yonk carries on as if the file had
 no structured driver, which for these files ends in the line merge. A structural
 `Conflict` is never turned into a clean merge: Yonk writes the line merge's
 conflicts, or one whole-file conflict when the line merge would have been
-clean ([`merge_report`](../crates/yonk-core/src/structured/mod.rs)).
+clean ([`merge_report`](../crates/yonk-core/src/structured/mod.rs)). In
+`package.json` that conflict is narrower when the only clashes are arrays both
+sides changed in ways that can't be combined (two edits to one element, say):
+each such array gets its own markers, and the rest of the file is merged key by
+key. Any other clash still marks the whole file.
 
 #### Versions bumped on both sides: `merge.yonk.bumps`
 
@@ -199,6 +203,17 @@ before it or right after it don't each carry it. That holds only while every
 version keeps base's section comments in place; when a side edits, deletes or
 moves one, it folds into the unit before it as usual
 ([`merge/comments.rs`](../crates/yonk-core/src/merge/comments.rs)).
+
+Comments before the first import or definition are part of the file header,
+one unit that merges by lines. When one side drops such a leading comment
+(deletes or edits it) and the other moves it within the header, that merge
+could bring the comment back without a conflict. So Yonk gives the whole file
+to the line merge (`Ambiguous` below), which usually conflicts there
+(`moved_in_header` in
+[`merge/comments.rs`](../crates/yonk-core/src/merge/comments.rs)). If only one
+side touched the header, or the other side changed a different comment, this
+rule does not apply.
+
 Top-level calls that repeat (`app.use(logger)`, `app.use(router)`, or one
 route registered twice) are units too, keyed by order within their callee
 group (`app.use(…)#1`, `#2`), so an edit to one of them merges past a delete
@@ -392,7 +407,7 @@ to the local stats file `.git/yonk/stats.jsonl` as `strategy`
 | `TooLarge` | A version is over `MergeOptions::max_file_bytes` (1 MiB by default). |
 | `ParseError` | A version has a syntax error or a missing node, or the entity spans do not index the source. |
 | `ParseCancelled` | A version's parse ran over its work or time budget and was cancelled (tree-sitter's error recovery can blow up on garbage input; a big file on a loaded machine can hit the time budget). Reported apart from `ParseError` because the file may be valid. |
-| `Ambiguous` | Entity identity is unclear: duplicate names (overloads, repeated top-level calls) that moved, a class member that would land outside its class, one side wrapped code in a block or moved it while the other deleted it and Git's line merge conflicts there too, or one side deleted a unit that the other swapped with a neighbour. |
+| `Ambiguous` | Entity identity is unclear: duplicate names (overloads, repeated top-level calls) that moved, a class member that would land outside its class, one side wrapped code in a block or moved it while the other deleted it and Git's line merge conflicts there too, one side deleted a unit that the other swapped with a neighbour, or one side dropped a leading comment that the other moved within the file header. |
 | `InvalidResult` | The entity merge was clean but failed validation (step 7): the result does not parse, a statement between entities was lost or doubled, or a definition left its block. |
 | `EntityConflict` | The entity merge conflicted but Git's line merge was clean and not a false clean merge Yonk caught (step 8), so Git's result was used. |
 | `CrossFileConflict` | Yonk merged the file cleanly, but new code uses an entity that conflicts in another file of the same merge, so Yonk kept Git's line conflict. |

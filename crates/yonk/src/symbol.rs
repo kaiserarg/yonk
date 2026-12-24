@@ -5,15 +5,10 @@
 //! leading doc comments, decorators and attributes included, so an agent can
 //! `yonk show` a function, change it and hand it back to `yonk edit
 //! replace`. Lookup is `yonk show`'s: the full name (`Counter.inc`) first,
-//! then its last part (`inc`) when that is unique. Unlike `show`, a last part
-//! also counts the repeats the parser numbers (`Counter.inc#2`, an overload),
-//! so it never picks the first of several to write over.
-//!
-//! The full name `Counter.inc` is the key of the first one, and resolves to
-//! it; [`Resolved::repeats`] then lists all of them, so a command can refuse
-//! a name that may have meant the whole set. `Counter.inc#1` means the first
-//! one and nothing else. It is only a way to ask: the merge engine and
-//! claims still key that one `Counter.inc`.
+//! then its last part (`inc`) when that is unique. A last part also
+//! counts the repeats the parser numbers (`Counter.inc#2`, an overload), so it
+//! never picks the first of several to write over. The full name `Counter.inc`
+//! is the key of the first one, and still means that one.
 
 use std::ops::Range;
 use std::path::Path;
@@ -40,11 +35,6 @@ pub(crate) struct Resolved {
     /// 1-based first and last line.
     pub start: usize,
     pub end: usize,
-    /// When the name asked for is the full name of the first of several
-    /// definitions (overloads, a property and its setter): the unambiguous
-    /// key (`f#1`, `f#2`), first line and last line of each, in file order.
-    /// Empty when the name can only mean this entity.
-    pub repeats: Vec<(String, usize, usize)>,
 }
 
 /// Why a name did not resolve. The `Display` text is ready for an agent.
@@ -112,115 +102,26 @@ pub(crate) fn resolve(path: &str, src: &str, name: &str) -> Result<Resolved, Res
         Outline::Unsupported { .. } => return Err(ResolveError::Unsupported(path.to_string())),
     };
     let all = show::flat(&items);
-    let mut hits = match show::lookup(&all, name) {
+    let hits = match show::lookup(&all, name) {
         Lookup::Found(item) => vec![item],
         Lookup::Ambiguous(items) => items,
         Lookup::Missing => {
-            let hits = first_of_several(&all, name);
-            if hits.is_empty() {
-                return Err(ResolveError::Missing {
-                    name: name.to_string(),
-                    closest: show::closest(&all, name, 5),
-                });
-            }
-            hits
+            return Err(ResolveError::Missing {
+                name: name.to_string(),
+                closest: show::closest(&all, name, 5),
+            })
         }
     };
-    let full = hits.iter().any(|i| i.name == name || i.display == name);
-    if !full && base(name) == name {
-        hits = with_repeats(&all, &hits, name);
-    }
     match hits[..] {
-        [item] => {
-            let repeats = if full {
-                repeats(&all, item)
-            } else {
-                Vec::new()
-            };
-            Ok(resolved(lang, item, repeats))
-        }
+        [item] => Ok(resolved(lang, item)),
         _ => Err(ResolveError::Ambiguous {
             name: name.to_string(),
-            candidates: hits
-                .iter()
-                .map(|i| format!("{path}::{}", sole_key(&all, i)))
-                .collect(),
+            candidates: hits.iter().map(|i| format!("{path}::{}", i.name)).collect(),
         }),
     }
 }
 
-/// Whether `item` is the first of several definitions with its kind and
-/// name: the parser numbers the second one `#2`.
-fn repeated(all: &[&Item], item: &Item) -> bool {
-    let second = format!("{}#2", item.name);
-    all.iter().any(|i| i.kind == item.kind && i.name == second)
-}
-
-/// The key that means only `item`: `f#1` for the first of several.
-fn sole_key(all: &[&Item], item: &Item) -> String {
-    if repeated(all, item) {
-        format!("{}#1", item.name)
-    } else {
-        item.name.clone()
-    }
-}
-
-/// What `f#1` means: the entity `f`, if it is the first of several. More
-/// than one only when two kinds share the key (a function and a class).
-fn first_of_several<'a>(all: &[&'a Item], name: &str) -> Vec<&'a Item> {
-    let Some(name) = name.strip_suffix("#1") else {
-        return Vec::new();
-    };
-    all.iter()
-        .copied()
-        .filter(|i| (i.name == name || i.display == name) && repeated(all, i))
-        .collect()
-}
-
-/// [`Resolved::repeats`] of `first`, looked up by its full name.
-fn repeats(all: &[&Item], first: &Item) -> Vec<(String, usize, usize)> {
-    if !repeated(all, first) {
-        return Vec::new();
-    }
-    all.iter()
-        .filter(|i| i.kind == first.kind && (i.name == first.name || base(&i.name) == first.name))
-        .map(|i| (sole_key(all, i), i.start, i.end))
-        .collect()
-}
-
-/// `hits` and the entities whose last part differs from a hit's only by the
-/// number of a repeated key, in file order. If `query` names an owner, only
-/// those with the hit's owner.
-fn with_repeats<'a>(all: &[&'a Item], hits: &[&Item], query: &str) -> Vec<&'a Item> {
-    fn split(name: &str) -> (&str, &str) {
-        let last = show::last_part(name);
-        (&name[..name.len() - last.len()], base(last))
-    }
-    let owned = show::last_part(query) != query;
-    let same = |i: &Item, hit: &Item| {
-        let ((owner, last), (hit_owner, hit_last)) = (split(&i.name), split(&hit.name));
-        last == hit_last && (!owned || owner == hit_owner)
-    };
-    all.iter()
-        .copied()
-        .filter(|i| hits.iter().any(|hit| same(i, hit)))
-        .collect()
-}
-
-/// A key without the `#2` the parser numbers a repeated one with. A private
-/// TS/JS member (`#x`) keeps its name.
-fn base(name: &str) -> &str {
-    match name.rsplit_once('#') {
-        Some((head, n))
-            if !head.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) =>
-        {
-            head
-        }
-        _ => name,
-    }
-}
-
-fn resolved(lang: Language, item: &Item, repeats: Vec<(String, usize, usize)>) -> Resolved {
+fn resolved(lang: Language, item: &Item) -> Resolved {
     Resolved {
         lang,
         label: item.label,
@@ -229,7 +130,6 @@ fn resolved(lang: Language, item: &Item, repeats: Vec<(String, usize, usize)>) -
         range: item.bytes.clone(),
         start: item.start,
         end: item.end,
-        repeats,
     }
 }
 
@@ -279,8 +179,8 @@ mod tests {
     #[test]
     fn bare_name_of_an_overload_set_is_refused() {
         let src = "class C {\n  f(a: string): void;\n  f(a: any) {}\n}\n";
-        assert_eq!(refused("a.ts", src, "f"), ["a.ts::C.f#1", "a.ts::C.f#2"]);
-        for (name, line) in [("C.f", 2), ("C.f#1", 2), ("C.f#2", 3), ("f#2", 3)] {
+        assert_eq!(refused("a.ts", src, "f"), ["a.ts::C.f", "a.ts::C.f#2"]);
+        for (name, line) in [("C.f", 2), ("C.f#2", 3), ("f#2", 3)] {
             let r = resolve("a.ts", src, name).unwrap();
             assert_eq!((r.start, r.end), (line, line), "{name}");
         }
@@ -291,7 +191,7 @@ mod tests {
         let src = "class A:\n    def m(self): pass\nclass B:\n    def m(self): pass\n    def m(self, a): pass\n";
         assert_eq!(
             refused("a.py", src, "m"),
-            ["a.py::A.m", "a.py::B.m#1", "a.py::B.m#2"]
+            ["a.py::A.m", "a.py::B.m", "a.py::B.m#2"]
         );
     }
 
@@ -300,42 +200,10 @@ mod tests {
         let src = "class C {\n  get x() { return 1; }\n  static get x() { return 2; }\n}\nclass D {\n  get x() { return 3; }\n}\n";
         assert_eq!(
             refused("a.ts", src, "C.x"),
-            ["a.ts::C.get x#1", "a.ts::C.get x#2"]
+            ["a.ts::C.get x", "a.ts::C.get x#2"]
         );
-        let first = resolve("a.ts", src, "C.get x#1").unwrap();
-        assert_eq!((first.name.as_str(), first.start), ("C.get x", 2));
         assert_eq!(resolve("a.ts", src, "D.x").unwrap().name, "D.get x");
         assert_eq!(refused("a.ts", src, "x").len(), 3);
-    }
-
-    #[test]
-    fn number_one_is_the_first_of_several() {
-        let src = "function f(a: string): void;\nfunction f(a: number): void;\nfunction f(a: any) {\n  g();\n}\nfunction g() {}\n";
-        let all = [("f#1", 1, 1), ("f#2", 2, 2), ("f#3", 3, 5)];
-        let bare = resolve("a.ts", src, "f").unwrap();
-        assert_eq!((bare.start, bare.end), (1, 1));
-        assert_eq!(bare.repeats, all.map(|(k, a, b)| (k.to_string(), a, b)));
-        for (key, start, end) in all {
-            let r = resolve("a.ts", src, key).unwrap();
-            assert_eq!((r.start, r.end), (start, end), "{key}");
-            assert!(r.repeats.is_empty(), "{key}: {:?}", r.repeats);
-        }
-        assert_eq!(resolve("a.ts", src, "f#1").unwrap().name, "f");
-        assert!(resolve("a.ts", src, "g").unwrap().repeats.is_empty());
-        for name in ["g#1", "f#4", "#1"] {
-            let got = resolve("a.ts", src, name);
-            assert!(matches!(got, Err(ResolveError::Missing { .. })), "{name}");
-        }
-    }
-
-    /// The key is shared by two kinds, and only one of them repeats.
-    #[test]
-    fn number_one_of_a_name_two_kinds_share() {
-        let src = "interface f {}\nfunction f(a: string): void;\nfunction f(a: any) {}\n";
-        assert_eq!(refused("a.ts", src, "f"), ["a.ts::f", "a.ts::f#1"]);
-        assert_eq!(resolve("a.ts", src, "f#1").unwrap().start, 2);
-        let src = format!("{src}interface f {{}}\n");
-        assert_eq!(refused("a.ts", &src, "f#1").len(), 2);
     }
 
     #[test]
@@ -418,7 +286,6 @@ mod property {
     /// One entity as written: its key and its 1-based lines.
     #[derive(Debug, Clone)]
     struct Def {
-        kind: &'static str,
         key: String,
         first: usize,
         last: usize,
@@ -496,7 +363,6 @@ mod property {
                 n => format!("{name}#{n}"),
             };
             self.defs.push(Def {
-                kind,
                 key,
                 first: self.line + 1,
                 last: 0,
@@ -650,18 +516,6 @@ mod property {
             names.len() < members.len()
         }
 
-        /// Whether `def` is the first of several of its kind and name.
-        fn repeated(&self, def: &Def) -> bool {
-            let n = self.used.get(&(def.kind, def.key.clone()));
-            n.is_some_and(|n| *n > 1)
-        }
-
-        /// The key that means only `def`.
-        fn sole_key(&self, def: &Def) -> String {
-            let number = if self.repeated(def) { "#1" } else { "" };
-            format!("{}{number}", def.key)
-        }
-
         /// Last parts, missing names, and names with part of their owner.
         fn queries(&self) -> BTreeSet<String> {
             let mut out: BTreeSet<String> =
@@ -779,14 +633,6 @@ mod property {
                 prop_assert_eq!(&r.name, &def.key);
                 prop_assert_eq!((r.start, r.end), (def.first, def.last), "{}", def.key);
                 prop_assert_eq!(&src[r.range], page.lines(def));
-                let repeats: Vec<_> = page
-                    .defs
-                    .iter()
-                    .filter(|d| d.kind == def.kind && plain(&d.key) == def.key)
-                    .filter(|_| query == def.key && page.repeated(def))
-                    .map(|d| (page.sole_key(d), d.first, d.last))
-                    .collect();
-                prop_assert_eq!(r.repeats, repeats);
             }
             ([], Err(ResolveError::Missing { closest, .. })) => {
                 prop_assert!(closest.len() <= 5);
@@ -799,10 +645,7 @@ mod property {
                 let ResolveError::Ambiguous { candidates, .. } = err else {
                     unreachable!()
                 };
-                let all: Vec<String> = want
-                    .iter()
-                    .map(|d| format!("{path}::{}", page.sole_key(d)))
-                    .collect();
+                let all: Vec<String> = want.iter().map(|d| format!("{path}::{}", d.key)).collect();
                 prop_assert!(all.iter().all(|c| text.contains(c)), "{}", text);
                 prop_assert_eq!(candidates, all);
             }
@@ -838,9 +681,6 @@ mod property {
                 // A TypeScript function and class may share a key.
                 let same: Vec<&Def> = page.defs.iter().filter(|d| d.key == def.key).collect();
                 check(&page, &def.key, &same)?;
-                let firsts: Vec<&Def> =
-                    same.into_iter().filter(|d| page.repeated(d)).collect();
-                check(&page, &format!("{}#1", def.key), &firsts)?;
             }
         }
 

@@ -7,6 +7,9 @@
 //! `Server.Name`) first, then its last part (`inc`, or `foo` for
 //! `if TYPE_CHECKING/foo`), then the same without a member's key prefix
 //! (`S.x` or `x` for a Rust field `S.field x` or a JS getter `C.get x`).
+//! The last two also count the repeats the parser numbers (`Counter.inc#2`,
+//! an overload), so `inc` is ambiguous for an overload set, while the full
+//! name `Counter.inc` is the key of the first one and means that one.
 //! Exit codes: 0 shown, 1 no such entity (the
 //! closest names are listed) or an error, 2 the name is ambiguous (the
 //! candidates are listed).
@@ -188,12 +191,16 @@ pub(crate) enum Lookup<'a> {
 /// the last part of the name. When neither matches,
 /// the same two with a member's key prefix dropped (`S.field x`, `C.get x`,
 /// `C.set x` answer to `S.x` / `x`), so a bare member name still finds a
-/// Rust field or a JS accessor (bead yonk-d1r9).
+/// Rust field or a JS accessor (bead yonk-d1r9). Below the full name, a
+/// numbered repeat (`C.f#2`) answers to the name without its number too, so
+/// `f` never silently means the first of an overload set (bead yonk-0qlup);
+/// `C.f`, a full name, still does. A number in the query is never dropped.
 pub(crate) fn lookup<'a>(all: &[&'a Item], name: &str) -> Lookup<'a> {
     let full = |i: &Item| i.name == name || i.display == name;
-    let last = |i: &Item| last_part(&i.name) == name;
+    let same = |key: &str| key == name || base(key) == name;
+    let last = |i: &Item| same(last_part(&i.name));
     let member =
-        |i: &Item| bare_member(&i.name).is_some_and(|(head, last)| head == name || last == name);
+        |i: &Item| bare_member(&i.name).is_some_and(|(head, last)| same(&head) || same(last));
     let tiers: [&dyn Fn(&Item) -> bool; 3] = [&full, &last, &member];
     let hits: Vec<&Item> = tiers
         .iter()
@@ -204,6 +211,19 @@ pub(crate) fn lookup<'a>(all: &[&'a Item], name: &str) -> Lookup<'a> {
         0 => Lookup::Missing,
         1 => Lookup::Found(hits[0]),
         _ => Lookup::Ambiguous(hits),
+    }
+}
+
+/// A key without the `#2` the parser numbers a repeated one with. A private
+/// TS/JS member (`#x`) keeps its name.
+fn base(name: &str) -> &str {
+    match name.rsplit_once('#') {
+        Some((head, n))
+            if !head.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            head
+        }
+        _ => name,
     }
 }
 
@@ -390,6 +410,56 @@ mod tests {
         assert_eq!(distance("", "abc"), 3);
     }
 
+    /// A last part counts the numbered repeats; a full name and a numbered
+    /// query name one entity. One key wanted: found; several: ambiguous.
+    #[test]
+    fn lookup_counts_numbered_repeats() {
+        let overloads = "class C {\n  f(a: string): void;\n  f(a: any) {}\n}\n";
+        let methods = "class A:\n    def m(self): pass\nclass B:\n    def m(self): pass\n    def m(self, a): pass\n";
+        let accessors = "class C {\n  get x() { return 1; }\n  static get x() { return 2; }\n}\nclass D {\n  get x() { return 3; }\n}\n";
+        let private = "class C {\n  #x() {}\n  x() {}\n}\n";
+        let top = "function f(a: string): void;\nfunction f(a: any) {}\n";
+        // A `#1` the source spells is part of the name, not a repeat's number.
+        let quoted = "class C {\n  \"a#1\"() {}\n}\n";
+        let title = "describe('v1.fix#3', () => {});\n";
+        let cases: &[(&str, &str, &str, &[&str])] = &[
+            ("a.ts", overloads, "f", &["C.f", "C.f#2"]),
+            ("a.ts", overloads, "C.f", &["C.f"]),
+            ("a.ts", overloads, "C.f#2", &["C.f#2"]),
+            ("a.ts", overloads, "f#2", &["C.f#2"]),
+            ("a.py", methods, "m", &["A.m", "B.m", "B.m#2"]),
+            ("a.ts", accessors, "C.x", &["C.get x", "C.get x#2"]),
+            ("a.ts", accessors, "D.x", &["D.get x"]),
+            ("a.ts", accessors, "x", &["C.get x", "C.get x#2", "D.get x"]),
+            ("a.ts", accessors, "x#2", &["C.get x#2"]),
+            ("a.ts", private, "#x", &["C.#x"]),
+            ("a.ts", private, "x", &["C.x"]),
+            ("a.ts", top, "f", &["f"]),
+            ("a.ts", top, "f#2", &["f#2"]),
+            ("a.ts", quoted, "a", &[]),
+            ("a.ts", quoted, "\"a#1\"", &["C.\"a#1\""]),
+            ("a.test.js", title, "fix", &[]),
+            ("a.ts", overloads, "", &[]),
+            ("a.ts", overloads, "#", &[]),
+            ("a.ts", overloads, "#2", &[]),
+            ("a.ts", overloads, "f#", &[]),
+            ("a.ts", overloads, "f#3", &[]),
+        ];
+        for (path, src, query, want) in cases {
+            let lang = Language::from_path(Path::new(path));
+            let Outline::Entities { items, .. } = outline::outline(lang, src) else {
+                panic!("{path}: no entities in {src}");
+            };
+            let all = flat(&items);
+            let got: Vec<&str> = match lookup(&all, query) {
+                Lookup::Found(i) => vec![&i.name],
+                Lookup::Ambiguous(hits) => hits.iter().map(|i| i.name.as_str()).collect(),
+                Lookup::Missing => Vec::new(),
+            };
+            assert_eq!(got, *want, "`{query}` in {src}");
+        }
+    }
+
     #[test]
     fn mentions_whole_words_only() {
         assert!(mentions(Some("x = add(1, 2)"), "add", true));
@@ -480,7 +550,10 @@ mod property {
                 3 => Just(""),
                 2 => select(&["field ", "get ", "set "][..]),
             ],
-            select(&["x", "inc", "get", "имя", "x#2"][..]),
+            prop_oneof![
+                4 => select(&["x", "inc", "get", "имя"][..]),
+                2 => Just("x#2"),
+            ],
         )
             .prop_map(|(owner, prefix, last)| format!("{owner}{prefix}{last}"))
     }
@@ -539,6 +612,7 @@ mod property {
         Name,
         Display,
         Last,
+        PlainLast,
         BareFull,
         BareLast,
         Delete,
@@ -557,6 +631,7 @@ mod property {
                 Ask::Name => return item.name.clone(),
                 Ask::Display => return item.display.clone(),
                 Ask::Last => return last.to_string(),
+                Ask::PlainLast => return plain(last).to_string(),
                 Ask::BareFull => return format!("{owner}{bare}"),
                 Ask::BareLast => return bare.to_string(),
                 Ask::Delete => drop(chars.remove(i)),
@@ -574,6 +649,7 @@ mod property {
             2 => Just(Ask::Name),
             1 => Just(Ask::Display),
             2 => Just(Ask::Last),
+            4 => Just(Ask::PlainLast),
             2 => Just(Ask::BareFull),
             2 => Just(Ask::BareLast),
             1 => Just(Ask::Delete),
@@ -614,12 +690,20 @@ mod property {
         let (owner, last) = split(&item.name);
         if item.name == query || item.display == query {
             Some(0)
-        } else if last == query {
+        } else if last == query || plain(last) == query {
             Some(1)
         } else {
             let bare = bare(last)?;
-            (bare == query || format!("{owner}{bare}") == query).then_some(2)
+            [bare, plain(bare)]
+                .iter()
+                .any(|b| *b == query || format!("{owner}{b}") == query)
+                .then_some(2)
         }
+    }
+
+    /// `x#2` -> `x`. The pools have no private `#x`.
+    fn plain(last: &str) -> &str {
+        last.split('#').next().unwrap_or(last)
     }
 
     /// The level reached, and the ids of every item at it.
@@ -696,7 +780,14 @@ mod property {
         prop_oneof![3 => select(plain), 2 => select(spaced)].prop_flat_map(move |word| {
             // The word without its first char makes hits that overlap.
             let tail = word.char_indices().nth(1).map_or("", |(i, _)| &word[i..]);
-            let piece = prop_oneof![2 => Just(word), 2 => Just(tail), 3 => select(glue)];
+            // The first hit is rejected for the `a`, the one it overlaps is not.
+            let overlap = format!("a{word}{tail}");
+            let piece = prop_oneof![
+                4 => Just(word.to_string()),
+                4 => Just(tail.to_string()),
+                6 => select(glue).prop_map(str::to_string),
+                1 => Just(overlap),
+            ];
             (
                 Just(word.to_string()),
                 prop::collection::vec(piece, 0..8).prop_map(|p| p.concat()),
@@ -896,7 +987,7 @@ mod property {
     /// empty input alone.
     #[test]
     fn generator_reaches_every_outcome() {
-        const WHAT: [&str; 12] = [
+        const WHAT: [&str; 13] = [
             "found by full name",
             "found by last part",
             "found by bare member",
@@ -909,6 +1000,7 @@ mod property {
             "rejected for a non-ASCII neighbour only",
             "intact source with entities",
             "mentioned only by a hit that overlaps a rejected one",
+            "ambiguous by a numbered repeat",
         ];
         let seen: [Cell<u32>; WHAT.len()] = Default::default();
         let count = |i: usize, hit: bool| seen[i].set(seen[i].get() + u32::from(hit));
@@ -922,7 +1014,11 @@ mod property {
                     let (level, _) = reference(&all, &query);
                     match lookup(&all, &query) {
                         Lookup::Found(_) => count(level.unwrap(), true),
-                        Lookup::Ambiguous(_) => count(3, true),
+                        Lookup::Ambiguous(hits) => {
+                            count(3, true);
+                            let repeat = hits.iter().any(|i| i.name.ends_with("#2"));
+                            count(12, level > Some(0) && repeat && !query.ends_with("#2"));
+                        }
                         Lookup::Missing => count(4, true),
                     }
                     let (scores, near) = scores(&all, &query);

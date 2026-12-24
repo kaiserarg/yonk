@@ -64,8 +64,10 @@
 //!
 //! Only TypeScript, JavaScript, Python, Go, Java and Rust are checked; other
 //! languages yield no findings. Definitions and calls in files outside the
-//! merge are invisible. A Go function is keyed by its package: a bare call
-//! `F(..)` reaches the `F` of its own file's package, and a call `pkg.F(..)`
+//! merge are invisible. A Go function is keyed by its package, which is a
+//! directory and a `package` name: `cmd/a` and `cmd/b` may both be `package
+//! main`, and `util` may hold `package util_test` too. A bare call `F(..)`
+//! reaches the `F` of its own file's package, and a call `pkg.F(..)`
 //! through an import reaches the `F` of the package of the merge whose
 //! directory ends that import path (`example.com/m/internal/util` names
 //! `internal/util`); a call through an import of a package outside the
@@ -151,7 +153,8 @@
 //! whose signature did, or defines such a class.
 
 use super::{
-    mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
+    mentions, walk, FileAnalysis, Finding, FindingKind, LazyTree, MergeSide, BASE, MERGED, OURS,
+    THEIRS,
 };
 use crate::Language;
 use std::cell::RefCell;
@@ -229,10 +232,21 @@ fn plural(n: usize) -> &'static str {
     }
 }
 
+/// A Go package: neither its name nor its directory alone tells it from the
+/// others. Two directories may hold packages of one name (`main`), and one
+/// directory a package and its external tests (`util` and `util_test`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct Package<'a> {
+    /// The name in the `package` clause.
+    name: &'a str,
+    /// The directory of its files (see [`go_dir`]).
+    dir: &'a str,
+}
+
 /// How a definition is called, the package it is called in or through
-/// (Go functions only: the file's `package` name; empty otherwise), and its
-/// name.
-type Key<'a> = (Callee, &'a str, &'a str);
+/// (Go functions only: directory and `package` name; the default, empty one
+/// otherwise), and its name.
+type Key<'a> = (Callee, Package<'a>, &'a str);
 
 /// What one version of one file defines and calls.
 #[derive(Debug, Default)]
@@ -288,12 +302,12 @@ pub(super) fn arity_mismatches(
         let Some(fam) = family(f.lang) else { continue };
         let mut row: [Collected; 3] = Default::default();
         for (v, slot) in [BASE, OURS, THEIRS].into_iter().zip(row.iter_mut()) {
-            let Some(c) = f.trees[v].as_ref().and_then(|t| {
+            let Some(c) = f.tree(v).and_then(|t| {
                 let py = PyScope {
                     path: f.path,
                     modules: Some(&modules[v]),
                 };
-                collect(fam, t, f.src[v], true, &packages[v], py)
+                collect(fam, &t, f.src[v], f.path, true, &packages[v], py)
             }) else {
                 return; // A version can't be read: report nothing.
             };
@@ -326,7 +340,7 @@ pub(super) fn arity_mismatches(
         }
         // `new K(..)` may run a function `K` as well as the class.
         let (fam, (callee, _, name)) = fk;
-        let function = (fam, (Callee::Function, "", name));
+        let function = (fam, (Callee::Function, Package::default(), name));
         if callee == Callee::New && sigs.iter().any(|s| s.contains_key(&function)) {
             continue;
         }
@@ -344,12 +358,12 @@ pub(super) fn arity_mismatches(
     // The merged result must have kept the changing side's signature.
     let mut merged = Vec::with_capacity(scanned.len());
     for (f, fam, _) in &scanned {
-        let Some(c) = f.trees[MERGED].as_ref().and_then(|t| {
+        let Some(c) = f.tree(MERGED).and_then(|t| {
             let py = PyScope {
                 path: f.path,
                 modules: Some(&modules[MERGED]),
             };
-            collect(*fam, t, f.src[MERGED], true, &packages[MERGED], py)
+            collect(*fam, &t, f.src[MERGED], f.path, true, &packages[MERGED], py)
         }) else {
             return;
         };
@@ -369,12 +383,14 @@ pub(super) fn arity_mismatches(
     for ((f, fam, row), m) in scanned.iter().zip(&merged) {
         let [base, ours, theirs] = row;
         for (v, c) in [(BASE, base), (OURS, ours), (THEIRS, theirs), (MERGED, m)] {
+            let mut tree = None; // For the first class only.
             for &(cfam, key) in changed.keys() {
                 let name = key.2;
                 if cfam != *fam || !constructs(*fam, key) || !c.classes.contains(name) {
                     continue;
                 }
-                let home = f.trees[v]
+                let home = tree
+                    .get_or_insert_with(|| f.tree(v))
                     .as_ref()
                     .and_then(|t| class_home(*fam, t.root_node(), name, f.src[v], f.path));
                 match home {
@@ -401,10 +417,15 @@ pub(super) fn arity_mismatches(
         }
         let [base, ours, theirs] = row;
         for (v, c) in [(BASE, base), (OURS, ours), (THEIRS, theirs), (MERGED, m)] {
-            if let Some(tree) = f.trees[v].as_ref() {
-                drop_shadowed(*fam, tree, f.src[v], &names, c);
-                drop_foreign(*fam, tree, f.src[v], f.path, &names, &homes[v], c);
+            let called = |c: &Collected| c.calls.iter().any(|(k, ..)| names.contains(k));
+            if !called(c) {
+                continue; // No call to drop.
             }
+            let Some(tree) = f.tree(v) else {
+                return; // Unknown: a call may be to something else.
+            };
+            drop_shadowed(*fam, &tree, f.src[v], &names, c);
+            drop_foreign(*fam, &tree, f.src[v], f.path, &names, &homes[v], c);
         }
     }
 
@@ -481,14 +502,16 @@ fn merge_sig<'a>(map: &mut HashMap<(Family, Key<'a>), Sig>, fk: (Family, Key<'a>
         .or_insert(sig);
 }
 
-/// Walk `tree` (parsed from `src`) for definitions and calls. `None` if the
-/// tree has a syntax error: its calls can't be trusted. `packages` are the
-/// Go packages of the merge (see [`GoPackages`]); `py` is what the file's
-/// Python decorators resolve against.
+/// Walk `tree` (parsed from `src`, the file at `path`) for definitions
+/// and calls. `None` if the tree has a syntax error: its calls can't be
+/// trusted. `packages` are the Go packages of the merge (see
+/// [`GoPackages`]); `py` is what the file's Python decorators resolve
+/// against.
 fn collect<'a>(
     fam: Family,
     tree: &Tree,
     src: &'a str,
+    path: Option<&'a str>,
     defs: bool,
     packages: &GoPackages<'a, '_>,
     py: PyScope,
@@ -498,7 +521,7 @@ fn collect<'a>(
         return None;
     }
     let go = match fam {
-        Family::Go => go_file(root, src, packages),
+        Family::Go => go_file(root, src, path, packages),
         _ => GoFile::default(),
     };
     let mut out = Collected::default();
@@ -1104,7 +1127,8 @@ fn js_node<'a>(node: Node, src: &'a str, defs: bool, out: &mut Collected<'a>) {
             };
             let Some(name) = text(key.1, src) else { return };
             if let Some(n) = js_arg_count(args) {
-                out.calls.push(((key.0, "", name), n, key.1.start_byte()));
+                out.calls
+                    .push(((key.0, Package::default(), name), n, key.1.start_byte()));
             }
         }
         "new_expression" => {
@@ -1120,8 +1144,11 @@ fn js_node<'a>(node: Node, src: &'a str, defs: bool, out: &mut Collected<'a>) {
                 None => Some(0), // `new K;`
             };
             if let (Some(name), Some(n)) = (text(class, src), count) {
-                out.calls
-                    .push(((Callee::New, "", name), n, class.start_byte()));
+                out.calls.push((
+                    (Callee::New, Package::default(), name),
+                    n,
+                    class.start_byte(),
+                ));
             }
         }
         _ if !defs => {}
@@ -1171,7 +1198,11 @@ fn js_define<'a>(
     out: &mut Collected<'a>,
 ) {
     if let Some(name) = name.and_then(|n| text(n, src)) {
-        define(&mut out.defs, (callee, "", name), js_sig(func, src));
+        define(
+            &mut out.defs,
+            (callee, Package::default(), name),
+            js_sig(func, src),
+        );
     }
 }
 
@@ -1231,7 +1262,7 @@ fn js_class<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
     if sig != Sig::Unknown {
         out.classes.insert(name);
     }
-    define(&mut out.defs, (Callee::New, "", name), sig);
+    define(&mut out.defs, (Callee::New, Package::default(), name), sig);
 }
 
 /// The one `constructor` of the class at `node`; `None` if it has none (it
@@ -1471,7 +1502,8 @@ fn py_node<'a>(node: Node, src: &'a str, defs: bool, py: PyScope, out: &mut Coll
                 }
                 _ => return,
             };
-            out.calls.push(((key.0, "", name), n, key.1.start_byte()));
+            out.calls
+                .push(((key.0, Package::default(), name), n, key.1.start_byte()));
         }
         "function_definition" if defs => py_define(node, src, py, out),
         "class_definition" if defs => py_class(node, src, out),
@@ -1495,7 +1527,11 @@ fn py_class<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
     if sig != Sig::Unknown {
         out.classes.insert(name);
     }
-    define(&mut out.defs, (Callee::Function, "", name), sig);
+    define(
+        &mut out.defs,
+        (Callee::Function, Package::default(), name),
+        sig,
+    );
 }
 
 /// The `__init__` that alone decides what calling the class at `node` takes.
@@ -1720,7 +1756,7 @@ fn py_define<'a>(node: Node, src: &'a str, py: PyScope, out: &mut Collected<'a>)
         Some(params) if !opaque => py_params(params, in_class && !is_static),
         _ => Sig::Unknown,
     };
-    define(&mut out.defs, (callee, "", name), sig);
+    define(&mut out.defs, (callee, Package::default(), name), sig);
 }
 
 /// Decorators of the standard library and pytest that return a function
@@ -1775,9 +1811,10 @@ pub(super) fn py_keeps_signature(decorator: Node, src: &str, py: PyScope) -> boo
 /// module (see [`py_imported_wrapper`]).
 #[derive(Debug, Default)]
 pub(super) struct PyModules<'f> {
-    /// Path -> (root node, source). Files that don't exist in the version
-    /// (empty) or don't parse cleanly are left out.
-    files: HashMap<&'f str, (Node<'f>, &'f str)>,
+    /// Path -> syntax tree, not held: a wide merge has many. Files that
+    /// don't exist in the version (empty) or don't parse cleanly are left
+    /// out.
+    files: HashMap<&'f str, LazyTree<'f>>,
     /// Module path -> name -> whether [`py_own_wrapper`] holds, so each
     /// imported decorator's module is walked once per version.
     wrappers: RefCell<HashMap<&'f str, HashMap<String, bool>>>,
@@ -1792,21 +1829,28 @@ impl<'f> PyModules<'f> {
         repo: &'f [(&'f str, &'f str, Tree)],
     ) -> Self {
         let mut out = PyModules::default();
-        let mut add = |path: &'f str, src: &'f str, tree: &'f Tree| {
-            let root = tree.root_node();
-            if !src.is_empty() && root.kind() == "module" && !root.has_error() {
-                out.files.insert(path, (root, src));
+        let mut add = |path: &'f str, tree: LazyTree<'f>| {
+            if !tree.src.is_empty() {
+                out.files.insert(path, tree);
             }
         };
         let merge_paths: Vec<&str> = files.iter().filter_map(|f| f.path).collect();
         for f in files.iter().filter(|f| f.lang == Language::Python) {
-            if let (Some(path), Some(tree)) = (f.path, f.trees[v].as_deref()) {
-                add(path, f.src[v], tree);
+            if let Some(path) = f.path.filter(|_| f.tree_ok(v)) {
+                add(path, f.lazy_tree(v));
             }
         }
         for (path, src, tree) in repo {
             if !merge_paths.contains(path) {
-                add(path, src, tree);
+                add(
+                    path,
+                    LazyTree {
+                        lang: Language::Python,
+                        src,
+                        kept: Some(tree),
+                        reparse: false,
+                    },
+                );
             }
         }
         out
@@ -1815,7 +1859,7 @@ impl<'f> PyModules<'f> {
     /// Whether `name` is a pass-through wrapper of the module at `path`
     /// (see [`py_own_wrapper`]); `false` if no such module is in the merge.
     fn wrapper(&self, path: &str, name: &str) -> bool {
-        let Some((&path, &(root, src))) = self.files.get_key_value(path) else {
+        let Some((&path, module)) = self.files.get_key_value(path) else {
             return false;
         };
         if let Some(&known) = self
@@ -1826,7 +1870,10 @@ impl<'f> PyModules<'f> {
         {
             return known;
         }
-        let ok = py_own_wrapper(root, name, src);
+        let Some(tree) = module.get() else {
+            return false; // Unknown.
+        };
+        let ok = py_own_wrapper(tree.root_node(), name, module.src);
         self.wrappers
             .borrow_mut()
             .entry(path)
@@ -1897,12 +1944,12 @@ pub(super) fn py_decorator_modules(files: &[FileAnalysis]) -> Vec<String> {
     for f in files.iter().filter(|f| f.lang == Language::Python) {
         let Some(path) = f.path else { continue };
         for v in [BASE, OURS, THEIRS, MERGED] {
-            let (Some(tree), src) = (f.trees[v].as_deref(), f.src[v]) else {
+            let (Some(tree), src) = (f.tree(v), f.src[v]) else {
                 continue;
             };
             let module = tree.root_node();
             let mut names: Vec<&str> = Vec::new();
-            super::walk(tree, |n| {
+            super::walk(&tree, |n| {
                 if n.kind() == "decorator" {
                     if let Some(name) = n
                         .named_child(0)
@@ -2517,20 +2564,21 @@ fn go_node<'a>(node: Node, src: &'a str, defs: bool, go: &GoFile<'a>, out: &mut 
             }
         }
         "method_declaration" | "method_elem" if defs => {
-            go_define(node, (Callee::Method, ""), src, out);
+            go_define(node, (Callee::Method, Package::default()), src, out);
         }
         _ => {}
     }
 }
 
-/// What the `function` of a Go call names: how it is called, its package,
+/// What the `function` of a Go call names: how it is called, its package
+/// (directory and name; the empty one for a method, matched by name only),
 /// and the node of its name. `None` for a form not matched to definitions,
 /// and for a function of a package outside the merge.
 fn go_callee<'a, 't>(
     func: Node<'t>,
     src: &str,
     go: &GoFile<'a>,
-) -> Option<(Callee, &'a str, Node<'t>)> {
+) -> Option<(Callee, Package<'a>, Node<'t>)> {
     match func.kind() {
         "identifier" => Some((Callee::Function, go.package, func)),
         "selector_expression" => {
@@ -2544,7 +2592,7 @@ fn go_callee<'a, 't>(
                 Some(&Some(package)) => Some((Callee::Function, package, field)),
                 // A package outside the merge: nothing to match.
                 Some(None) => None,
-                None => Some((Callee::Method, "", field)),
+                None => Some((Callee::Method, Package::default(), field)),
             }
         }
         _ => None,
@@ -2659,6 +2707,13 @@ fn go_mod_module(text: &str) -> Option<&str> {
     })
 }
 
+/// The directory of the Go file at `path`: `""` at the root and for a file
+/// without a path (a one-file check).
+fn go_dir(path: Option<&str>) -> &str {
+    path.and_then(|p| p.rsplit_once('/'))
+        .map_or("", |(dir, _)| dir)
+}
+
 /// The Go packages of the merge in version `v`, by directory. Files
 /// without a path (a one-file check) are left out; files at the root have
 /// the directory `""`, which only a `go.mod` can name (see
@@ -2666,11 +2721,12 @@ fn go_mod_module(text: &str) -> Option<&str> {
 fn go_packages<'a>(files: &[FileAnalysis<'a>], v: usize) -> Packages<'a> {
     let mut out: Packages = HashMap::new();
     for f in files.iter().filter(|f| family(f.lang) == Some(Family::Go)) {
-        let Some(path) = f.path else {
+        if f.path.is_none() {
             continue;
-        };
-        let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
-        let Some(tree) = f.trees[v].as_ref() else {
+        }
+        let dir = go_dir(f.path);
+        let Some(tree) = f.tree(v) else {
+            out.insert(dir, None); // It may be any package.
             continue;
         };
         let Some(package) = go_package_name(tree.root_node(), f.src[v]) else {
@@ -2700,18 +2756,26 @@ fn go_package_name<'a>(root: Node, src: &'a str) -> Option<&'a str> {
     text(name, src)
 }
 
-/// What a Go file's calls resolve against: its own package's name, and the
-/// names its imports bind, each with the package of the merge it imports
+/// What a Go file's calls resolve against: its own package (its directory
+/// and `package` name), and the names its imports bind, each with the package of the merge it imports
 /// (`None`: a package outside the merge).
 #[derive(Debug, Default)]
 struct GoFile<'a> {
-    package: &'a str,
-    imports: HashMap<&'a str, Option<&'a str>>,
+    package: Package<'a>,
+    imports: HashMap<&'a str, Option<Package<'a>>>,
 }
 
-fn go_file<'a>(root: Node, src: &'a str, packages: &GoPackages<'a, '_>) -> GoFile<'a> {
+fn go_file<'a>(
+    root: Node,
+    src: &'a str,
+    path: Option<&'a str>,
+    packages: &GoPackages<'a, '_>,
+) -> GoFile<'a> {
     let mut out = GoFile {
-        package: go_package_name(root, src).unwrap_or(""),
+        package: Package {
+            name: go_package_name(root, src).unwrap_or(""),
+            dir: go_dir(path),
+        },
         imports: HashMap::new(),
     };
     let mut c = root.walk();
@@ -2750,7 +2814,7 @@ fn go_file<'a>(root: Node, src: &'a str, packages: &GoPackages<'a, '_>) -> GoFil
                 Some(n) if n.kind() == "package_identifier" => text(n, src),
                 // `.` and `_` imports bind no name.
                 Some(_) => None,
-                None => package.or_else(|| go_import_name(path)),
+                None => package.map(|p| p.name).or_else(|| go_import_name(path)),
             };
             if let Some(local) = local {
                 out.imports.insert(local, package);
@@ -2778,7 +2842,7 @@ fn go_import_name(path: &str) -> Option<&str> {
 /// at the root names `internal/util`); a path outside every such module
 /// names no package of the merge (bead yonk-pb2m). Without a `go.mod`, the
 /// one package whose directory is a whole-element suffix of the path.
-fn go_import_target<'a>(path: &str, packages: &GoPackages<'a, '_>) -> Option<&'a str> {
+fn go_import_target<'a>(path: &str, packages: &GoPackages<'a, '_>) -> Option<Package<'a>> {
     if !packages.modules.is_empty() {
         let (dir, module) = packages
             .modules
@@ -2794,10 +2858,11 @@ fn go_import_target<'a>(path: &str, packages: &GoPackages<'a, '_>) -> Option<&'a
             (false, true) => (*dir).to_owned(),
             (false, false) => format!("{dir}/{rest}"),
         };
-        return packages.dirs.get(target.as_str()).copied().flatten();
+        let (&dir, &name) = packages.dirs.get_key_value(target.as_str())?;
+        return Some(Package { name: name?, dir });
     }
     let mut found = None;
-    for (&dir, &package) in &packages.dirs {
+    for (&dir, &name) in &packages.dirs {
         let tail = !dir.is_empty()
             && path.len() >= dir.len()
             && path.ends_with(dir)
@@ -2806,7 +2871,7 @@ fn go_import_target<'a>(path: &str, packages: &GoPackages<'a, '_>) -> Option<&'a
             if found.is_some() {
                 return None; // Two directories match: ambiguous.
             }
-            found = Some(package?);
+            found = Some(Package { name: name?, dir });
         }
     }
     found
@@ -2814,7 +2879,7 @@ fn go_import_target<'a>(path: &str, packages: &GoPackages<'a, '_>) -> Option<&'a
 
 fn go_define<'a>(
     node: Node,
-    (callee, package): (Callee, &'a str),
+    (callee, package): (Callee, Package<'a>),
     src: &'a str,
     out: &mut Collected<'a>,
 ) {
@@ -3077,7 +3142,7 @@ impl<'a> JavaVersion<'a> {
     fn new(files: &[&FileAnalysis<'a>], v: usize) -> Option<Self> {
         let files = files
             .iter()
-            .map(|f| java_file(f.trees[v].as_ref()?, f.src[v]))
+            .map(|f| java_file(&*f.tree(v)?, f.src[v]))
             .collect::<Option<Vec<_>>>()?;
         let mut top: HashMap<_, Vec<_>> = HashMap::new();
         for (i, f) in files.iter().enumerate() {
@@ -3881,7 +3946,8 @@ fn rust_mismatches(files: &[FileAnalysis], out: &mut Vec<Finding>) {
 }
 
 fn rust_file_mismatches(f: &FileAnalysis, out: &mut Vec<Finding>) {
-    let read = |v: usize| rust_file(f.trees[v].as_ref()?, f.src[v]);
+    let trees = [BASE, OURS, THEIRS].map(|v| f.tree(v));
+    let read = |v: usize| rust_file(trees.get(v)?.as_ref()?, f.src[v]);
     let (Some(base), Some(ours), Some(theirs)) = (read(BASE), read(OURS), read(THEIRS)) else {
         return; // A version can't be read: report nothing.
     };
@@ -3903,7 +3969,10 @@ fn rust_file_mismatches(f: &FileAnalysis, out: &mut Vec<Finding>) {
     if changed.is_empty() {
         return;
     }
-    let Some(merged) = read(MERGED) else {
+    let Some(merged_tree) = f.tree(MERGED) else {
+        return;
+    };
+    let Some(merged) = rust_file(&merged_tree, f.src[MERGED]) else {
         return;
     };
     let in_merged = merged.signatures();
@@ -5456,6 +5525,7 @@ mod tests {
                 fam,
                 &parsed.tree,
                 src,
+                None,
                 true,
                 &GoPackages {
                     dirs: HashMap::new(),
@@ -5464,11 +5534,11 @@ mod tests {
                 PyScope::default(),
             )
             .expect(src);
-            // Go functions are keyed by their package (`package p`).
+            // Go functions are keyed by their package (`package p`, no path).
             let package = if lang == Language::Go && callee == Callee::Function {
-                "p"
+                Package { name: "p", dir: "" }
             } else {
-                ""
+                Package::default()
             };
             assert_eq!(got.defs.get(&(callee, package, name)), Some(&want), "{src}");
         }
@@ -6054,16 +6124,20 @@ mod tests {
             ("x", Some("x")),
         ]);
         for (path, want) in [
-            ("example.com/m/internal/util", Some("util")),
+            (
+                "example.com/m/internal/util",
+                Some(("util", "internal/util")),
+            ),
             ("example.com/m/notinternal/util", None),
             ("example.com/m/pkg/a", None),
-            ("x", Some("x")),
+            ("x", Some(("x", "x"))),
             ("example.com/m/xx", None),
         ] {
             let packages = GoPackages {
                 dirs: packages.clone(),
                 modules: &[],
             };
+            let want = want.map(|(name, dir)| Package { name, dir });
             assert_eq!(go_import_target(path, &packages), want, "{path}");
         }
     }
@@ -6274,10 +6348,13 @@ mod tests {
             modules: &modules,
         };
         for (path, want) in [
-            ("example.com/m", Some("m")),
-            ("example.com/m/internal/util", Some("util")),
-            ("example.com/m/tools", Some("tools")),
-            ("example.com/m/tools/gen", Some("gen")),
+            ("example.com/m", Some(("m", ""))),
+            (
+                "example.com/m/internal/util",
+                Some(("util", "internal/util")),
+            ),
+            ("example.com/m/tools", Some(("tools", "tools"))),
+            ("example.com/m/tools/gen", Some(("gen", "tools/gen"))),
             // A directory that is no package of the merge, or whose files
             // disagree on the package name.
             ("example.com/m/util", None),
@@ -6287,6 +6364,7 @@ mod tests {
             ("internal/util", None),
             ("example.com/mx", None),
         ] {
+            let want = want.map(|(name, dir)| Package { name, dir });
             assert_eq!(go_import_target(path, &packages), want, "{path}");
         }
     }

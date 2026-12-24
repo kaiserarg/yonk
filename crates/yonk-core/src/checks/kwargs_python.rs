@@ -40,7 +40,7 @@ use super::{
 };
 use crate::Language;
 use std::collections::{BTreeSet, HashMap};
-use tree_sitter::Node;
+use tree_sitter::{Node, Tree};
 
 /// How a parameter can be passed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,7 +84,16 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
         if home.src[OURS] == home.src[BASE] && home.src[THEIRS] == home.src[BASE] {
             continue;
         }
-        let [base, ours, theirs, merged] = [BASE, OURS, THEIRS, MERGED].map(|v| functions(home, v));
+        // Held for this file only: the functions point into them.
+        let [Some(base), Some(ours), Some(theirs), Some(merged)] =
+            [BASE, OURS, THEIRS, MERGED].map(|v| home.tree(v))
+        else {
+            continue;
+        };
+        let base = functions(&base, home.src[BASE]);
+        let ours = functions(&ours, home.src[OURS]);
+        let theirs = functions(&theirs, home.src[THEIRS]);
+        let merged = functions(&merged, home.src[MERGED]);
         for (&name, b) in &base {
             let (Some(b), Some(Some(o)), Some(Some(t)), Some(Some(m))) =
                 (b, ours.get(name), theirs.get(name), merged.get(name))
@@ -190,27 +199,18 @@ fn finding(
 
 /// Whether `f` is a Python file whose four versions all parse.
 fn readable(f: &FileAnalysis) -> bool {
-    f.lang == Language::Python
-        && f.trees
-            .iter()
-            .all(|t| t.as_ref().is_some_and(|t| !t.root_node().has_error()))
+    f.lang == Language::Python && (0..4).all(|v| f.tree_ok(v))
 }
 
 fn text<'a>(node: Node, src: &'a str) -> Option<&'a str> {
     src.get(node.byte_range())
 }
 
-/// The top-level functions of version `v` by name; `None` for one whose
-/// parameters are unknown or that is defined twice.
-fn functions<'t, 'a>(
-    f: &'t FileAnalysis<'a>,
-    v: usize,
-) -> HashMap<&'a str, Option<Function<'t, 'a>>> {
+/// The top-level functions of the version with this `tree` and `src`, by
+/// name; `None` for one whose parameters are unknown or that is defined
+/// twice.
+fn functions<'t, 'a>(tree: &'t Tree, src: &'a str) -> HashMap<&'a str, Option<Function<'t, 'a>>> {
     let mut out = HashMap::new();
-    let Some(tree) = f.trees[v].as_deref() else {
-        return out;
-    };
-    let src = f.src[v];
     let root = tree.root_node();
     for outer in root.named_children(&mut root.walk()) {
         let def = match outer.kind() {
@@ -351,11 +351,12 @@ fn calls<'a>(
     if !mentions(src, name) {
         return Some(Vec::new());
     }
+    let tree = f.tree(v)?;
     let mut unsure = false;
     let mut defs = 0;
     let mut imports = Vec::new();
     let mut found = Vec::new();
-    walk(f.trees[v].as_deref()?, |node| {
+    walk(&tree, |node| {
         if node.kind() == "wildcard_import" {
             unsure = true;
         }

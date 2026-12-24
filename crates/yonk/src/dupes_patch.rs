@@ -20,9 +20,11 @@
 //! Hunks are applied the way Codex applies them: in order, each one searched
 //! from where the last one ended (or at the end of the file, when it is marked
 //! `*** End of File`), matched exactly, then ignoring trailing whitespace, then
-//! ignoring surrounding whitespace. A hunk that matches
-//! nothing makes the whole file unknown (`None`): the hook says nothing about
-//! a patch Codex itself would reject.
+//! ignoring surrounding whitespace, then also reading Unicode dashes, quotes
+//! and spaces as their ASCII forms. A hunk matched that last way keeps the
+//! file's own text for its context lines. A hunk that matches nothing makes the
+//! whole file unknown (`None`): the hook says nothing about a patch Codex
+//! itself would reject.
 
 /// One file a patch writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +53,8 @@ pub(crate) struct Hunk {
     pub old: Vec<String>,
     /// Context and added lines: what it puts there.
     pub new: Vec<String>,
+    /// Where each context line is in `old` and in `new`.
+    pub context: Vec<(usize, usize)>,
     /// `*** End of File` follows: `old` is the end of the file.
     pub eof: bool,
 }
@@ -135,11 +139,13 @@ pub(crate) fn parse(patch: &str) -> Option<Vec<PatchedFile>> {
                     Some('+') => h.new.push(l[1..].to_owned()),
                     Some('-') => h.old.push(l[1..].to_owned()),
                     Some(' ') => {
+                        h.context.push((h.old.len(), h.new.len()));
                         h.old.push(l[1..].to_owned());
                         h.new.push(l[1..].to_owned());
                     }
                     // Codex reads a blank line in a hunk as an empty context line.
                     None => {
+                        h.context.push((h.old.len(), h.new.len()));
                         h.old.push(String::new());
                         h.new.push(String::new());
                     }
@@ -197,16 +203,17 @@ fn body<'a, 'p>(lines: &'a [&'p str]) -> Option<&'a [&'p str]> {
 pub(crate) fn apply(text: &str, hunks: &[Hunk]) -> Option<String> {
     let lines: Vec<&str> = text.lines().collect();
     // Hunks match the original lines only, never what an earlier hunk added.
-    let mut edits: Vec<(usize, &Hunk)> = Vec::with_capacity(hunks.len());
+    // The flag marks a loose match, whose context lines keep the file's text.
+    let mut edits: Vec<(usize, &Hunk, bool)> = Vec::with_capacity(hunks.len());
     let mut at = 0;
     for h in hunks {
         if let Some(anchor) = &h.anchor {
-            at = find(&lines, std::slice::from_ref(anchor), at)? + 1;
+            at = find(&lines, std::slice::from_ref(anchor), at)?.0 + 1;
         }
         if h.old.is_empty() {
             // A hunk that only adds lines appends them (Codex does the same),
             // and the next hunk is still searched from here.
-            edits.push((lines.len(), h));
+            edits.push((lines.len(), h, false));
             continue;
         }
         let from = if h.eof {
@@ -214,17 +221,23 @@ pub(crate) fn apply(text: &str, hunks: &[Hunk]) -> Option<String> {
         } else {
             at
         };
-        let start = find(&lines, &h.old, from)?;
-        edits.push((start, h));
+        let (start, loose) = find(&lines, &h.old, from)?;
+        edits.push((start, h, loose));
         at = start + h.old.len();
     }
     // Stable: appended hunks go last, in patch order.
-    edits.sort_by_key(|&(start, _)| start);
+    edits.sort_by_key(|&(start, ..)| start);
     let mut out: Vec<&str> = Vec::with_capacity(lines.len());
     let mut done = 0;
-    for (start, h) in edits {
+    for (start, h, loose) in edits {
         out.extend(&lines[done..start]);
+        let base = out.len();
         out.extend(h.new.iter().map(String::as_str));
+        if loose {
+            for &(old, new) in &h.context {
+                out[base + new] = lines[start + old];
+            }
+        }
         done = start + h.old.len();
     }
     out.extend(&lines[done..]);
@@ -236,29 +249,48 @@ pub(crate) fn apply(text: &str, hunks: &[Hunk]) -> Option<String> {
 }
 
 /// Where `want` first occurs in `lines` at or after `from`: exact, then
-/// ignoring trailing whitespace, then ignoring surrounding whitespace.
-fn find(lines: &[&str], want: &[String], from: usize) -> Option<usize> {
+/// ignoring trailing whitespace, then ignoring surrounding whitespace, then
+/// also comparing characters by their `ascii` form. The flag is true for that
+/// last, loose match. A stricter match anywhere wins over an earlier looser one.
+fn find(lines: &[&str], want: &[String], from: usize) -> Option<(usize, bool)> {
     type LineEq = fn(&str, &str) -> bool;
-    let tries: [LineEq; 3] = [
-        |a, b| a == b,
-        |a, b| a.trim_end() == b.trim_end(),
-        |a, b| a.trim() == b.trim(),
+    let tries: [(LineEq, bool); 4] = [
+        (|a, b| a == b, false),
+        (|a, b| a.trim_end() == b.trim_end(), false),
+        (|a, b| a.trim() == b.trim(), false),
+        (
+            |a, b| a.trim().chars().map(ascii).eq(b.trim().chars().map(ascii)),
+            true,
+        ),
     ];
     if want.len() > lines.len() {
         return None;
     }
     let last = lines.len() - want.len();
-    for eq in tries {
+    for (eq, loose) in tries {
         if let Some(i) = (from..=last).find(|&i| {
             lines[i..i + want.len()]
                 .iter()
                 .zip(want)
                 .all(|(a, b)| eq(a, b))
         }) {
-            return Some(i);
+            return Some((i, loose));
         }
     }
     None
+}
+
+/// The ASCII character Codex reads `c` as when it locates a hunk (`normalise`
+/// in codex-rs/apply-patch/src/seek_sequence.rs). Exactly its table: a wider
+/// one would accept patches Codex rejects.
+fn ascii(c: char) -> char {
+    match c {
+        '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
+        '\u{2018}'..='\u{201B}' => '\'',
+        '\u{201C}'..='\u{201F}' => '"',
+        '\u{00A0}' | '\u{2002}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}' => ' ',
+        other => other,
+    }
 }
 
 #[cfg(test)]
@@ -443,6 +475,170 @@ mod tests {
                 Op::Add(_) => panic!("{what}: update"),
             });
             assert_eq!(got.as_deref(), *want, "{what}");
+        }
+    }
+
+    /// `old` after an update with the hunks in `body`.
+    fn updated(old: &str, body: &str) -> Option<String> {
+        let patch = format!("*** Begin Patch\n*** Update File: a.py\n{body}*** End Patch\n");
+        match &parse(&patch).expect("a patch")[0].op {
+            Op::Update(hunks) => apply(old, hunks),
+            Op::Add(_) => panic!("update"),
+        }
+    }
+
+    #[test]
+    fn each_unicode_dash_quote_and_space_matches_its_ascii_form() {
+        let table = [
+            (
+                '-',
+                "\u{2010}\u{2011}\u{2012}\u{2013}\u{2014}\u{2015}\u{2212}",
+            ),
+            ('\'', "\u{2018}\u{2019}\u{201A}\u{201B}"),
+            ('"', "\u{201C}\u{201D}\u{201E}\u{201F}"),
+            (
+                ' ',
+                "\u{00A0}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200A}\
+                 \u{202F}\u{205F}\u{3000}",
+            ),
+        ];
+        for (plain, forms) in table {
+            for c in forms.chars() {
+                for (file, patch) in [(c, plain), (plain, c)] {
+                    assert_eq!(
+                        updated(&format!("a{file}b\nz\n"), &format!("@@\n-a{patch}b\n+x\n")),
+                        Some("x\nz\n".to_owned()),
+                        "{file:?} in the file, {patch:?} in the patch"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn matches_unicode_loosely_and_last() {
+        let cases: &[(&str, &str, &str, Option<&str>)] = &[
+            // Accepted.
+            (
+                "a loose anchor",
+                "b\n# a \u{2014} z\nb\n",
+                "@@ # a - z\n-b\n+x\n",
+                Some("b\n# a \u{2014} z\nx\n"),
+            ),
+            (
+                "another indentation too",
+                "    a\u{2013}b\n",
+                "@@\n-a-b  \n+x\n",
+                Some("x\n"),
+            ),
+            (
+                "at the end of the file",
+                "a\u{2013}b\nz\na\u{2013}b\n",
+                "@@\n-a-b\n+x\n*** End of File\n",
+                Some("a\u{2013}b\nz\nx\n"),
+            ),
+            // Context keeps the file's text.
+            (
+                "context keeps its quotes",
+                "s = \u{201C}x\u{201D}\nb\n",
+                "@@\n s = \"x\"\n-b\n+y\n",
+                Some("s = \u{201C}x\u{201D}\ny\n"),
+            ),
+            (
+                "context after added and removed lines",
+                "p\nq\n\ns = \u{2018}x\u{2019}\nb\n",
+                "@@\n+n\n-p\n-q\n\n+m\n s = 'x'\n-b\n+y\n",
+                Some("n\n\nm\ns = \u{2018}x\u{2019}\ny\n"),
+            ),
+            (
+                "whitespace-only differences still take the patch's text",
+                "a  \nb\n",
+                "@@\n a\n-b\n+y\n",
+                Some("a\ny\n"),
+            ),
+            (
+                "loose context keeps the file's indentation too",
+                "  s = \u{201C}x\u{201D}\n    k\nb\n",
+                "@@\n s = \"x\"\n k\n-b\n+y\n",
+                Some("  s = \u{201C}x\u{201D}\n    k\ny\n"),
+            ),
+            (
+                "a loose hunk is searched from after the hunk before it",
+                "a\nx\u{2013}y\nb\nx\u{2013}y\n",
+                "@@\n-b\n+c\n@@\n-x-y\n+z\n",
+                Some("a\nx\u{2013}y\nc\nz\n"),
+            ),
+            // Near misses.
+            (
+                "a loose match only before the hunk before it",
+                "x\u{2013}y\nb\n",
+                "@@\n-b\n+c\n@@\n-x-y\n+z\n",
+                None,
+            ),
+            (
+                "em dash, two hyphens",
+                "a\u{2014}b\n",
+                "@@\n-a--b\n+x\n",
+                None,
+            ),
+            ("ellipsis", "a\u{2026}b\n", "@@\n-a...b\n+x\n", None),
+            ("prime", "a\u{2032}b\n", "@@\n-a'b\n+x\n", None),
+            ("guillemet", "a\u{00AB}b\n", "@@\n-a\"b\n+x\n", None),
+            ("soft hyphen", "a\u{00AD}b\n", "@@\n-a-b\n+x\n", None),
+            ("zero width space", "a\u{200B}b\n", "@@\n-a b\n+x\n", None),
+            ("em quad", "a\u{2001}b\n", "@@\n-a b\n+x\n", None),
+            (
+                "double quotes, single quotes",
+                "\u{201C}a\u{201D}\n",
+                "@@\n-'a'\n+x\n",
+                None,
+            ),
+            (
+                "one loose line, one absent",
+                "a\u{2013}b\nc\n",
+                "@@\n a-b\n-d\n+x\n",
+                None,
+            ),
+            (
+                "an anchor that is a near miss",
+                "a\u{2014}z\nb\n",
+                "@@ a--z\n-b\n+x\n",
+                None,
+            ),
+            // A stricter match wins over an earlier loose one.
+            (
+                "exact",
+                "a\u{2013}b\na-b\n",
+                "@@\n-a-b\n+x\n",
+                Some("a\u{2013}b\nx\n"),
+            ),
+            (
+                "exact, Unicode in the patch",
+                "a-b\na\u{2013}b\n",
+                "@@\n-a\u{2013}b\n+x\n",
+                Some("a-b\nx\n"),
+            ),
+            (
+                "but for trailing whitespace",
+                "a\u{2013}b\na-b  \n",
+                "@@\n-a-b\n+x\n",
+                Some("a\u{2013}b\nx\n"),
+            ),
+            (
+                "but for surrounding whitespace",
+                "a\u{2013}b\n  a-b\n",
+                "@@\n-a-b\n+x\n",
+                Some("a\u{2013}b\nx\n"),
+            ),
+            (
+                "exact anchor",
+                "a\u{2013}b\nz\na-b\nz\n",
+                "@@ a-b\n-z\n+x\n",
+                Some("a\u{2013}b\nz\na-b\nx\n"),
+            ),
+        ];
+        for (what, old, body, want) in cases {
+            assert_eq!(updated(old, body).as_deref(), *want, "{what}");
         }
     }
 

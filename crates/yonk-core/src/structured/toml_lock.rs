@@ -7,7 +7,9 @@
 //! first block (`version = 4`, uv's `[manifest]`) is the preamble; a
 //! trailing non-package table (poetry's `[metadata]`) is the postamble. The
 //! blocks merge as described in `structured::blocks`, with the array sub-merge
-//! on, so a crate that gained a different dependency on each side merges,
+//! on, so a crate that gained a different dependency on each side merges, as
+//! does a package that gained files on each side (uv's `wheels` and poetry's
+//! `files` merge by file name),
 //! and grouped by name, so a package (or the project itself) moved to a
 //! different version on each side is a conflict, not two packages.
 //!
@@ -1262,6 +1264,176 @@ mod tests {
             for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
                 let got = merge(flavor, &base, o, t);
                 assert_eq!(got, Structured::Clean(want.clone()), "{case}");
+            }
+        }
+    }
+
+    /// `p`'s `wheels` (uv) or `files` (poetry), as `(file, hash)`, and in uv
+    /// its dependencies. The uv lines are not in byte order.
+    fn files_p(flavor: Flavor, files: &[(&str, u8)], deps: &[&str]) -> String {
+        if flavor == Flavor::Poetry {
+            let items: String = files
+                .iter()
+                .map(|(n, h)| format!("    {{file = \"p-{n}.whl\", hash = \"sha256:{h}\"}},\n"))
+                .collect();
+            let p = poetry_pkg("p", "1.0", "");
+            let (head, _) = p.split_once("files = [").unwrap();
+            let p = format!("{head}files = [\n{items}]\n");
+            return poetry(&[poetry_pkg("a", "1.0", ""), p, poetry_pkg("z", "1.0", "")]);
+        }
+        let items: String = files
+            .iter()
+            .map(|(n, h)| {
+                let dir = b'z' - n.as_bytes()[0] + 10;
+                format!("    {{ url = \"https://f/{dir}/p-{n}.whl\", hash = \"sha256:{h}\" }},\n")
+            })
+            .collect();
+        let deps: Vec<_> = deps.iter().map(|n| (*n, "m1")).collect();
+        uv_p("dependencies", &deps).replace(
+            "]\n\n[[package]]\nname = \"z\"",
+            &format!("]\nwheels = [\n{items}]\n\n[[package]]\nname = \"z\""),
+        )
+    }
+
+    #[test]
+    fn file_arrays_merge_by_name() {
+        let (v, w, x, y, z) = (("v", 1), ("w", 1), ("x", 1), ("y", 1), ("z", 1));
+        // The uv lines really are out of byte order.
+        let lock = files_p(Flavor::Uv, &[v, w], &[]);
+        let urls: Vec<_> = lock.lines().filter(|l| l.contains("url")).collect();
+        assert!(urls.len() == 2 && urls[0] > urls[1], "{urls:?}");
+
+        for flavor in [Flavor::Uv, Flavor::Poetry] {
+            let p = |files: &[(&str, u8)]| files_p(flavor, files, &["b"]);
+            let mut cases = vec![
+                (
+                    "overlapping additions",
+                    [p(&[w]), p(&[w, x, y]), p(&[w, y, z])],
+                    p(&[w, x, y, z]),
+                ),
+                (
+                    "disjoint additions",
+                    [p(&[w]), p(&[v, w]), p(&[w, x])],
+                    p(&[v, w, x]),
+                ),
+                (
+                    "one removed, one added",
+                    [p(&[v, w]), p(&[w]), p(&[v, w, x])],
+                    p(&[w, x]),
+                ),
+                (
+                    "one rehashed, one added",
+                    [p(&[v, w]), p(&[("v", 2), w]), p(&[v, w, x])],
+                    p(&[("v", 2), w, x]),
+                ),
+            ];
+            if flavor == Flavor::Uv {
+                let d = |files: &[(&str, u8)], deps: &[&str]| files_p(flavor, files, deps);
+                cases.push((
+                    "wheels unchanged, dependencies on each side",
+                    [
+                        d(&[v, w], &["b"]),
+                        d(&[v, w], &["a", "b"]),
+                        d(&[v, w], &["b", "c"]),
+                    ],
+                    d(&[v, w], &["a", "b", "c"]),
+                ));
+                cases.push((
+                    "wheels changed on one side, dependencies on each side",
+                    [
+                        d(&[v, w], &["b"]),
+                        d(&[v, w, x], &["a", "b"]),
+                        d(&[v, w], &["b", "c"]),
+                    ],
+                    d(&[v, w, x], &["a", "b", "c"]),
+                ));
+                cases.push((
+                    "unsorted wheels, changed on one side only",
+                    [
+                        d(&[w, v], &["b"]),
+                        d(&[w, v, x], &["a", "b"]),
+                        d(&[w, v], &["b", "c"]),
+                    ],
+                    d(&[w, v, x], &["a", "b", "c"]),
+                ));
+            }
+            for (case, [base, ours, theirs], want) in cases {
+                for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+                    let got = merge(flavor, &base, o, t);
+                    assert_eq!(got, Structured::Clean(want.clone()), "{flavor:?}, {case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn file_arrays_conflict() {
+        let (v, w, x, y) = (("v", 1), ("w", 1), ("x", 1), ("y", 1));
+        let mut cases = Vec::new();
+        for flavor in [Flavor::Uv, Flavor::Poetry] {
+            let p = |files: &[(&str, u8)]| files_p(flavor, files, &["b"]);
+            cases.extend([
+                (
+                    "new file, two hashes",
+                    flavor,
+                    [p(&[v]), p(&[v, ("w", 2)]), p(&[v, ("w", 3)])],
+                ),
+                (
+                    "rehashed two ways",
+                    flavor,
+                    [p(&[v, w]), p(&[("v", 2), w]), p(&[("v", 3), w])],
+                ),
+                (
+                    "removed and rehashed",
+                    flavor,
+                    [p(&[v, w]), p(&[w]), p(&[("v", 2), w])],
+                ),
+                (
+                    "out of name order, changed on both sides",
+                    flavor,
+                    [p(&[w, v]), p(&[w, v, x]), p(&[w, v, y])],
+                ),
+                (
+                    "duplicate file, changed on both sides",
+                    flavor,
+                    [p(&[v, v]), p(&[v, v, x]), p(&[v, v, y])],
+                ),
+                (
+                    "each side removes one of the only two",
+                    flavor,
+                    [p(&[v, w]), p(&[v]), p(&[w])],
+                ),
+            ]);
+        }
+        // An extra, not the package's files.
+        let extra = |marker: &str| {
+            let head = "\n[package.optional-dependencies]\nwheels";
+            uv_p(head, &[("a", marker), ("z", "m1")])
+        };
+        cases.push((
+            "extra named wheels",
+            Flavor::Uv,
+            [extra("m1"), extra("m2"), extra("m3")],
+        ));
+        // A poetry dependency named `files`: only the package's own array
+        // may merge by name.
+        let dep = |files: &[&str]| {
+            let items: String = files
+                .iter()
+                .map(|f| format!("    {{file = \"{f}\"}},\n"))
+                .collect();
+            poetry_p(&format!("files = [\n{items}]\n"))
+        };
+        cases.push((
+            "dependency named files",
+            Flavor::Poetry,
+            [dep(&["v"]), dep(&["v", "w"]), dep(&["v", "w", "x"])],
+        ));
+        for (case, flavor, [base, ours, theirs]) in &cases {
+            for (o, t) in [(ours, theirs), (theirs, ours)] {
+                let got = merge(*flavor, base, o, t);
+                let key = Some("package.p");
+                assert_eq!(got.clash_key(), key, "{flavor:?}, {case}: {got:?}");
             }
         }
     }

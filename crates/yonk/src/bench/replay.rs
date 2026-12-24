@@ -537,9 +537,13 @@ impl Drop for Scratch {
 }
 
 /// The default [`ByteGate`] budget: 32 MiB of source text. The semantic
-/// checks keep every version of every changed file and its syntax trees
-/// until they end, measured at 50 to 60 times the source text, so this is up
-/// to about 2 GB of live memory. The process can hold more: glibc keeps
+/// checks keep every version of every changed file until they end, and its
+/// syntax trees, measured at 50 to 60 times the source text, for up to 8 MiB
+/// of source text per merge (`TREE_BUDGET_BYTES` in `yonk_core::checks`); the
+/// trees of the rest are parsed again when needed, one file at a time. So a
+/// single wide merge stays near half a gigabyte of live memory, but many
+/// smaller ones that fill the budget together keep all their trees, up to
+/// about 2 GB. The process can hold more: glibc keeps
 /// freed trees in per-thread arenas (`MALLOC_ARENA_MAX=1` avoids that).
 pub const DEFAULT_BUDGET: u64 = 32 << 20;
 

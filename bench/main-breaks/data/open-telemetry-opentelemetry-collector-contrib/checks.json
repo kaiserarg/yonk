@@ -1,0 +1,362 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "open-telemetry/opentelemetry-collector-contrib",
+ "yonk": "a9f541fac005ec13c4e8b835b82f7ba577b3d161",
+ "breaks": [
+  {
+   "candidate": "f233b5d7c869faf0b89b6af334e28b04fd9a47f5",
+   "merge": "fe00549135c7b33c0671b256da4459183276ae1e",
+   "pr": 45768,
+   "kind": "squash",
+   "base": "2926e08806cecefdc62f6f5372a3672e1c9015a4",
+   "head": "8cd09553b8039711badb5d643f521b3033b27614",
+   "merge_base": "e6fdadcdefc9f28e38d7a3d017a9746b1bd578c8",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 924,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "e251e86a6e2a8a003ec2a1680255c052b26dfe91",
+   "merge": "684357440cc2c7538ac87531fdb50dc33131920b",
+   "pr": 41385,
+   "kind": "squash",
+   "base": "24196939805c4fa2e31a88018e366c6ea8f2c0fb",
+   "head": "9cb7fde071c8a482fa8d89a1776d8b2c1d9c35a2",
+   "merge_base": "6b107a17d06e69559b92f11875b46357f2ad4ef4",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 1211,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "488a12f31790920f8d8974dbbbff98a103450b02",
+   "merge": "d69fe50d272b0e053d65179faef08524863e3f71",
+   "pr": 48699,
+   "kind": "squash",
+   "base": "24e1b6e3d4290db4dd68d91b8a43d27357f094a2",
+   "head": "1c8fec8aa18edd948545e58635db064f8b59896b",
+   "merge_base": "2193319c2734f31c0a73a9ae497f828f14352617",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 3141,
+   "findings": [
+    {
+     "path": "processor/tailsamplingprocessor/processor.go",
+     "kind": "both-edited",
+     "symbol": "tailSamplingSpanProcessor.processTrace",
+     "side": null,
+     "message": "both sides edited `tailSamplingSpanProcessor.processTrace`; the combined change was never seen by either side, review it",
+     "line": 579
+    },
+    {
+     "path": "processor/tailsamplingprocessor/processor.go",
+     "kind": "both-edited",
+     "symbol": "tailSamplingSpanProcessor.samplingPolicyOnTick",
+     "side": null,
+     "message": "both sides edited `tailSamplingSpanProcessor.samplingPolicyOnTick`; the combined change was never seen by either side, review it",
+     "line": 542
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "1bee9343debacd7c08d96ea03534ae6b5b780c6c",
+   "merge": "fe3a2b91d6ced1e5b4d6bbea5f9334206bbcba82",
+   "pr": 39262,
+   "kind": "squash",
+   "base": "d9dd32d7dc16831a5868b9b756be86e2d3c4a73f",
+   "head": "3d79c0ee966d040b374b494740bcffac42cae744",
+   "merge_base": "2d917096642cfe5980dae205b5ed3fa812ddc3ab",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 19,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "d25e2ed872d46cd5821502e688195f88fe2cf6aa",
+   "merge": "8888fbfad0cc0b6496b56670669855a105dfb7f2",
+   "pr": 41617,
+   "kind": "squash",
+   "base": "5874a09d16f066789d015f9a38e6512c386549c7",
+   "head": "7d4c1178c033f93cc0fb405f32bb64a321f4f5df",
+   "merge_base": "47a25b3fc387e1ca8845a2760a4ad26174ea9ca0",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 2,
+   "files": 2451,
+   "findings": [
+    {
+     "path": "processor/tailsamplingprocessor/processor.go",
+     "kind": "both-edited",
+     "symbol": "tailSamplingSpanProcessor.processTraces",
+     "side": null,
+     "message": "both sides edited `tailSamplingSpanProcessor.processTraces`; the combined change was never seen by either side, review it",
+     "line": 534
+    },
+    {
+     "path": "processor/tailsamplingprocessor/processor_test.go",
+     "kind": "broken-reference",
+     "symbol": "MeterProvider",
+     "side": "ours",
+     "message": "`MeterProvider` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+     "line": 403
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "dbb4bd456583047ce754156ba3ee277e956c5544",
+   "merge": "e03d5214d44ff17ff5200aa724965ca2a1033e91",
+   "pr": 50093,
+   "kind": "squash",
+   "base": "489a35a76d8825bf018892f6be11856cf7925d6a",
+   "head": "496d2016f7daf702a00b11f9c3de1e28bc829c33",
+   "merge_base": "b35553ccd14337dcfa6e7a11755f2f552cbdf612",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 138,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "2ea82d958cf06b196e80d5513f4a17adb1a36ee2",
+   "merge": "6a0b9159b7f0e952903bd5cb9c427b2b4a56ef07",
+   "pr": 42509,
+   "kind": "squash",
+   "base": "478e34bc96a71ebb2371474bad4130b94876422f",
+   "head": "1db34ab15d4accf256b6f9d6db1418d845a6ec7c",
+   "merge_base": "a14d2936970c351eda2dc4eccf7dc8911a400e88",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 225,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "07a9611f4b814f5f267d33f76f71758f559c1365",
+   "merge": "0087046281afca6f7607703841fd8cecbc778dae",
+   "pr": 40457,
+   "kind": "squash",
+   "base": "7a9a39050ab00a3cd9939fc279ca55a877fbee2d",
+   "head": "10055d2c30b1d139310658a68fc7e15d1c5075b3",
+   "merge_base": "84aea483a132b68e2f843b4ff85ef6aae7a89fd8",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 794,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "62fa02ae00529049c623b90d807c818b9b5acc59",
+   "merge": "6f8b3ce4a888baeacd01b7cbc1202bb4ea4249e2",
+   "pr": 37508,
+   "kind": "squash",
+   "base": "7e61de5d13841ce70ae347e8914d9f3bf5e3e296",
+   "head": "c5e236c781c94d8da35c44a2f9c99ffbfc5e7a2b",
+   "merge_base": "941e6aa4aba717029b4b76fc783e543a3d99a013",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 246,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "765ed69d45e1220dfedb7ebdad8df5d09c9e73a5",
+   "merge": "20a49b7d9a3771ddce731f375d5f6d60690cb722",
+   "pr": 38072,
+   "kind": "squash",
+   "base": "620cb89f3f81c3dc4e457d0d14ab8f6a6a06189f",
+   "head": "dffc17a15ed4c5aa9e5078751c25f351249ccae9",
+   "merge_base": "83894d68d7b7dee0242a083cf93e88b758ca5ca1",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 753,
+   "findings": [],
+   "conflicts": []
+  }
+ ],
+ "sample": [
+  {
+   "merge": "59f4abc07be48cb40a33265af811acbd0721b3ab",
+   "status": "ok",
+   "exit": 0,
+   "files": 56,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "1450817c66b2f01fc4103598ab2473b135e73912",
+   "status": "ok",
+   "exit": 0,
+   "files": 10,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "13ba396daeab84152542086a9af9fbafd9a025b8",
+   "status": "ok",
+   "exit": 0,
+   "files": 39,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "e3474d7103f8ce90b5c0edb6cda19330bc14a95c",
+   "status": "ok",
+   "exit": 0,
+   "files": 822,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "c967e0ce6c99aa2d69be6c5058f52776b0dc7e43",
+   "status": "ok",
+   "exit": 0,
+   "files": 12,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4c43203859a89af73021f5777f82f496f35b1159",
+   "status": "ok",
+   "exit": 0,
+   "files": 13,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4e7f0eff8012ff217d9a389ae5060268521e034c",
+   "status": "ok",
+   "exit": 0,
+   "files": 68,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "eb7bd76bc09bb0b984980570d34216ad6fbbd47d",
+   "status": "ok",
+   "exit": 0,
+   "files": 50,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "25fcc7b31ba6cd377fedfffc5c5392c243958119",
+   "status": "ok",
+   "exit": 0,
+   "files": 1622,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "cd4a481872e931058f4e0ab3bbc254c0caafd3fa",
+   "status": "ok",
+   "exit": 0,
+   "files": 470,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "607eaba68c1d2ac19fb413e50b49ef65bdba0096",
+   "status": "ok",
+   "exit": 0,
+   "files": 43,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "685f2b384d1aff1f6866766f898787bf5377fb3a",
+   "status": "ok",
+   "exit": 0,
+   "files": 92,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "efe69ffc48ef6185db94c3c9384a12e8f437e5f1",
+   "status": "ok",
+   "exit": 0,
+   "files": 64,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "9201554228085d33c1bb40b314e0d6a17eed8cc1",
+   "status": "ok",
+   "exit": 0,
+   "files": 770,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "cbb74993e4e0f5447850d9b739f5420d24158c93",
+   "status": "ok",
+   "exit": 0,
+   "files": 46,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "f8cfe87913a578b930b6711e3d2981d91de167e5",
+   "status": "ok",
+   "exit": 0,
+   "files": 497,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "cc3bf7d0ab0731a20b0b4b9c1ce7b0a2bb8b4936",
+   "status": "ok",
+   "exit": 0,
+   "files": 123,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "243501fa1b101c4cc6b2f175ec601023441e96d7",
+   "status": "ok",
+   "exit": 0,
+   "files": 94,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "ab8022a4ba6bfa32e4ed0681c15b86dd5a86e3ad",
+   "status": "ok",
+   "exit": 2,
+   "files": 685,
+   "findings": [
+    {
+     "path": "pkg/translator/faro/faro_to_logs.go",
+     "kind": "broken-reference",
+     "symbol": "Errorf",
+     "side": "ours",
+     "message": "`Errorf` was renamed or deleted by ours, but theirs added 2 uses of it that the merge kept",
+     "line": 158
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "ecc8f1ec1e1a1003f052340e498f31fd1530012e",
+   "status": "ok",
+   "exit": 0,
+   "files": 650,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

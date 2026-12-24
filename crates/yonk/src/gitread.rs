@@ -63,12 +63,38 @@ pub enum Renames {
 /// symlinks, no submodules. A file that became a submodule reads as deleted,
 /// and a submodule that became a file as added.
 pub fn diff_raw(repo: &Path, from: &str, to: &str, renames: Renames) -> Result<Vec<RawEntry>> {
+    parse_raw(&raw_diff(repo, from, to, renames, &[])?)
+}
+
+/// As [`diff_raw`], but a submodule is an entry like a file, with its commit
+/// as the id: never read that id as a blob. Submodules that `.gitmodules` or
+/// the config tells `git diff` to ignore are listed too, as `git merge`
+/// merges them all the same.
+pub fn diff_raw_with_submodules(
+    repo: &Path,
+    from: &str,
+    to: &str,
+    renames: Renames,
+) -> Result<Vec<RawEntry>> {
+    let all = ["--ignore-submodules=none"];
+    parse(&raw_diff(repo, from, to, renames, &all)?, true)
+}
+
+/// The output of `git diff --raw -z <options>` between two commits.
+fn raw_diff(
+    repo: &Path,
+    from: &str,
+    to: &str,
+    renames: Renames,
+    options: &[&str],
+) -> Result<String> {
     let renames: &[&str] = match renames {
         Renames::Off => &["--no-renames"],
         Renames::Detect => &["--find-renames", "-l7000"],
     };
     let mut args = vec!["diff", "--raw", "-z"];
     args.extend_from_slice(renames);
+    args.extend_from_slice(options);
     args.extend_from_slice(&[
         "--no-abbrev",
         "--no-ext-diff",
@@ -77,13 +103,17 @@ pub fn diff_raw(repo: &Path, from: &str, to: &str, renames: Renames) -> Result<V
         to,
         "--",
     ]);
-    let out = git(repo, &args)?;
-    parse_raw(&out)
+    git(repo, &args)
 }
 
 /// Parse `git diff --raw -z` output. A rename (`R<score>`) or copy carries
 /// two paths, source first. Output cut inside a record is an error.
 pub fn parse_raw(out: &str) -> Result<Vec<RawEntry>> {
+    parse(out, false)
+}
+
+/// [`parse_raw`], with submodules as entries of their own if `submodules`.
+fn parse(out: &str, submodules: bool) -> Result<Vec<RawEntry>> {
     if !out.is_empty() && !out.ends_with('\0') {
         bail!("truncated `git diff --raw` output");
     }
@@ -111,13 +141,15 @@ pub fn parse_raw(out: &str) -> Result<Vec<RawEntry>> {
         };
         // Skip a submodule, but not a file that became one or was one.
         let no_file = |mode: &str| mode == "160000" || mode == "000000";
-        if (old_mode == "160000" && no_file(new_mode))
-            || (new_mode == "160000" && no_file(old_mode))
+        if !submodules
+            && ((old_mode == "160000" && no_file(new_mode))
+                || (new_mode == "160000" && no_file(old_mode)))
         {
             continue;
         }
         let blob = |mode: &str, id: &str| -> Option<String> {
-            let file = mode.starts_with("100") || mode == "120000";
+            let file =
+                mode.starts_with("100") || mode == "120000" || (submodules && mode == "160000");
             (file && id.bytes().any(|b| b != b'0')).then(|| id.to_string())
         };
         entries.push(RawEntry {
@@ -290,6 +322,34 @@ mod tests {
             ("added.ts", None)
         );
         assert!(parse_raw(&format!(":100644 100644 {a} {b} R100\0old.ts\0")).is_err());
+    }
+
+    #[test]
+    fn keeps_submodules_when_asked() {
+        let z = "0".repeat(40);
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        let (old, new) = (Some(a.as_str()), Some(b.as_str()));
+        for (meta, paths, from, want) in [
+            (format!("000000 160000 {z} {b} A"), "s", None, (None, new)),
+            (format!("160000 000000 {a} {z} D"), "s", None, (old, None)),
+            (format!("160000 160000 {a} {b} M"), "s", None, (old, new)),
+            (
+                format!("160000 160000 {a} {a} R100"),
+                "r\0s",
+                Some("r"),
+                (old, old),
+            ),
+            (format!("100644 160000 {a} {b} T"), "s", None, (old, new)),
+            (format!("160000 120000 {a} {b} T"), "s", None, (old, new)),
+        ] {
+            let raw = format!(":{meta}\0{paths}\0");
+            let entries = parse(&raw, true).unwrap();
+            let [e] = &entries[..] else {
+                panic!("{meta}: {} entries", entries.len());
+            };
+            assert_eq!((e.path.as_str(), e.from.as_deref()), ("s", from), "{meta}");
+            assert_eq!((e.old.as_deref(), e.new.as_deref()), want, "{meta}");
+        }
     }
 
     /// A throwaway repo: base has `a.txt`; the second commit renames it to

@@ -8,6 +8,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
+use yonk_core::line::{merge_lines, ConflictStyle, Labels};
 use yonk_core::merge::merge_files_report;
 use yonk_core::structured::json::{merge_config, merge_lock};
 use yonk_core::structured::Structured;
@@ -296,4 +297,220 @@ fn config_and_lock_rules_are_unchanged() {
     // Lockfile arrays stay atomic.
     let theirs = doc(&edited(ten(), [9], 1));
     assert!(merge_lock(&base, &ours, &theirs).is_conflict());
+}
+
+/// A `package.json` from its members, each already printed at depth one.
+fn package(members: &[&str]) -> String {
+    format!("{{\n  {}\n}}\n", members.join(",\n  "))
+}
+
+/// The member `key`: an array of one-line-per-field objects.
+fn array(key: &str, list: &[Item]) -> String {
+    let list: Vec<String> = list
+        .iter()
+        .map(|[command, when, group]| {
+            format!("    {{\n      \"command\": \"{command}\",\n      \"when\": \"{when}\",\n      \"group\": \"{group}\"\n    }}")
+        })
+        .collect();
+    format!("\"{key}\": [\n{}\n  ]", list.join(",\n"))
+}
+
+/// `text` with every conflict replaced by its ours (or theirs) side.
+fn resolve(text: &str, take_ours: bool) -> String {
+    let mut out = String::new();
+    // Whether the current line is in ours', theirs' or no conflict section.
+    let mut section = None;
+    for line in text.split_inclusive('\n') {
+        match line {
+            "<<<<<<< ours\n" => section = Some(true),
+            "=======\n" => section = Some(false),
+            ">>>>>>> theirs\n" => section = None,
+            _ if section.unwrap_or(take_ours) == take_ours => out.push_str(line),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Git merges the case clean; Yonk marks `conflicts` arrays, and taking ours
+/// or theirs in all of them gives `want_ours` or `want_theirs`. Also with the
+/// sides swapped. Returns the unswapped text.
+fn check_marked(
+    [base, ours, theirs]: [&str; 3],
+    [want_ours, want_theirs]: [&str; 2],
+    conflicts: usize,
+) -> String {
+    let mut texts = Vec::new();
+    for (o, t, wo, wt) in [
+        (ours, theirs, want_ours, want_theirs),
+        (theirs, ours, want_theirs, want_ours),
+    ] {
+        assert!(git(base, o, t).is_some(), "git is clean");
+        let got = yonk(base, o, t);
+        assert!(is_conflict(&got));
+        assert_eq!(got.conflicts(), conflicts);
+        let text = got.text();
+        assert!(!text.contains('\0'));
+        assert_eq!(text.matches("<<<<<<< ours\n").count(), conflicts, "{text}");
+        for (take_ours, want) in [(true, wo), (false, wt)] {
+            let resolved = resolve(text, take_ours);
+            assert_eq!(resolved, want);
+            serde_json::from_str::<Value>(&resolved).expect("valid JSON");
+        }
+        texts.push(text.to_owned());
+    }
+    texts.swap_remove(0)
+}
+
+/// Yonk marks the whole file, though git merges it clean.
+fn check_whole_file(base: &str, ours: &str, theirs: &str) {
+    for (o, t) in [(ours, theirs), (theirs, ours)] {
+        assert!(git(base, o, t).is_some(), "git is clean");
+        assert_eq!(
+            yonk(base, o, t),
+            MergeOutcome::Conflict {
+                merged: format!("<<<<<<< ours\n{o}=======\n{t}>>>>>>> theirs\n"),
+                conflicts: 1,
+            }
+        );
+    }
+}
+
+#[test]
+fn only_the_refused_array_is_marked() {
+    let with_new_dep =
+        |text: String| text.replace("\"^1.0.0\"\n", "\"^1.0.0\",\n    \"b\": \"^2.0.0\"\n");
+    let (o, t) = (edited(ten(), [5], 0), edited(ten(), [5], 2));
+    let text = check_marked(
+        [&doc(&ten()), &doc(&o), &with_new_dep(doc(&t))],
+        [&with_new_dep(doc(&o)), &with_new_dep(doc(&t))],
+        1,
+    );
+    let start = text.find("<<<<<<<").unwrap();
+    let end = text.find(">>>>>>> theirs\n").unwrap();
+    assert!(text[..start].contains("\"name\""), "{text}");
+    // The key line and the closing bracket are inside.
+    assert!(text[start..].starts_with("<<<<<<< ours\n      \"view/title\": [\n"));
+    assert!(text[..end].ends_with("      ]\n"));
+    assert!(text[end..].contains("\"b\": \"^2.0.0\""), "{text}");
+}
+
+#[test]
+fn each_refused_array_gets_its_own_markers() {
+    let file =
+        |a: &[Item], b: &[Item]| package(&[&array("a", a), "\"name\": \"x\"", &array("b", b)]);
+    let (o, t) = (edited(ten(), [5], 0), edited(ten(), [5], 2));
+    let (ours, theirs) = (file(&o, &o), file(&t, &t));
+    let text = check_marked([&file(&ten(), &ten()), &ours, &theirs], [&ours, &theirs], 2);
+    assert!(text.contains(">>>>>>> theirs\n  \"name\": \"x\",\n<<<<<<< ours\n"));
+}
+
+#[test]
+fn an_array_that_merges_is_not_marked() {
+    let file = |a: &[Item], b: &[Item]| package(&[&array("a", a), &array("b", b)]);
+    let (o, t) = (edited(ten(), [5], 0), edited(ten(), [5], 2));
+    let both = edited(ten(), [2, 9], 1);
+    check_marked(
+        [
+            &file(&ten(), &ten()),
+            &file(&o, &edited(ten(), [2], 1)),
+            &file(&t, &edited(ten(), [9], 1)),
+        ],
+        [&file(&o, &both), &file(&t, &both)],
+        1,
+    );
+}
+
+#[test]
+fn the_comma_after_a_marked_array_is_right_on_both_sides() {
+    let (o, t) = (edited(ten(), [5], 0), edited(ten(), [5], 2));
+    let (b, o, t) = (array("a", &ten()), array("a", &o), array("a", &t));
+    let (name, z) = ("\"name\": \"x\"", "\"z\": 1");
+    // Last member, middle member.
+    for shape in [vec![name, ""], vec![name, "", z]] {
+        let file = |a: &str| {
+            let members: Vec<&str> = shape
+                .iter()
+                .map(|m| if m.is_empty() { a } else { m })
+                .collect();
+            package(&members)
+        };
+        check_marked([&file(&b), &file(&o), &file(&t)], [&file(&o), &file(&t)], 1);
+    }
+    // Theirs adds a key after the last member: ours' side gets its comma.
+    check_marked(
+        [
+            &package(&[name, &b]),
+            &package(&[name, &o]),
+            &package(&[name, &t, z]),
+        ],
+        [&package(&[name, &o, z]), &package(&[name, &t, z])],
+        1,
+    );
+}
+
+#[test]
+fn marked_arrays_follow_the_conflict_style_and_marker_size() {
+    let (o, t) = (edited(ten(), [5], 0), edited(ten(), [5], 2));
+    let file = |a: &str| package(&["\"name\": \"x\"", a]);
+    let (b, o, t) = (array("a", &ten()), array("a", &o), array("a", &t));
+    let mut opts = MergeOptions::default();
+    opts.line.style = ConflictStyle::Diff3;
+    opts.line.marker_size = 9;
+    let got = merge_files_report(
+        Path::new("package.json"),
+        &file(&b),
+        &file(&o),
+        &file(&t),
+        &opts,
+    )
+    .unwrap()
+    .outcome;
+    let want = format!(
+        "{{\n  \"name\": \"x\",\n<<<<<<<<< ours\n  {o}\n||||||||| base\n  {b}\n=========\n  {t}\n>>>>>>>>> theirs\n}}\n"
+    );
+    assert_eq!(got.text(), want);
+}
+
+#[test]
+fn any_other_clash_marks_the_whole_file() {
+    let (o, t) = (edited(ten(), [5], 0), edited(ten(), [5], 2));
+    let (b, o, t) = (array("a", &ten()), array("a", &o), array("a", &t));
+    let name = "\"name\": \"x\"";
+    // One key added on both sides, far apart, with two values.
+    check_whole_file(
+        &package(&[name, &b, "\"z\": 1"]),
+        &package(&["\"debug\": 1", name, &o, "\"z\": 1"]),
+        &package(&[name, &t, "\"z\": 1", "\"debug\": 2"]),
+    );
+    // Each side bumps another part of one version.
+    let parts = |major: u8, minor: u8, a: &str| {
+        let (major, minor) = (
+            format!("\"versionMajor\": {major}"),
+            format!("\"versionMinor\": {minor}"),
+        );
+        package(&[&major, name, "\"private\": true", &minor, a])
+    };
+    check_whole_file(&parts(1, 1, &b), &parts(2, 1, &o), &parts(1, 2, &t));
+    // A NUL the parser lets through after a backslash, which would pass for a
+    // placeholder. (Git calls such a file binary.)
+    let nul = "\"n\": \"\\\0\"";
+    let file = |a: &str| package(&[nul, a]);
+    let got = yonk(&file(&b), &file(&o), &file(&t));
+    let (o, t) = (file(&o), file(&t));
+    let whole = format!("<<<<<<< ours\n{o}=======\n{t}>>>>>>> theirs\n");
+    assert_eq!((got.text(), got.conflicts()), (whole.as_str(), 1));
+}
+
+#[test]
+fn a_line_conflict_in_the_array_keeps_gits_markers() {
+    let add = |name: &str| {
+        let mut list = ten();
+        list.push(item(name));
+        doc(&list)
+    };
+    let (base, ours, theirs) = (doc(&ten()), add("ours"), add("theirs"));
+    let lines = merge_lines(&base, &ours, &theirs, &Labels::default());
+    assert!(!lines.is_clean());
+    assert_eq!(yonk(&base, &ours, &theirs).text(), lines.text);
 }

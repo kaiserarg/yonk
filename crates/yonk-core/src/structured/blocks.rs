@@ -12,7 +12,8 @@
 //! same key with different text on the two sides is a
 //! [`super::Structured::Conflict`], unless the format allows a sub-merge and the two
 //! sides only changed the membership of one-item-per-line arrays (a crate
-//! that gained a dependency on each side; see [`merge_segments`]). The
+//! that gained a dependency on each side; see [`merge_segments`]). The files of
+//! a package (uv's `wheels`, poetry's `files`) merge by file name. The
 //! preamble and postamble merge the same way, without the sub-merge. Blocks
 //! are written in the format's order; every input must already be in that
 //! order, or the merge is [`super::Structured::Unsupported`].
@@ -299,15 +300,23 @@ fn yaml_key(line: &str, n: usize) -> bool {
 /// marker = "b" }` on the other is a conflict, not both, and so is a name
 /// that one side removed and the other changed). `None` when any of this
 /// does not hold.
+///
+/// A package's own `wheels = [` or `files = [` array is keyed and ordered by
+/// file name instead (see [`merge_files`]), when every item names a file.
+/// Under a `[package.*]` subtable those are the names of an extra or a
+/// dependency, and the rule above applies.
 pub(super) fn merge_segments(b: &str, o: &str, t: &str) -> Option<String> {
     let (sb, so, st) = (segments(b), segments(o), segments(t));
     if sb.len() != so.len() || so.len() != st.len() {
         return None;
     }
     let mut out = String::with_capacity(o.len() + t.len() / 4);
+    // Before the block's first `[package.*]` subtable.
+    let mut top = true;
     for ((xb, xo), xt) in sb.iter().zip(&so).zip(&st) {
         match (xb, xo, xt) {
             (Seg::Line(lb), Seg::Line(lo), Seg::Line(lt)) if lb == lo && lo == lt => {
+                top &= !lo.starts_with("[package.");
                 out.push_str(lo)
             }
             (
@@ -328,7 +337,18 @@ pub(super) fn merge_segments(b: &str, o: &str, t: &str) -> Option<String> {
                 },
             ) if hb == ho && ho == ht && cb == co && co == ct => {
                 out.push_str(ho);
-                for item in merge_items(ib, io, it, !co.is_empty())? {
+                let files = top
+                    && matches!(ho.trim_end(), "wheels = [" | "files = [")
+                    && [ib, io, it]
+                        .into_iter()
+                        .flatten()
+                        .all(|i| file_name(ho, i).is_some());
+                let items = if files {
+                    merge_files(ho, ib, io, it)?
+                } else {
+                    merge_items(ib, io, it, !co.is_empty())?
+                };
+                for item in items {
                     out.push_str(item);
                 }
                 out.push_str(co);
@@ -392,6 +412,104 @@ fn merge_items<'a>(
         }
     }
     Some(merged)
+}
+
+/// 3-way merge of a package's files, keyed by [`file_name`]. An array that
+/// only one side changed is copied as it is. Otherwise all three must be in
+/// strict file name order, and a file that both sides changed (a different
+/// hash or URL, or removed on one side) must be changed the same way.
+fn merge_files<'a>(
+    head: &str,
+    b: &[&'a str],
+    o: &[&'a str],
+    t: &[&'a str],
+) -> Option<Vec<&'a str>> {
+    if o == t || t == b {
+        return Some(o.to_vec());
+    }
+    if o == b {
+        return Some(t.to_vec());
+    }
+    // Each file's whole line in base, ours and theirs.
+    let mut files: BTreeMap<Cow<'a, str>, [Option<&'a str>; 3]> = BTreeMap::new();
+    for (side, items) in [b, o, t].into_iter().enumerate() {
+        let mut last: Option<Cow<'a, str>> = None;
+        for &item in items {
+            let name = file_name(head, item)?;
+            if !item.ends_with('\n')
+                || !item.trim_end().ends_with(',')
+                || last.as_ref().is_some_and(|l| *l >= name)
+            {
+                return None;
+            }
+            files.entry(name.clone()).or_default()[side] = Some(item);
+            last = Some(name);
+        }
+    }
+    let mut merged = Vec::with_capacity(files.len());
+    for [b, o, t] in files.into_values() {
+        merged.extend(if o == t || t == b {
+            o
+        } else if o == b {
+            t
+        } else {
+            return None;
+        });
+    }
+    if merged.is_empty() && !b.is_empty() && !o.is_empty() && !t.is_empty() {
+        return None;
+    }
+    Some(merged)
+}
+
+/// The file an item of a `wheels = [` (uv) or `files = [` (poetry) array is
+/// about. `None` if the item is not one inline table in the form those tools
+/// write.
+fn file_name<'a>(head: &str, item: &'a str) -> Option<Cow<'a, str>> {
+    let item = item.trim();
+    // Two tables on one line: the first one's name does not cover the second.
+    if item
+        .split("},")
+        .skip(1)
+        .any(|rest| rest.trim_start().starts_with('{'))
+    {
+        return None;
+    }
+    let (rest, url) = match head.trim_end() {
+        "files = [" => (
+            item.strip_prefix("{file = \"")
+                .or_else(|| item.strip_prefix("{ file = \""))?,
+            false,
+        ),
+        "wheels = [" => match item.strip_prefix("{ filename = \"") {
+            Some(rest) => (rest, false),
+            None => (
+                item.strip_prefix("{ url = \"")
+                    .or_else(|| item.strip_prefix("{ path = \""))?,
+                true,
+            ),
+        },
+        _ => return None,
+    };
+    let (value, _) = rest.split_once('"')?;
+    if value.contains('\\') {
+        return None;
+    }
+    let mut name = Cow::Borrowed(value);
+    if url {
+        let path = value.split(['?', '#']).next()?;
+        let last = path.rsplit('/').next()?;
+        name = Cow::Borrowed(last);
+        // PyTorch's index escapes the `+` of a local version.
+        if last.contains('%') {
+            let plain = last.replace("%2B", "+").replace("%2b", "+");
+            if plain.contains('%') {
+                return None;
+            }
+            name = Cow::Owned(plain);
+        }
+    }
+    (!name.is_empty()).then_some(name)
 }
 
 /// The dependency name an array item is about: `name = "x"` in an inline
@@ -545,15 +663,6 @@ mod tests {
                 "one drops both items, the other drops one",
                 [cargo(&["a 1", "a 2"]), cargo(&[]), cargo(&["a 1"])],
             ),
-            (
-                // Items with no dependency name are one group.
-                "wheels, one side adds more than the other",
-                [
-                    wheels(&["a"]),
-                    wheels(&["a", "b"]),
-                    wheels(&["a", "b", "c"]),
-                ],
-            ),
         ];
         for (case, [b, o, t]) in &cases {
             assert_eq!(merge_segments(b, o, t), None, "{case}");
@@ -578,6 +687,15 @@ mod tests {
                 "the same change, and one more",
                 [cargo(&["a 1"]), cargo(&["a 2"]), cargo(&["a 2", "c 1"])],
                 cargo(&["a 2", "c 1"]),
+            ),
+            (
+                "wheels, one side adds more than the other",
+                [
+                    wheels(&["a"]),
+                    wheels(&["a", "b"]),
+                    wheels(&["a", "b", "c"]),
+                ],
+                wheels(&["a", "b", "c"]),
             ),
         ] {
             assert_eq!(merge_segments(&b, &o, &t).as_ref(), Some(&want), "{case}");
@@ -686,6 +804,55 @@ mod tests {
             "  dependenciesMeta:\n    a:\n      optional: true\n    b:\n      optional: true\n",
         );
         assert_eq!(merge_segments(&b, &o, &t), None);
+    }
+
+    #[test]
+    fn file_names() {
+        const W: &str = "wheels = [\n";
+        const F: &str = "files = [\n";
+        for (head, item, want) in [
+            (
+                W,
+                "    { url = \"https://f/9a/0b/a-1.whl\", hash = \"sha256:0\" },\n",
+                Some("a-1.whl"),
+            ),
+            (
+                W,
+                "{ url = \"https://f/a.whl\", zstd = { hash = \"h\" }, size = 1 },",
+                Some("a.whl"),
+            ),
+            (
+                W,
+                "{ url = \"https://f/a.whl#sha256=x/y\" },",
+                Some("a.whl"),
+            ),
+            (W, "{ url = \"https://f/a.whl?x=/y\" },", Some("a.whl")),
+            (
+                W,
+                "{ url = \"https://f/t-2%2Bcpu%2b1.whl\" },",
+                Some("t-2+cpu+1.whl"),
+            ),
+            (W, "{ url = \"https://f/a%20b.whl\" },", None),
+            (W, "{ url = \"https://f%20/a.whl\" },", Some("a.whl")),
+            (W, "{ path = \"dist/a.whl\" },", Some("a.whl")),
+            (W, "{ filename = \"a.whl\" },", Some("a.whl")),
+            (W, "{ url = \"https://f/\u{e9}.whl\" },", Some("\u{e9}.whl")),
+            (W, "{ url = \"https://f/\" },", None),
+            (W, "{ url = \"https://f/a.whl", None),
+            (W, "{ url = \"https://f/a\\u0062.whl\" },", None),
+            (W, "{ url = \"a.whl\" }, { url = \"b.whl\" },", None),
+            (W, "{ name = \"x\" },", None),
+            (W, "{file = \"a.whl\"},", None),
+            (F, "    {file = \"a.whl\", hash = \"h\"},\n", Some("a.whl")),
+            (F, "{ file = \"a.whl\" },", Some("a.whl")),
+            (F, "{file = \"\"},", None),
+            (F, "{file = \"a.whl},", None),
+            (F, "{ url = \"a.whl\" },", None),
+            (F, "\u{e9}", None),
+            ("dependencies = [\n", "{ url = \"a.whl\" },", None),
+        ] {
+            assert_eq!(file_name(head, item).as_deref(), want, "{item}");
+        }
     }
 
     #[test]

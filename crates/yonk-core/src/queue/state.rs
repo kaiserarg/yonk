@@ -97,6 +97,38 @@ pub fn save(
     Ok(commit)
 }
 
+/// Marks a flaky landing in the message of the commit that saved it. The
+/// state file has no place for it: older versions of yonk must still read it.
+const FLAKY: &str = "Yonk-Flaky: ";
+
+/// The message to [`save`] a flaky landing with: `commit` became main after a
+/// retry, and its first run failed with `reason`.
+pub fn flaky_message(commit: &str, reason: &str) -> String {
+    let reason = reason.replace(char::is_control, " ");
+    format!("run\n\n{FLAKY}{commit} {reason}")
+}
+
+/// The latest flaky landings recorded up to the state commit `at`, newest
+/// first: the commit that landed and why its first run failed.
+pub fn flaky_landings(git: &Git, at: &str) -> Result<Vec<(String, String)>> {
+    let grep = format!("--grep={FLAKY}");
+    let messages = git.run(&[
+        "log",
+        "--fixed-strings",
+        &grep,
+        "-n",
+        "100",
+        "--format=%B",
+        at,
+        "--",
+    ])?;
+    Ok(messages
+        .lines()
+        .filter_map(|line| line.strip_prefix(FLAKY)?.split_once(' '))
+        .map(|(commit, reason)| (commit.to_string(), reason.to_string()))
+        .collect())
+}
+
 /// The exact text of the state file. Other clones read this file, so its bytes
 /// must not depend on the build: a [`Value`] orders its keys by whether some
 /// crate enables serde_json's `preserve_order`, while these structs always

@@ -1,0 +1,225 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "home-assistant/core",
+ "pool": 34519,
+ "merges": [
+  {
+   "merge": "33e9f9a0ff9d4476623962da44b8121d725782b7",
+   "pr": 157679,
+   "kind": "squash",
+   "base": "5fda2bccbea4e91dc02a296f32185c6c0b5d03c8",
+   "head": "201ac7e817ecbad7c1c23a9028ce81c6ba2c488a",
+   "merge_base": "ddd8cf7fde05235ed7f9677c5b7cf858116e50df",
+   "title": "Add integration_type to Tesla Fleet manifest (#157679)",
+   "same_tree": true
+  },
+  {
+   "merge": "fa0bb35e6c91fbb1359219b872abbde693ace787",
+   "pr": 143647,
+   "kind": "squash",
+   "base": "5b503f21d79b04c46a2638f8be08b3d36c2ed7ca",
+   "head": "577112a142a576aa0699da86e01732c85cf4bb58",
+   "merge_base": "605bf7e2876cfad2f39fb528d2861af14f9a82c1",
+   "title": "Avoid creating tasks to add entities when no entities are passed (#143647)",
+   "same_tree": true
+  },
+  {
+   "merge": "1140d52735075820f207124406792aed99655f89",
+   "pr": 169742,
+   "kind": "squash",
+   "base": "664354c4fe78a6c180c3f478257441dc5af509f7",
+   "head": "9ed72b4b45de30923bfe7a447291b179a4893b99",
+   "merge_base": "c80e4214924f0dafa98f28331d996ddade63dc32",
+   "title": "Bump pytrydan to 1.0.0 (#169742)",
+   "same_tree": true
+  },
+  {
+   "merge": "f8e7d9bfcb137a33b20e294c506121e61ede51ca",
+   "pr": 188466,
+   "kind": "squash",
+   "base": "2aefa905eea6c56914a128fc5347553f3e63ad98",
+   "head": "95e12592a4eecef3af5ab81bd1660682673cec15",
+   "merge_base": "3c149cfebc050b8b1e7abc152fdb1843dea15301",
+   "title": "Convert backup tests in cloudflare_r2 to end-to-end (#188466)",
+   "same_tree": true
+  },
+  {
+   "merge": "7ff90ca49db53e245442ca3e8f3ee7b40bb6156f",
+   "pr": 147901,
+   "kind": "squash",
+   "base": "bab9ec99768c5a3c15cf60b620fac8ff8f3be403",
+   "head": "b96ef15d7edc486afd2173c64d1a623aec4edf20",
+   "merge_base": "c92873bbfffeff01170b83e70db30b778844f427",
+   "title": "Open repair issue when outbound WebSocket is enabled for Shelly non-sleeping RPC device (#147901)",
+   "same_tree": true
+  },
+  {
+   "merge": "edabf0f8dd5b52132f4043c686f63a1ba9f4b70f",
+   "pr": 136862,
+   "kind": "squash",
+   "base": "5286bd8f0c65deaa313cafa02b5b334ebc23c4c2",
+   "head": "430776291c66718781e8627ae2dfea734ba06d47",
+   "merge_base": "acbf40c384f6420ead8ca1bd5e0bd232cb06c3a4",
+   "title": "Fix incorrect Bluetooth source address when restoring data from D-Bus (#136862)",
+   "same_tree": true
+  },
+  {
+   "merge": "86898f9111ce6bacf673f9d5e9f5b0f807cba2f2",
+   "pr": 169891,
+   "kind": "squash",
+   "base": "27969c34a53ad0cd4072bd109171936387d8d940",
+   "head": "93b51e9f4fec197c61a57b4adbd75001f6e3a5f8",
+   "merge_base": "7dbffb7375fdfe1cc6949d36b1b1c8036a464991",
+   "title": "Add diagnostics to Novy Cooker Hood (#169891)",
+   "same_tree": true
+  },
+  {
+   "merge": "8bf562b7b69a64f66b60f5653f14cf984a459dd5",
+   "pr": 146557,
+   "kind": "squash",
+   "base": "7cb3c397b2b909bb61038e9232ecbd2e6e44e4a3",
+   "head": "0970b9ca9aae2a0653362ef255610274ce492a18",
+   "merge_base": "6692b9b71fb8fd991d37ddb6f68e878c06d0900b",
+   "title": "Add strings for pick implementation (#146557)",
+   "same_tree": true
+  },
+  {
+   "merge": "2a54d4c3a9c2fc6b985006f1aaaa9c97f026bb2d",
+   "pr": 158481,
+   "kind": "squash",
+   "base": "2008972215325d20fa6e30bc08d1f64232f46a24",
+   "head": "f911f4c90fc65c504f08e09f25317fc94c36fec3",
+   "merge_base": "61499a5ad47804b82621e524cb8482c62197b112",
+   "title": "Add model_id to NVR device info in UniFi Protect (#158481)",
+   "same_tree": true
+  },
+  {
+   "merge": "d234f65dd989e4457c79d7b21cc44d99db4926c2",
+   "pr": 173913,
+   "kind": "squash",
+   "base": "30148980e19436de5166cd42bd254eac175ddedf",
+   "head": "0ef4a339be4d2bbadcb85fc9acd8510195618571",
+   "merge_base": "fb4e72af778a4fc1075149831f8036ef43a0fa9e",
+   "title": "Bump heatmiserV3 to 2.0.6 (#173913)",
+   "same_tree": true
+  },
+  {
+   "merge": "990c8cd4e6ed77391b5cf0182836a56cc7f471a9",
+   "pr": 156066,
+   "kind": "squash",
+   "base": "f8c76f42e366a4392c15b3e83b595e9b7a6198be",
+   "head": "53e637ff48a76ae8be907bcc7c364949c4570e2a",
+   "merge_base": "51241d963d1d9775a9981bacb0c89068b8f2d32b",
+   "title": "Add Matter Window covering operational status (#156066)",
+   "same_tree": true
+  },
+  {
+   "merge": "200cda14f19e25838b4a263b769810c31a1cff56",
+   "pr": 184232,
+   "kind": "squash",
+   "base": "01c364acd40c1f2415ec52143e8d295a383c5a84",
+   "head": "602c883f8fa5ff8ec0dfeb82a19b4b2404f04d5f",
+   "merge_base": "7053c1401903e9c8eea41b13a5b3ae48eb5b68bb",
+   "title": "Separate Store file I/O and use it in storage fixtures (#184232)",
+   "same_tree": true
+  },
+  {
+   "merge": "74e40af4bb04759f7707d06c184eb2f08ec2707e",
+   "pr": 171933,
+   "kind": "squash",
+   "base": "833e15d6f24b0efa5ad7ec2abc45385cb7834c1a",
+   "head": "dc54037952e6b850b32f5a1782e2aa243faa5be5",
+   "merge_base": "568107e06b4972a7ad1fa74e2ae458bec10274ba",
+   "title": "Remove CLOUD_NEVER_EXPOSED_ENTITIES (#171933)",
+   "same_tree": true
+  },
+  {
+   "merge": "7fec225e79d96fbd370a325d6f9744470f93d185",
+   "pr": 137957,
+   "kind": "squash",
+   "base": "00803f98d49dd9c28521fab53f51a9c51ae1a8f6",
+   "head": "144c805778e9149dfd5e53f9c8f2428179c28cf4",
+   "merge_base": "8fcc1f7e10f55aeb951d79d72e6bbf235dfd8025",
+   "title": "Explicitly pass in the config_entry in sensoterra coordinator (#137957)",
+   "same_tree": true
+  },
+  {
+   "merge": "7753c6de364c216f25f021a3b6a05a1123c7eaea",
+   "pr": 186085,
+   "kind": "squash",
+   "base": "4e396acda409d102d2b357f0d774da1b78477870",
+   "head": "954ab17e664a355faeb8fc9ff4c228540a6768aa",
+   "merge_base": "bd097d1fe5f08ce410bc4267e3d3847be2fc1be9",
+   "title": "Take the Sofar device rules from sofar-modbus (#186085)",
+   "same_tree": true
+  },
+  {
+   "merge": "79ed6d865f89dcc368368f9e485a531c1038c5d6",
+   "pr": 131913,
+   "kind": "squash",
+   "base": "66d0d2eb6c7f76f23640c2c58cbd33d0f347b591",
+   "head": "a0c4ea377bd494ad7ca055e61585f42a65cd12fa",
+   "merge_base": "954ac0d288d8768836803508a259060c4e22c2d3",
+   "title": "Add translated native unit of measurement - Transmission (#131913)",
+   "same_tree": true
+  },
+  {
+   "merge": "46aea5d9dce0291948bee81a48b1e4e426117510",
+   "pr": 147176,
+   "kind": "squash",
+   "base": "33bde48c9c53ae05d64f39dcb0c1c7d7cdf22ad6",
+   "head": "928b5b5b5fabb8a91cd2fdac87544297094ee0fc",
+   "merge_base": "11564e3df5931d40f861da058fbba24538e38033",
+   "title": "Bump zwave-js-server-python to 0.64.0 (#147176)",
+   "same_tree": true
+  },
+  {
+   "merge": "a6df30fc759fdb38cd580cd6fea8c61ddb7f0d20",
+   "pr": 185300,
+   "kind": "squash",
+   "base": "a60a9d0c5612a9eafa9322eebb8b8fcbadb9cf67",
+   "head": "ce0978366c8884d2976d1b12ac239691d02d45a7",
+   "merge_base": "1eebebb03c441a93707dc4de7c79ad09b275d5dd",
+   "title": "Assert the unique ID in dlna_dmr config flow tests (#185300)",
+   "same_tree": true
+  },
+  {
+   "merge": "8e79c38f34ceb4bbbd9c3e765ed60870770c65a2",
+   "pr": 154154,
+   "kind": "squash",
+   "base": "c92107b8d4608e32e85298e264f006c9abb3180b",
+   "head": "021e4633262fb1925cbc8c787bb261337948ae29",
+   "merge_base": "cdec29ffb798ccf810a35d7cfeb4890df5e73849",
+   "title": "Bump deebot-client to 15.1.0 (#154154)",
+   "same_tree": true
+  },
+  {
+   "merge": "5912bea1a3b0fafbb5b70d1890d899b46df50fac",
+   "pr": 194344,
+   "kind": "squash",
+   "base": "67058890879c36ae98b5d460a2dc1f57814da433",
+   "head": "daafcc5e3cccb1baba82d3c24d4386a7192535f2",
+   "merge_base": "6c8428f5579025635dc50b3dce1457a077122359",
+   "title": "Update recorder database versions for MariaDB 13.1 (#194344)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "9a047ad1155c5ccc9bdf95840155d45c7972f6d6",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "d4f47bfc6b1e36f30f4b8d9dd562de3d975cb0d5",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "f2c87f96a22fd679504d446ba1f802a260581892",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "2e21493c198731b0486400b0cc711faca478ef47",
+   "reason": "main had not moved"
+  }
+ ]
+}

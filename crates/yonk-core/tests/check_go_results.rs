@@ -252,3 +252,48 @@ fn a_hidden_package_hides_its_parameters() {
     one_finding(&[Case { name: "the package", call: "func h() { util.K(1) }\n", ..case }]);
     no_finding(&[Case { name: "a parameter", call: "func h(util T) { util.K(1) }\n", ..case }]);
 }
+
+/// `package util` of the directory `a/util`, which one side changes.
+const A_UTIL: (&str, &str) = ("a/util/util.go", "package util\n\nfunc K() {R}\n");
+/// Another `package util` with a `K` of its own, which no side changes.
+const B_UTIL: (&str, &str) = (
+    "b/util/util.go",
+    "package util\n\nfunc K() int { return 1 }\n",
+);
+
+/// Two directories may hold packages of one name, and one directory a package
+/// and its external tests: a function is that of its directory and package
+/// name (bead yonk-3n6u9).
+#[rustfmt::skip]
+#[test]
+fn a_function_of_the_same_directory_and_package_is_reported() {
+    let import_a = ("cmd/main.go", "package main\n\nimport \"example.com/m/a/util\"\n\nfunc pad() { util.Other() }\n{C}");
+    one_finding(&[
+        Case { name: "another main package has its own", files: &[("cmd/b/main.go", "package main\n\nfunc k() int { return 1 }\n"), ("cmd/a/main.go", "package main\n\nfunc k() {R}\n\nfunc pad() {}\n{C}")], ..LOCAL },
+        Case { name: "another imported package has its own", files: &[A_UTIL, B_UTIL, import_a], ..IMPORTED },
+        Case { name: "two files of a directory", files: &[("p/a.go", "package p\n\nfunc k() {R}\n"), ("p/b.go", "package p\n\nfunc pad() {}\n{C}")], ..LOCAL },
+        Case { name: "two files of the root", files: &[("a.go", "package p\n\nfunc k() {R}\n"), ("b.go", "package p\n\nfunc pad() {}\n{C}")], ..LOCAL },
+        Case { name: "the external tests have their own", files: &[("util/util_test.go", "package util_test\n\nfunc K() int { return 1 }\n"), ("util/util.go", "package util\n\nfunc K() {R}\n\nfunc pad() {}\n{C}")], call: "\nfunc h() {\n\tx := K()\n\tuse(x)\n}\n", ..IMPORTED },
+    ]);
+}
+
+#[rustfmt::skip]
+#[test]
+fn a_function_of_another_directory_or_package_is_not_judged() {
+    let import_b = ("cmd/main.go", "package main\n\nimport \"example.com/m/b/util\"\n\nfunc pad() { util.Other() }\n{C}");
+    no_finding(&[
+        Case { name: "another main package", files: &[("cmd/a/main.go", "package main\n\nfunc k() {R}\n"), ("cmd/b/main.go", "package main\n\nfunc pad() {}\n{C}")], ..LOCAL },
+        Case { name: "another imported package", files: &[A_UTIL, B_UTIL, import_b], ..IMPORTED },
+        Case { name: "another imported package, its function outside the merge", files: &[A_UTIL, ("b/util/util.go", "package util\n\nfunc Other() {}\n"), import_b], ..IMPORTED },
+        Case { name: "the external tests", files: &[("util/util.go", "package util\n\nfunc K() {R}\n"), ("util/util_test.go", "package util_test\n\nfunc pad() {}\n{C}")], call: "\nfunc h() {\n\tx := K()\n\tuse(x)\n}\n", ..IMPORTED },
+    ]);
+}
+
+/// The parameter check keys functions the same way.
+#[rustfmt::skip]
+#[test]
+fn parameters_are_those_of_the_directory() {
+    let case = Case { old: "a int", new: "a, b int", call: "func h() { k(1) }\n", ..LOCAL };
+    one_finding(&[Case { name: "another main package has its own", files: &[("cmd/b/main.go", "package main\n\nfunc k(a int) {}\n"), ("cmd/a/main.go", "package main\n\nfunc k({R}) {}\n\nfunc pad() {}\n{C}")], ..case }]);
+    no_finding(&[Case { name: "another main package", files: &[("cmd/a/main.go", "package main\n\nfunc k({R}) {}\n"), ("cmd/b/main.go", "package main\n\nfunc pad() {}\n{C}")], ..case }]);
+}

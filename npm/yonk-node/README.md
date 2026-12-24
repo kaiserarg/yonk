@@ -29,7 +29,7 @@ Types ship in `index.d.ts`. Errors are thrown as `Error` objects with a stable
 ## Prebuilt addons
 
 npm installs only the addon for your machine, from an optional
-`@yonk-cli/node-<platform>` package: `darwin-arm64`, `darwin-x64`,
+`@yonk/node-<platform>` package: `darwin-arm64`, `darwin-x64`,
 `linux-x64-gnu`, `linux-arm64-gnu`, `linux-x64-musl`, `linux-arm64-musl`,
 `win32-x64-msvc`. Elsewhere, or if optional dependencies were skipped,
 `require("yonk-node")` throws an `Error` with code `YONK_NODE_NO_ADDON` that

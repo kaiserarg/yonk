@@ -291,15 +291,20 @@ impl<'s> Cx<'s> {
         };
         !spec.contains('\\') && {
             // A bare specifier may name a module through a tsconfig
-            // path alias or `baseUrl`; resolve it once.
-            let aliased = if is_relative(spec) {
-                None
+            // path alias or `baseUrl`; resolve it once. `exact` is the one
+            // module meant where `lib.ts` and `lib/index.ts` both exist.
+            let project = self.target.project;
+            let (aliased, exact) = if is_relative(spec) {
+                (None, project.ecma_pick(dir_of(self.path), spec))
             } else {
-                self.target.project.ts_resolve(self.path, spec)
+                let aliased = project.ts_resolve(self.path, spec);
+                let exact = aliased.as_deref().and_then(|f| project.ecma_pick("", f));
+                (aliased, exact)
             };
-            let names = |def: &str| match &aliased {
-                Some(file) => same_module(file, def),
-                None => resolves(self.path, spec, def),
+            let names = |def: &str| match (&exact, &aliased) {
+                (Some(key), _) => stem(def) == key,
+                (None, Some(file)) => same_module(file, def),
+                (None, None) => resolves(self.path, spec, def),
             };
             names(self.target.def_path) || self.target.via.iter().any(|v| names(v))
         }

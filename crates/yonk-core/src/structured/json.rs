@@ -30,7 +30,10 @@
 //! lockfiles ([`merge_lock`]). [`merge_config`] and [`merge`] merge an array
 //! changed on both sides as lines; [`merge`] also checks the result element
 //! by element (see `items_kept`), so two edits to one element, or an element
-//! lost or repeated, stay a conflict.
+//! lost or repeated, stay a conflict. When such refused arrays are the only
+//! clashes and git's line merge of the file is clean, the caller puts
+//! markers around those arrays alone (see `merge_marking_arrays`); with any
+//! other clash the whole file is one conflict.
 //!
 //! Key order follows ours. A key only theirs added goes right after the key
 //! that precedes it in theirs (after any keys ours added at the same place).
@@ -60,7 +63,9 @@
 
 use super::bump::{self, Scheme, Side};
 use super::Structured;
+use crate::line;
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 /// Deepest nesting parsed; deeper input is left to the line merge.
@@ -73,8 +78,9 @@ enum Kind<'a> {
     Array(Vec<Value<'a>>),
     /// Members in source order; each key as written, quotes included.
     Object(Vec<(&'a str, Value<'a>)>),
-    /// An array changed on both sides and merged as lines, printed as is.
-    /// Only in merge output (see `merge_array_lines`).
+    /// An array changed on both sides and merged as lines, or the
+    /// placeholder of one that can't be, printed as is. Only in merge output
+    /// (see `merge_array_lines` and `refuse_array`).
     Merged(String),
 }
 
@@ -156,6 +162,7 @@ pub fn merge_config_with(
         indent: o.indent,
         alg: diff_algorithm,
         whole_items: false,
+        refused: None,
     };
     merge_docs(&b, &o, &t, ours.len() + theirs.len() / 8, Some(lines))
 }
@@ -485,6 +492,18 @@ struct ArrayLines<'i> {
     alg: crate::line::DiffAlgorithm,
     /// Whether each element must come out whole (see [`items_kept`]).
     whole_items: bool,
+    /// Where to put the arrays that can't merge as lines, each leaving a
+    /// placeholder in the result, instead of conflicting on the first (see
+    /// [`merge_marking_arrays`]).
+    refused: Option<&'i RefCell<Vec<RefusedArray>>>,
+}
+
+/// The three versions of an array that can't merge as lines, printed as they
+/// sit in the document.
+struct RefusedArray {
+    base: String,
+    ours: String,
+    theirs: String,
 }
 
 impl<'i> ArrayLines<'i> {
@@ -494,8 +513,66 @@ impl<'i> ArrayLines<'i> {
             indent,
             alg: crate::line::DiffAlgorithm::default(),
             whole_items: true,
+            refused: None,
         }
     }
+}
+
+/// [`merge`] for a `package.json` whose only clashes are arrays both sides
+/// changed that can't merge as lines: everything else merged by key, with one
+/// conflict around each such array, and the number of conflicts. A conflict
+/// holds whole lines, the array's key and closing bracket included, so either
+/// side of it leaves valid JSON.
+///
+/// `None` when no array was refused, when anything else clashes, or when
+/// [`merge`] would not vouch for the rest of the file: the caller then marks
+/// the whole file. Never a clean merge.
+pub(super) fn merge_marking_arrays(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    labels: &line::Labels,
+    opts: &line::MergeOptions,
+) -> Option<(String, usize)> {
+    // NUL marks the placeholders. The parser lets one through after a
+    // backslash, so check for it here.
+    if [base, ours, theirs].iter().any(|s| s.contains('\0'))
+        || version_parts_split(base, ours, theirs)
+    {
+        return None;
+    }
+    let (b, mut o, mut t) = parse_all(base, ours, theirs)?;
+    resolve_bumps(&b.root, &mut o.root, &mut t.root);
+    let refused = RefCell::new(Vec::new());
+    let lines = ArrayLines {
+        refused: Some(&refused),
+        ..ArrayLines::package_json(o.indent)
+    };
+    let cap = ours.len() + theirs.len() / 8;
+    let Structured::Clean(text) = merge_docs(&b, &o, &t, cap, Some(lines)) else {
+        return None;
+    };
+    let refused = refused.take();
+    let mut out = String::with_capacity(text.len());
+    let mut marked = 0;
+    for line in text.split_inclusive('\n') {
+        let Some((pre, rest)) = line.split_once('\0') else {
+            out.push_str(line);
+            continue;
+        };
+        let (index, post) = rest.split_once('\0')?;
+        let array = refused.get(index.parse::<usize>().ok()?)?;
+        let side = |array: &str| format!("{pre}{array}{post}");
+        out.push_str(&super::whole_file_conflict(
+            &side(&array.base),
+            &side(&array.ours),
+            &side(&array.theirs),
+            labels,
+            opts,
+        ));
+        marked += 1;
+    }
+    (marked > 0 && marked == refused.len()).then_some((out, marked))
 }
 
 /// Merge three parsed versions; with `lines`, merge arrays changed on both
@@ -1021,6 +1098,7 @@ fn merge_value<'a>(
             return match (b, o, t, lines) {
                 (Some(b), Some(o), Some(t), Some(lines)) => {
                     merge_array_lines(b, o, t, depth, lines)
+                        .or_else(|| refuse_array(b, o, t, depth, lines))
                         .map(Some)
                         .ok_or(Conflict(Vec::new()))
                 }
@@ -1096,6 +1174,37 @@ fn merge_array_lines<'a>(
     }
     Some(Value {
         kind: Kind::Merged(text.to_owned()),
+        inline: None,
+    })
+}
+
+/// Put an array [`merge_array_lines`] refused in [`ArrayLines::refused`] and
+/// return its placeholder, its index between two NULs. `None` (a conflict)
+/// when nothing collects them or a side is not an array.
+fn refuse_array<'a>(
+    b: &Value<'a>,
+    o: &Value<'a>,
+    t: &Value<'a>,
+    depth: usize,
+    lines: ArrayLines<'_>,
+) -> Option<Value<'a>> {
+    let mut refused = lines.refused?.borrow_mut();
+    if ![b, o, t].iter().all(|v| matches!(v.kind, Kind::Array(_))) {
+        return None;
+    }
+    let print = |v: &Value<'_>| {
+        let mut s = String::new();
+        write_value(&mut s, v, depth, lines.indent);
+        s
+    };
+    let index = refused.len();
+    refused.push(RefusedArray {
+        base: print(b),
+        ours: print(o),
+        theirs: print(t),
+    });
+    Some(Value {
+        kind: Kind::Merged(format!("\0{index}\0")),
         inline: None,
     })
 }

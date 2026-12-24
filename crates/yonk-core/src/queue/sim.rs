@@ -5,10 +5,12 @@
 //! at the end, that no broken PR or broken combination is on main and every
 //! clean PR landed.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::time::Duration;
 
 use super::engine::{
-    apply, batch, step, Backend, Build, Entry, Event, State, Step, Touch, Verdict,
+    apply, batch, step, step_with, Backend, Build, Entry, Event, Flaky, Options, Outcome, State,
+    Step, Touch, Verdict,
 };
 use super::error::{bail, Result};
 
@@ -485,4 +487,190 @@ fn outcome_applied_to_a_reloaded_state_keeps_a_new_head_queued() {
     assert_eq!(fresh.entries.len(), 2);
     // Batches never mix overlapping PRs regardless of state shape.
     assert_eq!(batch(&fresh.entries, 8), vec![3, 2]);
+}
+
+/// A backend whose test runs return a script of results; an unscripted run
+/// panics.
+#[derive(Default)]
+struct Scripted {
+    verdicts: VecDeque<Result<Verdict>>,
+    conflict: bool,
+    main_moved: bool,
+    /// (tip, candidate) of each test run.
+    runs: Vec<(String, String)>,
+    builds: usize,
+    landed: Option<String>,
+}
+
+impl Scripted {
+    fn new(verdicts: impl IntoIterator<Item = Result<Verdict>>) -> Scripted {
+        Scripted {
+            verdicts: verdicts.into_iter().collect(),
+            ..Scripted::default()
+        }
+    }
+}
+
+impl Backend for Scripted {
+    fn tip(&mut self) -> Result<String> {
+        Ok("tip".into())
+    }
+    fn build(&mut self, _: &str, _: &[&Entry]) -> Result<Build> {
+        self.builds += 1;
+        Ok(if self.conflict {
+            Build::Conflict("conflict".into())
+        } else {
+            Build::Merged(format!("c{}", self.builds))
+        })
+    }
+    fn test(&mut self, tip: &str, candidate: &str, _: &[&Entry]) -> Result<Verdict> {
+        self.runs.push((tip.into(), candidate.into()));
+        self.verdicts.pop_front().expect("an unexpected test run")
+    }
+    fn land(&mut self, _: &str, candidate: &str) -> Result<bool> {
+        if !self.main_moved {
+            self.landed = Some(candidate.into());
+        }
+        Ok(!self.main_moved)
+    }
+}
+
+fn fail(reason: &str) -> Result<Verdict> {
+    Ok(Verdict::Fail(reason.into()))
+}
+
+fn retries(retries: u32) -> Options {
+    Options {
+        retries,
+        ..Options::default()
+    }
+}
+
+/// `n` queued PRs that don't overlap.
+fn queued(n: u64) -> State {
+    let mut state = State::default();
+    for pr in 1..=n {
+        state.enqueue(Entry {
+            pr,
+            head: format!("h{pr}"),
+            touches: vec![Touch::file(format!("f{pr}"))],
+        });
+    }
+    state
+}
+
+#[test]
+fn a_flaky_pr_lands_the_commit_it_was_tested_as() {
+    let mut fake = Scripted::new([fail("first"), Ok(Verdict::Pass)]);
+    let mut state = queued(1);
+    let outcome = step_with(&mut state, &mut fake, 8, &retries(1)).unwrap();
+    assert_eq!(
+        outcome,
+        Outcome {
+            step: Step::Landed {
+                prs: vec![(1, "h1".into())],
+                commit: "c1".into(),
+                base: "tip".into(),
+            },
+            flaky: Some(Flaky {
+                pr: 1,
+                reason: "first".into()
+            }),
+        }
+    );
+    assert_eq!(fake.builds, 1);
+    assert_eq!(fake.runs, vec![("tip".into(), "c1".into()); 2]);
+    assert_eq!(fake.landed.as_deref(), Some("c1"));
+    assert!(state.entries.is_empty());
+    assert!(matches!(state.log[..], [Event::Landed { .. }]));
+}
+
+#[test]
+fn a_pr_that_keeps_failing_is_ejected_after_its_retries() {
+    for (n, last) in [(0, "run 1"), (1, "run 2"), (3, "run 4")] {
+        let mut fake = Scripted::new((0..=n).map(|i| fail(&format!("run {}", i + 1))));
+        let mut state = queued(1);
+        let outcome = step_with(&mut state, &mut fake, 8, &retries(n)).unwrap();
+        assert_eq!(
+            outcome,
+            Step::Ejected {
+                pr: 1,
+                head: "h1".into(),
+                reason: last.into()
+            }
+            .into()
+        );
+        assert_eq!(fake.runs.len(), n as usize + 1);
+        assert_eq!(fake.landed, None);
+        assert!(state.entries.is_empty());
+    }
+    // `step` never retries.
+    let mut fake = Scripted::new([fail("only")]);
+    let outcome = step(&mut queued(1), &mut fake, 8).unwrap();
+    assert!(matches!(outcome, Step::Ejected { .. }));
+}
+
+#[test]
+fn one_bad_pr_in_a_batch_of_four_costs_one_extra_run() {
+    // 1-4, 1-2, 3-4, 3, 4; with a retry, 4 runs twice.
+    for (n, runs) in [(0, 5), (1, 6)] {
+        let world = World {
+            bad: ["h4".to_string()].into(),
+            ..World::default()
+        };
+        let mut fake = Fake::new(world, 3, 0);
+        let mut state = queued(4);
+        loop {
+            let outcome = step_with(&mut state, &mut fake, 8, &retries(n)).unwrap();
+            assert_eq!(outcome.flaky, None);
+            if outcome.step == Step::Idle {
+                break;
+            }
+        }
+        assert_eq!(fake.tests_run, runs, "retries: {n}");
+        let landed: BTreeSet<String> = ["h1", "h2", "h3"].map(String::from).into();
+        assert_eq!(fake.main_heads(), &landed);
+    }
+}
+
+#[test]
+fn an_error_on_the_retry_leaves_the_state_alone() {
+    let mut fake = Scripted::new([fail("first"), Err(super::Error::other("crashed"))]);
+    let mut state = queued(1);
+    let before = state.clone();
+    assert!(step_with(&mut state, &mut fake, 8, &retries(2)).is_err());
+    assert_eq!(state, before);
+    assert_eq!(fake.landed, None);
+}
+
+#[test]
+fn main_moving_after_a_flaky_pass_lands_nothing() {
+    let mut fake = Scripted::new([fail("first"), Ok(Verdict::Pass)]);
+    fake.main_moved = true;
+    let mut state = queued(1);
+    let outcome = step_with(&mut state, &mut fake, 8, &retries(1)).unwrap();
+    assert_eq!(outcome, Step::MainMoved.into());
+    assert_eq!(state, queued(1));
+}
+
+#[test]
+fn a_conflict_is_not_retried() {
+    let mut fake = Scripted::new([]);
+    fake.conflict = true;
+    let outcome = step_with(&mut queued(1), &mut fake, 8, &retries(5)).unwrap();
+    assert!(matches!(outcome.step, Step::Ejected { .. }));
+    assert_eq!((fake.builds, fake.runs.len()), (1, 0));
+}
+
+#[test]
+fn a_backend_without_timeouts_refuses_one() {
+    let mut fake = Scripted::new([]);
+    let mut state = queued(1);
+    let options = Options {
+        test_timeout: Some(Duration::from_secs(1)),
+        ..Options::default()
+    };
+    assert!(step_with(&mut state, &mut fake, 8, &options).is_err());
+    assert!(fake.runs.is_empty());
+    assert_eq!(state, queued(1));
 }

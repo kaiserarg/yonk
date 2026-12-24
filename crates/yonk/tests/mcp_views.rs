@@ -149,3 +149,27 @@ fn show_outline_and_blame_return_the_cli_output() {
     assert!(msg.contains("no entity `nope`"), "{msg}");
     assert_eq!(resp[6]["result"]["isError"], true, "{}", resp[6]);
 }
+
+/// The last part of an overload set's name is a tool error that names every
+/// overload.
+#[test]
+fn show_bare_name_of_overloads_is_a_tool_error() {
+    let repo = scratch_repo("overloads");
+    std::fs::write(
+        repo.join("src/c.ts"),
+        "class C {\n  f(a: string): void;\n  f(a: any) {}\n}\n",
+    )
+    .unwrap();
+    let resp = session(
+        &repo,
+        &[
+            init(),
+            call(2, "yonk_show", json!({"target":"src/c.ts::f"})),
+        ],
+    );
+    assert_eq!(resp[1]["result"]["isError"], true, "{}", resp[1]);
+    let msg = resp[1]["result"]["content"][0]["text"].as_str().unwrap();
+    for key in ["src/c.ts::C.f  (", "src/c.ts::C.f#2  ("] {
+        assert!(msg.contains(key), "{msg}");
+    }
+}

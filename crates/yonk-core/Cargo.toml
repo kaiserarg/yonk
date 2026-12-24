@@ -1,6 +1,7 @@
 [package]
 name = "yonk-core"
 description = "Core library for Yonk: entity-level (function by function) semantic merge."
+autotests = false # one test program: see tests/suite.rs
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,7 +13,8 @@ categories = ["development-tools", "text-processing"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# preserve_order: tsc breaks ties between tsconfig `paths` prefixes by file order.
+serde_json = { version = "1", features = ["preserve_order"] }
 thiserror.workspace = true
 tree-sitter = "0.26.13"
 tree-sitter-go = "0.25.0"
@@ -33,6 +35,34 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 [[bench]]
 name = "merge"
 harness = false
+
+# Integration tests are modules of one program, `suite` (see suite_gen.rs). The
+# others are named on their own by a workflow or a doc, or build sources that
+# expect to be a crate root.
+[[test]]
+name = "suite"
+path = "tests/suite.rs"
+
+[[test]]
+name = "load_sweep"
+path = "tests/load_sweep.rs"
+
+[[test]]
+name = "property"
+path = "tests/property.rs"
+
+[[test]]
+name = "property_packs"
+path = "tests/property_packs.rs"
+
+# Checks that its process leaves no queue files in the temp dir.
+[[test]]
+name = "property_queue_git"
+path = "tests/property_queue_git.rs"
+
+[[test]]
+name = "scenario_matrix"
+path = "tests/scenario_matrix.rs"
 
 [lints]
 workspace = true

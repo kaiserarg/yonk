@@ -283,7 +283,7 @@ pub(super) fn missing_fields(files: &[FileAnalysis], out: &mut Vec<Finding>) {
         let Some(fam) = family(f.lang) else { continue };
         let mut row: [Collected; 3] = Default::default();
         for (v, slot) in [BASE, OURS, THEIRS].into_iter().zip(row.iter_mut()) {
-            let Some(c) = f.trees[v].as_ref().and_then(|t| collect(fam, t, f.src[v])) else {
+            let Some(c) = f.tree(v).and_then(|t| collect(fam, &t, f.src[v])) else {
                 return; // A version can't be read: report nothing.
             };
             *slot = c;
@@ -398,9 +398,9 @@ pub(super) fn missing_fields(files: &[FileAnalysis], out: &mut Vec<Finding>) {
     // The merged result must have kept the changing side's shape.
     let mut merged = Vec::with_capacity(scanned.len());
     for (f, fam, _) in &scanned {
-        let Some(c) = f.trees[MERGED]
-            .as_ref()
-            .and_then(|t| collect(*fam, t, f.src[MERGED]))
+        let Some(c) = f
+            .tree(MERGED)
+            .and_then(|t| collect(*fam, &t, f.src[MERGED]))
         else {
             return;
         };
