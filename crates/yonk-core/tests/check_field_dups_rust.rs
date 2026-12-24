@@ -127,6 +127,15 @@ fn a_field_both_sides_add_is_reported_once() {
         ),
         (
             Case {
+                name: "enum variant, equal values",
+                text: "fn f() -> E {\n    E::V {\n{1}\n        b: 1,\n        c: 2,\n{2}\n    }\n}\n",
+                theirs: FIELD.ours,
+                ..FIELD
+            },
+            "n",
+        ),
+        (
+            Case {
                 name: "shorthand",
                 ours: "        n,",
                 theirs: "        n: 1,",
@@ -261,6 +270,12 @@ fn a_duplicate_the_merge_did_not_cause_is_not_reported() {
             name: "repeated by one side",
             ours: "        n: 1,\n        n: 2,",
             theirs: "        y: 1,",
+            ..FIELD
+        },
+        Case {
+            name: "repeated by one side, added by the other",
+            ours: "        n: 1,\n        n: 2,",
+            theirs: "        n: 9,",
             ..FIELD
         },
     ];
