@@ -171,6 +171,7 @@ mod record_ecma;
 mod shape_python;
 #[cfg(test)]
 mod tests;
+mod type_only_ecma;
 mod unsafe_rust;
 mod visibility_rust;
 
@@ -1450,6 +1451,7 @@ fn run_ecma(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     dups_ecma::run(files, opaque, out);
     dups_jsx::run(files, opaque, out);
     props_jsx::run(files, out);
+    type_only_ecma::run(files, out);
 }
 
 /// The checks of Go.
