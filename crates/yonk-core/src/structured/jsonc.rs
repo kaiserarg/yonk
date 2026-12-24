@@ -23,14 +23,17 @@
 //! laid out as above, a member that shares its line with another, a key
 //! with a backslash escape, duplicate keys) is [`Structured::Unsupported`],
 //! and the line merge runs instead. The merged text is parsed again; if it
-//! no longer parses, its top-level keys are not the merged ones, or a
-//! comment shows up more often than on either side, the merge is a
+//! no longer parses, its top-level keys are not the merged ones, a comment
+//! shows up more often than on either side, or an object in it repeats a key
+//! that the inputs do not ([`introduced_repeat`]), the merge is a
 //! [`Structured::Conflict`] (which the caller leaves to the line merge when
-//! that is clean).
+//! that is clean and repeats no key).
 
+use super::json::decode_key;
 use super::keyed::{self, Body, Entry};
-use super::Structured;
-use std::collections::HashMap;
+use super::{Structured, MAX_CLASH_KEY_CHARS};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
 
 /// Deepest nesting parsed; deeper input is left to the line merge.
 const MAX_DEPTH: usize = 128;
@@ -62,11 +65,89 @@ pub fn merge(base: &str, ours: &str, theirs: &str) -> Structured {
         (canonical(&text, &root) && no_duplicates(&root)).then_some(keys)
     });
     match reparsed {
-        Some(k) if k == keys && !comments_multiplied(base, &text, ours, theirs) => {
+        Some(k)
+            if k == keys
+                && !comments_multiplied(base, &text, ours, theirs)
+                && introduced_repeat(base, ours, theirs, &text).is_none() =>
+        {
             Structured::Clean(text)
         }
         _ => Structured::unnamed_conflict(),
     }
+}
+
+/// Where a key sits: the keys of the objects around it, `None` for an array
+/// (its items have no stable name), and the key itself.
+type KeyPlace = (Vec<Option<String>>, String);
+
+/// The key that an object in `merged` (a clean merge of the three versions)
+/// holds more often than the inputs explain, as a dotted path (`x.n`,
+/// `list[].n`) fit for a conflict marker line; the first one in path order.
+/// Every parser keeps one copy and silently drops the other side's value
+/// (yonk-b5aq3).
+///
+/// Copies merge as a value does: a count only one side changed is that
+/// side's, so a repeat base already had, or one side wrote itself, is not
+/// new. A side that is not JSON or JSONC (a missing comma, say) explains no
+/// repeat, but does not switch the check off: the count then comes from the
+/// side that parses, or from base if neither does. So where no version
+/// parses but `merged` does, every repeat counts as new, even an old one.
+/// `None` when there is no new repeat, or `merged` is beyond this scan.
+pub fn introduced_repeat(base: &str, ours: &str, theirs: &str, merged: &str) -> Option<String> {
+    let merged = repeats(merged)?;
+    if merged.is_empty() {
+        return None;
+    }
+    let (base, ours, theirs) = (repeats(base), repeats(ours), repeats(theirs));
+    let ((path, key), _) = merged.iter().find(|(place, &n)| {
+        let get = |m: &BTreeMap<KeyPlace, usize>| m.get(*place).copied().unwrap_or(0);
+        let b = base.as_ref().map_or(0, get);
+        let allowed = match (ours.as_ref().map(get), theirs.as_ref().map(get)) {
+            (Some(o), Some(t)) if o == b => t,
+            (Some(o), Some(t)) if t == b => o,
+            (Some(o), Some(t)) => o.max(t),
+            (Some(n), None) | (None, Some(n)) => n,
+            (None, None) => b,
+        };
+        n > allowed
+    })?;
+    let mut dotted = String::new();
+    for part in path.iter().map(Option::as_deref).chain([Some(&**key)]) {
+        match part {
+            Some(k) => {
+                if !dotted.is_empty() {
+                    dotted.push('.');
+                }
+                dotted.push_str(k);
+            }
+            None => dotted.push_str("[]"),
+        }
+    }
+    let printable = |c: char| if c.is_control() { '?' } else { c };
+    Some(
+        dotted
+            .chars()
+            .take(MAX_CLASH_KEY_CHARS)
+            .map(printable)
+            .collect(),
+    )
+}
+
+/// The keys that objects in `text` (JSON or JSONC, any root value, any
+/// layout) hold more than once, with the number of extra copies; `None` when
+/// it does not parse.
+fn repeats(text: &str) -> Option<BTreeMap<KeyPlace, usize>> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut p = Parser {
+        s: text,
+        b: text.as_bytes(),
+        i: 0,
+    };
+    let mut out = BTreeMap::new();
+    p.trivia()?;
+    p.count_repeats(&mut Vec::new(), &mut out)?;
+    p.trivia()?;
+    (p.i == p.b.len()).then_some(out)
 }
 
 /// A version with a comma after the last member of every keyed object, and
@@ -402,6 +483,65 @@ impl<'a> Parser<'a> {
                 Some((self.i, None))
             }
         }
+    }
+
+    /// Walk the value at the cursor (no leading trivia), adding the extra
+    /// copies of each repeated key to `out`. Unlike [`Self::value`] it looks
+    /// inside arrays and reads escaped keys, comparing what they stand for.
+    fn count_repeats(
+        &mut self,
+        path: &mut Vec<Option<Cow<'a, str>>>,
+        out: &mut BTreeMap<KeyPlace, usize>,
+    ) -> Option<()> {
+        if path.len() > MAX_DEPTH {
+            return None;
+        }
+        let close = match *self.b.get(self.i)? {
+            b'{' => b'}',
+            b'[' => b']',
+            b'"' => return self.string().map(drop),
+            _ => return self.literal().map(drop),
+        };
+        self.i += 1;
+        let mut keys = Vec::new();
+        loop {
+            self.trivia()?;
+            if self.eat(close) {
+                break;
+            }
+            if close == b'}' {
+                let raw = self.string()?;
+                // An invalid escape stands for itself.
+                let key = decode_key(raw).unwrap_or(Cow::Borrowed(raw));
+                self.trivia()?;
+                if !self.eat(b':') {
+                    return None;
+                }
+                self.trivia()?;
+                keys.push(key.clone());
+                path.push(Some(key));
+            } else {
+                path.push(None);
+            }
+            self.count_repeats(path, out)?;
+            path.pop();
+            self.trivia()?;
+            if !self.eat(b',') {
+                if !self.eat(close) {
+                    return None;
+                }
+                break;
+            }
+        }
+        keys.sort_unstable();
+        for w in keys.windows(2).filter(|w| w[0] == w[1]) {
+            let at = path
+                .iter()
+                .map(|k| k.as_ref().map(|k| k.to_string()))
+                .collect();
+            *out.entry((at, w[0].to_string())).or_default() += 1;
+        }
+        Some(())
     }
 
     /// A string token, quotes included.
@@ -876,5 +1016,53 @@ mod tests {
             text.contains("  \"exclude\": [\"node_modules\"],\n"),
             "{text}"
         );
+    }
+
+    /// Each way [`introduced_repeat`] decides how many copies the inputs
+    /// explain, in both side orders. A version without its comma does not
+    /// parse.
+    #[test]
+    fn introduced_repeat_counts_against_the_readable_versions() {
+        const ONE: &str = "{\"n\": 1, \"a\": 1}";
+        const NONE: &str = "{\"a\": 1}";
+        const TWO: &str = "{\"n\": 1, \"a\": 1, \"n\": 9}";
+        const THREE: &str = "{\"n\": 1, \"a\": 1, \"n\": 9, \"n\": 5}";
+        const BAD: &str = "{\"n\": 1 \"a\": 1}";
+        // (name, base, ours, theirs, merged, the new repeat).
+        let cases = [
+            ("added twice", NONE, ONE, ONE, TWO, Some("n")),
+            ("no repeat", NONE, ONE, NONE, ONE, None),
+            ("old repeat", TWO, TWO, TWO, TWO, None),
+            ("one side's own repeat", NONE, TWO, NONE, TWO, None),
+            ("one side removed it", TWO, ONE, TWO, TWO, Some("n")),
+            ("both changed it", TWO, THREE, ONE, THREE, None),
+            ("bad base", BAD, ONE, ONE, TWO, Some("n")),
+            ("bad base, own repeat", BAD, TWO, ONE, TWO, None),
+            ("one bad side", NONE, BAD, ONE, TWO, Some("n")),
+            ("one bad side and base", BAD, BAD, ONE, TWO, Some("n")),
+            ("one bad side, old repeat", TWO, BAD, TWO, TWO, None),
+            ("one bad side, more copies", TWO, BAD, TWO, THREE, Some("n")),
+            ("bad sides", NONE, BAD, BAD, TWO, Some("n")),
+            ("bad sides, old repeat", TWO, BAD, BAD, TWO, None),
+            ("nothing parses", BAD, BAD, BAD, TWO, Some("n")),
+            ("bad merged text", NONE, ONE, ONE, BAD, None),
+        ];
+        for (name, base, ours, theirs, merged, want) in cases {
+            for (o, t) in [(ours, theirs), (theirs, ours)] {
+                let got = introduced_repeat(base, o, t, merged);
+                assert_eq!(got.as_deref(), want, "{name}");
+            }
+        }
+        // Where the key sits, how it is spelled, and what is printed of it.
+        for (merged, want) in [
+            ("{\"x\": {\"n\": 1, /* c */ \"n\": 2,},}", "x.n"),
+            ("{\"l\": [0, {\"n\": 1, \"\\u006e\": 2}]}", "l[].n"),
+            ("{\"n\\n\": 1, \"n\\n\": 2}", "n?"),
+        ] {
+            let got = introduced_repeat("{}", "{}", "{}", merged);
+            assert_eq!(got.as_deref(), Some(want), "{merged}");
+        }
+        let deep = format!("{}{TWO}{}", "[".repeat(200), "]".repeat(200));
+        assert_eq!(introduced_repeat("{}", "{}", "{}", &deep), None);
     }
 }
