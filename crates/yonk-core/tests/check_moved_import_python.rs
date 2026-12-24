@@ -205,17 +205,6 @@ fn positives() -> Vec<Positive> {
             symbol: "b",
             message: B,
         },
-        Positive {
-            name: "a module at the top",
-            files: vec![
-                moving("b.py", RAY_TEXT, ""),
-                moving("tokens.py", "", RAY_TEXT),
-                importing("user.py", RUN, "import b\n\n\ndef run():\n    return b.clear_auth_token()\n"),
-            ],
-            path: "user.py",
-            symbol: "b",
-            message: "{x} moved the module `b`, but {y} added an import of it",
-        },
     ]
 }
 
@@ -328,6 +317,63 @@ fn silent_when_the_path_is_not_one_file_of_the_merge() {
             moving("a/f.py", "", "f = 1\n"),
             importing("t.py", RUN, "from a import f\n\n\ndef run():\n    return f\n"),
         ]),
+    ]);
+}
+
+/// A file that hid an installed or standard library is often renamed for that
+/// reason, and then the import means the library.
+#[test]
+fn silent_when_the_import_may_mean_a_library() {
+    const LOG: &str = "def get_logger(n):\n    return n\n";
+    const REDIS: &str = "class Redis:\n    pass\n";
+    const QUEUE: &str = "class Queue:\n    pass\n\n\nX = 1\n";
+    const LOGGING: &str = "import logging\n\n\ndef run():\n    return logging.getLogger()\n";
+    const FROM_REDIS: &str =
+        "from redis import Redis\n\n\ndef run():\n    return Redis()\n";
+    const FROM_QUEUE: &str =
+        "from queue import Queue\n\n\ndef run():\n    return Queue()\n";
+    let renamed = |old, new, text, user, import| {
+        vec![
+            moving(old, text, ""),
+            moving(new, "", text),
+            importing(user, RUN, import),
+        ]
+    };
+    assert_silent(vec![
+        ("src, beside it", renamed("src/logging.py", "src/log_utils.py", LOG, "src/app.py", LOGGING)),
+        ("src, from the tests", renamed("src/logging.py", "src/log_utils.py", LOG, "tests/test_app.py", LOGGING)),
+        ("the top", renamed("logging.py", "log_utils.py", LOG, "pkg/app.py", LOGGING)),
+        ("an installed module", renamed("redis.py", "redis_client.py", REDIS, "app.py", "import redis\n\n\ndef run():\n    return redis.Redis()\n")),
+        ("a name of a module", renamed("queue.py", "job_queue.py", QUEUE, "app.py", FROM_QUEUE)),
+        ("a name of a module that stays", vec![
+            moving("queue.py", QUEUE, "X = 1\n"),
+            moving("job_queue.py", "", QUEUE),
+            importing("app.py", RUN, FROM_QUEUE),
+        ]),
+        ("any module at the top", renamed("b.py", "tokens.py", RAY_TEXT, "user.py", "import b\n\n\ndef run():\n    return b.clear_auth_token()\n")),
+        ("a package", renamed("redis/__init__.py", "redis_client/__init__.py", REDIS, "app.py", FROM_REDIS)),
+        ("a package of which files stay", with(
+            renamed("redis/__init__.py", "redis_client/__init__.py", REDIS, "app.py", FROM_REDIS),
+            moving("redis/util.py", "X = 1\n", "X = 2\n"),
+        )),
+        ("a module of a package", renamed("redis/client.py", "redis_client/client.py", REDIS, "app.py", "from redis.client import Redis\n\n\ndef run():\n    return Redis()\n")),
+        ("a module of a package in src", renamed("src/redis/client.py", "src/redis_client/client.py", REDIS, "src/app.py", "import redis.client\n\n\ndef run():\n    return redis.client.Redis()\n")),
+    ]);
+}
+
+#[test]
+fn silent_for_what_every_module_has() {
+    let doc = |import| {
+        vec![
+            moving("a/b.py", "__doc__ = 'b'\n__name__ = 'b'\n__file__ = 'b'\nX = 1\n", "X = 1\n"),
+            moving("a/c.py", "", "__doc__ = 'b'\n__name__ = 'b'\n__file__ = 'b'\n"),
+            importing("a/user.py", RUN, import),
+        ]
+    };
+    assert_silent(vec![
+        ("__doc__", doc("from a.b import __doc__\n")),
+        ("__name__", doc("from a.b import __name__ as n\n")),
+        ("__file__", doc("from .b import __file__\n")),
     ]);
 }
 

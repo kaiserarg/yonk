@@ -21,6 +21,10 @@
 //!
 //! - a path that does not lead to exactly one file of the merge. Any file whose
 //!   path ends like the module counts, as its directory may be an import root;
+//! - an absolute import that may mean an installed or standard library: one of
+//!   a plain file without a package (`import logging`), or one whose top package
+//!   has no file left in the merge. Such a file is often renamed because it hid
+//!   the library, and then the import works as intended;
 //! - a home that may pass the name on: it mentions the name at all, or has a
 //!   star import, `__getattr__`, `globals()` and the like;
 //! - a name of an `__init__.py` that may be a submodule, and a module that
@@ -37,7 +41,8 @@
 //! Only the files of the merge are known. An unchanged `a/__init__.py` that
 //! binds `b` itself, or an unchanged submodule with the name of a moved
 //! definition, is not seen. A missing file and an empty one look the same, so a
-//! module that was emptied but not deleted counts as gone.
+//! module that was emptied but not deleted counts as gone. A module that became
+//! an extension (`a/b.pyx`) is not seen either.
 //!
 //! # Cost
 //!
@@ -64,6 +69,21 @@ const DYNAMIC: &[&str] = &[
     "vars",
     "setattr",
     "exec",
+];
+
+/// Names every module has without binding them.
+const MODULE_ATTRIBUTES: &[&str] = &[
+    "__annotations__",
+    "__builtins__",
+    "__cached__",
+    "__dict__",
+    "__doc__",
+    "__file__",
+    "__loader__",
+    "__name__",
+    "__package__",
+    "__path__",
+    "__spec__",
 ];
 
 /// Run this check over the analyzed files (see [`super::run`]).
@@ -213,13 +233,15 @@ impl<'a> Merge<'_, 'a> {
                     && import.name.map_or(true, |n| self.mentions_bare(home, y, n))
                     && (!same().any(|i| i.from_parent) || self.parent_lacks(home, y));
                 let (symbol, message, names) = if module_gone {
-                    let (parent, name) = split_module(&import.module);
+                    let Some((parent, name)) = split_module(&import.module) else {
+                        continue;
+                    };
                     let names = added
                         .iter()
                         .filter(|i| i.home == home)
                         .filter_map(|i| i.name)
                         .collect();
-                    (name, module_message(side, parent, name), names)
+                    (name, moved_message(side, name, parent), names)
                 } else if let Some(name) = import.name {
                     let gone = self.name_moved(home, name, (x, y), &mut bound);
                     let breaks = match gone {
@@ -362,9 +384,39 @@ impl<'a> Merge<'_, 'a> {
         });
         match (found.next(), found.next()) {
             (None, _) => Found::Nothing,
-            (Some((i, root)), None) if is_root(root, place, importer) => Found::One(i),
+            (Some((i, root)), None)
+                if is_root(root, place, importer) && !self.may_be_library(i, root, place) =>
+            {
+                Found::One(i)
+            }
             _ => Found::Unsure,
         }
+    }
+
+    /// Whether the absolute import of `place`, which leads to `file` under
+    /// `root`, may mean an installed or standard library in the merge.
+    fn may_be_library(&self, file: usize, root: &str, place: &Place) -> bool {
+        if !place.absolute {
+            return false;
+        }
+        let Some(f) = self.files.get(file) else {
+            return true;
+        };
+        let exists = !f.src[MERGED].is_empty();
+        let Some((top, _)) = place.path.split_once('/') else {
+            // Only a package that is still there surely hides a library.
+            return !exists || !f.path.is_some_and(is_init);
+        };
+        // The top package still has a file.
+        !exists
+            && !self.files.iter().any(|g| {
+                is_source(g)
+                    && !g.src[MERGED].is_empty()
+                    && g.path
+                        .and_then(|p| p.strip_prefix(root))
+                        .and_then(|p| p.strip_prefix(top))
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
     }
 
     /// Whether `x` moved the whole module `home` to a new file.
@@ -460,6 +512,9 @@ impl<'a> Merge<'_, 'a> {
         (x, y): (usize, usize),
         bound: &mut HashMap<(usize, &'a str), bool>,
     ) -> Option<Gone> {
+        if MODULE_ATTRIBUTES.contains(&name) {
+            return None;
+        }
         let f = self.files.get(home)?;
         let gone = gone(f, MERGED, name)?;
         gone_in_side(f, x, name)?;
@@ -587,15 +642,13 @@ fn last_part(module: &str) -> &str {
     module.rsplit('/').next().unwrap_or(module)
 }
 
-/// `a.b.c` -> `a.b` and `c`, `..c` -> `..` and `c`, `c` -> `` and `c`.
-fn split_module(written: &str) -> (&str, &str) {
-    let Some((parent, name)) = written.rsplit_once('.') else {
-        return ("", written);
-    };
+/// `a.b.c` -> `a.b` and `c`, `..c` -> `..` and `c`; `None` for `c`.
+fn split_module(written: &str) -> Option<(&str, &str)> {
+    let (parent, name) = written.rsplit_once('.')?;
     if parent.bytes().all(|b| b == b'.') {
-        return (written.strip_suffix(name).unwrap_or(parent), name);
+        return Some((written.strip_suffix(name).unwrap_or(parent), name));
     }
-    (parent, name)
+    Some((parent, name))
 }
 
 fn moved_message(side: MergeSide, name: &str, module: &str) -> String {
@@ -604,17 +657,6 @@ fn moved_message(side: MergeSide, name: &str, module: &str) -> String {
         side.name(),
         side.other().name(),
     )
-}
-
-fn module_message(side: MergeSide, parent: &str, name: &str) -> String {
-    if parent.is_empty() {
-        return format!(
-            "{} moved the module `{name}`, but {} added an import of it",
-            side.name(),
-            side.other().name(),
-        );
-    }
-    moved_message(side, name, parent)
 }
 
 /// Whether version `v` of `f` may bind names that can't be seen.
