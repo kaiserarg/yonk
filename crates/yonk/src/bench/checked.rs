@@ -23,8 +23,9 @@
 //! A conflict the driver keeps on structure alone (`refused_clean`) stays
 //! a conflict added, but is counted apart as a clean merge refused.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::Stdio;
 
@@ -367,7 +368,7 @@ fn merge_findings(view: &MergeView<'_>, merged: Merged<'_>) -> Result<Vec<Findin
         Some(id) => blobs.get(id.as_str()).and_then(|b| b.as_deref()),
     };
 
-    let mut files: Vec<(&str, &str, &str, &str, String)> = Vec::new();
+    let mut files: Vec<(&str, &str, &str, &str, Cow<str>)> = Vec::new();
     for (path, [a, o, t]) in &paths {
         let (Some(a), Some(o), Some(t)) = (text(a), text(o), text(t)) else {
             continue; // binary, not UTF-8 or too large: nothing to check
@@ -375,16 +376,16 @@ fn merge_findings(view: &MergeView<'_>, merged: Merged<'_>) -> Result<Vec<Findin
         let merged = match merged {
             Merged::Worktree => match std::fs::read(view.worktree.join(path)) {
                 Ok(bytes) => match String::from_utf8(bytes) {
-                    Ok(s) if s.len() <= MAX_FILE_BYTES => s,
+                    Ok(s) if s.len() <= MAX_FILE_BYTES => share(s, [t, o, a]),
                     _ => continue,
                 },
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Cow::Borrowed(""),
                 Err(_) => continue,
             },
             Merged::Index(_) => match index_oid(path) {
-                None => String::new(),
+                None => Cow::Borrowed(""),
                 Some(id) => match blobs.get(id).and_then(|b| b.as_deref()) {
-                    Some(s) => s.to_owned(),
+                    Some(s) => Cow::Borrowed(s),
                     None => continue,
                 },
             },
@@ -485,9 +486,8 @@ fn parse_diff_raw(out: &[u8]) -> Vec<(String, Option<String>, Option<String>)> {
 /// Read blobs with one `git cat-file --batch`: id -> text, `None` for a
 /// blob that is not UTF-8 or larger than [`MAX_FILE_BYTES`].
 fn cat_blobs(view: &MergeView<'_>, ids: &[&str]) -> Result<HashMap<String, Option<String>>> {
-    let mut map = HashMap::with_capacity(ids.len());
     if ids.is_empty() {
-        return Ok(map);
+        return Ok(HashMap::new());
     }
     let mut child = view
         .git()
@@ -498,33 +498,40 @@ fn cat_blobs(view: &MergeView<'_>, ids: &[&str]) -> Result<HashMap<String, Optio
         .spawn()
         .context("running git cat-file")?;
     let mut stdin = child.stdin.take().context("git cat-file's stdin")?;
+    let stdout = child.stdout.take().context("git cat-file's stdout")?;
     let mut input = ids.join("\n");
     input.push('\n');
-    let mut out = Vec::new();
     // Write from another thread so a full stdout pipe can't deadlock us.
     let read = std::thread::scope(|s| {
         let writer = s.spawn(move || stdin.write_all(input.as_bytes()));
-        let read = child
-            .stdout
-            .take()
-            .context("git cat-file's stdout")
-            .and_then(|mut o| o.read_to_end(&mut out).context("reading blobs"));
+        let mut stdout = BufReader::new(stdout);
+        let read = read_batch(&mut stdout, ids);
+        // Close the pipe before the join: after an error, git still writes
+        // to it, and so never reads the rest of the writer's input.
+        drop(stdout);
         let _ = writer.join();
         read
     });
     let status = child.wait().context("waiting for git cat-file")?;
-    read?;
+    let map = read?;
     if !status.success() {
         bail!("git cat-file failed");
     }
-    let mut rest = out.as_slice();
+    Ok(map)
+}
+
+/// Read `git cat-file --batch`'s answers for `ids` from `r`, holding one
+/// copy of each blob: id -> text, as [`cat_blobs`] returns it. A blob that is
+/// too large is skipped without being loaded.
+fn read_batch(r: &mut impl BufRead, ids: &[&str]) -> Result<HashMap<String, Option<String>>> {
+    let mut map = HashMap::with_capacity(ids.len());
     for id in ids {
-        let nl = rest
-            .iter()
-            .position(|&b| b == b'\n')
-            .context("truncated git cat-file output")?;
-        let header = String::from_utf8_lossy(&rest[..nl]).into_owned();
-        rest = &rest[nl + 1..];
+        let mut line = Vec::new();
+        r.read_until(b'\n', &mut line).context("reading blobs")?;
+        if line.pop() != Some(b'\n') {
+            bail!("truncated git cat-file output");
+        }
+        let header = String::from_utf8_lossy(&line);
         // "<name> missing" for an object name that resolves to nothing (the
         // name, like `rev:path`, may itself contain spaces).
         if header.ends_with(" missing") {
@@ -539,21 +546,42 @@ fn cat_blobs(view: &MergeView<'_>, ids: &[&str]) -> Result<HashMap<String, Optio
             map.insert((*id).to_owned(), None);
             continue;
         }
-        let size: usize = parts
+        let size: u64 = parts
             .next()
             .and_then(|s| s.parse().ok())
             .with_context(|| format!("unexpected git cat-file header: {header}"))?;
-        if rest.len() < size + 1 {
+        let mut body = r.by_ref().take(size);
+        let (read, text) = match usize::try_from(size) {
+            Ok(n) if n <= MAX_FILE_BYTES => {
+                let mut bytes = Vec::with_capacity(n);
+                let read = body.read_to_end(&mut bytes).context("reading blobs")?;
+                (read as u64, String::from_utf8(bytes).ok())
+            }
+            _ => {
+                let read = std::io::copy(&mut body, &mut std::io::sink());
+                (read.context("reading blobs")?, None)
+            }
+        };
+        let mut newline = Vec::new();
+        r.by_ref()
+            .take(1)
+            .read_to_end(&mut newline)
+            .context("reading blobs")?;
+        if read != size || newline.is_empty() {
             bail!("truncated git cat-file output");
         }
-        let body = &rest[..size];
-        rest = &rest[size + 1..];
-        let text = (size <= MAX_FILE_BYTES)
-            .then(|| std::str::from_utf8(body).ok().map(str::to_owned))
-            .flatten();
         map.insert((*id).to_owned(), text);
     }
     Ok(map)
+}
+
+/// `text`, borrowed from the first of `known` equal to it, so a merged file
+/// that is one side's is not held twice.
+fn share<'b>(text: String, known: [&'b str; 3]) -> Cow<'b, str> {
+    match known.into_iter().find(|k| *k == text) {
+        Some(k) => Cow::Borrowed(k),
+        None => Cow::Owned(text),
+    }
 }
 
 #[cfg(test)]
@@ -595,5 +623,91 @@ mod tests {
                 ("gone.go".to_owned(), Some(a), None),
             ]
         );
+    }
+
+    #[test]
+    fn read_batch_reads_each_answer() {
+        let big = MAX_FILE_BYTES + 1;
+        let oversized = [
+            format!("a blob {big}\n").into_bytes(),
+            vec![b'x'; big],
+            b"\nb blob 3\nhi\n\n".to_vec(),
+        ]
+        .concat();
+        let largest = [
+            format!("a blob {MAX_FILE_BYTES}\n").into_bytes(),
+            vec![b'x'; MAX_FILE_BYTES],
+            b"\n".to_vec(),
+        ]
+        .concat();
+        let full = "x".repeat(MAX_FILE_BYTES);
+        type Want<'a> = &'a [(&'a str, Option<&'a str>)];
+        let cases: &[(&str, &[u8], Want)] = &[
+            ("no ids", b"", &[]),
+            (
+                "normal, with newlines in the body",
+                b"a blob 4\nx\ny\n\nb blob 1\nz\n",
+                &[("a", Some("x\ny\n")), ("b", Some("z"))],
+            ),
+            (
+                "empty blob",
+                b"a blob 0\n\nb blob 1\nz\n",
+                &[("a", Some("")), ("b", Some("z"))],
+            ),
+            (
+                "missing names, one with spaces",
+                b"r:x y z.py missing\nq missing\nb blob 1\nz\n",
+                &[("r:x y z.py", None), ("q", None), ("b", Some("z"))],
+            ),
+            (
+                "not UTF-8",
+                b"a blob 2\n\xff\xfe\nb blob 1\nz\n",
+                &[("a", None), ("b", Some("z"))],
+            ),
+            (
+                "oversized, then normal",
+                &oversized,
+                &[("a", None), ("b", Some("hi\n"))],
+            ),
+            ("the largest size", &largest, &[("a", Some(&full))]),
+        ];
+        for (name, input, want) in cases {
+            let ids: Vec<&str> = want.iter().map(|(id, _)| *id).collect();
+            // A small buffer splits headers and bodies over many reads.
+            let mut r = BufReader::with_capacity(7, *input);
+            let got = read_batch(&mut r, &ids).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+            assert_eq!(got.len(), want.len(), "{name}");
+            for (id, text) in *want {
+                assert!(got[*id].as_deref() == *text, "{name}: {id}");
+            }
+        }
+    }
+
+    #[test]
+    fn read_batch_rejects_bad_output() {
+        let huge = format!("a blob {}\nx\n", u64::MAX);
+        let cases: &[(&str, &[u8], &str)] = &[
+            ("nothing", b"", "truncated"),
+            ("half a header", b"a blob", "truncated"),
+            ("half a body", b"a blob 5\nxy", "truncated"),
+            ("no newline after the body", b"a blob 2\nxy", "truncated"),
+            ("a huge size", huge.as_bytes(), "truncated"),
+            ("one word", b"a\nx\n", "unexpected"),
+            ("no size", b"a blob\nx\n", "unexpected"),
+            ("a bad size", b"a blob -1\nx\n", "unexpected"),
+        ];
+        for (name, input, want) in cases {
+            let e = read_batch(&mut &**input, &["a"]).expect_err(name);
+            assert!(format!("{e:#}").contains(want), "{name}: {e:#}");
+        }
+    }
+
+    #[test]
+    fn share_borrows_an_equal_text() {
+        let known = ["base", "ours", "theirs"];
+        for k in known {
+            assert!(matches!(share(k.to_owned(), known), Cow::Borrowed(b) if b == k));
+        }
+        assert!(matches!(share("merged".to_owned(), known), Cow::Owned(o) if o == "merged"));
     }
 }
