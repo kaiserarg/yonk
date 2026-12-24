@@ -495,6 +495,32 @@ fn a_merge_that_breaks_nothing_new_is_silent() {
     assert_silent("one side did both", &[both]);
 }
 
+/// `a.py`, a `b.py` that starts with `head` and loses its call on the calling
+/// side, and a new `c.py` with the statement `body` there.
+fn moving(head: &str, body: &str) -> [File; 3] {
+    let old = format!("{head}{PADS}{}", caller("return load() + 1"));
+    let new = format!("{IMPORT}{}", caller(body));
+    [
+        home(),
+        file("b.py", &old, &old, &format!("{head}{PADS}")),
+        file("c.py", "", "", &new),
+    ]
+}
+
+#[test]
+fn a_call_that_only_moved_to_another_file_is_silent() {
+    assert_silent("moved", &moving(IMPORT, "return load() + 1"));
+
+    // One of the two calls in `c.py` is new.
+    let two = "return load() + load().x";
+    let calls = "2 calls that use their result";
+    assert_finding("moved and new", &moving(IMPORT, two), "c.py", "load", calls);
+
+    // Unknown how many calls `b.py` had.
+    let patch = format!("from unittest.mock import patch\n{IMPORT}");
+    assert_silent("moved from an unsure file", &moving(&patch, two));
+}
+
 #[test]
 fn odd_input_gives_no_finding_and_no_panic() {
     let f = declares("a.py", SYNC, ASYNC, &caller("return load() + 1"));

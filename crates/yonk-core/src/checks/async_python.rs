@@ -16,6 +16,8 @@
 //! - The name has no other meaning in the calling file or the defining one,
 //!   and neither may replace it at run time ([`REPLACES`]).
 //! - The import can only mean the defining file ([`reaches`]).
+//! - The merge has more such calls than the async side alone, over all files:
+//!   a call that only moved to another file was broken before the merge.
 //!
 //! Limits: a result used through a variable, methods, aliases and calls
 //! through a module (`a.load()`) are not reported. Files the merge did not
@@ -73,10 +75,17 @@ fn check_home(files: &[FileAnalysis], home: usize, side: MergeSide, out: &mut Ve
         if !target.is_coroutine() || target.broken_calls(home, MERGED).is_none() {
             continue;
         }
+        let mut added = Vec::new();
         for (i, caller) in files.iter().enumerate() {
             if let Some(count) = target.added(i, x, y) {
-                out.push(finding(caller.path, name, side, count));
+                added.push((caller.path, count));
             }
+        }
+        if added.is_empty() || target.adds_overall(x) != Some(true) {
+            continue;
+        }
+        for (path, count) in added {
+            out.push(finding(path, name, side, count));
         }
     }
 }
@@ -156,6 +165,22 @@ impl Target<'_, '_> {
         let merged = self.broken_calls(i, MERGED).filter(|&n| n > 0)?;
         let count = merged.checked_sub(self.broken_calls(i, x)?)?;
         (count > 0 && self.broken_calls(i, y)? > self.broken_calls(i, BASE)?).then_some(count)
+    }
+
+    /// Whether the merged files together have more broken calls than version
+    /// `x`: a call that only moved to another file was already broken there.
+    /// `None` if version `x` of a file can't be read with certainty.
+    fn adds_overall(&self, x: usize) -> Option<bool> {
+        let (mut before, mut after) = (0, 0);
+        for (i, f) in self.files.iter().enumerate() {
+            if f.src[MERGED] == f.src[x] {
+                continue; // The same count in both.
+            }
+            before += self.broken_calls(i, x)?;
+            // Calls that may be broken don't count as new ones.
+            after += self.broken_calls(i, MERGED).unwrap_or(0);
+        }
+        Some(after > before)
     }
 
     /// Calls in version `v` of file `i` whose result is used as a plain value;
