@@ -180,7 +180,8 @@ pub enum FallbackReason {
     /// moved code into another unit (wrapped a function in a block) or moved
     /// a unit that the other side deleted, and git's line merge conflicts
     /// there, or one side deleted a unit the other swapped with a neighbour,
-    /// or units sharing a line (`x = 1; y = 2`) cannot safely be joined.
+    /// or units sharing a line (`x = 1; y = 2`) cannot safely be joined, or a
+    /// clean merge put a change on the wrong side of a look-alike comment.
     Ambiguous,
     /// The entity merge left conflicts, but git's whole-file line merge
     /// (`git merge-file`'s, or the histogram one `git merge` runs) was clean
@@ -232,7 +233,8 @@ pub struct MergeReport {
     /// moved, a keyed statement both sides added differently, overlapping
     /// edits git's whole-file merge lined up differently), or a clean Myers
     /// merge between look-alike comments where histogram, as `git merge`
-    /// runs it, conflicts. Not counted as
+    /// runs it, conflicts, or a clean merge that puts a change on the wrong
+    /// side of a look-alike comment. Not counted as
     /// breaks, since nothing shows git's result is wrong, only that it hides
     /// a conflict. Recorded in `stats.jsonl` as `refused_clean`.
     pub refused_clean: bool,
@@ -355,7 +357,7 @@ pub fn merge_files_traced(
     ours: &str,
     theirs: &str,
     opts: &MergeOptions,
-    trace: Option<&mut crate::provenance::Trace>,
+    mut trace: Option<&mut crate::provenance::Trace>,
 ) -> Result<MergeReport, MergeError> {
     if ours == theirs || theirs == base {
         return Ok(report(
@@ -377,19 +379,14 @@ pub fn merge_files_traced(
     let Some(lang) = Language::from_path(path) else {
         return fallback(FallbackReason::UnsupportedLanguage);
     };
+    let src = Sources { base, ours, theirs };
     if [base, ours, theirs]
         .iter()
         .any(|s| s.len() > opts.max_file_bytes)
     {
-        return fallback(FallbackReason::TooLarge);
+        let r = line_report(base, ours, theirs, &opts.line, FallbackReason::TooLarge);
+        return Ok(refuse_misplaced(lang, src, &opts.line, r, trace));
     }
-    // Parse errors and ambiguous matches take git's whole-file line merge:
-    // `git merge-file`'s, or `git merge`'s when only that one is clean.
-    let git_fallback = |reason| {
-        Ok(git_line_report(
-            lang, base, ours, theirs, &opts.line, reason,
-        ))
-    };
     // Parsing is most of a merge's cost: the three versions parse at once,
     // once each: the entities as the plain parse has them, the tree (both
     // for the semantic checks, which then parse only the merged text, bead
@@ -397,12 +394,17 @@ pub fn merge_files_traced(
     // (see `groups`).
     let parsed = parse_for_merge_many(lang, [base, ours, theirs]);
     let [Ok((pb, gb)), Ok((po, go)), Ok((pt, gt))] = parsed else {
-        return git_fallback(parse_failure_reason(&parsed));
+        // Git's whole-file line merge: `git merge-file`'s, or `git merge`'s
+        // when only that one is clean.
+        let reason = parse_failure_reason(&parsed);
+        let r = git_line_report(lang, base, ours, theirs, &opts.line, reason);
+        return Ok(refuse_misplaced(lang, src, &opts.line, r, trace));
     };
-    let src = Sources { base, ours, theirs };
     let grouped = Some([gb, go, gt]);
     let calls = Default::default();
-    entity_merge(lang, src, [&pb, &po, &pt], grouped, calls, opts, trace)
+    let traced = trace.as_deref_mut();
+    let r = entity_merge(lang, src, [&pb, &po, &pt], grouped, calls, opts, traced)?;
+    Ok(refuse_misplaced(lang, src, &opts.line, r, trace))
 }
 
 /// Why parsing the three versions failed: [`FallbackReason::ParseCancelled`]
@@ -580,8 +582,9 @@ fn entity_merge(
             renamed,
         )
     };
-    // Whether a clean result has a key or case both sides added twice in one
-    // object literal or `switch`, wherever that is (see `doubled_entry`).
+    // Whether a clean result has a key, case or method both sides added twice
+    // in one object literal, `switch` or Go interface, wherever that is (see
+    // `doubled_entry`).
     let doubles = |text: &str| doubled_entry(lang, [base, ours, theirs], text);
     // Whether a definition both sides changed gets such a key or case when
     // merged by itself. Git's line merge of the file can hide that: it may put
@@ -1035,11 +1038,15 @@ fn entity_merge(
                 if kept {
                     return retry!();
                 }
+                // Not `checked`: its other checks could conflict where this
+                // path never did.
                 let r = line_report(base, ours, theirs, &opts.line, FallbackReason::Ambiguous);
-                // A struct one side renamed can get a field from both.
-                let refused = matches!(&r.outcome, MergeOutcome::Clean(text)
-                    if go_struct_fields::doubled(lang, [base, ours, theirs], text));
-                return Ok(if refused {
+                // Both sides can add one method to an interface, or one field
+                // to a struct one side renamed.
+                let doubled = matches!(&r.outcome, MergeOutcome::Clean(text)
+                    if go_interface_methods::doubled(lang, [base, ours, theirs], text)
+                        || go_struct_fields::doubled(lang, [base, ours, theirs], text));
+                return Ok(if doubled {
                     check_parents(r, &changes, true)
                 } else {
                     r
@@ -2397,6 +2404,55 @@ fn unbound_fallback(
         // Git's line merge was clean: the conflict is Yonk's.
         line_conflicts: Some(0),
         breaks: dangling,
+        ..r
+    }
+}
+
+/// `r`, or a whole-file conflict when its clean text has a change on the
+/// wrong side of a look-alike comment ([`comments::misplaced`], bead
+/// yonk-nrtxs). Every path that can give a clean text ends here, git's line
+/// merge included: it makes the same mistake, so its agreement proves
+/// nothing. A fallback that never matched entities keeps its reason.
+fn refuse_misplaced(
+    lang: Language,
+    src: Sources,
+    opts: &line::MergeOptions,
+    r: MergeReport,
+    trace: Option<&mut crate::provenance::Trace>,
+) -> MergeReport {
+    let Sources { base, ours, theirs } = src;
+    let (MergeOutcome::Clean(text), Some(openers)) = (&r.outcome, comments::openers(lang)) else {
+        return r;
+    };
+    if !comments::misplaced([base, ours, theirs], text, openers) {
+        return r;
+    }
+    if let Some(trace) = trace {
+        trace.entities.clear();
+    }
+    let strategy = match r.strategy {
+        MergeStrategy::Line(
+            reason @ (FallbackReason::ParseError
+            | FallbackReason::ParseCancelled
+            | FallbackReason::TooLarge),
+        ) => MergeStrategy::Line(reason),
+        _ => MergeStrategy::Line(FallbackReason::Ambiguous),
+    };
+    // Left unknown, stats would take this conflict's count for git's.
+    let line_conflicts = r
+        .line_conflicts
+        .unwrap_or_else(|| line_merge(base, ours, theirs, opts).conflicts);
+    let whole = whole_file_conflict(base, ours, theirs, opts);
+    MergeReport {
+        outcome: MergeOutcome::Conflict {
+            merged: whole.text,
+            conflicts: whole.conflicts,
+        },
+        strategy,
+        entities: None,
+        import_sets: 0,
+        line_conflicts: Some(line_conflicts),
+        refused_clean: line_conflicts == 0 && r.breaks == 0,
         ..r
     }
 }
@@ -4608,11 +4664,13 @@ fn refuse_doubled(
 }
 
 /// Whether the clean merge `merged` of `texts` has a key twice in one object
-/// literal (`local_literal`), a case twice in one `switch` (`local_cases`) or
-/// a field twice in one Go struct (`go_struct_fields`) where no input does.
+/// literal (`local_literal`), a case twice in one `switch` (`local_cases`),
+/// a method twice in one Go interface (`go_interface_methods`) or a field
+/// twice in one Go struct (`go_struct_fields`) where no input does.
 fn doubled_entry(lang: Language, texts: [&str; 3], merged: &str) -> bool {
     local_literal::doubled(lang, texts, merged)
         || local_cases::doubled(lang, texts, merged)
+        || go_interface_methods::doubled(lang, texts, merged)
         || go_struct_fields::doubled(lang, texts, merged)
 }
 
@@ -5317,6 +5375,7 @@ mod comments;
 pub(crate) use comments::COMMENT;
 mod decorators;
 mod deleted_parent; // bead yonk-89pk
+mod go_interface_methods; // bead yonk-iwa9h
 mod go_map_keys; // bead yonk-ww9aa
 mod go_struct_fields; // bead yonk-jdlih
 mod groups;

@@ -106,13 +106,15 @@ command works too, such as `npm ci && npm test`. It gets three variables:
 `YONK_QUEUE_BASE` (the main it was merged onto), `YONK_QUEUE_CANDIDATE` (the
 merge) and `YONK_QUEUE_PRS` (the pull request numbers).
 
-Three more inputs of the `run` step are worth knowing:
+Five more inputs of the `run` step are worth knowing:
 
 | Input | What it does |
 | --- | --- |
 | `max-batch` | Most pull requests in one batch (default 8). |
 | `quick-command` | A cheap check, such as `npm run typecheck`, on each pull request before the full tests. One that fails it costs no full test run. |
 | `strict-check` | `true` sends back a pull request that `yonk check` finds would break main, such as a call to a function that main has renamed. |
+| `test-timeout` | Stops the test command, or the quick check, after this many seconds and counts it as a failure (default no limit). |
+| `retries` | How many more times to test a pull request that failed on its own before it is sent back (default 1; see "Retries" below). |
 
 ## Permissions
 
@@ -186,8 +188,8 @@ back. If the second run passes, it lands, and the queue notes the flaky test:
 landed #4 as c93e3f8934 (flaky: passed on retry after tests failed (exit status: 1))
 ```
 
-The Action always uses that default. If you run the queue yourself, you can
-change it, and stop tests that hang:
+To change that, or to stop tests that hang, set the Action's `retries` and
+`test-timeout` inputs. If you run the queue yourself, use the flags:
 
 ```bash
 yonk queue run --remote origin --retries 2 --test-timeout 900 --test-cmd "npm ci && npm test"
