@@ -431,9 +431,9 @@ fn python_use_that_reads_like_a_line_of_a_dropped_statement() {
 }
 
 /// One side points a local at another name, the other uses it in new code.
-/// The names merge refuses; `merge/header.rs` then reads the import as a
-/// signature and merges it cleanly (as before this merge existed), so the
-/// whole file is not asserted here.
+/// The names merge refuses. The token merge in `merge/same_statement.rs` used
+/// to join the two edits anyway; `merge.rs` no longer asks it about imports.
+/// `import_rebind.rs` covers the whole files.
 #[test]
 fn rebound_local_is_refused() {
     let base = "import { A as X, b } from \"./m\";\n\nexport const k = 1;\n";
@@ -766,7 +766,8 @@ fn doubtful_python_names_stay_a_conflict() {
     assert_conflict(PY, true, PY_CONFLICT);
 }
 
-/// As in `rebound_local_is_refused`: only the set merge is asked.
+/// As in `rebound_local_is_refused`: only the set merge is asked, and
+/// `import_rebind.rs` covers the whole files.
 #[test]
 fn rebound_python_local_is_refused() {
     let base = "from m import A as X, b\n\n\nK = 1\n";
