@@ -28,9 +28,11 @@
 //!
 //! # Known limits
 //!
-//! The check sees only the files of the merge. An unchanged `p.K` in another
-//! source tree is not among them, so an import that still resolves there can be
-//! reported. Fixing that needs a way to list files in [`super::RepoFiles`].
+//! The check sees only the files of the merge, and `yonk check` passes only
+//! those a side changed. An unchanged `p.K` in another source tree is not among
+//! them, so an import that still resolves there is reported: a false alarm.
+//! Fixing that needs a way to list files in [`super::RepoFiles`], whose `read`
+//! only answers for paths that are known already.
 //!
 //! # Cost
 //!

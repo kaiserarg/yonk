@@ -258,11 +258,14 @@ fn an_import_of_the_whole_package_is_silent() {
     assert_silent("p.*", &files);
 }
 
+/// Only when the second `p.K` is one of the files given to the check. The CLI
+/// gives it the files the merge changed, so there an unchanged one is not seen
+/// and the import is reported: a false alarm this test does not cover.
 #[test]
-fn a_class_still_in_the_package_elsewhere_is_silent() {
+fn a_class_in_the_package_elsewhere_in_the_given_files_is_silent() {
     let (path, text) = ("other/src/p/K.java", in_package("p", K));
     for (name, twin) in [
-        ("in every version", same(path, &text)),
+        ("given, but unchanged", same(path, &text)),
         ("added with the import", file(path, "", "", &text)),
     ] {
         let files = bead_and([twin]);
