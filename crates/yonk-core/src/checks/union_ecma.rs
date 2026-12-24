@@ -576,9 +576,11 @@ fn silenced(site: Node, src: &str) -> bool {
 /// The files of the merge, and what was read of them so far.
 struct World<'f, 's> {
     files: &'f [&'f FileAnalysis<'s>],
-    /// By file and version. `None`: unknown.
-    modules: RefCell<HashMap<(usize, usize), Option<Rc<Module<'s>>>>>,
+    modules: RefCell<Modules<'s>>,
 }
+
+/// What was read, by file and version. `None`: unknown.
+type Modules<'s> = HashMap<(usize, usize), Option<Rc<Module<'s>>>>;
 
 /// A top-level declaration: its file, what was read of that, and its name.
 type Found<'s> = (usize, Rc<Module<'s>>, &'s str);
