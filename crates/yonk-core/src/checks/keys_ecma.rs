@@ -10,10 +10,11 @@
 //!
 //! A key lost that way is followed one step through a spread (bead
 //! yonk-z9wn5.20): `Outer.b`, where `Outer` is such an object with
-//! `...Inner` in it and `Inner` lost `b`. It is only reported when `Outer` is
-//! in a file of the merge, every spread of it is a known constant object
-//! without spreads of its own, in the same file or another file of the merge,
-//! and neither `Outer` nor any of them still has the key.
+//! `...Inner` in it and `Inner` lost `b`. It is only reported when every
+//! spread of `Outer` is a known constant object without spreads of its own,
+//! and neither `Outer` nor any of them still has the key. `Outer`, and the
+//! other objects it spreads, may be in files the merge did not change:
+//! [`spread_from_repo`] reads those from the repository, if there is one.
 //!
 //! The entity merge's validation reads these findings, so a false one can cost
 //! a good merge. Everything that is not known to be harmless therefore drops
@@ -32,18 +33,19 @@
 //! or path alias, destructuring (`const { b } = K`, which drops the key) or the
 //! type `(typeof K)['b']` are not reported, and neither is a use that copes
 //! with a missing key (`K?.b`, `K.b ?? x`, `K.b || x`, `K.b?.x`,
-//! `typeof K.b === ..`). Files the merge did not change are not seen, as
-//! [`super::run`] passes no [`super::RepoFiles`] here: an `Outer` declared in
-//! one is not followed, which misses the break in vscode that bead
-//! yonk-z9wn5.20 is about, and an `Outer` that spreads an object from such a
-//! file is silent.
+//! `typeof K.b === ..`). Neither is a key lost through a spread of a spread.
+//! Unchanged files are only read to find `Outer` and what it spreads, so a
+//! write to one of these objects in any other unchanged file is not seen.
 
 use super::{
-    mentions, node_field, plain_string, unwrapped, uses_ts, walk, FileAnalysis, Finding,
-    FindingKind, MergeSide, BASE, MERGED,
+    mentions, node_field, parse_with_tree, plain_string, unwrapped, uses_ts, walk, FileAnalysis,
+    FileVersions, Finding, FindingKind, MergeSide, RepoFiles, TreeRef, BASE, MAX_FILE_BYTES,
+    MERGED,
 };
+use crate::Language;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
+use std::path::Path;
 use tree_sitter::{Node, Tree};
 
 /// Each top-level constant object by its name; `None` if unknown.
@@ -88,23 +90,210 @@ struct Lost<'a> {
     side: MergeSide,
 }
 
+/// A file this check looks at.
+enum File<'f, 'a> {
+    Merge(&'f FileAnalysis<'a>),
+    /// One the merge did not change, so the same in all four versions.
+    Repo {
+        path: &'f str,
+        lang: Language,
+        src: &'f str,
+        tree: Tree,
+    },
+}
+
+impl<'f> File<'f, '_> {
+    /// The unchanged file at `path`; `None` if it is too large or can't be
+    /// parsed. One with syntax errors is kept: an import may still name it.
+    fn from_repo(path: &'f str, src: &'f str) -> Option<Self> {
+        if src.len() > MAX_FILE_BYTES {
+            return None;
+        }
+        let lang = Language::from_path(Path::new(path))?;
+        let tree = parse_with_tree(lang, src).ok()?.tree;
+        Some(File::Repo {
+            path,
+            lang,
+            src,
+            tree,
+        })
+    }
+
+    fn path(&self) -> Option<&'f str> {
+        match self {
+            File::Merge(f) => f.path,
+            File::Repo { path, .. } => Some(path),
+        }
+    }
+
+    fn lang(&self) -> Language {
+        match self {
+            File::Merge(f) => f.lang,
+            File::Repo { lang, .. } => *lang,
+        }
+    }
+
+    fn src(&self, v: usize) -> &'f str {
+        match self {
+            File::Merge(f) => f.src[v],
+            File::Repo { src, .. } => src,
+        }
+    }
+
+    fn tree(&self, v: usize) -> Option<TreeRef<'_>> {
+        match self {
+            File::Merge(f) => f.tree(v),
+            File::Repo { tree, .. } => Some(TreeRef::Kept(tree)),
+        }
+    }
+
+    /// Whether version `v` has a syntax tree without errors.
+    fn tree_ok(&self, v: usize) -> bool {
+        match self {
+            File::Merge(f) => f.tree_ok(v),
+            File::Repo { tree, .. } => !tree.root_node().has_error(),
+        }
+    }
+}
+
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     let lost = lost(files, opaque);
+    if lost.is_empty() {
+        return;
+    }
+    let files: Vec<File> = files.iter().map(File::Merge).collect();
     for l in &lost {
         let target = Target {
-            files,
+            files: &files,
             home: l.home,
             name: l.name,
             key: l.key,
         };
         target.report_uses(l.side, None, out);
     }
-    for (home, name, key) in spreading_reads(files, &lost) {
+    for (home, name, key) in spreading_reads(&files, &lost).outers {
         for l in lost.iter().filter(|l| l.key == key) {
-            report_spread(files, (home, name), l, opaque, out);
+            report_spread(&files, (home, name), l, opaque, out);
         }
     }
+}
+
+/// The part of this check that needs `repo`: uses of a lost key through an
+/// object that spreads the one that lost it, where that object or another one
+/// it spreads is in a file the merge did not change. `versions` are all files
+/// of the merge, `files` the analyzed ones.
+///
+/// At most two calls to [`RepoFiles::read`]: the files that may declare the
+/// spreading objects, then those that may declare what these spread. None
+/// unless a file of the merge reads a lost key off an imported object, or off
+/// one that spreads an imported object.
+pub(super) fn spread_from_repo(
+    versions: &[FileVersions],
+    files: &[FileAnalysis],
+    opaque: &[&str],
+    repo: &dyn RepoFiles,
+    out: &mut Vec<Finding>,
+) {
+    let lost = lost(files, opaque);
+    if lost.is_empty() {
+        return;
+    }
+    let in_merge: HashSet<&str> = versions.iter().map(|f| f.path).collect();
+    let analyzed: HashSet<&str> = files.iter().filter_map(|f| f.path).collect();
+    // The texts outlive `known`, which borrows them.
+    let (outer_files, inner_files);
+    let mut known: Vec<File> = files.iter().map(File::Merge).collect();
+
+    let mut wanted = BTreeSet::new();
+    for stems in spreading_reads(&known, &lost).unplaced {
+        // A file of the merge the import may name is deleted, ambiguous or
+        // can't be read: it stays unknown.
+        if !with_extensions(&stems).any(|p| in_merge.contains(p.as_str())) {
+            wanted.extend(with_extensions(&stems));
+        }
+    }
+    outer_files = read_files(repo, wanted.iter().cloned().collect());
+    if !add_files(&mut known, &outer_files) {
+        return;
+    }
+
+    let outers = spreading_reads(&known, &lost).outers;
+    let mut inner = BTreeSet::new();
+    let mut follow = Vec::new();
+    for (home, name, key) in outers {
+        let Some(file) = known.get(home) else {
+            continue;
+        };
+        if matches!(file, File::Merge(_))
+            && (0..4).all(|v| spreading(&known, home, v, name).is_some())
+        {
+            continue; // All of it is in the merge, so `run` has checked it.
+        }
+        let Some(mut paths) = spread_paths(&known, home, name) else {
+            continue;
+        };
+        if paths
+            .iter()
+            .any(|p| in_merge.contains(p.as_str()) && !analyzed.contains(p.as_str()))
+        {
+            continue;
+        }
+        if let (File::Merge(_), Some(path)) = (file, file.path()) {
+            // The import of `name` may name one of these instead.
+            paths.extend(with_extensions(&twins(path)));
+        }
+        inner.extend(paths);
+        follow.push((home, name, key));
+    }
+    inner.retain(|p| !in_merge.contains(p.as_str()) && !wanted.contains(p));
+    inner_files = read_files(repo, inner.into_iter().collect());
+    if !add_files(&mut known, &inner_files) {
+        return;
+    }
+    for (home, name, key) in follow {
+        for l in lost.iter().filter(|l| l.key == key) {
+            report_spread(&known, (home, name), l, opaque, out);
+        }
+    }
+}
+
+/// The files of `paths` that `repo` has, each with its text.
+fn read_files(repo: &dyn RepoFiles, paths: Vec<String>) -> Vec<(String, String)> {
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let texts = repo.read(&paths);
+    paths
+        .into_iter()
+        .zip(texts)
+        .filter_map(|(path, text)| Some((path, text?)))
+        .collect()
+}
+
+/// Append unchanged files to `known`; false if one can't be analyzed.
+fn add_files<'f>(known: &mut Vec<File<'f, '_>>, files: &'f [(String, String)]) -> bool {
+    for (path, src) in files {
+        let Some(file) = File::from_repo(path, src) else {
+            return false;
+        };
+        known.push(file);
+    }
+    true
+}
+
+/// Every path the imports of the objects that `name` of `files[home]` spreads
+/// can name, in any version. `None` if one of them is not known.
+fn spread_paths(files: &[File], home: usize, name: &str) -> Option<BTreeSet<String>> {
+    let importer = files.get(home)?.path()?;
+    let mut out = BTreeSet::new();
+    for v in 0..4 {
+        let (_, spreads) = literal_spreads(files, home, v, name)?;
+        for source in spreads.iter().filter_map(|s| s.source) {
+            out.extend(with_extensions(&stems(importer, source)?));
+        }
+    }
+    Some(out)
 }
 
 /// The keys one side removed from a constant object, but for those an
@@ -146,20 +335,30 @@ fn lost<'a>(files: &[FileAnalysis<'a>], opaque: &[&str]) -> Vec<Lost<'a>> {
     out
 }
 
-/// Reads of lost keys off objects that may get them from a spread: the file
-/// that declares the object, its name there, the key.
-fn spreading_reads<'a>(
-    files: &[FileAnalysis<'a>],
-    lost: &[Lost],
-) -> BTreeSet<(usize, &'a str, &'a str)> {
-    let mut out = BTreeSet::new();
+/// What [`spreading_reads`] finds.
+#[derive(Default)]
+struct SpreadingReads<'f> {
+    /// The file that declares the object, its name there, the key.
+    outers: BTreeSet<(usize, &'f str, &'f str)>,
+    /// The [`stems`] of each import of such an object that [`resolve`] can't
+    /// place.
+    unplaced: BTreeSet<Vec<String>>,
+}
+
+/// Reads in the merge's files of lost keys off objects that may get them from
+/// a spread.
+fn spreading_reads<'f>(files: &[File<'f, '_>], lost: &[Lost]) -> SpreadingReads<'f> {
+    let mut out = SpreadingReads::default();
     let keys: HashSet<&str> = lost.iter().map(|l| l.key).collect();
     if keys.is_empty() {
         return out;
     }
     for (i, f) in files.iter().enumerate() {
-        let src = f.src[MERGED];
-        if !uses_ts(f.lang) || !keys.iter().any(|k| src.contains(k)) {
+        let src = f.src(MERGED);
+        if !matches!(f, File::Merge(_))
+            || !uses_ts(f.lang())
+            || !keys.iter().any(|k| src.contains(k))
+        {
             continue;
         }
         let Some(tree) = f.tree(MERGED) else {
@@ -184,13 +383,15 @@ fn spreading_reads<'a>(
         for (local, key) in reads {
             if let Some(object) = declared.get(local) {
                 if object.as_ref().is_some_and(|o| !o.spreads.is_empty()) {
-                    out.insert((i, local, key));
+                    out.outers.insert((i, local, key));
                 }
                 continue;
             }
             for spec in imported.iter().filter(|s| s.local == local) {
-                if let Some(home) = resolve(files, f.path, spec.source) {
-                    out.insert((home, spec.name, key));
+                if let Some(home) = resolve(files, f.path(), spec.source) {
+                    out.outers.insert((home, spec.name, key));
+                } else if let Some(stems) = f.path().and_then(|p| stems(p, spec.source)) {
+                    out.unplaced.insert(stems);
                 }
             }
         }
@@ -202,13 +403,13 @@ fn spreading_reads<'a>(
 /// there.
 type Spreads<'a> = Vec<(usize, &'a str)>;
 
-/// The only file of the merge the relative import `source` in the file at
+/// The only one of `files` the relative import `source` in the file at
 /// `importer` can name.
-fn resolve(files: &[FileAnalysis], importer: Option<&str>, source: &str) -> Option<usize> {
-    let mut named = files
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| uses_ts(f.lang) && resolves_to(importer, source, f.path) == Some(true));
+fn resolve(files: &[File], importer: Option<&str>, source: &str) -> Option<usize> {
+    let stems = stems(importer?, source)?;
+    let mut named = files.iter().enumerate().filter(|(_, f)| {
+        uses_ts(f.lang()) && f.path().is_some_and(|p| stems.iter().any(|s| s == stem(p)))
+    });
     match (named.next(), named.next()) {
         (Some((home, _)), None) => Some(home),
         _ => None,
@@ -216,25 +417,33 @@ fn resolve(files: &[FileAnalysis], importer: Option<&str>, source: &str) -> Opti
 }
 
 /// `f` of version `v` of `files[home]`, if all of it is known.
-fn read<'a, R>(
-    files: &[FileAnalysis<'a>],
+fn read<'f, R>(
+    files: &[File<'f, '_>],
     home: usize,
     v: usize,
-    f: impl FnOnce(&Tree, &'a str) -> R,
+    f: impl FnOnce(&Tree, &'f str) -> R,
 ) -> Option<R> {
     let file = files.get(home).filter(|f| f.tree_ok(v))?;
-    Some(f(&*file.tree(v)?, file.src[v]))
+    Some(f(&*file.tree(v)?, file.src(v)))
+}
+
+/// An object a literal spreads.
+struct Spread<'a> {
+    /// The relative or other import it comes from; `None` for the same file.
+    source: Option<&'a str>,
+    /// Its name in the file that declares it.
+    name: &'a str,
 }
 
 /// The keys the object `name` of `files[home]` has itself in version `v`, and
-/// the objects it spreads. `None` unless each is a constant object of the same
-/// file or one imported by name from a file of the merge.
-fn spreading<'a>(
-    files: &[FileAnalysis<'a>],
+/// what it spreads. `None` unless each is a top-level `const` of the same file
+/// or imported by name.
+fn literal_spreads<'f>(
+    files: &[File<'f, '_>],
     home: usize,
     v: usize,
     name: &str,
-) -> Option<(HashSet<&'a str>, Spreads<'a>)> {
+) -> Option<(HashSet<&'f str>, Vec<Spread<'f>>)> {
     let (mut objects, imported) = read(files, home, v, |tree, src| {
         (const_objects(tree, src), specifiers(tree, src))
     })?;
@@ -242,25 +451,51 @@ fn spreading<'a>(
     let mut spreads = Vec::with_capacity(outer.spreads.len());
     for local in outer.spreads {
         if objects.contains_key(local) {
-            spreads.push((home, local));
+            spreads.push(Spread {
+                source: None,
+                name: local,
+            });
             continue;
         }
         let mut specs = imported.iter().filter(|s| s.local == local);
         let (Some(spec), None) = (specs.next(), specs.next()) else {
             return None;
         };
-        let from = resolve(files, files.get(home)?.path, spec.source)?;
-        if !read(files, from, v, |tree, src| exports(tree, src, spec.name))? {
-            return None;
-        }
-        spreads.push((from, spec.name));
+        spreads.push(Spread {
+            source: Some(spec.source),
+            name: spec.name,
+        });
     }
     Some((outer.keys, spreads))
 }
 
+/// [`literal_spreads`] with the file of each object. `None` unless each
+/// imported one is exported by one of `files`.
+fn spreading<'f>(
+    files: &[File<'f, '_>],
+    home: usize,
+    v: usize,
+    name: &str,
+) -> Option<(HashSet<&'f str>, Spreads<'f>)> {
+    let (keys, literal) = literal_spreads(files, home, v, name)?;
+    let mut spreads = Vec::with_capacity(literal.len());
+    for Spread { source, name } in literal {
+        let Some(source) = source else {
+            spreads.push((home, name));
+            continue;
+        };
+        let from = resolve(files, files.get(home)?.path(), source)?;
+        if !read(files, from, v, |tree, src| exports(tree, src, name))? {
+            return None;
+        }
+        spreads.push((from, name));
+    }
+    Some((keys, spreads))
+}
+
 /// Whether the object `name` of `files[home]` has `key` in version `v`, itself
 /// or from a spread; `None` if that is not certain.
-fn supplies(files: &[FileAnalysis], home: usize, v: usize, name: &str, key: &str) -> Option<bool> {
+fn supplies(files: &[File], home: usize, v: usize, name: &str, key: &str) -> Option<bool> {
     let (own, spreads) = spreading(files, home, v, name)?;
     let mut found = own.contains(key);
     for (home, name) in spreads {
@@ -273,7 +508,7 @@ fn supplies(files: &[FileAnalysis], home: usize, v: usize, name: &str, key: &str
 /// Report the uses of `outer.key` the merge broke, where the object `outer` of
 /// `files[home]` spreads the one that lost the key.
 fn report_spread(
-    files: &[FileAnalysis],
+    files: &[File],
     (home, outer): (usize, &str),
     lost: &Lost,
     opaque: &[&str],
@@ -333,7 +568,7 @@ fn has_key(objects: &Objects, name: &str, key: &str) -> Option<bool> {
 }
 
 fn report(
-    f: &FileAnalysis,
+    f: &File,
     side: MergeSide,
     (name, key): (&str, &str),
     spread: Option<&str>,
@@ -344,7 +579,7 @@ fn report(
     // `broken_references` then reports.
     let reported = out.iter().any(|o| {
         o.kind == FindingKind::BrokenReference
-            && o.path.as_deref() == f.path
+            && o.path.as_deref() == f.path()
             && o.symbol == key
             && o.side == Some(side)
     });
@@ -355,7 +590,7 @@ fn report(
         format!(" in `{inner}`, which `{name}` spreads")
     });
     out.push(Finding {
-        path: f.path.map(str::to_string),
+        path: f.path().map(str::to_string),
         kind: FindingKind::BrokenReference,
         symbol: key.to_string(),
         side: Some(side),
@@ -473,14 +708,14 @@ fn object_literal<'a>(value: Node, src: &'a str) -> Option<Literal<'a>> {
 
 /// Key `key` of the constant object `name` that `files[home]` declares.
 struct Target<'f, 'a> {
-    files: &'f [FileAnalysis<'a>],
+    files: &'f [File<'f, 'a>],
     home: usize,
     name: &'f str,
     key: &'f str,
 }
 
 impl Target<'_, '_> {
-    /// Report the files of the merge that use the key `side` removed, from
+    /// Report the files that use the key `side` removed, from
     /// the object `spread` if not from this one. Nothing if the removing side
     /// has uses itself: it was broken before.
     fn report_uses(&self, side: MergeSide, spread: Option<&str>, out: &mut Vec<Finding>) {
@@ -504,15 +739,15 @@ impl Target<'_, '_> {
     /// may do more with the object than read it.
     fn uses(&self, v: usize) -> Option<Vec<usize>> {
         let home = self.files.get(self.home)?;
-        let exported = exports(&*home.tree(MERGED)?, home.src[MERGED], self.name);
+        let exported = exports(&*home.tree(MERGED)?, home.src(MERGED), self.name);
         let mut out = Vec::with_capacity(self.files.len());
         for (i, f) in self.files.iter().enumerate() {
-            if !uses_ts(f.lang) || !f.src[v].contains(self.name) {
+            if !uses_ts(f.lang()) || !f.src(v).contains(self.name) {
                 out.push(0);
                 continue;
             }
-            let (tree, src) = (&*f.tree(v)?, f.src[v]);
-            let is_home = |source: &str| resolve(self.files, f.path, source) == Some(self.home);
+            let (tree, src) = (&*f.tree(v)?, f.src(v));
+            let is_home = |source: &str| resolve(self.files, f.path(), source) == Some(self.home);
             let locals = if i == self.home {
                 HashMap::from([(self.name, true)])
             } else {
@@ -829,7 +1064,14 @@ pub(super) fn resolves_to(
     source: &str,
     home: Option<&str>,
 ) -> Option<bool> {
-    let (importer, home) = (importer?, home?);
+    let (importer, home) = (importer?, stem(home?));
+    Some(stems(importer, source)?.iter().any(|s| s == home))
+}
+
+/// The paths, without extension, of the files the relative import `source` in
+/// the file at `importer` can name: the file itself or the `index` of a
+/// directory. `None` for a package or a path alias.
+fn stems(importer: &str, source: &str) -> Option<Vec<String>> {
     if !(matches!(source, "." | "..") || source.starts_with("./") || source.starts_with("../")) {
         return None;
     }
@@ -847,14 +1089,36 @@ pub(super) fn resolves_to(
     let target = parts.join("/");
     let directory = matches!(source.rsplit('/').next(), Some("" | "." | ".."));
     parts.push("index");
-    let home = stem(home);
-    Some(home == parts.join("/") || (!directory && home == stem(&target)))
+    let mut out = vec![parts.join("/")];
+    if !directory {
+        out.push(stem(&target).to_string());
+    }
+    Some(out)
+}
+
+/// The [`stems`] of files that an import of the file at `path` may name too.
+fn twins(path: &str) -> Vec<String> {
+    let own = stem(path);
+    let other = match own.strip_suffix("/index") {
+        Some(directory) => directory.to_string(),
+        None => format!("{own}/index"),
+    };
+    vec![own.to_string(), other]
+}
+
+const EXTENSIONS: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
+
+/// Every path with one of `stems` and a JavaScript or TypeScript extension.
+fn with_extensions(stems: &[String]) -> impl Iterator<Item = String> + '_ {
+    stems
+        .iter()
+        .flat_map(|s| EXTENSIONS.iter().map(move |e| format!("{s}.{e}")))
 }
 
 /// `path` without a JavaScript or TypeScript extension.
 fn stem(path: &str) -> &str {
     match path.rsplit_once('.') {
-        Some((stem, "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs")) => stem,
+        Some((stem, extension)) if EXTENSIONS.contains(&extension) => stem,
         _ => path,
     }
 }
