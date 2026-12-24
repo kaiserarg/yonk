@@ -15,6 +15,7 @@ pub mod checks; // spec 070-semantic-checks
 pub mod ci; // bead yonk-mub.1.1
 pub mod claims; // spec 090-claim-board
 pub mod claims_sync; // bead yonk-5we.4
+pub mod driver; // bead yonk-juq8n
 pub mod dupes; // drift radar epic
 pub mod edit; // yonk edit / yonk refactor: span and splice primitives
 pub mod entity;
