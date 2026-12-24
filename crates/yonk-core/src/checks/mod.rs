@@ -119,6 +119,7 @@ mod attrs_python;
 mod cases_ecma;
 mod cases_go;
 mod cases_rust;
+mod config_dups;
 mod const_ecma;
 pub mod crossfile_conflicts;
 mod dups_ecma;
@@ -504,6 +505,7 @@ fn check_merge_budget(
     }
     npm_lock::lockfile_mismatches(files, repo, &mut out);
     py_pins::pin_mismatches(files, &mut out);
+    config_dups::repeated_keys(files, &mut out);
     out.sort();
     out.dedup();
     out
