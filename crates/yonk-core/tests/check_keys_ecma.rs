@@ -909,3 +909,632 @@ fn a_spreading_file_that_is_deleted_or_conflicted_is_silent() {
         assert_eq!(reads, 0);
     }
 }
+
+// Bead yonk-z9wn5.15: an indexed access type of a member the other side
+// removed from an interface or type alias.
+
+const T_AB: &str = "export interface T {\n  a: string;\n  b: number;\n}\n";
+const T_A: &str = "export interface T {\n  a: string;\n}\n";
+const T_USE: &str = "export type U = T['b'];";
+
+/// The types generated from an API, with one response called `name`.
+fn api(name: &str) -> String {
+    format!(
+        "export interface paths {{\n  '/platform/analytics': {{\n    get: operations['run'];\n  }};\n}}\n\
+         export interface components {{\n  schemas: {{\n    /** @description Rows */\n    {name}: {{\n      \
+         error?: string;\n      result?: unknown[];\n    }};\n    'Other-Response': {{ id: number }};\n  }};\n  \
+         responses: never;\n}}\n\
+         export interface operations {{\n  run: {{\n    responses: {{\n      200: {{\n        content: {{\n          \
+         'application/json': components['schemas']['{name}'];\n        }};\n      }};\n    }};\n  }};\n}}\n"
+    )
+}
+
+const API: &str = "packages/api-types/types/platform.d.ts";
+const API_USER: &str = "apps/studio/data/logs.test.tsx";
+const API_IMPORT: &str = "import type { platformComponents } from 'api-types';\n";
+const API_USE: &str =
+    "type AnalyticsResponse = platformComponents['schemas']['AnalyticsResponse'];";
+
+/// supabase, repaired in 510475401896: the member is renamed in the generated
+/// types, and a new test names the old one through the package, whose
+/// `index.ts` exports `components` of `platform.d.ts` as `platformComponents`.
+fn real_case() -> Vec<File> {
+    let (before, after) = (api("AnalyticsResponse"), api("AnalyticsResponse_Output"));
+    vec![
+        object(API, &before, &after, ""),
+        user(API_USER, API_IMPORT, API_USE),
+    ]
+}
+
+/// Exactly one finding, for a lookup shown as `shown` in the file at `path`.
+fn assert_lookup(what: &str, files: &[File], path: &str, symbol: &str, shown: &str) {
+    for side in SIDES {
+        let found = check_files(files, side);
+        assert_eq!(found.len(), 1, "{what} ({side:?}): {found:?}");
+        let f = &found[0];
+        assert_eq!(f.kind, FindingKind::BrokenReference, "{what}");
+        assert_eq!(f.symbol, symbol, "{what}");
+        assert_eq!(f.side, Some(side), "{what}");
+        assert_eq!(f.path.as_deref(), Some(path), "{what}");
+        let shown = format!("`{shown}` was renamed or deleted by ");
+        assert!(f.message.contains(&shown), "{what}: {}", f.message);
+    }
+}
+
+/// A file that all versions have as `text`.
+fn same(path: &'static str, text: &str) -> File {
+    File {
+        path,
+        base: text.into(),
+        removing: text.into(),
+        using: text.into(),
+    }
+}
+
+#[test]
+fn the_real_lookup_of_a_renamed_schema_is_reported() {
+    let shown = "platformComponents['schemas']['AnalyticsResponse']";
+    let mut files = real_case();
+    assert_lookup("real", &files, API_USER, "AnalyticsResponse", shown);
+    // A file that can't be read names only the new member.
+    files.push(same(
+        "platform.vue",
+        "schemas: { AnalyticsResponse_Output: { a: 1 } }",
+    ));
+    assert_lookup("opaque", &files, API_USER, "AnalyticsResponse", shown);
+}
+
+#[test]
+fn a_lookup_of_a_member_another_file_still_declares_is_silent() {
+    for (path, text) in [
+        (
+            "types/platform.d.ts",
+            "export interface platform {\n  schemas: { AnalyticsResponse: string };\n}\n",
+        ),
+        (
+            "types/more.d.ts",
+            "declare module 'x' {\n  interface More {\n    schemas: { 'AnalyticsResponse': string };\n  }\n}\n",
+        ),
+        // One that may have it: the alias the user imports.
+        (
+            "types/index.ts",
+            "export type platformComponents = components & Extra;\n",
+        ),
+        ("platform.vue", "schemas: { AnalyticsResponse: 1 }"),
+        ("broken.ts", "type = { schemas: { AnalyticsResponse: ("),
+    ] {
+        let mut files = real_case();
+        files.push(same(path, text));
+        assert_silent(text, &files);
+    }
+    // One key: only a declaration of the same name counts.
+    let more = |text: &str| [object("x.ts", T_AB, T_A, T_USE), same("m.ts", text)];
+    assert_silent(
+        "augmented",
+        &more("declare module './x' {\n  interface T {\n    b: number;\n  }\n}\n"),
+    );
+    assert_silent("extended", &more("interface T extends V {}\n"));
+    assert_lookup(
+        "other type",
+        &more("interface V {\n  b: number;\n}\n"),
+        "x.ts",
+        "b",
+        "T['b']",
+    );
+}
+
+#[test]
+fn a_lookup_in_the_declaring_file_is_reported() {
+    let alias = |s: &str| {
+        s.replace("interface T {", "type T = {")
+            .replace("}\n", "};\n")
+    };
+    let renamed = T_AB.replace("b:", "c:");
+    let (alias_ab, alias_a) = (alias(T_AB), alias(T_A));
+    let (plain_ab, plain_a) = (T_AB.replace("export ", ""), T_A.replace("export ", ""));
+    for (before, after, added) in [
+        (T_AB, T_A, T_USE),
+        (T_AB, &renamed, T_USE),
+        (T_AB, T_A, "export type U = T[\"b\"];"),
+        (T_AB, T_A, "export type U = T[/* c */ 'b'];"),
+        (T_AB, T_A, "export type U = T[\n  'b'\n];"),
+        (T_AB, T_A, "export type U = Array<Partial<T['b']>>;"),
+        (T_AB, T_A, "export type U = T['b'][];"),
+        (T_AB, T_A, "export function f(x: T['b']): void {}"),
+        (T_AB, T_A, "const u = one() as T['b'];"),
+        (T_AB, T_A, "// About T.\nexport type U = T['b'];"),
+        (
+            T_AB,
+            T_A,
+            "// @ts-ignore\none();\n/* About\n  T. */\nexport type U = T['b'];",
+        ),
+        (T_AB, T_A, "type U = 'a' extends keyof T ? T['b'] : never;"),
+        (T_AB, T_A, "type U = 'b' extends keyof V ? never : T['b'];"),
+        (&alias_ab, &alias_a, T_USE),
+        (&plain_ab, &plain_a, T_USE),
+    ] {
+        let what = format!("{before}{after}{added}");
+        let f = [object("x.ts", before, after, added)];
+        assert_lookup(&what, &f, "x.ts", "b", "T['b']");
+    }
+    // Two uses are one finding.
+    let f = [object("x.ts", T_AB, T_A, "type U = [T['b'], T['b']];")];
+    for side in SIDES {
+        let found = check_files(&f, side);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].message.contains("2 uses"), "{found:?}");
+    }
+}
+
+#[test]
+fn a_lookup_in_an_importing_file_is_reported() {
+    for (home, importer, import, root) in [
+        ("k.ts", "u.ts", "import { T } from './k';", "T"),
+        ("k.ts", "u.ts", "import type { T } from './k';", "T"),
+        ("k.ts", "u.ts", "import { type T as V } from './k';", "V"),
+        ("k.ts", "a/u.tsx", "import { T } from '../k.js';", "T"),
+        ("t/k.d.ts", "u.ts", "import { T } from './t/k';", "T"),
+        ("t/index.d.ts", "u.ts", "import { T } from './t';", "T"),
+    ] {
+        let files = [
+            object(home, T_AB, T_A, ""),
+            user(
+                importer,
+                &format!("{import}\n"),
+                &format!("type U = {root}['b'];"),
+            ),
+        ];
+        assert_lookup(import, &files, importer, "b", &format!("{root}['b']"));
+    }
+    let clause = |s: &str| format!("export type {{ T }};\n{}", s.replace("export ", ""));
+    let files = [
+        object("k.ts", &clause(T_AB), &clause(T_A), ""),
+        user("u.ts", "import { T } from './k';\n", T_USE),
+    ];
+    assert_lookup("export clause", &files, "u.ts", "b", "T['b']");
+}
+
+/// The API's types lose a member in the file at `home`, and the file at
+/// `importer` adds a lookup of it in `root`, which `import` imports.
+fn api_files(home: &'static str, importer: &'static str, import: &str, root: &str) -> Vec<File> {
+    let (before, after) = (api("AnalyticsResponse"), api("AnalyticsResponse_Output"));
+    let added = API_USE.replace("platformComponents", root);
+    vec![
+        object(home, &before, &after, ""),
+        user(importer, &format!("{import}\n"), &added),
+    ]
+}
+
+#[test]
+fn a_lookup_through_a_package_or_alias_that_leads_home_is_reported() {
+    let v1 = "packages/api-types/types/api-v1.d.ts";
+    let db = "apps/a/types/db.ts";
+    let user = "apps/a/lib/x.ts";
+    for (home, importer, import, root) in [
+        // The barrel of a package.
+        (
+            v1,
+            API_USER,
+            "import { apiV1Components as C } from 'api-types';",
+            "C",
+        ),
+        // The file itself.
+        (
+            v1,
+            API_USER,
+            "import { components } from 'api-types/types/api-v1';",
+            "components",
+        ),
+        // An alias inside one app.
+        (
+            db,
+            user,
+            "import { components } from '@/types/db';",
+            "components",
+        ),
+        (
+            db,
+            user,
+            "import { components } from '@/types/db.js';",
+            "components",
+        ),
+        (
+            db,
+            user,
+            "import { components } from '~/types/db';",
+            "components",
+        ),
+        (
+            db,
+            user,
+            "import { components } from '#types/db';",
+            "components",
+        ),
+        (
+            db,
+            user,
+            "import { dbComponents } from '@/types';",
+            "dbComponents",
+        ),
+        (
+            "src/types/db.ts",
+            "src/lib/x.ts",
+            "import { components } from '@/types/db';",
+            "components",
+        ),
+    ] {
+        let files = api_files(home, importer, import, root);
+        let shown = format!("{root}['schemas']['AnalyticsResponse']");
+        assert_lookup(import, &files, importer, "AnalyticsResponse", &shown);
+    }
+}
+
+#[test]
+fn a_lookup_through_a_package_or_alias_that_may_lead_elsewhere_is_silent() {
+    // Another file of the package has the type: `platform.d.ts`, unchanged.
+    let v1 = "packages/api-types/types/api-v1.d.ts";
+    for import in [
+        "import type { platformComponents } from 'api-types';",
+        "import type { components as platformComponents } from 'api-types/types/platform';",
+        // A file, not a barrel, that has no such name.
+        "import type { apiV1Components as platformComponents } from 'api-types/types/api-v1';",
+    ] {
+        let files = api_files(v1, API_USER, import, "platformComponents");
+        assert_silent(import, &files);
+    }
+    // The barrel is not in the merge: it may export `components` as
+    // `platform.components & v1.components`, or as another file's.
+    for source in ["api-types", "@x/api-types"] {
+        let import = format!("import {{ components }} from '{source}';");
+        let files = api_files(v1, API_USER, &import, "components");
+        assert_silent(&import, &files);
+    }
+    // Another app's file.
+    for home in ["apps/a/types/db.ts", "types/db.ts"] {
+        for source in [
+            "@/types/db",
+            "@/types",
+            "~/types/db",
+            "#types/db",
+            "types/db",
+            "types",
+            "db",
+            "@acme/db",
+        ] {
+            let import = format!("import {{ components }} from '{source}';");
+            let files = api_files(home, "apps/b/lib/x.ts", &import, "components");
+            assert_silent(&format!("{home}: {import}"), &files);
+        }
+    }
+    // A package of another workspace, and a file beside the packages.
+    let import = "import { components } from 'db';";
+    for home in ["old/packages/db/index.ts", "packages/db.ts"] {
+        let files = api_files(home, "apps/b/lib/x.ts", import, "components");
+        assert_silent(home, &files);
+    }
+}
+
+const V1: &str = "packages/api-types/types/api-v1.d.ts";
+const BARREL: &str = "packages/api-types/index.ts";
+
+/// A lookup in `root`, imported from the package whose file `V1` lost the
+/// member, in a merge that also has the file `path` with `text`.
+fn with_barrel(root: &str, path: &'static str, text: &str) -> Vec<File> {
+    let import = format!("import type {{ {root} }} from 'api-types';");
+    let mut files = api_files(V1, API_USER, &import, root);
+    files.push(same(path, text));
+    files
+}
+
+#[test]
+fn a_lookup_through_a_barrel_of_the_merge_that_leads_home_is_reported() {
+    let (own, joined, other) = ("components", "apiV1Components", "platformComponents");
+    for (root, text) in [
+        (own, "export { components } from './types/api-v1';\n"),
+        (own, "export type { components } from './types/api-v1';\n"),
+        (other, "export { components as platformComponents } from './types/api-v1';\n"),
+        (joined, "export { components as apiV1Components } from './types/api-v1';\n"),
+        (
+            own,
+            "import { components } from './types/api-v1';\nexport { components };\n",
+        ),
+        (
+            other,
+            "import type { components as C } from './types/api-v1';\nexport type { C as platformComponents };\n",
+        ),
+        (own, "export * from './types/api-v1';\n"),
+        // An explicit export hides those of a `*`.
+        (
+            own,
+            "export * from './types/other';\nexport { components } from './types/api-v1';\n",
+        ),
+        (
+            own,
+            "export * as other from './types/other';\nexport * from './types/api-v1';\n",
+        ),
+    ] {
+        for path in [
+            BARREL,
+            "packages/api-types/src/index.ts",
+            "packages/api-types/index.d.ts",
+        ] {
+            let text = match path.contains("/src/") {
+                true => text.replace("'./", "'../"),
+                false => text.to_string(),
+            };
+            let shown = format!("{root}['schemas']['AnalyticsResponse']");
+            assert_lookup(
+                &format!("{path}: {text}"),
+                &with_barrel(root, path, &text),
+                API_USER,
+                "AnalyticsResponse",
+                &shown,
+            );
+        }
+    }
+}
+
+#[test]
+fn a_lookup_through_a_barrel_of_the_merge_that_may_lead_elsewhere_is_silent() {
+    let (own, joined) = ("components", "apiV1Components");
+    for (root, text) in [
+        (own, "export { components } from './types/other';\n"),
+        (joined, "export { components as apiV1Components } from './types/other';\n"),
+        (joined, "export { paths as apiV1Components } from './types/api-v1';\n"),
+        (
+            own,
+            "import { components } from './types/other';\nexport { components };\n",
+        ),
+        (own, "export interface components extends A, B {}\n"),
+        (own, "export type components = A & B;\n"),
+        (own, "type components = A & B;\nexport { components };\n"),
+        (joined, "type C = A & B;\nexport type { C as apiV1Components };\n"),
+        (own, "export declare class components {}\n"),
+        (own, "export * as components from './types/api-v1';\n"),
+        (
+            own,
+            "export const components = 1;\nexport * from './types/api-v1';\n",
+        ),
+        (
+            own,
+            "export * from './types/api-v1';\nexport * from './types/other';\n",
+        ),
+        (own, "export * from './types/other';\n"),
+        (own, "export * from './types';\n"),
+        // A `*` keeps the name.
+        (joined, "export * from './types/api-v1';\n"),
+        // A syntax error.
+        (own, "export { components } from './types/api-v1';\nexport {{ = ;\n"),
+        // Not exported at all.
+        (own, "export { paths } from './types/api-v1';\n"),
+        (own, "import { components } from './types/api-v1';\n"),
+        (joined, "export const version = 1;\n"),
+    ] {
+        assert_silent(text, &with_barrel(root, BARREL, text));
+    }
+    // A second entry file, or another file that may be the entry.
+    let home = "export { components } from './types/api-v1';\n";
+    let other = "export { components } from './types/other';\n";
+    for path in ["packages/api-types.ts", "packages/api-types/main.ts"] {
+        let mut files = with_barrel("components", BARREL, home);
+        files.push(same(path, other));
+        assert_silent(path, &files);
+    }
+    let text = "export { components as apiV1Components } from './types/other';\n";
+    let files = with_barrel("apiV1Components", "packages/api-types/main.ts", text);
+    assert_silent("main.ts only", &files);
+    // A barrel that can't be read.
+    let text = "export { apiV1Components } from './types/other'";
+    let files = with_barrel("apiV1Components", "packages/api-types/index.vue", text);
+    assert_silent("opaque", &files);
+}
+
+#[test]
+fn a_lookup_in_the_index_of_a_package_is_reported_unless_another_file_has_its_name() {
+    let import = "import { components } from 'db';";
+    let shown = "components['schemas']['AnalyticsResponse']";
+    let mut files = api_files("packages/db/index.ts", "apps/b/lib/x.ts", import, "components");
+    let path = "apps/b/lib/x.ts";
+    assert_lookup("index", &files, path, "AnalyticsResponse", shown);
+    files.push(same("packages/db.ts", "export const one = 1;\n"));
+    assert_silent("packages/db.ts", &files);
+}
+
+#[test]
+fn a_type_whose_members_are_not_certain_is_silent() {
+    let b = "  b: number;\n";
+    let both = |from: &str, to: &str| (T_AB.replace(from, to), T_A.replace(from, to));
+    for (before, after) in [
+        both("T {", "T extends V {"),
+        both("  a:", "  [key: string]: unknown;\n  a:"),
+        both("  a:", "  [one]: string;\n  a:"),
+        both("  a:", "  (): void;\n  a:"),
+        both("  a:", "  1: string;\n  a:"),
+        // Moved to where it can't be seen.
+        (T_AB.into(), T_A.replace("T {", "T extends V {")),
+        (
+            T_AB.into(),
+            "export type T = V & {\n  a: string;\n};\n".into(),
+        ),
+        (
+            T_AB.into(),
+            format!("{T_A}export interface T {{\n  b: number;\n}}\n"),
+        ),
+        (
+            T_AB.into(),
+            format!("{T_A}export class T {{\n  b = 1;\n}}\n"),
+        ),
+        // Still there.
+        (
+            T_AB.into(),
+            "export interface T {\n  b: number;\n  a: string;\n}\n".into(),
+        ),
+        (T_AB.into(), T_AB.replace(b, "  'b': number;\n")),
+        (T_AB.into(), T_AB.replace(b, "  b?(): void;\n")),
+        // Not a top-level type.
+        (
+            format!("declare module 'm' {{\n{T_AB}}}\n"),
+            format!("declare module 'm' {{\n{T_A}}}\n"),
+        ),
+    ] {
+        let what = format!("{before}{after}");
+        assert_silent(&what, &[object("x.ts", &before, &after, T_USE)]);
+    }
+    let with = T_AB.replace("b:", "toString:");
+    let f = object("x.ts", &with, T_A, "type U = T['toString'];");
+    assert_silent("toString", &[f]);
+    // The object around the member is not certain.
+    let api = |s: &str| {
+        api(s).replace(
+            "  };\n  responses: never;",
+            "  } & Extra;\n  responses: never;",
+        )
+    };
+    let files = [
+        object(
+            API,
+            &api("AnalyticsResponse"),
+            &api("AnalyticsResponse_Output"),
+            "",
+        ),
+        user(API_USER, API_IMPORT, API_USE),
+    ];
+    assert_silent("schemas & Extra", &files);
+}
+
+#[test]
+fn a_lookup_that_is_not_of_the_lost_member_is_silent() {
+    for added in [
+        "type U = T['a'];",
+        "type U = T['a' | 'b'];",
+        "type U = V['b'];",
+        "type U = ns.T['b'];",
+        "type U = T[V];",
+        "one(x['b']);",
+        "one(T['b']);",
+        "one(\"T['b']\");",
+        "one(`T['b']`);",
+        "// type U = T['b'];",
+        "/** {@link T['b']} */\nfunction h() {}",
+        // Shadowed.
+        "function h<T>(x: T['b']) {}",
+        "type U<T extends V> = T['b'];",
+        "type U<V> = V extends (infer T)[] ? T['b'] : never;",
+        "function h() {\n  type T = { 'b': 1 };\n  let x: T['b'];\n}",
+        "namespace N {\n  export class T {}\n  type U = T['b'];\n}",
+        // Its error is turned off.
+        "// @ts-expect-error gone\ntype U = T['b'];",
+        "// @ts-ignore\n// Why.\n\ntype U = T['b'];",
+        "// @ts-nocheck\ntype U = T['b'];",
+        "/* @ts-ignore */\ntype U = T['b'];",
+        "/*\n  Why.\n  @ts-expect-error gone\n*/\ntype U = T['b'];",
+        "/* @ts-expect-error\n  gone\n  for now */\ntype U = T['b'];",
+        // Asked for first.
+        "type U = 'b' extends keyof T ? T['b'] : never;",
+        "type U = 'b' extends keyof T ? Array<T['b']> : never;",
+    ] {
+        assert_silent(added, &[object("x.ts", T_AB, T_A, added)]);
+    }
+}
+
+#[test]
+fn a_lookup_through_an_unclear_import_is_silent() {
+    for import in [
+        "import { T } from './other';",
+        "import { V as T } from './k';",
+        "import T from './k';",
+        "import * as T from './k';",
+        "import { default as T } from './k';",
+        // A package, with one key.
+        "import { T } from 'k';",
+        "import { T } from '@/k';",
+        "one();",
+    ] {
+        let files = [
+            object("src/k.ts", T_AB, T_A, ""),
+            user("src/u.ts", &format!("{import}\n"), T_USE),
+        ];
+        assert_silent(import, &files);
+    }
+    let import = "import { T } from './k';\n";
+    for (what, from, to) in [
+        ("not exported", "export ", ""),
+        ("default export", "export ", "export default "),
+    ] {
+        let files = [
+            object("k.ts", &T_AB.replace(from, to), &T_A.replace(from, to), ""),
+            user("u.ts", import, T_USE),
+        ];
+        assert_silent(what, &files);
+    }
+    let files = [
+        object("k.ts", T_AB, T_A, ""),
+        same("barrel.ts", "export * from './k';\n"),
+        user("u.ts", "import { T } from './barrel';\n", T_USE),
+    ];
+    assert_silent("relative barrel", &files);
+    for import in [
+        "import type { platformComponents } from '@octokit/openapi-types';\n",
+        "import type { platformComponents } from 'types/api-types';\n",
+        "import type { platformComponents } from 'api';\n",
+        "import platformComponents from 'api-types';\n",
+        "import * as platformComponents from 'api-types';\n",
+        "import { default as platformComponents } from 'api-types';\n",
+    ] {
+        let mut files = real_case();
+        files[1] = user(API_USER, import, API_USE);
+        assert_silent(import, &files);
+    }
+    let private = |s: &str| api(s).replace("export interface components", "interface components");
+    let mut files = real_case();
+    files[0] = object(
+        API,
+        &private("AnalyticsResponse"),
+        &private("AnalyticsResponse_Output"),
+        "",
+    );
+    assert_silent("package, not exported", &files);
+}
+
+#[test]
+fn a_broken_lookup_the_merge_did_not_cause_is_silent() {
+    // The removing side has the lookup itself.
+    let (before, after) = (format!("{T_AB}{T_USE}\n"), format!("{T_A}{T_USE}\n"));
+    let added = "type W = T['b'];";
+    assert_silent("same file", &[object("x.ts", &before, &after, added)]);
+    let wrapped = T_USE.replace("'b'", "\n  'b'\n");
+    let (before, after) = (format!("{T_AB}{wrapped}\n"), format!("{T_A}{wrapped}\n"));
+    assert_silent("wrapped", &[object("x.ts", &before, &after, added)]);
+    let import = "import { T } from './k';\n";
+    let files = [
+        object("k.ts", T_AB, T_A, added),
+        user("u.ts", &format!("{import}{T_USE}\n"), ""),
+    ];
+    assert_silent("another file", &files);
+    // Base already lacked the member.
+    let after = T_A.replace("string", "number");
+    assert_silent("base", &[object("x.ts", T_A, &after, T_USE)]);
+}
+
+#[test]
+fn odd_lookups_do_not_panic() {
+    let deep = format!("type U = T{};", "['b']".repeat(50));
+    for added in [
+        "type U = T[''];",
+        "type U = T['\\x62'];",
+        "type U = T['é'];",
+    ] {
+        assert_silent(added, &[object("x.ts", T_AB, T_A, added)]);
+    }
+    // Its innermost part is the lost member.
+    let f = [object("x.ts", T_AB, T_A, &deep)];
+    assert_lookup("deep", &f, "x.ts", "b", "T['b']");
+    // Conflict markers in the declaring file.
+    let f = object("x.ts", T_AB, T_A, T_USE);
+    for side in SIDES {
+        let (ours, theirs, merged) = f.sides(side);
+        let marked = format!("{merged}<<<<<<< ours\none();\n=======\ntwo();\n>>>>>>> theirs\n");
+        let found = check(Language::TypeScript, &f.base, ours, theirs, &marked);
+        assert!(found.is_empty(), "{found:?}");
+    }
+}
