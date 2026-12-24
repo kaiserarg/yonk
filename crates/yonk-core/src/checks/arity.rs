@@ -125,6 +125,9 @@
 //! - `T::k(..)` and `Self::k(..)` to the `k` of an `impl` of the type `T`, or
 //!   of the trait `T`, where `T` is declared once in the file and found like
 //!   a function. `self` is an argument of such a call.
+//! - `k(..)` also to the tuple struct `k`, `Self(..)` to that of the `impl`
+//!   around it, and `T::V(..)` and `Self::V(..)` to the tuple variant `V` of
+//!   the enum `T`: each field is a parameter.
 //! - `x.k(..)` to the `k` of the type of `x`, for `self` and for a variable
 //!   that the function binds once, by a parameter or a `let` with the type
 //!   `T`, `&T` or `&mut T`, or by `let x = T { .. }` or `let x = T::f(..)`
@@ -132,15 +135,18 @@
 //!
 //! A function is unknown when it is defined twice (as under two `#[cfg]`s),
 //! is variadic, or it, its `impl`, trait or module has an attribute that is
-//! not in [`RUST_KEEPS_SIGNATURE`]: a macro may rewrite it. A call is skipped
+//! not in [`RUST_KEEPS_SIGNATURE`]: a macro may rewrite it. So is a tuple
+//! struct or variant, for the attributes of the struct or enum, and when a
+//! field is under a `#[cfg]` or `#[cfg_attr]`. A call is skipped
 //! when an argument has an attribute, or when the function around it binds,
 //! declares or imports the name (see [`rust_bindings`]).
 //!
 //! Not followed: calls in the arguments of a macro (they have no syntax
 //! tree), any other path (`m::k(..)`, `crate::k(..)`, `<T>::k(..)`) or
 //! receiver (`self.x.k(..)`), a method a type takes from a trait's default,
-//! a tuple struct or variant, and functions declared in a function body. A
-//! syntax error turns the check off for the file.
+//! a variant called by an imported name (`use T::*; V(1)`), patterns
+//! (`V(a) =>`), and functions declared in a function body. A syntax error
+//! turns the check off for the file.
 //!
 //! # Cost
 //!
@@ -3742,8 +3748,8 @@ fn java_import<'a>(node: Node, src: &'a str, out: &mut JavaFile<'a>) {
 
 // ----------------------------------------------------------------- Rust
 
-/// Attributes that leave the parameters of a function alone. Any other may
-/// be a macro that rewrites them.
+/// Attributes that leave the parameters of a function and the fields of a
+/// type alone. Any other may be a macro that rewrites them.
 const RUST_KEEPS_SIGNATURE: &[&str] = &[
     "inline",
     "must_use",
@@ -3763,9 +3769,14 @@ const RUST_KEEPS_SIGNATURE: &[&str] = &[
     "should_panic",
     "target_feature",
     "async_trait",
+    "derive",
+    "repr",
+    "non_exhaustive",
+    "serde",
 ];
 
-/// The parameters of a Rust function.
+/// The parameters of a Rust function, or the fields of a tuple struct or
+/// variant.
 #[derive(Debug, Clone, Copy)]
 struct RustSig {
     /// Without `self`.
@@ -3822,7 +3833,7 @@ enum RustArgs {
 }
 
 /// A function: its module (an index), the type or trait it belongs to (empty
-/// for a free function), and its name.
+/// for a free function or a tuple struct), and its name.
 type RustKey<'a> = (usize, &'a str, &'a str);
 
 /// [`RustKey`] with the path of the module, which all versions share.
@@ -4061,7 +4072,8 @@ fn rust_file<'a>(tree: &'a Tree, src: &'a str) -> Option<RustFile<'a>> {
                 ("struct_item", Some(name)) => {
                     file.declare_type(module, name, 1);
                     // A tuple struct is a function too.
-                    file.define((module, "", name), None);
+                    let sig = rust_constructor_sig(item, src).filter(|_| kept);
+                    file.define((module, "", name), sig);
                 }
                 ("union_item", Some(name)) => file.declare_type(module, name, 1),
                 ("enum_item", Some(name)) => {
@@ -4072,8 +4084,11 @@ fn rust_file<'a>(tree: &'a Tree, src: &'a str) -> Option<RustFile<'a>> {
                         inner
                             .named_children(&mut cursor)
                             .filter(|v| v.kind() == "enum_variant")
-                            .filter_map(|v| text(v.child_by_field_name("name")?, src))
-                            .map(|variant| (module, name, variant, None)),
+                            .filter_map(|v| {
+                                let variant = text(v.child_by_field_name("name")?, src)?;
+                                let sig = rust_constructor_sig(v, src).filter(|_| kept);
+                                Some((module, name, variant, sig))
+                            }),
                     );
                 }
                 ("type_item", Some(name)) => file.declare_type(module, name, 2),
@@ -4275,6 +4290,13 @@ impl<'a> RustCalls<'_, 'a> {
             names.contains(name).then_some(name)
         };
         match callee.kind() {
+            "identifier" if text(callee, src) == Some("Self") => {
+                let container = self.scopes.get(scope)?.container?;
+                rust_container(container, src).filter(|n| names.contains(n))?;
+                let args = RustArgs::Path(rust_arg_count(call)?);
+                let (home, ty) = self.type_at("Self", scope)?;
+                Some(((home, "", ty), args))
+            }
             "identifier" => {
                 let name = text(callee, src).filter(|n| names.contains(n))?;
                 let args = RustArgs::Path(rust_arg_count(call)?);
@@ -4543,6 +4565,35 @@ fn rust_sig(function: Node, src: &str, owner: Option<&str>, inherent: bool) -> O
     })
 }
 
+/// The fields of a `struct_item` or `enum_variant`, as the parameters of its
+/// constructor; `None` unless it has a tuple body whose fields are certain.
+fn rust_constructor_sig(item: Node, src: &str) -> Option<RustSig> {
+    let body = item
+        .child_by_field_name("body")
+        .filter(|b| b.kind() == "ordered_field_declaration_list")?;
+    let mut params = 0;
+    let mut cursor = body.walk();
+    for field in body.named_children(&mut cursor) {
+        match field.kind() {
+            "attribute_item" => {
+                // Any other is for a derive, and can't change the count.
+                if matches!(rust_attribute_name(field, src)?, "cfg" | "cfg_attr") {
+                    return None;
+                }
+            }
+            "visibility_modifier" => {}
+            _ if c_comment(field) => {}
+            _ => params += 1,
+        }
+    }
+    Some(RustSig {
+        params,
+        has_self: false,
+        returns_own: false,
+        inherent: false,
+    })
+}
+
 /// Whether a parameter is `self`, `&mut self` or `self: ..`.
 fn rust_is_self(param: Node) -> bool {
     param.kind() == "self_parameter"
@@ -4551,11 +4602,13 @@ fn rust_is_self(param: Node) -> bool {
             .is_some_and(|p| p.kind() == "self")
 }
 
+/// The path of an `attribute_item`: `a::b` for `#[a::b(..)]`.
+fn rust_attribute_name<'a>(item: Node, src: &'a str) -> Option<&'a str> {
+    text(item.named_child(0)?.named_child(0)?, src)
+}
+
 fn rust_attribute_keeps(item: Node, src: &str) -> bool {
-    item.named_child(0)
-        .and_then(|attribute| attribute.named_child(0))
-        .and_then(|path| text(path, src))
-        .is_some_and(|name| RUST_KEEPS_SIGNATURE.contains(&name))
+    rust_attribute_name(item, src).is_some_and(|name| RUST_KEEPS_SIGNATURE.contains(&name))
 }
 
 /// The name of the type of an `impl`, or of a trait; `None` for a type that
