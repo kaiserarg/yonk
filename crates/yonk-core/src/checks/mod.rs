@@ -150,6 +150,7 @@ pub(crate) mod privates_ecma;
 mod py_pins;
 #[cfg(test)]
 mod tests;
+mod unused_local_go;
 
 /// Files with any version larger than this are skipped, like the merge's own
 /// line-level fallback threshold.
@@ -1379,6 +1380,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     locals_ecma::run(files, opaque, &mut out);
     locals_python::run(files, opaque, &mut out);
     locals_go::run(files, opaque, &mut out);
+    unused_local_go::run(files, &mut out);
     locals_rust::run(files, opaque, &mut out);
     cases_ecma::run(files, opaque, &mut out);
     cases_go::run(files, opaque, &mut out);
