@@ -1,0 +1,854 @@
+//! Python dataclasses and `NamedTuple`s: one side adds a field without a
+//! default to a class (or removes the default of one) while the other side
+//! adds a call that creates it without that field. The edits don't touch, so
+//! the merge is clean, and the call raises a `TypeError` at runtime. It is
+//! reported as a [`FindingKind::MissingField`] in the file of the call.
+//!
+//! # What counts
+//!
+//! The fields of a top-level class are known in all four versions, changed on
+//! exactly one side, and merged as that side wrote them. A finding needs a
+//! merged call `P(..)` that fits the old fields and leaves a required one of
+//! the new fields unset, that the other side added, in the file of the class
+//! or in one that has a top-level `from M import P`. Every call in base, ours
+//! and theirs must fit the fields of its own version.
+//!
+//! The finding can reject a clean entity merge, so anything unclear is left
+//! out:
+//!
+//! - a class with a base class, a decorator other than the standard
+//!   `dataclass`, `init` or `kw_only` in its arguments, an `__init__` or
+//!   `__new__`, type parameters, or a statement in its body that may bind
+//!   names unseen;
+//! - a field with `kw_only`, any `KW_ONLY` in the file, and a private name;
+//! - a file that uses the class's name in a way that may bind it to something
+//!   else, has a star import, or mentions `setattr`, `patch` or `globals`;
+//! - a class `P` when any file of the merge but prose, even an unreadable one,
+//!   names `P.__init__` or `P.__new__`, which may patch the constructor;
+//! - a call with `*args`, `**kwargs` or a generator argument, or one that may
+//!   be there to fail: in a `try`, a lambda, a `with` that expects an
+//!   exception, a test marked `xfail` or `expectedFailure`, or a file whose
+//!   `pytestmark` may mark every test `xfail`.
+//!
+//! Not followed: a call through a module (`a.P(1)`) or an aliased import, a
+//! class with any base class, a subclass, and `namedtuple(..)`.
+//!
+//! # Cost
+//!
+//! Nothing is walked, and no version parsed again, unless the entities show
+//! that one side changed an annotated member of a class and the other side
+//! changed a file that mentions the class ([`candidates`]).
+
+use super::arity::py_module_paths;
+use super::{
+    mentions, strip_dup_suffix, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED,
+    OURS, THEIRS,
+};
+use crate::Language;
+use std::collections::{BTreeSet, HashMap};
+use tree_sitter::{Node, Tree};
+
+/// A longer call is shown as `P(..)`.
+const MAX_SHOWN: usize = 60;
+
+/// A parameter of the generated constructor.
+#[derive(Debug, PartialEq, Eq)]
+struct Field<'a> {
+    name: &'a str,
+    required: bool,
+}
+
+/// One `P(..)` call whose arguments are known.
+struct Call<'a> {
+    text: &'a str,
+    positional: usize,
+    keywords: Vec<&'a str>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Fit {
+    Fits,
+    /// Only required fields are missing.
+    Missing,
+    /// Too many arguments, or a keyword that is no open field.
+    Wrong,
+}
+
+/// Run this check over the analyzed files (see [`super::run`]).
+pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    for home in files {
+        for class in candidates(files, home) {
+            check_class(files, opaque, home, class, out);
+        }
+    }
+}
+
+/// Whether `f` is a Python file whose four versions all parse.
+fn readable(f: &FileAnalysis) -> bool {
+    f.lang == Language::Python && (0..4).all(|v| f.tree_ok(v))
+}
+
+/// The classes of `home` with an annotated member that one side added or
+/// changed, while the other side changed a file that mentions the class.
+/// Reads only the texts and entities.
+fn candidates<'f>(files: &[FileAnalysis], home: &'f FileAnalysis) -> BTreeSet<&'f str> {
+    let mut found = BTreeSet::new();
+    if !readable(home)
+        || !["dataclass", "NamedTuple"]
+            .iter()
+            .any(|word| mentions(home.src[MERGED], word))
+    {
+        return found;
+    }
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        let (v, other) = (side.version(), side.other().version());
+        if home.src[v] == home.src[BASE]
+            || !files
+                .iter()
+                .any(|f| f.lang == Language::Python && f.src[other] != f.src[BASE])
+        {
+            continue;
+        }
+        let members = |v: usize| {
+            home.entities[v].iter().filter_map(move |e| {
+                let name = strip_dup_suffix(&e.name);
+                let (class, member) = name.split_once('.')?;
+                let text = home.src[v].get(e.span.clone())?.trim();
+                (!member.contains('.')).then_some((class, member, text))
+            })
+        };
+        let before: BTreeSet<_> = members(BASE).collect();
+        for (class, member, text) in members(v) {
+            if annotates(text, member)
+                && !before.contains(&(class, member, text))
+                && home.defs[BASE].contains_key(class)
+                && !found.contains(class)
+                && files.iter().any(|f| {
+                    f.lang == Language::Python
+                        && f.src[other] != f.src[BASE]
+                        && mentions(f.src[MERGED], class)
+                })
+            {
+                found.insert(class);
+            }
+        }
+    }
+    found
+}
+
+/// Whether a line of `text` starts with `name:`.
+fn annotates(text: &str, name: &str) -> bool {
+    text.lines().any(|line| {
+        line.trim_start()
+            .strip_prefix(name)
+            .is_some_and(|rest| rest.trim_start().starts_with(':'))
+    })
+}
+
+fn check_class<'a>(
+    files: &[FileAnalysis<'a>],
+    opaque: &[&str],
+    home: &FileAnalysis<'a>,
+    class: &str,
+    out: &mut Vec<Finding>,
+) {
+    let fields = |v: usize| read_class(&*home.tree(v)?, home.src[v], class);
+    let (Some(base), Some(ours), Some(theirs)) = (fields(BASE), fields(OURS), fields(THEIRS))
+    else {
+        return;
+    };
+    let (side, new) = match (ours != base, theirs != base) {
+        (true, false) => (MergeSide::Ours, &ours),
+        (false, true) => (MergeSide::Theirs, &theirs),
+        _ => return,
+    };
+    let newly_required: Vec<&str> = new
+        .iter()
+        .filter(|f| f.required && !base.iter().any(|b| b.required && b.name == f.name))
+        .map(|f| f.name)
+        .collect();
+    if newly_required.is_empty() || fields(MERGED).as_ref() != Some(new) {
+        return;
+    }
+    // `P.__new__.__defaults__ = ..` gives fields a default from outside.
+    let patched = ["__init__", "__new__"].map(|method| format!("{class}.{method}"));
+    let texts = files.iter().map(|f| f.src[MERGED]);
+    if texts
+        .chain(opaque.iter().copied())
+        .any(|t| patched.iter().any(|p| t.contains(p.as_str())))
+    {
+        return;
+    }
+    let mut found = Vec::new();
+    for f in files.iter().filter(|f| readable(f)) {
+        let known = [BASE, OURS, THEIRS, MERGED].map(|v| calls(files, f, home, v, class));
+        let [Some(in_base), Some(in_ours), Some(in_theirs), Some(in_merged)] = known else {
+            if std::ptr::eq(f, home) {
+                return;
+            }
+            continue;
+        };
+        let fits = [(&in_base, &base), (&in_ours, &ours), (&in_theirs, &theirs)]
+            .into_iter()
+            .all(|(calls, fields)| calls.iter().all(|c| fit(fields, c) == Fit::Fits));
+        if !fits {
+            // Already broken before the merge.
+            return;
+        }
+        let caller = match side {
+            MergeSide::Ours => &in_theirs,
+            MergeSide::Theirs => &in_ours,
+        };
+        let count = |calls: &[Call], text: &str| calls.iter().filter(|c| c.text == text).count();
+        let mut causes = BTreeSet::new();
+        let mut broken = Vec::new();
+        for call in &in_merged {
+            if fit(&base, call) != Fit::Fits
+                || fit(new, call) != Fit::Missing
+                || count(caller, call.text) <= count(&in_base, call.text)
+            {
+                continue;
+            }
+            // A field the call already set is not why it breaks.
+            let unset: Vec<&str> = newly_required
+                .iter()
+                .copied()
+                .filter(|name| !sets(&base, call, name))
+                .collect();
+            if !unset.is_empty() {
+                causes.extend(unset);
+                broken.push(call);
+            }
+        }
+        if let Some(first) = broken.first() {
+            let (added, changed): (Vec<&str>, Vec<&str>) = newly_required
+                .iter()
+                .copied()
+                .filter(|name| causes.contains(name))
+                .partition(|name| !base.iter().any(|b| b.name == *name));
+            found.push(Finding {
+                path: f.path.map(str::to_string),
+                kind: FindingKind::MissingField,
+                symbol: class.to_string(),
+                side: Some(side),
+                message: format!(
+                    "{} {}, but {} added {}",
+                    side.name(),
+                    change(class, &added, &changed),
+                    side.other().name(),
+                    shown(class, first.text, broken.len()),
+                ),
+            });
+        }
+    }
+    out.append(&mut found);
+}
+
+/// What the side did to the fields of `class`.
+fn change(class: &str, added: &[&str], changed: &[&str]) -> String {
+    let list = |names: &[&str]| {
+        let quoted: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+        let plural = if names.len() == 1 { "" } else { "s" };
+        format!("field{plural} {}", quoted.join(", "))
+    };
+    match (added, changed) {
+        (_, []) => format!("added the required {} to `{class}`", list(added)),
+        ([], _) => format!("made the {} of `{class}` required", list(changed)),
+        _ => format!(
+            "added the required {} to `{class}` and made its {} required",
+            list(added),
+            list(changed)
+        ),
+    }
+}
+
+fn shown(class: &str, call: &str, count: usize) -> String {
+    let short = call.len() <= MAX_SHOWN && !call.contains(['\n', '\r', '`']);
+    let call = if short {
+        format!("`{call}`")
+    } else {
+        format!("`{class}(..)`")
+    };
+    match count {
+        0 | 1 => call,
+        2 => format!("{call} and 1 more such call"),
+        _ => format!("{call} and {} more such calls", count - 1),
+    }
+}
+
+/// Whether `call` sets the field `name` of a class with `fields`.
+fn sets(fields: &[Field], call: &Call, name: &str) -> bool {
+    call.keywords.contains(&name)
+        || fields
+            .iter()
+            .take(call.positional)
+            .any(|field| field.name == name)
+}
+
+fn fit(fields: &[Field], call: &Call) -> Fit {
+    let Some(open) = fields.get(call.positional..) else {
+        return Fit::Wrong;
+    };
+    if !call
+        .keywords
+        .iter()
+        .all(|k| open.iter().any(|f| f.name == *k))
+    {
+        return Fit::Wrong;
+    }
+    match open
+        .iter()
+        .any(|f| f.required && !call.keywords.contains(&f.name))
+    {
+        true => Fit::Missing,
+        false => Fit::Fits,
+    }
+}
+
+/// The calls in version `v` of `f` to the class `name` of `home`, without
+/// those whose arguments are unknown or that may be there to fail. `None`
+/// when the name may mean something else there.
+fn calls<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    home: &FileAnalysis<'a>,
+    v: usize,
+    name: &str,
+) -> Option<Vec<Call<'a>>> {
+    let src = f.src[v];
+    if !mentions(src, name) {
+        return Some(Vec::new());
+    }
+    if ["setattr", "patch", "globals"]
+        .iter()
+        .any(|word| mentions(src, word))
+    {
+        return None;
+    }
+    // `pytestmark = pytest.mark.xfail` marks every test in the file.
+    if mentions(src, "pytestmark") && mentions(src, "xfail") {
+        return None;
+    }
+    let tree = f.tree(v)?;
+    let uses = uses(&tree, src, name)?;
+    let reached = match uses.binding {
+        Some(Binding::Class(_)) => std::ptr::eq(f, home),
+        Some(Binding::From(module)) => reaches(files, f, home, v, module),
+        Some(Binding::Module) | None => false,
+    };
+    if !reached {
+        return Some(Vec::new());
+    }
+    Some(
+        uses.calls
+            .into_iter()
+            .filter(|&call| !may_fail(call, src))
+            .filter_map(|call| read_call(call, src))
+            .collect(),
+    )
+}
+
+/// Whether `module`, the name of a module that `f` imports, is `home` in
+/// version `v` and no other file of the merge.
+fn reaches<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    home: &FileAnalysis<'a>,
+    v: usize,
+    module: Node,
+) -> bool {
+    let paths = f.path.and_then(|p| py_module_paths(module, p, f.src[v]));
+    let mut present = files.iter().filter(|m| {
+        m.lang == Language::Python
+            && !m.src[v].is_empty()
+            && m.path
+                .is_some_and(|p| paths.iter().flatten().any(|c| c == p))
+    });
+    match (present.next(), present.next()) {
+        (Some(only), None) => std::ptr::eq(only, home),
+        _ => false,
+    }
+}
+
+/// The arguments of a `call`; `None` if their number or names are unknown.
+fn read_call<'a>(call: Node, src: &'a str) -> Option<Call<'a>> {
+    let args = call
+        .child_by_field_name("arguments")
+        .filter(|a| a.kind() == "argument_list")?;
+    let mut out = Call {
+        text: text(call, src)?,
+        positional: 0,
+        keywords: Vec::new(),
+    };
+    for arg in children(args) {
+        match arg.kind() {
+            "list_splat" | "dictionary_splat" | "parenthesized_list_splat" => return None,
+            "keyword_argument" => out
+                .keywords
+                .push(text(arg.child_by_field_name("name")?, src)?),
+            _ => out.positional += 1,
+        }
+    }
+    Some(out)
+}
+
+/// Whether `call` may be there to fail, or never run.
+fn may_fail(call: Node, src: &str) -> bool {
+    let has = |n: Node, words: &[&str]| {
+        text(n, src).map_or(true, |t| words.iter().any(|w| t.contains(w)))
+    };
+    std::iter::successors(call.parent(), |n| n.parent()).any(|n| match n.kind() {
+        "try_statement" | "lambda" => true,
+        // `pytest.raises`, `assertRaises`, `contextlib.suppress`
+        "with_statement" => has(n, &["aises", "suppress"]),
+        "decorated_definition" => children(n)
+            .into_iter()
+            .any(|d| d.kind() == "decorator" && has(d, &["xfail", "aises", "expectedFailure"])),
+        _ => false,
+    })
+}
+
+/// What binds a name in a file.
+#[derive(Clone, Copy)]
+enum Binding<'t> {
+    /// This top-level `class_definition`.
+    Class(Node<'t>),
+    /// A top-level `from M import name`, with the node of `M`.
+    From(Node<'t>),
+    /// A top-level `import name`.
+    Module,
+}
+
+enum Role<'t> {
+    /// It binds nothing.
+    Read,
+    /// It is the function of this call.
+    Call(Node<'t>),
+    Binds(Binding<'t>),
+    /// It binds the name some other way, or may.
+    Unsure,
+}
+
+struct Uses<'t> {
+    binding: Option<Binding<'t>>,
+    calls: Vec<Node<'t>>,
+}
+
+/// What binds `name` in a file, and the calls of it. `None` when that is
+/// unsure: bound twice or in another way, or the file has a star import.
+fn uses<'t>(tree: &'t Tree, src: &str, name: &str) -> Option<Uses<'t>> {
+    let mut unsure = false;
+    let mut out = Uses {
+        binding: None,
+        calls: Vec::new(),
+    };
+    walk(tree, |node| {
+        if node.kind() == "wildcard_import" {
+            unsure = true;
+        }
+        if unsure || node.kind() != "identifier" || text(node, src) != Some(name) {
+            return;
+        }
+        match role(node) {
+            Role::Read => {}
+            Role::Call(call) => out.calls.push(call),
+            Role::Binds(binding) => unsure = out.binding.replace(binding).is_some(),
+            Role::Unsure => unsure = true,
+        }
+    });
+    (!unsure).then_some(out)
+}
+
+fn role(node: Node) -> Role {
+    let Some(parent) = node.parent() else {
+        return Role::Unsure;
+    };
+    let is = |field: &str| parent.child_by_field_name(field) == Some(node);
+    let read = match parent.kind() {
+        "call" if is("function") => return Role::Call(parent),
+        "argument_list"
+        | "keyword_argument"
+        | "decorator"
+        | "subscript"
+        | "return_statement"
+        | "comparison_operator"
+        | "binary_operator"
+        | "boolean_operator"
+        | "not_operator"
+        | "conditional_expression"
+        | "interpolation"
+        | "pair"
+        | "set" => true,
+        "list" | "tuple" | "expression_list" | "parenthesized_expression" => !is_target(node),
+        "default_parameter" | "typed_default_parameter" => is("value"),
+        // `P.x`; for `m.P`, not `m.P = ..` nor the alias `Q = m.P`.
+        "attribute" => {
+            is("object")
+                || !is_target(parent)
+                    && !parent
+                        .parent()
+                        .is_some_and(|p| p.child_by_field_name("right") == Some(parent))
+        }
+        "type" | "generic_type" | "union_type" => is_annotation(parent),
+        "class_definition" if is("name") && at_top(parent) => {
+            return Role::Binds(Binding::Class(parent));
+        }
+        "dotted_name" => return dotted_role(parent),
+        _ => false,
+    };
+    match read {
+        true => Role::Read,
+        false => Role::Unsure,
+    }
+}
+
+/// Whether `node`, a type, is no type parameter (`def f[P]`) and not in a
+/// `type P = ..`.
+fn is_annotation(node: Node) -> bool {
+    let mut below = node;
+    while let Some(parent) = below.parent() {
+        match parent.kind() {
+            "type" | "generic_type" | "union_type" | "type_parameter" => below = parent,
+            "type_alias_statement" => return false,
+            _ => return below.kind() != "type_parameter",
+        }
+    }
+    false
+}
+
+/// The role of a name in `dotted`, a `dotted_name`.
+fn dotted_role(dotted: Node) -> Role {
+    let Some(parent) = dotted.parent() else {
+        return Role::Unsure;
+    };
+    let single = dotted.named_child_count() == 1;
+    match parent.kind() {
+        // `from .m import x` and `case P(x=1):`
+        "relative_import" | "class_pattern" => Role::Read,
+        "import_from_statement" => match parent.child_by_field_name("module_name") {
+            Some(module) if module == dotted => Role::Read,
+            Some(module) if single && at_top(parent) => Role::Binds(Binding::From(module)),
+            _ => Role::Unsure,
+        },
+        "import_statement" if single && at_top(parent) => Role::Binds(Binding::Module),
+        // `case P.x:`, but `case P:` binds it.
+        "case_pattern" if !single => Role::Read,
+        // Also an aliased import, whose other name is not followed.
+        _ => Role::Unsure,
+    }
+}
+
+/// Whether `node` is a statement of the module itself, decorated or not.
+fn at_top(node: Node) -> bool {
+    let parent = match node.parent() {
+        Some(p) if p.kind() == "decorated_definition" => p.parent(),
+        p => p,
+    };
+    parent.is_some_and(|p| p.kind() == "module")
+}
+
+/// Whether a statement assigns to `node` or deletes it.
+fn is_target(node: Node) -> bool {
+    let mut at = node;
+    while let Some(parent) = at.parent() {
+        match parent.kind() {
+            "pattern_list"
+            | "tuple_pattern"
+            | "list_pattern"
+            | "list_splat_pattern"
+            | "expression_list"
+            | "tuple"
+            | "list"
+            | "parenthesized_expression" => at = parent,
+            "assignment" | "augmented_assignment" | "for_statement" | "for_in_clause" => {
+                return parent.child_by_field_name("left") == Some(at);
+            }
+            "delete_statement" | "as_pattern_target" => return true,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// The parameters of the constructor that `@dataclass` or `NamedTuple` writes
+/// for the class `name`; `None` when they are not known for sure.
+fn read_class<'a>(tree: &Tree, src: &'a str, name: &str) -> Option<Vec<Field<'a>>> {
+    if mentions(src, "KW_ONLY") {
+        return None;
+    }
+    let Some(Binding::Class(class)) = uses(tree, src, name)?.binding else {
+        return None;
+    };
+    if class.child_by_field_name("type_parameters").is_some() {
+        return None;
+    }
+    let file = File { tree, src };
+    let bases = class
+        .child_by_field_name("superclasses")
+        .map(children)
+        .unwrap_or_default();
+    let decorators: Vec<Node> = class
+        .parent()
+        .filter(|p| p.kind() == "decorated_definition")
+        .map(children)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|n| n.kind() == "decorator")
+        .collect();
+    let dataclass = match (decorators.as_slice(), bases.as_slice()) {
+        ([], [base]) if file.is_std(*base, "typing", "NamedTuple") => false,
+        ([decorator], []) if file.is_dataclass(*decorator) => true,
+        ([decorator], [base])
+            if text(*base, src) == Some("object") && file.is_dataclass(*decorator) =>
+        {
+            true
+        }
+        _ => return None,
+    };
+    file.fields(class.child_by_field_name("body")?, dataclass)
+}
+
+/// One version of the file of a class.
+struct File<'t, 'a> {
+    tree: &'t Tree,
+    src: &'a str,
+}
+
+impl<'a> File<'_, 'a> {
+    /// Whether `node` is `name` or `module.name` of the standard library.
+    fn is_std(&self, node: Node, module: &str, name: &str) -> bool {
+        text(node, self.src).is_some_and(|written| self.names_std(written, module, name))
+    }
+
+    fn names_std(&self, written: &str, module: &str, name: &str) -> bool {
+        if written == name {
+            let binding = uses(self.tree, self.src, name).and_then(|u| u.binding);
+            return matches!(binding, Some(Binding::From(m)) if text(m, self.src) == Some(module));
+        }
+        written
+            .strip_prefix(module)
+            .and_then(|rest| rest.strip_prefix('.'))
+            == Some(name)
+            && matches!(
+                uses(self.tree, self.src, module).and_then(|u| u.binding),
+                Some(Binding::Module)
+            )
+    }
+
+    /// Whether `decorator` is the standard `dataclass`, with arguments that
+    /// leave the constructor alone.
+    fn is_dataclass(&self, decorator: Node) -> bool {
+        let parts = children(decorator);
+        let [what] = parts.as_slice() else {
+            return false;
+        };
+        if what.kind() != "call" {
+            return self.is_std(*what, "dataclasses", "dataclass");
+        }
+        let plain = what
+            .child_by_field_name("arguments")
+            .filter(|a| a.kind() == "argument_list")
+            .is_some_and(|args| {
+                children(args).into_iter().all(|arg| {
+                    arg.kind() == "keyword_argument"
+                        && arg
+                            .child_by_field_name("name")
+                            .and_then(|n| text(n, self.src))
+                            .is_some_and(|n| !matches!(n, "init" | "kw_only"))
+                })
+            });
+        plain
+            && what
+                .child_by_field_name("function")
+                .is_some_and(|f| self.is_std(f, "dataclasses", "dataclass"))
+    }
+
+    fn fields(&self, body: Node, dataclass: bool) -> Option<Vec<Field<'a>>> {
+        let src = self.src;
+        let mut fields: Vec<Field> = Vec::new();
+        let mut bound: HashMap<&str, usize> = HashMap::new();
+        for statement in children(body) {
+            let def = match statement.kind() {
+                "decorated_definition" => statement.child_by_field_name("definition")?,
+                _ => statement,
+            };
+            match def.kind() {
+                "pass_statement" => continue,
+                "function_definition" | "class_definition" => {
+                    let name = text(def.child_by_field_name("name")?, src)?;
+                    if matches!(name, "__init__" | "__new__") {
+                        return None;
+                    }
+                    *bound.entry(name).or_default() += 1;
+                    continue;
+                }
+                "expression_statement" => {}
+                _ => return None,
+            }
+            let parts = children(def);
+            let [only] = parts.as_slice() else {
+                return None;
+            };
+            match only.kind() {
+                "string" | "concatenated_string" | "ellipsis" => continue,
+                "assignment" => {}
+                _ => return None,
+            }
+            let left = only
+                .child_by_field_name("left")
+                .filter(|l| l.kind() == "identifier")?;
+            let name = text(left, src)?;
+            *bound.entry(name).or_default() += 1;
+            let right = only.child_by_field_name("right");
+            if right.is_some_and(|r| r.kind().ends_with("assignment")) {
+                return None;
+            }
+            let Some(annotation) = only.child_by_field_name("type") else {
+                continue;
+            };
+            let class_var = self.is_class_var(annotation)?;
+            if !dataclass && (class_var || name.starts_with('_')) {
+                return None;
+            }
+            if class_var {
+                continue;
+            }
+            // Its keyword is mangled.
+            if name.starts_with("__") && !name.ends_with("__") {
+                return None;
+            }
+            let required = match right {
+                None => true,
+                Some(right) if dataclass => match self.default(right)? {
+                    Default::Set => false,
+                    Default::Unset => true,
+                    Default::NoInit => continue,
+                },
+                Some(_) => false,
+            };
+            // The class itself raises.
+            if required && fields.iter().any(|f| !f.required) {
+                return None;
+            }
+            fields.push(Field { name, required });
+        }
+        fields
+            .iter()
+            .all(|f| bound.get(f.name) == Some(&1))
+            .then_some(fields)
+    }
+
+    /// Whether `annotation` is `ClassVar` or `ClassVar[..]`; `None` if it may
+    /// be under another name.
+    fn is_class_var(&self, annotation: Node) -> Option<bool> {
+        if !mentions(self.src, "ClassVar") {
+            return Some(false);
+        }
+        // Unsure for an alias too: `ClassVar as V` and `V = ClassVar`.
+        uses(self.tree, self.src, "ClassVar")?;
+        let written = text(annotation, self.src)?;
+        if !mentions(written, "ClassVar") {
+            return Some(false);
+        }
+        let written = written.trim_matches(['"', '\'']);
+        let head = written.split('[').next().unwrap_or(written).trim();
+        self.names_std(head, "typing", "ClassVar").then_some(true)
+    }
+
+    /// What `right`, the value of a dataclass field, says about its default.
+    fn default(&self, right: Node) -> Option<Default> {
+        if right.kind() != "call" {
+            return Some(Default::Set);
+        }
+        let function = right.child_by_field_name("function")?;
+        if !self.is_std(function, "dataclasses", "field") {
+            // Neither `dc.field(..)` nor an alias of `field`.
+            let last = text(function, self.src)?.rsplit('.').next()?.trim();
+            let known = last != "field"
+                && (!mentions(self.src, "field") || uses(self.tree, self.src, "field").is_some());
+            return known.then_some(Default::Set);
+        }
+        let args = right
+            .child_by_field_name("arguments")
+            .filter(|a| a.kind() == "argument_list")?;
+        let mut default = Default::Unset;
+        let mut init = true;
+        for arg in children(args) {
+            if arg.kind() != "keyword_argument" {
+                return None;
+            }
+            let value = arg.child_by_field_name("value")?;
+            match text(arg.child_by_field_name("name")?, self.src)? {
+                "kw_only" => return None,
+                "init" => {
+                    init = match value.kind() {
+                        "true" => true,
+                        "false" => false,
+                        _ => return None,
+                    }
+                }
+                // `default=MISSING` is no default.
+                "default" | "default_factory"
+                    if text(value, self.src).map_or(true, |t| mentions(t, "MISSING")) =>
+                {
+                    return None;
+                }
+                "default" | "default_factory" => default = Default::Set,
+                _ => {}
+            }
+        }
+        Some(if init { default } else { Default::NoInit })
+    }
+}
+
+enum Default {
+    Set,
+    Unset,
+    /// `init=False`: no parameter at all.
+    NoInit,
+}
+
+fn text<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+    src.get(node.byte_range())
+}
+
+/// The named children of `node` without comments.
+fn children(node: Node) -> Vec<Node> {
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor)
+        .filter(|n| !n.is_extra())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::analyze;
+    use super::*;
+
+    const HOME: &str = "from dataclasses import dataclass\n\n\n@dataclass\nclass P:\n    x: int\n\n    def m(self):\n        return 1\n";
+    const CALLER: &str = "from a import P\n\nO = P(1)\n";
+
+    /// The candidates of `a.py`, which ours changes to `ours`, when theirs
+    /// changes `b.py` from nothing to `caller`.
+    fn found(ours: &str, caller: &str) -> Vec<String> {
+        let files = [
+            analyze(Language::Python, Some("a.py"), [HOME, ours, HOME, ours]).unwrap(),
+            analyze(Language::Python, Some("b.py"), ["", "", caller, caller]).unwrap(),
+        ];
+        candidates(&files, &files[0])
+            .into_iter()
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn no_candidates_without_both_kinds_of_change() {
+        let field = HOME.replace("x: int\n", "x: int\n    y: int\n");
+        assert_eq!(found(&field, CALLER), ["P"]);
+        let method = HOME.replace("return 1", "return 2");
+        assert!(found(&method, CALLER).is_empty(), "method edit");
+        assert!(found(&field, "").is_empty(), "one side only");
+        assert!(found(&field, "O = 1\n").is_empty(), "no mention of P");
+        assert!(found(HOME, CALLER).is_empty(), "class unchanged");
+    }
+}

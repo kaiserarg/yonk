@@ -7,7 +7,7 @@
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
-use super::engine::{Entry, Event, State, Touch};
+use super::engine::{BrokenMain, Entry, Event, State, Touch};
 use super::error::{bail, Context, Result};
 use super::git::Git;
 
@@ -81,11 +81,14 @@ pub fn save(
         &["mktree"],
         format!("100644 blob {}\t{FILE}\n", blob.trim()).as_bytes(),
     )?;
-    let mut args = vec!["commit-tree", tree.trim(), "-m", why];
+    // The message goes through stdin: one that lists held PRs can be long.
+    let mut args = vec!["commit-tree", tree.trim(), "-F", "-"];
     if let Some(old) = old {
         args.extend(["-p", old]);
     }
-    let commit = git.run(&args)?.trim().to_string();
+    let message = format!("{why}\n");
+    let commit = git.run_stdin(&args, message.as_bytes())?;
+    let commit = commit.trim().to_string();
     match remote {
         None => {
             let ok = git.update_ref(QUEUE_REF, &commit, old)?;
@@ -144,6 +147,90 @@ pub fn flaky_landings(git: &Git, at: &str) -> Result<Vec<(String, String)>> {
         .filter_map(|line| line.strip_prefix(FLAKY)?.split_once(' '))
         .map(|(commit, reason)| (commit.to_string(), reason.to_string()))
         .collect())
+}
+
+/// Marks, like [`FLAKY`], what a test of main itself found.
+const MAIN: &str = "Yonk-Main: ";
+
+/// The message to [`save`] the result of testing main at `commit` with:
+/// `broken` is why its tests failed, or `None` if they passed.
+pub fn main_message(commit: &str, broken: Option<&str>) -> String {
+    let result = match broken {
+        Some(reason) => format!("broken {}", reason.replace(char::is_control, " ")),
+        None => "ok".into(),
+    };
+    format!("run\n\n{MAIN}{commit} {result}")
+}
+
+/// Follows the [`MAIN`] line of a broken main: the PRs held for it.
+const HELD: &str = "Yonk-Held: ";
+
+/// PRs held because main fails its own tests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hold {
+    pub main: BrokenMain,
+    /// Names the test command that main failed, as one word: the hold means
+    /// nothing to another command.
+    pub tests: String,
+    /// The held PRs, at these heads.
+    pub held: Vec<(u64, String)>,
+}
+
+/// The message to [`save`] a hold with.
+pub fn hold_message(hold: &Hold) -> String {
+    let mut message = main_message(&hold.main.commit, Some(&hold.main.reason));
+    message.push_str(&format!("\n{HELD}{}", hold.tests));
+    for (pr, head) in &hold.held {
+        message.push_str(&format!(" {pr}:{head}"));
+    }
+    message
+}
+
+/// The hold recorded last, up to the state commit `at`; `None` if main was
+/// never found broken, or passed since. Main may have moved meanwhile: compare
+/// the commit with its tip.
+pub fn last_hold(git: &Git, at: &str) -> Result<Option<Hold>> {
+    let grep = format!("--grep={MAIN}");
+    let messages = git.run(&[
+        "log",
+        "--fixed-strings",
+        &grep,
+        "-n",
+        "100",
+        "--format=%B",
+        at,
+        "--",
+    ])?;
+    let mut lines = messages.lines();
+    let Some(Some(main)) = lines.find_map(parse_main) else {
+        return Ok(None);
+    };
+    let mut words = lines
+        .next()
+        .and_then(|line| line.strip_prefix(HELD))
+        .unwrap_or_default()
+        .split(' ');
+    Ok(Some(Hold {
+        main,
+        tests: words.next().unwrap_or_default().to_string(),
+        held: words
+            .filter_map(|word| word.split_once(':'))
+            .filter_map(|(pr, head)| Some((pr.parse().ok()?, head.to_string())))
+            .collect(),
+    }))
+}
+
+/// The result in one line of a [`main_message`]; `None` for any other line.
+fn parse_main(line: &str) -> Option<Option<BrokenMain>> {
+    let (commit, result) = line.strip_prefix(MAIN)?.split_once(' ')?;
+    if result == "ok" {
+        return Some(None);
+    }
+    let reason = result.strip_prefix("broken ")?;
+    Some(Some(BrokenMain {
+        commit: commit.to_string(),
+        reason: reason.to_string(),
+    }))
 }
 
 /// The exact text of the state file. Other clones read this file, so its bytes
@@ -431,6 +518,92 @@ mod tests {
             repo: "/nonexistent/yonk-repo".into(),
         };
         assert!(load(&gone, None).is_err());
+    }
+
+    #[test]
+    fn broken_main_is_the_newest_marker() {
+        let (_dir, git) = init("queue-broken-main", false);
+        let mut at: Option<String> = None;
+        let broken = |commit: &str, reason: &str| {
+            Some(BrokenMain {
+                commit: commit.into(),
+                reason: reason.into(),
+            })
+        };
+        let marker_inside = format!("run\n\nsee {MAIN}c9 broken no");
+        for (why, want) in [
+            ("run".to_string(), None),
+            (
+                main_message("c1", Some("exit\nYonk-Main: c1 ok\r\t1")),
+                broken("c1", "exit Yonk-Main: c1 ok  1"),
+            ),
+            // Other saves, even ones that mention the marker, change nothing.
+            (
+                "enqueue #2".to_string(),
+                broken("c1", "exit Yonk-Main: c1 ok  1"),
+            ),
+            (marker_inside, broken("c1", "exit Yonk-Main: c1 ok  1")),
+            (main_message("c1", None), None),
+            (
+                main_message("c2", Some("timed out")),
+                broken("c2", "timed out"),
+            ),
+        ] {
+            let commit = save(&git, None, at.as_deref(), &state_with(1), &why).unwrap();
+            let hold = last_hold(&git, &commit).unwrap();
+            assert_eq!(hold.map(|h| h.main), want, "{why:?}");
+            at = Some(commit);
+        }
+        assert!(last_hold(&git, "no-such-commit").is_err());
+    }
+
+    /// As written before holds existed: the same file format, and a message
+    /// with no marker.
+    #[test]
+    fn a_state_saved_before_holds_loads_with_none() {
+        let (_dir, git) = init("queue-old-state", false);
+        let old = r#"{
+  "version": 1,
+  "entries": [{"pr": 7, "head": "abc", "touches": []}],
+  "splits": [[7]],
+  "log": [{"event": "ejected", "pr": 3, "reason": "tests failed"}]
+}"#;
+        let blob = git
+            .run_stdin(&["hash-object", "-w", "--stdin"], old.as_bytes())
+            .unwrap();
+        let listing = format!("100644 blob {}\t{FILE}\n", blob.trim());
+        let tree = git.run_stdin(&["mktree"], listing.as_bytes()).unwrap();
+        let commit = git.run(&["commit-tree", tree.trim(), "-m", "run"]).unwrap();
+        let commit = commit.trim();
+        git.run(&["update-ref", QUEUE_REF, commit]).unwrap();
+
+        let stored = load(&git, None).unwrap();
+        assert_eq!(stored.commit.as_deref(), Some(commit));
+        assert_eq!(stored.state.entries, state_with(7).entries);
+        assert_eq!(stored.state.splits, [[7]]);
+        assert_eq!(stored.state.log.len(), 1);
+        assert_eq!(last_hold(&git, commit).unwrap(), None);
+    }
+
+    #[test]
+    fn a_hold_round_trips_whatever_its_size() {
+        let (_dir, git) = init("queue-hold", false);
+        let mut at: Option<String> = None;
+        // The last one is more than one command-line argument can hold.
+        for n in [1, 2, 5000] {
+            let hold = Hold {
+                main: BrokenMain {
+                    commit: format!("c{n}"),
+                    reason: "tests failed (exit status: 1)".into(),
+                },
+                tests: "abc".into(),
+                held: (1..=n).map(|pr| (pr, format!("{pr:040x}"))).collect(),
+            };
+            let why = hold_message(&hold);
+            let commit = save(&git, None, at.as_deref(), &state_with(1), &why).unwrap();
+            assert_eq!(last_hold(&git, &commit).unwrap(), Some(hold), "{n}");
+            at = Some(commit);
+        }
     }
 
     #[test]
