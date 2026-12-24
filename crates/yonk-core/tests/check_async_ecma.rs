@@ -142,11 +142,67 @@ fn assert_silent(what: &str, files: &[File]) {
     }
 }
 
-/// The shape of the break next.js repaired in 2293d650f544. That commit could
-/// not be opened from the build sandbox, so the bodies are inferred from the
-/// bead's description, not copied.
+/// The break next.js repaired in 2293d650f544, trimmed: a new end-to-end test
+/// puts the hash into a URL, and the hash function became async.
 #[test]
 fn the_real_shape_is_reported_once() {
+    const HOME: &str = "packages/next/src/shared/lib/router/utils/cache-busting-search-param.ts";
+    const TEST: &str = "test/e2e/app-dir/cache-components/cache-components.test.ts";
+    let params = "(
+  prefetchHeader: '1' | '2' | '0' | undefined,
+  segmentPrefetchHeader: string | string[] | undefined,
+  stateTreeHeader: string | string[] | undefined,
+  nextUrlHeader: string | string[] | undefined
+)";
+    let files = [
+        declares(
+            HOME,
+            &format!(
+                "import {{ hexHash }} from '../../hash'\n\n\
+                 export function computeCacheBustingSearchParam{params}: string {{\n  \
+                 return hexHash([prefetchHeader || '0', stateTreeHeader || '0'].join(','))\n}}\n"
+            ),
+            &format!(
+                "export async function computeCacheBustingSearchParam{params}: Promise<string> {{\n  \
+                 return sha256([prefetchHeader || '0', stateTreeHeader || '0'].join(','))\n}}\n"
+            ),
+            "",
+        ),
+        user(
+            TEST,
+            "import { computeCacheBustingSearchParam } from \
+             'next/dist/shared/lib/router/utils/cache-busting-search-param'\n",
+            "
+describe('cache-components', () => {
+  it('should serve the static shell', async () => {
+    const requestUrl = new URL('/cases/static', `http://localhost:${port}`)
+    const cacheBustingParam = computeCacheBustingSearchParam(
+      undefined,
+      undefined,
+      stateTree,
+      undefined
+    )
+    if (cacheBustingParam) {
+      requestUrl.searchParams.set('_rsc', cacheBustingParam)
+    }
+    const res = await fetchViaHTTP(
+      port,
+      requestUrl.pathname + requestUrl.search,
+      undefined,
+      {}
+    )
+    expect(res.status).toBe(200)
+  })
+})
+",
+        ),
+    ];
+    assert_broken("next.js", &files, TEST, "computeCacheBustingSearchParam");
+}
+
+/// The function next.js made async, called in the package that declares it.
+#[test]
+fn a_call_through_a_long_relative_import_is_reported() {
     const HOME: &str = "packages/next/src/shared/lib/router/utils/cache-busting-search-param.ts";
     const SERVER: &str = "packages/next/src/server/base-server.ts";
     let params = "(\n  prefetch: '1' | '2' | undefined,\n  tree: string | string[] | undefined\n)";
@@ -184,7 +240,150 @@ export async function validate(req: Request, res: Response) {
 ",
         ),
     ];
-    assert_broken("next.js", &files, SERVER, "computeCacheBustingSearchParam");
+    assert_broken("long relative import", &files, SERVER, "computeCacheBustingSearchParam");
+}
+
+/// A function without a return type, so only a use that rules a promise out
+/// counts, and a file that imports it and adds `added`.
+fn url_files(added: &str) -> [File; 2] {
+    let before = SYNC.replace(": string {", " {");
+    let after = ASYNC.replace(": Promise<string> {", " {");
+    [
+        declares("src/k.ts", &before, &after, ""),
+        user("src/u.ts", IMPORT, added),
+    ]
+}
+
+#[test]
+fn a_result_put_into_a_url_is_reported() {
+    for rest in [
+        "const r = new URL(x);\n  r.searchParams.set('a', h);",
+        "const r = new URL(x);\n  r.searchParams.append('a', h);",
+        "const r = new URL(x);\n  if (h) {\n    r.searchParams.set('a', (h));\n  }",
+        "const r = new URL(x);\n  r.searchParams.set('a', h);\n  one(r, `${r}`, r.href);",
+        "const r = new URL(x);\n  r.searchParams.set('a', h);\n  one(URL.canParse(x));",
+    ] {
+        assert_broken(rest, &url_files(&caller(rest)), "src/u.ts", "f");
+    }
+    // `r` is declared further out.
+    for declaration in ["const r", "export const r"] {
+        let added = format!(
+            "\n{declaration} = new URL('http://a');\n{}",
+            caller("r.searchParams.set('a', h);")
+        );
+        assert_broken(&added, &url_files(&added), "src/u.ts", "f");
+    }
+}
+
+#[test]
+fn a_result_put_into_what_may_not_be_a_url_is_silent() {
+    let set = "r.searchParams.set('a', h);";
+    let on_url = |rest: &str| caller(&format!("const r = new URL(x);\n  {rest}"));
+    let mut cases = vec![
+        caller(set),
+        caller(set).replace("(x: string)", "(x: string, r: URL)"),
+        caller(&format!("let r = new URL(x);\n  {set}")),
+        caller(&format!("var r = new URL(x);\n  {set}")),
+        caller(&format!("const r = new Other(x);\n  {set}")),
+        caller(&format!("const r = new o.URL(x);\n  {set}")),
+        caller(&format!("const r = URL(x);\n  {set}")),
+        caller(&format!("const {{ r }} = new URL(x);\n  {set}")),
+        // The nearest `r` is another one.
+        format!(
+            "\nconst r = new URL('http://a');\n{}",
+            caller(&format!("const r = new Other(x);\n  {set}"))
+        ),
+        format!(
+            "\nconst r = new URL('http://a');\n{}",
+            caller(set).replace("(x: string)", "(x: string, r: Other)")
+        ),
+        // `URL` is another class.
+        format!("\nclass URL {{}}\n{}", on_url(set)),
+        format!("\nconst URL = Other;\n{}", on_url(set)),
+        format!("\nfunction p(URL) {{}}\n{}", on_url(set)),
+        format!("{}\nURL = Other;\n", on_url(set)),
+    ];
+    for rest in [
+        "{ const r = new Other(x); r.searchParams.set('a', h); }",
+        "{ let r = one(); r.searchParams.set('a', h); }",
+        "x.map((r) => r.searchParams.set('a', h));",
+        "x.map(r => r.searchParams.set('a', h));",
+        "x.map(({ r }) => r.searchParams.set('a', h));",
+        "for (const r of x) r.searchParams.set('a', h);",
+        "const m = new Map();\n  m.set('a', h);",
+        "r.set('a', h);",
+        "r.other.set('a', h);",
+        "o.r.searchParams.set('a', h);",
+        "r.searchParams.get('a', h);",
+        "r.searchParams['set']('a', h);",
+        "r.searchParams?.set('a', h);",
+        "r?.searchParams.set('a', h);",
+        "r.searchParams.set?.('a', h);",
+        "new r.searchParams.set('a', h);",
+        "r.searchParams.set(h, 'a');",
+        "r.searchParams.set(x, h);",
+        "r.searchParams.set('a', h, 1);",
+        "r.searchParams.set('a', ...h);",
+        "r.searchParams.set('a', [h]);",
+        // One good use beside a bad one.
+        "r.searchParams.set('a', h);\n  one(await h);",
+        "r.searchParams.set('a', h);\n  return h;",
+        "r.searchParams.set('a', h);\n  return Promise.all([h]);",
+        "r.searchParams.set('a', await h);",
+    ] {
+        cases.push(on_url(rest));
+    }
+    for added in &cases {
+        // A plain return type must not make up for the doubt.
+        assert_silent(added, &[home(), user("src/u.ts", IMPORT, added)]);
+        assert_silent(added, &url_files(added));
+    }
+    let import = format!("{IMPORT}import {{ URL }} from './url';\n");
+    assert_silent(
+        "imported URL",
+        &[home(), user("src/u.ts", &import, &on_url(set))],
+    );
+}
+
+#[test]
+fn an_import_of_the_built_package_is_followed() {
+    let bad = caller("one(h.length);");
+    let files = |home, source: &str| {
+        let import = format!("import {{ f }} from '{source}';\n");
+        [
+            declares(home, SYNC, ASYNC, ""),
+            user("test/u.ts", &import, &bad),
+        ]
+    };
+    for (home, source) in [
+        ("packages/pkg/src/a/k.ts", "pkg/dist/a/k"),
+        ("packages/pkg/src/a/k.ts", "pkg/dist/a/k.js"),
+        ("packages/pkg/src/a/index.ts", "pkg/dist/a"),
+        ("packages/pkg/src/a/index.ts", "pkg/dist/a/index.js"),
+    ] {
+        assert_broken(source, &files(home, source), "test/u.ts", "f");
+    }
+    for (home, source) in [
+        ("packages/pkg/src/a/k.ts", "other/dist/a/k"),
+        ("packages/pkg/src/a/k.ts", "pk/dist/a/k"),
+        ("packages/pkg/src/a/k.ts", "pkg/a/k"),
+        ("packages/pkg/src/a/k.ts", "pkg/lib/a/k"),
+        ("packages/pkg/src/a/k.ts", "pkg/dist/k"),
+        ("packages/pkg/src/a/k.ts", "@s/pkg/dist/a/k"),
+        ("packages/@s/pkg/src/a/k.ts", "@s/pkg/dist/a/k"),
+        ("packages/pkg/src/a/k.ts", "pkg/dist/../a/k"),
+        ("packages/pkg/src/a/k.ts", "pkg/dist//a/k"),
+        ("packages/pkg/src/a/k.ts", "/dist/a/k"),
+        ("packages/pkg/src/a/index.ts", "pkg/dist/a.js"),
+        ("packages/pkg/src/a/index.ts", "pkg/dist/a/"),
+        ("x/packages/pkg/src/a/k.ts", "pkg/dist/a/k"),
+        ("packages/pkg/lib/a/k.ts", "pkg/dist/a/k"),
+    ] {
+        assert_silent(&format!("{home} {source}"), &files(home, source));
+    }
+    let [home, user_file] = files("packages/pkg/src/a/k.ts", "pkg/dist/a/k");
+    let index = user("packages/pkg/src/a/k/index.ts", SYNC, "\ntwo();\n");
+    assert_silent("two homes", &[home, index, user_file]);
 }
 
 #[test]

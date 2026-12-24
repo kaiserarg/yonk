@@ -13,18 +13,25 @@
 //! - The call is the whole value of a `const` or `let` variable, and every
 //!   mention of that variable is on a short list of uses that need the plain
 //!   value ([`needs_value`]). `await h`, `return h`, `g(h)`, `[h]`, `{ h }`,
-//!   `h.then(..)`, `x = h` and anything unknown are not on it.
+//!   `h.then(..)`, `x = h` and anything unknown are not on it. The one call
+//!   on it is `r.searchParams.set('key', h)`, or `append`, on a `const r = new
+//!   URL(..)`: it turns `h` into a string, so nothing can await it later
+//!   ([`is_url_param`]).
 //! - The function's name has no other meaning in the calling file, and that
 //!   file mocks no module.
+//! - An import names the declaring file by a relative path, or as
+//!   `<pkg>/dist/<rest>` when that file is `packages/<pkg>/src/<rest>`
+//!   ([`is_built_from`]), and no other file of the merge fits it.
 //!
 //! Limits: a result used without a variable (`f().x`, `if (f())`), methods,
-//! default and namespace imports, `require`, barrel files, packages and path
-//! aliases are not reported. Files the merge did not change are not seen.
+//! default and namespace imports, `require`, barrel files, other package
+//! imports and path aliases are not reported. Files the merge did not change are not seen.
 //!
 //! The kind is [`FindingKind::ArityMismatch`], the one for a call that no
 //! longer fits its function: the merge acts on a `BrokenReference` as if the
 //! name were gone.
 
+use super::keys_ecma::resolves_to;
 use super::{
     mentions, node_field, plain_string, unwrapped, uses_ts, FileAnalysis, Finding, FindingKind,
     MergeSide, BASE, MERGED,
@@ -325,7 +332,9 @@ impl Target<'_, '_> {
     /// file and no other file of the merge.
     fn is_home(&self, importer: Option<&str>, source: &str) -> bool {
         let names = |f: &FileAnalysis| {
-            uses_ts(f.lang) && resolves_to(importer, source, f.path) == Some(true)
+            uses_ts(f.lang)
+                && (resolves_to(importer, source, f.path) == Some(true)
+                    || is_built_from(source, f.path))
         };
         self.files.get(self.home).is_some_and(names)
             && self.files.iter().filter(|f| names(f)).count() == 1
@@ -572,8 +581,114 @@ fn needs_value(node: Node, src: &str) -> Option<Needs> {
         "if_statement" | "while_statement" | "ternary_expression" => {
             is_field(parent, "condition", node).then_some(Needs::IfValue)
         }
+        "arguments" => is_url_param(parent, node, src).then_some(Needs::Always),
         _ => None,
     }
+}
+
+/// Whether `node` is the value in `r.searchParams.set('key', node)`, or
+/// `append`, with `r` a `const` that holds a `new URL(..)`. Unlike other calls
+/// this one can't hand a promise on: it turns its argument into a string.
+fn is_url_param(arguments: Node, node: Node, src: &str) -> bool {
+    url_receiver(arguments, node, src).is_some_and(|(call, r)| is_url(call, r, src))
+}
+
+/// The call `r.searchParams.set('key', node)` that `arguments` belongs to, and
+/// the name of `r`.
+fn url_receiver<'t, 'a>(
+    arguments: Node<'t>,
+    node: Node,
+    src: &'a str,
+) -> Option<(Node<'t>, &'a str)> {
+    let optional = |n: Node| has_child(n, "?.") || has_child(n, "optional_chain");
+    let is_value = arguments.named_child_count() == 2
+        && arguments.named_child(0)?.kind() == "string"
+        && arguments.named_child(1)?.id() == node.id();
+    let call = arguments
+        .parent()
+        .filter(|c| is_value && c.kind() == "call_expression" && !optional(*c))?;
+    let member = |n: Node<'t>| {
+        (n.kind() == "member_expression" && !optional(n))
+            .then(|| {
+                Some((
+                    n.child_by_field_name("object")?,
+                    node_field(n, "property", src)?,
+                ))
+            })
+            .flatten()
+    };
+    let (params, method) = member(call.child_by_field_name("function")?)?;
+    let (receiver, property) = member(params)?;
+    (matches!(method, "set" | "append")
+        && property == "searchParams"
+        && receiver.kind() == "identifier")
+        .then(|| src.get(receiver.byte_range()))
+        .flatten()
+        .map(|r| (call, r))
+}
+
+/// Whether `r` at `node` is certainly a `const` set to a `new URL(..)`, with
+/// the global `URL`.
+fn is_url(node: Node, r: &str, src: &str) -> bool {
+    let mut declared = None;
+    let mut root = node;
+    while let Some(parent) = root.parent() {
+        root = parent;
+        if declared.is_none() && matches!(root.kind(), "statement_block" | "program") {
+            declared = constant(root, r, src).map(|d| (root, d));
+        }
+    }
+    let Some((scope, declarator)) = declared else {
+        return false;
+    };
+    let is_new_url = declarator.child_by_field_name("value").is_some_and(|v| {
+        v.kind() == "new_expression" && node_field(v, "constructor", src) == Some("URL")
+    });
+    is_new_url
+        // Any other mention may be a second `r` that hides this one.
+        && all_nodes(scope, |n| {
+            !is_name(n, src, r)
+                || n.parent().is_some_and(|p| match p.kind() {
+                    "variable_declarator" => {
+                        p.id() == declarator.id() && is_field(p, "name", n)
+                    }
+                    "arguments" | "template_substitution" => true,
+                    "member_expression" => is_field(p, "object", n),
+                    _ => false,
+                })
+        })
+        && all_nodes(root, |n| {
+            !is_name(n, src, "URL")
+                || n.parent().is_some_and(|p| match p.kind() {
+                    "new_expression" => is_field(p, "constructor", n),
+                    "member_expression" => is_field(p, "object", n),
+                    _ => false,
+                })
+        })
+}
+
+/// The declarator of `const name` that is a statement of `block` itself.
+fn constant<'t>(block: Node<'t>, name: &str, src: &str) -> Option<Node<'t>> {
+    let mut c = block.walk();
+    for statement in block.named_children(&mut c) {
+        let declaration = match statement.kind() {
+            "export_statement" => statement.child_by_field_name("declaration"),
+            _ => Some(statement),
+        };
+        let Some(declaration) = declaration.filter(|d| {
+            d.kind() == "lexical_declaration" && node_field(*d, "kind", src) == Some("const")
+        }) else {
+            continue;
+        };
+        let mut c = declaration.walk();
+        let found = declaration.named_children(&mut c).find(|d| {
+            d.kind() == "variable_declarator" && node_field(*d, "name", src) == Some(name)
+        });
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
 }
 
 /// Whether member `name` is not one a promise has.
@@ -666,30 +781,22 @@ fn imports<'a>(tree: &Tree, src: &'a str, name: &str) -> Vec<(&'a str, &'a str)>
     out
 }
 
-/// Whether the relative import `source` in the file at `importer` names the
-/// file at `home`: itself, with or without its extension, or the `index` of a
-/// directory. `None` for an unknown path, a package or a path alias.
-fn resolves_to(importer: Option<&str>, source: &str, home: Option<&str>) -> Option<bool> {
-    let (importer, home) = (importer?, home?);
-    if !(matches!(source, "." | "..") || source.starts_with("./") || source.starts_with("../")) {
-        return None;
-    }
-    let mut parts: Vec<&str> = importer.split('/').collect();
-    parts.pop();
-    for part in source.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?; // Above the repository root.
-            }
-            _ => parts.push(part),
-        }
-    }
-    let target = parts.join("/");
-    let directory = matches!(source.rsplit('/').next(), Some("" | "." | ".."));
-    parts.push("index");
-    let home = stem(home);
-    Some(home == parts.join("/") || (!directory && home == stem(&target)))
+/// Whether `source` is `<pkg>/dist/<rest>`, the built form of the file `home`
+/// at `packages/<pkg>/src/<rest>`: the usual monorepo layout, from the
+/// repository root.
+fn is_built_from(source: &str, home: Option<&str>) -> bool {
+    let parts = || {
+        let (package, path) = source.split_once('/')?;
+        let rest = path.strip_prefix("dist/")?;
+        let source = home?.strip_prefix("packages/")?.strip_prefix(package)?;
+        Some((package, rest, stem(source.strip_prefix("/src/")?)))
+    };
+    parts().is_some_and(|(package, rest, home)| {
+        !package.is_empty()
+            && !package.starts_with(['.', '@'])
+            && !rest.split('/').any(|p| matches!(p, "" | "." | ".."))
+            && (home == stem(rest) || home.strip_suffix("/index") == Some(rest))
+    })
 }
 
 /// `path` without a JavaScript or TypeScript extension.
