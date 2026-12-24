@@ -51,7 +51,7 @@ function install(root, { withPlatform = true, key = HOST_KEY } = {}) {
   fs.mkdirSync(main, { recursive: true });
   for (const f of ["index.js", "loader.js", "package.json"]) fs.copyFileSync(path.join(MAIN_DIR, f), path.join(main, f));
   if (withPlatform) {
-    const pkg = path.join(nm, "@yonk-cli", `node-${key}`);
+    const pkg = path.join(nm, "@yonk", `node-${key}`);
     fs.mkdirSync(pkg, { recursive: true });
     fs.writeFileSync(path.join(pkg, "addon.js"), FAKE_ADDON);
     fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: loader.packageName(key), main: "addon.js" }));
@@ -73,7 +73,7 @@ test("loader, main package and stage script agree on the platform list", () => {
   const main = JSON.parse(fs.readFileSync(path.join(MAIN_DIR, "package.json"), "utf8"));
   assert.deepEqual(Object.keys(loader.PLATFORMS).sort(), EXPECTED);
   assert.deepEqual(Object.keys(PLATFORMS).sort(), EXPECTED);
-  assert.deepEqual(Object.keys(main.optionalDependencies).sort(), EXPECTED.map((k) => `@yonk-cli/node-${k}`));
+  assert.deepEqual(Object.keys(main.optionalDependencies).sort(), EXPECTED.map((k) => `@yonk/node-${k}`));
   for (const v of Object.values(main.optionalDependencies)) assert.equal(v, main.version);
   assert.equal(main.name, "yonk-node");
   assert.equal(main.main, "index.js");
@@ -139,7 +139,7 @@ test("require('yonk-node') explains a missing platform package", { skip: HOST_SU
   const r = requireIn(root);
   assert.equal(r.status, 1);
   assert.match(r.stderr, /^YONK_NODE_NO_ADDON: /);
-  assert.match(r.stderr, new RegExp(`@yonk-cli/node-${HOST_KEY} is not installed`));
+  assert.match(r.stderr, new RegExp(`@yonk/node-${HOST_KEY} is not installed`));
   assert.match(r.stderr, /--omit=optional/);
   assert.match(r.stderr, /build-node\.mjs/);
 });
@@ -150,7 +150,7 @@ test("a package for another platform does not satisfy the loader", { skip: HOST_
   install(root, { key: other });
   const r = requireIn(root);
   assert.equal(r.status, 1);
-  assert.match(r.stderr, new RegExp(`@yonk-cli/node-${HOST_KEY} is not installed`));
+  assert.match(r.stderr, new RegExp(`@yonk/node-${HOST_KEY} is not installed`));
 });
 
 test("a locally built addon next to index.js wins over the package", { skip: HOST_SUPPORTED }, (t) => {
@@ -229,7 +229,7 @@ test("stageNode writes napi platform packages and the main package", (t) => {
   assert.deepEqual(written.map((d) => path.basename(d)), ["node-linux-x64-musl", "node-win32-x64-msvc", "yonk-node"]);
 
   const lp = JSON.parse(fs.readFileSync(path.join(out, "node-linux-x64-musl", "package.json"), "utf8"));
-  assert.equal(lp.name, "@yonk-cli/node-linux-x64-musl");
+  assert.equal(lp.name, "@yonk/node-linux-x64-musl");
   assert.equal(lp.version, "1.2.3");
   assert.deepEqual([lp.os, lp.cpu, lp.libc], [["linux"], ["x64"], ["musl"]]);
   assert.equal(lp.main, "yonk.linux-x64-musl.node");
@@ -254,12 +254,12 @@ test("staged packages load end to end", { skip: HOST_SUPPORTED }, (t) => {
   stageNode({ version: "0.0.1", outDir: out, addons: { [HOST_KEY]: fake } });
   const nm = path.join(dir, "app", "node_modules");
   fs.cpSync(path.join(out, "yonk-node"), path.join(nm, "yonk-node"), { recursive: true });
-  fs.cpSync(path.join(out, `node-${HOST_KEY}`), path.join(nm, "@yonk-cli", `node-${HOST_KEY}`), { recursive: true });
+  fs.cpSync(path.join(out, `node-${HOST_KEY}`), path.join(nm, "@yonk", `node-${HOST_KEY}`), { recursive: true });
   // The staged main is a `.node` file; check the loader resolves exactly it.
   const seen = [];
   const req = Object.assign((f) => (seen.push(f), { merge: () => "ok" }), { resolve: require.resolve });
   assert.equal(loader.load({ env: {}, dir: path.join(nm, "yonk-node"), req }).merge(), "ok");
-  assert.deepEqual(seen, [fs.realpathSync(path.join(nm, "@yonk-cli", `node-${HOST_KEY}`, loader.addonFile(HOST_KEY)))]);
+  assert.deepEqual(seen, [fs.realpathSync(path.join(nm, "@yonk", `node-${HOST_KEY}`, loader.addonFile(HOST_KEY)))]);
 });
 
 test("stageNode rejects bad input", (t) => {
@@ -345,7 +345,7 @@ test("a real built addon merges through staged packages", { skip: BUILT ? false 
   stageNode({ version: "0.0.1", outDir: out, addons: { [HOST_KEY]: BUILT } });
   const nm = path.join(dir, "node_modules");
   fs.cpSync(path.join(out, "yonk-node"), path.join(nm, "yonk-node"), { recursive: true });
-  fs.cpSync(path.join(out, `node-${HOST_KEY}`), path.join(nm, "@yonk-cli", `node-${HOST_KEY}`), { recursive: true });
+  fs.cpSync(path.join(out, `node-${HOST_KEY}`), path.join(nm, "@yonk", `node-${HOST_KEY}`), { recursive: true });
   const script = `
     const y = require("yonk-node");
     const base = "export function add(a, b) {\\n  return a + b;\\n}\\n";

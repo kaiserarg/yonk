@@ -11,7 +11,7 @@ npm i -g yonk-cli       # then run `yonk`
 
 Prebuilt binaries: Linux (x64, arm64), macOS (x64, arm64), Windows (x64,
 arm64). npm
-installs only the one for your machine, from an optional `@yonk-cli/<os>-<arch>`
+installs only the one for your machine, from an optional `@yonk/<os>-<arch>`
 package. Elsewhere, use `cargo install yonk`, or point `YONK_BINARY` at a binary.
 
 Shell completions for bash, zsh, fish and PowerShell ship in the package's

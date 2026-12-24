@@ -1,13 +1,13 @@
 // Finds and loads the yonk-node native addon (a napi-rs `.node` file).
 //
-// npm installs exactly one of the optional @yonk-cli/node-<platform>
+// npm installs exactly one of the optional @yonk/node-<platform>
 // packages: the one whose `os`, `cpu` and `libc` fields match this machine.
 // The loader tries, in order:
 //
 //   1. YONK_NODE_ADDON, a path to an addon of your own (e.g. built with
 //      `node npm/scripts/build-node.mjs` in a Yonk checkout);
 //   2. yonk.<platform>.node next to this file (what build-node.mjs writes);
-//   3. the @yonk-cli/node-<platform> package.
+//   3. the @yonk/node-<platform> package.
 //
 // When none matches it throws an Error with code YONK_NODE_NO_ADDON whose
 // message says what was tried and how to fix it, never a bare
@@ -17,7 +17,7 @@
 const fs = require("fs");
 const path = require("path");
 
-const SCOPE = "@yonk-cli";
+const SCOPE = "@yonk";
 
 // Platform key -> npm `os`, `cpu` and (Linux only) `libc` fields, and the
 // Rust target the addon is built for.

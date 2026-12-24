@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Thin launcher for the `yonk` native binary.
 //
-// npm installs exactly one of the optional @yonk-cli/<os>-<arch> packages (the
+// npm installs exactly one of the optional @yonk/<os>-<arch> packages (the
 // one whose `os` and `cpu` fields match this machine). This shim finds that
 // package's binary and runs it with the same arguments, stdio and exit code.
 // Set YONK_BINARY to an absolute path to use a binary of your own instead.
@@ -12,12 +12,12 @@ const fs = require("fs");
 const path = require("path");
 
 const PLATFORMS = {
-  "darwin-arm64": "@yonk-cli/darwin-arm64",
-  "darwin-x64": "@yonk-cli/darwin-x64",
-  "linux-arm64": "@yonk-cli/linux-arm64",
-  "linux-x64": "@yonk-cli/linux-x64",
-  "win32-x64": "@yonk-cli/win32-x64",
-  "win32-arm64": "@yonk-cli/win32-arm64",
+  "darwin-arm64": "@yonk/darwin-arm64",
+  "darwin-x64": "@yonk/darwin-x64",
+  "linux-arm64": "@yonk/linux-arm64",
+  "linux-x64": "@yonk/linux-x64",
+  "win32-x64": "@yonk/win32-x64",
+  "win32-arm64": "@yonk/win32-arm64",
 };
 
 function binaryName(platform) {

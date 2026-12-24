@@ -7,7 +7,7 @@
 // darwin-arm64, win32-x64, win32-arm64) or a Rust target triple (x86_64-unknown-linux-musl,
 // aarch64-apple-darwin, ...). For each binary it writes
 // DIR/<os>-<arch>/{package.json,README.md,bin/yonk[.exe]} as package
-// @yonk-cli/<os>-<arch> with matching `os` and `cpu` fields, and it writes
+// @yonk/<os>-<arch> with matching `os` and `cpu` fields, and it writes
 // DIR/yonk-cli, the main package, with its version and optionalDependencies set
 // to the same version. The version defaults to the workspace Cargo.toml's.
 // With --completions-from BIN (a yonk binary that runs on this machine), the
@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const NPM_DIR = path.resolve(HERE, "..");
 const REPO_DIR = path.resolve(NPM_DIR, "..");
-const SCOPE = "@yonk-cli";
+const SCOPE = "@yonk";
 
 export const PLATFORMS = {
   "linux-x64": { os: "linux", cpu: "x64" },
