@@ -128,19 +128,19 @@ use std::process::{Command, ExitCode, Stdio};
 use anyhow::{bail, Context, Result};
 use clap::Args;
 use yonk_core::checks::crossfile_conflicts::{self, RunLog};
-use yonk_core::checks::{npm_deps, FileVersions};
+use yonk_core::checks::npm_deps;
+use yonk_core::driver::{self, npm_manifests, Manifest, Replay};
 use yonk_core::line::{self, ConflictStyle, DiffAlgorithm};
-use yonk_core::merge::{FallbackReason, MergeReport, MergeStrategy};
+use yonk_core::merge::{MergeReport, MergeStrategy};
 use yonk_core::packet::{self, PacketInput};
 use yonk_core::parse::parse_entities;
 use yonk_core::provenance::Trace;
-use yonk_core::refactor::{self, replay};
+use yonk_core::refactor;
 use yonk_core::structured::changelog::with_side_order;
 use yonk_core::{EntityKind, Language, MergeOptions, MergeOutcome};
 
 use crate::gitread::{cat_blobs, commit, diff_raw_with_submodules, git, RawEntry, Renames};
 use crate::merge_cmd::{self, merge_one};
-use crate::refactor_replay;
 
 /// The mode of a symlink in a git tree.
 const SYMLINK: &str = "120000";
@@ -1358,64 +1358,6 @@ fn merge_order(a: &str, b: &str) -> std::cmp::Ordering {
     b.bytes().chain(*b"/").cmp(a.bytes().chain(*b"/"))
 }
 
-/// The refactors each side recorded since the merge base, which the driver
-/// replays onto the other side's code (`refactor_replay::prepare`).
-struct Replay {
-    ours: Vec<refactor::Op>,
-    theirs: Vec<refactor::Op>,
-    manifests: replay::SideManifests,
-}
-
-impl Replay {
-    /// `None` when there is nothing to replay, replay is turned off, or the
-    /// merge isn't one the preview models: with several merge bases git
-    /// merges a virtual one.
-    fn read(repo: &Path, base: &str, ours: &str, theirs: &str) -> Option<Replay> {
-        if replay_disabled(std::env::var(refactor_replay::ENV_DISABLE).ok().as_deref()) {
-            return None;
-        }
-        let recorded = |side| refactor_replay::recorded(repo, base, side);
-        let (ours_ops, theirs_ops) = (recorded(ours)?, recorded(theirs)?);
-        if ours_ops.is_empty() && theirs_ops.is_empty() {
-            return None;
-        }
-        let bases = git(repo, &["merge-base", "--all", ours, theirs]).ok()?;
-        if bases.lines().count() != 1 {
-            return None;
-        }
-        let manifests = |rev| refactor_replay::manifests_at(repo, rev);
-        Some(Replay {
-            ours: ours_ops,
-            theirs: theirs_ops,
-            manifests: replay::SideManifests {
-                base: manifests(base),
-                ours: manifests(ours),
-                theirs: manifests(theirs),
-            },
-        })
-    }
-
-    /// The versions the driver merges `path` from instead of these, if any.
-    fn prepare(&self, path: &str, b: &str, o: &str, t: &str) -> Option<replay::Prepared> {
-        if b == o || b == t || !refactor::is_supported_path(path) {
-            return None;
-        }
-        replay::prepare_in(path, b, o, t, &self.ours, &self.theirs, &self.manifests)
-    }
-}
-
-/// Whether this value of `YONK_REPLAY` turns replay off, as in the driver.
-fn replay_disabled(value: Option<&str>) -> bool {
-    value.is_some_and(|v| {
-        let v = v.trim().to_ascii_lowercase();
-        ["0", "false", "off", "no"].contains(&v.as_str())
-    })
-}
-
-/// A `package.json`: its path, and its text in the base, ours, theirs and
-/// the merge (empty where it is absent).
-type Manifest = (String, [String; 4]);
-
 /// What the driver knows of the merge beyond the file it merges: what the
 /// files merged so far leave for the files merged after them (its cross-file
 /// record, `merge_cmd::cross_file_links`, in memory), the merge's
@@ -1468,44 +1410,9 @@ impl Links {
         let manifests = self
             .manifests
             .entry(parent(path).to_owned())
-            .or_insert_with(|| read_manifests(repo, path, commits).ok());
-        let found = manifests.as_ref().and_then(|manifests| {
-            let files: Vec<FileVersions> = manifests
-                .iter()
-                .map(|(path, [base, ours, theirs, merged])| FileVersions {
-                    path,
-                    base,
-                    ours,
-                    theirs,
-                    merged,
-                })
-                .collect();
-            let script = FileVersions {
-                path,
-                base,
-                ours,
-                theirs,
-                merged: report.outcome.text(),
-            };
-            npm_deps::script_missing_imports(&script, &files)
-        });
-        let Some(found) = found else {
-            if matches!(report.strategy, MergeStrategy::Entity) {
-                *report = git_line_report(versions, opts);
-            }
-            return false;
-        };
-        if found.is_empty() {
-            return false;
-        }
-        let style = *self.style.get_or_insert_with(|| conflict_style(repo));
-        let (merged, blocks) =
-            npm_deps::conflict_imports(report.outcome.text(), &found, style, opts.line.marker_size);
-        report.outcome = MergeOutcome::Conflict {
-            merged,
-            conflicts: blocks.max(1),
-        };
-        true
+            .or_insert_with(|| npm_manifests(repo, path, commits));
+        let style = || *self.style.get_or_insert_with(|| conflict_style(repo));
+        driver::npm_breaks(manifests.as_deref(), path, versions, report, style, opts)
     }
 
     /// Apply the driver's cross-file rule to the merge of `path` (`versions`:
@@ -1580,114 +1487,6 @@ impl Links {
         };
         let built = packet::build(&input, packet::Intent::default());
         merge_cmd::conflicted_names(report, trace, Some(&built))
-    }
-}
-
-/// git's line merge, for a file the npm check can't decide
-/// (`merge_cmd::git_line_report`).
-fn git_line_report([base, ours, theirs]: [&str; 3], opts: &MergeOptions) -> MergeReport {
-    let line::LineMerge { text, conflicts } =
-        line::merge_lines_with_options(base, ours, theirs, &Default::default(), &opts.line);
-    MergeReport {
-        outcome: if conflicts == 0 {
-            MergeOutcome::Clean(text)
-        } else {
-            MergeOutcome::Conflict {
-                merged: text,
-                conflicts,
-            }
-        },
-        strategy: MergeStrategy::Line(FallbackReason::Ambiguous),
-        entities: None,
-        import_sets: 0,
-        line_conflicts: Some(conflicts),
-        breaks: 0,
-        refused_clean: false,
-        config_clash: None,
-        config_break: None,
-    }
-}
-
-/// The `package.json` files that govern the script at `path`: those above it
-/// and the members of their workspaces, read from `commits` as the driver
-/// reads them for a `git merge` (`merge_cmd::read_manifests`).
-fn read_manifests(repo: &Path, path: &str, commits: &[String; 3]) -> Result<Vec<Manifest>> {
-    let mut out = manifest_batch(repo, npm_deps::manifest_paths(path), commits)?;
-    let roots: Vec<(&str, npm_deps::Workspace)> = out
-        .iter()
-        .flat_map(|(path, [base, ours, theirs, _])| {
-            [base, ours, theirs]
-                .into_iter()
-                .filter_map(|text| npm_deps::Workspace::from_manifest(text))
-                .map(|workspace| (path.as_str(), workspace))
-        })
-        .collect();
-    if roots.is_empty() {
-        return Ok(out);
-    }
-    let mut members = BTreeSet::new();
-    for commit in commits {
-        for path in crate::gitread::package_manifests(repo, commit)? {
-            if !out.iter().any(|(p, _)| *p == path)
-                && roots.iter().any(|(root, w)| w.includes(root, &path))
-            {
-                members.insert(path);
-            }
-        }
-    }
-    if !members.is_empty() {
-        out.extend(manifest_batch(
-            repo,
-            members.into_iter().collect(),
-            commits,
-        )?);
-    }
-    Ok(out)
-}
-
-/// The manifests at `paths` in one `git cat-file --batch`; one absent from
-/// all three commits is left out.
-fn manifest_batch(repo: &Path, paths: Vec<String>, commits: &[String; 3]) -> Result<Vec<Manifest>> {
-    // The driver gives up on such a path, so its answer is the one to match.
-    if paths.iter().any(|p| p.contains(char::is_whitespace)) {
-        bail!("a path git cat-file cannot name");
-    }
-    let specs: Vec<String> = paths
-        .iter()
-        .flat_map(|p| commits.each_ref().map(|commit| format!("{commit}:{p}")))
-        .collect();
-    let ids: Vec<&str> = specs.iter().map(String::as_str).collect();
-    let blobs = cat_blobs(repo, &ids)?;
-    let mut out = Vec::new();
-    for (path, specs) in paths.into_iter().zip(specs.chunks_exact(3)) {
-        let text = |i: usize| blobs.get(specs[i].as_str()).cloned().flatten();
-        let versions = [text(0), text(1), text(2)];
-        if versions.iter().all(Option::is_none) {
-            continue;
-        }
-        let [base, ours, theirs] = versions.map(Option::unwrap_or_default);
-        let merged = merged_manifest(&base, &ours, &theirs);
-        out.push((path, [base, ours, theirs, merged]));
-    }
-    Ok(out)
-}
-
-/// A `package.json` as the driver's npm check merges it
-/// (`merge_cmd::merged_manifest`, default options included); markers when it
-/// conflicts, and `npm_deps` then takes its packages as unknown.
-fn merged_manifest(base: &str, ours: &str, theirs: &str) -> String {
-    if ours == theirs || base == theirs {
-        return ours.to_owned();
-    }
-    if base == ours {
-        return theirs.to_owned();
-    }
-    let opts = MergeOptions::default();
-    match yonk_core::merge_files(Path::new("package.json"), base, ours, theirs, &opts) {
-        Ok(outcome) => outcome.text().to_owned(),
-        Err(_) => {
-            line::merge_lines_with_options(base, ours, theirs, &Default::default(), &opts.line).text
-        }
     }
 }
 
@@ -4908,16 +4707,6 @@ mod property {
         let bases = git_ok(dir, &["merge-base", "--all", &a, &b], b"");
         assert_eq!(bases.iter().filter(|c| **c == b'\n').count(), 2);
         assert!(Replay::read(dir, "main", &a, &b).is_none());
-    }
-
-    #[test]
-    fn reads_the_replay_switch() {
-        for off in ["0", "false", "off", "no", " OFF\n", "False"] {
-            assert!(replay_disabled(Some(off)), "{off:?}");
-        }
-        for on in [None, Some(""), Some("1"), Some("true"), Some("00")] {
-            assert!(!replay_disabled(on), "{on:?}");
-        }
     }
 
     /// The driver's npm dependency check (bead yonk-vqqui): a dependency
