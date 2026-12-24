@@ -46,6 +46,7 @@ use yonk_core::verify::flaky::{self, FlakyPolicy, FlakyTest, History, Outcome};
 use yonk_core::verify::{diff_entities, ChangedEntity, Framework, TestFile, TestMap};
 use yonk_core::Language;
 
+mod history;
 mod runner_config;
 
 #[derive(Args, Debug)]
@@ -65,6 +66,24 @@ pub struct VerifyArgs {
     /// flaky tests under `flaky` (still selected). Runs nothing.
     #[arg(long)]
     pub json: bool,
+    /// Replay the last N first-parent commits of HEAD instead: for each, how
+    /// many tests verify would have selected with its first parent as the
+    /// base, then the median and mean share and the top reasons for full
+    /// runs. Runs no test and sends nothing anywhere. Prints Markdown, or one
+    /// object with --json. Commits are checked out in a temporary worktree;
+    /// yours is not touched.
+    #[arg(
+        long,
+        value_name = "N",
+        value_parser = clap::value_parser!(u32).range(1..),
+        conflicts_with_all = ["base", "list", "why"]
+    )]
+    pub history: Option<u32>,
+    /// With --history: a JUnit XML report of a full run, to add the seconds of
+    /// tests each commit would have skipped (repeatable). A test file without
+    /// a duration is counted as unknown, not as zero.
+    #[arg(long, value_name = "FILE", requires = "history")]
+    pub junit: Vec<PathBuf>,
 }
 
 /// Default base refs, tried in order.
@@ -137,6 +156,9 @@ pub(crate) struct Plan {
 }
 
 pub fn run(args: VerifyArgs) -> Result<ExitCode> {
+    if let Some(n) = args.history {
+        return history::run(n, &args.junit, args.json);
+    }
     let cwd = std::env::current_dir().context("reading current directory")?;
     let root = PathBuf::from(git(&cwd, &["rev-parse", "--show-toplevel"])?.trim());
     let base = merge_base(&root, args.base.as_deref())?;

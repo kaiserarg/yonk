@@ -1071,6 +1071,8 @@ Options:
       --list                       Print the affected test ids, one per line, instead of running them
       --why <TEST>                 Show the shortest dependency chain from each reaching change to a repo-relative test path or --list id. Runs nothing
       --json                       Print the selection as one JSON object (for harnesses), with known flaky tests under `flaky` (still selected). Runs nothing
+      --history <N>                Replay the last N first-parent commits of HEAD instead: for each, how many tests verify would have selected with its first parent as the base, then the median and mean share and the top reasons for full runs. Runs no test and sends nothing anywhere. Prints Markdown, or one object with --json. Commits are checked out in a temporary worktree; yours is not touched
+      --junit <FILE>               With --history: a JUnit XML report of a full run, to add the seconds of tests each commit would have skipped (repeatable). A test file without a duration is counted as unknown, not as zero
       --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
       --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
       --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments

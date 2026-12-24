@@ -66,7 +66,7 @@ on every pull request and posts the findings as annotations.
 | `yonk edit` | Write code by entity: `yonk edit replace\|insert-after\|insert-before\|delete\|rename\|patch <path>::<name>`. Re-parses before writing; claims the entity. |
 | `yonk context` | One entity's source, its callers (`path::entity  line: text`) and the tests that reach it, in a token budget. Flags: `--json`. |
 | `yonk find` | Search entities by name across the repo: one `path::Entity  kind start-end` line each. Flags: `--json`, `--limit`. |
-| `yonk verify` | List or run only the tests a diff against a base ref affects. Flags: `--base`, `--list`, `--why`, `--json`. |
+| `yonk verify` | List or run only the tests a diff against a base ref affects. Flags: `--base`, `--list`, `--why`, `--json`, `--history`, `--junit`. |
 | `yonk tests-for` | The tests that reach one entity (`path::entity`): ids, `--json`, or runnable `--cmd`. |
 | `yonk daemon` | Keep the test map warm so `yonk verify --list` answers in milliseconds. Flags: `--stop`, `--status`, `--detach`, `--idle-timeout`. |
 | `yonk status` | Changed entities in the worktree vs HEAD, one line per file (untracked and conflicted too). Flags: `--json`. |

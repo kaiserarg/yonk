@@ -765,6 +765,8 @@
         "--list",
         "--why <TEST>",
         "--json",
+        "--history <N>",
+        "--junit <FILE>",
         "--dry-run",
         "--output-mode <OUTPUT_MODE>",
         "--budget <TOKENS>",
