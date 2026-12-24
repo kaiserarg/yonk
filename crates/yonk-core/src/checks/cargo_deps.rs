@@ -11,20 +11,24 @@
 //! side that added the use, and no dependency table of the other side or of
 //! the merge lists it, by key or by `package = `. A Rust file of that package
 //! has more paths through the crate (`anyhow::Result`, `use anyhow::..`) on
-//! the adding side than in base, and still has one in the merge. The finding
-//! is a [`FindingKind::BrokenReference`] to the crate, blaming the side that
-//! removed it. Names are compared with `-` as `_`.
+//! the adding side than in base, and still has one in the merge. Paths in a
+//! `#[derive(thiserror::Error)]` are counted the same way, on their own, except
+//! behind any `cfg` or in a `cfg_attr`. The finding is a
+//! [`FindingKind::BrokenReference`] to the crate, blaming the side that removed
+//! it. Names are compared with `-` as `_`.
 //!
 //! Nothing is reported when it is not certain that the path means that crate:
 //! the package's files of the merge bind the name otherwise (a module, an
 //! `extern crate`, a type, a `use`), the using file has a glob import that may
 //! bring it in or a `cfg` other than `cfg(test)`, a new dependency has a
-//! similar name (`md-5` for `md5`), the edition is 2015 or unknown, or a
-//! manifest or a Rust file that names the crate cannot be read. Nor when the
-//! removing side still uses the crate: that was broken before the merge.
+//! similar name (`md-5` for `md5`), or a manifest or a Rust file that names the
+//! crate cannot be read. Nor when the removing side still uses the crate: that
+//! was broken before the merge. In edition 2015, or an unknown one, only derives
+//! are checked: a `use` path starts at the crate root there.
 //!
-//! Limits: a use inside a macro's arguments (`println!("{}", anyhow::f())`,
-//! `#[derive(thiserror::Error)]`) is not found, as its tokens are not parsed.
+//! Limits: a use inside a macro's arguments (`println!("{}", anyhow::f())`) is
+//! not found, as its tokens are not parsed. A `cfg` on the `mod b;` line in
+//! another file is not seen.
 //! Only files where Cargo looks by default are checked: `src/`, and the
 //! targets in `tests/`, `examples/` and `benches/`.
 //!
@@ -306,9 +310,6 @@ fn squashed(name: &str) -> String {
 /// the key as written.
 fn removed(mods: &[Manifest; 4], y: usize, x: usize) -> Vec<(String, &str)> {
     let merged = &mods[MERGED];
-    if merged.edition.as_deref().map_or(true, |e| e == "2015") {
-        return Vec::new();
-    }
     let similar_is_new = |name: &str| {
         merged
             .deps
@@ -394,6 +395,10 @@ struct Scan {
     uses: usize,
     /// The first of them, as far as it is written in one piece.
     first: String,
+    /// How many paths in a `#[derive(..)]` start at the crate, not in `uses`.
+    derives: usize,
+    /// The first of them.
+    first_derive: String,
     /// A macro's arguments have a path that may start at the crate.
     in_macro: bool,
     /// Something else is bound to the name.
@@ -420,6 +425,13 @@ fn scan(f: &FileAnalysis, v: usize, name: &str) -> Option<Scan> {
                 let near = |n: Option<Node>| n.and_then(|n| text(n, src)).unwrap_or_default();
                 out.in_macro |= near(node.next_sibling()) == "::";
                 out.bound |= matches!(near(node.prev_sibling()), "mod" | "crate" | "as");
+                if let Some(path) = derive_path(node, src) {
+                    out.derives += 1;
+                    if out.derives == 1 {
+                        let whole = !path.contains(char::is_whitespace);
+                        out.first_derive = if whole { path } else { name }.to_string();
+                    }
+                }
             } else if let Some(root) = path_root(node) {
                 out.uses += 1;
                 if out.uses == 1 {
@@ -501,6 +513,61 @@ fn written_path<'a>(root: Node, src: &'a str) -> Option<&'a str> {
         path = parent;
     }
     text(path, src).filter(|t| !t.contains(|c: char| c.is_whitespace() || c == '<'))
+}
+
+/// The path in a `#[derive(..)]` that starts at the identifier `node`, a crate's
+/// name; `None` if it is anything else, or behind a `cfg`.
+fn derive_path<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+    let attribute = node.parent()?.parent()?;
+    if attribute.kind() != "attribute" || attribute_path(attribute, src) != Some("derive") {
+        return None;
+    }
+    let item = attribute
+        .parent()
+        .filter(|n| n.kind() == "attribute_item")?;
+    let is = |n: Option<Node>, any: &[&str]| {
+        n.and_then(|n| text(n, src))
+            .is_some_and(|t| any.contains(&t))
+    };
+    // `anyhow` or `::anyhow`, not `foo::anyhow`.
+    let mut start = node;
+    if is(node.prev_sibling(), &["::"]) {
+        start = node.prev_sibling()?;
+    }
+    if !is(start.prev_sibling(), &["(", ","]) || !is(node.next_sibling(), &["::"]) {
+        return None;
+    }
+    let mut end = node;
+    while is(end.next_sibling(), &["::"]) {
+        let next = end.next_sibling()?.next_sibling()?;
+        end = Some(next).filter(|n| n.kind() == "identifier")?;
+    }
+    if !is(end.next_sibling(), &[",", ")"]) || behind_cfg(item, src) {
+        return None;
+    }
+    src.get(start.start_byte()..end.end_byte())
+}
+
+/// The path of an `attribute`: `derive` in `#[derive(..)]`.
+fn attribute_path<'a>(attribute: Node, src: &'a str) -> Option<&'a str> {
+    text(attribute.named_child(0)?, src)
+}
+
+/// Whether a `cfg`, `cfg(test)` too, guards what the attribute `item` is on or
+/// something around it.
+fn behind_cfg(item: Node, src: &str) -> bool {
+    src.contains("#![cfg(")
+        || cfg_near(item, Node::next_sibling, src)
+        || std::iter::successors(Some(item), Node::parent)
+            .any(|n| cfg_near(n, Node::prev_sibling, src))
+}
+
+/// Whether one of the attributes next to `node`, over comments, is a `cfg`.
+fn cfg_near<'t>(node: Node<'t>, step: fn(&Node<'t>) -> Option<Node<'t>>, src: &str) -> bool {
+    std::iter::successors(step(&node), step)
+        .take_while(|n| n.is_extra() || n.kind() == "attribute_item")
+        .filter(|n| n.kind() == "attribute_item")
+        .any(|n| n.named_child(0).and_then(|a| attribute_path(a, src)) == Some("cfg"))
 }
 
 /// Notes in `out` whether the `use` binds `name` to something other than the
@@ -625,12 +692,14 @@ pub(super) fn run<'a>(
             continue;
         };
         let mods = [base, ours, theirs, merged];
+        let edition = mods[MERGED].edition.as_deref();
+        let old = edition.map_or(true, |e| e == "2015");
         for side in [MergeSide::Ours, MergeSide::Theirs] {
             let removed = removed(&mods, side.version(), side.other().version());
             if !removed.is_empty() {
                 let members = members(dir, versions, files);
                 for (name, key) in removed {
-                    new_uses(dir, &members, &name, key, side, &mut found);
+                    new_uses(dir, &members, &name, key, side, old, &mut found);
                 }
             }
         }
@@ -671,27 +740,44 @@ fn members<'m, 'a>(
 }
 
 /// The files where `side` added uses of the crate `name`, which the other
-/// side removed as `key`.
+/// side removed as `key`. In an `old` edition, or an unknown one, only a derive
+/// is sure to mean the crate.
 fn new_uses<'a>(
     dir: &'a str,
     members: &[Member<'_, 'a>],
     name: &str,
     key: &str,
     side: MergeSide,
+    old: bool,
     out: &mut Vec<Candidate<'a>>,
 ) {
     let (y, x) = (side.version(), side.other().version());
     let new: Vec<(&str, String)> = members
         .iter()
         .filter(|m| is_source(m.rel) && [y, MERGED].iter().all(|&v| m.src[v].contains(name)))
+        .filter(|m| !old || m.src[y].contains("derive"))
         .filter_map(|m| {
             let in_y = m.scan(y, name)?;
-            if in_y.uses == 0 || in_y.uses <= m.scan(BASE, name)?.uses {
+            if in_y.derives == 0 && (old || in_y.uses == 0) {
+                return None;
+            }
+            let base = m.scan(BASE, name)?;
+            let path_new = !old && in_y.uses > base.uses;
+            // `::anyhow` starts at the crate root in edition 2015.
+            let rooted = old && in_y.first_derive.starts_with("::");
+            let derive_new = in_y.derives > base.derives && !rooted;
+            if !path_new && !derive_new {
                 return None;
             }
             let merged = m.scan(MERGED, name)?;
-            let sure = merged.uses > 0 && !merged.glob && !has_cfg(m.src[MERGED]);
-            sure.then_some((m.path, in_y.first))
+            if merged.glob || has_cfg(m.src[MERGED]) {
+                return None;
+            }
+            if path_new && merged.uses > 0 {
+                Some((m.path, in_y.first))
+            } else {
+                (derive_new && merged.derives > 0).then_some((m.path, in_y.first_derive))
+            }
         })
         .collect();
     let own_module = |m: &Member| {

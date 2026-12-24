@@ -583,3 +583,165 @@ fn reads_a_byte_order_mark_and_windows_line_ends() {
     }
     assert_found("BOM and CRLF", &files, "src/b.rs", "anyhow", "anyhow::Result");
 }
+
+// ---------------------------------------------------------------- Derives
+
+const DERIVE: &str = "#[derive(anyhow::Error, Debug)]\npub struct B;\n";
+
+/// The derive bead's case, its manifests with this line after the version.
+fn derive_example(edition: &str) -> Vec<File> {
+    let package = format!("[package]\nname = \"x\"\nversion = \"0.1.0\"\n{edition}");
+    let base = format!("{package}\n[dependencies]\nthiserror = \"1\"\nserde = \"1\"\n");
+    let removed = format!("{package}\n[dependencies]\nserde = \"1\"\n");
+    let a = "#[derive(thiserror::Error, Debug)]\n#[error(\"a\")]\npub struct A;\n";
+    let b = "pub struct B;\n";
+    let new = "#[derive(thiserror::Error, Debug)]\n#[error(\"b\")]\npub struct B;\n";
+    vec![
+        file("Cargo.toml", &base, &removed, &base),
+        file("src/a.rs", a, "#[derive(Debug)]\npub struct A;\n", a),
+        file("src/b.rs", b, b, new),
+    ]
+}
+
+#[test]
+fn reports_a_new_derive() {
+    for edition in ["", "edition = \"2015\"\n", "edition = \"2021\"\n"] {
+        let files = derive_example(edition);
+        assert_found(edition, &files, "src/b.rs", "thiserror", "thiserror::Error");
+        let repo = Repo::new(&[("src/lib.rs", "pub mod a;\npub mod b;\n")]);
+        for (remover, found) in run(edition, &files, Some(&repo)) {
+            let want = finding(remover, "src/b.rs", "thiserror", "thiserror::Error");
+            assert_eq!(found, [want], "{edition}, {remover:?} removes");
+        }
+    }
+}
+
+#[test]
+fn reports_every_form_of_derive() {
+    for (b, used) in [
+        ("#[derive(Debug, anyhow::Error)]\nstruct B;\n", "anyhow::Error"),
+        ("#[derive(anyhow::a::Error)]\nstruct B;\n", "anyhow::a::Error"),
+        ("#[derive(::anyhow::Error)]\nstruct B;\n", "::anyhow::Error"),
+        ("#[derive(r#anyhow::Error)]\nstruct B;\n", "r#anyhow::Error"),
+        ("#[derive(\n    Debug,\n    anyhow::Error,\n)]\nstruct B;\n", "anyhow::Error"),
+        ("#[derive(anyhow :: Error)]\nstruct B;\n", "anyhow"),
+        ("mod m {\n    #[derive(anyhow::Error)]\n    struct B;\n}\n", "anyhow::Error"),
+        (
+            "#[derive(anyhow::Error)]\nstruct B;\n\n#[cfg(test)]\nmod tests {}\n",
+            "anyhow::Error",
+        ),
+        (
+            "#[cfg(test)]\nmod tests {}\n\n#[derive(anyhow::Error)]\nstruct B;\n",
+            "anyhow::Error",
+        ),
+        // One finding for a file with both kinds of use.
+        (
+            "#[derive(anyhow::Error)]\nstruct B;\nfn f() -> anyhow::Result<()> { g() }\n",
+            "anyhow::Result",
+        ),
+    ] {
+        assert_found(b, &example_adding(b), "src/b.rs", "anyhow", used);
+    }
+}
+
+#[test]
+fn quiet_when_a_derive_does_not_start_at_the_crate() {
+    for first in ["crate", "self", "super", "other", "::other"] {
+        let b = format!("#[derive({first}::anyhow::Error)]\nstruct B;\n");
+        assert_quiet_early(&b, &example_adding(&b));
+    }
+    for bind in [
+        "mod anyhow {}",
+        "use other::anyhow;",
+        "extern crate other as anyhow;",
+        "use other::*;",
+    ] {
+        assert_quiet_early(bind, &example_adding(&format!("{bind}\n{DERIVE}")));
+    }
+    assert_quiet("root", &example_adding(DERIVE), &[("src/lib.rs", "mod anyhow;\n")]);
+}
+
+#[test]
+fn quiet_for_a_derive_of_a_crate_still_listed() {
+    for table in [
+        "[dev-dependencies]\nanyhow = \"1\"\n",
+        "[build-dependencies]\nanyhow = \"1\"\n",
+        "[target.'cfg(unix)'.dependencies]\nanyhow = \"1\"\n",
+        "[dependencies.err]\npackage = \"anyhow\"\nversion = \"1\"\n",
+    ] {
+        let kept = format!("{DEPS_REMOVED}\n{table}");
+        assert_quiet_early(table, &deps(DEPS, &kept, DERIVE));
+    }
+    let kept = "[dependencies]\nerr = { package = \"anyhow\", version = \"1\" }\n";
+    assert_quiet_early("renamed key", &deps(DEPS, kept, DERIVE));
+}
+
+#[test]
+fn quiet_for_a_derive_behind_a_cfg() {
+    let derive = "#[derive(anyhow::Error)]";
+    for b in [
+        format!("#[cfg(feature = \"x\")]\n{derive}\nstruct B;\n"),
+        format!("{derive}\n#[cfg(feature = \"x\")]\nstruct B;\n"),
+        format!("#[cfg(test)]\n{derive}\nstruct B;\n"),
+        format!("#[cfg(test)]\n/// Doc.\n#[error(\"b\")]\n{derive}\nstruct B;\n"),
+        format!("{derive}\n// Why.\n#[error(\"b\")]\n#[cfg(test)]\nstruct B;\n"),
+        format!("#[cfg(test)]\nmod t {{\n    {derive}\n    struct B;\n}}\n"),
+        format!("#[cfg(test)]\nmod t {{\n    mod u {{\n        {derive}\n        struct B;\n    }}\n}}\n"),
+        format!("#![cfg(test)]\n{derive}\nstruct B;\n"),
+        "#[cfg_attr(feature = \"x\", derive(anyhow::Error))]\nstruct B;\n".to_string(),
+        "#[cfg_attr(test, derive(anyhow::Error))]\nstruct B;\n".to_string(),
+    ] {
+        assert_quiet_early(&b, &example_adding(&b));
+    }
+}
+
+#[test]
+fn quiet_for_the_arguments_of_other_macros() {
+    for b in [
+        "fn f() { println!(\"{}\", anyhow::f()) }\n",
+        "make! {\n    #[derive(anyhow::Error)]\n    struct B;\n}\n",
+        "macro_rules! m {\n    () => { #[derive(anyhow::Error)] struct B; };\n}\n",
+        "#[other(anyhow::Error)]\nstruct B;\n",
+        "#[other::derive(anyhow::Error)]\nstruct B;\n",
+    ] {
+        assert_quiet_early(b, &example_adding(b));
+    }
+}
+
+#[test]
+fn quiet_for_a_derive_of_one_side_or_broken_before() {
+    let mut files = example();
+    files[1] = file("src/b.rs", "", DERIVE, "");
+    assert_quiet_early("the remover's own", &files);
+    let mut files = example();
+    files[1] = file("src/b.rs", DERIVE, DERIVE, &format!("{DERIVE}\npub fn c() {{}}\n"));
+    assert_quiet_early("derive in base", &files);
+    let files = example_adding(DERIVE);
+    assert_quiet_early(
+        "the remover still derives",
+        &with(files.clone(), [same("src/c.rs", "#[derive(anyhow::Error)]\nstruct C;\n")]),
+    );
+    let mut files = files;
+    files[1].merged = Some("pub struct B;\n".to_string());
+    assert_quiet_early("derive dropped", &files);
+}
+
+#[test]
+fn quiet_for_a_derive_without_a_removed_dependency_or_a_path_in_an_old_edition() {
+    let bumped = DEPS.replace("anyhow = \"1\"", "anyhow = \"2\"");
+    assert_quiet_early("version bump", &deps(DEPS, &bumped, DERIVE));
+    for b in [
+        B.to_string(),
+        format!("#[derive(Debug)]\nstruct S;\n{B}"),
+        // Did not compile before the merge either.
+        "#[derive(::anyhow::Error)]\nstruct S;\n".to_string(),
+    ] {
+        for edition in ["", "edition = \"2015\"\n"] {
+            let mut files = example_adding(&b);
+            for text in files[0].sides() {
+                *text = text.replace("edition = \"2021\"\n", edition);
+            }
+            assert_quiet_early(&format!("{edition}{b}"), &files);
+        }
+    }
+}
