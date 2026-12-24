@@ -734,7 +734,7 @@ fn parse_doc(text: &str) -> Option<Doc<'_>> {
 
 /// A member key (a JSON string token, quotes included) as the string it
 /// stands for; `None` for an invalid escape or a lone surrogate.
-pub(super) fn decode_key(key: &str) -> Option<Cow<'_, str>> {
+fn decode_key(key: &str) -> Option<Cow<'_, str>> {
     if key.contains('\\') {
         serde_json::from_str::<String>(key).ok().map(Cow::Owned)
     } else {

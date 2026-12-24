@@ -15,12 +15,8 @@
 //! - **Other JSON config files** (`*.json`: `tsconfig.json`,
 //!   `.eslintrc.json`, `composer.json`; [`json::merge_config`]): the same
 //!   key-wise merge, at any depth, with no bump rule; an array changed on
-//!   both sides merges as lines. Where git's line merge is clean, its result
-//!   is used, with one exception: a result in which an object holds a key
-//!   more often than the inputs explain (both sides added it, in different
-//!   places) is kept as a whole-file conflict whose opening marker names the
-//!   key, also where the key-level merge cannot read the file, since a
-//!   parser would silently drop one side's value.
+//!   both sides merges as lines. It never adds a conflict git's line merge
+//!   would not have: where the line merge is clean, its result is used.
 //!   Files the strict JSON merge can't read, with `//` or `/* */` comments
 //!   or trailing commas (JSONC, as `tsconfig.json` allows), go to the
 //!   private `jsonc` module: the same rules on the shared `keyed` core,
@@ -37,9 +33,10 @@
 //!   and their keys merge key by key (the shared `keyed` core), keeping ours'
 //!   layout; an array changed on both sides merges as lines, but elements
 //!   both sides appended to a dependency array (`project.dependencies`
-//!   and friends) are unioned. It never adds a conflict git's line merge
-//!   would not have, except when it restores a deleted key, moves a key into
-//!   another table, or produces invalid TOML. A key or table
+//!   and friends) are unioned. Like JSON
+//!   config files, it never adds a conflict git's line merge would not have,
+//!   except when it restores a deleted key, moves a key into another table, or produces invalid
+//!   TOML. A key or table
 //!   defined twice (both sides added it in different places) that neither
 //!   side defines twice is a semantic break, kept as a whole-file conflict
 //!   whose opening marker names the key, and counted in
@@ -86,8 +83,15 @@
 //!   version ([`gha_pins`]).
 //! - **Docker Compose files** ([`yaml::merge_config`]:
 //!   `docker-compose.yml`, `compose.yaml` and their `.<variant>` forms):
-//!   key by key, without the `uses:` pin rule. Like JSON config files, a
-//!   key-level conflict is reported only where git's line merge conflicts.
+//!   key by key, without the `uses:` pin rule. A key-level conflict is
+//!   reported where git's line merge conflicts or would lose an edit.
+//! - **Any other `*.yaml` or `*.yml`**: git's line merge, but a clean one
+//!   that repeats a key in a mapping more often than base and both sides do
+//!   (both added it in different places) is not kept: the key merge
+//!   ([`yaml::merge`]) where it is clean (both added the same value), else a
+//!   whole-file conflict whose opening marker names the key. Workflows and
+//!   Compose files conflict on such a key too, and so does
+//!   `.pre-commit-config.yaml` where its own merge can't read the file.
 //!
 //! Version bumped on both sides: Renovate, Dependabot and release branches
 //! often move the same version to two different, higher values. These
@@ -133,8 +137,9 @@
 //! arrays that can't merge as lines, that is one conflict around each such
 //! array instead, with the rest merged by key. For [`Format::JsonConfig`] and
 //! [`Format::Toml`], a clean line merge is kept with a warning ([`MergeReport::config_clash`])
-//! unless it introduces a duplicate JSON key or TOML definition, restores a
-//! deleted TOML key, or moves a TOML key into another table.
+//! unless it introduces a duplicate TOML definition, restores a deleted TOML
+//! key, or moves a TOML key into another table. A YAML file's clean line
+//! merge is refused when it leaves a key both sides added in it twice.
 
 mod blocks;
 pub mod bump;
@@ -481,10 +486,11 @@ pub fn with_bump_policy<R>(
 /// The exceptions, JSON config and TOML files, keep git's line merge where
 /// it is clean, and report it as the caller's line fallback would (the line
 /// merge already ran here, so it is not run again), with the clashing key
-/// in [`MergeReport::config_clash`]. Invalid TOML, a JSON object that
-/// repeats a key the inputs do not, and clean line merges
+/// in [`MergeReport::config_clash`]. Invalid TOML and clean line merges
 /// that move a TOML key into another table are refused. A structural conflict
 /// also prevents a clean line merge from restoring a deleted TOML key.
+/// YAML files without a format of their own are line-merged here too, to
+/// refuse a clean result that holds a key twice (`plain_yaml_report`).
 pub(crate) fn merge_report(
     path: &Path,
     base: &str,
@@ -492,11 +498,17 @@ pub(crate) fn merge_report(
     theirs: &str,
     opts: &MergeOptions,
 ) -> Option<MergeReport> {
-    let format = format_for(path)?;
+    let format = format_for(path);
+    if format.is_none() && !is_yaml_name(path) {
+        return None;
+    }
     let limit = opts.max_file_bytes.saturating_mul(8);
     if [base, ours, theirs].iter().any(|s| s.len() > limit) {
         return None;
     }
+    let Some(format) = format else {
+        return plain_yaml_report(path, base, ours, theirs, opts);
+    };
     // Bumps count only when this merge is clean: a conflict writes the line
     // merge's text, where nothing was resolved.
     let before = bump::SCOPE.with(|s| s.borrow().resolved.as_ref().map_or(0, Vec::len));
@@ -526,20 +538,11 @@ pub(crate) fn merge_report(
             None
         }
     };
-    // Git's clean line merge of a JSON config file that repeats a key: still
-    // JSON, but every parser drops one side's value (yonk-b5aq3).
-    let json_repeat = |lm: &line::LineMerge| {
-        if format == Format::JsonConfig && lm.is_clean() {
-            jsonc::introduced_repeat(base, ours, theirs, &lm.text)
-        } else {
-            None
-        }
-    };
     let mut refused_clean = false;
     let mut breaks = 0;
     let mut config_break = None;
     let (outcome, line_conflicts) = match structured {
-        Structured::Unsupported if matches!(format, Format::JsonConfig | Format::Toml) => {
+        Structured::Unsupported if format == Format::Toml => {
             let lm = line::merge_lines_with_options(base, ours, theirs, &labels, &opts.line);
             if let Some(key) = toml_break(&lm) {
                 breaks = 1;
@@ -548,9 +551,6 @@ pub(crate) fn merge_report(
             } else if let Some(key) = toml_moved(&lm) {
                 refused_clean = true;
                 labels.ours = toml_moved_label(&labels.ours, &key);
-            } else if let Some(key) = json_repeat(&lm) {
-                refused_clean = true;
-                labels.ours = json_repeat_label(&labels.ours, &key);
             } else {
                 return line_kept(path, lm, None);
             }
@@ -562,6 +562,9 @@ pub(crate) fn merge_report(
                 },
                 Some(0),
             )
+        }
+        Structured::Unsupported if format == Format::PreCommit => {
+            return plain_yaml_report(path, base, ours, theirs, opts);
         }
         Structured::Unsupported => return None,
         Structured::Clean(text) => (MergeOutcome::Clean(text), None),
@@ -582,9 +585,6 @@ pub(crate) fn merge_report(
                 } else if let Some(key) = toml_moved(&lm) {
                     refused_clean = true;
                     labels.ours = toml_moved_label(&labels.ours, &key);
-                } else if let Some(key) = json_repeat(&lm) {
-                    refused_clean = true;
-                    labels.ours = json_repeat_label(&labels.ours, &key);
                 } else {
                     return line_kept(path, lm, Some(key.unwrap_or_default()));
                 }
@@ -624,6 +624,57 @@ pub(crate) fn merge_report(
         refused_clean,
         config_clash: None,
         config_break,
+    })
+}
+
+/// Whether the file name ends in `.yaml` or `.yml`.
+fn is_yaml_name(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "yaml" || e == "yml")
+}
+
+/// The merge of a YAML file no structured merge handles: git's line merge,
+/// unless it is clean and holds a key twice that both sides added
+/// ([`yaml::added_twice`]). Then the key merge when that is clean (the same
+/// value on both sides, kept once), else one whole-file conflict whose
+/// opening marker names the key.
+fn plain_yaml_report(
+    path: &Path,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    opts: &MergeOptions,
+) -> Option<MergeReport> {
+    let sides = [base, ours, theirs];
+    let mut labels = line::Labels::default();
+    let lm = line::merge_lines_with_options(base, ours, theirs, &labels, &opts.line);
+    let twice = lm
+        .is_clean()
+        .then(|| yaml::added_twice(sides, &lm.text))
+        .flatten();
+    let Some(key) = twice else {
+        return line_kept(path, lm, None);
+    };
+    let (outcome, refused_clean) = match yaml::merge(base, ours, theirs) {
+        Structured::Clean(text) if yaml::added_twice(sides, &text).is_none() => {
+            (MergeOutcome::Clean(text), false)
+        }
+        _ => {
+            labels.ours = yaml_twice_label(&labels.ours, &key);
+            let merged = whole_file_conflict(base, ours, theirs, &labels, &opts.line);
+            let conflicts = 1;
+            (MergeOutcome::Conflict { merged, conflicts }, true)
+        }
+    };
+    Some(MergeReport {
+        outcome,
+        strategy: MergeStrategy::Entity,
+        entities: None,
+        import_sets: 0,
+        line_conflicts: Some(0),
+        breaks: 0,
+        refused_clean,
+        config_clash: None,
+        config_break: None,
     })
 }
 
@@ -671,16 +722,18 @@ fn toml_break_label(ours: &str, key: &str) -> String {
     format!("{ours} (yonk: git's line merge defines TOML key `{key}` twice)")
 }
 
+/// [`toml_break_label`] for a YAML key, cut like a clash key.
+fn yaml_twice_label(ours: &str, key: &str) -> String {
+    let key: String = key.chars().take(MAX_CLASH_KEY_CHARS).collect();
+    format!("{ours} (yonk: git's line merge defines YAML key `{key}` twice)")
+}
+
 fn toml_moved_label(ours: &str, key: &str) -> String {
     format!("{ours} (yonk: git's line merge moves TOML key `{key}` into another table)")
 }
 
 fn toml_restore_label(ours: &str, key: &str) -> String {
     format!("{ours} (yonk: git's line merge restores TOML key `{key}` that one side deleted)")
-}
-
-fn json_repeat_label(ours: &str, key: &str) -> String {
-    format!("{ours} (yonk: git's line merge holds JSON key `{key}` twice)")
 }
 
 /// One conflict over the whole file, for a structural conflict that the line
@@ -1299,8 +1352,7 @@ mod tests {
         assert!(text.contains("\"exclude\": [\"node_modules\"]"), "{text}");
 
         // The same key added on both sides, at places git keeps apart: a
-        // structural clash. Git's line merge is clean but holds the key twice,
-        // so it is refused (yonk-b5aq3).
+        // structural clash, but git's line merge is clean, so it decides.
         let base = "{\n  \"a\": 1,\n  \"m\": 1,\n  \"z\": 1\n}\n";
         let ours = "{\n  \"x\": 1,\n  \"a\": 1,\n  \"m\": 1,\n  \"z\": 1\n}\n";
         let theirs = "{\n  \"a\": 1,\n  \"m\": 1,\n  \"z\": 1,\n  \"x\": 2\n}\n";
@@ -1308,10 +1360,8 @@ mod tests {
         let git = line::merge_lines(base, ours, theirs, &line::Labels::default());
         assert!(git.is_clean());
         let r = merge_report(tsconfig, base, ours, theirs, &o).unwrap();
-        assert_eq!(r.outcome.conflicts(), 1, "{r:?}");
-        assert!(r.outcome.text().contains("JSON key `x` twice"), "{r:?}");
-        assert!(r.refused_clean && r.config_clash.is_none(), "{r:?}");
-        assert_eq!((r.breaks, r.line_conflicts), (0, Some(0)), "{r:?}");
+        assert_eq!(r.outcome, MergeOutcome::Clean(git.text), "{r:?}");
+        assert_eq!(r.config_clash.as_deref(), Some("x"), "{r:?}");
 
         // Invalid JSON on any side: the line merge. JSONC (a comment, a
         // trailing comma) goes to the JSONC merge (yonk-17ph), which is
@@ -1349,11 +1399,11 @@ mod tests {
                     }
                 } else {
                     assert_eq!(m, Structured::Unsupported, "{bad:?}");
+                    assert!(merge_report(tsconfig, b, ours, theirs, &o).is_none());
                     assert!(
                         matches!(r.strategy, MergeStrategy::Line(_)),
                         "{bad:?} {side}"
                     );
-                    assert_eq!(r.config_clash, None, "{bad:?} {side}");
                 }
             }
         }
@@ -1487,21 +1537,20 @@ mod tests {
         let line_fallback = MergeStrategy::Line(crate::merge::FallbackReason::UnsupportedLanguage);
         // (path, base, ours, theirs, the clash key; `None`: no clash kept).
         let cases: &[(&str, &str, &str, &str, Option<&str>)] = &[
-            // Strict JSON: ours moves and edits `x`, theirs deletes it; git
-            // keeps ours' one copy.
+            // Strict JSON: `x` added on both sides, at places git keeps apart.
             (
                 "tsconfig.json",
-                "{\n  \"x\": 1,\n  \"a\": 1,\n  \"m\": 1,\n  \"z\": 1\n}\n",
-                "{\n  \"a\": 1,\n  \"m\": 1,\n  \"x\": 2,\n  \"z\": 1\n}\n",
                 "{\n  \"a\": 1,\n  \"m\": 1,\n  \"z\": 1\n}\n",
+                "{\n  \"x\": 1,\n  \"a\": 1,\n  \"m\": 1,\n  \"z\": 1\n}\n",
+                "{\n  \"a\": 1,\n  \"m\": 1,\n  \"z\": 1,\n  \"x\": 2\n}\n",
                 Some("x"),
             ),
             // JSONC (a comment): the same, but the format names no key.
             (
                 "tsconfig.json",
-                "{\n  // c\n  \"x\": 1,\n  \"a\": 1,\n  \"m\": 1,\n  \"z\": 1\n}\n",
-                "{\n  // c\n  \"a\": 1,\n  \"m\": 1,\n  \"x\": 2,\n  \"z\": 1\n}\n",
                 "{\n  // c\n  \"a\": 1,\n  \"m\": 1,\n  \"z\": 1\n}\n",
+                "{\n  // c\n  \"x\": 1,\n  \"a\": 1,\n  \"m\": 1,\n  \"z\": 1\n}\n",
+                "{\n  // c\n  \"a\": 1,\n  \"m\": 1,\n  \"z\": 1,\n  \"x\": 2\n}\n",
                 Some(""),
             ),
             // Parallel additions: clean by key, no clash.
