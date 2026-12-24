@@ -31,6 +31,9 @@ same in TypeScript monorepos that use Vitest, next to `vitest --changed`:
 There a unit is `path::full test name`, at least half of the bugs are in
 packages that another workspace package imports, and the share skipped is of
 test files, which is what both tools pick.
+
+`--missing NAME=REASON` records why a repo has no result, for its table row;
+a later run still tries that repo.
 """
 
 from __future__ import annotations
@@ -924,7 +927,8 @@ def ts_table(result: dict) -> str:
     for name in result["expected"]:
         r = by_name.get(name, {"error": "not run"})
         if r.get("error"):
-            rows.append(f"| {name} | none: {r['error']} |" + " |" * (len(cells) - 2))
+            reason = " ".join(r["error"].replace("|", "\\|").split())
+            rows.append(f"| {name} | none: {reason} |" + " |" * (len(cells) - 2))
             continue
         bugs = r["bugs"]
         failing = sum(b["failing"] for b in bugs)
@@ -990,6 +994,17 @@ def finished(r: dict, cfg: dict, opts: dict) -> bool:
     return same and not r.get("error") and r["clean"].get("stability_runs") == STABILITY_RUNS
 
 
+def save_repo(out: Path, cfg: dict, rec: dict):
+    """Add one repo's record to the results, in place of its older one."""
+    result = load(out)
+    if cfg.get("lang") == "ts":
+        result["lang"] = "ts"
+    result["expected"] = [x["name"] for x in cfg["repo"]]
+    result["repos"] = [x for x in result["repos"] if x["name"] != rec["name"]] + [rec]
+    result["repos"].sort(key=lambda x: result["expected"].index(x["name"]))
+    save(out, result)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--config", type=Path, default=HERE / "mutants.toml")
@@ -1001,9 +1016,28 @@ def main(argv=None) -> int:
     ap.add_argument("--out", type=Path, help="default: mutants-py.json, or mutants-ts.json for lang = \"ts\"")
     ap.add_argument("--keep", action="store_true", help="keep clones under --work")
     ap.add_argument("--render", type=Path, help="print the table of a results JSON and exit")
+    ap.add_argument("--missing", metavar="NAME=REASON", help="record why a repo has no result, run nothing and exit")
     args = ap.parse_args(argv)
     if args.render:
         sys.stdout.write(table(json.loads(args.render.read_text())))
+        return 0
+
+    cfg = tomllib.loads(args.config.read_text())
+    ts = cfg.get("lang") == "ts"
+    args.out = args.out or HERE / ("mutants-ts.json" if ts else "mutants-py.json")
+    opts = {k: cfg[k] for k in ("seed", "bugs", "max_tries", *(() if ts else ("astgraph",)))}
+    opts["bugs"] = args.bugs or opts["bugs"]
+    if args.missing is not None:
+        name, _, reason = args.missing.partition("=")
+        r = next((r for r in cfg["repo"] if r["name"] == name), None)
+        old = next((x for x in load(args.out)["repos"] if x["name"] == name), None)
+        if r is None:
+            ap.error(f"--missing: no repo {name!r} in {args.config}")
+        if not reason.strip():
+            ap.error("--missing: give a reason, NAME=REASON")
+        if old and not old.get("error"):
+            ap.error(f"--missing: {name} has a result in {args.out}")
+        save_repo(args.out, cfg, {"name": name, "url": r.get("url") or r.get("path"), "head": r.get("head"), "seed": opts["seed"], "wanted": opts["bugs"], "error": reason.strip()})
         return 0
 
     yonk = args.yonk
@@ -1011,11 +1045,6 @@ def main(argv=None) -> int:
         run.sh(["cargo", "build", "--release", "-p", "yonk", "--locked"], cwd=run.ROOT)
         yonk = str(run.ROOT / "target" / "release" / "yonk")
     yonk = str(Path(yonk).resolve())
-    cfg = tomllib.loads(args.config.read_text())
-    ts = cfg.get("lang") == "ts"
-    args.out = args.out or HERE / ("mutants-ts.json" if ts else "mutants-py.json")
-    opts = {k: cfg[k] for k in ("seed", "bugs", "max_tries", *(() if ts else ("astgraph",)))}
-    opts["bugs"] = args.bugs or opts["bugs"]
     only = {n for n in args.only.split(",") if n}
     commit = run.git(run.ROOT, "rev-parse", "HEAD", check=False).strip()
     failed = False
@@ -1031,13 +1060,7 @@ def main(argv=None) -> int:
         rec = run_repo(r, opts, TS_SELECTORS if ts else SELECTORS, args.work.resolve(), yonk, args.workers, args.keep, tools)
         rec.update(yonk=run.yonk_version(yonk), yonk_commit=commit, **({"typescript": cfg["typescript"]} if ts else {"astgraph": opts["astgraph"]}))
         failed |= bool(rec.get("error"))
-        result = load(args.out)
-        if ts:
-            result["lang"] = "ts"
-        result["expected"] = [x["name"] for x in cfg["repo"]]
-        result["repos"] = [x for x in result["repos"] if x["name"] != r["name"]] + [rec]
-        result["repos"].sort(key=lambda x: result["expected"].index(x["name"]))
-        save(args.out, result)
+        save_repo(args.out, cfg, rec)
     if args.out.is_file():
         print(table(load(args.out)), file=sys.stderr)
     return 1 if failed else 0

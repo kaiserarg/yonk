@@ -1701,6 +1701,14 @@
    "typescript": "6.0.3"
   },
   {
+   "name": "trpc",
+   "url": "https://github.com/trpc/trpc",
+   "head": "cc244082da130563811707d8d3bd0bbfef1c99dd",
+   "seed": 0,
+   "wanted": 40,
+   "error": "over our time limit. It meets the selection rule (194 s per clean run with 4 workers), but 3 clean runs, 20 stability runs and at least 40 bug runs over 2 clones are at least 33 suite lengths, about 1 h 47 min. A build step here stops at 60 min, and results are saved only per repo"
+  },
+  {
    "name": "apollo-server",
    "url": "https://github.com/apollographql/apollo-server",
    "head": "a1803e74b8039cfb0b470a112e48d326ddb73e93",

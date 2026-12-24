@@ -6,6 +6,7 @@ stub selectors (no network, no yonk). They need pytest and are skipped
 without it."""
 
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -603,6 +604,59 @@ class TsRunner(TsLocal):
             c.before_selector(site)
         c.seed(site)  # which cleans up
         c.before_selector(site)
+
+
+class Missing(unittest.TestCase):
+    """`--missing` records a reason and nothing else."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.config, self.out = Path(tmp.name) / "c.toml", Path(tmp.name) / "out.json"
+        self.config.write_text('lang = "ts"\nseed = 3\nbugs = 4\nmax_tries = 5\n' + "".join(
+            f'[[repo]]\nname = "{n}"\nurl = "https://x/{n}"\nhead = "{n}1"\n' for n in ("one", "two", "three")))
+        tool = {"missed": [], "skipped_files": 1}
+        self.done = [
+            {"name": n, "head": f"{n}1", "clean": {"files": 2}, "bugs": [{"failing": 1, "shared": True, "tools": {"yonk": tool, "vitest": tool}}]}
+            for n in ("one", "three")
+        ]
+        mutants.save(self.out, {"lang": "ts", "expected": ["one", "two", "three"], "repos": self.done})
+
+    def missing(self, value: str) -> int:
+        # A build or an install would go through `run.sh`.
+        with mock.patch.object(mutants.run, "sh", side_effect=AssertionError("ran a command")), \
+                mock.patch.object(mutants, "run_repo", side_effect=AssertionError("ran a repo")):
+            return mutants.main(["--config", str(self.config), "--out", str(self.out), "--missing", value])
+
+    def test_the_reason_is_shown_and_the_other_repos_are_kept(self):
+        self.assertEqual(self.missing("two=too slow: a=b | c\n  d"), 0)
+        result = mutants.load(self.out)
+        self.assertEqual([r["name"] for r in result["repos"]], ["one", "two", "three"])
+        self.assertEqual([result["repos"][0], result["repos"][2]], self.done)
+        self.assertEqual(result["repos"][1], {"name": "two", "url": "https://x/two", "head": "two1", "seed": 3, "wanted": 4, "error": "too slow: a=b | c\n  d"})
+        lines = mutants.table(result).splitlines()
+        self.assertEqual(len(lines), 5)
+        self.assertTrue(lines[3].startswith("| two | none: too slow: a=b \\| c d |"), lines[3])
+        self.assertEqual(len({line.replace("\\|", "").count("|") for line in lines}), 1)
+
+        self.assertEqual(self.missing("two=another reason"), 0)  # a reason may be replaced
+        self.assertEqual([r.get("error") for r in mutants.load(self.out)["repos"]], [None, "another reason", None])
+        self.assertFalse(mutants.finished(mutants.load(self.out)["repos"][1], {"head": "two1"}, {"seed": 3, "bugs": 4}))
+
+    def test_refusals_change_nothing(self):
+        before = self.out.read_bytes()
+        for value, message in [
+            ("four=slow", "no repo 'four'"),
+            ("two", "give a reason"),
+            ("two= ", "give a reason"),
+            ("one=slow", "one has a result"),
+        ]:
+            with self.subTest(value), mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                with self.assertRaises(SystemExit) as stop:
+                    self.missing(value)
+                self.assertEqual(stop.exception.code, 2)
+                self.assertIn(message, err.getvalue())
+                self.assertEqual(self.out.read_bytes(), before)
 
 
 class TsReport(unittest.TestCase):
