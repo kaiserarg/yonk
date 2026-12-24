@@ -71,7 +71,9 @@ fn enqueue(dir: &Path) {
 }
 
 fn eject(dir: &Path) {
-    let out = ok(yonk(dir, &["run", "--test-cmd", "false"]));
+    // Fails only with the PR's edit: if main failed too, the PR would be held.
+    let cmd = "! grep -q two notes.txt";
+    let out = ok(yonk(dir, &["run", "--test-cmd", cmd]));
     assert!(out.contains("ejected #1"), "{out}");
 }
 
