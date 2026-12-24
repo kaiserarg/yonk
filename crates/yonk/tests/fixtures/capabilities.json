@@ -1080,6 +1080,8 @@
       },
       "flags": [
         "--test-cmd <TEST_CMD>",
+        "--retries <N>",
+        "--test-timeout <SECS>",
         "--max-batch <MAX_BATCH>",
         "--max-steps <MAX_STEPS>",
         "--once",
