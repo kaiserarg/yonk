@@ -132,6 +132,7 @@ mod dups_ecma;
 mod dups_go;
 mod dups_jsx;
 mod dups_python;
+mod embed_go;
 mod exhaustive_rust;
 pub(crate) mod fields;
 mod foreign_ecma;
@@ -523,6 +524,7 @@ fn check_merge_budget(
     py_pins::pin_mismatches(files, &mut out);
     go_deps::removed_modules(&known, &analyses, repo, &mut out);
     config_dups::repeated_keys(files, &mut out);
+    embed_go::run(files, &analyses, &mut out);
     out.sort();
     out.dedup();
     out
