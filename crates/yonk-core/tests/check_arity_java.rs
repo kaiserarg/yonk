@@ -252,6 +252,7 @@ fn a_super_call_that_fits_or_is_unknown_is_not_reported() {
         Case { name: "another package, no import", others: &[("Y.java", "package q;\n{C}")], ..SUPER_FILE },
         Case { name: "a superclass declared twice", class: "class B {\n    B({P}) {}\n}\nclass B {}\n{C}", ..SUPER },
         Case { name: "a nested type of the same name", others: &[("Y.java", "package p;\n{C}")], call: "class Y extends B { static class B { B(int z) {} } Y() { super(1); } }", ..SUPER_FILE },
+        Case { name: "a nested type of the same name is changed", class: "package p;\n\nclass Y extends B {\n    static class B {\n        B({P}) {}\n    }\n    Y() {{C}}\n}\n", call: " super(1); ", ..SUPER },
         Case { name: "a super call that never fit", class: "class B {\n    B({P}) {}\n}\nclass Z extends B {\n    Z() { super(1, 2, 3); }\n}\n{C}", ..SUPER },
     ]);
 }
