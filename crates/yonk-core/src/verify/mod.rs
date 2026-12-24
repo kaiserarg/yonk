@@ -52,9 +52,9 @@
 //! [`Selection::unmapped`]; callers should then run every test. A TS/JS
 //! import of a workspace package by its `package.json` name whose entry is
 //! not a source file git tracks (`exports` naming a built `dist/index.js`),
-//! or only leads to one that isn't (a stub, `module.exports =
-//! require("./dist")`), depends on every source file of that package
-//! (`ecma_resolve.rs`). Resolution runs on every build and is never cached,
+//! or leads to one that isn't, directly or through other files it imports (a
+//! stub, `module.exports = require("./dist")`), depends on every source file
+//! of that package (`ecma_resolve.rs`). Resolution runs on every build and is never cached,
 //! so a renamed or added `package.json` takes effect at once.
 //!
 //! Known blind spots: name-based reference matching (a local variable that

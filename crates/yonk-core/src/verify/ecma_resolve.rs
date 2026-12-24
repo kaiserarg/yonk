@@ -7,8 +7,9 @@
 //! file git tracks (outside a git repo, one on disk). Otherwise (`exports`
 //! naming an unbuilt `dist/index.js`) the import depends on every source file
 //! of the package, whatever names it binds: an extra test is cheap, a missed
-//! one is not. The same goes for a *stub*, a tracked entry that only leads to
-//! such output (`module.exports = require("./dist/index.js")`).
+//! one is not. The same goes for a *stub*, a tracked entry that leads to such
+//! output (`module.exports = require("./dist/index.js")`), directly or through
+//! other files it imports.
 
 use super::ecma::{self, candidates, join, normalize};
 use super::scan::Import;
@@ -158,8 +159,8 @@ pub(super) struct Packages {
     by_name: HashMap<String, Vec<(Manifest, Vec<String>)>>,
     /// The files git tracks, listed on first use. `None` outside a git repo.
     tracked: OnceLock<Option<HashSet<String>>>,
-    /// Entry files that lead to code the repo doesn't hold
-    /// ([`Packages::mark_stubs`]).
+    /// Files that lead to code the repo doesn't hold, directly or through
+    /// other files they import ([`Packages::mark_stubs`]).
     stubs: HashSet<String>,
 }
 
@@ -197,7 +198,8 @@ impl Packages {
         }
     }
 
-    /// Find the stubs among the entry files that the imports of `files` name.
+    /// Find the stubs among the entry files that the imports of `files` name,
+    /// and the files those import by relative paths. `files` are sorted.
     /// Call it once, before anything is resolved.
     pub(super) fn mark_stubs(&mut self, files: &[FileRec], exists: &dyn Fn(&str) -> bool) {
         let specs: BTreeSet<&str> = files
@@ -212,31 +214,59 @@ impl Packages {
                 entries.extend(self.entry_files(manifest, sub, exists).unwrap_or_default());
             }
         }
-        let stubs = entries
-            .into_iter()
-            .filter(|path| {
-                files
-                    .binary_search_by(|f| f.path.as_str().cmp(path))
-                    .is_ok_and(|i| self.is_stub(&files[i], exists))
-            })
-            .collect();
+        let index = |path: &String| files.binary_search_by(|f| f.path.cmp(path)).ok();
+        // Worklists, not recursion: import chains may be long, or cycles.
+        let mut pending: Vec<usize> = entries.iter().filter_map(index).collect();
+        let mut seen: HashSet<usize> = pending.iter().copied().collect();
+        let mut importers: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut broken = Vec::new();
+        while let Some(current) = pending.pop() {
+            let Some(targets) = self.relative_targets(&files[current], exists) else {
+                broken.push(current);
+                continue;
+            };
+            for target in targets.iter().filter_map(index) {
+                if !ecma::supports(files[target].lang) {
+                    continue;
+                }
+                importers.entry(target).or_default().push(current);
+                if seen.insert(target) {
+                    pending.push(target);
+                }
+            }
+        }
+        // Whatever imports a broken file is broken too.
+        let mut stubs = HashSet::new();
+        while let Some(current) = broken.pop() {
+            if stubs.insert(files[current].path.clone()) {
+                broken.extend(importers.remove(&current).unwrap_or_default());
+            }
+        }
         self.stubs = stubs;
     }
 
-    /// Whether `f` imports a relative path that is no tracked file, or can't
-    /// be scanned, so that what it imports is unknown.
-    fn is_stub(&self, f: &FileRec, exists: &dyn Fn(&str) -> bool) -> bool {
-        let Some(scan) = &f.scan else { return true };
-        let mut specs = scan.imports.iter().filter_map(import_spec);
-        specs.any(|spec| {
-            ecma::is_relative(spec)
-                && !normalize(&join(ecma::parent(&f.path), spec)).is_some_and(|base| {
-                    self.is_asset(&base)
-                        || candidates(&base)
-                            .iter()
-                            .any(|c| exists(c) && !self.untracked(c))
-                })
-        })
+    /// The tracked files that the relative imports of `f` may name. `None` if
+    /// one names no tracked file, or `f` can't be scanned, so that what it
+    /// imports is unknown.
+    fn relative_targets(&self, f: &FileRec, exists: &dyn Fn(&str) -> bool) -> Option<Vec<String>> {
+        let mut out = Vec::new();
+        let specs = f.scan.as_ref()?.imports.iter().filter_map(import_spec);
+        for spec in specs.filter(|spec| ecma::is_relative(spec)) {
+            let base = normalize(&join(ecma::parent(&f.path), spec))?;
+            if self.is_asset(&base) {
+                continue;
+            }
+            let before = out.len();
+            out.extend(
+                candidates(&base)
+                    .into_iter()
+                    .filter(|c| exists(c) && !self.untracked(c)),
+            );
+            if out.len() == before {
+                return None;
+            }
+        }
+        Some(out)
     }
 
     /// Whether `path` is a tracked file that holds no code (`data.json`).
@@ -757,6 +787,113 @@ mod tests {
                 assert_eq!(resolve(&map, "s"), want, "{entry} {in_git}");
                 let change = ChangedEntity::entity("s/src/add.ts", "add");
                 assert_eq!(affected(&map, change), ["app/t.test.ts"], "{entry}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_stub_behind_the_entry_stands_for_the_whole_package() {
+        const LIB: &str = "export * from \"./lib\";\n";
+        const ADD: &str = "export * from \"./src/add\";\n";
+        // The files besides `s/src/add.ts`, and whether they lead to a gap.
+        let cases: [(Files, bool); 7] = [
+            (
+                &[
+                    ("s/index.js", LIB),
+                    ("s/lib.js", "export * from \"./dist/index.js\";\n"),
+                ],
+                true,
+            ),
+            (
+                &[
+                    ("s/index.js", "module.exports = require(\"./lib.js\");\n"),
+                    (
+                        "s/lib.js",
+                        "module.exports = require(\"./dist/index.js\");\n",
+                    ),
+                ],
+                true,
+            ),
+            (
+                &[
+                    ("s/index.js", "export * from \"./a\";\n"),
+                    ("s/a.js", "export * from \"./b\";\n"),
+                    ("s/b.js", "export * from \"./dist\";\n"),
+                ],
+                true,
+            ),
+            // Cycles.
+            (
+                &[
+                    ("s/index.js", LIB),
+                    (
+                        "s/lib.js",
+                        "import \"./index\";\nexport * from \"./dist\";\n",
+                    ),
+                ],
+                true,
+            ),
+            (
+                &[
+                    ("s/index.js", LIB),
+                    (
+                        "s/lib.js",
+                        "import \"./index\";\nexport * from \"./src/add\";\n",
+                    ),
+                ],
+                false,
+            ),
+            (
+                &[
+                    ("s/index.js", LIB),
+                    (
+                        "s/lib.js",
+                        "import d from \"./data.json\";\nexport * from \"./src/add\";\n",
+                    ),
+                    ("s/data.json", "{}"),
+                ],
+                false,
+            ),
+            // A stub no entry leads to.
+            (
+                &[
+                    ("s/index.js", ADD),
+                    ("s/lib.js", "export * from \"./dist\";\n"),
+                ],
+                false,
+            ),
+        ];
+        let common: Files = &[
+            ("s/package.json", "{\"name\": \"s\"}"),
+            ("s/src/add.ts", "export function add() { return 1; }\n"),
+            (
+                "app/t.test.ts",
+                "import { add } from \"s\";\ntest(\"t\", () => { add(); });\n",
+            ),
+            ("app/none.test.ts", "test(\"n\", () => {});\n"),
+        ];
+        for (files, gap) in cases {
+            let dir = repo("ws-deep-stub", common);
+            write(&dir, files);
+            let mut want = vec!["s/index.js"];
+            if gap {
+                let sources = files.iter().chain(common).map(|(p, _)| *p);
+                want = sources
+                    .filter(|p| p.starts_with("s/") && !p.ends_with(".json"))
+                    .collect();
+                want.sort_unstable();
+            }
+            for in_git in [false, true] {
+                if in_git {
+                    git(&dir, &["init", "-q"]);
+                    git(&dir, &["add", "."]);
+                    // Built, but not tracked.
+                    write(&dir, &[("s/dist/index.js", "exports.add = () => 1;\n")]);
+                }
+                let map = build(&dir);
+                assert_eq!(resolve(&map, "s"), want, "{files:?} {in_git}");
+                let change = ChangedEntity::entity("s/src/add.ts", "add");
+                assert_eq!(affected(&map, change), ["app/t.test.ts"], "{files:?}");
             }
         }
     }
