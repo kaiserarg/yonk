@@ -1055,6 +1055,7 @@
         "2": "error (a `yonk/error` document with --json)"
       },
       "flags": [
+        "--pr <N>",
         "--json",
         "--repo <REPO>",
         "--remote <REMOTE>",

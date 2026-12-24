@@ -611,7 +611,25 @@ fn entity_merge(
         if !unsafe_result {
             return r;
         }
-        let whole = whole_file_conflict(base, ours, theirs, &opts.line);
+        // A refused conflict is redone around the units both sides changed,
+        // so one side's edits elsewhere stay out of it. A refused clean
+        // result conflicts as a whole: what git got wrong may be anywhere.
+        let localize = |whole_units| {
+            let units = [&b[..], &o[..], &t[..]];
+            localized::localized(src, units, changes, &opts.line, whole_units).filter(|m| {
+                let size = opts.line.marker_size;
+                safe_parent_conflict(lang, src, units, changes, &m.text, size).is_some()
+            })
+        };
+        let whole = match r.outcome {
+            // Contested comments: a header merged alone by lines can bring a
+            // deleted comment back outside the markers.
+            MergeOutcome::Conflict { .. } if !contested => {
+                localize(false).or_else(|| localize(true))
+            }
+            _ => None,
+        }
+        .unwrap_or_else(|| whole_file_conflict(base, ours, theirs, &opts.line));
         MergeReport {
             refused_clean: r.outcome.conflicts() == 0 || r.refused_clean,
             outcome: MergeOutcome::Conflict {
@@ -2260,23 +2278,7 @@ fn unbound_fallback(
 
 /// The whole file as one conflict block: ours against theirs.
 fn whole_file_conflict(base: &str, ours: &str, theirs: &str, opts: &line::MergeOptions) -> Merged {
-    let mut out = Merged {
-        text: String::with_capacity(ours.len() + theirs.len() + 64),
-        eol: "\n",
-        conflicts: 0,
-        conflicted: 0,
-        conflicted_at: Vec::new(),
-        misplaced: false,
-        settled: false,
-        import_sets: 0,
-        relocated: false,
-        rescoped: false,
-        passed: false,
-        nested: Vec::new(),
-        members: Vec::new(),
-        top_level: Vec::new(),
-        deep: false,
-    };
+    let mut out = Merged::empty(ours.len() + theirs.len() + 64, "\n");
     conflict(&mut out, opts, base, ours, theirs);
     out
 }
@@ -3501,6 +3503,29 @@ struct Merged {
     top_level: Vec<[Option<String>; 2]>,
     /// Whether `members` was kept (some version has members of members).
     deep: bool,
+}
+
+impl Merged {
+    /// Nothing merged yet, with room for `capacity` bytes of text.
+    fn empty(capacity: usize, eol: &'static str) -> Self {
+        Self {
+            text: String::with_capacity(capacity),
+            eol,
+            conflicts: 0,
+            conflicted: 0,
+            conflicted_at: Vec::new(),
+            misplaced: false,
+            settled: false,
+            import_sets: 0,
+            relocated: false,
+            rescoped: false,
+            passed: false,
+            nested: Vec::new(),
+            members: Vec::new(),
+            top_level: Vec::new(),
+            deep: false,
+        }
+    }
 }
 
 /// Merge an import unit changed (or added) on both sides as a set of
@@ -5143,6 +5168,7 @@ mod deleted_parent; // bead yonk-89pk
 mod go_map_keys; // bead yonk-ww9aa
 mod groups;
 mod list_append; // bead yonk-slg.24
+mod localized; // bead yonk-pbxqb
 mod moved;
 mod narrow; // bead yonk-h5zr
 mod object_keys; // bead yonk-slg.23
