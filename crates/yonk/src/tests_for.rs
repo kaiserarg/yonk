@@ -3,7 +3,7 @@
 //! so an agent can run them right after editing it. Bead yonk-85m.10.
 //!
 //! Test ids are the ones `yonk verify --list` prints: the test file path for
-//! Vitest, Jest and pytest (a valid pytest node id), the package (`./dir`,
+//! Vitest, Jest, Bun and pytest (a valid pytest node id), the package (`./dir`,
 //! prefixed `module:` outside the repo root module) for `go test`. `--cmd`
 //! prints the runner commands `yonk verify` would run, one per line.
 //!

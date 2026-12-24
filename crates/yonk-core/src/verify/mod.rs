@@ -5,9 +5,10 @@
 //!
 //! 1. Walk the repo and discover test files per framework (Vitest/Jest
 //!    `*.test.*`, `*.spec.*` and `__tests__/`; pytest `test_*.py` and
-//!    `*_test.py`; `go test` `*_test.go`; `cargo test` `tests/*.rs` and
-//!    files with `#[test]` or `#[cfg(test)]`; JUnit `@Test` classes and
-//!    `src/test/**/*Test.java`).
+//!    `*_test.py`; Bun's `*.test.*`, `*_test.*`, `*.spec.*` and `*_spec.*`
+//!    where `bun:test` or a `bun test` script says so; `go test`
+//!    `*_test.go`; `cargo test` `tests/*.rs` and files with `#[test]` or
+//!    `#[cfg(test)]`; JUnit `@Test` classes and `src/test/**/*Test.java`).
 //! 2. Scan every TypeScript/JavaScript, Python and Go file once with
 //!    tree-sitter: its top-level symbols, the identifiers each symbol
 //!    mentions, and its imports. Scans are cached by content hash in
@@ -182,6 +183,8 @@ const SKIP_DIRS: &[&str] = &[
 pub enum Framework {
     Vitest,
     Jest,
+    /// `bun test`.
+    Bun,
     Pytest,
     GoTest,
     /// `cargo test`: Rust `#[test]` functions and `tests/` integration files.
@@ -262,6 +265,17 @@ pub(crate) trait LangSupport: Sync {
     fn is_test(&self, path: &str) -> bool;
     /// The runner for test file `path`.
     fn framework(&self, path: &str, repo: &Repo) -> Framework;
+    /// The runner of `path` if it is a test file, given its scan (`None` if
+    /// it could not be scanned).
+    fn test_framework(
+        &self,
+        path: &str,
+        scan: Option<&FileScan>,
+        repo: &Repo,
+    ) -> Option<Framework> {
+        (self.holds_tests(path, scan) || self.config_test(path, repo))
+            .then(|| self.framework(path, repo))
+    }
     /// Record the imports under `root` and the byte ranges of the
     /// statements that hold them.
     fn scan_imports(&self, root: Node, src: &str, out: &mut ImportScan);
@@ -527,6 +541,8 @@ pub struct TestMap {
     ecma_packages: ecma_resolve::Packages,
     /// Plugins loaded through `-p` or `pytest11`.
     config_plugins: BTreeSet<u32>,
+    /// Files a `bunfig.toml` preloads into every `bun test` run.
+    bun_preloads: BTreeSet<u32>,
 }
 
 impl TestMap {
@@ -535,7 +551,7 @@ impl TestMap {
     /// is updated; a missing, stale or corrupt cache is ignored and failing to
     /// write it is not an error.
     pub fn build(root: &Path, cache: Option<&Path>) -> io::Result<TestMap> {
-        let (paths, go_modules, cargo_crates, entry_points, manifests) = walk(root)?;
+        let (paths, go_modules, cargo_crates, entry_points, manifests, bunfigs) = walk(root)?;
         let ecma_packages = ecma_resolve::Packages::new(root, manifests, &paths);
         let mut repo = Repo {
             root: root.to_path_buf(),
@@ -565,9 +581,7 @@ impl TestMap {
             if let Some(key) = key {
                 used.insert(key, scan.clone());
             }
-            let test = support(lang)
-                .filter(|s| s.holds_tests(&path, scan.as_ref()) || s.config_test(&path, &repo))
-                .map(|s| s.framework(&path, &repo));
+            let test = support(lang).and_then(|s| s.test_framework(&path, scan.as_ref(), &repo));
             files.push(FileRec {
                 path,
                 lang,
@@ -603,6 +617,11 @@ impl TestMap {
                     .collect()
             })
             .unwrap_or_default();
+        let bun_preloads = bunfigs
+            .iter()
+            .flat_map(|dir| ecma::bun_preload_files(dir, &repo))
+            .filter_map(|p| index.get(&p).copied())
+            .collect();
         Ok(TestMap {
             root: root.to_path_buf(),
             files,
@@ -610,6 +629,7 @@ impl TestMap {
             graph,
             ecma_packages: repo.ecma_packages,
             config_plugins,
+            bun_preloads,
         })
     }
 
@@ -634,13 +654,20 @@ impl TestMap {
     }
 
     /// The tests that reach any of `changes`, transitively through imports
-    /// and references.
+    /// and references. A change that reaches a Bun preload file selects every
+    /// test: it runs before them all, whatever they import.
     pub fn affected(&self, changes: &[ChangedEntity]) -> Selection {
         let mut unmapped = BTreeSet::new();
         let seeds = self.seeds(changes, &mut unmapped);
-        let reached = self
-            .graph
-            .reaching(&seeds, |f| self.files[f as usize].test.is_some());
+        let reached = self.graph.reaching(&seeds, |f| {
+            self.files[f as usize].test.is_some() || self.bun_preloads.contains(&f)
+        });
+        if self.bun_preloads.iter().any(|f| reached.contains(f)) {
+            return Selection {
+                tests: self.tests(),
+                unmapped: unmapped.into_iter().collect(),
+            };
+        }
         let tests: BTreeSet<TestFile> = reached
             .into_iter()
             .filter_map(|file| {
@@ -655,6 +682,22 @@ impl TestMap {
             tests: tests.into_iter().collect(),
             unmapped: unmapped.into_iter().collect(),
         }
+    }
+
+    /// The first Bun preload file (`bunfig.toml`) that `changes` reach, if
+    /// any: why [`TestMap::affected`] selects every test.
+    pub fn reached_bun_preload(&self, changes: &[ChangedEntity]) -> Option<String> {
+        if self.bun_preloads.is_empty() {
+            return None;
+        }
+        let seeds = self.seeds(changes, &mut BTreeSet::new());
+        let reached = self
+            .graph
+            .reaching(&seeds, |f| self.bun_preloads.contains(&f));
+        self.bun_preloads
+            .iter()
+            .find(|f| reached.contains(f))
+            .map(|&f| self.files[f as usize].path.clone())
     }
 
     /// The graph nodes `changes` start from, as [`TestMap::affected`]
@@ -1125,8 +1168,9 @@ fn normalize_path(path: &str) -> String {
 }
 
 /// Every supported source file under `root` (sorted, repo-relative), and the
-/// `go.mod` modules, `Cargo.toml` crates, pytest entry points and named
-/// `package.json` packages found on the way.
+/// `go.mod` modules, `Cargo.toml` crates, pytest entry points, named
+/// `package.json` packages and directories with a `bunfig.toml` found on the
+/// way.
 #[allow(clippy::type_complexity)]
 fn walk(
     root: &Path,
@@ -1136,12 +1180,14 @@ fn walk(
     Vec<(String, String)>,
     Vec<(String, String)>,
     Vec<ecma_resolve::Manifest>,
+    Vec<String>,
 )> {
     let mut files = Vec::new();
     let mut go_modules = Vec::new();
     let mut cargo_crates = Vec::new();
     let mut entry_points = Vec::new();
     let mut manifests = Vec::new();
+    let mut bunfigs = Vec::new();
     let mut stack = vec![(root.to_path_buf(), String::new())];
     while let Some((dir, rel)) = stack.pop() {
         let entries = match std::fs::read_dir(&dir) {
@@ -1180,6 +1226,8 @@ fn walk(
                         read_small_file(&entry.path())
                             .and_then(|text| ecma_resolve::Manifest::parse(&text, &rel)),
                     );
+                } else if name == "bunfig.toml" {
+                    bunfigs.push(rel.clone());
                 } else if name == "go.mod" {
                     if let Some(module) = go_module(&entry.path()) {
                         go_modules.push((module, rel.clone()));
@@ -1199,7 +1247,14 @@ fn walk(
     files.sort_by(|a, b| a.0.cmp(&b.0));
     go_modules.sort();
     cargo_crates.sort();
-    Ok((files, go_modules, cargo_crates, entry_points, manifests))
+    Ok((
+        files,
+        go_modules,
+        cargo_crates,
+        entry_points,
+        manifests,
+        bunfigs,
+    ))
 }
 
 /// The module path a `go.mod` declares.

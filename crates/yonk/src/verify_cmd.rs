@@ -54,7 +54,8 @@ pub struct VerifyArgs {
     /// [default: origin/main, else main, else master].
     #[arg(long)]
     pub base: Option<String>,
-    /// Print the affected test ids, one per line, instead of running them.
+    /// Print the affected test ids, one per line, instead of running them
+    /// (with Vitest, Jest, Bun, pytest, go test, cargo test or JUnit).
     #[arg(long)]
     pub list: bool,
     /// Show the shortest dependency chain from each reaching change to a
@@ -318,6 +319,10 @@ fn plan_with_map(root: &Path, base: &str, map: &TestMap) -> Result<Plan> {
             preview(&selection.unmapped)
         );
         return Ok(full(changed, selection.unmapped, reason));
+    }
+    if let Some(path) = map.reached_bun_preload(&changed) {
+        let reason = format!("changes reach the Bun preload {path}");
+        return Ok(full(changed, Vec::new(), reason));
     }
     if selection.tests.is_empty() && code_changed && !changed.is_empty() {
         match unreachable_tooling(root, &considered, map) {
@@ -796,7 +801,7 @@ pub(crate) fn commands(root: &Path, plan: &Plan) -> Vec<RunCmd> {
     let mut go_pkgs: BTreeMap<String, GoPackages> = BTreeMap::new();
     for t in &plan.tests {
         let markers: &[&str] = match t.framework {
-            Framework::Vitest | Framework::Jest => &["package.json"],
+            Framework::Vitest | Framework::Jest | Framework::Bun => &["package.json"],
             Framework::GoTest => &["go.mod"],
             Framework::CargoTest => &["Cargo.toml"],
             Framework::JUnit => JAVA_BUILDS,
@@ -815,6 +820,8 @@ pub(crate) fn commands(root: &Path, plan: &Plan) -> Vec<RunCmd> {
             },
             Framework::CargoTest => cargo_test_target(rel),
             Framework::JUnit => java_class(rel),
+            // A bare path is a name filter to Bun.
+            Framework::Bun => format!("./{rel}"),
             _ => rel.to_string(),
         };
         if t.framework == Framework::GoTest {
@@ -847,6 +854,7 @@ pub(crate) fn commands(root: &Path, plan: &Plan) -> Vec<RunCmd> {
                 // `--no-install`: never fetch a runner from the network.
                 Framework::Vitest => ("npx", strs(&["--no-install", "vitest", "run"])),
                 Framework::Jest => ("npx", strs(&["--no-install", "jest"])),
+                Framework::Bun => ("bun", strs(&["test"])),
                 Framework::Pytest => ("pytest", Vec::new()),
                 Framework::GoTest => ("go", strs(&["test"])),
                 Framework::CargoTest => ("cargo", strs(&["test"])),
@@ -861,6 +869,8 @@ pub(crate) fn commands(root: &Path, plan: &Plan) -> Vec<RunCmd> {
             if full {
                 if framework == Framework::GoTest {
                     args.push("./...".into());
+                } else if framework == Framework::Bun && !bun_runs_only(&plan.tests, &dir, &items) {
+                    args.extend(items);
                 }
             } else if framework == Framework::CargoTest {
                 // Unit tests (an empty item) need the whole package; integration
@@ -898,6 +908,34 @@ pub(crate) fn commands(root: &Path, plan: &Plan) -> Vec<RunCmd> {
             }]
         })
         .collect()
+}
+
+/// Whether a bare `bun test` in `dir` runs exactly `items` (its Bun tests, as
+/// `./path`), going by the JavaScript tests of the plan. It searches nested
+/// packages too, and takes files of other runners for its own.
+fn bun_runs_only(tests: &[TestFile], dir: &str, items: &[String]) -> bool {
+    let below = |path: &str| {
+        dir.is_empty()
+            || path
+                .strip_prefix(dir)
+                .is_some_and(|rest| rest.starts_with('/'))
+    };
+    let js = tests.iter().filter(|t| {
+        matches!(
+            t.framework,
+            Framework::Vitest | Framework::Jest | Framework::Bun
+        ) && below(&t.path)
+    });
+    js.count() == items.len() && items.iter().all(|item| bun_finds(item))
+}
+
+/// Whether Bun finds the test file at `path` by name.
+fn bun_finds(path: &str) -> bool {
+    let file = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    let stem = file.rsplit_once('.').map_or("", |(stem, _)| stem);
+    [".test", "_test", ".spec", "_spec"]
+        .iter()
+        .any(|marker| stem.ends_with(marker))
 }
 
 /// Go package item (`.`, `./pkg`) -> (its selected repo-relative test
@@ -1140,6 +1178,16 @@ fn run_parallel(root: &Path, cmds: &[RunCmd]) -> Vec<io::Result<std::process::Ou
     })
 }
 
+/// The error for a runner that could not be started.
+fn not_started(program: &str, e: io::Error) -> anyhow::Error {
+    if program == "bun" && e.kind() == io::ErrorKind::NotFound {
+        return anyhow::anyhow!(
+            "bun is not installed or not on PATH; install it from https://bun.sh"
+        );
+    }
+    anyhow::Error::new(e).context(format!("starting {program} (is it installed?)"))
+}
+
 /// Run every runner command; the exit code is 0 only if all pass, flaky
 /// tests included. Each command's outcome goes into the flaky history.
 fn run_tests(
@@ -1184,7 +1232,7 @@ fn run_tests(
                 .args(&cmd.args)
                 .current_dir(root.join(&cmd.dir))
                 .status()
-                .with_context(|| format!("starting {} (is it installed?)", cmd.program))?;
+                .map_err(|e| not_started(&cmd.program, e))?;
             note(cmd, status.success(), &mut log.history);
             continue;
         }
@@ -1200,10 +1248,7 @@ fn run_tests(
                     note(cmd, output.status.success(), &mut log.history);
                 }
                 Err(e) => {
-                    start_error.get_or_insert_with(|| {
-                        anyhow::Error::new(e)
-                            .context(format!("starting {} (is it installed?)", cmd.program))
-                    });
+                    start_error.get_or_insert_with(|| not_started(&cmd.program, e));
                 }
             }
         }
@@ -1439,6 +1484,7 @@ fn nearest(root: &Path, dir: &str, marker: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempDir;
 
     fn tf(path: &str, framework: Framework) -> TestFile {
         TestFile {
@@ -1541,6 +1587,112 @@ mod tests {
             "tests/test_a.py"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bun_commands() {
+        use Framework::{Bun, Jest, Vitest};
+        let dir = TempDir::new("verify-bun-cmds");
+        for pkg in ["a", "b"] {
+            std::fs::create_dir_all(dir.join(pkg)).unwrap();
+            std::fs::write(dir.join(pkg).join("package.json"), "{}").unwrap();
+        }
+        std::fs::write(dir.join("package.json"), "{}").unwrap();
+        type Case<'a> = (
+            &'a str,
+            &'a [(&'a str, Framework)],
+            &'a [&'a str],
+            &'a [&'a str],
+        );
+        // (tests, the selected commands, the full ones), as `dir: a|b|c`.
+        let cases: &[Case] = &[
+            (
+                "one package, a path with a space",
+                &[("src/x y.test.ts", Bun), ("z_test.ts", Bun)],
+                &[": bun|test|./src/x y.test.ts|./z_test.ts"],
+                &[": bun|test"],
+            ),
+            (
+                "Bun and Vitest packages side by side",
+                &[("a/a.test.ts", Bun), ("b/b.test.ts", Vitest)],
+                &[
+                    "b: npx|--no-install|vitest|run|b.test.ts",
+                    "a: bun|test|./a.test.ts",
+                ],
+                &["b: npx|--no-install|vitest|run", "a: bun|test"],
+            ),
+            (
+                "a bare run at the root would take in the nested packages",
+                &[("r.test.ts", Bun), ("a/a.test.ts", Bun)],
+                &[": bun|test|./r.test.ts", "a: bun|test|./a.test.ts"],
+                &[": bun|test|./r.test.ts", "a: bun|test"],
+            ),
+            (
+                "two runners in one package",
+                &[("a/v.test.ts", Vitest), ("a/b.test.ts", Bun)],
+                &[
+                    "a: npx|--no-install|vitest|run|v.test.ts",
+                    "a: bun|test|./b.test.ts",
+                ],
+                &["a: npx|--no-install|vitest|run", "a: bun|test|./b.test.ts"],
+            ),
+            (
+                "a file a bare run doesn't find",
+                &[("__tests__/t.ts", Bun)],
+                &[": bun|test|./__tests__/t.ts"],
+                &[": bun|test|./__tests__/t.ts"],
+            ),
+            (
+                "Jest is unchanged",
+                &[("j.test.js", Jest)],
+                &[": npx|--no-install|jest|--runTestsByPath|j.test.js"],
+                &[": npx|--no-install|jest"],
+            ),
+        ];
+        for (what, tests, selected, full) in cases {
+            for (mode, want) in [(Mode::Selected, selected), (Mode::Full, full)] {
+                let tests = tests.iter().map(|(p, f)| tf(p, *f)).collect();
+                let got: Vec<String> = commands(&dir, &plan_with(mode, tests))
+                    .iter()
+                    .map(|c| format!("{}: {}|{}", c.dir, c.program, c.args.join("|")))
+                    .collect();
+                assert_eq!(got, *want, "{what}, {mode:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_failing_bun_test_is_recorded_under_its_path() {
+        let dir = TempDir::new("verify-bun-flaky");
+        let tests = vec![tf("src/a.test.ts", Framework::Bun)];
+        let cmds = commands(&dir, &plan_with(Mode::Selected, tests));
+        let mut history = History::new();
+        // The default policy wants two flips on the same code.
+        for passed in [false, true, false] {
+            assert_eq!(record_outcome(&mut history, &cmds[0], passed, "f1"), 1);
+        }
+        let ids = ["src/a.test.ts".to_string()];
+        let flaky = history.flaky_among(&ids, &FlakyPolicy::default());
+        assert_eq!(flaky.len(), 1, "{flaky:?}");
+        assert_eq!(flaky[0].id, ids[0]);
+    }
+
+    #[test]
+    fn a_missing_bun_is_named() {
+        let error = |program, kind: io::ErrorKind| not_started(program, kind.into()).to_string();
+        assert_eq!(
+            error("bun", io::ErrorKind::NotFound),
+            "bun is not installed or not on PATH; install it from https://bun.sh"
+        );
+        for (program, kind) in [
+            ("bun", io::ErrorKind::PermissionDenied),
+            ("npx", io::ErrorKind::NotFound),
+        ] {
+            assert_eq!(
+                error(program, kind),
+                format!("starting {program} (is it installed?)")
+            );
+        }
     }
 
     #[test]
@@ -2518,14 +2670,9 @@ mod property {
             java_segment: false,
         };
         let stem = || text("ab .+()[]{}^$é世*?|\\", 5);
-        let js = (stem(), any::<bool>()).prop_map(move |(s, jest)| {
-            let framework = if jest {
-                Framework::Jest
-            } else {
-                Framework::Vitest
-            };
-            test(framework, format!("{s}.test.ts"), None)
-        });
+        let runners = select(vec![Framework::Vitest, Framework::Jest, Framework::Bun]);
+        let js = (stem(), runners)
+            .prop_map(move |(s, framework)| test(framework, format!("{s}.test.ts"), None));
         let py = stem().prop_map(move |s| test(Framework::Pytest, format!("test_{s}.py"), None));
         let ident = select(vec!["api", "big_one", "main", "é"]);
         let cargo = (ident, 0..4).prop_map(move |(n, layout)| {
@@ -2607,6 +2754,7 @@ mod property {
         match framework {
             Framework::Vitest => ("npx", &["--no-install", "vitest", "run"]),
             Framework::Jest => ("npx", &["--no-install", "jest"]),
+            Framework::Bun => ("bun", &["test"]),
             Framework::Pytest => ("pytest", &[]),
             Framework::GoTest => ("go", &["test"]),
             Framework::CargoTest => ("cargo", &["test"]),
@@ -2618,7 +2766,7 @@ mod property {
 
     fn root_markers(framework: Framework) -> &'static [&'static str] {
         match framework {
-            Framework::Vitest | Framework::Jest => &["package.json"],
+            Framework::Vitest | Framework::Jest | Framework::Bun => &["package.json"],
             Framework::Pytest => &[],
             Framework::GoTest => &["go.mod"],
             Framework::CargoTest => &["Cargo.toml"],
@@ -2659,6 +2807,7 @@ mod property {
                 (Framework::Jest, _) => {
                     rest[0] == "--runTestsByPath" && rest[1..].iter().any(|a| a == rel)
                 }
+                (Framework::Bun, _) => rest.iter().any(|a| *a == format!("./{rel}")),
                 (Framework::CargoTest, Some(name)) if dir == t.dir => {
                     rest.is_empty() || flagged("--test", name)
                 }
@@ -2732,13 +2881,28 @@ mod property {
         Ok(())
     }
 
-    /// Full mode runs the whole suite wherever a test lives.
+    /// Full mode runs the whole suite wherever a test lives. Bun's is only
+    /// whole when no other JavaScript test lies below: then each is named.
     fn check_full(case: &Case, cmds: &[RunCmd]) -> Check {
         let mut frameworks = BTreeSet::new();
         for t in &case.tests {
             let dir = case.root_of(&t.dir, root_markers(t.framework));
             let (cmd, rest) = command_for(case, cmds, t.framework, dir)?;
-            prop_assert!(rest.is_empty(), "narrowed: {:?}", cmd);
+            if t.framework == Framework::Bun {
+                let js = [Framework::Vitest, Framework::Jest, Framework::Bun];
+                let others = case.tests.iter().any(|o| {
+                    js.contains(&o.framework)
+                        && (dir.is_empty() || o.dir == dir || o.dir.starts_with(&format!("{dir}/")))
+                        && (o.framework, case.root_of(&o.dir, &["package.json"]))
+                            != (t.framework, dir)
+                });
+                let path = join(&t.dir, &t.rest);
+                let named = rest.contains(&format!("./{}", relative(dir, &path)));
+                prop_assert_eq!(named, others, "{:?}", cmd);
+                prop_assert_eq!(rest.is_empty(), !others, "{:?}", cmd);
+            } else {
+                prop_assert!(rest.is_empty(), "narrowed: {:?}", cmd);
+            }
             prop_assert!(cmd.tests.contains(&join(&t.dir, &t.rest)), "{:?}", cmd);
             frameworks.insert(t.framework);
         }
@@ -2776,9 +2940,10 @@ mod property {
 
     #[test]
     fn selected_tests_are_all_run() {
-        const SEEN: [&str; 13] = [
+        const SEEN: [&str; 14] = [
             "vitest",
             "jest",
+            "bun",
             "pytest",
             "go",
             "cargo",
@@ -2810,6 +2975,7 @@ mod property {
             let hits = [
                 uses(Framework::Vitest),
                 uses(Framework::Jest),
+                uses(Framework::Bun),
                 uses(Framework::Pytest),
                 uses(Framework::GoTest),
                 uses(Framework::CargoTest),

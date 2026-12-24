@@ -35,7 +35,7 @@
         "properties": {
           "id": { "type": "string", "description": "What the runner is given (a file, a package, a test target)." },
           "path": { "type": "string" },
-          "framework": { "enum": ["vitest", "jest", "pytest", "go-test", "cargo-test", "junit"] }
+          "framework": { "enum": ["vitest", "jest", "bun", "pytest", "go-test", "cargo-test", "junit"] }
         }
       }
     },
