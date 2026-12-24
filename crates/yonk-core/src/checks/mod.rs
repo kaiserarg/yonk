@@ -149,6 +149,7 @@ mod moved_import_ecma;
 mod moved_import_go;
 mod moved_import_python;
 mod new_ecma;
+mod mut_rust;
 pub mod npm_deps;
 mod npm_lock;
 mod override_java;
@@ -157,10 +158,12 @@ mod private_mod_rust;
 pub(crate) mod privates_ecma;
 mod props_jsx;
 mod py_pins;
+mod record_ecma;
 mod shape_python;
 #[cfg(test)]
 mod tests;
 mod unsafe_rust;
+mod visibility_rust;
 
 /// Files with any version larger than this are skipped, like the merge's own
 /// line-level fallback threshold.
@@ -1393,6 +1396,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     locals_python::run(files, opaque, &mut out);
     locals_go::run(files, opaque, &mut out);
     locals_rust::run(files, opaque, &mut out);
+    mut_rust::run(files, opaque, &mut out);
     cases_ecma::run(files, opaque, &mut out);
     run_ecma(files, opaque, &mut out);
     run_go(files, opaque, &mut out);
@@ -1406,10 +1410,12 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     async_python::run(files, &mut out);
     member_kind_ecma::run(files, opaque, &mut out);
     impls_ecma::run(files, opaque, &mut out);
+    record_ecma::run(files, opaque, &mut out);
     impls_go::run(files, opaque, &mut out);
     interface_method_go::run(files, opaque, &mut out);
     impls_rust::run(files, opaque, &mut out);
     private_mod_rust::run(files, opaque, &mut out);
+    visibility_rust::run(files, opaque, &mut out);
     unsafe_rust::run(files, opaque, &mut out);
     impls_java::run(files, opaque, &mut out);
     override_java::run(files, opaque, &mut out);
