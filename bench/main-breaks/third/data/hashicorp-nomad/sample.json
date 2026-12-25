@@ -1,0 +1,245 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "hashicorp/nomad",
+ "pool": 1667,
+ "merges": [
+  {
+   "merge": "b4cc5d88e7ef969df302cb952db3e2bd4fb6e644",
+   "pr": 24870,
+   "kind": "squash",
+   "base": "03cbe7cd71134b5f96c149bff7ebdc39c7e6dee3",
+   "head": "507e350c82f81899abaf2d817946b6a51b0cb1f2",
+   "merge_base": "46bd0b171664641144ac5bcc59dbd8e8c1f45c8c",
+   "title": "docs: update install command for Fedora to match install page (#24870)",
+   "same_tree": true
+  },
+  {
+   "merge": "8c4e483afaac4fe428300e8426e1ecabf7b2d9a0",
+   "pr": 26930,
+   "kind": "squash",
+   "base": "8c0e1ba5f3c12d5ed4532fb35267256fe2c9a0e6",
+   "head": "26597c3290eb4021e136f9a91781c47555b75697",
+   "merge_base": "c2e6ef8bb94b293a6934df292c964bfe28634657",
+   "title": "chore(deps): bump github.com/hashicorp/go-kms-wrapping/v2 (#26930)",
+   "same_tree": true
+  },
+  {
+   "merge": "cc0d67042a0ea6e12b5c22772915f68dfd873170",
+   "pr": 27071,
+   "kind": "squash",
+   "base": "1698312cd4567d241951f13733511f9c9979ccec",
+   "head": "dc85bb17588e1ae5c70d376d8230173d845d93dd",
+   "merge_base": "ceff2a74513906c89a43fb631b97c66cf36cb01c",
+   "title": "chore(deps): bump github.com/aws/aws-sdk-go-v2/config (#27071)",
+   "same_tree": true
+  },
+  {
+   "merge": "9859f4a140d8cda1ca0de0dd562fe5001ff9380d",
+   "pr": 26411,
+   "kind": "squash",
+   "base": "8eaf7b80ee71b957296323588cfd5242e71446f9",
+   "head": "50ace9b0b72cdf4c8c95fef56757bffa60408347",
+   "merge_base": "d709accaf5a1fec85f2dfef27b51256a723d9430",
+   "title": "document version check requirement on Raft message types (#26411)",
+   "same_tree": true
+  },
+  {
+   "merge": "216140255dfc91fd153b583649107316d9d293c6",
+   "pr": 26086,
+   "kind": "squash",
+   "base": "27da75044ed07d551adb8d2b3cd597e63dd7f083",
+   "head": "17d403f18ebaad06bff21e6bc68011acc1e3844e",
+   "merge_base": "b82fd2e159adf9a872e4c61a2bd6e7a468b3dbe9",
+   "title": "cli: Do not always add global DNS name to certificate DNS names. (#26086)",
+   "same_tree": true
+  },
+  {
+   "merge": "dfa07e10edf89c3fb3be52b48724f73646a43873",
+   "pr": 26025,
+   "kind": "squash",
+   "base": "42b024db4d1c253055e6942321e2a5b44322849c",
+   "head": "114a845b39ad19bbd6e7e4908b7b60083b4da17c",
+   "merge_base": "abd0efdd763daa174f39ebb9212c38e6dc4b4fff",
+   "title": "client: fix batch job drain behavior (#26025)",
+   "same_tree": true
+  },
+  {
+   "merge": "80da9cb211111d093f814c79ef9cbf3b861ba530",
+   "pr": 25566,
+   "kind": "squash",
+   "base": "1a60464ca54238a87861b06990c23d49e7be484d",
+   "head": "1ce1ce517a8c01d22a208414ab35c7e488265536",
+   "merge_base": "077c1921ef5a201e8435c697e12ca6a4156442a5",
+   "title": "bump: go-discovery to latest commit SHA (#25566)",
+   "same_tree": true
+  },
+  {
+   "merge": "ffb34319d50cfe558411d4c33251c5bf62243e4e",
+   "pr": 24759,
+   "kind": "squash",
+   "base": "a7b5970d49d0c3907a855ea23407ec0264dff93d",
+   "head": "e187fd8637985e97b272b006d0aeb0488f234245",
+   "merge_base": "618135e43fe8060c2795ff4b352ac158f73ecd55",
+   "title": "Docs SEO: Update Configuration section to improve search (#24759)",
+   "same_tree": true
+  },
+  {
+   "merge": "359571df01951c43eab7918eadf2dc1e50747608",
+   "pr": 24807,
+   "kind": "squash",
+   "base": "34a34e72334d7613b7a17e02a2f51a65a883dd02",
+   "head": "dd2e4e6fea10cfba272890cecced1b9fe89f565b",
+   "merge_base": "0906f788f04f7b07e3727f3506608931058c0926",
+   "title": "e2e: Account for non-default region in Prometheus scrape config. (#24807)",
+   "same_tree": true
+  },
+  {
+   "merge": "1ef3f45068af996915d5d5326b55c881e7cd8868",
+   "pr": 28254,
+   "kind": "squash",
+   "base": "f0e85bbc9508a5c98663db7adf14465c105829e5",
+   "head": "c7404c5a9c3f06f5aca3040befcb15afbe70720c",
+   "merge_base": "bd6d1b9081583de83e157432e3cf06a810faa058",
+   "title": "ui: Update websocket-driver to v0.7.5 to resolve scan failure. (#28254)",
+   "same_tree": true
+  },
+  {
+   "merge": "c9ebf01b4aa3286641eeb71e8d0337049858ccd5",
+   "pr": 26272,
+   "kind": "squash",
+   "base": "918e1eb1238b015c25982cf51c05db586ae1cc16",
+   "head": "af156d8e53a103ea3cd1d9572ba4eba4be80d593",
+   "merge_base": "b23ab5ac157e65646b78e6236c8ce2536a7d7627",
+   "title": "chore(deps): bump github.com/docker/docker (#26272)",
+   "same_tree": true
+  },
+  {
+   "merge": "b64bab5da89ff9a819c8d8adfa8e6a1a2dbd5acf",
+   "pr": 28108,
+   "kind": "squash",
+   "base": "e9d7b7cc000cac2616a603feedb86a6a87baf03a",
+   "head": "a97fe3600132cdbdb9d4c54c4c55cbb44e8d0ea7",
+   "merge_base": "f6542543540f2cbf9e5eb8adc8d19fbd056fa33f",
+   "title": "release/prepare: support existing release branch (#28108)",
+   "same_tree": true
+  },
+  {
+   "merge": "0fa06245761133a463b12a1d9a2d595295a947b9",
+   "pr": 25859,
+   "kind": "squash",
+   "base": "fd16f80b5a032ba384f99ea7f1cedc9562d5f61e",
+   "head": "92908a95bbedebe9e5645bc2e08e98daa9d8688f",
+   "merge_base": "ef25c3d55a27e08af03ab1debbfd31ae26089740",
+   "title": "exec: Fix incorrect `HOME` and `USER` env variables for tasks that have `user` set (#25859)",
+   "same_tree": true
+  },
+  {
+   "merge": "f2dd97e0160f205c8dae8ddc9b0c36afe998ee67",
+   "pr": 28521,
+   "kind": "squash",
+   "base": "e88f0192d8d12ef67a5f1a94eef963b3805c03a5",
+   "head": "8639a8c2f2914540c218f0eb9128f3239469891e",
+   "merge_base": "08ef8f3d26da1a9b1b04d4f171336bdd456d62ab",
+   "title": "client: track cpuset reservations per allocation (#28521)",
+   "same_tree": true
+  },
+  {
+   "merge": "85ea05d5589bd869b93d6b1903dcac37f4f6bc4c",
+   "pr": 27764,
+   "kind": "squash",
+   "base": "9787362b385123946f85a11a7d1bcf7461a5993d",
+   "head": "55516eefdd1779f11ea76a90d5a7e3a84f133dc8",
+   "merge_base": "71967800e314d54ca8c34a3389deb6d38c6964b5",
+   "title": "api: Allow tagging latest version of a job (#27764)",
+   "same_tree": true
+  },
+  {
+   "merge": "b5c157df29061498fadab852a274837e45629068",
+   "pr": 25081,
+   "kind": "squash",
+   "base": "87741dd9088eff31f523751adabcd8131afbdc9d",
+   "head": "9ed561b356ae10918176279305ae65ed578b1d56",
+   "merge_base": "871585ee901d32bb2f788ee19d002113b2cf511b",
+   "title": "state store: remove reschedulable check when getting job status (#25081)",
+   "same_tree": true
+  },
+  {
+   "merge": "b57e72453e41b18f688562bd003af2ff1293fd3d",
+   "pr": 27378,
+   "kind": "squash",
+   "base": "36e2b06e9461f3b1b8f68534c20115a58654c818",
+   "head": "2db6e483026e597ec86bbe2958c3789060acb31f",
+   "merge_base": "417dbfe44ec2c208dc8d89306518eaeff45e3428",
+   "title": "chore(deps): bump golang.org/x/text from 0.32.0 to 0.33.0 (#27378)",
+   "same_tree": true
+  },
+  {
+   "merge": "af5e2a742e5d37756ca237c3d946100883f81eed",
+   "pr": 24593,
+   "kind": "squash",
+   "base": "a43f46e2470d0334750af2713661e936107444f9",
+   "head": "39048db95206410bc54ea6ff7e44c8a43c1fcdc2",
+   "merge_base": "e5da96ee09db8cc6a95a0b573a55d568aecd5a9c",
+   "title": "Docs Feature: Add clone and edit feature (#24593)",
+   "same_tree": true
+  },
+  {
+   "merge": "0162eeebaf8d9c13722ce0b318ebc74255fe867c",
+   "pr": 27501,
+   "kind": "squash",
+   "base": "e9961563c725d34da2d67e6aaf4ec547ad707548",
+   "head": "6e2a2f56df2c967509bec692883664afac52868f",
+   "merge_base": "e081dba717a996ee995d4d699f408edc7c76e14c",
+   "title": "server: offer Raft logstore verification option (#27501)",
+   "same_tree": true
+  },
+  {
+   "merge": "0a3ffe077c25734cd21086e7acb7b468dba597f4",
+   "pr": 26028,
+   "kind": "merge",
+   "base": "4d9504b19aa09b3b8fd96d90970a89643003f0f6",
+   "head": "5435bf7c34def8c29e54c7e9baa61ea691a88f01",
+   "merge_base": "76e3c2961a1a4551cc36500ad5a9af0c8553f8e7",
+   "title": "Post 1.10.2 release",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "07bd1de72ebbf4d210d69adab6df925a9a951fd3",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "0529c0247d2a37a1daf8a8c6ce0e208fd2b5f31a",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "c8c2fad98a639122aa07b22f077b9aea58547e8a",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "75b0202f7fe1243e751d7b89d550071938cae581",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "94fbe30b47b81033df0253b570ee674b0e308949",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "b3f28f938706400167ef242ccd64ae36ea427374",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "a4b24996773e65007b491dedfc1e99c8cadc878f",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "c67c4ea18230053f6ac4aa023d222f590b4343d6",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "4285f62ae7f954614d98c6196997d161badcb948",
+   "reason": "main had not moved"
+  }
+ ]
+}

@@ -1,0 +1,313 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "directus/directus",
+ "pool": 1388,
+ "merges": [
+  {
+   "merge": "48a0ae33c99839003bc3474c6ac23823345d1849",
+   "pr": 24128,
+   "kind": "squash",
+   "base": "212864441b12d756804a16c5d689c3b066b47b79",
+   "head": "8e387fd84e78811bfd39eb364187b4eb9b9e01d8",
+   "merge_base": "401c565205fb040965292021c2f1457c9f1f83a3",
+   "title": "Clear system and local caches on apply snapshot (#24128)",
+   "same_tree": true
+  },
+  {
+   "merge": "3c0b42f642daa812093118f7a7758b610e7879cc",
+   "pr": 26626,
+   "kind": "squash",
+   "base": "7f6f6728d767aa2575efb1eb1f4051c44422ce7d",
+   "head": "d8363bc232eeee50018c171a5465e6e458b71af6",
+   "merge_base": "530905341ae1f57a12e8ae5c78ff399556300bf8",
+   "title": "Fix GraphQL groupBy collision when a field is named `group` (#26626)",
+   "same_tree": true
+  },
+  {
+   "merge": "dfe3611b8ffb818ad532fc245ddd8c300252f930",
+   "pr": 26649,
+   "kind": "squash",
+   "base": "a30d3f62d6bae6602a65eaf1087b46872769a6ca",
+   "head": "de8b534c42f08bd5b7ff4bb79ccd544b74b79962",
+   "merge_base": "325a3ba0d8ac0a9c5c911b262ca5f6b191fca785",
+   "title": "fix(app): persist folder state in file selection drawer (#26649)",
+   "same_tree": true
+  },
+  {
+   "merge": "67d96f3f6ac1e9204d47834e151cee07d29a9394",
+   "pr": 26691,
+   "kind": "squash",
+   "base": "3ee3f5ac42af57a4e9bc27ec47ff5e5f64f2a18a",
+   "head": "56e4e82078ef84cebb7129b52d1a33bd7c3b6601",
+   "merge_base": "f0672390486675d43b9acdf7603d20b591ffdeb8",
+   "title": "Ensure MIME type restrictions for file URL imports (#26691)",
+   "same_tree": true
+  },
+  {
+   "merge": "79cd1b57d9739e62ae2b25c777958d05d96f35df",
+   "pr": 26445,
+   "kind": "squash",
+   "base": "30f9d8dd1727b55301c42453914b2bdd9d5c43fa",
+   "head": "c731023a10dbbd008917047017c24b01e379fdd0",
+   "merge_base": "53f3aac127e204308d468d78d3d7a6b1eafcfe2f",
+   "title": "Add ESLint rules to enforce consistent import order (#26445)",
+   "same_tree": true
+  },
+  {
+   "merge": "59cb1f1171f155e48fffdd3d445c0c77bbe439a9",
+   "pr": 25446,
+   "kind": "squash",
+   "base": "2f16bdff619608fc53c73f5665e29a0f4e10ae6a",
+   "head": "0e3b754a52e24217deeab2d4b616359ae19947ac",
+   "merge_base": "3c293ce7eb31879127a3c43b6c49f7c6332c7417",
+   "title": "Prevent text in kanban card from overflowing its container (#25446)",
+   "same_tree": true
+  },
+  {
+   "merge": "d988ee5d5e181b82125ed41a0138f6519a703b2e",
+   "pr": 27931,
+   "kind": "squash",
+   "base": "8c7292cbba16161f2b51987ba4e4f4525ca1817e",
+   "head": "131c2c3e63dd1cbee701cd67a34d951d8c5072b6",
+   "merge_base": "f594482b03c8db4a01072c77453bfb5e443f8851",
+   "title": "Update codeowners (#27931)",
+   "same_tree": true
+  },
+  {
+   "merge": "66c3f1121052c650b148879d13627d71787b26b9",
+   "pr": 27675,
+   "kind": "squash",
+   "base": "3684327c884c8419ab60bc3e2dbef7765ef5d559",
+   "head": "26617261de03ac31eb69a56d65af3b22affc50ea",
+   "merge_base": "acfa1695c48fbfc08194305875fba6077d9bc9bb",
+   "title": "Prevent setting a custom user `provider` when not entitled to SSO (#27675)",
+   "same_tree": true
+  },
+  {
+   "merge": "72cf479ae36f7fd072752c4ed6c77e9a1500ded8",
+   "pr": 27160,
+   "kind": "squash",
+   "base": "7cb955708724d056977ee73844cf8a4ecd14d19d",
+   "head": "70feee2f1f21b78f7d8c3e1463365b0be3a4db32",
+   "merge_base": "dc825546578f256b4de104532b29c24bb3956a3b",
+   "title": "Improve configurability of health checks (#27160)",
+   "same_tree": true
+  },
+  {
+   "merge": "8c29e5e0c6e9cc9c6b9ffd73eaaa61ea79d883d0",
+   "pr": 26146,
+   "kind": "squash",
+   "base": "fa5a4b9ca0a498308945a9b08f9fd954bd0ab491",
+   "head": "f0628af9ac937add38645d7b5c2ba870c407c838",
+   "merge_base": "1bc28526658db91f0e5ea63232643c1281828cef",
+   "title": "New Crowdin updates (#26146)",
+   "same_tree": true
+  },
+  {
+   "merge": "dc3ba492a8c80886ab6bc737be966c88ef42923b",
+   "pr": 25940,
+   "kind": "squash",
+   "base": "cdba76d596a488590666579589c840b221fa046d",
+   "head": "2194b4a84094028ead2d55cff1bcf6552d349562",
+   "merge_base": "ad5f477b5634f3537758a0d135945b379dbaf907",
+   "title": "Fix collection not required in item operations (#25940)",
+   "same_tree": true
+  },
+  {
+   "merge": "7a903838264e5a0f47baa1f1641400986de70702",
+   "pr": 24485,
+   "kind": "squash",
+   "base": "d7120723f5271a207c6854aa6af41ec0d0bfc903",
+   "head": "55077816958d5e968d589cc39469badfac83e8d5",
+   "merge_base": "b9900e2a8660f31433a14ef187bea45756080936",
+   "title": "Fix wrong item limit warning after filtering (#24485)",
+   "same_tree": true
+  },
+  {
+   "merge": "9b82d128483692533e718982d54bd2a40a070d95",
+   "pr": 26935,
+   "kind": "squash",
+   "base": "7171fe60fca66f7f58e531a7c7778dfec52d5048",
+   "head": "148cdf8554cd52290bac1c32fdd397995b6cd9fd",
+   "merge_base": "e9765109603a8ae9cdd3663a68e9baf7ad347e5d",
+   "title": "fix(api): include custom query params in cache key (#26935)",
+   "same_tree": true
+  },
+  {
+   "merge": "cbd101d63af113ca24e122b87e455d2e6706bffa",
+   "pr": 27108,
+   "kind": "squash",
+   "base": "6e1d59d3fb1924b067a6c2a62b4007b12e8b1811",
+   "head": "49bfb36a802e35116820f2fad68d1c4a8965802d",
+   "merge_base": "6c65f37e41004bcb257801d0a0dd1c3fdcc9362a",
+   "title": "Improve user token flows with immediate save and safer actions (#27108)",
+   "same_tree": true
+  },
+  {
+   "merge": "99c0385be69b4c2ccfaf5c278b2717e599a2e518",
+   "pr": 25638,
+   "kind": "squash",
+   "base": "85902b51d03562c43cc8377eadabcb468cbe9e25",
+   "head": "9ddd58372f342f7199449bd8c31670ff40062425",
+   "merge_base": "441f08698dd994020dbf80bca8d0c139c94b3488",
+   "title": "Fix custom interface localTypes bug (#25638)",
+   "same_tree": true
+  },
+  {
+   "merge": "e1812757d8a0cd8e80c68563e03dfc216f0b45bb",
+   "pr": 25429,
+   "kind": "squash",
+   "base": "8d757fbcbd794b6339e993e0c72c04f21564797c",
+   "head": "1b012db47f1c1b2ec8b5c983a784c6f308ac7460",
+   "merge_base": "46564d7a0029a62d69af0c6a476e4ff5ac6a2a29",
+   "title": "udpate filelist ui after file imported via url (#25429)",
+   "same_tree": true
+  },
+  {
+   "merge": "1af693968e42dae4bd269e4c99cae836f26e1b06",
+   "pr": 25395,
+   "kind": "squash",
+   "base": "e81cca52addc515a602a08bcc3d2cd9111b4e643",
+   "head": "fc303c6817363f07bcf48112532e54adb3f9b1e9",
+   "merge_base": "7532b2b8fc8dbb6eeaa9bdd72ec8eefa2eb2a95c",
+   "title": "Fix tool not appearing in WYSIWYG (#25395)",
+   "same_tree": true
+  },
+  {
+   "merge": "f846ce51daaebe1d0927659b9cfcef8d4c7cdec3",
+   "pr": 26629,
+   "kind": "squash",
+   "base": "2b2751268e1d81346a17f6a90fdeb73ebb8ac126",
+   "head": "72a81b8ca255fb892a4f4b6a4e3cd6258dfe409f",
+   "merge_base": "f0672390486675d43b9acdf7603d20b591ffdeb8",
+   "title": "fix(api): validate numeric filter values before sending to database (#26629)",
+   "same_tree": true
+  },
+  {
+   "merge": "7737d56e096f95edfbdf861a3c08999ad31ce204",
+   "pr": 26111,
+   "kind": "squash",
+   "base": "f99c9b89071f9d136cc9b0d0c182f2d24542bc31",
+   "head": "6ab96b3180ee5ce7f0ab43ea1d41b33f7422e214",
+   "merge_base": "d23525317f0780f04aa1fe7a99171a358e43cb2e",
+   "title": "Merge from fork (#26111)",
+   "same_tree": true
+  },
+  {
+   "merge": "3007821d68ea306927f38547e0b2d84e785fa39b",
+   "pr": 25253,
+   "kind": "squash",
+   "base": "ddb4cdac8d2c33ea72efd9ca01e724c8ffc8200e",
+   "head": "29609c2bcc18ecaebee5e617f630c5616a1d17e5",
+   "merge_base": "83e8912d2f4bf472ade47bb8007426ea8a28e47d",
+   "title": "Improve field permissions (#25253)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "3a561ad801197e9cc3e2ba5a2123470b7900a897",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "da907166f6bbfd51ac52bf5736ef7672ee18fffd",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "087b1c7e7abbd1f42371433f2307f0762dd29226",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "53074c191c11f4aa43e3873f26487218ed15c430",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "22949376b96a06c625f7be29f4116c67ff949516",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "d1ea172e678ccc6841a87ccabebda241f6ed2aee",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "5577ce2f2fc71ab6b98c1951c128e789893d3c6e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "6562f8823abb97069fb2acd6a9328c6fdda51471",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "3fbd4c3fd62ee4ad57da0547f31ee8da57b0026f",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "5d19d9f87e9492156694bfe59533e176d52d3bf1",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "c85234cff587ad82a4018bbd73093f560751d1e1",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "ea317219144afc3835626c45d423f5c49d4b7714",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "eb0874885a3faa69647f573e5bbe990ba9c62485",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "40ec421fdf7a19f4ebd5dec44b5c1f7d5856304d",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "962ce0bb1bbe5fb4a0c3c98aac0466300d20c5c3",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "a799fcb86302ce8c7856dd55106a503a2a32308a",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "1899ed9035669be3f2f1c3b15209cf914ee8b19d",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "32cdba5de4835de5cf109264f945055474e771f5",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "516558105f79d91d2766f5faf18259765b03d614",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "9f210216ab8fb8cb3c0c21f223e6f90ba0af9dc4",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "fc9ca4f00e430f96c4f41afc7f1955282f8878ff",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "f3fa546cc7e692aaa0822123057c6894aba1fcb6",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "230baab5d5624bed23c66b6f3e5e2c482fa2cdb6",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "41bb1c90c566485f70d844b5b31e7a84f3fd1bbd",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "519f132d602f87ccff3a59cec79ac24bd896716f",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "4464f6adc0da9b269ed87680502e9cfede653a0b",
+   "reason": "main had not moved"
+  }
+ ]
+}

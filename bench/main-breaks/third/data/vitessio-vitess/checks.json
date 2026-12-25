@@ -1,0 +1,195 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "vitessio/vitess",
+ "yonk": "2f5a90bf4e018ad05d7191e4a5245ffadae8ba27",
+ "breaks": [
+  {
+   "candidate": "c307c442f03c40893f972a82b09fb29f01523340",
+   "merge": "8b925babab1695efe59c8232b39fb1a6fb833e1e",
+   "pr": 17857,
+   "kind": "squash",
+   "base": "31f3b0a1b0a448abd1f5ebce99a47cbfaef8275a",
+   "head": "1511a0a92c25303ab2cc400c4e43f4dc232c8f81",
+   "merge_base": "413b95328dc14211d1425ed2ec721f1cb58c28a9",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 565,
+   "findings": [],
+   "conflicts": [
+    "go/vt/vtorc/logic/keyspace_shard_discovery.go"
+   ]
+  }
+ ],
+ "sample": [
+  {
+   "merge": "2118bc35d4711f2070b3dd1ae2d14decc28ca060",
+   "status": "ok",
+   "exit": 0,
+   "files": 69,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "64de712832283130e69a2c40fa5214efcdee5e40",
+   "status": "ok",
+   "exit": 0,
+   "files": 253,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "3f638eb55ec03fe5b01cd76850078c1ed1f59235",
+   "status": "ok",
+   "exit": 0,
+   "files": 21,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "2c8e70d0893ab5be58dabf3bf1c9f1e9c127b2f0",
+   "status": "ok",
+   "exit": 0,
+   "files": 18,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "184484e1cbd791f011b2bd801a22c89bb6638815",
+   "status": "ok",
+   "exit": 0,
+   "files": 313,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "28c77040e4681d01206d24126bb1253f3489140f",
+   "status": "ok",
+   "exit": 0,
+   "files": 20,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "1c064271cc056f1a604d5d8ef326f27e12431b3c",
+   "status": "ok",
+   "exit": 0,
+   "files": 237,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "91f41e490757d7b1a697346eaba2192666eb2e54",
+   "status": "ok",
+   "exit": 0,
+   "files": 10,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "74082b98365d2f3195aa1f00e9ee9711d76efa14",
+   "status": "ok",
+   "exit": 0,
+   "files": 6,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "401301efe28545d2dfacb505014e96fb1dbda1ef",
+   "status": "ok",
+   "exit": 0,
+   "files": 36,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "01a9b3dd9a0f6e49ae56b406bbe26ece9e7ce6cd",
+   "status": "ok",
+   "exit": 0,
+   "files": 614,
+   "findings": [
+    {
+     "path": "go/vt/mysqlctl/schema.go",
+     "kind": "both-edited",
+     "symbol": "Mysqld.GetSchema",
+     "side": null,
+     "message": "both sides edited `Mysqld.GetSchema`; the combined change was never seen by either side, review it",
+     "line": 47
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "995d34e8af28b24fe5394066f80d1fad229cf8b9",
+   "status": "ok",
+   "exit": 0,
+   "files": 92,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b72683dfb42b05c363d9ab1515a97d22858f3a56",
+   "status": "ok",
+   "exit": 0,
+   "files": 105,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "8bd0f0392df5753c64547f883c476fc8c60b7ece",
+   "status": "ok",
+   "exit": 0,
+   "files": 4,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "40fc37b20072bca96c8859907ffaeccf14bf127e",
+   "status": "ok",
+   "exit": 0,
+   "files": 95,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "8ba7607230f7de31ff142c4aa16cad8ce80da00b",
+   "status": "ok",
+   "exit": 0,
+   "files": 123,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "0a38a6ee152170766732ac653eed237a0b281840",
+   "status": "ok",
+   "exit": 0,
+   "files": 3,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "a809fae6ee10701fc137c65667c15f31421016f3",
+   "status": "ok",
+   "exit": 0,
+   "files": 12,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "e2af622b5b5cc5f0ae1e82f925f7f3cbf850ad55",
+   "status": "ok",
+   "exit": 0,
+   "files": 20,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "e6aaec0ca7fa0c02e3c4b26d64509c40acce1633",
+   "status": "ok",
+   "exit": 0,
+   "files": 3,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

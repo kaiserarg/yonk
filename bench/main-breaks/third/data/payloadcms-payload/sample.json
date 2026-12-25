@@ -1,0 +1,233 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "payloadcms/payload",
+ "pool": 4079,
+ "merges": [
+  {
+   "merge": "33d5482e9de1e30af03467a022dd656c5bde0bb6",
+   "pr": 9959,
+   "kind": "squash",
+   "base": "4c3e41beb175a74664aafad77c6cb53d088c26b9",
+   "head": "4b8a07bf68c3bdbb364a22a19e34a02a19384904",
+   "merge_base": "796df37461e793d9f8a6ffca74e8413d46f99de9",
+   "title": "test: splits remaining field tests (#9959)",
+   "same_tree": true
+  },
+  {
+   "merge": "ca1189f70c15a8e6ea20f3991b7c45ab37aed9ca",
+   "pr": 19119,
+   "kind": "squash",
+   "base": "a6e8cd0c662db041a909bdd02af80aff68fa0795",
+   "head": "caa5fd0799c6ea79b6923a00ad0fd2e2d0623e70",
+   "merge_base": "7d76f23bbf53ea8f86ef73b278bbce2a55bc198d",
+   "title": "ci: audit dependencies daily on main and 3.x (#19119)",
+   "same_tree": true
+  },
+  {
+   "merge": "e2f7889d72abbc28b2e941b4644277dc5f77353a",
+   "pr": 12480,
+   "kind": "squash",
+   "base": "c010d515439af72962e4a9e4c959777dfd86c0e3",
+   "head": "20852c3ea28bc93e036c173573484e5115dc5dac",
+   "merge_base": "fc83823e5d47052a782c99f60a8dd6500ef503ec",
+   "title": "docs: fix typos, duplicated words, wrong property names etc. (#12480)",
+   "same_tree": true
+  },
+  {
+   "merge": "cbbf98e873c2b1237e2fdc0a87fc5fda7d7828be",
+   "pr": 13925,
+   "kind": "squash",
+   "base": "f39c7bffc9f6235fef0d09f5073dc335d4f1f4af",
+   "head": "8d255fdfbe778616ec9b2c1688b1c0bfe2513c85",
+   "merge_base": "f868ed981bb7425c6cdb1d60318d92252c0041f8",
+   "title": "fix(plugin-multi-tenant): ensure relationship filter filters based on doc.tenant (#13925)",
+   "same_tree": true
+  },
+  {
+   "merge": "12539c61d4d47aa6caac217414b3dfad676bb2f3",
+   "pr": 12797,
+   "kind": "squash",
+   "base": "6ae730b33b7124d7c343f968ce67106004d5c6cc",
+   "head": "03b50b1c981ace36b9c232245b470078696c801d",
+   "merge_base": "16f5538e12bbf610bd64a11ad934d7a61b77ebea",
+   "title": "feat(ui): supports collection scoped folders (#12797)",
+   "same_tree": true
+  },
+  {
+   "merge": "a313627a12fd68482f8c3956fccd10f74650507b",
+   "pr": 15538,
+   "kind": "squash",
+   "base": "8ce62d81a1fab7d874cbc5ab39cdbd242fb8a23f",
+   "head": "dd0f6e5fad3bb11d6dfc532bd6670ebb06861c4c",
+   "merge_base": "5edba8eda89b466b2075f8d42165d4fca1433551",
+   "title": "fix: non-image files should not recieve 0 bytes with useTempFiles (#15538)",
+   "same_tree": true
+  },
+  {
+   "merge": "138938ec5518ec591e4de070dd97e35886f26aaa",
+   "pr": 13600,
+   "kind": "squash",
+   "base": "1dc346af04fab075ad57f3730a20c92d5acb9a5a",
+   "head": "c850e94342e9adf2bbad8530508274ebeb357653",
+   "merge_base": "344ad69572232d2c18fadac9518b6e0cc86fcd6b",
+   "title": "fix(ui): bulk edit overwriting fields within named tabs (#13600)",
+   "same_tree": true
+  },
+  {
+   "merge": "5448061ac5bbb3d2bd656a329f129596dc1ecdba",
+   "pr": 17999,
+   "kind": "squash",
+   "base": "7605e01961a69d9f4993c31102eeec1d08c7142a",
+   "head": "cf859c357a324878e8177edf43056446f4ed47ad",
+   "merge_base": "b0e85effbe9c5be7ffa3f1d01f21c8d3a9f70829",
+   "title": "fix: check draft read access against the latest version in findByID (#17999)",
+   "same_tree": true
+  },
+  {
+   "merge": "362bf2fd2639f1ef941ed6a6a39fd98605e0ea23",
+   "pr": 15494,
+   "kind": "squash",
+   "base": "f4920d8ffa4c451518c376405c0df029e3048cc7",
+   "head": "d31a50f746e996e4cbf98a38a7f74af03c2354dd",
+   "merge_base": "8422668f58d75271661557cf02933772adb96df5",
+   "title": "chore: remove template lockfiles (#15494)",
+   "same_tree": true
+  },
+  {
+   "merge": "fd42ad5f52ad95ecc345d11f7e3fdd7d6dd262e5",
+   "pr": 11930,
+   "kind": "squash",
+   "base": "a58ff57e4f74feb43478d35d01df61b66355e816",
+   "head": "bb4fe8dbb9842e5a4b022539e5aa0650cbec9cce",
+   "merge_base": "96289bf555cba528393d18695718fe3128130289",
+   "title": "chore(plugin-nested-docs): enable TypeScript strict (#11930)",
+   "same_tree": true
+  },
+  {
+   "merge": "b2526585335aa7fec01228552e9f535ab96fdca5",
+   "pr": 14283,
+   "kind": "squash",
+   "base": "e25ce1c7e9612a48d26e176adc4a0dd53555cc29",
+   "head": "9e98f144b68b87512727b649004c62c46daccb23",
+   "merge_base": "1016cd0cd4a0e50d636a72e727d50f82270148d8",
+   "title": "chore: bump pino to v9.14.0 and pino-pretty (#14283)",
+   "same_tree": true
+  },
+  {
+   "merge": "9a8769967ceea55738f86bc39a750c5a906b6b57",
+   "pr": 10732,
+   "kind": "squash",
+   "base": "be2c48205425f2d4e58bd357d8af5328b9ee4fe4",
+   "head": "5a1a05de4ef8740e7538c4b8a8af172fb71bea07",
+   "merge_base": "67f7c9513fca4b501b5f39d7e72f516a9f6f9235",
+   "title": "chore(plugin-multi-tenant): test suite enhancements (#10732)",
+   "same_tree": true
+  },
+  {
+   "merge": "138e51688e4df28dc8b10ce3162043a3b027e927",
+   "pr": 18819,
+   "kind": "squash",
+   "base": "9bb8f47f66b55835127e90d18d1f9dd74a072cee",
+   "head": "e0b998714c6e55cfd381584cdaafb8617b65efe8",
+   "merge_base": "8e93e02d39a935bdf7898c1c6677bd846d8cbb71",
+   "title": "fix(db-mongodb): join across multiple collections on hasMany relationships (#18819)",
+   "same_tree": true
+  },
+  {
+   "merge": "2511c022e6dad82d1ea439cc5ecde4f060074126",
+   "pr": 15322,
+   "kind": "squash",
+   "base": "3e271556d3d5d4245ccffc5c8f0e4beabb5d7ef5",
+   "head": "0e2cb18be76e75272fce5a1cdc4f6047eb2b97be",
+   "merge_base": "268b33a86d5dfdc0715f1f14cb143312d034f1d5",
+   "title": "fix: replace deprecated scmp with crypto.timingSafeEqual (#15322)",
+   "same_tree": true
+  },
+  {
+   "merge": "e04be4bf628d9f6528ff5c4cddb23b80eb1d00c4",
+   "pr": 10015,
+   "kind": "squash",
+   "base": "7037983de06cd204969cdf3600566cf5b4ca640d",
+   "head": "b28a9b3e0588e5591e07d6d7bc7a4470f07cc6ce",
+   "merge_base": "2d2a52b00fedccf6b078f222c9841682c07966b6",
+   "title": "templates: improve gen-templates script (#10015)",
+   "same_tree": true
+  },
+  {
+   "merge": "e39b1b5f987f89fc123cfcc492f440cbed228d9d",
+   "pr": 15149,
+   "kind": "squash",
+   "base": "ae50d3943d88e79a3e5733250447a178572f405f",
+   "head": "860e90d3e21e6bd3db64189779874212bed8d98d",
+   "merge_base": "43c19cb463c9dcf41c40a81518386bba07cfd8cc",
+   "title": "fix(db-mongodb): avoid unnecessary `$lookup` when a join field is not selected (#15149)",
+   "same_tree": true
+  },
+  {
+   "merge": "caf68e48880707f4ae1710adeb2ff7b31ba0473e",
+   "pr": 14690,
+   "kind": "squash",
+   "base": "0d14b065010eb711063c3f3dbe9509b12063108b",
+   "head": "6d678f49e699d1d247190bf7a293e84fca176acd",
+   "merge_base": "51898f502170df4491d6f34ad83308af438d6eca",
+   "title": "fix(ui): publish button shows locale-specific text without localized fields (#14690)",
+   "same_tree": true
+  },
+  {
+   "merge": "7a80820ce48dc71420d92e32ca076dc7d004375e",
+   "pr": 19488,
+   "kind": "squash",
+   "base": "fd82d9dd0321dac0f15efe1474be4e923ecef750",
+   "head": "27a5a776288501ff193a3e0b607e1e7b77842348",
+   "merge_base": "09b6b8442a4f4b4390a65190776752769eb73214",
+   "title": "fix: pass the request to db.findOne in findByID (#19488)",
+   "same_tree": true
+  },
+  {
+   "merge": "84abfdf84ab84362a42909bb197025b8e27747d5",
+   "pr": 9825,
+   "kind": "squash",
+   "base": "e746d7afd88f8ec041b9eddc1657981bd31339e4",
+   "head": "4672a2806a4d3a4062618e44e8dd95c937c9e90d",
+   "merge_base": "b0c9b41a5a15974e3215a8530c2a7228ff378aff",
+   "title": "ci: add missing tests to all-green dependency array (#9825)",
+   "same_tree": true
+  },
+  {
+   "merge": "219fd01717961e69db19796d9acf8d91a53b5e36",
+   "pr": 12414,
+   "kind": "squash",
+   "base": "1f6efe9a469a03c4d52bcd94d1cfecddef1c75de",
+   "head": "c0fabc28425801dbc0f0e8cc0b1196ebea40d0ba",
+   "merge_base": "58fc2f9a7470ea1b0856ef471562eba5499e815a",
+   "title": "fix(db-postgres): allow the same block slug in different places with a different `localized` value (#12414)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "50c087fb30fd499935e4e547cb6bb9dc5aea87c2",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "68f2582b9a441468063df034a6d31cfdc44bf629",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "0d15620d903f152cc2197e7c2a1b801217a66c2d",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "ea00c5ffa4efb362fea04ced7062a64cb92cc1ae",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "5b0e0ab788b94aeaf26d4946cfc1960637486079",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "1e8c9d3a09ebad67578d23eb89a96100abe9893f",
+   "reason": "main had not moved"
+  }
+ ]
+}

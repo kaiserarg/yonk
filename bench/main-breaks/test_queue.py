@@ -20,6 +20,7 @@ import argparse
 import contextlib
 import importlib.util
 import io
+import re
 import subprocess
 import tempfile
 import unittest
@@ -300,10 +301,20 @@ class SavedData(unittest.TestCase):
             self.assertIn(f"{n['other']} more pairs", head)
             self.assertIn(f"The other {n['landed']} land", head)
             self.assertEqual(n["error"], 0)
-        verdicts = [self.d["ordinary"][e["id"], x["pr"]]["verdict"] for _, e, x in mbq.ordinary_ejections(self.d)]
-        self.assertIn(f"Of {2 * len(self.entries('ordinary'))} ordinary pull requests, the queue wrongly rejects "
-                      f"{verdicts.count('wrong')}, all for `both-edited` alone", head)
-        self.assertTrue(all(mbq.soft(e["runs"][0], x) for _, e, x in mbq.ordinary_ejections(self.d)))
+        ejections = [(e, x, self.d["ordinary"][e["id"], x["pr"]]["verdict"]) for _, e, x in mbq.ordinary_ejections(self.d)]
+        wrong = sum(verdict == "wrong" for _, _, verdict in ejections)
+        why = ", all for `both-edited` alone" if wrong else ""
+        self.assertRegex(head, re.escape(f"Of {2 * len(self.entries('ordinary'))} ordinary pull requests, "
+                                         f"the queue wrongly rejects {wrong}{why}") + "[.;]")
+        for e, x, verdict in ejections:
+            with self.subTest(e["id"], pr=x["pr"]):
+                run = e["runs"][0]
+                if verdict == "wrong":
+                    self.assertTrue(mbq.soft(run, x))
+                else:  # rightly rejected: git can't merge it either
+                    self.assertEqual((verdict, x["by"]), ("right", "conflict"))
+                    files = x["reason"].split(": ", 1)[1].split(", ")
+                    self.assertLessEqual(set(files), set(run["git"]["conflicts"]))
 
     def test_the_tables_quote_nobody(self):
         self.assertNotIn("@", self.text.split(mbq.tables.START)[1].split(mbq.tables.END)[0])
