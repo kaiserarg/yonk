@@ -63,7 +63,7 @@ def result(verdict, data, path="a.ts"):
             replay.SAME_CODE: replay.token_hash(path, data)}
 
 
-class ReplayTest(unittest.TestCase):
+class WithRemote(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -99,7 +99,7 @@ class ReplayTest(unittest.TestCase):
         case = {"repo": "o/r", "merge": m["merge"], "path": path, "reason": "same_entity_both_sides",
                 "detail": "nested_insert", "results": self.results}
         with open(self.cases, "w") as f:
-            json.dump({"run": "r", "merges": [m], "cases": [case]}, f)
+            json.dump({"runs": ["r"], "merges": [m], "cases": [case]}, f)
 
     def reply(self, data, name="a.ts"):
         with open(os.path.join(self.bin, name), "wb") as f:
@@ -111,6 +111,8 @@ class ReplayTest(unittest.TestCase):
             code = replay.main(["--yonk", self.yonk, "--cache", self.cache, *args], self.cases, self.status)
         return code, text.buffer.getvalue().decode() + err.getvalue()
 
+
+class ReplayTest(WithRemote):
     def test_states_and_exit_codes(self):
         for name, data, state, code in (
             ("right", RIGHT, "right", 0),
@@ -265,6 +267,103 @@ class ReplayTest(unittest.TestCase):
         self.assertIn("f" * 12 + ":a.ts", text)
 
 
+class TwoRunsTest(WithRemote):
+    """--make-cases with two run directories."""
+
+    def setUp(self):
+        super().setUp()
+        self.second = commit(self.remote, {"a.ts": "MERGED 2\n"}, self.ours, self.theirs)
+        sh_git(self.remote, "update-ref", "refs/heads/second", self.second)
+        self.runs = [self.write_run("one", self.merged, "right", RIGHT, "left"),
+                     self.write_run("two", self.second, "false_clean", WRONG, "left")]
+        # Rivals that always answer the same: `weave O A B ..`, `mergiraf merge --git O A B ..`.
+        for tool, n, data in (("weave", 2, RIGHT), ("mergiraf", 4, WRONG)):
+            with open(os.path.join(self.bin, tool + ".out"), "wb") as f:
+                f.write(data)
+            path = os.path.join(self.bin, tool)
+            with open(path, "w") as f:
+                f.write(f'#!/bin/sh\ncp "$0.out" "${n}"\n')
+            os.chmod(path, 0o755)
+
+    def write_run(self, name, merge, verdict, data, yonk, repo="o/r"):
+        """A run where one rival merges a.ts and Yonk left it, or `merged` it."""
+        d = os.path.join(self.dir, name)
+        os.mkdir(d)
+        tool = "weave" if verdict == "right" else "mergiraf"
+        with open(os.path.join(d, "corpus.toml"), "w") as f:
+            f.write(f'[[merge]]\nrepo = "{repo}"\nurl = "file://{self.remote}"\npr = 1\nmerge = "{merge}"\n'
+                    f'parents = ["{self.ours}", "{self.theirs}"]\nbase = "{self.base}"\n')
+        for t in ("yonk", "weave", "mergiraf"):
+            left = ["a.ts"] if t != tool and (t != "yonk" or yonk == "left") else []
+            m = {"commit": merge, "git_conflicted_files": ["a.ts"], "yonk_conflicted_files": left}
+            if t == "yonk" and left:
+                m["why"] = [{"path": "a.ts", "reason": "toplevel_region"}]
+            with open(os.path.join(d, "o-r" + ("" if t == "yonk" else "@" + t) + ".bench.json"), "w") as f:
+                json.dump({"merges": [m]}, f)
+        with open(os.path.join(d, "checks.json"), "w") as f:
+            json.dump([{"tool": tool, "merge": merge, "path": "a.ts", "verdict": verdict,
+                        "result_sha256": hashlib.sha256(data).hexdigest()}], f)
+        return d
+
+    def make(self):
+        return self.run_main("--make-cases", "--weave", os.path.join(self.bin, "weave"), "--mergiraf",
+                             os.path.join(self.bin, "mergiraf"), "--run", self.runs[0], "--run", self.runs[1])
+
+    def test_make_cases_reads_both_runs(self):
+        os.unlink(self.cases)
+        code, text = self.make()
+        self.assertEqual(code, 0, text)
+        self.assertIn("wrote 2 files in 2 merges; 0 results not confirmed", text)
+        with open(self.cases) as f:
+            doc = json.load(f)
+        self.assertEqual(doc["runs"], ["one", "two"])
+        self.assertEqual([m["merge"] for m in doc["merges"]], [self.merged, self.second])
+        self.assertEqual([(c["merge"], c["results"]) for c in doc["cases"]],
+                         [(self.merged, [result("right", RIGHT)]),
+                          (self.second, [{**result("false_clean", WRONG), "tool": "mergiraf"}])])
+        # Both are replayed; the false clean result must not come back.
+        self.reply(WRONG)
+        code, text = self.run_main("--save")
+        self.assertEqual(code, 1, text)
+        with open(self.status) as f:
+            self.assertEqual([x["state"] for x in json.load(f)["files"]], ["needs a check", "wrong"])
+
+    def test_make_cases_keeps_what_was_read_by_hand(self):
+        os.unlink(self.cases)
+        self.assertEqual(self.make()[0], 0)
+        with open(self.cases) as f:
+            doc = json.load(f)
+        # An old line with the old name, and a verdict on Yonk's own result.
+        [r] = doc["cases"][0]["results"]
+        r[replay.OLD_SAME_CODE] = r.pop(replay.SAME_CODE)
+        doc["cases"][1]["results"].append({**result("unsure", UNSURE), "tool": "yonk"})
+        with open(self.cases, "w") as f:
+            json.dump(doc, f)
+        for _ in range(2):
+            code, text = self.make()
+            self.assertEqual(code, 0, text)
+            with open(self.cases) as f:
+                self.assertEqual(json.load(f), doc)
+
+    def test_a_file_in_both_runs_is_one_case(self):
+        third = self.write_run("three", self.merged, "false_clean", WRONG, "left")
+        doc = replay.list_cases([self.runs[0], third])
+        self.assertEqual(len(doc["merges"]), 1)
+        [case] = doc["cases"]
+        self.assertEqual([(r["tool"], r["verdict"]) for r in case["results"]],
+                         [("weave", "right"), ("mergiraf", "false_clean")])
+        self.assertEqual(len(replay.list_cases([third, third])["cases"][0]["results"]), 1)
+
+    def test_a_false_clean_file_yonk_merged_is_a_case(self):
+        d = self.write_run("three", self.merged, "false_clean", WRONG, "merged")
+        [case] = replay.list_cases([d])["cases"]
+        self.assertEqual((case["reason"], case["detail"]), ("merged", None))
+
+    def test_run_is_only_for_make_cases(self):
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.run_main("--run", self.runs[0])
+
+
 class TokenTest(unittest.TestCase):
     def same(self, path, a, b):
         x, y = replay.token_hash(path, a.encode()), replay.token_hash(path, b.encode())
@@ -320,27 +419,35 @@ class CommittedTest(unittest.TestCase):
         with open(replay.STATUS) as f:
             cls.status = json.load(f)
 
-    def test_cases_are_the_losses_and_false_clean_files_of_the_run(self):
-        self.assertEqual(len(self.doc["cases"]), 85)
-        want = replay.list_cases(replay.RUN, self.doc["cases"])
-        self.assertEqual(want["merges"], self.doc["merges"])
+    def test_cases_are_the_losses_and_false_clean_files_of_both_runs(self):
+        self.assertEqual([len(replay.run_cases(run)) for run in replay.RUNS], [18, 85])
+        self.assertEqual(len(self.doc["cases"]), 103)
         for c in self.doc["cases"]:
             for r in c["results"]:
-                r = dict(r)
                 self.assertIn(r["verdict"], ("right", "false_clean", "unsure"))
                 self.assertRegex(r["sha256"], "^[0-9a-f]{64}$")
                 self.assertRegex(replay.same_code(r) or "0" * 64, "^[0-9a-f]{64}$")
+        # --make-cases changes nothing it already wrote, neither a verdict nor a hash.
+        self.assertEqual(replay.list_cases(replay.RUNS, self.doc["cases"]), self.doc)
 
-        def bare(doc):
-            names = (replay.SAME_CODE, replay.OLD_SAME_CODE)
-            return [{**c, "results": [{k: v for k, v in r.items() if k not in names} for r in c["results"]]}
-                    for c in doc["cases"]]
-        self.assertEqual(bare(want), bare(self.doc))
-        # --make-cases writes the new name.
-        self.assertTrue(all(replay.SAME_CODE in r for c in want["cases"] for r in c["results"] if r["tool"] != "yonk"))
+    def test_the_cases_of_the_newer_run(self):
+        keys = {(c["merge"], c["path"]) for _, c in replay.run_cases(replay.RUNS[0])}
+        new = [c for c in self.doc["cases"] if (c["merge"], c["path"]) in keys]
+        self.assertEqual({c["repo"] for c in new},
+                         {"home-assistant/core+pairs", "microsoft/vscode+pairs", "supabase/supabase+pairs"})
+        with open(os.path.join(replay.RUNS[0], "checks.json")) as f:
+            checks = json.load(f)
+        for c in new:
+            # Right for a rival, or only false clean: a result that must not come back.
+            said = {(x["tool"], x["verdict"]) for x in checks if (x["merge"], x["path"]) == (c["merge"], c["path"])}
+            right = any(v == "right" for t, v in said if t != "yonk")
+            self.assertTrue(right or {v for _, v in said} == {"false_clean"}, c["path"])
+            self.assertLessEqual(said, {(r["tool"], r["verdict"]) for r in c["results"]})
+            for r in c["results"]:
+                self.assertNotIn(replay.OLD_SAME_CODE, r)
 
     def test_only_ids_paths_and_hashes_are_committed(self):
-        self.assertEqual(set(self.doc), {"run", "merges", "cases"})
+        self.assertEqual(set(self.doc), {"runs", "merges", "cases"})
         for m in self.doc["merges"]:
             self.assertLessEqual(set(m), set(replay.MERGE_KEYS))
         for c in self.doc["cases"]:
