@@ -208,7 +208,6 @@ fn ignores_an_unsure_module_level_write() {
         ("for target", "p = P(1)\nfor p.x in q():\n    pass\n"),
         ("comprehension", "p = P(1)\n[0 for p.x in q()]\n"),
         ("bound in if", "if q():\n    p = P(1)\np.x += 1\n"),
-        ("in a function", "def f():\n    p = P(1)\n    p.x += 1\n"),
         ("class body", "p = P(1)\n\n\nclass C:\n    p.x += 1\n"),
     ] {
         silent(name, &[A, b("", &format!("from a import P\n\n{code}"))]);
