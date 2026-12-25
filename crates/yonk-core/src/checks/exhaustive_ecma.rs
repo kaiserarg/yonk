@@ -45,15 +45,24 @@
 //! merge breaks nothing new. So the switch's file also gives no finding when its
 //! base has a possible `never` check that can't be read and that
 //!
-//! - is in a top-level statement that the switch's side edited or removed: the
-//!   switch may be that check, rewritten, or
-//! - is sure to be one, by its own text, in a statement that names the type.
+//! - is in a top-level statement, or a member of a class, that the switch's side
+//!   edited or removed: the switch may be that check, rewritten,
+//! - is sure to be one, in a top-level statement that names the type, or
+//! - passes on a variable, in such a statement, after code there that names
+//!   every member that the new switch lists.
 //!
-//! Possible checks are any `satisfies never`, any variable of type `never`, a
-//! switch as above whose type or function can't be found, a method call with
-//! `never` in the method's name, and a call or `new` with an argument, in a
-//! `default` or with `never` in its name, of anything that isn't known to take
-//! no `never`. The first two, and the method call, are sure.
+//! Sure checks are any `satisfies never`, any variable of type `never`, a method
+//! call with `never` in the method's name, and a call anywhere, with an argument,
+//! of a function that is found as above, whatever its name, and has a `never`
+//! parameter. The other possible checks are a switch as above whose type or
+//! function can't be found, and a call or `new`, with an argument, of anything
+//! declared in the file or imported that can't be read. That call must be in a
+//! `default`, have `never` in its name, or pass a variable, or a property of one,
+//! that was mentioned since its declaration, and so may be narrowed:
+//! `if (s.kind === "a") return 1; return unreachable(s);`.
+//!
+//! A switch whose statement or class member the base has, letter for letter, in
+//! another file of the merge was only moved, and gives no finding either.
 //!
 //! Still missed: a `const x: never = s` or `s satisfies never` after another
 //! statement of `default`, and a `satisfies` inside a larger expression; a call
@@ -73,7 +82,11 @@
 //! in the `default` of an old switch; a check added to an old switch whose
 //! `default` passes an argument to a function or class that can't be read; a new
 //! switch in a file where the same side edited a possible check that can't be
-//! read; and a file that has another such switch that was already broken.
+//! read, such as any call that passes on a variable it has read before; a check
+//! that the base makes without a `never`, such as a return type that a function
+//! without a `default` no longer meets, which is reported although it was already
+//! broken; a switch that is moved to another file and edited, reported too; and a
+//! file that has another such switch that was already broken.
 //!
 //! No syntax tree is read before the entities show that one side changed an
 //! enum or a union, and the other side changed a file that names it beside a
@@ -131,7 +144,6 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     if candidates.is_empty() {
         return;
     }
-    let homes: HashSet<usize> = candidates.iter().map(|c| c.home).collect();
     let mut world = World {
         files: &files,
         opaque,
@@ -141,7 +153,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
         .iter()
         .flat_map(|c| c.users.iter().copied().chain([c.home]))
     {
-        world.read(file, homes.contains(&file));
+        world.read(file, true);
     }
     let users: BTreeSet<usize> = candidates.iter().flat_map(|c| &c.users).copied().collect();
     for file in world.imported_helpers(&users) {
@@ -352,21 +364,53 @@ struct Site<'s> {
     helper: Option<Helper<'s>>,
     /// The bytes of the statement with the `never` check.
     check: Range<usize>,
-    /// The top-level statement around the switch.
-    text: &'s str,
+    place: Place<'s>,
     /// The line of the `never` check, from 1.
     line: usize,
     /// A comment turns off type errors there.
     silenced: bool,
 }
 
+/// The code around a check.
+#[derive(Clone, Copy)]
+struct Place<'s> {
+    /// The member of a class, or else the top-level statement.
+    part: &'s str,
+    /// The top-level statement.
+    whole: &'s str,
+    /// `part` up to the check.
+    before: &'s str,
+}
+
 /// Code that may be a `never` check, but that no [`Site`] describes.
 struct Doubt<'s> {
-    /// The top-level statement around it.
-    text: &'s str,
-    /// The function or class it passes a value to, if it is a check only when
-    /// that takes a `never`. `None` when it is sure to be one.
-    callee: Option<&'s str>,
+    place: Place<'s>,
+    kind: DoubtKind<'s>,
+}
+
+#[derive(Clone, Copy)]
+enum DoubtKind<'s> {
+    /// A check by its own text.
+    Sure,
+    /// It passes a value to the function or class `callee`, or to a method of
+    /// it, and is a check only when that takes a `never`. `None`: to something
+    /// without a name, such as a method of `this`.
+    Passes {
+        callee: Option<&'s str>,
+        /// It looks like a check, even if `callee` can't be read.
+        likely: bool,
+        /// It passes a variable that the code before it may have narrowed.
+        narrowed: bool,
+    },
+}
+
+impl<'s> DoubtKind<'s> {
+    fn callee(self) -> Option<&'s str> {
+        match self {
+            Self::Sure => None,
+            Self::Passes { callee, .. } => callee,
+        }
+    }
 }
 
 /// A top-level enum or type alias.
@@ -433,7 +477,7 @@ impl<'s> Module<'s> {
                 | "call_expression"
                 | "new_expression" => {
                     let in_default = node.start_byte() < default_end;
-                    out.add_doubt(node, in_default, src);
+                    out.add_doubt(node, in_default, &seen, src);
                 }
                 _ => {}
             }
@@ -484,16 +528,22 @@ impl<'s> Module<'s> {
     }
 
     /// Note `node` if it may be a `never` check that no site has read.
-    fn add_doubt(&mut self, node: Node, in_default: bool, src: &'s str) {
-        let Some(callee) = possible_check(node, in_default, src) else {
+    fn add_doubt(
+        &mut self,
+        node: Node,
+        in_default: bool,
+        seen: &HashMap<&'s str, usize>,
+        src: &'s str,
+    ) {
+        let Some(kind) = possible_check(node, in_default, seen, src) else {
             return;
         };
         let start = node.start_byte();
         if self.sites.iter().any(|site| site.check.contains(&start)) {
             return;
         }
-        if let Some(text) = top_statement(node, src) {
-            self.doubts.push(Doubt { text, callee });
+        if let Some(place) = place(node, src) {
+            self.doubts.push(Doubt { place, kind });
         }
     }
 
@@ -502,28 +552,105 @@ impl<'s> Module<'s> {
     }
 }
 
-/// Whether `node` may be a `never` check, with the function or class that this
-/// depends on, if any.
-fn possible_check<'s>(node: Node, in_default: bool, src: &'s str) -> Option<Option<&'s str>> {
+/// Whether `text` has every one of `cases`, as code that excludes them does.
+fn names_all(text: &str, cases: &BTreeSet<Key>) -> bool {
+    cases.iter().all(|case| match case {
+        Key::Member(name) => mentions(text, name),
+        Key::Str(value) => ['"', '\'', '`']
+            .iter()
+            .any(|quote| text.split(*quote).any(|part| part == *value)),
+        Key::Num(number) => text.contains(&number.to_string()),
+    })
+}
+
+/// How `node` may be a `never` check, if it may. `seen` is as in [`site`].
+fn possible_check<'s>(
+    node: Node,
+    in_default: bool,
+    seen: &HashMap<&'s str, usize>,
+    src: &'s str,
+) -> Option<DoubtKind<'s>> {
     let is_never = |ty: Node| src.get(ty.byte_range()) == Some("never");
     let callee = match node.kind() {
         "satisfies_expression" => {
             let ty = children(node).pop()?;
-            return is_never(ty).then_some(None);
+            return is_never(ty).then_some(DoubtKind::Sure);
         }
-        "variable_declarator" => return is_never(annotated_type(node)?).then_some(None),
+        "variable_declarator" => {
+            return is_never(annotated_type(node)?).then_some(DoubtKind::Sure);
+        }
         "new_expression" => node.child_by_field_name("constructor")?,
         _ => node.child_by_field_name("function")?,
     };
     let arguments = node.child_by_field_name("arguments")?;
-    if arguments.kind() != "arguments" || children(arguments).is_empty() {
+    if arguments.kind() != "arguments" {
         return None;
     }
-    if let Some(name) = identifier(callee, src) {
-        return (in_default || names_never(name)).then_some(Some(name));
+    let arguments = children(arguments);
+    if arguments.is_empty() {
+        return None;
     }
-    let property = callee.child_by_field_name("property")?;
-    names_never(src.get(property.byte_range())?).then_some(None)
+    let narrowed = arguments.iter().any(|a| read_before(*a, seen, src));
+    if let Some(name) = identifier(callee, src) {
+        return Some(DoubtKind::Passes {
+            callee: Some(name),
+            likely: in_default || names_never(name) || narrowed,
+            narrowed,
+        });
+    }
+    if let Some(property) = callee.child_by_field_name("property") {
+        if names_never(src.get(property.byte_range())?) {
+            return Some(DoubtKind::Sure);
+        }
+    }
+    let mut object = callee;
+    while let Some(inner) = object.child_by_field_name("object") {
+        object = inner;
+    }
+    narrowed.then_some(DoubtKind::Passes {
+        callee: identifier(object, src),
+        likely: true,
+        narrowed,
+    })
+}
+
+/// Whether `argument` is a variable, or a property of one, that the code before
+/// it may have narrowed: it was mentioned after it was declared.
+fn read_before(argument: Node, seen: &HashMap<&str, usize>, src: &str) -> bool {
+    let mut object = argument;
+    while matches!(
+        object.kind(),
+        "parenthesized_expression" | "non_null_expression" | "member_expression"
+    ) {
+        let Some(inner) = children(object).first().copied() else {
+            return false;
+        };
+        object = inner;
+    }
+    if object.kind() == "this" {
+        return true;
+    }
+    let Some(name) = identifier(object, src) else {
+        return false;
+    };
+    let Some(&last) = seen.get(name) else {
+        return false;
+    };
+    let mut root = argument;
+    while let Some(parent) = root.parent() {
+        root = parent;
+    }
+    let mention = root.descendant_for_byte_range(last, last.saturating_add(name.len()));
+    let declares = |mention: Node| {
+        let field = match mention.parent()?.kind() {
+            "required_parameter" | "optional_parameter" => "pattern",
+            "variable_declarator" => "name",
+            "arrow_function" => "parameter",
+            _ => return None,
+        };
+        Some(mention.parent()?.child_by_field_name(field) == Some(mention))
+    };
+    mention.and_then(declares) != Some(true)
 }
 
 /// Whether `name` has the word `never`, in any case.
@@ -531,13 +658,24 @@ fn names_never(name: &str) -> bool {
     name.to_ascii_lowercase().contains("never")
 }
 
-/// The text of the top-level statement around `node`.
-fn top_statement<'s>(node: Node, src: &'s str) -> Option<&'s str> {
-    let mut node = node;
+fn place<'s>(check: Node, src: &'s str) -> Option<Place<'s>> {
+    let mut node = check;
+    let mut member = None;
     loop {
         let parent = node.parent()?;
-        if parent.kind() == "program" {
-            return src.get(node.byte_range());
+        match parent.kind() {
+            "program" => {
+                let whole = node.byte_range();
+                let part = member.unwrap_or_else(|| whole.clone());
+                return Some(Place {
+                    before: src.get(part.start..check.start_byte())?,
+                    part: src.get(part)?,
+                    whole: src.get(whole)?,
+                });
+            }
+            // The outermost class.
+            "class_body" => member = Some(node.byte_range()),
+            _ => {}
         }
         node = parent;
     }
@@ -844,7 +982,7 @@ fn site<'s>(node: Node, seen: &HashMap<&'s str, usize>, src: &'s str) -> Option<
         cases,
         helper,
         check: check.byte_range(),
-        text: top_statement(node, src)?,
+        place: place(check, src)?,
         line: check.start_position().row.checked_add(1)?,
         silenced: silenced(check, src) || silenced_above(check, src),
     })
@@ -1135,6 +1273,15 @@ struct World<'f, 's> {
     modules: HashMap<usize, Option<[Module<'s>; 4]>>,
 }
 
+/// How sure it is that a possible check of the base is one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Certainty {
+    Sure,
+    /// If the code before it excludes every member of the type.
+    IfNarrowed,
+    Unsure,
+}
+
 /// A switch of one version on the type of a [`Candidate`].
 struct Resolved<'m, 's> {
     site: &'m Site<'s>,
@@ -1144,19 +1291,17 @@ struct Resolved<'m, 's> {
 }
 
 impl<'s> World<'_, 's> {
-    /// Read every version of `file`, once. What is skipped can't depend on why
-    /// the file is read: a user of one type may hold the function of another.
-    fn read(&mut self, file: usize, home: bool) {
+    /// Read every version of `file`, once. A file that is read only for its
+    /// functions is not read `whole`, so those come last: a user of one type may
+    /// hold the function of another.
+    fn read(&mut self, file: usize, whole: bool) {
         if self.modules.contains_key(&file) {
             return;
         }
         let read = |f: &FileAnalysis<'s>, v: usize| {
             let src = f.src[v];
-            // Also a version without the file.
-            let calls = src.contains("switch") && src.contains("default");
-            // As in `assertNever`.
-            let never = src.contains("never") || src.contains("Never");
-            if !home && !never && !calls {
+            // A user may call an imported `never` check of any name.
+            if src.is_empty() || (!whole && !src.contains("never")) {
                 return Some(Module::default());
             }
             if !f.tree_ok(v) {
@@ -1219,7 +1364,7 @@ impl<'s> World<'_, 's> {
                     continue;
                 };
                 let sites = module.sites.iter().filter_map(|site| site.helper);
-                let doubts = module.doubts.iter().filter_map(|doubt| doubt.callee);
+                let doubts = module.doubts.iter().filter_map(|doubt| doubt.kind.callee());
                 for name in sites.map(|(name, _)| name).chain(doubts) {
                     if let Some((source, _)) = module.imports.get(name) {
                         out.extend(self.imported_file(file, v, source));
@@ -1273,27 +1418,63 @@ impl<'s> World<'_, 's> {
         }
     }
 
-    /// The top-level statements in version `v` of `file` with a possible `never`
-    /// check that [`Self::sites`] doesn't know as one on the type of `c`, and
-    /// whether it is sure to be a check.
-    fn doubts(&self, file: usize, v: usize, c: &Candidate) -> Vec<(&'s str, bool)> {
+    /// Whether the function `name` in version `v` of `file` is known to have a
+    /// parameter that is a `never`.
+    fn has_never(&self, file: usize, v: usize, name: &'s str) -> bool {
+        self.function(file, v, name)
+            .is_some_and(|(_, _, function)| function.never.contains(&true))
+    }
+
+    /// The places in version `v` of `file` with a possible `never` check that
+    /// [`Self::sites`] doesn't know as one on the type of `c`, and how
+    /// sure it is that it is a check.
+    fn doubts(&self, file: usize, v: usize, c: &Candidate) -> Vec<(Place<'s>, Certainty)> {
         let Some(module) = self.module(file, v) else {
             return Vec::new();
         };
         let may = |callee: Option<&'s str>| {
             callee.map_or(true, |name| self.may_take_never(file, v, name))
         };
-        let unread = module.doubts.iter().filter(|doubt| may(doubt.callee));
-        let mut out: Vec<_> = unread.map(|d| (d.text, d.callee.is_none())).collect();
+        let mut out = Vec::new();
+        for doubt in &module.doubts {
+            let certainty = match doubt.kind {
+                DoubtKind::Sure => Certainty::Sure,
+                DoubtKind::Passes {
+                    callee,
+                    likely,
+                    narrowed,
+                } => {
+                    if callee.is_some_and(|name| self.has_never(file, v, name)) {
+                        Certainty::Sure
+                    } else if !likely || !may(callee) {
+                        continue;
+                    } else if narrowed {
+                        Certainty::IfNarrowed
+                    } else {
+                        Certainty::Unsure
+                    }
+                }
+            };
+            out.push((doubt.place, certainty));
+        }
         for site in &module.sites {
             let known = self
                 .resolve(file, v, site, c)
                 .is_some_and(|site| site.checked);
             if !known && may(site.helper.map(|(name, _)| name)) {
-                out.push((site.text, false));
+                out.push((site.place, Certainty::IfNarrowed));
             }
         }
         out
+    }
+
+    /// Whether the base has the code of `site`, of `file`, in another file: a
+    /// side that only moves a switch adds no check.
+    fn moved(&self, file: usize, site: &Site) -> bool {
+        let text = site.place.part;
+        let text = text.strip_prefix("export ").unwrap_or(text);
+        let mut others = self.files.iter().enumerate().filter(|(i, _)| *i != file);
+        others.any(|(_, f)| f.src[BASE].contains(text))
     }
 
     /// Whether another file may add an overload to `helper` in the merge.
@@ -1389,8 +1570,8 @@ impl<'s> World<'_, 's> {
                 true => Vec::new(),
                 false => self.doubts(file, c.side.other().version(), c),
             };
-            let edited = |text: &str| !kept.iter().any(|(same, _)| *same == text);
-            if doubts.iter().any(|(text, _)| edited(text)) {
+            let kept: HashSet<&str> = kept.iter().map(|(place, _)| place.part).collect();
+            if doubts.iter().any(|(place, _)| !kept.contains(place.part)) {
                 continue;
             }
             for Resolved { site, missing, .. } in merged.iter().filter(|s| s.checked) {
@@ -1406,14 +1587,20 @@ impl<'s> World<'_, 's> {
                     };
                     all.iter().filter(same).count()
                 };
-                let checked_before = doubts
-                    .iter()
-                    .any(|(text, sure)| *sure && mentions(text, site.ty));
+                let checked_before = doubts.iter().any(|(place, certainty)| {
+                    mentions(place.whole, site.ty)
+                        && match certainty {
+                            Certainty::Sure => true,
+                            Certainty::IfNarrowed => names_all(place.before, &site.cases),
+                            Certainty::Unsure => false,
+                        }
+                });
                 if missing.is_empty()
                     || checked_before
                     || site.silenced
                     || !self.added(c, site.property, missing)
                     || count(other, false) <= count(&base, site.helper.is_some())
+                    || self.moved(file, site)
                     || site
                         .helper
                         .is_some_and(|helper| self.overloaded_elsewhere(file, helper))

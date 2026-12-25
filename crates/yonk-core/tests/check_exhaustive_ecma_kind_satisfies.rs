@@ -445,6 +445,80 @@ fn already_checked_in_another_form() {
     }
 }
 
+/// The base passes the value to a function that takes a `never`, of any name and
+/// outside a `switch`, so the side that adds the member is broken alone.
+#[test]
+fn already_checked_by_a_call_anywhere() {
+    let head = "import { S } from './a';\n";
+    let helper = N.replace("function never", "function unreachable");
+    let import = "import { unreachable } from './n';\n";
+    let chain = |last: &str| {
+        format!(
+            "function f(s: S) {{\nif (s.kind === 'a') return 1;\nif (s.kind === 'b') return \
+             2;\n{last}\n}}\n"
+        )
+    };
+    let old = chain("return unreachable(s);");
+    let new = on("s: S", "s.kind", OLD, SATISFIES);
+    let beside = format!("{old}{}", new.replace("function f", "function h"));
+    let kind = chain("return unreachable(s.kind);");
+    #[rustfmt::skip]
+    let table = [
+        ("rewritten", old.clone(), new.clone()),
+        ("statement", chain("unreachable(s);"), new.clone()),
+        ("an unchanged one beside", old.clone(), beside),
+        ("an unchanged switch beside", on("s: S", "s.kind", OLD, "default: return unreachable(s);"),
+         format!("{}{}", on("s: S", "s.kind", OLD, "default: return unreachable(s);"),
+                 new.replace("function f", "function h"))),
+        ("in a class", format!("class K {{\n{}}}\n", old.replace("function ", "")),
+         format!("class K {{\n{}}}\n", new.replace("function ", ""))),
+    ];
+    for (name, old, new) in &table {
+        let same_file = |code: &str| format!("{head}{helper}{code}");
+        assert_silent(name, &edited(&same_file(old), &same_file(new)));
+        let imported = |code: &str| format!("{head}{import}{code}");
+        let (old, new) = (imported(old), imported(new));
+        let [a, b] = edited(&old, &new);
+        assert_silent(name, &[a, b, ("n.ts", [&helper; 3])]);
+        // `yonk check` doesn't pass an unchanged `n.ts`.
+        assert_silent(name, &[a, b]);
+    }
+    // The import goes with the call, and no version of the base has a `never`.
+    let (old_user, new_user) = (format!("{head}{import}{old}"), format!("{head}{new}"));
+    assert_silent("import removed", &edited(&old_user, &new_user));
+    // Other callees and arguments that can't be read.
+    #[rustfmt::skip]
+    let table = [
+        ("namespace", format!("import * as n from './n';\n{}", chain("return n.unreachable(s);"))),
+        ("this", format!("{};\n", chain("return this.unreachable(s);").trim_end())),
+        ("arrow", format!("const unreachable = (x: never) => x;\n{old}")),
+        ("class", format!("import {{ Bad }} from './n';\n{}", chain("throw new Bad(s);"))),
+        ("property", format!("{import}{kind}")),
+    ];
+    for (name, old) in &table {
+        let new = format!("{head}{new}");
+        assert_silent(name, &edited(&format!("{head}{old}"), &new));
+    }
+}
+
+/// A side that only moves a complete switch to another file adds no check.
+#[test]
+fn switch_moved_to_another_file() {
+    let head = "import { S } from './a';\n";
+    let switch = on("s: S", "s.kind", OLD, SATISFIES);
+    let (old, rest) = (format!("{head}{switch}{Z}"), Z);
+    let new = format!("{head}export {switch}");
+    let a: File = ("a.ts", [S, S_C, S]);
+    let files = [a, ("b.ts", [&old, &old, rest]), ("c.ts", ["", "", &new])];
+    assert_silent("moved", &files);
+    // Another switch in the new file is found.
+    let other = switch.replace("function f", "function h");
+    let new = format!("{head}{other}");
+    let files = [a, ("b.ts", [&old, &old, rest]), ("c.ts", ["", "", &new])];
+    let rest = format!("added {KIND_C}, {LACKS} (line 6)");
+    assert_found("another", &files, "c.ts", "S", &rest);
+}
+
 /// Code of the base that is no `never` check on the type hides nothing.
 #[test]
 fn still_reported_beside() {
@@ -458,6 +532,17 @@ fn still_reported_beside() {
     let error = other("S", "default: throw new Error(s);");
     let on_t = other("T", "default: g(); s satisfies never;");
     let loose = |default: &str| format!("{head}{}", on("s: S", "s.kind", OLD, default));
+    let plain_call = format!(
+        "{head}function log(x: S) {{}}\nfunction g(q: S) {{ if (q.kind === 'a') log(q); }}\nfunction \
+         f(s: S) {{\n"
+    );
+    let first_call = format!("{head}import {{ log }} from './n';\nfunction f(s: S) {{\nlog(s);\n");
+    let method = new.replace("function ", "");
+    let class = |added: &str| {
+        format!(
+            "{head}class K {{\ng(s: S) {{\nif (s.kind === 'a') return this.n(s);\n}}\n{added}}}\n"
+        )
+    };
     #[rustfmt::skip]
     let table = [
         ("no check", loose("default: return 0;"), format!("{head}{new}"), 7),
@@ -465,6 +550,11 @@ fn still_reported_beside() {
         ("a global beside", plain.clone(), format!("{plain}{new}"), 14),
         ("an error beside", error.clone(), format!("{error}{new}"), 14),
         ("another type", on_t.clone(), format!("{on_t}{new}"), 14),
+        ("a readable function", format!("{plain_call}return 0;\n}}\n"),
+         format!("{plain_call}{}\n", &new[new.find("switch").unwrap()..]), 9),
+        ("a call before any test", format!("{first_call}return 0;\n}}\n"),
+         format!("{first_call}return 0;\n}}\n{}", new.replace("function f", "function h")), 12),
+        ("another method", class(""), class(&method), 11),
     ];
     for (name, old, new, line) in &table {
         let rest = format!("added {KIND_C}, {LACKS} (line {line})");
