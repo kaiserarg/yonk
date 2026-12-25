@@ -453,9 +453,10 @@ pub trait RepoFiles {
     /// changed are left out, unlike in [`files_named`](Self::files_named), so
     /// a caller must add the merge's own files. `None`, which must never be
     /// read as "empty", if the directory can't be listed: an error, `dir` is a
-    /// submodule or lies in one, or a changed file directly in it was left out
-    /// of the merge's files (in conflict, or not UTF-8), so that the caller
-    /// can't add it.
+    /// submodule or lies in one (in this revision, or in a submodule either side
+    /// of the merge added, changed or removed), or a changed file directly in it
+    /// was left out of the merge's files (in conflict, or not UTF-8), so that
+    /// the caller can't add it.
     fn files_in(&self, dir: &str) -> Option<Vec<String>> {
         let _ = dir;
         None
@@ -466,8 +467,9 @@ pub trait RepoFiles {
     /// [`files_in`](Self::files_in): files the merge changed are left out, and
     /// a directory that does not exist gives an empty list. `None`, which must
     /// never be read as "empty", if they are not all known: an error, a
-    /// submodule at, above or below `dir`, or a changed file below it that was
-    /// left out of the merge's files.
+    /// submodule at, above or below `dir` (here too, also one only the merge
+    /// touched), or a changed file below it that was left out of the merge's
+    /// files.
     fn files_under(&self, dir: &str) -> Option<Vec<String>> {
         let _ = dir;
         None
@@ -491,6 +493,12 @@ pub fn is_under_dir(path: &str, dir: &str) -> bool {
         || path
             .strip_prefix(dir)
             .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Whether a submodule at `submodule` makes the files of `dir` unknown: it is
+/// at or above `dir`, or, for [`RepoFiles::files_under`] (`deep`), below it.
+pub fn submodule_hides(submodule: &str, dir: &str, deep: bool) -> bool {
+    submodule == dir || is_under_dir(dir, submodule) || (deep && is_under_dir(submodule, dir))
 }
 
 /// [`check_merge`], with `repo` for the unchanged files the checks need:
@@ -3974,6 +3982,25 @@ mod repo_files_tests {
         ] {
             assert_eq!(is_in_dir(path, dir), is_in, "{path:?} in {dir:?}");
             assert_eq!(is_under_dir(path, dir), is_under, "{path:?} under {dir:?}");
+        }
+    }
+
+    #[test]
+    fn a_submodule_hides_what_is_in_it_and_makes_deep_listings_above_it_unknown() {
+        for (submodule, dir, shallow, deep) in [
+            ("d/sub", "", false, true),
+            ("d/sub", "d", false, true),
+            ("d/sub", "d/sub", true, true),
+            ("d/sub", "d/sub/x/y", true, true),
+            ("d/sub", "d/subs", false, false),
+            ("d/sub", "d/other", false, false),
+            ("d/sub", "e", false, false),
+            ("sub", "", false, true),
+        ] {
+            for (is_deep, want) in [(false, shallow), (true, deep)] {
+                let got = submodule_hides(submodule, dir, is_deep);
+                assert_eq!(got, want, "{submodule:?}, {dir:?}, deep: {is_deep}");
+            }
         }
     }
 }

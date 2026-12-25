@@ -42,13 +42,14 @@ use std::process::ExitCode;
 use anyhow::{bail, Context, Result};
 use clap::{Args, ValueEnum};
 use yonk_core::checks::{
-    check_merge_in, is_in_dir, is_under_dir, FileVersions, Finding, FindingKind, RepoFiles,
+    check_merge_in, is_in_dir, is_under_dir, submodule_hides, FileVersions, Finding, FindingKind,
+    RepoFiles,
 };
 use yonk_core::merge::merge_files_report;
 use yonk_core::structured::changelog::with_side_order;
 use yonk_core::{MergeOptions, MergeOutcome};
 
-use crate::gitread::{cat_blobs, commit, diff_raw, git, Renames};
+use crate::gitread::{cat_blobs, commit, diff_raw_and_submodules, git};
 
 /// Exit code when the check found a break (same as merge-commit mode).
 const EXIT_FOUND: u8 = 2;
@@ -209,8 +210,11 @@ fn check_refs_by(
     // Path -> blobs. A path changed on only one side keeps the ancestor's
     // blob on the other.
     let mut paths: BTreeMap<String, Blobs> = BTreeMap::new();
+    let mut submodules: Vec<String> = Vec::new();
     for (side_is_base, side) in [(true, &base_c), (false, &head_c)] {
-        for entry in diff_raw(repo, &ancestor, side, Renames::Off)? {
+        let (entries, changed) = diff_raw_and_submodules(repo, &ancestor, side)?;
+        submodules.extend(changed);
+        for entry in entries {
             let b = paths.entry(entry.path).or_insert_with(|| Blobs {
                 ancestor: entry.old.clone(),
                 base: entry.old.clone(),
@@ -302,12 +306,16 @@ fn check_refs_by(
         .collect();
     // Files neither side changed (a `go.mod`) come from the base's tree;
     // a changed one left out above (conflicted, binary) is not read, and makes
-    // a listing it belongs in unknown.
-    let unknown: Vec<&str> = paths
-        .keys()
-        .map(String::as_str)
-        .filter(|p| !merged_by_path.contains_key(p))
-        .collect();
+    // a listing it belongs in unknown. So does a changed submodule, which only
+    // the head may have.
+    let unknown = Unknown {
+        files: paths
+            .keys()
+            .map(String::as_str)
+            .filter(|p| !merged_by_path.contains_key(p))
+            .collect(),
+        submodules,
+    };
     let tree = crate::gitread::TreeFiles {
         repo,
         rev: &base_c,
@@ -338,14 +346,22 @@ fn check_refs_by(
 /// every file.
 const MAX_ROUNDS: usize = 4;
 
+/// What the merge changed that no round checks.
+#[derive(Default)]
+struct Unknown<'a> {
+    /// Files in conflict, or not UTF-8.
+    files: Vec<&'a str>,
+    /// Submodules either side added, changed or removed.
+    submodules: Vec<String>,
+}
+
 /// Check those of `files` that `keep` says. A check may read a file left out,
 /// such as the module a decorator comes from, or list its directory; then it is
-/// kept as well, and all is checked again. `unknown` are the changed paths that
-/// `files` lacks.
+/// kept as well, and all is checked again. `unknown` is what `files` lacks.
 fn check_kept(
     files: &[FileVersions],
     mut keep: Vec<bool>,
-    unknown: &[&str],
+    unknown: &Unknown,
     repo: &dyn RepoFiles,
     check: Check,
 ) -> Vec<Finding> {
@@ -388,24 +404,27 @@ fn check_kept(
 /// that lacks a file the check can't know of.
 struct Recorder<'a> {
     repo: &'a dyn RepoFiles,
-    /// Changed files that no round checks: in conflict, or not UTF-8.
-    unknown: &'a [&'a str],
+    unknown: &'a Unknown<'a>,
     /// Files this round does not check, though it could.
     left_out: HashSet<&'a str>,
     asked_for: RefCell<BTreeSet<String>>,
 }
 
 impl Recorder<'_> {
-    /// `files`, the repository's listing of `dir`, where `within` tells whether
-    /// a path belongs in it. A file left out that does is asked for: the
-    /// listing lacks it, as it lacks every changed file.
+    /// `files`, the repository's listing of `dir`, at any depth if `deep`. A
+    /// file left out that belongs in it is asked for: the listing lacks it, as
+    /// it lacks every changed file.
     fn list(
         &self,
         dir: &str,
-        within: fn(&str, &str) -> bool,
+        deep: bool,
         files: impl FnOnce() -> Option<Vec<String>>,
     ) -> Option<Vec<String>> {
-        if self.unknown.iter().any(|p| within(p, dir)) {
+        let within = if deep { is_under_dir } else { is_in_dir };
+        let hidden = |s: &String| submodule_hides(s, dir, deep);
+        if self.unknown.files.iter().any(|p| within(p, dir))
+            || self.unknown.submodules.iter().any(hidden)
+        {
             return None;
         }
         let files = files()?;
@@ -427,11 +446,11 @@ impl RepoFiles for Recorder<'_> {
     }
 
     fn files_in(&self, dir: &str) -> Option<Vec<String>> {
-        self.list(dir, is_in_dir, || self.repo.files_in(dir))
+        self.list(dir, false, || self.repo.files_in(dir))
     }
 
     fn files_under(&self, dir: &str) -> Option<Vec<String>> {
-        self.list(dir, is_under_dir, || self.repo.files_under(dir))
+        self.list(dir, true, || self.repo.files_under(dir))
     }
 
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {
@@ -1757,12 +1776,77 @@ mod tests {
                     rev,
                     skip: &|_| false,
                 },
-                unknown: &[],
+                unknown: &Unknown::default(),
                 left_out: HashSet::new(),
                 asked_for: RefCell::default(),
             };
             assert_eq!(&recorder.files_in(dir), is_in, "{rev} {dir}");
             assert_eq!(&recorder.files_under(dir), is_under, "{rev} {dir}");
+        }
+    }
+
+    /// The base's tree lacks a submodule only the head has, so git's listing
+    /// alone would read as complete, or as empty.
+    #[test]
+    fn a_submodule_one_side_changes_makes_a_listing_unknown() {
+        const ID: [&str; 2] = [
+            "1111111111111111111111111111111111111111",
+            "2222222222222222222222222222222222222222",
+        ];
+        let submodule = |r: &Repo, id: &str| {
+            let info = format!("160000,{id},d/sub");
+            r.git(&["update-index", "--add", "--cacheinfo", &info]);
+            r.git(&["commit", "-q", "-m", "submodule"]);
+        };
+        let remove = |r: &Repo| {
+            r.git(&["rm", "-q", "--cached", "d/sub"]);
+            r.git(&["commit", "-q", "-m", "remove"]);
+        };
+        // What `d/sub` is in the merge base, and what the pull request does.
+        for case in ["added", "was a file", "changed", "removed", "ignored"] {
+            let r = Repo::new("submodule");
+            r.commit("init", &[("d/keep.txt", "keep\n"), ("e/x.txt", "x\n")]);
+            match case {
+                "was a file" => r.commit("file", &[("d/sub", "file\n")]),
+                "changed" | "removed" => submodule(&r, ID[0]),
+                "ignored" => {
+                    let text = "[submodule \"s\"]\n\tpath = d/sub\n\turl = u\n\tignore = all\n";
+                    r.commit("modules", &[(".gitmodules", text)]);
+                }
+                _ => {}
+            }
+            r.git(&["checkout", "-q", "-b", "pr"]);
+            match case {
+                "removed" => remove(&r),
+                "was a file" => {
+                    remove(&r);
+                    submodule(&r, ID[1]);
+                }
+                _ => submodule(&r, ID[1]),
+            }
+            // Move only the branch: the work tree has no `d/sub` to check out.
+            r.git(&["symbolic-ref", "HEAD", "refs/heads/main"]);
+            r.git(&["reset", "-q"]);
+            let _ = std::fs::remove_file(r.path().join("d/sub"));
+            r.git(&["commit", "-q", "--allow-empty", "-m", "main"]);
+            let (keep, x) = (some(&["d/keep.txt"]), some(&["e/x.txt"]));
+            for (base, head) in SIDES {
+                let got = rounds(&r, base, head, &["d", "d/sub", "d/sub/x", "", "e"]);
+                let last = got.last().unwrap();
+                let root = if case == "ignored" {
+                    some(&[".gitmodules"])
+                } else {
+                    some(&[])
+                };
+                let want = [
+                    (keep.clone(), None),
+                    (None, None),
+                    (None, None),
+                    (root, None),
+                    (x.clone(), x.clone()),
+                ];
+                assert_eq!(last.listed, want, "{case}, {head} onto {base}");
+            }
         }
     }
 

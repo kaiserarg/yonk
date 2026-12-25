@@ -10,7 +10,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use anyhow::{bail, Context, Result};
-use yonk_core::checks::{is_in_dir, is_under_dir};
+use yonk_core::checks::{is_in_dir, is_under_dir, submodule_hides};
 
 /// Run `git -C <repo> <args>` and return its stdout.
 pub fn git(repo: &Path, args: &[&str]) -> Result<String> {
@@ -79,6 +79,28 @@ pub fn diff_raw_with_submodules(
 ) -> Result<Vec<RawEntry>> {
     let all = ["--ignore-submodules=none"];
     parse(&raw_diff(repo, from, to, renames, &all)?, true)
+}
+
+/// [`diff_raw`] without renames, and the paths that are a submodule in either
+/// commit and differ: added, changed, removed, or a file in the other one. The
+/// last kind is in both lists.
+pub fn diff_raw_and_submodules(
+    repo: &Path,
+    from: &str,
+    to: &str,
+) -> Result<(Vec<RawEntry>, Vec<String>)> {
+    let all = ["--ignore-submodules=none"];
+    let out = raw_diff(repo, from, to, Renames::Off, &all)?;
+    // Without renames, each record is its data and one path.
+    let mut fields = out.split_terminator('\0');
+    let mut submodules = Vec::new();
+    while let (Some(meta), Some(path)) = (fields.next(), fields.next()) {
+        let mut modes = meta.trim_start_matches(':').split(' ').take(2);
+        if modes.any(|mode| mode == "160000") {
+            submodules.push(path.to_owned());
+        }
+    }
+    Ok((parse_raw(&out)?, submodules))
 }
 
 /// The output of `git diff --raw -z <options>` between two commits.
@@ -348,8 +370,7 @@ fn list(
         } else {
             is_in_dir(path, dir)
         };
-        // A submodule at or above `dir`, or below it.
-        if kind == "commit" && (is_under_dir(&children, path) || (deep && wanted)) {
+        if kind == "commit" && submodule_hides(path, dir, deep) {
             return None;
         }
         if kind == "blob" && wanted && !skip(path) {
