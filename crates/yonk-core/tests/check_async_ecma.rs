@@ -1067,6 +1067,7 @@ fn a_call_of_a_method_made_async_is_reported() {
         format!("\nexport const g = (s: S) => {{\n  {LENGTH}\n}};\n"),
         format!("\nclass C {{\n  g(s?: S) {{\n    {LENGTH}\n  }}\n}}\n"),
         format!("\nfunction g() {{\n  const s: S = new S();\n  {LENGTH}\n}}\n"),
+        format!("\nfunction g() {{\n  const s = new S();\n  {LENGTH}\n}}\n"),
         "\nexport let s: S = make();\nconst r = s.load();\none(r.length, s, { s });\n".into(),
         // Another `s` in a scope of its own.
         format!("{}\nfunction p(s) {{\n  return s;\n}}\n", on_s(LENGTH)),
@@ -1182,7 +1183,7 @@ fn a_receiver_that_may_not_be_the_class_is_silent() {
     }
     for added in [
         format!("\nfunction g() {{\n  var s: S = new S();\n  {LENGTH}\n}}\n"),
-        format!("\nfunction g() {{\n  const s = new S();\n  {LENGTH}\n}}\n"),
+        format!("\nfunction g() {{\n  let s = new S();\n  {LENGTH}\n}}\n"),
         // The name of the class means something else.
         format!("\nfunction g<S>(s: S) {{\n  {LENGTH}\n}}\n"),
         format!("{}\nfunction p() {{\n  class S {{}}\n}}\n", on_s(LENGTH)),
