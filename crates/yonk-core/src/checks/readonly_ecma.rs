@@ -1,5 +1,7 @@
 //! A new write to a TypeScript property the other side made `readonly` (bead
-//! yonk-jls5j): `k.n = 2`, `k.n += 1` or `k.n++`, which no longer compiles.
+//! yonk-jls5j): `k.n = 2`, `k.n += 1`, `k.n++` or `[k.n] = a`, which no longer
+//! compiles. The property is one of a class or an interface, and the receiver a
+//! variable or, in a method of the class, `this`.
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
@@ -7,21 +9,26 @@
 //! - The class is the only thing of its name in its file, and the property is
 //!   declared once per version, as a public field or a parameter property,
 //!   without `static`, `abstract`, `accessor` or a decorator ([`declared`]).
+//!   An interface is also neither generic nor extending, and neither its file
+//!   nor the using file extends it.
 //! - The receiver is a parameter or a `const` or `let` variable annotated with
 //!   exactly the class, and nothing in its scope may rebind its name
 //!   ([`is_read`]) or, before the write, narrow it to a subclass, which may
-//!   make the property writable again ([`narrows`]).
+//!   make the property writable again ([`narrows`]). Or it is `this` in an
+//!   instance method of the class or an arrow function in a field, where no
+//!   `function` or other class gives `this` another meaning ([`this_member`]).
 //! - The class's name means the class everywhere in the using file
 //!   ([`is_class_use`]), which declares it or imports it by name through a
 //!   relative path that fits no other file of the merge.
 //! - The side that made the property `readonly` has no such write itself, and
 //!   the file has no `@ts-ignore` or the like.
 //!
-//! Limits: `this.n` outside the constructor, receivers without a written type,
-//! destructuring targets (`[k.n] = a`), `delete`, interfaces, generic classes,
-//! a field that became a parameter property, barrel files, namespace and
-//! default imports and path aliases are not reported. Files the merge did not
-//! change are not seen.
+//! Limits: `this.n` anywhere in a constructor or directly in the initializer of
+//! a field, receivers without a written type, `for (k.n of a)`, `delete`,
+//! variables of a generic class, interfaces that are generic, extending,
+//! extended or written on one line, a field that became a parameter property,
+//! barrel files, namespace and default imports and path aliases are not
+//! reported. Files the merge did not change are not seen.
 //!
 //! The kind is [`FindingKind::MissingField`], the one for code out of step
 //! with a changed declaration: the merge acts on a `BrokenReference` as if the
@@ -243,6 +250,8 @@ struct Confirmed {
     exported: bool,
     /// A method of the class may be a type guard (`this is L`).
     guards: bool,
+    /// It is an interface.
+    interface: bool,
 }
 
 /// What one version of a file does with the property.
@@ -299,7 +308,7 @@ impl<'a> Target<'_, 'a> {
             if i != self.home && !confirmed.exported {
                 continue;
             }
-            if let Some(write) = self.added(i, x, y, confirmed.guards) {
+            if let Some(write) = self.added(i, x, y, confirmed) {
                 found.push(self.finding(i, side, write));
             }
         }
@@ -308,9 +317,7 @@ impl<'a> Target<'_, 'a> {
             !is_typescript(f)
                 || !mentions(f.src[x], class)
                 || !mentions(f.src[x], member)
-                || self
-                    .uses(i, x, confirmed.guards)
-                    .is_some_and(|u| u.bad.is_empty())
+                || self.uses(i, x, confirmed).is_some_and(|u| u.bad.is_empty())
         };
         (!found.is_empty() && self.files.iter().enumerate().all(clean)).then_some(found)
     }
@@ -338,7 +345,7 @@ impl<'a> Target<'_, 'a> {
         if !(0..4).all(|v| f.tree_ok(v)) {
             return None;
         }
-        let mut confirmed = None;
+        let mut confirmed: Option<Confirmed> = None;
         // The last one is the merged file.
         for v in [BASE, y, x, MERGED] {
             let tree = &*f.tree(v)?;
@@ -347,9 +354,14 @@ impl<'a> Target<'_, 'a> {
             if declared(node, src, self.member)? != (v == x || v == MERGED) {
                 return None;
             }
+            let interface = !is_class(node);
+            if confirmed.is_some_and(|c| c.interface != interface) {
+                return None;
+            }
             confirmed = Some(Confirmed {
                 exported,
                 guards: may_guard(node, src),
+                interface,
             });
         }
         confirmed
@@ -357,13 +369,13 @@ impl<'a> Target<'_, 'a> {
 
     /// A write that version `y` added to file `i` and the merge has. `None` if
     /// there is none or it is unknown.
-    fn added(&self, i: usize, x: usize, y: usize, guards: bool) -> Option<&'a str> {
-        let merged = self.uses(i, MERGED, guards).filter(|u| !u.bad.is_empty())?;
+    fn added(&self, i: usize, x: usize, y: usize, target: Confirmed) -> Option<&'a str> {
+        let merged = self.uses(i, MERGED, target).filter(|u| !u.bad.is_empty())?;
         // An annotation added to an old write doesn't make the write new.
-        if merged.all <= self.uses(i, x, guards)?.all {
+        if merged.all <= self.uses(i, x, target)?.all {
             return None;
         }
-        let (base, using) = (self.uses(i, BASE, guards)?, self.uses(i, y, guards)?);
+        let (base, using) = (self.uses(i, BASE, target)?, self.uses(i, y, target)?);
         if using.all <= base.all {
             return None;
         }
@@ -375,7 +387,7 @@ impl<'a> Target<'_, 'a> {
     }
 
     /// The writes in version `v` of file `i`; `None` if it can't be judged.
-    fn uses(&self, i: usize, v: usize, guards: bool) -> Option<Uses<'a>> {
+    fn uses(&self, i: usize, v: usize, target: Confirmed) -> Option<Uses<'a>> {
         let (class, member) = (self.class, self.member);
         let f = self.files.get(i)?;
         let src: &'a str = f.src[v];
@@ -402,12 +414,32 @@ impl<'a> Target<'_, 'a> {
         let mut all = 0;
         let mut known = true;
         let mut receivers: Vec<Receiver<'a>> = Vec::new();
+        // The writes through `this`, and the member that last narrowed it.
+        let mut own: Vec<&'a str> = Vec::new();
+        let mut narrowed = None;
         walk(tree, |node| match node.kind() {
             "member_expression" => {
                 all += usize::from(self.write_of(node, src).is_some());
             }
             "required_parameter" | "optional_parameter" | "variable_declarator" => {
                 receivers.extend(receiver(node, src, local));
+            }
+            "this" if i == self.home && !target.interface => {
+                // Most are neither, and need no look at what is around them.
+                let narrowing = narrows(node, src, target.guards);
+                let write = self.write_on(node, src);
+                if !narrowing && write.is_none() {
+                    return;
+                }
+                let member = this_member(node, src, class).map(|m| m.id());
+                if member.is_none() || member == narrowed {
+                    return;
+                }
+                if narrowing {
+                    narrowed = member;
+                } else {
+                    own.extend(write);
+                }
             }
             "identifier"
             | "type_identifier"
@@ -418,7 +450,7 @@ impl<'a> Target<'_, 'a> {
                 known = match import {
                     // Without an import any mention is of something unknown.
                     None if i != self.home => false,
-                    _ => is_class_use(node, import),
+                    _ => is_class_use(node, import) && !(target.interface && is_extended(node)),
                 };
             }
             _ => {}
@@ -426,11 +458,12 @@ impl<'a> Target<'_, 'a> {
         if !known {
             return None;
         }
-        let bad = if receivers.is_empty() || all == 0 {
+        let mut bad = if receivers.is_empty() || all == 0 {
             Vec::new()
         } else {
-            self.bad(tree, src, receivers, guards)
+            self.bad(tree, src, receivers, target.guards)
         };
+        bad.append(&mut own);
         Some(Uses { bad, all })
     }
 
@@ -485,11 +518,7 @@ impl<'a> Target<'_, 'a> {
                     r.known = r.known && is_read(node, src);
                     r.narrowed = r.narrowed || narrows(node, src, guards);
                     if innermost && !r.narrowed {
-                        let write = node
-                            .parent()
-                            .filter(|p| is_field(*p, "object", node))
-                            .and_then(|access| self.write_of(access, src));
-                        r.writes.extend(write.and_then(|w| src.get(w.byte_range())));
+                        r.writes.extend(self.write_on(node, src));
                     }
                 }
                 innermost = false;
@@ -502,8 +531,16 @@ impl<'a> Target<'_, 'a> {
             .collect()
     }
 
+    /// The text of the write to the property on `receiver`, if it is in one.
+    fn write_on(&self, receiver: Node, src: &'a str) -> Option<&'a str> {
+        let access = receiver
+            .parent()
+            .filter(|p| is_field(*p, "object", receiver))?;
+        src.get(self.write_of(access, src)?.byte_range())
+    }
+
     /// The assignment or update that writes the property, if `access` is the
-    /// `k.n` it writes to.
+    /// `k.n` it writes to, also as a target in a destructuring assignment.
     fn write_of<'t>(&self, access: Node<'t>, src: &str) -> Option<Node<'t>> {
         if access.kind() != "member_expression"
             || node_field(access, "property", src) != Some(self.member)
@@ -511,14 +548,25 @@ impl<'a> Target<'_, 'a> {
         {
             return None;
         }
-        let (target, parent) = outermost(access);
-        parent.filter(|p| match p.kind() {
-            "assignment_expression" | "augmented_assignment_expression" => {
-                is_field(*p, "left", target)
+        let (mut target, mut parent) = outermost(access);
+        loop {
+            let p = parent?;
+            // The field of a pattern that holds what is written to.
+            let field = match p.kind() {
+                "assignment_expression" | "augmented_assignment_expression" => {
+                    return is_field(p, "left", target).then_some(p);
+                }
+                "update_expression" => return is_field(p, "argument", target).then_some(p),
+                "array_pattern" | "object_pattern" | "rest_pattern" => None,
+                "pair_pattern" => Some("value"),
+                "assignment_pattern" | "object_assignment_pattern" => Some("left"),
+                _ => return None,
+            };
+            if field.is_some_and(|field| !is_field(p, field, target)) {
+                return None;
             }
-            "update_expression" => is_field(*p, "argument", target),
-            _ => false,
-        })
+            (target, parent) = (p, p.parent());
+        }
     }
 }
 
@@ -532,7 +580,8 @@ fn snippet(text: &str) -> String {
 }
 
 /// Whether `class` declares the property `name` as `readonly`. `None` unless
-/// it is declared exactly once, as a public instance property.
+/// it is declared exactly once, as a public instance property. `class` may be
+/// an interface.
 fn declared(class: Node, src: &str, name: &str) -> Option<bool> {
     let body = class.child_by_field_name("body")?;
     let mut c = body.walk();
@@ -557,17 +606,21 @@ fn declared(class: Node, src: &str, name: &str) -> Option<bool> {
         "static" | "abstract" | "accessor" | "decorator" => false,
         _ => true,
     });
-    let property_kind = matches!(
-        property.kind(),
-        "public_field_definition" | "required_parameter" | "optional_parameter"
-    );
+    let property_kind = match property.kind() {
+        "public_field_definition" | "required_parameter" | "optional_parameter" => is_class(class),
+        "property_signature" => is_interface(class),
+        _ => false,
+    };
     (plain && property_kind).then(|| has_child(property, "readonly"))
 }
 
 /// The parameters of the constructor of `class`, also of its overloads.
 fn constructor_parameters<'t>(class: Node<'t>, src: &str) -> Vec<Node<'t>> {
     let mut out = Vec::new();
-    let Some(body) = class.child_by_field_name("body") else {
+    let Some(body) = class
+        .child_by_field_name("body")
+        .filter(|_| is_class(class))
+    else {
         return out;
     };
     let mut c = body.walk();
@@ -641,9 +694,10 @@ fn called(node: Node) -> bool {
     parent.is_some_and(|p| p.kind() == "call_expression" && is_field(p, "function", node))
 }
 
-/// The class declaration `name` at the top level of a file, and whether it is
-/// exported by that name. `None` unless every mention of the name in the file
-/// is of that class.
+/// The class or interface declaration `name` at the top level of a file, and
+/// whether it is exported by that name. `None` unless every mention of the name
+/// in the file is of that declaration, and for an interface that is generic,
+/// extends another or is extended.
 fn top_level_class<'t>(tree: &'t Tree, src: &str, name: &str) -> Option<(Node<'t>, bool)> {
     let root = tree.root_node();
     let mut found = None;
@@ -655,8 +709,9 @@ fn top_level_class<'t>(tree: &'t Tree, src: &str, name: &str) -> Option<(Node<'t
         } else {
             (Some(statement), false)
         };
-        let class =
-            declaration.filter(|d| is_class(*d) && node_field(*d, "name", src) == Some(name));
+        let class = declaration.filter(|d| {
+            (is_class(*d) || is_interface(*d)) && node_field(*d, "name", src) == Some(name)
+        });
         if let Some(class) = class {
             if found.replace((class, exported)).is_some() {
                 return None;
@@ -664,6 +719,14 @@ fn top_level_class<'t>(tree: &'t Tree, src: &str, name: &str) -> Option<(Node<'t
         }
     }
     let found = found?;
+    // Only now, so that such an interface still counts as a second declaration.
+    let interface = is_interface(found.0);
+    if interface
+        && (found.0.child_by_field_name("type_parameters").is_some()
+            || has_child(found.0, "extends_type_clause"))
+    {
+        return None;
+    }
     let mut known = true;
     walk(tree, |node| {
         if known
@@ -676,7 +739,7 @@ fn top_level_class<'t>(tree: &'t Tree, src: &str, name: &str) -> Option<(Node<'t
             )
             && src.get(node.byte_range()) == Some(name)
         {
-            known = is_class_use(node, None);
+            known = is_class_use(node, None) && !(interface && is_extended(node));
         }
     });
     known.then_some(found)
@@ -687,6 +750,73 @@ fn is_class(node: Node) -> bool {
         node.kind(),
         "class_declaration" | "abstract_class_declaration"
     )
+}
+
+fn is_interface(node: Node) -> bool {
+    node.kind() == "interface_declaration"
+}
+
+/// Whether `node`, the name of an interface, is what another one extends.
+fn is_extended(node: Node) -> bool {
+    node.parent()
+        .is_some_and(|p| p.kind() == "extends_type_clause")
+}
+
+/// The member of the class `class` in which `node`, a `this`, is certainly an
+/// instance of it: a method but the constructor, or a field if an arrow
+/// function in its value holds `node`.
+fn this_member<'t>(node: Node<'t>, src: &str, class: &str) -> Option<Node<'t>> {
+    let mut from = node;
+    let mut arrow = false;
+    loop {
+        let at = from.parent()?;
+        let found = match at.kind() {
+            "arrow_function" => {
+                arrow = true;
+                false
+            }
+            "method_definition" => {
+                let name = node_field(at, "name", src)?.trim_matches(['\'', '"']);
+                // `a(this: L)` says itself what `this` is.
+                let parameters = node_field(at, "parameters", src)?;
+                if !is_field(at, "body", from)
+                    || name == "constructor"
+                    || mentions(parameters, "this")
+                {
+                    return None;
+                }
+                true
+            }
+            "public_field_definition" => {
+                if !arrow || !is_field(at, "value", from) {
+                    return None;
+                }
+                true
+            }
+            "function_declaration"
+            | "function_expression"
+            | "generator_function_declaration"
+            | "generator_function"
+            | "class_static_block"
+            | "class_body"
+            | "class"
+            | "class_declaration"
+            | "abstract_class_declaration"
+            | "module"
+            | "internal_module"
+            | "program" => return None,
+            _ => false,
+        };
+        if found {
+            // The parent of a method in an object literal is no class body.
+            let of = at.parent().filter(|b| b.kind() == "class_body")?.parent()?;
+            return (is_class(of)
+                && node_field(of, "name", src) == Some(class)
+                && !has_child(at, "static"))
+            .then_some(at);
+        }
+        from = at;
+    }
 }
 
 /// Whether `node`, spelled like the class, is the class: its import (the
@@ -700,12 +830,14 @@ fn is_class_use(node: Node, import: Option<usize>) -> bool {
     match node.kind() {
         "shorthand_property_identifier" => true,
         "type_identifier" => match parent.kind() {
-            "class_declaration" | "abstract_class_declaration" => {
+            "class_declaration" | "abstract_class_declaration" | "interface_declaration" => {
                 let around = match parent.parent() {
                     Some(e) if e.kind() == "export_statement" => e.parent(),
                     around => around,
                 };
-                import.is_none() && around.is_some_and(|p| p.kind() == "program")
+                import.is_none()
+                    && is_field(parent, "name", node)
+                    && around.is_some_and(|p| p.kind() == "program")
             }
             "type_alias_declaration" => is_field(parent, "value", node),
             "type_annotation"
@@ -982,6 +1114,54 @@ mod tests {
         let mut out = Vec::new();
         let peak = reparsed::peak_of(|| run(&files, &[], &mut out));
         (peak, out)
+    }
+
+    #[test]
+    fn no_tree_is_read_for_an_interface_or_this_without_a_new_readonly() {
+        const INTERFACE: &str = "export interface K {\n  n: number;\n}\n";
+        const WIDER: &str = "export interface K {\n  n: number | string;\n}\n";
+        const READONLY: &str = "export interface K {\n  readonly n: number;\n}\n";
+        const USER: &str =
+            "import { K } from './k';\n\nexport function f(k: K) {\n  [k.n] = [2];\n}\n";
+        for (after, want) in [(WIDER, 0), (READONLY, 1)] {
+            let (peak, found) = cost(&[
+                FileVersions {
+                    path: "k.ts",
+                    base: INTERFACE,
+                    ours: after,
+                    theirs: INTERFACE,
+                    merged: after,
+                },
+                FileVersions {
+                    path: "b.ts",
+                    base: "",
+                    ours: "",
+                    theirs: USER,
+                    merged: USER,
+                },
+            ]);
+            assert_eq!(found.len(), want, "{after}");
+            assert_eq!(peak, want * after.len().max(USER.len()), "{after}");
+        }
+        let class = |field: &str, write: &str| {
+            format!(
+                "export class K {{\n  {field};\n  a() {{\n    return 1;\n  }}\n\n  b() {{\n{write}  }}\n}}\n"
+            )
+        };
+        let write = "    this.n = 5;\n";
+        let (base, theirs) = (class("n = 0", ""), class("n = 0", write));
+        for (field, want) in [("n = 1", 0), ("readonly n = 0", 1)] {
+            let (ours, merged) = (class(field, ""), class(field, write));
+            let (peak, found) = cost(&[FileVersions {
+                path: "k.ts",
+                base: &base,
+                ours: &ours,
+                theirs: &theirs,
+                merged: &merged,
+            }]);
+            assert_eq!(found.len(), want, "{field}");
+            assert_eq!(peak, want * merged.len(), "{field}");
+        }
     }
 
     #[test]
