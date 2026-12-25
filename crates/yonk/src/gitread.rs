@@ -10,6 +10,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use anyhow::{bail, Context, Result};
+use yonk_core::checks::{is_in_dir, is_under_dir, submodule_hides};
 
 /// Run `git -C <repo> <args>` and return its stdout.
 pub fn git(repo: &Path, args: &[&str]) -> Result<String> {
@@ -78,6 +79,28 @@ pub fn diff_raw_with_submodules(
 ) -> Result<Vec<RawEntry>> {
     let all = ["--ignore-submodules=none"];
     parse(&raw_diff(repo, from, to, renames, &all)?, true)
+}
+
+/// [`diff_raw`] without renames, and the paths that are a submodule in either
+/// commit and differ: added, changed, removed, or a file in the other one. The
+/// last kind is in both lists.
+pub fn diff_raw_and_submodules(
+    repo: &Path,
+    from: &str,
+    to: &str,
+) -> Result<(Vec<RawEntry>, Vec<String>)> {
+    let all = ["--ignore-submodules=none"];
+    let out = raw_diff(repo, from, to, Renames::Off, &all)?;
+    // Without renames, each record is its data and one path.
+    let mut fields = out.split_terminator('\0');
+    let mut submodules = Vec::new();
+    while let (Some(meta), Some(path)) = (fields.next(), fields.next()) {
+        let mut modes = meta.trim_start_matches(':').split(' ').take(2);
+        if modes.any(|mode| mode == "160000") {
+            submodules.push(path.to_owned());
+        }
+    }
+    Ok((parse_raw(&out)?, submodules))
 }
 
 /// The output of `git diff --raw -z <options>` between two commits.
@@ -296,22 +319,42 @@ pub fn files_in(
     skip: &dyn Fn(&str) -> bool,
     ls: impl FnOnce(&[&str]) -> Option<String>,
 ) -> Option<Vec<String>> {
+    list(dir, rev, false, skip, ls)
+}
+
+/// The files at any depth below `dir`, by the rules of [`files_in`]. A
+/// submodule below `dir` makes them unknown too.
+pub fn files_under(
+    dir: &str,
+    rev: &str,
+    skip: &dyn Fn(&str) -> bool,
+    ls: impl FnOnce(&[&str]) -> Option<String>,
+) -> Option<Vec<String>> {
+    list(dir, rev, true, skip, ls)
+}
+
+/// [`files_in`], or [`files_under`] with `deep`.
+fn list(
+    dir: &str,
+    rev: &str,
+    deep: bool,
+    skip: &dyn Fn(&str) -> bool,
+    ls: impl FnOnce(&[&str]) -> Option<String>,
+) -> Option<Vec<String>> {
     // Git would normalize such a path, or reject it.
     if !dir.is_empty() && dir.split('/').any(|part| matches!(part, "" | "." | "..")) {
         return None;
     }
     // Without `--literal-pathspecs`, a leading `:` in `dir` is magic.
-    let mut args = vec![
-        "--literal-pathspecs",
-        "ls-tree",
-        "-z",
-        "--full-tree",
-        rev,
-        "--",
-    ];
+    let mut args = vec!["--literal-pathspecs", "ls-tree"];
+    if deep {
+        args.push("-r");
+    }
+    args.extend(["-z", "--full-tree", rev, "--"]);
     // The trailing slash lists what is in `dir`, not `dir` itself. The
     // directories above it are named to see a submodule among them: git lists
-    // nothing for a path in one, as for a missing directory.
+    // nothing for a path in one, as for a missing directory. With `-r`, it also
+    // lists all that is in them.
     let children = format!("{dir}/");
     if !dir.is_empty() {
         args.extend(dir.match_indices('/').map(|(end, _)| &dir[..end]));
@@ -322,15 +365,15 @@ pub fn files_in(
         // "<mode> <type> <id>\t<path>"
         let (meta, path) = entry.split_once('\t')?;
         let kind = meta.split(' ').nth(1)?;
-        let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
-        if kind == "commit"
-            && children
-                .strip_prefix(path)
-                .is_some_and(|rest| rest.starts_with('/'))
-        {
+        let wanted = if deep {
+            is_under_dir(path, dir)
+        } else {
+            is_in_dir(path, dir)
+        };
+        if kind == "commit" && submodule_hides(path, dir, deep) {
             return None;
         }
-        if kind == "blob" && parent == dir && !skip(path) {
+        if kind == "blob" && wanted && !skip(path) {
             files.push(path.to_owned());
         }
     }
@@ -353,6 +396,10 @@ impl yonk_core::checks::RepoFiles for TreeFiles<'_> {
 
     fn files_in(&self, dir: &str) -> Option<Vec<String>> {
         files_in(dir, self.rev, self.skip, |args| git(self.repo, args).ok())
+    }
+
+    fn files_under(&self, dir: &str) -> Option<Vec<String>> {
+        files_under(dir, self.rev, self.skip, |args| git(self.repo, args).ok())
     }
 
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {
@@ -510,14 +557,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// `tree`'s listing of `dir`, after checking that the bench's copy of
-    /// [`files_in`] gives the same one.
-    fn listed(tree: &TreeFiles<'_>, dir: &str) -> Option<Vec<String>> {
-        let files = yonk_core::checks::RepoFiles::files_in(tree, dir);
+    type Listed = Option<Vec<String>>;
+
+    /// `tree`'s sorted listings of `dir`, by [`files_in`] and [`files_under`],
+    /// after checking that the bench's copies give the same ones.
+    fn listed(tree: &TreeFiles<'_>, dir: &str) -> (Listed, Listed) {
+        use crate::bench::checked;
+        use yonk_core::checks::RepoFiles;
         let ls = |args: &[&str]| git(tree.repo, args).ok();
-        let bench = crate::bench::checked::files_in(dir, tree.rev, tree.skip, ls);
-        assert_eq!(bench, files, "the bench's copy, {dir:?}");
-        files
+        let sorted = |files: Listed, bench: Listed| {
+            assert_eq!(bench, files, "the bench's copy, {dir:?}");
+            files.map(|mut files| {
+                files.sort();
+                files
+            })
+        };
+        (
+            sorted(
+                tree.files_in(dir),
+                checked::files_in(dir, tree.rev, tree.skip, ls),
+            ),
+            sorted(
+                tree.files_under(dir),
+                checked::files_under(dir, tree.rev, tree.skip, ls),
+            ),
+        )
+    }
+
+    fn some(paths: &[&str]) -> Listed {
+        Some(paths.iter().map(|p| p.to_string()).collect())
     }
 
     #[test]
@@ -530,6 +598,8 @@ mod tests {
             "a/n m.go",
             "a/né.go",
             "a/b/y.go",
+            "a/b/skip.go",
+            "a/b/c/w.go",
             "ab/z.go",
             "sp ace/é.txt",
         ];
@@ -538,29 +608,30 @@ mod tests {
             let tree = TreeFiles {
                 repo: &dir,
                 rev,
-                skip: &|p| p == "a/skip.go" || p == "s.txt",
+                skip: &|p| p.ends_with("/skip.go") || p == "s.txt",
             };
-            let mut files = listed(&tree, path)?;
-            files.sort();
-            Some(files)
+            listed(&tree, path)
         };
-        for (path, want) in [
-            ("", &["r.txt"][..]),
-            ("a", &["a/n m.go", "a/né.go", "a/x.go"]),
-            ("a/b", &["a/b/y.go"]),
-            ("sp ace", &["sp ace/é.txt"]),
-            ("nope", &[]),
-            ("a/nope", &[]),
-            ("r.txt", &[]),
+        let in_a = ["a/n m.go", "a/né.go", "a/x.go"];
+        let under_a = ["a/b/c/w.go", "a/b/y.go", "a/n m.go", "a/né.go", "a/x.go"];
+        let all = [&under_a[..], &["ab/z.go", "r.txt", "sp ace/é.txt"]].concat();
+        for (path, files, below) in [
+            ("", &["r.txt"][..], &all[..]),
+            ("a", &in_a, &under_a),
+            ("a/b", &["a/b/y.go"], &["a/b/c/w.go", "a/b/y.go"]),
+            ("a/b/c", &["a/b/c/w.go"], &["a/b/c/w.go"]),
+            ("sp ace", &["sp ace/é.txt"], &["sp ace/é.txt"]),
+            ("nope", &[], &[]),
+            ("a/nope", &[], &[]),
+            ("r.txt", &[], &[]),
         ] {
-            let want = want.iter().map(|p| p.to_string()).collect();
-            assert_eq!(list("HEAD", path), Some(want), "{path:?}");
+            assert_eq!(list("HEAD", path), (some(files), some(below)), "{path:?}");
         }
         for path in ["a/", "../a", "a/./b", "/"] {
-            assert_eq!(list("HEAD", path), None, "{path:?}");
+            assert_eq!(list("HEAD", path), (None, None), "{path:?}");
         }
         for path in ["", "a"] {
-            assert_eq!(list("no-such-rev", path), None, "{path:?}");
+            assert_eq!(list("no-such-rev", path), (None, None), "{path:?}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -568,7 +639,7 @@ mod tests {
     /// A submodule's files are unknown, not absent, also for a directory in it.
     #[test]
     fn files_in_a_submodule_are_unknown() {
-        let dir = repo_with("in-sub", &[("a/x.go", "x\n")]);
+        let dir = repo_with("in-sub", &[("a/x.go", "x\n"), ("a/b/y.go", "y\n")]);
         let head = commit(&dir, "HEAD").unwrap();
         for path in ["sub", "a/sub"] {
             let info = format!("160000,{head},{path}");
@@ -580,28 +651,37 @@ mod tests {
             rev: rev.trim(),
             skip: &|_| false,
         };
-        assert_eq!(listed(&tree, ""), Some(vec![]));
-        assert_eq!(listed(&tree, "a"), Some(vec!["a/x.go".to_string()]));
-        assert_eq!(listed(&tree, "subs"), Some(vec![]));
+        assert_eq!(listed(&tree, ""), (some(&[]), None));
+        assert_eq!(listed(&tree, "a"), (some(&["a/x.go"]), None));
+        assert_eq!(listed(&tree, "subs"), (some(&[]), some(&[])));
+        // `a/sub` is beside this one.
+        let beside = some(&["a/b/y.go"]);
+        assert_eq!(listed(&tree, "a/b"), (beside.clone(), beside));
         for path in ["sub", "sub/x", "a/sub", "a/sub/x/y"] {
-            assert_eq!(listed(&tree, path), None, "{path}");
+            assert_eq!(listed(&tree, path), (None, None), "{path}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_listing_git_cannot_give_is_unknown() {
-        let list =
-            |out: Option<&str>| files_in("d", "HEAD", &|_| false, |_| out.map(str::to_owned));
-        assert_eq!(list(None), None);
-        assert_eq!(list(Some("")), Some(vec![]));
+        let list = |out: Option<&str>| {
+            let ls = |_: &[&str]| out.map(str::to_owned);
+            let skip = |_: &str| false;
+            (
+                files_in("d", "HEAD", &skip, ls),
+                files_under("d", "HEAD", &skip, ls),
+            )
+        };
+        assert_eq!(list(None), (None, None));
+        assert_eq!(list(Some("")), (some(&[]), some(&[])));
         let ok = "100644 blob 1\td/f\0";
-        assert_eq!(list(Some(ok)), Some(vec!["d/f".to_string()]));
-        assert_eq!(list(Some("160000 commit 1\td\0")), None);
+        assert_eq!(list(Some(ok)), (some(&["d/f"]), some(&["d/f"])));
+        assert_eq!(list(Some("160000 commit 1\td\0")), (None, None));
         let inside = format!("160000 commit 1\td/sub\0{ok}");
-        assert_eq!(list(Some(&inside)), Some(vec!["d/f".to_string()]));
+        assert_eq!(list(Some(&inside)), (some(&["d/f"]), None));
         for bad in ["d/g\0", "100644\td/g\0"] {
-            assert_eq!(list(Some(&format!("{ok}{bad}"))), None, "{bad:?}");
+            assert_eq!(list(Some(&format!("{ok}{bad}"))), (None, None), "{bad:?}");
         }
     }
 

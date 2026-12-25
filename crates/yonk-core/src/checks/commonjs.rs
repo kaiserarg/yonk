@@ -13,18 +13,28 @@
 //! - The path is relative and names one file of the merge.
 //! - No merged file assigns to a member of that name.
 //!
+//! `./a` names `a.js` before `a/index.js`, and `a/package.json` can name another
+//! main file. When a finding rests on an index file, the repository is asked
+//! once for the unchanged files that would win over it ([`Use::winners`]); if
+//! one does, or that can't be told, there is no finding (bead
+//! yonk-1lp83.65). When the definition is gone too, `broken_references` has
+//! reported the use already, and that finding goes only on proof that every
+//! mention of the name in the file is of an unchanged `a.js`
+//! ([`Candidate::all_from`]).
+//!
 //! Limits: `const a = require("./a"); a.h` and a dropped `exports.h = ..` line
-//! are not seen. Files outside the merge are not read: an unchanged `a.js`
-//! beside a changed `a/index.js`, or an `a/package.json` that names another
-//! main file, goes unnoticed.
+//! are not seen. [`super::check_merge`] has no repository to ask and still takes
+//! the path for the index file. A `package.json` that the merge changed is not
+//! judged reliably: the repository leaves it out, so it counts as missing.
 //!
 //! What was dropped is guessed from the texts first, so a merge without such a
 //! change walks no tree and parses nothing again.
 
 use super::keys_ecma::resolves_to;
+use super::moved_import_ecma::{before_index, read_standing};
 use super::{
     mentions, node_field, plain_string, unwrapped, uses_ts, walk, FileAnalysis, Finding,
-    FindingKind, MergeSide, BASE, MERGED,
+    FindingKind, MergeSide, RepoFiles, BASE, MERGED,
 };
 use crate::Language;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -43,7 +53,13 @@ const INHERITED: [&str; 8] = [
 ];
 
 /// Run this check over the analyzed files (see [`super::run`]).
-pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+pub(super) fn run(
+    files: &[FileAnalysis],
+    opaque: &[&str],
+    repo: Option<&dyn RepoFiles>,
+    out: &mut Vec<Finding>,
+) {
+    let mut found = Vec::new();
     for (home, f) in files.iter().enumerate() {
         for side in [MergeSide::Ours, MergeSide::Theirs] {
             let names = candidates(files, home, side, opaque);
@@ -51,10 +67,96 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
                 continue;
             }
             for name in dropped(f, side, names).unwrap_or_default() {
-                Target { files, home, name }.check(side, out);
+                let target = Target { files, home, name };
+                found.extend(target.check(side).unwrap_or_default());
             }
         }
     }
+    // The definition may be gone as well: `broken_references` said so.
+    let (reported, mut found): (Vec<_>, Vec<_>) =
+        found.into_iter().partition(|c| c.is_reported(out));
+    let Some(repo) = repo else {
+        report(&found, out);
+        return;
+    };
+    // Each with the one file that can refute what is reported.
+    let refutable: Vec<(Candidate, String)> = reported
+        .into_iter()
+        .filter(|c| out.iter().any(|o| c.is_deletion(o)))
+        .filter_map(|c| {
+            let beside = c.all_from()?;
+            Some((c, beside))
+        })
+        .collect();
+    let mut wanted: BTreeSet<String> = refutable.iter().map(|(_, path)| path.clone()).collect();
+    for c in &found {
+        for one in &c.uses {
+            wanted.extend(one.winners(c.user.path, c.home));
+            wanted.extend(one.manifest(c.user.path, c.home));
+        }
+    }
+    let standing = read_standing(files, repo, wanted);
+    for (candidate, beside) in refutable {
+        let text = standing.get(&beside).and_then(Option::as_deref);
+        if text.is_some_and(|t| mentions(t, candidate.name) && !may_forward(t)) {
+            out.retain(|o| !candidate.is_deletion(o));
+        }
+    }
+    for c in &mut found {
+        let (user, home) = (c.user.path, c.home);
+        c.uses.retain(|one| {
+            let other_main = one.manifest(user, home).is_some_and(|path| {
+                standing
+                    .get(&path)
+                    .is_some_and(|text| names_other_main(text.as_deref()))
+            });
+            let mut winners = one.winners(user, home).into_iter();
+            !other_main && !winners.any(|path| standing.contains_key(&path))
+        });
+    }
+    report(&found, out);
+}
+
+/// Add a finding for each candidate that still has a use.
+fn report(found: &[Candidate], out: &mut Vec<Finding>) {
+    for candidate in found {
+        // Again: two modules may have dropped the same name.
+        if !candidate.is_reported(out) {
+            out.extend(candidate.finding());
+        }
+    }
+}
+
+/// Whether a module with this text may pass on what another file of the
+/// repository exports.
+fn may_forward(text: &str) -> bool {
+    [
+        "./",
+        "'.'",
+        "\".\"",
+        "`.`",
+        "'..'",
+        "\"..\"",
+        "`..`",
+        "__dirname",
+        "__filename",
+    ]
+    .iter()
+    .any(|part| text.contains(part))
+}
+
+/// Whether a `package.json` with this text may name another main file than
+/// `index.js`. `None` is one that can't be read.
+fn names_other_main(text: Option<&str>) -> bool {
+    let manifest = text.and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok());
+    let Some(manifest) = manifest else {
+        return true;
+    };
+    let main = manifest.get("main").and_then(|main| main.as_str());
+    main.is_some_and(|main| {
+        let main = main.strip_prefix("./").unwrap_or(main);
+        !matches!(main, "" | "." | "index" | "index.js")
+    })
 }
 
 /// The names `side` may have dropped from the exports of `files[home]` while
@@ -236,6 +338,179 @@ struct Use<'a> {
     source: &'a str,
 }
 
+impl Use<'_> {
+    /// The files that win over the module `home` for this path, written in the
+    /// file at `user`.
+    fn winners(&self, user: Option<&str>, home: &str) -> Vec<String> {
+        let mut out = before_index(user, self.source, Some(home));
+        if !out.is_empty() {
+            // Node tries it before the directory.
+            out.extend(
+                home.strip_suffix("/index.js")
+                    .map(|dir| format!("{dir}.json")),
+            );
+        }
+        out
+    }
+
+    /// The `package.json` that decides which file of its directory this path
+    /// means; `None` when the path names the file `home` itself.
+    fn manifest(&self, user: Option<&str>, home: &str) -> Option<String> {
+        let directory = home.strip_suffix("index.js")?;
+        let whole = directory.is_empty() || directory.ends_with('/');
+        // With the slash it can only name a directory.
+        let source = format!("{}/", self.source);
+        (whole && resolves_to(user, &source, Some(home)) == Some(true))
+            .then(|| format!("{directory}package.json"))
+    }
+}
+
+/// A file with new uses of a name that the module `home` no longer exports.
+struct Candidate<'f, 'a> {
+    user: &'f FileAnalysis<'a>,
+    /// The side that dropped the name.
+    side: MergeSide,
+    name: &'a str,
+    home: &'a str,
+    /// The uses the dropping side has fewer of, in source order.
+    uses: Vec<Use<'a>>,
+}
+
+impl<'a> Candidate<'_, 'a> {
+    fn is_reported(&self, out: &[Finding]) -> bool {
+        out.iter().any(|o| self.is_same(o))
+    }
+
+    fn is_same(&self, o: &Finding) -> bool {
+        o.kind == FindingKind::BrokenReference
+            && o.path.as_deref() == self.user.path
+            && o.symbol == self.name
+            && o.side == Some(self.side)
+    }
+
+    /// Whether `o` says that the definition of the name is gone.
+    fn is_deletion(&self, o: &Finding) -> bool {
+        self.is_same(o)
+            && o.message
+                .strip_prefix('`')
+                .and_then(|rest| rest.strip_prefix(self.name))
+                .is_some_and(|rest| rest.starts_with("` was renamed or deleted by "))
+    }
+
+    /// The finding for the first use.
+    fn finding(&self) -> Option<Finding> {
+        let Use { member, source } = *self.uses.first()?;
+        let (name, home) = (self.name, self.home);
+        let added = if member {
+            format!("require(\"{source}\").{name}")
+        } else {
+            format!("const {{ {name} }} = require(\"{source}\")")
+        };
+        Some(Finding {
+            path: self.user.path.map(str::to_string),
+            kind: FindingKind::BrokenReference,
+            symbol: name.to_string(),
+            side: Some(self.side),
+            message: format!(
+                "{} dropped `{name}` from `module.exports` of `{home}`, but {} added `{added}`",
+                self.side.name(),
+                self.side.other().name(),
+            ),
+        })
+    }
+
+    /// The `a.js` beside the directory `a` of the module, if every mention of
+    /// the name in the merged file is of that file once it exists: taken from
+    /// a `require` of it, or a plain name that such a `require` binds at the
+    /// top level. `None` if some mention may be of anything else.
+    fn all_from(&self) -> Option<String> {
+        let src = self.user.src[MERGED];
+        let tree = &*self.user.tree(MERGED)?;
+        let beside = format!("{}.js", self.home.strip_suffix("/index.js")?);
+        // Whether `node` is a `require` that `beside` would win.
+        let wins = |node: Node| {
+            let call = unwrapped(node);
+            call.kind() == "call_expression"
+                && node_field(call, "function", src) == Some("require")
+                && required(call, src).is_some_and(|source| {
+                    before_index(self.user.path, source, Some(self.home)).contains(&beside)
+                })
+        };
+        // Whether `node` is a member of such a module.
+        let taken = |node: Node| {
+            let node = unwrapped(node);
+            node.kind() == "member_expression"
+                && node.child_by_field_name("object").is_some_and(wins)
+        };
+        // Whether `entry` is in the pattern of `const { .. } = require(..)`.
+        let unpacked = |entry: Node| {
+            let pattern = entry.parent().filter(|p| p.kind() == "object_pattern");
+            pattern
+                .and_then(|p| Some((p, p.parent()?)))
+                .is_some_and(|(pattern, declarator)| {
+                    declarator.kind() == "variable_declarator"
+                        && is_field(declarator, "name", pattern)
+                        && declarator.child_by_field_name("value").is_some_and(wins)
+                })
+        };
+        let top_level = |declarator: Node| {
+            declarator
+                .parent()
+                .and_then(|declaration| declaration.parent())
+                .is_some_and(|p| p.kind() == "program")
+        };
+        let (mut known, mut bound, mut plain) = (true, false, false);
+        walk(tree, |node| {
+            let named =
+                node.kind().contains("identifier") && src.get(node.byte_range()) == Some(self.name);
+            let Some(parent) = node.parent().filter(|_| named) else {
+                return;
+            };
+            match node.kind() {
+                "shorthand_property_identifier_pattern" => {
+                    let own = unpacked(node);
+                    known &= own;
+                    bound |= own && parent.parent().is_some_and(top_level);
+                }
+                "property_identifier" => {
+                    known &= match parent.kind() {
+                        "member_expression" => taken(parent),
+                        "pair_pattern" => is_field(parent, "key", node) && unpacked(parent),
+                        _ => false,
+                    };
+                }
+                // `import { h as g } from "./a/index"` takes it from there.
+                "identifier"
+                    if matches!(parent.kind(), "import_specifier" | "export_specifier") =>
+                {
+                    known = false;
+                }
+                "identifier" | "shorthand_property_identifier" => {
+                    plain = true;
+                    bound |= match parent.kind() {
+                        "variable_declarator" => {
+                            is_field(parent, "name", node)
+                                && parent.child_by_field_name("value").is_some_and(taken)
+                                && top_level(parent)
+                        }
+                        "pair_pattern" => {
+                            is_field(parent, "value", node)
+                                && unpacked(parent)
+                                && parent
+                                    .parent()
+                                    .and_then(|pattern| pattern.parent())
+                                    .is_some_and(top_level)
+                        }
+                        _ => false,
+                    };
+                }
+                _ => known = false,
+            }
+        });
+        (known && (bound || !plain)).then_some(beside)
+    }
+}
+
 /// The name `name` that `files[home]` no longer exports.
 struct Target<'f, 'a> {
     files: &'f [FileAnalysis<'a>],
@@ -243,10 +518,10 @@ struct Target<'f, 'a> {
     name: &'a str,
 }
 
-impl<'a> Target<'_, 'a> {
-    /// Report each file with a `require` of the name that the other side
-    /// added; `None` if that can't be told.
-    fn check(&self, side: MergeSide, out: &mut Vec<Finding>) -> Option<()> {
+impl<'f, 'a> Target<'f, 'a> {
+    /// Each file with a `require` of the name that the other side added; `None`
+    /// if that can't be told.
+    fn check(&self, side: MergeSide) -> Option<Vec<Candidate<'f, 'a>>> {
         let (x, y) = (side.version(), side.other().version());
         let home = self.files.get(self.home)?.path?;
         // Over all files, so that a use which only moved is not a new one.
@@ -271,47 +546,20 @@ impl<'a> Target<'_, 'a> {
             if using.len() <= base.len() {
                 continue;
             }
-            // The first use the dropping side has fewer of.
             let count = |uses: &[Use], one: &Use| uses.iter().filter(|u| *u == one).count();
-            let new = merged
-                .iter()
-                .find(|u| count(&merged, u) > count(&dropping, u));
-            found.extend(new.map(|u| (f.path, *u)));
+            let new = |u: &&Use| count(&merged, u) > count(&dropping, u);
+            found.push(Candidate {
+                user: f,
+                side,
+                name: self.name,
+                home,
+                uses: merged.iter().filter(new).copied().collect(),
+            });
         }
         if after <= before || found.is_empty() || self.assigned()? {
             return None;
         }
-        let name = self.name;
-        for (path, new) in found {
-            // The definition is gone as well: `broken_references` said so.
-            let reported = out.iter().any(|o| {
-                o.kind == FindingKind::BrokenReference
-                    && o.path.as_deref() == path
-                    && o.symbol == name
-                    && o.side == Some(side)
-            });
-            if reported {
-                continue;
-            }
-            let source = new.source;
-            let added = if new.member {
-                format!("require(\"{source}\").{name}")
-            } else {
-                format!("const {{ {name} }} = require(\"{source}\")")
-            };
-            out.push(Finding {
-                path: path.map(str::to_string),
-                kind: FindingKind::BrokenReference,
-                symbol: name.to_string(),
-                side: Some(side),
-                message: format!(
-                    "{} dropped `{name}` from `module.exports` of `{home}`, but {} added `{added}`",
-                    side.name(),
-                    side.other().name(),
-                ),
-            });
-        }
-        Some(())
+        Some(found)
     }
 
     /// Whether a merged file assigns to a member of this name, which may put
@@ -641,7 +889,7 @@ mod tests {
         let parses = || crate::parse::CACHED_PARSES.with(|n| n.get());
         let before = parses();
         let mut out = Vec::new();
-        run(&files, &[], &mut out);
+        run(&files, &[], None, &mut out);
         (out.len(), parses() - before)
     }
 

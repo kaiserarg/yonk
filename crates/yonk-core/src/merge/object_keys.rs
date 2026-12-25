@@ -36,6 +36,13 @@
 //! names, so literals keyed by `pkg.Name`, or by names in a `map[...]`, merge
 //! only when at most one side changes which keys there are ([`GoKey`]).
 //!
+//! A map in a function literal merges this way too, in one shape only
+//! (`returned`): the function is the sole argument of the call a `var` is set
+//! to, `return` of one value is all it does, and the type is written
+//! `map[...]`, as in `sync.OnceValue(func() map[string]T { return
+//! map[string]T{...} })`. There a key both sides added is always a conflict,
+//! even if the entries are alike.
+//!
 //! A key both sides added in different places merges clean by lines but is
 //! then there twice: [`clashes`] catches that for any Go literal, and it is
 //! kept once if both entries are alike. If they differ, only that entry
@@ -95,6 +102,8 @@ pub(super) struct Literal<'a> {
     /// What the keys of a Go literal are; `None` without entries and in
     /// other languages.
     go_key: Option<GoKey>,
+    /// A Go map returned from a function literal ([`returned`]).
+    closure: bool,
 }
 
 /// What a Go literal's keys are. One literal can't mix them.
@@ -253,6 +262,8 @@ fn literal_in<'a>(
     if !blank(tail.strip_prefix(',').unwrap_or(tail)) || !blank(head) {
         return None;
     }
+    let closure = go
+        && std::iter::successors(value.parent(), Node::parent).any(|n| n.kind() == "func_literal");
     Some(Literal {
         pre: unit.get(..open)?,
         head,
@@ -261,6 +272,7 @@ fn literal_in<'a>(
         post: unit.get(close..)?,
         tuple,
         go_key: go_class,
+        closure,
     })
 }
 
@@ -326,8 +338,9 @@ fn only(nodes: Vec<Node>) -> Option<Node> {
 }
 
 /// The braces of the composite literal a Go `var x = T{...}` or `&T{...}`
-/// assigns, and whether its type is written as a map. A `var (...)` group
-/// must hold one spec. `None` for several names and slice or array types.
+/// assigns, or of the map literal a function literal in a call returns
+/// ([`returned`]), and whether its type is written as a map. A `var (...)`
+/// group must hold one spec. `None` for several names and slice or array types.
 pub(super) fn go_value(root: Node) -> Option<(Node, bool)> {
     let decl = named_children(root)
         .into_iter()
@@ -345,6 +358,10 @@ pub(super) fn go_value(root: Node) -> Option<(Node, bool)> {
     let [mut value] = values.as_slice() else {
         return None;
     };
+    let closure = value.kind() == "call_expression";
+    if closure {
+        value = returned(value)?;
+    }
     if value.kind() == "unary_expression" && value.child_by_field_name("operator")?.kind() == "&" {
         value = value.child_by_field_name("operand")?;
     }
@@ -356,7 +373,26 @@ pub(super) fn go_value(root: Node) -> Option<(Node, bool)> {
         "struct_type" | "type_identifier" | "qualified_type" | "generic_type" => false,
         _ => return None,
     };
+    // A named type may be a struct, or a map declared elsewhere.
+    if closure && !map {
+        return None;
+    }
     Some((value.child_by_field_name("body")?, map))
+}
+
+fn of_kind<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
+    (node.kind() == kind).then_some(node)
+}
+
+/// The one value returned by the function literal that is the sole argument of
+/// `call`, if that `return` is the function's only statement.
+fn returned(call: Node) -> Option<Node> {
+    let func = only(named_children(call.child_by_field_name("arguments")?))?;
+    let block = of_kind(func, "func_literal")?.child_by_field_name("body")?;
+    let list = only(named_children(of_kind(block, "block")?))?;
+    let stmt = only(named_children(of_kind(list, "statement_list")?))?;
+    let values = only(named_children(of_kind(stmt, "return_statement")?))?;
+    only(named_children(of_kind(values, "expression_list")?))
 }
 
 /// The key of a Go keyed element and what it is, if it is plain: a literal
@@ -404,6 +440,9 @@ fn plain_int(text: &str) -> bool {
 /// merge holds such a key twice, and makes it a conflict on that entry.
 /// The padding gofmt puts after a key's colon is not a change.
 ///
+/// In a map returned from a function literal, a key both sides added is never
+/// provable, whatever `clash` says and even if the entries are alike.
+///
 /// Keys that may be equal under two names need more, as the order of their
 /// entries decides which one wins: at most one side may have changed the
 /// sequence of keys. The merge then has exactly that side's sequence and is
@@ -414,6 +453,9 @@ fn go_provable(b: &Literal, o: &Literal, t: &Literal, clash: bool) -> bool {
     let [bt, ot, tt] = [b, o, t].map(|l| -> HashMap<&str, &str> {
         l.items.iter().map(|i| (i.key.as_str(), i.text)).collect()
     });
+    if b.closure && ot.keys().any(|k| !bt.contains_key(k) && tt.contains_key(k)) {
+        return false;
+    }
     // Versions without entries have no class. The others must agree.
     let mut classes = [b, o, t].into_iter().filter_map(|l| l.go_key);
     let class = classes.next();

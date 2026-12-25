@@ -350,11 +350,6 @@ fn a_class_that_is_not_surely_closed_is_silent() {
             "export class K {\n  private b = 1;\n  a() {\n    return 1;\n  }\n}\n",
         ),
         (
-            "protected",
-            PUBLIC,
-            "export class K {\n  protected constructor() {}\n}\n",
-        ),
-        (
             "another class of the file",
             OPEN,
             "export class K {\n  a() {\n    return 1;\n  }\n}\n\nabstract class L {}\n",

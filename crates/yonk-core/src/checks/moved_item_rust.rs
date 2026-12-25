@@ -1,8 +1,9 @@
 //! A Rust `use` or path of an item the other side moved to another module: one
 //! side moves `struct P` from `a.rs` to `c.rs`, the other adds
-//! `use crate::a::P;` or calls `crate::a::P::new()`. The edits are in different
-//! files, so the merge is clean, and the result does not compile (`E0432`,
-//! unresolved import, or `E0433` and its like). It is reported as a
+//! `use crate::a::P;`, calls `crate::a::P::new()`, or uses `P` through
+//! `use crate::a::*`. The edits are in different files, so the merge is clean,
+//! and the result does not compile (`E0432`, unresolved import, or `E0433` and
+//! its like). It is reported as a
 //! [`FindingKind::BrokenReference`] ([`super::broken_references`] can't see
 //! it: the merge still defines the name).
 //!
@@ -15,9 +16,14 @@
 //!
 //! A use is a `use` whose path starts with `crate`, `self` or `super` and goes
 //! through the home to the item, or a path in code or a type that starts with
-//! `crate` and does (`crate::a::P::new()`, `Vec<crate::a::P>`). A file is
-//! reported once, when the other side has more of either form than base and the
-//! merge has one. The moving side must have none at all, of both forms:
+//! one of them and does (`crate::a::P::new()`, `Vec<super::a::P>`). A path in
+//! the arguments of a standard macro that takes plain values
+//! ([`VALUE_MACROS`]: `vec![crate::a::P::new()]`) is one in code. The third
+//! form is the bare name in a module with a glob import of the home
+//! (`use crate::a::*; .. P::new()`), as a type, the start of a path or a value.
+//!
+//! A file is reported once, when the other side has more of one form than base
+//! and the merge has one. The moving side must have none at all, of any form:
 //! otherwise it was broken before the merge, or misread here.
 //!
 //! # What is left out
@@ -35,6 +41,18 @@
 //! - for a path in code, also `#[cfg]` on the `mod b;` that declares its file,
 //!   and on or next to a match arm, a field or an argument around it;
 //! - a path in an attribute, in `pub(in ..)` or naming a macro;
+//! - a path in the arguments of any other macro, of one whose name a
+//!   `macro_rules!` of the merge or a `use` of the file binds, or next to an
+//!   attribute, a `mod` or a `macro_rules!` in the arguments;
+//! - a path in a `mod` inside a function;
+//! - a bare name that something else may bring: another glob or a macro call
+//!   among the items of its module, a glob inside a function, an item, `use`,
+//!   generic parameter or associated type of that name anywhere in the file, a
+//!   macro that mentions it, an attribute that may add items, the prelude, a
+//!   local, or (for a lowercase type) another crate;
+//! - a bare name that is a whole pattern, which binds a variable when the item
+//!   is gone, and with it every bare value of that name in the file;
+//! - a bare name in a file where the moving side also has the glob and the name;
 //! - the home is not shown by exactly one file of the merge, the same as in
 //!   base, or an import binds its path or the start of it;
 //! - any `#[path]` or `include!`, or a file with a syntax error (one that gives
@@ -42,20 +60,23 @@
 //! - an item of `lib.rs` or `main.rs`, which are roots of two crates, used in
 //!   another file, and one at the top of a file whose module is unknown.
 //!
-//! Known misses: a path in code that starts with `self`, `super` or a module's
-//! name (`super::a::P::new()`), one in a macro's arguments
-//! (`vec![crate::a::P::new()]`), one written `crate ::a` with a space, a
-//! `use a::P` that starts at a declared child module, `use crate::a::*`, raw
-//! identifiers, items in an inline module inside another one, and a whole
-//! module that was renamed or deleted.
+//! Known misses: a path that starts at a declared child module (`use a::P`,
+//! `a::P::new()`), one in the arguments of any other macro, one written
+//! `crate ::a` with a space, a name through a glob in any macro's arguments
+//! (`vec![P::new()]`), through a glob inside a function or through a glob of a
+//! glob (`use super::*` over `use crate::a::*`), a trait whose methods alone
+//! need the glob, raw identifiers, items in an inline module inside another
+//! one, and a whole module that was renamed or deleted.
 //!
 //! # Cost
 //!
 //! Nothing is parsed or walked until the names the analysis already lists show
 //! that one side took a name out of one place and added it in another, and a
-//! file the other side changed has the name and a `use` or `crate::`. Then: one
-//! walk of each merged file, and of the other versions of files with such a name.
+//! file the other side changed has the name and a `use`, `crate::`, `super::` or
+//! `self::`. Then: one walk of each merged file, and of the other versions of
+//! files with such a name.
 
+use super::imports::{RustName, Space};
 use super::paths_rust::{children, name, scope, segments, text, RustFile};
 use super::{mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED};
 use super::{OURS, THEIRS};
@@ -63,6 +84,43 @@ use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
 const VERSIONS: [usize; 4] = [BASE, OURS, THEIRS, MERGED];
+
+/// The standard macros whose arguments are plain values (the list of
+/// [`super::locals_rust`]).
+const VALUE_MACROS: &[&str] = &[
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "dbg",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "eprint",
+    "eprintln",
+    "format",
+    "format_args",
+    "panic",
+    "print",
+    "println",
+    "todo",
+    "unimplemented",
+    "unreachable",
+    "vec",
+    "write",
+    "writeln",
+];
+
+/// The types, traits, variants and functions of the standard prelude, in any
+/// edition. A name a glob no longer brings may mean one of them.
+#[rustfmt::skip]
+const PRELUDE: &[&str] = &[
+    "AsMut", "AsRef", "AsyncFn", "AsyncFnMut", "AsyncFnOnce", "Box", "Clone", "Copy", "Default",
+    "DoubleEndedIterator", "Drop", "Eq", "Err", "ExactSizeIterator", "Extend", "Fn", "FnMut",
+    "FnOnce", "From", "FromIterator", "Future", "Into", "IntoFuture", "IntoIterator", "Iterator",
+    "None", "Ok", "Option", "Ord", "PartialEq", "PartialOrd", "Result", "Send", "Sized", "Some",
+    "String", "Sync", "ToOwned", "ToString", "TryFrom", "TryInto", "Unpin", "Vec", "align_of",
+    "align_of_val", "drop", "size_of", "size_of_val",
+];
 
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
@@ -123,7 +181,9 @@ where
         gained.contains(n)
             && files().any(|f| {
                 f.src[y] != f.src[BASE]
-                    && (f.src[y].contains("use") || f.src[y].contains("crate::"))
+                    && ["use", "crate::", "super::", "self::"]
+                        .iter()
+                        .any(|start| f.src[y].contains(start))
                     && mentions(f.src[y], n)
                     && mentions(f.src[MERGED], n)
             })
@@ -313,6 +373,29 @@ struct Use<'a> {
     cfg: bool,
     /// In code or a type, not in a `use`.
     code: bool,
+    /// The macros whose arguments it is in.
+    macros: Vec<&'a str>,
+}
+
+/// A glob import among the items of a module.
+struct Glob<'a> {
+    /// The full path of its module.
+    at: Vec<&'a str>,
+    /// The full path of the module it imports, when that is clear.
+    path: Option<Vec<&'a str>>,
+    /// Under a `#[cfg]` other than `#[cfg(test)]`.
+    cfg: bool,
+}
+
+/// One of the moved names on its own or as the start of a path.
+struct Bare<'a> {
+    name: &'a str,
+    /// The full path of the module it is written in.
+    at: Vec<&'a str>,
+    /// A value, not a type or the start of a path.
+    value: bool,
+    /// Under a `#[cfg]` other than `#[cfg(test)]`.
+    cfg: bool,
 }
 
 /// What one version of a file holds. All paths start at the crate's root.
@@ -325,6 +408,20 @@ struct Facts<'a> {
     /// may hold any name.
     open: Vec<Vec<&'a str>>,
     uses: Vec<Use<'a>>,
+    globs: Vec<Glob<'a>>,
+    bare: Vec<Bare<'a>>,
+    /// A glob import inside a function.
+    local_glob: bool,
+    /// The moved names the file declares anywhere, or mentions in a macro that
+    /// may.
+    doubt: BTreeSet<&'a str>,
+    /// The moved names that are a whole pattern, which may bind a variable.
+    patterns: BTreeSet<&'a str>,
+    /// Every name a `use` binds, inside functions too.
+    imported: BTreeSet<&'a str>,
+    /// The names of the file's `macro_rules!`, and the moved names in them.
+    macros: BTreeSet<&'a str>,
+    in_macros: BTreeSet<&'a str>,
     /// How often each attribute that may add items is on an item of a module.
     attrs: BTreeMap<&'a str, usize>,
 }
@@ -346,6 +443,140 @@ fn item_kind(kind: &str) -> Option<&'static str> {
     .find(|k| *k == kind)
 }
 
+/// The `names` that `text` mentions, as slices of it.
+fn mentioned<'n, 'a: 'n>(
+    text: &'a str,
+    names: &'n BTreeSet<&str>,
+) -> impl Iterator<Item = &'a str> + 'n {
+    let found = names.iter().filter(move |n| mentions(text, n));
+    found.filter_map(move |n| text.get(text.find(n)?..)?.get(..n.len()))
+}
+
+/// The name of the macro `call` calls, if it is one of [`VALUE_MACROS`].
+fn value_macro<'a>(call: Node, src: &'a str) -> Option<&'a str> {
+    let path = segments(text(call.child_by_field_name("macro")?, src)?);
+    let name = match path.as_slice() {
+        [name] | ["std" | "core" | "alloc", name] => *name,
+        _ => return None,
+    };
+    VALUE_MACROS.contains(&name).then_some(name)
+}
+
+/// The arguments of the macro `call`.
+fn arguments(call: Node) -> Option<Node> {
+    children(call)
+        .into_iter()
+        .find(|n| n.kind() == "token_tree")
+}
+
+/// Whether the tokens in `args` have an attribute, a `mod` or a `macro_rules!`.
+fn has_items(args: Node, src: &str) -> bool {
+    let mut todo = vec![args];
+    while let Some(group) = todo.pop() {
+        for n in children(group) {
+            match n.kind() {
+                "#" | "mod" => return true,
+                "identifier" if text(n, src) == Some("macro_rules") => return true,
+                "token_tree" => todo.push(n),
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+/// A path in a macro's arguments, and the macros around it.
+type MacroPath<'a> = (Vec<&'a str>, Vec<&'a str>);
+
+/// The paths in the arguments `args` of the value macro `outer` that start with
+/// `crate`, `self` or `super`, without those in another kind of macro.
+fn macro_paths<'a>(args: Node, outer: &'a str, src: &'a str) -> Vec<MacroPath<'a>> {
+    let mut paths = Vec::new();
+    let mut todo = vec![(args, vec![outer])];
+    while let Some((group, macros)) = todo.pop() {
+        let tokens = children(group);
+        let kind = |i: Option<usize>| i.and_then(|i| tokens.get(i)).map_or("", |n| n.kind());
+        let mut i = 0;
+        while let Some(token) = tokens.get(i).copied() {
+            let before = |n: usize| i.checked_sub(n);
+            match token.kind() {
+                "token_tree" => {
+                    let mut macros = macros.clone();
+                    let called = before(2)
+                        .filter(|_| kind(before(1)) == "!")
+                        .filter(|&m| kind(Some(m)) == "identifier");
+                    // `!(..)` is a plain value.
+                    if let Some(name) = called {
+                        let name = tokens.get(name).and_then(|n| text(*n, src));
+                        let known = name.filter(|n| VALUE_MACROS.contains(n));
+                        let Some(name) = known.filter(|_| kind(before(3)) != "::") else {
+                            i += 1;
+                            continue;
+                        };
+                        macros.push(name);
+                    }
+                    todo.push((token, macros));
+                }
+                "crate" | "self" | "super"
+                    if !matches!(kind(before(1)), "::" | "$" | "." | "'") =>
+                {
+                    let mut path = vec![token.kind()];
+                    while kind(Some(i + 1)) == "::"
+                        && matches!(kind(Some(i + 2)), "identifier" | "super")
+                    {
+                        i += 2;
+                        let seg = tokens.get(i).and_then(|n| text(*n, src));
+                        path.extend(seg.into_iter().flat_map(segments));
+                    }
+                    if kind(Some(i + 1)) != "!" {
+                        paths.push((path, macros.clone()));
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    paths
+}
+
+/// Whether the identifier `node` is a value, by where it stands. In a pattern
+/// only the type of `P(..)` is: a plain `P` there may bind a variable.
+fn is_value(node: Node) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    let is = |field| parent.child_by_field_name(field) == Some(node);
+    match parent.kind() {
+        "arguments" | "array_expression" | "binary_expression" | "return_expression"
+        | "tuple_expression" | "unary_expression" => true,
+        "block" => children(parent).iter().rev().nth(1) == Some(&node),
+        "call_expression" | "generic_function" => is("function"),
+        "field_initializer" | "let_condition" | "let_declaration" | "reference_expression" => {
+            is("value")
+        }
+        "tuple_struct_pattern" => is("type"),
+        _ => false,
+    }
+}
+
+/// Whether the identifier `node` is a whole pattern.
+fn is_pattern(node: Node) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    let is = |field| parent.child_by_field_name(field) == Some(node);
+    match parent.kind() {
+        "captured_pattern" | "closure_parameters" | "field_pattern" | "mut_pattern"
+        | "or_pattern" | "ref_pattern" | "reference_pattern" | "slice_pattern"
+        | "tuple_pattern" => true,
+        "match_pattern" => !is("condition"),
+        "tuple_struct_pattern" => !is("type"),
+        "for_expression" | "let_condition" | "let_declaration" | "parameter" => is("pattern"),
+        _ => false,
+    }
+}
+
 impl<'a> Facts<'a> {
     fn new(
         f: &RustFile<'_, 'a>,
@@ -363,9 +594,9 @@ impl<'a> Facts<'a> {
         let mut skip = 0;
         walk(&*f.trees[v].get()?, |node| match node.kind() {
             "mod_item" => {
-                let (Some(name), Some((mut scope, false))) =
-                    (name(node, "name", src), scope(node, src))
-                else {
+                let name = name(node, "name", src);
+                facts.doubt.extend(name.filter(|n| names.contains(n)));
+                let (Some(name), Some((mut scope, false))) = (name, scope(node, src)) else {
                     return;
                 };
                 scope.push(name);
@@ -378,6 +609,7 @@ impl<'a> Facts<'a> {
             }
             "extern_crate_declaration" => {
                 let bound = name(node, "alias", src).or_else(|| name(node, "name", src));
+                facts.imported.extend(bound);
                 if let (Some(name), Some((mut scope, false))) = (bound, scope(node, src)) {
                     scope.push(name);
                     facts.bindings.push(Binding {
@@ -401,7 +633,7 @@ impl<'a> Facts<'a> {
                     return;
                 }
                 let segs = text(node, src).map(segments).unwrap_or_default();
-                if segs.first() != Some(&"crate") {
+                if !matches!(segs.first(), Some(&("crate" | "self" | "super"))) {
                     return;
                 }
                 let Some((scope, _)) = scope(node, src) else {
@@ -414,12 +646,84 @@ impl<'a> Facts<'a> {
                         path,
                         cfg: gated(node) || cfg_inside(node, src),
                         code: true,
+                        macros: Vec::new(),
                     });
                 }
             }
+            kind @ ("identifier" | "type_identifier" | "shorthand_field_identifier") => {
+                let Some(name) = text(node, src).filter(|n| names.contains(n)) else {
+                    return;
+                };
+                let Some(parent) = node.parent().filter(|_| node.start_byte() >= skip) else {
+                    return;
+                };
+                let is = |field| parent.child_by_field_name(field) == Some(node);
+                let value = if kind == "type_identifier" {
+                    if is("name") && parent.kind() != "struct_expression" {
+                        return;
+                    }
+                    false
+                } else if kind == "identifier"
+                    && is("path")
+                    && matches!(
+                        parent.kind(),
+                        "scoped_identifier" | "scoped_type_identifier"
+                    )
+                {
+                    false
+                } else if kind == "identifier" && is_value(node) {
+                    let local = RustName {
+                        src,
+                        name,
+                        pattern_macros: true,
+                    };
+                    if local.bound(node, Space::Value, |_, _| false) {
+                        return;
+                    }
+                    true
+                } else {
+                    // The scopes above find a lowercase local.
+                    if name.starts_with(char::is_uppercase)
+                        && (kind == "shorthand_field_identifier" || is_pattern(node))
+                    {
+                        facts.patterns.insert(name);
+                    }
+                    return;
+                };
+                if let Some((scope, _)) = scope(node, src) {
+                    facts.bare.push(Bare {
+                        name,
+                        at: full(&scope),
+                        value,
+                        cfg: gated(node) || cfg_inside(node, src),
+                    });
+                }
+            }
+            "type_parameter" | "const_parameter" | "associated_type" => {
+                let name = name(node, "name", src).filter(|n| names.contains(n));
+                facts.doubt.extend(name);
+            }
+            "macro_definition" => {
+                facts.macros.extend(name(node, "name", src));
+                let text = text(node, src).unwrap_or_default();
+                facts.in_macros.extend(mentioned(text, names));
+            }
             "visibility_modifier" => skip = skip.max(node.end_byte()),
             "macro_invocation" => {
+                // The tokens of the arguments hold no other call.
                 skip = skip.max(node.end_byte());
+                let mut moved = mentioned(text(node, src).unwrap_or_default(), names).peekable();
+                if moved.peek().is_some() {
+                    match (value_macro(node, src), arguments(node), scope(node, src)) {
+                        (Some(call), Some(args), Some((scope, _))) => {
+                            let at = full(&scope);
+                            let cfg = gated(node) || cfg_inside(node, src) || has_items(args, src);
+                            facts.add_macro(macro_paths(args, call, src), &at, cfg, place, names);
+                        }
+                        (Some(_), ..) => {}
+                        (None, ..) => facts.doubt.extend(moved),
+                    }
+                }
                 // `m!();` at the top of a file is an expression.
                 let item = node
                     .parent()
@@ -442,6 +746,7 @@ impl<'a> Facts<'a> {
                 let Some(name) = name(node, "name", src).filter(|n| names.contains(n)) else {
                     return;
                 };
+                facts.doubt.insert(name);
                 // An item of an `extern` block belongs to the module around it.
                 let item = node
                     .parent()
@@ -459,6 +764,31 @@ impl<'a> Facts<'a> {
             }
         });
         Some(facts)
+    }
+
+    /// Add the `paths` in the arguments of a macro called in module `at`.
+    fn add_macro(
+        &mut self,
+        paths: Vec<MacroPath<'a>>,
+        at: &[&'a str],
+        cfg: bool,
+        place: &Place<'a>,
+        names: &BTreeSet<&str>,
+    ) {
+        for (path, macros) in paths {
+            // One use for each node a path in code would have.
+            for (i, _) in path.iter().enumerate().filter(|(_, s)| names.contains(*s)) {
+                if let Some(path) = resolve(&path[..=i], at, place.unrooted) {
+                    self.uses.push(Use {
+                        at: at.to_vec(),
+                        path,
+                        cfg,
+                        code: true,
+                        macros: macros.clone(),
+                    });
+                }
+            }
+        }
     }
 
     /// Read the `use` item `item` of module `at`; `nested` in a function.
@@ -500,10 +830,18 @@ impl<'a> Facts<'a> {
                     continue;
                 }
                 "use_wildcard" => {
-                    if !nested {
+                    let path = joined(node.named_child(0));
+                    if nested {
+                        self.local_glob = true;
+                    } else {
                         self.open.push(at.clone());
+                        self.globs.push(Glob {
+                            at: at.clone(),
+                            path: resolve(&path, &at, unrooted),
+                            cfg,
+                        });
                     }
-                    joined(node.named_child(0))
+                    path
                 }
                 "identifier" | "scoped_identifier" | "self" | "use_as_clause" => {
                     let mut path = joined(match node.kind() {
@@ -514,6 +852,7 @@ impl<'a> Facts<'a> {
                         path.pop(); // `use a::{self}` binds `a`.
                     }
                     let bound = name(node, "alias", src).or(path.last().copied());
+                    self.imported.extend(bound);
                     if let (Some(bound), false) = (bound, nested) {
                         self.bindings.push(Binding {
                             path: [at.as_slice(), &[bound]].concat(),
@@ -533,6 +872,7 @@ impl<'a> Facts<'a> {
                     path,
                     cfg,
                     code: false,
+                    macros: Vec::new(),
                 });
             }
         }
@@ -569,6 +909,17 @@ fn resolve<'a>(path: &[&'a str], at: &[&'a str], unrooted: bool) -> Option<Vec<&
 /// A module by its crate and full path.
 type Module<'m, 'a> = (&'m str, &'m [&'a str]);
 
+/// An item that a side moved.
+struct Moved<'m, 'a> {
+    name: &'m str,
+    kind: &'static str,
+    /// The file and the module it was in.
+    file: usize,
+    home: Module<'m, 'a>,
+    /// A `use` left in the home binds the name, for the home and those below it.
+    bound: bool,
+}
+
 /// The Rust files of the merge and what each version of them holds.
 struct Merge<'m, 't, 'a> {
     files: &'m [RustFile<'t, 'a>],
@@ -595,6 +946,20 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
                 } else {
                     Facts::default()
                 });
+            }
+        }
+        // A macro of the merge or an import may hide the standard one.
+        let macros: BTreeSet<&str> = facts
+            .iter()
+            .flatten()
+            .flat_map(|f| f.macros.iter().copied())
+            .collect();
+        for f in facts.iter_mut().flatten() {
+            for u in &mut f.uses {
+                u.cfg |= u
+                    .macros
+                    .iter()
+                    .any(|m| macros.contains(m) || f.imported.contains(m));
             }
         }
         Some(Merge {
@@ -657,7 +1022,14 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
             if new.is_empty() || cfg || unread || self.unclear(x, file, home, name) {
                 continue;
             }
-            self.report_uses(side, file, home, name, out);
+            let moved = Moved {
+                name,
+                kind: item.kind,
+                file,
+                home,
+                bound: self.bound(x, home, name),
+            };
+            self.report_uses(side, &moved, out);
         }
     }
 
@@ -718,37 +1090,89 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
         holders != [file]
     }
 
-    /// Report each file to which the other side added a use of `name` in
-    /// module `home` of `file`, which `side` moved away.
-    fn report_uses(
-        &self,
-        side: MergeSide,
-        file: usize,
-        home: Module,
-        name: &str,
-        out: &mut Vec<Finding>,
-    ) {
+    /// How often `user` has the bare name of `moved`, in version `v` and in a
+    /// module with a glob import of its home. `sure`: only where nothing else
+    /// can bring the name.
+    fn through_glob(&self, v: usize, user: usize, moved: &Moved, sure: bool) -> usize {
+        let Some(facts) = self.facts[v].get(user) else {
+            return 0;
+        };
+        let name = moved.name;
+        if sure {
+            let in_macro = |(_, _, f): (usize, &Place, &Facts)| f.in_macros.contains(name);
+            let attrs = facts.attrs.keys().any(|a| {
+                let attr: String = a.split_whitespace().collect();
+                attr != "#[cfg(test)]"
+            });
+            if attrs
+                || facts.local_glob
+                || facts.doubt.contains(name)
+                || facts.imported.contains(name)
+                || PRELUDE.contains(&name)
+                || self.version(v).any(in_macro)
+            {
+                return 0;
+            }
+        }
+        let upper = name.starts_with(char::is_uppercase);
+        let fits = |b: &&Bare| {
+            let kind = match moved.kind {
+                "struct_item" => true,
+                "enum_item" | "union_item" | "type_item" | "trait_item" => !b.value,
+                _ => b.value,
+            };
+            let clear = !b.cfg
+                && (b.value || upper)
+                && !(b.value && facts.patterns.contains(name))
+                && facts.open.iter().filter(|m| **m == b.at).count() == 1;
+            let glob = |g: &Glob| {
+                g.at == b.at && g.path.as_deref() == Some(moved.home.1) && !(sure && g.cfg)
+            };
+            b.name == name && kind && (!sure || clear) && facts.globs.iter().any(glob)
+        };
+        let bare = facts.bare.iter().filter(fits);
+        bare.filter(|b| !(moved.bound && b.at.starts_with(moved.home.1)))
+            .count()
+    }
+
+    /// Whether `home` still binds `name` with a `use`, in version `x` or in the
+    /// merge.
+    fn bound(&self, x: usize, home: Module, name: &str) -> bool {
+        let (krate, path) = home;
+        let item = [path, &[name]].concat();
+        [x, MERGED].into_iter().any(|v| {
+            self.version(v)
+                .filter(|(_, place, _)| place.krate == krate)
+                .any(|(_, _, facts)| facts.bindings.iter().any(|b| b.path == item))
+        })
+    }
+
+    /// Report each file to which the other side added a use of `moved`, which
+    /// `side` moved away.
+    fn report_uses(&self, side: MergeSide, moved: &Moved, out: &mut Vec<Finding>) {
         let (x, y) = (side.version(), side.other().version());
+        let Moved {
+            name,
+            file,
+            home,
+            bound,
+            ..
+        } = *moved;
         let (krate, path) = home;
         let Some(place) = self.places.get(file) else {
             return;
         };
         let item = [path, &[name]].concat();
-        // A `use` left in the home, which the home and those below it see.
-        let bound = [x, MERGED].into_iter().any(|v| {
-            self.version(v)
-                .filter(|(_, place, _)| place.krate == krate)
-                .any(|(_, _, facts)| facts.bindings.iter().any(|b| b.path == item))
-        });
+        // `lib.rs` and `main.rs` are roots of two crates.
+        let reaches = |user: usize| {
+            let at = self.places.get(user).filter(|at| at.krate == krate);
+            at.is_some() && (user == file || !place.module.is_empty())
+        };
         // `code`: only the paths in code, or only those in a `use`.
         let uses = |v: usize, user: usize, code: Option<bool>, with_cfg: bool| {
-            let (Some(at), Some(facts)) = (self.places.get(user), self.facts[v].get(user)) else {
+            let Some(facts) = self.facts[v].get(user).filter(|_| reaches(user)) else {
                 return 0;
             };
-            // `lib.rs` and `main.rs` are roots of two crates.
-            if at.krate != krate || (user != file && place.module.is_empty()) {
-                return 0;
-            }
             facts
                 .uses
                 .iter()
@@ -758,7 +1182,13 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
                 .filter(|u| !(bound && u.at.starts_with(path)))
                 .count()
         };
-        if (0..self.files.len()).any(|user| uses(x, user, None, true) > 0) {
+        let bare = |v: usize, user: usize, sure: bool| {
+            let found = reaches(user).then(|| self.through_glob(v, user, moved, sure));
+            found.unwrap_or(0)
+        };
+        if (0..self.files.len())
+            .any(|user| uses(x, user, None, true) > 0 || bare(x, user, true) > 0)
+        {
             return; // Broken before the merge.
         }
         let home = match (place.unrooted, path) {
@@ -771,10 +1201,16 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
                 let n = |v: usize| uses(v, user, Some(code), false);
                 n(MERGED) > 0 && n(y) > n(BASE)
             };
-            let path = if added(false) {
+            let added = if added(false) {
                 format!("`use {home}::{name}`")
             } else if added(true) && !self.gated(user) {
                 format!("`{home}::{name}`")
+            } else if bare(MERGED, user, true) > 0
+                && bare(y, user, false) > bare(BASE, user, false)
+                && !(self.has_glob(x, user, path) && mentions(f.src[x], name))
+                && !self.gated(user)
+            {
+                format!("`{name}` through `use {home}::*`")
             } else {
                 continue;
             };
@@ -784,12 +1220,18 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
                 symbol: name.to_string(),
                 side: Some(side),
                 message: format!(
-                    "{} moved `{name}` out of `{home}`, but {} added {path}",
+                    "{} moved `{name}` out of `{home}`, but {} added {added}",
                     side.name(),
                     side.other().name(),
                 ),
             });
         }
+    }
+
+    /// Whether `file` has a glob import of module `home` in version `v`.
+    fn has_glob(&self, v: usize, file: usize, home: &[&str]) -> bool {
+        let globs = self.facts[v].get(file).into_iter().flat_map(|f| &f.globs);
+        globs.into_iter().any(|g| g.path.as_deref() == Some(home))
     }
 
     /// Whether the merge declares the module of `file`, or one around it, under
@@ -860,6 +1302,13 @@ mod tests {
             ("the name alone", LEFT, new, "pub struct P;\n"),
         ] {
             assert_eq!(check(left, new, user), (0, 0), "{what}");
+        }
+        for user in [
+            "pub fn z() {\n    super::a::q();\n}\n",
+            "pub fn z() {\n    vec![crate::a::q()];\n}\n",
+            "use crate::a::*;\n\npub fn z() {\n    q();\n}\n",
+        ] {
+            assert_eq!(check(LEFT, new, user), (0, 0), "{user}");
         }
         let (found, parses) = check(LEFT, new, path);
         assert_eq!(found, 1);
