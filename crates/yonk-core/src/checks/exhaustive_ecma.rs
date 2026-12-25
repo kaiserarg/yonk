@@ -46,8 +46,9 @@
 //! beside any other statement, such as a `break`;
 //! a function that is an arrow function or another `const`, a method, a default
 //! export, a `declare function`, exported by `export { f }` or through a barrel,
-//! or in a file outside the merge, such as one that neither side changed when
-//! only the changed files are checked; `s["kind"]`, `s?.kind`, `s.a.kind` and
+//! or in a file that neither side changed: `yonk check` passes only changed
+//! files, and this check has no reader for the others, so it can't see that the
+//! function takes a `never`; `s["kind"]`, `s?.kind`, `s.a.kind` and
 //! `never(s.kind)`; arms that are named, imported, generic or an intersection,
 //! or that have a method or an index signature; a property that is an enum
 //! member, a boolean or itself a union; subjects that are no parameter, such as
