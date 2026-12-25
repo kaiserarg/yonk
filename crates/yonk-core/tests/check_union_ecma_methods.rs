@@ -1,5 +1,9 @@
 //! A string one side removes from a TypeScript union that the other side starts
-//! to use with `satisfies` or as a method's argument (bead yonk-1lp83.133).
+//! to use with `satisfies` or as a method's argument (bead yonk-1lp83.133), also
+//! when the function or class is in a file neither side changed (bead
+//! yonk-1lp83.239).
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use yonk_core::checks::{
     check, check_merge, check_merge_in, FileVersions, Finding, FindingKind, MergeSide, RepoFiles,
 };
@@ -20,6 +24,16 @@ const PAD: &str = "\nfunction pad() {\n  one();\n  two();\n}\n\n";
 
 /// Git's clean merge of `files`, checked with the string removed by `side`.
 fn findings(name: &str, files: &[File], side: MergeSide) -> Vec<Finding> {
+    findings_in(name, files, side, None)
+}
+
+/// [`findings`], with `repo` for the files the merge did not change.
+fn findings_in(
+    name: &str,
+    files: &[File],
+    side: MergeSide,
+    repo: Option<&dyn RepoFiles>,
+) -> Vec<Finding> {
     let merged: Vec<(&str, [&str; 3], String)> = files
         .iter()
         .map(|(path, [base, remover, user])| {
@@ -42,7 +56,10 @@ fn findings(name: &str, files: &[File], side: MergeSide) -> Vec<Finding> {
             merged,
         })
         .collect();
-    check_merge(&versions)
+    match repo {
+        Some(repo) => check_merge_in(&versions, repo),
+        None => check_merge(&versions),
+    }
 }
 
 /// Every version parses: without this a silent case could pass by accident.
@@ -96,7 +113,7 @@ fn with_class(added: &str) -> String {
 }
 
 /// `ts-union-method-arg` gets `k.ts` as a file of the merge here. `yonk check`
-/// doesn't give it: see [`method_of_a_class_in_an_unchanged_file`].
+/// only has it in the repository: see [`method_of_a_class_in_an_unchanged_file`].
 #[test]
 fn bead_cases() {
     let m = "export type M = 'fast' | 'slow';\n";
@@ -134,12 +151,29 @@ fn bead_cases() {
     }
 }
 
-/// A repository with one file that the merge did not change.
-struct Unchanged(&'static str, &'static str);
+/// A repository with files that the merge did not change. It notes each path it
+/// is asked for.
+struct Unchanged<'a> {
+    files: Vec<(&'a str, &'a str)>,
+    asked: RefCell<Vec<String>>,
+}
 
-impl RepoFiles for Unchanged {
+impl<'a> Unchanged<'a> {
+    fn new(files: &[(&'a str, &'a str)]) -> Self {
+        Unchanged {
+            files: files.to_vec(),
+            asked: RefCell::default(),
+        }
+    }
+}
+
+impl RepoFiles for Unchanged<'_> {
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {
-        let text = |p: &String| (p == self.0).then(|| self.1.to_string());
+        self.asked.borrow_mut().extend_from_slice(paths);
+        let text = |p: &String| {
+            let file = self.files.iter().find(|(path, _)| path == p)?;
+            Some(file.1.to_string())
+        };
         paths.iter().map(text).collect()
     }
 }
@@ -147,14 +181,13 @@ impl RepoFiles for Unchanged {
 /// `ts-union-method-arg` as `yonk check` runs it: `k.ts`, which neither side
 /// changed, is only in the repository.
 #[test]
-#[ignore = "known miss: checks/mod.rs does not pass the repository to union_ecma"]
 fn method_of_a_class_in_an_unchanged_file() {
     let m = "export type M = 'fast' | 'slow';\n";
     let less = "export type M = 'fast';\n";
     let k = "import { M } from './a';\nexport class K {\n  run(m: M) {\n    return m;\n  }\n}\n";
     let base = "export const u = 0;\n";
     let user = "import { K } from './k';\nexport function g(k: K) {\n  return k.run('slow');\n}\n";
-    let repo = Unchanged("k.ts", k);
+    let repo = Unchanged::new(&[("k.ts", k)]);
     let file = |path, base, ours, theirs, merged| FileVersions {
         path,
         base,
@@ -189,6 +222,250 @@ fn method_of_a_class_in_an_unchanged_file() {
         };
         assert_eq!(check_merge_in(&files, &repo), [want]);
     }
+}
+
+/// An unchanged file with the class `K` and the function `run`.
+const LIB: &str = "import { Mode } from './m';\nexport class K {\n  run(m: Mode) {}\n}\n\
+                   export function run(m: Mode) {}\n";
+const CALL: &str = "import { K } from './k';\nconst g = (k: K) => k.run('slow');\n";
+const CALL_FUNCTION: &str = "import { run } from './k';\nrun('slow');\n";
+
+/// One finding for each of `added`, by path and use, in both side orders, with
+/// `unchanged` in the repository. No path is asked for twice.
+fn assert_found_in(name: &str, files: &[File], unchanged: &[(&str, &str)], added: &[(&str, &str)]) {
+    assert_parses(name, files);
+    for (side, label, other) in [
+        (MergeSide::Ours, "ours", "theirs"),
+        (MergeSide::Theirs, "theirs", "ours"),
+    ] {
+        let repo = Unchanged::new(unchanged);
+        let found = findings_in(name, files, side, Some(&repo));
+        let found: Vec<_> = found
+            .into_iter()
+            .map(|f| (f.path.unwrap_or_default(), f.kind, f.symbol, f.message))
+            .collect();
+        let want: Vec<_> = added
+            .iter()
+            .map(|(path, shown)| {
+                let message = format!(
+                    "{label} removed `\"slow\"` from `Mode`, but {other} added `{shown}`"
+                );
+                let kind = FindingKind::MissingField;
+                (path.to_string(), kind, "Mode".to_string(), message)
+            })
+            .collect();
+        assert_eq!(found, want, "{name}");
+        let asked = repo.asked.into_inner();
+        let once: BTreeSet<&String> = asked.iter().collect();
+        assert_eq!(once.len(), asked.len(), "{name}: {asked:?}");
+    }
+}
+
+/// No finding in both side orders. Returns the paths asked for.
+fn assert_silent_in(name: &str, files: &[File], unchanged: &[(&str, &str)]) -> Vec<String> {
+    let mut asked = Vec::new();
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        let repo = Unchanged::new(unchanged);
+        let mut found = findings_in(name, files, side, Some(&repo));
+        found.retain(|f| f.kind == FindingKind::MissingField);
+        assert_eq!(found, [], "{name}");
+        asked.extend(repo.asked.into_inner());
+    }
+    asked
+}
+
+#[test]
+fn reported_in_an_unchanged_file() {
+    let run = "k.run('slow')";
+    let alias = CALL.replace("{ K }", "{ K as X }").replace("k: K", "k: X");
+    let function_alias = "import { run as go } from './k';\ngo('slow');\n";
+    let script = CALL.replace("./k", "./k.js");
+    let index = CALL.replace("./k", "./k/index");
+    let index_lib = LIB.replace("./m", "../m");
+    let object = "import { Mode } from './m';\ninterface O { mode: Mode }\n\
+                  export function run(o: O) {}\n";
+    let object_call = "import { run } from './k';\nrun({ mode: 'slow' });\n";
+    #[rustfmt::skip]
+    let table = [
+        ("class", CALL, "k.ts", LIB, run),
+        ("function", CALL_FUNCTION, "k.ts", LIB, "run('slow')"),
+        ("class alias", &alias, "k.ts", LIB, run),
+        ("function alias", function_alias, "k.ts", LIB, "go('slow')"),
+        ("tsx", CALL, "k.tsx", LIB, run),
+        ("written as .js", &script, "k.ts", LIB, run),
+        ("directory", CALL, "k/index.ts", &index_lib, run),
+        ("index", &index, "k/index.ts", &index_lib, run),
+        ("object argument", object_call, "k.ts", object, "mode: 'slow'"),
+    ];
+    for (name, call, path, lib, shown) in table {
+        let files = [MODE, ("b.ts", ["", "", call])];
+        assert_found_in(name, &files, &[(path, lib)], &[("b.ts", shown)]);
+        // Without a repository, the file is unknown.
+        assert_silent(name, &files);
+    }
+    // The union in an index file that nothing stands before.
+    let files = [("m/index.ts", [M, M_LESS, M]), ("b.ts", ["", "", CALL])];
+    assert_found_in("union index", &files, &[("k.ts", LIB)], &[("b.ts", run)]);
+}
+
+#[test]
+fn reads_a_file_once() {
+    let both = "import { K, run } from './k';\nconst g = (k: K) => k.run('slow');\nrun('slow');\n";
+    let up = CALL.replace("./k", "../k");
+    let files = [
+        MODE,
+        ("b.ts", ["", "", both]),
+        ("c.ts", ["", "", CALL]),
+        ("d/e.ts", ["", "", &up]),
+    ];
+    let run = "k.run('slow')";
+    let added = [
+        ("b.ts", run),
+        ("b.ts", "run('slow')"),
+        ("c.ts", run),
+        ("d/e.ts", run),
+    ];
+    assert_found_in("three importers", &files, &[("k.ts", LIB)], &added);
+}
+
+#[test]
+fn reads_nothing_without_a_new_call() {
+    let more = M.replace(";", " | 'new';");
+    let edited = format!("{CALL}{PAD}");
+    let fast = CALL.replace("'slow'", "'fast'");
+    let kept = ("m.ts", [M; 3]);
+    let new = ("b.ts", ["", "", CALL]);
+    #[rustfmt::skip]
+    let table: [(&str, Vec<File>); 8] = [
+        ("no string lost", vec![kept, new]),
+        ("a string added", vec![("m.ts", [M, &more, M]), new]),
+        ("no use", vec![MODE, ("b.ts", ["", "", &fast])]),
+        ("an old use", vec![MODE, ("b.ts", [CALL, CALL, &edited])]),
+        ("a use on both sides", vec![MODE, ("b.ts", ["", CALL, CALL])]),
+        ("a use by the remover", vec![MODE, ("b.ts", ["", CALL, ""])]),
+        ("silenced", vec![MODE, ("b.ts", ["", "", "import { run } from './k';\n// @ts-ignore\nrun('slow');\n"])]),
+        ("no import", vec![MODE, ("b.ts", ["", "", "run('slow');\n"])]),
+    ];
+    for (name, files) in table {
+        assert_parses(name, &files);
+        let asked = assert_silent_in(name, &files, &[("k.ts", LIB)]);
+        assert_eq!(asked, [""; 0], "{name}");
+    }
+    // The class is in the merge.
+    let files = [MODE, ("k.ts", [LIB; 3]), new];
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        let repo = Unchanged::new(&[]);
+        let found = findings_in("in the merge", &files, side, Some(&repo));
+        assert_eq!(found.len(), 1);
+        assert_eq!(repo.asked.into_inner(), [""; 0]);
+    }
+}
+
+#[test]
+fn not_flagged_ambiguous_paths() {
+    let files = [MODE, ("b.ts", ["", "", CALL])];
+    for other in [
+        "k.tsx",
+        "k.d.ts",
+        "k.js",
+        "k.jsx",
+        "k.mjs",
+        "k/index.ts",
+        "k/index.js",
+        "k/index.d.ts",
+    ] {
+        assert_silent_in(other, &files, &[("k.ts", LIB), (other, "export {};\n")]);
+        // Also when the merge changed the other one.
+        let changed = (other, ["", "export {};\n", ""]);
+        assert_silent_in(other, &[files[0], files[1], changed], &[("k.ts", LIB)]);
+    }
+    // Another import names one of the two files, which makes that one known.
+    let index = CALL.replace("./k", "./k/index");
+    let lib = LIB.replace("./m", "../m");
+    let files = [MODE, ("b.ts", ["", "", CALL]), ("c.ts", ["", "", &index])];
+    let unchanged = [("k.ts", "export class K {}\n"), ("k/index.ts", &*lib)];
+    assert_found_in("both", &files, &unchanged, &[("c.ts", "k.run('slow')")]);
+}
+
+#[test]
+fn not_flagged_barrels_packages_and_aliases() {
+    let files = [MODE, ("b.ts", ["", "", CALL])];
+    for barrel in [
+        "export { K } from './lib';\n",
+        "export * from './lib';\n",
+        "import { K } from './lib';\nexport { K };\n",
+    ] {
+        assert_silent_in(barrel, &files, &[("k.ts", barrel), ("lib.ts", LIB)]);
+    }
+    for source in ["k", "@/k", "~/k", "#k", "src/k", "/k", "../k"] {
+        let call = CALL.replace("./k", source);
+        let files = [MODE, ("b.ts", ["", "", &call])];
+        let unchanged = [
+            ("k.ts", LIB),
+            ("src/k.ts", LIB),
+            ("node_modules/k/index.ts", LIB),
+        ];
+        let asked = assert_silent_in(source, &files, &unchanged);
+        assert_eq!(asked, [""; 0], "{source}");
+    }
+}
+
+#[test]
+fn not_flagged_unreadable_files() {
+    let files = [MODE, ("b.ts", ["", "", CALL])];
+    let broken = format!("{LIB}export function (\n");
+    let large = format!("{LIB}// {}\n", "x".repeat(1024 * 1024));
+    let not_exported = LIB.replace("export class", "class");
+    for (name, unchanged) in [
+        ("missing", vec![]),
+        ("empty", vec![("k.ts", "")]),
+        ("syntax error", vec![("k.ts", &*broken)]),
+        ("too large", vec![("k.ts", &*large)]),
+        ("JavaScript", vec![("k.js", "export class K { run(m) {} }\n")]),
+        ("not exported", vec![("k.ts", &*not_exported)]),
+    ] {
+        assert_silent_in(name, &files, &unchanged);
+    }
+    /// Fewer texts than paths: which is which can't be told.
+    struct Short;
+    impl RepoFiles for Short {
+        fn read(&self, _: &[String]) -> Vec<Option<String>> {
+            vec![Some(LIB.to_string())]
+        }
+    }
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        assert_eq!(findings_in("short", &files, side, Some(&Short)), []);
+    }
+}
+
+/// The repository may still have the old text of a file that the merge changed.
+#[test]
+fn not_flagged_stale_files() {
+    let broken = format!("{LIB}export function (\n");
+    let large = format!("{LIB}// {}\n", "x".repeat(1024 * 1024));
+    for (name, text) in [("deleted", ""), ("broken", &*broken), ("too large", &large)] {
+        let files = [MODE, ("b.ts", ["", "", CALL]), ("k.ts", [LIB, LIB, text])];
+        assert_silent_in(name, &files, &[("k.ts", LIB)]);
+    }
+}
+
+/// The class's own import may name another file than the one with the union.
+#[test]
+fn not_flagged_shadowed_unions() {
+    let files = [("m/index.ts", [M, M_LESS, M]), ("b.ts", ["", "", CALL])];
+    for other in ["m.ts", "m.tsx", "m.d.ts", "m.js"] {
+        let own = "export type Mode = string;\n";
+        assert_silent_in(other, &files, &[("k.ts", LIB), (other, own)]);
+        // One that the merge changed.
+        let changed = (other, ["", "export {};\n", ""]);
+        assert_silent_in(other, &[files[0], files[1], changed], &[("k.ts", LIB)]);
+    }
+    // An interface that only a further unchanged file declares is unknown.
+    let object = "import { O } from './o';\nexport function run(o: O) {}\n";
+    let interface = "import { Mode } from './m';\nexport interface O { mode: Mode }\n";
+    let call = "import { run } from './k';\nrun({ mode: 'slow' });\n";
+    let files = [MODE, ("b.ts", ["", "", call])];
+    assert_silent_in("far", &files, &[("k.ts", object), ("o.ts", interface)]);
 }
 
 #[test]
