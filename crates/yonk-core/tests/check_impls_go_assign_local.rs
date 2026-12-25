@@ -2,7 +2,9 @@
 //! with `x = C{}`, where the function declares `var x I` (bead yonk-1lp83.285).
 //! All in one package; `check_impls_go_uses.rs` has the other uses.
 use std::path::Path;
-use yonk_core::checks::{check_merge, FileVersions, Finding, FindingKind, MergeSide};
+use yonk_core::checks::{
+    check_merge, check_merge_in, FileVersions, Finding, FindingKind, MergeSide, RepoFiles,
+};
 use yonk_core::line::{merge_lines, Labels};
 use yonk_core::{parse::parse_entities, Language};
 
@@ -81,6 +83,16 @@ const SIDES: [MergeSide; 2] = [MergeSide::Ours, MergeSide::Theirs];
 
 /// Every finding, of any kind, when `side` adds the method.
 fn findings(name: &str, files: &[File], side: MergeSide) -> Vec<Finding> {
+    findings_in(name, files, side, None)
+}
+
+/// [`findings`], with the files that the merge left alone.
+fn findings_in(
+    name: &str,
+    files: &[File],
+    side: MergeSide,
+    repo: Option<&dyn RepoFiles>,
+) -> Vec<Finding> {
     let merged = merged_all(name, files);
     let versions: Vec<FileVersions> = files
         .iter()
@@ -99,7 +111,10 @@ fn findings(name: &str, files: &[File], side: MergeSide) -> Vec<Finding> {
             }
         })
         .collect();
-    check_merge(&versions)
+    match repo {
+        Some(repo) => check_merge_in(&versions, repo),
+        None => check_merge(&versions),
+    }
 }
 
 /// The finding on `C` in `path`, with `{grower}` and `{author}` in `message`
@@ -135,7 +150,6 @@ fn not_found(cases: Vec<(&str, Vec<File>)>) {
     }
 }
 
-
 /// `I` gains `Stop` while the other side adds `added` to `u.go`.
 fn with(added: &str) -> Vec<File> {
     vec![grows("i.go", IFACE), typed("u.go", USER, added)]
@@ -145,7 +159,6 @@ fn with(added: &str) -> Vec<File> {
 fn using(uses: &str) -> Vec<File> {
     with(&format!("{TYPE}{uses}"))
 }
-
 
 const LACKS: &str = "`I` gained method `Stop` in {grower}, but `C` from {author} is used as it \
                      (line {line}) and lacks it";
@@ -166,17 +179,41 @@ fn an_assignment_to_a_local_variable_is_reported() {
     let cases = vec![
         ("literal", using(ASSIGN), 11),
         ("pointer", body("\tvar x I\n\tx = &C{}\n\t_ = x\n"), 11),
-        ("nil pointer", body("\tvar x I\n\tx = (*C)(nil)\n\t_ = x\n"), 11),
+        (
+            "nil pointer",
+            body("\tvar x I\n\tx = (*C)(nil)\n\t_ = x\n"),
+            11,
+        ),
         (
             "pointer receiver",
             with(&format!("{on_pointer}{}", ASSIGN.replace("C{}", "&C{}"))),
             11,
         ),
-        ("one of two names", body("\tvar x, y I\n\ty = C{}\n\t_, _ = x, y\n"), 11),
-        ("in a group", body("\tvar (\n\t\tn int\n\t\tx I\n\t)\n\tx = C{}\n\t_, _ = n, x\n"), 14),
-        ("declared with a value", body("\tvar x I = nil\n\tx = C{}\n\t_ = x\n"), 11),
-        ("in a nested block", body("\tvar x I\n\tif true {\n\t\tx = C{}\n\t}\n\t_ = x\n"), 12),
-        ("in a closure", body("\tvar x I\n\tfunc() {\n\t\tx = C{}\n\t}()\n\t_ = x\n"), 12),
+        (
+            "one of two names",
+            body("\tvar x, y I\n\ty = C{}\n\t_, _ = x, y\n"),
+            11,
+        ),
+        (
+            "in a group",
+            body("\tvar (\n\t\tn int\n\t\tx I\n\t)\n\tx = C{}\n\t_, _ = n, x\n"),
+            14,
+        ),
+        (
+            "declared with a value",
+            body("\tvar x I = nil\n\tx = C{}\n\t_ = x\n"),
+            11,
+        ),
+        (
+            "in a nested block",
+            body("\tvar x I\n\tif true {\n\t\tx = C{}\n\t}\n\t_ = x\n"),
+            12,
+        ),
+        (
+            "in a closure",
+            body("\tvar x I\n\tfunc() {\n\t\tx = C{}\n\t}()\n\t_ = x\n"),
+            12,
+        ),
         (
             "all in a case",
             body("\tswitch {\n\tcase true:\n\t\tvar x I\n\t\tx = C{}\n\t\t_ = x\n\t}\n"),
@@ -208,7 +245,11 @@ fn an_assignment_to_a_local_variable_is_reported() {
 fn a_changed_signature_is_reported() {
     let files = vec![
         edited("i.go", IFACE, ("Run()", "Run(n int)"), ""),
-        typed("u.go", USER, &format!("{TYPE}{}", ASSIGN.replace("\tx.Run()\n", "\t_ = x\n"))),
+        typed(
+            "u.go",
+            USER,
+            &format!("{TYPE}{}", ASSIGN.replace("\tx.Run()\n", "\t_ = x\n")),
+        ),
     ];
     let message = "`I` changed the signature of `Run` in {grower}, but `C` from {author} is used \
                    as it (line 11) and has the old one";
@@ -217,25 +258,61 @@ fn a_changed_signature_is_reported() {
 
 // ------------------------------------------------------------ Not reported
 
-/// The bead's own case: base has `C`, so a file that the merge left alone may
-/// define `C.B`. The check is not given the repository to look (see the module
-/// docs), so this break is still missed.
-#[test]
-fn a_type_of_base_is_not_reported() {
+/// The bead's own case, where base has `C`.
+fn go_impl_closure() -> Vec<File> {
     let base = "package b\n\ntype C struct{}\n\nfunc (C) A() {}\n\nfunc Z() int { return 0 }\n";
     let iface = "package b\n\ntype I interface {\n\tA()\n}\n";
     let mut user = typed("b/b.go", base, "");
     let new = "func Z() int {\n\tvar x I\n\tx = C{}\n\tx.A()\n\treturn 0\n}\n";
     user.typed = base.replace("func Z() int { return 0 }\n", new);
     assert_ne!(user.typed, base);
-    not_found(vec![(
-        "go-impl-closure",
-        vec![
-            typed("go.mod", "module m\n\ngo 1.22\n", ""),
-            edited("b/h.go", iface, ("\tA()\n", "\tA()\n\tB()\n"), ""),
-            user,
-        ],
-    )]);
+    vec![
+        typed("go.mod", "module m\n\ngo 1.22\n", ""),
+        edited("b/h.go", iface, ("\tA()\n", "\tA()\n\tB()\n"), ""),
+        user,
+    ]
+}
+
+/// The unchanged files of the repository.
+struct Repo(Vec<(&'static str, &'static str)>);
+
+impl RepoFiles for Repo {
+    fn files_in(&self, dir: &str) -> Option<Vec<String>> {
+        let within = |p: &str| p.rsplit_once('/').map_or("", |(d, _)| d) == dir;
+        let paths = self.0.iter().map(|(p, _)| p.to_string());
+        Some(paths.filter(|p| within(p)).collect())
+    }
+
+    fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+        let text = |p: &String| Some(self.0.iter().find(|(q, _)| q == p)?.1.to_string());
+        paths.iter().map(text).collect()
+    }
+}
+
+/// The check itself reports this (see the unit tests of `impls_go.rs`), but
+/// `checks/mod.rs` does not give it the repository yet.
+#[test]
+#[ignore = "yonk-1lp83.285: checks/mod.rs must call impls_go::run_in with context.repo"]
+fn a_type_of_base_is_reported_with_a_repository() {
+    let message = "`I` gained method `B` in {grower}, but {author} assigns `C` to a variable of \
+                   it (line 9) and `C` lacks it";
+    let main = "package main\n\nimport \"m/b\"\n\nfunc main() { b.Z() }\n";
+    let method = "package b\n\nfunc (C) B() {}\n";
+    for side in SIDES {
+        let found = |unchanged| {
+            let repo = Repo(unchanged);
+            findings_in("go-impl-closure", &go_impl_closure(), side, Some(&repo))
+        };
+        let want = finding("b/b.go", message, side);
+        assert_eq!(found(vec![("main.go", main)]), [want]);
+        assert_eq!(found(vec![("main.go", main), ("b/x.go", method)]), []);
+    }
+}
+
+/// Without a repository, a file that the merge left alone may define `C.B`.
+#[test]
+fn a_type_of_base_is_not_reported_without_a_repository() {
+    not_found(vec![("go-impl-closure", go_impl_closure())]);
 }
 
 #[test]
@@ -323,9 +400,14 @@ fn a_type_with_an_unclear_method_set_is_not_reported() {
     not_found(vec![
         (
             "embedded type",
-            with(&format!("{embeds}\ntype D struct{{}}\n\nfunc (D) Stop() {{}}\n{ASSIGN}")),
+            with(&format!(
+                "{embeds}\ntype D struct{{}}\n\nfunc (D) Stop() {{}}\n{ASSIGN}"
+            )),
         ),
-        ("embedded type of another file", with(&format!("{embeds}{ASSIGN}"))),
+        (
+            "embedded type of another file",
+            with(&format!("{embeds}{ASSIGN}")),
+        ),
         ("type in a file for Linux", constrained("c_linux.go")),
         ("build constraint on the interface", tagged(0)),
         ("build constraint on the type", tagged(1)),
@@ -382,15 +464,24 @@ fn a_problem_the_merge_did_not_cause_is_not_reported() {
     not_found(vec![
         ("one side does both", one_side),
         ("base has the assignment", in_base),
-        ("never implemented it", with(&format!("{lacks_run}{ASSIGN}"))),
-        ("value of a pointer receiver", with(&format!("{on_pointer}{ASSIGN}"))),
+        (
+            "never implemented it",
+            with(&format!("{lacks_run}{ASSIGN}")),
+        ),
+        (
+            "value of a pointer receiver",
+            with(&format!("{on_pointer}{ASSIGN}")),
+        ),
         (
             "the type has the new method",
             with(&format!("{TYPE}\nfunc (C) Stop() {{}}\n{ASSIGN}")),
         ),
         (
             "the interface does not change",
-            vec![typed("i.go", IFACE, ""), typed("u.go", USER, &format!("{TYPE}{ASSIGN}"))],
+            vec![
+                typed("i.go", IFACE, ""),
+                typed("u.go", USER, &format!("{TYPE}{ASSIGN}")),
+            ],
         ),
     ]);
 }
