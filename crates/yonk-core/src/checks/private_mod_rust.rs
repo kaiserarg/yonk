@@ -22,6 +22,9 @@
 //! (`println!("{}", crate::a::convert::f())`) counts like one in other code.
 //! It is left out when a file of the merge defines a macro of that name, when
 //! the user's file imports one, or when the arguments declare items.
+//! A macro that replaces a standard one through a glob import (`use other::*`)
+//! or `#[macro_use] extern crate other` is not noticed: its arguments are taken
+//! for plain values.
 //!
 //! # What is left out
 //!
@@ -39,7 +42,8 @@
 //! - a path in the arguments of any other macro, also of one inside a standard
 //!   macro's, or in `#[derive(..)]`;
 //! - one from another crate, such as a file in `tests/`: the library's name is
-//!   in `Cargo.toml`, which this check does not get;
+//!   in `Cargo.toml`, which [`run`] is not given (it would need the
+//!   repository's files, `Context::repo`);
 //! - one that starts with a name imported inside a function or by a glob, or
 //!   whose import itself starts with an imported name;
 //! - one that reaches an imported name through `self::` or `super::`.
