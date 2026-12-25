@@ -10,9 +10,18 @@
 //! Uses are read from `Dockerfile` at the repository root (its build context
 //! is taken to be the root) and from the files directly in
 //! `.github/workflows/`: `uses: ./path`, and a `run:` that is only
-//! `bash path`, `sh path` or `./path`. Line scanners read both; a use they
-//! can't read with certainty is [doubtful](Use::certain). A doubtful use is
-//! never reported, but still shows that a version already had the use.
+//! `bash path`, `sh path` or `./path`, or `python path`, `python3 path` or
+//! `node path` with or without plain arguments after it. Line scanners read
+//! both; a use they can't read with certainty is [doubtful](Use::certain). A
+//! doubtful use is never reported, but still shows that a version already had
+//! the use.
+//!
+//! Still missed in a `run:`: an option before the path (`python -u path`),
+//! `bash`, `sh` and `./path` with arguments, `node` with a path that doesn't
+//! end in `.js`, `.mjs` or `.cjs` (Node may add the extension), other
+//! programs (`python3.12`, `ruby`), a block of more than one line, and a
+//! JavaScript file when the merge changed a TypeScript or JSX file of the
+//! same name, as a build may create it.
 //!
 //! An empty text stands for a missing file here, so a file that was emptied,
 //! not deleted, looks deleted. Our own version is looked up in the
@@ -29,6 +38,11 @@ use std::collections::{HashMap, HashSet};
 
 /// The names of an action's metadata file.
 const ACTION_FILES: [&str; 2] = ["action.yml", "action.yaml"];
+
+/// The extensions of the files `node` runs, and of those a build may compile
+/// to one.
+const NODE_EXTENSIONS: [&str; 3] = ["js", "mjs", "cjs"];
+const COMPILED_EXTENSIONS: [&str; 5] = ["ts", "tsx", "mts", "cts", "jsx"];
 
 /// What a use names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -120,6 +134,9 @@ fn check_file(
             }
         });
         if new.is_none() && is_ignored(files, lost.path, side) {
+            continue;
+        }
+        if is_workflow(f.path) && may_be_compiled(files, u.path) {
             continue;
         }
         // The strict readers cost more, so they run only for a file with
@@ -236,6 +253,26 @@ fn is_ignored(files: &[FileVersions], path: &str, side: MergeSide) -> bool {
             .strip_suffix(".gitignore")
             .is_some_and(|dir| (dir.is_empty() || dir.ends_with('/')) && path.starts_with(dir))
             && versions(f)[side.version()] != f.base
+    })
+}
+
+/// The file name of `path` without its extension, and the extension.
+fn stem_and_extension(path: &str) -> Option<(&str, &str)> {
+    let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
+    name.rsplit_once('.')
+}
+
+/// Whether `path` is a JavaScript file that a build may create from one of
+/// the merge's `files`: one with the same name, in any directory.
+fn may_be_compiled(files: &[FileVersions], path: &str) -> bool {
+    let Some((stem, _)) = stem_and_extension(path).filter(|(_, e)| NODE_EXTENSIONS.contains(e))
+    else {
+        return false;
+    };
+    files.iter().any(|f| {
+        !f.merged.is_empty()
+            && stem_and_extension(f.path)
+                .is_some_and(|(s, e)| s == stem && COMPILED_EXTENSIONS.contains(&e))
     })
 }
 
@@ -627,18 +664,36 @@ fn local_use<'a>(e: &Entry<'a>, kind: Kind) -> Option<Use<'a>> {
     })
 }
 
+/// Whether a shell passes `word` on as it is.
+fn is_plain_argument(word: &str) -> bool {
+    word.chars()
+        .all(|c| c.is_ascii_alphanumeric() || "._-/+=,".contains(c))
+}
+
 /// The script that is all the step runs.
 fn script_call<'a>(step: &[Entry<'a>]) -> Option<Use<'a>> {
     let (value, line, text) = own(step, "run")?.scalar()?;
     let mut words = value.split_ascii_whitespace();
-    let script = match (words.next()?, words.next()) {
-        ("bash" | "sh", Some(script)) => script,
+    let (program, script) = (words.next()?, words.next());
+    let script = match (program, script) {
+        ("bash" | "sh", Some(script)) if words.next().is_none() => script,
+        ("python" | "python3", Some(script))
+            if !script.starts_with('-') && words.all(is_plain_argument) =>
+        {
+            script
+        }
+        // Node looks for `path.js` too, so a path without it is unclear.
+        ("node", Some(script))
+            if !script.starts_with('-')
+                && stem_and_extension(script)
+                    .is_some_and(|(_, e)| NODE_EXTENSIONS.contains(&e))
+                && words.all(is_plain_argument) =>
+        {
+            script
+        }
         (script, None) if script.starts_with("./") => script,
         _ => return None,
     };
-    if words.next().is_some() {
-        return None;
-    }
     Some(Use {
         kind: Kind::File,
         path: plain_path(script)?,
