@@ -1,9 +1,10 @@
 //! Part of check 5, [`FindingKind::MissingField`]: one side adds an abstract
 //! method to a Python abstract base class, the other adds a subclass (or a
 //! call that creates one) without it. Git merges this cleanly, but creating
-//! the subclass raises a `TypeError`.
+//! the subclass raises a `TypeError`. The same goes for a new `K()` in another
+//! file, once the other side made `K` itself abstract.
 //!
-//! # What counts
+//! # What counts: a subclass that lacks a method
 //!
 //! In one version of a merge, a class is *bad* when its file creates it by name
 //! (`T()`) and it still has an abstract method. A class is reported when it is
@@ -32,6 +33,35 @@
 //!   whatever the method resolution order says;
 //! - a `T()` in a `try`, a lambda, or a `with` that expects an exception.
 //!
+//! # What counts: a new `K()` of a class made abstract
+//!
+//! One side gives `K` an abstract method of its own, or makes a class that has
+//! one an ABC, and the other side adds `K()` to another Python file of the
+//! merge. That file gets one finding, with the lines of its calls, when
+//!
+//! - `K` misses methods in the merged text and on the side that made it
+//!   abstract, and none in base and on the other side;
+//! - the file has `K` from a top-level `from M import K` (or `K as L`), in the
+//!   merged text and on the side that calls it;
+//! - the use is new: the abstract side has no call left of anything named `K`
+//!   (or `L`), in any Python file, except in a `with` that expects an
+//!   exception. This is loose on purpose: a call that only moved, or that was
+//!   written `m.K()` or in a `try`, was broken on that side already.
+//!
+//! A file of the merge that can't be read, such as one that doesn't parse, and
+//! that mentions `K` (or `L`) counts as such a call.
+//!
+//! What is unclear above is left out here too, except that `K` has abstract
+//! methods of its own and that its call is in another file. A file that
+//! mentions `patch`, `xfail` or `expectedFailure` is also left out.
+//!
+//! Still missed: `K()` in the file of `K`; `import m` with `m.K()`; an import in
+//! a function, or from a module that only re-exports `K`; files outside the
+//! merge; a class that is abstract only through its bases; and any merge where
+//! the abstract side still calls something named `K`.
+//!
+//! # Standard names
+//!
 //! `ABC` and `abstractmethod` count as the ones from `abc` unless the file
 //! binds them to something else.
 //!
@@ -42,9 +72,16 @@
 //! is walked once, and the other versions only if there is a bad class: of its
 //! file, and of the files its bases are in. A map from path to file, built once,
 //! finds the file of an imported base. A tree is dropped once its file is read.
+//!
+//! For a class with abstract methods, other versions are read only if another
+//! file, with a merged text that the abstract side doesn't have, names the
+//! class. The Python files of that side that name it are walked last, when all
+//! else says that the call is broken.
 
 use super::arity::py_module_paths;
-use super::{walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
+use super::{
+    mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
+};
 use crate::Language;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -55,6 +92,9 @@ const MAX_ANCESTORS: usize = 64;
 
 /// Names that change what is abstract after a class exists.
 const DYNAMIC: &[&str] = &["__abstractmethods__", "update_abstractmethods"];
+
+/// Texts of a file that may replace a class, or expects a test to fail.
+const EXCUSES: &[&str] = &["patch", "xfail", "expectedFailure"];
 
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
@@ -86,6 +126,9 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     for (file, f) in python.iter().enumerate() {
         if f.src[MERGED].contains("class ") {
             check_file(file, &merged, &before, &mut found);
+        }
+        if f.src[MERGED].contains("abstractmethod") {
+            check_creations(file, &merged, &before, opaque, &mut found);
         }
     }
     if found.is_empty() {
@@ -135,6 +178,91 @@ fn check_file<'a>(
     }
 }
 
+/// Report the new calls, in other files, of the classes in the file `home` that
+/// one side made abstract.
+fn check_creations<'a>(
+    home: usize,
+    merged: &Version<'_, 'a>,
+    before: &[Version<'_, 'a>; 3],
+    opaque: &[&str],
+    out: &mut Vec<Finding>,
+) {
+    let Some(module) = merged.module(home) else {
+        return;
+    };
+    let mut classes: Vec<&'a str> = module
+        .classes
+        .iter()
+        .filter(|(_, c)| c.as_ref().is_some_and(|c| !c.methods.is_empty()))
+        .map(|(name, _)| *name)
+        .collect();
+    classes.sort_unstable();
+    let [base, ours, theirs] = before;
+    for name in classes {
+        for (side, x, y) in [
+            (MergeSide::Ours, ours, theirs),
+            (MergeSide::Theirs, theirs, ours),
+        ] {
+            let users: Vec<usize> = merged
+                .files
+                .iter()
+                .enumerate()
+                .filter(|(file, f)| {
+                    *file != home
+                        && f.src[MERGED] != f.src[x.v]
+                        && mentions(f.src[MERGED], name)
+                        && !EXCUSES.iter().any(|e| f.src[MERGED].contains(e))
+                })
+                .map(|(file, _)| file)
+                .collect();
+            if users.is_empty() {
+                continue;
+            }
+            let id = (home, name);
+            let Some(missing) = made_abstract(id, merged, base, x, y) else {
+                continue;
+            };
+            for file in users {
+                let Some((mut names, lines)) = merged.creations(file, id) else {
+                    continue;
+                };
+                let is_new =
+                    !lines.is_empty() && y.creations(file, id).is_some_and(|(_, l)| !l.is_empty());
+                names.insert(name);
+                // A file that doesn't parse may have had the call before.
+                let unread = |text: &&str| names.iter().any(|n| mentions(text, n));
+                if !is_new || opaque.iter().any(unread) || x.still_creates(name, &names) {
+                    continue;
+                }
+                out.push(Finding {
+                    path: merged.path(file).map(str::to_string),
+                    kind: FindingKind::MissingField,
+                    symbol: name.to_string(),
+                    side: Some(side),
+                    message: creation_message((file, name), side, &missing, &lines, merged),
+                });
+            }
+        }
+    }
+}
+
+/// The methods the class `id` misses in the merged text, if some are its own
+/// and the version `x` alone made it miss them.
+fn made_abstract<'a>(
+    id: ClassId<'a>,
+    merged: &Version<'_, 'a>,
+    base: &Version<'_, 'a>,
+    x: &Version<'_, 'a>,
+    y: &Version<'_, 'a>,
+) -> Option<BTreeSet<Method<'a>>> {
+    let missing = merged.missing(id)?;
+    let by_x = missing.iter().any(|(class, _)| *class == id)
+        && base.missing(id)?.is_empty()
+        && y.missing(id)?.is_empty()
+        && missing.is_subset(&x.missing(id)?);
+    by_x.then_some(missing)
+}
+
 /// The one side that made every method in `missing` abstract.
 fn added_by(before: &[Version; 3], missing: &BTreeSet<Method>) -> Option<MergeSide> {
     let mut side = None;
@@ -163,13 +291,7 @@ fn message(
     missing: &BTreeSet<Method>,
     merged: &Version,
 ) -> String {
-    let names: Vec<String> = missing
-        .iter()
-        .map(|((home, class), method)| match merged.path(*home) {
-            Some(path) if *home != file => format!("`{class}.{method}` (in {path})"),
-            _ => format!("`{class}.{method}`"),
-        })
-        .collect();
+    let names = method_names(file, missing, merged);
     let (methods, them) = match names.len() {
         1 => ("method", "it"),
         _ => ("methods", "all of them"),
@@ -181,6 +303,36 @@ fn message(
         names.join(", "),
         side.other().name(),
     )
+}
+
+/// The message for new calls of the class `name`, at `lines` of `file`.
+fn creation_message(
+    (file, name): ClassId,
+    side: MergeSide,
+    missing: &BTreeSet<Method>,
+    lines: &[usize],
+    merged: &Version,
+) -> String {
+    let at: Vec<String> = lines.iter().map(usize::to_string).collect();
+    format!(
+        "{} made {} abstract, but {} added `{name}()` at line{} {}, which raises a TypeError",
+        side.name(),
+        method_names(file, missing, merged).join(", "),
+        side.other().name(),
+        if at.len() == 1 { "" } else { "s" },
+        at.join(", "),
+    )
+}
+
+/// Each method in backticks, with its file unless that is `file`.
+fn method_names(file: usize, missing: &BTreeSet<Method>, merged: &Version) -> Vec<String> {
+    missing
+        .iter()
+        .map(|((home, class), method)| match merged.path(*home) {
+            Some(path) if *home != file => format!("`{class}.{method}` (in {path})"),
+            _ => format!("`{class}.{method}`"),
+        })
+        .collect()
 }
 
 /// A top-level class: the index of its file in [`Version::files`], and its name.
@@ -219,56 +371,71 @@ enum Base<'a> {
     Imported { paths: Vec<String>, name: &'a str },
 }
 
-impl<'a> Module<'a> {
-    fn read(tree: &Tree, src: &'a str, path: Option<&'a str>) -> Option<Self> {
-        if tree.root_node().has_error() {
-            return None;
-        }
-        let mut seen = HashSet::new();
-        let mut names = Names {
-            src,
-            path,
-            classes: HashMap::new(),
-            imports: HashMap::new(),
-            unsure: HashSet::new(),
-        };
-        let mut calls = Vec::new();
-        let mut star = false;
-        walk(tree, |node| match node.kind() {
-            "wildcard_import" => star = true,
-            "call" => calls.extend(
-                node.child_by_field_name("function")
-                    .filter(|f| f.kind() == "identifier"),
-            ),
-            "identifier" => {
-                let Some(name) = text(node, src) else { return };
-                seen.insert(name);
-                match role(node, name, src) {
-                    Role::Read => {}
-                    Role::Class(class) => {
-                        if names.classes.insert(name, class).is_some()
-                            || names.imports.contains_key(name)
-                        {
-                            names.unsure.insert(name);
-                        }
-                    }
-                    Role::Import { module, target } => {
-                        if names.imports.insert(name, (module, target)).is_some()
-                            || names.classes.contains_key(name)
-                        {
-                            names.unsure.insert(name);
-                        }
-                    }
-                    Role::Unsure => {
+/// What one walk of a file finds.
+struct Scan<'t, 'a> {
+    names: Names<'t, 'a>,
+    /// Every identifier in the file.
+    seen: HashSet<&'a str>,
+    /// The function of each call of a plain name.
+    calls: Vec<Node<'t>>,
+}
+
+/// Walk a file; `None` when it can't be read in full.
+fn scan<'t, 'a>(tree: &'t Tree, src: &'a str, path: Option<&'a str>) -> Option<Scan<'t, 'a>> {
+    if tree.root_node().has_error() {
+        return None;
+    }
+    let mut seen = HashSet::new();
+    let mut names = Names {
+        src,
+        path,
+        classes: HashMap::new(),
+        imports: HashMap::new(),
+        unsure: HashSet::new(),
+    };
+    let mut calls = Vec::new();
+    let mut star = false;
+    walk(tree, |node| match node.kind() {
+        "wildcard_import" => star = true,
+        "call" => calls.extend(
+            node.child_by_field_name("function")
+                .filter(|f| f.kind() == "identifier"),
+        ),
+        "identifier" => {
+            let Some(name) = text(node, src) else { return };
+            seen.insert(name);
+            match role(node, name, src) {
+                Role::Read => {}
+                Role::Class(class) => {
+                    if names.classes.insert(name, class).is_some()
+                        || names.imports.contains_key(name)
+                    {
                         names.unsure.insert(name);
                     }
                 }
+                Role::Import { module, target } => {
+                    if names.imports.insert(name, (module, target)).is_some()
+                        || names.classes.contains_key(name)
+                    {
+                        names.unsure.insert(name);
+                    }
+                }
+                Role::Unsure => {
+                    names.unsure.insert(name);
+                }
             }
-            _ => {}
-        });
-        if star {
-            return None;
         }
+        _ => {}
+    });
+    if star {
+        return None;
+    }
+    Some(Scan { names, seen, calls })
+}
+
+impl<'a> Module<'a> {
+    fn read(tree: &Tree, src: &'a str, path: Option<&'a str>) -> Option<Self> {
+        let Scan { names, seen, calls } = scan(tree, src, path)?;
         let created = calls
             .into_iter()
             .filter_map(|f| Some((text(f, src)?, f)))
@@ -407,6 +574,74 @@ impl<'f, 'a> Version<'f, 'a> {
         })
     }
 
+    /// The names `file` imports the class `id` under, and the lines where it
+    /// calls one of them and nothing may expect that to fail. `None` when the
+    /// file can't be read in full.
+    fn creations(&self, file: usize, id: ClassId<'a>) -> Option<(BTreeSet<&'a str>, Vec<usize>)> {
+        let f = self.files.get(file)?;
+        let src = f.src[self.v];
+        let tree = f.tree(self.v)?;
+        let Scan { names, calls, .. } = scan(&tree, src, f.path)?;
+        let locals: BTreeSet<&'a str> = names
+            .imports
+            .iter()
+            .filter(|(_, (_, target))| text(*target, src) == Some(id.1))
+            .map(|(local, _)| *local)
+            .filter(|local| {
+                names
+                    .base(local)
+                    .is_some_and(|b| self.resolve(file, &b) == Some(id))
+            })
+            .collect();
+        let mut lines: Vec<usize> = calls
+            .into_iter()
+            .filter(|c| text(*c, src).is_some_and(|t| locals.contains(t)) && !may_fail(*c, src))
+            .map(|c| c.start_position().row + 1)
+            .collect();
+        lines.dedup();
+        Some((locals, lines))
+    }
+
+    /// Whether any file may call something with one of `names`, or with an
+    /// alias it imports `class` under, and not expect that to fail.
+    fn still_creates(&self, class: &str, names: &BTreeSet<&str>) -> bool {
+        self.files.iter().any(|f| {
+            let src = f.src[self.v];
+            if !names.iter().any(|name| mentions(src, name)) {
+                return false;
+            }
+            let Some(tree) = f.tree(self.v).filter(|t| !t.root_node().has_error()) else {
+                return true;
+            };
+            let mut aliases = HashSet::new();
+            let mut called = HashSet::new();
+            walk(&tree, |node| match node.kind() {
+                "aliased_import" => {
+                    let field = |name| text(node.child_by_field_name(name)?, src);
+                    if field("name") == Some(class) {
+                        aliases.extend(field("alias"));
+                    }
+                }
+                "call" => {
+                    let name = node
+                        .child_by_field_name("function")
+                        .and_then(|f| match f.kind() {
+                            "identifier" => text(f, src),
+                            "attribute" => text(f.child_by_field_name("attribute")?, src),
+                            _ => None,
+                        });
+                    if let Some(name) = name.filter(|_| !is_expected_to_fail(node, src)) {
+                        called.insert(name);
+                    }
+                }
+                _ => {}
+            });
+            called
+                .iter()
+                .any(|name| names.contains(name) || aliases.contains(name))
+        })
+    }
+
     /// Whether the class declares the method abstract; `None` if unknown.
     fn is_abstract(&self, ((file, class), method): &Method) -> Option<bool> {
         let module = self.module(*file)?;
@@ -522,16 +757,23 @@ fn may_fail(function: Node, src: &str) -> bool {
     while let Some(n) = above {
         match n.kind() {
             "try_statement" | "lambda" => return true,
-            // `pytest.raises`, `assertRaises`, `contextlib.suppress`
-            "with_statement"
-                if text(n, src).map_or(true, |t| t.contains("aises") || t.contains("suppress")) =>
-            {
-                return true;
-            }
+            _ if expects_error(n, src) => return true,
             _ => above = n.parent(),
         }
     }
     false
+}
+
+/// Whether `node` is in a `with` that expects an exception.
+fn is_expected_to_fail(node: Node, src: &str) -> bool {
+    std::iter::successors(node.parent(), Node::parent).any(|n| expects_error(n, src))
+}
+
+/// Whether `node` is a `with` that expects an exception: `pytest.raises`,
+/// `assertRaises`, `contextlib.suppress`.
+fn expects_error(node: Node, src: &str) -> bool {
+    node.kind() == "with_statement"
+        && text(node, src).map_or(true, |t| t.contains("aises") || t.contains("suppress"))
 }
 
 /// What a file's names stand for, to read its classes with.
