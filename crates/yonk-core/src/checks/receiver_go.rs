@@ -1,34 +1,40 @@
 //! Part of check 5, [`FindingKind::MissingField`]: one side gives a Go method
 //! a pointer receiver (`func (c *C) Do()`), the other assigns a value of the
-//! type to an interface that lists the method (`var X I = C{}`). Git merges
-//! this cleanly, but only `*C` has the method now, so the result does not
-//! compile.
+//! type to an interface that lists the method (`var X I = C{}`), or returns
+//! one as that interface (`func New() I { return C{} }`). Git merges this
+//! cleanly, but only `*C` has the method now, so the result does not compile.
 //!
 //! # What counts
 //!
 //! A `var` with an interface's plain name as its type and a literal `C{..}` as
-//! its value, at the top level or in a function. The type, the method and the
-//! interface must each be declared exactly once, by the merge's files of one
-//! package (a directory and a package name), and every method the interface
-//! lists must have been a value method of `C` on the side that adds the
-//! assignment.
+//! its value, at the top level or in a function. Or a `return` of such a
+//! literal in a function or method whose only result has an interface's plain
+//! name as its type; `C` must then embed nothing.
+//!
+//! The type, the method and the interface must each be declared exactly once,
+//! by the merge's files of one package (a directory and a package name), and
+//! every method the interface lists must have been a value method of `C` on the
+//! side that adds the assignment or the return.
 //!
 //! Anything unclear is left out: aliases, generic types, a name that the
 //! package also gives to a local type or a type parameter, build constraints
 //! (another file may declare the type again), files that can't be read, and a
 //! file without a path (its package is unknown). So is a side that changed the
-//! receiver and has such an assignment itself: it was broken before the merge.
+//! receiver and has such an assignment or return itself: it was broken before
+//! the merge.
 //!
-//! Missed on purpose: `return C{}`, arguments, plain assignments, a variable
-//! as the value (`var X I = c`), other packages (`var X a.I = a.C{}`), and
-//! interfaces in files that the merge did not change.
+//! Missed on purpose: a `return` in a function literal, from a function with
+//! several results, or of a type that embeds another; arguments, plain
+//! assignments, a variable as the value (`var X I = c`), other packages
+//! (`var X a.I = a.C{}`), and interfaces in files that the merge did not
+//! change.
 //!
 //! # Cost
 //!
 //! A look at the first line of the methods in changed Go files. Trees are read
 //! only when one side gave a value method of base a pointer receiver and the
-//! other side changed a file that has the type's name and `var`; then only
-//! those of the files in the type's directory, the merged ones first.
+//! other side changed a file that has the type's name and `var` or `return`;
+//! then only those of the files in the type's directory, the merged ones first.
 
 use super::{
     go_dir, mentions, node_field, strip_dup_suffix, unwrapped, walk, FileAnalysis, Finding,
@@ -133,7 +139,7 @@ struct Changed<'a> {
 
 /// By directory, the methods that have a value receiver in base and a pointer
 /// receiver on one side, when the other side changed a file that has the
-/// type's name and `var`. Reads no tree.
+/// type's name and `var` or `return`. Reads no tree.
 fn candidates<'a>(files: &'a [FileAnalysis]) -> BTreeMap<&'a str, BTreeSet<Changed<'a>>> {
     let mut found: BTreeMap<&str, BTreeSet<Changed>> = BTreeMap::new();
     for side in [MergeSide::Ours, MergeSide::Theirs] {
@@ -142,7 +148,10 @@ fn candidates<'a>(files: &'a [FileAnalysis]) -> BTreeMap<&'a str, BTreeSet<Chang
             for (ty, method) in methods(f, v, true) {
                 let used = go_files(files).any(|(d, f)| {
                     let src = f.src[user];
-                    d == dir && src != f.src[BASE] && src.contains("var") && src.contains(ty)
+                    d == dir
+                        && src != f.src[BASE]
+                        && (src.contains("var") || src.contains("return"))
+                        && src.contains(ty)
                 });
                 if used {
                     let changed = Changed { ty, method, side };
@@ -200,8 +209,8 @@ struct Merge<'m, 'a> {
 }
 
 impl Merge<'_, '_> {
-    /// The finding for the assignment of a `changed.ty` literal to `iface`, if
-    /// the merge broke it.
+    /// The finding for the assignment of a `changed.ty` literal to `iface`, or
+    /// its return as `iface`, if the merge broke it.
     fn judge(&self, changed: &Changed, iface: &str) -> Option<Finding> {
         let &Changed { ty, method, side } = changed;
         let [base, _, _, merged] = self.pkgs;
@@ -209,11 +218,15 @@ impl Merge<'_, '_> {
         let user = self.pkgs[side.other().version()];
         // The files whose declarations the finding relies on.
         let mut relied = Vec::new();
+        let mut embedding = false;
         for (v, pkg) in self.pkgs.iter().enumerate() {
             let (file, def) = pkg.only_type(ty)?;
             let (method_file, pointer) = pkg.only_method(ty, method)?;
-            if *def != Def::Plain
-                || pointer != (v == side.version() || v == MERGED)
+            let Def::Plain { embeds } = def else {
+                return None;
+            };
+            embedding |= embeds;
+            if pointer != (v == side.version() || v == MERGED)
                 || pkg.rebound.contains(ty)
                 || pkg.rebound.contains(iface)
             {
@@ -248,7 +261,8 @@ impl Merge<'_, '_> {
         };
         let same = |p: &Pkg, a: &Assign| p.assigns.iter().filter(|b| *b == a).count();
         let added = merged.assigns.iter().filter(of).find(|a| {
-            in_file(user, a.file) > in_file(base, a.file)
+            !(a.returned && embedding)
+                && in_file(user, a.file) > in_file(base, a.file)
                 && same(user, a) > same(base, a)
                 && self.files.get(a.file).is_some_and(|f| !constrained(f))
         })?;
@@ -262,6 +276,11 @@ impl Merge<'_, '_> {
             true => format!("{ty}{{...}}"),
             false => added.value.to_string(),
         };
+        let name = added.name;
+        let added_as = match added.returned {
+            true => format!("made `{name}` return `{value}` as `{iface}`"),
+            false => format!("added `var {name} {iface} = {value}`"),
+        };
         Some(Finding {
             path: self.files.get(added.file)?.path.map(str::to_string),
             kind: FindingKind::MissingField,
@@ -269,10 +288,9 @@ impl Merge<'_, '_> {
             side: Some(side),
             message: format!(
                 "{} gave `{ty}.{method}` a pointer receiver, so `{ty}{{}}` no longer implements \
-                 `{iface}`, but {} added `var {} {iface} = {value}`",
+                 `{iface}`, but {} {added_as}",
                 side.name(),
                 side.other().name(),
-                added.name,
             ),
         })
     }
@@ -314,18 +332,19 @@ fn constrained(f: &FileAnalysis) -> bool {
 // -------------------------------------------------------------- Packages
 
 /// What a type declaration says the type is.
-#[derive(PartialEq, Eq)]
 enum Def<'a> {
     /// The methods it lists itself, without those of embedded interfaces.
     Interface(BTreeSet<&'a str>),
-    /// A type literal that can have methods.
-    Plain,
+    /// A type literal that can have methods, and whether it is a struct that
+    /// embeds another type.
+    Plain { embeds: bool },
     /// An alias, a generic type, or a type named after another.
     Unknown,
 }
 
 /// A variable declared with a type's plain name and a literal of another:
-/// `var name iface = ty{..}`.
+/// `var name iface = ty{..}`. Or, if `returned`, a literal that the function or
+/// method `name` returns as its only result, of type `iface`.
 #[derive(PartialEq, Eq)]
 struct Assign<'a> {
     file: usize,
@@ -333,6 +352,7 @@ struct Assign<'a> {
     iface: &'a str,
     name: &'a str,
     value: &'a str,
+    returned: bool,
 }
 
 /// What one version of the merge's files says in one package. Files are
@@ -405,6 +425,9 @@ impl<'a> Pkg<'a> {
             "var_spec" => {
                 self.add_assigns(node, src, file);
             }
+            "return_statement" => {
+                self.add_return(node, src, file);
+            }
             _ => {}
         }
     }
@@ -436,9 +459,57 @@ impl<'a> Pkg<'a> {
                     iface,
                     name: text(name, src)?,
                     value: text(value, src)?,
+                    returned: false,
                 });
             }
         }
+        Some(())
+    }
+
+    /// Add a `return` of one literal; `None` for any other value, in a function
+    /// literal, or if the function's result is not one plain type name.
+    fn add_return(&mut self, stmt: Node, src: &'a str, file: usize) -> Option<()> {
+        let list = only(stmt)?;
+        if list.kind() != "expression_list" {
+            return None;
+        }
+        let value = unwrapped(only(list)?);
+        if value.kind() != "composite_literal" {
+            return None;
+        }
+        let ty = value.child_by_field_name("type")?;
+        if ty.kind() != "type_identifier" {
+            return None;
+        }
+        let mut func = stmt.parent()?;
+        while !matches!(func.kind(), "function_declaration" | "method_declaration") {
+            if func.kind() == "func_literal" {
+                return None;
+            }
+            func = func.parent()?;
+        }
+        let mut iface = func.child_by_field_name("result")?;
+        if iface.kind() == "parameter_list" {
+            let param = only(iface)?;
+            let mut c = param.walk();
+            if param.kind() != "parameter_declaration"
+                || param.children_by_field_name("name", &mut c).count() > 1
+            {
+                return None;
+            }
+            iface = param.child_by_field_name("type")?;
+        }
+        if iface.kind() != "type_identifier" {
+            return None;
+        }
+        self.assigns.push(Assign {
+            file,
+            ty: text(ty, src)?,
+            iface: text(iface, src)?,
+            name: node_field(func, "name", src)?,
+            value: text(value, src)?,
+            returned: true,
+        });
         Some(())
     }
 }
@@ -479,8 +550,14 @@ fn def<'a>(spec: Node, src: &'a str) -> Def<'a> {
                 .filter_map(|n| node_field(n, "name", src))
                 .collect(),
         ),
-        "struct_type" | "map_type" | "slice_type" | "array_type" | "function_type"
-        | "channel_type" => Def::Plain,
+        "struct_type" => Def::Plain {
+            embeds: children(ty).into_iter().flat_map(children).any(|f| {
+                f.kind() == "field_declaration" && f.child_by_field_name("name").is_none()
+            }),
+        },
+        "map_type" | "slice_type" | "array_type" | "function_type" | "channel_type" => {
+            Def::Plain { embeds: false }
+        }
         _ => Def::Unknown,
     }
 }
@@ -580,13 +657,27 @@ mod tests {
         let more = format!("{VALUE}\nfunc (c *C) More() {{}}\n");
         let used = ["", "", USE, USE];
         let changed = [VALUE, &pointer, VALUE, &pointer];
-        let no_var = "package a\n\nfunc f() { _ = C{} }\n";
+        let returned = "package a\n\nfunc New() I { return C{} }\n";
+        let returns = ["", "", returned, returned];
+        let neither = "package a\n\nfunc f() { _ = C{} }\n";
         assert_eq!(cost(&[changed, used]), (1, true));
+        assert_eq!(cost(&[changed, returns]), (1, true));
         for (name, files) in [
             ("an edited body", [[VALUE, &edited, VALUE, &edited], used]),
+            (
+                "an edited body and a return",
+                [[VALUE, &edited, VALUE, &edited], returns],
+            ),
             ("a new pointer method", [[VALUE, &more, VALUE, &more], used]),
-            ("no `var` added", [changed, ["", "", no_var, no_var]]),
+            (
+                "no `var` or `return` added",
+                [changed, ["", "", neither, neither]],
+            ),
             ("a use on the same side", [changed, ["", USE, "", USE]]),
+            (
+                "a return on the same side",
+                [changed, ["", returned, "", returned]],
+            ),
         ] {
             assert_eq!(cost(&files), (0, false), "{name}");
         }
