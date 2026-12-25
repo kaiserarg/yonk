@@ -30,9 +30,13 @@
 //! silently drop one of the two values. That is a conflict. Plain `*.yaml`
 //! files, which have no key merge, get the same check from
 //! `structured/mod.rs`.
+//!
+//! Where neither the key merge nor git's line merge is clean, the
+//! private `yaml_side_by_side` merge is asked: it also splits lists of named items
+//! (`steps:`) and its result is used only when it is clean.
 
 use super::keyed::{self, Body, Entry};
-use super::{bump, gha_pins, Structured};
+use super::{bump, gha_pins, yaml_side_by_side, Structured};
 use crate::line;
 
 /// Whether `name` (a file name) is a Docker Compose file:
@@ -68,6 +72,8 @@ pub fn is_compose_name(name: &str) -> bool {
 /// 4. The one conflict git wouldn't have: a clean result, from any step or
 ///    from the line merge, that repeats a key no version repeats as often
 ///    (both sides added it in different places) is a conflict on that key.
+/// 5. Where all of that still leaves git's conflict, entries and named steps
+///    side by side (the private `yaml_side_by_side` module); only a clean result counts.
 pub fn merge_gha(
     base: &str,
     ours: &str,
@@ -95,6 +101,8 @@ pub fn merge_config(
 
 /// [`merge_deferring`], with a clean result (its own, or the line merge it
 /// defers to) that repeats a key turned into a conflict ([`added_twice`]).
+/// Where the line merge conflicts too, a clean [`yaml_side_by_side::merge`]
+/// wins; where it is clean, that merge is never asked.
 fn merge_guarded(
     base: &str,
     ours: &str,
@@ -103,23 +111,44 @@ fn merge_guarded(
     pins: bool,
 ) -> Structured {
     let sides = [base, ours, theirs];
+    let before = recorded_bumps();
     let result = merge_deferring(base, ours, theirs, diff_algorithm, pins);
-    let twice = match &result {
-        Structured::Clean(text) => added_twice(sides, text),
-        Structured::Unsupported if sides.iter().all(|s| lines_ok(s)) => {
-            let opts = line::MergeOptions {
-                diff_algorithm,
-                ..line::MergeOptions::default()
-            };
-            let labels = line::Labels::default();
-            let lm = line::merge_lines_with_options(base, ours, theirs, &labels, &opts);
-            lm.is_clean()
-                .then(|| added_twice(sides, &lm.text))
-                .flatten()
+    let twice = if let Structured::Clean(text) = &result {
+        added_twice(sides, text)
+    } else {
+        let opts = line::MergeOptions {
+            diff_algorithm,
+            ..line::MergeOptions::default()
+        };
+        let labels = line::Labels::default();
+        let lm = line::merge_lines_with_options(base, ours, theirs, &labels, &opts);
+        if !lm.is_clean() {
+            let beside = yaml_side_by_side::merge(base, ours, theirs);
+            if matches!(beside, Structured::Clean(_)) {
+                // It resolves no pin: forget those a failed attempt recorded.
+                forget_bumps(before);
+                return beside;
+            }
         }
-        _ => None,
+        (lm.is_clean() && matches!(result, Structured::Unsupported))
+            .then(|| added_twice(sides, &lm.text))
+            .flatten()
     };
     twice.map_or(result, |key| Structured::conflict_on(&key))
+}
+
+/// How many resolved bumps the caller's scope holds.
+fn recorded_bumps() -> usize {
+    bump::SCOPE.with(|s| s.borrow().resolved.as_ref().map_or(0, Vec::len))
+}
+
+/// Drop the bumps recorded after the first `keep`.
+fn forget_bumps(keep: usize) {
+    bump::SCOPE.with(|s| {
+        if let Some(v) = s.borrow_mut().resolved.as_mut() {
+            v.truncate(keep);
+        }
+    });
 }
 
 /// The key (dotted path) that `merged`, a clean merge of `sides` (base, ours
@@ -292,17 +321,12 @@ fn merge_deferring(
     // Pins resolved inside a key-level merge that does not come out clean
     // were never applied: forget them, so the pin rule below doesn't report
     // them twice.
-    let recorded = || bump::SCOPE.with(|s| s.borrow().resolved.as_ref().map_or(0, Vec::len));
-    let before = recorded();
+    let before = recorded_bumps();
     let keyed = merge_keyed(base, ours, theirs, pins.then_some(diff_algorithm));
     if matches!(keyed, Structured::Clean(_)) {
         return keyed;
     }
-    bump::SCOPE.with(|s| {
-        if let Some(v) = s.borrow_mut().resolved.as_mut() {
-            v.truncate(before);
-        }
-    });
+    forget_bumps(before);
     if pins {
         let pins = gha_pins::merge_with(base, ours, theirs, diff_algorithm);
         if matches!(pins, Structured::Clean(_)) || !keyed.is_conflict() {
@@ -327,7 +351,7 @@ fn merge_deferring(
 // other side deletes the same line, the insertion can resurrect it even
 // in a syntactically valid merge. Check multiplicity within each YAML path
 // so identical lines in unrelated services cannot mask the loss.
-fn preserves_lines(docs: [&Body<'_>; 4]) -> bool {
+pub(super) fn preserves_lines(docs: [&Body<'_>; 4]) -> bool {
     type Leaves<'a> = std::collections::HashMap<String, [Option<&'a str>; 4]>;
     fn collect<'a>(body: &Body<'a>, path: &str, column: usize, leaves: &mut Leaves<'a>) {
         for entry in &body.members {
@@ -517,31 +541,74 @@ fn fragment_ok(text: &str, ours: &Entry<'_>) -> bool {
         return false;
     }
     let ls = keyed::lines(text);
-    map(text, &ls, 0, ls.len(), n, false).is_some_and(|m| {
+    map(text, &ls, 0, ls.len(), n, false, Mode::default()).is_some_and(|m| {
         m.members.len() == 1
             && m.members[0].key == ours.key
             && m.members[0].body.is_some() == ours.body.is_some()
     })
 }
 
-fn indent(l: &str) -> usize {
+pub(super) fn indent(l: &str) -> usize {
     l.len() - l.trim_start_matches(' ').len()
 }
 
-fn is_trivia(l: &str) -> bool {
+pub(super) fn is_trivia(l: &str) -> bool {
     let s = l.trim();
     s.is_empty() || s.starts_with('#')
 }
 
 /// A block sequence item at the start of `l` (after its indent).
-fn is_dash(l: &str) -> bool {
+pub(super) fn is_dash(l: &str) -> bool {
     let s = &l[indent(l)..];
     s == "-" || s.starts_with("- ")
 }
 
 /// Split a YAML document into entries; `None` outside the supported subset.
 fn parse(text: &str) -> Option<Body<'_>> {
-    if !(text.is_empty() || text.ends_with('\n')) || !lines_ok(text) {
+    parse_mode(text, false)
+}
+
+/// [`parse`], for [`yaml_side_by_side`]: the text of block scalars is not
+/// checked (a shell `*)` is no alias), tags and templates are refused, and
+/// an entry whose value is a list of mappings has a [`Body`] with one member
+/// per item (see [`items`]).
+pub(super) fn parse_lists(text: &str) -> Option<Body<'_>> {
+    fn exact(e: &Entry<'_>) -> bool {
+        match &e.body {
+            Some(b) => b.render() == e.text && b.members.iter().all(exact),
+            None => true,
+        }
+    }
+    parse_mode(text, true).filter(|d| d.members.iter().all(exact))
+}
+
+/// `text` (a merged entry) read as [`parse_lists`] reads it, when it is one
+/// entry: a key, or the first key of a list item with its dash.
+pub(super) fn parse_lists_entry(text: &str) -> Option<Entry<'_>> {
+    if !text.ends_with('\n') || !lines_check(text, true) {
+        return None;
+    }
+    let ls = keyed::lines(text);
+    let k = ls.iter().position(|l| !is_trivia(l.1))?;
+    let dash = is_dash(ls[k].1).then_some(k);
+    let n = dash.map_or(indent(ls[k].1), |_| item_column(ls[k].1));
+    let mode = Mode { lists: true, dash };
+    let mut m = map(text, &ls, 0, ls.len(), n, false, mode)?;
+    (m.members.len() == 1).then(|| m.members.remove(0))
+}
+
+/// How [`map`] reads its lines.
+#[derive(Debug, Clone, Copy, Default)]
+struct Mode {
+    /// Split lists of mappings into items.
+    lists: bool,
+    /// The line that holds the dash of the list item the map is: its first
+    /// key starts after the dash.
+    dash: Option<usize>,
+}
+
+fn parse_mode(text: &str, lists: bool) -> Option<Body<'_>> {
+    if !(text.is_empty() || text.ends_with('\n')) || !lines_check(text, lists) {
         return None;
     }
     let ls = keyed::lines(text);
@@ -558,15 +625,25 @@ fn parse(text: &str) -> Option<Body<'_>> {
         }
     }
     let at = |i: usize| ls.get(i).map_or(text.len(), |l| l.0);
-    let mut doc = map(text, &ls, start, ls.len(), 0, true)?;
+    let mode = Mode { lists, dash: None };
+    let mut doc = map(text, &ls, start, ls.len(), 0, true, mode)?;
     doc.head = &text[..at(start) + doc.head.len()];
     (doc.render() == text).then_some(doc)
 }
 
 /// Line checks for constructs a key-wise merge can't handle safely.
 fn lines_ok(text: &str) -> bool {
+    lines_check(text, false)
+}
+
+/// [`lines_ok`]; with `lists` as [`parse_lists`] wants it: the text of block
+/// scalars is skipped, and tags and template lines outside it are refused.
+fn lines_check(text: &str, lists: bool) -> bool {
     let mut block = None;
     for (_, l) in keyed::lines(text) {
+        if lists && block.is_some_and(|col| l.trim().is_empty() || indent(l) > col) {
+            continue;
+        }
         if l.trim_start_matches(' ').starts_with('\t') {
             return false;
         }
@@ -613,6 +690,14 @@ fn lines_ok(text: &str) -> bool {
         let Some(v) = checked_scalar(s, value) else {
             return false;
         };
+        if lists
+            && (s.starts_with('!')
+                || v.starts_with(['!', '&', '*'])
+                || value.is_some_and(|v| v.starts_with('!'))
+                || ["{{", "{%", "<%"].iter().any(|t| s.starts_with(t)))
+        {
+            return false;
+        }
         if v.starts_with(['|', '>']) {
             block = Some(col);
         }
@@ -692,11 +777,19 @@ fn map<'a>(
     hi: usize,
     n: usize,
     doc: bool,
+    mode: Mode,
 ) -> Option<Body<'a>> {
     let at = |i: usize| ls.get(i).map_or(text.len(), |l| l.0);
     let mut keys = Vec::new();
     for (i, l) in ls.iter().enumerate().take(hi).skip(lo) {
         if is_trivia(l.1) {
+            continue;
+        }
+        if mode.dash == Some(i) {
+            if item_column(l.1) != n || !keys.is_empty() {
+                return None;
+            }
+            keys.push(i);
             continue;
         }
         let ind = indent(l.1);
@@ -718,9 +811,29 @@ fn map<'a>(
     };
     // Each key runs to the next, less trailing blank lines and comments no
     // deeper than the key (those go with the next key).
-    let mut ends = Vec::with_capacity(keys.len());
+    let ends = ends(ls, &keys, hi, n);
+    let head_end = if doc { first } else { lo };
+    let mut members = Vec::with_capacity(keys.len());
     for (j, &k) in keys.iter().enumerate() {
-        let mut e = keys.get(j + 1).copied().unwrap_or(hi);
+        let from = if j == 0 { head_end } else { ends[j - 1] };
+        members.push(entry(text, ls, from, k, ends[j], n, mode.lists)?);
+    }
+    let last = ends[ends.len() - 1];
+    let body = Body {
+        head: &text[at(lo)..at(head_end)],
+        members,
+        tail: &text[at(last)..at(hi)],
+    };
+    (!body.has_duplicate_keys()).then_some(body)
+}
+
+/// Where each entry that starts at `starts` (column `n`) ends, before `hi`:
+/// at the next one, less trailing blank lines and comments no deeper than
+/// `n`.
+fn ends(ls: &[(usize, &str)], starts: &[usize], hi: usize, n: usize) -> Vec<usize> {
+    let mut ends = Vec::with_capacity(starts.len());
+    for (j, &k) in starts.iter().enumerate() {
+        let mut e = starts.get(j + 1).copied().unwrap_or(hi);
         while e > k + 1 {
             let l = ls[e - 1].1;
             if l.trim().is_empty() || (l.trim_start().starts_with('#') && indent(l) <= n) {
@@ -731,19 +844,95 @@ fn map<'a>(
         }
         ends.push(e);
     }
-    let head_end = if doc { first } else { lo };
-    let mut members = Vec::with_capacity(keys.len());
-    for (j, &k) in keys.iter().enumerate() {
-        let from = if j == 0 { head_end } else { ends[j - 1] };
-        members.push(entry(text, ls, from, k, ends[j], n)?);
+    ends
+}
+
+/// The column of the text after the dash of a list item's first line.
+fn item_column(l: &str) -> usize {
+    let n = indent(l) + 1;
+    n + l.get(n..).map_or(0, indent)
+}
+
+/// The list whose dashes are at column `n` in lines `lo..hi`, one member per
+/// item: keyed `- name:` and the item's name, or `- ` and its first line
+/// when it has none. `None`, and the list is one value, when an item is not
+/// a block mapping, a name is not a scalar on one line, or two items have
+/// the same key.
+fn items<'a>(
+    text: &'a str,
+    ls: &[(usize, &'a str)],
+    lo: usize,
+    hi: usize,
+    n: usize,
+) -> Option<Body<'a>> {
+    let at = |i: usize| ls.get(i).map_or(text.len(), |l| l.0);
+    let mut dashes = Vec::new();
+    for (i, l) in ls.iter().enumerate().take(hi).skip(lo) {
+        if is_trivia(l.1) || indent(l.1) > n {
+            continue;
+        }
+        if indent(l.1) < n || !is_dash(l.1) {
+            return None;
+        }
+        dashes.push(i);
     }
-    let last = ends[ends.len() - 1];
+    let ends = ends(ls, &dashes, hi, n);
+    let mut members = Vec::with_capacity(dashes.len());
+    let mut from = lo;
+    for (&k, &end) in dashes.iter().zip(&ends) {
+        let mode = Mode {
+            lists: true,
+            dash: Some(k),
+        };
+        let first = ls[k].1;
+        let body = map(text, ls, from, end, item_column(first), false, mode)?;
+        let key = match body.members.iter().find(|e| e.key == "name") {
+            Some(e) => format!("- name:{}", plain_value(e)?),
+            None => format!("- {}", first.trim()[1..].trim_start()),
+        };
+        members.push(Entry {
+            key,
+            text: &text[at(from)..at(end)],
+            body: Some(body),
+        });
+        from = end;
+    }
     let body = Body {
-        head: &text[at(lo)..at(head_end)],
+        head: "",
         members,
-        tail: &text[at(last)..at(hi)],
+        tail: &text[at(from)..at(hi)],
     };
     (!body.has_duplicate_keys()).then_some(body)
+}
+
+/// The scalar value of an entry read by [`parse_lists`], without quotes and
+/// comment. `None` unless it is a plain or quoted scalar on the key's line
+/// with nothing to unescape.
+pub(super) fn plain_value<'a>(e: &Entry<'a>) -> Option<&'a str> {
+    let mut lines = e.text.lines().filter(|l| !is_trivia(l));
+    let l = lines.next()?;
+    if lines.next().is_some() {
+        return None;
+    }
+    let col = if is_dash(l) {
+        item_column(l)
+    } else {
+        indent(l)
+    };
+    let v = key_of(l.get(col..)?)?.1.trim();
+    let v = match v.as_bytes().first()? {
+        q @ (b'"' | b'\'') => {
+            let (inner, rest) = v[1..].split_once(*q as char)?;
+            let rest = rest.trim_start();
+            if inner.contains('\\') || !(rest.is_empty() || rest.starts_with('#')) {
+                return None;
+            }
+            inner
+        }
+        b'|' | b'>' | b'[' | b'{' | b'#' => return None,
+        _ => v.split(" #").next()?.trim_end(),
+    };
+    (!v.is_empty()).then_some(v)
 }
 
 /// The entry whose key is on line `k` (indent `n`), spanning lines
@@ -755,6 +944,7 @@ fn entry<'a>(
     k: usize,
     end: usize,
     n: usize,
+    lists: bool,
 ) -> Option<Entry<'a>> {
     let at = |i: usize| ls.get(i).map_or(text.len(), |l| l.0);
     let (key, value) = key_of(ls[k].1.get(n..)?)?;
@@ -765,11 +955,17 @@ fn entry<'a>(
         if let Some(f) = next {
             let m = indent(ls[f].1);
             if m > n && !is_dash(ls[f].1) {
-                let inner = map(text, ls, k + 1, end, m, false)?;
+                let mode = Mode { lists, dash: None };
+                let inner = map(text, ls, k + 1, end, m, false, mode)?;
                 body = Some(Body {
                     head: &text[at(from)..at(k + 1)],
                     members: inner.members,
                     tail: inner.tail,
+                });
+            } else if lists && is_dash(ls[f].1) {
+                body = items(text, ls, k + 1, end, m).map(|inner| Body {
+                    head: &text[at(from)..at(k + 1)],
+                    ..inner
                 });
             }
         }
@@ -783,7 +979,7 @@ fn entry<'a>(
 
 /// The key of a `key: value` line (quotes removed) and what follows the
 /// colon.
-fn key_of(s: &str) -> Option<(String, &str)> {
+pub(super) fn key_of(s: &str) -> Option<(String, &str)> {
     let (key, rest) = match s.as_bytes().first()? {
         q @ (b'"' | b'\'') => {
             let q = *q as char;
@@ -887,6 +1083,56 @@ mod tests {
         assert!(parse("").is_some());
         assert!(parse("# only a comment\n").is_some());
         assert!(parse("run: a && b\nx: \"*.txt\"\n").is_some());
+    }
+
+    /// [`parse_lists`] skips the text of block scalars and splits lists;
+    /// [`parse`] does neither, as before.
+    #[test]
+    fn only_parse_lists_reads_scripts_and_lists() {
+        for script in ["*) echo ;;", "<<EOF", "? x", "\tx", "&bg x", "..."] {
+            let doc = format!("steps:\n  - run: |\n      a\n      {script}\n    k: 1\n");
+            assert!(parse(&doc).is_none(), "{doc}");
+            assert!(parse_lists(&doc).is_some(), "{doc}");
+        }
+        let doc = "l:\n  # one\n  - k: 1\n    name: \"a b\" # c\n\n  - uses: x\n    list:\n    - p: 1\n    - q\n# end\n";
+        assert!(parse(doc).unwrap().members[0].body.is_none());
+        let d = parse_lists(doc).unwrap();
+        assert_eq!(d.render(), doc);
+        let l = d.members[0].body.as_ref().unwrap();
+        let keys: Vec<_> = l.members.iter().map(|e| e.key.as_str()).collect();
+        assert_eq!(keys, ["- name:a b", "- uses: x"]);
+        let item = l.members[1].body.as_ref().unwrap();
+        assert_eq!(item.members[0].text, "\n  - uses: x\n");
+        assert!(item.members[1].body.is_none(), "an item is no mapping");
+        // What neither reads.
+        for bad in [
+            "a: &x 1\n",
+            "a: *x\n",
+            "\"a: b\": *x\n",
+            "a: !t 1\n",
+            "- a: 1\n",
+            "a: |+\n  x\n",
+            "{{ x }}\n",
+            "a: 1\n---\nb: 1\n",
+            "a: 1\na: 2\n",
+        ] {
+            assert!(parse_lists(bad).is_none(), "{bad}");
+        }
+        // Lists that stay one value.
+        for l in [
+            "- a",
+            "- name: a\n- name: a",
+            "- name: [a]\n",
+            "- - a: 1",
+            "  - a: 1\n - b: 1",
+            "-\n  a: 1",
+        ] {
+            let doc = format!("l:\n{l}\n");
+            assert!(
+                parse_lists(&doc).unwrap().members[0].body.is_none(),
+                "{doc}"
+            );
+        }
     }
 
     #[test]
