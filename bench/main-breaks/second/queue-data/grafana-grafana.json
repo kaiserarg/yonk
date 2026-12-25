@@ -197,7 +197,1186 @@
     "conflicts": []
    },
    "id": "30321a59a99887b4d2a6cbf1abad58d238982d5f"
+  },
+  {
+   "start": "9cb8ff279f562ef48bf18b0de3ae198c666fa95c",
+   "heads": [
+    "303b72feb411960c60fd6f46ce55137f1d42bddf",
+    "35d7aa998eb7fb68962bd8a391bd3861c48720a2"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "7074dfab08af45f81a40c838b91afee7a2a1e3d2"
+     },
+     "output": [
+      "landed #1 as 1515b7f9f4",
+      "ejected #2: yonk check: 1 finding(s), first: ours changed `Build` to take 6 arguments, but theirs added 1 call with 5 arguments that the merge kept (clashes with PR #1)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "1515b7f9f457087477c6db74bf925d26adc98302",
+       "base": "9cb8ff279f562ef48bf18b0de3ae198c666fa95c"
+      },
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "yonk check: 1 finding(s), first: ours changed `Build` to take 6 arguments, but theirs added 1 call with 5 arguments that the merge kept (clashes with PR #1)"
+      }
+     ],
+     "left": [],
+     "final": "1515b7f9f457087477c6db74bf925d26adc98302",
+     "final_tree": "2fed0e71fb3c9715dc6a76ceb303ce28c5830741",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "1515b7f9f457087477c6db74bf925d26adc98302",
+        "status": "ok",
+        "exit": 2,
+        "files": 541,
+        "findings": [
+         {
+          "path": "pkg/services/apiserver/searchroutes/searchroutes_test.go",
+          "kind": "both-edited",
+          "symbol": "TestBuild_MountsEveryServedVersion",
+          "side": null,
+          "message": "both sides edited `TestBuild_MountsEveryServedVersion`; the combined change was never seen by either side, review it",
+          "line": 126
+         },
+         {
+          "path": "pkg/services/apiserver/searchroutes/searchroutes_test.go",
+          "kind": "arity-mismatch",
+          "symbol": "Build",
+          "side": "ours",
+          "message": "ours changed `Build` to take 6 arguments, but theirs added 1 call with 5 arguments that the merge kept",
+          "line": 18
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "9cb8ff279f562ef48bf18b0de3ae198c666fa95c",
+        "status": "ok",
+        "exit": 0,
+        "files": 532,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 256
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "7074dfab08af45f81a40c838b91afee7a2a1e3d2"
+     },
+     "output": [
+      "landed #2 as cc7cf1eb3c",
+      "ejected #1: yonk check: 1 finding(s), first: theirs changed `Build` to take 6 arguments, but ours added 1 call with 5 arguments that the merge kept (clashes with PR #2)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "cc7cf1eb3ce6f375c1011be819f81127c34aa309",
+       "base": "9cb8ff279f562ef48bf18b0de3ae198c666fa95c"
+      },
+      {
+       "event": "ejected",
+       "pr": 1,
+       "reason": "yonk check: 1 finding(s), first: theirs changed `Build` to take 6 arguments, but ours added 1 call with 5 arguments that the merge kept (clashes with PR #2)"
+      }
+     ],
+     "left": [],
+     "final": "cc7cf1eb3ce6f375c1011be819f81127c34aa309",
+     "final_tree": "b262610584efd536ca5aadae628811340a5de2e1",
+     "checks": [
+      {
+       "pr": 1,
+       "then": {
+        "base": "cc7cf1eb3ce6f375c1011be819f81127c34aa309",
+        "status": "ok",
+        "exit": 2,
+        "files": 122,
+        "findings": [
+         {
+          "path": "pkg/services/apiserver/searchroutes/searchroutes_test.go",
+          "kind": "both-edited",
+          "symbol": "TestBuild_MountsEveryServedVersion",
+          "side": null,
+          "message": "both sides edited `TestBuild_MountsEveryServedVersion`; the combined change was never seen by either side, review it",
+          "line": 126
+         },
+         {
+          "path": "pkg/services/apiserver/searchroutes/searchroutes_test.go",
+          "kind": "arity-mismatch",
+          "symbol": "Build",
+          "side": "theirs",
+          "message": "theirs changed `Build` to take 6 arguments, but ours added 1 call with 5 arguments that the merge kept",
+          "line": 18
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "9cb8ff279f562ef48bf18b0de3ae198c666fa95c",
+        "status": "ok",
+        "exit": 0,
+        "files": 121,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 43
+    }
+   ],
+   "check_now": {
+    "base": "965cb9f3aee479df801e8c4dd9e242ef950c15b9",
+    "status": "ok",
+    "exit": 2,
+    "files": 693,
+    "findings": [
+     {
+      "path": "pkg/services/apiserver/searchroutes/searchroutes_test.go",
+      "kind": "both-edited",
+      "symbol": "TestBuild_MountsEveryServedVersion",
+      "side": null,
+      "message": "both sides edited `TestBuild_MountsEveryServedVersion`; the combined change was never seen by either side, review it",
+      "line": 126
+     },
+     {
+      "path": "pkg/services/apiserver/searchroutes/searchroutes_test.go",
+      "kind": "arity-mismatch",
+      "symbol": "Build",
+      "side": "ours",
+      "message": "ours changed `Build` to take 6 arguments, but theirs added 1 call with 5 arguments that the merge kept",
+      "line": 18
+     }
+    ],
+    "conflicts": []
+   },
+   "id": "d553da53371cf9d1abffe984aef97c2ea3c4dbf6"
+  },
+  {
+   "start": "757886c70493a85e9603b862effe5a025055d907",
+   "heads": [
+    "447976cee3126558c7b66bab7fd447a9886c522d",
+    "c9b263ecce8f0c6af3cce7813823889f8ef4628b"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "3178aedcc5bcc6267d0efe07ce94e72e68853987"
+     },
+     "output": [
+      "landed #1 as 42ac2bef11",
+      "ejected #2: yonk check: 2 finding(s), first: `expectedError` was renamed or deleted by ours, but theirs added 4 uses of it that the merge kept",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "42ac2bef1126405455ed74e5a6b8a2be6f359338",
+       "base": "757886c70493a85e9603b862effe5a025055d907"
+      },
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "yonk check: 2 finding(s), first: `expectedError` was renamed or deleted by ours, but theirs added 4 uses of it that the merge kept"
+      }
+     ],
+     "left": [],
+     "final": "42ac2bef1126405455ed74e5a6b8a2be6f359338",
+     "final_tree": "3174bc30def5ecf274297f0696e9142b0cfcde7d",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "42ac2bef1126405455ed74e5a6b8a2be6f359338",
+        "status": "ok",
+        "exit": 2,
+        "files": 811,
+        "findings": [
+         {
+          "path": "pkg/services/ngalert/notifier/crypto.go",
+          "kind": "both-edited",
+          "symbol": "ExtraConfigsCrypto.DecryptExtraConfigs",
+          "side": null,
+          "message": "both sides edited `ExtraConfigsCrypto.DecryptExtraConfigs`; the combined change was never seen by either side, review it",
+          "line": 34
+         },
+         {
+          "path": "pkg/services/ngalert/notifier/crypto.go",
+          "kind": "both-edited",
+          "symbol": "ExtraConfigsCrypto.EncryptExtraConfigs",
+          "side": null,
+          "message": "both sides edited `ExtraConfigsCrypto.EncryptExtraConfigs`; the combined change was never seen by either side, review it",
+          "line": 33
+         },
+         {
+          "path": "pkg/services/ngalert/notifier/crypto_test.go",
+          "kind": "broken-reference",
+          "symbol": "expectedError",
+          "side": "ours",
+          "message": "`expectedError` was renamed or deleted by ours, but theirs added 4 uses of it that the merge kept",
+          "line": 62
+         },
+         {
+          "path": "pkg/services/ngalert/notifier/crypto_test.go",
+          "kind": "missing-field",
+          "symbol": "alertmanagerCrypto",
+          "side": "ours",
+          "message": "ours added field `ExtraConfigsCrypto` and removed field `secrets` of `alertmanagerCrypto`, but theirs added 2 `alertmanagerCrypto` literals written for the old fields that the merge kept",
+          "line": 38
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "757886c70493a85e9603b862effe5a025055d907",
+        "status": "ok",
+        "exit": 2,
+        "files": 799,
+        "findings": [
+         {
+          "path": "pkg/services/ngalert/notifier/crypto_test.go",
+          "kind": "broken-reference",
+          "symbol": "expectedError",
+          "side": "ours",
+          "message": "`expectedError` was renamed or deleted by ours, but theirs added 4 uses of it that the merge kept",
+          "line": 62
+         }
+        ],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 102
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "3178aedcc5bcc6267d0efe07ce94e72e68853987"
+     },
+     "output": [
+      "ejected #2: yonk check: 1 finding(s), first: `expectedError` was renamed or deleted by ours, but theirs added 4 uses of it that the merge kept",
+      "landed #1 as 4abd65060d",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "yonk check: 1 finding(s), first: `expectedError` was renamed or deleted by ours, but theirs added 4 uses of it that the merge kept"
+      },
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "4abd65060db354c801032324a600da8ca01f2b21",
+       "base": "757886c70493a85e9603b862effe5a025055d907"
+      }
+     ],
+     "left": [],
+     "final": "4abd65060db354c801032324a600da8ca01f2b21",
+     "final_tree": "3174bc30def5ecf274297f0696e9142b0cfcde7d",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "757886c70493a85e9603b862effe5a025055d907",
+        "status": "ok",
+        "exit": 2,
+        "files": 799,
+        "findings": [
+         {
+          "path": "pkg/services/ngalert/notifier/crypto_test.go",
+          "kind": "broken-reference",
+          "symbol": "expectedError",
+          "side": "ours",
+          "message": "`expectedError` was renamed or deleted by ours, but theirs added 4 uses of it that the merge kept",
+          "line": 62
+         }
+        ],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 65
+    }
+   ],
+   "check_now": {
+    "base": "d15e1ad8d06b3092f358d7965122593d296fc3e1",
+    "status": "ok",
+    "exit": 2,
+    "files": 811,
+    "findings": [
+     {
+      "path": "pkg/services/ngalert/notifier/crypto.go",
+      "kind": "both-edited",
+      "symbol": "ExtraConfigsCrypto.DecryptExtraConfigs",
+      "side": null,
+      "message": "both sides edited `ExtraConfigsCrypto.DecryptExtraConfigs`; the combined change was never seen by either side, review it",
+      "line": 34
+     },
+     {
+      "path": "pkg/services/ngalert/notifier/crypto.go",
+      "kind": "both-edited",
+      "symbol": "ExtraConfigsCrypto.EncryptExtraConfigs",
+      "side": null,
+      "message": "both sides edited `ExtraConfigsCrypto.EncryptExtraConfigs`; the combined change was never seen by either side, review it",
+      "line": 33
+     },
+     {
+      "path": "pkg/services/ngalert/notifier/crypto_test.go",
+      "kind": "broken-reference",
+      "symbol": "expectedError",
+      "side": "ours",
+      "message": "`expectedError` was renamed or deleted by ours, but theirs added 4 uses of it that the merge kept",
+      "line": 62
+     },
+     {
+      "path": "pkg/services/ngalert/notifier/crypto_test.go",
+      "kind": "missing-field",
+      "symbol": "alertmanagerCrypto",
+      "side": "ours",
+      "message": "ours added field `ExtraConfigsCrypto` and removed field `secrets` of `alertmanagerCrypto`, but theirs added 2 `alertmanagerCrypto` literals written for the old fields that the merge kept",
+      "line": 38
+     }
+    ],
+    "conflicts": []
+   },
+   "id": "de50c5a497a4c085462c5fb7cab5da1c438579f4"
+  },
+  {
+   "start": "d5e983df6ad7b29dead708f663568ad2787ed6b0",
+   "heads": [
+    "f948328b4c94942d10154088fbd2ff24926ccd87",
+    "72cab54606543279d0f6c82696d0490ccc0c7cd4"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "de33e787d267d8669dcdc0f6544b3e6878226a0f"
+     },
+     "output": [
+      "landed #1 as db5ed6a8c7",
+      "landed #2 as 554329c316",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "db5ed6a8c74a6a594f7ec342974a403efd299c82",
+       "base": "d5e983df6ad7b29dead708f663568ad2787ed6b0"
+      },
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "554329c31627c84c2d42046e6d360aacf87f55d5",
+       "base": "db5ed6a8c74a6a594f7ec342974a403efd299c82"
+      }
+     ],
+     "left": [],
+     "final": "554329c31627c84c2d42046e6d360aacf87f55d5",
+     "final_tree": "de33e787d267d8669dcdc0f6544b3e6878226a0f",
+     "checks": [],
+     "seconds": 11
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "de33e787d267d8669dcdc0f6544b3e6878226a0f"
+     },
+     "output": [
+      "landed #2 as a415bb9665",
+      "landed #1 as 26fe8d7369",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "a415bb96652703aebbb98daaec6c744af00a38c9",
+       "base": "d5e983df6ad7b29dead708f663568ad2787ed6b0"
+      },
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "26fe8d7369edbf391595a2cf5ff224b2a72ed6eb",
+       "base": "a415bb96652703aebbb98daaec6c744af00a38c9"
+      }
+     ],
+     "left": [],
+     "final": "26fe8d7369edbf391595a2cf5ff224b2a72ed6eb",
+     "final_tree": "de33e787d267d8669dcdc0f6544b3e6878226a0f",
+     "checks": [],
+     "seconds": 8
+    }
+   ],
+   "check_now": {
+    "base": "34da74e38d8efa384d0a726ce0ae6907918b870c",
+    "status": "ok",
+    "exit": 0,
+    "files": 83,
+    "findings": [
+     {
+      "path": "pkg/services/ngalert/rules/legacy/service.go",
+      "kind": "both-edited",
+      "symbol": "LegacyRuleService.CreateAlertRule",
+      "side": null,
+      "message": "both sides edited `LegacyRuleService.CreateAlertRule`; the combined change was never seen by either side, review it",
+      "line": 427
+     },
+     {
+      "path": "pkg/services/ngalert/rules/legacy/service.go",
+      "kind": "both-edited",
+      "symbol": "LegacyRuleService.UpdateAlertRule",
+      "side": null,
+      "message": "both sides edited `LegacyRuleService.UpdateAlertRule`; the combined change was never seen by either side, review it",
+      "line": 559
+     },
+     {
+      "path": "pkg/services/ngalert/rules/legacy/service_test.go",
+      "kind": "both-edited",
+      "symbol": "TestDeleteAlertRules",
+      "side": null,
+      "message": "both sides edited `TestDeleteAlertRules`; the combined change was never seen by either side, review it",
+      "line": 254
+     }
+    ],
+    "conflicts": []
+   },
+   "id": "9927298e12f3ccf24cee1f44af58ae02e0e6a0dc"
+  },
+  {
+   "start": "8a6c0b8b4df93b6185f60f12734442ddbca84338",
+   "heads": [
+    "9f3a1a18da23854b6af77d2ac25a198aad73ec71",
+    "fd639281aa8e234e8b9dccde8ed999f4369f5678"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "f7c2c999e0e160407dbb2cfb2bbb6679e4667714"
+     },
+     "output": [
+      "landed #1 #2 as 929010676c",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "929010676c1f3be69ff6feae00225b7db5827f7a",
+       "base": "8a6c0b8b4df93b6185f60f12734442ddbca84338"
+      }
+     ],
+     "left": [],
+     "final": "929010676c1f3be69ff6feae00225b7db5827f7a",
+     "final_tree": "f7c2c999e0e160407dbb2cfb2bbb6679e4667714",
+     "checks": [],
+     "seconds": 13
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "f7c2c999e0e160407dbb2cfb2bbb6679e4667714"
+     },
+     "output": [
+      "landed #2 #1 as de46fa1740",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2,
+        1
+       ],
+       "commit": "de46fa174026ad654f6e00df9e9128877d359469",
+       "base": "8a6c0b8b4df93b6185f60f12734442ddbca84338"
+      }
+     ],
+     "left": [],
+     "final": "de46fa174026ad654f6e00df9e9128877d359469",
+     "final_tree": "f7c2c999e0e160407dbb2cfb2bbb6679e4667714",
+     "checks": [],
+     "seconds": 14
+    }
+   ],
+   "check_now": {
+    "base": "23d6e3dba2dd74afd2befcf1e15f67241da8d84f",
+    "status": "ok",
+    "exit": 0,
+    "files": 178,
+    "findings": [],
+    "conflicts": []
+   },
+   "id": "5cef2a02f705528010acf437af07c3625b75f769"
   }
  ],
- "ordinary": []
+ "ordinary": [
+  {
+   "start": "c71b01cb72e4adf5ac87796d5a8fd266dd44c0a2",
+   "heads": [
+    "d08974752547bdbff62c3798c8ea7258e921f53f",
+    "fdfcadc1bed0d52066e92842ef01b17573d3ca85"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "dfb725bae761c479fbf8fd20af29f867f3f59630"
+     },
+     "output": [
+      "landed #1 #2 as 85648df12e",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "85648df12e48bea5b64d330bb6907a648b51dbba",
+       "base": "c71b01cb72e4adf5ac87796d5a8fd266dd44c0a2"
+      }
+     ],
+     "left": [],
+     "final": "85648df12e48bea5b64d330bb6907a648b51dbba",
+     "final_tree": "dfb725bae761c479fbf8fd20af29f867f3f59630",
+     "checks": [],
+     "seconds": 5
+    }
+   ],
+   "id": "3ed13f987d94179c47112d2ce75f7f324a1870a3"
+  },
+  {
+   "start": "49bd8a608ec941f38bad58c7e3a1b368ca5ab3e1",
+   "heads": [
+    "1048e23872e3d5df42afe184b4bb0cf4025da0f6",
+    "5a43e0ccbfad5157c94b5613782bbef10dd5d591"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "3bd7a7709099759278cdbfb7282761a4d89afc75"
+     },
+     "output": [
+      "landed #1 #2 as ab6a53798c",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "ab6a53798caa814bfb0e98d1dd9ba9132a92317e",
+       "base": "49bd8a608ec941f38bad58c7e3a1b368ca5ab3e1"
+      }
+     ],
+     "left": [],
+     "final": "ab6a53798caa814bfb0e98d1dd9ba9132a92317e",
+     "final_tree": "3bd7a7709099759278cdbfb7282761a4d89afc75",
+     "checks": [],
+     "seconds": 8
+    }
+   ],
+   "id": "1795a2b4e3a88d0fcdf562d6fdfffbd47ef8bdab"
+  },
+  {
+   "start": "e37c84480b03ee551e7baf7ecb6b449925eb8309",
+   "heads": [
+    "853782e3ad689a81c8f818159f50f1de7c9f2ca2",
+    "0d6a0ff639fdb6c39ddfcd4906a88928030b9cc1"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "730ff72074c2d15369491e39bb30f41efbfa4056"
+     },
+     "output": [
+      "landed #1 #2 as 5d03dbab2a",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "5d03dbab2a96c81bfb2721ddc3732b46366bbf4a",
+       "base": "e37c84480b03ee551e7baf7ecb6b449925eb8309"
+      }
+     ],
+     "left": [],
+     "final": "5d03dbab2a96c81bfb2721ddc3732b46366bbf4a",
+     "final_tree": "730ff72074c2d15369491e39bb30f41efbfa4056",
+     "checks": [],
+     "seconds": 14
+    }
+   ],
+   "id": "eaadd24ca1025f791a66749c637cda0dbea25c1f"
+  },
+  {
+   "start": "32395eb5b16c76e1766b4030efc10c72c59296e7",
+   "heads": [
+    "54ee507e836d84cc5621585df0ece65ec2ce5c62",
+    "4b1224288244c35487f6bf669831af756013a430"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "b00e9ed6851323e40ae4e3b1313f01f558aeb1e3"
+     },
+     "output": [
+      "ejected #2: yonk check: 1 finding(s), first: `initialState` was renamed or deleted by ours, but theirs added 10 uses of it that the merge kept",
+      "landed #1 as bff99dd1b6",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "yonk check: 1 finding(s), first: `initialState` was renamed or deleted by ours, but theirs added 10 uses of it that the merge kept"
+      },
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "bff99dd1b617c42930994b15693e6015410a82e5",
+       "base": "32395eb5b16c76e1766b4030efc10c72c59296e7"
+      }
+     ],
+     "left": [],
+     "final": "bff99dd1b617c42930994b15693e6015410a82e5",
+     "final_tree": "bdc5c1580eff4d45a6290654c78dac37285fdf65",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "32395eb5b16c76e1766b4030efc10c72c59296e7",
+        "status": "ok",
+        "exit": 2,
+        "files": 1133,
+        "findings": [
+         {
+          "path": "public/app/features/expressions/components/hysteresis.test.ts",
+          "kind": "broken-reference",
+          "symbol": "initialState",
+          "side": "ours",
+          "message": "`initialState` was renamed or deleted by ours, but theirs added 10 uses of it that the merge kept",
+          "line": 135
+         }
+        ],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 131
+    }
+   ],
+   "id": "c0574832126357dd554b14f1d0120b717edaec2e"
+  },
+  {
+   "start": "862c92d2bee2ea746aefe434937a76400fc7e78d",
+   "heads": [
+    "724c775babdf272ce76d80e9325a0502635f3050",
+    "5f4ab742516025aa851d546f30def13766d1f7ab"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "dedc559381b0fc33b91f7b52a5edf4c5315512db"
+     },
+     "output": [
+      "landed #1 #2 as c0302cfc07",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "c0302cfc073c38e0a12c1cbaefd253b6c9bd857d",
+       "base": "862c92d2bee2ea746aefe434937a76400fc7e78d"
+      }
+     ],
+     "left": [],
+     "final": "c0302cfc073c38e0a12c1cbaefd253b6c9bd857d",
+     "final_tree": "dedc559381b0fc33b91f7b52a5edf4c5315512db",
+     "checks": [],
+     "seconds": 5
+    }
+   ],
+   "id": "69eda7bcd4f8b721951a21f7b5835f98eaadbfa0"
+  },
+  {
+   "start": "5d62ec901d7888dfcf01ae3cd7d5d2b65a15610f",
+   "heads": [
+    "0d695bba92503861203721ee61fc7dec94f2b53b",
+    "d66a58b78d28ab2fe418709743bce80ba059351f"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "459cdb840dfb0fe2ac19a560b7561f885a5e2442"
+     },
+     "output": [
+      "landed #1 #2 as dadd2bd9c5",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "dadd2bd9c576bfc45b70f7d7194deccd7f79ee8c",
+       "base": "5d62ec901d7888dfcf01ae3cd7d5d2b65a15610f"
+      }
+     ],
+     "left": [],
+     "final": "dadd2bd9c576bfc45b70f7d7194deccd7f79ee8c",
+     "final_tree": "459cdb840dfb0fe2ac19a560b7561f885a5e2442",
+     "checks": [],
+     "seconds": 97
+    }
+   ],
+   "id": "3c6146fd95835a2d7365b7491ff24ce32ec6d65b"
+  },
+  {
+   "start": "7e63a01a798d0f04e509c656943deca276910e75",
+   "heads": [
+    "a6f92d44877d84c68e3e00e99c7da3c93fdb1ea5",
+    "853fd0ad5d7958ba77c7f5d75e42c58d862e7adf"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "6e1190be3c896b4a1699786060b0818e2902695b"
+     },
+     "output": [
+      "landed #1 #2 as c7cd6cebfd",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "c7cd6cebfdfeef230562fad0e11aa82c235a8001",
+       "base": "7e63a01a798d0f04e509c656943deca276910e75"
+      }
+     ],
+     "left": [],
+     "final": "c7cd6cebfdfeef230562fad0e11aa82c235a8001",
+     "final_tree": "6e1190be3c896b4a1699786060b0818e2902695b",
+     "checks": [],
+     "seconds": 11
+    }
+   ],
+   "id": "8ec162afec5a16073ea0cff99a0c79062615530c"
+  },
+  {
+   "start": "7185981ed0bc4453a664704770b04f77343bdd45",
+   "heads": [
+    "b5bf4a6e30d4e69719e89f91173bf5f44f479d48",
+    "466e642e91c33c47e0743f68137b058d2c71f59e"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "9084d0e263b170c046d128fe0e785a2cf8b61e9e"
+     },
+     "output": [
+      "landed #1 #2 as ceee5e1d67",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "ceee5e1d676d2fd4a8d1a1c48f8e5c66cf4232d1",
+       "base": "7185981ed0bc4453a664704770b04f77343bdd45"
+      }
+     ],
+     "left": [],
+     "final": "ceee5e1d676d2fd4a8d1a1c48f8e5c66cf4232d1",
+     "final_tree": "9084d0e263b170c046d128fe0e785a2cf8b61e9e",
+     "checks": [],
+     "seconds": 7
+    }
+   ],
+   "id": "2f785a14c8ccdc0c4f2f93eb32a765ec2d3f60ff"
+  },
+  {
+   "start": "9646fa732bd155b44c78b529d55a42eec9efce5a",
+   "heads": [
+    "9355e0f8427cfa2b271359aea2fb6429b7f0b527",
+    "4594d0ab00a67b0b848c8f878925cb18e9505358"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "69435bf63e256902afc1060dd939651067e2ab5f"
+     },
+     "output": [
+      "landed #1 #2 as cbfe4958dd",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "cbfe4958dd84a612bbdef2bcf359c88c747e514a",
+       "base": "9646fa732bd155b44c78b529d55a42eec9efce5a"
+      }
+     ],
+     "left": [],
+     "final": "cbfe4958dd84a612bbdef2bcf359c88c747e514a",
+     "final_tree": "69435bf63e256902afc1060dd939651067e2ab5f",
+     "checks": [],
+     "seconds": 9
+    }
+   ],
+   "id": "65f4203d945cec207a133acafbe12976b1d6e10a"
+  },
+  {
+   "start": "1e07576497515ec7133695c69051a286e6a1e225",
+   "heads": [
+    "13ffe5a1e85710785cc49630d320621fd145b56f",
+    "7c85f9c3800ffa26df8aa55869ddbd3e99797100"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "bc864b576efa9e869d4767c6bf5c44853ed20f4e"
+     },
+     "output": [
+      "landed #1 as 36b00406bf",
+      "landed #2 as a1458ab72a",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "36b00406bf91eeb34c3972f77a2f4d4bb8d9e7ed",
+       "base": "1e07576497515ec7133695c69051a286e6a1e225"
+      },
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "a1458ab72a8a25a5f650e1d43b352b0133242165",
+       "base": "36b00406bf91eeb34c3972f77a2f4d4bb8d9e7ed"
+      }
+     ],
+     "left": [],
+     "final": "a1458ab72a8a25a5f650e1d43b352b0133242165",
+     "final_tree": "bc864b576efa9e869d4767c6bf5c44853ed20f4e",
+     "checks": [],
+     "seconds": 48
+    }
+   ],
+   "id": "f2d8356875ed9e13e4e855b9a6167081189cbfec"
+  }
+ ]
 }
