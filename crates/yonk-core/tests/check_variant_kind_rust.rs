@@ -299,3 +299,183 @@ fn an_old_use_the_merge_brought_back_is_no_new_one() {
     let want = "ours made `E::A` hold a value, but theirs kept a plain `E::A`";
     assert_eq!(found, [want]);
 }
+
+/// `src/b.rs` with a function that tests `e` with `expr`.
+fn tester(expr: &str) -> String {
+    format!("use crate::a::E;\n\npub fn b(e: &E) -> bool {{\n    {expr}\n}}\n")
+}
+
+/// Bead yonk-1lp83.80, `rs-variant-matches`.
+#[test]
+fn the_pattern_of_matches_is_reported() {
+    let lib = "pub mod a;\npub mod u;\n";
+    let a = "pub enum E {\n    A,\n    B,\n}\n";
+    let new = "pub enum E {\n    A(i32),\n    B,\n}\n";
+    let u = "pub const U: i32 = 0;\n";
+    let used = "use crate::a::E;\npub fn u(e: &E) -> bool {\n    matches!(e, E::A)\n}\n";
+    let files = [
+        ("src/lib.rs", lib, lib, lib),
+        ("src/a.rs", a, new, a),
+        ("src/u.rs", u, u, used),
+    ];
+    assert_reported("rs-variant-matches", &files, "src/u.rs", HOLDS);
+}
+
+#[test]
+fn every_form_of_a_matches_pattern_is_reported() {
+    for b in [
+        tester("matches!(e, E::A | E::B)"),
+        tester("matches!(e, | E::B | E::A)"),
+        tester("matches!(Some(e), Some(E::A))"),
+        tester("matches!((e, 1), (E::A, _))"),
+        tester("matches!([e], [E::A, ..])"),
+        tester("matches!(s, S { e: E::A, .. })"),
+        tester("matches!(e, &E::A)"),
+        tester("matches!(e, x @ E::A)"),
+        tester("matches!(e, E::A if true)"),
+        tester("matches!(e, E::A if f(1, 2) < 3, )"),
+        tester("matches!(e, E::A,)"),
+        tester("matches!(e, /* a, b */ E::A)"),
+        tester("matches![e, r#E::r#A]"),
+        tester("!matches!(f(e, 1), E::A)"),
+        tester("std::matches!(e, E::A)"),
+        tester("::core::matches!(e, E::A)"),
+        "pub fn b(e: &crate::a::E) -> bool {\n    matches!(e, crate::a::E::A)\n}\n".into(),
+        "use crate::a::E;\n\nimpl E {\n    fn b(&self) -> bool {\n        matches!(self, Self::A)\n    }\n}\n".into(),
+        // A name that is no macro of its own.
+        tester("let matches = 1; s.matches(\"x\"); matches!(e, E::A)"),
+    ] {
+        assert_reported(&b, &enum_and_use(UNIT, TUPLE, &b), "src/b.rs", HOLDS);
+    }
+}
+
+#[test]
+fn a_matches_pattern_of_another_kind_is_reported() {
+    for (old, new, expr, want) in [
+        (UNIT, STRUCT, "matches!(e, E::A)", "gave `E::A` named fields, but {O} added a plain `E::A`"),
+        (TUPLE, UNIT, "matches!(e, E::A(_))", "took the data away from `E::A`, but {O} added an `E::A(..)`"),
+        (TUPLE, STRUCT, "matches!(e, E::A(1) | E::B)", "gave `E::A` named fields, but {O} added an `E::A(..)`"),
+        (STRUCT, TUPLE, "matches!(e, E::A { x: 1 })", "made `E::A` hold a value, but {O} added an `E::A { .. }`"),
+        (STRUCT, UNIT, "matches!(e, E::A { x })", "took the data away from `E::A`, but {O} added an `E::A { .. }`"),
+    ] {
+        let b = tester(expr);
+        let want = format!("{{S}} {want}");
+        assert_reported(expr, &enum_and_use(old, new, &b), "src/b.rs", &want);
+    }
+}
+
+#[test]
+fn a_macro_that_may_not_be_the_standard_matches_is_left_alone() {
+    for expr in [
+        "my!(e, E::A)",
+        "other::matches!(e, E::A)",
+        "crate::matches!(e, E::A)",
+        "assert!(matches!(e, E::A))",
+    ] {
+        assert_quiet(expr, &enum_and_use(UNIT, TUPLE, &tester(expr)));
+    }
+    let plain = tester("matches!(e, E::A)");
+    let own = "macro_rules! matches {\n    ($e:expr, $p:path) => { $p(1) == *$e };\n}\n";
+    for above in [
+        own,
+        "use other::matches;\n",
+        "use other::{matches, y};\n",
+        "#[macro_use]\nextern crate matches;\n",
+    ] {
+        let b = format!("{above}{plain}");
+        assert_quiet(above, &enum_and_use(UNIT, TUPLE, &b));
+    }
+    let [e, u] = enum_and_use(UNIT, TUPLE, &plain);
+    assert_quiet("another file", &[e, u, ("src/macros.rs", own, own, own)]);
+    // One that can't be parsed.
+    let open = format!("{own}fn f( {{\n");
+    let files = [e, u, ("src/macros.rs", &*open, &*open, &*open)];
+    for (_, found) in found("open", &files) {
+        assert!(found.is_empty(), "{found:?}");
+    }
+}
+
+#[test]
+fn matches_on_another_enum_is_left_alone() {
+    let f = "pub fn b(e: &E) -> bool {\n    matches!(e, E::A)\n}\n";
+    let b = format!("use crate::other::E;\n\n{f}");
+    let [e, u] = enum_and_use(UNIT, TUPLE, &b);
+    assert_quiet("not in the merge", &[e, u]);
+    assert_quiet("in the merge", &[e, u, ("src/other.rs", "", "", UNIT)]);
+    for above in [
+        "use other_crate::E;\n",
+        "enum E {\n    A,\n}\n",
+        // Nothing says which `E`.
+        "use crate::a::*;\n",
+    ] {
+        let b = format!("{above}\n{f}");
+        assert_quiet(above, &enum_and_use(UNIT, TUPLE, &b));
+    }
+}
+
+#[test]
+fn an_unclear_matches_is_left_alone() {
+    for expr in [
+        "matches!(e, E::<u8>::A)",
+        "matches!(e, m!(E::A))",
+        "matches!(e, Some(m![E::A]) | E::A)",
+        "matches!(e, <E as T>::A)",
+        "matches!(e, x::E::A::B)",
+        "matches!(e, E::A..=E::B)",
+        "matches!(e, E::B..=E::A)",
+        "matches!(e, const { E::A })",
+        // Not the pattern.
+        "matches!(E::A, _)",
+        "matches!(x, y if y == E::A)",
+        "matches!(x, y if f(E::A))",
+        "matches!(f::<E, E>(e), E::A)",
+        "matches!(|a, b| E::A, _)",
+        "matches!(e)",
+        "matches!()",
+    ] {
+        assert_quiet(expr, &enum_and_use(UNIT, TUPLE, &tester(expr)));
+    }
+    for new in [UNIT, STRUCT] {
+        let b = tester("matches!(e, E::A(..) | E::A(_, ..))");
+        assert_quiet("E::A(..)", &enum_and_use(TUPLE, new, &b));
+    }
+    for expr in [
+        "matches!(e, E::A { .. })",
+        "matches!(e, E::A { x: 1, .. })",
+        "matches!(e, E::A {})",
+        "matches!(e, E::A { 0: 1 })",
+    ] {
+        for new in [UNIT, TUPLE] {
+            assert_quiet(expr, &enum_and_use(STRUCT, new, &tester(expr)));
+        }
+    }
+}
+
+#[test]
+fn a_matches_the_merge_did_not_break_is_left_alone() {
+    let old = tester("matches!(e, E::A)");
+    let new = tester("matches!(e, E::A(_))");
+    let edited = format!("{old}\npub fn c() {{}}\n");
+    let e = ("src/a.rs", UNIT, TUPLE, UNIT);
+    assert_quiet("one side did both", &[e, ("src/b.rs", "", &old, "")]);
+    assert_quiet("stale in base", &[e, ("src/b.rs", &old, &old, &edited)]);
+    assert_quiet(
+        "one side was broken before",
+        &[e, ("src/b.rs", &old, &old, &old), ("src/c.rs", "", "", &old)],
+    );
+    assert_quiet("one side fixed it", &[e, ("src/b.rs", &old, &new, &old)]);
+    assert_quiet(
+        "both sides changed it",
+        &[("src/a.rs", UNIT, TUPLE, TUPLE), ("src/b.rs", "", "", &old)],
+    );
+    assert_quiet("the new form", &enum_and_use(UNIT, TUPLE, &new));
+    let other = tester("matches!(e, E::B)");
+    assert_quiet("another variant", &enum_and_use(UNIT, TUPLE, &other));
+}
+
+#[test]
+fn a_deeply_nested_matches_does_not_overflow_the_stack() {
+    let (open, close) = ("(".repeat(20_000), ")".repeat(20_000));
+    let b = tester(&format!("matches!(e, {open}E::A{close})"));
+    assert_reported("deep", &enum_and_use(UNIT, TUPLE, &b), "src/b.rs", HOLDS);
+}
