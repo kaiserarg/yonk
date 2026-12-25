@@ -49,10 +49,10 @@
 //! that is imported as `import p.m` (`p.m.CFG["port"]`), or inside a function,
 //! an `if` or a `try`, or that the file also uses by itself (`f(m)`).
 //!
-//! A `p/__init__.py` that the merge did not change is not read, so one that
-//! binds `m` to something else is missed, as is another file that assigns to
-//! `p.m`. One in the merge that merely names `m` (`from . import m`, `__all__`)
-//! hides the read.
+//! A `p/__init__.py` that the merge did not change is not read: a read is
+//! reported even if that file binds `m` to something else, or if another file
+//! than the reader assigns to `p.m`. One in the merge that merely names `m`
+//! (`from . import m`, `__all__`) hides the read.
 //!
 //! # Cost
 //!
