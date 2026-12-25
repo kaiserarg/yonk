@@ -29,6 +29,10 @@
 //!   name. The method then has no decorator, and the class only bases its file
 //!   shows (see [`param_calls`]).
 //!
+//! A `functools.partial(f, k=..)` of such a function or class counts as a call
+//! of `f` with those arguments, where `f` is its bare name or `x.f` through its
+//! module. Arguments it leaves out are ignored: they may be passed later.
+//!
 //! A finding needs a merged call with a keyword argument that fits the old
 //! parameters and not the new ones, while every call in base, ours and theirs
 //! fits the parameters of its own version. The rest is unknown, and reports
@@ -65,7 +69,15 @@
 //!   that passes the lost keyword to a method of the same name: it may be the
 //!   same call, already broken;
 //! - an `x: K` in a function that is decorated, defined twice or mentions
-//!   `isinstance`, and any in a file that also uses `K` within another type.
+//!   `isinstance`, and any in a file that also uses `K` within another type;
+//! - a `partial(..)` where `partial` (or the `functools` it is read from) isn't
+//!   surely the one of the standard library: it needs a top-level import and no
+//!   other binding (see [`from_functools`]), and no `functools.py` in the merge.
+//!   Also in a file that mentions `TypeError` (the error is raised where the
+//!   partial is called), `setattr`, `patch` or `sys.modules`, and when the side
+//!   that changed the parameters has a call in that file that is given `f` and
+//!   the lost keyword, whatever it calls: it may be the same one, already
+//!   broken.
 //!
 //! Not followed: inherited methods, `super(K, self).__init__(..)`,
 //! `x.B.__init__(self, ..)`, `B.__init__(self, ..)` anywhere but in the
@@ -73,9 +85,12 @@
 //! the base is written `x.B` or gets its `__init__` from a class further up,
 //! `cls(..)`, `x.m(..)` on a local or an attribute (`self.x.m(..)`), on a
 //! parameter annotated `Optional[K]`, `K | None`, `"K"` or `mod.K`, or where a
-//! base of `K` is in another file, the constructor a dataclass generates, and
-//! calls through a module imported with `from pkg import mod`:
-//! `pkg/__init__.py` may bind `mod` to something else.
+//! base of `K` is in another file, the constructor a dataclass generates,
+//! calls through a module imported with `from pkg import mod`
+//! (`pkg/__init__.py` may bind `mod` to something else), `partial` or
+//! `functools` under an alias, a partial of a method (`self.m`, `x.m`) or with
+//! positional arguments only, `partialmethod`, and the arguments passed later
+//! to a partial.
 //!
 //! # Cost
 //!
@@ -83,7 +98,8 @@
 //! unless one side changed some parameters. Then the merged trees that
 //! mention the name are walked (again for calls through a module, if they
 //! mention the module too, for a constructor if they mention `super` or
-//! `__init__`, and for a method if they mention its class), and the other
+//! `__init__`, for a method if they mention its class, and for a function or
+//! constructor if they mention `partial`), and the other
 //! versions only if a call there no longer fits. The classes of all merged
 //! files are read once, if a subclass passes a keyword to a changed
 //! constructor, and those that mention a changed method are walked for an
@@ -158,10 +174,22 @@ enum Via {
     Base,
     /// For a method, on a parameter annotated with the class.
     Param,
+    /// By its bare name, as the first argument of `functools.partial`.
+    Partial,
+    /// As an attribute of its module, there too: `partial(x.k, ..)`.
+    ModulePartial,
 }
 
 impl Via {
-    const ALL: [Via; 5] = [Via::Name, Via::Module, Via::Super, Via::Base, Via::Param];
+    const ALL: [Via; 7] = [
+        Via::Name,
+        Via::Module,
+        Via::Super,
+        Via::Base,
+        Via::Param,
+        Via::Partial,
+        Via::ModulePartial,
+    ];
 }
 
 /// What [`forked`] returns for the merged files, once something asks.
@@ -192,6 +220,8 @@ struct Broken<'f, 'a> {
 struct Call<'a> {
     positional: usize,
     keywords: Vec<&'a str>,
+    /// Made by a `functools.partial`, which may get more arguments later.
+    partial: bool,
 }
 
 /// `py_repo` holds the unchanged modules decorators of the merge are imported
@@ -314,6 +344,9 @@ pub(super) fn run(
                     Via::Param => {
                         passes(entry.file, changed, callee.name(), &entry.rejected)
                             || !plain_method()
+                    }
+                    Via::Partial | Via::ModulePartial => {
+                        hands_over(entry.file, changed, callee.name(), &entry.rejected)
                     }
                 };
                 if !known || doubtful {
@@ -894,9 +927,10 @@ fn misfit<'a>(params: &[P], call: &Call<'a>) -> Option<Vec<&'a str>> {
         .copied()
         .filter(|k| !open.iter().any(|p| takes(p, k)))
         .collect();
-    let missing = open
-        .iter()
-        .any(|p| p.required && !call.keywords.iter().any(|k| takes(p, k)));
+    let missing = !call.partial
+        && open
+            .iter()
+            .any(|p| p.required && !call.keywords.iter().any(|k| takes(p, k)));
     (too_many || missing || !rejected.is_empty()).then_some(rejected)
 }
 
@@ -951,26 +985,51 @@ fn passes(f: &FileAnalysis, v: usize, method: &str, keywords: &BTreeSet<&str>) -
     let Some(tree) = f.tree(v) else {
         return true;
     };
-    let lost = |arg: Node| {
-        arg.kind() == "keyword_argument"
-            && (keywords.is_empty()
-                || arg
-                    .child_by_field_name("name")
-                    .and_then(|n| text(n, src))
-                    .map_or(true, |k| keywords.contains(k)))
-    };
     any_under(tree.root_node(), |n| {
         n.kind() == "call"
             && n.child_by_field_name("function").is_some_and(|function| {
                 function.kind() == "attribute" && field_is(function, "attribute", method, src)
             })
             && n.child_by_field_name("arguments")
-                .is_some_and(|args| args.named_children(&mut args.walk()).any(lost))
+                .is_some_and(|args| has_keyword(args, keywords, src))
+    })
+}
+
+/// Whether `args` passes one of `keywords`, or any keyword if there are none.
+fn has_keyword(args: Node, keywords: &BTreeSet<&str>, src: &str) -> bool {
+    args.named_children(&mut args.walk()).any(|arg| {
+        arg.kind() == "keyword_argument"
+            && (keywords.is_empty()
+                || arg
+                    .child_by_field_name("name")
+                    .and_then(|n| text(n, src))
+                    .map_or(true, |k| keywords.contains(k)))
+    })
+}
+
+/// Whether version `v` of `f` has a call of anything that is given `name` or
+/// `x.name` beside one of `keywords`, or any keyword if there are none:
+/// `p(run, width=2)` after `from functools import partial as p`.
+fn hands_over(f: &FileAnalysis, v: usize, name: &str, keywords: &BTreeSet<&str>) -> bool {
+    let src = f.src[v];
+    if !mentions(src, name) {
+        return false;
+    }
+    let Some(tree) = f.tree(v) else {
+        return true;
+    };
+    any_under(tree.root_node(), |n| {
+        n.kind() == "argument_list"
+            && n.parent().is_some_and(|p| p.kind() == "call")
+            && has_keyword(n, keywords, src)
+            && n.named_children(&mut n.walk())
+                .any(|arg| dotted(arg, src).is_some_and(|d| d.last() == Some(&name)))
     })
 }
 
 /// The calls in version `v` of `f` to the `callee` of `home` made `via` its
-/// name, its module, `super()`, its class or a parameter, without those whose arguments are unknown.
+/// name, its module, `super()`, its class, a parameter or `functools.partial`, without those whose
+/// arguments are unknown.
 /// `None` when the name may mean something else there.
 fn calls<'a>(
     files: &[FileAnalysis<'a>],
@@ -981,6 +1040,11 @@ fn calls<'a>(
     via: Via,
     forked: &Forked<'a>,
 ) -> Option<Vec<Call<'a>>> {
+    if matches!(via, Via::Partial | Via::ModulePartial)
+        && (matches!(callee, Callee::Method { .. }) || !mentions(f.src[v], "partial"))
+    {
+        return Some(Vec::new());
+    }
     let by_super = via == Via::Super;
     if by_super {
         // An older version may make the same call as `B.__init__(self, ..)`.
@@ -1010,8 +1074,10 @@ fn calls<'a>(
             class
         }
         _ if via == Via::Param => return Some(Vec::new()),
-        Callee::Function(name) | Callee::Constructor(name) if via == Via::Module => {
-            return module_calls(files, f, home, v, name);
+        Callee::Function(name) | Callee::Constructor(name)
+            if matches!(via, Via::Module | Via::ModulePartial) =>
+        {
+            return module_calls(files, f, home, v, name, via == Via::ModulePartial);
         }
         Callee::Method { .. } if via == Via::Module => return Some(Vec::new()),
         Callee::Function(name) | Callee::Constructor(name) => name,
@@ -1038,6 +1104,7 @@ fn calls<'a>(
     let mut subclasses = Vec::new();
     let mut explicit = Vec::new();
     let mut params = Vec::new();
+    let mut partials = Vec::new();
     walk(&tree, |node| {
         if node.kind() == "wildcard_import" || by_super && replaces_super(node, src) {
             unsure = true;
@@ -1070,6 +1137,12 @@ fn calls<'a>(
                     None => unsure = true,
                 }
             }
+            // Not the base list of a class.
+            "argument_list" if via == Via::Partial => partials.extend(
+                parent
+                    .parent()
+                    .filter(|&p| partial_target(p, src).is_some_and(|t| t.id() == node.id())),
+            ),
             "argument_list" | "keyword_argument" | "attribute" | "decorator"
             | "return_statement" => {}
             "function_definition" | "class_definition" if top_level(parent) => defs += 1,
@@ -1108,6 +1181,9 @@ fn calls<'a>(
     };
     if !reached {
         return Some(Vec::new());
+    }
+    if via == Via::Partial {
+        return read_partials(files, &partials, &tree, src, v);
     }
     if by_super {
         return super_calls(files, &subclasses, &tree, src, v, forked);
@@ -1597,13 +1673,15 @@ fn module_imports<'t, 'a>(statement: Node<'t>, src: &'a str) -> Option<Vec<Modul
 /// The calls in version `v` of `f` to `name`, a function or class of `home`,
 /// through an imported module (`x.name(..)`), without those whose arguments
 /// are unknown. `None` when the module's name may mean something else there,
-/// or its `name` may be replaced.
+/// or its `name` may be replaced. With `partial`, those a `functools.partial`
+/// makes (`partial(x.name, ..)`) instead.
 fn module_calls<'a>(
     files: &[FileAnalysis<'a>],
     f: &FileAnalysis<'a>,
     home: &FileAnalysis<'a>,
     v: usize,
     name: &str,
+    partial: bool,
 ) -> Option<Vec<Call<'a>>> {
     let src = f.src[v];
     let stem = home.path.and_then(module_stem);
@@ -1673,9 +1751,12 @@ fn module_calls<'a>(
         }
         "attribute" => is_target(n) && dotted(n, src).is_some_and(|t| replaces(&t)),
         "call" => {
-            let callee = n
-                .child_by_field_name("function")
-                .and_then(|function| dotted(function, src));
+            let function = if partial {
+                partial_target(n, src)
+            } else {
+                n.child_by_field_name("function")
+            };
+            let callee = function.and_then(|function| dotted(function, src));
             if let Some((last, object)) = callee.as_deref().and_then(<[_]>::split_last) {
                 if *last == name && kept.iter().any(|k| k.chain == object) {
                     found.push(n);
@@ -1688,7 +1769,123 @@ fn module_calls<'a>(
     if unsure {
         return None;
     }
+    if partial {
+        return read_partials(files, &found, &tree, src, v);
+    }
     Some(read_calls(found, src))
+}
+
+/// The `f` of `call` if that is `partial(f, ..)` or `functools.partial(f, ..)`.
+fn partial_target<'t>(call: Node<'t>, src: &str) -> Option<Node<'t>> {
+    if call.kind() != "call" {
+        return None;
+    }
+    let function = dotted(call.child_by_field_name("function")?, src)?;
+    if !matches!(function.as_slice(), ["partial"] | ["functools", "partial"]) {
+        return None;
+    }
+    let args = call
+        .child_by_field_name("arguments")
+        .filter(|a| a.kind() == "argument_list")?;
+    let mut c = args.walk();
+    let first = args
+        .named_children(&mut c)
+        .find(|arg| arg.kind() != "comment");
+    first
+}
+
+/// The calls that `found`, each a [`partial_target`] call in version `v` of a
+/// file, make of their first argument, without those whose arguments are
+/// unknown. `None` when they may not be made by `functools.partial`, or when
+/// the file may handle the error where it calls the result.
+fn read_partials<'a>(
+    files: &[FileAnalysis],
+    found: &[Node],
+    tree: &Tree,
+    src: &'a str,
+    v: usize,
+) -> Option<Vec<Call<'a>>> {
+    if found.is_empty() {
+        return Some(Vec::new());
+    }
+    let doubtful = ["TypeError", "setattr", "patch", "sys.modules"]
+        .iter()
+        .any(|word| mentions(src, word));
+    let shadowed = || {
+        files.iter().any(|m| {
+            m.lang == Language::Python
+                && !m.src[v].is_empty()
+                && m.path.and_then(module_stem) == Some("functools")
+        })
+    };
+    if doubtful || shadowed() {
+        return None;
+    }
+    let made_by = |kind: &str| {
+        found.iter().any(|call| {
+            call.child_by_field_name("function")
+                .is_some_and(|function| function.kind() == kind)
+        })
+    };
+    for (kind, word) in [("identifier", "partial"), ("attribute", "functools")] {
+        if made_by(kind) && !from_functools(tree, src, word) {
+            return None;
+        }
+    }
+    let calls = found.iter().filter_map(|&call| {
+        let mut call = read_call(call, src)?;
+        // The function itself.
+        call.positional = call.positional.checked_sub(1)?;
+        call.partial = true;
+        Some(call)
+    });
+    Some(calls.collect())
+}
+
+/// Whether `word`, `partial` or `functools`, surely means that function or
+/// module of the standard library all over the file: a top-level statement
+/// imports it from there, and nothing else may bind it or replace
+/// `functools.partial`.
+fn from_functools(tree: &Tree, src: &str, word: &str) -> bool {
+    let at_top = |statement: Node| statement.parent().is_some_and(|p| p.kind() == "module");
+    let mut imported = false;
+    let unsure = any_under(tree.root_node(), |n| {
+        if n.kind() == "attribute" {
+            return is_target(n) && dotted(n, src).is_some_and(|d| d == ["functools", "partial"]);
+        }
+        if n.kind() != "identifier" || text(n, src) != Some(word) {
+            return false;
+        }
+        let Some(parent) = n.parent() else {
+            return true;
+        };
+        match parent.kind() {
+            "call" | "argument_list" | "keyword_argument" | "attribute" | "decorator"
+            | "return_statement" => false,
+            "dotted_name" if parent.named_child_count() == 1 => {
+                let Some(statement) = parent.parent() else {
+                    return true;
+                };
+                let good = match statement.kind() {
+                    "import_statement" => word == "functools" && at_top(statement),
+                    "import_from_statement" => match imported_from(parent) {
+                        Some(module) => {
+                            word == "partial"
+                                && text(module, src) == Some("functools")
+                                && at_top(statement)
+                        }
+                        // `from functools import wraps` binds neither.
+                        None => return false,
+                    },
+                    _ => false,
+                };
+                imported |= good;
+                !good
+            }
+            _ => true,
+        }
+    });
+    imported && !unsure
 }
 
 /// The names of `a.b.c`; `None` for any other expression.
@@ -1873,6 +2070,7 @@ fn read_call<'a>(call: Node, src: &'a str) -> Option<Call<'a>> {
     let mut out = Call {
         positional: 0,
         keywords: Vec::new(),
+        partial: false,
     };
     for arg in args.named_children(&mut args.walk()) {
         match arg.kind() {

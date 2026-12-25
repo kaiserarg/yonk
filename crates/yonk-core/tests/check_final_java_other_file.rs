@@ -144,6 +144,9 @@ fn every_write_through_a_declared_variable_is_seen() {
         ("void f(K[] ks) { for (K k : ks) { k.n = 2; } }", "k.n = 2"),
         ("void f(K k) { Runnable r = () -> k.n = 2; }", "k.n = 2"),
         ("void f() { G g = (K k) -> k.n = 2; }\n  interface G { void g(K k); }", "k.n = 2"),
+        ("void f() { var k = new K(); k.n = 2; }", "k.n = 2"),
+        ("K k;\n  void f() { k.n = 2; }", "k.n = 2"),
+        ("K k;\n  void f() { this.k.n = 2; }", "this.k.n = 2"),
         // The parameter wins over the field.
         ("String k;\n  void f(K k) { k.n = 2; }", "k.n = 2"),
         // The class around the variable is the one around the write.
@@ -201,14 +204,11 @@ fn a_receiver_of_another_or_unknown_type_is_silent() {
         "void f() { k.n = 2; }",
         "void f() { K.n = 2; }",
         "void f() { g().n = 2; }\n  K g() { return null; }",
-        "void f() { var k = new K(); k.n = 2; }",
         "void f(K[] k) { k.n = 2; }",
         "void f(K k[]) { k.n = 2; }",
         "void f(K... k) { k.n = 2; }",
         "void f(K<String> k) { k.n = 2; }",
         "void f(p.K k) { k.n = 2; }",
-        "K k;\n  void f() { k.n = 2; }",
-        "K k;\n  void f() { this.k.n = 2; }",
         // An inner name hides the parameter.
         "void f(K k) { { L k = g(); k.n = 2; } }",
         "void f(K j) { G g = k -> k.n = 2; }",

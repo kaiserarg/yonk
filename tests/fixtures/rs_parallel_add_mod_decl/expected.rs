@@ -2,7 +2,7 @@
 
 pub mod alpha;
 pub mod beta;
-pub mod gamma;
 pub mod delta;
+pub mod gamma;
 
 pub use alpha::run;

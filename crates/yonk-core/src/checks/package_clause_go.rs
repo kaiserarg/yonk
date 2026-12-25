@@ -13,20 +13,28 @@
 //! each file that only the other side adds and the merge leaves in the old
 //! package.
 //!
+//! A new external test under the old name (`package a_test` in `a/x_test.go`)
+//! is reported too, when the merge has every other file of the directory in
+//! the new package and the renaming side has no `package a_test` left. Go
+//! reads it as a test of package `a`, which the directory no longer holds.
+//!
 //! # What is left out
 //!
 //! - files that some builds leave out: by a build constraint
 //!   (`//go:build ignore`), by name (`x_linux.go`, `_x.go`), or in
 //!   `package documentation`;
-//! - external tests (`package a_test` in `x_test.go`), so one added under the
-//!   old name is missed;
+//! - an external test next to a file that the merge keeps in the old package,
+//!   or when the renaming side has an external test under the old name;
+//! - an in-package test (`package a`) that the other side turns into an
+//!   external one (`package a_test`);
 //! - directories that `./...` skips (`testdata`, `vendor`, `_x`, `.x`);
 //! - a directory with a file that can't be read with certainty, and any merge
 //!   where a file that could not be analyzed has the old clause, or a conflict
 //!   between the new one and another: its directory is unknown.
 //!
 //! Files the merge didn't change are not seen: a rename that forgot one of
-//! them, or a second package that only they hold, is unknown here.
+//! them (an external test still under the old name, say), or a second package
+//! that only they hold, is unknown here.
 //!
 //! # Cost
 //!
@@ -93,18 +101,28 @@ fn judge(
     out: &mut Vec<Finding>,
 ) {
     let mut members = Vec::new();
+    let mut externals = Vec::new();
+    let mut externals_unsure = false;
+    let mut skipped = Vec::new();
     for (path, f) in go_files(files).filter(|(path, _)| go_dir(path) == dir) {
         let headers = f.src.map(header);
-        if left_out(path, &headers) {
+        if some_builds_skip(path, &headers) {
+            skipped.push(headers);
             continue;
         }
         let unsure = |(v, h): (usize, &Header)| {
             *h != Header::Absent && (h.name().is_none() || !f.tree_ok(v))
         };
-        if headers.iter().enumerate().any(unsure) {
+        let unsure = headers.iter().enumerate().any(unsure);
+        let names = headers.map(|h| h.name());
+        if external_test(path, &headers) {
+            externals_unsure |= unsure;
+            externals.push((path, names));
+        } else if unsure {
             return;
+        } else {
+            members.push((path, names));
         }
-        members.push((path, headers.map(|h| h.name())));
     }
 
     let (r, a) = (side.version(), side.other().version());
@@ -128,26 +146,80 @@ fn judge(
         return;
     }
 
+    // Whether only the other side adds the file, and the merge has it in `name`.
+    let added = |names: &[Option<&str>; 4], name: &str| {
+        names[BASE].is_none()
+            && names[r].is_none()
+            && names[a] == Some(name)
+            && names[MERGED] == Some(name)
+    };
+    for (path, names) in &members {
+        if added(names, old) {
+            out.push(finding(dir, side, (old, new), path, old));
+        }
+    }
+
+    if externals.is_empty() || externals_unsure {
+        return;
+    }
+    let (old_ext, new_ext) = (format!("{old}_test"), format!("{new}_test"));
+    // An external test that is not in its side's package. A name without
+    // `_test` is of a version where the file was a test in the package.
+    let astray = |names: &[Option<&str>; 4]| {
+        [(BASE, &old_ext), (a, &old_ext), (r, &new_ext)]
+            .iter()
+            .any(|(v, want)| names[*v].is_some_and(|n| n.ends_with("_test") && n != *want))
+    };
+    // A file only some builds have that may still need the old name.
+    let holds_old = |headers: &[Header; 4]| {
+        headers.contains(&Header::Unknown)
+            || headers[MERGED].name() == Some(old)
+            || headers[r].name() == Some(&old_ext)
+    };
+    // Renamed to `a_test`, the package may take the new file as its own.
+    if new == old_ext
+        || members
+            .iter()
+            .any(|(_, names)| names[MERGED].is_some_and(|n| n != new))
+        || skipped.iter().any(holds_old)
+        || externals.iter().any(|(_, names)| astray(names))
+        || opaque
+            .iter()
+            .any(|text| may_differ(text, &old_ext, &new_ext))
+    {
+        return;
+    }
+    for (path, names) in &externals {
+        if added(names, &old_ext) {
+            out.push(finding(dir, side, (old, new), path, &old_ext));
+        }
+    }
+}
+
+/// `side` renamed the package of `dir` from `old` to `new`, and the other side
+/// added `path` with `package <clause>`.
+fn finding(
+    dir: &str,
+    side: MergeSide,
+    (old, new): (&str, &str),
+    path: &str,
+    clause: &str,
+) -> Finding {
     let place = match dir {
         "" => "the root directory".to_string(),
         _ => format!("`{dir}/`"),
     };
-    for (path, names) in &members {
-        let added = names[BASE].is_none() && names[r].is_none();
-        if added && names[a] == Some(old) && names[MERGED] == Some(old) {
-            out.push(Finding {
-                path: Some(path.to_string()),
-                kind: FindingKind::BrokenReference,
-                symbol: old.to_string(),
-                side: Some(side),
-                message: format!(
-                    "{} renamed the package in {place} to `{new}`, but {} added `{path}` with \
-                     `package {old}`",
-                    side.name(),
-                    side.other().name(),
-                ),
-            });
-        }
+    Finding {
+        path: Some(path.to_string()),
+        kind: FindingKind::BrokenReference,
+        symbol: old.to_string(),
+        side: Some(side),
+        message: format!(
+            "{} renamed the package in {place} to `{new}`, but {} added `{path}` with \
+             `package {clause}`",
+            side.name(),
+            side.other().name(),
+        ),
     }
 }
 
@@ -165,25 +237,28 @@ fn skipped_dir(dir: &str) -> bool {
         .any(|d| matches!(d, "testdata" | "vendor") || d.starts_with(['_', '.']))
 }
 
-/// Whether the file need not be in its directory's package: some builds leave
-/// it out, or it is an external test.
-fn left_out(path: &str, headers: &[Header; 4]) -> bool {
+/// Whether some builds leave the file out, so it need not be in its
+/// directory's package.
+fn some_builds_skip(path: &str, headers: &[Header; 4]) -> bool {
     let name = path.rsplit_once('/').map_or(path, |(_, n)| n);
     let stem = name.strip_suffix(".go").unwrap_or(name);
-    let (stem, test) = match stem.strip_suffix("_test") {
-        Some(stem) => (stem, true),
-        None => (stem, false),
-    };
+    let stem = stem.strip_suffix("_test").unwrap_or(stem);
     name.starts_with(['_', '.'])
         || stem
             .rsplit_once('_')
             .is_some_and(|(_, last)| PLATFORMS.split(' ').any(|p| p == last))
         || headers.iter().any(|h| match h {
-            Header::Package { name, constrained } => {
-                *constrained || *name == "documentation" || (test && name.ends_with("_test"))
-            }
+            Header::Package { name, constrained } => *constrained || *name == "documentation",
             _ => false,
         })
+}
+
+/// Whether the file is an external test (`package a_test`) in any version.
+fn external_test(path: &str, headers: &[Header; 4]) -> bool {
+    path.ends_with("_test.go")
+        && headers
+            .iter()
+            .any(|h| h.name().is_some_and(|n| n.ends_with("_test")))
 }
 
 /// What a Go file's text says up to its `package` clause.

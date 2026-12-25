@@ -13,13 +13,23 @@
 //! - `self.f()` in an undecorated method directly in the class, where `self` is
 //!   its first parameter, whatever its name, and keeps its value ([`is_self`]).
 //!
+//! The unpacking may also use the result in one of these ways (bead
+//! yonk-1lp83.180):
+//!
+//! - `x, y = await f()` in an `async def`, if `f` is one ([`Target::result`]);
+//! - `r = f()` and then `x, y = r`, where `r` has no other use in the function
+//!   or module that assigns it, and the unpacking is a later statement of the
+//!   same block or inside one ([`certain_unpacking`]). Only the first
+//!   unpacking of an `r` counts: it raises before the next one runs.
+//!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
 //!
 //! - The function is top-level, or directly in a top-level class without bases
-//!   ([`method_def`]). It is undecorated, defined once, not `async` and no
-//!   generator. In every version all its `return`s are plain tuples of one
-//!   length, without `*` ([`tuple_size`]).
+//!   ([`method_def`]). It is undecorated, defined once and no generator. It is
+//!   `async` in every version or in none, and awaited if it is. In every
+//!   version all its `return`s are plain tuples of one length, without `*`
+//!   ([`tuple_size`]).
 //! - The call is the whole right side of an assignment to exactly the old
 //!   number of targets, none of them starred ([`unpacking`]).
 //! - No `try` or `with` around it may expect the `ValueError` ([`guarded`]).
@@ -38,14 +48,19 @@
 //! Limits: aliases of the function or class, a module from `from pkg import a`
 //! or imported twice (`import p.a` beside `import p.b`), a method on any other
 //! receiver (`cls.f()`, `K().f()`, `k = K()`, `k: "K"`, `k: a.K`, a `K`
-//! imported under `TYPE_CHECKING`), inherited methods and classes with bases,
-//! `await f()` and results used through a variable are not reported. Nor is
-//! `self.f()` in a nested function, a lambda or a decorated method, with an
-//! annotated `self`, or in a method that uses `self` other than for attributes
-//! and arguments of calls (`s = self`, `return self`), nor an unpacking spelled
-//! exactly like an uncertain one that the file already has (`a, b = self.f()`
-//! in another class). Files the merge did not change are not seen, so neither
-//! is a subclass there that overrides the method.
+//! imported under `TYPE_CHECKING`), inherited methods and classes with bases
+//! are not reported. Nor is a variable with any other use (`print(r)`, `r[0]`,
+//! a second assignment; for a variable of the module, the same name anywhere in
+//! the file), one unpacked in another scope or outside the block that assigns
+//! it, one from `r = s = f()` or `(r := f())`, `r = f()` with a later
+//! `await r`, or a coroutine passed to `asyncio.run`, `gather`, `wait_for` or
+//! `create_task`. Nor is `self.f()` in a nested function, a lambda or a
+//! decorated method, with an annotated `self`, or in a method that uses `self`
+//! other than for attributes and arguments of calls (`s = self`,
+//! `return self`), nor an unpacking spelled exactly like an uncertain one that
+//! the file already has (`a, b = self.f()` in another class). Files the merge
+//! did not change are not seen, so neither is a subclass there that overrides
+//! the method.
 //!
 //! The kind is [`FindingKind::ArityMismatch`], as for the number of results of
 //! a Go function.
@@ -55,6 +70,7 @@ use super::{
     mentions, node_field, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED,
 };
 use crate::{EntityKind, Language};
+use std::collections::BTreeMap;
 use tree_sitter::Node;
 
 /// Words of a file that may bind a name to something else at run time.
@@ -136,7 +152,7 @@ fn check_home(
         {
             continue;
         }
-        let Some((old, new)) = size_change(f, x, y, class, name) else {
+        let Some((old, new, is_async)) = size_change(f, x, y, class, name) else {
             continue;
         };
         let target = Target {
@@ -145,6 +161,7 @@ fn check_home(
             class,
             name,
             size: old,
+            is_async,
         };
         if class.is_none() && target.stale(home, MERGED).is_none() {
             continue;
@@ -296,40 +313,39 @@ fn skip_string(text: &str) -> Option<&str> {
     Some(rest)
 }
 
-/// How many values the function `name`, or that method of `class`, returned in base and on side `y`, and
-/// how many it returns on side `x` and in the merge. `None` unless both are
-/// certain and differ.
+/// How many values the function `name`, or that method of `class`, returned in
+/// base and on side `y`, how many it returns on side `x` and in the merge, and
+/// whether it is `async`. `None` unless both numbers are certain and differ,
+/// and it is `async` in all four versions or in none.
 fn size_change(
     f: &FileAnalysis,
     x: usize,
     y: usize,
     class: Option<&str>,
     name: &str,
-) -> Option<(usize, usize)> {
+) -> Option<(usize, usize, bool)> {
     let size = |v: usize| {
         let tree = f.tree(v)?;
         let root = tree.root_node();
-        tuple_size(match class {
+        let def = match class {
             Some(class) => method_def(root, f.src[v], class, name)?,
             None => top_level_def(root, f.src[v], name)?,
-        })
+        };
+        Some((tuple_size(def)?, is_async(def)))
     };
-    let new = size(x)?;
-    let old = size(BASE)?;
+    let (new, now_async) = size(x)?;
+    let (old, was_async) = size(BASE)?;
     let kept = new != old
-        && (f.src[y] == f.src[BASE] || size(y) == Some(old))
-        && (f.src[MERGED] == f.src[x] || size(MERGED) == Some(new));
-    kept.then_some((old, new))
+        && now_async == was_async
+        && (f.src[y] == f.src[BASE] || size(y) == Some((old, was_async)))
+        && (f.src[MERGED] == f.src[x] || size(MERGED) == Some((new, was_async)));
+    kept.then_some((old, new, was_async))
 }
 
 /// The length of the tuple that every `return` of the function `def` has.
-/// `None` if they differ, one is not a plain tuple, or calling the function
-/// gives something else.
+/// `None` if they differ, one is not a plain tuple, or the function is a
+/// generator.
 fn tuple_size(def: Node) -> Option<usize> {
-    let mut c = def.walk();
-    if def.children(&mut c).any(|n| n.kind() == "async") {
-        return None;
-    }
     let mut size = None;
     let mut c = def.child_by_field_name("body")?.walk();
     loop {
@@ -355,6 +371,13 @@ fn tuple_size(def: Node) -> Option<usize> {
             }
         }
     }
+}
+
+/// Whether the function `def` is an `async def`.
+fn is_async(def: Node) -> bool {
+    let mut c = def.walk();
+    let found = def.children(&mut c).any(|n| n.kind() == "async");
+    found
 }
 
 /// The length of the tuple that `statement`, a `return`, has as its value.
@@ -510,7 +533,7 @@ fn is_quotable(text: &str) -> bool {
 struct Uses<'a> {
     /// They run the function and break with the new number.
     sure: Vec<&'a str>,
-    /// `<expr>.f()` where that is not certain.
+    /// `<expr>.f()` or a variable where that is not certain.
     other: Vec<&'a str>,
 }
 
@@ -546,13 +569,24 @@ fn gained<'a>(old: &Uses<'a>, new: &Uses<'a>) -> Option<Added<'a>> {
 }
 
 /// Function `name`, or that method of `class`, which `files[home]` defines and
-/// which returned `size` values before the merge.
+/// which returned `size` values before the merge and is an `async def` or not.
 struct Target<'f, 'a> {
     files: &'f [FileAnalysis<'a>],
     home: usize,
     class: Option<&'f str>,
     name: &'f str,
     size: usize,
+    is_async: bool,
+}
+
+/// A variable that a call of the function is assigned to.
+struct Variable<'t> {
+    /// The identifier that the assignment binds.
+    name: Node<'t>,
+    assignment: Node<'t>,
+    /// Whether the assignment is a statement of its own that certainly gives
+    /// the variable the plain result of the function.
+    sure: bool,
 }
 
 impl<'a> Target<'_, 'a> {
@@ -589,6 +623,21 @@ impl<'a> Target<'_, 'a> {
             }
         }
         Some(gained(&before, &after).is_some())
+    }
+
+    /// The expression with the values that `call` returns: itself, or the
+    /// `await` of it in an `async def`. `None` for a coroutine that is not
+    /// awaited there.
+    fn result<'t>(&self, call: Node<'t>) -> Option<Node<'t>> {
+        if !self.is_async {
+            return Some(call);
+        }
+        let mut parent = call.parent()?;
+        while parent.kind() == "parenthesized_expression" {
+            parent = parent.parent()?;
+        }
+        let awaited = parent.kind() == "await" && is_async(enclosing_function(parent)?);
+        awaited.then_some(parent)
     }
 
     /// The unpackings of a call into `self.size` values in version `v` of file
@@ -632,7 +681,13 @@ impl<'a> Target<'_, 'a> {
                     parent
                         .parent()
                         .filter(|call| call.kind() == "call" && is_field(*call, "function", parent))
-                        .and_then(|call| Some((call, unpacking(call, self.size)?))),
+                        .and_then(|call| {
+                            let result = self.result(call)?;
+                            let unpacked = unpacking(result, self.size);
+                            let assigned = variables(result);
+                            (unpacked.is_some() || !assigned.is_empty())
+                                .then_some((call, unpacked, assigned))
+                        }),
                 );
                 return;
             }
@@ -670,38 +725,98 @@ impl<'a> Target<'_, 'a> {
             _ => return None,
         }
         let mut uses = Uses::default();
-        for call in calls {
-            if let Some(n) = unpacking(call, self.size).filter(|&n| !guarded(n, src)) {
+        let mut assigned = Vec::new();
+        for result in calls.into_iter().filter_map(|call| self.result(call)) {
+            if let Some(n) = unpacking(result, self.size).filter(|&n| !guarded(n, src)) {
                 uses.sure.push(src.get(n.byte_range())?);
             }
-        }
-        if qualified.is_empty() {
-            return Some(uses);
+            assigned.extend(variables(result));
         }
         let root = tree.root_node();
-        let modules = match self.class {
-            None => self.modules(i, v, root),
-            Some(_) => Vec::new(),
-        };
-        let class = self
-            .class
-            .filter(|class| !replaces && self.class_is_known(i, v, root, class));
-        for (call, statement) in qualified {
-            let object = call
-                .child_by_field_name("function")
-                .and_then(|function| function.child_by_field_name("object"));
-            let proven = object.is_some_and(|object| match class {
-                Some(class) => is_instance(object, src, class) || is_self(object, src, class),
-                None => dotted(object, src).is_some_and(|names| modules.contains(&names)),
-            });
-            let text = src.get(statement.byte_range())?;
-            if proven && !guarded(statement, src) {
-                uses.sure.push(text);
-            } else {
-                uses.other.push(text);
+        if !qualified.is_empty() {
+            let modules = match self.class {
+                None => self.modules(i, v, root),
+                Some(_) => Vec::new(),
+            };
+            let class = self
+                .class
+                .filter(|class| !replaces && self.class_is_known(i, v, root, class));
+            for (call, unpacked, names) in qualified {
+                let object = call
+                    .child_by_field_name("function")
+                    .and_then(|function| function.child_by_field_name("object"));
+                let proven = object.is_some_and(|object| match class {
+                    Some(class) => is_instance(object, src, class) || is_self(object, src, class),
+                    None => dotted(object, src).is_some_and(|names| modules.contains(&names)),
+                });
+                if let Some(statement) = unpacked {
+                    let text = src.get(statement.byte_range())?;
+                    if proven && !guarded(statement, src) {
+                        uses.sure.push(text);
+                    } else {
+                        uses.other.push(text);
+                    }
+                }
+                assigned.extend(names.into_iter().map(|variable| Variable {
+                    sure: variable.sure && proven,
+                    ..variable
+                }));
             }
         }
+        if !assigned.is_empty() {
+            self.unpacked_variables(root, src, &assigned, &mut uses)?;
+        }
         Some(uses)
+    }
+
+    /// Add the unpackings of the variables `assigned` in the module `root` to
+    /// `uses`, and as uncertain those of other variables with their names.
+    fn unpacked_variables(
+        &self,
+        root: Node,
+        src: &'a str,
+        assigned: &[Variable],
+        uses: &mut Uses<'a>,
+    ) -> Option<()> {
+        // Every identifier with one of the names, in the order of the text.
+        let mut named: BTreeMap<&str, Vec<Node>> = BTreeMap::new();
+        for variable in assigned {
+            named
+                .entry(src.get(variable.name.byte_range())?)
+                .or_default();
+        }
+        any_under(root, |n| {
+            if n.kind() == "identifier" && !is_label(n) {
+                if let Some(nodes) = src.get(n.byte_range()).and_then(|t| named.get_mut(t)) {
+                    nodes.push(n);
+                }
+            }
+            false
+        });
+        // The scopes in which all unpackings of a name are accounted for.
+        let mut settled = Vec::new();
+        for variable in assigned.iter().filter(|variable| variable.sure) {
+            let name = src.get(variable.name.byte_range())?;
+            let nodes = named.get(name)?;
+            if let Some((scope, first)) = certain_unpacking(variable, nodes, self.size, src) {
+                uses.sure.push(src.get(first.byte_range())?);
+                settled.push((name, scope.byte_range()));
+            }
+        }
+        for (name, nodes) in &named {
+            for node in nodes {
+                let Some(statement) = unpacking(*node, self.size) else {
+                    continue;
+                };
+                let is_settled = settled
+                    .iter()
+                    .any(|(other, scope)| other == name && scope.contains(&node.start_byte()));
+                if !is_settled {
+                    uses.other.push(src.get(statement.byte_range())?);
+                }
+            }
+        }
+        Some(())
     }
 
     /// The names (`["p", "a"]` for `p.a`) that certainly mean the defining
@@ -995,12 +1110,19 @@ fn self_parameter<'t>(object: Node<'t>, src: &str, class: &str) -> Option<(Node<
 
 /// The function whose body `node` is in, with no lambda or class between them.
 fn enclosing_function(node: Node) -> Option<Node> {
+    scope_of(node).filter(|scope| scope.kind() == "function_definition")
+}
+
+/// The function whose body `node` is in, or else the module. `None` if there is
+/// a lambda or class between them.
+fn scope_of(node: Node) -> Option<Node> {
     let mut at = node;
     loop {
         let parent = at.parent()?;
         match parent.kind() {
             "lambda" | "class_definition" => return None,
             "function_definition" => return is_field(parent, "body", at).then_some(parent),
+            "module" => return Some(parent),
             _ => at = parent,
         }
     }
@@ -1108,6 +1230,89 @@ fn unpacking(call: Node, size: usize) -> Option<Node> {
     );
     let targets = count_unless(left, |item| item == "list_splat_pattern")?;
     (is_pattern && targets == size).then_some(parent)
+}
+
+/// The variables that get the value of `result`: `r` in `r = f()`, and with
+/// `sure` unset also in `r = s = f()`, `(r := f())` and `r = f() or d`. Those
+/// may already be unpacked before a side makes them plain.
+fn variables(result: Node) -> Vec<Variable> {
+    let mut found = Vec::new();
+    let mut plain = true;
+    let mut at = result;
+    while let Some(parent) = at.parent() {
+        let binds = match parent.kind() {
+            "parenthesized_expression" => None,
+            "boolean_operator" | "conditional_expression" => {
+                plain = false;
+                None
+            }
+            "assignment" if is_field(parent, "right", at) => parent.child_by_field_name("left"),
+            "named_expression" if is_field(parent, "value", at) => {
+                plain = false;
+                parent.child_by_field_name("name")
+            }
+            _ => break,
+        };
+        if let Some(name) = binds {
+            if name.kind() == "identifier" {
+                let is_statement = parent
+                    .parent()
+                    .is_some_and(|p| p.kind() == "expression_statement");
+                found.push(Variable {
+                    name,
+                    assignment: parent,
+                    sure: plain && is_statement,
+                });
+            }
+            plain = false;
+        }
+        at = parent;
+    }
+    found
+}
+
+/// The scope of `variable` and the first of its unpackings, if it certainly
+/// still has the result of the function there. `nodes` are all identifiers
+/// with its name, in the order of the text. Any use in the scope but an
+/// unpacking into `size` targets that must follow the assignment is a doubt:
+/// it may change the variable, or look at its length.
+fn certain_unpacking<'t>(
+    variable: &Variable<'t>,
+    nodes: &[Node<'t>],
+    size: usize,
+    src: &str,
+) -> Option<(Node<'t>, Node<'t>)> {
+    let scope = scope_of(variable.assignment)?;
+    let block = variable.assignment.parent()?.parent()?;
+    let start = nodes.partition_point(|n| n.start_byte() < scope.start_byte());
+    let mut first = None;
+    for &node in nodes.get(start..)? {
+        if node.start_byte() >= scope.end_byte() {
+            break;
+        }
+        if node.id() == variable.name.id() {
+            continue;
+        }
+        let statement = unpacking(node, size)?;
+        let follows = statement.start_byte() >= variable.assignment.end_byte()
+            && statement.end_byte() <= block.end_byte()
+            && scope_of(statement).is_some_and(|other| other.id() == scope.id());
+        if !follows || guarded(statement, src) {
+            return None;
+        }
+        first = first.or(Some(statement));
+    }
+    Some((scope, first?))
+}
+
+/// Whether the identifier `name` is only the name of an attribute (`x.r`) or
+/// of a keyword argument (`g(r=1)`), and no variable.
+fn is_label(name: Node) -> bool {
+    name.parent().is_some_and(|p| match p.kind() {
+        "attribute" => is_field(p, "attribute", name),
+        "keyword_argument" => is_field(p, "name", name),
+        _ => false,
+    })
 }
 
 fn is_field(parent: Node, field: &str, node: Node) -> bool {
@@ -1259,6 +1464,25 @@ mod tests {
         let changed = ("a.py", [TWO, THREE, TWO, THREE]);
         let old = ("b.py", [USE, USE, USE, USE]);
         assert_eq!(run_without_trees([changed, old]), (0, 0));
+
+        // Through a variable, and awaited.
+        const VARIABLE: &str = "from a import f\n\nr = f()\nx, y = r\n";
+        const AWAIT: &str = "from a import f\n\nasync def g():\n    x, y = await f()\n";
+        const A_TWO: &str = "async def f():\n    return 1, 2\n";
+        const A_THREE: &str = "async def f():\n    return 1, 2, 3\n";
+        const A_OTHER: &str = "async def f():\n    return 3, 4\n";
+        for (use_, two, three, other) in [
+            (VARIABLE, TWO, THREE, OTHER),
+            (AWAIT, A_TWO, A_THREE, A_OTHER),
+        ] {
+            let caller = ("b.py", ["", "", use_, use_]);
+            let same_size = ("a.py", [two, other, two, other]);
+            assert_eq!(run_without_trees([same_size, caller]), (0, 0), "{use_}");
+            let changed = ("a.py", [two, three, two, three]);
+            let old = ("b.py", [use_; 4]);
+            assert_eq!(run_without_trees([changed, old]), (0, 0), "{use_}");
+            assert_eq!(run_without_trees([changed, caller]).0, 1, "{use_}");
+        }
 
         let (found, peak) = run_without_trees([changed, caller]);
         assert_eq!(found, 1);

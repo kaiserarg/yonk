@@ -3,9 +3,13 @@
 //! `yonk restack` (bead yonk-6pc6) so `yonk sync-pr` and `yonk land`
 //! (bead yonk-367i) can use the same walk.
 //!
-//! It only reads refs; `git merge-tree --write-tree` writes loose objects but
+//! [`later_side`] is the per-file form of the walk, for one conflicted file of
+//! a merge in progress: `yonk resolve <path>` uses it (bead yonk-cw5k9.17).
+//!
+//! Both only read refs; `git merge-tree --write-tree` writes loose objects but
 //! never touches the worktree, the index, the config or a ref.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -109,6 +113,325 @@ fn holds_every_step(repo: &Path, target: &str, target_tree: &str, p: &str) -> Re
         }
     }
     Ok(true)
+}
+
+/// The side of a merge in progress whose version of a file is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kept {
+    Ours,
+    Theirs,
+}
+
+impl Kept {
+    pub fn label(self) -> &'static str {
+        match self {
+            Kept::Ours => "ours",
+            Kept::Theirs => "theirs",
+        }
+    }
+
+    pub fn other(self) -> Kept {
+        match self {
+            Kept::Ours => Kept::Theirs,
+            Kept::Theirs => Kept::Ours,
+        }
+    }
+}
+
+/// Why a match is more than chance (see [`later_side`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Guard {
+    /// The merge base does not have the file.
+    NewFile,
+    /// Every file git leaves in conflict matches in the same direction.
+    AllConflicts,
+}
+
+/// [`later_side`]'s answer: one side started from the other's file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Later {
+    pub kept: Kept,
+    /// The commit of the kept side that holds the other side's exact file.
+    pub held_at: String,
+    pub guard: Guard,
+}
+
+/// A file in a commit or an index stage: its mode and blob id.
+type Entry = (String, String);
+
+/// The commits of one side that changed a file, newest first, each with the
+/// file's entry there (`None`: it was deleted).
+type History = Vec<(String, Option<Entry>)>;
+
+/// Of the conflicted file `path` in the merge in progress, the side that is
+/// later: its own commits since the merge base once held the other side's
+/// exact file, byte for byte, and then changed it. The inner `Err` says why
+/// the file has to stay a conflict; in doubt it does.
+///
+/// A version file bumped on both sides can match by chance, so a match alone
+/// is not enough. Either the file is not in the merge base
+/// ([`Guard::NewFile`]), or every file git leaves in conflict (at least two)
+/// matches in the same direction ([`Guard::AllConflicts`]). And the other
+/// side must never have held a version the later side held afterwards: then
+/// it went back to its file on purpose.
+///
+/// `top` is the top of the work tree and `path` is relative to it. Nothing is
+/// read from the worktree.
+pub fn later_side(top: &Path, path: &str) -> Result<Result<Later, String>> {
+    macro_rules! stay {
+        ($($why:tt)*) => { return Ok(Err(format!($($why)*))) };
+    }
+    let git_path = |name: &str| -> Result<std::path::PathBuf> {
+        Ok(top.join(ok(top, &["rev-parse", "--git-path", name])?))
+    };
+    // Exactly one plain merge, whose whole history is here.
+    let Ok(heads) = std::fs::read_to_string(git_path("MERGE_HEAD")?) else {
+        stay!("no `git merge` is in progress");
+    };
+    let heads: Vec<&str> = heads.lines().collect();
+    let [theirs] = heads[..] else {
+        stay!("the merge in progress has more than two sides");
+    };
+    if git_path("rebase-merge")?.exists() || git_path("rebase-apply")?.exists() {
+        stay!("a rebase is in progress");
+    }
+    if ok(top, &["rev-parse", "--is-shallow-repository"])? != "false" {
+        stay!("the clone is shallow, so the branches' history is incomplete");
+    }
+    let ours = ok(top, &["rev-parse", "--verify", "-q", "HEAD^{commit}"])?;
+    let (_, bases) = run(top, &["merge-base", "--all", &ours, theirs])?;
+    let bases: Vec<&str> = bases.lines().collect();
+    let [base] = bases[..] else {
+        stay!(
+            "the two sides have {} merge bases, not exactly one",
+            bases.len()
+        );
+    };
+
+    let mut stages: BTreeMap<u8, Entry> = BTreeMap::new();
+    for line in nul_list(top, &["ls-files", "-u", "-z"])? {
+        if let Some((entry, stage, file)) = index_entry(&line) {
+            if file == path {
+                stages.insert(stage, entry);
+            }
+        }
+    }
+    if stages.is_empty() {
+        stay!("git does not list it as in conflict");
+    }
+    let set = conflict_set(top, &ours, theirs)?;
+    let mut paths: Vec<&str> = set.iter().map(String::as_str).collect();
+    if !set.contains(path) {
+        paths.push(path);
+    }
+
+    let tips = [
+        entries(top, &ours, &paths)?,
+        entries(top, theirs, &paths)?,
+        entries(top, base, &paths)?,
+    ];
+    if stages.get(&2) != tips[0].get(path) || stages.get(&3) != tips[1].get(path) {
+        stay!("the index does not hold the two branches' own versions of it");
+    }
+    let find = |file: &str| direction(top, file, [&ours, theirs], [&tips[0], &tips[1]]);
+
+    let (kept, held_at) = match find(path)? {
+        Ok(found) => found,
+        Err(why) => stay!("{why}"),
+    };
+    let guard = if !stages.contains_key(&1) && !tips[2].contains_key(path) {
+        Guard::NewFile
+    } else {
+        for odd in paths.iter().filter(|p| **p != path) {
+            if !matches!(find(odd)?, Ok((k, _)) if k == kept) {
+                stay!(
+                    "{} once held {}' exact file, but that can be chance: the file is in the merge \
+                     base and `{odd}`, also in conflict, does not match the same way",
+                    kept.label(),
+                    kept.other().label()
+                );
+            }
+        }
+        if paths.len() < 2 {
+            stay!(
+                "{} once held {}' exact file, but that can be chance: the file is in the merge \
+                 base and no other file is in conflict",
+                kept.label(),
+                kept.other().label()
+            );
+        }
+        Guard::AllConflicts
+    };
+    Ok(Ok(Later {
+        kept,
+        held_at,
+        guard,
+    }))
+}
+
+/// Which side's version of `file` is the later one, and that side's newest
+/// commit that holds the other side's; or why neither is. `commits` and
+/// `tips` are ours, then theirs.
+fn direction(
+    top: &Path,
+    file: &str,
+    commits: [&str; 2],
+    tips: [&BTreeMap<String, Entry>; 2],
+) -> Result<Result<(Kept, String), String>> {
+    let (Some(ours), Some(theirs)) = (tips[0].get(file), tips[1].get(file)) else {
+        return Ok(Err("one side does not have the file".into()));
+    };
+    for (mode, blob) in [ours, theirs] {
+        if mode != "100644" && mode != "100755" {
+            return Ok(Err("it is not a regular file".into()));
+        }
+        if is_empty_blob(blob) {
+            return Ok(Err("one side's file is empty".into()));
+        }
+    }
+    if ours.0 != theirs.0 {
+        return Ok(Err("the two sides give it different file modes".into()));
+    }
+    let (Some(ours_past), Some(theirs_past)) = (
+        history(top, commits[1], commits[0], file)?,
+        history(top, commits[0], commits[1], file)?,
+    ) else {
+        return Ok(Err(format!(
+            "one side changed it in more than {MAX_ABSORB_WALK} commits"
+        )));
+    };
+    let mut found = None;
+    for (kept, mine, other, wanted) in [
+        (Kept::Ours, &ours_past, &theirs_past, theirs),
+        (Kept::Theirs, &theirs_past, &ours_past, ours),
+    ] {
+        let Some(at) = mine.iter().position(|(_, e)| e.as_ref() == Some(wanted)) else {
+            continue;
+        };
+        let since: BTreeSet<&Entry> = mine[..at].iter().filter_map(|(_, e)| e.as_ref()).collect();
+        let went_back = |e: &Option<Entry>| e.as_ref().is_some_and(|e| since.contains(e));
+        if found.is_some() || other.iter().any(|(_, e)| went_back(e)) {
+            return Ok(Err(
+                "each side's history holds a version the other moved on from, so neither is later"
+                    .into(),
+            ));
+        }
+        found = Some((kept, mine[at].0.clone()));
+    }
+    Ok(found
+        .ok_or_else(|| "neither side's own commits ever held the other side's exact file".into()))
+}
+
+/// The empty file's blob id, in SHA-1 and SHA-256 repositories.
+fn is_empty_blob(id: &str) -> bool {
+    id == "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+        || id == "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"
+}
+
+/// Every file git leaves in conflict in this merge. The index alone is not
+/// enough: a file resolved by hand, or merged by the Yonk driver, is no
+/// longer listed there, and the files that are left could then all match by
+/// chance. So git's own line merge is done again next to it.
+fn conflict_set(top: &Path, ours: &str, theirs: &str) -> Result<BTreeSet<String>> {
+    let mut set = BTreeSet::new();
+    for what in ["-u", "--resolve-undo"] {
+        for line in nul_list(top, &["ls-files", what, "-z"])? {
+            if let Some((_, _, file)) = index_entry(&line) {
+                set.insert(file.to_owned());
+            }
+        }
+    }
+    let (code, out) = run(
+        top,
+        &[
+            "-c",
+            "merge.yonk.driver=git merge-file --marker-size=%L %A %O %B",
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            "--no-messages",
+            "-z",
+            ours,
+            theirs,
+        ],
+    )?;
+    if code != 0 && code != 1 {
+        anyhow::bail!("`git merge-tree` failed (it needs git 2.38 or newer)");
+    }
+    // The first field is the merged tree's id.
+    set.extend(
+        out.split('\0')
+            .skip(1)
+            .filter(|f| !f.is_empty())
+            .map(String::from),
+    );
+    Ok(set)
+}
+
+/// The commits of `other..tip` that changed `file`, newest first. `None` when
+/// there are more than [`MAX_ABSORB_WALK`].
+///
+/// A stacked branch often gets its parent's work by merging it, so merged-in
+/// commits count, but only when the merge took something from them. Git's
+/// history of one path does that: at a merge whose file is the same as one
+/// parent's, it follows only that parent. A version on a side branch that the
+/// merge dropped is then not found.
+fn history(top: &Path, other: &str, tip: &str, file: &str) -> Result<Option<History>> {
+    let max = format!("--max-count={}", MAX_ABSORB_WALK + 1);
+    let range = format!("{other}..{tip}");
+    let commits = ok(
+        top,
+        &[
+            "--literal-pathspecs",
+            "rev-list",
+            "--topo-order",
+            &max,
+            &range,
+            "--",
+            file,
+        ],
+    )?;
+    let commits: Vec<&str> = commits.lines().collect();
+    if commits.len() > MAX_ABSORB_WALK {
+        return Ok(None);
+    }
+    let at = |c: &&str| Ok(((*c).to_owned(), entries(top, c, &[file])?.remove(file)));
+    commits.iter().map(at).collect::<Result<_>>().map(Some)
+}
+
+/// The entries of `paths` in `commit`; a path it lacks is left out.
+fn entries(top: &Path, commit: &str, paths: &[&str]) -> Result<BTreeMap<String, Entry>> {
+    let mut args = vec!["ls-tree", "-z", "--full-tree", commit, "--"];
+    args.extend(paths);
+    let list = nul_list(top, &args)?;
+    // `<mode> <type> <id>\t<path>`
+    Ok(list
+        .iter()
+        .filter_map(|line| {
+            let (meta, file) = line.split_once('\t')?;
+            let mut meta = meta.split(' ');
+            let (mode, _, id) = (meta.next()?, meta.next()?, meta.next()?);
+            Some((file.to_owned(), (mode.to_owned(), id.to_owned())))
+        })
+        .collect())
+}
+
+/// One line of `ls-files -u` or `--resolve-undo`: `<mode> <id> <stage>\t<path>`.
+fn index_entry(line: &str) -> Option<(Entry, u8, &str)> {
+    let (meta, file) = line.split_once('\t')?;
+    let mut meta = meta.split(' ');
+    let entry = (meta.next()?.to_owned(), meta.next()?.to_owned());
+    Some((entry, meta.next()?.parse().ok()?, file))
+}
+
+/// Runs a git command that prints a NUL-separated list (`-z`).
+fn nul_list(top: &Path, args: &[&str]) -> Result<Vec<String>> {
+    let out = ok(top, args)?;
+    Ok(out
+        .split('\0')
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect())
 }
 
 /// Runs `git -C <repo> <args>`: its exit code and stdout.
