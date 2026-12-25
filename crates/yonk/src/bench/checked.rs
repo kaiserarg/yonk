@@ -439,7 +439,7 @@ impl RepoFiles for ViewTree<'_> {
     }
 
     fn files_in(&self, dir: &str) -> Option<Vec<String>> {
-        crate::gitread::files_in(dir, self.rev, self.skip, |args| {
+        files_in(dir, self.rev, self.skip, |args| {
             let out = self.view.git_stdout(args, "listing a directory").ok()?;
             String::from_utf8(out).ok()
         })
@@ -456,6 +456,58 @@ impl RepoFiles for ViewTree<'_> {
             .map(|s| s.as_deref().and_then(|s| blobs.remove(s).flatten()))
             .collect()
     }
+}
+
+/// The files directly in `dir` (`""` is the root) of `rev`'s tree, without
+/// those in `skip`; `None` when they are unknown. `ls` runs git with the given
+/// arguments. A copy of `gitread::files_in`, because the bench's integration
+/// tests compile this file without that module; a test in `gitread.rs` runs
+/// both on the same trees.
+pub fn files_in(
+    dir: &str,
+    rev: &str,
+    skip: &dyn Fn(&str) -> bool,
+    ls: impl FnOnce(&[&str]) -> Option<String>,
+) -> Option<Vec<String>> {
+    // Git would normalize such a path, or reject it.
+    if !dir.is_empty() && dir.split('/').any(|part| matches!(part, "" | "." | "..")) {
+        return None;
+    }
+    // Without `--literal-pathspecs`, a leading `:` in `dir` is magic.
+    let mut args = vec![
+        "--literal-pathspecs",
+        "ls-tree",
+        "-z",
+        "--full-tree",
+        rev,
+        "--",
+    ];
+    // The trailing slash lists what is in `dir`, not `dir` itself. The
+    // directories above it are named to see a submodule among them: git lists
+    // nothing for a path in one, as for a missing directory.
+    let children = format!("{dir}/");
+    if !dir.is_empty() {
+        args.extend(dir.match_indices('/').map(|(end, _)| &dir[..end]));
+        args.push(&children);
+    }
+    let mut files = Vec::new();
+    for entry in ls(&args)?.split_terminator('\0') {
+        // "<mode> <type> <id>\t<path>"
+        let (meta, path) = entry.split_once('\t')?;
+        let kind = meta.split(' ').nth(1)?;
+        let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
+        if kind == "commit"
+            && children
+                .strip_prefix(path)
+                .is_some_and(|rest| rest.starts_with('/'))
+        {
+            return None;
+        }
+        if kind == "blob" && parent == dir && !skip(path) {
+            files.push(path.to_owned());
+        }
+    }
+    Some(files)
 }
 
 /// The paths of a NUL-terminated listing whose file name is one of `names`.
@@ -647,6 +699,32 @@ mod tests {
             assert_eq!(paths_named(tree, &names), want, "{names:?}");
         }
         assert!(paths_named("", &["K.java".to_owned()]).is_empty());
+    }
+
+    #[test]
+    fn a_directory_listing_is_exact_or_unknown() {
+        let list = |out: Option<&str>| {
+            files_in("d", "abc", &|p| p == "d/skip", |args| {
+                let want = "--literal-pathspecs ls-tree -z --full-tree abc -- d/";
+                assert_eq!(args.join(" "), want);
+                out.map(str::to_owned)
+            })
+        };
+        let ok = "100644 blob 1\td/f g\0";
+        let rest = "100644 blob 1\td/skip\x00040000 tree 1\td/t\x00160000 commit 1\td/sub\x00";
+        let some = Some(vec!["d/f g".to_owned()]);
+        assert_eq!(list(Some(&format!("{ok}{rest}"))), some);
+        assert_eq!(list(Some("")), Some(vec![]));
+        // A git error, `d` itself a submodule, malformed entries.
+        assert_eq!(list(None), None);
+        assert_eq!(list(Some("160000 commit 1\td\0")), None);
+        for bad in ["d/g\0", "100644\td/g\0"] {
+            assert_eq!(list(Some(&format!("{ok}{bad}"))), None, "{bad:?}");
+        }
+        for dir in ["d/", "/", "../d", "d/./e"] {
+            let listed = files_in(dir, "abc", &|_| false, |_| Some(String::new()));
+            assert_eq!(listed, None, "{dir:?}");
+        }
     }
 
     #[test]

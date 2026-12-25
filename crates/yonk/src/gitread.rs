@@ -283,9 +283,10 @@ pub fn package_manifests(repo: &Path, rev: &str) -> Result<Vec<String>> {
 }
 
 /// The files directly in `dir` (`""` is the root) of `rev`'s tree, without
-/// those in `skip`: [`yonk_core::checks::RepoFiles::files_in`] for every reader
-/// of a git tree. `ls` runs git with the given arguments and returns its
-/// output, or `None` if git failed or printed something other than UTF-8.
+/// those in `skip`: [`yonk_core::checks::RepoFiles::files_in`] for the readers
+/// of a git tree (`bench/checked.rs` keeps a copy: change both). `ls` runs git
+/// with the given arguments and returns its output, or `None` if git failed or
+/// printed something other than UTF-8.
 ///
 /// `None` means the files are unknown: git failed, `dir` is not a plain path,
 /// or it is a submodule or lies in one.
@@ -509,9 +510,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// `tree`'s listing of `dir`, after checking that the bench's copy of
+    /// [`files_in`] gives the same one.
+    fn listed(tree: &TreeFiles<'_>, dir: &str) -> Option<Vec<String>> {
+        let files = yonk_core::checks::RepoFiles::files_in(tree, dir);
+        let ls = |args: &[&str]| git(tree.repo, args).ok();
+        let bench = crate::bench::checked::files_in(dir, tree.rev, tree.skip, ls);
+        assert_eq!(bench, files, "the bench's copy, {dir:?}");
+        files
+    }
+
     #[test]
     fn files_are_listed_by_directory() {
-        use yonk_core::checks::RepoFiles;
         let files = [
             "r.txt",
             "s.txt",
@@ -530,9 +540,9 @@ mod tests {
                 rev,
                 skip: &|p| p == "a/skip.go" || p == "s.txt",
             };
-            let mut listed = tree.files_in(path)?;
-            listed.sort();
-            Some(listed)
+            let mut files = listed(&tree, path)?;
+            files.sort();
+            Some(files)
         };
         for (path, want) in [
             ("", &["r.txt"][..]),
@@ -558,7 +568,6 @@ mod tests {
     /// A submodule's files are unknown, not absent, also for a directory in it.
     #[test]
     fn files_in_a_submodule_are_unknown() {
-        use yonk_core::checks::RepoFiles;
         let dir = repo_with("in-sub", &[("a/x.go", "x\n")]);
         let head = commit(&dir, "HEAD").unwrap();
         for path in ["sub", "a/sub"] {
@@ -571,11 +580,11 @@ mod tests {
             rev: rev.trim(),
             skip: &|_| false,
         };
-        assert_eq!(tree.files_in(""), Some(vec![]));
-        assert_eq!(tree.files_in("a"), Some(vec!["a/x.go".to_string()]));
-        assert_eq!(tree.files_in("subs"), Some(vec![]));
+        assert_eq!(listed(&tree, ""), Some(vec![]));
+        assert_eq!(listed(&tree, "a"), Some(vec!["a/x.go".to_string()]));
+        assert_eq!(listed(&tree, "subs"), Some(vec![]));
         for path in ["sub", "sub/x", "a/sub", "a/sub/x/y"] {
-            assert_eq!(tree.files_in(path), None, "{path}");
+            assert_eq!(listed(&tree, path), None, "{path}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
