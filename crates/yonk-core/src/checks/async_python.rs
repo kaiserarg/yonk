@@ -5,8 +5,9 @@
 //! `from M import name` or `from M import name as n`, or its module with
 //! `import M` or `import M as m`, for `m.name()` (bead yonk-1lp83.161). A
 //! method is called as `self.name()` in the class that defines it, or as
-//! `k.name()` after `k = K()` (bead yonk-1lp83.162), or on a new instance, as
-//! `K().name()` or `a.K().name()` (bead yonk-1lp83.251).
+//! `k.name()` after `k = K()` (bead yonk-1lp83.162) or `k = a.K()` (bead
+//! yonk-1lp83.277), or on a new instance, as `K().name()` or `a.K().name()`
+//! (bead yonk-1lp83.251).
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
@@ -20,14 +21,15 @@
 //!   No other class in the merge defines a method of that name, and nothing
 //!   assigns to it ([`method_may_differ`]).
 //! - An instance is a variable that its scope, a function or the module, binds
-//!   exactly once, by the statement `k = K(..)`, before the call if that is in
-//!   the same scope. `K` is bound once in the file: by the class itself, or by
-//!   a `from M import K` as above ([`Target::class_scope`]). The file of the
-//!   class has no `__new__` and no `__getattr__`.
-//! - A new instance is `K()`, for such a `K`, or `a.K()`, where `a` is bound
-//!   once in the file, by an `import a` or `import M as a` that is a statement
-//!   of the module and can only mean the defining file, and where nothing
-//!   seems to assign to `a.K` ([`Target::class_modules`]).
+//!   exactly once, by the statement `k = K(..)` or `k = a.K(..)`, before the
+//!   call if that is in the same scope.
+//! - What makes an instance ([`Instances`]) is `K()`, where `K` is bound once
+//!   in the file, by the class itself or by a `from M import K` as above
+//!   ([`Target::class_scope`]), or `a.K()`, where `a` is bound once in the
+//!   file, by an `import a` or `import M as a` that is a statement of the
+//!   module and can only mean the defining file, and where nothing seems to
+//!   assign to `a.K` ([`Target::class_modules`]). The file of the class has no
+//!   `__new__` and no `__getattr__`.
 //! - Its sync version doesn't seem to return an awaitable, which a call
 //!   without `await` misused before the merge ([`may_return_awaitable`]). So
 //!   it doesn't return the result of anything named like a function that a
@@ -58,34 +60,36 @@
 //!
 //! - It is a generator in base, on the calling side and in the merge, by a
 //!   `yield` of its own ([`made`]). A sync one never returns an awaitable.
-//! - The broken uses are a plain `for`, in a statement or a comprehension,
-//!   `list(rows())` and `next(rows())` ([`by_builtin`]), unless the file may
-//!   give `list` or `next` another meaning ([`rebound_builtins`]). Arithmetic,
-//!   an attribute, an index and a bare `rows()` were no use of a sync
-//!   generator either.
+//! - The broken uses are a plain `for`, in a statement or a comprehension, and
+//!   a builtin that iterates over its first argument ([`by_builtin`]), unless
+//!   the file may give its name another meaning ([`rebound_builtins`]):
+//!   `list`, `tuple`, `set`, `frozenset`, `iter`, `any` and `all` with no other
+//!   argument; `sum` and `enumerate` with at most one more; `sorted`, `min` and
+//!   `max` with only keyword arguments after it, as `min(rows(), x)` compares
+//!   the two; and `next` with anything. Arithmetic, an attribute, an index and
+//!   a bare `rows()` were no use of a sync generator either.
 //! - The message gives the lines of the new uses ([`new_lines`]).
 //!
-//! Still missed for a generator: `tuple`, `set`, `sorted`, `sum`, `iter` and
-//! other builtins; `*rows()`, unpacking and `in`; `.send()` and
-//! `.__next__()`; `yield from rows()`; and a function that was no generator
-//! before the merge.
+//! Still missed for a generator: `zip`, `map`, `filter`, `dict` and other
+//! builtins; `*rows()`, unpacking and `in`; `.send()` and `.__next__()`;
+//! `yield from rows()`; and a function that was no generator before the merge.
+//! For a coroutine, every builtin is missed: `list(load())`, `sorted(load())`.
 //!
 //! Limits: not reported are a result used through a variable of a module or
 //! class, or one bound more than once; methods of a class with other bases or
-//! decorators, or called on anything but `self`, such a `k` and a new
-//! instance: `self.k.load()`, `(K()).load()`, `k = m.K()`, `k: K = K()`, or a
-//! `K` that is imported under another name (`Q().load()` after
-//! `from a import K as Q`), twice in the file or from a file that only imports
-//! it itself; a call on `k` directly in a class body or in a default argument,
-//! or where the file of the class names `__new__` or `__getattr__`; calls
-//! through a module in a package (`import pkg.a`, `import pkg.a as m`,
-//! `from pkg import a`), of the function or as `a.K().load()`, as the package
-//! may bind that name to something else; an alias or a module imported inside a
-//! function; a file with two aliases of the function; `f = a.load`; and a file
-//! that uses the function's name for something else, such as a variable
-//! (`load = a.load()`), or that before the merge only had it as a member of
-//! something else (`json.load(f)`). Files the merge did not change are not
-//! seen.
+//! decorators, or called on anything but `self`, such a `k` and a new instance:
+//! `self.k.load()`, `(K()).load()`, `k: K = K()`, or a `K` that is imported
+//! under another name (`Q().load()` after `from a import K as Q`), twice in the
+//! file or from a file that only imports it itself; a call on `k` directly in a
+//! class body or in a default argument, or where the file of the class names
+//! `__new__` or `__getattr__`; calls through a module in a package
+//! (`import pkg.a`, `import pkg.a as m`, `from pkg import a`), of the function
+//! or to make an instance, as the package may bind that name to something else;
+//! an alias or a module imported inside a function; a file with two aliases of
+//! the function; `f = a.load`; and a file that uses the function's name for
+//! something else, such as a variable (`load = a.load()`), or that before the
+//! merge only had it as a member of something else (`json.load(f)`). Files the
+//! merge did not change are not seen.
 //!
 //! The kind is [`FindingKind::ArityMismatch`], as in
 //! [`async_ecma`](super::async_ecma).
@@ -821,17 +825,18 @@ impl<'a> Target<'_, 'a> {
             } else {
                 None
             };
-            let instances = self.class_scope(f, i, v, root, class);
-            let modules = self.class_modules(f, i, v, root, class);
+            let instances = Instances {
+                class,
+                within: self.class_scope(f, i, v, root, class),
+                modules: self.class_modules(f, i, v, root, class),
+            };
             let mut rebinds = None;
             let mut variables = Vec::new();
             walk(&tree, |node| {
                 if is_method_call(node, src, self.name) {
                     let certain = own.is_some_and(|own| is_on_self(node, own, src, &mut rebinds))
-                        || instances.as_ref().is_some_and(|within| {
-                            is_on_instance(node, src, class, root, within, &mut variables)
-                        })
-                        || is_on_new_instance(node, src, class, instances.as_ref(), &modules);
+                        || is_on_instance(node, src, root, &instances, &mut variables)
+                        || is_on_new_instance(node, src, &instances);
                     add(node, certain);
                 }
             });
@@ -1182,6 +1187,36 @@ fn is_on_self(call: Node, class: Node, src: &str, rebinds: &mut Option<(usize, b
     }
 }
 
+/// What makes an instance of the class in one version of a file.
+struct Instances<'s> {
+    class: &'s str,
+    /// The part of the file where the name `class` means the class.
+    within: Option<Range<usize>>,
+    /// The names that mean its module, for `a.K()`.
+    modules: Vec<&'s str>,
+}
+
+impl Instances<'_> {
+    /// Whether calling `callee` certainly makes an instance: it is `K`, or
+    /// `a.K`.
+    fn makes(&self, callee: Node, src: &str) -> bool {
+        match callee.kind() {
+            "identifier" => {
+                is_named(callee, src, self.class)
+                    && self
+                        .within
+                        .as_ref()
+                        .is_some_and(|within| within.contains(&callee.start_byte()))
+            }
+            "attribute" => {
+                node_field(callee, "attribute", src) == Some(self.class)
+                    && receiver(callee, src).is_some_and(|name| self.modules.contains(&name))
+            }
+            _ => false,
+        }
+    }
+}
+
 /// What a function or module binds a variable to.
 #[derive(Debug, Clone, Copy)]
 enum Bound {
@@ -1193,19 +1228,21 @@ enum Bound {
     Unsure,
 }
 
-/// Whether the method call `call` is certainly on an instance of `class`: on a
-/// variable that is bound exactly once, by a statement `k = class(..)` that is
-/// `within` the part of the file where that name means the class. `known`
-/// keeps what the scopes searched so far, by their ids, bind a name to, so that
-/// many calls don't search the file again.
+/// Whether the method call `call` is certainly on an instance of the class: on
+/// a variable that is bound exactly once, by a statement `k = K(..)` or
+/// `k = a.K(..)` that `instances` knows. `known` keeps what the scopes searched
+/// so far, by their ids, bind a name to, so that many calls don't search the
+/// file again.
 fn is_on_instance<'s>(
     call: Node,
     src: &'s str,
-    class: &str,
     root: Node,
-    within: &Range<usize>,
+    instances: &Instances,
     known: &mut Vec<(usize, &'s str, Bound)>,
 ) -> bool {
+    if instances.within.is_none() && instances.modules.is_empty() {
+        return false; // Nothing can make one, so search no scope.
+    }
     let callee = call.child_by_field_name("function");
     let Some(name) = callee.and_then(|callee| receiver(callee, src)) else {
         return false;
@@ -1235,7 +1272,7 @@ fn is_on_instance<'s>(
         let bound = match known.iter().find(|k| k.0 == id && k.1 == name) {
             Some((.., bound)) => *bound,
             None => {
-                let bound = bound_in(scope, at.is_none(), src, name, class, within);
+                let bound = bound_in(scope, at.is_none(), src, name, instances);
                 known.push((id, name, bound));
                 bound
             }
@@ -1251,47 +1288,19 @@ fn is_on_instance<'s>(
     }
 }
 
-/// Whether the method call `call` is certainly on a new instance of `class`:
-/// `class(..).load()`, `within` the part of the file where that name means the
-/// class, or `a.class(..).load()` for an `a` in `modules`.
-fn is_on_new_instance(
-    call: Node,
-    src: &str,
-    class: &str,
-    within: Option<&Range<usize>>,
-    modules: &[&str],
-) -> bool {
-    let made = call
-        .child_by_field_name("function")
+/// Whether the method call `call` is certainly on a new instance of the class:
+/// `K(..).load()` or `a.K(..).load()`.
+fn is_on_new_instance(call: Node, src: &str, instances: &Instances) -> bool {
+    call.child_by_field_name("function")
         .and_then(|callee| callee.child_by_field_name("object"))
         .filter(|object| object.kind() == "call")
-        .and_then(|object| object.child_by_field_name("function"));
-    let Some(made) = made else {
-        return false;
-    };
-    match made.kind() {
-        "identifier" => {
-            is_named(made, src, class)
-                && within.is_some_and(|within| within.contains(&call.start_byte()))
-        }
-        "attribute" => {
-            node_field(made, "attribute", src) == Some(class)
-                && receiver(made, src).is_some_and(|name| modules.contains(&name))
-        }
-        _ => false,
-    }
+        .and_then(|object| object.child_by_field_name("function"))
+        .is_some_and(|made| instances.makes(made, src))
 }
 
 /// What `scope`, a function or the module, binds the variable `name` to. A
 /// `global`, `nonlocal` or `:=` anywhere under it counts too.
-fn bound_in(
-    scope: Node,
-    is_module: bool,
-    src: &str,
-    name: &str,
-    class: &str,
-    within: &Range<usize>,
-) -> Bound {
+fn bound_in(scope: Node, is_module: bool, src: &str, name: &str, instances: &Instances) -> Bound {
     let mut binding = None;
     let twice = any_under(scope, |n| {
         if !is_variable(n, src, name) || is_read(n, src) {
@@ -1312,14 +1321,19 @@ fn bound_in(
     let Some(binding) = binding else {
         return Bound::Nowhere;
     };
-    let end = instance_statement(binding, src, class)
-        .filter(|s| !twice && within.start <= s.start_byte() && s.end_byte() <= within.end)
+    let end = instance_statement(binding, src, instances)
+        .filter(|_| !twice)
         .map(|s| s.end_byte());
     end.map_or(Bound::Unsure, Bound::Instance)
 }
 
-/// The statement `k = class(..)` that binds the identifier `variable`.
-fn instance_statement<'t>(variable: Node<'t>, src: &str, class: &str) -> Option<Node<'t>> {
+/// The statement `k = K(..)` or `k = a.K(..)` that binds the identifier
+/// `variable`.
+fn instance_statement<'t>(
+    variable: Node<'t>,
+    src: &str,
+    instances: &Instances,
+) -> Option<Node<'t>> {
     let assignment = variable.parent().filter(|p| p.kind() == "assignment")?;
     let made = assignment
         .child_by_field_name("right")
@@ -1327,7 +1341,7 @@ fn instance_statement<'t>(variable: Node<'t>, src: &str, class: &str) -> Option<
         .child_by_field_name("function")?;
     if !is_field(assignment, "left", variable)
         || assignment.child_by_field_name("type").is_some()
-        || !is_named(made, src, class)
+        || !instances.makes(made, src)
     {
         return None;
     }
@@ -1564,11 +1578,28 @@ fn is_misused(node: Node, src: &str, made: Made) -> bool {
     }
 }
 
-/// Builtins that iterate over their first argument.
-const ITERATES: [&str; 2] = ["list", "next"];
+/// Builtins that iterate over their first argument, and raise at once if it is
+/// an async generator.
+const ITERATES: [&str; 13] = [
+    "list",
+    "next",
+    "sorted",
+    "tuple",
+    "set",
+    "frozenset",
+    "sum",
+    "iter",
+    "min",
+    "max",
+    "any",
+    "all",
+    "enumerate",
+];
 
 /// The one of [`ITERATES`] that is called with the expression `node` to
-/// iterate over, by its name: `list(node)`, `next(node)` or `next(node, 0)`.
+/// iterate over, by its name: `list(node)`, `next(node, 0)` or
+/// `sorted(node, key=f)`. `None` if the other arguments give the call another
+/// meaning, or were an error for a sync generator too.
 fn by_builtin(node: Node, src: &str) -> Option<&'static str> {
     let node = outside_parentheses(node);
     let arguments = node.parent().filter(|p| p.kind() == "argument_list")?;
@@ -1583,22 +1614,50 @@ fn by_builtin(node: Node, src: &str) -> Option<&'static str> {
     let mut given = arguments
         .named_children(&mut c)
         .filter(|n| n.kind() != "comment");
-    let first = given.next()?.id() == node.id();
-    (first && (name != "list" || given.next().is_none())).then_some(name)
+    if given.next()?.id() != node.id() {
+        return None;
+    }
+    let iterates = match name {
+        "next" => true,
+        // `min(node, x)` compares the two.
+        "sorted" | "min" | "max" => {
+            given.all(|n| matches!(n.kind(), "keyword_argument" | "dictionary_splat"))
+        }
+        "sum" | "enumerate" => {
+            given.next().map_or(true, |n| n.kind() != "list_splat") && given.next().is_none()
+        }
+        _ => given.next().is_none(),
+    };
+    iterates.then_some(name)
 }
 
 /// Those of [`ITERATES`] that something in the file `root` may bind to
-/// another value.
+/// another value. Walks the tree at most once.
 fn rebound_builtins(root: Node, src: &str) -> Vec<&'static str> {
     let mut names = ITERATES.to_vec();
-    names.retain(|name| {
-        mentions(src, name)
-            && any_under(root, |n| {
-                n.kind() == "wildcard_import"
-                    || (is_variable(n, src, name) && !is_read(n, src) && !is_annotation(n))
-            })
+    names.retain(|name| mentions(src, name));
+    if names.is_empty() {
+        return names;
+    }
+    let mut rebound = Vec::new();
+    let wildcard = any_under(root, |n| {
+        if n.kind() == "identifier" {
+            let text = src.get(n.byte_range());
+            let name = names.iter().find(|name| Some(**name) == text);
+            rebound.extend(name.filter(|name| {
+                !rebound.contains(*name)
+                    && is_variable(n, src, name)
+                    && !is_read(n, src)
+                    && !is_annotation(n)
+            }));
+        }
+        n.kind() == "wildcard_import"
     });
-    names
+    if wildcard {
+        names
+    } else {
+        rebound
+    }
 }
 
 /// Whether `node` is the name of a type: `x: list`, `x: list[int]`.
@@ -1864,7 +1923,8 @@ mod tests {
             "from a import S\n\n\ndef use():\n    s = S()\n    return s.load()[0]\n";
         const NEW_S: &str = "from a import S\n\n\ndef use():\n    return S().load()[0]\n";
         const NEW_A_S: &str = "import a\n\n\ndef use():\n    return a.S().load()[0]\n";
-        for makes in [MAKES, NEW_S, NEW_A_S] {
+        const MAKES_A_S: &str = "import a\n\n\ndef use():\n    s = a.S()\n    return s.load()[0]\n";
+        for makes in [MAKES, NEW_S, NEW_A_S, MAKES_A_S] {
             for (a, b) in [
                 ([K, K_NEW, K, K_NEW], ["", "", makes, makes]),
                 ([K, K_ASYNC, K, K_ASYNC], [makes; 4]),
@@ -1889,9 +1949,16 @@ mod tests {
     fn a_generator_is_read_one_tree_at_a_time() {
         const SYNC: &str = "def rows():\n    yield 1\n";
         const ASYNC: &str = "async def rows():\n    yield 1\n";
-        const USE: &str = "from a import rows\n\n\ndef use():\n    return list(rows())\n";
-        let caller = ("b.py", ["", "", USE, USE]);
-        let (found, peak) = run_without_trees([("a.py", [SYNC, ASYNC, SYNC, ASYNC]), caller]);
-        assert_eq!((found, peak), (1, USE.len()));
+        const LIST: &str = "from a import rows\n\n\ndef use():\n    return list(rows())\n";
+        const SORTED: &str = "from a import rows\n\n\ndef use():\n    return sorted(rows())\n";
+        const EDITED: &str = "def rows():\n    yield 2  # not async\n";
+        for text in [LIST, SORTED] {
+            let caller = ("b.py", ["", "", text, text]);
+            let (found, peak) = run_without_trees([("a.py", [SYNC, ASYNC, SYNC, ASYNC]), caller]);
+            assert_eq!((found, peak), (1, text.len()));
+            for a in [[SYNC, SYNC, SYNC, SYNC], [SYNC, EDITED, SYNC, EDITED]] {
+                assert_eq!(run_without_trees([("a.py", a), caller]), (0, 0), "{a:?}");
+            }
+        }
     }
 }
