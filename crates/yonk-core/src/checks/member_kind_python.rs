@@ -31,6 +31,13 @@
 //! `__getattr__`, in all four versions. Outside functions, the file must not
 //! test what a value is (`callable`, `isinstance`, ...).
 //!
+//! For a property that became a method, a read directly on a new instance,
+//! `K(..).size` or `a.K(..).size`, counts under the same rules, but only where
+//! a bound method surely raises: as an operand of an arithmetic or bitwise
+//! operator (`K().size + 1`, `-K().size`, `x += K().size`), of a single `<`,
+//! `<=`, `>` or `>=`, on the right of a single `in` or `not in`, or indexed,
+//! `K().size[0]`. Elsewhere the method may be meant as a value.
+//!
 //! The value of the property must surely not be callable: its return
 //! annotation is made of builtin value types, or it has none and returns only
 //! literals, containers, comparisons and arithmetic on them. In a class without
@@ -82,7 +89,10 @@
 //!
 //! Also missed, for a use directly on a new instance:
 //!
-//! - a read `K().size` after a property became a method;
+//! - a read `K().size` after a property became a method that is passed on,
+//!   stored, returned or tested, compared with `==` or `is` or in a chain
+//!   (`0 < K().size < 3`), on the right of a `%`, which may format a string, or
+//!   a key or a bound of a slice, `xs[K().size]`;
 //! - `k = a.K(); k.size()`, and a receiver in parentheses, `(K()).size()`;
 //! - a class reached through a package, `import p.a; p.a.K().size()`;
 //! - a class with a decorator, also `@dataclass`, or a base but `object`.
@@ -201,7 +211,7 @@ struct Changed<'f, 'a> {
     /// [`Member::constructs`], per version.
     constructs: [bool; 4],
     /// A use on a new instance `K(..)` itself counts: the member became a
-    /// property, and is [`Member::bare`] in every version.
+    /// property or was one, and is [`Member::bare`] in every version.
     direct: bool,
     /// `mod.K` surely is the class: nothing in the merge may replace `K` in
     /// its module. Only worked out for what became an instance method and for
@@ -217,7 +227,16 @@ struct Use<'a> {
     /// The receiver surely is an instance of the class (or the class, for a
     /// class or static method), and nothing around the use expects it to fail.
     sure: bool,
-    /// The whole expression: the call, or the attribute that is read.
+    /// It reads the attribute of a new instance, `K(..).size`, though the
+    /// member became a method.
+    direct: bool,
+    /// A [`direct`](Self::direct) read that isn't [`sure`](Self::sure) though
+    /// the file can name the class: mostly the method is passed on as a value,
+    /// or the read is guarded. Unlike for other uses, one with the same place
+    /// and receiver may be sure, so the two are counted apart.
+    harmless: bool,
+    /// The whole expression: the call, the attribute that is read, or for a
+    /// [`direct`](Self::direct) read the [`operation`] on it.
     text: &'a str,
     /// The line it starts on, from 1.
     line: usize,
@@ -341,8 +360,7 @@ fn check_member<'a>(
     for (v, m) in [(BASE, &base), (x, &new), (y, &other), (MERGED, &merged)] {
         constructs[v] = m.constructs;
     }
-    let direct =
-        new.kind == Kind::Property && [&base, &new, &other, &merged].iter().all(|m| m.bare);
+    let direct = !instance && [&base, &new, &other, &merged].iter().all(|m| m.bare);
     let mut trusted = Vec::new();
     let became = if instance {
         // `__init_subclass__` is a class method without the decorator, and
@@ -424,7 +442,7 @@ fn check_member<'a>(
                 && count(after.iter().flatten(), u) > count(in_x.iter().flatten(), u)
         };
         let mut named = m.iter().find(fresh);
-        if instance {
+        if instance || named.is_some_and(|u| u.direct) {
             // The message has a line, which should not be that of an old use.
             let unseen = |u: &&Use| !x.iter().any(|o| o.place == u.place && o.text == u.text);
             named = m.iter().filter(fresh).find(unseen).or(named);
@@ -456,6 +474,14 @@ fn check_member<'a>(
             Became::Property => (
                 "a property",
                 format!("`{}.{name}()`", without_arguments(receiver)),
+            ),
+            Became::Method if named.direct => (
+                "a method",
+                format!(
+                    "a read of `{}.{name}` (line {}) without calling it",
+                    without_arguments(receiver),
+                    named.line
+                ),
             ),
             Became::Method => (
                 "a method",
@@ -498,10 +524,13 @@ fn without_arguments(receiver: &str) -> Cow<'_, str> {
     }
 }
 
-/// How many of `uses` are in the same place, on the same receiver, as `like`.
+/// How many of `uses` are in the same place, on the same receiver, as `like`,
+/// and as [`harmless`](Use::harmless).
 fn count<'u, 'a: 'u>(uses: impl IntoIterator<Item = &'u Use<'a>>, like: &Use) -> usize {
     uses.into_iter()
-        .filter(|u| u.receiver == like.receiver && u.place == like.place)
+        .filter(|u| {
+            u.receiver == like.receiver && u.place == like.place && u.harmless == like.harmless
+        })
         .count()
 }
 
@@ -516,7 +545,9 @@ fn added<'u, 'a: 'u>(
     let mut left: HashMap<_, usize> = HashMap::new();
     for u in before {
         old += 1;
-        *left.entry((u.place.as_str(), u.receiver)).or_default() += 1;
+        *left
+            .entry((u.place.as_str(), u.receiver, u.harmless))
+            .or_default() += 1;
     }
     let mut new = 0usize;
     for u in after {
@@ -524,7 +555,7 @@ fn added<'u, 'a: 'u>(
         if u.sure {
             continue;
         }
-        match left.get_mut(&(u.place.as_str(), u.receiver)) {
+        match left.get_mut(&(u.place.as_str(), u.receiver, u.harmless)) {
             Some(n) if *n > 0 => *n -= 1,
             _ => unsure += 1,
         }
@@ -1117,9 +1148,13 @@ fn uses<'a>(
     for n in found {
         let object = n.child_by_field_name("object")?;
         let call = called(n);
+        let direct = matches!(changed.became, Became::Method) && object.kind() == "call";
+        let operation = if direct { operation(n) } else { None };
         let mut lacks = "";
         let sure = scope.as_mut().is_some_and(|s| match &changed.became {
-            Became::Property | Became::Method => s.is_instance(object),
+            Became::Property | Became::Method => {
+                (!direct || operation.is_some()) && s.is_instance(object)
+            }
             Became::Instance { old, implicit, new } => call.is_some_and(|call| {
                 let Some(Fit::Lacks(parameter)) = fit(new, call, 0, src) else {
                     return false;
@@ -1132,7 +1167,9 @@ fn uses<'a>(
             place: place(n, src),
             receiver: text(object, src)?,
             sure,
-            text: text(call.unwrap_or(n), src)?,
+            direct,
+            harmless: direct && !sure && scope.is_some(),
+            text: text(call.or(operation).unwrap_or(n), src)?,
             line: n.start_position().row + 1,
             lacks,
         });
@@ -1161,6 +1198,42 @@ fn called(attribute: Node) -> Option<Node> {
             && p.child_by_field_name("function")
                 .is_some_and(|c| c.id() == at.id())
     })
+}
+
+/// The expression around the `attribute` node that surely raises if its value
+/// is a bound method: an operator that methods lack, or an index into it. Not
+/// one that takes any value, such as `==`, or that may not get to it.
+fn operation(attribute: Node) -> Option<Node> {
+    // `Node::parent` ties the result to the tree, not to `attribute`.
+    let mut at = attribute;
+    let mut parent = at.parent()?;
+    while parent.kind() == "parenthesized_expression" {
+        at = parent;
+        parent = at.parent()?;
+    }
+    let is = |field: &str| {
+        parent
+            .child_by_field_name(field)
+            .is_some_and(|c| c.id() == at.id())
+    };
+    let raises = match parent.kind() {
+        // `"%s" % K().size` is fine.
+        "binary_operator" => operator(parent)? != "%" || !is("right"),
+        "unary_operator" => true,
+        "augmented_assignment" => is("right") && operator(parent)? != "%=",
+        "subscript" => is("value"),
+        "comparison_operator" => match children(parent).as_slice() {
+            [_, second] => match parent.child_by_field_name("operators")?.kind() {
+                "<" | "<=" | ">" | ">=" => true,
+                "in" | "not in" => second.id() == at.id(),
+                _ => false,
+            },
+            // The end of a chain may never run.
+            _ => false,
+        },
+        _ => false,
+    };
+    raises.then_some(parent)
 }
 
 /// Whether the use at the `attribute` node doesn't fit what the member
@@ -1857,5 +1930,18 @@ mod tests {
         assert_eq!(cost_of(method, property, user, user), (0, 0));
         let found = (property.len(), 1);
         assert_eq!(cost_of(method, property, "", user), found);
+    }
+
+    #[test]
+    fn reads_one_tree_at_a_time_for_a_read_on_a_new_instance() {
+        let user = "import a\n\nx = a.K().size + 1\n";
+        let method = "class K:\n    def size(self):\n        return 1\n";
+        let property = "class K:\n    @property\n    def size(self):\n        return 1\n";
+        let edited = property.replace('1', "2");
+        assert_eq!(cost_of(property, &edited, "", user), (0, 0));
+        // The other side changed no file with a use.
+        assert_eq!(cost_of(property, method, user, user), (0, 0));
+        let found = (property.len(), 1);
+        assert_eq!(cost_of(property, method, "", user), found);
     }
 }
