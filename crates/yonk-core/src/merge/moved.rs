@@ -26,7 +26,10 @@
 //! its branches ([`whole_statement_moved`]), and where the edit may decide
 //! whether the helper returns early, the old place must return what it returns
 //! ([`may_leave_early`]). Nor may the edit set a variable that the old place
-//! read outside the moved code. In doubt it declines and the conflict stays.
+//! read outside the moved code. What the moved code sets or fills and the old
+//! place used outside of it must come straight from the helper's result, and
+//! what follows the call must be what followed the code
+//! ([`Values::nothing_missed`]). In doubt it declines and the conflict stays.
 
 use super::{line, MergeOptions, MergeOutcome, MergeStrategy, Parsed, Sources};
 use crate::parse::parse_for_merge_many;
@@ -1017,7 +1020,10 @@ fn moved_hunk(
         calls: everywhere,
         params: params(mover, helper),
     };
-    if !values.hold(&old_names, &new_names) || !stay.iter().all(|(o, n)| values.stays(o, n)) {
+    if !values.hold(&old_names, &new_names)
+        || !values.nothing_missed(call)
+        || !stay.iter().all(|(o, n)| values.stays(o, n))
+    {
         return None;
     }
 
@@ -2847,6 +2853,175 @@ impl<'a> Values<'_, 'a> {
             })
     }
 
+    /// Whether what stayed in the old function gets all that the edit may
+    /// change. A mover that left `if held:` behind and now works out `held`
+    /// again, from what the edit doesn't touch, gives the old answer. How far
+    /// an edit reaches (by a condition, a loop, another variable) isn't
+    /// followed: whatever the moved code changes counts.
+    ///
+    /// - A variable or an attribute that it sets must not be used outside of
+    ///   it, unless the old function has it from the helper's result, or it is
+    ///   a variable set for good before the edited lines.
+    /// - A collection or an object that it fills, or that a call may change
+    ///   where the edit can decide about that call, is used later on only if
+    ///   the helper was passed that very one.
+    /// - The lines that follow the code must all still be there.
+    fn nothing_missed(&self, call: Node<'a>) -> bool {
+        let (base, mover, other) = (&self.base, &self.mover, &self.other);
+        let own = base.function.byte_range();
+        let (Some(body), Some(first)) = (body_rows(base.function), base.v.first(base.run.start))
+        else {
+            return false;
+        };
+        // In a loop that the call is in now, what is above the code runs after
+        // it as well. The loops further in moved along.
+        let mut loops: Vec<Node> = std::iter::successors(first.parent(), |n| n.parent())
+            .take_while(|n| *n != base.function)
+            .filter(|n| (is_loop(*n) || is_function(*n)) && n.start_position().row < base.run.start)
+            .collect();
+        loops.reverse();
+        let stayed = repeats(call, self.kept);
+        let within = |n: Option<&Node>, row: usize| {
+            n.is_some_and(|n| (n.start_position().row..=n.end_position().row).contains(&row))
+        };
+        let later = |row: usize| {
+            row >= base.run.end
+                || row < base.run.start
+                    && stayed > 0
+                    && within(loops.first(), row)
+                    && !within(loops.get(stayed), row)
+        };
+
+        let trimmed = |f: Node| {
+            let rows = f.start_position().row..f.end_position().row + 1;
+            mover.v.trimmed(&rows).into_iter()
+        };
+        let still: HashSet<&str> = trimmed(self.kept).chain(trimmed(mover.function)).collect();
+        let mut rest = base.v.full.iter();
+        if !rest.all(|(row, line)| {
+            !(body.contains(row) && later(*row))
+                || super::code_line(line).is_none()
+                || still.contains(line)
+        }) {
+            return false;
+        }
+
+        // Every word outside the code, properties too, but for a variable that
+        // is only set before it. A closure up there may read it later.
+        let mut outside = HashSet::new();
+        base.v.walk(&body, |n| {
+            let row = n.start_position().row;
+            let word = n.child_count() == 0 && n.kind().ends_with("identifier");
+            let here = own.contains(&n.start_byte()) && !base.run.contains(&row);
+            if word && here && (row >= base.run.end || role(n) != Some(true)) {
+                outside.insert(base.v.str(n));
+            }
+        });
+        let (mut was, mut now) = (Changes::default(), Changes::default());
+        was.add(base.v, &base.run);
+        now.add(other.v, other.at);
+        // Set for good before the edited lines run: they can't change it.
+        let settled = |name: &str| {
+            let sets = base.bindings(name);
+            let mut sets = sets.iter().filter(|n| base.in_run(n));
+            !now.names.contains(name)
+                && sets.all(|n| {
+                    let mut around = std::iter::successors(Some(*n), |n| n.parent())
+                        .take_while(|n| *n != base.function);
+                    setter(*n).is_some_and(|s| s.end_position().row < base.at.start)
+                        && !around.any(|n| {
+                            (is_loop(n) || is_function(n)) && n.end_position().row >= base.at.start
+                        })
+                })
+        };
+        let missed = |name: &&str| outside.contains(*name) && !self.has_result(name, call);
+        if was.attributes.iter().chain(&now.attributes).any(&missed)
+            || was
+                .names
+                .iter()
+                .chain(&now.names)
+                .any(|n| missed(n) && !settled(n))
+        {
+            return false;
+        }
+
+        let decides = !is_plain_call(base.v, base.at) || !is_plain_call(other.v, other.at);
+        let copies: HashSet<&str> = go_held(mover.v, mover.function)
+            .into_iter()
+            .filter_map(|(name, copied)| copied.then_some(name))
+            .collect();
+        let used_later = |name: &str| {
+            let mut all = base.names.iter().filter(|n| n.text == name);
+            all.any(|n| {
+                let row = n.node.start_position().row;
+                let closure = || {
+                    std::iter::successors(n.node.parent(), |p| p.parent()).find(|p| is_function(*p))
+                        != Some(base.function)
+                };
+                own.contains(&n.node.start_byte())
+                    && !base.run.contains(&row)
+                    && (later(row) || !n.binds && closure())
+            })
+        };
+        let shared = |n: &Name<'a>, changes: &Changes| {
+            let at = n.node.start_byte();
+            let filled = changes.targets.iter().any(|t| t.contains(&at));
+            // `reaches` answers for `self`.
+            if n.binds || n.text == "self" || !(filled || decides) || !used_later(n.text) {
+                return true;
+            }
+            if base.bindings(n.text).is_empty() {
+                // One of the file, for all three functions.
+                return mover.bindings(n.text).is_empty()
+                    && bindings(mover.v, self.kept, n.text).is_empty();
+            }
+            // Of a copy in Go, only a field may be read.
+            let reads = || {
+                let how = go_use(n.node, true);
+                let called = std::iter::successors(n.node.parent(), |p| p.parent())
+                    .find(|p| p.kind() != "selector_expression")
+                    .and_then(|p| p.child_by_field_name("function"))
+                    .is_some_and(|f| f.byte_range().contains(&at));
+                !filled && !how.exposed && !called
+            };
+            self.has_result(n.text, call)
+                || self.handed_over(n.text) && (!copies.contains(n.text) || reads())
+        };
+        base.v.names(&base.run).iter().all(|n| shared(n, &was))
+            && other.v.names(other.at).iter().all(|n| shared(n, &now))
+    }
+
+    /// Whether the old function has the variable `name` from the helper alone,
+    /// which always returns its own as the moved code left it.
+    fn has_result(&self, name: &str, call: Node<'a>) -> bool {
+        let Place {
+            v, function, run, ..
+        } = &self.mover;
+        let returns: Vec<Node> = own_nodes(v, *function)
+            .into_iter()
+            .filter(|n| n.kind() == "return_statement")
+            .collect();
+        let [back] = returns[..] else {
+            return false;
+        };
+        let value = back.named_child(0).map(|n| v.str(n));
+        // The last statement of the helper itself, not of a branch.
+        let last = back.parent().is_some_and(|p| {
+            p.parent() == Some(*function)
+                || p.kind() == "statement_list"
+                    && p.parent().and_then(|b| b.parent()) == Some(*function)
+        });
+        let set = self.mover.bindings(name);
+        result_name(v, call) == Some(name)
+            && bindings(v, self.kept, name).len() == 1
+            && back.named_child_count() == 1
+            && value == Some(name)
+            && last
+            && back.start_position().row >= run.end
+            && !set.is_empty()
+            && set.iter().all(|n| n.start_position().row < run.end)
+    }
+
     /// A name of the file that no function binds, or one that `other` added.
     fn of_file(&self, name: &str) -> bool {
         let (in_file, shadowed) = self.other.bound(name);
@@ -2976,6 +3151,164 @@ impl<'a> Values<'_, 'a> {
                 })
         })
     }
+}
+
+/// Methods that change what they are called on, and Go's functions that change
+/// their first argument.
+const FILLS: &[&str] = &[
+    "add",
+    "append",
+    "appendleft",
+    "clear",
+    "copy",
+    "delete",
+    "difference_update",
+    "discard",
+    "extend",
+    "extendleft",
+    "fill",
+    "insert",
+    "intersection_update",
+    "pop",
+    "popitem",
+    "popleft",
+    "push",
+    "remove",
+    "reverse",
+    "set",
+    "setdefault",
+    "shift",
+    "sort",
+    "splice",
+    "unshift",
+    "update",
+];
+
+/// What some code plainly sets or fills.
+#[derive(Default)]
+struct Changes<'a> {
+    /// The variables it sets.
+    names: HashSet<&'a str>,
+    /// The attributes that it sets or fills: `total` for `order.total = 1`,
+    /// `rows` for `self.rows.append(row)`.
+    attributes: HashSet<&'a str>,
+    /// The places of all targets, `order.total` and `self.rows`.
+    targets: Vec<Range<usize>>,
+}
+
+impl<'a> Changes<'a> {
+    fn add(&mut self, v: &Version<'a>, rows: &Range<usize>) {
+        let binds = v.names(rows).into_iter().filter(|n| n.binds);
+        self.names.extend(binds.map(|n| n.text));
+        v.walk(rows, |n| {
+            let target = match n.kind() {
+                "update_expression" | "inc_statement" | "dec_statement" | "delete_statement"
+                | "as_pattern_target" => Some(n),
+                // `delete order.total`.
+                "unary_expression" if n.child(0).is_some_and(|op| op.kind() == "delete") => {
+                    n.child_by_field_name("argument")
+                }
+                "call" | "call_expression" => {
+                    let called = n.child_by_field_name("function");
+                    let name = called.and_then(|c| leaves(c, true).last().copied());
+                    let first = n
+                        .child_by_field_name("arguments")
+                        .and_then(|a| parts(a).first().copied());
+                    name.filter(|l| FILLS.contains(&v.str(*l)))
+                        .and_then(|_| called_on(n).or(first))
+                }
+                "assignment"
+                | "augmented_assignment"
+                | "assignment_expression"
+                | "augmented_assignment_expression"
+                | "assignment_statement"
+                | "for_statement"
+                | "for_in_statement"
+                | "range_clause"
+                | "receive_statement" => n.child_by_field_name("left"),
+                _ => None,
+            };
+            // `walk` also visits what only surrounds the rows.
+            if let Some(target) = target.filter(|t| rows.contains(&t.start_position().row)) {
+                self.add_target(v, target);
+            }
+        });
+    }
+
+    fn add_target(&mut self, v: &Version<'a>, target: Node<'a>) {
+        self.targets.push(target.byte_range());
+        let mut todo = vec![target];
+        while let Some(node) = todo.pop() {
+            let field = |names: &[&str]| names.iter().find_map(|f| node.child_by_field_name(f));
+            if let Some(member) = field(&["property", "attribute", "field"]) {
+                self.attributes.insert(v.str(member));
+                continue;
+            }
+            // Python: `value[..]`; TypeScript: `object[..]`; Go: `operand[..]`.
+            match field(&["value", "object", "operand"]) {
+                Some(holder) => todo.push(holder),
+                None => todo.extend(parts(node)),
+            }
+        }
+    }
+}
+
+/// Whether the edit in `rows` is to calls that stand alone, `send(user);`. Any
+/// other may decide what the code around it does.
+fn is_plain_call(v: &Version, rows: &Range<usize>) -> bool {
+    let mut plain = true;
+    v.walk(rows, |leaf| {
+        if leaf.child_count() > 0
+            || !rows.contains(&leaf.start_position().row)
+            || leaf.kind() == "comment"
+        {
+            return;
+        }
+        let statement = std::iter::successors(leaf.parent(), |n| n.parent())
+            .find(|n| is_statement(*n) || is_block(*n) || is_function(*n));
+        plain &= statement.is_some_and(|n| {
+            let call = n.named_child(0).map(|c| match c.kind() {
+                "await" | "await_expression" => c.named_child(0).unwrap_or(c),
+                _ => c,
+            });
+            n.kind() == "expression_statement"
+                && call.is_some_and(|c| ["call", "call_expression"].contains(&c.kind()))
+        });
+    });
+    plain
+}
+
+/// The variable that is given the result of `call` and nothing else: `held`
+/// for `held = await process(order)`.
+fn result_name<'a>(v: &Version<'a>, call: Node<'a>) -> Option<&'a str> {
+    let mut value = call;
+    let set = loop {
+        let parent = value.parent()?;
+        match parent.kind() {
+            "await" | "await_expression" | "parenthesized_expression" => value = parent,
+            "expression_list" if parent.named_child_count() == 1 => value = parent,
+            _ => break parent,
+        }
+    };
+    let (name, from) = match set.kind() {
+        "variable_declarator" => ("name", "value"),
+        "assignment" | "assignment_expression" | "short_var_declaration" => ("left", "right"),
+        "assignment_statement"
+            if set
+                .child_by_field_name("operator")
+                .is_some_and(|o| v.str(o) == "=") =>
+        {
+            ("left", "right")
+        }
+        _ => return None,
+    };
+    if set.child_by_field_name(from) != Some(value) {
+        return None;
+    }
+    let [one] = leaves(set.child_by_field_name(name)?, true)[..] else {
+        return None;
+    };
+    (one.kind() == "identifier").then(|| v.str(one))
 }
 
 /// Whether the moved code in the rows `run` reads `name` where the lines `at`

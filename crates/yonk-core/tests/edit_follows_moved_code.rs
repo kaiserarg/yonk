@@ -2482,3 +2482,159 @@ fn ts_a_generator_without_a_yield() {
     let moved = format!("{head}  process(order);\n  post(order);\n}}\n\nfunction* process(order: Order) {{\n{code}}}\n");
     all_conflict("a.ts", &base, &[moved], "pack(order);", "pack(order.id);");
 }
+
+/// `ship` with `code` in it, and with `code` in the helper `process`: `kept`
+/// is what `ship` has in its place, `rest` what follows, `end` the helper's
+/// last lines.
+fn py_split(first: &str, code: &str, rest: &str, kept: &str, end: &str) -> [String; 2] {
+    let head = format!("def ship(order, rows):\n    begin(order)\n{first}");
+    [
+        format!("{head}{code}{rest}"),
+        format!("{head}{kept}{rest}\n\ndef process(order, rows):\n{first}{code}{end}"),
+    ]
+}
+
+const PY_FLAG: &str = "    check(order)\n    held = False\n    if order.cancelled:\n        held = True\n    pack(order)\n";
+
+#[test]
+fn python_a_flag_that_the_caller_works_out_again() {
+    let rest = "    if held:\n        return\n    post(order)\n";
+    let own = "    process(order, rows)\n    held = order.cancelled\n";
+    let got = "    held = process(order, rows)\n";
+    let back = "    return held\n";
+    let (from, to) = (PY_CANCELLED, PY_ON_HOLD);
+    let [base, good] = py_split("", PY_FLAG, rest, got, back);
+    follows("a.py", &base, &good, from, to);
+    let bad = [
+        py_split("", PY_FLAG, rest, own, ""),
+        py_split("", PY_FLAG, rest, own, back),
+        // Not the result alone, or not only the result.
+        py_split("", PY_FLAG, rest, "    held = not process(order, rows)\n", back),
+        py_split("", PY_FLAG, rest, "    held = process(order, rows)\n    held = order.cancelled\n", back),
+        // The helper hands back something else.
+        py_split("", PY_FLAG, rest, got, "    held = order.cancelled\n    return held\n"),
+        py_split("", PY_FLAG, rest, got, "    return order.cancelled\n"),
+        py_split("", PY_FLAG, rest, got, "    if rows:\n        return held\n"),
+    ]
+    .map(|[_, moved]| moved);
+    all_conflict("a.py", &base, &bad, from, to);
+    // The flag is gone from the old function.
+    let [_, moved] = py_split("", PY_FLAG, "", "    process(order, rows)\n    if order.cancelled:\n        return\n    post(order)\n", "");
+    all_conflict("a.py", &base, &[moved], from, to);
+}
+
+#[test]
+fn ts_a_flag_that_the_caller_works_out_again() {
+    let code = "  check(order);\n  let held = false;\n  if (order.cancelled) {\n    held = true;\n  }\n  pack(order);\n";
+    let rest = "  if (held) return;\n  post(order);\n}\n";
+    let head = "export function ship(order: Order) {\n  begin(order);\n";
+    let base = format!("{head}{code}{rest}");
+    let moved = |kept: &str| {
+        format!("{head}{kept}{rest}\nfunction process(order: Order) {{\n{code}  return held;\n}}\n")
+    };
+    let (from, to) = ("if (order.cancelled) {", "if (order.cancelled || order.onHold) {");
+    follows("a.ts", &base, &moved("  const held = process(order);\n"), from, to);
+    let own = moved("  process(order);\n  const held = order.cancelled;\n");
+    all_conflict("a.ts", &base, &[own], from, to);
+}
+
+#[test]
+fn go_a_flag_that_the_caller_works_out_again() {
+    let code = "\tcheck(order)\n\theld := false\n\tif order.Cancelled {\n\t\theld = true\n\t}\n\tpack(order)\n";
+    let rest = "\tif held {\n\t\treturn\n\t}\n\tpost(order)\n}\n";
+    let head = "package a\n\nfunc Ship(order *Order) {\n\tbegin(order)\n";
+    let base = format!("{head}{code}{rest}");
+    let moved = |kept: &str| {
+        format!("{head}{kept}{rest}\nfunc process(order *Order) bool {{\n{code}\treturn held\n}}\n")
+    };
+    let (from, to) = ("if order.Cancelled {", "if order.Cancelled || order.OnHold {");
+    follows("a.go", &base, &moved("\theld := process(order)\n"), from, to);
+    let own = moved("\tprocess(order)\n\theld := order.Cancelled\n");
+    all_conflict("a.go", &base, &[own], from, to);
+}
+
+#[test]
+fn a_counter_or_a_value_that_the_caller_works_out_again() {
+    let count = "    count = 0\n    for row in rows:\n        if row.ok:\n            count += 1\n        note(row)\n";
+    let price = "    check(order)\n    price = order.price\n    tax = price * 2\n    note(order)\n";
+    for (code, name, own, from, to) in [
+        (count, "count", "len([r for r in rows if r.ok])", "if row.ok:", "if row.ok and row.size:"),
+        // By way of another variable.
+        (price, "tax", "order.price * 2", "price = order.price", "price = order.price + order.fee"),
+    ] {
+        let rest = format!("    bill({name})\n    post(order)\n");
+        let back = format!("    return {name}\n");
+        let split = |kept: &str| py_split("", code, &rest, kept, &back);
+        let [base, good] = split(&format!("    {name} = process(order, rows)\n"));
+        follows("a.py", &base, &good, from, to);
+        let [_, bad] = split(&format!("    process(order, rows)\n    {name} = {own}\n"));
+        all_conflict("a.py", &base, &[bad], from, to);
+    }
+}
+
+#[test]
+fn a_list_that_the_caller_fills_again() {
+    let first = "    done = []\n";
+    let code = "    for row in rows:\n        if row.ok:\n            done.append(row)\n        note(row)\n";
+    let rest = "    post(done)\n    bill(order)\n";
+    let (from, to) = ("if row.ok:", "if row.ok and row.size:");
+    let [base, own] = py_split(first, code, rest, "    process(order, rows)\n", "");
+    let again = "    process(order, rows)\n    done.extend(r for r in rows if r.ok)\n";
+    let [_, again] = py_split(first, code, rest, again, "");
+    all_conflict("a.py", &base, &[own, again], from, to);
+    // The very same list.
+    let head = "def ship(order, rows):\n    begin(order)\n    done = []\n";
+    let good = format!("{head}    process(rows, done)\n{rest}\n\ndef process(rows, done):\n{code}");
+    follows("a.py", &base, &good, from, to);
+
+    let code = "  for (const row of rows) {\n    if (row.ok) {\n      done.push(row);\n    }\n    note(row);\n  }\n";
+    let head = "export function ship(rows: Row[]) {\n  begin(rows);\n";
+    let rest = "  post(done);\n  bill(rows);\n}\n";
+    let base = format!("{head}  const done = [];\n{code}{rest}");
+    let kept = "  process(rows);\n  const done = rows.filter(r => r.ok);\n";
+    let own = format!("{head}{kept}{rest}\nfunction process(rows: Row[]) {{\n  const done = [];\n{code}}}\n");
+    all_conflict("a.ts", &base, &[own], "if (row.ok) {", "if (row.ok && row.size) {");
+}
+
+#[test]
+fn an_attribute_that_the_caller_works_out_again() {
+    let code = "    check(order)\n    if order.cancelled:\n        order.held = True\n    pack(order)\n";
+    let (from, to) = (PY_CANCELLED, PY_ON_HOLD);
+    let call = "    process(order, rows)\n";
+    let [base, _] = py_split("", code, "    if order.held:\n        return\n    post(order)\n", call, "");
+    let bad = ["order.cancelled", "order.held"].map(|own| {
+        let rest = format!("    if {own}:\n        return\n    post(order)\n");
+        py_split("", code, &rest, call, "")[1].clone()
+    });
+    all_conflict("a.py", &base, &bad, from, to);
+    // Nobody looks at it later on.
+    let [base, good] = py_split("", code, "    post(order)\n    bill(order)\n", call, "");
+    follows("a.py", &base, &good, from, to);
+}
+
+#[test]
+fn go_a_field_set_on_a_copy() {
+    let code = "\tcheck(1)\n\tif stop(1) {\n\t\torder.Held = true\n\t}\n\tpack(2)\n";
+    let file = |of: &str| {
+        let head = format!("package a\n\nfunc Ship(order {of}) {{\n\tbegin(order)\n");
+        let rest = "\tpost(order)\n\tbill(3)\n}\n";
+        let helper = format!("\nfunc process(order {of}) {{\n{code}}}\n");
+        (format!("{head}{code}{rest}"), format!("{head}\tprocess(order)\n{rest}{helper}"))
+    };
+    // The edit itself has nothing to do with the copy.
+    let (from, to) = ("if stop(1) {", "if stop(2) {");
+    let (base, moved) = file("*Order");
+    follows("a.go", &base, &moved, from, to);
+    let (base, moved) = file("Order");
+    all_conflict("a.go", &base, &[moved], from, to);
+}
+
+#[test]
+fn a_line_after_the_code_that_the_caller_rewrote() {
+    // `mark` may set what `is_marked` asks for.
+    let code = "    check(order)\n    if order.cancelled:\n        mark(order)\n    pack(order)\n";
+    let [base, _] = py_split("", code, "    if is_marked(order):\n        return\n    post(order)\n", "", "");
+    let rest = "    if order.cancelled: return\n    post(order)\n";
+    let [_, bad] = py_split("", code, rest, "    process(order, rows)\n", "");
+    all_conflict("a.py", &base, &[bad], PY_CANCELLED, PY_ON_HOLD);
+}
