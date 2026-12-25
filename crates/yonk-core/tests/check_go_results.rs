@@ -188,6 +188,7 @@ fn a_call_for_the_old_results_is_reported() {
         Case { name: "before a local of its name", call: "func h() { x := k(); k := 2; use(x, k) }\n", ..LOCAL },
         Case { name: "a call as its argument", files: &[("x.go", "package p\n\nfunc k(n int) {R}\n{C}")], call: "func h() { x := k(g()); use(x) }\n", ..LOCAL },
         Case { name: "spread arguments", files: &[("x.go", "package p\n\nfunc k(n ...int) {R}\n{C}")], call: "func h(xs []int) { x := k(xs...); use(x) }\n", ..LOCAL },
+        Case { name: "an operand", call: "func h() { x := k() + 1; use(x) }\n", ..LOCAL },
         Case { name: "beside a call statement", files: &[("x.go", "package p\n\nfunc k() {R}\n\nfunc pad() { k() }\n{C}")], ..LOCAL },
     ]);
 }
@@ -215,7 +216,6 @@ fn other_uses_are_not_judged() {
         Case { name: "returned", call: "func h() int { return k() }\n", ..LOCAL },
         Case { name: "x += k()", call: "func h(x int) { x += k() }\n", ..LOCAL },
         Case { name: "one of two values", call: "func h() { a, b := k(), 1; use(a, b) }\n", ..LOCAL },
-        Case { name: "an operand", call: "func h() { x := k() + 1; use(x) }\n", ..LOCAL },
         Case { name: "a selector", call: "func h() { x := k().f; use(x) }\n", ..LOCAL },
         Case { name: "ranged over", call: "func h() { for x := range k() { use(x) } }\n", ..LOCAL },
         Case { name: "a function literal", call: "func h() { x := func() int { return 1 }(); use(x) }\n", ..LOCAL },

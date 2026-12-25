@@ -29,6 +29,16 @@
 //! declare the output or gave it no value, or if any job of the removing side
 //! still mentions it, even in a comment.
 //!
+//! And for a key of a job's `strategy.matrix` (bead yonk-1lp83.190): one side
+//! renames or removes `os`, the other adds `${{ matrix.os }}` to the same
+//! job. The expression is silently empty. There is one finding per key, with
+//! the key as the symbol. A use counts only where GitHub gives a job its
+//! matrix, so not in the job's own `if:`. Nothing is reported if the matrix
+//! can't be read with certainty in all four versions (an expression, an
+//! inline map or list for the matrix, its `include:` or its `exclude:`), if an
+//! `include` or `exclude` entry still names the key, or if the removing side
+//! still mentions `matrix.os` in that job, even in a comment.
+//!
 //! Still missed: `steps['build']`, a bare `steps.build`, an expression split
 //! over several plain lines, a job that was renamed in the same merge, and
 //! the steps of a composite `action.yml`. So is a use after a `#` or `//`, or
@@ -36,7 +46,10 @@
 //! script (`command:`, `inlineScript:`), where that is a comment. Only in
 //! `body:` is a `#` text, such as a Markdown heading. Of the job outputs,
 //! `needs['a']`, `outputs['ver']`, `needs.*`, `toJSON(needs)` and the
-//! `jobs.a.outputs.ver` of `on: workflow_call` are missed too.
+//! `jobs.a.outputs.ver` of `on: workflow_call` are missed too. Of the matrix,
+//! `matrix['os']`, `matrix[…]`, `toJSON(matrix)`, a key that only `include`
+//! sets in base, and a `[…]` over several lines that closes at the column of
+//! its key are missed.
 //!
 //! Only files directly in `.github/workflows/` count, and only when both
 //! sides changed them. A line scanner finds the jobs; whatever it can't read
@@ -74,15 +87,31 @@ type Jobs<'a> = HashMap<String, Job<'a>>;
 
 /// Push a finding onto `out` for each job of a merged workflow that needs a
 /// job one side removed, where the other side added that need, and for each
-/// step id and job output that was lost the same way.
+/// step id, job output and matrix key that was lost the same way.
 pub(super) fn removed_needs(files: &[FileVersions], out: &mut Vec<Finding>) {
     for f in files {
         let reads = f.merged.contains("needs") || f.merged.contains("steps.");
-        if reads && is_workflow(f.path) && both_changed(f) {
+        let matrix = f.merged.contains("matrix.");
+        if !(reads || matrix) || !is_workflow(f.path) || !both_changed(f) {
+            continue;
+        }
+        let matrix = matrix && matrix_use_changed(f);
+        if reads || matrix {
             // `None`: something in the file can't be read with certainty.
-            let _ = check_file(f, out);
+            let _ = check_file(f, matrix, out);
         }
     }
+}
+
+/// Whether a side changed, added or removed a line with a `matrix.<key>`.
+fn matrix_use_changed(f: &FileVersions) -> bool {
+    fn lines(text: &str) -> impl Iterator<Item = &str> {
+        text.lines().filter(|l| l.contains("matrix."))
+    }
+    f.base.contains("matrix")
+        && [f.ours, f.theirs]
+            .iter()
+            .any(|side| lines(side).ne(lines(f.base)))
 }
 
 fn is_workflow(path: &str) -> bool {
@@ -100,7 +129,9 @@ fn both_changed(f: &FileVersions) -> bool {
         && f.ours != f.theirs
 }
 
-fn check_file(f: &FileVersions, out: &mut Vec<Finding>) -> Option<()> {
+/// Check one workflow, its matrix keys only if `matrix` says that a use of one
+/// changed.
+fn check_file(f: &FileVersions, matrix: bool, out: &mut Vec<Finding>) -> Option<()> {
     let texts = [f.base, f.ours, f.theirs, f.merged];
     let versions = [
         jobs(f.base)?,
@@ -112,6 +143,9 @@ fn check_file(f: &FileVersions, out: &mut Vec<Finding>) -> Option<()> {
     lost_needs(f.path, &versions, &mut found);
     lost_steps(f.path, &versions, &mut found);
     lost_outputs(f.path, &versions, &mut found);
+    if matrix {
+        lost_matrix_keys(f.path, &versions, &mut found);
+    }
     // The strict reader costs a parse, so it runs only for a file with
     // something to report.
     if !found.is_empty() && texts.into_iter().all(is_readable) {
@@ -512,7 +546,8 @@ fn end_block<'a>((_, _, text, scalar): (usize, bool, String, Scalar<'a>)) -> Sca
 
 /// Every `<context><id>` in the expressions of `text`, with its offset:
 /// inside `${{ }}`, or anywhere if the whole text is one (`if:`). String
-/// literals don't count. `context` is `needs.` or `steps.`.
+/// literals don't count. `context` is `needs.`, `steps.`
+/// or `matrix.`.
 fn uses_in<'t>(text: &'t str, whole: bool, context: &str, id: &str) -> Vec<(usize, &'t str)> {
     let mut found = Vec::new();
     let mut inside = whole;
@@ -760,7 +795,8 @@ fn mentions(job: &Job, names: &[String]) -> bool {
     })
 }
 
-/// A `steps.<id>.<property>` or `needs.<id>.outputs.<name>` in a job.
+/// A `steps.<id>.<property>`, `needs.<id>.outputs.<name>` or `matrix.<key>` in
+/// a job.
 struct Use<'s, 'a> {
     text: &'s str,
     /// The index of its line in the job's body.
@@ -910,7 +946,7 @@ fn step_renamed_to<'a>(
     }
 }
 
-/// One entry of a job's `outputs:`.
+/// One entry of a block map, such as a job's `outputs:`.
 struct Output<'a> {
     name: &'a str,
     /// Its value as written: the rest of its line, then the lines below it.
@@ -1119,4 +1155,225 @@ fn output_renamed_to<'a>(
         .filter(|o| o.value == lost.value && output(after, o.name).is_none())
         .count();
     (new.next().is_none() && lost_alike == 1).then_some(found)
+}
+
+/// The `strategy.matrix` of a job.
+#[derive(Default)]
+struct Matrix<'a> {
+    /// Its own keys, without `include` and `exclude`.
+    keys: Vec<Output<'a>>,
+    /// The keys that the entries of `include` and `exclude` name.
+    listed: Vec<&'a str>,
+}
+
+impl Matrix<'_> {
+    fn has(&self, name: &str) -> bool {
+        output(&self.keys, name).is_some() || lists(&self.listed, name)
+    }
+}
+
+/// The entries of the block map in `lines`, which have no blank lines or
+/// comments. The lines below a key stay as written. `None` if any line can't
+/// be read with certainty.
+fn entries<'a>(lines: &[&'a str]) -> Option<Vec<Output<'a>>> {
+    let mut found: Vec<Output> = Vec::new();
+    let Some(level) = lines.first().map(|l| indent(l)) else {
+        return Some(found);
+    };
+    for &line in lines {
+        let column = indent(line);
+        let own = line.trim();
+        // A list may be at the column of its key.
+        if column > level || (column == level && (own == "-" || own.starts_with("- "))) {
+            found.last_mut()?.value.push(line);
+            continue;
+        }
+        let (Some(name), value) = yaml_split_key(own) else {
+            return None;
+        };
+        let name = name.trim_end();
+        if column < level || !is_id(name) || output(&found, name).is_some() {
+            return None;
+        }
+        found.push(Output {
+            name,
+            value: vec![value],
+        });
+    }
+    Some(found)
+}
+
+/// The lines below the key of `entry`, if its value is there and not beside
+/// the key.
+fn block<'o, 'a>(entry: &'o Output<'a>) -> Option<&'o [&'a str]> {
+    let (first, below) = entry.value.split_first()?;
+    (yaml_uncommented(first).is_empty() && !below.is_empty()).then_some(below)
+}
+
+/// The matrix of `job`, empty without one. `None` if it can't be read with
+/// certainty.
+fn matrix<'a>(job: &Job<'a>) -> Option<Matrix<'a>> {
+    let lines: Vec<&str> = (job.body.iter().copied())
+        .filter(|l| !is_trivia(l))
+        .collect();
+    let job = entries(&lines)?;
+    let Some(strategy) = output(&job, "strategy") else {
+        return Some(Matrix::default());
+    };
+    let strategy = entries(block(strategy)?)?;
+    let Some(matrix) = output(&strategy, "matrix") else {
+        return Some(Matrix::default());
+    };
+    let mut found = Matrix::default();
+    for entry in entries(block(matrix)?)? {
+        if lists(&["include", "exclude"], entry.name) {
+            item_keys(block(&entry)?, &mut found.listed)?;
+        } else {
+            found.keys.push(entry);
+        }
+    }
+    Some(found)
+}
+
+/// Push the keys of each map in the block list `lines` onto `keys`. `None` if
+/// an item is anything but a block map that starts beside its dash.
+fn item_keys<'a>(lines: &[&'a str], keys: &mut Vec<&'a str>) -> Option<()> {
+    let level = indent(lines.first()?);
+    let mut key_column = level;
+    for &line in lines {
+        let column = indent(line);
+        let mut own = line.trim();
+        if column == level {
+            own = own.strip_prefix("- ")?.trim_start();
+            key_column = line.trim_end().len() - own.len();
+        } else if column > key_column {
+            continue; // inside the value of a key
+        } else if column != key_column {
+            return None;
+        }
+        let name = yaml_split_key(own).0?.trim_end();
+        if !is_id(name) {
+            return None;
+        }
+        keys.push(name);
+    }
+    Some(())
+}
+
+/// The uses of a matrix key that one side removed and the other added.
+fn lost_matrix_keys(path: &str, versions: &[Jobs; 4], found: &mut Vec<Finding>) {
+    for (key, merged) in in_order(&versions[MERGED]) {
+        if !merged.body.iter().any(|l| l.contains("matrix.")) {
+            continue;
+        }
+        let [Some(base), Some(ours), Some(theirs)] =
+            [BASE, OURS, THEIRS].map(|v| versions[v].get(key))
+        else {
+            continue;
+        };
+        if ours.body == base.body || theirs.body == base.body {
+            continue;
+        }
+        let jobs = [base, ours, theirs, merged];
+        let [Some(b), Some(o), Some(t), Some(m)] = jobs.map(matrix) else {
+            continue;
+        };
+        let matrices = [b, o, t, m];
+        found.extend(
+            (matrices[BASE].keys.iter())
+                .filter_map(|lost| lost_matrix_key(path, jobs, &matrices, lost)),
+        );
+    }
+}
+
+/// The finding for the matrix key `lost` of the base version, if one side
+/// removed it and the other added a use of it.
+fn lost_matrix_key(
+    path: &str,
+    jobs: [&Job; 4],
+    matrices: &[Matrix; 4],
+    lost: &Output,
+) -> Option<Finding> {
+    let name = lost.name;
+    let has = |v: usize| matrices[v].has(name);
+    let side = match (has(OURS), has(THEIRS), has(MERGED)) {
+        (false, true, false) => MergeSide::Ours,
+        (true, false, false) => MergeSide::Theirs,
+        _ => return None,
+    };
+    let (remover, adder) = (side.version(), side.other().version());
+    output(&matrices[adder].keys, name)?;
+    let is_empty_list = matches!(lost.value.as_slice(), [v] if yaml_uncommented(v) == "[]");
+    let lower = name.to_ascii_lowercase();
+    let names = [format!("matrix.{lower}"), format!("matrix['{lower}']")];
+    if lost.is_blank() || is_empty_list || mentions(jobs[remover], &names) {
+        return None; // broken before the merge
+    }
+
+    let read = ("matrix.", name);
+    let old_values = scalars(jobs[BASE]);
+    let old = uses(&old_values, jobs[BASE], read, |_| true, |_, _| true);
+    let works_in = |job| move |scalar: &Scalar, index| matrix_works(job, scalar, index);
+    let added_values = scalars(jobs[adder]);
+    let added = uses(
+        &added_values,
+        jobs[adder],
+        read,
+        |_| true,
+        works_in(jobs[adder]),
+    );
+    let values = scalars(jobs[MERGED]);
+    let merged = uses(
+        &values,
+        jobs[MERGED],
+        read,
+        |_| true,
+        works_in(jobs[MERGED]),
+    );
+    let used = added_use(&old, &added, merged)?;
+    let line = jobs[MERGED].at.get(used.index)?;
+
+    let job = jobs[MERGED].id;
+    let change = match output_renamed_to(lost, &matrices[BASE].keys, &matrices[remover].keys) {
+        Some(to) => format!("renamed the matrix key `{name}` of `{job}` to `{to}`"),
+        None => format!("removed the matrix key `{name}` from `{job}`"),
+    };
+    Some(Finding {
+        path: Some(path.to_string()),
+        kind: FindingKind::BrokenReference,
+        symbol: name.to_string(),
+        side: Some(side),
+        message: format!(
+            "{} {change}, but {} added `{}` (line {line})",
+            side.name(),
+            side.other().name(),
+            used.text
+        ),
+    })
+}
+
+/// Whether the matrix can be read in `scalar`, at the line `index` of the body
+/// of `job`: the "Context availability" table of GitHub's docs.
+fn matrix_works(job: &Job, scalar: &Scalar, index: usize) -> bool {
+    let Some(level) = job_level(job) else {
+        return false;
+    };
+    let above = job.body.get(..=index).unwrap_or_default();
+    let owner = (above.iter().rev())
+        .find(|l| !is_trivia(l) && indent(l) == level && !l.trim_start().starts_with('-'))
+        .and_then(|l| yaml_split_key(l.trim_start()).0);
+    match owner.map(str::trim_end) {
+        Some("steps") => {
+            // The table has none of these keys of a step.
+            let line = above.last().map_or("", |l| without_dash(l));
+            let unlisted = ["id:", "uses:", "shell:"];
+            !unlisted.iter().any(|key| line.starts_with(key))
+                && (!scalar.whole || is_condition(job, scalar, index))
+        }
+        Some(
+            "runs-on" | "name" | "env" | "container" | "services" | "concurrency" | "environment"
+            | "outputs" | "defaults" | "timeout-minutes" | "continue-on-error" | "with" | "secrets",
+        ) => !scalar.whole,
+        _ => false,
+    }
 }

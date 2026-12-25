@@ -13,17 +13,25 @@
 //! - Only a plain call counts: `k.run` and `k.run?.()` may expect the method
 //!   to be missing.
 //! - The receiver of an instance call is a parameter or a `const` or `let`
-//!   variable annotated with exactly the class. Nothing in its scope may
+//!   variable annotated with exactly the class, as `K` or `a.K`, or in
+//!   TypeScript a `const` that is exactly `new K(..)`. Nothing in its scope may
 //!   rebind its name ([`is_read`]) or narrow it to a subclass, which may have
 //!   the method ([`Target::may_narrow`]).
+//! - For `new K(..)`, nothing in the file may narrow `K` itself either, and
+//!   the class is neither abstract nor has a private or protected constructor
+//!   ([`is_constructible`]).
+//! - In a TypeScript class, `this` in the body of one of its instance methods
+//!   is a receiver too, also through arrow functions ([`instance_method`]),
+//!   unless something in that method may narrow it.
 //! - The class of a static call is not handed to anything that may add the
 //!   method to it ([`Target::may_gain`]).
 //! - The class's name means the class everywhere in the using file
 //!   ([`is_class_use`]), which declares it or imports it by name through a
 //!   relative path that fits no other file of the merge.
 //! - A static call may also go through `import * as a` of such a path, as
-//!   `a.K.run()`, if every use of `a` in the file is `a.x`
-//!   ([`namespace_use`]): any other binding of that name silences the file.
+//!   `a.K.run()`, and a receiver may be annotated `a.K`, if every use of `a` in
+//!   the file is `a.x` ([`namespace_use`]): any other binding of that name
+//!   silences the file.
 //! - The changing side has no such call left in any file the other side
 //!   changed, deleted ones too: that one would have been broken before the
 //!   merge.
@@ -31,13 +39,18 @@
 //!   out of other files that name the class: a call it only moved, perhaps
 //!   with a type added on the way, is not new ([`Target::lost`]).
 //!
-//! Limits: receivers without a written type (so all instance calls in plain
-//! JavaScript), generic classes, `this`, calls through a subclass, barrel
-//! files, default imports and path aliases are not reported, nor is anything
-//! in a file with a `@ts-ignore` or the like. Through a namespace import,
-//! instance calls (`k.run()` on a `k: a.K`), `a` or `a.K` used as a value,
-//! `import a = require()` and two such imports of one file are still missed.
-//! Files the merge did not change are not seen.
+//! Limits: other receivers without a written type are not reported: `let k =
+//! new K()`, `new K().run()`, `new a.K()`, `const self = this`, and any instance
+//! call in plain JavaScript, where `k.run = f` may add the method. Nor is
+//! `new K()` in a file that passes `K` to a function, compares it (`x instanceof
+//! K` too) or calls another method on it, or `this` in a method that does so
+//! with `this` (one other `this.x()` is enough), in a subclass, a parameter's
+//! default or a field initializer. Receivers annotated `K<T>`, calls through a
+//! subclass, barrel files, default imports and path aliases are not reported,
+//! nor is anything in a file with a `@ts-ignore` or the like. Through a
+//! namespace import, `a` or `a.K` used as a value, `import a = require()` and two
+//! such imports of one file are still missed. Files the merge did not change are
+//! not seen.
 //!
 //! The kind is [`FindingKind::ArityMismatch`], the one for a call that no
 //! longer fits what it calls: the merge acts on a `BrokenReference` as if the
@@ -54,7 +67,7 @@ use super::{
     count, mentions, node_field, plain_string, unwrapped, uses_ts, walk, FileAnalysis, Finding,
     FindingKind, MergeSide, BASE, MERGED,
 };
-use crate::{Entity, EntityKind};
+use crate::{Entity, EntityKind, Language};
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -90,6 +103,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
                     files,
                     home,
                     changed,
+                    constructible: false,
                 };
                 target.check(opaque, side, out);
             }
@@ -253,6 +267,9 @@ struct Target<'f, 'a> {
     files: &'f [FileAnalysis<'a>],
     home: usize,
     changed: Changed<'f>,
+    /// Whether `new K()` is allowed outside the class in every version, as
+    /// [`Target::confirm`] found.
+    constructible: bool,
 }
 
 /// What one version of a file does with the method.
@@ -274,9 +291,42 @@ struct Added<'a> {
     accesses: usize,
 }
 
-/// A variable or parameter annotated with the class.
+/// How we know that a receiver holds the class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Form {
+    /// It is annotated `K`.
+    Written,
+    /// It is annotated `a.K`, with `a` the namespace import.
+    Qualified,
+    /// It is a `const` that is exactly `new K(..)`.
+    Constructed,
+}
+
+/// What a file calls the class.
+struct Names<'s> {
+    /// Its name there.
+    local: &'s str,
+    /// Its name in the file that declares it.
+    class: &'s str,
+    /// The `a` of `import * as a` of that file.
+    namespace: Option<&'s str>,
+    /// Whether a `const` that is `new K(..)` counts.
+    constructed: bool,
+}
+
+/// Which of a file's names certainly mean the class or its module.
+#[derive(Clone, Copy)]
+struct Certain {
+    /// `K` in `new K()` is a value, and never narrowed to a subclass.
+    class: bool,
+    /// Every use of the namespace import's name is of the import.
+    namespace: bool,
+}
+
+/// A variable or parameter that holds an instance of the class.
 struct Receiver<'a> {
     name: &'a str,
+    form: Form,
     /// The id of the node that declares it.
     declared: usize,
     scope: Range<usize>,
@@ -309,9 +359,20 @@ impl<'a> Target<'_, 'a> {
         {
             return;
         }
-        let Some(exported) = self.confirm(x, y) else {
+        let Some((exported, constructible)) = self.confirm(x, y) else {
             return;
         };
+        let target = Target {
+            constructible,
+            ..*self
+        };
+        target.report(&users, exported, side, out);
+    }
+
+    /// Report the calls in the files `users`, once the class is confirmed.
+    fn report(&self, users: &[usize], exported: bool, side: MergeSide, out: &mut Vec<Finding>) {
+        let Changed { class, member, .. } = self.changed;
+        let (x, y) = (side.version(), side.other().version());
         let mut found = Vec::new();
         let (mut gained, mut lost) = (0, 0);
         for (i, f) in self.files.iter().enumerate() {
@@ -394,20 +455,23 @@ impl<'a> Target<'_, 'a> {
     }
 
     /// Check the class in the home file's trees: `None` if in doubt, else
-    /// whether the merged file exports the class by name.
-    fn confirm(&self, x: usize, y: usize) -> Option<bool> {
+    /// whether the merged file exports the class by name, and whether every
+    /// version [`is_constructible`].
+    fn confirm(&self, x: usize, y: usize) -> Option<(bool, bool)> {
         let Changed { class, member, now } = self.changed;
         let f = self.files.get(self.home)?;
         if !(0..4).all(|v| f.tree_ok(v) && !mentions(f.src[v], "prototype")) {
             return None;
         }
         let mut exported = false;
+        let mut constructible = true;
         for v in [BASE, x, y, MERGED] {
             let tree = &*f.tree(v)?;
             let src = f.src[v];
             let (node, by_name) = top_level_class(tree, src, class)?;
             // The last one is the merged file.
             exported = by_name;
+            constructible = constructible && is_constructible(node, src);
             let is_static = (now == Kind::Static) == (v == x || v == MERGED);
             if !has_only(node, src, member, is_static) {
                 return None;
@@ -424,7 +488,7 @@ impl<'a> Target<'_, 'a> {
                 return None;
             }
         }
-        Some(exported)
+        Some((exported, constructible))
     }
 
     /// The broken calls version `y` added to file `i` that the merge has.
@@ -460,6 +524,17 @@ impl<'a> Target<'_, 'a> {
             return None;
         }
         let tree = &*f.tree(v)?;
+        // JavaScript may add the method to an instance: `k.run = f`.
+        let typed = now == Kind::Static
+            && is_typescript(f.lang)
+            && self
+                .files
+                .get(self.home)
+                .is_some_and(|home| is_typescript(home.lang));
+        let mut certain = Certain {
+            class: true,
+            namespace: true,
+        };
         // What the class is called here, and the id of the import that says so.
         let (local, import) = if i == self.home {
             (class, None)
@@ -470,28 +545,42 @@ impl<'a> Target<'_, 'a> {
             match (imports.next(), imports.next()) {
                 // A type has no members to call: broken without the merge.
                 (Some(import), None) if import.only_type && now == Kind::Instance => return None,
-                (Some(import), None) => (import.local, Some(import.id)),
+                (Some(import), None) => {
+                    certain.class = !import.only_type;
+                    (import.local, Some(import.id))
+                }
                 (None, _) => (class, None),
                 _ => return None,
             }
         };
-        // The one `import * as a` of the class's file. Only a static call can
-        // go through it, and a type-only one has no members to call.
-        let namespace = if now == Kind::Static || i == self.home {
+        // The one `import * as a` of the class's file. A type-only one has no
+        // members to call, but types to write.
+        let namespace = if i == self.home {
             None
         } else {
-            let mut found = namespaces(tree, src)
-                .into_iter()
-                .filter(|n| !n.only_type && self.is_home(f.path, n.source));
+            let mut found = namespaces(tree, src).into_iter().filter(|n| {
+                (now == Kind::Static || !n.only_type) && self.is_home(f.path, n.source)
+            });
             match (found.next(), found.next()) {
+                // Here a type `a.K` is one of something unknown.
+                (_, Some(_)) if now == Kind::Static => None,
                 (_, Some(_)) => return None,
                 (first, None) => first,
             }
+        };
+        let names = Names {
+            local,
+            class,
+            namespace: namespace.as_ref().map(|n| n.local),
+            constructed: typed && self.constructible,
         };
         let mut all = 0;
         let mut known = true;
         let mut receivers: Vec<Receiver<'a>> = Vec::new();
         let mut broken = Vec::new();
+        // The methods that use `this`: whether it is certainly the class
+        // there, and the calls on it.
+        let mut on_this: HashMap<usize, (bool, usize)> = HashMap::new();
         walk(tree, |node| match node.kind() {
             "member_expression" => {
                 all += usize::from(node_field(node, "property", src) == Some(member));
@@ -499,7 +588,14 @@ impl<'a> Target<'_, 'a> {
             "required_parameter" | "optional_parameter" | "variable_declarator"
                 if now == Kind::Static =>
             {
-                receivers.extend(receiver(node, src, local));
+                receivers.extend(receiver(node, src, &names));
+            }
+            "this" if typed && i == self.home => {
+                if let Some(method) = instance_method(node, src, class) {
+                    let (known, calls) = on_this.entry(method).or_insert((true, 0));
+                    *known = *known && !self.may_narrow(node, src) && !is_switched(node);
+                    *calls += usize::from(self.is_call(node, src));
+                }
             }
             "identifier"
             | "type_identifier"
@@ -514,7 +610,14 @@ impl<'a> Target<'_, 'a> {
                     None if i != self.home => false,
                     _ => is_class_use(node, import) && !self.may_gain(node, src),
                 };
-                if now == Kind::Instance && node.kind() == "identifier" {
+                if node.kind() != "identifier" {
+                    return;
+                }
+                if now == Kind::Static {
+                    // After `if (isSub(K))`, `new K()` may be a subclass.
+                    certain.class =
+                        certain.class && !self.may_narrow(node, src) && !is_switched(node);
+                } else {
                     broken.extend(
                         src.get(node.byte_range())
                             .filter(|_| self.is_call(node, src)),
@@ -525,6 +628,7 @@ impl<'a> Target<'_, 'a> {
             | "type_identifier"
             | "shorthand_property_identifier"
             | "shorthand_property_identifier_pattern"
+            | "property_identifier"
                 if known =>
             {
                 let Some(namespace) = namespace
@@ -533,9 +637,18 @@ impl<'a> Target<'_, 'a> {
                 else {
                     return;
                 };
+                if names_a_namespace(node) {
+                    certain.namespace = false;
+                    return;
+                }
+                if node.kind() == "property_identifier" {
+                    return;
+                }
                 match namespace_use(node, src, namespace.id, class) {
-                    NamespaceUse::Unknown => known = false,
+                    NamespaceUse::Unknown => certain.namespace = false,
                     NamespaceUse::Other => {}
+                    // Nothing done to the class changes its instances' type.
+                    NamespaceUse::Class(_) if now == Kind::Static => {}
                     NamespaceUse::Class(access) => {
                         known = is_plain_use(access, src) && !self.may_gain(access, src);
                         if self.is_call(access, src) {
@@ -546,12 +659,15 @@ impl<'a> Target<'_, 'a> {
             }
             _ => {}
         });
-        if !known {
+        if !known || (now == Kind::Instance && !certain.namespace) {
             return None;
         }
         if !receivers.is_empty() {
-            broken = self.broken(tree, src, receivers);
+            broken = self.broken(tree, src, receivers, certain)?;
         }
+        let calls = on_this.values().filter(|(known, _)| *known);
+        let calls = calls.map(|(_, calls)| calls).sum();
+        broken.extend(std::iter::repeat("this").take(calls));
         Some(Uses { broken, all })
     }
 
@@ -565,8 +681,16 @@ impl<'a> Target<'_, 'a> {
             && self.files.iter().filter(|f| names(f)).count() == 1
     }
 
-    /// The receiver of each call of the method on one of `receivers`.
-    fn broken(&self, tree: &Tree, src: &'a str, mut receivers: Vec<Receiver<'a>>) -> Vec<&'a str> {
+    /// The receiver of each call of the method on one of `receivers`. `None`
+    /// if one is only the class by a name that is not `certain`: leaving its
+    /// calls out of base would make them look added.
+    fn broken(
+        &self,
+        tree: &Tree,
+        src: &'a str,
+        mut receivers: Vec<Receiver<'a>>,
+        certain: Certain,
+    ) -> Option<Vec<&'a str>> {
         // Nodes come in the order they start in, so the receivers in scope are
         // a stack, the innermost last.
         receivers.sort_by_key(|r| (r.scope.start, Reverse(r.scope.end)));
@@ -607,11 +731,18 @@ impl<'a> Target<'_, 'a> {
                 innermost = false;
             }
         });
-        receivers
-            .iter()
-            .filter(|r| r.known)
-            .flat_map(|r| std::iter::repeat(r.name).take(r.broken))
-            .collect()
+        receivers.retain(|r| r.known && r.broken > 0);
+        let is_certain = |r: &Receiver| match r.form {
+            Form::Written => true,
+            Form::Qualified => certain.namespace,
+            Form::Constructed => certain.class,
+        };
+        receivers.iter().all(is_certain).then(|| {
+            receivers
+                .iter()
+                .flat_map(|r| std::iter::repeat(r.name).take(r.broken))
+                .collect()
+        })
     }
 
     /// Whether `node` is the `k` of a call `k.run()` of the method. `k?.run()`
@@ -631,7 +762,8 @@ impl<'a> Target<'_, 'a> {
             })
     }
 
-    /// Whether the read `node` of a variable may make TypeScript take it for a
+    /// Whether the read `node` of a variable, of `this` or of the class (as
+    /// the `K` of `new K()`) may make TypeScript take it for a
     /// subclass: a function it is passed to may be a type guard, and so may
     /// another method called on it. Comparing the variable or its
     /// `constructor` narrows it too.
@@ -714,6 +846,76 @@ fn top_level_class<'t>(tree: &'t Tree, src: &str, name: &str) -> Option<(Node<'t
         }
     });
     known.then_some(found)
+}
+
+fn is_typescript(lang: Language) -> bool {
+    matches!(lang, Language::TypeScript | Language::Tsx)
+}
+
+/// Whether code outside `class` may write `new K()`: it isn't abstract and
+/// has no private or protected constructor.
+fn is_constructible(class: Node, src: &str) -> bool {
+    let Some(body) = class.child_by_field_name("body") else {
+        return false;
+    };
+    let mut c = body.walk();
+    let hidden = body.named_children(&mut c).any(|m| {
+        let mut c = m.walk();
+        let hidden = node_field(m, "name", src) == Some("constructor")
+            && m.children(&mut c).any(|n| {
+                n.kind() == "accessibility_modifier" && src.get(n.byte_range()) != Some("public")
+            });
+        hidden
+    });
+    class.kind() == "class_declaration" && !hidden
+}
+
+/// The id of the method in whose body `this`, a node of that kind, is an
+/// instance of `class`: an instance method, constructor or accessor of the
+/// class, with nothing but arrow functions in between.
+fn instance_method(this: Node, src: &str, class: &str) -> Option<usize> {
+    let mut from = this;
+    loop {
+        let node = from.parent()?;
+        match node.kind() {
+            "method_definition" => {
+                let body = node.parent().filter(|b| b.kind() == "class_body")?;
+                let around = body.parent()?;
+                let parameters = node.child_by_field_name("parameters")?;
+                let mut c = parameters.walk();
+                // `b(this: V)` is something else.
+                let typed = parameters.named_children(&mut c).any(|p| {
+                    p.child_by_field_name("pattern")
+                        .is_some_and(|p| p.kind() == "this")
+                });
+                return (is_field(node, "body", from)
+                    && !typed
+                    && !has_child(node, "static")
+                    && is_class(around)
+                    && node_field(around, "name", src) == Some(class))
+                .then(|| node.id());
+            }
+            "function_expression"
+            | "function_declaration"
+            | "generator_function"
+            | "generator_function_declaration"
+            | "class"
+            | "class_declaration"
+            | "abstract_class_declaration"
+            | "class_body"
+            | "class_static_block"
+            | "public_field_definition"
+            | "decorator" => return None,
+            _ => from = node,
+        }
+    }
+}
+
+/// Whether `node` is what a `switch` compares, which narrows it.
+fn is_switched(node: Node) -> bool {
+    outermost(node)
+        .1
+        .is_some_and(|p| p.kind() == "switch_statement")
 }
 
 fn is_class(node: Node) -> bool {
@@ -1039,6 +1241,18 @@ fn namespace_use<'t>(node: Node<'t>, src: &str, import: usize, class: &str) -> N
     }
 }
 
+/// Whether `node` is in the name of a `namespace N.a {}`, which declares both
+/// `N` and, in it, `a`.
+fn names_a_namespace(mut node: Node) -> bool {
+    while let Some(parent) = node.parent() {
+        match parent.kind() {
+            "nested_identifier" | "member_expression" => node = parent,
+            kind => return matches!(kind, "internal_module" | "module"),
+        }
+    }
+    false
+}
+
 /// Whether the access `a.K` is where the class can only be used, not handed
 /// on, replaced or narrowed.
 fn is_plain_use(access: Node, src: &str) -> bool {
@@ -1072,11 +1286,28 @@ fn is_qualified(node: Node) -> bool {
 }
 
 /// The receiver that the parameter or declarator `node` declares, if it is a
-/// plain name annotated with exactly `class`.
-fn receiver<'a>(node: Node, src: &'a str, class: &str) -> Option<Receiver<'a>> {
-    let class = annotated(node, "type")
-        .filter(|t| t.kind() == "type_identifier" && src.get(t.byte_range()) == Some(class));
-    class?;
+/// plain name that holds exactly the class of `names`.
+fn receiver<'a>(node: Node, src: &'a str, names: &Names) -> Option<Receiver<'a>> {
+    let form = if node.child_by_field_name("type").is_some() {
+        let written = annotated(node, "type")?;
+        match written.kind() {
+            "type_identifier" if src.get(written.byte_range()) == Some(names.local) => {
+                Form::Written
+            }
+            "nested_type_identifier"
+                if names.namespace.is_some()
+                    && node_field(written, "module", src) == names.namespace
+                    && node_field(written, "name", src) == Some(names.class) =>
+            {
+                Form::Qualified
+            }
+            _ => return None,
+        }
+    } else if names.constructed && is_constructed(node, src, names.local) {
+        Form::Constructed
+    } else {
+        return None;
+    };
     let (name, scope) = if node.kind() == "variable_declarator" {
         // Not `var`, which outlives its block.
         let declaration = node
@@ -1107,11 +1338,28 @@ fn receiver<'a>(node: Node, src: &'a str, class: &str) -> Option<Receiver<'a>> {
     (name.kind() == "identifier").then_some(())?;
     Some(Receiver {
         name: src.get(name.byte_range())?,
+        form,
         declared: name.id(),
         scope: scope.byte_range(),
         known: true,
         broken: 0,
     })
+}
+
+/// Whether `node` declares a `const` that is exactly `new K(..)`, with `K`
+/// called `class`.
+fn is_constructed(node: Node, src: &str, class: &str) -> bool {
+    node.kind() == "variable_declarator"
+        && node.parent().is_some_and(|d| has_child(d, "const"))
+        && node.child_by_field_name("value").is_some_and(|value| {
+            value.kind() == "new_expression"
+                && value.child_by_field_name("arguments").is_some()
+                && value.child_by_field_name("type_arguments").is_none()
+                && value
+                    .child_by_field_name("constructor")
+                    .is_some_and(|c| c.kind() == "identifier")
+                && node_field(value, "constructor", src) == Some(class)
+        })
 }
 
 /// Whether `node`, spelled like a receiver, certainly only reads a variable:
@@ -1307,5 +1555,57 @@ mod tests {
         let (peak, found) = cost(&files(method));
         assert_eq!(found.len(), 1);
         assert_eq!(peak, fixed.len().max(user.len()));
+    }
+
+    #[test]
+    fn no_receiver_costs_an_extra_tree() {
+        let text = |run: &str, one: u8, b: &str| -> &'static str {
+            format!(
+                "export class K {{\n  {run}() {{\n    return {one};\n  }}\n\n  a() {{\n    return 2;\n  }}\n\n  b() {{\n    return {b};\n  }}\n}}\n"
+            )
+            .leak()
+        };
+        let base = text("run", 1, "3");
+        for (user, b) in [
+            (
+                "import { K } from './k';\nconst k = new K();\nexport const u = k.run();\n",
+                "3",
+            ),
+            (
+                "import * as a from './k';\nexport const u = (k: a.K) => k.run();\n",
+                "3",
+            ),
+            ("", "this.run()"),
+        ] {
+            let files = |run: &str, one: u8| {
+                [
+                    FileVersions {
+                        path: "k.ts",
+                        base,
+                        ours: text(run, one, "3"),
+                        theirs: text("run", 1, b),
+                        merged: text(run, one, b),
+                    },
+                    FileVersions {
+                        path: "u.ts",
+                        base: "",
+                        ours: "",
+                        theirs: user,
+                        merged: user,
+                    },
+                ]
+            };
+            let (peak, found) = cost(&files("run", 2));
+            assert_eq!((peak, found.len()), (0, 0), "a method body edit: {user}{b}");
+            let changed = files("static run", 1);
+            let (peak, found) = cost(&changed);
+            assert_eq!(found.len(), 1, "{user}{b}");
+            let largest = changed
+                .iter()
+                .flat_map(|f| [f.base, f.ours, f.theirs, f.merged])
+                .map(str::len)
+                .max();
+            assert_eq!(Some(peak), largest, "{user}{b}");
+        }
     }
 }

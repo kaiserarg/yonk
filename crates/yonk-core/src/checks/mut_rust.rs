@@ -6,12 +6,14 @@
 //! # What counts
 //!
 //! The local is a `let` with a value or a parameter, `mut` in base and in the
-//! side that writes. The write is an assignment to its plain name
+//! side that writes. A `let` may also bind it in a tuple pattern, nested or not
+//! (`let (mut a, b) = ..`). The write is an assignment to its plain name
 //! (`total = 1`, `total += 1`) or a `&mut total`, in a closure too, that is in
 //! the merged function where the local is in scope and that the other side has
 //! more often than base. When the local's value is a struct literal
 //! (`let p = P { .. }`), it can't be a reference, so a write to one of its own
-//! fields counts too: `p.x = 1`, `p.x += 1` or `&mut p.x`.
+//! fields counts too: `p.x = 1`, `p.x += 1` or `&mut p.x`. That never holds for
+//! a local from a tuple pattern.
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out. Each version of the function must bind the name exactly once: a second
@@ -21,15 +23,17 @@
 //!
 //! # Known gaps
 //!
-//! Not reported: a local bound in a larger pattern (`let (mut a, b) = ..`), a
-//! deferred first assignment (`let x; x = 1;`), a write to a field of a local
-//! whose value is anything but a plain struct literal, such as a call, a
-//! parameter or a literal in parentheses (it may be a `&mut T`, which needs no
-//! `mut`), a write to a deeper field (`p.a.b = 1`, where `p.a` may be a
-//! `&mut T`) or to an element, a method call (its receiver type is unknown), a
-//! write in a macro or in a destructuring assignment, a function defined twice
-//! (`#[cfg]` twins) or inside another one, and a drop hidden by a new `mut` of
-//! the same name elsewhere in the file.
+//! Not reported: a local bound in a tuple pattern of a parameter or in any
+//! other pattern (a struct, tuple struct or slice, `ref mut a`, `a @ ..`, a
+//! `match` arm, an `if let`), a deferred first assignment (`let x; x = 1;`), a
+//! write to a field of a local from a tuple pattern or of one whose value is
+//! anything but a plain struct literal, such as a call, a parameter or a
+//! literal in parentheses (it may be a `&mut T`, which needs no `mut`), a write
+//! to a deeper field (`p.a.b = 1`, where `p.a` may be a `&mut T`) or to an
+//! element, a method call (its receiver type is unknown), a write in a macro or
+//! in a destructuring assignment, a function defined twice (`#[cfg]` twins) or
+//! inside another one, and a drop hidden by a new `mut` of the same name
+//! elsewhere in the file.
 //!
 //! # Cost
 //!
@@ -225,7 +229,8 @@ fn broken_write<'f>(facts: &'f [Facts; 4]) -> Option<(MergeSide, &'f str)> {
         .map(|(_, text)| (side, text.as_str()))
 }
 
-/// A `let` or parameter that binds a plain name.
+/// A `let` or parameter that binds a plain name, or a `let` that binds it in a
+/// tuple pattern.
 struct Local<'t> {
     node: Node<'t>,
     /// The block the name is visible in, after `node`.
@@ -365,14 +370,26 @@ impl<'t, 'a> Version<'t, 'a> {
     }
 
     /// The local that the `let` or parameter `n` binds, if its whole pattern
-    /// is `name`.
+    /// is `name`, or if `n` is a `let` with `name` in a tuple pattern.
     fn local(&self, n: Node<'t>, name: &str) -> Option<Local<'t>> {
         let pattern = n.child_by_field_name("pattern")?;
+        if n.kind() == "let_declaration" && pattern.kind() == "tuple_pattern" {
+            // `let mut (a, b)` is not valid Rust.
+            if has_mut(n) {
+                return None;
+            }
+            return Some(Local {
+                node: n,
+                scope: n.parent(),
+                mutable: self.in_tuple(pattern, name)?,
+                set: n.child_by_field_name("value").is_some(),
+                // Its part of the value may be a `&mut T`.
+                owned: false,
+            });
+        }
         let wrapped = pattern.kind() == "mut_pattern";
         let id = if wrapped {
-            let mut c = pattern.walk();
-            let last = pattern.named_children(&mut c).last();
-            last
+            mut_target(pattern)
         } else {
             Some(pattern)
         };
@@ -398,14 +415,45 @@ impl<'t, 'a> Version<'t, 'a> {
         })
     }
 
+    /// Whether `tuple` binds `name` as `mut`; `None` unless it binds it exactly
+    /// once, directly in the tuple or in one nested in it.
+    fn in_tuple(&self, tuple: Node, name: &str) -> Option<bool> {
+        let mut count = 0;
+        imports::any_binder(tuple, |n| {
+            count += usize::from(self.binder(n, name));
+            count > 1
+        });
+        if count != 1 {
+            return None;
+        }
+        let mut stack = vec![tuple];
+        while let Some(n) = stack.pop() {
+            let mut c = n.walk();
+            for part in n.named_children(&mut c) {
+                match part.kind() {
+                    "tuple_pattern" => stack.push(part),
+                    "mut_pattern" if self.is(mut_target(part), name) => return Some(true),
+                    "identifier" if self.is(Some(part), name) => return Some(false),
+                    // Not into other patterns: `ref mut a` has a `mut_pattern` too.
+                    _ => {}
+                }
+            }
+        }
+        None
+    }
+
     /// Whether `pattern` binds `name`, or has a macro that may.
     fn binds(&self, pattern: Option<Node>, name: &str) -> bool {
-        pattern.is_some_and(|p| {
-            imports::any_binder(p, |n| match n.kind() {
-                "macro_invocation" => mentions(self.text(n), name),
-                _ => self.text(n) == name,
-            })
-        })
+        pattern.is_some_and(|p| imports::any_binder(p, |n| self.binder(n, name)))
+    }
+
+    /// Whether `n`, from [`imports::any_binder`], is `name` or a macro that may
+    /// bind it.
+    fn binder(&self, n: Node, name: &str) -> bool {
+        match n.kind() {
+            "macro_invocation" => mentions(self.text(n), name),
+            _ => self.text(n) == name,
+        }
     }
 
     /// Whether `n` is a statement macro that may bind `name` for the
@@ -420,6 +468,13 @@ impl<'t, 'a> Version<'t, 'a> {
         let last = path.rsplit("::").next().unwrap_or("").trim();
         statement && !PLAIN_MACROS.contains(&last) && mentions(self.text(n), name)
     }
+}
+
+/// The `a` of the `mut_pattern` `mut a`.
+fn mut_target(n: Node) -> Option<Node> {
+    let mut c = n.walk();
+    let last = n.named_children(&mut c).last();
+    last
 }
 
 /// What `n` assigns to or borrows mutably.
@@ -501,6 +556,14 @@ mod tests {
         assert!(candidates(base, &adds, &adds).is_empty());
         assert_eq!(candidates(base, &drops, &adds), ["p"]);
         assert_eq!(candidates(base, &adds, &drops), ["p"]);
+
+        let base = "fn f() -> i32 {\n    let (mut a, b) = (1, 2);\n    g();\n    a + b\n}\n";
+        let adds = base.replace("    a + b\n", "    a += 1;\n    a + b\n");
+        let drops = base.replace("mut ", "");
+        assert!(candidates(base, &adds, base).is_empty());
+        assert!(candidates(base, &adds, &adds).is_empty());
+        assert_eq!(candidates(base, &drops, &adds), ["a"]);
+        assert_eq!(candidates(base, &adds, &drops), ["a"]);
     }
 
     #[test]
