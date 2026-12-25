@@ -1372,7 +1372,7 @@
      "tool": "yonk",
      "verdict": "right",
      "sha256": "6759e7f9f468d2de15d2f6bd1029ae18aa38975f3aa58de4f281edddad97e17e",
-     "tokens": "d0613727e83e2920618e1f9547840ae194e098761c2caeaec82eed057ec0e5cc"
+     "tokens": null
     }
    ]
   },

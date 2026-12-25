@@ -154,7 +154,10 @@ fn line_endings_never_double_a_name() {
 #[test]
 fn new_paths_go_into_a_sorted_block_with_an_added_name() {
     let ours = edit(BASE, &[PANEL, PICKER]);
-    let added = [("{ a, b }", "{ a, b, extra }"), ("return 1", "return extra")];
+    let added = [
+        ("{ a, b }", "{ a, b, extra }"),
+        ("return 1", "return extra"),
+    ];
     let theirs = edit(SORTED, &added);
     assert_clean([BASE, &ours, &theirs], &edit(&theirs, &[PANEL, PICKER]));
 }
@@ -205,8 +208,14 @@ export function two() {
 ";
     let near = "import { z }";
     let (m, n) = ("import { m } from './m';\n", "import { n } from './n';\n");
-    let ours = edit(base, &[(near, &format!("{m}{near}")), ("return a", "return a + m")]);
-    let theirs = edit(base, &[(near, &format!("{n}{near}")), ("return z", "return z + n")]);
+    let ours = edit(
+        base,
+        &[(near, &format!("{m}{near}")), ("return a", "return a + m")],
+    );
+    let theirs = edit(
+        base,
+        &[(near, &format!("{n}{near}")), ("return z", "return z + n")],
+    );
     for (at, got) in both_ways([base, &ours, &theirs]) {
         let MergeOutcome::Clean(text) = got else {
             panic!("{at}: {got:?}");
