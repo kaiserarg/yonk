@@ -1108,6 +1108,15 @@ fn entity_merge(
                 _ => rivals_fall_back(),
             };
         }
+        // Rust `mod` lines both sides added to one sorted run, in order.
+        let sorted = valid.as_ref().ok().and_then(|result| {
+            let versions = [
+                (base, &pb.entities[..]),
+                (ours, &po.entities),
+                (theirs, &pt.entities),
+            ];
+            sorted_mods::sort(lang, versions, &merged.text, result)
+        });
         if let Err(why) = valid {
             let lm = git
                 .take()
@@ -1209,7 +1218,8 @@ fn entity_merge(
         if let Some(tr) = trace.as_deref_mut() {
             tr.record(lang, &changes, [&b, &o, &t], src, &merged.conflicted_at);
         }
-        return Ok(entity_report(MergeOutcome::Clean(merged.text)));
+        let text = sorted.unwrap_or(merged.text);
+        return Ok(entity_report(MergeOutcome::Clean(text)));
     }
     // Never add a conflict git would not have: when git's line merge is
     // clean, return it, unless it is one of the false clean merges git makes
@@ -5626,6 +5636,7 @@ mod same_edit; // bead yonk-cw5k9.2
 mod same_statement; // bead yonk-ba6r
 mod shared_line;
 mod slid_insert; // bead yonk-hcqwp
+mod sorted_mods; // bead yonk-u9f45
 mod split_end;
 mod statements; // bead yonk-he0h
 mod unbound;
