@@ -211,7 +211,195 @@ fn the_edit_may_be_inside_the_wrapped_jsx() {
     clean("class name", "a.tsx", [base, &tight, &edit], &want);
 }
 
+const OPEN: &str = "function f(id: T, o: { a: string, b: string }) {
+    const step = pick(id, 10);
+    if (!step) return null;
+
+    return open(step);
+}
+";
+
+const OPEN_FORMATTED: &str = "function f(
+  id: T,
+  o: {
+    a: string;
+    b: string;
+  }
+) {
+  const step = pick(
+    id,
+    10
+  );
+  if (!step) return null;
+
+  return open(step);
+}
+";
+
+#[test]
+fn an_added_statement_over_several_lines_gets_the_new_indentation() {
+    let line = "    if (!step) return null;\n";
+    let added = format!("{line}    if (step.done) {{\n        return close(step);\n    }}\n");
+    let edit = OPEN.replace("10)", "10, true)").replace(line, &added);
+    let want = "function f(
+  id: T,
+  o: {
+    a: string;
+    b: string;
+  }
+) {
+  const step = pick(
+    id,
+    10, true
+  );
+  if (!step) return null;
+  if (step.done) {
+    return close(step);
+  }
+
+  return open(step);
+}
+";
+    clean("if", "a.ts", [OPEN, OPEN_FORMATTED, &edit], want);
+}
+
+/// The base, the formatter's text and the editor's, who changes the call the
+/// formatter split, so that lines cannot merge, and adds `added` after it.
+fn adding(added: &str) -> [String; 3] {
+    let base = body(CALL, "  last();");
+    let edit = body(CALL, &format!("{added}  last();")).replace("first", "mine");
+    [base, body(SPLIT, "  last();"), edit]
+}
+
+#[test]
+fn added_statements_on_lines_of_their_own_merge() {
+    for (name, added) in [
+        ("one", "  stop();\n"),
+        ("two", "  stop();\n  const x = {\n    cond,\n  };\n"),
+        ("block", "  {\n    stop();\n  }\n"),
+        ("blank line before", "\n  stop();\n"),
+    ] {
+        let [base, formatted, edit] = adding(added);
+        let want = body(SPLIT, &format!("{added}  last();")).replace("first", "mine");
+        clean(name, "a.ts", [&base, &formatted, &edit], &want);
+    }
+}
+
 // ---------------------------------------------------------------- conflict
+
+/// The editor adds `added`: it stays a conflict.
+fn refuses_added(name: &str, added: &str) {
+    let [base, formatted, edit] = adding(added);
+    conflicts(name, "a.ts", [&base, &formatted, &edit]);
+}
+
+#[test]
+fn an_added_statement_with_a_template_over_several_lines_conflicts() {
+    refuses_added("template", "  stop(`a\n    b`);\n");
+}
+
+#[test]
+fn an_added_statement_with_a_comment_conflicts() {
+    refuses_added("inside", "  if (cond) {\n    // why\n    stop();\n  }\n");
+    refuses_added("before", "  // why\n  stop();\n");
+}
+
+/// Only statements may span lines, not the members of an object.
+#[test]
+fn an_added_member_on_a_line_of_its_own_conflicts() {
+    let object = "  const x = {\n    a: 1,\n    c: 3,\n  };";
+    let base = body(CALL, object);
+    let edit = body(CALL, &object.replace("    c", "    b: 2,\n    c")).replace("first", "mine");
+    conflicts("member", "a.ts", [&base, &body(SPLIT, object), &edit]);
+}
+
+/// The formatter's text has no blank line to put after the statement.
+#[test]
+fn an_added_statement_with_a_blank_line_after_it_conflicts() {
+    refuses_added("blank line", "  stop();\n\n");
+}
+
+#[test]
+fn a_statement_added_last_in_a_block_conflicts() {
+    let base = body(CALL, "  last();");
+    let edit = body(CALL, "  last();\n  stop();").replace("first", "mine");
+    conflicts("last", "a.ts", [&base, &body(SPLIT, "  last();"), &edit]);
+}
+
+/// A statement added where the formatter turned an indentation of four spaces
+/// into `indent`.
+fn indented(indent: &str) -> [String; 3] {
+    let base = "function f() {\n    send(first, second);\n    last();\n}\n";
+    let formatted = format!(
+        "function f() {{\n{indent}send(\n{indent}{indent}first,\n{indent}{indent}second\n{indent});\n{indent}last();\n}}\n"
+    );
+    let added = "    if (a) {\n      stop();\n    }\n    last();\n";
+    [base.to_owned(), formatted, base.replace("    last();\n", added)]
+}
+
+#[test]
+fn an_indentation_that_does_not_scale_conflicts() {
+    let [base, formatted, edit] = indented("  ");
+    let want = formatted.replace("  last();", "  if (a) {\n   stop();\n  }\n  last();");
+    clean("4 to 2", "a.ts", [&base, &formatted, &edit], &want);
+    let [base, formatted, edit] = indented("   ");
+    conflicts("4 to 3", "a.ts", [&base, &formatted, &edit]);
+}
+
+#[test]
+fn an_added_statement_between_tabs_and_spaces_conflicts() {
+    let [base, formatted, edit] = indented("\t");
+    // Lines that would scale, if a tab were a space.
+    let edit = edit.replace("      stop", "        stop");
+    conflicts("tabs", "a.ts", [&base, &formatted, &edit]);
+}
+
+#[test]
+fn an_added_statement_before_one_on_the_same_line_conflicts() {
+    let [base, formatted, edit] = adding("  stop();\n");
+    let formatted = formatted.replace(";\n  last", "; last");
+    conflicts("same line", "a.ts", [&base, &formatted, &edit]);
+}
+
+#[test]
+fn parentheses_around_a_spread_await_conflict() {
+    let (bare, wrapped) = ("  const x = [...await g()];", "  const x = [...(await g())];");
+    refuses("added", "a.ts", bare, wrapped);
+    refuses("removed", "a.ts", wrapped, bare);
+}
+
+#[test]
+fn parentheses_around_jsx_after_and_over_several_lines_conflict() {
+    refuses(
+        "&&",
+        "a.tsx",
+        "  const x = cond && (\n    <li>a</li>\n  );",
+        "  const x = cond && <li>a</li>;",
+    );
+}
+
+/// No layout is clearly right for the new lines inside the joined tag.
+#[test]
+fn a_rewrite_inside_a_joined_jsx_tag_conflicts() {
+    let base = "const Item = ({ to, name }) => {
+  return (
+    <a
+      href={to}
+      className=\"p-2\">
+      {name}
+    </a>
+  );
+};
+";
+    let formatted = base.replace(
+        "<a\n      href={to}\n      className=\"p-2\">",
+        "<a href={to} className=\"p-2\">",
+    );
+    let edit = base
+        .replace("href={to}\n", "href={to}\n      target={name}\n")
+        .replace("{name}\n    <", "<b>\n        {name}\n      </b>\n    <");
+    conflicts("tag", "a.tsx", [base, &formatted, &edit]);
+}
 
 #[test]
 fn parentheses_around_an_expression_conflict() {

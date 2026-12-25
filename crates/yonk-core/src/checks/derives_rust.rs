@@ -28,6 +28,12 @@
 //!   same block. For these three, `p` is a parameter as above, or a local
 //!   written as `let p: P`, `let p: &P` or `let p: &mut P`. A `p` that is a
 //!   reference is no use of `Copy`;
+//! - `v.sort()`, which needs `Ord`, on a parameter or a local `v` written as
+//!   `Vec<P>`, `[P; 3]` or a `&mut` to one or to a `[P]`;
+//! - `s.insert(..)`, which needs `Hash`, on a parameter or a local `s` written
+//!   as `HashSet<P>` or `&mut HashSet<P>`; and `s.insert(P(..))` or
+//!   `s.insert(P { .. })` on a `let s = HashSet::new()` or `with_capacity(..)`.
+//!   The `HashSet` is that of `std`, by its full path or imported by name;
 //! - `#[derive(..)]` of the same trait on a new struct with a field of type
 //!   `P`.
 //!
@@ -59,13 +65,21 @@
 //!   `macro_rules! println`, a `use defmt::println`, a `#[macro_use]`. In one
 //!   file, also after a `use x::*` from outside `std`;
 //! - for `P::default` as a value, `self.p.clone()`, `return p.clone()`, `{:?}`,
-//!   `==` and a second use by value, a `P` with generic parameters;
+//!   `==`, a second use by value, `sort` and `insert`, a `P` with generic
+//!   parameters;
 //! - a path that does not surely lead to `P` (see [`super::paths_rust`]);
 //! - a use of `p` in a function that may bind `p` again or assign to it: it has
 //!   `p` anywhere but where only a value can be, which a function's last
 //!   expression, a `return p` and a `let q = p` are not seen to be;
-//! - `{:?}`, `==` and a second use by value below an attribute (`#[cfg]`) in
-//!   the function;
+//! - `{:?}`, `==`, a second use by value, `sort` and `insert` below an attribute
+//!   (`#[cfg]`) in the function;
+//! - `sort` and `insert`, when a trait in the merge has a method of that name, or
+//!   may get one from a macro: it can be called instead;
+//! - `Vec` and `HashSet` in a file that may bind the name to another type: it
+//!   defines or imports one from outside `std`, has an `as` in the `use` that
+//!   names it, or a `use x::*` from outside `std`;
+//! - `insert`, when the merge has a function or constant named `P`, which `P(1)`
+//!   may call;
 //! - a format string with `$`, `*`, `\x` or `\u`, and arguments with a `<` or
 //!   `|`, whose commas may not separate arguments;
 //! - two uses by value in different blocks (so in different branches), or with
@@ -86,13 +100,20 @@
 //! `{:?}`: `assert_eq!`, `dbg!`, `panic!("{:?}", p)` and the macros of other
 //! crates (`log`). Of `Copy`: a move that is no argument of a call, one in a
 //! loop, one followed by a borrow, and one inside an operator, a literal or a
-//! `&`.
+//! `&`. Of `Ord` and `Hash`: `sort_unstable`, `binary_search`, `BTreeSet`, the
+//! keys of a map, a lost `Eq`, a `v` or `s` that is a field, elements that are
+//! inferred (`vec![P(1)]`, `s.insert(p)` into a set without a written type),
+//! wrapped (`Vec<&P>`) or an enum's variant (`P::A`), `HashSet::<P>::new()`,
+//! `HashSet` through a `*` or as `collections::HashSet`, and a `v` or `s` that is
+//! also the function's last expression or in a `for x in v`.
 //!
-//! An inherent `default` or `clone` (or a trait's) in a file outside the merge
-//! can't be seen, so a call of that one is reported wrongly. So is a second use
-//! by value after a call of a function from another file that never returns, and
-//! a trait written by hand under a name that such a file gives it. A
-//! `#[cfg]` on the `mod x;` line of an enum's file is not looked at either.
+//! A `sort` or `insert` of a trait from outside the merge can't be seen either,
+//! so a call of that one is reported wrongly. An inherent `default` or `clone`
+//! (or a trait's) in a file outside the merge can't be seen, so a call of that
+//! one is reported wrongly. So is a second use by value after a call of a
+//! function from another file that never returns, and a trait written by hand
+//! under a name that such a file gives it. A `#[cfg]` on the `mod x;` line of
+//! an enum's file is not looked at either.
 //!
 //! # Cost
 //!
@@ -128,9 +149,14 @@ const CLONE: &str = "Clone";
 const COPY: &str = "Copy";
 const DEBUG: &str = "Debug";
 const DEFAULT: &str = "Default";
+const HASH: &str = "Hash";
+const ORD: &str = "Ord";
 const PARTIAL_EQ: &str = "PartialEq";
 /// The functions whose calls count as uses, and their traits.
 const FUNCTIONS: [(&str, &str); 2] = [("default", DEFAULT), ("clone", CLONE)];
+/// The methods of a collection that need a trait of its elements. Not in
+/// [`FUNCTIONS`]: another method of that name says nothing about a derive.
+const METHODS: [(&str, &str); 2] = [("sort", ORD), ("insert", HASH)];
 /// Macros of the standard library that can't implement a trait. Any other
 /// macro may, even when it is called in a function.
 const VALUE_MACROS: [&str; 21] = [
@@ -229,8 +255,9 @@ fn derive_counts(text: &str) -> [usize; TRAITS.len()] {
 
 fn findings(files: &[RustFile], opaque: &[&str]) -> Option<Vec<Finding>> {
     let (mut dropped, old) = dropped(files)?;
+    let mut hidden = BTreeSet::new();
     if !dropped.is_empty() {
-        block(files, opaque, &mut dropped)?;
+        hidden = block(files, opaque, &mut dropped)?;
         dropped.retain(|_, d| !d.is_empty());
     }
     if dropped.is_empty() {
@@ -239,6 +266,7 @@ fn findings(files: &[RustFile], opaque: &[&str]) -> Option<Vec<Finding>> {
     let merge = Merge {
         paths: Resolver::new(files, &dropped),
         old,
+        hidden,
     };
 
     let mut found: Vec<(Lost, MergeSide, Finding)> = Vec::new();
@@ -530,8 +558,19 @@ fn under_cfg(item: Node, src: &str) -> bool {
 }
 
 /// Take out each trait that the merge may still implement for its type, or
-/// whose name may mean another trait.
-fn block(files: &[RustFile], opaque: &[&str], dropped: &mut Items) -> Option<()> {
+/// whose name may mean another trait. Returns those of [`METHODS`] that may be
+/// a trait's of the merge.
+fn block(
+    files: &[RustFile],
+    opaque: &[&str],
+    dropped: &mut Items,
+) -> Option<BTreeSet<&'static str>> {
+    let mut hidden = BTreeSet::new();
+    let wanted: Vec<&'static str> = METHODS
+        .into_iter()
+        .filter(|(_, t)| dropped.values().any(|d| has(d, t)))
+        .map(|(method, _)| method)
+        .collect();
     let keep_named = |dropped: &mut Items, text: &str| {
         for (_, d) in dropped.iter_mut().filter(|(p, _)| mentions(text, p)) {
             d.keep_all();
@@ -540,6 +579,8 @@ fn block(files: &[RustFile], opaque: &[&str], dropped: &mut Items) -> Option<()>
     let keep_in_all = |dropped: &mut Items, t: &str| dropped.values_mut().for_each(|d| d.keep(t));
     for text in opaque {
         keep_named(dropped, text);
+        let methods = wanted.iter().copied();
+        hidden.extend(methods.filter(|m| text.contains(&format!("fn {m}"))));
         let defines = |(m, _): &(&str, usize)| text.contains(&format!("macro_rules! {m}"));
         if FORMAT_MACROS.iter().any(defines) {
             keep_in_all(dropped, DEBUG);
@@ -550,6 +591,10 @@ fn block(files: &[RustFile], opaque: &[&str], dropped: &mut Items) -> Option<()>
         let named = |n: Node, field: &str| field_text(n, field, src).map(last);
         walk(&*f.trees[MERGED].get()?, |node| match node.kind() {
             "impl_item" => {
+                if node.child_by_field_name("trait").is_some() {
+                    let methods = wanted.iter().copied();
+                    hidden.extend(methods.filter(|m| defines(node, src, m)));
+                }
                 // `impl Debug for &P`.
                 let ty = node.child_by_field_name("type");
                 if let Some(ty) = ty.filter(|ty| ty.kind() == "reference_type") {
@@ -573,12 +618,20 @@ fn block(files: &[RustFile], opaque: &[&str], dropped: &mut Items) -> Option<()>
                 }
             }
             "trait_item" => {
+                let methods = wanted.iter().copied();
+                hidden.extend(methods.filter(|m| defines(node, src, m)));
                 let own = name(node, "name", src).unwrap_or_default();
                 dropped.values_mut().for_each(|d| d.keep(own));
                 for (function, t) in FUNCTIONS {
                     if defines(node, src, function) {
                         dropped.values_mut().for_each(|d| d.keep(t));
                     }
+                }
+            }
+            // `P(1)` may call it.
+            "function_item" | "function_signature_item" | "const_item" | "static_item" => {
+                if let Some(d) = name(node, "name", src).and_then(|n| dropped.get_mut(n)) {
+                    d.keep(HASH);
                 }
             }
             // `E::default` may be a variant.
@@ -645,7 +698,7 @@ fn block(files: &[RustFile], opaque: &[&str], dropped: &mut Items) -> Option<()>
             _ => {}
         });
     }
-    Some(())
+    Some(hidden)
 }
 
 /// Whether the body of an impl or trait has a function or constant named
@@ -679,6 +732,8 @@ struct Merge<'m, 't, 'a> {
     paths: Resolver<'m, 't, 'a, Dropped<'a>>,
     /// The types of base.
     old: BTreeSet<&'a str>,
+    /// Those of [`METHODS`] that a call may not find in `std`.
+    hidden: BTreeSet<&'static str>,
 }
 
 impl<'a> Merge<'_, '_, 'a> {
@@ -695,11 +750,16 @@ impl<'a> Merge<'_, '_, 'a> {
         let (default_lost, clone_lost) = (lost_by_any(DEFAULT), lost_by_any(CLONE));
         let (mut debug_lost, eq_lost) = (lost_by_any(DEBUG), lost_by_any(PARTIAL_EQ));
         let mut copy_lost = lost_by_any(COPY);
+        let elements_lost = lost_by_any(HASH) || lost_by_any(ORD);
+        let mut std_names = StdNames::default();
         let mut names = Names::new(Target::Enum);
         let mut nodes = Vec::new();
         let mut arguments = Vec::new();
         let tree = f.trees[v].get()?;
         walk(&tree, |node| {
+            if elements_lost {
+                std_names.add(node, src);
+            }
             match node.kind() {
                 "call_expression" | "struct_expression" => nodes.push(node),
                 "scoped_identifier" if default_lost && default_value(node, src).is_some() => {
@@ -764,6 +824,21 @@ impl<'a> Merge<'_, '_, 'a> {
                             add(p, CLONE, what);
                         }
                     }
+                    if !elements_lost {
+                        continue;
+                    }
+                    let found = collected(node, src, Some(&std_names), resolve);
+                    let Some((p, method, t)) = found.filter(|(p, ..)| !generic(p)) else {
+                        continue;
+                    };
+                    if !self.hidden.contains(method) {
+                        let what = if t == ORD {
+                            format!("a `sort()` of values of type `{p}`")
+                        } else {
+                            format!("an `insert` of a value of type `{p}` into a `HashSet`")
+                        };
+                        add(p, t, what);
+                    }
                 }
                 "scoped_identifier" => {
                     let p = default_value(node, src).and_then(resolve);
@@ -827,6 +902,7 @@ impl<'a> Merge<'_, '_, 'a> {
         let mut out = BTreeSet::new();
         let lost_by_any = |t| self.paths.items.values().any(|d| has(d, t));
         let [debug_lost, eq_lost, copy_lost] = [DEBUG, PARTIAL_EQ, COPY].map(lost_by_any);
+        let elements_lost = lost_by_any(HASH) || lost_by_any(ORD);
         for f in self.paths.files {
             let src = f.src[v];
             if !self.names_an_item(src) {
@@ -863,6 +939,10 @@ impl<'a> Merge<'_, '_, 'a> {
                         .and_then(|ty| text(ty, src));
                     if let Some((p, _)) = ty.and_then(|t| self.paths.items.get_key_value(last(t))) {
                         out.insert((*p, CLONE));
+                    }
+                    if elements_lost {
+                        let found = collected(node, src, None, named);
+                        out.extend(found.map(|(p, _, t)| (p, t)));
                     }
                 }
                 "struct_expression" => {
@@ -1147,6 +1227,49 @@ fn is_value(identifier: Node, src: &str) -> bool {
     }
 }
 
+/// The function around `at`, and what gives the variable `name` its type there:
+/// the one parameter of that function, or `let` that `accept` takes in a block
+/// around `at`. When `sure`, `None` if `at` may be taken out by an attribute.
+fn binding<'t>(
+    at: Node<'t>,
+    name: &str,
+    src: &str,
+    sure: bool,
+    accept: impl Fn(Node<'t>) -> bool,
+) -> Option<(Node<'t>, Node<'t>)> {
+    let func = function_around(at)?;
+    let mut found = parameters_named(func, name, src)?;
+    let mut n = at;
+    while n != func {
+        if sure && attributed(n, src) {
+            return None;
+        }
+        let parent = n.parent()?;
+        if parent.kind() == "block" {
+            let above = children(parent).into_iter().take_while(|c| *c != n);
+            found.extend(
+                above.filter(|c| {
+                    c.kind() == "let_declaration" && accept(*c) && binds(*c, name, src)
+                }),
+            );
+        }
+        n = parent;
+    }
+    let [one] = found[..] else {
+        return None;
+    };
+    Some((func, one))
+}
+
+/// Whether `name` is surely what the parameter or `let` `one` binds, everywhere
+/// in `func`.
+fn stays(func: Node, one: Node, name: &str, src: &str) -> bool {
+    !attributed(one, src)
+        && func
+            .child_by_field_name("body")
+            .is_some_and(|body| !rebound(body, name, one.child_by_field_name("pattern"), src))
+}
+
 /// The type `P` written for the variable `name` where `at` uses it, and whether
 /// the variable is a reference to one. It is a parameter of the function around
 /// `at`, or a `let` in a block around it. Unless `sure`, the function may bind
@@ -1158,36 +1281,154 @@ fn bound<'t, 'a>(
     sure: bool,
     resolve: &impl Fn(Node<'t>) -> Option<&'a str>,
 ) -> Option<(&'a str, bool)> {
-    let func = function_around(at)?;
-    let mut found = parameters_named(func, name, src)?;
-    let mut n = at;
-    while n != func {
-        if sure && attributed(n, src) {
-            return None;
-        }
-        let parent = n.parent()?;
-        if parent.kind() == "block" {
-            let above = children(parent).into_iter().take_while(|c| *c != n);
-            found.extend(above.filter(|c| {
-                c.kind() == "let_declaration"
-                    && c.child_by_field_name("type").is_some()
-                    && binds(*c, name, src)
-            }));
-        }
-        n = parent;
-    }
-    let [one] = found[..] else {
-        return None;
-    };
+    let typed = |c: Node| c.child_by_field_name("type").is_some();
+    let (func, one) = binding(at, name, src, sure, typed)?;
     let (ty, by_ref) = written_type(one)?;
     let p = resolve(ty)?;
-    if sure {
-        let body = func.child_by_field_name("body")?;
-        if attributed(one, src) || rebound(body, name, one.child_by_field_name("pattern"), src) {
-            return None;
+    (!sure || stays(func, one, name, src)).then_some((p, by_ref))
+}
+
+/// What the names `Vec` and `HashSet` mean in a file.
+#[derive(Default)]
+struct StdNames {
+    /// They may be another type than that of the standard library.
+    vec_hidden: bool,
+    set_hidden: bool,
+    /// A `use` brings in the `HashSet` of the standard library.
+    set_imported: bool,
+}
+
+impl StdNames {
+    fn add(&mut self, node: Node, src: &str) {
+        match node.kind() {
+            "use_declaration" => {
+                let path = field_text(node, "argument", src).unwrap_or_default();
+                let glob = foreign_glob(node, src);
+                let of_std = has_std_macros(path) && !mentions(path, "as");
+                let [vec, set] = ["Vec", "HashSet"].map(|n| mentions(path, n));
+                self.vec_hidden |= glob || (vec && !of_std);
+                self.set_hidden |= glob || (set && !of_std);
+                self.set_imported |= set && of_std;
+            }
+            "struct_item"
+            | "enum_item"
+            | "union_item"
+            | "type_item"
+            | "trait_item"
+            | "mod_item"
+            | "type_parameter"
+            | "extern_crate_declaration" => {
+                for field in ["name", "alias"] {
+                    let own = name(node, field, src);
+                    self.vec_hidden |= own == Some("Vec");
+                    self.set_hidden |= own == Some("HashSet");
+                }
+            }
+            _ => {}
         }
     }
-    Some((p, by_ref))
+
+    fn is_vec(&self, path: &str) -> bool {
+        path == "Vec" && !self.vec_hidden
+    }
+
+    fn is_set(&self, path: &str) -> bool {
+        match segments(path.trim_start_matches("::"))[..] {
+            ["HashSet"] => self.set_imported && !self.set_hidden,
+            ["std", "collections", "HashSet"] | ["std", "collections", "hash_set", "HashSet"] => {
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// For `v.sort()` on elements of type `P`, or `s.insert(..)` of one into a
+/// `HashSet`: `P`, the method and the trait it needs. Without the file's `std`
+/// names, any `Vec` and `HashSet` will do, and see [`bound`] for what else is
+/// unsure then.
+fn collected<'t, 'a>(
+    call: Node<'t>,
+    src: &str,
+    std: Option<&StdNames>,
+    resolve: impl Fn(Node<'t>) -> Option<&'a str>,
+) -> Option<(&'a str, &'static str, &'static str)> {
+    let function = call
+        .child_by_field_name("function")
+        .filter(|f| f.kind() == "field_expression")?;
+    let called = name(function, "field", src)?;
+    let (method, t) = METHODS.into_iter().find(|(m, _)| *m == called)?;
+    function
+        .child_by_field_name("value")
+        .filter(|v| v.kind() == "identifier")?;
+    let mut arguments = children(call.child_by_field_name("arguments")?);
+    arguments.retain(Node::is_named);
+
+    let variable = name(function, "value", src)?;
+    let has_type = |c: Node| {
+        ["type", "value"]
+            .iter()
+            .any(|f| c.child_by_field_name(f).is_some())
+    };
+    let (func, one) = binding(call, variable, src, std.is_some(), has_type)?;
+    let is_vec = |path: &str| std.map_or(last(path) == "Vec", |s| s.is_vec(path));
+    let is_set = |path: &str| std.map_or(last(path) == "HashSet", |s| s.is_set(path));
+    let written = one.child_by_field_name("type");
+    let element = match (t, &arguments[..]) {
+        (ORD, []) => {
+            let ty = mutable(written?)?;
+            if ty.kind() == "array_type" {
+                ty.child_by_field_name("element")?
+            } else {
+                element_of(ty, src, is_vec)?
+            }
+        }
+        (HASH, [_]) if written.is_some() => element_of(mutable(written?)?, src, is_set)?,
+        (HASH, [argument]) => {
+            let new = one
+                .child_by_field_name("value")
+                .filter(|v| v.kind() == "call_expression")?
+                .child_by_field_name("function")
+                .filter(|f| f.kind() == "scoped_identifier")?;
+            let makes = matches!(name(new, "name", src), Some("new" | "with_capacity"));
+            if !makes || !is_set(field_text(new, "path", src)?) {
+                return None;
+            }
+            match argument.kind() {
+                "call_expression" => argument.child_by_field_name("function")?,
+                "struct_expression" => argument.child_by_field_name("name")?,
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    let is_name = matches!(element.kind(), "identifier" | "scoped_identifier");
+    let p = resolve(element).filter(|_| is_name || is_path(element))?;
+    (std.is_none() || stays(func, one, variable, src)).then_some((p, method, t))
+}
+
+/// The type itself, or what a `&mut` refers to; `None` for a `&`.
+fn mutable(ty: Node) -> Option<Node> {
+    if ty.kind() != "reference_type" {
+        return Some(ty);
+    }
+    children(ty)
+        .iter()
+        .find(|n| n.kind() == "mutable_specifier")?;
+    ty.child_by_field_name("type")
+}
+
+/// `P` in a `C<P>` whose `C` is the wanted collection.
+fn element_of<'t>(ty: Node<'t>, src: &str, wanted: impl Fn(&str) -> bool) -> Option<Node<'t>> {
+    if ty.kind() != "generic_type" || !wanted(field_text(ty, "type", src)?) {
+        return None;
+    }
+    let mut arguments = children(ty.child_by_field_name("type_arguments")?);
+    arguments.retain(Node::is_named);
+    let [one] = arguments[..] else {
+        return None;
+    };
+    Some(one)
 }
 
 /// Whether `node` has an attribute of its own, which may take it out.
@@ -1633,7 +1874,7 @@ mod tests {
 
     #[test]
     fn debug_eq_and_moves_cost_nothing_either() {
-        let base = "#[derive(Clone, Copy, Debug, PartialEq)]\npub struct P {\n    pub x: i32,\n}\n";
+        let base = "#[derive(Clone, Copy, Debug, PartialEq, Hash, Ord)]\npub struct P {\n    pub x: i32,\n}\n";
         for (user, lost) in [
             ("fn b(p: &P) {\n    println!(\"{:?}\", p);\n}\n", ", Debug"),
             (
@@ -1641,6 +1882,11 @@ mod tests {
                 ", PartialEq",
             ),
             ("fn b(p: P) {\n    t(p);\n    t(p);\n}\n", ", Copy"),
+            ("fn b(mut v: Vec<P>) {\n    v.sort();\n}\n", ", Ord"),
+            (
+                "fn b() {\n    let mut s = std::collections::HashSet::new();\n    s.insert(P { x: 1 });\n}\n",
+                ", Hash",
+            ),
         ] {
             let user = format!("use crate::a::P;\n\n{user}");
             for ours in [

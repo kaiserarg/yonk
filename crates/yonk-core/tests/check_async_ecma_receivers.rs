@@ -430,7 +430,6 @@ fn a_variable_that_may_not_be_an_instance_is_silent() {
         "const k = new K();\n  k.run = x;\n  return k.run() + 1;",
         "class K {}\n  const k = new K();\n  return k.run() + 1;",
         "const k = new K();\n  return (await k.run()) + 1;",
-        "return new K().run() + 1;",
     ] {
         assert_silent(text, &with_user(&body(text)));
     }

@@ -1612,7 +1612,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     impls_go::run(files, opaque, &context.go_modules, &mut out);
     interface_method_go::run(files, opaque, &context.go_modules, &mut out);
     impls_rust::run(files, opaque, &mut out);
-    private_mod_rust::run(files, opaque, &mut out);
+    private_mod_rust::run(files, opaque, context.repo, &mut out);
     visibility_rust::run(files, opaque, &mut out);
     unsafe_rust::run(files, opaque, &mut out);
     impls_java::run(files, opaque, &mut out);
