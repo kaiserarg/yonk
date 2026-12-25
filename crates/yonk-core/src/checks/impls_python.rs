@@ -1,8 +1,8 @@
 //! Part of check 5, [`FindingKind::MissingField`]: one side adds an abstract
 //! method to a Python abstract base class, the other adds a subclass (or a
 //! call that creates one) without it. Git merges this cleanly, but creating
-//! the subclass raises a `TypeError`. The same goes for a new `K()` in another
-//! file, once the other side made `K` itself abstract.
+//! the subclass raises a `TypeError`. The same goes for a new `K()`, in the file
+//! of `K` or another, once the other side made `K` itself abstract.
 //!
 //! # What counts: a subclass that lacks a method
 //!
@@ -41,7 +41,8 @@
 //!   is bound again;
 //! - a base `mod.I` after `from pkg import mod`, or through one of two imports
 //!   that bind the same first name (`import a.b` and `import a.c`);
-//! - a class with abstract methods of its own, which is abstract on purpose;
+//! - a class with abstract methods of its own, which is abstract on purpose,
+//!   unless one side made it so (next section);
 //! - a method that any class of the hierarchy also binds to something else,
 //!   whatever the method resolution order says;
 //! - a `T()` in a `try`, a lambda, or a `with` that expects an exception.
@@ -52,14 +53,15 @@
 //! # What counts: a new `K()` of a class made abstract
 //!
 //! One side gives `K` an abstract method of its own, or makes a class that has
-//! one an ABC, and the other side adds `K()` to another Python file of the
-//! merge. That file gets one finding, with the lines of its calls, when
+//! one an ABC, and the other side adds `K()` to a Python file of the merge, the
+//! file of `K` or another. That file gets one finding, with the lines of its
+//! calls, when
 //!
 //! - `K` misses methods in the merged text and on the side that made it
 //!   abstract, and none in base and on the other side;
-//! - the file has `K` from a top-level `from M import K` (or `K as L`), or
-//!   calls it through its module (below), in the merged text and on the side
-//!   that calls it;
+//! - the file defines `K`, has it from a top-level `from M import K` (or
+//!   `K as L`), or calls it through its module (below), in the merged text and
+//!   on the side that calls it;
 //! - the use is new: the abstract side has no call left of anything named `K`
 //!   (or `L`), in any Python file, except in a `with` that expects an
 //!   exception. This is loose on purpose: a call that only moved, or that was
@@ -80,11 +82,11 @@
 //!   may name `a` or `__getattr__`, have a `*`, or set names unseen.
 //!
 //! What is unclear above is left out here too, except that `K` has abstract
-//! methods of its own and that its call is in another file. A file that
-//! mentions `patch`, `xfail` or `expectedFailure` is also left out.
+//! methods of its own. A calling file that mentions `patch`, `xfail` or
+//! `expectedFailure` is also left out.
 //!
-//! Still missed: `K()` in the file of `K`; an import in a function, or from a
-//! module that only re-exports `K`; `a.K()` after only `import a.b`, after
+//! Still missed: `cls()` or `type(self)()` in `K` itself; an import in a
+//! function, or from a module that only re-exports `K`; `a.K()` after only `import a.b`, after
 //! `import p.a as a`, or through one of two imports that bind the same first
 //! name; `x = a.K` with `x()`; files outside the merge; a class that is abstract
 //! only through its bases; and any merge where the abstract side still calls
@@ -104,9 +106,9 @@
 //! file, and of the files its bases are in. A map from path to file, built once,
 //! finds the file of an imported base. A tree is dropped once its file is read.
 //!
-//! For a class with abstract methods, other versions are read only if another
-//! file, with a merged text that the abstract side doesn't have, names the
-//! class. The Python files of that side that name it are walked last, when all
+//! For a class with abstract methods, other versions are read only if its own
+//! file creates it or another file names it, and that file has a merged text
+//! that the abstract side doesn't have. The Python files of that side that name it are walked last, when all
 //! else says that the call is broken.
 
 use super::arity::py_module_paths;
@@ -212,8 +214,8 @@ fn check_file<'a>(
     }
 }
 
-/// Report the new calls, in other files, of the classes in the file `home` that
-/// one side made abstract.
+/// Report the new calls, in any file, of the classes in the file `home` that one
+/// side made abstract.
 fn check_creations<'a>(
     home: usize,
     merged: &Version<'_, 'a>,
@@ -233,6 +235,8 @@ fn check_creations<'a>(
     classes.sort_unstable();
     let [base, ours, theirs] = before;
     for name in classes {
+        // Known from the walk of `home`, so no other version is read in vain.
+        let created_here = module.created.contains(name);
         for (side, x, y) in [
             (MergeSide::Ours, ours, theirs),
             (MergeSide::Theirs, theirs, ours),
@@ -242,7 +246,7 @@ fn check_creations<'a>(
                 .iter()
                 .enumerate()
                 .filter(|(file, f)| {
-                    *file != home
+                    (*file != home || created_here)
                         && f.src[MERGED] != f.src[x.v]
                         && mentions(f.src[MERGED], name)
                         && !EXCUSES.iter().any(|e| f.src[MERGED].contains(e))
@@ -664,15 +668,15 @@ impl<'f, 'a> Version<'f, 'a> {
         })
     }
 
-    /// The names `file` imports the class `id` under, and the lines where it
-    /// calls one of them, or the class through its module, and nothing may
+    /// The names `file` defines or imports the class `id` under, and the lines
+    /// where it calls one of them, or the class through its module, and nothing may
     /// expect that to fail. `None` when the file can't be read in full.
     fn creations(&self, file: usize, id: ClassId<'a>) -> Option<(BTreeSet<&'a str>, Vec<usize>)> {
         let f = self.files.get(file)?;
         let src = f.src[self.v];
         let tree = f.tree(self.v)?;
         let Scan { names, calls, .. } = scan(&tree, src, f.path)?;
-        let locals: BTreeSet<&'a str> = names
+        let mut locals: BTreeSet<&'a str> = names
             .imports
             .iter()
             .filter(|(_, (_, target))| text(*target, src) == Some(id.1))
@@ -683,6 +687,9 @@ impl<'f, 'a> Version<'f, 'a> {
                     .is_some_and(|b| self.resolve(file, &b) == Some(id))
             })
             .collect();
+        if file == id.0 && names.classes.contains_key(id.1) && !names.unsure.contains(id.1) {
+            locals.insert(id.1);
+        }
         // Whether each module, as written, has the class.
         let mut modules: HashMap<&'a str, bool> = HashMap::new();
         let mut creates = |function: Node| {
