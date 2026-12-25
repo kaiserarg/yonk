@@ -1,14 +1,16 @@
 //! Part of check 1, [`FindingKind::BrokenReference`]: one side makes a Rust
-//! function, method or struct field private (`pub fn load()` to `fn load()`,
-//! `pub x: i32` to `x: i32`), the other adds a use of it from outside its
-//! module. Git merges this cleanly, but the result does not compile (`E0603`,
-//! `E0624`, `E0616` or `E0451`).
+//! function, method, associated function or struct field private (`pub fn
+//! load()` to `fn load()`, `pub x: i32` to `x: i32`, `K(pub i32)` to `K(i32)`),
+//! the other adds a use of it from outside its module. Git merges this cleanly,
+//! but the result does not compile (`E0603`, `E0624`, `E0616` or `E0451`).
 //!
 //! # What counts
 //!
-//! A function of a module, a named field of a module's struct, or a method
-//! (with a plain `self`, `&self` or `&mut self`) of a struct without type
-//! parameters, in an `impl` next to that struct, is followed when every version
+//! A function of a module, a field of a module's struct (by its name, or by its
+//! number for the first twelve of a tuple struct), or a function of a struct
+//! without type parameters, in an `impl` next to that struct (a method with a
+//! plain `self`, `&self` or `&mut self`, or an associated function without a
+//! `self`), is followed when every version
 //! of the merge declares it once, in the same file, one side made it private to
 //! its module, the other side did not touch who sees it, and the merge kept it
 //! private. A use is *out of reach* when it sits in the same crate, outside
@@ -20,10 +22,12 @@
 //! - A function is used by an import of it, or by a path to it in code. A bare
 //!   `load()` doesn't count: the import that binds it does.
 //! - A field is used by a struct literal or pattern that names it, and by `p.x`
-//!   when `p` is a parameter or `let` with a written type, and nothing else in
-//!   the function binds `p`.
+//!   or `p.0` when `p` is a parameter or `let` with a written type, and nothing
+//!   else in the function binds `p`.
 //! - A method is used by a call `k.load()`, when `k` is such a local and its
 //!   type is the struct or a reference to it.
+//! - An associated function is used by a path to it in code (`K::make()`,
+//!   `map(a::K::make)`).
 //!
 //! Paths are followed through a file's own modules, or through the one `use`
 //! that binds their first name.
@@ -31,26 +35,33 @@
 //! # What is left out
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
-//! out: an item under `#[cfg]` or declared twice, any `#[path]` or `include!`
-//! in the merge, a parent module that two files or an import may hold, a
-//! function whose module may offer something else of that name, and a struct
-//! that may have a `Deref` (`p.x` may then be a field of its target).
-//! The compiler skips a private method for one a trait provides, so a method is
-//! left out when a trait in the merge has a function of its name, when its
-//! struct implements or derives a trait that is not a well-known one, when an
-//! attribute or macro may add to either, and when std's traits have the name
-//! (`clone`, `next`). A trait in a file outside the merge can only step in where
-//! it is in scope, so a method's use is also left out in a file with a glob
-//! import, or with an import not known to be something else than a trait: an
-//! item or module of the merge's files, or a well-known part of std.
-//! `crate::` leads nowhere in a file without a path or outside `src` (or under
-//! `src/bin`): the file may be any module of its crate. An item of `lib.rs` or
-//! `main.rs`, which are roots of two crates, only counts in that file itself.
+//! out: an item under `#[cfg]` or declared twice, a tuple struct with a field
+//! under `#[cfg]` (the numbers of the others depend on it), any `#[path]` or
+//! `include!` in the merge, a parent module that two files or an import may
+//! hold, a function whose module may offer something else of that name, and a
+//! struct that may have a `Deref` (`p.x` may then be a field of its target).
+//! The compiler skips a private method for one a trait provides, so a method or
+//! associated function is left out when a trait in the merge has a function of
+//! its name, when its struct implements or derives a trait that is not a
+//! well-known one, when an attribute or macro may add to either, and when std's
+//! traits have the name (`clone`, `next`; `default` or `from` without a
+//! `self`). An associated function is also left out when a second `impl` of a
+//! struct of that name has one of its name. A trait in a file outside the merge
+//! can only step in where it is in scope, so such a use is also left out in a
+//! file with a glob import, or with an import not known to be something else
+//! than a trait: an item or module of the merge's files, or a well-known part
+//! of std. `crate::` leads nowhere in a file without a path or outside `src`
+//! (or under `src/bin`): the file may be any module of its crate. An item of
+//! `lib.rs` or `main.rs`, which are roots of two crates, only counts in that
+//! file itself.
 //!
 //! Known misses: a visibility narrowed to `pub(super)`, `pub(self)` or the
-//! like; tuple fields, unions; associated functions, and methods of an enum, of
-//! a generic struct, in an `impl` outside the struct's module or with a typed
-//! `self` (`self: Rc<Self>`); a method named by its path (`K::load(&k)`); a use
+//! like; a tuple struct's constructor (`K(1)`, or `K(x)` as a pattern), its
+//! fields past the twelfth, and a pattern that numbers them (`K { 0: x }`);
+//! unions; functions of an enum, of a generic struct, in an `impl` outside the
+//! struct's module or with a typed `self` (`self: Rc<Self>`); a method named by
+//! its path (`K::load(&k)`), and an associated function named by `Self::make()`
+//! or `<K>::make()`; a use
 //! in a macro's arguments, through a glob import or from another crate (a file
 //! in `tests/`); and a field or method of anything but a plainly typed local
 //! (`a.b.x`, `Box<P>`, an inferred `let`).
@@ -63,10 +74,11 @@
 //! # Cost
 //!
 //! One text scan of each version of a changed file. Only when that finds a
-//! `pub` that may have been dropped: one walk of each version of that file.
-//! Only when an item was made private: one walk of every merged file, and then,
-//! only if one has a use out of reach, of the other versions that have the
-//! item's name.
+//! `pub` that may have been dropped: one walk of each version of that file. The
+//! scan reads the fields of tuple structs in the other versions only when base
+//! has a `pub` one. Only when an item was made private: one walk of every
+//! merged file, and then, only if one has a use out of reach, of the other
+//! versions that have the item's name.
 
 use super::imports::any_binder;
 use super::paths_rust::{children, may_define, name, scope, segments, text, RustFile};
@@ -159,7 +171,11 @@ fn moves_modules(src: &str) -> bool {
 // ---------------------------------------------------------------- Text scan
 
 /// A function or method (`true`) or field (`false`) by its name, without `r#`.
+/// A tuple struct's field has one of [`INDICES`] as its name.
 type Declared<'a> = (bool, &'a str);
+
+/// The names of the tuple fields this check follows.
+const INDICES: [&str; 12] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"];
 
 /// What one side may have made private in a file, by its text alone: one of its
 /// `pub`s is gone there and in the merged text, but the item is not.
@@ -169,13 +185,15 @@ fn candidates(src: [&str; 4]) -> HashSet<Declared<'_>> {
     if merged == base || (ours == base && theirs == base) {
         return out;
     }
+    let changed = [ours, theirs].into_iter().filter(|s| *s != base);
+    narrowed_tuple_fields(base, changed.clone(), merged, &mut out);
     let before = published(base);
     if before.is_empty() {
         return out;
     }
     let after = published(merged);
     let count = |of: &HashMap<Declared, usize>, d: &Declared| of.get(d).copied().unwrap_or(0);
-    for side in [ours, theirs].into_iter().filter(|s| *s != base) {
+    for side in changed {
         let there = published(side);
         out.extend(before.iter().filter_map(|(&d, &n)| {
             let dropped = count(&there, &d) < n && count(&after, &d) < n;
@@ -183,6 +201,164 @@ fn candidates(src: [&str; 4]) -> HashSet<Declared<'_>> {
         }));
     }
     out
+}
+
+/// The part of [`candidates`] for tuple fields: those with fewer `pub`s in one
+/// of the `sides` and in the merged text, but still there in both.
+fn narrowed_tuple_fields<'a>(
+    base: &str,
+    sides: impl Iterator<Item = &'a str>,
+    merged: &str,
+    out: &mut HashSet<Declared>,
+) {
+    let mut before = tuple_fields(base);
+    before.retain(|_, (public, _)| *public > 0);
+    if before.is_empty() {
+        return;
+    }
+    let after = tuple_fields(merged);
+    for side in sides {
+        let there = tuple_fields(side);
+        for (field, (public, _)) in &before {
+            let dropped = |of: &TupleFields| of.get(field).is_some_and(|(n, _)| n < public);
+            if dropped(&there) && dropped(&after) {
+                out.extend(INDICES.get(field.1).map(|i| (false, *i)));
+            }
+        }
+    }
+}
+
+/// By struct and index: how many tuple fields a text declares with a `pub`, of
+/// any reach, and how many in all (never 0).
+type TupleFields<'a> = HashMap<(&'a str, usize), (usize, usize)>;
+
+fn tuple_fields(src: &str) -> TupleFields<'_> {
+    const STRUCT: &str = "struct";
+    let mut found = TupleFields::new();
+    let mut rest = src;
+    let mut before = None;
+    while let Some((skipped, after)) = rest.split_once(STRUCT) {
+        let glued = skipped.chars().next_back().or(before).is_some_and(is_word);
+        rest = after;
+        before = STRUCT.chars().next_back();
+        if glued || after.starts_with(is_word) {
+            continue;
+        }
+        let Some((name, body)) = word(after) else {
+            continue;
+        };
+        let (fields, end) = tuple_body(body);
+        // On from where that stopped, so that no text is read twice.
+        rest = body.get(end..).unwrap_or_default();
+        before = body.get(..end).unwrap_or(name).chars().next_back();
+        for (i, public) in fields.into_iter().take(INDICES.len()).enumerate() {
+            let (publics, all) = found.entry((name, i)).or_default();
+            *publics += usize::from(public);
+            *all += 1;
+        }
+    }
+    found
+}
+
+/// Whether each field of a tuple struct has a `pub`, and where its list ends in
+/// `text`, which follows the struct's name. No fields for any other struct, or
+/// one this can't read.
+fn tuple_body(text: &str) -> (Vec<bool>, usize) {
+    let bytes = text.as_bytes();
+    let mut fields = Vec::new();
+    // The brackets open around `i`, and how many of them are square.
+    let (mut depth, mut square) = (0_usize, 0_usize);
+    // In the field list, not in the type parameters; before a field's first token.
+    let (mut listed, mut fresh) = (false, false);
+    let mut i = 0;
+    while let Some(&b) = bytes.get(i) {
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        let rest = text.get(i..).unwrap_or_default();
+        if let Some(len) = comment_or_string(rest) {
+            i += len;
+            continue;
+        }
+        if fresh && b == b'#' {
+            i += attribute_len(rest);
+            continue;
+        }
+        if fresh && !matches!(b, b')' | b',') {
+            fields.push(!rest.starts_with("r#") && word(rest).is_some_and(|w| w.0 == "pub"));
+            fresh = false;
+        }
+        match b {
+            b'(' | b'<' | b'[' => {
+                if depth == 0 && b == b'(' {
+                    (listed, fresh) = (true, true);
+                }
+                depth += 1;
+                square += usize::from(b == b'[');
+            }
+            // The arrow of `fn() -> T`.
+            b'>' if i > 0 && bytes.get(i - 1) == Some(&b'-') => {}
+            b')' | b'>' | b']' if depth > 0 => {
+                depth -= 1;
+                square = square.saturating_sub(usize::from(b == b']'));
+                if listed && depth == 0 {
+                    return (fields, i + 1);
+                }
+            }
+            b'{' | b'}' => break,
+            b';' if square == 0 => break,
+            _ if depth == 0 => break,
+            b',' if listed && depth == 1 => fresh = true,
+            _ => {
+                // A whole word, or one character that is none.
+                let len = rest.find(|c| !is_word(c)).unwrap_or(rest.len());
+                i += len.max(rest.chars().next().map_or(1, char::len_utf8));
+                continue;
+            }
+        }
+        i += 1;
+    }
+    (Vec::new(), i.min(text.len()))
+}
+
+/// The length of the comment or string `text` starts with.
+fn comment_or_string(text: &str) -> Option<usize> {
+    let up_to = |end: &str| text.get(2..)?.find(end).map(|i| 2 + i + end.len());
+    if text.starts_with("//") {
+        return Some(up_to("\n").unwrap_or(text.len()));
+    }
+    if text.starts_with("/*") {
+        return Some(up_to("*/").unwrap_or(text.len()));
+    }
+    let mut escaped = false;
+    let end = text.strip_prefix('"')?.find(|c| {
+        let ends = c == '"' && !escaped;
+        escaped = c == '\\' && !escaped;
+        ends
+    });
+    Some(end.map_or(text.len(), |i| i + 2))
+}
+
+/// The length of the attribute `text` starts with; at least 1.
+fn attribute_len(text: &str) -> usize {
+    let mut depth = 0_usize;
+    let mut i = 1;
+    while let Some(b) = text.as_bytes().get(i) {
+        // `None` too when `i` is inside a character.
+        if let Some(len) = text.get(i..).and_then(comment_or_string) {
+            i += len;
+            continue;
+        }
+        i += 1;
+        match b {
+            b'[' => depth += 1,
+            b']' if depth > 1 => depth -= 1,
+            b']' => return i,
+            _ => {}
+        }
+    }
+    i
 }
 
 /// How often `src` declares each function and field with a `pub`, of any reach.
@@ -311,10 +487,23 @@ fn place(path: &str) -> Place<'_> {
     }
 }
 
+/// What a struct's member is, by how it is used.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// `k.x`, `k.0`, `K { x }`.
+    Field,
+    /// `k.load()`.
+    Method,
+    /// `K::make`: it has no `self`.
+    Associated,
+}
+
 /// A function, method or field that one side made private to its module.
 struct Target<'a> {
     /// A function or method, not a field.
     is_fn: bool,
+    /// Has a `self`.
+    takes_self: bool,
     name: &'a str,
     /// The struct of a field or method; `None` for a function.
     owner: Option<&'a str>,
@@ -333,7 +522,18 @@ impl<'a> Target<'a> {
         (self.is_fn, self.name)
     }
 
-    /// The struct of a method.
+    /// How a use names it, if it is a struct's.
+    fn member(&self) -> Option<(Kind, &'a str)> {
+        self.owner?;
+        let kind = match (self.is_fn, self.takes_self) {
+            (false, _) => Kind::Field,
+            (true, true) => Kind::Method,
+            (true, false) => Kind::Associated,
+        };
+        Some((kind, self.name))
+    }
+
+    /// The struct of a method or associated function.
     fn method_owner(&self) -> Option<&'a str> {
         self.owner.filter(|_| self.is_fn)
     }
@@ -346,10 +546,17 @@ impl<'a> Target<'a> {
         let root = if rooted { "crate::" } else { "" };
         let (what, item) = match self.owner {
             None => (format!("`{name}`"), name.to_string()),
-            Some(owner) if self.is_fn => (
-                format!("method `{name}` of `{owner}`"),
-                format!("{owner}::{name}"),
-            ),
+            Some(owner) if self.is_fn => {
+                let kind = if self.takes_self {
+                    "method"
+                } else {
+                    "associated function"
+                };
+                (
+                    format!("{kind} `{name}` of `{owner}`"),
+                    format!("{owner}::{name}"),
+                )
+            }
             Some(owner) => (
                 format!("field `{name}` of `{owner}`"),
                 format!("{owner}.{name}"),
@@ -405,20 +612,34 @@ fn made_private<'a>(
         if wanted.is_empty() {
             continue;
         }
-        // The reach of each declaration by version; `None` for one we can't use.
-        type Reaches<'a> = [Vec<Option<Vec<&'a str>>>; 4];
+        // The reach of each declaration by version, and whether it has a `self`;
+        // `None` for one we can't use.
+        type Reaches<'a> = [Vec<Option<(Vec<&'a str>, bool)>>; 4];
         let mut found: BTreeMap<Key<'a>, Reaches<'a>> = BTreeMap::new();
         for v in [BASE, OURS, THEIRS, MERGED] {
             let src = f.src[v];
             walk(&*f.trees[v].get()?, |node| {
+                if node.kind() == "ordered_field_declaration_list" {
+                    for (key, vis) in tuple_items(node, src, wanted) {
+                        let parent = [place.module.as_slice(), &key.0].concat();
+                        let reach = vis.and_then(|vis| reach(vis, src, parent));
+                        let entry = found.entry(key).or_default();
+                        entry[v].push(reach.map(|r| (r, false)));
+                    }
+                    return;
+                }
                 let Some(key) = item(node, src, wanted) else {
                     return;
                 };
                 let parent = [place.module.as_slice(), &key.0].concat();
                 // An unclear one still counts, so that `only` sees twins.
-                let clear = !unclear_attributes(node, src)
-                    && (key.1.is_none() || !key.2 .0 || clear_method(node, src));
-                let reach = clear.then(|| reach(node, src, parent)).flatten();
+                let takes_self = match key {
+                    _ if unclear_attributes(node, src) => None,
+                    (_, Some(_), (true, _)) => takes_self(node, src),
+                    _ => Some(false),
+                };
+                let reach =
+                    takes_self.and_then(|t| Some((reach(visibility(node), src, parent)?, t)));
                 found.entry(key).or_default()[v].push(reach);
             });
         }
@@ -426,6 +647,11 @@ fn made_private<'a>(
             let [Some(base), Some(ours), Some(theirs), Some(merged)] = reaches.map(only) else {
                 continue;
             };
+            let takes_self = base.1;
+            if [&ours, &theirs, &merged].iter().any(|d| d.1 != takes_self) {
+                continue;
+            }
+            let [base, ours, theirs, merged] = [base, ours, theirs, merged].map(|d| d.0);
             let (side, reach) = if theirs == base {
                 (MergeSide::Ours, ours)
             } else if ours == base {
@@ -440,6 +666,7 @@ fn made_private<'a>(
             if narrower && reach == parent && merged == reach {
                 out.push(Target {
                     is_fn,
+                    takes_self,
                     name,
                     owner,
                     file,
@@ -489,6 +716,50 @@ fn item<'a>(node: Node, src: &'a str, wanted: &HashSet<Declared>) -> Option<Key<
     }
 }
 
+/// The `wanted` fields of the tuple struct with the field list `list`, each with
+/// its visibility, if it has one; `None` when an attribute makes it unclear.
+fn tuple_items<'t, 'a>(
+    list: Node<'t>,
+    src: &'a str,
+    wanted: &HashSet<Declared>,
+) -> Vec<(Key<'a>, Option<Option<Node<'t>>>)> {
+    // Not an enum's variant.
+    let owner = list.parent().filter(|p| p.kind() == "struct_item");
+    let Some((owner, struct_name)) = owner.and_then(|o| Some((o, name(o, "name", src)?))) else {
+        return Vec::new();
+    };
+    let Some((scope, false)) = scope(owner, src) else {
+        return Vec::new();
+    };
+    let parts = children(list);
+    // One field less, or misread, shifts the numbers of those after it.
+    let shifts = list.has_error()
+        || parts.iter().any(|n| {
+            n.kind() == "attribute_item" && text(*n, src).map_or(true, |text| text.contains("cfg"))
+        });
+    let mut out = Vec::new();
+    let mut indices = INDICES.iter();
+    let mut vis = None;
+    for part in parts.into_iter().filter(Node::is_named) {
+        match part.kind() {
+            "attribute_item" => {}
+            "visibility_modifier" => vis = Some(part),
+            _ => {
+                let vis = vis.take();
+                let Some(index) = indices.next() else { break };
+                let declared = (false, *index);
+                if wanted.contains(&declared) {
+                    // Attributes come before the visibility.
+                    let clear = !shifts && !unclear_attributes(vis.unwrap_or(part), src);
+                    let key = (scope.clone(), Some(struct_name), declared);
+                    out.push((key, clear.then_some(vis)));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The item (`impl`, `trait`, `mod`) whose body directly holds `node`.
 fn block_of(node: Node) -> Option<Node> {
     node.parent()
@@ -496,18 +767,20 @@ fn block_of(node: Node) -> Option<Node> {
         .parent()
 }
 
-/// Whether the function `node` of an inherent `impl` is surely a method, of a
-/// plain struct of the same module, that no attribute can change.
-fn clear_method(node: Node, src: &str) -> bool {
-    let has_self = node
-        .child_by_field_name("parameters")
-        .is_some_and(|p| children(p).iter().any(|c| c.kind() == "self_parameter"));
-    let Some(block) = block_of(node).filter(|_| has_self) else {
-        return false;
-    };
-    let (Some(owner), Some(module)) = (name(block, "type", src), block.parent()) else {
-        return false;
-    };
+/// Whether the function `node` of an inherent `impl` has a plain `self`. `None`
+/// for a typed one, and unless it is surely a function of a plain struct of the
+/// same module that no attribute can change.
+fn takes_self(node: Node, src: &str) -> Option<bool> {
+    let mut takes_self = false;
+    for parameter in children(node.child_by_field_name("parameters")?) {
+        let pattern = parameter.child_by_field_name("pattern");
+        if pattern.is_some_and(|p| p.kind() == "self") {
+            return None;
+        }
+        takes_self |= parameter.kind() == "self_parameter";
+    }
+    let block = block_of(node)?;
+    let (owner, module) = (name(block, "type", src)?, block.parent()?);
     let mut types = children(module).into_iter().filter(|n| {
         matches!(
             n.kind(),
@@ -515,13 +788,14 @@ fn clear_method(node: Node, src: &str) -> bool {
         ) && name(*n, "name", src) == Some(owner)
     });
     let (Some(ty), None) = (types.next(), types.next()) else {
-        return false;
+        return None;
     };
     let generic = |n: Node| n.child_by_field_name("type_parameters").is_some();
-    ty.kind() == "struct_item"
+    let clear = ty.kind() == "struct_item"
         && !generic(ty)
         && !generic(block)
-        && [node, block, ty].iter().all(|n| only_harmless(*n, src))
+        && [node, block, ty].iter().all(|n| only_harmless(*n, src));
+    clear.then_some(takes_self)
 }
 
 /// Traits known to have no method that [`STD_METHODS`] doesn't list, by the last
@@ -590,6 +864,9 @@ const STD_METHODS: [&str; 30] = [
     "type_id",
 ];
 
+/// [`STD_METHODS`] for functions without a `self`.
+const STD_FUNCTIONS: [&str; 5] = ["default", "from", "from_iter", "hash_slice", "try_from"];
+
 /// Whether no attribute above `item` can change it or add code to it: each is
 /// one the compiler knows, or derives [`STD_TRAITS`] alone.
 fn only_harmless(item: Node, src: &str) -> bool {
@@ -627,13 +904,11 @@ fn only<T>(mut found: Vec<Option<T>>) -> Option<T> {
     }
 }
 
-/// The module of this crate that can see the item `node` of `parent`, with
-/// everything below it: `[]` for the whole crate. `None` when unclear.
-fn reach<'a>(node: Node, src: &str, mut parent: Vec<&'a str>) -> Option<Vec<&'a str>> {
-    let Some(vis) = children(node)
-        .into_iter()
-        .find(|n| n.kind() == "visibility_modifier")
-    else {
+/// The module of this crate that can see an item of `parent` with the
+/// visibility `vis`, with everything below it: `[]` for the whole crate. `None`
+/// when unclear.
+fn reach<'a>(vis: Option<Node>, src: &str, mut parent: Vec<&'a str>) -> Option<Vec<&'a str>> {
+    let Some(vis) = vis else {
         return Some(parent);
     };
     let vis: String = text(vis, src)?.split_whitespace().collect();
@@ -686,8 +961,8 @@ fn has_attribute(item: Node, src: &str, is: impl Fn(&str) -> bool) -> bool {
 /// A path to a function, or to the struct of a used member, as it is written.
 struct Written<'a> {
     path: Vec<&'a str>,
-    /// The used field or method; `None` for a path to a function.
-    member: Option<Declared<'a>>,
+    /// The used member; `None` for a path to a function.
+    member: Option<(Kind, &'a str)>,
     /// The inline modules around it.
     scope: Vec<&'a str>,
     /// Inside another item of that module (a function, an `impl`).
@@ -731,6 +1006,9 @@ struct Facts<'a> {
     local_glob: bool,
     /// The wanted names of functions that a trait, or an `impl` of one, has.
     trait_fns: HashSet<&'a str>,
+    /// Each function with a wanted name in an `impl` without a trait: the last
+    /// segment of its type, and its name.
+    own_fns: Vec<(&'a str, &'a str)>,
     /// Each `impl` of a trait not in [`STD_TRAITS`]: the last segment of its
     /// type, or `None` when it is for any type (`impl<T> X for T`).
     trait_impls: Vec<Option<&'a str>>,
@@ -758,6 +1036,7 @@ impl<'a> Facts<'a> {
             "scoped_identifier" => {
                 if node.start_byte() >= skip && !is_prefix(node) {
                     let path = text(node, src).map(segments).unwrap_or_default();
+                    facts.add_associated(&path, node, src, wanted);
                     facts.add_fn(path, node, src, wanted);
                 }
             }
@@ -767,15 +1046,21 @@ impl<'a> Facts<'a> {
                         let ty = node
                             .child_by_field_name("name")
                             .or_else(|| node.child_by_field_name("type"));
-                        facts.add_member(ty, (false, field), node, src);
+                        facts.add_member(ty, (Kind::Field, field), node, src);
                     }
                 }
             }
             "field_expression" => {
-                let member = name(node, "field", src).map(|n| (is_called(node), n));
-                if let Some(member) = member.filter(|m| wanted.contains(m)) {
+                let kind = if is_called(node) {
+                    Kind::Method
+                } else {
+                    Kind::Field
+                };
+                let member = name(node, "field", src)
+                    .filter(|n| wanted.contains(&(kind == Kind::Method, *n)));
+                if let Some(member) = member {
                     let ty = locals.type_of_value(node);
-                    facts.add_member(ty, member, node, src);
+                    facts.add_member(ty, (kind, member), node, src);
                 }
             }
             "function_item" | "function_signature_item" => {
@@ -794,7 +1079,23 @@ impl<'a> Facts<'a> {
         }
     }
 
-    fn add_member(&mut self, ty: Option<Node>, member: Declared<'a>, node: Node, src: &'a str) {
+    /// A path in code to an associated function, `K::make`, is a use of `K`.
+    fn add_associated(
+        &mut self,
+        path: &[&'a str],
+        node: Node,
+        src: &'a str,
+        wanted: &HashSet<Declared>,
+    ) {
+        let Some((name, owner)) = path.split_last() else {
+            return;
+        };
+        if wanted.contains(&(true, *name)) {
+            self.add_written(owner.to_vec(), Some((Kind::Associated, *name)), node, src);
+        }
+    }
+
+    fn add_member(&mut self, ty: Option<Node>, member: (Kind, &'a str), node: Node, src: &'a str) {
         if let Some(path) = ty.and_then(|t| type_path(t, src)) {
             self.add_written(path, Some(member), node, src);
         }
@@ -804,6 +1105,12 @@ impl<'a> Facts<'a> {
         let Some(name) = name(node, "name", src).filter(|n| wanted.contains(&(true, *n))) else {
             return;
         };
+        let block = block_of(node)
+            .filter(|b| b.kind() == "impl_item" && b.child_by_field_name("trait").is_none());
+        let ty = block
+            .and_then(|b| type_path(b.child_by_field_name("type")?, src))
+            .and_then(|mut path| path.pop());
+        self.own_fns.extend(ty.map(|ty| (ty, name)));
         // An attribute can make an inherent `impl` a trait's (`#[ext]`).
         let provides = block_of(node).is_some_and(|b| match b.kind() {
             "trait_item" => true,
@@ -851,7 +1158,7 @@ impl<'a> Facts<'a> {
     fn add_written(
         &mut self,
         path: Vec<&'a str>,
-        member: Option<Declared<'a>>,
+        member: Option<(Kind, &'a str)>,
         node: Node,
         src: &'a str,
     ) {
@@ -930,7 +1237,7 @@ impl<'a> Facts<'a> {
             path,
             scope,
             cfg: has_attribute(item, src, |t| t.starts_with("cfg")),
-            passed_on: has_visibility(item),
+            passed_on: visibility(item).is_some(),
         });
     }
 
@@ -959,7 +1266,7 @@ impl<'a> Facts<'a> {
                 "use_wildcard" => {
                     self.any_glob = true;
                     match scope(item, src) {
-                        Some((s, false)) if has_visibility(item) => self.globs.push(s),
+                        Some((s, false)) if visibility(item).is_some() => self.globs.push(s),
                         Some((_, false)) => {}
                         _ => self.local_glob = true,
                     }
@@ -1039,10 +1346,10 @@ impl<'a> Facts<'a> {
     }
 }
 
-fn has_visibility(item: Node) -> bool {
+fn visibility(item: Node) -> Option<Node> {
     children(item)
-        .iter()
-        .any(|n| n.kind() == "visibility_modifier")
+        .into_iter()
+        .find(|n| n.kind() == "visibility_modifier")
 }
 
 /// Whether a scoped name is only the start of a longer path, also of one with
@@ -1062,12 +1369,17 @@ fn is_prefix(node: Node) -> bool {
     above.is_some_and(|n| matches!(n.kind(), "scoped_identifier" | "scoped_type_identifier"))
 }
 
-/// Whether the field expression `node` names a method: `p.x()`, `p.x::<T>()`.
+/// Whether the field expression `node` names a method: `p.x()`, `p.x::<T>()`,
+/// but not `p.0()`, which calls what the field holds.
 fn is_called(node: Node) -> bool {
-    node.parent().is_some_and(|p| {
-        matches!(p.kind(), "call_expression" | "generic_function")
-            && p.child_by_field_name("function") == Some(node)
-    })
+    let numbered = node
+        .child_by_field_name("field")
+        .is_some_and(|f| f.kind() == "integer_literal");
+    !numbered
+        && node.parent().is_some_and(|p| {
+            matches!(p.kind(), "call_expression" | "generic_function")
+                && p.child_by_field_name("function") == Some(node)
+        })
 }
 
 /// The fields a struct literal or pattern names.
@@ -1187,7 +1499,7 @@ struct Use<'a> {
     /// The full path of the function, or of the member's struct.
     path: Vec<&'a str>,
     /// See [`Written::member`].
-    member: Option<Declared<'a>>,
+    member: Option<(Kind, &'a str)>,
 }
 
 /// The files of the merge in one version.
@@ -1255,7 +1567,7 @@ impl<'m, 't, 'a> Version<'m, 't, 'a> {
             return 0;
         }
         let last = t.owner.unwrap_or(t.name);
-        let member = t.owner.map(|_| t.declared());
+        let member = t.member();
         uses.iter()
             .filter(|u| {
                 u.member == member
@@ -1277,7 +1589,7 @@ impl<'m, 't, 'a> Version<'m, 't, 'a> {
             return true;
         }
         if t.method_owner()
-            .is_some_and(|owner| self.trait_may_provide(owner, t.name))
+            .is_some_and(|owner| self.trait_may_provide(owner, t) || self.has_twin(owner, t))
         {
             return true;
         }
@@ -1354,17 +1666,24 @@ impl<'m, 't, 'a> Version<'m, 't, 'a> {
             })
     }
 
-    /// Whether `k.name()` on an `owner` may be a trait's method, which the
-    /// compiler takes when the struct's own is private.
-    fn trait_may_provide(&self, owner: &str, name: &str) -> bool {
+    /// Whether another `impl` of an `owner` may have the associated function `t`.
+    fn has_twin(&self, owner: &str, t: &Target<'a>) -> bool {
+        let same = |f: &Facts<'a>| {
+            let fns = f.own_fns.iter();
+            fns.filter(|(ty, name)| *name == t.name && f.may_name(ty, owner))
+                .count()
+        };
+        !t.takes_self && self.facts.iter().map(same).sum::<usize>() > 1
+    }
+
+    /// Whether `k.name()` or `K::name()` on an `owner` may be a trait's function,
+    /// which the compiler takes when the struct's own is private.
+    fn trait_may_provide(&self, owner: &str, t: &Target<'a>) -> bool {
+        let name = t.name;
         STD_METHODS.contains(&name)
+            || (!t.takes_self && STD_FUNCTIONS.contains(&name))
             || self.facts.iter().any(|f| {
-                let is_owner = |ty: &str| {
-                    ty == owner
-                        || f.imports
-                            .iter()
-                            .any(|i| i.alias == ty && i.path.last() == Some(&owner))
-                };
+                let is_owner = |ty: &str| f.may_name(ty, owner);
                 f.trait_fns.contains(name)
                     || f.trait_impls.iter().any(|ty| ty.map_or(true, is_owner))
                     || f.macro_rules.iter().any(|text| mentions(text, name))
@@ -1376,6 +1695,15 @@ impl<'m, 't, 'a> Version<'m, 't, 'a> {
 }
 
 impl<'a> Facts<'a> {
+    /// Whether the type name `ty` may be the struct `owner`, or an import of it.
+    fn may_name(&self, ty: &str, owner: &str) -> bool {
+        ty == owner
+            || self
+                .imports
+                .iter()
+                .any(|i| i.alias == ty && i.path.last() == Some(&owner))
+    }
+
     /// Whether `import` is of a module or type of std, or of a trait there whose
     /// methods [`STD_METHODS`] lists.
     fn imports_plain_std(&self, import: &Import<'a>) -> bool {
@@ -1462,6 +1790,53 @@ mod tests {
                 "struct P { x : i32 }",
                 (false, "x"),
             ),
+            ("struct P(pub i32);", "struct P(i32);", (false, "0")),
+            (
+                "struct P(pub(crate) i32,);",
+                "struct P(i32,);",
+                (false, "0"),
+            ),
+            (
+                "struct r#P(pub A, pub B);",
+                "struct r#P(pub A, B);",
+                (false, "1"),
+            ),
+            (
+                "struct P(pub (A, B), C);",
+                "struct P((A, B), C);",
+                (false, "0"),
+            ),
+            (
+                "struct P([u8; 2], pub B);",
+                "struct P([u8; 2], B);",
+                (false, "1"),
+            ),
+            (
+                "struct P<F: Fn(A, B) -> C, D>(pub F, D) where D: E;",
+                "struct P<F: Fn(A, B) -> C, D>(F, D) where D: E;",
+                (false, "0"),
+            ),
+            (
+                "struct P(fn(A, B) -> C, pub M<A, B>);",
+                "struct P(fn(A, B) -> C, M<A, B>);",
+                (false, "1"),
+            ),
+            (
+                "struct P /* a, ( */ (\n    // é, (\n    A,\n    /* b, */ pub B,\n);",
+                "struct P /* a, ( */ (\n    // é, (\n    A,\n    /* b, */ B,\n);",
+                (false, "1"),
+            ),
+            (
+                "struct P(#[a(b = \"]é\\\"\", c)] A, #[d] pub B);",
+                "struct P(#[a(b = \"]é\\\"\", c)] A, #[d] B);",
+                (false, "1"),
+            ),
+            ("struct É(pub Ü, é::Ö);", "struct É(Ü, é::Ö);", (false, "0")),
+            (
+                "struct A;\nstruct B {}\n// a struct of\nstruct P(pub i32);",
+                "struct A;\nstruct B {}\n// a struct of\nstruct P(i32);",
+                (false, "0"),
+            ),
         ] {
             assert_eq!(found(base, side), [(want.0, want.1.to_string())], "{base}");
         }
@@ -1490,13 +1865,42 @@ mod tests {
         for (base, side) in [
             ("pub const X: i32 = 1;", "const X: i32 = 1;"),
             ("pub use x::y;", "use x::y;"),
-            ("struct P(pub i32);", "struct P(i32);"),
+            ("struct P(pub i32);", "struct P(pub i64);"),
+            ("struct P(pub i32);", "struct P(pub(crate) i32);"),
+            ("struct P(pub i32);", "struct P();"),
+            ("struct P(pub i32);", "struct P;"),
+            ("struct P(pub i32);", "struct P"),
+            ("struct P(pub i32);", "struct P(é"),
+            ("struct P(pub i32);", ""),
+            ("struct P(A, pub i32);", "struct P(A);"),
+            ("pub struct P(pub i32);", "struct P(pub i32);"),
+            ("struct P(pub i32);", "struct Q(i32);"),
+            ("structP(pub i32);", "structP(i32);"),
+            ("enum E { A(pub i32) }", "enum E { A(i32) }"),
             ("// pub", "// "),
             ("pub", ""),
             ("pub(", "("),
             ("pub é", "é"),
         ] {
             assert_eq!(found(base, side), [], "{base}");
+        }
+    }
+
+    #[test]
+    fn fields_past_the_twelfth_are_ignored() {
+        let with = |last: &str| format!("struct P({}{last});", "A, ".repeat(11));
+        let want = [(false, "11".to_string())];
+        assert_eq!(found(&with("pub B"), &with("B")), want);
+        assert_eq!(found(&with("A, pub B"), &with("A, B")), []);
+    }
+
+    #[test]
+    fn any_cut_of_a_tuple_struct_is_read() {
+        let src = "struct É<'a, F: Fn(u8) -> [u8; 2]>(#[a = \"é\\\"]\"] pub &'a É, /* é */ F);";
+        assert_eq!(tuple_fields(src).len(), 2);
+        for (i, _) in src.char_indices() {
+            tuple_fields(&src[..i]);
+            tuple_fields(&src[i..]);
         }
     }
 }

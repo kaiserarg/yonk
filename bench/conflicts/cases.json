@@ -1,0 +1,2248 @@
+{
+ "run": "20261224T133608Z-agent-prs-all",
+ "merges": [
+  {
+   "repo": "airbytehq/airbyte+pairs",
+   "url": "https://github.com/airbytehq/airbyte",
+   "merge": "eb9daf2a7c2c78fed86aaf02cdbff8653fbc16d4",
+   "parents": [
+    "2b23e33e42098a374ec1ce8cad4d3a4940e3f37d",
+    "e242b1f017b2a3039966995ad26562a027c430c6"
+   ],
+   "base": "517f6c843b715de8ecbac6ef277077e5ea6670a3",
+   "pr": 87011,
+   "prs": [
+    86915,
+    87011
+   ]
+  },
+  {
+   "repo": "anthropics/claude-code-action+pairs",
+   "url": "https://github.com/anthropics/claude-code-action",
+   "merge": "414662af4d6398f4554b793980160c96a891dd47",
+   "parents": [
+    "725f4d2dfbde963cb2cec531e2e7c82c13110535",
+    "aa2ef8067efc190ee75b62d01dc57f7e4cbf5624"
+   ],
+   "base": "9cf75f75b9d954f16b5fd70f7bd58ebcbc667e6a",
+   "pr": 353,
+   "prs": [
+    352,
+    353
+   ]
+  },
+  {
+   "repo": "anthropics/claude-code-action+pairs",
+   "url": "https://github.com/anthropics/claude-code-action",
+   "merge": "49b890aa195fa5d353d2e87b8f8c33e77a1aba59",
+   "parents": [
+    "725f4d2dfbde963cb2cec531e2e7c82c13110535",
+    "aa2ef8067efc190ee75b62d01dc57f7e4cbf5624"
+   ],
+   "base": "9cf75f75b9d954f16b5fd70f7bd58ebcbc667e6a",
+   "pr": 360,
+   "prs": [
+    352,
+    360
+   ]
+  },
+  {
+   "repo": "anthropics/claude-code-action+pairs",
+   "url": "https://github.com/anthropics/claude-code-action",
+   "merge": "5870f107f5b5b517f830a43df81fa1cc274788d3",
+   "parents": [
+    "3e1f253e990f2eba7ab3385019a3b2ad36c29221",
+    "10cf63a1d0fd2b60e79a97a5eb4609797a05f8a7"
+   ],
+   "base": "9f02f6f6d43ec1d1da0f80028250535a057f3f32",
+   "pr": 421,
+   "prs": [
+    480,
+    421
+   ]
+  },
+  {
+   "repo": "anthropics/claude-code-action+pairs",
+   "url": "https://github.com/anthropics/claude-code-action",
+   "merge": "e8531714a896b5254b7e393306a642ec621333f2",
+   "parents": [
+    "1ec3bf2d2be632d049b947a14f390c110e88c398",
+    "b3cc5e558eee5c3bed5e09f43b5c5fe1f5414a12"
+   ],
+   "base": "423df53bc5457adb3b9b95cfaa33e65f7a849ca8",
+   "pr": 2121,
+   "prs": [
+    2122,
+    2121
+   ]
+  },
+  {
+   "repo": "anthropics/claude-code-action+pairs",
+   "url": "https://github.com/anthropics/claude-code-action",
+   "merge": "f71e811ce5e6e0b819d43e81210573da4576d13a",
+   "parents": [
+    "f69d6ae243057d24ac4633d567c4d5159be56322",
+    "bfae9449d3f453214af28118f2fd6ba1dec8dd1b"
+   ],
+   "base": "d5f7970ae232b6039636a16ea7f251e58e814f38",
+   "pr": 2006,
+   "prs": [
+    2004,
+    2006
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "url": "https://github.com/calcom/cal.com",
+   "merge": "0abdfbd4bce5ec2b0733b797e84706b86c272c05",
+   "parents": [
+    "8c44aa9d773511b44ab34069d8af08aaa1507387",
+    "e6b0b389cd35362a179de4f190a6155d2962ff82"
+   ],
+   "base": "f8abce44cbe40820fbb5ba7ad4d819a9cfa097c0",
+   "pr": 27428,
+   "prs": [
+    27909,
+    27428
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "url": "https://github.com/calcom/cal.com",
+   "merge": "195b32083651accf4b58e736c8340a29029796f9",
+   "parents": [
+    "8dd788bfb2c038953b11f7bdbde6df937223818d",
+    "ee15ba7a437db8460a5e13384f8ba836d3ccf339"
+   ],
+   "base": "312733ce688438b5dcfa882e6e7f2400cb4f08e9",
+   "pr": 26693,
+   "prs": [
+    26750,
+    26693
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "url": "https://github.com/calcom/cal.com",
+   "merge": "31e5ad97e653876f471257083512e54f06c839d4",
+   "parents": [
+    "9c9d1b9e29b201654db65ca2cfba4ca2a8fe5e9a",
+    "ab71f0a0bfce5245eac505d633113499be11f36d"
+   ],
+   "base": "217c6e6a76637db83ea03427b4e990c589e106b0",
+   "pr": 27383,
+   "prs": [
+    27546,
+    27383
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "url": "https://github.com/calcom/cal.com",
+   "merge": "35f94ea9d1a054f1c4e6e4c90758e538fd13224f",
+   "parents": [
+    "3742f4edc61a8dc245426937e5b90e178c562f4e",
+    "e4e69cac5612a73523ac36120c5b2fee2a5193f8"
+   ],
+   "base": "cb36fc201fd8d577da34ab425d256c40dc59fb30",
+   "pr": 27570,
+   "prs": [
+    27200,
+    27570
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "url": "https://github.com/calcom/cal.com",
+   "merge": "3ac4342a75d6ba23ac8371958314be0ade5544c0",
+   "parents": [
+    "6b5594dec41e63c12315b860d2f83ffc18a1ef18",
+    "d54efb21082049995f3c7ae19cd9c473524fe3f1"
+   ],
+   "base": "0171b5a08ce6753a12192eb51c51328058aa7ef6",
+   "pr": 27247,
+   "prs": [
+    27297,
+    27247
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "url": "https://github.com/calcom/cal.com",
+   "merge": "54f1d3e95f199bb924f7bf012b644fd406f26019",
+   "parents": [
+    "84859c70fc3590128a8535ba0326703041e282d2",
+    "69b9fa7480cf0c20591faa428cfc74b91d72e0a4"
+   ],
+   "base": "ee076d7102c5f4001ec446f2cd51755d7654eba6",
+   "pr": 27120,
+   "prs": [
+    27002,
+    27120
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "url": "https://github.com/calcom/cal.com",
+   "merge": "55ee17465b6cae5c84540120c4645076ca7c3438",
+   "parents": [
+    "6a34b49e308facba481a26b537a1aa697cd108f8",
+    "e7acafb0343b4c59a70a89a713c055f0b938a4bb"
+   ],
+   "base": "96bfb19769186be29ebe6e10584d900f1e79b483",
+   "pr": 20629,
+   "prs": [
+    20672,
+    20629
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "url": "https://github.com/calcom/cal.com",
+   "merge": "83c9ab4ef9e122dbbf2e8dc7b84ac4434a2be285",
+   "parents": [
+    "3ef61656527bb4bc90ef72764080d429bbd675ed",
+    "ae276ff675c165a1ea04b6050c621bc2f803939a"
+   ],
+   "base": "38a7fcfedd3dc126065e2c5400d5bd821e11db8a",
+   "pr": 27142,
+   "prs": [
+    26586,
+    27142
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "url": "https://github.com/calcom/cal.com",
+   "merge": "9cad9ea1701068ab6f25a836cec2a247321c3206",
+   "parents": [
+    "14003c2a469c5e435cc743335485025624003e3e",
+    "cb3442d27fb4c6ac859bc09eb4ebf466f553ba09"
+   ],
+   "base": "a5387bbffed2fa8e09d836007ef20b6bf20c1eb7",
+   "pr": 26643,
+   "prs": [
+    26064,
+    26643
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "url": "https://github.com/calcom/cal.com",
+   "merge": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+   "parents": [
+    "a76c57ec5b3ac4a5dbb12c810452c78c58e73987",
+    "0056ced9423cf1187a9f6fc2cbb1c4d30fcc3396"
+   ],
+   "base": "45712157946a93067b21c8ca25206d9d71204807",
+   "pr": 26544,
+   "prs": [
+    26777,
+    26544
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "url": "https://github.com/calcom/cal.com",
+   "merge": "b86288b0ce611332b15369f5d746a2e224b9e9e6",
+   "parents": [
+    "167b6b0930c7fe427f4f5aec84a7a0806b7fe109",
+    "9fbaea6f182476427f4056e69cf55a0a8f4d7390"
+   ],
+   "base": "cfa0783ebcbe5fa39c8f395377b4b5dca20f27ee",
+   "pr": 27869,
+   "prs": [
+    27844,
+    27869
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "url": "https://github.com/calcom/cal.com",
+   "merge": "c9718fab687b0d8feff36a1b5bdf09128dd61743",
+   "parents": [
+    "6ea64afb61f748c3e3eb25c220dc42eb381f5c99",
+    "e8fe505c60129d7a1dcc95e84ed56e25d4586df8"
+   ],
+   "base": "128d15ea8fceada05f1e3fd921d659630b794c68",
+   "pr": 26117,
+   "prs": [
+    26501,
+    26117
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "url": "https://github.com/calcom/cal.com",
+   "merge": "d5ba3380047f9db324983675cc2f707651a9d6b8",
+   "parents": [
+    "da9cc94a865a0de66e849d1ba314022cc1f4c57b",
+    "0f3ff30f2673a3f436751aa340da86b4a9671658"
+   ],
+   "base": "8319666d769ae3b38a4997dc0b36a6b70ee02f39",
+   "pr": 26872,
+   "prs": [
+    27431,
+    26872
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "url": "https://github.com/calcom/cal.com",
+   "merge": "d6a5d430afdbfba7db1023066fd97a06acfe710d",
+   "parents": [
+    "d591eecf78e404a46d2993325944238e142b997f",
+    "93d41bf47b0e767545b1587d2ec712f3421b050a"
+   ],
+   "base": "80c973def5c6f568563014fd96bcaceb7f627794",
+   "pr": 25916,
+   "prs": [
+    27033,
+    25916
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "url": "https://github.com/calcom/cal.com",
+   "merge": "e08aa861ba54ff4c00deee3b38f0a4162831a617",
+   "parents": [
+    "cf64cc83e0fdec05cfcea56a9df0756dd7214b37",
+    "d54efb21082049995f3c7ae19cd9c473524fe3f1"
+   ],
+   "base": "0171b5a08ce6753a12192eb51c51328058aa7ef6",
+   "pr": 27247,
+   "prs": [
+    27285,
+    27247
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "url": "https://github.com/calcom/cal.com",
+   "merge": "eccbfa00ff4b14f99c75c96463799c8d273aa77c",
+   "parents": [
+    "098bf2aa69b3d1435390303574716d5d6f59f5de",
+    "da7908af882962f55007bf1c2caafc856a802582"
+   ],
+   "base": "b21719b995ffabd9d1917fd55648dcb9f42fb4ff",
+   "pr": 27694,
+   "prs": [
+    26570,
+    27694
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "url": "https://github.com/calcom/cal.com",
+   "merge": "fb53fa4c3068a6c5457d7712b306dc3169873278",
+   "parents": [
+    "f50dc61b78b8ec85f3a376603d90eba836d16e37",
+    "6f341d8cf1ae852cbb972319888d9897071fd40a"
+   ],
+   "base": "b9c54f66611ebfb1211fd27e0b2e85dc4a9f038e",
+   "pr": 27692,
+   "prs": [
+    25973,
+    27692
+   ]
+  },
+  {
+   "repo": "cline/cline+pairs",
+   "url": "https://github.com/cline/cline",
+   "merge": "fc576a26b2e592daa88148d5463ab4b2838d8363",
+   "parents": [
+    "e7999745b6cd9fb0715d90f9322b0d40e6acef0a",
+    "f1516583d5f824c3a06d2308fef3ace394192325"
+   ],
+   "base": "7b59cbcb5c022eca40847961f9193b43436f5e37",
+   "pr": 9089,
+   "prs": [
+    8909,
+    9089
+   ]
+  },
+  {
+   "repo": "continuedev/continue+pairs",
+   "url": "https://github.com/continuedev/continue",
+   "merge": "49754406b3d237a4b637c4cf5ed45fd2c5659a2a",
+   "parents": [
+    "bd9b09530c2b1d715bed55187cb8483f6b7dfec6",
+    "e0dd68f069f6c9e58c4b7cb9b365db5c457fe40b"
+   ],
+   "base": "ee34a701ef56b255759ea94920452b4bd44c072c",
+   "pr": 148,
+   "prs": [
+    126,
+    148
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "url": "https://github.com/getsentry/sentry",
+   "merge": "058396f9a2ab313d0c2e685e762a09696e02b4ec",
+   "parents": [
+    "9868fda30b7d9b71cb404c5eaa624c6e61efa2c3",
+    "4cfd34cd492ce7907b2aff06dc985aaa0db62190"
+   ],
+   "base": "67e046ae53ae26ec2e69ad0002d44e6d5dbffcda",
+   "pr": 109366,
+   "prs": [
+    109369,
+    109366
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "url": "https://github.com/getsentry/sentry",
+   "merge": "0bf7e17b6a277ad128fb42b52e4f57f1bee38405",
+   "parents": [
+    "4d64462991dba718405a39346fff21dc21566431",
+    "8168cf18f27e82697db3414db821d81fd6bff875"
+   ],
+   "base": "1db3878735037dcde035c2b1daf7d94df5510f6a",
+   "pr": 117949,
+   "prs": [
+    117449,
+    117949
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "url": "https://github.com/getsentry/sentry",
+   "merge": "461c234fc896f86baaa85282b747c5b2986dcad7",
+   "parents": [
+    "b5895e28bdb5b013e6594c98362d28773020ed75",
+    "a35a1ea03e21e291fabf93a73fe6028a91e62f84"
+   ],
+   "base": "dc2c6a965ffb4248a77b8627c4c68f74a54e9abd",
+   "pr": 121956,
+   "prs": [
+    121937,
+    121956
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "url": "https://github.com/getsentry/sentry",
+   "merge": "6ae80657268cc28d349c5740a74eaa1a0ed58a1a",
+   "parents": [
+    "af62bf00167533d11658179151117dca4b04bbb9",
+    "cf367409468deb31a1fdc966cd8c11b0e94e2f86"
+   ],
+   "base": "a36b1d1cf6b26e75225601e25df3f6b433cbde36",
+   "pr": 125560,
+   "prs": [
+    126356,
+    125560
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "url": "https://github.com/getsentry/sentry",
+   "merge": "7bfe1ab74a203a185d513cc9bc3cefb44a325648",
+   "parents": [
+    "7d04e72c47c530b7e32f076d4d71595ed00c6e5d",
+    "cb399c6aa0c0d2944dc9e6add72960caa1921b87"
+   ],
+   "base": "8a40a128b581e8d311869b6574598347e097b581",
+   "pr": 109568,
+   "prs": [
+    109477,
+    109568
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "url": "https://github.com/getsentry/sentry",
+   "merge": "980c0072c1776d903ad2cf09ff45a3cfa6b49f87",
+   "parents": [
+    "f6600f63aa4412ec0661e2cf81b67ef4f2135e9b",
+    "d8e9b29a772e5750aff4fe82d496331de3c47d5f"
+   ],
+   "base": "d96a05090c985fb583fb4a5805770d22cf695d5b",
+   "pr": 113443,
+   "prs": [
+    113441,
+    113443
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "url": "https://github.com/getsentry/sentry",
+   "merge": "b964f51d73f43393ca1db793584b2a3f29a17653",
+   "parents": [
+    "02b0794458c04f67fb194a73f3a5dddec48246ed",
+    "caea700593992f82b3f97757f413de0f62d84d61"
+   ],
+   "base": "f77f368f7bd0d6578d3bc36f7b809cba33073cab",
+   "pr": 124808,
+   "prs": [
+    123230,
+    124808
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "url": "https://github.com/getsentry/sentry",
+   "merge": "c5f7fbb2ed24f7914f26cd87cff15e8cd48a5c59",
+   "parents": [
+    "5fd05c5378a6b3137ca6e18213875b9c372a5a80",
+    "04e30c610726317cc6feaf56703497d8dc9df4b1"
+   ],
+   "base": "ac47e708933ad5b054153aea9567d0cfa7ba4494",
+   "pr": 113608,
+   "prs": [
+    113670,
+    113608
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "url": "https://github.com/getsentry/sentry",
+   "merge": "d08c96a88de7d33798772e68c77918a577b9491f",
+   "parents": [
+    "e67447dade5af42695d939c8ccfa08eece484b8b",
+    "78ce3413fcc106ef426c85f00c09a4bc72429d7e"
+   ],
+   "base": "ab0975a42c09f8400f642f81973640beb017b0fe",
+   "pr": 130784,
+   "prs": [
+    132312,
+    130784
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "url": "https://github.com/getsentry/sentry",
+   "merge": "e3179e84e83baa348cbac45ae36b79b9108fb81c",
+   "parents": [
+    "a7e2112343e32c74cd380bf0bd36e70e3f58c6c4",
+    "c401fc2f446cd0e9b543a9810fbb725ca58f52c2"
+   ],
+   "base": "e92782cc01c2fc43221988a558a91fbdb8667a88",
+   "pr": 113444,
+   "prs": [
+    113473,
+    113444
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "url": "https://github.com/getsentry/sentry",
+   "merge": "e6a0ea2b088ff37db1d58fb70401dcc8da45875b",
+   "parents": [
+    "ae21501641e971a850e67a0a049f68fb93214321",
+    "2a1c03aa0b84ea7e9e03ca2d0499e7ddead99825"
+   ],
+   "base": "31aca440755f16610ced41114e7d6da86f45b290",
+   "pr": 123971,
+   "prs": [
+    123375,
+    123971
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "url": "https://github.com/getsentry/sentry",
+   "merge": "e8a4ee5da1108764a1d8e3fdec132aadfac2d5ad",
+   "parents": [
+    "980e90983c44420de3536b585276c76f437d8dd9",
+    "68caddb227be9a1ec6b7842b9103488f76dac790"
+   ],
+   "base": "07a8159df26e1f2079d12747538c61efc5eb004a",
+   "pr": 117939,
+   "prs": [
+    117873,
+    117939
+   ]
+  },
+  {
+   "repo": "langchain-ai/langgraph+pairs",
+   "url": "https://github.com/langchain-ai/langgraph",
+   "merge": "10ddd37a4fa7f51d51da1a314a369e92d08ddf24",
+   "parents": [
+    "71e4eafcb8ceb290417d8f735fc5627e5fcfd351",
+    "fd9e76e3ae606f01fc1733e6d12a587e6a93d298"
+   ],
+   "base": "a48a045596d0dc90adfd04ec87c85d32382852d3",
+   "pr": 7647,
+   "prs": [
+    7586,
+    7647
+   ]
+  },
+  {
+   "repo": "microsoft/typescript-go+pairs",
+   "url": "https://github.com/microsoft/typescript-go",
+   "merge": "2bb4ef156371df56ffa034cd6805d9b6f520ed6a",
+   "parents": [
+    "fd794de8b9c47034d8792808fe42e00511af7411",
+    "24b38814c4b90813fb08ffeabaac8bd57b36d58a"
+   ],
+   "base": "daa761e5c641bde53ad14a349cc813c3296ae2f2",
+   "pr": 2810,
+   "prs": [
+    2808,
+    2810
+   ]
+  },
+  {
+   "repo": "microsoft/typescript-go+pairs",
+   "url": "https://github.com/microsoft/typescript-go",
+   "merge": "45029031a4ca0a05bb8b834fb2ea71385e6ffcc3",
+   "parents": [
+    "53e641dcaf3f94c030e23a906dc3d66389eda765",
+    "0630ad2e0df57ae9009e2daf3307baf72bb7d1ed"
+   ],
+   "base": "bbf0402c69a3fae155c6cefe6683ded355f5e4e5",
+   "pr": 2820,
+   "prs": [
+    2817,
+    2820
+   ]
+  },
+  {
+   "repo": "microsoft/typescript-go+pairs",
+   "url": "https://github.com/microsoft/typescript-go",
+   "merge": "544f4d48a76a83f625cb49190a3875f84ea73fb7",
+   "parents": [
+    "437b5dcbba1e528a0a8dfdf8d7c7e7ae7c9fb98e",
+    "08f943e6f557055e993bf1cbd1157ca98fdc1def"
+   ],
+   "base": "f4a1d2a1d0d5df4333f2440500e3a6c4b4702d9a",
+   "pr": 3933,
+   "prs": [
+    3969,
+    3933
+   ]
+  },
+  {
+   "repo": "microsoft/vscode-pull-request-github+pairs",
+   "url": "https://github.com/microsoft/vscode-pull-request-github",
+   "merge": "5569a802f3d5b535ed19d08d2a860ed1df628d68",
+   "parents": [
+    "b6694efae535132ca83316660e6f8544674860e8",
+    "c2cc6c12db0795ba81d91976a0b38bc3940bd891"
+   ],
+   "base": "a0829891939f21b24e1d59beeb6ad4f3e3103eb5",
+   "pr": 8250,
+   "prs": [
+    8304,
+    8250
+   ]
+  },
+  {
+   "repo": "microsoft/vscode-pull-request-github+pairs",
+   "url": "https://github.com/microsoft/vscode-pull-request-github",
+   "merge": "7e4f872f11faaebcd39bcfa5e47f2fd2c38f890c",
+   "parents": [
+    "5717a3f71756813bc8a6e57f2dc52561d28b47b9",
+    "7055c7aec60717aad139e8ba9228aca9f87ee38d"
+   ],
+   "base": "a0829891939f21b24e1d59beeb6ad4f3e3103eb5",
+   "pr": 8269,
+   "prs": [
+    8275,
+    8269
+   ]
+  },
+  {
+   "repo": "microsoft/vscode-pull-request-github+pairs",
+   "url": "https://github.com/microsoft/vscode-pull-request-github",
+   "merge": "b635b2f1f14b2f04a4a1ed922ff2dc7695f77034",
+   "parents": [
+    "323dc4540261df89dc83b13015dfc0411dd3a48b",
+    "04e6db52b756e7afaabdf5c95f64cc288be52005"
+   ],
+   "base": "047345212f1eb9f5b7473cac2fbd75d2814885f0",
+   "pr": 8145,
+   "prs": [
+    8138,
+    8145
+   ]
+  },
+  {
+   "repo": "microsoft/vscode-pull-request-github+pairs",
+   "url": "https://github.com/microsoft/vscode-pull-request-github",
+   "merge": "c00fd6ed48b819e38f8be051a7ced0b47c1293ba",
+   "parents": [
+    "7133e80ab5b3ef5ceea757445799e2e96d613763",
+    "c2cc6c12db0795ba81d91976a0b38bc3940bd891"
+   ],
+   "base": "a0829891939f21b24e1d59beeb6ad4f3e3103eb5",
+   "pr": 8250,
+   "prs": [
+    8282,
+    8250
+   ]
+  },
+  {
+   "repo": "microsoft/vscode-pull-request-github+pairs",
+   "url": "https://github.com/microsoft/vscode-pull-request-github",
+   "merge": "ccf580ca564aa331413a4565b4b800643dda1c25",
+   "parents": [
+    "36181ed8e966a064837e026db464cf4befe8bc30",
+    "087c40ea2c995cd103110782cdca7e750f05f613"
+   ],
+   "base": "a0829891939f21b24e1d59beeb6ad4f3e3103eb5",
+   "pr": 8247,
+   "prs": [
+    8295,
+    8247
+   ]
+  },
+  {
+   "repo": "microsoft/vscode-pull-request-github+pairs",
+   "url": "https://github.com/microsoft/vscode-pull-request-github",
+   "merge": "e1d55e345cbce87b494c396f7af921cf58ed92a8",
+   "parents": [
+    "a10a5209e23b44b3877433d9bbd25bd26fdc92b9",
+    "c4a22ad25c1575e74f0e057d2561bb514beed59a"
+   ],
+   "base": "ec096272836ce1c7c57aa52dd70c319344d4476d",
+   "pr": 7317,
+   "prs": [
+    7330,
+    7317
+   ]
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "url": "https://github.com/mlflow/mlflow",
+   "merge": "01a8519c96706530079879af51a8890fffda96f7",
+   "parents": [
+    "3e4d10931e71e48bb06f3a8afd0cb5b7497d21db",
+    "5dfbefb7a4b1b3b8aa2b048ecd5827d6cdb6622a"
+   ],
+   "base": "c9ed3b384494e0d5c82fc809c302bafe79ed4656",
+   "pr": 26352,
+   "prs": [
+    26380,
+    26352
+   ]
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "url": "https://github.com/mlflow/mlflow",
+   "merge": "20e6e109ed6883e485dcade3d19c766ce999e99f",
+   "parents": [
+    "ab91e95dc8d406ffb493280a4e37933c09a70833",
+    "71faa4b6aa708eacc9512b22660bb554653aaade"
+   ],
+   "base": "47f85c5e753a588ec99286458fef820263d05828",
+   "pr": 16871,
+   "prs": [
+    16526,
+    16871
+   ]
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "url": "https://github.com/mlflow/mlflow",
+   "merge": "2c1bb2ccd4821f63d060137fccb1888c0db3514a",
+   "parents": [
+    "d2f01b0843740dbd627e58e9baed4e86c8e06d0b",
+    "02919db21748d14c94237a49047d933e823e99f3"
+   ],
+   "base": "ec6f1da65075ec733f206900bf0fe6b311ee03d9",
+   "pr": 22757,
+   "prs": [
+    22558,
+    22757
+   ]
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "url": "https://github.com/mlflow/mlflow",
+   "merge": "6b6302c88f2d7a87b598255862c3ecb13d763c73",
+   "parents": [
+    "919e728eec2e0447ac2fba318039fd0d53e59bab",
+    "f3f54726a1b2d6e22bad7e49811e4c335203b96a"
+   ],
+   "base": "efcb31228cfc5f843d6fce4a3e75a6ea33e5a202",
+   "pr": 25060,
+   "prs": [
+    25059,
+    25060
+   ]
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "url": "https://github.com/mlflow/mlflow",
+   "merge": "9e9ad6bce52675cbd16fda1a36da12e53b1c26f7",
+   "parents": [
+    "f0e278ee5c1154bc7c38db33eab58e9cb3237d5d",
+    "17982b6cb14059cd1efd4b3844bedb48fdbeeabd"
+   ],
+   "base": "4fa9d6be001255698912d209b097b558a04e0f20",
+   "pr": 18448,
+   "prs": [
+    18554,
+    18448
+   ]
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "url": "https://github.com/temporalio/temporal",
+   "merge": "01e92a35ad88a0d348149173c23edeada25f7a97",
+   "parents": [
+    "0372eddf4e8600948460d247ea877fad62a533ab",
+    "f16155f9960d90f5a09210b1ef675e74d8dd5888"
+   ],
+   "base": "20a637ed2e0974926d54e8b04b29fbfa615fe443",
+   "pr": 13297,
+   "prs": [
+    13015,
+    13297
+   ]
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "url": "https://github.com/temporalio/temporal",
+   "merge": "064b4a513c2bc2bc80b285338a3d367b5e9634ed",
+   "parents": [
+    "1de88dc651787229e022d05e484e78f9de29fff0",
+    "bad50ab3725e0c31d3b3276df937730b571b18ef"
+   ],
+   "base": "c44a13c6d2973babd589525a3b3db7ae5f19116d",
+   "pr": 13154,
+   "prs": [
+    13218,
+    13154
+   ]
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "url": "https://github.com/temporalio/temporal",
+   "merge": "295b6d96daab39f2271483d0dcc1adef9c8e2edf",
+   "parents": [
+    "0372eddf4e8600948460d247ea877fad62a533ab",
+    "69db3c47a6ab692d5926702461728647bb0c0c8c"
+   ],
+   "base": "20a637ed2e0974926d54e8b04b29fbfa615fe443",
+   "pr": 13608,
+   "prs": [
+    13015,
+    13608
+   ]
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "url": "https://github.com/temporalio/temporal",
+   "merge": "68dccb7f9610008866e6a271a791773384b3594f",
+   "parents": [
+    "5b7b75c5bb53d93c3daeb8f5510f709198c16f60",
+    "edeaa9bcd69dae5c2e460c895baa89c9f87e279b"
+   ],
+   "base": "20a637ed2e0974926d54e8b04b29fbfa615fe443",
+   "pr": 13593,
+   "prs": [
+    13727,
+    13593
+   ]
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "url": "https://github.com/temporalio/temporal",
+   "merge": "8b7fe00d20c16c880876e303289a704305b5ffc3",
+   "parents": [
+    "a3482f1a52032014068c01a26889eda9e9782ecd",
+    "2ca96c26b5ce9b766086f71c969ebff8b39f4104"
+   ],
+   "base": "b2fa32d430b79e912b56ed362fc0dd649f200915",
+   "pr": 12204,
+   "prs": [
+    12663,
+    12204
+   ]
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "url": "https://github.com/temporalio/temporal",
+   "merge": "a3c18a428050b46f01b5ea6c809051fd47879880",
+   "parents": [
+    "2899e7e564851e33fbbd6024508179e7e21d8559",
+    "6c83c90f4bdca63e9d64ae6bfe468308094890d3"
+   ],
+   "base": "d562008739b606e7477fb28a8973ae0acf913448",
+   "pr": 11479,
+   "prs": [
+    11459,
+    11479
+   ]
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "url": "https://github.com/temporalio/temporal",
+   "merge": "d3c05279e1b423cf60ca0abc88669e0fd5aa3ba8",
+   "parents": [
+    "e7f98e4cb9920eff00eb9185ef36b5cff12b82b9",
+    "9d31fc2857ee3509099d652c75301c5c32f18156"
+   ],
+   "base": "07d16e5d6691fa4eb9ed40db801153f08be2c5ca",
+   "pr": 13699,
+   "prs": [
+    13637,
+    13699
+   ]
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "url": "https://github.com/temporalio/temporal",
+   "merge": "de77180e261b264042dc4dbecdfba21fa6600bb0",
+   "parents": [
+    "ebe046fa6fb68a586bead560db2d326da5ed4dc5",
+    "5882ba6c4368172239fc472cd8b2ab59702ab4c6"
+   ],
+   "base": "20a637ed2e0974926d54e8b04b29fbfa615fe443",
+   "pr": 13447,
+   "prs": [
+    13476,
+    13447
+   ]
+  },
+  {
+   "repo": "vercel/next.js",
+   "merge": "2d316fa3f30e22b883c4fffd282352b0628fb671",
+   "parents": [
+    "5f3076cc2b02a2672daad33d2e6d422b0fd266f2",
+    "8c153283b8da312c2bde1f2195956558f4f20045"
+   ],
+   "base": "805b7535093276f4cad41cc7fceddf3d08d45821",
+   "pr": 102278
+  },
+  {
+   "repo": "vercel/next.js",
+   "merge": "5f3076cc2b02a2672daad33d2e6d422b0fd266f2",
+   "parents": [
+    "8e95d01ca0de038bd0b1ae5e2566e592ae766932",
+    "3a5a1cdd18ab8e5de94468ca333adccdabf3969a"
+   ],
+   "base": "805b7535093276f4cad41cc7fceddf3d08d45821",
+   "pr": 102113
+  },
+  {
+   "repo": "vercel/next.js",
+   "merge": "8e95d01ca0de038bd0b1ae5e2566e592ae766932",
+   "parents": [
+    "14f9d974425b766900625970c6d5a3a7ddbf62a6",
+    "f22cad8f712e7937b0e14b86a42311a1c2ac00ef"
+   ],
+   "base": "805b7535093276f4cad41cc7fceddf3d08d45821",
+   "pr": 102103
+  }
+ ],
+ "cases": [
+  {
+   "repo": "airbytehq/airbyte+pairs",
+   "merge": "eb9daf2a7c2c78fed86aaf02cdbff8653fbc16d4",
+   "path": "airbyte-integrations/connectors/source-granola/unit_tests/mock_server/test_notes.py",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "false_clean",
+     "sha256": "25dd55e3597304861784f9e66e63d368074f0245cd6e5c5802db4eaa7a19707d",
+     "tokens": null
+    }
+   ]
+  },
+  {
+   "repo": "anthropics/claude-code-action+pairs",
+   "merge": "414662af4d6398f4554b793980160c96a891dd47",
+   "path": "src/github/context.ts",
+   "reason": "delete_vs_edit",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "d4cc44eae8f043bff6d13162581d019e693a25d95fe364e6a0ebaf4b4ac0f598",
+     "tokens": null
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "d4cc44eae8f043bff6d13162581d019e693a25d95fe364e6a0ebaf4b4ac0f598",
+     "tokens": null
+    }
+   ]
+  },
+  {
+   "repo": "anthropics/claude-code-action+pairs",
+   "merge": "49b890aa195fa5d353d2e87b8f8c33e77a1aba59",
+   "path": "src/github/context.ts",
+   "reason": "delete_vs_edit",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "d4cc44eae8f043bff6d13162581d019e693a25d95fe364e6a0ebaf4b4ac0f598",
+     "tokens": null
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "d4cc44eae8f043bff6d13162581d019e693a25d95fe364e6a0ebaf4b4ac0f598",
+     "tokens": null
+    }
+   ]
+  },
+  {
+   "repo": "anthropics/claude-code-action+pairs",
+   "merge": "5870f107f5b5b517f830a43df81fa1cc274788d3",
+   "path": "base-action/src/index.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "9784f73b2f3ba68d7f1cabb17448c1823341b9dc6395f40d4ecdf3dbd01c8901",
+     "tokens": "73251e8ce026394392d5144b3e90dca345b914c7bec9f9b31c95a2ef61d0a43c"
+    }
+   ]
+  },
+  {
+   "repo": "anthropics/claude-code-action+pairs",
+   "merge": "e8531714a896b5254b7e393306a642ec621333f2",
+   "path": "src/entrypoints/run.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "9d52351de17bba64aa665c51ffd485ed879c891f6e0857be7fda0a0a9493a8f2",
+     "tokens": "03c05c79d5a9d34fb8e8fbded40e5e66017075bb5559c8ab9bbc2d931c388c66"
+    }
+   ]
+  },
+  {
+   "repo": "anthropics/claude-code-action+pairs",
+   "merge": "f71e811ce5e6e0b819d43e81210573da4576d13a",
+   "path": "src/modes/tag/index.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "d2b8f7fa7d721f6c0ae105d387243d24058aa04b07fce2dc9cfd3f4023e2947f",
+     "tokens": null
+    }
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "0abdfbd4bce5ec2b0733b797e84706b86c272c05",
+   "path": "apps/web/modules/bookings/components/BookingDetailsSheet.tsx",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": []
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "195b32083651accf4b58e736c8340a29029796f9",
+   "path": ".github/workflows/devin-conflict-resolver.yml",
+   "reason": "structured_clash",
+   "detail": "gha_pins",
+   "results": []
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "31e5ad97e653876f471257083512e54f06c839d4",
+   "path": "packages/features/bookings/repositories/BookingRepository.ts",
+   "reason": "toplevel_region",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "false_clean",
+     "sha256": "6fd99ba25ccb64974758a000bbe2a491fb850f3557cf5091fbc0c27664109514",
+     "tokens": "a31cec4596dba870a8498168d37a3dd7d2827aebf9a37e2847043c7ec08dba96"
+    }
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "35f94ea9d1a054f1c4e6e4c90758e538fd13224f",
+   "path": "packages/features/selectedCalendar/repositories/SelectedCalendarRepository.test.ts",
+   "reason": "toplevel_region",
+   "detail": null,
+   "results": []
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "3ac4342a75d6ba23ac8371958314be0ade5544c0",
+   "path": "apps/web/public/static/locales/en/common.json",
+   "reason": "structured_clash",
+   "detail": "json_config",
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "cb575cb9391e485d383f76504c8c75818420828072f05fc3d3a1f4e417710db3",
+     "tokens": "15946d23fab44f9ff3f47260d7c7e20f4b575816749ff76857411e87726c46b4"
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "a5ce8570f4773d9d40c0aeb23229e830a2549df83138eb5783316c4960afb8cd",
+     "tokens": "da6cf1396b2da9b473ee79608279570b1a0839423aac7538d5e32ed69d23baf0"
+    }
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "3ac4342a75d6ba23ac8371958314be0ade5544c0",
+   "path": "packages/emails/billing-email-service.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "false_clean",
+     "sha256": "f65e2083ee8357494eba96449e699affa2f38b22d7fd7621979e68138045038d",
+     "tokens": "3ba580729e2a560a91f242bf4cb964b1154e0f67d3fcd91e9863de19b1d43cd9"
+    }
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "54f1d3e95f199bb924f7bf012b644fd406f26019",
+   "path": "packages/features/ee/billing/service/billingProvider/IBillingProviderService.ts",
+   "reason": "toplevel_region",
+   "detail": null,
+   "results": []
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "54f1d3e95f199bb924f7bf012b644fd406f26019",
+   "path": "packages/features/ee/billing/service/billingProvider/StripeBillingService.ts",
+   "reason": "toplevel_region",
+   "detail": null,
+   "results": []
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "55ee17465b6cae5c84540120c4645076ca7c3438",
+   "path": "apps/web/public/static/locales/en/common.json",
+   "reason": "structured_clash",
+   "detail": "json_config",
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "575fd00e43e2d734e35bfadaa70a00c95d8eeb4fab5d59249950712e0b4935e5",
+     "tokens": "30d2d48b03ffab432e2ad46e6493caf9943cb23a923b292bed483599754f0d25"
+    }
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "83c9ab4ef9e122dbbf2e8dc7b84ac4434a2be285",
+   "path": "packages/features/booking-audit/client/components/BookingHistory.tsx",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": []
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "83c9ab4ef9e122dbbf2e8dc7b84ac4434a2be285",
+   "path": "packages/features/booking-audit/lib/service/BookingAuditViewerService.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "db4a20b043b949e402ec62835e49d7ce01fe3e5994f528fca75189afa2c0f10b",
+     "tokens": "5e2daa77859da11db54f41e518e2336dc00ecd0c7f78b9be13602090682d07d1"
+    }
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "9cad9ea1701068ab6f25a836cec2a247321c3206",
+   "path": "apps/web/modules/embed/components/Embed.tsx",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "114fa52b92992fd4138c303832773b5df028dc0f54c6639afd32eb2ea15fed28",
+     "tokens": "045f83e4e40c39ddfbf7823488ed88623fc1cd91ecc62326eb611618da79ef15"
+    }
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+   "path": "packages/features/booking-audit/lib/actions/AttendeeAddedAuditActionService.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "052f70c7dc6527860a04b39cc4db6548fe13b67c12e685a7cd7aa00ade75081b",
+     "tokens": "eca89ae264581ebef06db0f82f24b6fa7088d76e8119034414494d8c1e2ccaa5"
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "11fa2e63a4f20fd8828c9c571fb47bc974f83ed8fc17dcd612ebb41201c23204",
+     "tokens": "eca89ae264581ebef06db0f82f24b6fa7088d76e8119034414494d8c1e2ccaa5"
+    }
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+   "path": "packages/features/booking-audit/lib/actions/RejectedAuditActionService.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "c60c1f956b08995796a3657b2ce2cfe288ab3b188f454b79d9cb418f713acfc1",
+     "tokens": "b43175fa30d0e47596d21d0d30b614c0686ca9aefdf338432cff3a4b4757642b"
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "53c2c54a3248fce6313b8f71ddb6b2caf0126a6d6fca72456b12896be4348f78",
+     "tokens": "b43175fa30d0e47596d21d0d30b614c0686ca9aefdf338432cff3a4b4757642b"
+    }
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+   "path": "packages/features/booking-audit/lib/actions/RescheduleRequestedAuditActionService.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "a5be718afe3e9ace97245b4bc287f17ce9b7d43d6ec36baa9dfbf5f09157093c",
+     "tokens": "9dd2fd17150edbc3449279c8159f23b96ca4fdf37fe71e62dac8c7a86986c049"
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "d437dfbc474d1b4cdda0ea6d041e428435afedb6ec27ff23f1eaefb762c14ba2",
+     "tokens": "9dd2fd17150edbc3449279c8159f23b96ca4fdf37fe71e62dac8c7a86986c049"
+    }
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "b86288b0ce611332b15369f5d746a2e224b9e9e6",
+   "path": "packages/features/bookings/lib/handleNewBooking/getAuditActionSource.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "413e85606434e98ea2367231d16cc15ddcb0e8ef7c9e7be14f29a5f63f1a10d4",
+     "tokens": "791ca7d544ca03c13f2d1fd2064cbe975de77a9010b920e76dea98e1aa1e25c3"
+    }
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "c9718fab687b0d8feff36a1b5bdf09128dd61743",
+   "path": "packages/features/bookings/lib/payment/handleNoShowFee.test.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "74b609206bcc1208ba3b774ac08343e0da31ceb1fd93caa6a3686dd7e62c73d3",
+     "tokens": "4f99e633908d6beabe6369bb3f8463f7e90fae308082be2c42ef1114d9eb3150"
+    }
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "d5ba3380047f9db324983675cc2f707651a9d6b8",
+   "path": "apps/web/modules/event-types/components/tabs/advanced/EventAdvancedTab.tsx",
+   "reason": "toplevel_region",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "e68b533fbcc1f9a9a0266deec07e9fedfb3a1cffce347a58a579d7534d1b719b",
+     "tokens": "ea8bfb19eff6fccc5e08707fc0dac85e394a615e8f97bd176d16483f64d58293"
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "e68b533fbcc1f9a9a0266deec07e9fedfb3a1cffce347a58a579d7534d1b719b",
+     "tokens": "ea8bfb19eff6fccc5e08707fc0dac85e394a615e8f97bd176d16483f64d58293"
+    }
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "d6a5d430afdbfba7db1023066fd97a06acfe710d",
+   "path": "apps/web/modules/event-types/components/tabs/setup/EventSetupTab.tsx",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": []
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "e08aa861ba54ff4c00deee3b38f0a4162831a617",
+   "path": "apps/web/public/static/locales/en/common.json",
+   "reason": "structured_clash",
+   "detail": "json_config",
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "8304d435aa31c06afd623f3c3a435717249b35bbb4c96fff25934d66cf2c73f2",
+     "tokens": "971f40f64c4ef8c236924b8b33ed8c69cdcff8370f24cb72a2bf2007f9a6d4bb"
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "4bd50209056ea826a5216df35cdaa476c7fc40397a9969fbae061099eb560aee",
+     "tokens": "ceb96eb9c70f47af09ae9e71ef753350005fca840b236c52dfbd6d52e80a73b0"
+    }
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "e08aa861ba54ff4c00deee3b38f0a4162831a617",
+   "path": "packages/emails/billing-email-service.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "false_clean",
+     "sha256": "f65e2083ee8357494eba96449e699affa2f38b22d7fd7621979e68138045038d",
+     "tokens": "3ba580729e2a560a91f242bf4cb964b1154e0f67d3fcd91e9863de19b1d43cd9"
+    }
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "eccbfa00ff4b14f99c75c96463799c8d273aa77c",
+   "path": "packages/features/handleMarkNoShow.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": []
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "fb53fa4c3068a6c5457d7712b306dc3169873278",
+   "path": "apps/web/lib/apps/installation/[[...step]]/getServerSideProps.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": []
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "fb53fa4c3068a6c5457d7712b306dc3169873278",
+   "path": "apps/web/modules/ee/workflows/components/WorkflowStepContainer.tsx",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": []
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "fb53fa4c3068a6c5457d7712b306dc3169873278",
+   "path": "apps/web/modules/embed/components/Embed.tsx",
+   "reason": "toplevel_region",
+   "detail": null,
+   "results": []
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "fb53fa4c3068a6c5457d7712b306dc3169873278",
+   "path": "apps/web/modules/insights/views/insights-call-history-view.tsx",
+   "reason": "parse_error",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "cfb2337e6a6bf689b5a638e4a6392323eaebce6541b5eee72ca5e8c4fd323f2b",
+     "tokens": "279a8593722c88db020d2458b5acdea4fdcc9a97747fd4104905080c0a1b79e4"
+    }
+   ]
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "fb53fa4c3068a6c5457d7712b306dc3169873278",
+   "path": "apps/web/modules/shell/navigation/NavigationItem.tsx",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": []
+  },
+  {
+   "repo": "cline/cline+pairs",
+   "merge": "fc576a26b2e592daa88148d5463ab4b2838d8363",
+   "path": "package-lock.json",
+   "reason": "structured_clash",
+   "detail": "package_lock_json",
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "c9109262c234e49d8ebbef01fce0b27d3373dc303b0a16f75fdd564eeffe0e96",
+     "tokens": "50aa25cb5f46a8bb83443781304d2bceca19e67b3ad10d67a5c5f87c34f0716b"
+    }
+   ]
+  },
+  {
+   "repo": "continuedev/continue+pairs",
+   "merge": "49754406b3d237a4b637c4cf5ed45fd2c5659a2a",
+   "path": "src/index.ts",
+   "reason": "toplevel_region",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "2b4c6123f1814ac9c11537ad4e1d90ebef753c17c60405fff4e058989bcc6cdc",
+     "tokens": "fd00434483a676334ee6c2b38b2a82f0c9334fad1dfb091dbe28459dddf655a6"
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "dc6b51fd3a4855bd0505e5de12d1bb9be9c0ddb38055a82c3c5e8d65070a503e",
+     "tokens": "fd00434483a676334ee6c2b38b2a82f0c9334fad1dfb091dbe28459dddf655a6"
+    }
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "058396f9a2ab313d0c2e685e762a09696e02b4ec",
+   "path": "static/app/components/core/form/generatedFieldRegistry.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "bc0fc7a8cecff0423827fc42397a7d64a99dcf9bd994212297930b2a97683b05",
+     "tokens": "c1d510e8eb5f43963f46addb20d34b32a6fd2d3c70d954a0359ec4011d54f569"
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "3eccd15b6725d957430a445391c49269ba9a2c26a90b5d5142df40c5824dd0f9",
+     "tokens": "33602f46bc816ec0b1410f42450256b988511daa92fefed6fcfaa06457175f7f"
+    }
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "0bf7e17b6a277ad128fb42b52e4f57f1bee38405",
+   "path": "static/app/components/exports/useDataExport.ts",
+   "reason": "toplevel_region",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "88150624d120ebd7ba1f16ee81f66f343d329c38b387b75d9a1f5496ccbaea90",
+     "tokens": "3f669377b9ad174f46e741c70d532a0f12e4624e9f1e8e9aa0d1f9f94905592f"
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "88150624d120ebd7ba1f16ee81f66f343d329c38b387b75d9a1f5496ccbaea90",
+     "tokens": "3f669377b9ad174f46e741c70d532a0f12e4624e9f1e8e9aa0d1f9f94905592f"
+    }
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "461c234fc896f86baaa85282b747c5b2986dcad7",
+   "path": "tests/sentry/dynamic_sampling/per_org/test_calculations.py",
+   "reason": "delete_vs_edit",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "false_clean",
+     "sha256": "0544999157640b7b89ec14f45508dc07e1136706a0c156b81aad92abd0a06b5f",
+     "tokens": null
+    }
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "6ae80657268cc28d349c5740a74eaa1a0ed58a1a",
+   "path": "src/sentry/options/defaults.py",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "92297183865a473c94b76042209ec0994c6064d50a1f1f9f21b4059d4d6e66dd",
+     "tokens": null
+    }
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "7bfe1ab74a203a185d513cc9bc3cefb44a325648",
+   "path": "src/sentry/tasks/context_engine_index.py",
+   "reason": "delete_vs_edit",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "unsure",
+     "sha256": "5d99adef72d60b308c8fe0102b7c9cd86001fdee9804a075a3c4aff768fd6827",
+     "tokens": null
+    }
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "980c0072c1776d903ad2cf09ff45a3cfa6b49f87",
+   "path": "static/app/views/dashboards/controls.tsx",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "a2e04a309735039d99944c9ffe8b5ff390f776801ba9a19bc8b61f0ecf93dc48",
+     "tokens": "45d60e75ef71ee578bf8e8ea3691ed970aecb9a2a072202a868759232dbfea80"
+    }
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "b964f51d73f43393ca1db793584b2a3f29a17653",
+   "path": "static/app/views/issueList/actions/utils.tsx",
+   "reason": "delete_vs_edit",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "9fc2685c7ad84b33950177f6ca0f23bcc0cc21b55ae95449ded9db39736a7613",
+     "tokens": "aaf0c37273f2b7384c141b7e11f81023a443fbe7d4e46b98d47c25ccf80f0bdc"
+    }
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "c5f7fbb2ed24f7914f26cd87cff15e8cd48a5c59",
+   "path": "src/sentry/dashboards/endpoints/organization_dashboard_details.py",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "9198877451338432a2eb5807a1311605db27faad70263b1e01669afc88781f98",
+     "tokens": null
+    }
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "d08c96a88de7d33798772e68c77918a577b9491f",
+   "path": "static/app/views/settings/project/projectAttributeDetails.tsx",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "unsure",
+     "sha256": "08044b1987c7b45b3f0c47b3a4cedb2f8a6e8a693c874e9699464aa0cda85233",
+     "tokens": null
+    }
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "d08c96a88de7d33798772e68c77918a577b9491f",
+   "path": "static/app/views/settings/project/projectAttributes.tsx",
+   "reason": "toplevel_region",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "2e11a4107490fc7511abc27eee2267b8e086c1a44d30e0df7fd3801a391f190b",
+     "tokens": "b5d8b72c46110d49ecbda772a92d964dfd8d40c83180a41054d6619e0bd51184"
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "2e11a4107490fc7511abc27eee2267b8e086c1a44d30e0df7fd3801a391f190b",
+     "tokens": "b5d8b72c46110d49ecbda772a92d964dfd8d40c83180a41054d6619e0bd51184"
+    }
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "e3179e84e83baa348cbac45ae36b79b9108fb81c",
+   "path": "src/sentry/integrations/slack/requests/event.py",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "283ef0dc18f464b0673a97e6332ebf9f200f17393a3775f65100451965657e5b",
+     "tokens": null
+    }
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "e6a0ea2b088ff37db1d58fb70401dcc8da45875b",
+   "path": "static/app/components/events/groupingInfo/groupingVariant.tsx",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "unsure",
+     "sha256": "04e00306fffcc779776c5c08c23e7bab912d85c2e24530a2fd068376e878817b",
+     "tokens": "0f4555ac63dbbc084a1b6916cbee5edabcdddbd3bbc38cdaaf3c43c91b44e32e"
+    }
+   ]
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "e8a4ee5da1108764a1d8e3fdec132aadfac2d5ad",
+   "path": "static/app/views/explore/metrics/metricPanel/index.tsx",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "false_clean",
+     "sha256": "9e5fca463487468e25914e43d7f07eab3a0a2682250bc6feec00fb1145c90c12",
+     "tokens": "92d06c47e7312c4f575b65dc94033404f29a5d03327e5ea8426525fc7980fbd4"
+    }
+   ]
+  },
+  {
+   "repo": "langchain-ai/langgraph+pairs",
+   "merge": "10ddd37a4fa7f51d51da1a314a369e92d08ddf24",
+   "path": "libs/langgraph/pyproject.toml",
+   "reason": "structured_clash",
+   "detail": "toml_config",
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "unsure",
+     "sha256": "ccc857486652a155abb726c34f191e8c18dee61e897fe2038503f0f8affff67c",
+     "tokens": null
+    }
+   ]
+  },
+  {
+   "repo": "microsoft/typescript-go+pairs",
+   "merge": "2bb4ef156371df56ffa034cd6805d9b6f520ed6a",
+   "path": "internal/checker/utilities.go",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "3570b74d7a4b0c892acb560ee5cb002c354095bc10fdc2a6f5b92a9cab6903aa",
+     "tokens": "7e3964699781c68ab52ead6e6e71f04b2c4b49003beb59710f8720e65c92a99a"
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "5825835f77705bf83870937527fe12acb63e6aae542c3120fe15ac88b25c0173",
+     "tokens": "d97d3eb1b5367ef1597e395bf45e4e57120b6e7bd123ed43b1282d77ae63e6cb"
+    }
+   ]
+  },
+  {
+   "repo": "microsoft/typescript-go+pairs",
+   "merge": "45029031a4ca0a05bb8b834fb2ea71385e6ffcc3",
+   "path": "internal/compiler/program.go",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "47dcd854322cbe1dba250305990eb8d9abccca8df2574a8115506ecd0fe388dd",
+     "tokens": "d0a81198d36f27013d95e01b642ea9cc236ac1392744edbb60a566d846fc62b3"
+    }
+   ]
+  },
+  {
+   "repo": "microsoft/typescript-go+pairs",
+   "merge": "544f4d48a76a83f625cb49190a3875f84ea73fb7",
+   "path": "testdata/baselines/reference/compiler/declarationEmitConstObjectLiteralGenericMethod1.js",
+   "reason": "parse_error",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "false_clean",
+     "sha256": "09acde104cceefaa89bf9db358ad8380e2b6761b8783ccb5faf7d1d38aff2def",
+     "tokens": "d734f032bc2831b643eb91261d5d0c5f488e427cc4bf3a453e9b1cd8da89bb61"
+    }
+   ]
+  },
+  {
+   "repo": "microsoft/vscode-pull-request-github+pairs",
+   "merge": "5569a802f3d5b535ed19d08d2a860ed1df628d68",
+   "path": "src/github/activityBarViewProvider.ts",
+   "reason": "toplevel_region",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "false_clean",
+     "sha256": "5e694c0ce88d576e2fc456d635e218d98bc95528a03c9816f1be82fe529bd4f0",
+     "tokens": "6dfd68b4c4f2e0ac8dbb542a4b9948563d7de51d24ea782e8dd1a26851d46302"
+    }
+   ]
+  },
+  {
+   "repo": "microsoft/vscode-pull-request-github+pairs",
+   "merge": "5569a802f3d5b535ed19d08d2a860ed1df628d68",
+   "path": "src/github/pullRequestOverview.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "4aa0cfad7a2090653a299e9d43ceb6181b53e7f261d63f75196b070ac2659801",
+     "tokens": null
+    }
+   ]
+  },
+  {
+   "repo": "microsoft/vscode-pull-request-github+pairs",
+   "merge": "5569a802f3d5b535ed19d08d2a860ed1df628d68",
+   "path": "src/github/pullRequestReviewCommon.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "e166a356fce23ff70b42dceedad07021fbfeca00948c52ed22128b112bf33fba",
+     "tokens": "e8510127d966ed8d75aa0d4e9b4673016aaa047da96aa99af1966f2ec9907703"
+    }
+   ]
+  },
+  {
+   "repo": "microsoft/vscode-pull-request-github+pairs",
+   "merge": "7e4f872f11faaebcd39bcfa5e47f2fd2c38f890c",
+   "path": "src/github/createPRViewProvider.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "1778aa8fefdc62759cef7fcac23c98de4843e2b483cd9309ce3006d11b70f1d9",
+     "tokens": "cf7d22df19ff2af98e2a6d9faffad168ea961f1edfcbddb0942b2c71de954884"
+    }
+   ]
+  },
+  {
+   "repo": "microsoft/vscode-pull-request-github+pairs",
+   "merge": "b635b2f1f14b2f04a4a1ed922ff2dc7695f77034",
+   "path": "src/github/activityBarViewProvider.ts",
+   "reason": "toplevel_region",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "false_clean",
+     "sha256": "466be1ed0eb35ff8664d77e00e4c69d5b0839305d456d1cfe8a5aa71da813136",
+     "tokens": "7c8812d384f9af4d835ee365b2edddc9ad0140a0006e988a6ce5f368cd95e028"
+    }
+   ]
+  },
+  {
+   "repo": "microsoft/vscode-pull-request-github+pairs",
+   "merge": "b635b2f1f14b2f04a4a1ed922ff2dc7695f77034",
+   "path": "src/github/pullRequestOverview.ts",
+   "reason": "toplevel_region",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "false_clean",
+     "sha256": "34d907c89eb5de5c318a2bfefde1f90cf3e51511279eecd41558f198d987a4f3",
+     "tokens": null
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "false_clean",
+     "sha256": "1790f762365e43af822076fe0681cc25f023702fbbe4ed8ee449a2cf7d98992d",
+     "tokens": null
+    }
+   ]
+  },
+  {
+   "repo": "microsoft/vscode-pull-request-github+pairs",
+   "merge": "c00fd6ed48b819e38f8be051a7ced0b47c1293ba",
+   "path": "src/github/activityBarViewProvider.ts",
+   "reason": "toplevel_region",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "false_clean",
+     "sha256": "5e694c0ce88d576e2fc456d635e218d98bc95528a03c9816f1be82fe529bd4f0",
+     "tokens": "6dfd68b4c4f2e0ac8dbb542a4b9948563d7de51d24ea782e8dd1a26851d46302"
+    }
+   ]
+  },
+  {
+   "repo": "microsoft/vscode-pull-request-github+pairs",
+   "merge": "c00fd6ed48b819e38f8be051a7ced0b47c1293ba",
+   "path": "src/github/pullRequestOverview.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "4aa0cfad7a2090653a299e9d43ceb6181b53e7f261d63f75196b070ac2659801",
+     "tokens": null
+    }
+   ]
+  },
+  {
+   "repo": "microsoft/vscode-pull-request-github+pairs",
+   "merge": "c00fd6ed48b819e38f8be051a7ced0b47c1293ba",
+   "path": "src/github/pullRequestReviewCommon.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "e166a356fce23ff70b42dceedad07021fbfeca00948c52ed22128b112bf33fba",
+     "tokens": "e8510127d966ed8d75aa0d4e9b4673016aaa047da96aa99af1966f2ec9907703"
+    }
+   ]
+  },
+  {
+   "repo": "microsoft/vscode-pull-request-github+pairs",
+   "merge": "ccf580ca564aa331413a4565b4b800643dda1c25",
+   "path": "src/common/settingKeys.ts",
+   "reason": "delete_vs_edit",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "8ea13a131d2d6a35f5ab3f2e4f2885d0a8c6a5f56ca90695aae312c0e98adc3f",
+     "tokens": "dbf18f647d5d4a050c701eac865df638d6d31e569970b141ec01b90be55c42db"
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "723530506b9ea0b3f9289580d41e0821f73807e236c46caa1d0a16493fe55020",
+     "tokens": "b03e11a64c220c06de5fce9cb8573a557ac6ed0c38289f429bddadaab0a3fe2f"
+    }
+   ]
+  },
+  {
+   "repo": "microsoft/vscode-pull-request-github+pairs",
+   "merge": "e1d55e345cbce87b494c396f7af921cf58ed92a8",
+   "path": "src/@types/vscode.proposed.chatParticipantAdditions.d.ts",
+   "reason": "same_entity_both_sides",
+   "detail": "nested_insert",
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "9c3d06c50db0ecf1db6c5490936a87d559e02d3efd7633d1b1721dd1c50c0731",
+     "tokens": "a480ae9bc304c1c39c68b5426d9cdb8dbf54ceb5d6664380e5ad882242a025db"
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "false_clean",
+     "sha256": "a97a99677b6ab0cb0051da260893d17b1707b754208a239a1522db7fbde92795",
+     "tokens": "0c73e215d8fd8060afeba86e8e22e3892e993582b1d4b9fe1736cd148a801bb1"
+    }
+   ]
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "merge": "01a8519c96706530079879af51a8890fffda96f7",
+   "path": ".github/workflows/triage.yml",
+   "reason": "structured_clash",
+   "detail": "gha_pins",
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "536632dc6ead15384f125c32cbdea7790e800459778b27eb0e33cb42e5db851a",
+     "tokens": null
+    }
+   ]
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "merge": "20e6e109ed6883e485dcade3d19c766ce999e99f",
+   "path": "docs/sidebarsClassicML.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "e99aea149a04ff0ada24f54ae8baa9efbb6968f6bc95f94a68cc53c5efbf085a",
+     "tokens": "f8fb418078ed023c3b6d4cddd095972374b7829f7d81bfb49ba8f011f2b5d653"
+    }
+   ]
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "merge": "2c1bb2ccd4821f63d060137fccb1888c0db3514a",
+   "path": ".github/actions/check-component-ids/componentId-registry.js",
+   "reason": "same_entity_both_sides",
+   "detail": "nested_insert",
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "5db77349598633d7bcf30195050f7baad061e6c5250a9e44b8e789f98b1ba8d5",
+     "tokens": "8b17c7c22ae9a85bca8682696fc8351f5afecdc6bbff6e7b88f398c28f7c57c4"
+    }
+   ]
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "merge": "6b6302c88f2d7a87b598255862c3ecb13d763c73",
+   "path": "mlflow/server/js/src/assistant/AssistantChatPanel.test.tsx",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "b2c369c32fbc8f04a9c4a826f19450f1a09bb9cc024e04e99fd35e3a6a93a03f",
+     "tokens": "cea543e9358b2aca7dd7a4be81c27ff9f533f4afe55c2ac7e765a95ead9f04c5"
+    }
+   ]
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "merge": "9e9ad6bce52675cbd16fda1a36da12e53b1c26f7",
+   "path": "mlflow/tracing/constant.py",
+   "reason": "toplevel_region",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "63561e274ace80b406ec6046953295a83899e11fb150202f3f9b84bf952bae9b",
+     "tokens": null
+    }
+   ]
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "01e92a35ad88a0d348149173c23edeada25f7a97",
+   "path": "service/matching/physical_task_queue_manager.go",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "efd4d547f53979d2ccd87630b1c624fc367265dd94817cb01b52a3350fdf5af9",
+     "tokens": "785911850d8836c0cdf62528255e03cc4af87b4d5d8dff4c38b992a23c33ba46"
+    }
+   ]
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "064b4a513c2bc2bc80b285338a3d367b5e9634ed",
+   "path": "service/frontend/namespace_handler.go",
+   "reason": "same_entity_both_sides",
+   "detail": "both_inserted",
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "fa57e300e712731b6597f185f5d7a28e28fe29e9bfaec65dad55dbf1fa3f0225",
+     "tokens": null
+    }
+   ]
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "295b6d96daab39f2271483d0dcc1adef9c8e2edf",
+   "path": "service/matching/physical_task_queue_manager.go",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "ad54bf37db09ae8a120c3f1aefe2154e5f8fc4b629f62be59c2d1061a90f144c",
+     "tokens": "d29cbad834bc0fb2741701eeef2b26a6c1017ed012f7e0c9a7d73ba1e3787b92"
+    }
+   ]
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "68dccb7f9610008866e6a271a791773384b3594f",
+   "path": "service/matching/physical_task_queue_manager.go",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "ad54bf37db09ae8a120c3f1aefe2154e5f8fc4b629f62be59c2d1061a90f144c",
+     "tokens": "d29cbad834bc0fb2741701eeef2b26a6c1017ed012f7e0c9a7d73ba1e3787b92"
+    }
+   ]
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "8b7fe00d20c16c880876e303289a704305b5ffc3",
+   "path": "chasm/lib/namespacereplication/fx.go",
+   "reason": "same_entity_both_sides",
+   "detail": "nested_insert",
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "7bb48f5fc6f93de962ae7859178749ab3109212d890a1d0cfa755f5565ab4d06",
+     "tokens": "70ef16825a1a5a583686bbbb846458db9f687b93ef9eea43f27f4536c0891d9a"
+    }
+   ]
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "8b7fe00d20c16c880876e303289a704305b5ffc3",
+   "path": "chasm/lib/namespacereplication/statemachine_test.go",
+   "reason": "crossfile_kept",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "41be65ad1d70afc5968e514c3b699a6202a04ce72b81b740fa5b5b82fcb95e00",
+     "tokens": "497bbaa7edd38567523e82ecbcdcb04029d2d047ff4030d87e159165d9df80cd"
+    }
+   ]
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "a3c18a428050b46f01b5ea6c809051fd47879880",
+   "path": "common/wideevents/replication_events_test.go",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "aadf5842ace3e0e5bdb56545c67b68047fdcf0872c03462506955396aee2cc7c",
+     "tokens": "469d625526febea49944b8c97ba6b8174eec84c4a750be57cfdc47c2ed8241a2"
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "38b73e512b9183757072d22cfa4100b3ca5d24bffd0baa6afde92eaf327ad989",
+     "tokens": "173e551aad72b69b290200cc2d429154d2218a8e3c4c0f3e3165a0f93dc5fd70"
+    }
+   ]
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "a3c18a428050b46f01b5ea6c809051fd47879880",
+   "path": "service/history/replication/replication_events.go",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "605d3fd1f07635a57e93a09601e6487e82b8afbda0cf60819a79541b129d0c92",
+     "tokens": "139106be22f4d4aff08b1d527f4301b38bea4de1e6f49c5f653845fc48eba6cb"
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "a6a5191099d69cf985f07e0c1b752429f91a58d3565103b68fb6414d5d8f6b1a",
+     "tokens": "2e50a4f4d83553e8ef44202451b577c72f1e32d9ea44a833fff856459d373e67"
+    }
+   ]
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "d3c05279e1b423cf60ca0abc88669e0fd5aa3ba8",
+   "path": "service/matching/physical_task_queue_manager.go",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "74633ee1766008e299a7ea2a1fd812381509863faa56e21d0a96854f46970506",
+     "tokens": "c28959ca402e3a5c96cacea558237dd3c505bc906ddfcfc18a71e27e7c826b51"
+    }
+   ]
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "de77180e261b264042dc4dbecdfba21fa6600bb0",
+   "path": "service/matching/physical_task_queue_manager.go",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "bb3b2e1242d736e983b86ab879b82359d30c083aa9bc12c82824b04518c09bd6",
+     "tokens": "695239a36eaf084afdaca835358f5cc52e3846d8e0c42842968545238dba2a24"
+    }
+   ]
+  },
+  {
+   "repo": "vercel/next.js",
+   "merge": "2d316fa3f30e22b883c4fffd282352b0628fb671",
+   "path": "packages/next/src/server/lib/switchyard-route-table.ts",
+   "reason": "same_entity_both_sides",
+   "detail": "nested_insert",
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "76593ff36ddb37756909f3d87bba17b01947a4beea3adc62ab7ce61e7705f784",
+     "tokens": "a444a208f0306706241d68d545071f29f2f75dfb6beab5273baa6396727690c7"
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "false_clean",
+     "sha256": "38f287821880dc3d23279b361700cadf67518acdd559553ba30861ddbebf7755",
+     "tokens": "02e876ef514c3e3eaf63d64d4b870fe2f485743ee831846945b11d97d2ef07b8"
+    }
+   ]
+  },
+  {
+   "repo": "vercel/next.js",
+   "merge": "2d316fa3f30e22b883c4fffd282352b0628fb671",
+   "path": "packages/next/src/server/switchyard/routing/testdata/decide.json",
+   "reason": "structured_clash",
+   "detail": "json_config",
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "6c4f0debca81ccb2ccd76b724aab1303d5ac372d04ad901c60c4344874c5eb84",
+     "tokens": "cc45ee0e55d1c9f08a126ff57ee19ff312076cc77dc2af84218371813081bec6"
+    }
+   ]
+  },
+  {
+   "repo": "vercel/next.js",
+   "merge": "2d316fa3f30e22b883c4fffd282352b0628fb671",
+   "path": "test/production/app-dir/switchyard-go/next.config.ts",
+   "reason": "same_entity_both_sides",
+   "detail": "nested_insert",
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "false_clean",
+     "sha256": "6219ffcaeb393c4c98c1eaf96fc4bce7914377d193123c8f7a3ad66ec767d797",
+     "tokens": "375ad26526466d6955b7be772d317e18446efd14285e9dc2a5188db304bc1b05"
+    }
+   ]
+  },
+  {
+   "repo": "vercel/next.js",
+   "merge": "5f3076cc2b02a2672daad33d2e6d422b0fd266f2",
+   "path": "packages/next/src/server/lib/switchyard-route-table.ts",
+   "reason": "same_entity_both_sides",
+   "detail": "nested_insert",
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "e598384f69ca2859ebc394f172aeba87dd4384fe086297e1b6113a7cdfca0ad0",
+     "tokens": "0cd97b76a0f57fa31b077f9a3f0c1f1387a52424753bf9fd84f33ce6e9d649be"
+    }
+   ]
+  },
+  {
+   "repo": "vercel/next.js",
+   "merge": "5f3076cc2b02a2672daad33d2e6d422b0fd266f2",
+   "path": "packages/next/src/server/switchyard/routing/decide_test.go",
+   "reason": "same_entity_both_sides",
+   "detail": "nested_insert",
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "134077de93e129fad3c4c00c499a43a8f86b31012e2c1d8dde91d5dfc67ad0a8",
+     "tokens": "80e88bdbbe855be11d393a7ac8544a52f406661b2a5519c27589606c096f40cb"
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "134077de93e129fad3c4c00c499a43a8f86b31012e2c1d8dde91d5dfc67ad0a8",
+     "tokens": "80e88bdbbe855be11d393a7ac8544a52f406661b2a5519c27589606c096f40cb"
+    }
+   ]
+  },
+  {
+   "repo": "vercel/next.js",
+   "merge": "5f3076cc2b02a2672daad33d2e6d422b0fd266f2",
+   "path": "packages/next/src/server/switchyard/routing/testdata/decide.json",
+   "reason": "structured_clash",
+   "detail": "json_config",
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "602d7fff861a7b351b141f773578bcccbcf210ab97348e9e099b6c731c40c750",
+     "tokens": "e051faa35e199aa454430789ee35a82bafb7f9c2c4e882f564cfc60017abaf94"
+    }
+   ]
+  },
+  {
+   "repo": "vercel/next.js",
+   "merge": "8e95d01ca0de038bd0b1ae5e2566e592ae766932",
+   "path": "test/production/app-dir/switchyard-go/switchyard-go.test.ts",
+   "reason": "same_entity_both_sides",
+   "detail": "both_inserted",
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "e389cac27918860d1b352a2851cc27fe7f53cc1d9072c2d5219c10e729f8b6f7",
+     "tokens": "fc6d06606a238e7231c55192ac41a84d9efb7cb8307d0aebc14a301a07c96cef"
+    }
+   ]
+  }
+ ]
+}
