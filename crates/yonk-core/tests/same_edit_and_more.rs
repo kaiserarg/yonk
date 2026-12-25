@@ -302,3 +302,51 @@ fn the_same_lines_in_other_code_are_two_edits() {
         }
     }
 }
+
+/// The same decorator over several lines, on `f` on one side and on a new
+/// function above `f` on the other. The imports conflict too, so the rule is
+/// asked about the whole file.
+#[test]
+fn a_long_decorator_on_another_function_stays_a_conflict() {
+    let py = "import os\nimport sys\n\n\nclass T:\n    def f(self):\n        return 1\n";
+    let py_retry = "    @retry(\n        times=3,\n    )\n";
+    let java = "import a.Os;\nimport a.Sys;\n\nclass T {\n  int f() {\n    return 1;\n  }\n}\n";
+    let java_retry = "  @Retry(\n    times = 3\n  )\n";
+    for (name, path, base, imports, more, f, retry, g) in [
+        (
+            "Python",
+            "t.py",
+            py,
+            ("import os\nimport sys\n", "import os2\nimport sys2\n"),
+            "import typing\n",
+            "    def f(self):\n",
+            py_retry,
+            "    def g(self):\n        return 2\n\n",
+        ),
+        (
+            "Java",
+            "T.java",
+            java,
+            (
+                "import a.Os;\nimport a.Sys;\n",
+                "import b.Os;\nimport b.Sys;\n",
+            ),
+            "import b.Typing;\n",
+            "  int f() {\n",
+            java_retry,
+            "  int g() {\n    return 2;\n  }\n\n",
+        ),
+    ] {
+        let small = edit(base, &[imports, (f, &format!("{retry}{f}"))]);
+        let large = edit(
+            base,
+            &[
+                (imports.0, &format!("{}{more}", imports.1)),
+                (f, &format!("{retry}{g}{f}")),
+            ],
+        );
+        for (how, got) in each_way(path, base, &small, &large) {
+            assert!(got.conflicts() > 0, "{name} ({how}): {got:?}");
+        }
+    }
+}

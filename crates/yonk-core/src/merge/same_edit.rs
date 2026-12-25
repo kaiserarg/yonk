@@ -122,7 +122,7 @@ fn holds(base: &[&str], small: &Side, large: &Side) -> bool {
             // A line the smaller side removed and the larger one kept, moved
             // or indented is a change the larger side doesn't have. Also when
             // both removed it here: the larger may have it further down.
-            contains(s, l)
+            contains(base.get(..at.start).unwrap_or_default(), s, l)
                 && removed
                     .iter()
                     .filter_map(|r| code_line(r))
@@ -131,8 +131,9 @@ fn holds(base: &[&str], small: &Side, large: &Side) -> bool {
 }
 
 /// Whether the new lines `l` are the new lines `s` with only whole pieces of
-/// code before and after them, so that `s` means the same in both.
-fn contains(s: &[&str], l: &[&str]) -> bool {
+/// code before and after them, so that `s` means the same in both. `above`
+/// are the lines of base before the change.
+fn contains(above: &[&str], s: &[&str], l: &[&str]) -> bool {
     if s == l {
         return true;
     }
@@ -153,18 +154,22 @@ fn contains(s: &[&str], l: &[&str]) -> bool {
     }
     let filled = |x: &&&str| !x.trim().is_empty();
     let first = s.iter().find(filled).copied().unwrap_or_default();
-    let last = s.iter().rfind(filled).copied().unwrap_or_default();
-    if let Some(before) = pre.iter().rfind(filled) {
+    if pre.iter().any(|x| !x.trim().is_empty()) {
         // Python has no brackets to count: `class B:` before the same method
         // is only seen by its smaller indentation.
         let outdented = |x: &&str| !x.trim().is_empty() && indent(x) < indent(first);
-        if binds_next(before) || binds_previous(first) || pre.iter().any(outdented) {
+        if ends_open(pre) || binds_previous(first) || pre.iter().any(outdented) {
+            return false;
+        }
+        // A decorator or `if (x)` of base right above the change now belongs
+        // to the larger side's extra lines.
+        if waits_for_code(above) {
             return false;
         }
     }
     // Both added `@cached` above `f`, and the larger side also a new `g`
     // between them: the decorator is now on `g`.
-    !(post.iter().any(|x| !x.trim().is_empty()) && binds_next(last))
+    !(post.iter().any(|x| !x.trim().is_empty()) && ends_open(s))
 }
 
 /// The width of a line's leading blanks.
@@ -201,6 +206,96 @@ fn first_word(line: &str) -> &str {
     &line[..end]
 }
 
+/// Whether the last piece of code in `lines` may belong to the code after it.
+/// Its last line alone doesn't tell: a decorator over several lines ends in
+/// `)`. In doubt, it does.
+fn ends_open(lines: &[&str]) -> bool {
+    let Some((head, last)) = last_piece(lines) else {
+        return true;
+    };
+    binds_next(last)
+        || head.starts_with(['@', '(', '['])
+        || head.starts_with("#[")
+        // A block is complete at its `}`, a header at its `)` is not.
+        || (leaves_or_opens(head) && !last.ends_with('}'))
+        || in_decorator(lines)
+}
+
+/// Whether `lines` end in a decorator, or in the header of a statement without
+/// its body. Unlike [`ends_open`] this is asked about the code around a change,
+/// so an open bracket or block, or a comment, is no reason to refuse.
+fn waits_for_code(lines: &[&str]) -> bool {
+    let Some((head, last)) = last_piece(lines) else {
+        return false;
+    };
+    let header = |x| matches!(control_word(x), "if" | "for" | "while" | "else" | "do");
+    head.starts_with('@')
+        || head.starts_with("#[")
+        || in_decorator(lines)
+        || ((header(head) || header(last)) && !last.ends_with(['{', '}', ':', ';', '(', ',']))
+}
+
+/// The first and last line, trimmed, of the last piece of code in `lines`: it
+/// starts where the brackets closed at its end were opened. `None` if there is
+/// no code or that place isn't in `lines`.
+fn last_piece<'a>(lines: &[&'a str]) -> Option<(&'a str, &'a str)> {
+    let mut last = None;
+    let mut closed = 0usize;
+    for line in lines.iter().rev().map(|l| l.trim()) {
+        if line.is_empty() {
+            continue;
+        }
+        let last = *last.get_or_insert(line);
+        for c in line.chars().rev() {
+            match c {
+                ')' | ']' | '}' => closed += 1,
+                '(' | '[' | '{' => closed = closed.saturating_sub(1),
+                _ => {}
+            }
+        }
+        if closed == 0 {
+            return Some((line, last));
+        }
+    }
+    None
+}
+
+/// Whether nothing after the last decorator is indented like it, except
+/// closing brackets: then the lines after it are still its arguments. This
+/// also sees one with brackets in its strings, which [`last_piece`] miscounts.
+fn in_decorator(lines: &[&str]) -> bool {
+    let starts = |l: &&str| l.trim_start().starts_with('@') || l.trim_start().starts_with("#[");
+    let Some(at) = lines.iter().rposition(starts) else {
+        return false;
+    };
+    let (decorator, after) = (lines[at], &lines[at + 1..]);
+    after.iter().all(|l| {
+        let code = l.trim();
+        code.is_empty() || code.starts_with([')', ']', '}']) || indent(l) > indent(decorator)
+    })
+}
+
+/// The first word of a line after any closing brackets: `else` in `} else`.
+fn control_word(line: &str) -> &str {
+    first_word(line.trim_start_matches(|c: char| c.is_whitespace() || ")]}".contains(c)))
+}
+
+/// Whether a line starts a statement that opens or leaves a block.
+fn leaves_or_opens(line: &str) -> bool {
+    matches!(
+        control_word(line),
+        "if" | "for"
+            | "while"
+            | "else"
+            | "do"
+            | "return"
+            | "break"
+            | "continue"
+            | "throw"
+            | "raise"
+    )
+}
+
 /// Whether a line may belong to the code after it: a decorator, attribute or
 /// comment, a statement that opens or leaves a block, or half an expression.
 fn binds_next(line: &str) -> bool {
@@ -208,10 +303,7 @@ fn binds_next(line: &str) -> bool {
     ["@", "#", "//", "/*", "*"]
         .iter()
         .any(|p| line.starts_with(p))
-        || matches!(
-            first_word(line),
-            "if" | "for" | "while" | "else" | "return" | "break" | "continue" | "throw" | "raise"
-        )
+        || leaves_or_opens(line)
         || line.ends_with([
             ':', '(', '[', '{', '=', '+', '-', '*', '/', '&', '|', '?', '.', '\\', '<',
         ])
@@ -219,12 +311,16 @@ fn binds_next(line: &str) -> bool {
 }
 
 /// Whether a line may belong to the code before it: a further branch of a
-/// statement, which an `if` or `try` put before it would take over.
+/// statement, which an `if` or `try` put before it would take over, or a
+/// further call of a chain (but not `...rest`).
 fn binds_previous(line: &str) -> bool {
-    matches!(
-        first_word(line),
-        "else" | "elif" | "except" | "catch" | "finally"
-    )
+    let line = line.trim_start();
+    let chained = line.starts_with("?.") || (line.starts_with('.') && !line.starts_with(".."));
+    chained
+        || matches!(
+            first_word(line),
+            "else" | "elif" | "except" | "catch" | "finally"
+        )
 }
 
 #[cfg(test)]
@@ -269,6 +365,24 @@ mod tests {
                 "a\n",
                 "a\nf()\n",
                 "a\nif (b) {\n  c\n}\nf()\n",
+            ),
+            (
+                "a decorated function",
+                "a\n",
+                "a\n@c(\n  n,\n)\ndef f\n",
+                "a\n@c(\n  n,\n)\ndef f\ng\n",
+            ),
+            (
+                "whole branches",
+                "a\n",
+                "a\nf()\n",
+                "a\nif (b) {\n  c\n} else {\n  d\n}\nf()\n",
+            ),
+            (
+                "in a block of base",
+                "if (a) {\nb\n}\n",
+                "if (a) {\nx\n}\n",
+                "if (a) {\ny\nx\n}\n",
             ),
         ] {
             assert_eq!(ask(base, small, large).as_deref(), Some(large), "{name}");
@@ -339,6 +453,96 @@ mod tests {
             ("after a decorator", "a\n", "a\nf\n", "a\n@c\nf\n"),
             ("after a return", "a\n", "a\nf\n", "a\nreturn 1;\nf\n"),
             ("after a header", "a\n", "a\nf()\n", "a\nif (x)\nf()\n"),
+            (
+                "after an `} else`",
+                "a\nq();\n",
+                "a\nf();\n",
+                "a\nif (a) {\n  b();\n} else\nf();\n",
+            ),
+            (
+                "after an `} else if`",
+                "a\nq();\n",
+                "a\nf();\n",
+                "a\nif (a) {\n  b();\n} else if (x)\nf();\n",
+            ),
+            (
+                "ends in an `} else`",
+                "a\nq();\n",
+                "a\nif (a) {\n  b();\n} else\nq();\n",
+                "a\nif (a) {\n  b();\n} else\nf();\nq();\n",
+            ),
+            (
+                "after a header of several lines",
+                "a\nq();\n",
+                "a\nf();\n",
+                "a\nif (\n  x\n)\nf();\n",
+            ),
+            (
+                "a long decorator",
+                "a\ndef f\n",
+                "a\n@c(\n  n=3,\n)\ndef f\n",
+                "a\n@c(\n  n=3,\n)\ndef g\ndef f\n",
+            ),
+            (
+                "a long decorator, blank line",
+                "a\ndef f\n",
+                "a\n@c(\n  n=3,\n)\n\ndef f\n",
+                "a\n@c(\n  n=3,\n)\n\ndef g\ndef f\n",
+            ),
+            (
+                "a long decorator, not indented",
+                "a\ndef f\n",
+                "a\n@c([\nn,\n])\ndef f\n",
+                "a\n@c([\nn,\n])\ndef g\ndef f\n",
+            ),
+            (
+                "a long decorator, brackets in strings",
+                "a\ndef f\n",
+                "a\n@c(\n  \":)\",\n  \":(\",\n)\ndef f\n",
+                "a\n@c(\n  \":)\",\n  \":(\",\n)\ndef g\ndef f\n",
+            ),
+            (
+                "a decorator with its brackets below",
+                "a\nf\n",
+                "a\n@C\n(n = 3)\nf\n",
+                "a\n@C\n(n = 3)\ng\nf\n",
+            ),
+            (
+                "a long attribute",
+                "a\nfn f\n",
+                "a\n#[c(\n  n,\n)]\nfn f\n",
+                "a\n#[c(\n  n,\n)]\nfn g\nfn f\n",
+            ),
+            (
+                "after a long decorator",
+                "a\n",
+                "a\nf\n",
+                "a\n@c(\n  n=3,\n)\nf\n",
+            ),
+            (
+                "under a decorator of base",
+                "@c\nf\n",
+                "@c\nx\n",
+                "@c\ng\nx\n",
+            ),
+            (
+                "under a long decorator of base",
+                "@c(\n  n=3,\n)\nf\n",
+                "@c(\n  n=3,\n)\nx\n",
+                "@c(\n  n=3,\n)\ng\nx\n",
+            ),
+            (
+                "under a header of base",
+                "if (a)\nf\n",
+                "if (a)\nx\n",
+                "if (a)\ng\nx\n",
+            ),
+            (
+                "a call in another chain",
+                "a\n.b()\n",
+                "a\n.c()\n",
+                "a\n.b2()\nd\n.c()\n",
+            ),
             ("half an expression", "a\n", "a\nf\n", "a\nx =\nf\n"),
             (
                 "another `if`",
