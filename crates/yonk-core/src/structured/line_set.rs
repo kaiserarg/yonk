@@ -41,9 +41,9 @@
 //! the result is the second side's file with the new packages put in, by the
 //! section's order if it is sorted, else after the line they followed. It
 //! stays git's conflict when a comment, blank line or option changed, a kept
-//! package moved to another section, a changed line is a bare URL or file
-//! name, or a new package would come to stand right under a comment it was
-//! not added under.
+//! package moved to another section, a changed line is a bare URL, path or
+//! file name, or a new package would come to stand right under a comment it
+//! was not added under.
 //!
 //! Any other `*.txt` file may be a sorted list with no repeats (skipped
 //! tests, known failures), one entry a line. It has no [`Flavor`], since only
@@ -670,14 +670,29 @@ fn add_beside_removals(base: &str, adder: &str, remover: &str) -> Option<String>
     (kept && all_new && check.places.len() == r.places.len() + added).then_some(text)
 }
 
-/// Whether a requirement line is a URL or a file without a package name, so
-/// that [`requirement`]'s name for it is not one.
+/// Whether a requirement line is a URL, a path or a file without a package
+/// name (`name @ url` has one), so that [`requirement`]'s name for it is not
+/// one.
 fn is_bare_file(line: &str) -> bool {
-    let name = requirement(line).map_or_else(String::new, |(name, _)| name);
-    (line.contains("://") && !line.contains(" @ "))
-        || ["whl", "zip", "gz", "tar", "bz2", "xz"]
-            .iter()
-            .any(|end| name.ends_with(end))
+    let Some((name, spec)) = requirement(line) else {
+        return false;
+    };
+    let archives = ["whl", "zip", "gz", "tar", "bz2", "xz", "tbz", "tlz", "lzma"];
+    if archives.iter().any(|end| name.ends_with(end)) {
+        return true;
+    }
+    let after_extras = match spec.strip_prefix('[') {
+        Some(extras) => match extras.split_once(']') {
+            Some((_, rest)) => rest,
+            None => return true,
+        },
+        None => &spec,
+    };
+    match after_extras.strip_prefix('@') {
+        // `git@host:some/path` is no `name @ url`.
+        Some(url) => !url.contains("://"),
+        None => spec.contains(['/', '\\']),
+    }
 }
 
 /// One side's insertions relative to the base.

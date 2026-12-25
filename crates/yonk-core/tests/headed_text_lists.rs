@@ -257,6 +257,44 @@ fn added_blocks_that_may_nest_conflict() {
     assert_conflict("heading level", LIST, [BASE, &ours, &plus(NEW_B)]);
 }
 
+/// A side's new block, or a base block, must not change parents through what
+/// the other side did.
+#[test]
+fn an_added_block_keeps_its_parent() {
+    const WINDOWS: &str = "# Windows\nw1\n\n";
+    const DISK: &str = "## disk\nd1\n";
+    let base = &format!("# Linux\nl1\n\n{WINDOWS}## network\nn1\n\n{DISK}");
+    let gpu = |text: &str| format!("{text}\n## gpu\ng1\n");
+    let audio = &format!("{base}\n## audio\na1\n");
+
+    let ours = gpu(&replaced(base, WINDOWS, ""));
+    assert_conflict("parent removed", LIST, [base, &ours, audio]);
+    let ours = gpu(&replaced(base, "# Windows", "# macOS"));
+    assert_conflict("parent renamed", LIST, [base, &ours, audio]);
+    let ours = gpu(&replaced(base, DISK, &format!("# BSD\nb1\n\n{DISK}")));
+    assert_conflict("parent added", LIST, [base, &ours, audio]);
+    let ours = replaced(base, WINDOWS, "");
+    let theirs = replaced(base, WINDOWS, &format!("# BSD\nb1\n\n{WINDOWS}"));
+    assert_conflict("base blocks adopted", LIST, [base, &ours, &theirs]);
+
+    assert_clean(
+        "both append",
+        LIST,
+        [base, &gpu(base), audio],
+        &format!("{base}\n## gpu\ng1\n\n## audio\na1\n"),
+        &format!("{base}\n## audio\na1\n\n## gpu\ng1\n"),
+    );
+}
+
+/// Each side removed another copy; the merge would keep none.
+#[test]
+fn an_entry_removed_from_two_blocks_conflicts() {
+    let base = "## A\nsame/x\na/one\n\n## B\nb/one\nsame/x\n";
+    let ours = replaced(base, "## A\nsame/x\n", "## A\n") + NEW_A;
+    let theirs = replaced(base, "b/one\nsame/x\n", "b/one\n") + NEW_B;
+    assert_conflict("two copies", LIST, [base, &ours, &theirs]);
+}
+
 /// Refusal 10.
 #[test]
 fn an_added_block_without_a_heading_conflicts() {
@@ -348,6 +386,10 @@ fn a_removal_beside_an_addition_merges() {
     let want = pip("crucible<9\n", "dynamo<5\n");
     assert_clean("sorted", PIP, [PACKAGES, &ours, &theirs], &want, &want);
 
+    let theirs = pip("crucible<9\n", "crucible<9\ndynamo @ https://example.com/dynamo.whl\n");
+    let want = pip("crucible<9\n", "dynamo @ https://example.com/dynamo.whl\n");
+    assert_clean("a named URL", PIP, [PACKAGES, &ours, &theirs], &want, &want);
+
     // Unsorted: after the nearest line above it that is still there.
     let base = "tongs\nanvil<2\ncrucible<9\nbellows\n";
     let ours = replaced(base, "crucible<9\n", "");
@@ -377,6 +419,17 @@ fn doubtful_requirements_conflict() {
         ("both only remove", gone.clone(), pip("forge<3; platform_system != 'Windows'\n", "")),
         ("a bare URL", gone.clone(), add("git+https://example.com/dynamo\n")),
         ("a file name", gone.clone(), add("dynamo-1.0-py3-none-any.whl\n")),
+        ("a path", gone.clone(), add("vendor/dynamo\n")),
+        ("a Windows path", gone.clone(), add("vendor\\dynamo\n")),
+        ("a path after extras", gone.clone(), add("dynamo[x]/sub\n")),
+        ("extras left open", gone.clone(), add("dynamo[x\n")),
+        ("an archive", gone.clone(), add("dynamo-1.0.tbz\n")),
+        ("a host and path", gone.clone(), add("git@example.com:some/dynamo\n")),
+        (
+            "a bare URL with an @ in its comment",
+            gone.clone(),
+            add("git+https://example.com/dynamo  # pinned @ v1\n"),
+        ),
         ("an option", gone.clone(), add("-r more.txt\n")),
         ("a comment", gone.clone(), add("# for sparks\ndynamo\n")),
         ("a package listed twice", gone.clone(), add("Anvil\n")),
@@ -384,6 +437,22 @@ fn doubtful_requirements_conflict() {
     for (what, ours, theirs) in cases {
         assert_conflict(what, PIP, [PACKAGES, ours, theirs]);
     }
+
+    // The path may be the very package the other side removed.
+    assert_conflict(
+        "a path to the removed package",
+        PIP,
+        ["flask\nanvil\nzinc\n", "anvil\nzinc\n", "flask\nvendor/flask\nanvil\nzinc\n"],
+    );
+    assert_conflict(
+        "a removed path",
+        PIP,
+        [
+            "anvil\nvendor/flask\nzinc\n",
+            "anvil\nzinc\n",
+            "anvil\nvendor/flask\nflask\nzinc\n",
+        ],
+    );
 
     // The comment is about the removed package, not the new one.
     let base = "anvil\n# melts at 900\ncrucible\nbellows\n";
@@ -526,6 +595,7 @@ fn odd_input_does_not_panic() {
     let texts = [
         "", "\n", "#", "#\n", "é\n", "# é\né\n", "#\n\n#\n", BASE, PACKAGES, "a\n\n# b\nc\n\n## d\ne\n",
         "# b\nc\n\n## d\n", "# b\nc\n\n# d\ne\n", "# d\ne\n\n# b\nc\n", "é==1\né\n", "a\\\n",
+        "a[\n", "a[x]@\n", "a/b\n", "### a\nb\n\n# c\n\n## d\ne\n",
     ];
     for b in texts {
         for o in texts {

@@ -24,9 +24,14 @@
 //!   different entries or at different places;
 //! - an entry or comment line one side added that the other side added or
 //!   removed elsewhere, entries compared by [`text_list_key`];
+//! - an entry base lists under two headings when each side removed another
+//!   copy: the merge would drop it completely;
 //! - an added block that may have lost its place or its parent: the other side
 //!   removed the block just before it or any block that is only a heading, or
 //!   added blocks there that are only a heading or of another heading level;
+//! - any block that would come to stand under other parent headings (by the
+//!   number of `#`) than its author gave it, because the other side added,
+//!   removed or renamed a parent;
 //! - a block both sides removed when either also added one: they may have
 //!   renamed it in two ways.
 
@@ -179,6 +184,8 @@ fn blocks_merge(base: &str, ours: &str, theirs: &str) -> Option<String> {
         });
     }
 
+    parents_kept([base, ours, theirs], &merged)?;
+
     let mut out = String::new();
     for (i, block) in merged.iter().enumerate() {
         let blank = if i == 0 { 0 } else { block.blank.max(1) };
@@ -194,6 +201,62 @@ fn blocks_merge(base: &str, ours: &str, theirs: &str) -> Option<String> {
         .map(|b| &b.lines)
         .eq(merged.iter().map(|b| &b.lines))
         .then_some(out)
+}
+
+type Heading<'b, 'a> = &'b [&'a str];
+
+/// The headings each block stands under, outermost first, by its own heading.
+/// A block that is only a heading also holds the blocks of its own level that
+/// have entries.
+fn parents<'b, 'a: 'b>(
+    blocks: impl IntoIterator<Item = &'b Block<'a>>,
+) -> HashMap<Heading<'b, 'a>, Vec<Heading<'b, 'a>>> {
+    let mut chains = HashMap::new();
+    let mut above: Vec<&Block> = Vec::new();
+    for block in blocks {
+        let level = block.level();
+        while above.last().is_some_and(|top| {
+            top.level() > level
+                || (top.level() == level && (!top.heading_only() || block.heading_only()))
+        }) {
+            above.pop();
+        }
+        chains.insert(block.heading(), above.iter().map(|b| b.heading()).collect());
+        if block.heading > 0 {
+            above.push(block);
+        }
+    }
+    chains
+}
+
+/// `None` unless every merged block stands under the headings its author put
+/// it under: for a base block the three-way choice, for an added one those of
+/// every side that has it.
+fn parents_kept(versions: [&[Block]; 3], merged: &[&Block]) -> Option<()> {
+    let [base, ours, theirs] = versions.map(parents);
+    let result = parents(merged.iter().copied());
+    for block in merged {
+        let heading = block.heading();
+        let (o, t) = (ours.get(heading), theirs.get(heading));
+        let want = match base.get(heading) {
+            Some(b) => {
+                let (o, t) = (o?, t?);
+                if o == t || t == b {
+                    o
+                } else if o == b {
+                    t
+                } else {
+                    return None;
+                }
+            }
+            None if o.is_some() && t.is_some() && o != t => return None,
+            None => o.or(t)?,
+        };
+        if result.get(heading)? != want {
+            return None;
+        }
+    }
+    Some(())
 }
 
 /// Whether a block a side added may be a rename, or may not belong where the
@@ -277,7 +340,8 @@ fn added_unclear(base: &[Block], sides: &[Side; 2]) -> bool {
 
 /// Whether a line only one side added, under its heading, is about the same
 /// thing as one the other side added or removed anywhere. A line moved to
-/// another heading counts as removed and added.
+/// another heading counts as removed and added. Also whether each side alone
+/// removed an entry about the same thing: base had it twice, and none is left.
 fn lines_clash(versions: [&[Block]; 3]) -> bool {
     let [base, ours, theirs] = versions.map(|blocks| {
         blocks
@@ -294,7 +358,15 @@ fn lines_clash(versions: [&[Block]; 3]) -> bool {
         this.difference(&base)
             .any(|p| !other.contains(p) && changed.contains(&line_key(p.1)))
     };
-    clash(&ours, &theirs) || clash(&theirs, &ours)
+    let removed_alone = |this: &HashSet<_>, other: &HashSet<_>| -> HashSet<String> {
+        base.difference(this)
+            .filter(|p| other.contains(*p) && !p.1.starts_with('#'))
+            .map(|(_, l)| line_key(l))
+            .collect()
+    };
+    clash(&ours, &theirs)
+        || clash(&theirs, &ours)
+        || !removed_alone(&ours, &theirs).is_disjoint(&removed_alone(&theirs, &ours))
 }
 
 /// What a line is about: an entry's [`text_list_key`], or a comment's text
