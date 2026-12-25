@@ -73,6 +73,11 @@
 //! higher). A downgrade, `workspace:*`, a git URL, a non-string value, or a
 //! removing side that moved the key to another dependency section keeps the
 //! conflict. [`clashes`] reports such a key as settled, as it does a bump.
+//!
+//! A string under the top-level `scripts` that both sides changed merges word
+//! by word when they changed different words, and commands both sides added at
+//! one place of an `&&` chain are all kept, ours first. Anything the rule is
+//! not sure of stays a conflict: see `resolve_scripts` and `merge_script`.
 
 use super::bump::{self, Scheme, Side};
 use super::Structured;
@@ -91,9 +96,10 @@ enum Kind<'a> {
     Array(Vec<Value<'a>>),
     /// Members in source order; each key as written, quotes included.
     Object(Vec<(&'a str, Value<'a>)>),
-    /// An array changed on both sides and merged as lines, or the
-    /// placeholder of one that can't be, printed as is. Only in merge output
-    /// (see `merge_array_lines` and `refuse_array`).
+    /// Text printed as is: an array changed on both sides and merged as
+    /// lines, the placeholder of one that can't be (see `merge_array_lines`
+    /// and `refuse_array`), or a script merged by words (`resolve_scripts`).
+    /// Never in a parsed document.
     Merged(String),
 }
 
@@ -163,6 +169,7 @@ pub fn merge_with(
         return Structured::Unsupported;
     };
     resolve_bumps(&b.root, &mut o.root, &mut t.root);
+    resolve_scripts(&b, &mut o, &mut t);
     let lines = ArrayLines::package_json(o.indent, diff_algorithm);
     merge_docs(&b, &o, &t, ours.len() + theirs.len() / 8, Some(lines))
 }
@@ -253,8 +260,9 @@ fn merge_loose(base: &str, ours: &str, theirs: &str) -> Structured {
 /// stops at the first. Each key is a dotted path as in
 /// [`Structured::clash_key`] (`version`, `dependencies.typescript`,
 /// `(root)`), in ours' order, then keys only theirs has. `settled` is true
-/// when the bump rule (`resolve_bumps`) takes the higher version there, so
-/// [`merge`] does not conflict on it. An array [`merge`] merges as lines is
+/// when the bump rule (`resolve_bumps`) takes the higher version there or the
+/// two edits of a script merge (`resolve_scripts`), so [`merge`] does not
+/// conflict on it. An array [`merge`] merges as lines is
 /// not listed; this is what [`merge`] sees with the default line diff
 /// (Myers), not [`merge_with`] another one. `None` when [`merge`] would
 /// return [`Structured::Unsupported`] (a layout it does not handle).
@@ -272,6 +280,7 @@ pub fn clashes(base: &str, ours: &str, theirs: &str) -> Option<Vec<Clash>> {
     );
     let (mut o, mut t) = (o, t);
     resolve_bumps(&b.root, &mut o.root, &mut t.root);
+    resolve_scripts(&b, &mut o, &mut t);
     let mut left = Vec::new();
     collect_clashes(
         Some(&b.root),
@@ -296,7 +305,8 @@ pub fn clashes(base: &str, ours: &str, theirs: &str) -> Option<Vec<Clash>> {
 pub struct Clash {
     /// The dotted key path.
     pub key: String,
-    /// Whether the bump rule settles it (both sides bumped a version).
+    /// Whether a rule settles it: both sides bumped a version, or changed
+    /// different words of one script.
     pub settled: bool,
 }
 
@@ -543,6 +553,402 @@ fn unquote(s: &str) -> Option<&str> {
         .filter(|s| !s.contains('\\'))
 }
 
+/// Merge every top-level `scripts` string both sides changed whose edits
+/// [`merge_script`] can combine: ours gets the merged text and theirs goes back
+/// to base's, so the key-wise merge sees a one-sided change. Every other script
+/// is left for [`merge_value`] to conflict on.
+fn resolve_scripts<'a>(b: &Doc<'a>, o: &mut Doc<'a>, t: &mut Doc<'a>) {
+    const SCRIPTS: &str = "\"scripts\"";
+    if b.has_dups || o.has_dups || t.has_dups {
+        return;
+    }
+    let (Some(bm), Some(om), Some(tm)) = (
+        members_at(&b.root, SCRIPTS),
+        members_at(&o.root, SCRIPTS),
+        members_at(&t.root, SCRIPTS),
+    ) else {
+        return;
+    };
+    let find = |m: &Members<'a>, key: &str| {
+        m.iter()
+            .find(|(k, _)| *k == key)
+            .and_then(|(_, v)| match v.kind {
+                Kind::Scalar(s) => Some(s),
+                _ => None,
+            })
+    };
+    let mut settled: Vec<(&'a str, &'a str, String)> = Vec::new();
+    for (key, ov) in om {
+        let Kind::Scalar(ov) = ov.kind else { continue };
+        let Some(tv) = find(tm, key).filter(|tv| *tv != ov) else {
+            continue;
+        };
+        let Some(bv) = find(bm, key).filter(|bv| *bv != ov && *bv != tv) else {
+            continue;
+        };
+        let (Some(bu), Some(ou), Some(tu)) = (unquote(bv), unquote(ov), unquote(tv)) else {
+            continue;
+        };
+        if let Some(text) = merge_script(bu, ou, tu) {
+            settled.push((key, bv, format!("\"{text}\"")));
+        }
+    }
+    for (key, base, text) in settled {
+        let path = [SCRIPTS, key];
+        if let (Some(ours), Some(theirs)) = (
+            value_slot(&mut o.root, &path),
+            scalar_slot(&mut t.root, &path),
+        ) {
+            *ours = Kind::Merged(text);
+            *theirs = base;
+        }
+    }
+}
+
+/// What joins the commands of a script [`merge_script`] reads.
+const AND: &str = "&&";
+
+/// A script as its words, and the range of words of each command between `&&`.
+struct Script<'a> {
+    words: Vec<&'a str>,
+    commands: Vec<std::ops::Range<usize>>,
+}
+
+impl<'a> Script<'a> {
+    /// `None` for an empty script or command, two spaces in a row, or a
+    /// character the shell could read as more than a part of a word (quotes,
+    /// `|`, `;`, `$`, parentheses, a lone `&`, redirections).
+    fn read(text: &'a str) -> Option<Self> {
+        let plain = |w: &str| {
+            !w.is_empty()
+                && w.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"_-./:@=,+*".contains(&c))
+        };
+        let words: Vec<&str> = text.split(' ').collect();
+        if !words.iter().all(|w| *w == AND || plain(w)) {
+            return None;
+        }
+        let mut commands = Vec::new();
+        let mut start = 0;
+        for command in words.split(|w| *w == AND) {
+            if command.is_empty() {
+                return None;
+            }
+            commands.push(start..start + command.len());
+            start += command.len() + 1;
+        }
+        Some(Script { words, commands })
+    }
+
+    fn command(&self, n: usize) -> &[&'a str] {
+        &self.words[self.commands[n].clone()]
+    }
+
+    fn all(&self) -> Vec<&[&'a str]> {
+        (0..self.commands.len()).map(|n| self.command(n)).collect()
+    }
+}
+
+/// One change a side made to base's words.
+struct ScriptEdit<'a> {
+    /// The words of base it replaces; empty for an insertion.
+    at: std::ops::Range<usize>,
+    /// The positions in base it reaches. The other side's edit may not meet
+    /// them.
+    span: (usize, usize),
+    new: Vec<&'a str>,
+    /// The command it changes words of, in base and in the side. `None` when
+    /// it adds or removes whole commands.
+    within: Option<(usize, usize)>,
+}
+
+/// The three-way merge of a script both sides changed, words split at spaces.
+/// `None`, a conflict, unless the edits are clearly independent:
+///
+/// - the sides changed different words, with an unchanged word between them.
+///   At one same place, only whole `&&` commands or file paths of a list are
+///   both kept, ours first;
+/// - neither changed an option in front of words the other changed, which may
+///   be the option's values;
+/// - no command either side touched changes the shell the others run in (`cd`);
+/// - a command both sides edited still runs the same program, and holds no
+///   word or option twice in the result.
+fn merge_script(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    let (b, o, t) = (
+        Script::read(base)?,
+        Script::read(ours)?,
+        Script::read(theirs)?,
+    );
+    let (oe, te) = (script_edits(&b, &o)?, script_edits(&b, &t)?);
+    let same = |x: &ScriptEdit<'_>, y: &ScriptEdit<'_>| x.at == y.at && x.new == y.new;
+    let own = |x: &[ScriptEdit<'_>], y: &[ScriptEdit<'_>]| -> Vec<usize> {
+        (0..x.len())
+            .filter(|&i| !y.iter().any(|e| same(&x[i], e)))
+            .collect()
+    };
+    let (only_o, only_t) = (own(&oe, &te), own(&te, &oe));
+    if only_o.iter().any(|&i| sets_shell_state(&b, &o, &oe[i]))
+        || only_t.iter().any(|&i| sets_shell_state(&b, &t, &te[i]))
+    {
+        return None;
+    }
+    let mut both_edited = false;
+    for x in only_o.iter().map(|&i| &oe[i]) {
+        for y in only_t.iter().map(|&i| &te[i]) {
+            let touch = x.span.0 <= y.span.1 && y.span.0 <= x.span.1;
+            if touch && !both_kept(&b, x, y) {
+                return None;
+            }
+            let (Some((bc, oc)), Some((tb, tc))) = (x.within, y.within) else {
+                continue;
+            };
+            if bc != tb {
+                continue;
+            }
+            both_edited = true;
+            if reaches_values(&b, bc, x, y) || reaches_values(&b, bc, y, x) {
+                return None;
+            }
+            let program = program_of(b.command(bc))?;
+            if program_of(o.command(oc)) != Some(program)
+                || program_of(t.command(tc)) != Some(program)
+                || (RUNNERS.contains(&program) && !(x.at.is_empty() && y.at.is_empty()))
+            {
+                return None;
+            }
+        }
+    }
+
+    // Ours first where both insert: the sort is stable.
+    let mut edits: Vec<&ScriptEdit<'_>> = oe.iter().collect();
+    edits.extend(only_t.iter().map(|&i| &te[i]));
+    let merged = apply_edits(&b, edits)?.join(" ");
+    let m = Script::read(&merged)?;
+    let commands = m.all();
+    let distinct = commands.iter().collect::<HashSet<_>>().len() == commands.len();
+    let sound = distinct && (!both_edited || commands.iter().all(|c| words_once(c)));
+    sound.then_some(merged)
+}
+
+/// What turns base into `side`, in order. `None` when that is ambiguous: a
+/// command or word repeated or moved, or a run of commands replaced by another
+/// number of them.
+fn script_edits<'a>(b: &Script<'a>, side: &Script<'a>) -> Option<Vec<ScriptEdit<'a>>> {
+    let mut edits = Vec::new();
+    for (bg, sg) in align(&b.all(), &side.all())? {
+        // Where base's command before the gap ends and the one after starts.
+        let before = bg.start.checked_sub(1).map(|n| b.commands[n].end);
+        let after = b.commands.get(bg.end).map(|c| c.start);
+        let span = (before.unwrap_or(0), after.unwrap_or(b.words.len()));
+        if bg.is_empty() {
+            let added = &side.words[side.commands[sg.start].start..side.commands[sg.end - 1].end];
+            let (at, new) = match before {
+                Some(end) => (end, [&[AND], added].concat()),
+                None => (0, [added, &[AND]].concat()),
+            };
+            edits.push(ScriptEdit {
+                at: at..at,
+                span,
+                new,
+                within: None,
+            });
+        } else if sg.is_empty() {
+            // One `&&` goes with the commands.
+            let at = match (before, after) {
+                (_, Some(next)) => b.commands[bg.start].start..next,
+                (Some(end), None) => end..b.words.len(),
+                (None, None) => return None,
+            };
+            edits.push(ScriptEdit {
+                at,
+                span,
+                new: Vec::new(),
+                within: None,
+            });
+        } else if bg.len() == sg.len() {
+            for (bc, sc) in bg.zip(sg) {
+                let start = b.commands[bc].start;
+                for (bw, sw) in align(b.command(bc), side.command(sc))? {
+                    let at = start + bw.start..start + bw.end;
+                    edits.push(ScriptEdit {
+                        span: (at.start, at.end),
+                        at,
+                        new: side.command(sc)[sw].to_vec(),
+                        within: Some((bc, sc)),
+                    });
+                }
+            }
+        } else {
+            return None;
+        }
+    }
+    (apply_edits(b, edits.iter().collect())? == side.words).then_some(edits)
+}
+
+/// The gaps between the items `base` and `side` share, as a range of each.
+/// `None` when an item repeats in either or the shared ones changed order.
+#[allow(clippy::type_complexity)]
+fn align<T: Eq + std::hash::Hash>(
+    base: &[T],
+    side: &[T],
+) -> Option<Vec<(std::ops::Range<usize>, std::ops::Range<usize>)>> {
+    let index: HashMap<&T, usize> = side.iter().enumerate().map(|(i, x)| (x, i)).collect();
+    if index.len() != side.len() || base.iter().collect::<HashSet<_>>().len() != base.len() {
+        return None;
+    }
+    let shared = base
+        .iter()
+        .enumerate()
+        .filter_map(|(i, x)| Some((i, *index.get(x)?)));
+    let mut gaps = Vec::new();
+    let (mut bi, mut si) = (0, 0);
+    for (i, j) in shared.chain([(base.len(), side.len())]) {
+        if j < si {
+            return None;
+        }
+        if i > bi || j > si {
+            gaps.push((bi..i, si..j));
+        }
+        (bi, si) = (i + 1, j + 1);
+    }
+    Some(gaps)
+}
+
+/// Base's words with `edits` made; `None` when two of them overlap.
+fn apply_edits<'a>(b: &Script<'a>, mut edits: Vec<&ScriptEdit<'a>>) -> Option<Vec<&'a str>> {
+    edits.sort_by_key(|e| (e.at.start, e.at.end));
+    let mut words = Vec::with_capacity(b.words.len() + 8);
+    let mut done = 0;
+    for e in edits {
+        words.extend_from_slice(b.words.get(done..e.at.start)?);
+        words.extend_from_slice(&e.new);
+        done = e.at.end;
+    }
+    words.extend_from_slice(b.words.get(done..)?);
+    Some(words)
+}
+
+/// Whether two edits that meet are insertions at one place that can both stay:
+/// whole commands, none of them the start of another, or file paths.
+fn both_kept(b: &Script<'_>, x: &ScriptEdit<'_>, y: &ScriptEdit<'_>) -> bool {
+    if x.at != y.at || !x.at.is_empty() {
+        return false;
+    }
+    match (x.within, y.within) {
+        (None, None) => {
+            fn commands<'e, 'a>(e: &'e ScriptEdit<'a>) -> impl Iterator<Item = &'e [&'a str]> {
+                e.new.split(|w| *w == AND).filter(|c| !c.is_empty())
+            }
+            commands(x)
+                .all(|c| commands(y).all(|other| !c.starts_with(other) && !other.starts_with(c)))
+        }
+        (Some((command, _)), Some(_)) => {
+            let mut new = x.new.iter().chain(&y.new).map(|w| path_extension(w));
+            let Some(Some(ext)) = new.next() else {
+                return false;
+            };
+            let listed = b
+                .command(command)
+                .iter()
+                .filter(|w| path_extension(w) == Some(ext));
+            // After an option, the first path could be its value.
+            let after_option = x.at.start > 0 && b.words[x.at.start - 1].starts_with('-');
+            new.all(|e| e == Some(ext)) && listed.count() >= 2 && !after_option
+        }
+        _ => false,
+    }
+}
+
+/// The extension of a word that can only be a file's path.
+fn path_extension(word: &str) -> Option<&str> {
+    if word.starts_with(['-', '@']) || word.contains(['=', ':']) {
+        return None;
+    }
+    let (stem, ext) = word.rsplit('/').next()?.rsplit_once('.')?;
+    let letters = ext.bytes().any(|c| c.is_ascii_alphabetic());
+    (!stem.is_empty() && letters && ext.bytes().all(|c| c.is_ascii_alphanumeric())).then_some(ext)
+}
+
+/// Whether `y` changes words that may be values of an option `x` adds, changes
+/// or removes: those from `x` up to the next option of base's command, or up to
+/// its end after a `--`.
+fn reaches_values(b: &Script<'_>, command: usize, x: &ScriptEdit<'_>, y: &ScriptEdit<'_>) -> bool {
+    let touched = || b.words[x.at.clone()].iter().chain(&x.new);
+    if y.at.start < x.at.end || !touched().any(|w| w.starts_with('-') && !w.contains('=')) {
+        return false;
+    }
+    let end = b.commands[command].end;
+    let next = (x.at.end..end).find(|&i| b.words[i].starts_with('-'));
+    touched().any(|w| *w == "--") || y.at.start <= next.unwrap_or(end)
+}
+
+/// Programs whose first arguments pick what really runs, so two edits merge
+/// only when both just add words.
+const RUNNERS: [&str; 15] = [
+    "npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "node", "deno", "tsx", "ts-node", "sh",
+    "bash", "python", "python3",
+];
+
+/// Whether `word` is a shell assignment, `NAME=value`.
+fn is_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+    })
+}
+
+/// The program a command runs: its first word after any variables it sets.
+fn program_of<'a>(command: &[&'a str]) -> Option<&'a str> {
+    let sets_env = |w: &str| is_assignment(w) || matches!(w, "cross-env" | "env");
+    command.iter().copied().find(|w| !sets_env(w))
+}
+
+/// Whether a command that `e` adds, removes or edits changes the shell for the
+/// commands after it, which the other side may have written for the old one.
+fn sets_shell_state(b: &Script<'_>, side: &Script<'_>, e: &ScriptEdit<'_>) -> bool {
+    const STATE: [&str; 15] = [
+        "cd", "pushd", "popd", "export", "set", "unset", "source", ".", "exec", "exit", "alias",
+        "eval", "trap", "umask", "return",
+    ];
+    let sets = |c: &[&str]| program_of(c).map_or(true, |p| STATE.contains(&p));
+    match e.within {
+        Some((bc, sc)) => sets(b.command(bc)) || sets(side.command(sc)),
+        None => [&b.words[e.at.clone()], &e.new]
+            .iter()
+            .flat_map(|words| words.split(|w| *w == AND))
+            .any(|c| !c.is_empty() && sets(c)),
+    }
+}
+
+/// Whether a command holds no word twice. Options and variables count by name
+/// (`--x=1` and `--no-x` are both `--x`), and a short option may not stand
+/// beside a long one it could abbreviate.
+fn words_once(command: &[&str]) -> bool {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut names = command.iter().map(|w| {
+        let name = match w.split_once('=') {
+            Some((name, _)) if w.starts_with('-') || is_assignment(w) => name,
+            _ => w.strip_prefix("./").unwrap_or(w),
+        };
+        match name.strip_prefix("--no-") {
+            Some(positive) => format!("--{positive}"),
+            None => name.to_owned(),
+        }
+    });
+    if !names.all(|name| seen.insert(name)) {
+        return false;
+    }
+    let first = |name: &str, dashes: &str| {
+        let c = name.strip_prefix(dashes)?.chars().next()?;
+        (c != '-').then_some(c.to_ascii_lowercase())
+    };
+    let long: HashSet<char> = seen.iter().filter_map(|n| first(n, "--")).collect();
+    !seen
+        .iter()
+        .filter_map(|n| first(n, "-"))
+        .any(|c| long.contains(&c))
+}
+
 /// Merge three versions of an npm lockfile (`package-lock.json`,
 /// `npm-shrinkwrap.json`): the key-wise merge, except for the project's own
 /// version. `package.json`'s dependency bump rule does not apply here.
@@ -628,6 +1034,7 @@ pub(super) fn merge_marking_arrays(
     }
     let (b, mut o, mut t) = parse_all(base, ours, theirs)?;
     resolve_bumps(&b.root, &mut o.root, &mut t.root);
+    resolve_scripts(&b, &mut o, &mut t);
     let refused = RefCell::new(Vec::new());
     let lines = ArrayLines {
         refused: Some(&refused),
@@ -751,6 +1158,15 @@ fn scalar_at<'a>(v: &Value<'a>, path: &[&str]) -> Option<&'a str> {
 }
 
 fn scalar_slot<'v, 'a>(v: &'v mut Value<'a>, path: &[&str]) -> Option<&'v mut &'a str> {
+    match value_slot(v, path)? {
+        Kind::Scalar(s) => Some(s),
+        _ => None,
+    }
+}
+
+/// The value at `path`, if every object on the way is laid out over several
+/// lines.
+fn value_slot<'v, 'a>(v: &'v mut Value<'a>, path: &[&str]) -> Option<&'v mut Kind<'a>> {
     let mut cur = v;
     for key in path {
         if cur.inline.is_some() {
@@ -761,10 +1177,7 @@ fn scalar_slot<'v, 'a>(v: &'v mut Value<'a>, path: &[&str]) -> Option<&'v mut &'
         };
         cur = &mut members.iter_mut().find(|(k, _)| k == key)?.1;
     }
-    match &mut cur.kind {
-        Kind::Scalar(s) => Some(s),
-        _ => None,
-    }
+    Some(&mut cur.kind)
 }
 
 /// Parse the three versions of a merge. `None` when one of them is outside
