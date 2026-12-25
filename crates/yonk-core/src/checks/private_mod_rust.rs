@@ -22,9 +22,10 @@
 //! (`println!("{}", crate::a::convert::f())`) counts like one in other code.
 //! It is left out when a file of the merge defines a macro of that name, when
 //! the user's file imports one, or when the arguments declare items.
-//! A macro that replaces a standard one through a glob import (`use other::*`)
-//! or `#[macro_use] extern crate other` is not noticed: its arguments are taken
-//! for plain values.
+//! A macro that replaces a standard one is not noticed when it comes from a
+//! glob import (`use other::*`), from `#[macro_use] extern crate other`, or from
+//! a `macro_rules!` in a file that is not part of the merge: its arguments are
+//! taken for plain values.
 //!
 //! # What is left out
 //!
