@@ -149,6 +149,29 @@ export function z() {{
 }
 
 #[test]
+fn typeof_in_an_expression_is_a_value_use() {
+    let text = |import: &str, result: &str| {
+        format!(
+            "{import}export function f(k: K) {{
+  return k;
+}}
+
+export function g(x: unknown) {{
+  return {result};
+}}
+"
+        )
+    };
+    let c = Case {
+        path: "u.ts",
+        base: text(VALUE, "x"),
+        typed: text(TYPE, "x"),
+        using: text(VALUE, "typeof K === typeof x"),
+    };
+    assert_reported(&c, "K", "`typeof K`");
+}
+
+#[test]
 fn every_form_of_import_is_read() {
     let rows = [
         (VALUE, "import { type K } from \"./k\";\n", "K"),
@@ -208,6 +231,9 @@ fn every_kind_of_value_use_is_reported() {
         ("b.ts", "const k = K;", "`k = K`"),
         ("b.ts", "const k = () => K;", "`() => K`"),
         ("b.ts", "@K\nclass C {}", "`@K`"),
+        ("b.ts", "f(typeof K === typeof mid);", "`typeof K`"),
+        ("b.ts", "f(typeof K);", "`typeof K`"),
+        ("b.tsx", "const t = typeof K;", "`typeof K`"),
         ("b.tsx", "const e = <K />;", "`<K />`"),
         ("b.tsx", "const e = <K>x</K>;", "`<K>`"),
         // Too long to quote, or on more than one line.
@@ -231,6 +257,9 @@ fn a_type_position_is_no_value_use() {
         "export let k = mid as K;",
         "export let k: typeof K;",
         "export let k: typeof K.x;",
+        "f<typeof K>(mid);",
+        "export let k = mid as typeof K;",
+        "export type T = typeof K extends string ? 1 : 2;",
         "export type T = { [K.x]: string };",
         "interface I extends K {}",
         "interface I extends K.Inner {}",
@@ -269,6 +298,11 @@ fn an_uncertain_name_or_file_is_left_alone() {
         "enum E { K }\nenum E { B = K | 1 }",
         "try {\n  f();\n} catch (K) {\n  new K();\n}",
         "export const g = (K: any) => new K();",
+        "function g(K: any) {\n  return typeof K === typeof mid;\n}",
+        "function g() {\n  const K = pick();\n  return typeof K;\n}",
+        "export const g = (K: any) => typeof K;",
+        "enum E { K = 1, B = f(typeof K) }",
+        "// @ts-ignore\nf(typeof K);",
         "declare class X extends K {}",
         "// @ts-ignore\nnew K();",
         "// @ts-expect-error\nnew K();",
@@ -326,6 +360,35 @@ fn a_break_the_merge_did_not_make_is_not_reported() {
     // Both sides make it type-only.
     assert_silent(&Case {
         using: both,
+        ..good
+    });
+}
+
+#[test]
+fn a_typeof_the_merge_did_not_break_is_not_reported() {
+    let good = adds("f(typeof K);");
+    // One side makes both changes, the other none, or an unrelated one.
+    for using in [good.base.clone(), format!("{}f();\n", good.base)] {
+        assert_silent(&Case {
+            typed: good.typed.replace("mid = 1;", "mid = 1; f(typeof K);"),
+            using,
+            ..good.clone()
+        });
+    }
+    // The base already has both.
+    let both = good.using.replace(VALUE, TYPE);
+    assert_silent(&Case {
+        base: both.clone(),
+        typed: both.replace("return 1", "return 2"),
+        using: format!("{both}f();\n"),
+        ..good.clone()
+    });
+    // The type-only side still has a `typeof K` of its own.
+    let used = |text: &str| text.replace("return 1;", "return typeof K;");
+    assert_silent(&Case {
+        base: used(&good.base),
+        typed: used(&good.typed),
+        using: format!("{}f(K);\n", used(&good.base)),
         ..good
     });
 }

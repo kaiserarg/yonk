@@ -8,8 +8,9 @@
 //! know, such as a parameter or a local that may shadow the import, makes the
 //! name unknown, and an unknown name gives no finding.
 //!
-//! Known limits: `typeof K` and other unary expressions, `await K`, a computed
-//! key `[K.x]`, and a use in an enum's body are not reported.
+//! Known limits: unary expressions other than `typeof K` (such as `!K`),
+//! `await K`, a computed key `[K.x]`, and a use in an enum's body are not
+//! reported.
 
 use super::{mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED};
 use crate::Language;
@@ -280,8 +281,9 @@ fn classify<'t>(node: Node<'t>, name: &str) -> Use<'t> {
         | "type_query"
         | "type_predicate"
         | "asserts"
-        | "unary_expression"
         | "jsx_closing_element" => return Use::Harmless,
+        // `typeof K` in a type is a `type_query`, so this one is a value use.
+        "unary_expression" if !has(parent, "typeof") => return Use::Harmless,
         "new_expression" => is("constructor"),
         "call_expression" => is("function"),
         "member_expression" => is("object"),
@@ -295,6 +297,7 @@ fn classify<'t>(node: Node<'t>, name: &str) -> Use<'t> {
         "assignment_expression" => is("right"),
         "arrow_function" => is("body"),
         "ternary_expression"
+        | "unary_expression"
         | "arguments"
         | "array"
         | "return_statement"
