@@ -4,7 +4,7 @@
 //! merged files that use an old name no merged file defines, and in those that
 //! import a moved TypeScript or Python function by name from the file it left,
 //! or a Python module whose file was moved as a whole, and in those with a new
-//! read `module.name` of a Python function that left the module.
+//! read `module.name` of a TypeScript or Python function that left the module.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
@@ -436,12 +436,13 @@ impl Case {
         }
     }
 
-    /// (file, function) of the reads `module.name` in Python that the adding
-    /// side added to a file, of a function that moved out of a module that
-    /// stays and doesn't mention it.
+    /// (file, function) of the reads `module.name` that the adding side added
+    /// to a file, of a function that moved out of the module. In Python the
+    /// module stays and doesn't mention it; in TypeScript the file had no such
+    /// read before.
     fn stale_reads(&self, v: &Version) -> BTreeSet<(usize, &'static str)> {
         let mut out = BTreeSet::new();
-        if self.lang != Python || !self.qualified {
+        if self.lang == Go || !self.qualified {
             return out;
         }
         let (base, adding) = (self.base(), self.adding());
@@ -461,10 +462,13 @@ impl Case {
                         .map(|o| FORMS[self.lang as usize][o.form].matches("$F").count())
                         .sum()
                 };
+                let clear = match self.lang {
+                    Ts => reads(&base) == 0,
+                    _ => stays && !mentioned,
+                };
                 if matches!(self.ops[u.def], Op::Move(_))
                     && !has(u.home)
-                    && stays
-                    && !mentioned
+                    && clear
                     && reads(&adding) > reads(&base)
                 {
                     out.insert((c.file, u.name()));
