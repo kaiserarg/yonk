@@ -380,7 +380,7 @@ impl Case {
             let real = ours | theirs == MERGED
                 && self.uses.iter().any(|u| {
                     let (name, variant) = VARIANTS[u.variant];
-                    matches!(u.form, Match | IfLet | LetElse)
+                    matches!(u.form, Match | IfLet | LetElse | Matches)
                         && !self.fits(u, u.variant)
                         && f.symbol == format!("{name}::{variant}")
                         && f.path.as_deref() == Some(self.paths()[self.file_of(u)])
