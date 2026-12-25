@@ -390,7 +390,7 @@ fn queue_init_fills_in_the_toolchain_and_the_test_command() {
 
 /// The example in the comment of `action/queue/action.yml`.
 fn example() -> Yaml {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = test_support::manifest_dir().join("../..");
     let example: String = read(&root, "action/queue/action.yml")
         .lines()
         .skip_while(|l| *l != "#   on:")
