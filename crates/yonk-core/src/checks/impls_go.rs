@@ -15,7 +15,11 @@
 //! - an argument of a function of the same package, where the parameter is `I`;
 //! - a value in a map, slice or array literal whose element type is `I`;
 //! - a field of a struct literal, by name or by position, where a struct of the
-//!   same package declares the field as `I`.
+//!   same package declares the field as `I`;
+//! - an assignment `x = C{}` to a variable that the function around it declares
+//!   as `var x I`, also as one of several names or with a value. It must come
+//!   after the declaration and inside its block, which includes nested blocks
+//!   and closures.
 //!
 //! The type and the interface must both be declared, in full, by the merge's
 //! files of one package (a directory and a package name).
@@ -30,7 +34,8 @@
 //! The check can't see the files of the package that the merge left alone, and
 //! one of them may define the method. So the type must be new: base declares
 //! no `T` in the merge's files, and an unchanged file can't have a method of a
-//! type that base lacks.
+//! type that base lacks. A use that one side adds of a type from base is
+//! therefore silent, whatever kind of use it is.
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out: embedded fields and interfaces, type parameters, aliases of the type,
@@ -40,7 +45,9 @@
 //! left out in a file that uses cgo and in a directory that the `go` command
 //! ignores. An argument or a value in a literal is left out when the function
 //! or method around it declares one of the names, or has type parameters, and
-//! when the called function or the struct is generic. A type and an interface
+//! when the called function or the struct is generic. An assignment is left out
+//! for the same names and type parameters, and when anything else in the
+//! function, also in an inner scope, declares `x` too. A type and an interface
 //! give one finding: for the assertion if there is one, else for the first use.
 //!
 //! # An interface of another package
@@ -76,8 +83,13 @@
 //! # Still missed
 //!
 //! In either package: a return inside a closure, generic functions and methods
-//! of generic types, a variable in a function (`var x a.I = C{}`), several names
-//! in one `var`, `return x` and assignments. Also dot imports.
+//! of generic types, the value of a variable in a function (`var x I = C{}`),
+//! several names in one `var` with values, and `return x`. Also dot imports, and
+//! every use of a type that base has.
+//!
+//! Of the assignments: to a variable `a.I`, a package-level variable, a
+//! parameter or a field, several at once (`x, y = C{}, D{}`), and to an `x` whose
+//! name the function declares twice.
 //!
 //! For an interface of the same package: a result in parentheses or one of
 //! several, a variable with a name (`var x I = C{}`), and calls of methods.
@@ -127,6 +139,7 @@ use super::{
 use crate::entity::EntityKind;
 use crate::Language;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 use tree_sitter::Node;
 
 /// `GOOS` and `GOARCH` values that constrain a file by its name
@@ -1178,6 +1191,8 @@ struct Struct<'a> {
 enum Slot<'a> {
     /// `[]I{C{}}`: the type.
     Element(&'a str),
+    /// `x = C{}` after `var x I`: the type.
+    Assigned(&'a str),
     /// `Use(C{})`: the function, which argument, and how many there are.
     Argument(&'a str, usize, usize),
     /// `S{f: C{}}`: the struct and the field.
@@ -1393,7 +1408,7 @@ impl<'a> Pkg<'a> {
             _ => None,
         };
         match slot {
-            Slot::Element(ty) => Some((ty, None)),
+            Slot::Element(ty) | Slot::Assigned(ty) => Some((ty, None)),
             Slot::Argument(name, index, count) => {
                 let [f] = self.funcs.get(name)?.as_slice() else {
                     return None;
@@ -1743,8 +1758,9 @@ fn method_call<'a>(
     Some(args.collect())
 }
 
-/// Each argument and each value in a literal like `C{}` in a function, method
-/// or `var` declaration, and where it goes; the interface is not known yet.
+/// Each argument, each value in a literal and each assigned value like `C{}` in
+/// a function, method or `var` declaration, and where it goes; the interface is
+/// not known yet.
 fn values<'a>(file: usize, decl: Node, src: &'a str) -> Vec<(Slot<'a>, Foreign<'a>)> {
     let field = |name| decl.child_by_field_name(name);
     let receiver = field("receiver").and_then(|r| text(r, src));
@@ -1758,27 +1774,79 @@ fn values<'a>(file: usize, decl: Node, src: &'a str) -> Vec<(Slot<'a>, Foreign<'
         return Vec::new();
     }
     let mut found = Vec::new();
-    // The names declared anywhere in it, which may hide the ones used.
-    let mut locals = BTreeSet::new();
+    // How often each name is declared anywhere in it, which may hide the ones
+    // used.
+    let mut locals: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut variables: BTreeMap<&str, Variable> = BTreeMap::new();
+    let mut assigned = Vec::new();
     let mut stack = vec![decl];
     while let Some(node) = stack.pop() {
         match node.kind() {
             "call_expression" => found.extend(arguments(node, src).unwrap_or_default()),
             "composite_literal" => found.extend(elements(node, src).unwrap_or_default()),
-            _ => locals.extend(declared_names(node, src)),
+            "assignment_statement" => assigned.extend(assignment(node, src)),
+            "var_declaration" if node != decl => variables.extend(local_variables(node, src)),
+            _ => {
+                for name in declared_names(node, src) {
+                    *locals.entry(name).or_default() += 1;
+                }
+            }
         }
         stack.extend(children(node));
     }
+    found.extend(assigned.into_iter().filter_map(|(name, value)| {
+        let x = variables.get(name)?;
+        let in_scope = x.scope.start <= value.start_byte() && value.end_byte() <= x.scope.end;
+        (in_scope && locals.get(name) == Some(&1)).then_some((Slot::Assigned(x.ty), value))
+    }));
     let known = found.into_iter().filter_map(|(slot, value)| {
         let used = foreign(file, value, ("", ""), src)?;
         let (Slot::Element(name)
+        | Slot::Assigned(name)
         | Slot::Argument(name, ..)
         | Slot::Field(name, _)
         | Slot::Position(name, ..)) = slot;
-        let hidden = locals.contains(name) || locals.contains(used.ty);
+        let hidden = locals.contains_key(name) || locals.contains_key(used.ty);
         (!hidden).then_some((slot, used))
     });
     known.collect()
+}
+
+/// A variable that a function declares with `var x I`.
+struct Variable<'a> {
+    /// `I`.
+    ty: &'a str,
+    /// The bytes from the end of the declaration to the end of its block.
+    scope: Range<usize>,
+}
+
+/// The variables that a `var` declaration in a function gives a type that is a
+/// plain name, by their names.
+fn local_variables<'a>(decl: Node, src: &'a str) -> Vec<(&'a str, Variable<'a>)> {
+    let Some(block) = decl.parent() else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for spec in decl_specs(decl, "var_spec_list") {
+        let Some(ty) = plain_type(spec, src) else {
+            continue;
+        };
+        found.extend(declared_names(spec, src).into_iter().map(|name| {
+            let scope = decl.end_byte()..block.end_byte();
+            (name, Variable { ty, scope })
+        }));
+    }
+    found
+}
+
+/// `x` and the value of an assignment like `x = C{}`. Anything can be assigned
+/// to `_`, whatever its declaration says.
+fn assignment<'t, 'a>(node: Node<'t>, src: &'a str) -> Option<(&'a str, Node<'t>)> {
+    let field = |name| node.child_by_field_name(name);
+    let name = text(of_kind(only(field("left")?)?, "identifier")?, src)?;
+    let value = only(field("right")?)?;
+    asserted(value, src)?;
+    (text(field("operator")?, src)? == "=" && name != "_").then_some((name, value))
 }
 
 /// The arguments of a call like `Use(x, y)`.
@@ -1989,6 +2057,41 @@ mod tests {
             ("one side does both", [grows, [USER, &used, USER, &used]]),
         ] {
             assert_eq!(cost(&files), (0, false), "{name}");
+        }
+    }
+
+    #[test]
+    fn assignments_are_read_only_after_both_changes() {
+        const IFACE: &str = "package a\n\ntype I interface {\n\tRun()\n}\n";
+        const USER: &str = "package a\n";
+        const USED: &str = "package a\n\ntype C struct{}\n\nfunc (C) Run() {}\n\n\
+                            func G() {\n\tvar x I\n\tx = C{}\n\tx.Run()\n}\n";
+        // The merged files are read for any `var`. Only base has the padding,
+        // so a longer text means that the others were read too.
+        let padding = format!("\n// {}\n", "x".repeat(1000));
+        let cost = |files: [[&str; 4]; 2]| {
+            let base = files.map(|f| format!("{}{padding}", f[0]));
+            let mut files = files;
+            for (f, base) in files.iter_mut().zip(&base) {
+                f[0] = base;
+            }
+            let (found, longest) = cost_in(["a/i.go", "a/u.go"], &Default::default(), &files);
+            (found, longest > padding.len(), longest > 0)
+        };
+        let grown = IFACE.replace("Run()\n", "Run()\n\tStop()\n");
+        let grows = [IFACE, &grown, IFACE, &grown];
+        let adds = [USER, USER, USED, USED];
+        assert_eq!(cost([grows, adds]), (1, true, true));
+        for (name, files, reads_merged) in [
+            ("only the interface grows", [grows, [USER; 4]], false),
+            ("only the assignment is added", [[IFACE; 4], adds], true),
+            (
+                "one side does both",
+                [grows, [USER, USED, USER, USED]],
+                true,
+            ),
+        ] {
+            assert_eq!(cost(files), (0, false, reads_merged), "{name}");
         }
     }
 
