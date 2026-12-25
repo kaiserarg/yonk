@@ -1,26 +1,33 @@
 //! Part of check 5, [`FindingKind::MissingField`]: one side makes a
-//! TypeScript class abstract, or its constructor private, and the other side
-//! adds a `new K()` of it (bead yonk-45ji2). Git merges this clean and the
-//! result does not compile.
+//! TypeScript class abstract, or its constructor private or protected, and the
+//! other side adds a `new K()` of it (bead yonk-45ji2). Git merges this clean
+//! and the result does not compile.
 //!
 //! The `new` is in the file that declares the class or in one that imports it
-//! by name or as the default. A finding here can make the merge driver refuse a
-//! clean merge, so every doubt means no finding:
+//! by name, as the default, or as a member of a namespace (`import * as a`,
+//! then `new a.K()` or `new a.default()`). A finding here can make the merge
+//! driver refuse a clean merge, so every doubt means no finding:
 //!
 //! - The class is top-level, is the only one of its name in its file, and was
 //!   open in base and on the side that adds the `new`.
 //! - Every mention of the name in the file with the `new` is on a short list
-//!   of uses that can't give it another meaning there ([`count_new`]).
+//!   of uses that can't give it another meaning there ([`count_new`]). For a
+//!   namespace that goes for its local name ([`count_new_in`]).
 //! - The import is a relative path that names one file of the merge.
 //! - The file turns off no type errors (`@ts-ignore` and the like).
 //!
-//! `new K()` inside `K` is fine with a private constructor, but not when `K`
-//! is abstract.
+//! `new K()` inside `K` is fine with a private or protected constructor, but
+//! not when `K` is abstract. A protected one also allows it in a class that
+//! extends `K`; a class that extends anything else may do so indirectly, so a
+//! file with a `new K()` in one is not judged ([`is_allowed`]).
 //!
-//! Limits: namespace imports, default-exported classes without a name,
-//! re-exports, path aliases, `protected` constructors and files outside the
-//! merge are not seen. JavaScript callers are not reported: both modifiers are
-//! gone at run time.
+//! Limits: default-exported classes without a name, a class exported under
+//! another name (`export { K as L }`), barrel files and other re-exports, path
+//! aliases, a file that imports itself, a protected constructor made private
+//! and files outside the merge are not seen. Nor is a `new` through a
+//! namespace that the file also uses as a whole (`f(a)`) or shadows, or a
+//! protected class's `new` inside a class that extends something else.
+//! JavaScript callers are not reported: the modifiers are gone at run time.
 //!
 //! Which class changed is read from the entities, so a merge without such a
 //! change walks no tree and parses nothing again.
@@ -46,7 +53,7 @@ pub(super) fn run(files: &[FileAnalysis], out: &mut Vec<Finding>) {
     }
 }
 
-/// Whether `lang` checks `abstract` and `private`.
+/// Whether `lang` checks `abstract`, `private` and `protected`.
 fn is_typed(lang: Language) -> bool {
     matches!(lang, Language::TypeScript | Language::Tsx)
 }
@@ -55,7 +62,11 @@ fn is_typed(lang: Language) -> bool {
 /// a `new` of them, judged by the texts alone.
 fn candidates<'a>(files: &[FileAnalysis], f: &FileAnalysis<'a>, side: MergeSide) -> Vec<&'a str> {
     let (x, y) = (side.version(), side.other().version());
-    let closes = |v: usize| f.src[v].contains("abstract") || f.src[v].contains("private");
+    let closes = |v: usize| {
+        ["abstract", "private", "protected"]
+            .iter()
+            .any(|word| f.src[v].contains(word))
+    };
     if !is_typed(f.lang)
         || f.src[x] == f.src[BASE]
         || !closes(x)
@@ -94,9 +105,10 @@ fn candidates<'a>(files: &[FileAnalysis], f: &FileAnalysis<'a>, side: MergeSide)
                 def_texts(f, v, name)
                     .iter()
                     .any(|t| has_words(t, &["abstract", "class", name]))
-                    || def_texts(f, v, &constructor)
-                        .iter()
-                        .any(|t| has_words(t, &["private", "constructor"]))
+                    || def_texts(f, v, &constructor).iter().any(|t| {
+                        has_words(t, &["private", "constructor"])
+                            || has_words(t, &["protected", "constructor"])
+                    })
             };
             closed(x) && !closed(BASE) && may_add(name)
         })
@@ -127,6 +139,8 @@ enum State {
     Abstract,
     /// Only the class itself.
     Private,
+    /// Only the class and its subclasses.
+    Protected,
 }
 
 /// The state of the top-level class `name`; `None` unless there is one.
@@ -149,25 +163,31 @@ fn state(tree: &Tree, src: &str, name: &str) -> Option<State> {
     }
     let body = class.child_by_field_name("body")?;
     let mut c = body.walk();
-    let mut constructors = body
+    let mut access = body
         .named_children(&mut c)
         .filter(|n| {
             matches!(n.kind(), "method_definition" | "method_signature")
                 && node_field(*n, "name", src) == Some("constructor")
                 && !has_child(*n, "static")
         })
-        .peekable();
-    let private = constructors.peek().is_some()
-        && constructors.all(|constructor| is_private(constructor, src));
-    Some(if private { State::Private } else { State::Open })
+        .map(|constructor| accessibility(constructor, src));
+    let first = access.next().flatten();
+    // Overloads that disagree are an error of their own.
+    let same = access.all(|other| other == first);
+    Some(match first {
+        Some("private") if same => State::Private,
+        Some("protected") if same => State::Protected,
+        _ => State::Open,
+    })
 }
 
-fn is_private(member: Node, src: &str) -> bool {
+/// The `public`, `protected` or `private` before a class member.
+fn accessibility<'a>(member: Node, src: &'a str) -> Option<&'a str> {
     let mut c = member.walk();
-    let found = member.children(&mut c).any(|n| {
-        n.kind() == "accessibility_modifier" && src.get(n.byte_range()) == Some("private")
-    });
-    found
+    let modifier = member
+        .children(&mut c)
+        .find(|n| n.kind() == "accessibility_modifier")?;
+    src.get(modifier.byte_range())
 }
 
 /// How each version of the declaring file exports the class. A side can turn a
@@ -240,7 +260,7 @@ impl Target<'_, '_> {
             return None;
         }
         for (path, count) in found {
-            // A private constructor that also takes other arguments now.
+            // A closed constructor that also takes other arguments now.
             let reported = out.iter().any(|o| {
                 o.kind == FindingKind::ArityMismatch
                     && o.path.as_deref() == path
@@ -258,6 +278,7 @@ impl Target<'_, '_> {
         let name = self.name;
         let change = match closed {
             State::Private => format!("the constructor of `{name}` private"),
+            State::Protected => format!("the constructor of `{name}` protected"),
             _ => format!("`{name}` abstract"),
         };
         let uses = match count {
@@ -309,6 +330,17 @@ impl Target<'_, '_> {
                 count += count_new(tree, src, local, false, closed)?;
             }
         }
+        if src.contains('*') && mentions(src, "new") {
+            let is_member = |m: &str| (named && m == self.name) || (default && m == "default");
+            for (space, source) in namespaces(tree, src) {
+                if self.is_home(f.path, source) {
+                    if silenced {
+                        return None;
+                    }
+                    count += count_new_in(tree, src, space, is_member, closed)?;
+                }
+            }
+        }
         Some(count)
     }
 
@@ -337,7 +369,7 @@ fn count_new(tree: &Tree, src: &str, local: &str, home: bool, closed: State) -> 
         if is_name(node, src, local) {
             let parent = node.parent()?;
             if parent.kind() == "new_expression" && is_field(parent, "constructor", node) {
-                let allowed = home && closed == State::Private && is_inside(parent, src, local);
+                let allowed = is_allowed(parent, src, closed, home.then_some(local))?;
                 count += usize::from(!allowed);
             } else if !is_harmless(node, parent, home) {
                 return None;
@@ -357,6 +389,108 @@ fn count_new(tree: &Tree, src: &str, local: &str, home: bool, closed: State) -> 
             }
         }
     }
+}
+
+/// The `new space.K()` in one file that a `closed` class does not allow, where
+/// `space` is an `import * as` of the declaring file and `is_member` tells
+/// which of its members are the class. If `space` may mean something else
+/// somewhere in the file, or is used as a whole, that is `None` when the file
+/// has any `new` through it, and otherwise 0: the namespace then says nothing
+/// against a `new K()` by name. Iterative, like [`count_new`].
+fn count_new_in(
+    tree: &Tree,
+    src: &str,
+    space: &str,
+    is_member: impl Fn(&str) -> bool,
+    closed: State,
+) -> Option<usize> {
+    let mut count = 0;
+    let mut bound = false;
+    // Whether `space` has a use that isn't understood, and whether anything
+    // may be created through it, as in `new a["K"]()`.
+    let (mut unclear, mut created) = (false, false);
+    let mut cursor = tree.walk();
+    loop {
+        let node = cursor.node();
+        if node.kind() == "new_expression" {
+            created |= node_field(node, "constructor", src).is_some_and(|c| mentions(c, space));
+        }
+        if is_name(node, src, space) {
+            let parent = node.parent()?;
+            match parent.kind() {
+                "namespace_import" if !bound => bound = true,
+                "member_expression" if is_field(parent, "object", node) => {
+                    let around = parent.parent()?;
+                    if around.kind() == "new_expression"
+                        && is_field(around, "constructor", parent)
+                        && node_field(parent, "property", src).is_some_and(&is_member)
+                    {
+                        let allowed = is_allowed(around, src, closed, None)?;
+                        count += usize::from(!allowed);
+                    }
+                }
+                // The types `a.K` and `a.b.K`.
+                "nested_type_identifier" if is_field(parent, "module", node) => {}
+                "nested_identifier" if is_field(parent, "object", node) => {}
+                _ => unclear = true,
+            }
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                if unclear || !bound {
+                    return (!created).then_some(0);
+                }
+                return Some(count);
+            }
+        }
+    }
+}
+
+/// Whether a `closed` class allows the expression `new`, which creates it;
+/// `None` if that is not sure. `home` is the name of the class in the file that
+/// declares it.
+fn is_allowed(new: Node, src: &str, closed: State, home: Option<&str>) -> Option<bool> {
+    if closed == State::Abstract {
+        return Some(false);
+    }
+    if home.is_some_and(|name| is_inside(new, src, name)) {
+        return Some(true);
+    }
+    if closed == State::Private {
+        return Some(false);
+    }
+    let created = node_field(new, "constructor", src)?;
+    let mut sure = true;
+    for class in std::iter::successors(new.parent(), |n| n.parent()).filter(|n| is_class(*n)) {
+        match superclass(class, src) {
+            Some(parent) if parent == created => return Some(true),
+            // It may extend the class through another one.
+            Some(_) => sure = false,
+            // An interface of the same name can also give it a base type.
+            None => {
+                let merges = |name| has_words(src, &["interface", name]);
+                sure &= !node_field(class, "name", src).is_some_and(merges);
+            }
+        }
+    }
+    sure.then_some(false)
+}
+
+/// What `class` extends, as it is written there.
+fn superclass<'a>(class: Node, src: &'a str) -> Option<&'a str> {
+    let mut c = class.walk();
+    let heritage = class
+        .named_children(&mut c)
+        .find(|n| n.kind() == "class_heritage")?;
+    let mut c = heritage.walk();
+    let clause = heritage
+        .named_children(&mut c)
+        .find(|n| n.kind() == "extends_clause")?;
+    // Text that names no class if the grammar has no such field.
+    Some(node_field(clause, "value", src).unwrap_or_default())
 }
 
 /// Whether an import gives the name `node` its meaning in this file.
@@ -586,6 +720,41 @@ fn imports<'a>(
     out
 }
 
+/// The local names a file's `import * as local` bind, each with the module it
+/// comes from. Not those of types only.
+fn namespaces<'a>(tree: &Tree, src: &'a str) -> Vec<(&'a str, &'a str)> {
+    let mut out = Vec::new();
+    let root = tree.root_node();
+    let mut c = root.walk();
+    for statement in root.named_children(&mut c) {
+        if statement.kind() != "import_statement" || has_child(statement, "type") {
+            continue;
+        }
+        let Some(source) = statement
+            .child_by_field_name("source")
+            .and_then(|s| plain_string(s, src))
+        else {
+            continue;
+        };
+        let mut c = statement.walk();
+        for clause in statement.named_children(&mut c) {
+            let mut c = clause.walk();
+            for space in clause.named_children(&mut c) {
+                if space.kind() != "namespace_import" {
+                    continue;
+                }
+                let mut c = space.walk();
+                let local = space
+                    .named_children(&mut c)
+                    .find(|n| n.kind() == "identifier")
+                    .and_then(|n| src.get(n.byte_range()));
+                out.extend(local.map(|l| (l, source)));
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{analyze_file, FileVersions};
@@ -628,6 +797,7 @@ mod tests {
         let open = "export class K {\n  a() {\n    return 1;\n  }\n}\n";
         let closed = open.replace("class", "abstract class");
         let private = "export class K {\n  private constructor() {}\n  a = 1;\n}\n";
+        let protected = private.replace("private", "protected");
         let default = "export default class K {\n  a() {\n    return 1;\n  }\n}\n";
         let default_closed = default.replace("class", "abstract class");
         let beside = format!("{open}\nabstract class L {{}}\n");
@@ -636,6 +806,22 @@ mod tests {
             ("abstract before", &closed, closed.replace('1', "2")),
             ("private before", private, private.replace('1', "2")),
             ("private body", private, private.replace("{}", "{ go(); }")),
+            ("protected before", &protected, protected.replace('1', "2")),
+            (
+                "protected body",
+                &protected,
+                protected.replace("{}", "{ go(); }"),
+            ),
+            (
+                "a protected member",
+                open,
+                open.replace("  a()", "  protected b = 1;\n  a()"),
+            ),
+            (
+                "a comment with protected",
+                open,
+                open.replace("return", "// protected\n    return"),
+            ),
             ("a default class", default, default.replace('1', "2")),
             (
                 "a default class, abstract before",

@@ -489,7 +489,6 @@ fn quiet_when_the_module_call_is_unsure() {
         ("no import", "O = a.P(1)\n"),
         ("star import", "import a\nfrom z import *\n\nO = a.P(1)\n"),
         // Not followed.
-        ("aliased module", "import a as m\n\nO = m.P(1)\n"),
         ("relative import", "from . import a\n\nO = a.P(1)\n"),
         ("another module", "import other\n\nO = other.P(1)\n"),
         ("attribute of self", "import a\n\n\ndef f(self):\n    return self.a.P(1)\n"),

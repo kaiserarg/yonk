@@ -10,11 +10,16 @@
 //! library that can be derived count ([`TRAITS`]). A use of it is
 //!
 //! - `P::default()`;
+//! - `P::default` as a value: an argument, an element of an array or a tuple,
+//!   behind a `&`, after `return`, or what a `let`, `const`, `static` or field
+//!   of a literal is set to;
 //! - `..Default::default()` in a `P { .. }` literal;
 //! - `p.clone()` on a parameter written as `p: P`, `p: &P` or `p: &mut P`, when
 //!   the result is written as a `P` too: `let r: P = p.clone();`, or the last
-//!   expression of a function that returns `P`. Without a written result it may
-//!   still compile, as a copy of the reference;
+//!   expression or a `return` of a function that returns `P`. Without a written
+//!   result it may still compile, as a copy of the reference;
+//! - `self.p.clone()` with such a result, in an `impl H` beside the one
+//!   `struct H`, whose field is written as `p: P`;
 //! - `#[derive(..)]` of the same trait on a new struct with a field of type
 //!   `P`.
 //!
@@ -39,15 +44,20 @@
 //!   that `P::default()` may call, and for `Clone` any other `clone`;
 //! - a trait name that the merge defines, or imports from outside `std`
 //!   (`use derive_more::Debug`);
+//! - for `P::default` as a value, `self.p.clone()` and `return p.clone()`, a `P`
+//!   with generic parameters;
 //! - a path that does not surely lead to `P` (see [`super::paths_rust`]);
 //! - `p.clone()` in a function that may bind `p` again.
 //!
-//! Known misses: `Self::default()`, `P::default` as a value, a new field in an
-//! old struct, a derive on a new enum that holds a `P`, uses in a macro's
+//! Known misses: `Self::default` (called or not), `P::default` as a value in
+//! any other place (a function's last expression, a match arm), a new field in
+//! an old struct, a derive on a new enum that holds a `P`, uses in a macro's
 //! arguments, and a file that imports `P` twice. Of `.clone()`: a call on
-//! anything but a parameter (`self`, a field, a typed local), one without a
-//! written result type, one in `return p.clone()` or in an argument, and
-//! generic types.
+//! anything but a parameter or a field of `self` (`self`, a typed local, a field
+//! of something else), one without a written result type, one in an argument or
+//! in the `return` of a closure or an async block, and generic types. Of
+//! `self.p.clone()`: a tuple field, a generic `H` or `impl`, a `struct H` in
+//! another module than the `impl`, and a `self: Rc<Self>`.
 //!
 //! An inherent `default` or `clone` (or a trait's) in a file outside the merge
 //! can't be seen, so a call of that one is reported wrongly. A `#[cfg]` on the
@@ -321,6 +331,8 @@ struct Dropped<'a> {
     homes: [Home<'a>; 4],
     /// The traits ours, and theirs, removed.
     gone: [BTreeSet<&'static str>; 2],
+    /// Whether it has generic parameters in any version.
+    generic: bool,
 }
 
 impl Dropped<'_> {
@@ -349,6 +361,7 @@ impl<'a> Versions<'a> for Dropped<'a> {
 struct Def<'a> {
     home: Home<'a>,
     attrs: Attrs,
+    generic: bool,
 }
 
 type Items<'a> = BTreeMap<&'a str, Dropped<'a>>;
@@ -404,9 +417,11 @@ fn dropped<'a>(files: &[RustFile<'_, 'a>]) -> Option<(Items<'a>, BTreeSet<&'a st
                 .copied()
                 .collect()
         });
+        let generic = [&base, &ours, &theirs, &merged].iter().any(|d| d.generic);
         let d = Dropped {
             homes: [base, ours, theirs, merged].map(|d| d.home),
             gone,
+            generic,
         };
         if !d.is_empty() {
             out.insert(name, d);
@@ -432,6 +447,7 @@ fn definition<'a>(node: Node, src: &'a str, file: usize) -> Option<Def<'a>> {
     Some(Def {
         home: Home { file, scope },
         attrs: Attrs::of(node, src)?,
+        generic: node.child_by_field_name("type_parameters").is_some(),
     })
 }
 
@@ -493,6 +509,18 @@ fn block(files: &[RustFile], opaque: &[&str], dropped: &mut Items) -> Option<()>
                     }
                 }
             }
+            // `E::default` may be a variant.
+            "enum_variant" => {
+                let variant = name(node, "name", src);
+                let Some((_, t)) = FUNCTIONS.iter().find(|(f, _)| variant == Some(*f)) else {
+                    return;
+                };
+                let item = node.parent().and_then(|list| list.parent());
+                let own = item.and_then(|e| name(e, "name", src));
+                if let Some(d) = own.and_then(|e| dropped.get_mut(e)) {
+                    d.keep(t);
+                }
+            }
             "type_item" | "use_as_clause" => {
                 let field = if node.kind() == "type_item" {
                     "type"
@@ -524,15 +552,17 @@ fn block(files: &[RustFile], opaque: &[&str], dropped: &mut Items) -> Option<()>
     Some(())
 }
 
-/// Whether the body of an impl or trait has a function named `function`, or may
-/// get one from a macro.
+/// Whether the body of an impl or trait has a function or constant named
+/// `function`, or may get one from a macro.
 fn defines(item: Node, src: &str, function: &str) -> bool {
     let Some(body) = item.child_by_field_name("body") else {
         return false;
     };
     children(body).into_iter().any(|n| match n.kind() {
-        "function_item" | "function_signature_item" => name(n, "name", src) == Some(function),
-        "{" | "}" | "attribute_item" | "const_item" | "type_item" | "associated_type" => false,
+        "function_item" | "function_signature_item" | "const_item" => {
+            name(n, "name", src) == Some(function)
+        }
+        "{" | "}" | "attribute_item" | "type_item" | "associated_type" => false,
         _ => true,
     })
 }
@@ -565,12 +595,17 @@ impl<'a> Merge<'_, '_, 'a> {
         if !self.names_an_item(src) {
             return Some(out);
         }
+        let lost_by_any = |t| self.paths.items.values().any(|d| has(d, t));
+        let (default_lost, clone_lost) = (lost_by_any(DEFAULT), lost_by_any(CLONE));
         let mut names = Names::new(Target::Enum);
         let mut nodes = Vec::new();
         let tree = f.trees[v].get()?;
         walk(&tree, |node| {
             match node.kind() {
                 "call_expression" | "struct_expression" => nodes.push(node),
+                "scoped_identifier" if default_lost && default_value(node, src).is_some() => {
+                    nodes.push(node);
+                }
                 "struct_item" => {
                     nodes.push(node);
                     // The type itself: nothing would resolve to it.
@@ -600,17 +635,26 @@ impl<'a> Merge<'_, '_, 'a> {
                 *out.entry(((p, t), what)).or_insert(0) += 1;
             }
         };
-        let clone_lost = self.paths.items.values().any(|d| has(d, CLONE));
+        let generic = |p: &str| self.lost(p).is_some_and(|d| d.generic);
         for node in nodes {
             match node.kind() {
                 "call_expression" => {
                     if let Some(p) = default_call(node, src).and_then(resolve) {
                         add(p, DEFAULT, format!("`{p}::default()`"));
                     } else if clone_lost {
-                        if let Some(p) = clone_call(node, src, resolve) {
+                        // Of a generic type, only the plainest calls count.
+                        let plain = receiver(node, src).is_some() && !is_returned(node);
+                        let p = clone_call(node, src, resolve);
+                        if let Some(p) = p.filter(|p| plain || !generic(p)) {
                             let what = format!("a call of `.clone()` on a value of type `{p}`");
                             add(p, CLONE, what);
                         }
+                    }
+                }
+                "scoped_identifier" => {
+                    let p = default_value(node, src).and_then(resolve);
+                    if let Some(p) = p.filter(|p| !generic(p)) {
+                        add(p, DEFAULT, format!("`{p}::default` as a value"));
                     }
                 }
                 "struct_expression" => {
@@ -665,7 +709,10 @@ impl<'a> Merge<'_, '_, 'a> {
             }
             walk(&*f.trees[v].get()?, |node| match node.kind() {
                 "call_expression" => {
-                    let ty = clone_receiver(node, src).and_then(|(_, ty)| text(ty, src));
+                    let ty = clone_receiver(node, src)
+                        .map(|(_, ty)| ty)
+                        .or_else(|| self_field(node, src))
+                        .and_then(|ty| text(ty, src));
                     if let Some((p, _)) = ty.and_then(|t| self.paths.items.get_key_value(last(t))) {
                         out.insert((*p, CLONE));
                     }
@@ -728,36 +775,126 @@ fn default_call<'t>(call: Node<'t>, src: &str) -> Option<Node<'t>> {
     .then(|| function.child_by_field_name("path"))?
 }
 
-/// The type of `p` in a `p.clone()` that must give a value of that type.
+/// `P` in a `P::default` that is surely a value: not called, no pattern and no
+/// part of a longer path.
+fn default_value<'t>(path: Node<'t>, src: &str) -> Option<Node<'t>> {
+    if name(path, "name", src) != Some("default") {
+        return None;
+    }
+    let parent = path.parent()?;
+    let value = match parent.kind() {
+        "arguments"
+        | "array_expression"
+        | "tuple_expression"
+        | "reference_expression"
+        | "return_expression" => true,
+        "let_declaration" | "const_item" | "static_item" | "field_initializer" => {
+            parent.child_by_field_name("value") == Some(path)
+        }
+        _ => false,
+    };
+    value.then(|| path.child_by_field_name("path"))?
+}
+
+/// The type of `p` in a `p.clone()` or `self.p.clone()` that must give a value
+/// of that type.
 fn clone_call<'t, 'a>(
     call: Node<'t>,
     src: &str,
     resolve: impl Fn(Node<'t>) -> Option<&'a str>,
 ) -> Option<&'a str> {
+    let Some(receiver) = receiver(call, src) else {
+        cloned_field(call, src)?;
+        // First what is cheap: `self_field` looks for the struct.
+        let p = resolve(clone_result(call, function_around(call)?)?)?;
+        return (resolve(self_field(call, src)?)? == p).then_some(p);
+    };
     let (func, ty) = clone_receiver(call, src)?;
     let result = clone_result(call, func)?;
     let p = resolve(ty)?;
-    let receiver = receiver(call, src)?;
     (resolve(result)? == p && !rebound(func.child_by_field_name("body")?, receiver, src))
         .then_some(p)
 }
 
-/// The name `p` in `p.clone()`.
-fn receiver<'a>(call: Node, src: &'a str) -> Option<&'a str> {
+/// The value `v` in `v.clone()`.
+fn cloned<'t>(call: Node<'t>, src: &str) -> Option<Node<'t>> {
     let function = call.child_by_field_name("function")?;
     let is_clone = function.kind() == "field_expression"
         && field_text(function, "field", src) == Some("clone")
-        && function.child_by_field_name("value")?.kind() == "identifier"
         && call.child_by_field_name("arguments")?.named_child_count() == 0;
-    is_clone.then(|| name(function, "value", src))?
+    is_clone.then(|| function.child_by_field_name("value"))?
+}
+
+/// The name `p` in `p.clone()`.
+fn receiver<'a>(call: Node, src: &'a str) -> Option<&'a str> {
+    cloned(call, src).filter(|v| v.kind() == "identifier")?;
+    name(call.child_by_field_name("function")?, "value", src)
+}
+
+/// The name `p` in `self.p.clone()`.
+fn cloned_field<'a>(call: Node, src: &'a str) -> Option<&'a str> {
+    let value = cloned(call, src).filter(|v| v.kind() == "field_expression")?;
+    let named = value.child_by_field_name("value")?.kind() == "self"
+        && value.child_by_field_name("field")?.kind() == "field_identifier";
+    named.then(|| name(value, "field", src))?
+}
+
+/// The nearest function around `node`.
+fn function_around(node: Node) -> Option<Node> {
+    std::iter::successors(node.parent(), Node::parent).find(|n| n.kind() == "function_item")
+}
+
+/// For `self.p.clone()` in an `impl H`, the type `P` of the field `p: P` in the
+/// one `struct H` beside the impl. `None` when either is generic, or when an
+/// attribute may change the struct or the field.
+fn self_field<'t>(call: Node<'t>, src: &str) -> Option<Node<'t>> {
+    let field = cloned_field(call, src)?;
+    let func = function_around(call)?;
+    // Not `self: Rc<Self>`, which is a `parameter`.
+    children(func.child_by_field_name("parameters")?)
+        .iter()
+        .find(|n| n.kind() == "self_parameter")?;
+    let imp = func
+        .parent()
+        .filter(|n| n.kind() == "declaration_list")?
+        .parent()
+        .filter(|n| n.kind() == "impl_item")?;
+    imp.child_by_field_name("type")
+        .filter(|ty| ty.kind() == "type_identifier")?;
+    let own = name(imp, "type", src)?;
+    let around = imp
+        .parent()
+        .filter(|n| matches!(n.kind(), "source_file" | "declaration_list"))?;
+    let mut same = children(around).into_iter().filter(|n| {
+        matches!(
+            n.kind(),
+            "struct_item" | "enum_item" | "union_item" | "type_item" | "trait_item"
+        ) && name(*n, "name", src) == Some(own)
+    });
+    let item = same.next().filter(|_| same.next().is_none())?;
+    let generic = |n: Node| n.child_by_field_name("type_parameters").is_some();
+    if item.kind() != "struct_item" || generic(item) || generic(imp) {
+        return None;
+    }
+    Attrs::of(item, src).filter(Attrs::harmless)?;
+    let body = item
+        .child_by_field_name("body")
+        .filter(|b| b.kind() == "field_declaration_list")?;
+    let mut fields = children(body)
+        .into_iter()
+        .filter(|n| n.kind() == "field_declaration" && name(*n, "name", src) == Some(field));
+    let field = fields.next().filter(|_| fields.next().is_none())?;
+    if !attributes(field, src).is_empty() {
+        return None;
+    }
+    field.child_by_field_name("type").filter(|ty| is_path(*ty))
 }
 
 /// For `p.clone()`, the function around it with a parameter `p`, and the type
 /// `P` in `p: P`, `p: &P` or `p: &mut P`.
 fn clone_receiver<'t>(call: Node<'t>, src: &str) -> Option<(Node<'t>, Node<'t>)> {
     let receiver = receiver(call, src)?;
-    let func =
-        std::iter::successors(call.parent(), Node::parent).find(|n| n.kind() == "function_item")?;
+    let func = function_around(call)?;
     let parameters = children(func.child_by_field_name("parameters")?);
     if parameters.iter().any(|n| n.kind() == "attribute_item") {
         return None;
@@ -777,11 +914,18 @@ fn clone_receiver<'t>(call: Node<'t>, src: &str) -> Option<(Node<'t>, Node<'t>)>
 }
 
 /// The type written for the result of a call in `func`: that of the `let` it
-/// initializes, or what `func` returns when the call is its last expression.
+/// initializes, or what `func` returns when the call is its last expression or
+/// in its `return`.
 fn clone_result<'t>(call: Node<'t>, func: Node<'t>) -> Option<Node<'t>> {
     let parent = call.parent()?;
     let ty = if parent.kind() == "let_declaration" {
         parent.child_by_field_name("type")
+    } else if is_returned(call) {
+        // The `return` of a closure or an async block is not the function's.
+        let own = std::iter::successors(Some(parent), Node::parent)
+            .take_while(|n| *n != func)
+            .all(|n| !matches!(n.kind(), "closure_expression" | "async_block" | "gen_block"));
+        own.then(|| func.child_by_field_name("return_type"))?
     } else if func.child_by_field_name("body") == Some(parent) {
         let last = children(parent).into_iter().rfind(Node::is_named);
         (last == Some(call)).then(|| func.child_by_field_name("return_type"))?
@@ -789,6 +933,12 @@ fn clone_result<'t>(call: Node<'t>, func: Node<'t>) -> Option<Node<'t>> {
         None
     };
     ty.filter(|ty| is_path(*ty))
+}
+
+/// Whether `node` is what a `return` gives back.
+fn is_returned(node: Node) -> bool {
+    node.parent()
+        .is_some_and(|n| n.kind() == "return_expression")
 }
 
 /// Whether something in `body` may bind `name` again: it is anywhere but where
@@ -883,6 +1033,11 @@ mod tests {
     /// Whether the gate passes, the most bytes parsed again, and the number of
     /// findings, when ours changes `src/a.rs` from `base` to `ours`.
     fn cost(base: &str, ours: &str) -> (bool, usize, usize) {
+        cost_of(USE, base, ours)
+    }
+
+    /// [`cost`] when theirs adds `user` as `src/b.rs`.
+    fn cost_of(user: &str, base: &str, ours: &str) -> (bool, usize, usize) {
         let version = |path, base, ours, theirs, merged| FileVersions {
             path,
             base,
@@ -892,7 +1047,7 @@ mod tests {
         };
         let files = [
             version("src/a.rs", base, ours, base, ours),
-            version("src/b.rs", "", "", USE, USE),
+            version("src/b.rs", "", "", user, user),
         ]
         .map(|f| analyze_file(&f, false).unwrap());
         let mut out = Vec::new();
@@ -938,6 +1093,31 @@ mod tests {
         let (gate, peak, found) = cost(P, &P.replace(", Default", ""));
         assert!(gate && peak > 0, "{gate} {peak}");
         assert_eq!(found, 1);
+    }
+
+    #[test]
+    fn the_uses_as_a_value_field_or_return_cost_nothing_either() {
+        for (user, kept) in [
+            ("fn b(p: Option<P>) -> P {\n    p.unwrap_or_else(P::default)\n}\n", "Clone"),
+            ("fn b(p: &P) -> P {\n    return p.clone();\n}\n", "Default"),
+            (
+                "struct H {\n    p: P,\n}\n\nimpl H {\n    fn b(&self) -> P {\n        self.p.clone()\n    }\n}\n",
+                "Default",
+            ),
+        ] {
+            let user = format!("use crate::a::P;\n\n{user}");
+            for ours in [
+                P.to_string(),
+                P.replace("Clone, Default", "Default, Clone"),
+                P.replace("Clone,", "Clone, Debug,"),
+                P.replace("i32,\n", "i32,\n    pub y: i32,\n"),
+            ] {
+                assert_eq!(cost_of(&user, P, &ours), (false, 0, 0), "{user}{ours}");
+            }
+            let (gate, peak, found) = cost_of(&user, P, &P.replace("Clone, Default", kept));
+            assert!(gate && peak > 0, "{user}");
+            assert_eq!(found, 1, "{user}");
+        }
     }
 
     const E: &str = "#[derive(Clone, Debug)]\npub enum E {\n    A,\n    B,\n}\n";

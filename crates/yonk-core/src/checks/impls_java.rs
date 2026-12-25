@@ -41,12 +41,34 @@
 //! read may declare the type. The list is compared by simple name, so a
 //! permitted type of the same name elsewhere hides a finding.
 //!
-//! Still missed: anonymous classes and lambdas; a type `sealed` without
-//! `permits`, which allows the subtypes in its own file; a type that was
-//! `sealed` before and whose `permits` changed; a supertype written with its
-//! package or outer type (`implements p.K`) or imported by `import p.*`; a
-//! subtype in another file when either has no `package`; and a name declared
-//! twice.
+//! Still missed: anonymous classes; a type `sealed` without `permits`, which
+//! allows the subtypes in its own file; a type that was `sealed` before and
+//! whose `permits` changed; a supertype written with its package or outer type
+//! (`implements p.K`) or imported by `import p.*`; a subtype in another file when
+//! either has no `package`; and a name declared twice.
+//!
+//! # A lambda for an interface that gained a second method
+//!
+//! Also here, as [`FindingKind::BrokenReference`]: an interface with one
+//! abstract method, its own or inherited, gains another on one side, and the
+//! other side adds a lambda or method reference for it. An interface with two is
+//! no functional interface, so that does not compile.
+//!
+//! Only a lambda whose type is written counts: the initializer of a field, an
+//! interface constant or a local, or the value a method returns. The interface
+//! and all it extends are found by the rules above. Methods that repeat a public
+//! one of `Object` are not counted. Nothing is reported when the side that added
+//! the method has such a lambda for the interface itself, when the interface is
+//! marked `@FunctionalInterface` (that side is broken alone), or when a file that
+//! can't be read may declare one of the interfaces.
+//!
+//! Still missed: a lambda that is an argument, in a `var`, assigned after the
+//! declaration, in an array, behind a cast, a ternary or parentheses, or returned
+//! from a lambda; an interface that declares two methods of one name and
+//! parameter count, a method with type parameters, or a method that a type it
+//! extends declares too; an interface that only one side has or that both sides
+//! gave a method; and a supertype the merge doesn't show, of the interface or of
+//! a class around the lambda.
 //!
 //! # Cost
 //!
@@ -170,6 +192,18 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     }
     if grown.is_empty() {
         return;
+    }
+    for (site, side, message) in lambdas([&base, &ours, &theirs, &merged], &grown, opaque) {
+        out.push(Finding {
+            path: files
+                .get(site.file)
+                .and_then(|f| f.path)
+                .map(|path| path.to_string()),
+            kind: FindingKind::BrokenReference,
+            symbol: site.interface.to_string(),
+            side: Some(side),
+            message,
+        });
     }
 
     let mut missing: Vec<(usize, Member)> = Vec::new();
@@ -336,11 +370,7 @@ fn not_permitted(
     if (old.file, old.kind) != (new.file, new.kind) {
         return;
     }
-    let elsewhere = ["interface", "class", "record", "enum"].map(|kind| format!("{kind} {name}"));
-    if opaque
-        .iter()
-        .any(|o| elsewhere.iter().any(|text| o.contains(text)))
-    {
+    if may_declare(opaque, name) {
         return;
     }
     let before = sealer.subtypes(name);
@@ -381,6 +411,98 @@ fn not_permitted(
             ),
         );
     }
+}
+
+/// Whether a text that can't be read may declare a type called `name`.
+fn may_declare(opaque: &[&str], name: &str) -> bool {
+    ["interface", "class", "record", "enum"]
+        .map(|kind| format!("{kind} {name}"))
+        .iter()
+        .any(|text| opaque.iter().any(|o| o.contains(text)))
+}
+
+/// The merged lambdas and method references for an interface that is no longer
+/// functional, each with the side that added a method to it and the message.
+fn lambdas<'v, 'a>(
+    versions: [&'v Version<'a>; 4],
+    grown: &HashMap<Member<'a>, MergeSide>,
+    opaque: &[&str],
+) -> Vec<(&'v Site<'a>, MergeSide, String)> {
+    let [_, _, _, merged] = versions;
+    merged
+        .sites
+        .iter()
+        .filter_map(|site| {
+            let (side, message) = broken_lambda(site, versions, grown, opaque)?;
+            Some((site, side, message))
+        })
+        .collect()
+}
+
+/// The side that broke `site`, of the merged version, and the message; `None`
+/// when it is not surely broken, or not by the merge.
+fn broken_lambda(
+    site: &Site,
+    [base, ours, theirs, merged]: [&Version; 4],
+    grown: &HashMap<Member, MergeSide>,
+    opaque: &[&str],
+) -> Option<(MergeSide, String)> {
+    let name = site.interface;
+    let t = merged.resolve(site.file, name, site.at)?;
+    let asked = merged.asked(t)?;
+    if asked.len() < 2 {
+        return None;
+    }
+    let mut new: Vec<(&str, MergeSide)> = asked
+        .iter()
+        .filter_map(|member| Some((member.2 .0, *grown.get(member)?)))
+        .collect();
+    let side = new.first()?.1;
+    if new.iter().any(|(_, s)| *s != side) {
+        return None;
+    }
+    let (grower, other) = match side {
+        MergeSide::Ours => (ours, theirs),
+        MergeSide::Theirs => (theirs, ours),
+    };
+    let interface = merged.types.get(t)?;
+    let was_functional = |v: &Version| {
+        let t = v.only(name)?;
+        let same_file = v.types.get(t)?.file == interface.file;
+        Some(same_file && v.asked(t)?.len() == 1)
+    };
+    if interface.functional_annotation
+        || was_functional(base) != Some(true)
+        || was_functional(other) != Some(true)
+        // Broken before the merge.
+        || grower.sites.iter().any(|s| s.interface == name)
+        || !other.sites.iter().any(|s| other.same_site(s, merged, site))
+        || !merged.known(site.within)
+        || may_declare(opaque, name)
+        || asked.iter().any(|(_, i, _)| may_declare(opaque, i))
+    {
+        return None;
+    }
+    new.sort_unstable();
+    let methods: Vec<String> = new.iter().map(|(m, _)| format!("`{m}`")).collect();
+    let noun = if new.len() == 1 { "method" } else { "methods" };
+    let verb = if site.returned { "returns" } else { "is" };
+    let value = if site.is_lambda {
+        "lambda"
+    } else {
+        "method reference"
+    };
+    Some((
+        side,
+        format!(
+            "`{name}` gained {noun} {} in {} and is no longer a functional interface, but `{}` from {} {verb} a {value} (line {})",
+            methods.join(", "),
+            side.name(),
+            site.name,
+            side.other().name(),
+            site.line,
+        ),
+    ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -426,6 +548,12 @@ struct Type<'a> {
     permits: Option<Vec<&'a str>>,
     /// Whether each method is one an interface asks its classes to write.
     methods: HashMap<Method<'a>, bool>,
+    /// The abstract methods an interface declares, overloads of one parameter
+    /// count each; without those every object has. `None` when a lambda may not
+    /// stand for them, or that is unclear.
+    asks: Option<Vec<Method<'a>>>,
+    /// Marked `@FunctionalInterface`.
+    functional_annotation: bool,
     is_abstract: bool,
     /// It may have methods its text does not show.
     unclear: bool,
@@ -462,6 +590,23 @@ impl<'a> Type<'a> {
     }
 }
 
+/// A lambda or method reference whose interface is written.
+struct Site<'a> {
+    file: usize,
+    /// The simple name of its type.
+    interface: &'a str,
+    /// The type whose body it is in.
+    within: Option<usize>,
+    /// The variable it initializes, or the method that returns it.
+    name: &'a str,
+    returned: bool,
+    is_lambda: bool,
+    /// Where the declaration or `return` starts.
+    at: usize,
+    /// The line it is on, from 1.
+    line: usize,
+}
+
 /// The names one version of a file binds, besides its types.
 #[derive(Default)]
 struct Names<'a> {
@@ -480,6 +625,7 @@ struct Version<'a> {
     files: Vec<Names<'a>>,
     types: Vec<Type<'a>>,
     by_name: HashMap<&'a str, Vec<usize>>,
+    sites: Vec<Site<'a>>,
 }
 
 impl<'a> Version<'a> {
@@ -489,6 +635,7 @@ impl<'a> Version<'a> {
             files: Vec::with_capacity(files.len()),
             types: Vec::new(),
             by_name: HashMap::new(),
+            sites: Vec::new(),
         };
         for (file, f) in files.iter().enumerate() {
             out.read(file, &*f.tree(v)?, f.src.get(v)?)?;
@@ -540,18 +687,18 @@ impl<'a> Version<'a> {
             let Some(sup) = ty.supers.iter().find(|s| s.name == Some(name)) else {
                 continue;
             };
-            if self.resolve(ty.file, name, ty.at) == Some(target) && self.outers_known(ty) {
+            if self.resolve(ty.file, name, ty.at) == Some(target) && self.known(ty.outer) {
                 out.push((ty, sup.line));
             }
         }
         out
     }
 
-    /// Whether the merge shows every type the types around `ty` inherit from.
-    /// One it doesn't show may have a member type that hides the one
-    /// [`resolve`](Self::resolve) finds.
-    fn outers_known(&self, ty: &Type) -> bool {
-        let mut todo: Vec<usize> = ty.outer.into_iter().collect();
+    /// Whether the merge shows every type that `start` and the types around it
+    /// inherit from. One it doesn't show may have a member type that hides the
+    /// one [`resolve`](Self::resolve) finds.
+    fn known(&self, start: Option<usize>) -> bool {
+        let mut todo: Vec<usize> = start.into_iter().collect();
         let mut seen: HashSet<usize> = todo.iter().copied().collect();
         while let Some(t) = todo.pop() {
             let Some(up) = self.types.get(t) else {
@@ -573,6 +720,56 @@ impl<'a> Version<'a> {
             todo.extend(next.into_iter().filter(|t| seen.insert(*t)));
         }
         true
+    }
+
+    /// The abstract methods of interface `start`, its own and inherited; `None`
+    /// when that is unclear, or a lambda can't stand for one of them.
+    fn asked(&self, start: usize) -> Option<Vec<Member<'a>>> {
+        let mut out = Vec::new();
+        // A method two types declare may be an override, or have a body.
+        let mut declared: HashSet<Method<'a>> = HashSet::new();
+        let mut todo = vec![start];
+        let mut seen = HashSet::from([start]);
+        while let Some(t) = todo.pop() {
+            let up = self.types.get(t)?;
+            if up.kind != Kind::Interface || up.unclear || up.is_sealed || !self.known(up.outer) {
+                return None;
+            }
+            if !up.methods.keys().all(|m| declared.insert(*m)) {
+                return None;
+            }
+            let mut own: HashSet<Method<'a>> = HashSet::new();
+            for &method in up.asks.as_ref()? {
+                if !own.insert(method) {
+                    return None;
+                }
+                out.push((up.file, up.name, method));
+            }
+            for sup in &up.supers {
+                let name = sup.name?;
+                if self.is_marker(up.file, name) {
+                    continue;
+                }
+                let t = self.resolve(up.file, name, up.at)?;
+                // It extends itself, which never compiles.
+                if t == start {
+                    return None;
+                }
+                if seen.insert(t) {
+                    todo.push(t);
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// Whether `site` of this version is `there`, a site of `other`.
+    fn same_site(&self, site: &Site, other: &Version, there: &Site) -> bool {
+        let here = site.within.and_then(|t| self.types.get(t));
+        let around = there.within.and_then(|t| other.types.get(t));
+        (site.file, site.interface, site.name, site.returned)
+            == (there.file, there.interface, there.name, there.returned)
+            && here.map(|ty| ty.name) == around.map(|ty| ty.name)
     }
 
     /// The type of the merge that `name` means at `at` in `file`, if that is
@@ -685,9 +882,15 @@ impl<'a> Version<'a> {
         let mut names = Names::default();
         // The types around the current node, innermost last: end byte, index.
         let mut around: Vec<(usize, usize)> = Vec::new();
+        // The methods and lambdas around it, innermost last: end byte, and a
+        // method's return type and name.
+        let mut returns: Vec<(usize, Option<(&str, &str)>)> = Vec::new();
         walk(tree, |node| {
             while around.last().is_some_and(|a| node.start_byte() >= a.0) {
                 around.pop();
+            }
+            while returns.last().is_some_and(|r| node.start_byte() >= r.0) {
+                returns.pop();
             }
             let within = around.last().map(|a| a.1);
             if let Some(mut ty) = declared(node, src, within) {
@@ -700,6 +903,41 @@ impl<'a> Version<'a> {
                 around.push((node.end_byte(), self.types.len()));
                 self.types.push(ty);
                 return;
+            }
+            let mut site = |interface, name, returned, value: Node| {
+                let is_lambda = match value.kind() {
+                    "lambda_expression" => true,
+                    "method_reference" => false,
+                    _ => return,
+                };
+                self.sites.push(Site {
+                    file,
+                    interface,
+                    within,
+                    name,
+                    returned,
+                    is_lambda,
+                    at: node.start_byte(),
+                    line: value.start_position().row + 1,
+                });
+            };
+            match node.kind() {
+                "field_declaration" | "constant_declaration" | "local_variable_declaration" => {
+                    for (interface, name, value) in initialized(node, src) {
+                        site(interface, name, false, value);
+                    }
+                }
+                "return_statement" => {
+                    let value = children(node).into_iter().find(|c| c.is_named());
+                    if let (Some(&(_, Some((interface, name)))), Some(value)) =
+                        (returns.last(), value)
+                    {
+                        site(interface, name, true, value);
+                    }
+                }
+                "method_declaration" => returns.push((node.end_byte(), returned(node, src))),
+                "lambda_expression" => returns.push((node.end_byte(), None)),
+                _ => {}
             }
             match node.kind() {
                 "package_declaration" => names.package = path(node).and_then(|n| text(n, src)),
@@ -728,6 +966,14 @@ impl<'a> Version<'a> {
                                 matches!(m, "default" | "static" | "private")
                             });
                         ty.add((name, count), is_abstract);
+                        if is_abstract && !repeats_object(node, (name, count), src) {
+                            let clear = !OBJECT_METHODS.contains(&name)
+                                && node.child_by_field_name("type_parameters").is_none();
+                            match &mut ty.asks {
+                                Some(asks) if clear => asks.push((name, count)),
+                                asks => *asks = None,
+                            }
+                        }
                     } else {
                         ty.unclear = true;
                     }
@@ -798,6 +1044,8 @@ fn declared<'a>(node: Node, src: &'a str, outer: Option<usize>) -> Option<Type<'
         is_sealed: false,
         permits: None,
         methods: HashMap::new(),
+        asks: Some(Vec::new()),
+        functional_annotation: false,
         is_abstract: false,
         unclear: kind == Kind::Annotation,
     };
@@ -830,6 +1078,7 @@ fn declared<'a>(node: Node, src: &'a str, outer: Option<usize>) -> Option<Type<'
     ty.is_abstract = has_modifier(node, |m| m == "abstract");
     ty.is_sealed = has_modifier(node, |m| m == "sealed");
     ty.unclear |= kind != Kind::Interface && has_modifier(node, is_annotation);
+    ty.functional_annotation = kind == Kind::Interface && is_marked_functional(node, src);
     for child in children(node) {
         match child.kind() {
             // A class is never one of `MARKERS`, so such a name is unclear.
@@ -926,6 +1175,72 @@ fn method<'a>(node: Node, src: &'a str) -> Option<Method<'a>> {
         .filter(|n| matches!(n.kind(), "formal_parameter" | "spread_parameter"))
         .count();
     Some((name, params))
+}
+
+/// The type, name and value of each variable `node` declares with a value and a
+/// type [`type_name`] reads.
+fn initialized<'t, 'a>(node: Node<'t>, src: &'a str) -> Vec<(&'a str, &'a str, Node<'t>)> {
+    let Some(interface) = node
+        .child_by_field_name("type")
+        .and_then(|n| type_name(n, src))
+    else {
+        return Vec::new();
+    };
+    let mut cursor = node.walk();
+    node.children_by_field_name("declarator", &mut cursor)
+        // `K k[]` is an array.
+        .filter(|d| d.child_by_field_name("dimensions").is_none())
+        .filter_map(|d| {
+            let name = text(d.child_by_field_name("name")?, src)?;
+            Some((interface, name, d.child_by_field_name("value")?))
+        })
+        .collect()
+}
+
+/// The return type and name of a method, when [`type_name`] reads the type.
+fn returned<'a>(method: Node, src: &'a str) -> Option<(&'a str, &'a str)> {
+    if method.child_by_field_name("dimensions").is_some() {
+        return None;
+    }
+    let interface = type_name(method.child_by_field_name("type")?, src)?;
+    Some((interface, text(method.child_by_field_name("name")?, src)?))
+}
+
+/// Whether the interface method `node` repeats a public method of `Object`, so
+/// that every object has it.
+fn repeats_object(node: Node, method: Method, src: &str) -> bool {
+    match method {
+        ("toString" | "hashCode", 0) => true,
+        ("equals", 1) => {
+            let param = node.child_by_field_name("parameters").and_then(|p| {
+                children(p)
+                    .into_iter()
+                    .find(|c| c.kind() == "formal_parameter")
+            });
+            param.is_some_and(|p| {
+                p.child_by_field_name("dimensions").is_none()
+                    && p.child_by_field_name("type")
+                        .and_then(|t| text(t, src))
+                        .is_some_and(|t| matches!(t, "Object" | "java.lang.Object"))
+            })
+        }
+        _ => false,
+    }
+}
+
+fn is_marked_functional(node: Node, src: &str) -> bool {
+    children(node)
+        .into_iter()
+        .filter(|c| c.kind() == "modifiers")
+        .flat_map(children)
+        .filter(|c| is_annotation(c.kind()))
+        .filter_map(|c| text(c.child_by_field_name("name")?, src))
+        .any(|name| {
+            matches!(
+                name,
+                "FunctionalInterface" | "java.lang.FunctionalInterface"
+            )
+        })
 }
 
 /// The simple name an import binds and its path; `None` for `a.*`.

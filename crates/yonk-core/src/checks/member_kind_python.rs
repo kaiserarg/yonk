@@ -23,9 +23,13 @@
 //! or the first parameter of a method of `K`.
 //!
 //! For a dropped `@classmethod` or `@staticmethod` the receiver must be the
-//! class: `K` itself, or the name it is imported as. The arguments must fit the
-//! old signature and leave a required parameter of the merged one unfilled, so
-//! `K.run(k)` is fine where the instance is all that `run` needs.
+//! class: `K` itself, the name it is imported as, or `a.K` where a top-level
+//! `import a` or `import a as m` is the only binding of the module's name in
+//! the file, unless something in the merge may replace `K` in its module
+//! (`a.K = ..`, `setattr`, `patch`, or a file that can't be read and mentions
+//! `K`). The arguments must fit the old signature and leave a required
+//! parameter of the merged one unfilled, so `K.run(k)` is fine where the
+//! instance is all that `run` needs.
 //!
 //! It must also be new. Misuses of `.size` on any receiver are counted in all
 //! four versions, because a type hint, a removed guard or another import can
@@ -57,9 +61,12 @@
 //!
 //! - a class with any base but `object`, which may bring a metaclass, and a
 //!   member whose name starts with `__`;
-//! - a class reached another way: `cls.make()`, `type(k).make()`,
-//!   `k = K; k.make()` and `mod.K.make()`, or imported inside a function or an
-//!   `if`;
+//! - a class reached another way: `cls.make()`, `type(k).make()` and
+//!   `k = K; k.make()`, or imported inside a function or an `if`;
+//! - a class reached through a package, `import p.a; p.a.K.make()`, or through
+//!   a module that `from p import a` imports;
+//! - `a.K.make()` in a file that names `a` in a second import, such as
+//!   `from a import X` beside `import a`;
 //! - a call with `*args` or `**kwargs`;
 //! - a call that breaks the new signature in another way too, such as one
 //!   without a required keyword-only parameter;
@@ -158,6 +165,9 @@ struct Changed<'f, 'a> {
     became: Became<'a>,
     /// [`Member::constructs`], per version.
     constructs: [bool; 4],
+    /// `mod.K` surely is the class: nothing in the merge may replace `K` in
+    /// its module.
+    through_module: bool,
 }
 
 /// A misuse of the member's name on some receiver.
@@ -318,12 +328,20 @@ fn check_member<'a>(
         }
         Became::Method
     };
+    let attribute = format!(".{class}");
+    let through_module = instance
+        && files
+            .iter()
+            .any(|f| readable(f) && f.src[MERGED].contains(&attribute))
+        && !opaque.iter().any(|t| mentions(t, class))
+        && !files.iter().any(|f| may_store(f, class));
     let changed = Changed {
         home,
         class,
         name,
         became,
         constructs,
+        through_module,
     };
 
     // The merged uses first: mostly there are none.
@@ -974,6 +992,46 @@ fn imported_as<'a>(
     }
 }
 
+/// How `f` reaches the class of `changed` through its module, such as `a.K`:
+/// `None` if no top-level `import` names the module, or when its name or the
+/// class may mean something else.
+fn module_class<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    v: usize,
+    root: Node,
+    changed: &Changed<'_, 'a>,
+) -> Option<String> {
+    let src = f.src[v];
+    if !changed.through_module || !mentions(src, changed.class) {
+        return None;
+    }
+    let mut locals = Vec::new();
+    for stmt in children(root) {
+        if stmt.kind() != "import_statement" {
+            continue;
+        }
+        for name in stmt.children_by_field_name("name", &mut stmt.walk()) {
+            let (module, local) = match name.kind() {
+                "aliased_import" => (
+                    name.child_by_field_name("name")?,
+                    name.child_by_field_name("alias")?,
+                ),
+                // `import p.a` binds `p`.
+                _ if name.named_child_count() != 1 => continue,
+                _ => (name, name),
+            };
+            if reaches(files, f, changed.home, v, module) {
+                locals.push(text(local, src)?);
+            }
+        }
+    }
+    match locals.as_slice() {
+        [local] if bindings(root, local, src) == 1 => Some(format!("{local}.{}", changed.class)),
+        _ => None,
+    }
+}
+
 /// Whether `module`, the name of a module that `f` imports, is `home` in
 /// version `v` and no other file of the merge.
 fn reaches<'a>(
@@ -999,8 +1057,10 @@ fn reaches<'a>(
 /// What the names in one version of a file mean.
 struct Scope<'t, 'a> {
     src: &'a str,
-    /// What the file calls the class.
-    local: &'a str,
+    /// What the file calls the class, if it has a name for it.
+    local: Option<&'a str>,
+    /// The class through its module, such as `a.K` (see [`module_class`]).
+    module_class: Option<String>,
     /// The class itself, in its own file.
     class: Option<Node<'t>>,
     constructs: bool,
@@ -1018,15 +1078,21 @@ impl<'t, 'a> Scope<'t, 'a> {
         changed: &Changed<'_, 'a>,
     ) -> Option<Self> {
         let src = f.src[v];
-        let (local, class) = if std::ptr::eq(f, changed.home) {
+        let (local, module_class, class) = if std::ptr::eq(f, changed.home) {
             let (_, class) = find_class(root, src, changed.class)?;
-            (changed.class, Some(class))
+            (Some(changed.class), None, Some(class))
         } else {
-            (imported_as(files, f, v, root, changed)?, None)
+            let local = imported_as(files, f, v, root, changed);
+            let module_class = module_class(files, f, v, root, changed);
+            if local.is_none() && module_class.is_none() {
+                return None;
+            }
+            (local, module_class, None)
         };
         Some(Scope {
             src,
             local,
+            module_class,
             class,
             constructs: changed.constructs[v],
             known: HashMap::new(),
@@ -1052,11 +1118,24 @@ impl<'t, 'a> Scope<'t, 'a> {
         holds
     }
 
-    /// Whether the expression `object` surely is the class itself. Its name
-    /// has no other binding in the file.
+    /// Whether `node` is the name that the file has for the class.
+    fn is_local(&self, node: Node) -> bool {
+        self.local
+            .is_some_and(|local| text(node, self.src) == Some(local))
+    }
+
+    /// Whether the expression `object` surely is the class itself. Its name,
+    /// or that of its module, has no other binding in the file.
     fn is_class(&self, object: Node) -> bool {
-        object.kind() == "identifier"
-            && text(object, self.src) == Some(self.local)
+        let named = match object.kind() {
+            "identifier" => self.is_local(object),
+            "attribute" => self
+                .module_class
+                .as_deref()
+                .is_some_and(|class| text(object, self.src) == Some(class)),
+            _ => false,
+        };
+        named
             // An annotation may never run.
             && !ancestors(object).any(|n| n.kind() == "type")
             // The name is bound once the class statement is done.
@@ -1088,7 +1167,7 @@ impl<'t, 'a> Scope<'t, 'a> {
             "typed_parameter" | "typed_default_parameter" if own_parameter(parent) => {
                 parent.child_by_field_name("type").is_some_and(|t| {
                     matches!(children(t).as_slice(), [only] if only.kind() == "identifier")
-                        && text(t, src) == Some(self.local)
+                        && self.is_local(t)
                 })
             }
             "parameters" if own_parameter(binding) => {
@@ -1106,7 +1185,7 @@ impl<'t, 'a> Scope<'t, 'a> {
                     && parent.child_by_field_name("right").is_some_and(|r| {
                         r.kind() == "call"
                             && r.child_by_field_name("function")
-                                .is_some_and(|c| text(c, src) == Some(self.local))
+                                .is_some_and(|c| self.is_local(c))
                     })
             }
             _ => false,
@@ -1373,11 +1452,11 @@ mod tests {
     const USER: &str = "from a import K\n\n\ndef use(k: K):\n    return k.size()\n";
 
     /// The most source bytes re-parsed at once by [`run`] when `a.py` went
-    /// from `old` to `new`, `b.py` from `before` to [`USER`] on the other side
+    /// from `old` to `new`, `b.py` from `before` to `user` on the other side
     /// and every tree was dropped, and its findings.
-    fn cost(old: &str, new: &str, before: &str) -> (usize, usize) {
+    fn cost_of(old: &str, new: &str, before: &str, user: &str) -> (usize, usize) {
         let a = ("a.py", old, new, old, new);
-        let b = ("b.py", before, before, USER, USER);
+        let b = ("b.py", before, before, user, user);
         let files: Vec<_> = [a, b]
             .into_iter()
             .map(|(path, base, ours, theirs, merged)| {
@@ -1396,6 +1475,11 @@ mod tests {
         (peak, out.len())
     }
 
+    /// [`cost_of`] with [`USER`].
+    fn cost(old: &str, new: &str, before: &str) -> (usize, usize) {
+        cost_of(old, new, before, USER)
+    }
+
     #[test]
     fn reads_no_tree_without_a_change_of_kind() {
         let method = "class K:\n    def size(self):\n        return 1\n";
@@ -1410,5 +1494,17 @@ mod tests {
         assert_eq!(cost(method, property, USER), (0, 0));
         // One tree at a time when there is one.
         assert_eq!(cost(method, property, ""), (property.len(), 1));
+    }
+
+    #[test]
+    fn reads_one_tree_at_a_time_for_a_call_through_the_module() {
+        let user = "import a\n\nx = a.K.make(1)\n";
+        let old = "class K:\n    @classmethod\n    def make(cls, n):\n        return n\n";
+        let new = "class K:\n    def make(self, n):\n        return n\n";
+        let body = old.replace("return n", "return 2");
+        assert_eq!(cost_of(old, &body, "", user), (0, 0));
+        // The other side changed no file with a use.
+        assert_eq!(cost_of(old, new, user, user), (0, 0));
+        assert_eq!(cost_of(old, new, "", user), (old.len(), 1));
     }
 }
