@@ -1,14 +1,341 @@
-//! An edit both sides made, which each wrote down or placed a little
-//! differently. Asked about the whole file, before it is split. Not built yet:
-//! it declines every case.
+//! An edit both sides made, where one side went further: every change of the
+//! smaller side is in the larger side too, unchanged and at the same place in
+//! base. The larger side is then the result, as its author wrote it. Asked
+//! about the whole file, before it is split.
+//!
+//! The changes are compared, not the files' lines: a line that is somewhere in
+//! the larger side proves nothing. Without a base there are no changes to
+//! compare (a line only one side has may be one the other removed), so a file
+//! both sides added stays a conflict. So does everything in doubt.
 
-use super::line;
+use super::{code_line, line};
 use crate::Language;
+use std::ops::Range;
 
 pub(super) fn merge(
-    _texts: [&str; 3],
-    _opts: &line::MergeOptions,
+    [base, ours, theirs]: [&str; 3],
+    opts: &line::MergeOptions,
     _lang: Language,
 ) -> Option<String> {
-    None
+    if base.trim().is_empty() {
+        return None;
+    }
+    let base_lines: Vec<&str> = base.split_inclusive('\n').collect();
+    let ours = Side::new(base, ours, opts);
+    let theirs = Side::new(base, theirs, opts);
+    if holds(&base_lines, &ours, &theirs) {
+        Some(theirs.text.to_owned())
+    } else if holds(&base_lines, &theirs, &ours) {
+        Some(ours.text.to_owned())
+    } else {
+        None
+    }
+}
+
+/// One side: its lines, and its changes as (base lines, their new lines).
+struct Side<'a> {
+    text: &'a str,
+    lines: Vec<&'a str>,
+    hunks: Vec<(Range<usize>, Range<usize>)>,
+}
+
+impl<'a> Side<'a> {
+    fn new(base: &str, text: &'a str, opts: &line::MergeOptions) -> Self {
+        Side {
+            text,
+            lines: text.split_inclusive('\n').collect(),
+            hunks: line::diff_ranges(base, text, opts.diff_algorithm),
+        }
+    }
+
+    /// How many lines are `code`, whatever their indentation.
+    fn count(&self, code: &str) -> usize {
+        self.lines.iter().filter(|l| l.trim() == code).count()
+    }
+}
+
+/// Whether every change of `small` is in `large`: a change of exactly the same
+/// base lines (an overlapping or wider one is a different edit) whose new
+/// lines hold the smaller change's.
+fn holds(base: &[&str], small: &Side, large: &Side) -> bool {
+    !small.hunks.is_empty()
+        && small.hunks.iter().all(|(at, new)| {
+            let Ok(i) = large
+                .hunks
+                .binary_search_by_key(&(at.start, at.end), |(a, _)| (a.start, a.end))
+            else {
+                return false;
+            };
+            let (Some(removed), Some(s), Some(l)) = (
+                base.get(at.clone()),
+                small.lines.get(new.clone()),
+                large.lines.get(large.hunks[i].1.clone()),
+            ) else {
+                return false;
+            };
+            // A line the smaller side removed and the larger one kept, moved
+            // or indented is a change the larger side doesn't have. Also when
+            // both removed it here: the larger may have it further down.
+            contains(s, l)
+                && removed
+                    .iter()
+                    .filter_map(|r| code_line(r))
+                    .all(|r| large.count(r) <= small.count(r))
+        })
+}
+
+/// Whether the new lines `l` are the new lines `s` with only whole pieces of
+/// code before and after them, so that `s` means the same in both.
+fn contains(s: &[&str], l: &[&str]) -> bool {
+    if s == l {
+        return true;
+    }
+    // One side deleted lines that the other replaced: two different edits.
+    // (`s` may be empty here, and `windows` panics on 0.)
+    if !s.iter().any(|x| code_line(x).is_some()) {
+        return false;
+    }
+    let mut found = l.windows(s.len()).enumerate().filter(|(_, w)| *w == s);
+    let (Some((at, _)), None) = (found.next(), found.next()) else {
+        return false;
+    };
+    let (pre, post) = (&l[..at], &l[at + s.len()..]);
+    // `}` and `class B {` before the same method put it in another class, and
+    // `/*` before it with `*/` after it turns it into a comment.
+    if ![pre, s, post].into_iter().all(balanced) {
+        return false;
+    }
+    let filled = |x: &&&str| !x.trim().is_empty();
+    let first = s.iter().find(filled).copied().unwrap_or_default();
+    let last = s.iter().rfind(filled).copied().unwrap_or_default();
+    if let Some(before) = pre.iter().rfind(filled) {
+        // Python has no brackets to count: `class B:` before the same method
+        // is only seen by its smaller indentation.
+        let outdented = |x: &&str| !x.trim().is_empty() && indent(x) < indent(first);
+        if binds_next(before) || binds_previous(first) || pre.iter().any(outdented) {
+            return false;
+        }
+    }
+    // Both added `@cached` above `f`, and the larger side also a new `g`
+    // between them: the decorator is now on `g`.
+    !(post.iter().any(|x| !x.trim().is_empty()) && binds_next(last))
+}
+
+/// The width of a line's leading blanks.
+fn indent(line: &str) -> usize {
+    line.len() - line.trim_start().len()
+}
+
+/// Whether the lines close every bracket, block comment and multi-line string
+/// they open, and none they don't. Brackets in strings and comments count as
+/// well, which can only refuse more. Single quotes don't: "aren't".
+fn balanced(lines: &[&str]) -> bool {
+    let mut open = Vec::new();
+    for c in lines.iter().flat_map(|l| l.chars()) {
+        match c {
+            '(' => open.push(')'),
+            '[' => open.push(']'),
+            '{' => open.push('}'),
+            ')' | ']' | '}' if open.pop() != Some(c) => return false,
+            _ => {}
+        }
+    }
+    let count = |mark: &str| lines.iter().map(|l| l.matches(mark).count()).sum::<usize>();
+    open.is_empty()
+        && ["`", "\"\"\"", "'''"].iter().all(|m| count(m) % 2 == 0)
+        && count("/*") == count("*/")
+}
+
+/// The word a line starts with, or `""`.
+fn first_word(line: &str) -> &str {
+    let line = line.trim_start();
+    let end = line
+        .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .unwrap_or(line.len());
+    &line[..end]
+}
+
+/// Whether a line may belong to the code after it: a decorator, attribute or
+/// comment, a statement that opens or leaves a block, or half an expression.
+fn binds_next(line: &str) -> bool {
+    let line = line.trim();
+    ["@", "#", "//", "/*", "*"]
+        .iter()
+        .any(|p| line.starts_with(p))
+        || matches!(
+            first_word(line),
+            "if" | "for" | "while" | "else" | "return" | "break" | "continue" | "throw" | "raise"
+        )
+        || line.ends_with([
+            ':', '(', '[', '{', '=', '+', '-', '*', '/', '&', '|', '?', '.', '\\', '<',
+        ])
+        || line.ends_with("=>")
+}
+
+/// Whether a line may belong to the code before it: a further branch of a
+/// statement, which an `if` or `try` put before it would take over.
+fn binds_previous(line: &str) -> bool {
+    matches!(
+        first_word(line),
+        "else" | "elif" | "except" | "catch" | "finally"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::line::DiffAlgorithm;
+
+    /// The rule's own answer, the same in both side orders and with both
+    /// diffs. Asked directly: in a whole merge another rule or check could
+    /// hide a missing guard.
+    fn ask(base: &str, small: &str, large: &str) -> Option<String> {
+        let mut answers = Vec::new();
+        for diff_algorithm in [DiffAlgorithm::Myers, DiffAlgorithm::Histogram] {
+            let opts = line::MergeOptions {
+                diff_algorithm,
+                ..Default::default()
+            };
+            for texts in [[base, small, large], [base, large, small]] {
+                answers.push(merge(texts, &opts, Language::TypeScript));
+            }
+        }
+        assert!(answers.iter().all(|a| *a == answers[0]), "{answers:?}");
+        answers.swap_remove(0)
+    }
+
+    #[test]
+    fn takes_the_larger_side() {
+        for (name, base, small, large) in [
+            ("lines after", "a\nb\nc\n", "a\nx\nc\n", "a\nx\ny\nc\n"),
+            ("lines before", "a\nb\nc\n", "a\nx\nc\n", "a\ny\nx\nc\n"),
+            ("both", "a\nb\nc\n", "a\nx\nc\n", "a\ny\nx\nz\nc\n"),
+            ("added", "a\nc\n", "a\nx\nc\n", "a\nx\ny\nc\n"),
+            (
+                "the same deletion",
+                "a\nb\nc\nd\n",
+                "a\nc\nd\n",
+                "a\nc\ne\n",
+            ),
+            ("a change elsewhere", "a\nb\nc\n", "x\nb\nc\n", "x\nb\ny\n"),
+            (
+                "whole blocks",
+                "a\n",
+                "a\nf()\n",
+                "a\nif (b) {\n  c\n}\nf()\n",
+            ),
+        ] {
+            assert_eq!(ask(base, small, large).as_deref(), Some(large), "{name}");
+        }
+    }
+
+    #[test]
+    fn declines_every_doubt() {
+        for (name, base, small, large) in [
+            ("no base", "", "a\n", "a\nb\n"),
+            ("a blank base", "\n \n", "a\n", "a\nb\n"),
+            ("no change", "a\n", "a\n", "a\nb\n"),
+            ("changed again", "a\nb\nc\n", "a\nx\nc\n", "a\ny\nz\nc\n"),
+            ("one line missing", "a\nc\n", "a\nx\ny\nc\n", "a\nx\nc\nd\n"),
+            (
+                "not in one run",
+                "a\nc\n",
+                "a\nx\ny\nc\n",
+                "a\nx\nz\ny\nc\n",
+            ),
+            ("found twice", "a\nc\n", "a\nx\nc\n", "a\nx\nz\nx\nc\n"),
+            ("deleted, replaced", "a\nb\nc\n", "a\nc\n", "a\nx\nc\n"),
+            ("only brackets", "a\nc\n", "a\n}\nc\n", "a\n}\nx\nc\n"),
+            ("another place", "a\nb\nc\n", "a\nx\nb\nc\n", "a\nb\nx\nc\n"),
+            (
+                "a wider change",
+                "a\nb\nc\nd\n",
+                "a\nx\nc\nd\n",
+                "a\nx\nd\n",
+            ),
+            ("a change each", "a\nb\nc\n", "x\nb\ny\n", "x\nz\nb\nc\n"),
+            (
+                "brought back",
+                "a\nb()\nc\n",
+                "a\nx\nc\n",
+                "a\n b()\nx\nc\n",
+            ),
+            (
+                "moved",
+                "a\nb()\nc\nd\n",
+                "a\nx\nc\nd\n",
+                "a\nx\ny\nc\n b()\nd\n",
+            ),
+            (
+                "deleted, moved",
+                "a\nb()\nc\nd\ne\n",
+                "a\nc\nd\ne\n",
+                "a\nc\nd\nb()\ne\n",
+            ),
+            ("a smaller indent", "a\n", "a\n  m\n", "a\nclass B\n  m\n"),
+            (
+                "another class",
+                "a {\n}\n",
+                "a {\n  m\n}\n",
+                "a {\n}\nb {\n  m\n}\n",
+            ),
+            ("crossed brackets", "a\n", "a\nm\n", "a\n}\nb {\nm\n"),
+            ("in a comment", "a\n", "a\nm\n", "a\n/*\nm\n*/\n"),
+            ("in a string", "a\n", "a\nm\n", "a\nx = \"\"\"\nm\n\"\"\"\n"),
+            ("in a template", "a\n", "a\nm\n", "a\nf`\nm\n`\n"),
+            (
+                "a decorator",
+                "a\ndef f\n",
+                "a\n@c\ndef f\n",
+                "a\n@c\ndef g\ndef f\n",
+            ),
+            ("a comment", "a\nf\n", "a\n// f\nf\n", "a\n// f\ng\nf\n"),
+            ("after a decorator", "a\n", "a\nf\n", "a\n@c\nf\n"),
+            ("after a return", "a\n", "a\nf\n", "a\nreturn 1;\nf\n"),
+            ("after a header", "a\n", "a\nf()\n", "a\nif (x)\nf()\n"),
+            ("half an expression", "a\n", "a\nf\n", "a\nx =\nf\n"),
+            (
+                "another `if`",
+                "if a\n",
+                "if a\nelse b\n",
+                "if a\nc\nelse b\n",
+            ),
+        ] {
+            assert_eq!(ask(base, small, large), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn odd_texts_do_not_panic() {
+        for (name, base, small, large, want) in [
+            ("an emptied side", "a\nb\n", "", "a\nx\n", false),
+            ("no final newline", "a\nb", "a\nx", "a\nx\ny", false),
+            ("one final newline", "a\nb\n", "a\nx\n", "a\ny\nx", false),
+            (
+                "CRLF on one side",
+                "a\nb\n",
+                "a\r\nx\r\n",
+                "a\nx\ny\n",
+                false,
+            ),
+            (
+                "CRLF everywhere",
+                "a\r\nb\r\n",
+                "a\r\nx\r\n",
+                "a\r\nx\r\ny\r\n",
+                true,
+            ),
+            (
+                "only blank lines",
+                "a\nb\n",
+                "a\n\nb\n",
+                "a\n\n\nx\nb\n",
+                false,
+            ),
+            ("not ASCII", "a\n", "a\né\n", "a\né\n\u{a0}ü\n", true),
+        ] {
+            let want = want.then_some(large);
+            assert_eq!(ask(base, small, large).as_deref(), want, "{name}");
+        }
+    }
 }
