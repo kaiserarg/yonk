@@ -37,8 +37,8 @@
 //! then only those of the files in the type's directory, the merged ones first.
 
 use super::{
-    go_dir, mentions, node_field, strip_dup_suffix, unwrapped, walk, FileAnalysis, Finding,
-    FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
+    arity::GoModules, go_dir, mentions, node_field, strip_dup_suffix, unwrapped, walk,
+    FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
 };
 use crate::entity::EntityKind;
 use crate::Language;
@@ -56,7 +56,12 @@ const PLATFORMS: &str = "aix android darwin dragonfly freebsd hurd illumos ios j
 const MAX_SHOWN: usize = 60;
 
 /// Run this check over the analyzed files (see [`super::run`]).
-pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+pub(super) fn run(
+    files: &[FileAnalysis],
+    opaque: &[&str],
+    _modules: &GoModules,
+    out: &mut Vec<Finding>,
+) {
     for (dir, methods) in candidates(files) {
         let files: Vec<&FileAnalysis> = go_files(files)
             .filter(|(d, _)| *d == dir)
@@ -643,7 +648,7 @@ mod tests {
             })
             .collect();
         let mut out = Vec::new();
-        let peak = reparsed::peak_of(|| run(&files, &[], &mut out));
+        let peak = reparsed::peak_of(|| run(&files, &[], &Default::default(), &mut out));
         (out.len(), peak > 0)
     }
 

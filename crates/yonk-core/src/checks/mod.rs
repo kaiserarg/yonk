@@ -1540,7 +1540,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     generics_go::run(files, opaque, &context.go_modules, &mut out);
     generics_java::run(files, opaque, &mut out);
     generics_rust::run(files, opaque, &mut out);
-    member_kind_go::run(files, opaque, &mut out);
+    member_kind_go::run(files, opaque, &context.go_modules, &mut out);
     migrations_alembic::run(files, opaque, &mut out);
     migrations_django::run(files, opaque, &mut out);
     modifiers_java::run(files, opaque, &mut out);
@@ -1548,10 +1548,10 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     object_args_ecma::run(files, opaque, &mut out);
     package_clause_go::run(files, opaque, &mut out);
     readonly_ecma::run(files, opaque, &mut out);
-    receiver_go::run(files, opaque, &mut out);
+    receiver_go::run(files, opaque, &context.go_modules, &mut out);
     record_java::run(files, opaque, &mut out);
     results_python::run(files, opaque, &mut out);
-    shape_go::run(files, opaque, &mut out);
+    shape_go::run(files, opaque, &context.go_modules, &mut out);
     static_ecma::run(files, opaque, &mut out);
     throws_java::run(files, opaque, &mut out);
     union_ecma::run(files, opaque, &mut out);
