@@ -1,8 +1,8 @@
 //! Part of check 5, [`FindingKind::MissingField`]: one side adds a member to a
 //! TypeScript enum or a union of literals, the other adds a `switch` that lists
-//! the old members and ends in a `never` check: `default: const x: never = s`.
-//! Git merges both clean, but the result no longer compiles (bead
-//! yonk-1lp83.100).
+//! the old members and ends in a `never` check: `default: const x: never = s`,
+//! or `default: return assertNever(s)`. Git merges both clean, but the result no
+//! longer compiles (beads yonk-1lp83.100 and yonk-1lp83.232).
 //!
 //! The type must be a top-level enum or type alias of the switch's own file, or
 //! a named import, through a relative path, of one that another file of the
@@ -18,23 +18,36 @@
 //! - no `return`, `throw`, `break` or `continue` stands before it in its block
 //!   or one around it,
 //! - every case is a plain string or integer, or `E.A` or `E["A"]` for an enum,
-//! - its `default` starts with a variable of type `never` set to the subject,
-//!   and the clause before `default` can't fall through into it.
+//! - its `default` starts with a variable of type `never` set to the subject, or
+//!   holds nothing but a call, alone or in a `return` or a `throw`, that passes
+//!   the subject to a function whose parameter there is written `never`,
+//! - the clause before `default` can't fall through into it.
+//!
+//! That function may have any name. It must be a top-level `function` of the
+//! switch's own file, or a named import, through a relative path, of one that
+//! another file of the merge exports where it declares it. It has one
+//! declaration, no type parameters, and only plain names as parameters; the
+//! call has only names and plain literals before the subject, and no spread.
 //!
 //! Anything else, or a name bound twice in a file, is unknown, and unknown gives
 //! no finding: the merge driver rejects a clean merge that has one.
 //!
-//! Still missed: `assertNever(s)`, `s satisfies never`, and a `never` check in a
-//! `return` or a `throw` or after another statement of `default`; subjects that
-//! are no parameter (`x.kind`, a local), and optional and defaulted parameters;
-//! a switch after any other mention of the parameter; a clause before `default`
-//! that ends in anything but a jump, such as an `if` and `else` that both return;
-//! types that come through a barrel, a namespace import or a path alias; and a
-//! file that has another such switch that was already broken.
+//! Still missed: `s satisfies never`, and a `const x: never = s` after another
+//! statement of `default`; a call beside any other statement, such as a `break`;
+//! a function that is an arrow function or another `const`, a method, a default
+//! export, a `declare function`, exported by `export { f }` or through a barrel,
+//! or in a file outside the merge; subjects that are no parameter (`x.kind`, a
+//! local), and optional and defaulted parameters; a switch after any other
+//! mention of the parameter; a clause before `default` that ends in anything but
+//! a jump, such as an `if` and `else` that both return; types that come through a
+//! barrel, a namespace import or a path alias; a call that replaces another call
+//! in the `default` of an old switch; and a file that has another such switch
+//! that was already broken.
 //!
 //! No syntax tree is read before the entities show that one side changed an
-//! enum or a union and the other side changed a file that names it beside a
-//! `switch` and a `never`.
+//! enum or a union, and the other side changed a file that names it beside a
+//! `switch` and either a `never`, or a `default` and the name of a function of
+//! the merge whose text has a `never`.
 
 use super::keys_ecma::resolves_to;
 use super::{
@@ -54,23 +67,32 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
         .iter()
         .filter(|f| matches!(f.lang, Language::TypeScript | Language::Tsx))
         .collect();
-    if !files.iter().any(|f| may_check(f.src[MERGED])) {
+    // The `never` may be in another file than the `switch`.
+    let any = |word: &str| files.iter().any(|f| f.src[MERGED].contains(word));
+    if !any("switch") || !any("never") {
         return;
     }
-    let mut candidates = Vec::new();
+    let mut changed = Vec::new();
     for (home, f) in files.iter().enumerate() {
         for side in [MergeSide::Ours, MergeSide::Theirs] {
-            for name in changed_types(f, side.version()) {
-                let users = users(&files, name, side.other().version());
-                if !users.is_empty() && !declared_elsewhere(&files, opaque, home, name) {
-                    candidates.push(Candidate {
-                        home,
-                        name,
-                        side,
-                        users,
-                    });
-                }
-            }
+            let names = changed_types(f, side.version()).into_iter();
+            changed.extend(names.map(|name| (home, side, name)));
+        }
+    }
+    if changed.is_empty() {
+        return;
+    }
+    let helpers = helpers(&files);
+    let mut candidates = Vec::new();
+    for (home, side, name) in changed {
+        let users = users(&files, &helpers, name, side.other().version());
+        if !users.is_empty() && !declared_elsewhere(&files, opaque, home, name) {
+            candidates.push(Candidate {
+                home,
+                name,
+                side,
+                users,
+            });
         }
     }
     if candidates.is_empty() {
@@ -79,6 +101,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     let homes: HashSet<usize> = candidates.iter().map(|c| c.home).collect();
     let mut world = World {
         files: &files,
+        opaque,
         modules: HashMap::new(),
     };
     for file in candidates
@@ -87,14 +110,31 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     {
         world.read(file, homes.contains(&file));
     }
+    let users: BTreeSet<usize> = candidates.iter().flat_map(|c| &c.users).copied().collect();
+    for file in world.imported_helpers(&users) {
+        world.read(file, false);
+    }
     for candidate in &candidates {
         world.report(candidate, out);
     }
 }
 
-/// Whether `text` may hold a `switch` with a `never` check.
-fn may_check(text: &str) -> bool {
-    text.contains("never") && text.contains("switch")
+/// The names of the functions of the merge that may have a parameter of type
+/// `never`, by their entities alone.
+fn helpers<'f>(files: &[&'f FileAnalysis]) -> HashSet<&'f str> {
+    let mut out = HashSet::new();
+    for f in files.iter().filter(|f| f.src[MERGED].contains("never")) {
+        for e in f.entities[MERGED].iter() {
+            let text = f.src[MERGED].get(e.span.clone()).unwrap_or("");
+            if e.kind == EntityKind::Function
+                && text.contains("never")
+                && declares(text, "function", &e.name)
+            {
+                out.insert(e.name.as_str());
+            }
+        }
+    }
+    out
 }
 
 /// An enum or type alias that `side` changed.
@@ -155,17 +195,20 @@ fn changed_types<'s>(f: &'s FileAnalysis, x: usize) -> BTreeSet<&'s str> {
 }
 
 /// The files that version `y` changed and whose merged text may hold a
-/// `switch` with a `never` check on the type `name`.
-fn users(files: &[&FileAnalysis], name: &str, y: usize) -> Vec<usize> {
+/// `switch` with a `never` check on the type `name`, its own or by a call to
+/// one of `helpers`.
+fn users(files: &[&FileAnalysis], helpers: &HashSet<&str>, name: &str, y: usize) -> Vec<usize> {
+    let calls = |text: &str| text.contains("default") && helpers.iter().any(|h| mentions(text, h));
     files
         .iter()
         .enumerate()
         .filter(|(_, f)| {
             let merged = f.src[MERGED];
             f.src[y] != f.src[BASE]
-                && may_check(merged)
+                && merged.contains("switch")
                 && !merged.contains("@ts-nocheck")
                 && mentions(merged, name)
+                && (merged.contains("never") || calls(merged))
         })
         .map(|(i, _)| i)
         .collect()
@@ -183,9 +226,10 @@ fn declares(text: &str, keyword: &str, name: &str) -> bool {
     })
 }
 
-/// Whether another file may add to the type `name` of file `home`: one with a
-/// `declare module` or the like that names it, or, when `home` seems to be a
-/// script (whose declarations are global), any that declares the name too.
+/// Whether another file may add to the type or function `name` of file `home`:
+/// one with a `declare module` or the like that names it, or, when `home` seems
+/// to be a script (whose declarations are global), any that declares the name
+/// too.
 fn declared_elsewhere(files: &[&FileAnalysis], opaque: &[&str], home: usize, name: &str) -> bool {
     let augments = |text: &str| {
         mentions(text, name)
@@ -211,7 +255,10 @@ fn declared_elsewhere(files: &[&FileAnalysis], opaque: &[&str], home: usize, nam
     others
         .map(|(_, f)| f.src[MERGED])
         .chain(opaque.iter().copied())
-        .any(|text| declares(text, "enum", name) || declares(text, "type", name))
+        .any(|text| {
+            let keywords = ["enum", "type", "function"];
+            keywords.iter().any(|k| declares(text, k, name))
+        })
 }
 
 /// A member of a type, or what a `case` compares with. A number and a string of
@@ -251,11 +298,17 @@ impl<'s> Members<'s> {
     }
 }
 
+/// The function a call names, and the index of the argument in question.
+type Helper<'s> = (&'s str, usize);
+
 /// A `switch` on a parameter with a `never` check, all of its cases readable.
 struct Site<'s> {
     /// The local name of the parameter's type.
     ty: &'s str,
     cases: BTreeSet<Key<'s>>,
+    /// The function that `default` passes the subject to: it is a `never` check
+    /// only if the parameter there is a `never`. `None` for a variable.
+    helper: Option<Helper<'s>>,
     /// The line of the `never` check, from 1.
     line: usize,
     /// A comment turns off type errors there.
@@ -270,6 +323,14 @@ struct TypeDecl<'s> {
     members: Option<Members<'s>>,
 }
 
+/// A top-level function with only plain names as parameters.
+struct Function {
+    /// Exported by its own statement, by its name.
+    exported: bool,
+    /// Whether each parameter is required and written `never`.
+    never: Vec<bool>,
+}
+
 /// What this check needs from one version of a file. It borrows only the
 /// source text, so that one syntax tree at a time is held.
 #[derive(Default)]
@@ -277,6 +338,7 @@ struct Module<'s> {
     /// How often each name is bound anywhere in the file.
     bound: HashMap<&'s str, usize>,
     types: HashMap<&'s str, TypeDecl<'s>>,
+    functions: HashMap<&'s str, Function>,
     /// The module and the name there of each named import, by local name.
     imports: HashMap<&'s str, (&'s str, &'s str)>,
     sites: Vec<Site<'s>>,
@@ -296,6 +358,7 @@ impl<'s> Module<'s> {
             }
             match node.kind() {
                 "enum_declaration" | "type_alias_declaration" => out.add_type(node, src),
+                "function_declaration" => out.add_function(node, src),
                 "import_specifier" => out.add_import(node, src),
                 "identifier"
                 | "shorthand_property_identifier"
@@ -312,15 +375,7 @@ impl<'s> Module<'s> {
     }
 
     fn add_type(&mut self, node: Node, src: &'s str) {
-        let Some(parent) = node.parent() else {
-            return;
-        };
-        let exported = parent.kind() == "export_statement";
-        let top = match exported {
-            true => parent.parent().is_some_and(|p| p.kind() == "program"),
-            false => parent.kind() == "program",
-        };
-        let Some(name) = node_field(node, "name", src).filter(|_| top) else {
+        let Some((name, exported)) = top_level(node, src) else {
             return;
         };
         let members = match node.kind() {
@@ -328,6 +383,15 @@ impl<'s> Module<'s> {
             _ => union_members(node, src),
         };
         self.types.insert(name, TypeDecl { exported, members });
+    }
+
+    fn add_function(&mut self, node: Node, src: &'s str) {
+        let Some((name, exported)) = top_level(node, src) else {
+            return;
+        };
+        if let Some(never) = never_parameters(node, src) {
+            self.functions.insert(name, Function { exported, never });
+        }
     }
 
     fn add_import(&mut self, spec: Node, src: &'s str) {
@@ -350,6 +414,40 @@ impl<'s> Module<'s> {
     fn times_bound(&self, name: &str) -> usize {
         self.bound.get(name).copied().unwrap_or(0)
     }
+}
+
+/// The name of the declaration `node` and whether its own statement exports it.
+/// `None` when it is not at the top level of the file, or a default export.
+fn top_level<'s>(node: Node, src: &'s str) -> Option<(&'s str, bool)> {
+    let mut parent = node.parent()?;
+    let exported = parent.kind() == "export_statement";
+    if exported {
+        let mut cursor = parent.walk();
+        if parent.children(&mut cursor).any(|n| n.kind() == "default") {
+            return None;
+        }
+        parent = parent.parent()?;
+    }
+    let name = node_field(node, "name", src)?;
+    (parent.kind() == "program").then_some((name, exported))
+}
+
+/// Whether each parameter of `function` is required and written `never`. `None`
+/// for a generic function, or one with a parameter that is no plain name: a
+/// `this` takes no argument and a rest parameter takes many.
+fn never_parameters(function: Node, src: &str) -> Option<Vec<bool>> {
+    if function.child_by_field_name("type_parameters").is_some() {
+        return None;
+    }
+    let mut out = Vec::new();
+    for parameter in children(function.child_by_field_name("parameters")?) {
+        identifier(parameter.child_by_field_name("pattern")?, src)?;
+        let ty = annotated_type(parameter).and_then(|ty| src.get(ty.byte_range()));
+        let required = parameter.kind() == "required_parameter"
+            && parameter.child_by_field_name("value").is_none();
+        out.push(required && ty == Some("never"));
+    }
+    Some(out)
 }
 
 /// The named children of `node` that are no comments.
@@ -537,7 +635,7 @@ fn site<'s>(node: Node, seen: &HashMap<&'s str, usize>, src: &'s str) -> Option<
         }
         before = Some(clause);
     }
-    let check = check?;
+    let (check, helper) = check?;
     // Last: these read the most.
     if after_jump(node, function) || !bound_once(function, name, src) {
         return None;
@@ -545,6 +643,7 @@ fn site<'s>(node: Node, seen: &HashMap<&'s str, usize>, src: &'s str) -> Option<
     Some(Site {
         ty,
         cases,
+        helper,
         line: check.start_position().row.checked_add(1)?,
         silenced: silenced(check, src) || silenced_above(check, src),
     })
@@ -600,14 +699,25 @@ fn case_key<'s>(value: Node, ty: &str, src: &'s str) -> Option<Key<'s>> {
     (object == ty).then_some(Key::Member(member))
 }
 
-/// The `const x: never = name` that `default` starts with, in a block or not.
-fn never_check<'t>(default: Node<'t>, name: &str, src: &str) -> Option<Node<'t>> {
-    let mut first = *children(default).first()?;
+/// The statement of `default`, in a block or not, that checks that `name` is a
+/// `never`: a `const x: never = name` that it starts with, or a call that it
+/// holds alone, with what that calls.
+fn never_check<'t, 's>(
+    default: Node<'t>,
+    name: &str,
+    src: &'s str,
+) -> Option<(Node<'t>, Option<Helper<'s>>)> {
+    let mut statements = children(default);
+    let mut first = *statements.first()?;
+    let mut alone = statements.len() == 1;
     if first.kind() == "statement_block" {
-        first = *children(first).first()?;
+        statements = children(first);
+        first = *statements.first()?;
+        alone &= statements.len() == 1;
     }
     if first.kind() != "lexical_declaration" {
-        return None;
+        let helper = passed_to(first, name, src).filter(|_| alone)?;
+        return Some((first, Some(helper)));
     }
     let declarators = children(first);
     let [declarator] = declarators.as_slice() else {
@@ -615,7 +725,46 @@ fn never_check<'t>(default: Node<'t>, name: &str, src: &str) -> Option<Node<'t>>
     };
     let ty = annotated_type(*declarator)?;
     let value = identifier(declarator.child_by_field_name("value")?, src)?;
-    (src.get(ty.byte_range()) == Some("never") && value == name).then_some(first)
+    (src.get(ty.byte_range()) == Some("never") && value == name).then_some((first, None))
+}
+
+/// The function that `statement`, a call or the `return` or `throw` of one,
+/// passes `name` to, once and as it is. `None` when an argument before it may
+/// do more than read a value, or the index is unsure.
+fn passed_to<'s>(statement: Node, name: &str, src: &'s str) -> Option<Helper<'s>> {
+    if !matches!(
+        statement.kind(),
+        "expression_statement" | "return_statement" | "throw_statement"
+    ) {
+        return None;
+    }
+    let inner = children(statement);
+    let [call] = inner.as_slice() else {
+        return None;
+    };
+    if call.kind() != "call_expression" || call.child_by_field_name("type_arguments").is_some() {
+        return None;
+    }
+    let function = identifier(call.child_by_field_name("function")?, src)?;
+    // Else a template string.
+    let list = call
+        .child_by_field_name("arguments")
+        .filter(|list| list.kind() == "arguments")?;
+    let mut index = None;
+    for (i, argument) in children(list).into_iter().enumerate() {
+        if argument.kind() == "spread_element" {
+            return None;
+        }
+        let read = identifier(argument, src);
+        if read == Some(name) {
+            if index.replace(i).is_some() {
+                return None;
+            }
+        } else if index.is_none() && read.is_none() && plain_literal(argument, src).is_none() {
+            return None;
+        }
+    }
+    Some((function, index?))
 }
 
 fn is_jump(node: Node) -> bool {
@@ -716,6 +865,8 @@ fn silenced(site: Node, src: &str) -> bool {
 /// The files of the merge, and what was read from those that matter.
 struct World<'f, 's> {
     files: &'f [&'f FileAnalysis<'s>],
+    /// The merged text of the files no entities were read from.
+    opaque: &'f [&'f str],
     /// Each file's versions. `None`: one of them is unknown.
     modules: HashMap<usize, Option<[Module<'s>; 4]>>,
 }
@@ -724,10 +875,13 @@ struct World<'f, 's> {
 struct Resolved<'m, 's> {
     site: &'m Site<'s>,
     missing: Vec<Key<'s>>,
+    /// Its `default` is known to be a `never` check in this version.
+    checked: bool,
 }
 
 impl<'s> World<'_, 's> {
-    /// Read every version of `file`, once.
+    /// Read every version of `file`, once. What is skipped can't depend on why
+    /// the file is read: a user of one type may hold the function of another.
     fn read(&mut self, file: usize, home: bool) {
         if self.modules.contains_key(&file) {
             return;
@@ -735,7 +889,8 @@ impl<'s> World<'_, 's> {
         let read = |f: &FileAnalysis<'s>, v: usize| {
             let src = f.src[v];
             // Also a version without the file.
-            if !home && !may_check(src) {
+            let calls = src.contains("switch") && src.contains("default");
+            if !home && !src.contains("never") && !calls {
                 return Some(Module::default());
             }
             if !f.tree_ok(v) {
@@ -765,6 +920,73 @@ impl<'s> World<'_, 's> {
         (module.times_bound(c.name) == 1).then_some(decl.members.as_ref())?
     }
 
+    /// The only file of the merge that the import `source` in version `v` of
+    /// `file` can name.
+    fn imported_file(&self, file: usize, v: usize, source: &str) -> Option<usize> {
+        let importer = self.files.get(file)?.path;
+        let mut homes = self.files.iter().enumerate().filter(|(_, f)| {
+            !f.src[v].is_empty() && resolves_to(importer, source, f.path) == Some(true)
+        });
+        let (home, _) = homes.next()?;
+        homes.next().is_none().then_some(home)
+    }
+
+    /// The files that the switches of `users` import their functions from.
+    fn imported_helpers(&self, users: &BTreeSet<usize>) -> BTreeSet<usize> {
+        let mut out = BTreeSet::new();
+        for &file in users {
+            for v in [BASE, OURS, THEIRS, MERGED] {
+                let Some(module) = self.module(file, v) else {
+                    continue;
+                };
+                for (name, _) in module.sites.iter().filter_map(|site| site.helper) {
+                    if let Some((source, _)) = module.imports.get(name) {
+                        out.extend(self.imported_file(file, v, source));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The file that declares the function `name` of version `v` of `file`, its
+    /// name there, and the function.
+    fn function(
+        &self,
+        file: usize,
+        v: usize,
+        name: &'s str,
+    ) -> Option<(usize, &'s str, &Function)> {
+        let module = self.module(file, v)?;
+        if module.times_bound(name) != 1 {
+            return None;
+        }
+        if let Some(function) = module.functions.get(name) {
+            return Some((file, name, function));
+        }
+        let (source, original) = module.imports.get(name)?;
+        let home = self.imported_file(file, v, source)?;
+        let there = self.module(home, v)?;
+        let function = there.functions.get(original)?;
+        (function.exported && there.times_bound(original) == 1)
+            .then_some((home, *original, function))
+    }
+
+    /// Whether the parameter of `helper` in version `v` of `file` is known to be
+    /// a `never`.
+    fn takes_never(&self, file: usize, v: usize, (name, index): Helper<'s>) -> bool {
+        self.function(file, v, name)
+            .is_some_and(|(_, _, f)| f.never.get(index) == Some(&true))
+    }
+
+    /// Whether another file may add an overload to `helper` in the merge.
+    fn overloaded_elsewhere(&self, file: usize, (name, _): Helper<'s>) -> bool {
+        self.function(file, MERGED, name)
+            .map_or(true, |(home, name, _)| {
+                declared_elsewhere(self.files, self.opaque, home, name)
+            })
+    }
+
     /// Whether `name` in version `v` of `file` is the type of `c`.
     fn names(&self, file: usize, v: usize, name: &str, c: &Candidate) -> Option<bool> {
         let module = self.module(file, v)?;
@@ -775,14 +997,7 @@ impl<'s> World<'_, 's> {
             return Some(file == c.home && name == c.name);
         }
         let (source, exported) = module.imports.get(name)?;
-        let importer = self.files.get(file)?.path;
-        let mut homes = self.files.iter().enumerate().filter(|(_, f)| {
-            !f.src[v].is_empty() && resolves_to(importer, source, f.path) == Some(true)
-        });
-        let (home, _) = homes.next()?;
-        if homes.next().is_some() {
-            return None;
-        }
+        let home = self.imported_file(file, v, source)?;
         let decl = self.module(home, v)?.types.get(exported)?;
         Some(home == c.home && *exported == c.name && decl.exported)
     }
@@ -798,7 +1013,12 @@ impl<'s> World<'_, 's> {
                 return None;
             }
             let missing = members.missing(&site.cases)?;
-            Some(Resolved { site, missing })
+            let checked = site.helper.map_or(true, |h| self.takes_never(file, v, h));
+            Some(Resolved {
+                site,
+                missing,
+                checked,
+            })
         });
         Some(found.collect())
     }
@@ -828,19 +1048,27 @@ impl<'s> World<'_, 's> {
             };
             // Broken before the merge.
             let mut inputs = base.iter().chain(&ours).chain(&theirs);
-            if inputs.any(|s| !s.missing.is_empty()) {
+            if inputs.any(|s| s.checked && !s.missing.is_empty()) {
                 continue;
             }
             let other = if y == OURS { &ours } else { &theirs };
-            for Resolved { site, missing } in &merged {
-                let count = |all: &[Resolved]| {
-                    let same = |s: &&Resolved| s.site.ty == site.ty && s.site.cases == site.cases;
+            for Resolved { site, missing, .. } in merged.iter().filter(|s| s.checked) {
+                // An old switch may call a function that this check can't read,
+                // and that takes a `never` all the same: with a call, count it
+                // too, so that a side that only moves the function adds nothing.
+                let count = |all: &[Resolved], unsure: bool| {
+                    let same = |s: &&Resolved| {
+                        (s.checked || unsure) && s.site.ty == site.ty && s.site.cases == site.cases
+                    };
                     all.iter().filter(same).count()
                 };
                 if missing.is_empty()
                     || site.silenced
                     || !missing.iter().all(added)
-                    || count(other) <= count(&base)
+                    || count(other, false) <= count(&base, site.helper.is_some())
+                    || site
+                        .helper
+                        .is_some_and(|helper| self.overloaded_elsewhere(file, helper))
                 {
                     continue;
                 }
@@ -941,6 +1169,49 @@ mod tests {
                 [
                     ("e.ts", [iface, iface2, iface, iface2]),
                     ("b.ts", ["", "", l, l]),
+                ],
+            ),
+        ] {
+            assert_eq!(run_dropped(&files), (0, 0), "{name}");
+        }
+
+        // The same through a function of the type's file.
+        let helper = "export function g(x: never): never {\n  throw x;\n}\n";
+        let (h, h2) = (format!("{e}{helper}"), format!("{e2}{helper}"));
+        let (h, h2) = (h.as_str(), h2.as_str());
+        let l = "import { E, g } from './e';\nexport function f(e: E) {\n  switch (e) {\n    \
+                 case E.A:\n      return 1;\n    default:\n      return g(e);\n  }\n}\n";
+        let (found, bytes) = run_dropped(&[("e.ts", [h, h2, h, h2]), ("b.ts", ["", "", l, l])]);
+        assert_eq!(found, 1);
+        assert!(bytes > 0, "the counter must see a tree that is read");
+
+        let plain = helper.replace("never", "unknown");
+        let (p, p2) = (format!("{e}{plain}"), format!("{e2}{plain}"));
+        let (p, p2) = (p.as_str(), p2.as_str());
+        let aside = "export type N = never;\n";
+        for (name, files) in [
+            (
+                "no member added",
+                [
+                    ("e.ts", [h; 4]),
+                    ("b.ts", ["", "", l, l]),
+                    ("n.ts", [""; 4]),
+                ],
+            ),
+            (
+                "an old switch",
+                [
+                    ("e.ts", [h, h2, h, h2]),
+                    ("b.ts", [l; 4]),
+                    ("n.ts", [""; 4]),
+                ],
+            ),
+            (
+                "no function has a never",
+                [
+                    ("e.ts", [p, p2, p, p2]),
+                    ("b.ts", ["", "", l, l]),
+                    ("n.ts", [aside; 4]),
                 ],
             ),
         ] {
