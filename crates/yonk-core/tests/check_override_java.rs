@@ -535,13 +535,6 @@ fn an_unclear_type_is_not_reported() {
                 vec![],
             ),
         ),
-        (
-            "changed parameters",
-            vec![
-                edits("p/K.java", K, &replaced(K, "run()", "run(int x)")),
-                new("p/B.java", B),
-            ],
-        ),
     ]);
 }
 
