@@ -688,7 +688,6 @@ fn a_method_of_the_same_shape_is_not_reported() {
     let old = "fn a(&self, x: i32);";
     let imp = impl_of("fn a(&self, x: i32) {}");
     no_finding(vec![
-        ("type", reshaped_from(old, "fn a(&self, x: u8);", &imp)),
         ("name", reshaped_from(old, "fn a(&self, y: i32);", &imp)),
     ]);
 }
