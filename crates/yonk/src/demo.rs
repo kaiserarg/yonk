@@ -559,6 +559,16 @@ impl RepoFiles for RepoTree<'_> {
         Some(paths.map(str::to_owned).collect())
     }
 
+    fn files_in(&self, dir: &str) -> Option<Vec<String>> {
+        crate::gitread::files_in(dir, self.rev, &|p| self.skip.contains(p), |args| {
+            let out = self.repo.git(args).ok()?;
+            if !out.status.success() {
+                return None;
+            }
+            String::from_utf8(out.stdout).ok()
+        })
+    }
+
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {
         paths
             .iter()
@@ -838,11 +848,20 @@ mod tests {
             let listed = tree.files_named(&names).unwrap();
             assert_eq!(listed, ["go.mod", "util/util.go"]);
             assert_eq!(tree.files_named(&[]), Some(Vec::new()));
+            // A directory's list leaves it out.
+            for (dir, want) in [
+                ("", vec!["go.mod".to_string()]),
+                ("util", vec![]),
+                ("cmd", vec!["cmd/main.go".to_string()]),
+            ] {
+                assert_eq!(tree.files_in(dir), Some(want), "{dir:?}");
+            }
             let unknown = RepoTree {
                 rev: "no-such-rev",
                 ..tree
             };
             assert_eq!(unknown.files_named(&names), None);
+            assert_eq!(unknown.files_in(""), None);
         }
     }
 
