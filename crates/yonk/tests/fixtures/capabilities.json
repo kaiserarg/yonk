@@ -1002,6 +1002,34 @@
       "writes": "claims and an environment it removes again, and whatever the pipeline's tests and commands write"
     },
     {
+      "about": "From GitHub's run history: which workflows cost a lot and catch almost nothing by themselves, and what running them less often saves. Changes nothing; needs `gh`",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual; refused with --save (which writes the history)",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--github <OWNER/NAME>",
+        "--days <N>",
+        "--every <HOURS>",
+        "--sample <N>",
+        "--from <FILE>",
+        "--save <FILE>",
+        "--json",
+        "--repo <DIR>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "ci savings",
+      "usage": "yonk ci savings [OPTIONS]",
+      "writes": null
+    },
+    {
       "about": "Write the GitHub workflow that runs the queue, .github/workflows/yonk-queue.yml. The main branch, the toolchains and the test command come from this repository; without tests to run it stops",
       "changes_files": true,
       "dry_run": "preview",

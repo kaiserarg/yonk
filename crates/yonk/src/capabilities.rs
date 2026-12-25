@@ -474,6 +474,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         example: &["ci", "run"],
     },
     CommandSpec {
+        name: "ci savings",
+        writes: "",
+        dry_run: DryRun::NoOp,
+        dry_run_note: "read-only: runs as usual; refused with --save (which writes the history)",
+        exit_codes: &[OK, ERR],
+        example: &["ci", "savings"],
+    },
+    CommandSpec {
         name: "queue init",
         writes: ".github/workflows/yonk-queue.yml",
         dry_run: DryRun::Preview,
@@ -1117,6 +1125,12 @@ pub fn apply_dry_run(cmd: Cmd, dry_run: bool) -> Result<Cmd> {
             return Err(refuse(
                 "ci init",
                 "writing .yonk/ci.toml is the whole effect",
+            ))
+        }
+        Cmd::Ci(a) if matches!(&a.cmd, crate::ci_cmd::CiCmd::Savings(s) if s.save.is_some()) => {
+            return Err(refuse(
+                "ci savings --save",
+                "`yonk ci savings` without --save writes nothing",
             ))
         }
         Cmd::Ci(a) if matches!(a.cmd, crate::ci_cmd::CiCmd::Run(_)) => {

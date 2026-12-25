@@ -1,4 +1,4 @@
-//! `yonk ci init|plan|run`: run the pipeline of `.yonk/ci.toml` on a change
+//! `yonk ci init|plan|run|savings` (the last in [`crate::ci_savings`]): run the pipeline of `.yonk/ci.toml` on a change
 //! (bead yonk-mub.1.2).
 //!
 //! The pipeline and its runner live in [`yonk_core::ci`]; this module
@@ -132,6 +132,8 @@ pub enum CiCmd {
     },
     /// Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails.
     Run(RunArgs),
+    /// From GitHub's run history: which workflows cost a lot and catch almost nothing by themselves, and what running them less often saves. Changes nothing; needs `gh`.
+    Savings(crate::ci_savings::SavingsArgs),
 }
 
 #[derive(Args, Debug)]
@@ -166,6 +168,10 @@ pub fn run(args: CiArgs) -> Result<ExitCode> {
         Some(dir) => dir.clone(),
         None => std::env::current_dir().context("reading the current directory")?,
     };
+    if let CiCmd::Savings(a) = &args.cmd {
+        // Its history can come from a file or a named repository, so it needs none here.
+        return crate::ci_savings::run(&start, a);
+    }
     let root = PathBuf::from(
         git(&start, &["rev-parse", "--show-toplevel"])
             .context("not inside a git repository")?
@@ -180,6 +186,7 @@ pub fn run(args: CiArgs) -> Result<ExitCode> {
         CiCmd::Init { force, .. } => init(&root, force),
         CiCmd::Plan { json } => plan(&root, json),
         CiCmd::Run(a) => run_pipeline(&root, &a),
+        CiCmd::Savings(a) => crate::ci_savings::run(&root, &a),
     }
 }
 
