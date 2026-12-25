@@ -16,6 +16,9 @@
 //! - the old name is private (`_link`), as this rule can't see whether another
 //!   file uses it, and every use in base and in the other side is `self._link`
 //!   in one class that no class in the file extends;
+//! - the file names that class only in its definition and in annotations, as
+//!   anything else (`P = Poller`, `make(Poller)`) may let a class extend it
+//!   under another name;
 //! - that class has no use for the new name as an attribute, method or
 //!   class-level name, and the file doesn't look attributes up by name;
 //! - what the other side added beside the renamed statement is plain
@@ -35,8 +38,8 @@ use super::{line, list_removals};
 use crate::parse::named_children;
 use crate::Language;
 
-/// Ways to reach an attribute by a name this rule can't follow, or to change
-/// what an attribute is.
+/// Ways to reach an attribute or a class by a name this rule can't follow, or
+/// to change what an attribute is.
 const DYNAMIC: &[&str] = &[
     "getattr",
     "setattr",
@@ -52,6 +55,11 @@ const DYNAMIC: &[&str] = &[
     "__getattribute__",
     "__setattr__",
     "__delattr__",
+    "globals",
+    "locals",
+    "__class__",
+    "__subclasses__",
+    "cls",
 ];
 
 /// The named nodes the value of an added assignment may be made of. None can
@@ -186,6 +194,17 @@ impl<'a> Rename<'a> {
         }
         let name = |c: Node| src.get(c.child_by_field_name("name")?.byte_range());
         let own = name(class)?;
+        for (at, word) in words(src) {
+            if word == own || word == "type" {
+                let node = root.descendant_for_byte_range(at, at + word.len())?;
+                let ok = if word == own {
+                    no_alias(node, class)
+                } else {
+                    !is_callee(node)
+                };
+                ok.then_some(())?;
+            }
+        }
         let own_bases = bases(class, src);
         for other in classes(root).into_iter().filter(|c| c.id() != class.id()) {
             let other_name = name(other)?;
@@ -365,6 +384,45 @@ fn around(node: Node) -> (Option<Node>, bool) {
 /// Whether `class` is a statement of the file, without decorators.
 fn top_level(class: Node) -> bool {
     class.parent().is_some_and(|p| p.kind() == "module")
+}
+
+/// Whether `node`, where the name of `class` is, can't give the class another
+/// name: it is the definition's own name, an annotation, or only text.
+fn no_alias(node: Node, class: Node) -> bool {
+    match node.kind() {
+        "comment" | "string_content" => true,
+        "identifier" => {
+            class
+                .child_by_field_name("name")
+                .is_some_and(|n| n.id() == node.id())
+                || in_annotation(node)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `node` is a type in an annotation, with nothing around it there
+/// that could bind it or pass it on (`x: (P := Poller)`), and not the value of
+/// a `type P = Poller`.
+fn in_annotation(node: Node) -> bool {
+    let mut last = node;
+    while let Some(parent) = last.parent() {
+        match parent.kind() {
+            "type" | "generic_type" | "union_type" | "type_parameter" | "subscript"
+            | "binary_operator" | "list" => last = parent,
+            kind => return last.kind() == "type" && kind != "type_alias_statement",
+        }
+    }
+    false
+}
+
+/// Whether `node` is what a call calls: `type(poller)` gives its class.
+fn is_callee(node: Node) -> bool {
+    node.parent().is_some_and(|p| {
+        p.kind() == "call"
+            && p.child_by_field_name("function")
+                .is_some_and(|f| f.id() == node.id())
+    })
 }
 
 /// The words of a class's list of bases.

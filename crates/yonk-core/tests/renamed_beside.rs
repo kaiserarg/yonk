@@ -225,6 +225,65 @@ fn a_subclass_in_the_file_conflicts() {
     conflict_beside("\n\nclass Fast(Poller):\n    \"\"\"Poll often.\"\"\"\n");
 }
 
+/// Subclasses of `P` that use the new name for something of their own.
+const ALIASED: [&str; 2] = [
+    "\n\nclass Fast(P):\n    def link(self):\n        return \"fast\"\n",
+    "\n\nclass Fast(P):\n    def tune(self):\n        self.link = \"fast\"\n",
+];
+
+/// Conflicts whether `extra` is in base or theirs adds it.
+fn conflict_in_base_or_added(extra: &str) {
+    conflict_beside(extra);
+    conflict(with_method(extra));
+}
+
+#[test]
+fn a_subclass_through_an_alias_conflicts() {
+    for alias in [
+        "P = Poller",
+        "P: type = Poller",
+        "P, Q = Poller, None",
+        "Q = P = Poller",
+        "P = Poller if FAST else None",
+        "print(P := Poller)",
+        "x: (P := Poller) = None",
+        "for P in [Poller]:\n    pass",
+        "P = type(make())",
+        "P = globals()[\"Poller\"]",
+    ] {
+        for subclass in ALIASED {
+            let alias = ["\n\n", alias, "\n"].concat();
+            conflict_in_base_or_added(&[&alias, subclass].concat());
+            // The alias is in base and theirs adds only the subclass.
+            let base = [BASE, &alias].concat();
+            let mut texts = sides(&base, &[RENAME], &[SIGNATURE, AFTER]);
+            texts[2].push_str(subclass);
+            conflict(texts);
+        }
+    }
+}
+
+#[test]
+fn a_class_passed_on_conflicts() {
+    conflict_in_base_or_added(
+        "\n\ndef fast(base):\n    class Fast(base):\n        def link(self):\n            return 1\n\n    return Fast\n\n\nFast = fast(Poller)\n",
+    );
+    conflict_in_base_or_added(
+        "\n\nFast = type(\"Fast\", (Poller,), {\"link\": 1})\n",
+    );
+    conflict_in_base_or_added(
+        "\n    @classmethod\n    def fast(cls):\n        class Fast(cls):\n            def link(self):\n                return 1\n\n        return Fast\n",
+    );
+}
+
+#[test]
+fn a_class_named_in_annotations_and_text_merges() {
+    let extra = "\n\ndef first(all: list[Poller], other: Poller | None = None) -> Poller:\n    \"\"\"The first Poller.\"\"\"\n    # A Poller.\n    found: Poller = all[0]\n    return found\n";
+    clean(with_method(extra));
+    let base = [BASE, extra].concat();
+    clean(sides(&base, &[RENAME], &[SIGNATURE, AFTER]));
+}
+
 #[test]
 fn a_base_class_in_the_file_conflicts() {
     let own = |text: String| {
