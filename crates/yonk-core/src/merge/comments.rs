@@ -31,13 +31,21 @@
 //! addition on the wrong side of it. `git merge` does the same, so its
 //! agreement proves nothing. [`misplaced`] checks the clean text itself, and
 //! the file conflicts when it fails.
+//!
+//! Comments inside a function are not units. When one side only rewords such
+//! a comment and the other adds statements right before it,
+//! [`insert_before_reworded`] merges the unit.
 
 use super::{CLASS_END, HEADER, TRAILER};
-use crate::line::{diff_hunks, DiffAlgorithm};
+use crate::line::{
+    diff_hunks, diff_ranges, merge_lines_with_options, DiffAlgorithm, Labels, MergeOptions,
+};
+use crate::parse::{named_children, parse_with_tree};
 use crate::{Entity, EntityKind, Language};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use tree_sitter::Node;
 
 /// Name prefix of a section-comment unit; the rest is its text.
 pub(crate) const COMMENT: &str = "$comment:";
@@ -765,6 +773,377 @@ pub(super) fn join(units: &mut Vec<Entity>) {
         }
     }
     *units = out;
+}
+
+/// A comment one side reworded right where the other side inserted code, as
+/// line ranges.
+struct Reworded {
+    /// Which side reworded it: 1 for ours, 2 for theirs.
+    by: usize,
+    /// The old lines in base, and the new ones in `by`.
+    old: Range<usize>,
+    new: Range<usize>,
+    /// The inserted lines on the other side; the old comment follows them.
+    inserted: Range<usize>,
+}
+
+/// Line hunks from base to one side ([`diff_ranges`]).
+type Hunks = Vec<(Range<usize>, Range<usize>)>;
+
+/// Merges `texts` (base, ours, theirs) of one unit in which a side adds
+/// whole statements right before a comment that the other side only rewords:
+/// the line merge conflicts, since the two hunks touch. The rewording is
+/// written into base and into the inserting side, and the three texts are
+/// merged by line again, so all code merges as if nobody had touched the
+/// comment. `None` leaves the conflict, which any doubt does.
+pub(super) fn insert_before_reworded(
+    texts: [&str; 3],
+    kind: EntityKind,
+    opts: &MergeOptions,
+    lang: Language,
+) -> Option<String> {
+    let known = [
+        Language::TypeScript,
+        Language::Tsx,
+        Language::JavaScript,
+        Language::Python,
+        Language::Go,
+    ];
+    let body = matches!(
+        kind,
+        EntityKind::Function | EntityKind::Method | EntityKind::Statement
+    );
+    if !known.contains(&lang) || !body {
+        return None;
+    }
+    let lines = texts.map(|s| s.split_inclusive('\n').collect::<Vec<_>>());
+    let [base, ours, theirs] = texts;
+    let hunks = [
+        Hunks::new(),
+        diff_ranges(base, ours, opts.diff_algorithm),
+        diff_ranges(base, theirs, opts.diff_algorithm),
+    ];
+    let mut found = Vec::new();
+    for by in [1, 2] {
+        for (old, new) in &hunks[by] {
+            let inserted = hunks[3 - by]
+                .iter()
+                .find(|(b, _)| b.is_empty() && b.start == old.start);
+            let Some((_, inserted)) = inserted else {
+                continue;
+            };
+            let place = Reworded {
+                by,
+                old: old.clone(),
+                new: new.clone(),
+                inserted: inserted.clone(),
+            };
+            if place.reads_one_way(&lines, lang) && place.is_unrelated(&lines, &hunks[by]) {
+                found.push(place);
+            }
+        }
+    }
+    if found.is_empty() {
+        return None;
+    }
+    // Only now is a parse worth its time: one for each version.
+    let [b, o, t] = texts.map(|s| Code::parse(s, kind, lang));
+    let code = [b?, o?, t?];
+    found.retain(|p| p.is_between_statements(&code, &hunks).is_some());
+    if found.is_empty() {
+        return None;
+    }
+    let mut folded = lines.clone();
+    // From the last line up, so the ranges further up stay right.
+    found.sort_by_key(|p| std::cmp::Reverse(p.old.start));
+    for p in &found {
+        let new = lines[p.by].get(p.new.clone())?;
+        let copy = p.inserted.end..p.inserted.end + p.old.len();
+        for (version, at) in [(0, p.old.clone()), (3 - p.by, copy)] {
+            folded[version].get(at.clone())?;
+            folded[version].splice(at, new.iter().copied());
+        }
+    }
+    let [b, o, t] = folded.map(|v| v.concat());
+    let merged = merge_lines_with_options(&b, &o, &t, &Labels::default(), opts);
+    merged.is_clean().then_some(merged.text)
+}
+
+impl Reworded {
+    /// Whether both hunks hold nothing but whole-line comments at one
+    /// indentation, none of them a directive or commented-out code, and no
+    /// line of them could be paired with another one.
+    fn reads_one_way(&self, lines: &[Vec<&str>; 3], lang: Language) -> bool {
+        let inserter = &lines[3 - self.by];
+        let (Some(old), Some(new)) = (
+            lines[0].get(self.old.clone()),
+            lines[self.by].get(self.new.clone()),
+        ) else {
+            return false;
+        };
+        let copy = inserter.get(self.inserted.end..self.inserted.end + old.len());
+        if old.is_empty() || new.is_empty() || copy != Some(old) {
+            return false;
+        }
+        let indent = |l: &str| l.len() - l.trim_start().len();
+        let first = &old[0][..indent(old[0])];
+        let prose = |l: &&str| l[..indent(l)] == *first && is_prose(l.trim(), lang);
+        let count = |v: &[&str], l: &str| v.iter().filter(|x| x.trim() == l.trim()).count();
+        old.iter().chain(new).all(prose)
+            && old
+                .iter()
+                .all(|l| count(&lines[0], l) == 1 && count(inserter, l) == 1)
+            && new.iter().all(|l| {
+                count(&lines[self.by], l) == 1 && count(&lines[0], l) + count(inserter, l) == 0
+            })
+    }
+
+    /// Whether nothing the rewording side wrote (`hunks`, its new comment
+    /// included) names something that only the inserted code does: then both
+    /// sides may be about the same new statement.
+    fn is_unrelated(&self, lines: &[Vec<&str>; 3], hunks: &Hunks) -> bool {
+        let Some(inserted) = lines[3 - self.by].get(self.inserted.clone()) else {
+            return false;
+        };
+        let code: Vec<&str> = inserted
+            .iter()
+            .copied()
+            .filter(|l| !["//", "#"].iter().any(|c| l.trim_start().starts_with(c)))
+            .collect();
+        let new: Vec<&str> = hunks
+            .iter()
+            .filter_map(|(_, r)| lines[self.by].get(r.clone()))
+            .flatten()
+            .copied()
+            .collect();
+        let base_words: HashSet<String> = lines[0].iter().flat_map(|l| words(l)).collect();
+        let new_words: HashSet<String> = new.iter().flat_map(|l| words(l)).collect();
+        // `wrapper` and `wrappers` are one word.
+        let alike = |a: &str, b: &str| {
+            a == b || (a.len().min(b.len()) >= 4 && (a.starts_with(b) || b.starts_with(a)))
+        };
+        let named = code
+            .iter()
+            .flat_map(|l| words(l))
+            .filter(|w| !base_words.contains(w))
+            .any(|w| new_words.iter().any(|n| alike(&w, n)));
+        // A new name made of old words: `retryCount`, "the retry count".
+        let base_names: HashSet<&str> = lines[0].iter().flat_map(|l| names(l)).collect();
+        let squash = |s: &str| -> String {
+            let kept = s.chars().filter(|c| c.is_alphanumeric());
+            kept.flat_map(char::to_lowercase).collect()
+        };
+        let spelled = squash(&new.concat());
+        let spelled_out = code
+            .iter()
+            .flat_map(|l| names(l))
+            .filter(|n| !base_names.contains(n))
+            .map(squash)
+            .any(|n| n.len() >= 4 && spelled.contains(&n));
+        !named && !spelled_out
+    }
+
+    /// Whether the syntax trees agree: the comment leads the same statement
+    /// of a block in every version, no side changed that statement, and the
+    /// inserted lines are whole statements of the same block.
+    fn is_between_statements(&self, code: &[Code; 3], hunks: &[Hunks; 3]) -> Option<()> {
+        let inserter = &code[3 - self.by];
+        let (_, statement) = code[0].led_by(self.old.clone())?;
+        code[self.by].led_by(self.new.clone())?;
+        let copy = self.inserted.end..self.inserted.end + self.old.len();
+        let (block, _) = inserter.led_by(copy)?;
+        if code[0].continues_comment(self.old.start) {
+            return None;
+        }
+        let touched = hunks.iter().flatten().any(|(b, _)| {
+            b.start <= statement.end && b.end >= self.old.end && *b != self.old && {
+                // The insertion itself is at the comment's first line.
+                !(b.is_empty() && b.start == self.old.start)
+            }
+        });
+        if touched {
+            return None;
+        }
+        // The inserted lines without the blank ones around them.
+        let mut rows = self.inserted.clone();
+        while inserter.is_blank(rows.start) && rows.start < rows.end {
+            rows.start += 1;
+        }
+        while rows.start < rows.end && inserter.is_blank(rows.end - 1) {
+            rows.end -= 1;
+        }
+        if rows.is_empty() {
+            return None;
+        }
+        let from = inserter.span(rows.start)?.start;
+        let to = inserter.span(rows.end - 1)?.end;
+        let children = named_children(block);
+        let starts = children.iter().any(|n| n.start_byte() == from);
+        let ends = children
+            .iter()
+            .any(|n| n.end_byte() == to && n.kind() != "comment");
+        (starts && ends).then_some(())
+    }
+}
+
+/// One version of a unit, parsed. `spans` has the bytes of each line of the
+/// unit in the parsed text, without the whitespace around it.
+struct Code {
+    tree: tree_sitter::Tree,
+    spans: Vec<Range<usize>>,
+}
+
+impl Code {
+    fn parse(text: &str, kind: EntityKind, lang: Language) -> Option<Code> {
+        let method = kind == EntityKind::Method && !matches!(lang.name(), "python" | "go");
+        // A method of a JS or TS class is no program on its own.
+        let (before, after) = if method {
+            ("class Y {\n", "\n}\n")
+        } else {
+            ("", "")
+        };
+        let tree = parse_with_tree(lang, &[before, text, after].concat())
+            .ok()?
+            .tree;
+        let mut at = before.len();
+        let mut spans = Vec::new();
+        for line in text.split_inclusive('\n') {
+            let start = at + line.len() - line.trim_start().len();
+            spans.push(start..start + line.trim().len());
+            at += line.len();
+        }
+        Some(Code { tree, spans })
+    }
+
+    fn span(&self, row: usize) -> Option<Range<usize>> {
+        self.spans.get(row).cloned()
+    }
+
+    fn is_blank(&self, row: usize) -> bool {
+        self.spans.get(row).is_some_and(|s| s.is_empty())
+    }
+
+    /// The comment that is all of line `row`, not text in a string.
+    fn comment(&self, row: usize) -> Option<Node<'_>> {
+        let span = self.span(row).filter(|s| !s.is_empty())?;
+        let node = self
+            .tree
+            .root_node()
+            .descendant_for_byte_range(span.start, span.end)?;
+        (node.kind() == "comment" && node.start_byte() == span.start).then_some(node)
+    }
+
+    /// The block that holds the comment lines `rows`, and the lines of the
+    /// statement that starts right below them or below more comment lines.
+    fn led_by(&self, rows: Range<usize>) -> Option<(Node<'_>, Range<usize>)> {
+        let block = self.comment(rows.start)?.parent()?;
+        if !matches!(block.kind(), "statement_block" | "block" | "statement_list") {
+            return None;
+        }
+        let mut row = rows.start;
+        while let Some(node) = self.comment(row) {
+            if node.parent()? != block {
+                return None;
+            }
+            row += 1;
+        }
+        if row < rows.end {
+            return None;
+        }
+        let start = self.span(row).filter(|s| !s.is_empty())?.start;
+        let next = named_children(block)
+            .into_iter()
+            .find(|n| n.start_byte() == start)?;
+        let end = next.end_byte();
+        let below = self.spans.iter().skip(row).take_while(|s| s.start < end);
+        Some((block, row..row + below.count()))
+    }
+
+    /// Whether the line above `row` is, or ends, a comment of its own.
+    fn continues_comment(&self, row: usize) -> bool {
+        let Some(above) = row.checked_sub(1).and_then(|r| self.span(r)) else {
+            return false;
+        };
+        if above.is_empty() {
+            return false;
+        }
+        let last = above.end - 1;
+        let node = self.tree.root_node().descendant_for_byte_range(last, last);
+        node.is_some_and(|n| {
+            n.kind() == "comment" && self.spans.iter().any(|s| s.start == n.start_byte())
+        })
+    }
+}
+
+/// Whether the trimmed line `line` is a line comment for people: no
+/// directive to a tool and no commented-out code.
+fn is_prose(line: &str, lang: Language) -> bool {
+    const DIRECTIVES: [&str; 23] = [
+        "@ts-",
+        "@jsx",
+        "eslint",
+        "jshint",
+        "prettier-ignore",
+        "biome-ignore",
+        "deno-",
+        "oxlint",
+        "istanbul",
+        "c8 ignore",
+        "v8 ignore",
+        "webpack",
+        "#region",
+        "#endregion",
+        "noqa",
+        "type:",
+        "pylint",
+        "pyright",
+        "mypy:",
+        "pragma",
+        "fmt:",
+        "nolint",
+        "nosec",
+    ];
+    let opener = if lang == Language::Python { "#" } else { "//" };
+    let Some(text) = line.strip_prefix(opener) else {
+        return false;
+    };
+    // `//go:embed`, `//nolint`, `//export f`.
+    if lang == Language::Go && !text.is_empty() && !text.starts_with([' ', '\t']) {
+        return false;
+    }
+    let lower = text.to_lowercase();
+    let called = text.match_indices('(').any(|(at, _)| {
+        text[..at].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | ')' | ']'))
+    });
+    !called && !text.ends_with([';', '{', '}']) && !DIRECTIVES.iter().any(|d| lower.contains(d))
+}
+
+/// The names in `line`: runs of letters, digits, `_` and `$`.
+fn names(line: &str) -> impl Iterator<Item = &str> {
+    line.split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$')))
+        .filter(|w| !w.is_empty())
+}
+
+/// The words that `line`'s names are made of, in lower case: `retryCount`
+/// and `retry_count` are `retry` and `count`.
+fn words(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for name in names(line) {
+        let mut word = String::new();
+        let mut after_lower = false;
+        for c in name.chars() {
+            if matches!(c, '_' | '$') || (c.is_uppercase() && after_lower) {
+                out.push(std::mem::take(&mut word));
+            }
+            after_lower = c.is_lowercase() || c.is_numeric();
+            if !matches!(c, '_' | '$') {
+                word.extend(c.to_lowercase());
+            }
+        }
+        out.push(word);
+    }
+    out.retain(|w| !w.is_empty());
+    out
 }
 
 #[cfg(test)]
