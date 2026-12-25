@@ -717,6 +717,141 @@ fn one_of_two_lists_merges() {
     );
 }
 
+/// A file with one block (a table or a list) under each heading.
+fn sections(of: &[(&str, &str)]) -> String {
+    let parts: Vec<_> = of
+        .iter()
+        .map(|(title, block)| format!("## {title}\n\n{block}\n"))
+        .collect();
+    format!("# Tool\n\n{}", parts.join("\n"))
+}
+
+#[test]
+fn moved_to_another_section_and_deleted_is_not_restored() {
+    const HEAD: &str = "| Input | Meaning |\n| --- | --- |";
+    let rows = |rows: Rows| format!("{HEAD}\n{}", rows.join("\n"));
+    let items = |items: Rows| items.join("\n");
+    let (model, mode, token) = ("| `model` | a |", "| `mode` | b |", "| `token` | c |");
+    let (old, legacy) = ("| `old` | d |", "| `legacy` | e |");
+    // (what, the source's items with the moved one second, the destination's
+    // item, the moved one as it reads there, what theirs adds there)
+    let row_moves = [
+        ("a row", mode),
+        ("a row edited on the way", "| `mode` | b, use `model` |"),
+        ("a row respelled on the way", "| **mode** | gone |"),
+    ];
+    let item_moves = [
+        ("an item", "- mode: b", "- mode: b"),
+        ("an item without a lead", "- pick a mode", "- pick a mode"),
+        ("an item edited on the way", "- `mode`: b", "- `mode`: b, use `model`"),
+        ("an item ticked off on the way", "- [ ] pick a mode", "- [x] pick a mode"),
+    ];
+    let mut cases = Vec::new();
+    for (what, moved) in row_moves {
+        cases.push((
+            what,
+            [rows(&[model, mode, token]), rows(&[model, token])],
+            [rows(&[old]), rows(&[old, moved]), rows(&[old, legacy])],
+        ));
+    }
+    for (what, item, moved) in item_moves {
+        cases.push((
+            what,
+            [items(&["- model", item, "- token"]), items(&["- model", "- token"])],
+            [items(&["- old"]), items(&["- old", moved]), items(&["- old", "- legacy"])],
+        ));
+    }
+    cases.push((
+        "an item to a list with another marker",
+        [items(&["- model", "- mode", "- token"]), items(&["- model", "- token"])],
+        [items(&["* old"]), items(&["* old", "* mode"]), items(&["* old", "* legacy"])],
+    ));
+    cases.push((
+        "a row to a list",
+        [rows(&[model, mode, token]), rows(&[model, token])],
+        [items(&["- old"]), items(&["- old", "- `mode`: b"]), items(&["- old", "- legacy"])],
+    ));
+    for (what, [full, cut], [dest, moved, added]) in &cases {
+        for down in [true, false] {
+            let file = |source: &str, dest: &str| {
+                let (a, b) = (("Inputs", source), ("Deprecated inputs", dest));
+                sections(&if down { [a, b] } else { [b, a] })
+            };
+            conflicts(
+                &format!("{what}, down: {down}"),
+                &file(full, dest),
+                &file(cut, moved),
+                &file(cut, added),
+            );
+        }
+        // Moved to a section of its own, while another section merges by row.
+        let file = |source: &str, dest: &str, new: &[(&str, &str)]| {
+            sections(&[&[("Inputs", source), ("Outputs", dest)], new].concat())
+        };
+        let new = moved.lines().last().unwrap();
+        let new = if new.starts_with('|') {
+            rows(&[new])
+        } else {
+            new.to_owned()
+        };
+        let (x, y) = (rows(&[old, "| `x` | x |"]), rows(&[old, "| `y` | y |"]));
+        conflicts(
+            &format!("{what}, to a new section"),
+            &file(full, &rows(&[old]), &[]),
+            &file(cut, &x, &[("Deprecated inputs", &new)]),
+            &file(cut, &y, &[]),
+        );
+    }
+}
+
+#[test]
+fn moved_to_two_other_sections_is_not_doubled() {
+    let file = |a: Rows, b: Rows, c: Rows| {
+        let of = |rows: Rows| format!("| Input | Meaning |\n| --- | --- |\n{}", rows.join("\n"));
+        sections(&[("Inputs", &of(a)), ("Old", &of(b)), ("Rare", &of(c))])
+    };
+    let [a, b, c, mode, x, y] =
+        ["a", "b", "c", "mode", "x", "y"].map(|k| format!("| `{k}` | {k} |"));
+    let [a, b, c, mode, x, y] = [&a, &b, &c, &mode, &x, &y].map(String::as_str);
+    conflicts(
+        "one row, two destinations",
+        &file(&[a, mode], &[b], &[c]),
+        &file(&[a], &[b, mode], &[c, x]),
+        &file(&[a], &[b], &[c, y, "| `mode` | seldom |"]),
+    );
+}
+
+#[test]
+fn a_move_that_the_other_side_left_alone_merges() {
+    let file = |a: Rows, b: Rows| {
+        let of = |rows: Rows| format!("| Input | Meaning |\n| --- | --- |\n{}", rows.join("\n"));
+        sections(&[("Inputs", &of(a)), ("Old", &of(b))])
+    };
+    let [a, z, b, mode, new] = ["a", "z", "b", "mode", "new"].map(|k| format!("| `{k}` | {k} |"));
+    let [a, z, b, mode, new] = [&a, &z, &b, &mode, &new].map(String::as_str);
+    clean(
+        "moved, and a row added at the destination",
+        [
+            &file(&[a, mode, z], &[b]),
+            &file(&[a, z], &[b, mode]),
+            &file(&[a, mode, z], &[b, new]),
+        ],
+        &file(&[a, z], &[b, mode, new]),
+        &file(&[a, z], &[b, new, mode]),
+    );
+    // One name in two sections is two rows.
+    clean(
+        "one name added to both sections",
+        [
+            &file(&[a], &[b]),
+            &file(&[a, z], &[b, mode]),
+            &file(&[a, new], &[b, z]),
+        ],
+        &file(&[a, z, new], &[b, mode, z]),
+        &file(&[a, new, z], &[b, z, mode]),
+    );
+}
+
 /// A row of the model below: its first cell and its second.
 type Row = (u8, u8);
 

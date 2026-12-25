@@ -24,7 +24,9 @@
 //! then theirs go on top; otherwise the section stays a conflict, because a
 //! person usually has to renumber a row. Lists are paired by position, so it is
 //! a conflict when a side keeps no item of a list that both sides changed, or
-//! has an item of another list in it.
+//! has an item of another list in it. A section can look right on its own while
+//! the file is not: when a row or item that one side moved to another section and
+//! the other side deleted would come back, the file stays a conflict.
 //!
 //! Only a merge the line merge itself can't do cleanly is attempted: when
 //! git's merge is clean, the result is [`Structured::Unsupported`] and the
@@ -545,6 +547,8 @@ fn merge_sections(
         tg: &tg,
         skip_theirs: &skip_theirs,
     };
+    // The last section whose tables and lists were merged by row and item.
+    let mut by_block = None;
     ins.write(&mut out, 0)?;
     for (g, bs) in b.iter().enumerate() {
         let key = bs.key.as_str();
@@ -563,7 +567,10 @@ fn merge_sections(
                     }
                 } else {
                     match merge_blocks(bs.text, o[i].text, t[j].text, opts) {
-                        Some(text) => text,
+                        Some(text) => {
+                            by_block = Some(key);
+                            text
+                        }
                         None => return Ok(clash(key)),
                     }
                 };
@@ -590,6 +597,13 @@ fn merge_sections(
     let check = parse(&out.text)?;
     if check.len() != out.keys.len() || check.iter().zip(&out.keys).any(|(s, k)| s.key != *k) {
         return Err(Unsupported);
+    }
+    if let Some(key) = by_block {
+        if check_bullets(base, ours, theirs, &out.text).is_err()
+            || !nothing_came_back(base, ours, theirs, &out.text)
+        {
+            return Ok(clash(key));
+        }
     }
     Ok(Structured::Clean(out.text))
 }
@@ -850,6 +864,58 @@ fn check_rows(versions: [&[Table<'_>]; 3], merged: &[Table<'_>]) -> Option<()> {
             }
         })
         .then_some(())
+}
+
+/// Does the merged file have no table row or list item more often than both
+/// sides' changes add up to? Sections are merged one at a time, so this is what
+/// catches a row or item that one side moved to another section and the other
+/// side deleted, or moved elsewhere. Rows and items go by [`entry_name`], so one
+/// edited on the way, or moved from a table to a list, is still found.
+fn nothing_came_back(base: &str, ours: &str, theirs: &str, merged: &str) -> bool {
+    let mut counts = HashMap::<String, [usize; 4]>::new();
+    for (i, text) in [base, ours, theirs, merged].into_iter().enumerate() {
+        let mut lines = text.lines().peekable();
+        while let Some(line) = lines.next() {
+            if lines.next_if(|l| is_delimiter(l)).is_some() {
+                // The line above it is a table's header.
+                continue;
+            }
+            if let Some(name) = entry_name(line) {
+                counts.entry(name).or_default()[i] += 1;
+            }
+        }
+    }
+    counts
+        .into_values()
+        .all(|[b, o, t, m]| m == 0 || m + b <= o + t)
+}
+
+/// Is `line` the delimiter row of a table, with or without outer pipes?
+fn is_delimiter(line: &str) -> bool {
+    line.contains('|') && line.contains('-') && line.trim().bytes().all(|b| b"|-: \t".contains(&b))
+}
+
+/// What a table row or list item is about, however its table or list is written:
+/// the first cell, or what the item starts with (its whole first line if nothing
+/// marks that). `None` for any other line.
+fn entry_name(line: &str) -> Option<String> {
+    let line = line.trim();
+    let number = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    let name = if bullet(line).is_some()
+        || (number.len() < line.len() && (number.starts_with(". ") || number.starts_with(") ")))
+    {
+        // From the marker's last character on, as for a bullet.
+        let item = if bullet(line).is_some() { line } else { number };
+        lead(item).unwrap_or_else(|| row_key(item_text(item)))
+    } else {
+        let row = line.strip_prefix('|').unwrap_or(line);
+        let end = row
+            .match_indices('|')
+            .find(|(i, _)| !row[..*i].ends_with('\\'))?
+            .0;
+        row_key(&row[..end])
+    };
+    (!name.is_empty()).then_some(name)
 }
 
 /// The base items `s..e` that a side replaced with its items `new`; nothing
