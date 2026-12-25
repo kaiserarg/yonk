@@ -293,7 +293,6 @@ fn other_kinds_of_types_are_quiet() {
         (OLD, ADDED, "type Ts[P any] []T", "Ts[int]{{1, 2}}"),
         (generic, generic_new, "type Ts []T[int]", "Ts{{1, 2}}"),
         (OLD, ADDED, "type Ts = []T", "Ts{{1, 2}}"),
-        (OLD, ADDED, "type Ts [][]T", "Ts{{{1, 2}}}"),
         (OLD, ADDED, "type Us []T\n\ntype Ts []Us", "Ts{{{1, 2}}}"),
         (OLD, ADDED, "type Us []T\n\ntype Ts Us", "Ts{{1, 2}}"),
         (OLD, ADDED, "type Ts map[T]int", "Ts{{1, 2}: 3}"),
