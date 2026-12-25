@@ -12,8 +12,8 @@
 //! scanner reads them; whatever it can't read with certainty gives no
 //! finding. Before anything is reported, all four versions must also be YAML
 //! that the structural reader (`structured/yaml.rs`) accepts, and neither
-//! another YAML file of the merge nor an unchanged override file may define
-//! the name.
+//! another YAML file of the merge nor an unchanged override file may mention
+//! the name outside a comment.
 
 use super::{
     is_yaml_path, yaml_quoted, yaml_split_key, yaml_uncommented, FileVersions, Finding,
@@ -101,7 +101,7 @@ impl Section {
 }
 
 /// The findings of one Compose file, and the names in them that no other
-/// file is known to define.
+/// file read so far mentions.
 struct Pending<'f> {
     path: &'f str,
     findings: Vec<Finding>,
@@ -179,18 +179,27 @@ fn is_readable(text: &str) -> bool {
     matches!(yaml::merge(&text, &text, &text), Structured::Clean(_))
 }
 
-/// Remove from `names` each one that is a key anywhere in `text`, and all of
-/// them if it is a Compose file that includes others.
+/// Remove from `names` each one that is a word of `text` outside a comment,
+/// and all of them if it is a Compose file with the word `include`. A word is
+/// enough: a definition may be in flow style (`services: {db: {image: pg}}`)
+/// or span lines, and a mere mention only costs a finding.
 fn drop_defined(path: &str, text: &str, names: &mut HashSet<String>) {
     let compose = yaml::is_compose_name(split_path(path).1);
     for line in text.lines() {
-        if names.is_empty() {
-            return;
-        }
-        if let (Some(key), _) = yaml_split_key(line.trim_start()) {
-            names.remove(key.trim_end());
-            if compose && key == "include" {
+        let code = yaml_uncommented(line);
+        // After a quote, the `#` may be part of a string.
+        let code = if code.contains(['"', '\'']) {
+            line
+        } else {
+            code
+        };
+        for word in code.split(|c| !is_name_char(c)) {
+            if compose && word == "include" {
                 names.clear();
+            }
+            names.remove(word);
+            if names.is_empty() {
+                return;
             }
         }
     }
@@ -429,10 +438,11 @@ fn by_name<'e, 'l, 'a>(section: &'e [Entry<'l, 'a>]) -> HashMap<&'a str, &'e Ent
 }
 
 fn is_name(text: &str) -> bool {
-    !text.is_empty()
-        && text
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    !text.is_empty() && text.chars().all(is_name_char)
+}
+
+fn is_name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')
 }
 
 /// The entries of the section `kind` that `service` refers to, each with

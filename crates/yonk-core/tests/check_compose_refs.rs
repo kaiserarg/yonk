@@ -293,6 +293,73 @@ fn an_unchanged_override_that_defines_it_is_silent() {
     }
 }
 
+/// Other Compose files that may define `db`, not as a key at the start of a
+/// line.
+const FLOW: [&str; 7] = [
+    "services: {db: {image: pg}}\n",
+    "services:\n  {db: {image: pg}}\n",
+    "services: {web: {image: w},\n  \"db\": {image: pg}}\n",
+    "services: {web: {image: \"w #1\"}, db: {image: pg}}\n",
+    "services:\n  ? db\n  : image: pg\n",
+    "{include: [db.yml]}\n",
+    "{services: {}, 'include': [db.yml]}\n",
+];
+
+/// Compose files that say nothing about `db`.
+const UNRELATED: [&str; 3] = [
+    "services: {web: {image: w}}\n",
+    "services: {db-replica: {image: my_db}} # not db\n",
+    "# include the db\nservices:\n  web:\n    image: w\n",
+];
+
+#[test]
+fn a_flow_style_definition_in_an_unchanged_override_is_silent() {
+    let case = service_case(JOB);
+    let [base, removing, adding] = &case;
+    for side in SIDES {
+        let text = merged(&case, side);
+        let main = versions(PATH, [base, removing, adding, &text], side);
+        let count = |path: &str, content: &str| {
+            let repo = Repo {
+                files: vec![(path.to_string(), content.to_string())],
+                ..Repo::default()
+            };
+            check_merge_in(&[main], &repo).len()
+        };
+        for path in ["docker-compose.override.yml", "compose.override.yaml"] {
+            for content in FLOW {
+                assert_eq!(count(path, content), 0, "{path}, {side:?}: {content}");
+            }
+            for content in UNRELATED {
+                assert_eq!(count(path, content), 1, "{path}, {side:?}: {content}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_service_moved_in_flow_style_is_silent() {
+    let case = service_case(JOB);
+    let [base, removing, adding] = &case;
+    for side in SIDES {
+        let text = merged(&case, side);
+        let main = versions(PATH, [base, removing, adding, &text], side);
+        // The removing side adds the other file, or changes it.
+        let count = |old: &str, new: &str| {
+            let other = versions("compose.dev.yaml", [old, new, old, new], side);
+            check_merge(&[main, other]).len()
+        };
+        for old in ["", "services: {}\n"] {
+            for new in FLOW {
+                assert_eq!(count(old, new), 0, "{side:?}: {new}");
+            }
+            for new in UNRELATED {
+                assert_eq!(count(old, new), 1, "{side:?}: {new}");
+            }
+        }
+    }
+}
+
 #[test]
 fn an_optional_dependency_is_silent() {
     for lines in [
