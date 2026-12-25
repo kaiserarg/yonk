@@ -281,7 +281,8 @@ fn a_second_conflict_keeps_the_file_in_conflict() {
 #[test]
 fn odd_input_never_panics() {
     let marker = "<".repeat(32) + "\n";
-    let odd: [(&str, &dyn Fn(&str) -> String); 5] = [
+    type Change<'a> = (&'a str, &'a dyn Fn(&str) -> String);
+    let odd: [Change; 5] = [
         ("crlf", &|s| s.replace('\n', "\r\n")),
         ("no final newline", &|s| s.trim_end().to_owned()),
         ("non-ASCII", &|s| s.replace("alerts", "älerts→").replace("target", "zïel")),
