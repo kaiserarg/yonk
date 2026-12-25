@@ -413,10 +413,10 @@ fn a_class_name_that_may_mean_something_else_is_silent() {
     }
     let own = [declares("a.py", SYNC, ASYNC, "\n\ndef f(K):\n    k = K()\n    return k.load()['k']\n")];
     assert_silent("a parameter in the file of the class", &own);
-    for (head, made) in [("import a\n", "a.K()"), ("from a import K as Q\n", "Q()")] {
-        let body = caller(&format!("k = {made}\n    return k.load()['k']"));
-        assert_silent(made, &with(head, &body));
-    }
+    let made = |new: &str| caller(&format!("k = {new}\n    return k.load()['k']"));
+    assert_silent("an alias", &with("from a import K as Q\n", &made("Q()")));
+    // The control: through its module, it is certainly the class.
+    assert_broken("a.K()", &with("import a\n", &made("a.K()")), "b.py");
 }
 
 #[test]
