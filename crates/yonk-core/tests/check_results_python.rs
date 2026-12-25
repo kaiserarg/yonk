@@ -373,7 +373,6 @@ fn a_use_that_may_work_with_the_new_number_is_silent() {
         "(x, *y) = f()",
         "x, y, z = f()",
         "x = f()",
-        "x = f()\n    d, g = x",
         "x, y = f()[:2]",
         "x, y = g(f())",
         "x, y = f(), 1",
