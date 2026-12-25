@@ -307,7 +307,7 @@ fn a_class_that_is_not_plain_is_silent() {
         format!("class K:\n{load}\n\nK = wraps(K)\n"),
         format!("class K:\n{load}\n\nK.load = f\n"),
         format!("class K:\n{load}\n\nclass J:\n{load}"),
-        format!("if x:\n    class K:\n        def load(self):\n            return 1\n"),
+        "if x:\n    class K:\n        def load(self):\n            return 1\n".to_string(),
     ] {
         assert_silent(&text, &with_class(&text));
     }
@@ -348,8 +348,8 @@ fn a_variable_that_is_not_bound_once_to_an_instance_is_silent() {
         format!("k = K()\n    del k\n    {call}"),
         format!("k = K()\n    import k\n    {call}"),
         format!("k = K()\n    def k():\n        pass\n    {call}"),
-        format!("k = K()\n    return [k.load()['k'] for k in d]"),
-        format!("k = K()\n    return lambda k: k.load()['k']"),
+        "k = K()\n    return [k.load()['k'] for k in d]".to_string(),
+        "k = K()\n    return lambda k: k.load()['k']".to_string(),
         format!("k = K()\n    def f(k):\n        {call}\n    return f"),
         format!("k = K()\n    def f():\n        nonlocal k\n        k = d\n    {call}"),
         format!("k = K()\n    def f():\n        nonlocal k\n        {call}\n    return f"),
@@ -358,7 +358,7 @@ fn a_variable_that_is_not_bound_once_to_an_instance_is_silent() {
         format!("with K() as k:\n        {call}"),
         format!("g(k := K())\n    {call}"),
         format!("k = j = K()\n    {call}"),
-        format!("k = j = K()\n    return j.load()['k']"),
+        "k = j = K()\n    return j.load()['k']".to_string(),
         format!("k, j = K(), 1\n    {call}"),
         format!("k = K() or x\n    {call}"),
         format!("k = K\n    {call}"),
@@ -366,10 +366,10 @@ fn a_variable_that_is_not_bound_once_to_an_instance_is_silent() {
         format!("k = await K()\n    {call}"),
         format!("k = make(K())\n    {call}"),
         format!("k: K = K()\n    {call}"),
-        format!("while d:\n        g(k.load()['k'])\n        k = K()"),
-        format!("k = K()\n    return d.k.load()['k']"),
-        format!("k = K()\n    return k.k.load()['k']"),
-        format!("k = K()\n    return j.load()['k']"),
+        "while d:\n        g(k.load()['k'])\n        k = K()".to_string(),
+        "k = K()\n    return d.k.load()['k']".to_string(),
+        "k = K()\n    return k.k.load()['k']".to_string(),
+        "k = K()\n    return j.load()['k']".to_string(),
         "return K().load()['k']".to_string(),
         call.to_string(),
     ] {
