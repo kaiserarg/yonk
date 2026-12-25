@@ -144,6 +144,7 @@ mod dups_go;
 mod dups_jsx;
 mod dups_python;
 mod dups_test_go;
+mod embed_go;
 mod exhaustive_rust;
 mod field_dups_rust;
 pub(crate) mod fields;
@@ -580,6 +581,7 @@ fn check_merge_budget(
     file_refs::run(files, repo, &mut out);
     migrations_sql::run(files, repo, &mut out);
     npm_scripts::run(files, repo, &mut out);
+    embed_go::run(files, &analyses, repo, &mut out);
     out.sort();
     out.dedup();
     out

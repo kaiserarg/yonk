@@ -342,7 +342,6 @@ fn silent_when_the_import_is_unsure() {
         "from a import *\n\nX = CFG[\"port\"]\n",
         "from c import CFG\n\nX = CFG[\"port\"]\n",
         "if x:\n    from a import CFG\n\nX = CFG[\"port\"]\n",
-        "import a\n\nX = a.CFG[\"port\"]\n",
         "from a import CFG\n\nglobals()\nX = CFG[\"port\"]\n",
     ] {
         assert_silent(text, &[HOME, new("b.py", text)]);
@@ -429,4 +428,145 @@ fn silent_when_the_key_is_still_there() {
     let home = ("a.py", [CFG, REMOVED, CFG, CFG]);
     let reader = ("b.py", ["", "", READ, READ]);
     assert_eq!(check_texts(&[home, reader]), [], "kept by the merge");
+}
+
+/// A read of the key through the module.
+const THROUGH: &str = "import a\n\nX = a.CFG[\"port\"]\n";
+
+#[test]
+fn reports_a_read_through_the_module() {
+    let base = "CFG = {\n    \"port\": 1,\n    \"host\": \"a\",\n}\n";
+    let removed = "CFG = {\n    \"host\": \"a\",\n}\n";
+    let read = "import m\n\n\ndef g():\n    return m.CFG[\"port\"]\n";
+    let files = [("m.py", base, removed, base), ("u.py", "U = 0\n", "U = 0\n", read)];
+    assert_finds("bead", &files, "u.py");
+
+    for text in [
+        THROUGH,
+        "import a as n\n\nX = n.CFG[\"port\"]\n",
+        "import a, os\n\nX = a.CFG[\"port\"]\n",
+        "import a\nfrom a import other\n\nX = a.CFG[\"port\"]\n",
+        "import a\nfrom a import CFG\n\nX = a.CFG[\"port\"] + CFG[\"host\"]\n",
+        "import a\n\nf(a=1)\nX = y.a\nZ = a.CFG[\"port\"]\n",
+        "import a\n\nCFG = {}\nX = a.CFG[\"port\"]\n",
+        "import a\nfrom c import CFG\n\nX = a.CFG[\"port\"]\n",
+    ] {
+        assert_finds(text, &[HOME, new("b.py", text)], "b.py");
+    }
+
+    let dotted = "import p.a as n\n\nX = n.CFG[\"port\"]\n";
+    let files = [("p/a.py", CFG, REMOVED, CFG), new("q/b.py", dotted)];
+    assert_finds("dotted import with an alias", &files, "q/b.py");
+}
+
+#[test]
+fn silent_when_the_module_name_is_bound_again() {
+    for text in [
+        "import a\n\n\ndef f(a):\n    return a.CFG[\"port\"]\n",
+        "import a\n\n\ndef f(a=1):\n    return a.CFG[\"port\"]\n",
+        "import a\n\n\ndef f():\n    a = x\n    return a.CFG[\"port\"]\n",
+        "import a\n\n\ndef f():\n    global a\n    return a.CFG[\"port\"]\n",
+        "import a\n\na += 1\nX = a.CFG[\"port\"]\n",
+        "import a\n\ndel a\nX = a.CFG[\"port\"]\n",
+        "import a\n\nfor a in y:\n    a.CFG[\"port\"]\n",
+        "import a\n\nX = [a.CFG[\"port\"] for a in y]\n",
+        "import a\n\nif (a := y):\n    a.CFG[\"port\"]\n",
+        "import a\n\nwith f() as (q, a):\n    a.CFG[\"port\"]\n",
+        "import a\n\ntry:\n    f()\nexcept E as a:\n    pass\nX = a.CFG[\"port\"]\n",
+        "import a\n\nmatch y:\n    case a:\n        a.CFG[\"port\"]\n",
+        "import a\n\n\nclass a:\n    pass\n\n\nX = a.CFG[\"port\"]\n",
+        "import a\nfrom c import a\n\nX = a.CFG[\"port\"]\n",
+        "import a\nfrom c import x as a\n\nX = a.CFG[\"port\"]\n",
+        "import a\nimport c as a\n\nX = a.CFG[\"port\"]\n",
+        "import a\nimport a.sub\n\nX = a.CFG[\"port\"]\n",
+        "import a\nfrom c import *\n\nX = a.CFG[\"port\"]\n",
+    ] {
+        assert_silent(text, &[HOME, new("b.py", text)]);
+    }
+}
+
+#[test]
+fn silent_when_the_module_is_unsure() {
+    for text in [
+        "if x:\n    import a\n\nX = a.CFG[\"port\"]\n",
+        "try:\n    import a\nexcept ImportError:\n    pass\n\nX = a.CFG[\"port\"]\n",
+        "def f():\n    import a\n    return a.CFG[\"port\"]\n",
+        "import c\n\nX = c.CFG[\"port\"]\n",
+        "import c as a\n\nX = a.CFG[\"port\"]\n",
+        "from c import a\n\nX = a.CFG[\"port\"]\n",
+        "X = a.CFG[\"port\"]\n",
+        "import a\n\nX = a.b.CFG[\"port\"]\n",
+        "import a\n\nX = f().CFG[\"port\"]\n",
+    ] {
+        assert_silent(text, &[HOME, new("b.py", text)]);
+    }
+
+    for text in [
+        "import p.a\n\nX = p.CFG[\"port\"]\n",
+        "import p.a\n\nX = p.a.CFG[\"port\"]\n",
+    ] {
+        let files = [("p/a.py", CFG, REMOVED, CFG), new("b.py", text)];
+        assert_silent(text, &files);
+        // `import p.a` makes `p` a package, not this file.
+        let files = [("p.py", CFG, REMOVED, CFG), new("b.py", text)];
+        assert_silent(text, &files);
+    }
+
+    for other in ["src/a.py", "a/__init__.py"] {
+        let files = [HOME, same(other, CFG), new("b.py", THROUGH)];
+        assert_silent(other, &files);
+    }
+    assert_silent("another directory", &[HOME, new("p/b.py", THROUGH)]);
+}
+
+#[test]
+fn silent_on_a_guarded_read_through_the_module() {
+    for text in [
+        "import a\n\nX = a.CFG.get(\"port\")\n",
+        "import a\n\nX = a.CFG.get(\"port\") and a.CFG[\"port\"]\n",
+        "import a\n\nX = \"port\" in a.CFG\n",
+        "import a\n\nif \"port\" in a.CFG:\n    X = a.CFG[\"port\"]\n",
+        "import a\nfrom a import CFG\n\nif \"port\" in CFG:\n    X = a.CFG[\"port\"]\n",
+        "import a\n\ntry:\n    X = a.CFG[\"port\"]\nexcept KeyError:\n    X = 1\n",
+        "import a\n\nwith pytest.raises(KeyError):\n    a.CFG[\"port\"]\n",
+    ] {
+        assert_silent(text, &[HOME, new("b.py", text)]);
+    }
+}
+
+#[test]
+fn silent_when_keys_are_added_through_the_module() {
+    for text in [
+        "import a\n\na.CFG[\"port\"] = 1\n",
+        "import a\n\na.CFG.update(x)\n",
+        "import a\n\na.CFG = {}\n",
+        "from a import CFG\n\nCFG[\"n\"] = 1\n",
+    ] {
+        let files = [HOME, new("b.py", THROUGH), same("c.py", text)];
+        assert_silent(text, &files);
+    }
+
+    let [base, removed] = [CFG, REMOVED].map(|t| format!("{t}\nCFG[\"port\"] = 1\n"));
+    let home = ("a.py", base.as_str(), removed.as_str(), base.as_str());
+    assert_silent("in the home", &[home, new("b.py", THROUGH)]);
+}
+
+#[test]
+fn silent_when_the_merge_did_not_break_a_read_through_the_module() {
+    let one_side = [HOME, ("b.py", "", THROUGH, "")];
+    assert_silent("the removal and the read on one side", &one_side);
+
+    let both = [HOME, ("b.py", "", THROUGH, THROUGH)];
+    assert_silent("both sides added the read", &both);
+
+    let more = format!("{THROUGH}Y = 1\n");
+    let had = [HOME, ("b.py", THROUGH, THROUGH, more.as_str())];
+    assert_silent("a read in base", &had);
+
+    let rewritten = [HOME, ("b.py", READ, READ, THROUGH)];
+    assert_silent("a read in base by the dict's name", &rewritten);
+
+    let unsure = "import p.a\n\nX = p.a.CFG[\"port\"]\n";
+    let elsewhere = [HOME, new("b.py", THROUGH), ("c.py", "", unsure, "")];
+    assert_silent("the removing side may read it", &elsewhere);
 }

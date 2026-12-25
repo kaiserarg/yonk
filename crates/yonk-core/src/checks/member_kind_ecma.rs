@@ -1,7 +1,8 @@
 //! A use of a TypeScript class member that no longer fits because the other
-//! side changed what kind of member it is (bead yonk-dxf04): a property became
-//! a method and the new code still computes with it (`u.size + 1`), or a method
-//! became a getter and the new code still calls it (`u.size()`).
+//! side changed what kind of member it is (beads yonk-dxf04, yonk-1lp83.60): a
+//! property or a getter became a method and the new code still computes with it
+//! (`u.size + 1`), or a method became a getter and the new code still calls it
+//! (`u.size()`).
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
@@ -9,8 +10,8 @@
 //! - The class is the only thing of its name in its file, and the member is
 //!   declared once per version, without `static`, `private`, `protected`,
 //!   `abstract`, `accessor` or a decorator.
-//! - The getter's written type, or the old property's type or value, can't be
-//!   a function ([`is_plain`], [`plain_field`]).
+//! - The written type of the getter, old or new, or the old property's type or
+//!   value, can't be a function ([`is_plain`], [`plain_field`]).
 //! - The receiver is a parameter or a `const` or `let` variable annotated with
 //!   exactly the class, and nothing in its scope may rebind its name
 //!   ([`is_read`]).
@@ -21,7 +22,7 @@
 //!   ([`needs_value`]): `g(u.size)` or `return u.size` may want the method.
 //!
 //! Limits: receivers without a written type (so all plain JavaScript uses),
-//! `this`, `?.`, a getter that became a method, barrel files, namespace and
+//! `this`, `?.`, a getter without a written type, barrel files, namespace and
 //! default imports and path aliases are not reported. Files the merge did not
 //! change are not seen.
 //!
@@ -73,7 +74,9 @@ enum Kind {
 struct Changed<'f> {
     class: &'f str,
     member: &'f str,
-    /// What it is now: a method (it was a field) or a getter (it was a method).
+    /// What it was: a field or a getter (it is a method now), or a method (it is
+    /// a getter now).
+    was: Kind,
     now: Kind,
 }
 
@@ -107,16 +110,20 @@ fn changed_members<'f>(f: &'f FileAnalysis, side: MergeSide) -> Vec<Changed<'f>>
             continue;
         };
         let member = name.strip_prefix("get ").unwrap_or(name);
-        let (was, now) = if member == name {
-            (Kind::Field, Kind::Method)
+        let now = if member == name {
+            Kind::Method
         } else {
-            (Kind::Method, Kind::Getter)
+            Kind::Getter
         };
-        if !is_identifier(class)
-            || !is_identifier(member)
-            || kind_in(f, BASE, &base, class, member) != Some(was)
-            || f.src[x].get(e.span.clone()).and_then(kind_of) != Some(now)
-        {
+        if !is_identifier(class) || !is_identifier(member) {
+            continue;
+        }
+        let was = match (kind_in(f, BASE, &base, class, member), now) {
+            (Some(was @ (Kind::Field | Kind::Getter)), Kind::Method) => was,
+            (Some(Kind::Method), Kind::Getter) => Kind::Method,
+            _ => continue,
+        };
+        if f.src[x].get(e.span.clone()).and_then(kind_of) != Some(now) {
             continue;
         }
         let (after, calling, merged) =
@@ -125,7 +132,12 @@ fn changed_members<'f>(f: &'f FileAnalysis, side: MergeSide) -> Vec<Changed<'f>>
             && kind_in(f, y, calling, class, member) == Some(was)
             && kind_in(f, MERGED, merged, class, member) == Some(now)
         {
-            out.push(Changed { class, member, now });
+            out.push(Changed {
+                class,
+                member,
+                was,
+                now,
+            });
         }
     }
     out
@@ -285,7 +297,9 @@ impl<'a> Target<'_, 'a> {
     }
 
     fn finding(&self, path: Option<&str>, side: MergeSide, receiver: &str, n: usize) -> Finding {
-        let Changed { class, member, now } = self.changed;
+        let Changed {
+            class, member, now, ..
+        } = self.changed;
         let (kind, added) = match (now, n) {
             (Kind::Getter, 1) => ("getter", format!("a call `{receiver}.{member}()`")),
             (Kind::Getter, _) => (
@@ -317,7 +331,13 @@ impl<'a> Target<'_, 'a> {
     /// Check the class and the member's type in the home file's trees: `None`
     /// if in doubt, else whether the merged file exports the class by name.
     fn confirm(&self, x: usize, y: usize) -> Option<bool> {
-        let Changed { class, member, now } = self.changed;
+        let Changed {
+            class,
+            member,
+            was,
+            now,
+        } = self.changed;
+        let getter = was == Kind::Getter || now == Kind::Getter;
         let f = self.files.get(self.home)?;
         if !(0..4).all(|v| f.tree_ok(v)) {
             return None;
@@ -331,7 +351,7 @@ impl<'a> Target<'_, 'a> {
             exported = by_name;
             // Its type counts where the member is no method.
             let typed = (now == Kind::Getter) == (v == x || v == MERGED);
-            if typed && !has_plain_member(node, src, member, now == Kind::Getter) {
+            if typed && !has_plain_member(node, src, member, getter) {
                 return None;
             }
         }
@@ -980,6 +1000,37 @@ mod tests {
         assert_eq!((peak, found.len()), (0, 0), "no possible use");
         // The counter does see this check's trees, one at a time.
         let (peak, found) = cost(&[u(getter), b(user)]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(peak, getter.len().max(user.len()));
+    }
+
+    #[test]
+    fn no_tree_is_read_unless_a_getter_became_a_method() {
+        let getter = "export class U {\n  get size(): number {\n    return 1;\n  }\n}\n";
+        let body = getter.replace("return 1", "return 2");
+        let method = getter.replace("get size()", "size()");
+        let user = "import { U } from './u';\n\nexport const f = (u: U) => u.size + 1;\n";
+        let cost_of = |after: &str| {
+            cost(&[
+                FileVersions {
+                    path: "u.ts",
+                    base: getter,
+                    ours: after,
+                    theirs: getter,
+                    merged: after,
+                },
+                FileVersions {
+                    path: "b.ts",
+                    base: "",
+                    ours: "",
+                    theirs: user,
+                    merged: user,
+                },
+            ])
+        };
+        let (peak, found) = cost_of(&body);
+        assert_eq!((peak, found.len()), (0, 0), "a getter body edit");
+        let (peak, found) = cost_of(&method);
         assert_eq!(found.len(), 1);
         assert_eq!(peak, getter.len().max(user.len()));
     }

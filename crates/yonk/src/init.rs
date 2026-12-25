@@ -1748,9 +1748,12 @@ const LEAN_SNIPPET_MAX: usize = 1_200;
 /// skill reference carries an empty command-table block, which [`render`] fills from
 /// the CLI at install time; so a new subcommand changes neither these files
 /// nor this module. The remaining instruction files
-/// have no table and are installed as they are. The unit test `agent_docs`
-/// keeps `assets/` in step with `integrations/` and regenerates both
-/// ([`REGENERATE`]).
+/// have no table and are installed as they are.
+///
+/// `reference.md` is the source of the skill references under
+/// `integrations/`: edit its prose here. Every other file is a copy of the one
+/// under `integrations/`: edit it there. The unit test `agent_docs` keeps both
+/// directions in step and regenerates the outputs ([`REGENERATE`]).
 mod assets {
     /// `integrations/hooks/yonk-headsup.py`
     pub const HEADSUP: &str = include_str!("../assets/yonk-headsup.py");
@@ -1758,7 +1761,7 @@ mod assets {
     pub const HOOK_SCRIPT: &str = include_str!("../assets/yonk-radar.py");
     /// `integrations/claude-code/skills/yonk/SKILL.md`
     pub const SKILL: &str = include_str!("../assets/SKILL.md");
-    /// `integrations/claude-code/skills/yonk/reference.md`
+    /// The template of `integrations/claude-{code,plugin}/skills/yonk/reference.md`
     pub const SKILL_REFERENCE: &str = include_str!("../assets/reference.md");
     /// `integrations/codex/AGENTS.snippet.md`
     pub const CODEX_SNIPPET: &str = include_str!("../assets/AGENTS.snippet.md");
@@ -1776,7 +1779,8 @@ mod assets {
 const COMMANDS_BEGIN: &str = "<!-- yonk:commands:begin -->";
 const COMMANDS_END: &str = "<!-- yonk:commands:end -->";
 
-/// Rewrites every generated command table and the `assets/` copies.
+/// Rewrites every generated command table, the skill references from their
+/// template in `assets/`, and the `assets/` copies of the other files.
 #[cfg(test)]
 const REGENERATE: &str = "UPDATE_AGENT_DOCS=1 cargo test -p yonk --bin yonk agent_docs";
 
@@ -3409,14 +3413,18 @@ mod tests {
         assert!(err.to_string().contains("not inside a git repository"));
     }
 
-    /// Repo files whose command table is generated, and the `assets/` copy
-    /// (with an empty table) each embedded one is kept in step with.
+    /// Repo files whose command table is generated, and the prose template in
+    /// `assets/` (with an empty table) that the whole file is generated from.
+    /// `None`: the file holds its own prose and only its table is generated.
     const GENERATED: &[(&str, Option<&str>)] = &[
         (
             "integrations/claude-code/skills/yonk/reference.md",
             Some("reference.md"),
         ),
-        ("integrations/claude-plugin/skills/yonk/reference.md", None),
+        (
+            "integrations/claude-plugin/skills/yonk/reference.md",
+            Some("reference.md"),
+        ),
         ("integrations/grok-build/yonk.md", None),
         ("llms.txt", None),
         ("llms-full.txt", None),
@@ -3497,11 +3505,12 @@ mod tests {
         })
     }
 
-    /// Every generated table matches the CLI, and `assets/` matches
-    /// `integrations/` apart from its (empty) table. With
-    /// `UPDATE_AGENT_DOCS=1` it rewrites them instead: the one command to run
-    /// after adding, renaming or describing a subcommand, or after editing an
-    /// installed file under `integrations/`.
+    /// Every generated table matches the CLI, the skill references match their
+    /// template in `assets/`, and the other `assets/` files match
+    /// `integrations/`. With `UPDATE_AGENT_DOCS=1` it rewrites the outputs
+    /// instead: the one command to run after adding, renaming or describing a
+    /// subcommand, or after editing `assets/reference.md` or an installed file
+    /// under `integrations/` (see [`assets`] for which side is the source).
     ///
     /// Without it, a file whose table alone is wrong (see [`repaired`]) is
     /// rewritten too, except in CI, but the test still fails: passing would
@@ -3512,12 +3521,21 @@ mod tests {
         let update = std::env::var_os("UPDATE_AGENT_DOCS").is_some();
         let ci = is_ci(std::env::var_os("CI").as_deref());
         // Before anything is written, so no rewrite goes unreported.
-        for (rel, _) in GENERATED {
-            let text = std::fs::read_to_string(repo_file(rel)).unwrap();
+        // Only the sources: a file with a template is rewritten whole.
+        for (rel, template) in GENERATED {
+            let (source, path) = match template {
+                Some(name) => (format!("crates/yonk/assets/{name}"), asset_file(name)),
+                None => (rel.to_string(), repo_file(rel)),
+            };
+            let text = std::fs::read_to_string(path).unwrap();
             assert!(
                 one_table(&text),
-                "{rel}: needs exactly one {COMMANDS_BEGIN} ... {COMMANDS_END} block and no \
+                "{source}: needs exactly one {COMMANDS_BEGIN} ... {COMMANDS_END} block and no \
                  conflict markers; fix it by hand"
+            );
+            assert!(
+                template.is_none() || table_span(&text).is_some_and(|(s, e)| s == e),
+                "{source}: its command table must stay empty; delete the rows between the markers"
             );
         }
         let table = command_table();
@@ -3560,24 +3578,18 @@ mod tests {
             skill,
             false,
         );
-        let reference = std::fs::read_to_string(repo_file(GENERATED[0].0)).unwrap();
-        for (rel, asset) in GENERATED {
-            let mut text = std::fs::read_to_string(repo_file(rel)).unwrap();
-            if rel.contains("claude-plugin") {
-                // The plugin ships the same skill (tests/listings.rs).
-                text = reference.clone();
-            }
+        for (rel, template) in GENERATED {
+            let (label, source) = match template {
+                Some(name) => (
+                    format!("{rel} (prose comes from crates/yonk/assets/{name}; edit it there)"),
+                    asset_file(name),
+                ),
+                None => (rel.to_string(), repo_file(rel)),
+            };
+            let text = std::fs::read_to_string(source).unwrap();
             let filled = fill_table(&text, &table)
                 .unwrap_or_else(|| panic!("{rel}: no {COMMANDS_BEGIN} ... {COMMANDS_END} block"));
-            if let Some(name) = asset {
-                check(
-                    format!("crates/yonk/assets/{name}"),
-                    asset_file(name),
-                    fill_table(&text, "").unwrap(),
-                    false,
-                );
-            }
-            check(rel.to_string(), repo_file(rel), filled, true);
+            check(label, repo_file(rel), filled, true);
         }
         for (rel, name) in COPIED {
             check(
@@ -3643,6 +3655,40 @@ mod tests {
             let want = table_doc(cli);
             assert_eq!(repaired(&merged, &want), Some(want), "{case}");
         }
+    }
+
+    /// Union keeps both versions of a sentence that two branches edited. In a
+    /// file with a template that is harmless: the template is merged as text,
+    /// so the edits conflict there, and the file is rewritten from it.
+    #[test]
+    fn union_doubled_prose_is_regenerated_from_the_template() {
+        let doc = |prose: &str, rows: &[&str]| table_doc(rows).replace("intro", prose);
+        let (_tmp, ctx) = sandbox();
+        write(&ctx, "base", &doc("old", &["a"]));
+        write(&ctx, "ours", &doc("mine", &["a", "b"]));
+        write(&ctx, "theirs", &doc("yours", &["a", "c"]));
+        ctx.git_ok(&["merge-file", "--union", "ours", "base", "theirs"])
+            .unwrap();
+        let merged = read(&ctx, "ours").unwrap();
+        for prose in ["mine", "yours"] {
+            assert!(merged.lines().any(|l| l == prose), "{merged}");
+        }
+        let want = doc("both", &["a", "b", "c"]);
+        // Reported as drift, never quietly rewritten without UPDATE.
+        assert_eq!(repaired(&merged, &want), None);
+
+        write(&ctx, "t-base", &doc("old", &[]));
+        write(&ctx, "t-ours", &doc("mine", &[]));
+        write(&ctx, "t-theirs", &doc("yours", &[]));
+        assert!(ctx
+            .git_ok(&["merge-file", "t-ours", "t-base", "t-theirs"])
+            .is_err());
+        let conflicted = read(&ctx, "t-ours").unwrap();
+        assert!(conflicted.contains("<<<<<<< "), "{conflicted}");
+        // `agent_docs` refuses to generate from it until a person resolves it.
+        assert!(!one_table(&conflicted));
+        let resolved = doc("both", &[]);
+        assert_eq!(fill_table(&resolved, "| a |\n| b |\n| c |\n"), Some(want));
     }
 
     #[test]
@@ -3809,6 +3855,15 @@ mod tests {
         let out = render(assets::SKILL_REFERENCE);
         assert!(out.contains("| `yonk claim` | "));
         assert!(out.contains("| `yonk who` | "));
+
+        let (_tmp, ctx) = sandbox();
+        let args = InitArgs {
+            harnesses: vec![Harness::ClaudeCode],
+            ..agent()
+        };
+        init(&ctx, &args);
+        let installed = read(&ctx, ".claude/skills/yonk/reference.md").unwrap();
+        assert!(installed.contains(&command_table()), "{installed}");
     }
 
     /// Codex, Cursor and OpenCode load their instruction file in every
@@ -3959,6 +4014,28 @@ mod tests {
             assert!(
                 union.contains(&rel),
                 "{rel} has a command table and belongs on merge=union"
+            );
+        }
+        // Prose is safe from union: it lives in a template that git merges as
+        // text, or the comment names the file as one that can't be split.
+        for &(rel, template) in GENERATED {
+            let Some(name) = template else {
+                assert!(
+                    gitattributes
+                        .lines()
+                        .filter(|l| l.starts_with('#'))
+                        .flat_map(str::split_whitespace)
+                        .any(|w| w.trim_end_matches([',', '.', ':']) == rel),
+                    "{rel} holds prose: say in .gitattributes why it can't be split"
+                );
+                continue;
+            };
+            let path = format!("crates/yonk/assets/{name}");
+            assert!(!union.contains(&path.as_str()), "{path} holds prose");
+            let text = std::fs::read_to_string(asset_file(name)).unwrap();
+            assert!(
+                table_span(&text).is_some_and(|(s, e)| s == e),
+                "{path}: its command table must stay empty"
             );
         }
     }
