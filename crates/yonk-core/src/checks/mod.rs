@@ -594,6 +594,7 @@ fn check_merge_budget(
     cargo_deps::run(files, &analyses, repo, &mut out);
     config_dups::repeated_keys(files, &mut out);
     workflow_needs::removed_needs(files, &mut out);
+    compose_refs::run(files, repo, &mut out);
     // After `run`: it skips an import that another check reported.
     deleted_file_import_ecma::run(files, &analyses, repo, &mut out);
     file_refs::run(files, repo, &mut out);
@@ -1511,7 +1512,6 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     shape_python::run(files, opaque, &mut out);
     async_rust::run(files, opaque, &mut out);
     commonjs::run(files, opaque, &mut out);
-    compose_refs::run(files, opaque, &mut out);
     dict_keys_python::run(files, opaque, &mut out);
     discriminants_rust::run(files, opaque, &mut out);
     dups_test_go::run(files, opaque, &mut out);
