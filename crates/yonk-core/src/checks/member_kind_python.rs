@@ -24,6 +24,13 @@
 //! is a name whose only binding in the file is a statement `k = K(..)` at the
 //! top level.
 //!
+//! For a method that became a property, a call directly on a new instance
+//! counts too: `K(..).size()`, under the name the class is imported as, and
+//! `a.K(..).size()`, with the rules for `a.K` below. For both, the class has no
+//! base but `object` and no decorator, and its file doesn't mention
+//! `__getattr__`, in all four versions. Outside functions, the file must not
+//! test what a value is (`callable`, `isinstance`, ...).
+//!
 //! The value of the property must surely not be callable: its return
 //! annotation is made of builtin value types, or it has none and returns only
 //! literals, containers, comparisons and arithmetic on them. In a class without
@@ -73,6 +80,13 @@
 //!   expected to fail (`xfail`, `expectedFailure`), or in a function that tests
 //!   what it got (`callable`, `isinstance`, ...).
 //!
+//! Also missed, for a use directly on a new instance:
+//!
+//! - a read `K().size` after a property became a method;
+//! - `k = a.K(); k.size()`, and a receiver in parentheses, `(K()).size()`;
+//! - a class reached through a package, `import p.a; p.a.K().size()`;
+//! - a class with a decorator, also `@dataclass`, or a base but `object`.
+//!
 //! Also missed, for a dropped `@classmethod` or `@staticmethod`:
 //!
 //! - a class with any base but `object`, which may bring a metaclass, and a
@@ -102,6 +116,7 @@ use super::{
     mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
 };
 use crate::{EntityKind, Language};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use tree_sitter::{Node, Tree};
@@ -126,6 +141,9 @@ struct Member<'a> {
     plain: Option<Vec<&'a str>>,
     /// `K(..)` surely makes a `K`: it has no base that may decide otherwise.
     constructs: bool,
+    /// `K(..).size` surely is this member: the class has no base but `object`
+    /// and no decorator, and its file doesn't mention `__getattr__`.
+    bare: bool,
     /// Where the class is.
     class: Range<usize>,
 }
@@ -182,8 +200,12 @@ struct Changed<'f, 'a> {
     became: Became<'a>,
     /// [`Member::constructs`], per version.
     constructs: [bool; 4],
+    /// A use on a new instance `K(..)` itself counts: the member became a
+    /// property, and is [`Member::bare`] in every version.
+    direct: bool,
     /// `mod.K` surely is the class: nothing in the merge may replace `K` in
-    /// its module.
+    /// its module. Only worked out for what became an instance method and for
+    /// [`direct`](Self::direct) uses, the ones that look at `mod.K`.
     through_module: bool,
 }
 
@@ -319,6 +341,8 @@ fn check_member<'a>(
     for (v, m) in [(BASE, &base), (x, &new), (y, &other), (MERGED, &merged)] {
         constructs[v] = m.constructs;
     }
+    let direct =
+        new.kind == Kind::Property && [&base, &new, &other, &merged].iter().all(|m| m.bare);
     let mut trusted = Vec::new();
     let became = if instance {
         // `__init_subclass__` is a class method without the decorator, and
@@ -351,7 +375,7 @@ fn check_member<'a>(
     trusted.sort_unstable();
     trusted.dedup();
     let attribute = format!(".{class}");
-    let through_module = instance
+    let through_module = (instance || direct)
         && files
             .iter()
             .any(|f| readable(f) && f.src[MERGED].contains(&attribute))
@@ -363,6 +387,7 @@ fn check_member<'a>(
         name,
         became,
         constructs,
+        direct,
         through_module,
     };
 
@@ -428,7 +453,10 @@ fn check_member<'a>(
     for (f, named, new) in broken {
         let receiver = named.receiver;
         let (kind, what) = match changed.became {
-            Became::Property => ("a property", format!("`{receiver}.{name}()`")),
+            Became::Property => (
+                "a property",
+                format!("`{}.{name}()`", without_arguments(receiver)),
+            ),
             Became::Method => (
                 "a method",
                 format!("a read of `{receiver}.{name}` without calling it"),
@@ -456,6 +484,17 @@ fn check_member<'a>(
                 side.other().name(),
             ),
         });
+    }
+}
+
+/// The receiver of a use for a message: `K(..)` for a call with arguments,
+/// which may be long or take several lines.
+fn without_arguments(receiver: &str) -> Cow<'_, str> {
+    match receiver.split_once('(') {
+        Some((class, arguments)) if arguments != ")" => {
+            Cow::Owned(format!("{}(..)", class.trim_end()))
+        }
+        _ => Cow::Borrowed(receiver),
     }
 }
 
@@ -640,6 +679,7 @@ fn member<'a>(tree: &Tree, src: &'a str, class: &str, name: &str) -> Option<Memb
             .and_then(|p| read_params(p, src)),
         plain: (kind == Kind::Property).then(plain).flatten(),
         constructs,
+        bare: constructs && decorators(outer, src).is_empty() && !mentions(src, "__getattr__"),
         class: def.byte_range(),
     })
 }
@@ -1260,6 +1300,8 @@ struct Scope<'t, 'a> {
     /// The class itself, in its own file.
     class: Option<Node<'t>>,
     constructs: bool,
+    /// [`Changed::direct`].
+    direct: bool,
     /// [`holds_instance`](Self::holds_instance) by function and name.
     known: HashMap<(usize, &'a str), bool>,
     /// [`module_instance`](Self::module_instance) by name.
@@ -1294,6 +1336,7 @@ impl<'t, 'a> Scope<'t, 'a> {
             module_class,
             class,
             constructs: changed.constructs[v],
+            direct: changed.direct,
             known: HashMap::new(),
             known_in_module: HashMap::new(),
         })
@@ -1301,6 +1344,14 @@ impl<'t, 'a> Scope<'t, 'a> {
 
     /// Whether the expression `object` surely is an instance of the class.
     fn is_instance(&mut self, object: Node<'t>) -> bool {
+        if object.kind() == "call" {
+            return self.direct
+                && object
+                    .child_by_field_name("function")
+                    .is_some_and(|c| self.is_class(c))
+                // In a function, `guarded` looks for such tests.
+                && (running_function(object).is_some() || !tests_values(self.src));
+        }
         if object.kind() != "identifier" {
             return false;
         }
@@ -1341,20 +1392,7 @@ impl<'t, 'a> Scope<'t, 'a> {
     /// value is.
     fn module_instance(&self, name: &str) -> Option<usize> {
         let src = self.src;
-        let tests = [
-            "callable",
-            "hasattr",
-            "getattr",
-            "isinstance",
-            "issubclass",
-            "globals",
-            "exec",
-        ];
-        if !self.constructs
-            || src.contains("type(")
-            || tests.iter().any(|word| mentions(src, word))
-            || bindings(self.root, name, src) != 1
-        {
+        if !self.constructs || tests_values(src) || bindings(self.root, name, src) != 1 {
             return None;
         }
         children(self.root)
@@ -1471,6 +1509,20 @@ impl<'t, 'a> Scope<'t, 'a> {
                 None | Some("__init_subclass__" | "__class_getitem__")
             )
     }
+}
+
+/// Whether the file may test what a value is, or change its globals unseen.
+fn tests_values(src: &str) -> bool {
+    let tests = [
+        "callable",
+        "hasattr",
+        "getattr",
+        "isinstance",
+        "issubclass",
+        "globals",
+        "exec",
+    ];
+    src.contains("type(") || tests.iter().any(|word| mentions(src, word))
 }
 
 fn nearest_function(node: Node) -> Option<Node> {
@@ -1793,5 +1845,17 @@ mod tests {
         // The other side changed no file with a use.
         assert_eq!(cost_of(old, new, user, user), (0, 0));
         assert_eq!(cost_of(old, new, "", user), (old.len(), 1));
+    }
+
+    #[test]
+    fn reads_one_tree_at_a_time_for_a_call_on_a_new_instance() {
+        let user = "import a\n\nx = a.K().size()\n";
+        let method = "class K:\n    def size(self):\n        return 1\n";
+        let property = "class K:\n    @property\n    def size(self):\n        return 1\n";
+        assert_eq!(cost_of(method, &method.replace('1', "2"), "", user), (0, 0));
+        // The other side changed no file with a use.
+        assert_eq!(cost_of(method, property, user, user), (0, 0));
+        let found = (property.len(), 1);
+        assert_eq!(cost_of(method, property, "", user), found);
     }
 }
