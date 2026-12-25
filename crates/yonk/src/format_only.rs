@@ -7,9 +7,14 @@
 //! and the tokens must be equal. Every other line counts byte for byte:
 //! indentation, trailing spaces (a hard line break) and `\r` included. Where
 //! a blank can carry meaning it counts too: in front matter, code fences,
-//! indented code, `<pre>` and the like, comments and template strings. The
-//! scan is no Markdown parser. In doubt it protects too much, never too
-//! little: a wrong "only reformatted" loses somebody's work.
+//! indented code, `<pre>` and the like, and comments.
+//!
+//! The scan is no Markdown parser and does not guess. A file with anything in
+//! it that could hide where code starts or ends ([`protected`]) counts byte for
+//! byte as a whole: a fence behind a list marker or a quote mark, a closing
+//! fence at another indentation, a fence in raw HTML, a line with an odd number
+//! of backticks (a template string or code span over several lines). A wrong
+//! "only reformatted" loses somebody's work; a refusal only leaves a conflict.
 
 use std::path::Path;
 
@@ -27,7 +32,7 @@ pub(super) fn is_markdown(path: &str) -> bool {
 
 /// Whether `side` is `base` with only blank lines and table padding changed.
 pub(super) fn only_reformatted(base: &str, side: &str) -> bool {
-    normal(base) == normal(side)
+    base == side || matches!((normal(base), normal(side)), (Some(b), Some(s)) if b == s)
 }
 
 #[derive(Debug, PartialEq)]
@@ -41,12 +46,13 @@ enum Token<'a> {
     Row(&'a str, Vec<String>),
 }
 
-fn normal(text: &str) -> Vec<Token<'_>> {
+/// The tokens of `text`; `None` when it is unclear where blanks count.
+fn normal(text: &str) -> Option<Vec<Token<'_>>> {
     let lines: Vec<&str> = text.split('\n').collect();
-    let front = front_matter(&lines);
+    let front = front_matter(&lines)?;
     let (head, body) = lines.split_at(front);
     let mut out: Vec<Token> = head.iter().map(|l| Token::Front(l)).collect();
-    let protected = protected(body);
+    let protected = protected(body)?;
     // The line at `i`, unless blanks count there.
     let free = |i: usize| match protected.get(i) {
         Some(false) => body.get(i).copied(),
@@ -79,7 +85,7 @@ fn normal(text: &str) -> Vec<Token<'_>> {
             i += 1;
         }
     }
-    out
+    Some(out)
 }
 
 fn is_blank(line: &str) -> bool {
@@ -93,124 +99,175 @@ fn is_indented(line: &str) -> bool {
     indent.len() >= 4 || indent.contains('\t')
 }
 
-/// How many lines the front matter at the top takes; all, if nothing ends it.
-fn front_matter(lines: &[&str]) -> usize {
-    let Some(first) = lines.first() else { return 0 };
-    let mark = first.trim_start_matches('\u{feff}').trim_end();
+/// How many lines the front matter at the top takes. `None` if nothing ends it,
+/// or if it holds what would open code or HTML in case it is none.
+fn front_matter(lines: &[&str]) -> Option<usize> {
+    let mark = lines.first()?.trim_start_matches('\u{feff}').trim_end();
     if mark != "---" && mark != "+++" {
-        return 0;
+        return Some(0);
     }
-    let end = lines.iter().skip(1).position(|l| l.trim_end() == mark);
-    end.map_or(lines.len(), |n| n + 2)
+    let end = lines.iter().skip(1).position(|l| l.trim_end() == mark)? + 2;
+    let plain = |l: &&str| !has_fence(l) && !l.contains('<') && !l.contains("$$");
+    lines.iter().take(end).all(plain).then_some(end)
 }
 
 /// Text that keeps its blanks: what opens it and what closes it, lower case.
+/// Of two that start at the same place the first counts.
 const RAW: [(&str, &str); 9] = [
     ("<pre", "</pre"),
     ("<script", "</script"),
     ("<style", "</style"),
     ("<textarea", "</textarea"),
     ("<!--", "-->"),
-    ("{`", "`}"),
-    ("=`", "`"),
-    ("= `", "`"),
-    ("(`", "`"),
+    ("<![cdata[", "]]>"),
+    ("<!", ">"),
+    ("<?", "?>"),
+    ("$$", "$$"),
 ];
 
 /// For each line whether blanks count in it: it opens, closes or is inside a
-/// code fence or a [`RAW`] region. What is never closed runs to the end.
-fn protected(lines: &[&str]) -> Vec<bool> {
-    // A fence at the top level, and one inside a list or a quote. Without a
-    // parser nobody knows which of the two a line belongs to, so both count.
-    let (mut top, mut nested) = (None, None);
+/// code fence or a [`RAW`] region. `None` when that is unclear, wherever in the
+/// file: a marker read wrongly turns every later one around, so neither the
+/// lines after it nor those before it can be trusted.
+fn protected(lines: &[&str]) -> Option<Vec<bool>> {
+    let mut fence: Option<Fence> = None;
     let mut raw = None;
+    // An HTML block may run up to the next blank line; a fence in it is text.
+    let mut html = false;
     let mut out = Vec::with_capacity(lines.len());
     for line in lines {
-        let before = top.is_some() || nested.is_some() || raw.is_some();
-        let flat = line.trim_start_matches(' ');
-        let flat = (line.len() - flat.len() <= 3).then_some(flat);
-        let opened = [
-            step(&mut top, flat, flat),
-            step(
-                &mut nested,
-                Some(strip_containers(line)),
-                Some(line.trim_start_matches([' ', '\t', '>'])),
-            ),
-        ];
-        raw = raw_after(raw, line);
-        let after = opened.contains(&true) || raw.is_some();
-        out.push(before || after);
-    }
-    out
-}
-
-/// A code fence's character and length.
-type Fence = (char, usize);
-
-/// Moves `fence` over one line, given the line as it may open a fence and as
-/// it may close one. True while the fence is open.
-fn step(fence: &mut Option<Fence>, opener: Option<&str>, closer: Option<&str>) -> bool {
-    match *fence {
-        None => {
-            *fence = opener
-                .and_then(marks)
-                .and_then(|(f, info)| (f.0 == '~' || !info.contains('`')).then_some(f))
+        // To Markdown a lone `\r` ends a line.
+        if line.strip_suffix('\r').unwrap_or(line).contains('\r') {
+            return None;
         }
-        Some((ch, len)) => {
-            let closes = closer
-                .and_then(marks)
-                .is_some_and(|((c, n), rest)| c == ch && n >= len && is_blank(rest));
-            if closes {
-                *fence = None;
+        if let Some(open) = fence {
+            out.push(true);
+            if open.closed_by(line)? {
+                fence = None;
+                html = false;
             }
-        }
-    }
-    fence.is_some()
-}
-
-/// The fence `text` starts with, and what follows it.
-fn marks(text: &str) -> Option<(Fence, &str)> {
-    let ch = text.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let rest = text.trim_start_matches(ch);
-    let len = text.len() - rest.len();
-    (len >= 3).then_some(((ch, len), rest))
-}
-
-/// `line` without indentation, quote marks and list markers.
-fn strip_containers(line: &str) -> &str {
-    let mut rest = line;
-    loop {
-        rest = rest.trim_start_matches([' ', '\t', '>']);
-        let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
-        let marked = if digits.len() < rest.len() {
-            digits.strip_prefix(['.', ')'])
+        } else if has_fence(line) {
+            if html || raw.is_some() {
+                return None;
+            }
+            fence = Some(Fence::opened_by(line)?);
+            out.push(true);
         } else {
-            rest.strip_prefix(['-', '*', '+'])
-        };
-        match marked {
-            Some(r) if r.starts_with([' ', '\t']) => rest = r,
-            _ => return rest,
+            if hides_text(line) {
+                return None;
+            }
+            html = !is_blank(line) && (html || line.contains('<'));
+            let before = raw.is_some();
+            raw = raw_after(raw, line)?;
+            out.push(before || raw.is_some());
         }
     }
+    (fence.is_none() && raw.is_none()).then_some(out)
+}
+
+/// Whether `line` has a code fence's marks anywhere.
+fn has_fence(line: &str) -> bool {
+    line.contains("```") || line.contains("~~~")
+}
+
+/// Whether a template string, a code span or an attribute may go on after
+/// `line`, or have started before it.
+fn hides_text(line: &str) -> bool {
+    // `${` with more than a plain expression up to its `}` may nest a template.
+    let nested = line.split("${").skip(1).any(|rest| {
+        !rest
+            .split_once('}')
+            .is_some_and(|(inner, _)| !inner.contains(['`', '{']))
+    });
+    let attribute = ['"', '\'']
+        .iter()
+        .any(|&q| line.split(&format!("={q}")).skip(1).any(|v| !v.contains(q)));
+    line.matches('`').count() % 2 == 1 || line.contains("\\`") || nested || attribute
+}
+
+/// An open code fence.
+#[derive(Clone, Copy)]
+struct Fence {
+    indent: usize,
+    mark: char,
+    len: usize,
+}
+
+impl Fence {
+    /// The fence that `line` opens: only spaces may stand before it. Behind a
+    /// list marker or a quote mark nobody knows without a parser where it ends.
+    fn opened_by(line: &str) -> Option<Fence> {
+        let text = line.trim_start_matches(' ');
+        let (mark, len, info) = marks(text)?;
+        (mark == '~' || !info.contains('`')).then_some(Fence {
+            indent: line.len() - text.len(),
+            mark,
+            len,
+        })
+    }
+
+    /// Whether `line` closes this fence. `None` when it may or may not: a
+    /// closer at another indentation than the opener, or an indented fence
+    /// followed by a line further left, which can end the list item it is in.
+    fn closed_by(self, line: &str) -> Option<bool> {
+        if is_blank(line) {
+            return Some(false);
+        }
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        if indent < self.indent {
+            return None;
+        }
+        let closes = marks(line.trim_start()).is_some_and(|(mark, len, rest)| {
+            mark == self.mark && len >= self.len && rest.trim().is_empty()
+        });
+        let text = line.get(indent..).unwrap_or(line);
+        let sure = indent == self.indent && marks(text).is_some_and(|(.., rest)| is_blank(rest));
+        match (closes, sure) {
+            (true, false) => None,
+            (closes, _) => Some(closes),
+        }
+    }
+}
+
+/// The fence `text` starts with, as character and length, and what follows it.
+fn marks(text: &str) -> Option<(char, usize, &str)> {
+    let mark = text.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let rest = text.trim_start_matches(mark);
+    let len = text.len() - rest.len();
+    (len >= 3).then_some((mark, len, rest))
+}
+
+/// The first [`RAW`] opener in `text` (lower case): what follows it, and its
+/// closer.
+fn first_raw(text: &str) -> Option<(&str, &'static str)> {
+    RAW.iter()
+        .filter_map(|(o, c)| text.split_once(o).map(|(pre, post)| (pre.len(), post, *c)))
+        .min_by_key(|(at, ..)| *at)
+        .map(|(_, post, closer)| (post, closer))
 }
 
 /// The closer of the [`RAW`] region still open after `line`, given the one
-/// open before it.
-fn raw_after(mut open: Option<&'static str>, line: &str) -> Option<&'static str> {
+/// open before it. The outer `None`: a region has another one in it.
+fn raw_after(mut open: Option<&'static str>, line: &str) -> Option<Option<&'static str>> {
     let lower = line.to_ascii_lowercase();
     let mut rest = lower.as_str();
     loop {
         if let Some(closer) = open {
-            let Some((_, after)) = rest.split_once(closer) else {
-                return open;
+            let (inside, after) = match rest.split_once(closer) {
+                Some((inside, after)) => (inside, Some(after)),
+                None => (rest, None),
             };
-            rest = after;
+            if first_raw(inside).is_some() {
+                return None;
+            }
+            match after {
+                Some(after) => rest = after,
+                None => return Some(open),
+            }
         }
-        // The first opener of the line: the one with the least text before it.
-        let (_, after, closer) = RAW
-            .iter()
-            .filter_map(|(o, c)| rest.split_once(o).map(|(pre, post)| (pre.len(), post, *c)))
-            .min_by_key(|(at, ..)| *at)?;
+        let Some((after, closer)) = first_raw(rest) else {
+            return Some(None);
+        };
         rest = after;
         open = Some(closer);
     }
@@ -315,6 +372,16 @@ mod tests {
                 "template on one line",
                 "<A b={`c`}>\nd\n",
                 "<A b={`c`}>\n\nd\n",
+            ),
+            (
+                "after a fence under an item",
+                "- a\n  ```\n  x\n  ```\nb\n",
+                "- a\n  ```\n  x\n  ```\n\nb\n",
+            ),
+            (
+                "after a fence with fence-like text",
+                "````\n```js\n- ````\n```\n````\nb\n",
+                "````\n```js\n- ````\n```\n````\n\nb\n",
             ),
             ("multibyte", "é\nü | ñ\n", "é\n\nü | ñ\n"),
         ] {
@@ -444,6 +511,76 @@ mod tests {
                 "template",
                 "<A b={`\nx\ny\n`} />\n",
                 "<A b={`\nx\n\ny\n`} />\n",
+            ),
+            (
+                "deeper fence in the fence of an item",
+                "- ```md\n  1. item\n      ```js\n      code\n      ```\n  x\n  y\n  ```\n",
+                "- ```md\n  1. item\n      ```js\n      code\n      ```\n  x\n\n  y\n  ```\n",
+            ),
+            (
+                "deeper fence line in a fence",
+                "```md\n    ```\nx\ny\n```\n",
+                "```md\n    ```\nx\n\ny\n```\n",
+            ),
+            (
+                "fence that ends with its item",
+                "- a\n  ```\n  b\n```\nx\ny\n```\n",
+                "- a\n  ```\n  b\n```\nx\n\ny\n```\n",
+            ),
+            (
+                "text that ends an item and its fence",
+                "- a\n  ```\n  b\nc\n  ```\n  x\n  y\n  ```\n",
+                "- a\n  ```\n  b\nc\n  ```\n  x\n\n  y\n  ```\n",
+            ),
+            (
+                "fence line in <pre>",
+                "<pre>\n```\n</pre>\n\n```\nx\ny\n```\n",
+                "<pre>\n```\n</pre>\n\n```\nx\n\ny\n```\n",
+            ),
+            (
+                "fence line in a comment",
+                "<!--\n```\n-->\n\n```\nx\ny\n```\n",
+                "<!--\n```\n-->\n\n```\nx\n\ny\n```\n",
+            ),
+            (
+                "fence line in an HTML block",
+                "<div>\n```\n</div>\n\n```\nx\ny\n```\n",
+                "<div>\n```\n</div>\n\n```\nx\n\ny\n```\n",
+            ),
+            (
+                "fence line in front matter",
+                "---\na\n```\n---\n```\nx\ny\n```\n",
+                "---\na\n```\n---\n```\nx\n\ny\n```\n",
+            ),
+            (
+                "HTML block between two rules",
+                "---\n\n<div>\n---\n````\n```js\nx\n````\n",
+                "---\n\n<div>\n---\n````\n```js\n\nx\n````\n",
+            ),
+            (
+                "comment closed inside <pre>",
+                "<pre>\n<!--\n</pre>\nx\ny\n-->\n",
+                "<pre>\n<!--\n</pre>\nx\n\ny\n-->\n",
+            ),
+            (
+                "template as a value",
+                "export const a = {\n  b: `\nx\ny\n`,\n};\n",
+                "export const a = {\n  b: `\nx\n\ny\n`,\n};\n",
+            ),
+            (
+                "template in a template",
+                "<A b={`\n{`q`}\nx\ny\n`} />\n",
+                "<A b={`\n{`q`}\nx\n\ny\n`} />\n",
+            ),
+            (
+                "two templates opened on a line",
+                "<A b={`${`\nx\ny\n`}`} />\n",
+                "<A b={`${`\nx\n\ny\n`}`} />\n",
+            ),
+            (
+                "attribute over two lines",
+                "<A b=\"x\ny\" />\n",
+                "<A b=\"x\n\ny\" />\n",
             ),
             (
                 "exported template",
