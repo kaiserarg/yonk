@@ -310,6 +310,9 @@ fn a_variable_that_may_be_set_or_empty_on_purpose_is_silent() {
         ("BIN :=\n", "OUT :=\n"),
         ("BIN := @\n", "OUT := @\n"),
         ("BIN := -v\n", "OUT := -v\n"),
+        // A default that is removed, not renamed.
+        ("BIN ?= out\n", ""),
+        ("BIN ?= out\n", "OUT := y\n"),
         // The other side still has the word.
         ("BIN := out\n", "OUT := out\n# was BIN\n"),
     ] {

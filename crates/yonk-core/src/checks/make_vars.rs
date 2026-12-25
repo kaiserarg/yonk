@@ -28,6 +28,8 @@
 //!   target, with `!=`, `export` or `override`, or from its own old value; and
 //!   one whose value in base is empty, only punctuation (`Q := @`) or an option
 //!   (`-v`), as that is often left out on purpose.
+//! - A variable set with `?=` that was removed, not renamed: the caller may set
+//!   it, so its default is often dropped on purpose.
 //! - Every use, if the merged file has the name anywhere but in a plain
 //!   `$(NAME)` outside conditionals: in `$(or ..)`, `$(NAME:.c=.o)`,
 //!   `$$(NAME)`, `ifdef`, a comment, or on a line that tests something (`if`,
@@ -291,8 +293,14 @@ fn check_file(f: &FileVersions) -> Option<Vec<Finding>> {
         let Some((line, braces)) = added_use(&merged, adding, name, &added, set_at) else {
             continue;
         };
+        let new = new_name(value, &base, removing, &merged);
+        // The caller may set a `?=` variable: the default can go on purpose.
+        let has_default = |l: &Line| matches!(l.kind, Kind::Assign(n, Op::Default, _) if n == name);
+        if new.is_none() && base.iter().any(has_default) {
+            continue;
+        }
         let (remover, adder) = (side.name(), side.other().name());
-        let change = match new_name(value, &base, removing, &merged) {
+        let change = match new {
             Some(new) => format!("{remover} renamed the variable `{name}` to `{new}`"),
             None => format!("{remover} removed the variable `{name}`"),
         };
