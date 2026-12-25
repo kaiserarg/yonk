@@ -1,7 +1,7 @@
 {
  "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
  "repo": "kubernetes/kubernetes",
- "yonk": "d303a45ec871cc8ad738fa84af7f76a3935eb3f6",
+ "yonk": "b095838d43d4d5988a0a8195090879b6b1a3dede",
  "real": [],
  "ordinary": [
   {
@@ -31,51 +31,25 @@
       "tree": "86f36fdb42401d8620df94ad3d4f5d76af439146"
      },
      "output": [
-      "ejected #2: yonk check: 1 finding(s), first: both sides edited `_`; the combined change was never seen by either side, review it",
-      "landed #1 as bb7eed9f42",
+      "landed #1 #2 as be18227795",
       "queue empty"
      ],
      "log": [
       {
-       "event": "ejected",
-       "pr": 2,
-       "reason": "yonk check: 1 finding(s), first: both sides edited `_`; the combined change was never seen by either side, review it"
-      },
-      {
        "event": "landed",
        "prs": [
-        1
+        1,
+        2
        ],
-       "commit": "bb7eed9f42bf3c9b7da1183b3bbde2c16acfeabb",
+       "commit": "be18227795b53152fd95509549283a45e9280ec9",
        "base": "e3a9f992d243be84bb5f148910d6e202542b3fa7"
       }
      ],
      "left": [],
-     "final": "bb7eed9f42bf3c9b7da1183b3bbde2c16acfeabb",
-     "final_tree": "4a49475a4e60549ab556a8fdac361434c44dbf24",
-     "checks": [
-      {
-       "pr": 2,
-       "then": {
-        "base": "e3a9f992d243be84bb5f148910d6e202542b3fa7",
-        "status": "ok",
-        "exit": 0,
-        "files": 1396,
-        "findings": [
-         {
-          "path": "test/e2e_node/cpu_manager_test.go",
-          "kind": "both-edited",
-          "symbol": "_",
-          "side": null,
-          "message": "both sides edited `_`; the combined change was never seen by either side, review it",
-          "line": 118
-         }
-        ],
-        "conflicts": []
-       }
-      }
-     ],
-     "seconds": 202
+     "final": "be18227795b53152fd95509549283a45e9280ec9",
+     "final_tree": "86f36fdb42401d8620df94ad3d4f5d76af439146",
+     "checks": [],
+     "seconds": 208
     }
    ],
    "id": "b9e0f9d10ae94665d6fc1817f7310672a905ffd0"
@@ -107,7 +81,7 @@
       "tree": "908602bcdb721638570bb73fa6096609b6a0df89"
      },
      "output": [
-      "landed #1 #2 as da113fb54a",
+      "landed #1 #2 as 2a9a317aaf",
       "queue empty"
      ],
      "log": [
@@ -117,15 +91,15 @@
         1,
         2
        ],
-       "commit": "da113fb54a6b3659207353cb59fdb02609e6b46c",
+       "commit": "2a9a317aaf12185ef63c7107127d9570720bff40",
        "base": "80b8c7b40657efbf68c1687bc7c749d4fafd827d"
       }
      ],
      "left": [],
-     "final": "da113fb54a6b3659207353cb59fdb02609e6b46c",
+     "final": "2a9a317aaf12185ef63c7107127d9570720bff40",
      "final_tree": "908602bcdb721638570bb73fa6096609b6a0df89",
      "checks": [],
-     "seconds": 37
+     "seconds": 30
     }
    ],
    "id": "8766e51555ed89e80d4aa91fdf8ef947ef0b1f0d"
@@ -157,7 +131,7 @@
       "tree": "be83be3e1328605490d5ff1f208ac80d0611ba17"
      },
      "output": [
-      "landed #1 #2 as bcfd2fb496",
+      "landed #1 #2 as 9c09f4b328",
       "queue empty"
      ],
      "log": [
@@ -167,12 +141,12 @@
         1,
         2
        ],
-       "commit": "bcfd2fb4964bba522319691eb6808dd722df0389",
+       "commit": "9c09f4b328e171b2765c09e1b34f4daf8163e798",
        "base": "77f5336dbcf79dd8280c4bb10c0d7baf9b33e044"
       }
      ],
      "left": [],
-     "final": "bcfd2fb4964bba522319691eb6808dd722df0389",
+     "final": "9c09f4b328e171b2765c09e1b34f4daf8163e798",
      "final_tree": "be83be3e1328605490d5ff1f208ac80d0611ba17",
      "checks": [],
      "seconds": 115
@@ -207,7 +181,7 @@
       "tree": "914baaf3bbbe772548487f258fc88eb913464a13"
      },
      "output": [
-      "landed #1 #2 as 2a894171ba",
+      "landed #1 #2 as f9813e01fd",
       "queue empty"
      ],
      "log": [
@@ -217,15 +191,15 @@
         1,
         2
        ],
-       "commit": "2a894171ba363ca0351800ed2630e602fbb06166",
+       "commit": "f9813e01fd1adcb57ac82428123a91c05dfaee91",
        "base": "c34356138eb958b2025f00cff06d87017d86553b"
       }
      ],
      "left": [],
-     "final": "2a894171ba363ca0351800ed2630e602fbb06166",
+     "final": "f9813e01fd1adcb57ac82428123a91c05dfaee91",
      "final_tree": "914baaf3bbbe772548487f258fc88eb913464a13",
      "checks": [],
-     "seconds": 28
+     "seconds": 18
     }
    ],
    "id": "d36460703bc7febccb44dc30e963ecbae38f6563"
@@ -257,7 +231,7 @@
       "tree": "ed943facd34ee225a51529ebe654315b7b5c4f02"
      },
      "output": [
-      "landed #1 #2 as f75b796bbf",
+      "landed #1 #2 as 3da5bb5848",
       "queue empty"
      ],
      "log": [
@@ -267,15 +241,15 @@
         1,
         2
        ],
-       "commit": "f75b796bbf79eaa58fb90b145930f0424a925da0",
+       "commit": "3da5bb5848d9d6ba0776c63e8847ddfee5200673",
        "base": "5209b413285126f8b99c51cfe6f95de636ce8a1e"
       }
      ],
      "left": [],
-     "final": "f75b796bbf79eaa58fb90b145930f0424a925da0",
+     "final": "3da5bb5848d9d6ba0776c63e8847ddfee5200673",
      "final_tree": "ed943facd34ee225a51529ebe654315b7b5c4f02",
      "checks": [],
-     "seconds": 6
+     "seconds": 4
     }
    ],
    "id": "30905afc242e7018cc4cd0342453b33fe73b398b"
@@ -307,7 +281,7 @@
       "tree": "bfb02829ec6244b0bf0cd3f1bf3744338493a387"
      },
      "output": [
-      "landed #1 #2 as 6040c9fd99",
+      "landed #1 #2 as 7fa8c1ee44",
       "queue empty"
      ],
      "log": [
@@ -317,15 +291,15 @@
         1,
         2
        ],
-       "commit": "6040c9fd99d886992e92b32521fcfb34ea1226ea",
+       "commit": "7fa8c1ee44696abdab83a4c4f27cd9d4c4f7a978",
        "base": "ad4d9b2f5119f2bcf742239018a397d3794cb6e0"
       }
      ],
      "left": [],
-     "final": "6040c9fd99d886992e92b32521fcfb34ea1226ea",
+     "final": "7fa8c1ee44696abdab83a4c4f27cd9d4c4f7a978",
      "final_tree": "bfb02829ec6244b0bf0cd3f1bf3744338493a387",
      "checks": [],
-     "seconds": 5
+     "seconds": 3
     }
    ],
    "id": "49bbe194605dd7468b7db07cc803bbdcdbb8c276"
@@ -357,7 +331,7 @@
       "tree": "330240ba7a10bf16e6ca65a69a15ebb110b0b653"
      },
      "output": [
-      "landed #1 #2 as 67cdeff5b7",
+      "landed #1 #2 as efa34bb2d7",
       "queue empty"
      ],
      "log": [
@@ -367,15 +341,15 @@
         1,
         2
        ],
-       "commit": "67cdeff5b70c42a2ec4bed7e82d083a546a52b6e",
+       "commit": "efa34bb2d7ef24be4d1fb511e8f29f980030fb59",
        "base": "ed61f3fb62534c7c4467ee8d543df3070b0e16a6"
       }
      ],
      "left": [],
-     "final": "67cdeff5b70c42a2ec4bed7e82d083a546a52b6e",
+     "final": "efa34bb2d7ef24be4d1fb511e8f29f980030fb59",
      "final_tree": "330240ba7a10bf16e6ca65a69a15ebb110b0b653",
      "checks": [],
-     "seconds": 8
+     "seconds": 7
     }
    ],
    "id": "8d7db1d19e6fb80a8d56936de504c326baeef835"
@@ -407,7 +381,7 @@
       "tree": "e6409fa99f9c1ab37f08e183b769853807f47bd8"
      },
      "output": [
-      "landed #1 #2 as 8d7ebd5821",
+      "landed #1 #2 as 4dc8ac0d64",
       "queue empty"
      ],
      "log": [
@@ -417,15 +391,15 @@
         1,
         2
        ],
-       "commit": "8d7ebd58216969723472caf329ca16355e2d7a0d",
+       "commit": "4dc8ac0d64960ce6149e87339ebad55b6cfd8c6e",
        "base": "71e7f9eba731ae0cdc7ec10bb12a17ebc10ca5ba"
       }
      ],
      "left": [],
-     "final": "8d7ebd58216969723472caf329ca16355e2d7a0d",
+     "final": "4dc8ac0d64960ce6149e87339ebad55b6cfd8c6e",
      "final_tree": "e6409fa99f9c1ab37f08e183b769853807f47bd8",
      "checks": [],
-     "seconds": 6
+     "seconds": 4
     }
    ],
    "id": "6e1d5e310ae1c37667a20655720b3cecc62b50ef"
@@ -457,51 +431,25 @@
       "tree": "ac06b696fb66633acaf86dbfb1a23046e374be32"
      },
      "output": [
-      "ejected #2: yonk check: 1 finding(s), first: both sides edited `TestGarbageCollectorSync`; the combined change was never seen by either side, review it",
-      "landed #1 as b9a4532323",
+      "landed #1 #2 as 4fd6311ba3",
       "queue empty"
      ],
      "log": [
       {
-       "event": "ejected",
-       "pr": 2,
-       "reason": "yonk check: 1 finding(s), first: both sides edited `TestGarbageCollectorSync`; the combined change was never seen by either side, review it"
-      },
-      {
        "event": "landed",
        "prs": [
-        1
+        1,
+        2
        ],
-       "commit": "b9a4532323cb67b191d2b068dbdbc6a84a6f9e63",
+       "commit": "4fd6311ba3329bbd46356b893231b7240e1c1280",
        "base": "b07d0f852df1d93251aa5450e4f9aafa5c3cb103"
       }
      ],
      "left": [],
-     "final": "b9a4532323cb67b191d2b068dbdbc6a84a6f9e63",
-     "final_tree": "5e9fa3bee5b7e624f3927c6ca0d47512259fe3cc",
-     "checks": [
-      {
-       "pr": 2,
-       "then": {
-        "base": "b07d0f852df1d93251aa5450e4f9aafa5c3cb103",
-        "status": "ok",
-        "exit": 0,
-        "files": 949,
-        "findings": [
-         {
-          "path": "pkg/controller/garbagecollector/garbagecollector_test.go",
-          "kind": "both-edited",
-          "symbol": "TestGarbageCollectorSync",
-          "side": null,
-          "message": "both sides edited `TestGarbageCollectorSync`; the combined change was never seen by either side, review it",
-          "line": 829
-         }
-        ],
-        "conflicts": []
-       }
-      }
-     ],
-     "seconds": 168
+     "final": "4fd6311ba3329bbd46356b893231b7240e1c1280",
+     "final_tree": "ac06b696fb66633acaf86dbfb1a23046e374be32",
+     "checks": [],
+     "seconds": 192
     }
    ],
    "id": "59d65dad343a451ff1109b040d333c9e3bc41ee6"
@@ -533,7 +481,7 @@
       "tree": "31d234ed33b6d54dfbbc423663dba90b5c2ff60b"
      },
      "output": [
-      "landed #1 #2 as 5178a513e6",
+      "landed #1 #2 as b512192b10",
       "queue empty"
      ],
      "log": [
@@ -543,15 +491,15 @@
         1,
         2
        ],
-       "commit": "5178a513e6d95d5637dd5a99a79e17879bd506e9",
+       "commit": "b512192b10ce267acfcfc7294c846378e4ed164f",
        "base": "3976741e92d24fb36447806ec978ef87898b7cd5"
       }
      ],
      "left": [],
-     "final": "5178a513e6d95d5637dd5a99a79e17879bd506e9",
+     "final": "b512192b10ce267acfcfc7294c846378e4ed164f",
      "final_tree": "31d234ed33b6d54dfbbc423663dba90b5c2ff60b",
      "checks": [],
-     "seconds": 29
+     "seconds": 22
     }
    ],
    "id": "fb7cf88e48beb80c7ff371b2c452c7e0cb15287c"
