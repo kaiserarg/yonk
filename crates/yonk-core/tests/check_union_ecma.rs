@@ -13,6 +13,8 @@ const M: &str = "export type Mode = \"fast\" | \"slow\" | \"auto\";\n";
 const M_LESS: &str = "export type Mode = \"fast\" | \"auto\";\n";
 const MODE: File = ("m.ts", [M, M_LESS, M]);
 const B: &str = "import { Mode } from \"./m\";\n\nexport const m: Mode = \"slow\";\n";
+const RETURN: &str = "function g(): Mode {\n  return 'slow';\n}";
+const COMPARISON: &str = "function g(m: Mode) {\n  return m === 'slow';\n}";
 const PAD: &str = "\nfunction pad() {\n  one();\n  two();\n}\n\n";
 
 /// Git's clean merge of `files`, checked with the string removed by `side`.
@@ -94,6 +96,47 @@ fn bead_case() {
 }
 
 #[test]
+fn bead_return_and_comparison() {
+    let a = (
+        "a.ts",
+        [
+            "export type M = 'x' | 'y';\n",
+            "export type M = 'x';\n",
+            "export type M = 'x' | 'y';\n",
+        ],
+    );
+    let base = "export const u = 0;\n";
+    for (name, user, added) in [
+        (
+            "ts-union-return",
+            "import { M } from './a';\nexport function g(): M {\n  return 'y';\n}\n",
+            "return 'y'",
+        ),
+        (
+            "ts-union-assign",
+            "import { M } from './a';\nexport function g(m: M) {\n  return m === 'y';\n}\n",
+            "m === 'y'",
+        ),
+    ] {
+        let files = [a, ("u.ts", [base, base, user])];
+        assert_parses(name, &files);
+        for (side, label, other) in [
+            (MergeSide::Ours, "ours", "theirs"),
+            (MergeSide::Theirs, "theirs", "ours"),
+        ] {
+            let want = Finding {
+                path: Some("u.ts".to_string()),
+                kind: FindingKind::MissingField,
+                symbol: "M".to_string(),
+                side: Some(side),
+                message: format!("{label} removed `\"y\"` from `M`, but {other} added `{added}`"),
+            };
+            assert_eq!(findings(name, &files, side), [want], "{name}");
+        }
+    }
+}
+
+#[test]
 fn check_of_one_file() {
     let added = "const m: Mode = \"slow\";\n";
     let base = format!("{M}{PAD}");
@@ -122,6 +165,28 @@ fn reported() {
         ("quoted key", "interface O { 'mode'?: Mode }\nconst o: O = { \"mode\": 'slow' };", "\"mode\": 'slow'"),
         ("object argument", "interface O { mode: Mode }\nfunction g(o: O) {}\ng({ mode: 'slow' });", "mode: 'slow'"),
         ("lines", "const m: Mode =\n  'slow';", "const m: Mode = 'slow'"),
+        // Returned.
+        ("return", "function g(): Mode {\n  return 'slow';\n}", "return 'slow'"),
+        ("return without semicolon", "function g(): Mode {\n  return 'slow'\n}", "return 'slow'"),
+        ("function expression", "const g = function (): Mode {\n  return 'slow';\n};", "return 'slow'"),
+        ("arrow with a block", "const g = (): Mode => {\n  return 'slow';\n};", "return 'slow'"),
+        ("method return", "class C {\n  g(): Mode {\n    return 'slow';\n  }\n}", "return 'slow'"),
+        ("getter return", "class C {\n  get g(): Mode {\n    return 'slow';\n  }\n}", "return 'slow'"),
+        ("return in an if", "function g(a: boolean): Mode {\n  if (a) {\n    return 'slow';\n  }\n  return 'fast';\n}", "return 'slow'"),
+        ("return in a sync function of an async one", "async function h() {\n  const g = (): Mode => {\n    return 'slow';\n  };\n}", "return 'slow'"),
+        ("returned object", "interface O { mode: Mode }\nfunction g(): O {\n  return { mode: 'slow' };\n}", "mode: 'slow'"),
+        // Compared.
+        ("comparison", "function g(m: Mode) {\n  return m === 'slow';\n}", "m === 'slow'"),
+        ("not identical", "function g(m: Mode) {\n  if (m !== 'slow') one();\n}", "m !== 'slow'"),
+        ("equal", "function g(m: Mode) {\n  return m == 'slow';\n}", "m == 'slow'"),
+        ("not equal", "function g(m: Mode) {\n  return m != 'slow';\n}", "m != 'slow'"),
+        ("string first", "function g(m: Mode) {\n  return 'slow' === m;\n}", "'slow' === m"),
+        ("optional parameter", "function g(m?: Mode) {\n  return m === 'slow';\n}", "m === 'slow'"),
+        ("arrow comparison", "const g = (m: Mode) => m === 'slow';", "m === 'slow'"),
+        ("async comparison", "async function g(m: Mode) {\n  return m === 'slow';\n}", "m === 'slow'"),
+        ("comparison in a nested arrow", "function g(m: Mode, a: string[]) {\n  return a.filter((s) => m === 'slow');\n}", "m === 'slow'"),
+        ("for condition", "function g(m: Mode) {\n  for (let i = 0; m === 'slow'; i++) {}\n}", "m === 'slow'"),
+        ("narrowed after", "function g(m: Mode) {\n  if (m === 'slow') return;\n  m = 'fast';\n}", "m === 'slow'"),
     ];
     for (name, added, shown) in table {
         let text = importing(added);
@@ -199,7 +264,6 @@ fn not_flagged_uses() {
         ("cast alone", "const m = 'slow' as Mode;"),
         ("variable", "const s: any = 'slow';\nconst m: Mode = s;"),
         ("template", "const s = 'slow';\nconst m: Mode = `slow`;"),
-        ("comparison", "function g(m: Mode) {\n  return m === 'slow';\n}"),
         ("case", "function g(m: Mode) {\n  switch (m) {\n    case 'slow':\n      return 1;\n  }\n}"),
         ("comment", "// const m: Mode = 'slow'\nconst m: Mode = 'fast';"),
         // Names that may mean something else.
@@ -216,6 +280,42 @@ fn not_flagged_uses() {
         ("repeated key", "interface O { mode: Mode }\nconst o: O = { mode: 'slow', mode: 'fast' };"),
         ("spread argument", "function g(s: string, m: Mode) {}\ng(...a, 'slow');"),
         ("type arguments", "function g<T>(m: Mode, t: T) {}\ng<number>('slow', 1);"),
+        // Returned, where the type isn't exactly the alias.
+        ("wider return", "function g(): Mode | string {\n  return 'slow';\n}"),
+        ("no return type", "function g() {\n  return 'slow';\n}"),
+        ("async promise", "async function g(): Promise<Mode> {\n  return 'slow';\n}"),
+        ("async", "async function g(): Mode {\n  return 'slow';\n}"),
+        ("async arrow", "const g = async (): Mode => {\n  return 'slow';\n};"),
+        ("generator", "function* g(): Mode {\n  return 'slow';\n}"),
+        ("generator expression", "const g = function* (): Mode {\n  return 'slow';\n};"),
+        ("async method", "class C {\n  async g(): Mode {\n    return 'slow';\n  }\n}"),
+        ("generator method", "class C {\n  *g(): Mode {\n    return 'slow';\n  }\n}"),
+        ("return in a nested arrow", "function g(): Mode {\n  const h = () => {\n    return 'slow';\n  };\n  return 'fast';\n}"),
+        ("return in a nested function", "function g(): Mode {\n  function h() {\n    return 'slow';\n  }\n  return 'fast';\n}"),
+        ("return in a nested generator", "function g(): Mode {\n  function* h() {\n    return 'slow';\n  }\n  return 'fast';\n}"),
+        ("return in a nested method", "function g(): Mode {\n  const o = { h() { return 'slow'; } };\n  return 'fast';\n}"),
+        ("returned cast", "function g(): Mode {\n  return 'slow' as Mode;\n}"),
+        ("returned type parameter", "function g<Mode>(): Mode {\n  return 'slow';\n}"),
+        ("returned ts-ignore", "function g(): Mode {\n  // @ts-ignore\n  return 'slow';\n}"),
+        // Compared, where the variable isn't surely of that type.
+        ("wider comparison", "function g(m: Mode | string) {\n  return m === 'slow';\n}"),
+        ("shadowed by a const", "function g(m: Mode) {\n  {\n    const m = read();\n    return m === 'slow';\n  }\n}"),
+        ("shadowed by a class", "function g(m: Mode) {\n  {\n    class m {}\n    return m === 'slow';\n  }\n}"),
+        ("shadowed by a parameter", "function g(m: Mode, a: string[]) {\n  return a.some((m: string) => m === 'slow');\n}"),
+        ("shadowed by an untyped parameter", "function g(m: Mode, a: string[]) {\n  return a.some((m) => m === 'slow');\n}"),
+        ("shadowed by a bare parameter", "function g(m: Mode, a: string[]) {\n  return a.some(m => m === 'slow');\n}"),
+        ("shadowed by a destructured parameter", "function g(m: Mode, a: any[]) {\n  return a.some(({ m }) => m === 'slow');\n}"),
+        ("reassigned", "function g(m: Mode) {\n  m = read();\n  return m === 'slow';\n}"),
+        ("reassigned by a pattern", "function g(m: Mode) {\n  ({ m } = read());\n  return m === 'slow';\n}"),
+        ("narrowed by a return", "function g(m: Mode) {\n  if (m === 'fast') return;\n  return m === 'slow';\n}"),
+        ("narrowed by an or", "function g(m: Mode) {\n  return m === 'fast' || m === 'slow';\n}"),
+        ("narrowed by a call", "function g(m: Mode) {\n  check(m);\n  return m === 'slow';\n}"),
+        ("compared typeof", "function g(m: Mode) {\n  return typeof m === 'slow';\n}"),
+        ("compared cast", "function g(m: Mode) {\n  return (m as string) === 'slow';\n}"),
+        ("compared property", "function g(m: Mode, o: any) {\n  return o.m === 'slow';\n}"),
+        ("compared variable", "function g(m: Mode) {\n  const n = m;\n  return n === 'slow';\n}"),
+        ("for increment", "function g(m: Mode) {\n  for (;; m === 'slow') {\n    if (m === 'fast') return;\n  }\n}"),
+        ("compared ts-expect-error", "function g(m: Mode) {\n  // @ts-expect-error\n  return m === 'slow';\n}"),
         // Type errors are off.
         ("ts-ignore", "// @ts-ignore\nconst m: Mode = 'slow';"),
         ("ts-expect-error", "// @ts-expect-error later\nconst m: Mode = 'slow';"),
@@ -319,6 +419,13 @@ fn one_side_only() {
     assert_silent("unrelated edit", &[unrelated, ("b.ts", ["", B, ""])]);
     assert_silent("use only", &[("m.ts", [M; 3]), ("b.ts", ["", "", B])]);
     assert_silent("removal only", &[MODE, ("b.ts", [B; 3])]);
+    for added in [RETURN, COMPARISON] {
+        let text = importing(added);
+        assert_silent("both by one side", &[MODE, ("b.ts", ["", &text, ""])]);
+        let kept = ("m.ts", [M; 3]);
+        assert_silent("use only", &[kept, ("b.ts", ["", "", &text])]);
+        assert_silent("removal only", &[MODE, ("b.ts", [&text; 3])]);
+    }
 }
 
 #[test]
@@ -330,6 +437,18 @@ fn already_broken() {
     let base = format!("{}{PAD}", importing("function g(m: Mode) {}\ng('slow');"));
     let again = format!("{base}g('slow');\n");
     assert_silent("one more", &[MODE, ("b.ts", [&base, &base, &again])]);
+    for added in [RETURN, COMPARISON] {
+        let text = importing(added);
+        let edited = format!("{text}{PAD}");
+        assert_silent("old use", &[MODE, ("b.ts", [&text, &text, &edited])]);
+        assert_silent("on both sides", &[MODE, ("b.ts", ["", &text, &text])]);
+        let renamed = text.replace("function g", "function renamed");
+        assert_silent("renamed", &[MODE, ("b.ts", [&text, &text, &renamed])]);
+    }
+    // Only now is the parameter surely not narrowed, but the use is old.
+    let base = importing("function g(m: Mode) {\n  log(m);\n  return m === 'slow';\n}");
+    let user = base.replace("  log(m);\n", "");
+    assert_silent("mention removed", &[MODE, ("b.ts", [&base, &base, &user])]);
 }
 
 #[test]
@@ -339,6 +458,13 @@ fn the_remover_fixed_the_old_uses() {
     let again = format!("{base}g('slow');\n");
     let files = [MODE, ("b.ts", [&*base, &*fixed, &*again])];
     assert_found("fixed", &files, "b.ts", "g('slow')");
+    for (added, shown) in [(RETURN, "return 'slow'"), (COMPARISON, "m === 'slow'")] {
+        let base = format!("{}{PAD}", importing(added));
+        let fixed = base.replace("'slow'", "'fast'");
+        let again = format!("{base}{}\n", added.replace("function g", "function h"));
+        let files = [MODE, ("b.ts", [&*base, &*fixed, &*again])];
+        assert_found("fixed", &files, "b.ts", shown);
+    }
 }
 
 #[test]
@@ -351,6 +477,11 @@ fn no_panic() {
         "type Mode = '' | '\\'';\ninterface O { : Mode; 1: Mode }\nconst o: O = { 1: 'slow', : 2 };\n",
         "type Mode = ;\nconst m: = 'slow';\nfunction (: Mode) {}\n",
         "type Mode = 'slow' | 'a;\nconst m: Mode = 'slow\n",
+        "type Mode = 'slow';\nfunction g(): { return 'slow'",
+        "type Mode = 'é' | 'slow';\nreturn 'é'",
+        "type Mode = 'slow';\nconst g = (m: Mode) => m ===",
+        "type Mode = 'slow';\nfunction g(m: Mode): Mode { return 'slow' === ",
+        "type Mode = 'é';\nfunction g(é: Mode): Mode { é === 'é'; return 'é' }\n",
         "interface O {}\nfunction g() {}\ng({ é: 'slow' }, 'é');\nconst o: O = {};\n",
     ];
     for base in texts {

@@ -11,9 +11,17 @@
 //!
 //! - the value of a variable annotated with exactly that alias,
 //! - the default value of such a parameter,
-//! - an argument of a call of a top-level function with such a parameter, or
+//! - an argument of a call of a top-level function with such a parameter,
+//! - returned by a function whose written return type is exactly that alias,
 //! - a key's value in an object literal in one of those places, where the type
-//!   is an interface whose property has exactly that alias as its type.
+//!   is an interface whose property has exactly that alias as its type, or
+//! - compared (`===`, `!==`, `==`, `!=`) with a parameter annotated with exactly
+//!   that alias.
+//!
+//! A comparison counts only when nothing between the parameter and it mentions
+//! the parameter's name: any mention may shadow, reassign or narrow it. With
+//! `"fast"` alone left in `Mode`, the second `m` of
+//! `m === "fast" || m === "slow"` is a `never`, which compares with anything.
 //!
 //! Each name must be bound once in its file, at the top level or by a named
 //! import, through a relative path, of what exactly one other file of the merge
@@ -21,7 +29,9 @@
 //! finding: the merge driver rejects a clean merge that has one.
 //!
 //! Not looked at: class fields, `new`, methods, functions held in a variable,
-//! `as` and `satisfies`, returned values, assignments and comparisons.
+//! `as` and `satisfies`, assignments, `switch` cases, the value of an arrow
+//! function without a block, what async and generator functions return, and
+//! comparisons of anything but a parameter.
 //!
 //! No syntax tree is read before the entities show that one side took a string
 //! out of a type alias and the other side changed a file that has the string.
@@ -172,11 +182,16 @@ enum Place<'s> {
     Type(&'s str),
     /// The argument at `index` of a call of `function`.
     Argument { function: &'s str, index: usize },
+    /// Returned by a function with this return type.
+    Returned(&'s str),
+    /// Compared with a parameter annotated with this type name.
+    Compared(&'s str),
 }
 
 /// A plain string in a place with a type.
 struct Site<'s> {
-    /// The variable or parameter it initializes; empty for an argument.
+    /// The variable or parameter it initializes. Empty for any other place, so
+    /// that renaming a function or parameter makes no old use look new.
     owner: &'s str,
     place: Place<'s>,
     /// The key it has in an object literal in that place.
@@ -184,7 +199,9 @@ struct Site<'s> {
     value: &'s str,
     /// How a message quotes it.
     shown: String,
-    /// A comment turns off type errors here.
+    /// This use is no error, or may be none: a comment turns off type errors
+    /// here, or the compared parameter may be narrowed. Kept all the same, as
+    /// [`Module::count`] must see the uses that were there before.
     silenced: bool,
 }
 
@@ -211,17 +228,31 @@ struct Module<'s> {
 impl<'s> Module<'s> {
     fn new(tree: &Tree, src: &'s str) -> Self {
         let mut out = Module::default();
+        // Where each name was last mentioned. The walk is in source order, and
+        // sees a comparison before its operands.
+        let mut seen: HashMap<&'s str, usize> = HashMap::new();
         walk(tree, |node| {
             for name in bound_names(node, src) {
                 *out.bound.entry(name).or_default() += 1;
+                // For a class, whose name is no `identifier`.
+                seen.insert(name, node.start_byte());
             }
             match node.kind() {
+                "identifier"
+                | "shorthand_property_identifier"
+                | "shorthand_property_identifier_pattern" => {
+                    if let Some(name) = src.get(node.byte_range()) {
+                        seen.insert(name, node.start_byte());
+                    }
+                }
                 "type_alias_declaration" | "interface_declaration" | "function_declaration" => {
                     out.add_decl(node, src);
                 }
                 "import_specifier" => out.add_import(node, src),
                 "variable_declarator" | "required_parameter" => out.add_annotated(node, src),
                 "call_expression" => out.add_call(node, src),
+                "return_statement" => out.add_return(node, src),
+                "binary_expression" => out.add_comparison(node, &seen, src),
                 _ => {}
             }
         });
@@ -320,6 +351,64 @@ impl<'s> Module<'s> {
             let place = Place::Argument { function, index };
             self.add_value(argument, call, "", place, &shown, src);
         }
+    }
+
+    /// The uses in what a function with a return type returns.
+    fn add_return(&mut self, node: Node, src: &'s str) {
+        let Some(value) = children(node).into_iter().next() else {
+            return;
+        };
+        if !matches!(value.kind(), "string" | "object") {
+            return;
+        }
+        let Some(ty) = return_type(node, src) else {
+            return;
+        };
+        let shown = || {
+            let text = src.get(node.byte_range()).unwrap_or("");
+            shorten(text.trim_end_matches(';'))
+        };
+        self.add_value(value, node, "", Place::Returned(ty), &shown, src);
+    }
+
+    /// The use in a comparison of a parameter with a plain string. `seen` has
+    /// the start of the last mention of each name before `node`.
+    fn add_comparison(&mut self, node: Node, seen: &HashMap<&'s str, usize>, src: &'s str) {
+        let operator = node.child_by_field_name("operator").map(|o| o.kind());
+        let (Some("===" | "!==" | "==" | "!="), Some(left), Some(right)) = (
+            operator,
+            node.child_by_field_name("left"),
+            node.child_by_field_name("right"),
+        ) else {
+            return;
+        };
+        let (name, value) = match (left.kind(), right.kind()) {
+            ("identifier", "string") => (left, right),
+            ("string", "identifier") => (right, left),
+            _ => return,
+        };
+        let (Some(name), Some(value)) = (src.get(name.byte_range()), plain_string(value, src))
+        else {
+            return;
+        };
+        let Some((parameter, repeated)) = compared_parameter(node, name, src) else {
+            return;
+        };
+        let Some(ty) = annotated_type(parameter, src) else {
+            return;
+        };
+        let declared = parameter
+            .child_by_field_name("pattern")
+            .map(|p| p.start_byte());
+        let narrowed = repeated || seen.get(name).copied() != declared;
+        self.sites.push(Site {
+            owner: "",
+            place: Place::Compared(ty),
+            key: None,
+            value,
+            shown: shorten(src.get(node.byte_range()).unwrap_or("")),
+            silenced: narrowed || silenced(node, src),
+        });
     }
 
     /// The uses in `value`: itself when it is a plain string, or the plain
@@ -425,10 +514,59 @@ fn shorten(text: &str) -> String {
 
 /// The type name `node` is annotated with, when it is nothing but a name.
 fn annotated_type<'s>(node: Node, src: &'s str) -> Option<&'s str> {
-    let annotation = node.child_by_field_name("type")?;
+    type_name(node.child_by_field_name("type")?, src)
+}
+
+/// The type name in `annotation`, when it is nothing but a name.
+fn type_name<'s>(annotation: Node, src: &'s str) -> Option<&'s str> {
     let ty = *children(annotation).first()?;
     let plain = annotation.kind() == "type_annotation" && ty.kind() == "type_identifier";
     plain.then(|| src.get(ty.byte_range()))?
+}
+
+/// The return type name of the function that `statement` returns from. `None`
+/// for another type and for an async or generator function.
+fn return_type<'s>(statement: Node, src: &'s str) -> Option<&'s str> {
+    let mut function = statement.parent()?;
+    loop {
+        match function.kind() {
+            "function_declaration"
+            | "function_expression"
+            | "arrow_function"
+            | "method_definition" => break,
+            "generator_function" | "generator_function_declaration" => return None,
+            _ => function = function.parent()?,
+        }
+    }
+    let ty = type_name(function.child_by_field_name("return_type")?, src)?;
+    let mut cursor = function.walk();
+    let wrapped = function
+        .children(&mut cursor)
+        .any(|c| matches!(c.kind(), "async" | "*"));
+    (!wrapped).then_some(ty)
+}
+
+/// The parameter `name` of the nearest function with one whose body has `node`,
+/// and whether `node` is in the last part of a `for`, which runs after the body.
+fn compared_parameter<'t>(node: Node<'t>, name: &str, src: &str) -> Option<(Node<'t>, bool)> {
+    let mut repeated = false;
+    let mut child = node;
+    while let Some(parent) = child.parent() {
+        let is = |field: &str| parent.child_by_field_name(field) == Some(child);
+        repeated |= parent.kind() == "for_statement" && is("increment");
+        if let Some(list) = parent.child_by_field_name("parameters") {
+            let found = children(list).into_iter().find(|parameter| {
+                parameter.child_by_field_name("pattern").is_some_and(|p| {
+                    p.kind() == "identifier" && src.get(p.byte_range()) == Some(name)
+                })
+            });
+            if let Some(parameter) = found.filter(|_| is("body")) {
+                return Some((parameter, repeated));
+            }
+        }
+        child = parent;
+    }
+    None
 }
 
 /// The name of a key written as a plain name or string.
@@ -635,7 +773,7 @@ impl<'s> World<'_, 's> {
     /// merged `file` must have.
     fn type_of(&self, file: usize, site: &Site<'s>) -> Option<(usize, &'s str)> {
         let (mut file, mut ty) = match site.place {
-            Place::Type(ty) => (file, ty),
+            Place::Type(ty) | Place::Returned(ty) | Place::Compared(ty) => (file, ty),
             Place::Argument { function, index } => {
                 let (home, module, name) = self.resolve(file, function)?;
                 let Shape::Function(types) = &module.decl(name)?.shape else {
@@ -755,6 +893,9 @@ mod tests {
         let user = "import { Mode } from './m';\nexport const m: Mode = 'slow';\n";
         let fast = "import { Mode } from './m';\nexport const m: Mode = 'fast';\n";
 
+        let both = "import { Mode } from './m';\nfunction g(m: Mode): Mode {\n  \
+                    if (m === 'slow') return 'slow';\n  return m;\n}\n";
+
         let bead = [("m.ts", [m, less, m, less]), ("b.ts", ["", "", user, user])];
         let (found, bytes) = run_dropped(&bead);
         assert_eq!(found, 1);
@@ -766,6 +907,14 @@ mod tests {
             (
                 "no alias change",
                 [("m.ts", [m; 4]), ("b.ts", ["", "", user, user])],
+            ),
+            (
+                "no alias change, a return and a comparison",
+                [("m.ts", [m; 4]), ("b.ts", ["", "", both, both])],
+            ),
+            (
+                "only an added member, a return and a comparison",
+                [("m.ts", [m, more, m, more]), ("b.ts", ["", "", both, both])],
             ),
             (
                 "only an added member",
