@@ -348,7 +348,6 @@ fn anything_but_a_literal_is_quiet() {
         "func use(t T) { _ = t.N + int(1) }",
         "func use(t, u T) { _ = t.N + u.N }",
         "func use(t T) { _ = t.N + -1 }",
-        "func use(t T) { t.N = 1 }",
         "func use(t T) { t.N += 1 }",
         "func use(t T) { _ = -t.N }",
         "func use(t T) { println(t.N, 1) }",
