@@ -374,9 +374,23 @@ impl Case {
             .collect();
         let mut found = check_merge(&versions);
         found.retain(|f| f.kind == FindingKind::MissingField);
+        // A stale pattern has a check of its own, which may miss one but must
+        // not report one that compiles.
+        for f in found.iter().filter(|f| of_pattern(f)) {
+            let real = ours | theirs == MERGED
+                && self.uses.iter().any(|u| {
+                    let (name, variant) = VARIANTS[u.variant];
+                    matches!(u.form, Match | IfLet | LetElse | Matches)
+                        && !self.fits(u, u.variant)
+                        && f.symbol == format!("{name}::{variant}")
+                        && f.path.as_deref() == Some(self.paths()[self.file_of(u)])
+                });
+            assert!(real, "{f:?}\n{self}");
+        }
+        found.retain(|f| !of_pattern(f));
         if let [f] = versions[..] {
             let mut alone = check(rust(), f.base, f.ours, f.theirs, f.merged);
-            alone.retain(|f| f.kind == FindingKind::MissingField);
+            alone.retain(|f| f.kind == FindingKind::MissingField && !of_pattern(f));
             for a in &mut alone {
                 a.path = Some(f.path.into());
             }
@@ -396,6 +410,11 @@ impl std::fmt::Display for Case {
         }
         Ok(())
     }
+}
+
+/// Whether `f` is about a pattern, not a literal.
+fn of_pattern(f: &Finding) -> bool {
+    f.message.contains(" added the pattern `")
 }
 
 fn rust() -> Language {

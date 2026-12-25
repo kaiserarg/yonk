@@ -12,13 +12,35 @@
 //! such a call to it and the merged text has one. The side that made the
 //! function `unsafe` must have none at all: otherwise it was broken before the
 //! merge, or misread here. A path may start with a module the file imports
-//! (`use crate::a; a::load()`).
+//! (`use crate::a; a::load()`), and a bare call may use the name an import gives
+//! the function (`use crate::a::load as l; l()`).
 //!
 //! A method is followed the same way when it is in a plain `impl K` next to a
-//! `K` without type parameters. Its calls are those on a parameter whose
-//! written type is exactly what the method takes: `k: &K` for `&self`,
-//! `k: &mut K` for `&mut self` and `k: K` for `self`. Rust then tries the
-//! type's own method before any trait's.
+//! `K` without type parameters. Its calls are:
+//!
+//! - those on a parameter whose written type is exactly what the method takes:
+//!   `k: &K` for `&self`, `k: &mut K` for `&mut self` and `k: K` for `self`;
+//! - those on a variable that an earlier `let` around the call surely makes a
+//!   `K`: `let k: K = ..`, `let k = K { .. }`, or `let k = K` for a unit
+//!   struct. It must be `mut` for `&mut self`;
+//! - those by a path to the type: `K::load(k)`.
+//!
+//! Rust then tries the type's own method before a trait's that takes `self`
+//! the same way.
+//!
+//! A call by path also counts in the arguments of the standard macros that take
+//! expressions: the `print!`, `format!`, `write!`, `assert!`, `debug_assert!`
+//! and `panic!` families, `dbg!`, `todo!`, `unimplemented!`, `unreachable!` and
+//! `vec!`, also in each other's arguments and as `std::println!`. The parser
+//! gives those arguments as plain tokens, so an `unsafe { .. }` among them is
+//! told by its keyword.
+//!
+//! # Editions
+//!
+//! An `unsafe fn` allows the call in its body in every edition. In edition 2024
+//! the compiler warns about it (`unsafe_op_in_unsafe_fn`) but still accepts it,
+//! so it is never reported, in a macro or not. A crate that denies that lint is
+//! missed.
 //!
 //! # What is left out
 //!
@@ -26,20 +48,34 @@
 //! out: a function (or a module around it) under `#[cfg]` or an attribute not
 //! known to leave it alone, any `#[path]` in the merge, and a call in a file or
 //! item that gives a name in it another meaning. So is a method when a file
-//! names both its type and `Deref`, or when a trait or a trait's `impl` has a
-//! method of that name.
+//! names both its type and `Deref`, when a trait or a trait's `impl` has a
+//! method of that name, or when an enum has a variant of it. Only the merge's
+//! files are looked at: a trait outside them is not seen. An import's own name
+//! for a function is left out when anything else in the file binds that name.
+//! A macro's arguments are left out when they have an attribute or an item, and
+//! so are calls in them of a bare name that they may also bind. A macro is not
+//! taken for the standard one when the merge has a `macro_rules!` of that name,
+//! or the file imports the name from elsewhere.
 //!
 //! Known misses:
 //!
-//! - a call in a macro's arguments;
-//! - an import of the function itself with `as`, any import inside a function,
-//!   a glob import other than `super::*`, and a re-export;
-//! - `self.load()`, `K::load(&k)`, and a call on a `let` or closure parameter;
-//! - a receiver that is not exactly what the method takes (`k: K` for
-//!   `&self`), or that a macro in the function also uses;
+//! - a call in the arguments of any other macro (`matches!`, `log::info!`), and
+//!   `k.load()`, `load::<T>()` and `<K>::load(k)` in those of a standard one;
+//! - any import inside a function, a glob import other than `super::*`, a
+//!   re-export, and an import's own name for a function used in a path
+//!   (`self::l()`);
+//! - `self.load()`, `Self::load(self)`, `K::load` as a value, and an associated
+//!   function without `self`;
+//! - a call on a closure parameter, or on a `let` with any other value (`K(1)`,
+//!   `K::new()`, `&K`) or type (`&K`);
+//! - a parameter that is not exactly what the method takes (`k: K` for
+//!   `&self`), and a variable that a macro in the function also uses;
 //! - a method of a generic type, or of an `impl` in another file or module
 //!   than its type;
-//! - a receiver whose type is reached by `super::*`.
+//! - a type reached by `super::*`.
+//!
+//! Not seen, so that a finding may be wrong: a glob import or a `#[macro_use]`
+//! that replaces a standard macro with one from outside the merge's files.
 //!
 //! # Cost
 //!
@@ -78,6 +114,34 @@ const HARMLESS: &[&str] = &[
 /// Attributes that add to a type but leave its own methods alone.
 const HARMLESS_ON_TYPES: &[&str] = &["derive", "non_exhaustive", "repr", "serde"];
 
+/// The standard macros whose arguments are all expressions, apart from format
+/// strings.
+const MACROS: &[&str] = &[
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "dbg",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "eprint",
+    "eprintln",
+    "format",
+    "format_args",
+    "panic",
+    "print",
+    "println",
+    "todo",
+    "unimplemented",
+    "unreachable",
+    "vec",
+    "write",
+    "writeln",
+];
+
+/// The crates that have the [`MACROS`].
+const STD: &[&str] = &["std", "core", "alloc"];
+
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     let rust = || files.iter().filter(|f| f.lang.name() == "rust");
@@ -102,18 +166,20 @@ fn findings(files: &[RustFile], names: &[HashSet<&str>], opaque: &[&str]) -> Opt
     if targets.is_empty() {
         return Some(Vec::new());
     }
-    // The targets' names that are also a trait's method in some version.
+    let redefined = redefined_macros(files, opaque);
+    // The targets' names that are also a trait's method, or a variant, in some
+    // version.
     let mut in_traits = HashSet::new();
-    let merged = outside(files, &targets, MERGED, &mut in_traits)?;
+    let merged = outside(files, &targets, MERGED, &redefined, &mut in_traits)?;
     let mut called = merged.iter().map(|c| c.iter().any(|&n| n > 0));
     targets.retain(|_| called.next().unwrap_or(false));
     if targets.is_empty() {
         return Some(Vec::new());
     }
     let merged = merged.iter().filter(|c| c.iter().any(|&n| n > 0));
-    let base = outside(files, &targets, BASE, &mut in_traits)?;
-    let ours = outside(files, &targets, OURS, &mut in_traits)?;
-    let theirs = outside(files, &targets, THEIRS, &mut in_traits)?;
+    let base = outside(files, &targets, BASE, &redefined, &mut in_traits)?;
+    let ours = outside(files, &targets, OURS, &redefined, &mut in_traits)?;
+    let theirs = outside(files, &targets, THEIRS, &redefined, &mut in_traits)?;
 
     let mut out = Vec::new();
     let counts = merged.zip(&base).zip(ours.iter().zip(&theirs));
@@ -126,7 +192,7 @@ fn findings(files: &[RustFile], names: &[HashSet<&str>], opaque: &[&str]) -> Opt
             continue; // Broken before the merge.
         }
         if t.method.is_some() && in_traits.contains(t.name) {
-            continue; // The call may be of the trait's.
+            continue; // The call may be of that.
         }
         let label = match &t.method {
             Some(m) => format!("{}::{}", m.owner, t.name),
@@ -211,10 +277,52 @@ fn unsafe_fn(text: &str) -> Option<&str> {
     (!name.is_empty()).then_some(name)
 }
 
+/// What `src` writes as `NAME as ALIAS` for one of `names`: the names that its
+/// imports may give them. Also a cast's type (`load as usize`), which is no
+/// function's name.
+fn aliases<'a>(src: &'a str, names: &HashSet<&str>) -> HashSet<&'a str> {
+    let mut out = HashSet::new();
+    for name in names {
+        for (i, _) in src.match_indices(name) {
+            let (before, rest) = src.split_at(i);
+            if !before.chars().next_back().is_some_and(is_word) {
+                out.extend(keyword(rest, name).and_then(alias));
+            }
+        }
+    }
+    out
+}
+
+/// The name after the `as` that `text` starts with.
+fn alias(text: &str) -> Option<&str> {
+    let rest = keyword(text, "as")?;
+    let rest = rest.strip_prefix("r#").unwrap_or(rest);
+    let name = rest.split(|c| !is_word(c)).next()?;
+    (!name.is_empty()).then_some(name)
+}
+
 /// What follows the whole word `word` at the start of `text`.
 fn keyword<'a>(text: &'a str, word: &str) -> Option<&'a str> {
     let rest = text.strip_prefix(word)?;
     (!rest.starts_with(is_word)).then(|| rest.trim_start())
+}
+
+/// The [`MACROS`] that some text of the merge defines itself.
+fn redefined_macros(files: &[RustFile], opaque: &[&str]) -> HashSet<&'static str> {
+    let mut out = HashSet::new();
+    let texts = files.iter().flat_map(|f| f.src);
+    for src in texts.chain(opaque.iter().copied()) {
+        for (i, _) in src.match_indices("macro_rules") {
+            let (_, rest) = src.split_at(i);
+            let name = keyword(rest, "macro_rules")
+                .and_then(|rest| rest.strip_prefix('!'))
+                .map(str::trim_start)
+                .map(|rest| rest.strip_prefix("r#").unwrap_or(rest))
+                .and_then(|rest| rest.split(|c| !is_word(c)).next());
+            out.extend(MACROS.iter().filter(|m| Some(**m) == name));
+        }
+    }
+    out
 }
 
 fn is_word(c: char) -> bool {
@@ -235,6 +343,8 @@ enum Via {
 struct Method<'a> {
     owner: &'a str,
     via: Via,
+    /// Whether the type is a unit struct in every version.
+    unit: bool,
 }
 
 /// A function or method that one side made `unsafe`.
@@ -262,10 +372,6 @@ impl<'a> Target<'a> {
     fn item(&self) -> &'a str {
         self.method.as_ref().map_or(self.name, |m| m.owner)
     }
-
-    fn via(&self) -> Option<Via> {
-        self.method.as_ref().map(|m| m.via)
-    }
 }
 
 /// Where a function is defined in a file: the inline modules around it, the
@@ -286,6 +392,8 @@ struct Declared<'a> {
     name: &'a str,
     /// Whether it is a plain struct, enum or union that is always there.
     plain: bool,
+    /// Whether it is a unit struct (`struct K;`), so that `K` is also a value.
+    unit: bool,
 }
 
 /// The functions only one side made `unsafe`, out of each file's candidate
@@ -341,7 +449,12 @@ fn made_unsafe<'a>(
                     {
                         continue;
                     }
-                    Some(Method { owner, via })
+                    // Each version declares it once there: it is plain.
+                    let is_it = |t: &&Declared| t.name == owner && t.scope == scope;
+                    let unit = types
+                        .iter()
+                        .all(|types| types.iter().find(is_it).is_some_and(|t| t.unit));
+                    Some(Method { owner, via, unit })
                 }
                 _ => continue,
             };
@@ -422,6 +535,7 @@ fn declared<'a>(item: Node, src: &'a str) -> Option<Declared<'a>> {
         plain: item.kind() != "type_item"
             && item.child_by_field_name("type_parameters").is_none()
             && always_there(item, src, HARMLESS_ON_TYPES),
+        unit: item.kind() == "struct_item" && item.child_by_field_name("body").is_none(),
     })
 }
 
@@ -472,19 +586,47 @@ fn always_there(item: Node, src: &str, more: &[&str]) -> bool {
 
 // ---------------------------------------------------------------- Calls
 
-/// A call outside `unsafe` of something with a target's name.
+/// What a method is called on.
+#[derive(Clone, Copy)]
+enum Held {
+    /// A parameter, by how its written type has the method's.
+    Param(Via),
+    /// A variable that is the type itself.
+    Let {
+        mutable: bool,
+        /// Its value is a bare path (`K`), which is only a value of the type
+        /// `K` when that is a unit struct.
+        unit: bool,
+    },
+}
+
+impl Held {
+    /// Whether a call on it is surely of `m`, if its type is `m`'s.
+    fn takes(self, m: &Method) -> bool {
+        match self {
+            Held::Param(via) => via == m.via,
+            Held::Let { mutable, unit } => (m.via != Via::Mut || mutable) && (!unit || m.unit),
+        }
+    }
+}
+
+/// A call outside `unsafe` of something with a target's name, or with a name
+/// that an import may give a target (see [`aliases`]).
 struct Call<'a> {
     name: &'a str,
-    /// The written path of the function, or of the type a method is called on.
+    /// The written path of the function, or of what tells the type of the
+    /// receiver.
     path: Vec<&'a str>,
-    /// How the receiver of a method call has that type.
-    via: Option<Via>,
+    /// The receiver of a method call; `None` for a call by path.
+    held: Option<Held>,
     /// The inline modules around it.
     scope: Vec<&'a str>,
     /// Inside another item of that module (a function, an `impl`).
     nested: bool,
     /// The [`outermost`] item around it.
     item: usize,
+    /// The [`MACROS`] whose arguments it is in.
+    macros: Vec<&'a str>,
 }
 
 /// One name a `use` binds.
@@ -497,13 +639,16 @@ struct Import<'a> {
     clear: bool,
 }
 
-/// What one version of a file calls, and what else has a target's name there.
+/// What one version of a file calls, and what else has a target's name (or one
+/// of its [`aliases`]) there.
 struct Facts<'a> {
     names: Names<'a>,
     calls: Vec<Call<'a>>,
     /// Functions, constants and statics that are no members: the name, and the
     /// inline modules around a free function (`None` for all others).
     values: Vec<(&'a str, Option<Vec<&'a str>>)>,
+    /// The same of any name, and const parameters, wherever they are.
+    value_items: HashSet<&'a str>,
     /// What patterns bind, with the [`outermost`] item around them.
     bound: HashSet<(usize, &'a str)>,
     imports: Vec<Import<'a>>,
@@ -512,7 +657,8 @@ struct Facts<'a> {
     /// Modules and types: the name, and the inline modules around it (`None`
     /// inside a function, and for a type parameter).
     types: Vec<(&'a str, Option<Vec<&'a str>>)>,
-    /// The targets' names that a trait or a trait's `impl` has a method of.
+    /// The targets' names that a trait or a trait's `impl` has a method of, or
+    /// an enum a variant (`K::load(..)` may be either).
     in_traits: HashSet<&'a str>,
 }
 
@@ -523,6 +669,7 @@ impl<'a> Facts<'a> {
             names: Names::new(Strict::Trait),
             calls: Vec::new(),
             values: Vec::new(),
+            value_items: HashSet::new(),
             bound: HashSet::new(),
             imports: Vec::new(),
             local_glob: false,
@@ -535,11 +682,19 @@ impl<'a> Facts<'a> {
         self.names.add(node, src);
         match node.kind() {
             "call_expression" => self.add_call(node, src, targets),
+            "macro_invocation" => self.add_macro(node, src, targets),
             "function_item" | "function_signature_item" | "const_item" | "static_item" => {
-                let Some(name) = name(node, "name", src).filter(|n| targets.contains(n)) else {
+                let Some(name) = name(node, "name", src) else {
                     return;
                 };
-                if is_member(node) {
+                let member = is_member(node);
+                if !member {
+                    self.value_items.insert(name);
+                }
+                if !targets.contains(name) {
+                    return;
+                }
+                if member {
                     if node.kind().starts_with("function") && is_trait_member(node) {
                         self.in_traits.insert(name);
                     }
@@ -549,8 +704,13 @@ impl<'a> Facts<'a> {
                     self.values.push((name, free.map(|(scope, _)| scope)));
                 }
             }
+            "const_parameter" => self.value_items.extend(name(node, "name", src)),
+            "enum_variant" => {
+                let name = name(node, "name", src).filter(|n| targets.contains(n));
+                self.in_traits.extend(name);
+            }
             "identifier" | "shorthand_field_identifier" => {
-                let name = text(node, src).map(|n| n.strip_prefix("r#").unwrap_or(n));
+                let name = plain_text(node, src);
                 if let Some(name) = name.filter(|n| targets.contains(n)) {
                     if is_binding(node) {
                         self.bound.insert((outermost(node), name));
@@ -648,31 +808,146 @@ impl<'a> Facts<'a> {
         if in_unsafe(node) {
             return;
         }
-        let mut via = None;
+        let mut held = None;
         if callee.kind() == "field_expression" {
-            let Some((held, ty)) = receiver(callee, src) else {
+            let Some((by, ty)) = receiver(callee, src) else {
                 return;
             };
-            (via, path) = (Some(held), ty);
+            (held, path) = (Some(by), ty);
         }
         if let Some((scope, nested)) = scope(node, src) {
             self.calls.push(Call {
                 name,
                 path,
-                via,
+                held,
                 scope,
                 nested,
                 item: outermost(node),
+                macros: Vec::new(),
             });
         }
     }
 
-    /// The path of `call` with an imported first name written out, as
+    /// Adds the calls by path in the arguments of the macro call `node`, if it
+    /// is one of the [`MACROS`]. The arguments are plain tokens.
+    fn add_macro(&mut self, node: Node, src: &'a str, targets: &HashSet<&str>) {
+        let path = node.child_by_field_name("macro");
+        let path = path.and_then(|p| text(p, src)).map(segments);
+        let Some(outer) = path.and_then(|p| std_macro(&p)) else {
+            return;
+        };
+        let args = children(node)
+            .into_iter()
+            .find(|n| n.kind() == "token_tree");
+        let Some(args) = args.filter(|&n| {
+            text(n, src).is_some_and(|args| targets.iter().any(|t| mentions(args, t)))
+        }) else {
+            return;
+        };
+        if in_unsafe(node) {
+            return;
+        }
+        let Some((scope, nested)) = scope(node, src) else {
+            return;
+        };
+        let item = outermost(node);
+
+        let mut calls = Vec::new();
+        // The names with a use that is no call: maybe a new variable.
+        let mut other: HashSet<&str> = HashSet::new();
+        let mut todo = vec![(args, vec![outer])];
+        while let Some((group, macros)) = todo.pop() {
+            let tokens = children(group);
+            let kind = |i: Option<usize>| i.and_then(|i| tokens.get(i)).map_or("", |n| n.kind());
+            for (i, &token) in tokens.iter().enumerate() {
+                let before = kind(i.checked_sub(1));
+                match token.kind() {
+                    // An attribute or an item: the names may mean anything.
+                    "#" | "fn" | "use" | "mod" | "struct" | "enum" | "union" | "trait" | "impl"
+                    | "type" | "const" | "static" => return,
+                    "token_tree" if before == "unsafe" => {}
+                    "token_tree" => {
+                        let mut macros = macros.clone();
+                        let called = i.checked_sub(2).filter(|_| before == "!");
+                        if let Some(end) = called.filter(|&end| kind(Some(end)) == "identifier") {
+                            let path = path_before(&tokens, end, src);
+                            let Some(inner) = path.and_then(|(_, p)| std_macro(&p)) else {
+                                let inside = text(token, src).unwrap_or_default();
+                                other.extend(targets.iter().filter(|t| mentions(inside, t)));
+                                continue;
+                            };
+                            macros.push(inner);
+                        }
+                        todo.push((token, macros));
+                    }
+                    "identifier" => {
+                        let Some(name) = plain_text(token, src) else {
+                            return;
+                        };
+                        if name == "macro_rules" {
+                            return;
+                        }
+                        if !targets.contains(name) {
+                            continue;
+                        }
+                        let after = tokens.get(i + 1);
+                        let is_call = after
+                            .filter(|n| n.kind() == "token_tree")
+                            .and_then(|n| n.child(0))
+                            .is_some_and(|n| n.kind() == "(");
+                        if !is_call {
+                            let in_path = after.is_some_and(|n| n.kind() == "::");
+                            if !in_path && !matches!(before, "." | "::") {
+                                other.insert(name);
+                            }
+                            continue;
+                        }
+                        let Some((start, path)) = path_before(&tokens, i, src) else {
+                            continue;
+                        };
+                        // A method, a label, or a macro's variable. In
+                        // `k.0.load()` the number may be read as `0.`.
+                        if matches!(
+                            kind(start.checked_sub(1)),
+                            "." | "'" | "$" | "float_literal" | "integer_literal"
+                        ) {
+                            continue;
+                        }
+                        calls.push(Call {
+                            name,
+                            path,
+                            held: None,
+                            scope: scope.clone(),
+                            nested,
+                            item,
+                            macros: macros.clone(),
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
+        calls.retain(|c| c.path.len() > 1 || !other.contains(c.name));
+        self.calls.extend(calls);
+    }
+
+    /// Whether `call` is in the arguments of a macro that may not be the
+    /// standard one: the merge has one of that name, or the file imports it.
+    fn in_other_macro(&self, call: &Call<'a>, redefined: &HashSet<&str>) -> bool {
+        call.macros.iter().any(|m| {
+            redefined.contains(m)
+                || self.imports.iter().any(|i| {
+                    i.alias == *m && !i.path.first().is_some_and(|first| STD.contains(first))
+                })
+        })
+    }
+
+    /// `path`, written at `call`, with an imported first name written out, as
     /// [`Resolver`] needs it. `None` when that name's meaning is unclear.
-    fn expand(&self, call: &Call<'a>) -> Option<Vec<&'a str>> {
-        let (first, rest) = call.path.split_first()?;
+    fn expand(&self, path: &[&'a str], call: &Call<'a>) -> Option<Vec<&'a str>> {
+        let (first, rest) = path.split_first()?;
         if matches!(*first, "crate" | "self" | "super") {
-            return Some(call.path.clone());
+            return Some(path.to_vec());
         }
         let here = Some(&call.scope);
         let imports = || self.imports.iter().filter(|i| i.alias == *first);
@@ -690,30 +965,50 @@ impl<'a> Facts<'a> {
         }
         Some(match rest {
             [] => vec!["self", first],
-            _ => call.path.clone(),
+            _ => path.to_vec(),
         })
     }
 
-    /// Whether a bare call of `t`'s name in `file` may be of something that
-    /// [`Resolver`] doesn't know.
+    /// Whether the bare `call`, which [`Resolver`] says is of `t`, may be of
+    /// something it doesn't know. For an import's own name (`use a::load as l`)
+    /// anything else of that name in the file will do.
     fn shadowed(&self, call: &Call<'a>, t: &Target<'a>, file: usize) -> bool {
+        if call.name != t.name {
+            return self.value_items.contains(call.name)
+                || self.bound.iter().any(|(_, name)| *name == call.name)
+                || self
+                    .imports
+                    .iter()
+                    .any(|i| i.alias == call.name && !i.clear);
+        }
         let is_target =
             |scope: &Option<Vec<&str>>| file == t.file && scope.as_ref() == Some(&t.scope);
-        self.bound.contains(&(call.item, t.name))
+        self.bound.contains(&(call.item, call.name))
             || self
                 .values
                 .iter()
-                .any(|(name, scope)| *name == t.name && !is_target(scope))
+                .any(|(name, scope)| *name == call.name && !is_target(scope))
+    }
+
+    /// Whether the path that tells the receiver's type may be of a constant or
+    /// a function instead of a unit struct.
+    fn may_be_value(&self, call: &Call<'a>) -> bool {
+        matches!(call.held, Some(Held::Let { unit: true, .. }))
+            && call
+                .path
+                .last()
+                .is_some_and(|n| self.value_items.contains(n))
     }
 }
 
 /// How many calls outside `unsafe` version `v` has, by target and file. `None`
 /// when a file can't be parsed again. Adds the names that a trait has a method
-/// of to `in_traits`.
+/// of, or an enum a variant, to `in_traits`.
 fn outside<'a>(
     files: &[RustFile<'_, 'a>],
     targets: &[Target<'a>],
     v: usize,
+    redefined: &HashSet<&str>,
     in_traits: &mut HashSet<&'a str>,
 ) -> Option<Vec<Vec<usize>>> {
     let names: HashSet<&str> = targets.iter().map(|t| t.name).collect();
@@ -734,10 +1029,15 @@ fn outside<'a>(
         if !names.iter().any(|n| mentions(src, n)) {
             continue;
         }
+        let mut called = aliases(src, &names);
+        called.extend(&names);
         let mut facts = Facts::new();
-        walk(&*f.trees[v].get()?, |node| facts.add(node, src, &names));
+        walk(&*f.trees[v].get()?, |node| facts.add(node, src, &called));
         in_traits.extend(&facts.in_traits);
         for call in &facts.calls {
+            if facts.in_other_macro(call, redefined) {
+                continue;
+            }
             let at = At {
                 v,
                 file,
@@ -745,19 +1045,32 @@ fn outside<'a>(
                 scope: call.scope.clone(),
                 nested: call.nested,
             };
-            let bare = call.via.is_none() && call.path.len() == 1;
+            let bare = call.held.is_none() && call.path.len() == 1;
             let path = match bare {
                 true => Some(call.path.clone()),
-                false => facts.expand(call),
+                false => facts.expand(&call.path, call),
             };
-            let Some(path) = path else {
-                continue;
+            // The type in `K::load(k)`.
+            let owner = match call.path.split_last() {
+                Some((_, owner)) if call.held.is_none() => facts.expand(owner, call),
+                _ => None,
             };
             for ((t, resolver), counts) in targets.iter().zip(&resolvers).zip(&mut out) {
-                let is_target = call.name == t.name
-                    && call.via == t.via()
-                    && !(bare && facts.shadowed(call, t, file))
-                    && resolver.resolve(&path, &at).is_some();
+                let leads = |path: &Option<Vec<&'a str>>| {
+                    path.as_ref()
+                        .is_some_and(|p| resolver.resolve(p, &at).is_some())
+                };
+                let named = call.name == t.name;
+                let is_target = match (&t.method, call.held) {
+                    // The import of a bare name tells what it is.
+                    (None, None) if bare => leads(&path) && !facts.shadowed(call, t, file),
+                    (None, None) => named && leads(&path),
+                    (None, Some(_)) => false,
+                    (Some(_), None) => named && leads(&owner),
+                    (Some(m), Some(held)) => {
+                        named && held.takes(m) && !facts.may_be_value(call) && leads(&path)
+                    }
+                };
                 if let Some(n) = counts.get_mut(file).filter(|_| is_target) {
                     *n += 1;
                 }
@@ -767,20 +1080,57 @@ fn outside<'a>(
     Some(out)
 }
 
+/// The name of the macro at `path`, if it is one of the [`MACROS`].
+fn std_macro<'a>(path: &[&'a str]) -> Option<&'a str> {
+    let name = match path {
+        [name] => name,
+        [krate, name] if STD.contains(krate) => name,
+        _ => return None,
+    };
+    MACROS.contains(name).then_some(*name)
+}
+
+/// The path that ends with the name at `end` in a macro's `tokens`, and where
+/// it starts. `None` when a part of it is no plain name (`<T>::a`, `::a`).
+fn path_before<'a>(tokens: &[Node], end: usize, src: &'a str) -> Option<(usize, Vec<&'a str>)> {
+    let segment = |i: usize| {
+        let token = *tokens.get(i)?;
+        matches!(token.kind(), "identifier" | "crate" | "self" | "super")
+            .then(|| plain_text(token, src))?
+    };
+    let mut start = end;
+    let mut path = vec![segment(end)?];
+    while start
+        .checked_sub(1)
+        .and_then(|i| tokens.get(i))
+        .is_some_and(|n| n.kind() == "::")
+    {
+        start = start.checked_sub(2)?;
+        path.push(segment(start)?);
+    }
+    path.reverse();
+    Some((start, path))
+}
+
+/// The text of the identifier `node`, without a raw one's `r#`.
+fn plain_text<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+    text(node, src).map(|t| t.strip_prefix("r#").unwrap_or(t))
+}
+
 /// The inline modules around `item`; `None` inside a function.
 fn module_scope<'a>(item: Node, src: &'a str) -> Option<Vec<&'a str>> {
     scope(item, src).and_then(|(scope, nested)| (!nested).then_some(scope))
 }
 
-/// The written type of the receiver of `callee` (`k.load`): how it holds the
-/// type, and the type's path. `None` unless it is a parameter of the function
-/// around it that nothing in there may rebind.
-fn receiver<'a>(callee: Node, src: &'a str) -> Option<(Via, Vec<&'a str>)> {
+/// The receiver of `callee` (`k.load`), and the path that tells its type.
+/// `None` unless it is a parameter of the function around it, or a variable of
+/// an earlier `let` around the call, that nothing in there may rebind.
+fn receiver<'a>(callee: Node, src: &'a str) -> Option<(Held, Vec<&'a str>)> {
     let value = callee.child_by_field_name("value")?;
     if value.kind() != "identifier" {
         return None;
     }
-    let plain = |n: Node| text(n, src).map(|t| t.strip_prefix("r#").unwrap_or(t));
+    let plain = |n: Node| plain_text(n, src);
     let var = plain(value)?;
     let mut function = callee.parent()?;
     while function.kind() != "function_item" {
@@ -789,20 +1139,19 @@ fn receiver<'a>(callee: Node, src: &'a str) -> Option<(Via, Vec<&'a str>)> {
         }
         function = function.parent()?;
     }
-    let is_var = |n: Node| n.kind() == "identifier" && plain(n) == Some(var);
-    let param = children(function.child_by_field_name("parameters")?)
-        .into_iter()
-        .filter(|p| p.kind() == "parameter")
-        .find(|p| p.child_by_field_name("pattern").is_some_and(is_var))?;
 
     let mut bindings = 0;
     let mut todo = vec![function];
     while let Some(n) = todo.pop() {
-        if matches!(n.kind(), "identifier" | "shorthand_field_identifier") {
-            let in_macro = || n.parent().is_some_and(|p| p.kind() == "token_tree");
-            if plain(n) == Some(var) && (is_binding(n) || in_macro()) {
-                bindings += 1;
+        match n.kind() {
+            "identifier" | "shorthand_field_identifier" => {
+                let in_macro = || n.parent().is_some_and(|p| p.kind() == "token_tree");
+                if plain(n) == Some(var) && (is_binding(n) || in_macro()) {
+                    bindings += 1;
+                }
             }
+            "const_item" | "static_item" if name(n, "name", src) == Some(var) => bindings += 1,
+            _ => {}
         }
         todo.extend(children(n));
     }
@@ -810,6 +1159,17 @@ fn receiver<'a>(callee: Node, src: &'a str) -> Option<(Via, Vec<&'a str>)> {
         return None;
     }
 
+    let binds_var = |n: &Node| {
+        n.child_by_field_name("pattern")
+            .is_some_and(|p| p.kind() == "identifier" && plain(p) == Some(var))
+    };
+    let param = children(function.child_by_field_name("parameters")?)
+        .into_iter()
+        .filter(|p| p.kind() == "parameter")
+        .find(binds_var);
+    let Some(param) = param else {
+        return let_type(let_before(callee, function, binds_var)?, src);
+    };
     let mut ty = param.child_by_field_name("type")?;
     let mut via = Via::Value;
     if ty.kind() == "reference_type" {
@@ -817,8 +1177,64 @@ fn receiver<'a>(callee: Node, src: &'a str) -> Option<(Via, Vec<&'a str>)> {
         via = if is_mut { Via::Mut } else { Via::Ref };
         ty = ty.child_by_field_name("type")?;
     }
+    Some((Held::Param(via), type_path(ty, src)?))
+}
+
+/// The `let` that `wanted` accepts among those in scope at `node`: before it,
+/// in a block around it inside `function`.
+fn let_before<'t>(
+    node: Node<'t>,
+    function: Node<'t>,
+    wanted: impl Fn(&Node) -> bool,
+) -> Option<Node<'t>> {
+    let mut inner = node;
+    while inner != function {
+        let mut before = inner.prev_sibling();
+        while let Some(n) = before {
+            if n.kind() == "let_declaration" && wanted(&n) {
+                return Some(n);
+            }
+            before = n.prev_sibling();
+        }
+        inner = inner.parent()?;
+    }
+    None
+}
+
+/// The variable of the `let` item, and the path that tells its type. `None`
+/// when it is not surely a plain type itself, or the `let` has an attribute
+/// (`#[cfg]`).
+fn let_type<'a>(item: Node, src: &'a str) -> Option<(Held, Vec<&'a str>)> {
+    let mut above = item.prev_sibling();
+    while let Some(n) = above.filter(Node::is_extra) {
+        above = n.prev_sibling();
+    }
+    if above.is_some_and(|n| n.kind() == "attribute_item") {
+        return None;
+    }
+    let mutable = children(item)
+        .iter()
+        .any(|c| c.kind() == "mutable_specifier");
+    let held = |unit| Held::Let { mutable, unit };
+    // A written type decides, whatever the value looks like.
+    if let Some(ty) = item.child_by_field_name("type") {
+        return Some((held(false), type_path(ty, src)?));
+    }
+    let value = item.child_by_field_name("value")?;
+    match value.kind() {
+        "struct_expression" => {
+            let ty = value.child_by_field_name("name")?;
+            Some((held(false), type_path(ty, src)?))
+        }
+        "identifier" | "scoped_identifier" => Some((held(true), segments(text(value, src)?))),
+        _ => None,
+    }
+}
+
+/// The path of the type `ty`, if it is no more than that.
+fn type_path<'a>(ty: Node, src: &'a str) -> Option<Vec<&'a str>> {
     matches!(ty.kind(), "type_identifier" | "scoped_type_identifier")
-        .then(|| text(ty, src).map(|t| (via, segments(t))))?
+        .then(|| text(ty, src).map(segments))?
 }
 
 /// Whether unsafe calls are allowed at `node`: closures and `async` blocks
@@ -903,6 +1319,27 @@ mod tests {
             ("unsafe", &[]),
         ] {
             let found: Vec<&str> = unsafe_fns(src).into_keys().collect();
+            assert_eq!(found, want, "{src}");
+        }
+    }
+
+    #[test]
+    fn the_names_an_import_gives_are_found_in_the_text() {
+        for (src, want) in [
+            ("use a::load as l;", &["l"][..]),
+            ("use a::r#load as l;", &["l"]),
+            ("use a::load as r#l;", &["l"]),
+            ("use a::{load as\n    l};", &["l"]),
+            ("use é::load as é;", &["é"]),
+            ("use a::reload as l;", &[]),
+            ("use a::loader as l;", &[]),
+            ("load assert", &[]),
+            ("use a::load;", &[]),
+            ("use a::load as", &[]),
+            ("use a::load as ", &[]),
+            ("load", &[]),
+        ] {
+            let found: Vec<&str> = aliases(src, &HashSet::from(["load"])).into_iter().collect();
             assert_eq!(found, want, "{src}");
         }
     }

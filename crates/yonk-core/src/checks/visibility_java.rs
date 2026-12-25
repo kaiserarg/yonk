@@ -8,13 +8,22 @@
 //! A member is followed when every version of the merge declares it once, in
 //! the same file and type and with the same parameter types, one side narrowed
 //! who can see it, the other side left that alone, and the merge kept the
-//! narrower form. A use is `k.run(..)`, `k.f`, the same on `this.k`, `K.run(..)`
-//! or `new K(..)`, where `k` is a variable with a written type. It is *out of
-//! reach* when the old visibility allowed it, the new one does not, and no
-//! overload it can see takes as many arguments. A file is reported when the
-//! other side added such a use to one of its types and the merged text has
-//! one. The narrowing side must have none at all: otherwise it was broken
-//! before the merge, or misread here.
+//! narrower form. A use is `k.run(..)`, `k.f`, the same on `this.k`, `K.run(..)`,
+//! `new K(..)`, or a method reference `k::run`, `this.k::run` or `K::run`,
+//! where `k` is a variable with a written type. It is *out of reach* when the
+//! old visibility allowed it, the new one does not, and no overload it can see
+//! takes as many arguments. How many a method reference passes depends on where
+//! it is used, so any overload it can see will do. A file is reported when the
+//! other side added such a use to one of its types and the merged text has one.
+//!
+//! A single static import, `import static p.K.run`, is a use too, called or not.
+//! It brings every static member of that name, so it is out of reach only when
+//! no method, field, enum constant or type `run` of `K` is left that its file
+//! may see. An instance member or a `protected` one counts as seen, and so do
+//! the `values()` and `valueOf(String)` that every enum has.
+//!
+//! The narrowing side must have none at all: otherwise it was broken before the
+//! merge, or misread here.
 //!
 //! # What is left out
 //!
@@ -28,13 +37,18 @@
 //! one; a name that a pattern binds anywhere in the file; the methods of
 //! `Object` and of enums; and what Lombok may generate.
 //!
-//! Known misses: method references, static imports, inherited calls, implicit
-//! constructors, chained receivers (`a.b().run()`), methods and fields of types
-//! with supertypes (which may inherit a visible one), types imported with `.*`,
-//! uses in a type that extends or implements anything the merge doesn't show,
-//! the JDK included, static calls (`K.run()`) in a file with an
-//! `import static a.B.*`, a member whose parameter types changed too, and a
-//! declaration whose line the narrowing side also changed before its name.
+//! Known misses: `K::new`, method references on anything but a plain name or
+//! `this.k` (`p.K::run`, `K<T>::run`, `a.b()::run`), `import static p.K.*`, a
+//! static import through a subtype (`p.Sub.run`), of a member that only Lombok
+//! makes static, from a type for which Lombok may generate a factory, or where
+//! only an instance member of that name is still visible, inherited calls,
+//! implicit constructors, chained receivers (`a.b().run()`), methods and
+//! fields of types with supertypes (which may inherit a visible one), types
+//! imported with `.*`, uses in a type that extends or implements anything the
+//! merge doesn't show, the JDK included, static calls (`K.run()`) in a file
+//! with an `import static a.B.*`, a member whose parameter types changed too,
+//! and a declaration whose line the narrowing side also changed before its
+//! name.
 //!
 //! # Cost
 //!
@@ -79,7 +93,10 @@ const OBJECT_METHODS: &[&str] = &[
     "finalize",
 ];
 
-/// Methods every enum has besides those.
+/// The public static methods every enum has.
+const ENUM_STATIC_METHODS: &[&str] = &["valueOf", "values"];
+
+/// Methods every enum has besides those of `Object`.
 const ENUM_METHODS: &[&str] = &[
     "name",
     "ordinal",
@@ -140,7 +157,7 @@ fn findings(files: &[&FileAnalysis], gated: &[usize], opaque: &[&str]) -> Option
 
     // The types with a broken use, by file, member and side; overloads that
     // one call may mean are one member.
-    let mut broken: BTreeMap<Group, (&Target, BTreeSet<String>)> = BTreeMap::new();
+    let mut broken: BTreeMap<Group, (&Target, Forms, BTreeSet<String>)> = BTreeMap::new();
     for t in &targets {
         let (side, other) = match t.side {
             MergeSide::Ours => (&ours, &theirs),
@@ -153,21 +170,31 @@ fn findings(files: &[&FileAnalysis], gated: &[usize], opaque: &[&str]) -> Option
         for (at, _) in merged.out_of_reach(t) {
             let count = |uses: &Uses| uses.get(&at).copied().unwrap_or(0);
             if count(&after) > count(&before) {
-                broken
-                    .entry((at.0, &t.path, t.kind, t.name, t.side))
-                    .or_insert_with(|| (t, BTreeSet::new()))
-                    .1
-                    .insert(at.1);
+                let (file, label, form) = at;
+                let (_, forms, types) = broken
+                    .entry((file, &t.path, t.kind, t.name, t.side))
+                    .or_insert_with(|| (t, Forms::default(), BTreeSet::new()));
+                match form {
+                    Form::Call => forms.others = true,
+                    Form::Reference => forms.references = true,
+                    Form::Import => {
+                        forms.import = Some(label);
+                        continue;
+                    }
+                }
+                types.insert(label);
             }
         }
     }
-    let found = broken.into_iter().map(|((file, ..), (t, types))| Finding {
-        path: files.get(file).and_then(|f| f.path).map(str::to_string),
-        kind: FindingKind::BrokenReference,
-        symbol: t.name.to_string(),
-        side: Some(t.side),
-        message: t.message(&types),
-    });
+    let found = broken
+        .into_iter()
+        .map(|((file, ..), (t, forms, types))| Finding {
+            path: files.get(file).and_then(|f| f.path).map(str::to_string),
+            kind: FindingKind::BrokenReference,
+            symbol: t.name.to_string(),
+            side: Some(t.side),
+            message: t.message(&forms, &types),
+        });
     Some(found.collect())
 }
 
@@ -282,10 +309,25 @@ struct Target<'a> {
     new: Vis,
     /// Every merged member of the same kind and name.
     overloads: Vec<(Vis, (usize, bool))>,
+    /// For a static import of it: who could write one, the types around it
+    /// included, and the most that can see any merged member of that name.
+    /// `None` if it can't be imported or that is unclear.
+    imported: Option<(Vis, Vis)>,
+}
+
+/// How the uses of one finding are written.
+#[derive(Default)]
+struct Forms {
+    /// `K::run`
+    references: bool,
+    /// Anything else in a type
+    others: bool,
+    /// The path in `import static p.K.run`
+    import: Option<String>,
 }
 
 impl Target<'_> {
-    fn message(&self, types: &BTreeSet<String>) -> String {
+    fn message(&self, forms: &Forms, types: &BTreeSet<String>) -> String {
         let vis = match self.new {
             Vis::Private => "private",
             _ => "package-private",
@@ -293,7 +335,12 @@ impl Target<'_> {
         let (what, usage) = match self.kind {
             Kind::Method => (
                 format!("`{}.{}`", self.path, self.name),
-                "call of it".into(),
+                match (forms.references, forms.others) {
+                    (true, true) => "use of it",
+                    (true, false) => "method reference to it",
+                    (false, _) => "call of it",
+                }
+                .into(),
             ),
             Kind::Field => (format!("`{}.{}`", self.path, self.name), "use of it".into()),
             Kind::Constructor => (
@@ -301,12 +348,19 @@ impl Target<'_> {
                 format!("`new {}(..)`", self.name),
             ),
         };
-        let types: Vec<String> = types.iter().map(|t| format!("`{t}`")).collect();
+        let mut added = Vec::new();
+        if let Some(path) = &forms.import {
+            added.push(format!("`import static {path}`"));
+        }
+        if !types.is_empty() {
+            let types: Vec<String> = types.iter().map(|t| format!("`{t}`")).collect();
+            added.push(format!("a {usage} in {}", types.join(", ")));
+        }
         format!(
-            "{} made {what} {vis}, but {} added a {usage} in {}",
+            "{} made {what} {vis}, but {} added {}",
             self.side.name(),
             self.side.other().name(),
-            types.join(", "),
+            added.join(" and "),
         )
     }
 }
@@ -318,6 +372,7 @@ fn narrowed<'a>(file: usize, f: &FileAnalysis<'a>, opaque: &[&str]) -> Option<Ve
     let read = |v: usize| JavaFile::read(f, v, &none);
     let versions = [read(BASE)?, read(OURS)?, read(THEIRS)?, read(MERGED)?];
     let [base, ours, theirs, merged] = versions.each_ref().map(JavaFile::members);
+    let [_, in_ours, in_theirs, in_merged] = &versions;
     let mut out = Vec::new();
     for (key, b) in &base {
         let (Some(b), Some(Some(o)), Some(Some(t)), Some(Some(m))) =
@@ -344,8 +399,10 @@ fn narrowed<'a>(file: usize, f: &FileAnalysis<'a>, opaque: &[&str]) -> Option<Ve
         let inherited = kind == Kind::Method
             && (OBJECT_METHODS.contains(&name)
                 || (b.0.is_special && ENUM_METHODS.contains(&name))
-                // Lombok's, which writes overloads.
-                || f.src.iter().any(|s| s.contains("@Delegate")));
+                // Lombok's, which write overloads or let it generate one.
+                || f.src
+                    .iter()
+                    .any(|s| s.contains("@Delegate") || s.contains("Tolerate")));
         let elsewhere = ["class", "interface", "enum", "record"].iter().any(|word| {
             let text = format!("{word} {}", b.0.name);
             opaque.iter().any(|o| o.contains(&text))
@@ -353,6 +410,30 @@ fn narrowed<'a>(file: usize, f: &FileAnalysis<'a>, opaque: &[&str]) -> Option<Ve
         if unclear || inherited || elsewhere {
             continue;
         }
+        let mut overloads: Vec<_> =
+            m.0.members
+                .iter()
+                .filter(|x| x.kind == kind && x.name == name)
+                .map(|x| (x.vis, x.count()))
+                .collect();
+        if kind == Kind::Method && m.0.components.contains(&name) {
+            overloads.push((Vis::Public, (0, false))); // The accessor.
+        }
+        let importable = kind != Kind::Constructor
+            && [b, o, t, m].iter().all(|(ty, member)| {
+                // Lombok's `staticName` adds a static method of any name.
+                member.is_static && !ty.generates_constructors && !ty.sets_fields
+            });
+        let around = match side {
+            MergeSide::Ours => in_theirs,
+            MergeSide::Theirs => in_ours,
+        }
+        .visibility(other.0);
+        let imported = around.filter(|_| importable).map(|around| {
+            let left = overloads.iter().map(|o| o.0);
+            let left = left.chain(in_merged.named(m.0, name)).max();
+            (b.1.vis.min(around), left.unwrap_or(new))
+        });
         out.push(Target {
             file,
             path: b.0.path.clone(),
@@ -362,14 +443,23 @@ fn narrowed<'a>(file: usize, f: &FileAnalysis<'a>, opaque: &[&str]) -> Option<Ve
             side,
             old: b.1.vis.min(other.0.vis),
             new,
-            overloads: m
-                .0
-                .members
-                .iter()
-                .filter(|x| x.kind == kind && x.name == name)
-                .map(|x| (x.vis, x.count()))
-                .collect(),
+            overloads,
+            imported,
         });
+    }
+    // One import of a method and a field is one finding: that of the member
+    // more could see, or the method.
+    let rank = |t: &Target| t.imported.map(|i| (i.0, t.kind == Kind::Method));
+    let twice: Vec<bool> = out
+        .iter()
+        .map(|t| {
+            out.iter().any(|u| {
+                (&u.path, u.name, u.side) == (&t.path, t.name, t.side) && rank(u) > rank(t)
+            })
+        })
+        .collect();
+    for (t, _) in out.iter_mut().zip(twice).filter(|(_, twice)| *twice) {
+        t.imported = None;
     }
     Some(out)
 }
@@ -387,6 +477,8 @@ struct Member<'a> {
     /// The parameter types without whitespace; `T...` for varargs.
     params: Vec<String>,
     vis: Vis,
+    /// Whether `static` is written, or it is an enum constant.
+    is_static: bool,
 }
 
 impl Member<'_> {
@@ -407,6 +499,8 @@ struct Type<'a> {
     is_interface: bool,
     /// An enum or record, whose constructors are not followed.
     is_special: bool,
+    /// An enum, which has `values()` and `valueOf(String)` without writing them.
+    is_enum: bool,
     top_level: bool,
     outer: Option<usize>,
     /// The top-level type around it, or itself.
@@ -422,6 +516,8 @@ struct Type<'a> {
     /// Lombok sets the visibility of fields.
     sets_fields: bool,
     members: Vec<Member<'a>>,
+    /// The components of a record, each with a public accessor of that name.
+    components: Vec<&'a str>,
 }
 
 /// A variable.
@@ -450,7 +546,9 @@ enum Receiver<'a> {
 struct Use<'a> {
     kind: Kind,
     receiver: Receiver<'a>,
-    args: usize,
+    /// How many arguments it passes; `None` for a method reference, which
+    /// doesn't show that.
+    args: Option<usize>,
     at: usize,
     within: usize,
 }
@@ -579,6 +677,7 @@ impl<'a> JavaFile<'a> {
                     name: text(field("name")?, src)?,
                     params: params(field("parameters")?, src)?,
                     vis: visibility(node, ty.is_interface),
+                    is_static: is_static(node),
                 });
             }
             "field_declaration" | "constant_declaration" => {
@@ -591,17 +690,21 @@ impl<'a> JavaFile<'a> {
                         name: text(name, src)?,
                         params: Vec::new(),
                         vis,
+                        is_static: is_static(node),
                     });
                     bind(name, plain_type(node, d), ty.range.clone(), true)?;
                 }
             }
             "enum_constant" => {
-                bind(
-                    field("name")?,
-                    None,
-                    self.types.get(within?)?.range.clone(),
-                    true,
-                )?;
+                let ty = self.types.get_mut(within?)?;
+                ty.members.push(Member {
+                    kind: Kind::Field,
+                    name: text(field("name")?, src)?,
+                    params: Vec::new(),
+                    vis: Vis::Public,
+                    is_static: true,
+                });
+                bind(field("name")?, None, ty.range.clone(), true)?;
             }
             "local_variable_declaration" => {
                 let mut parent = node.parent()?;
@@ -630,6 +733,10 @@ impl<'a> JavaFile<'a> {
                     }
                 };
                 bind(name, ty, owner.byte_range(), is_field)?;
+                if is_field {
+                    let record = self.types.get_mut(within?)?;
+                    record.components.push(text(name, src)?);
+                }
             }
             "catch_formal_parameter" => {
                 bind(field("name")?, None, node.parent()?.byte_range(), false)?;
@@ -671,12 +778,18 @@ impl<'a> JavaFile<'a> {
                     bind(name, None, 0..usize::MAX, false)?;
                 }
             }
-            "method_invocation" | "field_access" | "object_creation_expression" => {
+            "method_invocation"
+            | "method_reference"
+            | "field_access"
+            | "object_creation_expression" => {
                 if let (Some(within), Some((name, kind, receiver))) = (within, used(node, src)) {
                     if wanted.contains(name) {
-                        let args = field("arguments").map_or(0, |list| {
-                            children(list).iter().filter(|c| c.is_named()).count()
-                        });
+                        let count = || {
+                            field("arguments").map_or(0, |list| {
+                                children(list).iter().filter(|c| c.is_named()).count()
+                            })
+                        };
+                        let args = (node.kind() != "method_reference").then(count);
                         self.uses.entry(name).or_default().push(Use {
                             kind,
                             receiver,
@@ -714,6 +827,30 @@ impl<'a> JavaFile<'a> {
             nearest
         };
         Some((found.ty?, found.at))
+    }
+
+    /// Who can see `ty`, one of its types, and every type around it.
+    fn visibility(&self, ty: &Type) -> Option<Vis> {
+        let (mut vis, mut outer) = (ty.vis, ty.outer);
+        while let Some(t) = outer {
+            let around = self.types.get(t)?;
+            vis = vis.min(around.vis);
+            outer = around.outer;
+        }
+        Some(vis)
+    }
+
+    /// Who can see each member of `ty`, one of its types, that is called
+    /// `name`, member types and an enum's implicit methods included.
+    fn named<'s>(&'s self, ty: &'s Type, name: &'s str) -> impl Iterator<Item = Vis> + 's {
+        let path = format!("{}.{name}", ty.path);
+        let members = ty.members.iter().filter(move |m| m.name == name);
+        let types = self.types.iter().filter(move |t| t.path == path);
+        let implicit = ty.is_enum && ENUM_STATIC_METHODS.contains(&name);
+        members
+            .map(|m| m.vis)
+            .chain(types.map(|t| t.vis))
+            .chain(implicit.then_some(Vis::Public))
     }
 
     /// The path of the innermost type with a name that type `t` is in.
@@ -775,6 +912,7 @@ fn declared<'a>(
             "interface_declaration" | "annotation_type_declaration"
         ),
         is_special: matches!(node.kind(), "enum_declaration" | "record_declaration"),
+        is_enum: node.kind() == "enum_declaration",
         top_level: parent.kind() == "program",
         outer,
         top: around.map_or(types.len(), |o| o.top),
@@ -798,6 +936,7 @@ fn declared<'a>(
         generates_constructors: annotated(LOMBOK_CONSTRUCTORS),
         sets_fields: annotated(&["FieldDefaults", "Value"]),
         members: Vec::new(),
+        components: Vec::new(),
     })
 }
 
@@ -852,6 +991,10 @@ fn visibility(node: Node, in_interface: bool) -> Vis {
         true => Vis::Public,
         false => Vis::Package,
     })
+}
+
+fn is_static(node: Node) -> bool {
+    modifiers(node).iter().any(|m| m.kind() == "static")
 }
 
 fn declarators(node: Node) -> Vec<Node> {
@@ -912,17 +1055,25 @@ fn used<'a>(node: Node, src: &'a str) -> Option<(&'a str, Kind, Receiver<'a>)> {
         let name = simple_type(node.child_by_field_name("type")?, src)?;
         return Some((name, Kind::Constructor, Receiver::New(name)));
     }
-    let (kind, member) = match node.kind() {
-        "method_invocation" => (Kind::Method, node.child_by_field_name("name")?),
-        _ => (Kind::Field, node.child_by_field_name("field")?),
+    let is_reference = node.kind() == "method_reference";
+    let field = |name: &str| node.child_by_field_name(name);
+    let (kind, object, member) = match node.kind() {
+        "method_invocation" => (Kind::Method, field("object"), field("name")?),
+        // Its parts have no field names.
+        "method_reference" => {
+            let parts = children(node);
+            (Kind::Method, parts.first().copied(), *parts.last()?)
+        }
+        _ => (Kind::Field, field("object"), field("field")?),
     };
-    // `K.this`, `K.super.run()`
+    // `K.this`, `K.super.run()`, `K::new`
     if member.kind() != "identifier" || children(node).iter().any(|c| c.kind() == "super") {
         return None;
     }
-    let object = node.child_by_field_name("object")?;
+    let object = object?;
     let receiver = match object.kind() {
         "identifier" => Receiver::Name(text(object, src)?),
+        "type_identifier" if is_reference => Receiver::Name(text(object, src)?),
         "field_access" => {
             let field = object.child_by_field_name("field")?;
             let of = object.child_by_field_name("object")?;
@@ -990,8 +1141,19 @@ fn path(node: Node) -> Option<Node> {
 
 // -------------------------------------------------------------- All files
 
-/// How many uses are out of reach, by file and type.
-type Uses = BTreeMap<(usize, String), usize>;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Form {
+    /// A call, `new K(..)` or a use of a field
+    Call,
+    /// `K::run`
+    Reference,
+    /// `import static p.K.run`
+    Import,
+}
+
+/// How many uses are out of reach, by file, type (the path for an import) and
+/// form.
+type Uses = BTreeMap<(usize, String, Form), usize>;
 
 /// One version of all Java files of the merge.
 struct Version<'a> {
@@ -1126,16 +1288,57 @@ impl<'a> Version<'a> {
             for u in here.uses.get(t.name).into_iter().flatten() {
                 if u.kind == t.kind && self.is_out_of_reach(t, file, u) == Some(true) {
                     if let Some(label) = here.label(u.within) {
-                        *out.entry((file, label.to_string())).or_insert(0) += 1;
+                        let form = match u.args {
+                            Some(_) => Form::Call,
+                            None => Form::Reference,
+                        };
+                        let at = (file, label.to_string(), form);
+                        *out.entry(at).or_insert(0) += 1;
                     }
+                }
+            }
+            for &(name, path, is_static) in &here.imports {
+                if is_static
+                    && name == t.name
+                    && self.import_out_of_reach(t, file, path) == Some(true)
+                {
+                    let at = (file, path.to_string(), Form::Import);
+                    *out.entry(at).or_insert(0) += 1;
                 }
             }
         }
         out
     }
 
+    /// Whether `import static path` in `file` could bring `t`, and now brings
+    /// nothing that `file` may see.
+    fn import_out_of_reach(&self, t: &Target, file: usize, path: &str) -> Option<bool> {
+        let (old, left) = t.imported?;
+        let (here, there) = (self.files.get(file)?, self.files.get(t.file)?);
+        let ty = path.strip_suffix(t.name)?.strip_suffix('.')?;
+        let is_named = |package: Option<&str>, of: &str| {
+            package.and_then(|p| ty.strip_prefix(p)?.strip_prefix('.')) == Some(of)
+        };
+        if file == t.file || !is_named(there.package, &t.path) || !sees(here.root?, there.root?) {
+            return Some(false);
+        }
+        // Another file may declare the type too.
+        let mut declared = 0;
+        for &(f, i) in self.by_name.get(t.path.rsplit('.').next()?)? {
+            let file = self.files.get(f)?;
+            declared += usize::from(is_named(file.package, &file.types.get(i)?.path));
+        }
+        let (could, can) = match here.package == there.package {
+            true => (old >= Vis::Package, left >= Vis::Package),
+            // A subclass may see a protected one.
+            false => (old == Vis::Public, left >= Vis::Protected),
+        };
+        Some(declared == 1 && could && !can)
+    }
+
     fn is_out_of_reach(&self, t: &Target, file: usize, u: &Use) -> Option<bool> {
-        let fits = |params| t.kind == Kind::Field || accepts(params, u.args);
+        let fits =
+            |params| t.kind == Kind::Field || u.args.map_or(true, |args| accepts(params, args));
         if !fits(t.params) {
             return Some(false);
         }

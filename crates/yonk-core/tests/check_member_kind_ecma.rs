@@ -360,10 +360,8 @@ fn a_member_of_another_type_is_not_reported() {
 fn a_receiver_without_a_written_type_is_not_reported() {
     for added in [
         "\nexport const f = (u) => u.size() + new U();\n",
-        "\nconst u = new U();\nlog(u.size());\n",
         "\nconst u = make<U>();\nlog(u.size());\n",
         "\nmake().size();\n",
-        "\nclass V extends U {\n  f() {\n    return this.size();\n  }\n}\n",
     ] {
         assert_silent(&to_getter(added));
     }
@@ -535,7 +533,7 @@ fn an_import_that_may_be_of_another_file_is_silent() {
     ] {
         assert_silent(&[home(METHOD, GETTER), user(&format!("{import}{CALL}"))]);
     }
-    let namespace = "import * as m from './u';\n\nexport const f = (u: m.U) => u.size();\n";
+    let namespace = "import * as m from './other/u';\n\nexport const f = (u: m.U) => u.size();\n";
     assert_silent(&[home(METHOD, GETTER), user(namespace)]);
     // `./u` fits two files.
     let mut files = to_getter(CALL);

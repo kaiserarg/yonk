@@ -13,6 +13,16 @@
 //! in any file: else that side was broken before the merge, or this check
 //! misreads its uses.
 //!
+//! A variant without its enum (`A`) counts when one import in reach binds it: a
+//! `use E::A` or `use E::*` in a block around it, or in its module. As in Rust,
+//! the innermost glob import wins, and one by name wins over the globs next to
+//! it. Only the places where such a name is surely a value or a pattern are
+//! read ([`bare_kind`]).
+//!
+//! A macro's arguments are only tokens in the tree. They are read for the
+//! standard macros that take a pattern (`matches!`) or plain expressions
+//! ([`VALUE_MACROS`]), also for one of the latter inside another.
+//!
 //! # What is left out
 //!
 //! The finding can reject a clean merge, so anything unclear is left out:
@@ -25,11 +35,32 @@
 //!   may be meant as a function (`map(E::A)`). Only `Some`, `Ok` and `Err` are
 //!   known to take a value;
 //! - what fits several kinds: `E::A(..)`, `E::A { x, .. }`, `E::A {}` and
-//!   `E::A { 0: x }`.
+//!   `E::A { 0: x }`;
+//! - a variant without its enum when anything else in the file may bind its name
+//!   (a parameter, a constant, a type, a macro), when a second import at the
+//!   same level may, when its `use` has an attribute like `#[cfg]`, or when it
+//!   is a plain `A` in an expression that only a module's glob import binds. A
+//!   macro called as a statement (`konst!(A);`, but also `assert_eq!(e, A);`)
+//!   may bind the names in its arguments, in the block it stands in. One from
+//!   another file that makes an item called `A` without the name in its
+//!   arguments can't be seen;
+//! - every `matches!`, or `vec!` and so on, when a file in the merge defines or
+//!   imports its own macro of that name. One from outside the merge that comes
+//!   in without its name (`#[macro_use]`, a glob import) can't be seen.
 //!
-//! These breaks are missed: a variant without its enum (`use E::*; A`), one in
-//! a macro's arguments (`matches!(e, E::A)`), and an enum reached through a
-//! type alias, a re-export, a glob import or generics (`E::<u8>::A`).
+//! These breaks are missed: a renamed variant (`use E::A as X`), an enum
+//! reached through a type alias, a re-export, a glob import or generics
+//! (`E::<u8>::A`), and most of what is in a macro's arguments:
+//!
+//! - all of any other macro (`dbg!(E::A)`), and a variant without its enum
+//!   (`vec![A]`, `matches!(e, A)`);
+//! - of a `matches!`, its value and guard, and all of it inside another macro
+//!   (`assert!(matches!(e, E::A))`);
+//! - of the macros with plain expressions, anything in braces (a block, a
+//!   closure's body, a `match`), a list with a `;` (`vec![E::A; n]`), all of a
+//!   macro with an attribute in it, and a variant that is not surely a whole
+//!   value there: a plain one next to most operators (`e == E::A && x`,
+//!   `E::A..E::B`), or one right after a closure's `|x|`.
 //!
 //! # Cost
 //!
@@ -44,6 +75,7 @@ use super::paths_rust::{
 };
 use super::{walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use tree_sitter::Node;
 
 /// Attributes that neither remove an enum nor change its variants.
@@ -66,6 +98,9 @@ const HARMLESS: &[&str] = &[
     "strum",
     "warn",
 ];
+
+/// The standard macros whose arguments are read as plain expressions.
+const VALUE_MACROS: &[&str] = &["assert", "assert_eq", "format", "println", "vec"];
 
 /// What a variant is, or what a use of one is written for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -99,6 +134,17 @@ fn findings(
 ) -> Option<Vec<Finding>> {
     let enums = changed_enums(files, suspects, opaque)?;
     let mut out = Vec::new();
+    if enums.is_empty() {
+        return Some(out);
+    }
+    // The macros we read that are surely the standard ones.
+    let own: BTreeSet<&str> = files
+        .iter()
+        .flat_map(|f| f.src.iter().flat_map(|s| own_macros(s)))
+        .collect();
+    let standard: BTreeSet<&str> = read_macros()
+        .filter(|m| !own.contains(m) && !may_define(opaque, "macro_rules!", m))
+        .collect();
     for side in [MergeSide::Ours, MergeSide::Theirs] {
         let (s, o) = (side.version(), side.other().version());
         // By name, the variants whose kind `side` changed.
@@ -112,7 +158,7 @@ fn findings(
             continue;
         }
         let resolver = Resolver::new(files, &enums);
-        let read = |v: usize, file: usize| old_uses(&resolver, side, &wanted, v, file);
+        let read = |v: usize, file: usize| old_uses(&resolver, side, &wanted, &standard, v, file);
 
         // By variant and file: how many old uses the other side has more than
         // base has there.
@@ -253,6 +299,46 @@ fn written_kinds(src: &str) -> BTreeMap<(&str, &str), BTreeSet<Kind>> {
         }
     }
     out
+}
+
+/// The names of the macros whose arguments are read.
+fn read_macros() -> impl Iterator<Item = &'static str> {
+    VALUE_MACROS.iter().copied().chain(["matches"])
+}
+
+/// The names of [`read_macros`] that `src` defines or imports something under,
+/// which may hide the standard macro.
+fn own_macros(src: &str) -> BTreeSet<&str> {
+    let mut own = BTreeSet::new();
+    if !read_macros().any(|m| src.contains(m)) {
+        return own;
+    }
+    let read = |name: &str| read_macros().any(|m| m == name);
+    let mut before = [None; 2];
+    let mut in_use = false;
+    for token in (Tokens { src, at: 0 }) {
+        match (before, token) {
+            ([_, Some(Token::Word("macro" | "crate" | "as"))], Token::Word(name))
+            | (
+                [Some(Token::Word("macro_rules")), Some(Token::Mark(b'!'))],
+                Token::Word(name),
+            )
+            // The last name of a path in a `use`.
+            | ([_, Some(Token::Word(name))], Token::Mark(b',' | b';' | b'}'))
+                if read(name) && (in_use || matches!(token, Token::Word(_))) =>
+            {
+                own.insert(name);
+            }
+            _ => {}
+        }
+        match token {
+            Token::Word("use") => in_use = true,
+            Token::Mark(b';') => in_use = false,
+            _ => {}
+        }
+        before = [before[1], Some(token)];
+    }
+    own
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -557,16 +643,24 @@ fn attribute<'a>(n: Node, src: &'a str) -> Option<&'a str> {
 fn harmless_attributes(item: Node, src: &str) -> bool {
     let mut next = Some(item);
     while let Some(n) = next {
-        let mut above = n.prev_sibling();
-        while let Some(a) = above.filter(|a| a.is_extra() || a.kind() == "attribute_item") {
-            if a.kind() == "attribute_item"
-                && !attribute(a, src).is_some_and(|path| HARMLESS.contains(&path))
-            {
-                return false;
-            }
-            above = a.prev_sibling();
+        if !own_attributes_harmless(n, src) {
+            return false;
         }
         next = n.parent();
+    }
+    true
+}
+
+/// [`harmless_attributes`] for the attributes of `n` itself.
+fn own_attributes_harmless(n: Node, src: &str) -> bool {
+    let mut above = n.prev_sibling();
+    while let Some(a) = above.filter(|a| a.is_extra() || a.kind() == "attribute_item") {
+        if a.kind() == "attribute_item"
+            && !attribute(a, src).is_some_and(|path| HARMLESS.contains(&path))
+        {
+            return false;
+        }
+        above = a.prev_sibling();
     }
     true
 }
@@ -590,11 +684,13 @@ struct Use<'a> {
 }
 
 /// The uses in version `v` of `file` of the variants `side` changed, in the
-/// form they had before. `None` when the file can't be parsed again.
+/// form they had before; those in a macro only if its name is in `standard`.
+/// `None` when the file can't be parsed again.
 fn old_uses<'a>(
     resolver: &Resolver<'_, '_, 'a, Enum<'a>>,
     side: MergeSide,
     wanted: &BTreeSet<&str>,
+    standard: &BTreeSet<&str>,
     v: usize,
     file: usize,
 ) -> Option<Uses<'a>> {
@@ -606,10 +702,33 @@ fn old_uses<'a>(
     }
     let mut names = Names::new(Target::Enum);
     let mut uses = Vec::new();
+    let mut bare = Bare::default();
     walk(&*f.trees[v].get()?, |node| {
         names.add(node, src);
         uses.extend(read_use(node, src, wanted));
+        bare.add(node, src, wanted);
+        if node.kind() == "macro_invocation" {
+            if standard.contains("matches") {
+                uses.extend(matches_uses(node, src, wanted).into_iter().flatten());
+            }
+            uses.extend(
+                argument_uses(node, src, wanted, standard)
+                    .into_iter()
+                    .flatten(),
+            );
+        }
     });
+    let mut count = |name: &'a str, variant: &'a str, kind: Kind, argument: bool| {
+        let changed = resolver
+            .items
+            .get(name)
+            .and_then(|e| e.changed.get(variant));
+        if changed
+            .is_some_and(|c| c.side == side && c.old == kind && !(argument && c.new == Kind::Tuple))
+        {
+            *out.entry((name, variant)).or_default() += 1;
+        }
+    };
     for u in uses {
         let at = At {
             v,
@@ -618,17 +737,23 @@ fn old_uses<'a>(
             scope: u.scope,
             nested: u.nested,
         };
-        let Some(name) = resolver.resolve(&segments(u.path), &at) else {
+        if let Some(name) = resolver.resolve(&segments(u.path), &at) {
+            count(name, u.variant, u.kind, u.argument);
+        }
+    }
+    for u in &bare.uses {
+        let Some((path, import)) = bare.binding(u) else {
             continue;
         };
-        let changed = resolver
-            .items
-            .get(name)
-            .and_then(|e| e.changed.get(u.variant));
-        if changed.is_some_and(|c| {
-            c.side == side && c.old == u.kind && !(u.argument && c.new == Kind::Tuple)
-        }) {
-            *out.entry((name, u.variant)).or_default() += 1;
+        let at = At {
+            v,
+            file,
+            names: &names,
+            scope: import.scope.clone(),
+            nested: import.block.is_some(),
+        };
+        if let Some(name) = resolver.resolve(path, &at) {
+            count(name, u.variant, u.kind, u.argument);
         }
     }
     Some(out)
@@ -657,11 +782,283 @@ fn read_use<'a>(node: Node, src: &'a str, wanted: &BTreeSet<&str>) -> Option<Use
     })
 }
 
+/// The uses of a variant in `wanted` in the pattern of `node`, a `matches!`.
+/// `None` if it is another macro or its pattern is unclear.
+///
+/// A macro's arguments are only tokens in the tree, so what is no plain
+/// pattern is left out.
+fn matches_uses<'a>(node: Node, src: &'a str, wanted: &BTreeSet<&str>) -> Option<Vec<Use<'a>>> {
+    if !matches!(
+        segments(field_text(node, "macro", src)?).as_slice(),
+        ["matches"] | ["std" | "core", "matches"] | ["", "std" | "core", "matches"]
+    ) {
+        return None;
+    }
+    let args = children(node)
+        .into_iter()
+        .find(|n| n.kind() == "token_tree")?;
+    if !names_any(text(args, src)?, wanted) {
+        return None;
+    }
+    let mut uses = Vec::new();
+    // Not recursive: deep nesting would overflow the stack.
+    let mut todo = vec![matches_pattern(inside(args))?];
+    while let Some(tokens) = todo.pop() {
+        for n in &tokens {
+            match n.kind() {
+                // Another macro, an attribute, generics or a block.
+                "!" | "#" | "$" | "<" | ">" | "<<" | ">>" | "const" => return None,
+                "token_tree" => todo.push(inside(*n)),
+                _ => {}
+            }
+        }
+        for (before, path, after) in enum_paths(&tokens) {
+            if matches!(
+                before.map(Node::kind),
+                None | Some("|" | "," | "&" | "&&" | "@" | ":")
+            ) {
+                uses.extend(pattern_use(node, src, wanted, path, after));
+            }
+        }
+    }
+    Some(uses)
+}
+
+/// The uses of a variant in `wanted` in the arguments of `node`, a macro of
+/// [`VALUE_MACROS`] that is in `standard`. `None` if it is another macro or its
+/// arguments are unclear.
+///
+/// Only tokens that surely stand around a whole value are accepted; anything
+/// else is left out.
+fn argument_uses<'a>(
+    node: Node,
+    src: &'a str,
+    wanted: &BTreeSet<&str>,
+    standard: &BTreeSet<&str>,
+) -> Option<Vec<Use<'a>>> {
+    let readable = |name: &str| VALUE_MACROS.contains(&name) && standard.contains(name);
+    match segments(field_text(node, "macro", src)?).as_slice() {
+        [name] | ["std" | "core" | "alloc", name] | ["", "std" | "core" | "alloc", name]
+            if readable(name) => {}
+        _ => return None,
+    }
+    let args = children(node)
+        .into_iter()
+        .find(|n| n.kind() == "token_tree")?;
+    if !names_any(text(args, src)?, wanted) {
+        return None;
+    }
+    let mut uses = Vec::new();
+    // Each group with whether a plain variant in it may be meant as a function.
+    // Not recursive: deep nesting would overflow the stack.
+    let mut todo = vec![(inside(args), false)];
+    while let Some((tokens, argument)) = todo.pop() {
+        // An attribute may remove what follows it.
+        if tokens.iter().any(|n| matches!(n.kind(), "#" | "$")) {
+            return None;
+        }
+        // `[E::A; n]`
+        if tokens.iter().any(|n| n.kind() == ";") {
+            continue;
+        }
+        for (i, n) in tokens.iter().enumerate() {
+            if n.kind() == "token_tree" {
+                let before = tokens.get(..i).unwrap_or_default();
+                let flag = group_argument(*n, before, argument, src, readable);
+                todo.extend(flag.map(|flag| (inside(*n), flag)));
+            }
+        }
+        for (before, [first, last, variant], after) in enum_paths(&tokens) {
+            let before = before.map(Node::kind);
+            if !matches!(before, None | Some("," | "&" | "&&" | "==" | "!=" | "=")) {
+                continue;
+            }
+            let Some(variant) = text(*variant, src).and_then(|v| segments(v).pop()) else {
+                continue;
+            };
+            if !wanted.contains(variant) {
+                continue;
+            }
+            let (kind, argument) = match after.first().map(|n| (n.kind(), n)) {
+                Some(("token_tree", group)) => match kind_of_group(*group) {
+                    Some(kind) => (kind, false),
+                    None => continue,
+                },
+                // Used as a value here, not passed on as a function.
+                Some(("==" | "!=" | "." | "as", _)) => (Kind::Unit, false),
+                None | Some((",", _)) => {
+                    let compared = matches!(before, Some("==" | "!="));
+                    (Kind::Unit, argument && !compared)
+                }
+                Some(_) => continue,
+            };
+            uses.extend(token_use(node, src, [first, last], variant, kind, argument));
+        }
+    }
+    Some(uses)
+}
+
+/// Whether a plain variant in `group`, which stands after the tokens `before`
+/// in a macro's arguments, may be meant as a function. `outer` says so for the
+/// tokens around it. `None` when `group` must not be read.
+fn group_argument(
+    group: Node,
+    before: &[Node],
+    outer: bool,
+    src: &str,
+    readable: impl Fn(&str) -> bool,
+) -> Option<bool> {
+    let open = group.child(0)?.kind();
+    if open == "{" {
+        return None;
+    }
+    let kind = |n: &Node| n.kind();
+    if let [path @ .., name, bang] = before {
+        if (name.kind(), bang.kind()) == ("identifier", "!") {
+            let name = segments(text(*name, src)?).pop()?;
+            let alone = path.last().map(kind) != Some("::");
+            return (alone && readable(name)).then_some(false);
+        }
+    }
+    let Some((last, path)) = before.split_last() else {
+        return Some(outer);
+    };
+    Some(match last.kind() {
+        "," | "&" | "&&" | "==" | "!=" | "=" => outer,
+        "identifier" if open == "(" && matches!(text(*last, src), Some("Some" | "Ok" | "Err")) => {
+            matches!(path.last().map(kind), Some("." | "::"))
+        }
+        // A call, or an index.
+        _ => true,
+    })
+}
+
+/// A path in a macro's arguments: the token before it, the first and the last
+/// token of its enum and its variant, and the tokens after it.
+type EnumPath<'n, 't> = (Option<&'n Node<'t>>, [&'n Node<'t>; 3], &'n [Node<'t>]);
+
+/// The paths of two or more names directly in `tokens`.
+fn enum_paths<'n, 't>(tokens: &'n [Node<'t>]) -> impl Iterator<Item = EnumPath<'n, 't>> {
+    let mut at = 0;
+    std::iter::from_fn(move || loop {
+        let rest = tokens.get(at..).filter(|rest| !rest.is_empty())?;
+        let len = path_len(rest);
+        let before = at.checked_sub(1).and_then(|i| tokens.get(i));
+        at += len.max(1);
+        let (path, after) = rest.split_at(len);
+        if let ([.., last, _, variant], Some(first)) = (path, path.first()) {
+            return Some((before, [first, last, variant], after));
+        }
+    })
+}
+
+/// The tokens between the delimiters of a `token_tree`.
+fn inside(tree: Node) -> Vec<Node> {
+    let mut tokens = children(tree);
+    tokens.pop();
+    tokens.drain(..tokens.len().min(1));
+    tokens
+}
+
+/// The pattern in the arguments of a `matches!`, without its guard.
+fn matches_pattern(args: Vec<Node>) -> Option<Vec<Node>> {
+    let comma = |n: &Node| n.kind() == ",";
+    let mut pattern: Vec<Node> = args.into_iter().skip_while(|n| !comma(n)).skip(1).collect();
+    if let Some(guard) = pattern.iter().position(|n| n.kind() == "if") {
+        pattern.truncate(guard);
+    } else if pattern.last().is_some_and(comma) {
+        pattern.pop();
+    }
+    // Else the first comma was one of the value's (`f::<A, B>(x)`).
+    (!pattern.iter().any(comma)).then_some(pattern)
+}
+
+/// How many of the first `tokens` are a path: names joined by `::`.
+fn path_len(tokens: &[Node]) -> usize {
+    let is_name = |n: &Node| matches!(n.kind(), "identifier" | "self" | "super" | "crate");
+    if !tokens.first().is_some_and(is_name) {
+        return 0;
+    }
+    let more = tokens.get(1..).unwrap_or_default().chunks_exact(2);
+    let joined = more.take_while(
+        |pair| matches!(pair, [colons, name] if colons.kind() == "::" && is_name(name)),
+    );
+    1 + 2 * joined.count()
+}
+
+/// Read a path in the pattern of the `matches!` at `node`, given the `first`
+/// and `last` token of its enum, its `variant`, and the tokens `after` it.
+fn pattern_use<'a>(
+    node: Node,
+    src: &'a str,
+    wanted: &BTreeSet<&str>,
+    [first, last, variant]: [&Node; 3],
+    after: &[Node],
+) -> Option<Use<'a>> {
+    let variant = segments(text(*variant, src)?).pop()?;
+    if !wanted.contains(variant) {
+        return None;
+    }
+    let (kind, after) = match after.split_first() {
+        Some((group, after)) if group.kind() == "token_tree" => (kind_of_group(*group)?, after),
+        _ => (Kind::Unit, after),
+    };
+    // Else it is the start of a range, or no pattern.
+    if after
+        .first()
+        .is_some_and(|n| !matches!(n.kind(), "|" | ","))
+    {
+        return None;
+    }
+    // A pattern is no function.
+    token_use(node, src, [first, last], variant, kind, false)
+}
+
+/// The use of `variant` in the arguments of the macro at `node`, given the
+/// `first` and `last` token of its enum.
+fn token_use<'a>(
+    node: Node,
+    src: &'a str,
+    [first, last]: [&Node; 2],
+    variant: &'a str,
+    kind: Kind,
+    argument: bool,
+) -> Option<Use<'a>> {
+    let path = match src.get(first.start_byte()..last.end_byte())? {
+        "Self" => self_type(node, src)?,
+        path => path,
+    };
+    let (scope, nested) = scope(node, src)?;
+    Some(Use {
+        path,
+        variant,
+        kind,
+        argument,
+        scope,
+        nested,
+    })
+}
+
+/// The kind of variant that a path with `group` after it is written for.
+fn kind_of_group(group: Node) -> Option<Kind> {
+    let tokens = inside(group);
+    let rest = |n: &Node| n.kind() == "..";
+    match group.child(0)?.kind() {
+        "(" => (!tokens.iter().any(rest)).then_some(Kind::Tuple),
+        "{" => {
+            let fields = || tokens.split(|n| n.kind() == ",").filter_map(<[_]>::first);
+            let named = fields().any(|n| n.kind() != "integer_literal");
+            (named && !fields().any(rest)).then_some(Kind::Struct)
+        }
+        _ => None,
+    }
+}
+
 /// The kind of variant that the path `node` is written for.
 fn kind_of_use(node: Node) -> Option<Kind> {
     let parent = node.parent()?;
     let is = |field: &str| parent.child_by_field_name(field) == Some(node);
-    if node.kind() == "scoped_type_identifier" {
+    if matches!(node.kind(), "scoped_type_identifier" | "type_identifier") {
         let fields = match parent.kind() {
             "struct_expression" if is("name") => children(parent.child_by_field_name("body")?),
             "struct_pattern" if is("type") => children(parent),
@@ -741,6 +1138,280 @@ fn self_type<'a>(node: Node, src: &'a str) -> Option<&'a str> {
     None
 }
 
+// ---------------------------------------------------------------- Bare names
+
+/// What one version of a file says about variants written without their enum.
+#[derive(Default)]
+struct Bare<'a> {
+    imports: Vec<Import<'a>>,
+    /// The wanted names that something other than an import may bind, wherever
+    /// it is in the file.
+    shadowed: BTreeSet<&'a str>,
+    /// The same for a macro called as a statement, with the bytes of its block:
+    /// an item it makes is seen in all of that block, and only there.
+    shadowed_in: Vec<(&'a str, Range<usize>)>,
+    uses: Vec<BareUse<'a>>,
+}
+
+/// One name, or one glob, of a `use`.
+struct Import<'a> {
+    /// The name it binds; `None` for a glob.
+    name: Option<&'a str>,
+    /// The full path, or a glob's without the `*`.
+    path: Vec<&'a str>,
+    /// The inline modules around it.
+    scope: Vec<&'a str>,
+    /// The bytes of the block it is in; `None` for a module's own import.
+    block: Option<Range<usize>>,
+    /// No attribute that may remove it.
+    clear: bool,
+}
+
+/// A variant's name where a value or a pattern of the old form may stand.
+struct BareUse<'a> {
+    variant: &'a str,
+    kind: Kind,
+    /// It may be meant as a function ([`may_be_function`]).
+    argument: bool,
+    /// A plain `A` that is no pattern.
+    expression: bool,
+    at: usize,
+    scope: Vec<&'a str>,
+}
+
+impl Import<'_> {
+    /// How far it reaches: the smaller, the further in.
+    fn reach(&self) -> usize {
+        self.block.as_ref().map_or(usize::MAX, Range::len)
+    }
+
+    fn reaches(&self, u: &BareUse) -> bool {
+        match &self.block {
+            Some(block) => block.contains(&u.at),
+            None => self.scope == u.scope,
+        }
+    }
+}
+
+impl<'a> Bare<'a> {
+    fn add(&mut self, node: Node, src: &'a str, wanted: &BTreeSet<&str>) {
+        match node.kind() {
+            "use_declaration" => {
+                self.add_import(node, src);
+            }
+            "function_item"
+            | "function_signature_item"
+            | "const_item"
+            | "static_item"
+            | "struct_item"
+            | "union_item"
+            | "enum_item"
+            | "type_item"
+            | "trait_item"
+            | "mod_item"
+            | "const_parameter"
+            | "type_parameter" => {
+                let name = name(node, "name", src).filter(|n| wanted.contains(n));
+                self.shadowed.extend(name);
+            }
+            "macro_definition" => self.shadowed.extend(words(node, src, wanted)),
+            "macro_invocation" => {
+                let item = node
+                    .parent()
+                    .filter(|p| p.kind() == "expression_statement")
+                    .unwrap_or(node);
+                if let Some(block) = item.parent().filter(|p| p.kind() == "block") {
+                    let names = words(node, src, wanted);
+                    self.shadowed_in
+                        .extend(names.into_iter().map(|n| (n, block.byte_range())));
+                } else if !matches!(scope(item, src), Some((_, true))) {
+                    self.shadowed.extend(words(node, src, wanted));
+                }
+                // Anywhere else in a function it makes no item that other code
+                // sees: it is part of an expression, a pattern or an `impl`.
+            }
+            "identifier" | "type_identifier" => {
+                let name = text(node, src).map(|t| t.strip_prefix("r#").unwrap_or(t));
+                let Some(name) = name.filter(|n| wanted.contains(n)) else {
+                    return;
+                };
+                if binds(node) {
+                    self.shadowed.insert(name);
+                } else if let Some((kind, expression)) = bare_kind(node) {
+                    let Some((scope, _)) = scope(node, src) else {
+                        return;
+                    };
+                    self.uses.push(BareUse {
+                        variant: name,
+                        kind,
+                        argument: expression && may_be_function(node, src),
+                        expression,
+                        at: node.start_byte(),
+                        scope,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Read a `use_declaration`; `None` for one that no path leads to.
+    fn add_import(&mut self, node: Node, src: &'a str) -> Option<()> {
+        let (scope, nested) = scope(node, src)?;
+        let block = match node.parent()? {
+            _ if !nested => None,
+            block if block.kind() == "block" => Some(block.byte_range()),
+            _ => return None,
+        };
+        let clear = own_attributes_harmless(node, src);
+        // Not recursive: deep nesting would overflow the stack.
+        let mut todo = vec![(node.child_by_field_name("argument")?, Vec::new())];
+        while let Some((node, prefix)) = todo.pop() {
+            let joined = |n: Option<Node>| {
+                let mut path: Vec<&'a str> = prefix.clone();
+                path.extend(n.and_then(|n| text(n, src)).into_iter().flat_map(segments));
+                path
+            };
+            let (name, path) = match node.kind() {
+                "use_list" => {
+                    todo.extend(children(node).into_iter().map(|n| (n, prefix.clone())));
+                    continue;
+                }
+                "scoped_use_list" => {
+                    let path = joined(node.child_by_field_name("path"));
+                    todo.extend(node.child_by_field_name("list").map(|l| (l, path)));
+                    continue;
+                }
+                "use_wildcard" => (None, joined(node.named_child(0))),
+                "identifier" | "scoped_identifier" | "self" | "use_as_clause" => {
+                    let mut path = joined(match node.kind() {
+                        "use_as_clause" => node.child_by_field_name("path"),
+                        _ => Some(node),
+                    });
+                    if path.last() == Some(&"self") {
+                        path.pop(); // `use a::{self}` binds `a`.
+                    }
+                    let alias = name(node, "alias", src).or(path.last().copied());
+                    let Some(alias) = alias else { continue };
+                    (Some(alias), path)
+                }
+                _ => continue,
+            };
+            self.imports.push(Import {
+                name,
+                path,
+                scope: scope.clone(),
+                block: block.clone(),
+                clear,
+            });
+        }
+        Some(())
+    }
+
+    /// The import that surely binds the name of `u`, and its path to the enum.
+    fn binding(&self, u: &BareUse) -> Option<(&[&'a str], &Import<'a>)> {
+        let by_macro =
+            |(name, block): &(&str, Range<usize>)| *name == u.variant && block.contains(&u.at);
+        if self.shadowed.contains(u.variant) || self.shadowed_in.iter().any(by_macro) {
+            return None;
+        }
+        let visible = || self.imports.iter().filter(|i| i.reaches(u));
+        let globs = || visible().filter(|i| i.name.is_none());
+        let innermost = globs().map(Import::reach).min();
+        let mut named = visible().filter(|i| i.name == Some(u.variant));
+        let (path, import) = if let Some(import) = named.next() {
+            let hidden = innermost.is_some_and(|reach| reach < import.reach());
+            if hidden || named.next().is_some() {
+                return None;
+            }
+            let (last, path) = import.path.split_last()?;
+            if *last != u.variant {
+                return None; // `use E::B as A`
+            }
+            (path, import)
+        } else {
+            let mut nearest = globs().filter(|i| Some(i.reach()) == innermost);
+            let import = nearest.next()?;
+            if nearest.next().is_some() || (u.expression && import.block.is_none()) {
+                return None;
+            }
+            (import.path.as_slice(), import)
+        };
+        import.clear.then_some((path, import))
+    }
+}
+
+/// The wanted names in the text of a macro or of a call of one: it may define
+/// any of them.
+fn words<'a>(node: Node, src: &'a str, wanted: &BTreeSet<&str>) -> Vec<&'a str> {
+    let src = text(node, src).unwrap_or_default();
+    (Tokens { src, at: 0 })
+        .filter_map(|t| match t {
+            Token::Word(word) if wanted.contains(word) => Some(word),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether the name `node` is a new binding, or would be one if no import had
+/// it.
+fn binds(node: Node) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        "parameter" | "let_declaration" | "for_expression" => {
+            parent.child_by_field_name("pattern") == Some(node)
+        }
+        "closure_parameters" | "mut_pattern" | "ref_pattern" => true,
+        "captured_pattern" => parent.named_child(0) == Some(node),
+        _ => false,
+    }
+}
+
+/// The kind of variant that the single name `node` is written for, and whether
+/// it is a plain expression. Only places known to hold a value or a pattern:
+/// most names in a tree are something else.
+fn bare_kind(node: Node) -> Option<(Kind, bool)> {
+    let parent = node.parent()?;
+    let is = |field: &str| parent.child_by_field_name(field) == Some(node);
+    let expression = match parent.kind() {
+        "call_expression" | "struct_expression" | "struct_pattern" => {
+            return kind_of_use(node)
+                .filter(|k| *k != Kind::Unit)
+                .map(|k| (k, false));
+        }
+        "tuple_struct_pattern" if is("type") => return Some((kind_of_use(node)?, false)),
+        "match_pattern" if is("condition") => return None,
+        "field_pattern" | "let_condition" if !is("pattern") => return None,
+        "match_pattern"
+        | "or_pattern"
+        | "tuple_pattern"
+        | "slice_pattern"
+        | "reference_pattern"
+        | "tuple_struct_pattern"
+        | "field_pattern"
+        | "let_condition"
+        | "captured_pattern" => false,
+        "let_declaration" | "match_arm" | "field_initializer" | "const_item" | "static_item"
+            if is("value") =>
+        {
+            true
+        }
+        "assignment_expression" if is("right") => true,
+        "block"
+        | "return_expression"
+        | "binary_expression"
+        | "array_expression"
+        | "tuple_expression"
+        | "reference_expression"
+        | "parenthesized_expression"
+        | "arguments" => true,
+        _ => return None,
+    };
+    (node.kind() == "identifier").then_some((Kind::Unit, expression))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -816,6 +1487,46 @@ mod tests {
     }
 
     #[test]
+    fn a_macro_of_its_own_with_a_standard_name_is_seen() {
+        let cases: &[(&str, &[&str])] = &[
+            ("macro_rules! matches { () => {} }", &["matches"]),
+            (
+                "#[macro_export]\nmacro_rules ! r#matches { () => {} }",
+                &["matches"],
+            ),
+            ("pub macro matches($e:expr) {}", &["matches"]),
+            ("#[macro_use]\nextern crate matches;", &["matches"]),
+            ("extern crate other as matches;", &["matches"]),
+            ("use other::matches;", &["matches"]),
+            ("pub(crate) use matches;", &["matches"]),
+            ("use other::{matches, y};", &["matches"]),
+            ("use other::{y, matches};", &["matches"]),
+            ("use other::y as matches;", &["matches"]),
+            ("", &[]),
+            ("fn f() { matches!(e, E::A); }", &[]),
+            ("use a::b; fn f() { let matches = 1; g(matches, 2); }", &[]),
+            ("fn f() { s.matches(\"x\"); }", &[]),
+            ("use a::matches::B;", &[]),
+            ("macro_rules! my_matches { () => {} }", &[]),
+            ("macro_rules! m { () => { matches!(e, E::A) } }", &[]),
+            ("// macro_rules! matches { () => {} }", &[]),
+            ("/* use other::matches; */", &[]),
+            ("use pretty_assertions::assert_eq;", &["assert_eq"]),
+            ("use std::vec::Vec;", &[]),
+            ("fn f() { vec![println!(\"\"), format!(\"\")]; }", &[]),
+            (
+                "macro_rules! vec { () => {} }\nuse a::{format, b};",
+                &["format", "vec"],
+            ),
+            // The `;` ends the first `use`.
+            ("use a::vec; fn f() { g(format, 2); }", &["vec"]),
+        ];
+        for (src, want) in cases {
+            assert_eq!(own_macros(src), want.iter().copied().collect(), "{src}");
+        }
+    }
+
+    #[test]
     fn a_long_chain_of_raw_prefixes_does_not_overflow_the_stack() {
         for prefix in ["r#", "br#", "cr#"] {
             let chain = prefix.repeat(200_000);
@@ -824,6 +1535,21 @@ mod tests {
             assert_eq!(written_kinds(&base)[&("E", "A")], [Kind::Unit].into());
             assert_eq!(suspects(&[&base, &side, &base, &side]), ["E"]);
         }
+    }
+
+    #[test]
+    fn a_deeply_nested_import_does_not_overflow_the_stack() {
+        let (open, close) = ("{".repeat(20_000), "}".repeat(20_000));
+        let src = format!("use a::{open}E::*{close};");
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_rust::LANGUAGE.into())
+            .unwrap();
+        let tree = parser.parse(&src, None).unwrap();
+        let mut bare = Bare::default();
+        walk(&tree, |node| bare.add(node, &src, &BTreeSet::from(["A"])));
+        let paths: Vec<_> = bare.imports.iter().map(|i| i.path.as_slice()).collect();
+        assert_eq!(paths, [["a", "E"]]);
     }
 
     #[test]

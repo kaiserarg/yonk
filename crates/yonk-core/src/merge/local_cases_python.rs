@@ -2,13 +2,19 @@
 //!
 //! Two arms are the same when their patterns match the same values and their
 //! guards are the same text, whatever the layout, the comments, the quotes of a
-//! plain string, needless parentheses, the kind of brackets around a sequence
-//! and a comma after the last item of a class or mapping pattern. Names that a
-//! pattern binds don't count (`case x` is `case _`) unless there is a guard,
-//! which can read them.
+//! plain string, the spelling of a number (`1` and `0x1`), needless parentheses,
+//! the kind of brackets around a sequence and a comma after the last item of a
+//! class or mapping pattern. Names that a pattern binds don't count (`case x` is
+//! `case _`) unless there is a guard, which can read them.
 //!
-//! Not seen: arms that only overlap (`1 | 2` and `1`), and two spellings of one
-//! number (`1` and `0x1`).
+//! An arm with a number has two keys: one with its numbers as written and one
+//! with their values. With the second alone, a `0x1` of base and a `1` that each
+//! side adds would be a repeat in both sides, and explain the `1` that the merge
+//! then has twice.
+//!
+//! Not seen: arms that only overlap (`1 | 2` and `1`), and numbers that are equal
+//! but that a subject or a guard can tell apart (`1` and `1.0`, `0` and `-0`, `1`
+//! and `True`).
 
 use super::local_cases::Rules;
 use crate::parse::named_children;
@@ -38,7 +44,8 @@ fn cases(node: Node, src: &str) -> Option<Vec<String>> {
     Some(
         arms.into_iter()
             .filter(|n| n.kind() == "case_clause")
-            .filter_map(|n| key(n, src))
+            .filter_map(|n| keys(n, src))
+            .flatten()
             .collect(),
     )
 }
@@ -50,11 +57,47 @@ enum Part<'t> {
     Text(&'static str),
 }
 
-/// The pattern and the guard of `case`, as tokens with a space between them.
-/// It uses a stack of its own: a deeply nested pattern can't overflow.
-fn key(case: Node, src: &str) -> Option<String> {
+/// The tokens of an arm with a space between them.
+#[derive(Default)]
+struct Key {
+    /// With each number as written.
+    text: String,
+    /// With each number by its value.
+    value: String,
+    /// Whether there is a number.
+    number: bool,
+}
+
+impl Key {
+    fn push(&mut self, token: &str) {
+        push(&mut self.text, token);
+        push(&mut self.value, token);
+    }
+
+    fn push_number(&mut self, kind: &str, text: &str) {
+        push(&mut self.text, text);
+        push(
+            &mut self.value,
+            number(kind, text).as_deref().unwrap_or(text),
+        );
+        self.number = true;
+    }
+
+    fn into_keys(self) -> Vec<String> {
+        let mut keys = vec![self.text];
+        if self.number {
+            // No token starts with `#`, so an arm never repeats itself.
+            keys.push(format!("#{}", self.value));
+        }
+        keys
+    }
+}
+
+/// The pattern and the guard of `case`: as written and, if there is a number,
+/// by value. It uses a stack of its own: a deeply nested pattern can't overflow.
+fn keys(case: Node, src: &str) -> Option<Vec<String>> {
     let guard = case.child_by_field_name("guard");
-    let mut out = String::new();
+    let mut out = Key::default();
     let mut work = Vec::new();
     work.extend(guard.map(|g| Part::Node(g, "case_clause")));
     work.push(Part::Node(case, ""));
@@ -62,7 +105,7 @@ fn key(case: Node, src: &str) -> Option<String> {
         let (node, parent) = match part {
             Part::Node(node, parent) => (node, parent),
             Part::Text(text) => {
-                push(&mut out, text);
+                out.push(text);
                 continue;
             }
         };
@@ -75,19 +118,20 @@ fn key(case: Node, src: &str) -> Option<String> {
                 while test.kind() == "parenthesized_expression" {
                     test = first_named(test)?;
                 }
-                push(&mut out, "if");
+                out.push("if");
                 work.push(Part::Node(test, kind));
             }
-            "string" => push(&mut out, &string(node, src)?),
+            "string" => out.push(&string(node, src)?),
             "as_pattern" if guard.is_none() => work.push(Part::Node(first_named(node)?, kind)),
             // A name alone binds; in front of `(` it is a class.
             "dotted_name"
                 if guard.is_none() && parent != "class_pattern" && node.child_count() == 1 =>
             {
-                push(&mut out, "_");
+                out.push("_");
             }
-            "identifier" if guard.is_none() && parent == "splat_pattern" => push(&mut out, "_"),
-            _ if node.child_count() == 0 => push(&mut out, src.get(node.byte_range())?),
+            "identifier" if guard.is_none() && parent == "splat_pattern" => out.push("_"),
+            "integer" | "float" => out.push_number(kind, src.get(node.byte_range())?),
+            _ if node.child_count() == 0 => out.push(src.get(node.byte_range())?),
             _ => {
                 let mut cursor = node.walk();
                 let mut children: Vec<_> = node
@@ -101,7 +145,7 @@ fn key(case: Node, src: &str) -> Option<String> {
             }
         }
     }
-    Some(out)
+    Some(out.into_keys())
 }
 
 fn push(out: &mut String, token: &str) {
@@ -165,6 +209,45 @@ fn string(node: Node, src: &str) -> Option<String> {
     Some(format!("{content:?}"))
 }
 
+/// A number of node kind `kind`, spelled so that equal values of one type are
+/// equal text. `None` if the value is not certain.
+fn number(kind: &str, text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    // First, as `e` is a hex digit.
+    for (prefix, radix) in [("0x", 16), ("0o", 8), ("0b", 2)] {
+        if let Some(digits) = lower.strip_prefix(prefix) {
+            let value = u128::from_str_radix(&digits.replace('_', ""), radix).ok()?;
+            return Some(value.to_string());
+        }
+    }
+    let (digits, imaginary) = match lower.strip_suffix('j') {
+        Some(digits) => (digits, true),
+        None => (lower.as_str(), false),
+    };
+    // An underscore stands between two digits.
+    let mut parts = digits.split('_').peekable();
+    while let Some(part) = parts.next() {
+        if let Some(next) = parts.peek() {
+            if !part.ends_with(|c: char| c.is_ascii_digit())
+                || !next.starts_with(|c: char| c.is_ascii_digit())
+            {
+                return None;
+            }
+        }
+    }
+    let digits = digits.replace('_', "");
+    if kind == "integer" && !imaginary {
+        // `007` is not Python 3, but `00` is.
+        if digits.starts_with('0') && digits.contains(|c| c != '0') {
+            return None;
+        }
+        return Some(digits.parse::<u128>().ok()?.to_string());
+    }
+    let value = digits.parse::<f64>().ok().filter(|v| v.is_finite())?;
+    // With a `.` or an `e`, so never equal to an integer.
+    Some(format!("{value:?}{}", if imaginary { "j" } else { "" }))
+}
+
 fn first_named(node: Node) -> Option<Node> {
     named_children(node).into_iter().find(|n| !is_trivia(*n))
 }
@@ -215,6 +298,43 @@ mod tests {
             ("True", "False", false),
             ("A.B", "A . B", true),
             ("A.B", "A.C", false),
+            // Numbers by value.
+            ("1", "0x1", true),
+            ("10", "0XA", true),
+            ("255", "0xf_f", true),
+            ("8", "0o10", true),
+            ("2", "0b10", true),
+            ("1000", "1_000", true),
+            ("0", "00", true),
+            ("-1", "-0x1", true),
+            ("1.0", "1.00", true),
+            ("1.", "1e0", true),
+            (".5", "0.5", true),
+            ("1e3", "1E+3", true),
+            ("2j", "2J", true),
+            ("1j", "1.0j", true),
+            ("1 + 2j", "0x1 + 2J", true),
+            ("[1, 2]", "(0x1, 2)", true),
+            ("P(x=1)", "P(x=0x1)", true),
+            ("{1: a}", "{0x1: b}", true),
+            ("x if x > 1", "x if x > 0x1", true),
+            ("1 | 2", "0x1 | 2", true),
+            ("1", "0x2", false),
+            ("10", "0x10", false),
+            ("1", "1.0", false),
+            ("1", "1j", false),
+            ("1", "-0x1", false),
+            ("0", "-0", false),
+            ("1", "True", false),
+            ("1", "'0x1'", false),
+            ("7", "007", false),
+            ("1", "1L", false),
+            ("1e999", "2e999", false),
+            (
+                "340282366920938463463374607431768211456",
+                "0x100000000000000000000000000000000",
+                false,
+            ),
             // Sequences and parentheses.
             ("1", "(1)", true),
             ("1", "((1))", true),
@@ -292,6 +412,33 @@ mod tests {
         for (one, two, want) in cases {
             assert_eq!(same(one, two), want, "{one} and {two}");
             assert_eq!(same(two, one), want, "{two} and {one}");
+        }
+    }
+
+    /// Another spelling in an input doesn't explain a new repeat.
+    #[test]
+    fn numbers_are_compared_as_written_too() {
+        let cases: [([&[&str]; 4], bool); 3] = [
+            (
+                [&["0x1"], &["1", "0x1"], &["0x1", "1"], &["1", "0x1", "1"]],
+                true,
+            ),
+            (
+                [&["2"], &["1", "2"], &["2", "0x1"], &["1", "2", "0x1"]],
+                true,
+            ),
+            ([&["1", "0x1"]; 4], false),
+        ];
+        for (arms, want) in cases {
+            let [b, o, t, m] = arms.map(|arms| {
+                let arms: String = arms
+                    .iter()
+                    .map(|a| format!("    case {a}: f()\n"))
+                    .collect();
+                format!("match v:\n{arms}")
+            });
+            assert_eq!(doubled(PY, [&b, &o, &t], &m), want, "{m}");
+            assert_eq!(doubled(PY, [&b, &t, &o], &m), want, "{m} swapped");
         }
     }
 

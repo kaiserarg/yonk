@@ -283,6 +283,62 @@ fn guards_that_only_look_alike_merge_clean() {
     }
 }
 
+const PARAMETER: &str =
+    "class A {\n  int f(Color x) {\n    switch (x) {\n$\n      DEFAULT\n    }\n  }\n}\n";
+
+/// A `switch` over constants in `shell`, with `first` before its arms and
+/// `last` after.
+fn constants(form: Form, shell: &str, first: &str, last: &str) -> String {
+    let text = form.fill(shell, first, last);
+    ["b", "c", "d", "e"].iter().fold(text, |text, label| {
+        text.replace(&format!("\"{label}\""), &label.to_uppercase())
+    })
+}
+
+#[test]
+fn an_enum_constant_with_and_without_its_type_conflicts() {
+    for form in FORMS {
+        let one = form.arm("RED", 10);
+        for value in [10, 90] {
+            let two = form.arm("Color.RED", value);
+            assert_conflict(
+                &format!("{value}, {form:?}"),
+                [
+                    &constants(form, PARAMETER, "", ""),
+                    &constants(form, PARAMETER, &one, ""),
+                    &constants(form, PARAMETER, "", &two),
+                ],
+                &[&one, &two],
+            );
+        }
+    }
+}
+
+#[test]
+fn constants_that_may_differ_merge_clean() {
+    let number = PARAMETER.replace("Color x", "int x");
+    let field = PARAMETER.replace("  int f(Color x)", "  Color x;\n\n  int f()");
+    for form in FORMS {
+        for (name, shell, label) in [
+            ("another constant", PARAMETER, "Color.BLUE"),
+            ("another type", PARAMETER, "Shade.RED"),
+            ("a number", number.as_str(), "Color.RED"),
+            ("a field", field.as_str(), "Color.RED"),
+        ] {
+            let (one, two) = (form.arm("RED", 10), form.arm(label, 90));
+            assert_clean(
+                &format!("{name}, {form:?}"),
+                [
+                    &constants(form, shell, "", ""),
+                    &constants(form, shell, &one, ""),
+                    &constants(form, shell, "", &two),
+                ],
+                &constants(form, shell, &one, &two),
+            );
+        }
+    }
+}
+
 #[test]
 fn different_guards_merge_clean() {
     for form in FORMS {

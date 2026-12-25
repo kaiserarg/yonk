@@ -2,7 +2,12 @@
 //! function the other side makes `async` (bead yonk-z9wn5.19): the merge then
 //! uses a promise as if it were the result. The call is in the file that
 //! declares the function or in one that imports it by name. The same goes for
-//! a call `s.load()` of a class method that became `async` (yonk-1lp83.57).
+//! a call `s.load()` of a class method that became `async` (yonk-1lp83.57),
+//! for `a.run() + 1` after `import * as a from './a'` (yonk-1lp83.112), for
+//! `run() + 1` after `import { run } from './a'` (yonk-1lp83.159), and for
+//! `this.run() + 1` and `k.run() + 1` after `const k = new K()`
+//! (yonk-1lp83.160), and for `new K().run() + 1`, and `run() + 1` after
+//! `import run from './a'` (yonk-1lp83.295).
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
@@ -21,12 +26,27 @@
 //!   unknown are not on it. The one call on it is
 //!   `r.searchParams.set('key', h)`, or `append`, on a `const r = new URL(..)`:
 //!   it turns `h` into a string, so nothing can await it later
-//!   ([`is_url_param`]).
+//!   ([`is_url_param`]). Or the call of an imported function or of a method is
+//!   itself an operand that must be plain, as in `run() + 1`, `s.run() > 1` or
+//!   `run() === 1` ([`Target::is_broken_operand`]).
 //! - The function's name has no other meaning in the calling file, and that
 //!   file mocks no module.
 //! - An import names the declaring file by a relative path, or as
 //!   `<pkg>/dist/<rest>` when that file is `packages/<pkg>/src/<rest>`
 //!   ([`is_built_from`]), and no other file of the merge fits it.
+//!
+//! A default import, `import go from './a'` or `import { default as go }`,
+//! counts like one by name if the default export is the function itself in all
+//! four versions: the file's only `export default`, written as
+//! `export default function run() {..}` ([`is_default`]).
+//!
+//! Through a namespace import the same uses count: a condition, an operand
+//! (`a.run() + 1`), or a variable that is only used as a plain value
+//! (`const h = a.run()`, by the same [`needs_value`]). Every mention of the
+//! namespace's name in the file is its import, the object of a member access
+//! that is only read (`a.run`), or the module of a type (`a.T`). So a
+//! shadowed, reassigned or handed on `a`, or an `a[k]`, silences the file
+//! ([`Target::namespace_calls`]).
 //!
 //! For a method, also:
 //!
@@ -35,8 +55,18 @@
 //!   `abstract` or a decorator. It is known to have returned a plain value,
 //!   whatever the use.
 //! - The receiver is a parameter or a `const` or `let` variable annotated with
-//!   exactly the class, and nothing in its scope may rebind its name
-//!   ([`is_read`]) or replace the method.
+//!   exactly the class, or a `const` without a type whose value is exactly
+//!   `new K(..)`. Nothing in its scope may rebind its name ([`is_read`]) or
+//!   replace the method.
+//! - Or the receiver is `this` where it is certainly an instance of the class
+//!   ([`is_instance`]): in a method, accessor or field that isn't static, also
+//!   inside arrow functions. Nothing in the file may assign to a member of the
+//!   method's name.
+//! - Or the receiver is `new K(..)` itself. Nothing in the calling file may
+//!   assign to a member of the method's name.
+//! - `new K(..)` and `this` count only if the class has no base class in any
+//!   version, and no derived class in the merge, whatever its base, has a
+//!   member of the method's name ([`overridden`]).
 //! - The class's name means the class everywhere in the calling file
 //!   ([`is_class_use`]).
 //!
@@ -44,11 +74,24 @@
 //! a fix to one belongs in the other too.
 //!
 //! Limits: a member of a result used without a variable (`f().x`), a call
-//! inside `&&` or `||`, methods on `this` or on a receiver without a written
-//! type (so all plain JavaScript receivers), methods whose old return type
-//! isn't known to be plain, fields that hold a function, default and namespace
-//! imports, `require`, barrel files, other package imports and path aliases
-//! are not reported. Files the merge did not change are not seen.
+//! inside `&&` or `||`, methods whose old return type isn't known to be plain,
+//! methods on a receiver without a written type that is no such `const`, `this`
+//! or `new K(..)` (`let k = new K()`, `const self = this`, `this` in an object
+//! literal), those on `this` and `new K()` in a class with a base or with an
+//! override as above, fields that hold a function, `require`, barrel files,
+//! other package imports and path aliases are not reported. Nor is a default
+//! export in any other form (`export default run;`,
+//! `export { run as default }`, an arrow function, a wrapped value, a function
+//! without a name or with overloads, a class and its methods), or a call
+//! `a.default()`. Nor is a
+//! direct operand (`f() + 1`) of a function that is declared in the same file.
+//! Through a namespace, `a.run().x`, `${a.run()}` and `a['run']()` are missed.
+//! When a side only moves the import of an old call from another module to the
+//! declaring file, `const h = run()` and `if (run())` are reported, but
+//! `run() + 1` and every use through a namespace are not: the old module may be a
+//! barrel file that gave the same function. For a default import that goes for
+//! an old call of anything imported by name. Files the merge did not change are
+//! not seen, so neither is a subclass in one of them.
 //!
 //! The kind is [`FindingKind::ArityMismatch`], the one for a call that no
 //! longer fits its function: the merge acts on a `BrokenReference` as if the
@@ -56,7 +99,13 @@
 //!
 //! Cost: changed methods are found from the entities alone. Only when a side
 //! did make one async, and the other side changed a file that names the class
-//! and the method, is a syntax tree read for them, one at a time.
+//! and the method, is a syntax tree read for them, one at a time. The same goes
+//! for the search for overrides, which reads only files that have an `extends`
+//! and name the method. Files are searched for a namespace import only once a
+//! function was made async, and only if the calling side changed them and their
+//! merged text has a `* as`. The default export is looked up only then too, and
+//! only if it is such a function are files read that have an `import` but not the
+//! function's name: a default import may call it anything.
 
 use super::keys_ecma::resolves_to;
 use super::{
@@ -131,14 +180,26 @@ fn check_home(
             home,
             name,
             member: None,
+            own: false,
             known: returns == Returns::Value,
+            exported: exports(&*d.tree(MERGED)?, d.src[MERGED], name),
+            default: (0..4).all(|v| {
+                d.src[v].contains("default")
+                    && d.tree(v).is_some_and(|t| is_default(&t, d.src[v], name))
+            }),
         };
-        let exported = exports(&*d.tree(MERGED)?, d.src[MERGED], name);
         for (i, f) in files.iter().enumerate() {
-            if i != home && !exported {
+            if i != home && !target.exported && !target.default {
                 continue;
             }
-            if let Some(count) = target.added(i, x, y) {
+            // Either may be unknown without casting doubt on the other.
+            let by_name = target.added(i, x, y);
+            let by_namespace = target
+                .exported
+                .then(|| target.added_by_namespace(i, x, y))
+                .flatten();
+            if by_name.is_some() || by_namespace.is_some() {
+                let count = by_name.unwrap_or(0) + by_namespace.unwrap_or(0);
                 out.push(finding(f.path, name, side, count));
             }
         }
@@ -174,9 +235,12 @@ fn check_methods(
                     && mentions(text, class)
             })
         };
-        if users.is_empty() || augmented() || !returned_value(d, class, member, x, y) {
+        if users.is_empty() || augmented() {
             continue;
         }
+        let Some(no_base) = returned_value(d, class, member, x, y) else {
+            continue;
+        };
         let exported = users.iter().any(|&i| i != home)
             && d.tree(MERGED)
                 .is_some_and(|t| exports(&t, d.src[MERGED], class));
@@ -185,7 +249,10 @@ fn check_methods(
             home,
             name: class,
             member: Some(member),
+            own: no_base && !overridden(files, member),
             known: true,
+            exported: false,
+            default: false,
         };
         for i in users {
             if i != home && !exported {
@@ -307,8 +374,9 @@ fn method_async(text: &str) -> Option<bool> {
 }
 
 /// Whether the trees of `d` confirm that `class.member` was made async, and
-/// that it returned a plain value before.
-fn returned_value(d: &FileAnalysis, class: &str, member: &str, x: usize, y: usize) -> bool {
+/// that it returned a plain value before; `None` if not. Otherwise whether the
+/// class has no base class in any version.
+fn returned_value(d: &FileAnalysis, class: &str, member: &str, x: usize, y: usize) -> Option<bool> {
     let version = |v: usize| {
         let tree = d.tree(v)?;
         let src = d.src[v];
@@ -317,20 +385,94 @@ fn returned_value(d: &FileAnalysis, class: &str, member: &str, x: usize, y: usiz
         let mut f = function(method, method, src)?;
         f.generic |= node.child_by_field_name("type_parameters").is_some();
         let plain = v == y && f.returns.is_none() && plain_body(method, src);
-        (f.is_async == (v == x || v == MERGED)).then_some((f, plain))
+        (f.is_async == (v == x || v == MERGED)).then_some((f, plain, !has_base(node)))
     };
-    let judge = || {
-        version(BASE)?;
-        version(MERGED)?;
-        let (was, plain) = version(y)?;
-        let (made, _) = version(x)?;
-        Some(match returns(&was, &made) {
-            Returns::Promise => false,
-            Returns::Value => true,
-            Returns::Unknown => plain,
+    let (_, _, base_alone) = version(BASE)?;
+    let (_, _, merged_alone) = version(MERGED)?;
+    let (was, plain, was_alone) = version(y)?;
+    let (made, _, made_alone) = version(x)?;
+    let is_value = match returns(&was, &made) {
+        Returns::Promise => false,
+        Returns::Value => true,
+        Returns::Unknown => plain,
+    };
+    is_value.then_some(base_alone && merged_alone && was_alone && made_alone)
+}
+
+/// Whether `class` extends something. JavaScript's grammar has the base class
+/// itself in the heritage, TypeScript's an `extends_clause`.
+fn has_base(class: Node) -> bool {
+    let mut c = class.walk();
+    let found = class
+        .named_children(&mut c)
+        .filter(|n| n.kind() == "class_heritage")
+        .any(|heritage| {
+            let mut c = heritage.walk();
+            let found = heritage
+                .named_children(&mut c)
+                .any(|n| !matches!(n.kind(), "implements_clause" | "comment"));
+            found
+        });
+    found
+}
+
+/// Whether a derived class in the merge may have its own `member`. What it
+/// extends isn't followed: it may do so through another class or an alias.
+fn overridden(files: &[FileAnalysis], member: &str) -> bool {
+    files.iter().any(|f| {
+        let src = f.src[MERGED];
+        if !uses_ts(f.lang) || !src.contains("extends") || !mentions(src, member) {
+            return false;
+        }
+        let tree = f.tree_ok(MERGED).then(|| f.tree(MERGED)).flatten();
+        let Some(tree) = tree else {
+            return true;
+        };
+        !all_nodes(tree.root_node(), |node| {
+            !((is_class(node) || node.kind() == "class")
+                && has_base(node)
+                && declares_member(node, src, member))
         })
+    })
+}
+
+/// Whether `class` has a member `name` of any kind, or sets one on `this`:
+/// `constructor(public name)` and `this.name = ..` do.
+fn declares_member(class: Node, src: &str, name: &str) -> bool {
+    let Some(body) = class.child_by_field_name("body") else {
+        return true;
     };
-    judge() == Some(true)
+    !all_nodes(body, |node| match node.kind() {
+        "required_parameter" | "optional_parameter" => {
+            node_field(node, "pattern", src) != Some(name)
+                || !["accessibility_modifier", "override_modifier", "readonly"]
+                    .iter()
+                    .any(|m| has_child(node, m))
+        }
+        "member_expression" => {
+            node_field(node, "property", src) != Some(name) || !is_written(node, src)
+        }
+        _ => {
+            !(node.parent().is_some_and(|p| p.id() == body.id())
+                && is_member_named(node, src, name))
+        }
+    })
+}
+
+/// Whether the class member `member` is called `name`, also as `'name'` or
+/// `['name']`.
+fn is_member_named(member: Node, src: &str, name: &str) -> bool {
+    let named = member
+        .child_by_field_name("name")
+        .or_else(|| member.child_by_field_name("property"))
+        .and_then(|n| match n.kind() {
+            "computed_property_name" => n.named_child(0),
+            _ => Some(n),
+        });
+    named.is_some_and(|n| match n.kind() {
+        "string" => plain_string(n, src) == Some(name),
+        _ => src.get(n.byte_range()) == Some(name),
+    })
 }
 
 /// The class declaration `name` at the top level of a file. `None` unless there
@@ -371,18 +513,7 @@ fn only_method<'t>(class: Node<'t>, src: &str, name: &str) -> Option<Node<'t>> {
             _ => {}
         }
         let decorated = std::mem::take(&mut decorated);
-        let named = member
-            .child_by_field_name("name")
-            .or_else(|| member.child_by_field_name("property"))
-            .and_then(|n| match n.kind() {
-                "computed_property_name" => n.named_child(0),
-                _ => Some(n),
-            });
-        let is_named = named.is_some_and(|n| match n.kind() {
-            "string" => plain_string(n, src) == Some(name),
-            _ => src.get(n.byte_range()) == Some(name),
-        });
-        if is_named && found.replace((member, decorated)).is_some() {
+        if is_member_named(member, src, name) && found.replace((member, decorated)).is_some() {
             return None;
         }
     }
@@ -645,55 +776,266 @@ struct Target<'f, 'a> {
     home: usize,
     name: &'f str,
     member: Option<&'f str>,
+    /// Calls of the method on `this` and on a `new K()` count: the class has no
+    /// base class, and nothing in the merge may override the method.
+    own: bool,
     /// The function is known to have returned a plain value.
     known: bool,
+    /// The declaring file exports the function by its name. Not set for a
+    /// method.
+    exported: bool,
+    /// The function itself is the declaring file's default export in every
+    /// version ([`is_default`]). Not set for a method.
+    default: bool,
 }
 
 impl Target<'_, '_> {
+    /// Whether `src` may call the function. A default import may give it any
+    /// name.
+    fn may_call(&self, src: &str) -> bool {
+        mentions(src, self.name) || (self.default && mentions(src, "import"))
+    }
+
+    /// The imports that may be of the function, from any module: those of its
+    /// name and, if it is the default export, all default imports.
+    fn imports_of<'s>(&self, tree: &Tree, src: &'s str) -> Vec<(usize, &'s str, &'s str)> {
+        let mut out = imports(tree, src, self.name);
+        if self.default {
+            out.extend(default_imports(tree, src));
+        }
+        out
+    }
+
+    /// Whether the member `property` of a module may be the function.
+    fn is_export_name(&self, property: Option<&str>) -> bool {
+        property == Some(self.name) || (self.default && property == Some("default"))
+    }
+
     /// How many broken calls version `y` added to file `i` that version `x`,
     /// with the async function, does not have. `None` if none or unknown.
     fn added(&self, i: usize, x: usize, y: usize) -> Option<usize> {
-        let merged = self.calls_in(i, MERGED).filter(|c| c.broken > 0)?;
-        let count = merged.more_than(&self.calls_in(i, x)?)?;
-        self.calls_in(i, y)?.more_than(&self.calls_in(i, BASE)?)?;
+        let f = self.files.get(i)?;
+        if f.src[y] == f.src[BASE] || f.src[MERGED] == f.src[x] {
+            return None; // Nothing was added, so no tree is needed.
+        }
+        let merged = self.calls_in(i, MERGED).filter(|c| c[0].broken > 0)?;
+        let more = |new: [Calls; 2], old: [Calls; 2]| {
+            [new[0].more_than(&old[0]), new[1].more_than(&old[1])]
+        };
+        let counts = more(merged, self.calls_in(i, x)?);
+        if counts == [None, None] {
+            return None;
+        }
+        // Each way of counting has to hold for both comparisons by itself.
+        let added = more(self.calls_in(i, y)?, self.calls_in(i, BASE)?);
+        let both = |k: usize| counts[k].filter(|_| added[k].is_some());
+        both(0).max(both(1))
+    }
+
+    /// Like [`Self::added`], for the calls through a namespace import.
+    fn added_by_namespace(&self, i: usize, x: usize, y: usize) -> Option<usize> {
+        let f = self.files.get(i)?;
+        if i == self.home
+            || f.src[y] == f.src[BASE]
+            || f.src[MERGED] == f.src[x]
+            || !may_import_namespace(f.src[MERGED])
+        {
+            return None;
+        }
+        let calls = |v| self.namespace_calls(i, v);
+        let merged = calls(MERGED).filter(|c| c.broken > 0)?;
+        let count = merged.more_than(&calls(x)?)?;
+        calls(y)?.more_than(&calls(BASE)?)?;
         Some(count)
     }
 
-    fn calls_in(&self, i: usize, v: usize) -> Option<Calls> {
-        match self.member {
-            Some(member) => self.method_calls(i, v, member),
-            None => self.broken_calls(i, v).map(|broken| Calls {
-                broken,
-                any: broken,
+    /// The calls `a.name()` in version `v` of file `i`, with `a` a namespace
+    /// import of the declaring file; `None` if the file can't be judged.
+    fn namespace_calls(&self, i: usize, v: usize) -> Option<Calls> {
+        let f = self.files.get(i)?;
+        let src = f.src[v];
+        if !uses_ts(f.lang) || !self.may_call(src) {
+            return Some(Calls { broken: 0, any: 0 });
+        }
+        if !f.tree_ok(v) {
+            return None;
+        }
+        let tree = &*f.tree(v)?;
+        let mut spaces = namespaces(tree, src);
+        spaces.retain(|(_, _, source)| self.is_home(f.path, source));
+        if !spaces.is_empty() && has_mock(src) {
+            return None;
+        }
+        // Rewriting a broken `run()` as `a.run()` doesn't make the call new, so
+        // `any` counts every call that may be of the function.
+        let named = self.imports_of(tree, src);
+        let is_named = |callee: Node| match callee.kind() {
+            "identifier" => src.get(callee.byte_range()).is_some_and(|text| {
+                text == self.name || named.iter().any(|(_, local, _)| *local == text)
             }),
+            "member_expression" => self.is_export_name(node_field(callee, "property", src)),
+            _ => false,
+        };
+        let is_space = |node: Node| spaces.iter().any(|(_, a, _)| is_mention(node, src, a));
+        let (mut broken, mut any) = (0, 0);
+        let known = all_nodes(tree.root_node(), |node| {
+            if is_space(node) {
+                return spaces.iter().any(|(id, _, _)| *id == node.id())
+                    || is_namespace_use(node, src);
+            }
+            if node.kind() != "call_expression" {
+                return true;
+            }
+            let Some(callee) = node.child_by_field_name("function") else {
+                return true;
+            };
+            if !is_named(unwrapped(callee)) {
+                return true;
+            }
+            let used = self.is_broken_operand(node, src) || self.is_broken(node, src);
+            any += usize::from(used);
+            // Not `a.default()`, which only counts as an old call.
+            let through_space = callee.kind() == "member_expression"
+                && node_field(callee, "property", src) == Some(self.name)
+                && !is_optional(callee)
+                && callee.child_by_field_name("object").is_some_and(is_space)
+                && node
+                    .child_by_field_name("arguments")
+                    .is_some_and(|a| a.kind() == "arguments");
+            broken += usize::from(used && through_space);
+            true
+        });
+        known.then_some(Calls { broken, any })
+    }
+
+    /// Whether the result of `call` is itself a condition or an operand that
+    /// has to be a plain value. For methods, and for functions imported by name
+    /// or through a namespace; [`Self::is_broken`] has the uses that count for
+    /// every call.
+    fn is_broken_operand(&self, call: Node, src: &str) -> bool {
+        if is_optional(call) {
+            return false;
+        }
+        if is_condition(call, src) {
+            return self.known;
+        }
+        let (value, parent) = outermost(call, false);
+        let needs = parent
+            .filter(|p| p.kind() == "binary_expression")
+            .and_then(|p| operand_needs(p, value, src));
+        match needs {
+            Some(Needs::Always) => true,
+            Some(Needs::IfValue) => self.known,
+            None => false,
+        }
+    }
+
+    /// The calls in version `v` of file `i`, counted in two ways; new ones by
+    /// either way are a break. Only [`Self::broken_calls`] tells them apart.
+    fn calls_in(&self, i: usize, v: usize) -> Option<[Calls; 2]> {
+        match self.member {
+            Some(member) => self.method_calls(i, v, member).map(|calls| [calls; 2]),
+            None => self.broken_calls(i, v),
         }
     }
 
     /// Calls in version `v` of file `i` whose result is used as a plain value
     /// and never as a promise; `None` if the file can't be judged.
-    fn broken_calls(&self, i: usize, v: usize) -> Option<usize> {
+    ///
+    /// The first count has every such use, and its `any` has the calls of
+    /// imports from every module: an old import may be of a barrel file. The
+    /// second has only the uses of [`Self::is_broken`], and its `any` only the
+    /// imports of the declaring file. So `const h = run()` is new when its
+    /// import moves here from another module.
+    fn broken_calls(&self, i: usize, v: usize) -> Option<[Calls; 2]> {
         let f = self.files.get(i)?;
         let src = f.src[v];
-        if !uses_ts(f.lang) || !mentions(src, self.name) {
-            return Some(0);
+        if !uses_ts(f.lang) || !self.may_call(src) {
+            return Some([Calls { broken: 0, any: 0 }; 2]);
         }
         if !f.tree_ok(v) {
             return None;
         }
         let tree = &*f.tree(v)?;
         if i == self.home {
-            return self.calls(tree, src, self.name, true);
+            let broken = self.calls(tree, src, self.name, true)?;
+            return Some(broken.map(|n| Calls { broken: n, any: n }));
         }
-        let mut count = 0;
-        for (_, local, source) in imports(tree, src, self.name) {
+        let mut of_home = Vec::new();
+        if self.exported {
+            of_home.extend(imports(tree, src, self.name));
+        }
+        if self.default {
+            of_home.extend(default_imports(tree, src));
+        }
+        let mut broken = [0, 0];
+        for (_, local, source) in &of_home {
             if self.is_home(f.path, source) {
                 if has_mock(src) {
                     return None;
                 }
-                count += self.calls(tree, src, local, false)?;
+                let [all, kept] = self.calls(tree, src, local, false)?;
+                broken = [broken[0] + all, broken[1] + kept];
             }
         }
-        Some(count)
+        let any = self.imported_calls(f.path, tree, src);
+        Some([0, 1].map(|k| Calls {
+            broken: broken[k],
+            any: any[k],
+        }))
+    }
+
+    /// Broken calls of anything that may be an import of the function, by name
+    /// ([`Self::imports_of`]) or through a namespace: those from any module, and
+    /// those from the declaring file. Other calls `x.name()` are not counted,
+    /// since calling the function in their place is a new break.
+    fn imported_calls(&self, path: Option<&str>, tree: &Tree, src: &str) -> [usize; 2] {
+        let named = self.imports_of(tree, src);
+        let spaces = namespaces(tree, src);
+        // A barrel file can give a default export any name.
+        let renamed = if self.default {
+            imports_where(tree, src, |_| true)
+        } else {
+            Vec::new()
+        };
+        let mut counts = [0, 0];
+        if named.is_empty() && spaces.is_empty() && renamed.is_empty() {
+            return counts;
+        }
+        // Whether `node` is one of `locals`, and one from the declaring file.
+        let is_one_of = |node: Node, locals: &[(usize, &str, &str)]| {
+            let text = src
+                .get(node.byte_range())
+                .filter(|_| node.kind() == "identifier")?;
+            let mut same = locals.iter().filter(|(_, l, _)| *l == text).peekable();
+            same.peek()?;
+            Some(same.any(|(_, _, source)| self.is_home(path, source)))
+        };
+        let imported = |callee: Node| match callee.kind() {
+            "member_expression" => {
+                if !self.is_export_name(node_field(callee, "property", src)) {
+                    return None;
+                }
+                is_one_of(callee.child_by_field_name("object")?, &spaces)
+            }
+            _ => is_one_of(callee, &named).or_else(|| is_one_of(callee, &renamed).map(|_| false)),
+        };
+        all_nodes(tree.root_node(), |node| {
+            if node.kind() != "call_expression" {
+                return true;
+            }
+            let from_home = node
+                .child_by_field_name("function")
+                .and_then(|callee| imported(unwrapped(callee)));
+            if let Some(from_home) = from_home {
+                if self.is_broken_operand(node, src) || self.is_broken(node, src) {
+                    counts[0] += 1;
+                    counts[1] += usize::from(from_home);
+                }
+            }
+            true
+        });
+        counts
     }
 
     /// The calls of method `member` in version `v` of file `i`; `None` if the
@@ -722,26 +1064,44 @@ impl Target<'_, '_> {
                 _ => return None,
             }
         };
-        let mut any = 0;
+        let (mut any, mut on_this, mut on_new, mut replaced) = (0, 0, 0, false);
         let mut receivers = Vec::new();
         let known = all_nodes(tree.root_node(), |node| {
             if node.kind() == "member_expression" {
-                any += usize::from(self.is_broken_access(node, src, member));
+                let used = self.is_broken_access(node, src, member);
+                any += usize::from(used);
+                if self.own && node_field(node, "property", src) == Some(member) {
+                    // On anything: `const self = this` may be the object.
+                    replaced |= is_written(node, src);
+                    let is_own = |object| {
+                        let object = unwrapped(object);
+                        object.kind() == "this" && is_instance(object, src, self.name)
+                    };
+                    let object = node.child_by_field_name("object");
+                    on_this += usize::from(used && i == self.home && object.is_some_and(is_own));
+                    let is_new = |object| {
+                        class.is_some_and(|(local, _)| is_new_of(unwrapped(object), src, local))
+                    };
+                    on_new += usize::from(used && object.is_some_and(is_new));
+                }
             }
             let Some((local, import)) = class else {
                 return true;
             };
-            receivers.extend(receiver(node, src, local));
+            receivers.extend(receiver(node, src, local, self.own));
             !is_mention(node, src, local) || is_class_use(node, import)
         });
         if !known {
             return None;
         }
-        let broken = receivers
+        let on_variables: usize = receivers
             .into_iter()
             .map(|(name, scope)| self.calls_on(name, scope, src, member))
             .sum();
-        Some(Calls { broken, any })
+        Some(Calls {
+            broken: on_variables + if replaced { 0 } else { on_this + on_new },
+            any,
+        })
     }
 
     /// Broken calls of `member` on the variable that `name` declares in
@@ -790,7 +1150,7 @@ impl Target<'_, '_> {
                 && call
                     .child_by_field_name("arguments")
                     .is_some_and(|a| a.kind() == "arguments")
-                && self.is_broken(call, src)
+                && (self.is_broken_operand(call, src) || self.is_broken(call, src))
         })
     }
 
@@ -807,9 +1167,11 @@ impl Target<'_, '_> {
     }
 
     /// Broken calls of `local` in one file; `None` if the name may mean
-    /// something else somewhere in it.
-    fn calls(&self, tree: &Tree, src: &str, local: &str, home: bool) -> Option<usize> {
-        let mut count = 0;
+    /// something else somewhere in it. The first count includes the direct
+    /// operands (`local() + 1`) of an import, but not those in the declaring
+    /// file (`home`); the second has only the uses of [`Self::is_broken`].
+    fn calls(&self, tree: &Tree, src: &str, local: &str, home: bool) -> Option<[usize; 2]> {
+        let mut counts = [0, 0];
         let mut declared = 0;
         let known = all_nodes(tree.root_node(), |node| {
             if !is_name(node, src, local) {
@@ -823,9 +1185,16 @@ impl Target<'_, '_> {
             };
             match parent.kind() {
                 "call_expression" => {
-                    if self.is_broken(parent, src) {
-                        count += 1;
-                    }
+                    let is_operand = || {
+                        !home
+                            && parent
+                                .child_by_field_name("arguments")
+                                .is_some_and(|a| a.kind() == "arguments")
+                            && self.is_broken_operand(parent, src)
+                    };
+                    let kept = self.is_broken(parent, src);
+                    counts[0] += usize::from(kept || is_operand());
+                    counts[1] += usize::from(kept);
                     true
                 }
                 "function_declaration" | "variable_declarator"
@@ -836,6 +1205,8 @@ impl Target<'_, '_> {
                 }
                 "variable_declarator" => true,
                 "assignment_expression" => is_field(parent, "right", node),
+                // `import f from ..`
+                "import_clause" => self.default && !home,
                 "import_specifier"
                 | "export_specifier"
                 | "arguments"
@@ -850,7 +1221,7 @@ impl Target<'_, '_> {
                 _ => false,
             }
         });
-        known.then_some(count)
+        known.then_some(counts)
     }
 
     /// Whether the result of `call` is a condition, or goes into a variable
@@ -910,11 +1281,14 @@ impl Target<'_, '_> {
 }
 
 /// The calls in one version of a file.
+#[derive(Clone, Copy)]
 struct Calls {
     /// Those that use the promise as a plain value.
     broken: usize,
-    /// For a method, such calls of anything with a method of that name:
-    /// annotating the receiver of an old call doesn't make the call new.
+    /// For a method or an import, such calls of anything that may be the same
+    /// function: annotating the receiver of an old call, or changing between
+    /// `run()` and `a.run()`, doesn't make the call new. In the declaring file
+    /// the same as `broken`.
     any: usize,
 }
 
@@ -929,7 +1303,7 @@ impl Calls {
 
 /// Whether a file mocks modules, so that an import may be a stand-in.
 fn has_mock(src: &str) -> bool {
-    [".mock", ".doMock", "mockModule"]
+    [".mock", ".doMock", "mockModule", "mock.module"]
         .iter()
         .any(|m| src.contains(m))
 }
@@ -1097,16 +1471,20 @@ fn annotated<'t>(node: Node<'t>, field: &str) -> Option<Node<'t>> {
 }
 
 /// The name that `node` declares and the node it is scoped to, if `node` is a
-/// parameter or declarator of a plain name annotated with exactly `class`.
-fn receiver<'t>(node: Node<'t>, src: &str, class: &str) -> Option<(Node<'t>, Node<'t>)> {
+/// parameter or declarator of a plain name annotated with exactly `class`. With
+/// `own`, also a `const` without a type that is set to exactly `new class(..)`.
+fn receiver<'t>(node: Node<'t>, src: &str, class: &str, own: bool) -> Option<(Node<'t>, Node<'t>)> {
     if !matches!(
         node.kind(),
         "required_parameter" | "optional_parameter" | "variable_declarator"
     ) {
         return None;
     }
-    annotated(node, "type")
-        .filter(|t| t.kind() == "type_identifier" && src.get(t.byte_range()) == Some(class))?;
+    let is_typed = annotated(node, "type")
+        .is_some_and(|t| t.kind() == "type_identifier" && src.get(t.byte_range()) == Some(class));
+    if !is_typed && !(own && is_new(node, src, class)) {
+        return None;
+    }
     let (name, scope) = if node.kind() == "variable_declarator" {
         // Not `var`, which outlives its block.
         let declaration = node
@@ -1135,6 +1513,65 @@ fn receiver<'t>(node: Node<'t>, src: &str, class: &str) -> Option<(Node<'t>, Nod
         (node.child_by_field_name("pattern")?, function)
     };
     (name.kind() == "identifier").then_some((name, scope))
+}
+
+/// Whether `node` is the `k = new class(..)` of a `const` without a type.
+fn is_new(node: Node, src: &str, class: &str) -> bool {
+    node.kind() == "variable_declarator"
+        && node.child_by_field_name("type").is_none()
+        && node.parent().is_some_and(|d| {
+            d.kind() == "lexical_declaration" && node_field(d, "kind", src) == Some("const")
+        })
+        && node
+            .child_by_field_name("value")
+            .is_some_and(|v| is_new_of(v, src, class))
+}
+
+/// Whether `node` is exactly `new class(..)`.
+fn is_new_of(node: Node, src: &str, class: &str) -> bool {
+    node.kind() == "new_expression"
+        && node
+            .child_by_field_name("constructor")
+            .is_some_and(|c| c.kind() == "identifier" && src.get(c.byte_range()) == Some(class))
+}
+
+/// Whether `this` at `node` is certainly an instance of `class`: it is in the
+/// body of a method or accessor, or the value of a field, that isn't static,
+/// with only arrow functions in between.
+fn is_instance(node: Node, src: &str, class: &str) -> bool {
+    let mut inner = node;
+    while let Some(outer) = inner.parent() {
+        let value = match outer.kind() {
+            "function_declaration"
+            | "function_expression"
+            | "generator_function_declaration"
+            | "generator_function"
+            | "class_static_block"
+            | "class_body"
+            | "object" => return false,
+            "method_definition" => "body",
+            "public_field_definition" | "field_definition" => "value",
+            _ => {
+                inner = outer;
+                continue;
+            }
+        };
+        // `m(this: T)` says what `this` is.
+        let typed = node_field(outer, "parameters", src).is_some_and(|p| mentions(p, "this"));
+        let mut c = outer.walk();
+        let is_static = outer
+            .children(&mut c)
+            .any(|n| matches!(n.kind(), "static" | "static get"));
+        return is_field(outer, value, inner)
+            && !typed
+            && !is_static
+            && outer
+                .parent()
+                .filter(|body| body.kind() == "class_body")
+                .and_then(|body| body.parent())
+                .is_some_and(|c| is_class(c) && node_field(c, "name", src) == Some(class));
+    }
+    false
 }
 
 /// Whether `node`, spelled like a receiver, certainly only reads a variable:
@@ -1249,22 +1686,7 @@ fn needs_value(node: Node, src: &str) -> Option<Needs> {
             (is_field(parent, "object", node) && reads && !is_written(parent, src))
                 .then_some(Needs::Always)
         }
-        "binary_expression" => match node_field(parent, "operator", src)? {
-            "+" | "-" | "*" | "/" | "%" | "**" | "<" | ">" | "<=" | ">=" => Some(Needs::Always),
-            "===" | "!==" | "==" | "!=" => {
-                let left = parent.child_by_field_name("left")?;
-                let other = if left.id() == node.id() {
-                    parent.child_by_field_name("right")?
-                } else {
-                    left
-                };
-                Some(match unwrapped(other).kind() {
-                    "string" | "number" | "template_string" => Needs::Always,
-                    _ => Needs::IfValue,
-                })
-            }
-            _ => None,
-        },
+        "binary_expression" => operand_needs(parent, node, src),
         // A tag gets the value itself.
         "template_substitution" => {
             let tagged = parent
@@ -1280,6 +1702,27 @@ fn needs_value(node: Node, src: &str) -> Option<Needs> {
             is_field(parent, "condition", node).then_some(Needs::IfValue)
         }
         "arguments" => is_url_param(parent, node, src).then_some(Needs::Always),
+        _ => None,
+    }
+}
+
+/// How the binary expression `parent` needs its operand `node` to be plain;
+/// `None` if the operand may be a promise.
+fn operand_needs(parent: Node, node: Node, src: &str) -> Option<Needs> {
+    match node_field(parent, "operator", src)? {
+        "+" | "-" | "*" | "/" | "%" | "**" | "<" | ">" | "<=" | ">=" => Some(Needs::Always),
+        "===" | "!==" | "==" | "!=" => {
+            let left = parent.child_by_field_name("left")?;
+            let other = if left.id() == node.id() {
+                parent.child_by_field_name("right")?
+            } else {
+                left
+            };
+            Some(match unwrapped(other).kind() {
+                "string" | "number" | "template_string" => Needs::Always,
+                _ => Needs::IfValue,
+            })
+        }
         _ => None,
     }
 }
@@ -1446,9 +1889,70 @@ fn exports(tree: &Tree, src: &str, name: &str) -> bool {
     found
 }
 
+/// Whether the module's only `export default` is the declaration of function
+/// `name` itself. Overloads have one each, so they are not.
+fn is_default(tree: &Tree, src: &str, name: &str) -> bool {
+    let root = tree.root_node();
+    let mut c = root.walk();
+    let mut defaults = root
+        .named_children(&mut c)
+        .filter(|n| n.kind() == "export_statement" && has_child(*n, "default"));
+    let (Some(statement), None) = (defaults.next(), defaults.next()) else {
+        return false;
+    };
+    statement
+        .child_by_field_name("declaration")
+        .is_some_and(|d| {
+            d.kind() == "function_declaration" && node_field(d, "name", src) == Some(name)
+        })
+}
+
+/// The local names a file's `import local` and `import { default as local }`
+/// bind, like [`imports`]. Not `import type local`.
+fn default_imports<'a>(tree: &Tree, src: &'a str) -> Vec<(usize, &'a str, &'a str)> {
+    let mut out = imports(tree, src, "default");
+    let root = tree.root_node();
+    let mut c = root.walk();
+    for statement in root.named_children(&mut c) {
+        if statement.kind() != "import_statement"
+            || has_child(statement, "type")
+            || has_child(statement, "typeof")
+        {
+            continue;
+        }
+        let Some(source) = statement
+            .child_by_field_name("source")
+            .and_then(|s| plain_string(s, src))
+        else {
+            continue;
+        };
+        let mut c = statement.walk();
+        for clause in statement.named_children(&mut c) {
+            if clause.kind() != "import_clause" {
+                continue;
+            }
+            let mut c = clause.walk();
+            let local = clause
+                .named_children(&mut c)
+                .find(|n| n.kind() == "identifier");
+            out.extend(local.and_then(|n| Some((n.id(), src.get(n.byte_range())?, source))));
+        }
+    }
+    out
+}
+
 /// The local names a file's `import { name }` and `import { name as local }`
 /// bind, each with the id of its specifier before and its module after it.
 fn imports<'a>(tree: &Tree, src: &'a str, name: &str) -> Vec<(usize, &'a str, &'a str)> {
+    imports_where(tree, src, |n| n == name)
+}
+
+/// Like [`imports`], for every imported name that `wanted` holds for.
+fn imports_where<'a>(
+    tree: &Tree,
+    src: &'a str,
+    wanted: impl Fn(&str) -> bool,
+) -> Vec<(usize, &'a str, &'a str)> {
     let mut out = Vec::new();
     let root = tree.root_node();
     let mut c = root.walk();
@@ -1467,7 +1971,7 @@ fn imports<'a>(tree: &Tree, src: &'a str, name: &str) -> Vec<(usize, &'a str, &'
                 let mut c = named.walk();
                 for spec in named.named_children(&mut c) {
                     if spec.kind() == "import_specifier"
-                        && node_field(spec, "name", src) == Some(name)
+                        && node_field(spec, "name", src).is_some_and(&wanted)
                     {
                         let local = node_field(spec, "alias", src)
                             .or_else(|| node_field(spec, "name", src));
@@ -1478,6 +1982,65 @@ fn imports<'a>(tree: &Tree, src: &'a str, name: &str) -> Vec<(usize, &'a str, &'
         }
     }
     out
+}
+
+/// Whether `src` may have an `import * as a`, judged by the text only.
+fn may_import_namespace(src: &str) -> bool {
+    src.match_indices('*').any(|(i, star)| {
+        src.get(i + star.len()..)
+            .and_then(skip_comments)
+            .is_some_and(|rest| rest.starts_with("as"))
+    })
+}
+
+/// The local names a file's `import * as local` bind, each with the id of its
+/// identifier before and its module after it. Not those of types only.
+fn namespaces<'a>(tree: &Tree, src: &'a str) -> Vec<(usize, &'a str, &'a str)> {
+    let mut out = Vec::new();
+    let root = tree.root_node();
+    let mut c = root.walk();
+    for statement in root.named_children(&mut c) {
+        if statement.kind() != "import_statement"
+            || has_child(statement, "type")
+            || has_child(statement, "typeof")
+        {
+            continue;
+        }
+        let Some(source) = statement
+            .child_by_field_name("source")
+            .and_then(|s| plain_string(s, src))
+        else {
+            continue;
+        };
+        let mut c = statement.walk();
+        for clause in statement.named_children(&mut c) {
+            let mut c = clause.walk();
+            for space in clause.named_children(&mut c) {
+                if space.kind() != "namespace_import" {
+                    continue;
+                }
+                let mut c = space.walk();
+                let local = space
+                    .named_children(&mut c)
+                    .find(|n| n.kind() == "identifier");
+                out.extend(local.and_then(|n| Some((n.id(), src.get(n.byte_range())?, source))));
+            }
+        }
+    }
+    out
+}
+
+/// Whether `node`, spelled like a namespace import, certainly only reads a
+/// member of it: `a.run` or the type `a.T`.
+fn is_namespace_use(node: Node, src: &str) -> bool {
+    let Some(parent) = node.parent().filter(|_| node.kind() == "identifier") else {
+        return false;
+    };
+    match parent.kind() {
+        "member_expression" => is_field(parent, "object", node) && !is_written(parent, src),
+        "nested_type_identifier" => is_field(parent, "module", node),
+        _ => false,
+    }
 }
 
 /// Whether `source` is `<pkg>/dist/<rest>`, the built form of the file `home`
@@ -1542,9 +2105,16 @@ mod tests {
         }
     }
 
+    type Check = fn(&[FileAnalysis], usize, MergeSide, &mut Vec<Finding>) -> Option<()>;
+
     /// The most source bytes parsed again at once while methods are checked,
     /// and the findings.
     fn cost(files: &[FileVersions]) -> (usize, Vec<Finding>) {
+        cost_of(check_methods, files)
+    }
+
+    /// The same for `check`.
+    fn cost_of(check: Check, files: &[FileVersions]) -> (usize, Vec<Finding>) {
         let files: Vec<_> = files
             .iter()
             .map(|f| analyze_file(f, false).unwrap())
@@ -1553,7 +2123,7 @@ mod tests {
         let peak = reparsed::peak_of(|| {
             for home in 0..files.len() {
                 for side in [MergeSide::Ours, MergeSide::Theirs] {
-                    check_methods(&files, home, side, &mut out);
+                    check(&files, home, side, &mut out);
                 }
             }
         });
@@ -1588,9 +2158,103 @@ mod tests {
         // Nor when the other side adds nothing that names the method.
         let (peak, found) = cost(&[a(SYNC, ASYNC), u("export const g = 1;\n")]);
         assert_eq!((peak, found.len()), (0, 0), "no possible call");
+        // Nor for a call on `this` or a subclass when no method became async.
+        const ON_THIS: &str = "export class S {\n  load(): number {\n    return 1;\n  }\n  \
+                               use() {\n    return this.load() + 1;\n  }\n}\n";
+        const SUB: &str = "import { S } from './a';\n\
+                           export class T extends S {\n  load(): number {\n    return 2;\n  }\n}\n";
+        let (peak, found) = cost(&[a(SYNC, ON_THIS), u(SUB)]);
+        assert_eq!((peak, found.len()), (0, 0), "sync everywhere");
         // The counter does see this check's trees, one at a time.
         let (peak, found) = cost(&[a(SYNC, ASYNC), u(USER)]);
         assert_eq!(found.len(), 1);
         assert_eq!(peak, ASYNC.len().max(USER.len()));
+    }
+
+    #[test]
+    fn no_file_is_searched_for_namespaces_unless_a_function_was_made_async() {
+        const SYNC: &str = "export function run() {\n  return 1;\n}\n";
+        const EDITED: &str = "export function run() {\n  return 2;\n}\n";
+        const ASYNC: &str = "export async function run() {\n  return 1;\n}\n";
+        const ASYNC_EDITED: &str = "export async function run() {\n  return 2;\n}\n";
+        let user = format!(
+            "import * as a from './a';\nexport function g() {{\n  return a.run() + 1;\n}}\n{}",
+            "// A line that makes this file larger than the others.\n".repeat(20)
+        );
+        assert!(user.len() > 4 * ASYNC.len());
+        let a = |base: &'static str, ours: &'static str| FileVersions {
+            path: "a.ts",
+            base,
+            ours,
+            theirs: base,
+            merged: ours,
+        };
+        let u = |added| FileVersions {
+            path: "u.ts",
+            base: "",
+            ours: "",
+            theirs: added,
+            merged: added,
+        };
+        let (peak, found) = cost_of(check_home, &[a(SYNC, EDITED), u(&user)]);
+        assert_eq!((peak, found.len()), (0, 0), "sync everywhere");
+        let (alone, _) = cost_of(check_home, &[a(ASYNC, ASYNC_EDITED)]);
+        let (peak, found) = cost_of(check_home, &[a(ASYNC, ASYNC_EDITED), u(&user)]);
+        assert_eq!((peak, found.len()), (alone, 0), "async before");
+        // The counter does see the user's tree when there is something to find.
+        let (peak, found) = cost_of(check_home, &[a(SYNC, ASYNC), u(&user)]);
+        assert_eq!(found.len(), 1);
+        assert!(peak >= user.len());
+    }
+
+    #[test]
+    fn no_file_is_searched_for_default_imports_unless_a_function_was_made_async() {
+        const SYNC: &str = "export default function run() {\n  return 1;\n}\n";
+        const EDITED: &str = "export default function run() {\n  return 2;\n}\n";
+        const ASYNC: &str = "export default async function run() {\n  return 1;\n}\n";
+        const ASYNC_EDITED: &str = "export default async function run() {\n  return 2;\n}\n";
+        let user = format!(
+            "import go from './a';\nexport function g() {{\n  return go() + 1;\n}}\n{}",
+            "// A line that makes this file larger than the others.\n".repeat(20)
+        );
+        assert!(user.len() > 4 * ASYNC.len());
+        let a = |base: &'static str, ours: &'static str| FileVersions {
+            path: "a.ts",
+            base,
+            ours,
+            theirs: base,
+            merged: ours,
+        };
+        let u = |added| FileVersions {
+            path: "u.ts",
+            base: "",
+            ours: "",
+            theirs: added,
+            merged: added,
+        };
+        let (peak, found) = cost_of(check_home, &[a(SYNC, EDITED), u(&user)]);
+        assert_eq!((peak, found.len()), (0, 0), "sync everywhere");
+        let (alone, _) = cost_of(check_home, &[a(ASYNC, ASYNC_EDITED)]);
+        let (peak, found) = cost_of(check_home, &[a(ASYNC, ASYNC_EDITED), u(&user)]);
+        assert_eq!((peak, found.len()), (alone, 0), "async before");
+        let (peak, found) = cost_of(check_home, &[a(SYNC, ASYNC), u(&user)]);
+        assert_eq!(found.len(), 1);
+        assert!(peak >= user.len());
+    }
+
+    #[test]
+    fn a_namespace_import_is_seen_in_the_text() {
+        for (text, want) in [
+            ("import * as a from './a';", true),
+            ("import d, *as a from './a';", true),
+            ("import * /* x */ as a from './a';", true),
+            ("import *\n// x\nas a from './a';", true),
+            ("/** a * b */ export * from './a';", false),
+            ("import { a } from './a';", false),
+            ("a */*", false),
+            ("", false),
+        ] {
+            assert_eq!(may_import_namespace(text), want, "{text}");
+        }
     }
 }

@@ -2,19 +2,25 @@
 //! React component required, or removes one, while the other side adds a JSX
 //! element of it without that prop, or with the removed one (bead
 //! yonk-fm93b). Each side builds; the merge does not. The element is in the
-//! file that declares the component or in one that imports it by name or as the
-//! default.
+//! file that declares the component or in one that imports it by name, as the
+//! default, or as the member `N.B` of `import * as N`.
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
 //!
 //! - The component is a top-level function, or a `const` that is directly a
-//!   function, declared once. Its one parameter has a type written in place
+//!   function, declared once, or a default export without a name that is
+//!   directly a function: `export default function (p: P) {}` or
+//!   `export default (p: P) => ..`. Its one parameter has a type written in place
 //!   or declared once in the same file, as an interface that extends nothing
 //!   or an alias of an object type, without type parameters. This holds in
 //!   all four versions, which leaves out `forwardRef`, `memo` and `React.FC`.
 //! - The component's name has no other meaning in a file that uses it, and
 //!   nothing reads a member of it, such as `Button.defaultProps`.
+//! - In a file that imports the component's file as `N`, `N` has no other
+//!   meaning, and nothing is done with it but to read a named member or what
+//!   is allowed for a component, such as to pass it on: `N[k]`, `{ ...N }`,
+//!   `<N />` and `N.Button.defaultProps` silence the file.
 //! - A default import counts only if the component itself is the declaring
 //!   file's one default export: `export default memo(Button)` is not.
 //! - A tag that starts with a lowercase letter is a native element, whatever
@@ -25,9 +31,13 @@
 //!   a default in the parameter's pattern don't count.
 //! - The side that changed the props has no such element left itself.
 //!
-//! Limits: only `.tsx` files are read. Namespace imports, barrel files,
-//! packages and path aliases are not followed, default exports without a name
-//! are not read, and files the merge did not change are not seen.
+//! Limits: only `.tsx` files are read. Barrel files, `export * as N`, packages
+//! and path aliases are not followed, and neither is a component taken out of
+//! a namespace first: `const { B } = N`, `const B = N.B` or `N['B']`. A default
+//! export without a name is not read if it is wrapped in a call, a cast or
+//! parentheses, or if one of the versions names it. A change inside a declared
+//! props type with each member on its own line is not noticed. Files the merge
+//! did not change are not seen.
 
 use super::fields::ts_object_members;
 use super::keys_ecma::resolves_to;
@@ -39,6 +49,10 @@ use crate::entity::EntityKind;
 use crate::Language;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use tree_sitter::{Node, Tree};
+
+/// The name here of a default export without one. It is a reserved word, so no
+/// component is called that.
+const DEFAULT: &str = "default";
 
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], out: &mut Vec<Finding>) {
@@ -79,7 +93,7 @@ fn check_home(
         .filter(|name| {
             files.iter().any(|f| {
                 may_add_element(f, y)
-                    && (mentions(f.src[MERGED], name)
+                    && ((**name != *DEFAULT && mentions(f.src[MERGED], name))
                         || (d.src[MERGED].contains("default") && may_import(f.src[MERGED], d.path)))
             })
         })
@@ -119,7 +133,7 @@ fn check_home(
         for (i, f) in files.iter().enumerate() {
             if may_add_element(f, y) {
                 if let Some(broken) = target.added(i, y) {
-                    out.push(finding(f.path, name, side, &broken));
+                    out.push(finding(f.path, d.path, name, side, &broken));
                 }
             }
         }
@@ -240,7 +254,20 @@ fn declarations(tree: &Tree) -> Vec<Node<'_>> {
         .collect()
 }
 
-/// The top-level functions with a capitalised name, and their props.
+/// The function that `statement` exports as the default without a name, if it
+/// is one as it is: not in a call, a cast or parentheses.
+fn unnamed_default(statement: Node) -> Option<Node> {
+    if statement.kind() != "export_statement" || !has_child(statement, "default") {
+        return None;
+    }
+    statement.child_by_field_name("value").filter(|v| {
+        matches!(v.kind(), "arrow_function" | "function_expression")
+            && v.child_by_field_name("name").is_none()
+    })
+}
+
+/// The top-level functions with a capitalised name, and their props. A default
+/// export without a name is called [`DEFAULT`].
 fn components<'a>(tree: &Tree, src: &'a str) -> Shapes<'a> {
     let mut out = Shapes::new();
     let mut add = |named: Node, function: Option<Node>, types: &[Node]| {
@@ -272,6 +299,14 @@ fn components<'a>(tree: &Tree, src: &'a str) -> Shapes<'a> {
             }
             _ => {}
         }
+    }
+    let root = tree.root_node();
+    let mut c = root.walk();
+    for function in root.named_children(&mut c).filter_map(unnamed_default) {
+        let shape = props(function, &all, src);
+        out.entry(DEFAULT)
+            .and_modify(|s| *s = None)
+            .or_insert(shape);
     }
     out
 }
@@ -383,9 +418,11 @@ struct Broken<'a> {
     without: Names<'a>,
     /// Removed props that some of them pass.
     with: Names<'a>,
+    /// The tag of the first of them, as written.
+    tag: Option<&'a str>,
 }
 
-/// Component `name`, which `files[home]` declares.
+/// Component `name`, which `files[home]` declares; [`DEFAULT`] if it has none.
 struct Target<'f, 'a> {
     files: &'f [FileAnalysis<'a>],
     home: usize,
@@ -414,27 +451,36 @@ impl<'f> Target<'f, '_> {
         if f.lang != Language::Tsx || (i != self.home && !self.exported && !self.default) {
             return Some(out);
         }
+        // Its own file has no name for it that an element could use.
+        let unnamed = self.name == DEFAULT;
+        if unnamed && i == self.home {
+            return Some(out);
+        }
         // A default import may bind any name.
         let home = self.files.get(self.home)?.path;
         let renamed = i != self.home && self.default && may_import(src, home);
-        if !renamed && !mentions(src, self.name) {
+        if !renamed && (unnamed || !mentions(src, self.name)) {
             return Some(out);
         }
         if !f.tree_ok(v) {
             return None;
         }
         let tree = &*f.tree(v)?;
-        let locals: Vec<&str> = if i == self.home {
-            vec![self.name]
+        let (mut names, mut spaces) = (Vec::new(), Vec::new());
+        if i == self.home {
+            names.push(self.name);
         } else {
-            imports(tree, src, self.name, self.exported, self.default)
-                .into_iter()
-                .filter(|(_, source)| self.is_home(f.path, source))
-                .map(|(local, _)| local)
-                .collect()
-        };
+            for import in imports(tree, src, self.name, self.exported, self.default) {
+                if self.is_home(f.path, import.source) {
+                    names.push(import.local);
+                    if import.is_space {
+                        spaces.push(import.local);
+                    }
+                }
+            }
+        }
         // Without a name that an element can use, there is nothing to judge.
-        if locals.iter().all(|local| is_native(local)) {
+        if spaces.is_empty() && names.iter().all(|local| is_native(local)) {
             return Some(out);
         }
         if ["@ts-ignore", "@ts-expect-error", "@ts-nocheck"]
@@ -446,13 +492,38 @@ impl<'f> Target<'f, '_> {
         let mut known = true;
         let mut declared = 0;
         let mut imported = HashSet::new();
-        walk(tree, |node| {
-            if !known || !is_name(node, src, &locals) {
+        walk(tree, |mut node| {
+            if !known || !is_name(node, src, &names) {
                 return;
             }
-            let Some(parent) = node.parent() else {
+            let Some(mut parent) = node.parent() else {
                 return;
             };
+            if src
+                .get(node.byte_range())
+                .is_some_and(|t| spaces.contains(&t))
+            {
+                match parent.kind() {
+                    "member_expression" if is_field(parent, "object", node) => {
+                        if !self.is_member(node_field(parent, "property", src)) {
+                            return;
+                        }
+                        // `N.B` is the component: judge it like a name of it.
+                        let Some(around) = parent.parent() else {
+                            return;
+                        };
+                        (node, parent) = (parent, around);
+                    }
+                    // A type: `N.Props`.
+                    "nested_type_identifier" => return,
+                    // `<N />` is no component of the module.
+                    "jsx_opening_element" | "jsx_self_closing_element" => {
+                        known = false;
+                        return;
+                    }
+                    _ => {}
+                }
+            }
             match parent.kind() {
                 "jsx_opening_element" | "jsx_self_closing_element" => {
                     self.judge(parent, src, &mut out);
@@ -471,15 +542,24 @@ impl<'f> Target<'f, '_> {
         known.then_some(out)
     }
 
+    /// Whether `member` of a namespace of the home file is the component.
+    fn is_member(&self, member: Option<&str>) -> bool {
+        (self.exported && member == Some(self.name)) || (self.default && member == Some("default"))
+    }
+
     /// Add `element` to `out` if it does not fit the changed props.
-    fn judge(&self, element: Node, src: &str, out: &mut Broken<'f>) {
+    fn judge(&self, element: Node, src: &'f str, out: &mut Broken<'f>) {
         if element.child_by_field_name("type_arguments").is_some() {
             return;
         }
-        if node_field(element, "name", src).is_some_and(is_native) {
+        let tag = element.child_by_field_name("name");
+        // `<ui.B>` is never native.
+        if tag.is_some_and(|t| t.kind() == "identifier")
+            && node_field(element, "name", src).is_some_and(is_native)
+        {
             return;
         }
-        let tag = element.child_by_field_name("name").map(|n| n.id());
+        let tag = tag.map(|n| n.id());
         let mut passed = HashSet::new();
         let mut c = element.walk();
         for child in element.named_children(&mut c) {
@@ -496,6 +576,7 @@ impl<'f> Target<'f, '_> {
         let with = self.removed.iter().filter(|p| passed.contains(*p));
         if without.clone().chain(with.clone()).next().is_some() {
             out.count += 1;
+            out.tag = out.tag.or(node_field(element, "name", src));
             out.without.extend(without);
             out.with.extend(with);
         }
@@ -546,11 +627,11 @@ fn is_declaration(parent: Node, node: Node) -> bool {
     ) && is_field(parent, "name", node)
 }
 
-/// Whether `node` is the local name that an import binds, as the default or in
-/// the specifier `parent`.
+/// Whether `node` is the local name that an import binds, as the default, as a
+/// namespace or in the specifier `parent`.
 fn is_import(parent: Node, node: Node) -> bool {
     match parent.kind() {
-        "import_clause" => true,
+        "import_clause" | "namespace_import" => true,
         "import_specifier" => {
             let alias = parent.child_by_field_name("alias");
             alias.map_or(true, |a| a.id() == node.id())
@@ -636,8 +717,9 @@ fn exports(tree: &Tree, src: &str, name: &str) -> bool {
     found
 }
 
-/// Whether the module's one default export is its own `name`, as it is: not
-/// wrapped in a call, and not from another module.
+/// Whether the module's one default export is its own `name`, or a function
+/// without a name for [`DEFAULT`], as it is: not wrapped in a call, and not
+/// from another module.
 fn exports_default(tree: &Tree, src: &str, name: &str) -> bool {
     let root = tree.root_node();
     // The local name of each default export; `None` if it has none.
@@ -656,7 +738,8 @@ fn exports_default(tree: &Tree, src: &str, name: &str) -> bool {
                 .child_by_field_name("value")
                 .filter(|v| v.kind() == "identifier")
                 .and_then(|v| src.get(v.byte_range()));
-            defaults.push(declared.or(value));
+            let unnamed = unnamed_default(statement).map(|_| DEFAULT);
+            defaults.push(declared.or(value).or(unnamed));
             continue;
         }
         let own = statement.child_by_field_name("source").is_none() && !is_type_only(statement);
@@ -682,16 +765,25 @@ fn is_type_only(node: Node) -> bool {
     has_child(node, "type") || has_child(node, "typeof")
 }
 
-/// The local names that a file's imports of `name` bind, each with the module
-/// it comes from: `import { name }` and `import { name as local }` if `named`,
-/// `import local` and `import { default as local }` if `default`.
+/// A local name that an import binds.
+struct Import<'a> {
+    local: &'a str,
+    /// The module it comes from.
+    source: &'a str,
+    /// It is the whole module: `import * as local`.
+    is_space: bool,
+}
+
+/// The local names that a file's imports of `name` bind: `import { name }` and
+/// `import { name as local }` if `named`, `import local` and
+/// `import { default as local }` if `default`, and every `import * as local`.
 fn imports<'a>(
     tree: &Tree,
     src: &'a str,
     name: &str,
     named: bool,
     default: bool,
-) -> Vec<(&'a str, &'a str)> {
+) -> Vec<Import<'a>> {
     let mut out = Vec::new();
     let root = tree.root_node();
     let mut c = root.walk();
@@ -703,7 +795,13 @@ fn imports<'a>(
             .child_by_field_name("source")
             .and_then(|s| plain_string(s, src))
             .unwrap_or_default();
-        let default = default && !is_type_only(statement);
+        let import = |local, is_space| Import {
+            local,
+            source,
+            is_space,
+        };
+        let type_only = is_type_only(statement);
+        let default = default && !type_only;
         let mut c = statement.walk();
         for clause in statement.named_children(&mut c) {
             if clause.kind() != "import_clause" {
@@ -712,9 +810,17 @@ fn imports<'a>(
             let mut c = clause.walk();
             for part in clause.named_children(&mut c) {
                 if part.kind() == "identifier" && default {
-                    out.extend(src.get(part.byte_range()).map(|l| (l, source)));
+                    out.extend(src.get(part.byte_range()).map(|l| import(l, false)));
                 }
                 let mut c = part.walk();
+                if part.kind() == "namespace_import" && !type_only {
+                    let local = part
+                        .named_children(&mut c)
+                        .find(|n| n.kind() == "identifier")
+                        .and_then(|n| src.get(n.byte_range()));
+                    out.extend(local.map(|l| import(l, true)));
+                    continue;
+                }
                 for spec in part.named_children(&mut c) {
                     if spec.kind() != "import_specifier" {
                         continue;
@@ -728,7 +834,7 @@ fn imports<'a>(
                     } else {
                         None
                     };
-                    out.extend(local.map(|l| (l, source)));
+                    out.extend(local.map(|l| import(l, false)));
                 }
             }
         }
@@ -736,12 +842,27 @@ fn imports<'a>(
     out
 }
 
-fn finding(path: Option<&str>, name: &str, side: MergeSide, broken: &Broken) -> Finding {
+/// The finding for the file at `path` about component `name` of the file at
+/// `home`.
+fn finding(
+    path: Option<&str>,
+    home: Option<&str>,
+    name: &str,
+    side: MergeSide,
+    broken: &Broken,
+) -> Finding {
+    let (component, tag) = if name == DEFAULT {
+        let home = home.unwrap_or_default();
+        let tag = broken.tag.unwrap_or(name);
+        (format!("the default export of `{home}`"), tag)
+    } else {
+        (format!("`{name}`"), name)
+    };
     let (without, with) = (listed(&broken.without), listed(&broken.with));
     let required = if broken.without.len() == 1 {
-        format!("made {without} a required prop of `{name}`")
+        format!("made {without} a required prop of {component}")
     } else {
-        format!("made {without} required props of `{name}`")
+        format!("made {without} required props of {component}")
     };
     let props = if broken.with.len() == 1 {
         "prop"
@@ -752,7 +873,7 @@ fn finding(path: Option<&str>, name: &str, side: MergeSide, broken: &Broken) -> 
     let (change, element) = match (broken.without.is_empty(), broken.with.is_empty()) {
         (false, true) => (required, format!("without {}", it(&broken.without))),
         (true, _) => (
-            format!("removed the {props} {with} of `{name}`"),
+            format!("removed the {props} {with} of {component}"),
             format!("with {}", it(&broken.with)),
         ),
         (false, false) => (
@@ -766,7 +887,7 @@ fn finding(path: Option<&str>, name: &str, side: MergeSide, broken: &Broken) -> 
         symbol: name.to_string(),
         side: Some(side),
         message: format!(
-            "{} {change}, but {} added `<{name}>` {element}",
+            "{} {change}, but {} added `<{tag}>` {element}",
             side.name(),
             side.other().name(),
         ),
@@ -785,4 +906,114 @@ fn listed(names: &Names) -> String {
         out.push('`');
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{analyze_file, reparsed, FileVersions};
+    use super::*;
+
+    /// The most source bytes parsed again at once by this check, and its
+    /// findings.
+    fn cost(files: &[FileVersions]) -> (usize, Vec<Finding>) {
+        let files: Vec<_> = files
+            .iter()
+            .map(|f| analyze_file(f, false).unwrap())
+            .collect();
+        let mut out = Vec::new();
+        let peak = reparsed::peak_of(|| run(&files, &mut out));
+        (peak, out)
+    }
+
+    #[test]
+    fn no_tree_is_read_unless_the_props_changed() {
+        const BASE_A: &str = "export function B(p: { a: number }) {\n  return null;\n}\n";
+        const EDITED: &str = "export function B(p: { a: number }) {\n  return 1;\n}\n";
+        const REQUIRED: &str =
+            "export function B(p: { a: number; b: number }) {\n  return null;\n}\n";
+        let user = format!(
+            "import * as N from './a';\nexport const u = () => <N.B a={{1}} />;\n{}",
+            "// A line that makes this file larger than the others.\n".repeat(20)
+        );
+        assert!(user.len() > 4 * REQUIRED.len());
+        let a = |base: &'static str, ours: &'static str| FileVersions {
+            path: "a.tsx",
+            base,
+            ours,
+            theirs: base,
+            merged: ours,
+        };
+        let u = FileVersions {
+            path: "u.tsx",
+            base: "",
+            ours: "",
+            theirs: &user,
+            merged: &user,
+        };
+        // An edit outside the props' type, with the type in a declaration of
+        // its own: no tree is read.
+        const NAMED: &str =
+            "type P = { a: number };\nexport function B(p: P) {\n  return null;\n}\n";
+        const NAMED_EDITED: &str =
+            "type P = { a: number };\nexport function B(p: P) {\n  return 1;\n}\n";
+        let (peak, found) = cost(&[a(NAMED, NAMED_EDITED), u]);
+        assert_eq!((peak, found.len()), (0, 0), "only the body changed");
+        // With the type written in place, only the home file is read.
+        let (peak, found) = cost(&[a(BASE_A, EDITED), u]);
+        assert!(peak < user.len(), "the user's tree was read");
+        assert_eq!(found.len(), 0);
+        // The counter does see the user's tree when there is something to find.
+        let (peak, found) = cost(&[a(BASE_A, REQUIRED), u]);
+        assert_eq!(found.len(), 1);
+        assert!(peak >= user.len());
+    }
+
+    #[test]
+    fn an_unnamed_default_export_costs_no_more() {
+        let user = format!(
+            "import A from './a';\nexport const u = () => <A a={{1}} />;\n{}",
+            "// A line that makes this file larger than the others.\n".repeat(20)
+        );
+        let a = |base: &'static str, ours: &'static str| FileVersions {
+            path: "a.tsx",
+            base,
+            ours,
+            theirs: base,
+            merged: ours,
+        };
+        let u = FileVersions {
+            path: "u.tsx",
+            base: "",
+            ours: "",
+            theirs: &user,
+            merged: &user,
+        };
+        const DEFAULT_NAMED: &str =
+            "type P = { a: number };\nexport default function (p: P) {\n  return null;\n}\n";
+        const DEFAULT_NAMED_EDITED: &str =
+            "type P = { a: number };\nexport default function (p: P) {\n  return 1;\n}\n";
+        let (peak, found) = cost(&[a(DEFAULT_NAMED, DEFAULT_NAMED_EDITED), u]);
+        assert_eq!((peak, found.len()), (0, 0), "only the body changed");
+        const ARROW: &str = "export default (p: { a: number }) => null;\n";
+        const ARROW_EDITED: &str = "export default (p: { a: number }) => 1;\n";
+        const ARROW_REQUIRED: &str = "export default (p: { a: number; b: number }) => null;\n";
+        let (peak, found) = cost(&[a(ARROW, ARROW_EDITED), u]);
+        assert!(peak < user.len(), "the user's tree was read");
+        assert_eq!(found.len(), 0);
+        let (peak, found) = cost(&[a(ARROW, ARROW_REQUIRED), u]);
+        assert_eq!(found.len(), 1);
+        assert!(peak >= user.len());
+        // A file that has the word `default` but does not import it is not read.
+        let other =
+            user.replace("'./a'", "'./other'").replace("a={1}", "z={1}") + "export default u;\n";
+        assert!(other.len() > 4 * ARROW_REQUIRED.len());
+        let other = FileVersions {
+            theirs: &other,
+            merged: &other,
+            ..u
+        };
+        let (peak, found) = cost(&[a(ARROW, ARROW_REQUIRED), other]);
+        assert!(peak < other.merged.len(), "the other file's tree was read");
+        assert_eq!(found.len(), 0);
+    }
 }

@@ -119,12 +119,17 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tree_sitter::{Node, Tree};
 
+mod action_inputs;
+mod annotations_java;
 pub(crate) mod arity;
 mod async_ecma;
+mod async_iter_ecma;
 mod async_python;
 mod async_rust;
 mod attrs_python;
+mod await_sync_python;
 mod cargo_deps;
+mod cargo_features;
 mod cases_ecma;
 mod cases_go;
 mod cases_rust;
@@ -132,22 +137,31 @@ mod commonjs;
 mod compose_refs;
 mod config_dups;
 mod const_ecma;
+mod context_python;
 pub mod crossfile_conflicts;
+mod css_modules;
 mod dataclass_python;
 mod deleted_file_import_ecma;
 mod derives_rust;
 mod dict_dups_python;
 mod dict_keys_python;
 mod discriminants_rust;
+mod docker_stages;
 mod dups_ecma;
 mod dups_go;
+mod dups_java;
 mod dups_jsx;
 mod dups_python;
 mod dups_test_go;
 mod embed_go;
+mod enum_lookup_python;
+mod exhaustive_ecma;
+mod exhaustive_java;
 mod exhaustive_rust;
 mod field_dups_rust;
+mod field_type_go;
 pub(crate) mod fields;
+mod fields_use_rust;
 mod file_refs;
 mod final_java;
 mod foreign_ecma;
@@ -155,7 +169,11 @@ mod foreign_go;
 mod foreign_java;
 mod foreign_python;
 mod foreign_rust;
+mod frozen_python;
+mod func_value_go;
+mod generics_ecma;
 mod generics_go;
+mod generics_java;
 mod generics_rust;
 mod go_deps;
 mod impls_ecma;
@@ -172,6 +190,9 @@ mod locals_ecma;
 mod locals_go;
 mod locals_python;
 mod locals_rust;
+mod macro_args_rust;
+mod make_targets;
+mod make_vars;
 mod member_kind_ecma;
 mod member_kind_go;
 mod member_kind_python;
@@ -185,28 +206,48 @@ mod moved_import_java;
 mod moved_import_python;
 mod moved_item_rust;
 mod mut_rust;
+mod namedtuple_python;
 mod new_ecma;
 pub mod npm_deps;
 mod npm_lock;
 mod npm_scripts;
+mod nullable_ecma;
 mod object_args_ecma;
+mod openapi_refs;
 mod override_java;
 mod package_clause_go;
 mod package_moved_go;
+mod param_types_ecma;
+mod param_types_go;
+mod param_types_java;
+mod param_types_rust;
+mod patch_python;
 mod paths_rust;
+mod pattern_rust;
+mod pick_ecma;
 mod private_mod_rust;
 pub(crate) mod privates_ecma;
 mod props_jsx;
 mod proto_numbers;
 mod py_deps;
 mod py_pins;
+mod pyproject_scripts;
 mod readonly_ecma;
 mod receiver_go;
 mod record_ecma;
+mod record_java;
+mod results_go;
+mod results_java;
 mod results_python;
+mod results_rust;
+mod return_shape_ecma;
+mod reusable_workflows;
 mod shape_go;
 mod shape_python;
 mod static_ecma;
+mod super_ecma;
+mod super_java;
+mod terraform_refs;
 #[cfg(test)]
 mod tests;
 mod throws_java;
@@ -419,7 +460,9 @@ pub fn check_merge(files: &[FileVersions]) -> Vec<Finding> {
 /// the `package.json` or npm lockfile beside a changed one (bead yonk-g848),
 /// and modules with a constant object that spreads a changed one, or is spread
 /// beside it (bead yonk-z9wn5.20), and the Java files that may declare a class
-/// a side moved to another package (bead yonk-g4j6f).
+/// a side moved to another package (bead yonk-g4j6f), and the TypeScript files
+/// that may declare the function or class of a new call with a string that a
+/// union lost (bead yonk-1lp83.239).
 /// Such files are only consulted, never checked, and never count as a
 /// place a symbol is still used.
 pub trait RepoFiles {
@@ -436,9 +479,58 @@ pub trait RepoFiles {
         None
     }
 
+    /// The repository-relative paths of the files directly in `dir` (`""` is
+    /// the root; no trailing slash) in this revision, without subdirectories.
+    /// A directory that does not exist gives an empty list. Files the merge
+    /// changed are left out, unlike in [`files_named`](Self::files_named), so
+    /// a caller must add the merge's own files. `None`, which must never be
+    /// read as "empty", if the directory can't be listed: an error, `dir` is a
+    /// submodule or lies in one (in this revision, or in a submodule either side
+    /// of the merge added, changed or removed), or a changed file directly in it
+    /// was left out of the merge's files (in conflict, or not UTF-8), so that
+    /// the caller can't add it.
+    fn files_in(&self, dir: &str) -> Option<Vec<String>> {
+        let _ = dir;
+        None
+    }
+
+    /// The repository-relative paths of the files at any depth below `dir`
+    /// (`""` is the root; no trailing slash) in this revision, by the rules of
+    /// [`files_in`](Self::files_in): files the merge changed are left out, and
+    /// a directory that does not exist gives an empty list. `None`, which must
+    /// never be read as "empty", if they are not all known: an error, a
+    /// submodule at, above or below `dir` (here too, also one only the merge
+    /// touched), or a changed file below it that was left out of the merge's
+    /// files.
+    fn files_under(&self, dir: &str) -> Option<Vec<String>> {
+        let _ = dir;
+        None
+    }
+
     /// The text of each repository-relative path, in order: `None` for a
     /// path that does not exist or cannot be read as text.
     fn read(&self, paths: &[String]) -> Vec<Option<String>>;
+}
+
+/// Whether the file `path` is directly in `dir`, as [`RepoFiles::files_in`]
+/// means it (`""` is the root).
+pub fn is_in_dir(path: &str, dir: &str) -> bool {
+    path.rsplit_once('/').map_or("", |(parent, _)| parent) == dir
+}
+
+/// Whether the file `path` is at any depth below `dir`, as
+/// [`RepoFiles::files_under`] means it (`""` is the root).
+pub fn is_under_dir(path: &str, dir: &str) -> bool {
+    dir.is_empty()
+        || path
+            .strip_prefix(dir)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Whether a submodule at `submodule` makes the files of `dir` unknown: it is
+/// at or above `dir`, or, for [`RepoFiles::files_under`] (`deep`), below it.
+pub fn submodule_hides(submodule: &str, dir: &str, deep: bool) -> bool {
+    submodule == dir || is_under_dir(dir, submodule) || (deep && is_under_dir(submodule, dir))
 }
 
 /// [`check_merge`], with `repo` for the unchanged files the checks need:
@@ -454,11 +546,18 @@ pub trait RepoFiles {
 /// object lost, the modules that may declare the object it reads it off, and
 /// those of the objects that one spreads (bead yonk-z9wn5.20), and, when a side
 /// moved a Java class that the other imports from its old package, the files
-/// named like the class (bead yonk-g4j6f). At most six
-/// calls to [`RepoFiles::read`] (one for Go, Python and npm-dependency context,
+/// named like the class (bead yonk-g4j6f), and, when a finding rests on an
+/// import of a directory's index file (`./b` for `b/index.ts`), the files that
+/// would win over it (`b.ts`, or for a `require` also `b.json` and the
+/// `package.json` in the directory; bead yonk-1lp83.65), and, when a side added
+/// a call with a string that the other removed from a TypeScript union, the
+/// files its function or class may be imported from, and those that would make
+/// an import on the way to the union ambiguous (bead yonk-1lp83.239). At most
+/// eleven calls to [`RepoFiles::read`] (one for Go, Python and npm-dependency context,
 /// two for such modules, one for workspace members after listing paths, one
-/// for the lockfile check, one for such Java files), and none when no such file
-/// is wanted.
+/// for the lockfile check, one for such Java files, and one each for the moved
+/// imports, the interface members and the CommonJS exports that rest on an
+/// index file, and two for such calls), and none when no such file is wanted.
 pub fn check_merge_in(files: &[FileVersions], repo: &dyn RepoFiles) -> Vec<Finding> {
     check_merge_with(files, Some(repo))
 }
@@ -512,10 +611,10 @@ fn check_merge_budget(
     opaque.extend(yaml.iter().map(String::as_str));
     // Only when a merged package.json lost a declaration (bead yonk-o8vv).
     let manifests = npm_deps::Manifests::of(files);
+    let in_merge: HashSet<&str> = files.iter().map(|f| f.path).collect();
     let (wanted, go_mods, py_end, read) = match repo {
         None => (Vec::new(), 0, 0, Vec::new()),
         Some(repo) => {
-            let in_merge: HashSet<&str> = files.iter().map(|f| f.path).collect();
             let mut wanted = unchanged_go_mods(files);
             let go_mods = wanted.len();
             wanted.extend(
@@ -570,6 +669,8 @@ fn check_merge_budget(
         go_modules: modules,
         py_modules: &py_repo,
         rebound_imports: false,
+        repo,
+        changed: in_merge,
     };
     let mut out = run(&analyses, &opaque, &context);
     moved_import_java::moved_classes(files, &analyses, &opaque, repo, &mut out);
@@ -589,12 +690,23 @@ fn check_merge_budget(
     cargo_deps::run(files, &analyses, repo, &mut out);
     config_dups::repeated_keys(files, &mut out);
     workflow_needs::removed_needs(files, &mut out);
+    compose_refs::run(files, repo, &mut out);
     // After `run`: it skips an import that another check reported.
     deleted_file_import_ecma::run(files, &analyses, repo, &mut out);
     file_refs::run(files, repo, &mut out);
     migrations_sql::run(files, repo, &mut out);
+    docker_stages::run(files, &mut out);
+    make_targets::run(files, repo, &mut out);
+    reusable_workflows::run(files, &mut out);
     npm_scripts::run(files, repo, &mut out);
     embed_go::run(files, &analyses, repo, &mut out);
+    action_inputs::run(files, repo, &mut out);
+    cargo_features::run(files, repo, &mut out);
+    css_modules::run(files, &analyses, repo, &mut out);
+    make_vars::run(files, repo, &mut out);
+    openapi_refs::run(files, repo, &mut out);
+    pyproject_scripts::run(files, &analyses, repo, &mut out);
+    terraform_refs::run(files, repo, &mut out);
     out.sort();
     out.dedup();
     out
@@ -937,6 +1049,10 @@ struct Context<'a> {
     py_modules: &'a [(&'a str, &'a str)],
     /// Report a name rebound to a global ([`broken_imports`]).
     rebound_imports: bool,
+    /// The files the merge did not change, if there is a repository.
+    repo: Option<&'a dyn RepoFiles>,
+    /// The path of every file of the merge, also of those not analyzed.
+    changed: HashSet<&'a str>,
 }
 
 /// The `go.mod` paths that could hold the module of a Go file of the merge
@@ -1491,12 +1607,12 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     async_ecma::run(files, &mut out);
     async_python::run(files, &mut out);
     member_kind_ecma::run(files, opaque, &mut out);
-    impls_ecma::run(files, opaque, &mut out);
+    impls_ecma::run(files, opaque, context.repo, &mut out);
     record_ecma::run(files, opaque, &mut out);
-    impls_go::run(files, opaque, &mut out);
-    interface_method_go::run(files, opaque, &mut out);
+    impls_go::run(files, opaque, &context.go_modules, &mut out);
+    interface_method_go::run(files, opaque, &context.go_modules, &mut out);
     impls_rust::run(files, opaque, &mut out);
-    private_mod_rust::run(files, opaque, &mut out);
+    private_mod_rust::run(files, opaque, context.repo, &mut out);
     visibility_rust::run(files, opaque, &mut out);
     unsafe_rust::run(files, opaque, &mut out);
     impls_java::run(files, opaque, &mut out);
@@ -1504,31 +1620,56 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     visibility_java::run(files, opaque, &mut out);
     impls_python::run(files, opaque, &mut out);
     shape_python::run(files, opaque, &mut out);
+    annotations_java::run(files, opaque, &mut out);
+    async_iter_ecma::run(files, opaque, context.repo, &mut out);
     async_rust::run(files, opaque, &mut out);
-    commonjs::run(files, opaque, &mut out);
-    compose_refs::run(files, opaque, &mut out);
+    await_sync_python::run(files, opaque, context.repo, &mut out);
+    commonjs::run(files, opaque, context.repo, &mut out);
     dict_keys_python::run(files, opaque, &mut out);
     discriminants_rust::run(files, opaque, &mut out);
+    dups_java::run(files, opaque, context.repo, &mut out);
     dups_test_go::run(files, opaque, &mut out);
+    enum_lookup_python::run(files, opaque, context.repo, &mut out);
+    exhaustive_java::run(files, opaque, context.repo, &mut out);
+    field_type_go::run(files, opaque, context.repo, &mut out);
+    fields_use_rust::run(files, opaque, context.repo, &mut out);
     final_java::run(files, opaque, &mut out);
-    generics_go::run(files, opaque, &mut out);
+    func_value_go::run(files, opaque, context.repo, &mut out);
+    generics_go::run(files, opaque, &context.go_modules, &mut out);
+    generics_java::run(files, opaque, &mut out);
     generics_rust::run(files, opaque, &mut out);
-    member_kind_go::run(files, opaque, &mut out);
+    macro_args_rust::run(files, opaque, context.repo, &mut out);
+    member_kind_go::run(files, opaque, &context.go_modules, &mut out);
     migrations_alembic::run(files, opaque, &mut out);
     migrations_django::run(files, opaque, &mut out);
     modifiers_java::run(files, opaque, &mut out);
     moved_item_rust::run(files, opaque, &mut out);
+    namedtuple_python::run(files, opaque, context.repo, &mut out);
+    nullable_ecma::run(files, opaque, context.repo, &mut out);
     object_args_ecma::run(files, opaque, &mut out);
     package_clause_go::run(files, opaque, &mut out);
+    param_types_ecma::run(files, opaque, context.repo, &mut out);
+    param_types_go::run(files, opaque, context.repo, &mut out);
+    param_types_java::run(files, opaque, context.repo, &mut out);
+    param_types_rust::run(files, opaque, context.repo, &mut out);
+    patch_python::run(files, opaque, context.repo, &mut out);
+    pick_ecma::run(files, opaque, context.repo, &mut out);
     readonly_ecma::run(files, opaque, &mut out);
-    receiver_go::run(files, opaque, &mut out);
+    receiver_go::run(files, opaque, &context.go_modules, &mut out);
+    record_java::run(files, opaque, &mut out);
+    results_go::run(files, opaque, context.repo, &mut out);
+    results_java::run(files, opaque, context.repo, &mut out);
     results_python::run(files, opaque, &mut out);
-    shape_go::run(files, opaque, &mut out);
+    results_rust::run(files, opaque, context.repo, &mut out);
+    return_shape_ecma::run(files, opaque, context.repo, &mut out);
+    shape_go::run(files, opaque, &context.go_modules, &mut out);
     static_ecma::run(files, opaque, &mut out);
+    super_ecma::run(files, opaque, context.repo, &mut out);
+    super_java::run(files, opaque, context.repo, &mut out);
     throws_java::run(files, opaque, &mut out);
-    union_ecma::run(files, opaque, &mut out);
+    union_ecma::run(files, opaque, context.repo, &context.changed, &mut out);
     variant_kind_rust::run(files, opaque, &mut out);
-    moved_import_ecma::run(files, opaque, &mut out);
+    moved_import_ecma::run(files, opaque, context.repo, &mut out);
     moved_import_go::run(files, opaque, &context.go_modules, &mut out);
     // Last: it skips an import that another check reported.
     moved_import_python::run(files, opaque, &mut out);
@@ -1546,6 +1687,8 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
 fn run_ecma(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     dups_ecma::run(files, opaque, out);
     dups_jsx::run(files, opaque, out);
+    exhaustive_ecma::run(files, opaque, out);
+    generics_ecma::run(files, opaque, out);
     new_ecma::run(files, out);
     props_jsx::run(files, out);
     type_only_ecma::run(files, out);
@@ -1562,8 +1705,10 @@ fn run_go(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
 
 /// The checks of Python.
 fn run_python(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    context_python::run(files, opaque, out);
     dict_dups_python::run(files, opaque, out);
     dups_python::run(files, opaque, out);
+    frozen_python::run(files, opaque, out);
     member_kind_python::run(files, opaque, out);
 }
 
@@ -1573,6 +1718,7 @@ fn run_rust(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     derives_rust::run(files, opaque, out);
     exhaustive_rust::run(files, opaque, out);
     field_dups_rust::run(files, opaque, out);
+    pattern_rust::run(files, opaque, out);
 }
 
 /// Check 1: uses of a symbol that one side renamed or deleted. For a name
@@ -3867,5 +4013,62 @@ mod go_type_use_tests {
         let merged = file(false, &with, &format!("{W}type S int\n"), ADDITIONS[0]);
         assert_eq!(broken(&base, &ours, &theirs, &merged), []);
         assert_eq!(broken(&base, &theirs, &ours, &merged), []);
+    }
+}
+
+#[cfg(test)]
+mod repo_files_tests {
+    use super::*;
+
+    #[test]
+    fn listings_are_unknown_by_default() {
+        struct ReadOnly;
+        impl RepoFiles for ReadOnly {
+            fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+                vec![None; paths.len()]
+            }
+        }
+        for dir in ["", "a"] {
+            assert_eq!(ReadOnly.files_in(dir), None, "{dir:?}");
+            assert_eq!(ReadOnly.files_under(dir), None, "{dir:?}");
+        }
+    }
+
+    #[test]
+    fn a_path_is_in_or_under_a_directory() {
+        for (path, dir, is_in, is_under) in [
+            ("x", "", true, true),
+            ("a/x", "", false, true),
+            ("a/x", "a", true, true),
+            ("a/b/x", "a", false, true),
+            ("a/b/x", "a/b", true, true),
+            ("a/b/x", "b", false, false),
+            ("ab/x", "a", false, false),
+            ("a/x", "ab", false, false),
+            ("a", "a", false, false),
+            ("x", "a", false, false),
+        ] {
+            assert_eq!(is_in_dir(path, dir), is_in, "{path:?} in {dir:?}");
+            assert_eq!(is_under_dir(path, dir), is_under, "{path:?} under {dir:?}");
+        }
+    }
+
+    #[test]
+    fn a_submodule_hides_what_is_in_it_and_makes_deep_listings_above_it_unknown() {
+        for (submodule, dir, shallow, deep) in [
+            ("d/sub", "", false, true),
+            ("d/sub", "d", false, true),
+            ("d/sub", "d/sub", true, true),
+            ("d/sub", "d/sub/x/y", true, true),
+            ("d/sub", "d/subs", false, false),
+            ("d/sub", "d/other", false, false),
+            ("d/sub", "e", false, false),
+            ("sub", "", false, true),
+        ] {
+            for (is_deep, want) in [(false, shallow), (true, deep)] {
+                let got = submodule_hides(submodule, dir, is_deep);
+                assert_eq!(got, want, "{submodule:?}, {dir:?}, deep: {is_deep}");
+            }
+        }
     }
 }

@@ -79,12 +79,29 @@
 //!
 //! Go has no way to take only some of a function's results, so the number of
 //! results is checked like the number of parameters, as a signature of its
-//! own ([`Callee::Results`]), against the number of variables a call is
-//! assigned to (`_` is one). Only a call that is the whole right side of
-//! `a, b := f()`, `a = f()` or `var a = f()` is judged. A call statement, a
-//! call passed on (`g(f())`, `return f()`), an operand (`f() + 1`), `a += f()`
-//! and `range f()` are not, and neither are the results of methods, which
-//! match by name only.
+//! own ([`Callee::Results`]), against the number of values that the use of a
+//! call takes. Two uses are judged: a call that is the whole right side of
+//! `a, b := f()`, `a = f()` or `var a = f()` takes one per variable (`_` is
+//! one), and an operand of a binary or unary expression (`f() + 1`, `!f()`,
+//! `<-f()`, also in parentheses) takes exactly one. A call statement, and a
+//! call that may pass every result on (`return f()`, `g(f())`), fit any number.
+//!
+//! The results of a method are checked the same way ([`Callee::MethodResults`]),
+//! for `x := k.Get()` and `k.Get() + 1` where the type of `k` is certain, as
+//! other types may have a `Get` too. The function around the call must bind
+//! `k` once, by its receiver, a parameter or a `var` with the type `K`, `*K`,
+//! `a.K` or `*a.K`, or by a declaration with the value `K{..}` or `&K{..}`
+//! ([`go_receiver_type`]). `K` must be declared once in its package, in a file
+//! of the merge, and be neither an alias nor generic. The finding names the
+//! lines of the calls.
+//!
+//! Still missed: a call whose results no longer suit the `return` or the call
+//! that takes them all (`return f()`, `g(f())`), one value among several
+//! (`g(f(), 1)`, `a, b := f(), 1`), `a += f()`, `f()++`, `range f()`,
+//! `if f()`, `f().x` and `xs[f()]`; the methods of interfaces and generic
+//! types, promoted methods, package-level variables, fields (`s.k.Get()`),
+//! chained calls (`mk().Get()`), a variable bound twice in the function or
+//! from a call (`k := mk()`), and types whose declaration is outside the merge.
 //!
 //! # Java
 //!
@@ -102,6 +119,13 @@
 //!   such calls on it are skipped; so are calls inside an anonymous class,
 //!   methods `Object` or every enum has, and a method that a type and its
 //!   supertype both declare.
+//! - `x.k(..)` and `this.x.k(..)` to the written type of `x`: a parameter
+//!   (also of a lambda), a local, a `for` variable, a resource, a record
+//!   component or a field, declared in the innermost type around the call
+//!   ([`JavaFile::variable`]). As that type and those around it may inherit a
+//!   nested type of the same name, all their supertypes must be in the merge
+//!   ([`JavaVersion::inherits_no_type`]). The finding names the lines of the
+//!   calls.
 //! - `new K(..)`, `this(..)` and enum constants to the constructors of the
 //!   type: the declared ones, a record's components, or the implicit one
 //!   without parameters. They are unknown when a Lombok annotation adds some.
@@ -114,11 +138,16 @@
 //!   declarations of it in the file make it ambiguous. A nested type that a
 //!   class inherits from outside the merge is not seen.
 //!
-//! Not followed: calls on any other receiver (`x.k(1)`, whose type is not
-//! known), `super.k(..)`, `o.new K(..)`, qualified type names (`a.K`), method
-//! references, and the implicit `super()` of a constructor or class that
-//! writes none. A syntax error in any Java file of the merge turns the Java
-//! check off.
+//! Not followed: calls on a variable whose type is not written or not a plain
+//! name (`var`, an untyped lambda parameter, an enum constant, an array), on
+//! a pattern or `catch` variable or any variable that shares its name with a
+//! pattern variable of the file, on one inherited or declared outside the
+//! innermost type, and in or on a type with a supertype outside the merge
+//! (the JDK included); chained receivers (`a.b.k(1)`, `f().k(1)`,
+//! `new K().k(1)`), `super.k(..)`, `o.new K(..)`, qualified type names
+//! (`a.K`), method references, and the implicit `super()` of a constructor or
+//! class that writes none. A syntax error in any Java file of the merge turns
+//! the Java check off.
 //!
 //! # Rust
 //!
@@ -206,7 +235,8 @@
 //! already hold, collecting definitions and calls. The merged tree is only
 //! walked when some signature changed on exactly one side, and a tree is
 //! walked again for locals and imports only when it calls a function or class
-//! whose signature did, or defines such a class.
+//! whose signature did, or defines such a class, or assigns or uses as an
+//! operand the results of a Go method of a name whose results did.
 
 use super::{
     mentions, walk, FileAnalysis, Finding, FindingKind, LazyTree, MergeSide, BASE, MERGED, OURS,
@@ -241,13 +271,17 @@ fn family(lang: Language) -> Option<Family> {
 /// How a definition is called: `f(..)`, `x.f(..)` or `new K(..)`. A Python
 /// class is called like a function, so it shares [`Callee::Function`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-enum Callee {
+enum Callee<'a> {
     Function,
     Method,
     New,
     /// Go: the results a function returns, against the variables a call is
-    /// assigned to. Its [`Sig`] counts results, not arguments.
+    /// assigned to, or the one value an operand is. Its [`Sig`] counts
+    /// results, not arguments.
     Results,
+    /// Go: [`Callee::Results`] for a method of the type of this name, which
+    /// the package of the [`Key`] declares.
+    MethodResults(&'a str),
 }
 
 /// The positional argument counts a definition accepts.
@@ -300,9 +334,9 @@ struct Package<'a> {
 }
 
 /// How a definition is called, the package it is called in or through
-/// (Go functions only: directory and `package` name; the default, empty one
-/// otherwise), and its name.
-type Key<'a> = (Callee, Package<'a>, &'a str);
+/// (Go functions and [`Callee::MethodResults`] only: directory and `package`
+/// name; the default, empty one otherwise), and its name.
+type Key<'a> = (Callee<'a>, Package<'a>, &'a str);
 
 /// What one version of one file defines and calls.
 #[derive(Debug, Default)]
@@ -313,6 +347,16 @@ struct Collected<'a> {
     calls: Vec<(Key<'a>, usize, usize)>,
     /// The top-level classes whose constructor has a known signature.
     classes: HashSet<&'a str>,
+    /// Go: how often the package level declares each type. An alias or a
+    /// generic type counts twice, so 1 is one plain type.
+    go_types: HashMap<(Package<'a>, &'a str), usize>,
+    /// Go: calls `x.f(..)` that are assigned or an operand: the method's
+    /// name, the number of values taken, and the start byte of the name.
+    /// [`go_method_calls`] turns those that matter into `calls`.
+    method_calls: Vec<(&'a str, usize, usize)>,
+    /// Go: the start bytes of the names in `calls` and `method_calls` whose
+    /// call is an operand, for the message.
+    operands: Vec<usize>,
 }
 
 /// Record `sig` for `key`; a second, different signature makes it unknown.
@@ -446,6 +490,21 @@ fn counted_mismatches(
     }
     changed.retain(|fk, (_, _, new)| merged_sigs.get(fk) == Some(new));
 
+    // A Go method counts only if its type is one plain type in every version.
+    changed.retain(|&(_, (callee, package, _)), _| {
+        let Callee::MethodResults(ty) = callee else {
+            return true;
+        };
+        let declared = |c: &Collected| c.go_types.get(&(package, ty)).copied().unwrap_or(0);
+        (0..3).all(|v| scanned.iter().map(|s| declared(&s.2[v])).sum::<usize>() == 1)
+            && merged.iter().map(declared).sum::<usize>() == 1
+    });
+    let go_methods: HashSet<Key> = changed
+        .keys()
+        .filter(|(_, key)| matches!(key.0, Callee::MethodResults(_)))
+        .map(|&(_, key)| key)
+        .collect();
+
     // The files whose class a changed constructor may be, per version.
     let mut homes: [Homes; 4] = Default::default();
     let mut ambiguous: HashSet<(Family, &str)> = HashSet::new();
@@ -476,9 +535,33 @@ fn counted_mismatches(
     // A call to a local of the same name is not a call to the function, and
     // neither is one to a class the file does not import.
     for ((f, fam, row), m) in scanned.iter_mut().zip(&mut merged) {
+        if *fam == Family::Go && !go_methods.is_empty() {
+            let [base, ours, theirs] = &mut *row;
+            for (v, c) in [
+                (BASE, base),
+                (OURS, ours),
+                (THEIRS, theirs),
+                (MERGED, &mut *m),
+            ] {
+                let called = |&(name, ..): &(&str, usize, usize)| {
+                    go_methods.iter().any(|&(_, _, method)| method == name)
+                };
+                if !c.method_calls.iter().any(called) {
+                    continue;
+                }
+                let Some(tree) = f.tree(v) else {
+                    return; // Unknown: a call may not fit its own version.
+                };
+                let go = go_file(tree.root_node(), f.src[v], f.path, &packages[v]);
+                go_method_calls(&tree, f.src[v], &go, &go_methods, c);
+            }
+        }
+        // A method is no name a local could hide.
         let names: HashSet<Key> = changed
             .keys()
-            .filter(|(cfam, key)| cfam == fam && key.0 != Callee::Method)
+            .filter(|(cfam, key)| {
+                cfam == fam && !matches!(key.0, Callee::Method | Callee::MethodResults(_))
+            })
             .map(|&(_, key)| key)
             .collect();
         if names.is_empty() {
@@ -520,12 +603,9 @@ fn counted_mismatches(
             if cfam != *fam {
                 continue;
             }
-            let stale = |c: &Collected| {
-                c.calls
-                    .iter()
-                    .filter(|&&(k, n, _)| k == key && old.accepts(n) && !new.accepts(n))
-                    .count()
-            };
+            let is_stale =
+                |&&(k, n, _): &&(Key, usize, usize)| k == key && old.accepts(n) && !new.accepts(n);
+            let stale = |c: &Collected| c.calls.iter().filter(is_stale).count();
             let kept = stale(m);
             let own = stale(&row[row_index(side)]);
             if kept <= own {
@@ -535,10 +615,30 @@ fn counted_mismatches(
             let (callee, _, name) = key;
             let (changer, caller) = (side.name(), side.other().name());
             let s = plural(extra);
-            let message = if callee == Callee::Results {
+            let message = if matches!(callee, Callee::Results | Callee::MethodResults(_)) {
+                // The name alone may be that of another type's method.
+                let lines = if callee == Callee::Results {
+                    String::new()
+                } else {
+                    let at = m.calls.iter().filter(is_stale).map(|&(.., at)| at);
+                    line_list(f.src[MERGED], at)
+                };
+                let operands = m
+                    .calls
+                    .iter()
+                    .filter(is_stale)
+                    .filter(|(.., at)| m.operands.contains(at))
+                    .count();
+                let uses = if operands == 0 {
+                    format!("assignment{s}")
+                } else if operands == kept {
+                    format!("call{s} used as an operand")
+                } else {
+                    format!("use{s}")
+                };
                 format!(
                     "{changer} changed `{name}` to return {}, but {caller} added {extra} \
-                     assignment{s} for {} that the merge kept",
+                     {uses} for {} that the merge kept{lines}",
                     new.describe("result"),
                     old.describe("result"),
                 )
@@ -559,6 +659,16 @@ fn counted_mismatches(
             });
         }
     }
+}
+
+/// The lines of `src` with the bytes `at`, for the end of a message:
+/// ` (line 6)` or ` (lines 6, 9)`.
+fn line_list(src: &str, at: impl Iterator<Item = usize>) -> String {
+    let lines: BTreeSet<usize> = at
+        .map(|at| 1 + src.bytes().take(at).filter(|&b| b == b'\n').count())
+        .collect();
+    let list: Vec<String> = lines.iter().map(usize::to_string).collect();
+    format!(" (line{} {})", plural(list.len()), list.join(", "))
 }
 
 fn merge_sig<'a>(map: &mut HashMap<(Family, Key<'a>), Sig>, fk: (Family, Key<'a>), sig: Sig) {
@@ -801,10 +911,13 @@ fn shadows<'a>(
     let mut cursor = tree.walk();
     loop {
         let node = cursor.node();
-        if matches!(
-            node.kind(),
-            "identifier" | "shorthand_property_identifier_pattern"
-        ) {
+        let binds = match node.kind() {
+            "identifier" | "shorthand_property_identifier_pattern" => true,
+            // A local type: `Load(1)` is then a conversion.
+            "type_identifier" => fam == Family::Go,
+            _ => false,
+        };
+        if binds {
             if let Some(name) = text(node, src).filter(|n| names.contains(n)) {
                 let ranges = match fam {
                     Family::Js => [js_shadow(node, src), None],
@@ -1056,6 +1169,7 @@ fn py_global(node: Node) -> Option<Range<usize>> {
 
 /// Where the Go binding at `node` hides its name. A local's scope starts
 /// after its declaration: the `f(1)` of `f := f(1)` calls the outer `f`.
+/// That of a local type starts at its name.
 fn go_shadow(node: Node) -> Option<Range<usize>> {
     let parent = node.parent()?;
     let from = match parent.kind() {
@@ -1067,6 +1181,12 @@ fn go_shadow(node: Node) -> Option<Range<usize>> {
             let func = parent.parent()?.parent()?;
             return Some(func.child_by_field_name("body")?.byte_range());
         }
+        "type_parameter_declaration" if is_field(parent, "name", node) => {
+            // A generic type has no body.
+            let func = parent.parent()?.parent()?;
+            return Some(func.child_by_field_name("body")?.byte_range());
+        }
+        "type_spec" | "type_alias" if is_field(parent, "name", node) => node.start_byte(),
         "var_spec" | "const_spec" if is_field(parent, "name", node) => parent.end_byte(),
         "expression_list" => {
             let statement = parent.parent()?;
@@ -1262,7 +1382,7 @@ fn js_node<'a>(node: Node, src: &'a str, defs: bool, out: &mut Collected<'a>) {
 fn js_define<'a>(
     func: Node,
     name: Option<Node>,
-    callee: Callee,
+    callee: Callee<'a>,
     src: &'a str,
     out: &mut Collected<'a>,
 ) {
@@ -3807,6 +3927,19 @@ fn go_node<'a>(node: Node, src: &'a str, defs: bool, go: &GoFile<'a>, out: &mut 
             let n = node.children_by_field_name("name", &mut c).count();
             go_assigned_call(node, "value", n, src, go, out);
         }
+        "binary_expression" => {
+            go_operand_call(node, "left", src, go, out);
+            go_operand_call(node, "right", src, go, out);
+        }
+        "unary_expression" => {
+            // `&f()` never compiles.
+            let takes_a_value = node
+                .child_by_field_name("operator")
+                .is_some_and(|o| o.kind() != "&");
+            if takes_a_value {
+                go_operand_call(node, "operand", src, go, out);
+            }
+        }
         "function_declaration" if defs => {
             go_define(node, (Callee::Function, go.package), src, out);
             if let Some(name) = node.child_by_field_name("name").and_then(|n| text(n, src)) {
@@ -3816,6 +3949,25 @@ fn go_node<'a>(node: Node, src: &'a str, defs: bool, go: &GoFile<'a>, out: &mut 
         }
         "method_declaration" | "method_elem" if defs => {
             go_define(node, (Callee::Method, Package::default()), src, out);
+            let ty = go_method_type(node, src);
+            let name = node.child_by_field_name("name").and_then(|n| text(n, src));
+            if let (Some(ty), Some(name)) = (ty, name) {
+                let key = (Callee::MethodResults(ty), go.package, name);
+                define(&mut out.defs, key, go_results(node));
+            }
+        }
+        "type_spec" | "type_alias" if defs => {
+            let top_level = node
+                .parent()
+                .filter(|p| p.kind() == "type_declaration")
+                .and_then(|p| p.parent())
+                .is_some_and(|p| p.kind() == "source_file");
+            let name = node.child_by_field_name("name").and_then(|n| text(n, src));
+            if let Some(name) = name.filter(|_| top_level) {
+                let plain = node.kind() == "type_spec"
+                    && node.child_by_field_name("type_parameters").is_none();
+                *out.go_types.entry((go.package, name)).or_default() += if plain { 1 } else { 2 };
+            }
         }
         _ => {}
     }
@@ -3829,7 +3981,7 @@ fn go_callee<'a, 't>(
     func: Node<'t>,
     src: &str,
     go: &GoFile<'a>,
-) -> Option<(Callee, Package<'a>, Node<'t>)> {
+) -> Option<(Callee<'a>, Package<'a>, Node<'t>)> {
     match func.kind() {
         "identifier" => Some((Callee::Function, go.package, func)),
         "selector_expression" => {
@@ -3858,8 +4010,8 @@ fn go_operands<'t>(list: Node<'t>) -> Vec<Node<'t>> {
         .collect()
 }
 
-/// Record the function call that is all of the `right` field of `statement`,
-/// which assigns to `n` variables.
+/// Record the call that is all of the `right` field of `statement`, which
+/// assigns to `n` variables.
 fn go_assigned_call<'a>(
     statement: Node,
     right: &str,
@@ -3871,22 +4023,228 @@ fn go_assigned_call<'a>(
     let Some(right) = statement.child_by_field_name(right) else {
         return;
     };
-    let &[call] = go_operands(right).as_slice() else {
+    if let &[call] = go_operands(right).as_slice() {
+        go_used_call(call, n, src, go, out);
+    }
+}
+
+/// Record the call that is all of the operand `field` of `expression`, maybe
+/// in parentheses: it must have one result.
+fn go_operand_call<'a>(
+    expression: Node,
+    field: &str,
+    src: &'a str,
+    go: &GoFile<'a>,
+    out: &mut Collected<'a>,
+) {
+    let Some(mut operand) = expression.child_by_field_name(field) else {
         return;
     };
+    while operand.kind() == "parenthesized_expression" {
+        let &[inner] = go_operands(operand).as_slice() else {
+            return;
+        };
+        operand = inner;
+    }
+    if let Some(at) = go_used_call(operand, 1, src, go, out) {
+        out.operands.push(at);
+    }
+}
+
+/// Record `call`, if it is a call, as one whose use takes `n` results: of a
+/// function in `calls`, and of a method of a variable, whose type is not
+/// looked up here, in `method_calls`. Returns the start byte of the name it
+/// recorded.
+fn go_used_call<'a>(
+    call: Node,
+    n: usize,
+    src: &'a str,
+    go: &GoFile<'a>,
+    out: &mut Collected<'a>,
+) -> Option<usize> {
     if call.kind() != "call_expression" {
-        return;
+        return None;
     }
-    let callee = call
-        .child_by_field_name("function")
-        .and_then(|f| go_callee(f, src, go));
-    let Some((Callee::Function, package, name_node)) = callee else {
-        return;
+    let func = call.child_by_field_name("function")?;
+    let (callee, package, name_node) = go_callee(func, src, go)?;
+    let name = text(name_node, src)?;
+    let at = name_node.start_byte();
+    if callee == Callee::Function {
+        out.calls.push(((Callee::Results, package, name), n, at));
+    } else if func
+        .child_by_field_name("operand")
+        .is_some_and(|o| o.kind() == "identifier")
+    {
+        out.method_calls.push((name, n, at));
+    } else {
+        return None;
+    }
+    Some(at)
+}
+
+/// The type `T` of a Go `method_declaration` with the receiver `T` or `*T`;
+/// `None` for a generic one and for the method of an interface.
+fn go_method_type<'a>(method: Node, src: &'a str) -> Option<&'a str> {
+    let &[param] = go_operands(method.child_by_field_name("receiver")?).as_slice() else {
+        return None;
     };
-    if let Some(name) = text(name_node, src) {
-        let key = (Callee::Results, package, name);
-        out.calls.push((key, n, name_node.start_byte()));
+    let ty = go_pointee(param.child_by_field_name("type")?)?;
+    (ty.kind() == "type_identifier").then(|| text(ty, src))?
+}
+
+/// The `T` of a Go type `*T`, any other type as it is.
+fn go_pointee(ty: Node) -> Option<Node> {
+    if ty.kind() != "pointer_type" {
+        return Some(ty);
     }
+    match go_operands(ty).as_slice() {
+        &[pointee] => Some(pointee),
+        _ => None,
+    }
+}
+
+/// Add to the `calls` of `c` its `method_calls` that surely reach one of
+/// `methods`, the methods whose results changed.
+fn go_method_calls<'a>(
+    tree: &Tree,
+    src: &'a str,
+    go: &GoFile<'a>,
+    methods: &HashSet<Key<'a>>,
+    c: &mut Collected<'a>,
+) {
+    let names: HashSet<&str> = methods.iter().map(|key| key.2).collect();
+    // Each variable of a function is looked up once.
+    let mut receivers: HashMap<(usize, &str), Option<GoReceiver>> = HashMap::new();
+    for &(name, n, at) in c.method_calls.iter().filter(|call| names.contains(call.0)) {
+        let operand = tree
+            .root_node()
+            .descendant_for_byte_range(at, at + name.len())
+            .and_then(|field| field.parent())
+            .and_then(|selector| selector.child_by_field_name("operand"));
+        let Some(operand) = operand else { continue };
+        let Some(region) = ancestor(operand, &["function_declaration", "method_declaration"])
+        else {
+            continue; // At package level.
+        };
+        let Some(variable) = text(operand, src) else {
+            continue;
+        };
+        let receiver = receivers
+            .entry((region.start_byte(), variable))
+            .or_insert_with(|| go_receiver_type(region, variable, src, go));
+        let Some((scope, package, ty)) = receiver else {
+            continue;
+        };
+        let key = (Callee::MethodResults(ty), *package, name);
+        if scope.contains(&at) && methods.contains(&key) {
+            c.calls.push((key, n, at));
+        }
+    }
+}
+
+/// Where a Go variable is in scope, and the package and name of its type `T`
+/// or `*T`.
+type GoReceiver<'a> = (Range<usize>, Package<'a>, &'a str);
+
+/// The type of `variable` in the function `region`, if that binds the name
+/// once and plainly tells the type, one of a package of the merge.
+fn go_receiver_type<'a>(
+    region: Node,
+    variable: &str,
+    src: &'a str,
+    go: &GoFile<'a>,
+) -> Option<GoReceiver<'a>> {
+    let mut binding = None;
+    let mut local_types: Vec<&str> = Vec::new();
+    let mut cursor = region.walk();
+    'walk: loop {
+        let node = cursor.node();
+        match node.kind() {
+            "identifier" if text(node, src) == Some(variable) => {
+                if let Some(scope) = go_shadow(node) {
+                    if binding.is_some() {
+                        return None; // Bound twice.
+                    }
+                    binding = Some((node.parent()?, scope));
+                }
+            }
+            "type_spec" | "type_alias" => {
+                local_types.push(text(node.child_by_field_name("name")?, src)?);
+            }
+            _ => {}
+        }
+        if cursor.goto_first_child() || cursor.goto_next_sibling() {
+            continue;
+        }
+        loop {
+            if !cursor.goto_parent() {
+                break 'walk;
+            }
+            if cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+    let (binder, scope) = binding?;
+    let ty = go_pointee(go_bound_type(binder)?)?;
+    match ty.kind() {
+        "qualified_type" => {
+            let package = text(ty.child_by_field_name("package")?, src)?;
+            let package = (*go.imports.get(package)?)?;
+            Some((scope, package, text(ty.child_by_field_name("name")?, src)?))
+        }
+        "type_identifier" => {
+            let name = text(ty, src)?;
+            // A type parameter or a local type may hide the package's type.
+            let hidden = local_types.contains(&name)
+                || region.child_by_field_name("type_parameters").is_some()
+                || (region.kind() == "method_declaration" && go_method_type(region, src).is_none());
+            (!hidden).then_some((scope, go.package, name))
+        }
+        _ => None,
+    }
+}
+
+/// The type that the Go declaration around a bound name gives it: the one
+/// written, or that of its one value `T{..}` or `&T{..}` (then `T`).
+fn go_bound_type(binder: Node) -> Option<Node> {
+    let values = match binder.kind() {
+        "parameter_declaration" => return binder.child_by_field_name("type"),
+        "var_spec" => {
+            if let Some(ty) = binder.child_by_field_name("type") {
+                return Some(ty);
+            }
+            let mut c = binder.walk();
+            if binder.children_by_field_name("name", &mut c).count() != 1 {
+                return None;
+            }
+            binder.child_by_field_name("value")?
+        }
+        "expression_list" => {
+            let statement = binder
+                .parent()
+                .filter(|s| s.kind() == "short_var_declaration")?;
+            if go_operands(binder).len() != 1 {
+                return None;
+            }
+            statement.child_by_field_name("right")?
+        }
+        _ => return None,
+    };
+    let &[mut value] = go_operands(values).as_slice() else {
+        return None;
+    };
+    if value.kind() == "unary_expression" {
+        value
+            .child_by_field_name("operator")
+            .filter(|o| o.kind() == "&")?;
+        value = value.child_by_field_name("operand")?;
+    }
+    if value.kind() != "composite_literal" {
+        return None;
+    }
+    // `K{..}` and `a.K{..}`; a literal has no pointer type.
+    value.child_by_field_name("type")
 }
 
 /// How many results the Go function `func` returns, as a signature.
@@ -4130,7 +4488,7 @@ fn go_import_target<'a>(path: &str, packages: &GoPackages<'a, '_>) -> Option<Pac
 
 fn go_define<'a>(
     node: Node,
-    (callee, package): (Callee, Package<'a>),
+    (callee, package): (Callee<'a>, Package<'a>),
     src: &'a str,
     out: &mut Collected<'a>,
 ) {
@@ -4344,8 +4702,10 @@ enum JavaCallee<'a> {
     Bare(&'a str),
     /// `this.k(..)`
     This(&'a str),
-    /// `X.k(..)`: the type, the method.
+    /// `X.k(..)`: the type or variable, the method.
     Static(&'a str, &'a str),
+    /// `this.x.k(..)`: the field, the method.
+    Field(&'a str, &'a str),
     /// `new K(..)`
     New(&'a str),
     /// `this(..)`, or an enum constant: a constructor of the type around it.
@@ -4363,6 +4723,31 @@ struct JavaCall<'a> {
     within: usize,
 }
 
+/// A declaration of a variable.
+#[derive(Debug)]
+struct JavaBinding<'a> {
+    /// The simple name of its type; `None` if not written or another form.
+    ty: Option<&'a str>,
+    /// Where its declaration starts.
+    at: usize,
+    /// Where its name reaches it, unless a smaller scope hides it.
+    /// [`JAVA_ANYWHERE`] if that is not worked out.
+    scope: Range<usize>,
+    /// The type whose body it is in.
+    within: Option<usize>,
+    is_field: bool,
+}
+
+/// The scope of a pattern variable, which follows the flow of the code.
+const JAVA_ANYWHERE: Range<usize> = 0..usize::MAX;
+
+/// A part of a file that variables are declared in.
+struct JavaScope {
+    range: Range<usize>,
+    /// The parameters directly in it are the components of a record.
+    is_record: bool,
+}
+
 /// What one version of one Java file declares and calls.
 #[derive(Debug, Default)]
 struct JavaFile<'a> {
@@ -4373,9 +4758,42 @@ struct JavaFile<'a> {
     /// Fields, locals, parameters and pattern variables, and what a static
     /// import may bind.
     variables: HashSet<&'a str>,
+    /// The declarations of each variable, but not the static imports.
+    bindings: HashMap<&'a str, Vec<JavaBinding<'a>>>,
     types: Vec<JavaType<'a>>,
     by_name: HashMap<&'a str, Vec<usize>>,
     calls: Vec<JavaCall<'a>>,
+}
+
+impl<'a> JavaFile<'a> {
+    /// The type name of the variable that `name` (`this.name` if `this`)
+    /// means at `call`, and where it is declared, if both are certain.
+    fn variable(&self, name: &str, call: &JavaCall, this: bool) -> Option<(&'a str, usize)> {
+        let bindings = self.bindings.get(name)?;
+        let found = if this {
+            let mut fields = bindings
+                .iter()
+                .filter(|b| b.is_field && b.within == Some(call.within));
+            let field = fields.next()?;
+            if fields.next().is_some() {
+                return None;
+            }
+            field
+        } else {
+            if bindings.iter().any(|b| b.scope == JAVA_ANYWHERE) {
+                return None;
+            }
+            let reaching = || bindings.iter().filter(|b| b.scope.contains(&call.at));
+            let nearest = reaching().min_by_key(|b| b.scope.len())?;
+            let tied = reaching().filter(|b| b.scope.len() == nearest.scope.len());
+            // A type in between may inherit another variable of that name.
+            if tied.count() > 1 || nearest.within != Some(call.within) {
+                return None;
+            }
+            nearest
+        };
+        Some((found.ty?, found.at))
+    }
 }
 
 /// A type: its file (an index among the Java files), its index there.
@@ -4386,6 +4804,15 @@ struct JavaVersion<'a> {
     files: Vec<JavaFile<'a>>,
     /// Top-level types by package and name.
     top: HashMap<(&'a str, &'a str), Vec<JavaTypeId>>,
+}
+
+/// A call to a changed overload set.
+struct JavaHit<'c, C> {
+    change: &'c C,
+    args: usize,
+    at: usize,
+    /// It is `x.k(..)` or `this.x.k(..)` with a variable `x`.
+    on_variable: bool,
 }
 
 /// Which type's `k` a call of `k` on some type reaches.
@@ -4506,6 +4933,66 @@ impl<'a> JavaVersion<'a> {
         owner
     }
 
+    /// Whether the type `t` of `file` and the types around it certainly
+    /// inherit no nested type `name`, which would hide other types `name`.
+    fn inherits_no_type(&self, file: usize, t: usize, name: &str) -> bool {
+        let mut seen = HashSet::new();
+        // Each type, and whether it is a supertype.
+        let mut todo = Vec::new();
+        let mut around = Some(t);
+        while let Some(t) = around {
+            todo.push(((file, t), false));
+            around = self.ty((file, t)).and_then(|ty| ty.outer);
+        }
+        while let Some((id, inherited)) = todo.pop() {
+            if !seen.insert((id, inherited)) {
+                continue;
+            }
+            let Some(ty) = self.ty(id).filter(|ty| ty.known) else {
+                return false;
+            };
+            let declares = || {
+                let f = self.files.get(id.0)?;
+                let mut named = f.by_name.get(name)?.iter();
+                named.find(|&&n| f.types.get(n).is_some_and(|n| n.outer == Some(id.1)))
+            };
+            if inherited && declares().is_some() {
+                return false;
+            }
+            for up in &ty.supers {
+                let Some(up) = up.and_then(|up| self.resolve(id.0, up, ty.at)) else {
+                    return false;
+                };
+                todo.push((up, true));
+            }
+        }
+        true
+    }
+
+    /// The type and member that `x.member(..)` or `this.x.member(..)` runs,
+    /// for a variable `x`.
+    fn variable_target(
+        &self,
+        file: usize,
+        call: &JavaCall<'a>,
+        (x, this): (&str, bool),
+        member: &'a str,
+    ) -> Option<(JavaTypeId, &'a str)> {
+        let f = self.files.get(file)?;
+        let (ty, at) = f.variable(x, call, this)?;
+        let start = self.resolve(file, ty, at)?;
+        let JavaOwner::Found(id) = self.owner(start, member) else {
+            return None;
+        };
+        // A call of a method out of reach never compiled.
+        let visible = match self.ty(id)?.members.get(member)?.reach {
+            JavaReach::Own => id.0 == file,
+            JavaReach::Package => id.0 == file || self.files.get(id.0)?.package == f.package,
+            JavaReach::All => true,
+        };
+        (visible && self.inherits_no_type(file, call.within, ty)).then_some((id, member))
+    }
+
     /// The type and member that `call` in `file` runs, if that is certain.
     fn target(&self, file: usize, call: &JavaCall<'a>) -> Option<(JavaTypeId, &'a str)> {
         let (start, member) = match call.callee {
@@ -4522,9 +5009,12 @@ impl<'a> JavaVersion<'a> {
             JavaCallee::This(name) => ((file, call.within), name),
             JavaCallee::Static(ty, name) => {
                 if self.files.get(file)?.variables.contains(ty) {
-                    return None;
+                    return self.variable_target(file, call, (ty, false), name);
                 }
                 (self.resolve(file, ty, call.at)?, name)
+            }
+            JavaCallee::Field(x, name) => {
+                return self.variable_target(file, call, (x, true), name);
             }
             JavaCallee::New(ty) => (self.resolve(file, ty, call.at)?, JAVA_INIT),
             JavaCallee::Own => ((file, call.within), JAVA_INIT),
@@ -4541,14 +5031,13 @@ impl<'a> JavaVersion<'a> {
         }
     }
 
-    /// The calls of `file` to one of the overload sets in `changed`, each
-    /// with that set's change and its argument count.
+    /// The calls of `file` to one of the overload sets in `changed`.
     fn calls_to<'c, C>(
         &'c self,
         file: usize,
         symbols: &HashSet<&str>,
         changed: &'c BTreeMap<(usize, &'c str, &'c str), C>,
-    ) -> Vec<(&'c C, usize)> {
+    ) -> Vec<JavaHit<'c, C>> {
         let Some(f) = self.files.get(file) else {
             return Vec::new();
         };
@@ -4559,6 +5048,7 @@ impl<'a> JavaVersion<'a> {
                     JavaCallee::Bare(name)
                     | JavaCallee::This(name)
                     | JavaCallee::Static(_, name)
+                    | JavaCallee::Field(_, name)
                     | JavaCallee::New(name) => Some(name),
                     JavaCallee::Own => f.types.get(call.within).map(|ty| ty.name),
                     JavaCallee::Super => f.types.get(call.within).and_then(JavaType::superclass),
@@ -4568,7 +5058,16 @@ impl<'a> JavaVersion<'a> {
             .filter_map(|call| {
                 let (id, member) = self.target(file, call)?;
                 let change = changed.get(&(id.0, self.ty(id)?.path.as_str(), member))?;
-                Some((change, call.args))
+                Some(JavaHit {
+                    change,
+                    args: call.args,
+                    at: call.at,
+                    on_variable: match call.callee {
+                        JavaCallee::Static(x, _) => f.variables.contains(x),
+                        JavaCallee::Field(..) => true,
+                        _ => false,
+                    },
+                })
             })
             .collect()
     }
@@ -4639,24 +5138,33 @@ fn java_mismatches(files: &[FileAnalysis], out: &mut Vec<Finding>) {
         (&theirs, Some(MergeSide::Theirs)),
     ] {
         for file in 0..files.len() {
-            for (c, args) in version.calls_to(file, &symbols, &changed) {
+            for hit in version.calls_to(file, &symbols, &changed) {
+                let c = hit.change;
                 let sig = if side == Some(c.side) { c.new } else { c.old };
-                fits[c.index] &= sig.accepts(args);
+                fits[c.index] &= sig.accepts(hit.args);
             }
         }
     }
 
     for (file, f) in files.iter().enumerate() {
-        let mut stale = vec![0; changed.len()];
-        for (c, args) in merged.calls_to(file, &symbols, &changed) {
-            if fits[c.index] && c.old.accepts(args) && !c.new.accepts(args) {
-                stale[c.index] += 1;
+        let mut stale: Vec<Vec<JavaHit<_>>> = changed.values().map(|_| Vec::new()).collect();
+        for hit in merged.calls_to(file, &symbols, &changed) {
+            let c = hit.change;
+            if fits[c.index] && c.old.accepts(hit.args) && !c.new.accepts(hit.args) {
+                stale[c.index].push(hit);
             }
         }
-        for (c, &extra) in changed.values().zip(&stale) {
+        for (c, hits) in changed.values().zip(&stale) {
+            let extra = hits.len();
             if extra == 0 {
                 continue;
             }
+            // The name alone may be that of another type's method.
+            let lines = if hits.iter().any(|hit| hit.on_variable) {
+                line_list(f.src[MERGED], hits.iter().map(|hit| hit.at))
+            } else {
+                String::new()
+            };
             out.push(Finding {
                 path: f.path.map(str::to_string),
                 kind: FindingKind::ArityMismatch,
@@ -4664,7 +5172,7 @@ fn java_mismatches(files: &[FileAnalysis], out: &mut Vec<Finding>) {
                 side: Some(c.side),
                 message: format!(
                     "{} changed `{}` to take {}, but {} added {extra} call{} with {} that \
-                     the merge kept",
+                     the merge kept{lines}",
                     c.side.name(),
                     c.symbol,
                     c.new.describe(),
@@ -4685,16 +5193,26 @@ fn java_file<'a>(tree: &Tree, src: &'a str) -> Option<JavaFile<'a>> {
     let mut out = JavaFile::default();
     // The types around the current node, innermost last: end byte, index.
     let mut around: Vec<(usize, usize)> = Vec::new();
+    // The scopes around it, or that it is, innermost last.
+    let mut scopes: Vec<JavaScope> = Vec::new();
     walk(tree, |node| {
         while around.last().is_some_and(|a| node.start_byte() >= a.0) {
             around.pop();
         }
+        while scopes
+            .last()
+            .is_some_and(|s| node.start_byte() >= s.range.end)
+        {
+            scopes.pop();
+        }
+        scopes.extend(java_scope(node));
         let within = around.last().map(|a| a.1);
         if let Some(t) = java_type(node, src, within, &mut out) {
             around.push((node.end_byte(), t));
             return;
         }
         java_node(node, src, within, &mut out);
+        java_bind(node, src, within, scopes.last(), &mut out);
     });
     // A path declared twice names neither.
     let mut paths: HashMap<&str, usize> = HashMap::new();
@@ -4800,6 +5318,115 @@ fn java_type<'a>(
     Some(t)
 }
 
+/// The scope that `node` is for the variables declared directly in it.
+fn java_scope(node: Node) -> Option<JavaScope> {
+    let end = match node.kind() {
+        "class_body"
+        | "interface_body"
+        | "annotation_type_body"
+        | "enum_body"
+        | "record_declaration"
+        | "method_declaration"
+        | "constructor_declaration"
+        | "constructor_body"
+        | "lambda_expression"
+        | "block"
+        | "switch_block"
+        | "for_statement"
+        | "catch_clause" => node.end_byte(),
+        // A resource does not reach `catch` and `finally`.
+        "try_with_resources_statement" => node.child_by_field_name("body")?.end_byte(),
+        _ => return None,
+    };
+    Some(JavaScope {
+        range: node.start_byte()..end,
+        is_record: node.kind() == "record_declaration",
+    })
+}
+
+/// Record the variables that `node` declares. `scope` is the innermost one
+/// around it, or itself.
+fn java_bind<'a>(
+    node: Node,
+    src: &'a str,
+    within: Option<usize>,
+    scope: Option<&JavaScope>,
+    out: &mut JavaFile<'a>,
+) {
+    let field = |of: Node<'_>, name: &str| of.child_by_field_name(name).and_then(|n| text(n, src));
+    let whole = || scope.map_or(0..src.len(), |s| s.range.clone());
+    let from_here = || node.start_byte()..whole().end;
+    let mut bind = |name: Option<&'a str>, ty, scope, is_field| {
+        if let Some(name) = name {
+            out.bindings.entry(name).or_default().push(JavaBinding {
+                ty,
+                at: node.start_byte(),
+                scope,
+                within,
+                is_field,
+            });
+        }
+    };
+    // The type of what `declarator` in `node` declares: not `K k[]`.
+    let ty = |declarator: Node| {
+        if declarator.child_by_field_name("dimensions").is_some() {
+            return None;
+        }
+        java_simple_type(node.child_by_field_name("type")?, src).filter(|&ty| ty != "var")
+    };
+    let mut cursor = node.walk();
+    match node.kind() {
+        "field_declaration" | "constant_declaration" => {
+            for d in node.children_by_field_name("declarator", &mut cursor) {
+                bind(field(d, "name"), ty(d), whole(), true);
+            }
+        }
+        "local_variable_declaration" => {
+            for d in node.children_by_field_name("declarator", &mut cursor) {
+                bind(field(d, "name"), ty(d), from_here(), false);
+            }
+        }
+        "formal_parameter" => {
+            let is_field = scope.is_some_and(|s| s.is_record);
+            bind(field(node, "name"), ty(node), whole(), is_field);
+        }
+        "spread_parameter" => {
+            let is_field = scope.is_some_and(|s| s.is_record);
+            bind(java_param_name(node, src), None, whole(), is_field);
+        }
+        "resource" => bind(field(node, "name"), ty(node), from_here(), false),
+        "enhanced_for_statement" => {
+            let body = node.child_by_field_name("body");
+            let scope = body.map_or_else(whole, |b| b.byte_range());
+            bind(field(node, "name"), ty(node), scope, false);
+        }
+        "catch_formal_parameter" => bind(field(node, "name"), None, whole(), false),
+        "enum_constant" => bind(field(node, "name"), None, whole(), true),
+        "lambda_expression" => {
+            let single = node
+                .child_by_field_name("parameters")
+                .filter(|p| p.kind() == "identifier");
+            bind(single.and_then(|p| text(p, src)), None, whole(), false);
+        }
+        "inferred_parameters" => {
+            for p in node.named_children(&mut cursor) {
+                if p.kind() == "identifier" {
+                    bind(text(p, src), None, whole(), false);
+                }
+            }
+        }
+        "instanceof_expression" => bind(field(node, "name"), None, JAVA_ANYWHERE, false),
+        "type_pattern" | "record_pattern_component" => {
+            for p in node.named_children(&mut cursor) {
+                if p.kind() == "identifier" {
+                    bind(text(p, src), None, JAVA_ANYWHERE, false);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Record what `node`, in the body of the type `within`, declares or calls.
 fn java_node<'a>(node: Node, src: &'a str, within: Option<usize>, out: &mut JavaFile<'a>) {
     let field = |name: &str| node.child_by_field_name(name);
@@ -4900,6 +5527,14 @@ fn java_callee<'a>(node: Node, src: &'a str) -> Option<JavaCallee<'a>> {
                 Some(o) if o.kind() == "this" => Some(JavaCallee::This(name)),
                 Some(o) if o.kind() == "identifier" => {
                     Some(JavaCallee::Static(text(o, src)?, name))
+                }
+                Some(o) if o.kind() == "field_access" => {
+                    let field = o.child_by_field_name("field")?;
+                    let mut cursor = o.walk();
+                    let plain = o.child_by_field_name("object")?.kind() == "this"
+                        && field.kind() == "identifier"
+                        && !o.children(&mut cursor).any(|c| c.kind() == "super");
+                    plain.then(|| Some(JavaCallee::Field(text(field, src)?, name)))?
                 }
                 Some(_) => None,
             }

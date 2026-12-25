@@ -3,7 +3,8 @@
 //! other side adds uses. A broken reference must be reported exactly in the
 //! merged files that use an old name no merged file defines, and in those that
 //! import a moved TypeScript or Python function by name from the file it left,
-//! or a Python module whose file was moved as a whole.
+//! or a Python module whose file was moved as a whole, and in those with a new
+//! read `module.name` of a TypeScript or Python function that left the module.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
@@ -386,7 +387,8 @@ impl Case {
                 out.insert((self.path(c.file), u.name().into(), Some(self.remover)));
             }
         }
-        for (file, name) in self.stale_imports(&merged) {
+        let stale = self.stale_imports(&merged);
+        for (file, name) in stale.into_iter().chain(self.stale_reads(&merged)) {
             out.insert((self.path(file), name.into(), Some(self.remover)));
         }
         out
@@ -432,6 +434,48 @@ impl Case {
             }
             Ts | Go => BTreeSet::new(),
         }
+    }
+
+    /// (file, function) of the reads `module.name` that the adding side added
+    /// to a file, of a function that moved out of the module. In Python the
+    /// module stays and doesn't mention it; in TypeScript the file had no such
+    /// read before.
+    fn stale_reads(&self, v: &Version) -> BTreeSet<(usize, &'static str)> {
+        let mut out = BTreeSet::new();
+        if self.lang == Go || !self.qualified {
+            return out;
+        }
+        let (base, adding) = (self.base(), self.adding());
+        for c in &v.callers {
+            for u in c.uses.iter().filter(|u| u.home != c.file) {
+                let has = |file: usize| v.defs.contains(&(file, u.def, false));
+                let stays = v.defs.iter().any(|d| d.0 == u.home)
+                    || v.callers.iter().any(|c| c.file == u.home);
+                // The bare name: a use in its old home.
+                let mentioned = v.callers.iter().any(|c| {
+                    c.file == u.home && c.uses.iter().any(|o| o.def == u.def && o.home == u.home)
+                });
+                let reads = |v: &Version| -> usize {
+                    let callers = v.callers.iter().filter(|o| o.file == c.file);
+                    let uses = callers.flat_map(|o| &o.uses);
+                    uses.filter(|o| o.def == u.def && o.home == u.home)
+                        .map(|o| FORMS[self.lang as usize][o.form].matches("$F").count())
+                        .sum()
+                };
+                let clear = match self.lang {
+                    Ts => reads(&base) == 0,
+                    _ => stays && !mentioned,
+                };
+                if matches!(self.ops[u.def], Op::Move(_))
+                    && !has(u.home)
+                    && clear
+                    && reads(&adding) > reads(&base)
+                {
+                    out.insert((c.file, u.name()));
+                }
+            }
+        }
+        out
     }
 
     /// Whether the removing side moved all of file `home` to one new file, so
@@ -741,7 +785,7 @@ fn python_imports_from_the_old_place() {
     };
     /// What it is, the case, and the (path, symbol) of each finding.
     type Row = (&'static str, Case, &'static [(&'static str, &'static str)]);
-    let table: [Row; 6] = [
+    let table: [Row; 8] = [
         (
             "a name moved to a file that was there",
             case(
@@ -774,6 +818,22 @@ fn python_imports_from_the_old_place() {
             "a name whose old home stays without it",
             case(&[2, 2], &[Op::Move(1), Op::Leave], add(0, 3, false)),
             &[("pkg/report.py", "Fetch")],
+        ),
+        (
+            "a read of a name that left the module",
+            Case {
+                qualified: true,
+                ..case(&[2, 2], &[Op::Move(1), Op::Leave], add(0, 3, false))
+            },
+            &[("pkg/report.py", "Fetch")],
+        ),
+        (
+            "a read of a name that left the module, adapted",
+            Case {
+                qualified: true,
+                ..case(&[2, 2], &[Op::Move(1), Op::Leave], add(0, 3, true))
+            },
+            &[],
         ),
     ];
     for (what, case, want) in table {

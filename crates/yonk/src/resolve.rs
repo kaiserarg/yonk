@@ -6,6 +6,7 @@
 //! yonk resolve src/geo.py::area --take theirs     # ours | theirs | union (imports only)
 //! yonk resolve src/geo.py --resolver 'my-agent'   # every function, unattended
 //! yonk resolve src/geo.py c1=union c2=@fix.py c3='return 0'  # by short id
+//! yonk resolve src/geo.py                         # no fix: from branch history
 //! ```
 //!
 //! # Short ids
@@ -29,6 +30,34 @@
 //! entity's whole new text, like the packet's `ours` and `theirs`: it
 //! replaces the entity's lines in the file, conflict blocks and the clean
 //! lines around them alike.
+//!
+//! # No fix: the later side
+//!
+//! `yonk resolve <path>` with no fix looks at the branches' history
+//! ([`later_side`], bead yonk-cw5k9.17). When one side's own commits since the
+//! merge base once held the other side's exact file, byte for byte, that side
+//! started from the other's work and changed it on purpose, so its whole
+//! file is kept. That can be chance (two branches bump one version file), so
+//! it counts only when the file is not in the merge base (`"guard":
+//! "new-file"`) or when every file git leaves in conflict in this merge, at
+//! least two, matches in the same direction (`"guard": "all-conflicts"`). The
+//! report names the side kept (`kept`), its commit that held the other
+//! side's file (`held_at`) and the `reason`. Anything else stays a conflict:
+//! no plain `git merge` in progress, a shallow clone, several merge bases, a
+//! side that went back to an older version, a file edited since the merge, or
+//! one the checks below refuse. The error says which, and nothing is written.
+//! It works on any text file, with or without a conflict packet. The merge
+//! driver never does this: it sees three files and no history.
+//!
+//! # No fix: a deletion
+//!
+//! When one side deleted a Markdown file and the other only changed its blank
+//! lines or table padding ([`format_only`], bead yonk-cw5k9.24), the same
+//! command keeps the deletion ([`take_deletion`]): it removes the file and
+//! reports `"guard": "format-only"` and `"deleted": true`. Git calls no merge
+//! driver for such a file, so nothing can settle it earlier. It stays a
+//! conflict outside a plain `git merge` with one merge base, when a rename or
+//! a mode change is involved, or when the file was edited since the merge.
 //!
 //! # Checks
 //!
@@ -92,6 +121,11 @@ use yonk_core::checks::{self, FindingKind};
 use yonk_core::packet::{self, EntityConflict, Packet};
 use yonk_core::parse::{parse_entities, parse_entities_many};
 use yonk_core::{Entity, EntityKind, Language};
+
+use crate::absorbed::{later_side, Guard, Kept};
+
+#[path = "format_only.rs"]
+mod format_only;
 
 #[derive(Args, Debug)]
 #[command(group(ArgGroup::new("fix").args(["with", "take", "resolver"])))]
@@ -265,10 +299,7 @@ pub fn run(args: ResolveArgs) -> Result<ExitCode> {
         bail!("give either <path>::<entity> with one fix, or <path> with ID=FIX arguments");
     }
     if entity.is_none() && args.resolver.is_none() && args.fixes.is_empty() {
-        bail!(
-            "name the entity: yonk resolve <path>::<entity>, or give short ids: \
-             yonk resolve <path> c1=ours c2=@fix.py (only --resolver takes a whole file)"
-        );
+        return take_later_side(path_arg, args.dry_run);
     }
     let repo = Repo::open()?;
     let rel = repo.rel(path_arg)?;
@@ -411,6 +442,267 @@ pub fn run(args: ResolveArgs) -> Result<ExitCode> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+/// `yonk resolve <path>` with no fix: keep a deletion the other side only
+/// reformatted against, or the side that branch history shows to be the later
+/// one, or say why the file stays a conflict.
+fn take_later_side(path_arg: &str, dry_run: bool) -> Result<ExitCode> {
+    let repo = Repo::open()?;
+    let rel = repo.rel(path_arg)?;
+    let packet_path = packet::packet_file(&repo.git_dir, &rel)
+        .with_context(|| format!("not a path in the repository: {path_arg}"))?;
+    if let Some(code) = take_deletion(&repo, &rel, &packet_path, dry_run)? {
+        return Ok(code);
+    }
+    let later = match later_side(&repo.top, &rel) {
+        Ok(Ok(later)) => check_later_side(&repo, &rel, &packet_path, later.kept).map(|()| later),
+        Ok(Err(why)) => Err(why),
+        Err(e) => Err(format!("{e:#}")),
+    };
+    let later = match later {
+        Ok(later) => later,
+        Err(why) => bail!(
+            "{rel} stays a conflict; branch history does not settle it: {why}\n\
+             name the entity: yonk resolve <path>::<entity>, or give short ids: \
+             yonk resolve <path> c1=ours c2=@fix.py (only --resolver takes a whole file)"
+        ),
+    };
+    let (kept, other) = (later.kept.label(), later.kept.other().label());
+    let mut stage_error = None;
+    if !dry_run {
+        repo.git(&["checkout", &format!("--{kept}"), "--", &rel])
+            .map_err(|e| anyhow::anyhow!("taking {kept} of {rel}: {e}"))?;
+        if let Err(e) = repo.stage(&rel) {
+            eprintln!(
+                "yonk: {rel} is resolved but `git add` failed: {e}\n\
+                 yonk: stage it yourself: git add -- {rel}"
+            );
+            stage_error = Some(e);
+        }
+        match packet::remove_packet(&repo.git_dir, &packet_path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("removing {}", packet_path.display()));
+            }
+            _ => {}
+        }
+    }
+    let (guard, proof) = match later.guard {
+        Guard::NewFile => ("new-file", "the file is not in the merge base"),
+        Guard::AllConflicts => (
+            "all-conflicts",
+            "every file git leaves in conflict in this merge matches the same way",
+        ),
+    };
+    let short = later.held_at.get(..12).unwrap_or(&later.held_at);
+    let mut report = json!({
+        "path": rel,
+        "status": if dry_run { "would-resolve" } else { "resolved" },
+        "kept": kept,
+        "held_at": later.held_at,
+        "guard": guard,
+        "remaining": [],
+        "clean": true,
+        "staged": !dry_run && stage_error.is_none(),
+        "reason": format!(
+            "kept {kept}: its commit {short} held {other}' exact file and later commits \
+             changed it; {proof}"
+        ),
+    });
+    let failed = stage_error.is_some();
+    if let Some(e) = stage_error {
+        report["stage_error"] = e.into();
+    }
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+/// Settles a Markdown file that one side deleted and the other only
+/// reformatted: the deletion is kept. `None` when `rel` is no Markdown file
+/// that exactly one side deleted; an error says why such a file stays a
+/// conflict, and then nothing was written.
+fn take_deletion(
+    repo: &Repo,
+    rel: &str,
+    packet_path: &Path,
+    dry_run: bool,
+) -> Result<Option<ExitCode>> {
+    if !format_only::is_markdown(rel) {
+        return Ok(None);
+    }
+    let Ok(list) = repo.git(&["ls-files", "-u", "-z", "--", rel]) else {
+        return Ok(None);
+    };
+    // `<mode> <id> <stage>\t<path>`; a directory lists the files in it.
+    let mut stages: [Option<(&str, &str)>; 3] = [None; 3];
+    for entry in list.split('\0') {
+        let Some((meta, file)) = entry.split_once('\t') else {
+            continue;
+        };
+        if let [mode, id, stage] = meta.split(' ').collect::<Vec<_>>()[..] {
+            let slot = stage.parse().ok().and_then(|n: usize| n.checked_sub(1));
+            if let Some(slot) = slot.and_then(|n| stages.get_mut(n)).filter(|_| file == rel) {
+                *slot = Some((mode, id));
+            }
+        }
+    }
+    let (kept, base, left) = match stages {
+        [Some(base), None, Some(theirs)] => (Kept::Ours, base, theirs),
+        [Some(base), Some(ours), None] => (Kept::Theirs, base, ours),
+        _ => return Ok(None),
+    };
+    if let Err(why) = check_deletion(repo, rel, kept, base, left) {
+        bail!(
+            "{rel} stays a conflict; {} deleted it, but {why}\n\
+             to accept the deletion: git rm -- {rel}; to keep the file: git add -- {rel}",
+            kept.label()
+        );
+    }
+    if !dry_run {
+        repo.git(&["rm", "-q", "--", rel])
+            .map_err(|e| anyhow::anyhow!("removing {rel}: {e}"))?;
+        match packet::remove_packet(&repo.git_dir, packet_path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("removing {}", packet_path.display()));
+            }
+            _ => {}
+        }
+    }
+    let (side, other) = (kept.label(), kept.other().label());
+    let report = json!({
+        "path": rel,
+        "status": if dry_run { "would-resolve" } else { "resolved" },
+        "kept": side,
+        "guard": "format-only",
+        "deleted": true,
+        "remaining": [],
+        "clean": true,
+        "staged": !dry_run,
+        "reason": format!(
+            "kept {side}: it deleted the file, and {other} changed only blank lines or table \
+             padding in it"
+        ),
+    });
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(Some(ExitCode::SUCCESS))
+}
+
+/// Whether the deletion of `rel` by `kept` loses nothing: the index holds
+/// what one plain merge of two branches left, the file is still the other
+/// side's, and that is `base` in another layout. `base` and `left` (the
+/// surviving side) are the index entries, as mode and blob id.
+fn check_deletion(
+    repo: &Repo,
+    rel: &str,
+    kept: Kept,
+    base: (&str, &str),
+    left: (&str, &str),
+) -> Result<(), String> {
+    let git_path = |name: &str| {
+        repo.git(&["rev-parse", "--git-path", name])
+            .map(|p| repo.top.join(p))
+    };
+    let heads = std::fs::read_to_string(git_path("MERGE_HEAD")?)
+        .map_err(|_| "no `git merge` is in progress")?;
+    let [theirs] = heads.lines().collect::<Vec<_>>()[..] else {
+        return Err("the merge in progress has more than two sides".into());
+    };
+    if git_path("rebase-merge")?.exists() || git_path("rebase-apply")?.exists() {
+        return Err("a rebase is in progress".into());
+    }
+    let bases = repo
+        .git(&["merge-base", "--all", "HEAD", theirs])
+        .map_err(|_| "the two sides have no merge base")?;
+    let [fork] = bases.lines().collect::<Vec<_>>()[..] else {
+        return Err("the two sides have several merge bases, not exactly one".into());
+    };
+    // After a rename git lists the same stages under the new name, which the
+    // base (and the side that renamed nothing) does not have.
+    let (deleter, keeper) = match kept {
+        Kept::Ours => ("HEAD", theirs),
+        Kept::Theirs => (theirs, "HEAD"),
+    };
+    for (commit, want) in [(fork, Some(base)), (keeper, Some(left)), (deleter, None)] {
+        // `<mode> <type> <id>\t<path>`
+        let held = repo.git(&["ls-tree", "-z", "--full-tree", commit, "--", rel])?;
+        let same = match want {
+            Some((mode, id)) => held == format!("{mode} blob {id}\t{rel}\0"),
+            None => held.is_empty(),
+        };
+        if !same {
+            return Err("the branches hold something else there (was it renamed?)".into());
+        }
+    }
+    if base.0 != left.0 || !matches!(base.0, "100644" | "100755") {
+        return Err(format!(
+            "{} changed its file mode, or it is no regular file",
+            kept.other().label()
+        ));
+    }
+    let now = repo
+        .git(&["hash-object", "--", rel])
+        .map_err(|e| format!("the file cannot be read: {e}"))?;
+    if now != left.1 {
+        return Err("it was edited since the merge, and that work would be lost".into());
+    }
+    let survivor = match kept {
+        Kept::Ours => 3,
+        Kept::Theirs => 2,
+    };
+    let (Some(before), Some(after)) = (repo.blob(1, rel), repo.blob(survivor, rel)) else {
+        return Err("a version of it is not UTF-8 text".into());
+    };
+    if !format_only::only_reformatted(&before, &after) {
+        return Err(format!(
+            "{} changed more in it than blank lines and table padding",
+            kept.other().label()
+        ));
+    }
+    Ok(())
+}
+
+/// Whether the whole file of `kept` may replace the conflicted file: nobody
+/// has worked on that since the merge, and `kept` passes the checks every
+/// other fix does.
+fn check_later_side(repo: &Repo, rel: &str, packet_path: &Path, kept: Kept) -> Result<(), String> {
+    let text = std::fs::read_to_string(repo.top.join(rel))
+        .map_err(|e| format!("the file cannot be read as text: {e}"))?;
+    let size = std::fs::read_to_string(packet_path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Packet>(&t).ok())
+        .map_or(0, |p| p.marker_size);
+    if packet::is_resolved(&text, size) {
+        return Err(format!(
+            "it holds no conflict markers any more; if it is resolved, stage it: git add -- {rel}"
+        ));
+    }
+    // Git keeps what the merge wrote, markers included, as `AUTO_MERGE`.
+    if let Ok(merged) = repo.git(&["rev-parse", "-q", "--verify", &format!("AUTO_MERGE:{rel}")]) {
+        if repo.git(&["hash-object", "--", rel])? != merged {
+            return Err("it was edited since the merge, and that work would be lost".into());
+        }
+    }
+    let Some([base, ours, theirs]) = repo.stages(rel) else {
+        return Err("a side of it is not UTF-8 text".into());
+    };
+    let side = match kept {
+        Kept::Ours => &ours,
+        Kept::Theirs => &theirs,
+    };
+    if let Some(lang) = Language::from_path(Path::new(rel)) {
+        validate(lang, &base, &ours, &theirs, side).map_err(|rej| {
+            format!(
+                "{} is the later side, but the checks refuse it ({})",
+                kept.label(),
+                rej.label()
+            )
+        })?;
+    }
+    Ok(())
 }
 
 /// Write an accepted fix: `new` to `file` and, while conflicts remain,
@@ -1635,41 +1927,48 @@ impl Repo {
         Ok(parts.join("/"))
     }
 
+    /// Stage `n` of `rel` in the index, when it is there and UTF-8 text.
+    fn blob(&self, n: u8, rel: &str) -> Option<String> {
+        let out = Command::new("git")
+            .current_dir(&self.top)
+            .args(["cat-file", "blob", &format!(":{n}:{rel}")])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        String::from_utf8(out.stdout).ok()
+    }
+
     /// Base, ours and theirs of `rel` from the index of an unfinished merge.
     fn stages(&self, rel: &str) -> Option<[String; 3]> {
-        let blob = |n: u8| -> Option<String> {
-            let out = Command::new("git")
-                .current_dir(&self.top)
-                .args(["cat-file", "blob", &format!(":{n}:{rel}")])
-                .stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .output()
-                .ok()?;
-            if !out.status.success() {
-                return None;
-            }
-            String::from_utf8(out.stdout).ok()
-        };
-        let (ours, theirs) = (blob(2)?, blob(3)?);
-        Some([blob(1).unwrap_or_default(), ours, theirs])
+        let (ours, theirs) = (self.blob(2, rel)?, self.blob(3, rel)?);
+        Some([self.blob(1, rel).unwrap_or_default(), ours, theirs])
     }
 
     /// `git add` the resolved file; git's error when it fails.
     fn stage(&self, rel: &str) -> Result<(), String> {
+        self.git(&["add", "--", rel]).map(drop)
+    }
+
+    /// Runs git at the top of the work tree: its trimmed stdout, or its error.
+    /// A path is that one file, even when it looks like a glob (`[id].tsx`).
+    fn git(&self, args: &[&str]) -> Result<String, String> {
         let out = Command::new("git")
             .current_dir(&self.top)
-            .args(["add", "--", rel])
+            .arg("--literal-pathspecs")
+            .args(args)
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
             .output()
             .map_err(|e| format!("cannot run git: {e}"))?;
         if out.status.success() {
-            return Ok(());
+            return Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned());
         }
         let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         Err(if err.is_empty() {
-            format!("git add exited with {}", out.status)
+            format!("git {} exited with {}", args[0], out.status)
         } else {
             err
         })

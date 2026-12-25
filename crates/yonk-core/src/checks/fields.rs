@@ -22,8 +22,9 @@
 //!   unkeyed literal (`T{1, 2}`) must list every field, so it breaks when the
 //!   field count changes. In a slice, array or map literal, the elements, map
 //!   values and map keys written without their type (`[]T{{1, 2}}`,
-//!   `map[string]*T{"a": {1, 2}}`) count too. Literals of a named container
-//!   type (`type Ts []T`, then `Ts{{1, 2}}`) are not followed.
+//!   `map[string]*T{"a": {1, 2}}`) count too, and so do those of a named
+//!   container type (`type Ts []T`, then `Ts{{1, 2}}`; or `type Tss [][]T`, then
+//!   `Tss{{{1, 2}}}`; see "Named container types" below).
 //! - **TypeScript**: an `interface` (without `extends`), a
 //!   `type Name = { .. }`, or a named `class` / `abstract class` without
 //!   `extends`; a property without `?` is required. Class shapes contain
@@ -110,6 +111,46 @@
 //! - paths through a type alias, `E::<T>::V { .. }`, and literals in any macro
 //!   but `vec!`, or deeper inside a `vec!` element.
 //!
+//! # Named container types (Go)
+//!
+//! After `type Ts []T`, `[]*T`, `[N]T`, `map[K]T` or `map[K]*T`, the elements
+//! and map values that `Ts{{1, 2}}` writes without their type are literals of
+//! `T` (bead yonk-1lp83.126). They follow the rules above, and the message
+//! names `Ts`. Containers directly inside containers are followed at any depth
+//! (`[][]T`, `map[K][]T`, `[]map[K]T`; bead yonk-1lp83.288): only the untyped
+//! literals exactly that deep are literals of `T`. `Ts` is only followed to `T`
+//! when all of these hold:
+//!
+//! - `Ts` and `T` are in one package: the same directory and the same `package`
+//!   clause. The literal is in it too, or writes `pkg.Ts` (see below);
+//! - `T` is declared exactly once in that package in every version, and `Ts`
+//!   exactly once in the version of the literal's side and in the merged
+//!   result, with the same element type at the same depth wherever else it is
+//!   declared. A declaration in a function and a type parameter of the name
+//!   count too;
+//! - both are declared at the top level, and neither is generic or an alias;
+//! - no build constraint applies to the files of `Ts`, `T` and the literal.
+//!
+//! In another package, the literal is `pkg.Ts{{1, 2}}` (bead yonk-1lp83.250),
+//! and these must hold too:
+//!
+//! - the file imports `pkg`, under an alias or the name in the `package` clause,
+//!   from a path that is a module's path and then the directory of `Ts`;
+//! - that path could lead to no other package of the merge: neither its end nor
+//!   the end of a longer directory (`vendor/t/a` for `t/a`) names one;
+//! - `Ts` is exported, and so is each field the literal sets.
+//!
+//! `go.mod` is not read, so the module's path is taken on trust, as it is for
+//! `pkg.T{..}`.
+//!
+//! These are still missed: map keys without their type (`type M map[T]K`); a
+//! container of a named one (`type Tss []Ts`) or of pointers to containers
+//! (`type Tss []*[]T`); an element type of another package (`type Ts []b.T`);
+//! `type U Ts`; aliases and generic types; a `Ts` whose element type one side
+//! changed; a `Ts` or `T` declared in a file that is not part of the merge; and
+//! a `Ts` that is dot-imported, in the root directory of the repository, or
+//! behind an ambiguous import path.
+//!
 //! # A lost embedded lock (Go)
 //!
 //! A Go struct also gets the methods of its embedded fields. When one side
@@ -138,9 +179,11 @@
 //!
 //! Base, ours and theirs are walked once each, on the trees the checks
 //! already hold. The merged trees are only walked when some shape changed
-//! on exactly one side. The lock check walks base only when a base file has
-//! `sync.` and a merged one `ock`, and the rest only when the merge lost a
-//! lock.
+//! on exactly one side. Named container types, and the untyped elements of
+//! their literals at every depth, are recorded in those walks and only
+//! followed when such a shape is a Go one. The lock check walks base only when
+//! a base file has `sync.` and a merged one `ock`, and the rest only when the
+//! merge lost a lock.
 
 use super::{mentions, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
 use crate::Language;
@@ -203,6 +246,9 @@ struct Literal<'a> {
     /// Rust: read from the tokens of a `vec!`; only an enum variant's literal
     /// counts there.
     in_macro: bool,
+    /// Go: the named container type (`type Ts []T`) whose literal this is an
+    /// element of, when the element leaves out its type.
+    container: Option<&'a str>,
 }
 
 impl<'a> Literal<'a> {
@@ -291,6 +337,30 @@ struct Collected<'a> {
     /// TypeScript: literals passed to an imported function, typed once
     /// every file of the merge is read (see [`ts_link_imports`]).
     pending: Vec<Arg<'a>>,
+    /// Go: the name in the `package` clause.
+    package: Option<&'a str>,
+    /// Go: every declaration of a type name, at any depth.
+    go_types: Vec<(&'a str, GoDecl<'a>)>,
+    /// Go: what the file imports.
+    go_imports: Vec<GoImport<'a>>,
+    /// Go: the elements without a type in the literals of a named type (see
+    /// [`go_follow_containers`]).
+    elided: Vec<GoElided<'a>>,
+}
+
+/// Go: an element without a type, in a literal of a type `Ts` or `pkg.Ts`.
+#[derive(Debug)]
+struct GoElided<'a> {
+    /// The name before the dot, if any.
+    qualifier: Option<&'a str>,
+    /// The type's own name.
+    name: &'a str,
+    /// The type as written.
+    written: &'a str,
+    /// How many literals it is inside, up to and with the one of the type: 1
+    /// for `{1}` in `Ts{{1}}`, 2 in `Ts{{{1}}}`.
+    depth: usize,
+    literal: Literal<'a>,
 }
 
 /// One Rust name a `use` declaration binds: `alias` in inline scope
@@ -540,6 +610,7 @@ pub(super) fn missing_fields(files: &[FileAnalysis], out: &mut Vec<Finding>) {
         }
     }
     changed.retain(|key, (_, _, new)| merged_shapes.get(key) == Some(&*new));
+    go_follow_containers(&mut scanned, &mut merged, &changed);
 
     // Every existing literal must fit the shape its author saw; otherwise
     // the name also means something else and the check stays quiet.
@@ -567,18 +638,22 @@ pub(super) fn missing_fields(files: &[FileAnalysis], out: &mut Vec<Finding>) {
             if cfam != fam {
                 continue;
             }
-            let stale = |c: &'_ Collected<'_>| -> usize {
-                c.literals
-                    .iter()
-                    .filter(|l| l.is(module, name) && l.fits(*cfam, old) && !l.fits(*cfam, new))
-                    .count()
-            };
+            let is_stale =
+                |l: &&Literal| l.is(module, name) && l.fits(*cfam, old) && !l.fits(*cfam, new);
+            let stale = |c: &Collected| c.literals.iter().filter(is_stale).count();
             let kept = stale(m);
             let own = stale(&row[row_index(*side)]);
             if kept <= own {
                 continue;
             }
             let extra = kept - own;
+            // Go: the named container types, if every stale literal is in one.
+            let containers: Option<BTreeSet<&str>> = m
+                .literals
+                .iter()
+                .filter(is_stale)
+                .map(|l| l.container)
+                .collect();
             // No struct shares a module path with a variant: `E` would be
             // both an enum and a module.
             let is_variant = variants.get(name).is_some_and(|m| m.contains(module));
@@ -586,10 +661,15 @@ pub(super) fn missing_fields(files: &[FileAnalysis], out: &mut Vec<Finding>) {
                 true => format!("{}::{name}", last_segment(module)),
                 false => name.to_string(),
             };
+            let mut message = message(&name, *side, old, new, extra);
+            if let Some(containers) = containers {
+                let list: Vec<String> = containers.iter().map(|c| format!("`{c}`")).collect();
+                message.push_str(&format!(" (in a literal of {})", list.join(", ")));
+            }
             out.push(Finding {
                 path: f.path.map(str::to_string),
                 kind: FindingKind::MissingField,
-                message: message(&name, *side, old, new, extra),
+                message,
                 symbol: name,
                 side: Some(*side),
             });
@@ -771,6 +851,7 @@ fn rust_node<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
                 module: None,
                 at: node.start_byte(),
                 in_macro: false,
+                container: None,
             });
         }
         "mod_item" => {
@@ -1825,6 +1906,26 @@ impl Resolver<'_> {
 
 fn go_node<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
     match node.kind() {
+        "package_clause" => out.package = go_inner(node).and_then(|n| text(n, src)),
+        "import_declaration" => out.go_imports.extend(go_imports(&[node], src)),
+        "type_alias" => {
+            if let Some(name) = node.child_by_field_name("name").and_then(|n| text(n, src)) {
+                out.go_types.push((name, GoDecl::Other));
+            }
+        }
+        // `func F[Ts any]`: the name is another type in there.
+        "type_parameter_declaration" => {
+            let mut c = node.walk();
+            let names = node.children_by_field_name("name", &mut c);
+            out.go_types
+                .extend(names.filter_map(|n| Some((text(n, src)?, GoDecl::Other))));
+        }
+        "method_declaration" => {
+            let receiver = node.child_by_field_name("receiver");
+            for name in receiver.map_or(Vec::new(), |r| go_receiver_params(r, src)) {
+                out.go_types.push((name, GoDecl::Other));
+            }
+        }
         "type_spec" => {
             let (Some(name), Some(ty)) = (
                 node.child_by_field_name("name").and_then(|n| text(n, src)),
@@ -1832,6 +1933,7 @@ fn go_node<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
             ) else {
                 return;
             };
+            out.go_types.push((name, go_decl(node, ty, src)));
             if ty.kind() != "struct_type" {
                 return;
             }
@@ -1879,6 +1981,7 @@ fn go_literals<'t, 'a>(ty: Node<'t>, body: Node<'t>, src: &'a str, out: &mut Col
     while let Some((ty, body)) = work.pop() {
         if let Some(name) = go_type_name(ty, src) {
             out.literals.push(go_literal(name, body, src));
+            go_elided(ty, name, body, src, out);
             continue;
         }
         let (key_ty, elem_ty) = match ty.kind() {
@@ -1915,6 +2018,54 @@ fn go_literals<'t, 'a>(ty: Node<'t>, body: Node<'t>, src: &'a str, out: &mut Col
                 }
                 _ => {}
             }
+        }
+    }
+}
+
+/// Record the elements and map values without a type in `body`, a literal of
+/// the type `ty` (`name` or `pkg.name`, not a generic one), and those in them in
+/// turn: literals of a type only its declaration tells. The tree walk visits the
+/// typed ones, and what is in them, itself.
+fn go_elided<'a>(ty: Node, name: &'a str, body: Node, src: &'a str, out: &mut Collected<'a>) {
+    let qualifier = match ty.kind() {
+        "type_identifier" => None,
+        "qualified_type" => match ty.child_by_field_name("package") {
+            Some(package) => text(package, src),
+            None => return,
+        },
+        _ => return,
+    };
+    let Some(written) = text(ty, src) else { return };
+    // Iterative: deep nesting must not overflow the stack. Each literal comes
+    // with the depth of its elements and its own index in `out.elided`.
+    let mut work = vec![(body, 1, None)];
+    while let Some((body, depth, parent)) = work.pop() {
+        let mut c = body.walk();
+        for e in body.named_children(&mut c) {
+            let element = match e.kind() {
+                "literal_element" => Some(e),
+                "keyed_element" => e.child_by_field_name("value"),
+                _ => None,
+            };
+            let Some(element) = element else { continue };
+            let mut c = element.walk();
+            let inner = element
+                .named_children(&mut c)
+                .find(|n| n.kind() == "literal_value");
+            let Some(inner) = inner else { continue };
+            // A struct's literal can't hold one without a type: if `parent` is
+            // one, it never compiled.
+            if let Some(parent) = parent.and_then(|p: usize| out.elided.get_mut(p)) {
+                parent.literal.open = true;
+            }
+            work.push((inner, depth + 1, Some(out.elided.len())));
+            out.elided.push(GoElided {
+                qualifier,
+                name,
+                written,
+                depth,
+                literal: go_literal("", inner, src),
+            });
         }
     }
 }
@@ -2028,6 +2179,250 @@ pub(crate) fn go_struct_members<'t, 's>(list: Node<'t>, src: &'s str) -> Vec<GoF
     out
 }
 
+/// What a declaration of a Go type name declares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GoDecl<'a> {
+    /// A struct, declared at the top level and not generic.
+    Struct,
+    /// Likewise, a slice, array or map of this type of the package, or of
+    /// pointers to it, and how many of them are around the type: 1 for `[]T`,
+    /// 2 for `[][]T` and `map[K][]T`.
+    Container(&'a str, usize),
+    /// Anything else.
+    Other,
+}
+
+/// What the `type_spec` at `spec` declares, where `ty` is its type.
+fn go_decl<'a>(spec: Node, ty: Node, src: &'a str) -> GoDecl<'a> {
+    let top = spec
+        .parent()
+        .filter(|p| p.kind() == "type_declaration")
+        .and_then(|p| p.parent())
+        .is_some_and(|p| p.kind() == "source_file");
+    if !top || spec.child_by_field_name("type_parameters").is_some() {
+        return GoDecl::Other;
+    }
+    go_container(ty, src).unwrap_or(GoDecl::Other)
+}
+
+/// What a type declared as `ty` is; `None` for [`GoDecl::Other`].
+fn go_container<'a>(ty: Node, src: &'a str) -> Option<GoDecl<'a>> {
+    let mut ty = go_unparen(ty)?;
+    if ty.kind() == "struct_type" {
+        return Some(GoDecl::Struct);
+    }
+    let mut depth = 0;
+    loop {
+        let element = match ty.kind() {
+            "slice_type" | "array_type" => ty.child_by_field_name("element"),
+            "map_type" => ty.child_by_field_name("value"),
+            _ => break,
+        };
+        ty = go_unparen(element?)?;
+        depth += 1;
+    }
+    // A pointer ends the loop, so one to another container is not followed.
+    let element = go_elided_type(ty)?;
+    if depth == 0 || element.kind() != "type_identifier" {
+        return None;
+    }
+    Some(GoDecl::Container(text(element, src)?, depth))
+}
+
+/// The type parameters that a method's `receiver` names: `P` in `(l *L[P])`.
+fn go_receiver_params<'a>(receiver: Node, src: &'a str) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    if !text(receiver, src).is_some_and(|t| t.contains('[')) {
+        return out;
+    }
+    let mut work = vec![receiver];
+    while let Some(n) = work.pop() {
+        if n.kind() == "type_identifier" {
+            out.extend(text(n, src)); // The receiver's own type does no harm.
+        }
+        work.extend(go_children(n));
+    }
+    out
+}
+
+/// Turn the elements that a literal of a named container type (`type Ts []T`,
+/// then `Ts{{1, 2}}` or, in another package, `pkg.Ts{{1, 2}}`) writes without
+/// their type, as deep as `T` is in `Ts`, into literals of `T`, in every
+/// version, for each `T` in `changed`. The module docs list the conditions;
+/// where one fails, the elements stay unread.
+fn go_follow_containers<'a>(
+    scanned: &mut [(&FileAnalysis<'a>, Family, [Collected<'a>; 3])],
+    merged: &mut [Collected<'a>],
+    changed: &BTreeMap<Key<'a>, (MergeSide, Shape<'a>, Shape<'a>)>,
+) {
+    if !changed.keys().any(|(fam, ..)| *fam == Family::Go)
+        || merged.iter().all(|c| c.elided.is_empty())
+    {
+        return;
+    }
+    // Every declaration of each type, with its file, per version.
+    let mut decls: [HashMap<GoType, Vec<(usize, GoDecl)>>; 4] = Default::default();
+    // Every package that can be imported, in any version.
+    let mut packages: BTreeSet<GoPackage<'a>> = BTreeSet::new();
+    for (i, ((f, fam, row), m)) in scanned.iter().zip(&*merged).enumerate() {
+        if *fam != Family::Go {
+            continue;
+        }
+        let Some(path) = f.path else { return };
+        for (decls, c) in decls.iter_mut().zip(row.iter().chain([m])) {
+            let Some(package) = c.package else {
+                if c.go_types.is_empty() {
+                    continue; // No such file in this version.
+                }
+                return;
+            };
+            if !package.ends_with("_test") {
+                packages.insert((go_dir(path), package));
+            }
+            for (name, decl) in &c.go_types {
+                let ty = ((go_dir(path), package), *name);
+                decls.entry(ty).or_default().push((i, *decl));
+            }
+        }
+    }
+    let mut known: HashMap<usize, bool> = HashMap::new();
+    let mut constrained = |i: usize| {
+        *known
+            .entry(i)
+            .or_insert_with(|| scanned.get(i).map_or(true, |(f, ..)| go_constrained(f)))
+    };
+    // Each container type to follow, the type of its elements, and their depth.
+    let mut follow: HashMap<GoType, (&'a str, usize)> = HashMap::new();
+    let [_, ours, theirs, result] = &decls;
+    for (ty, found) in result {
+        let [(_, decl @ GoDecl::Container(element, depth))] = found.as_slice() else {
+            continue;
+        };
+        let Some((side, ..)) = changed.get(&(Family::Go, String::new(), *element)) else {
+            continue;
+        };
+        let user = match side {
+            MergeSide::Ours => theirs,
+            MergeSide::Theirs => ours,
+        };
+        let element_ty = (ty.0, *element);
+        let clear = user.contains_key(ty)
+            && decls.iter().all(|d| {
+                let container = d.get(ty).map_or(&[][..], Vec::as_slice);
+                let element = d.get(&element_ty).map_or(&[][..], Vec::as_slice);
+                matches!(element, [(_, GoDecl::Struct)])
+                    && container.len() < 2
+                    && container.iter().all(|(_, d)| d == decl)
+            });
+        // Last: it reads the text of the files.
+        if clear
+            && !decls
+                .iter()
+                .flat_map(|d| [d.get(ty), d.get(&element_ty)])
+                .flatten()
+                .flatten()
+                .any(|(file, _)| constrained(*file))
+        {
+            follow.insert(*ty, (*element, *depth));
+        }
+    }
+    if follow.is_empty() {
+        return;
+    }
+    for ((f, _, row), m) in scanned.iter_mut().zip(merged) {
+        let Some(path) = f.path else { continue };
+        let mut skip = None;
+        for c in row.iter_mut().chain([m]) {
+            let Some(package) = c.package else { continue };
+            let own = (go_dir(path), package);
+            // What each qualifier of this version of the file stands for.
+            let mut targets: HashMap<&str, Option<GoPackage>> = HashMap::new();
+            for elided in std::mem::take(&mut c.elided) {
+                let GoElided { name, literal, .. } = elided;
+                let target = match elided.qualifier {
+                    None => Some(own),
+                    Some(q) => targets
+                        .entry(q)
+                        .or_insert_with(|| go_import_target(&packages, &c.go_imports, q))
+                        .filter(|target| *target != own && go_exported(name)),
+                };
+                let followed = target.and_then(|package| follow.get(&(package, name)));
+                let Some(&(element, depth)) = followed else {
+                    continue;
+                };
+                if elided.depth != depth {
+                    continue; // A container in between, or not valid Go.
+                }
+                if elided.qualifier.is_some() && !go_may_set(&literal, element, changed) {
+                    continue;
+                }
+                if *skip.get_or_insert_with(|| go_constrained(f)) {
+                    continue;
+                }
+                c.literals.push(Literal {
+                    name: element,
+                    module: Some(String::new()),
+                    container: Some(elided.written),
+                    ..literal
+                });
+            }
+        }
+    }
+}
+
+/// The package of the merge that `qualifier` stands for in a file with these
+/// `imports`: the import path is a module's path and then the package's
+/// directory, and could lead to no other package of `packages`.
+fn go_import_target<'a>(
+    packages: &BTreeSet<GoPackage<'a>>,
+    imports: &[GoImport<'a>],
+    qualifier: &str,
+) -> Option<GoPackage<'a>> {
+    // What is left of `path` before its last whole elements `end`.
+    fn before<'p>(path: &'p str, end: &str) -> Option<&'p str> {
+        let rest = path.strip_suffix(end)?;
+        (rest.is_empty() || rest.ends_with('/')).then_some(rest)
+    }
+    imports.iter().find_map(|(alias, path)| {
+        // `vendor/t/a` may be what `t/a` means.
+        let mut found = packages.iter().filter(|(dir, _)| {
+            !dir.is_empty() && (before(path, dir).is_some() || before(dir, path).is_some())
+        });
+        let target = *found.next()?;
+        // A path that is only the directory may be one of Go's own packages.
+        let in_module = before(path, target.0).is_some_and(|module| !module.is_empty());
+        (found.next().is_none() && in_module && alias.unwrap_or(target.1) == qualifier)
+            .then_some(target)
+    })
+}
+
+/// Whether another package can use the Go name.
+fn go_exported(name: &str) -> bool {
+    name.starts_with(char::is_uppercase)
+}
+
+/// Whether another package than that of the struct `name` could write
+/// `literal` for its old fields: it can't set an unexported field.
+fn go_may_set(
+    literal: &Literal,
+    name: &str,
+    changed: &BTreeMap<Key, (MergeSide, Shape, Shape)>,
+) -> bool {
+    let key = (Family::Go, String::new(), name);
+    let Some((_, Shape::Known { fields, .. }, _)) = changed.get(&key) else {
+        return false;
+    };
+    match literal.positional {
+        Some(_) => fields.iter().all(|f| go_exported(f)),
+        None => literal.keys.iter().all(|k| go_exported(k)),
+    }
+}
+
+/// The directory of the file at `path`.
+fn go_dir(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
 fn go_type_name<'a>(ty: Node, src: &'a str) -> Option<&'a str> {
     match ty.kind() {
         "type_identifier" => text(ty, src),
@@ -2133,7 +2528,7 @@ impl<'a> GoLocks<'a> {
             else {
                 continue; // No such file in this version.
             };
-            let package = (path.rsplit_once('/').map_or("", |(dir, _)| dir), name);
+            let package = (go_dir(path), name);
             out.packages.insert(package);
             let imported = go_imports(&decls, src);
             let has_sync = imported.contains(&(None, "sync"));

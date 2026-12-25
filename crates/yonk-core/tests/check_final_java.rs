@@ -441,13 +441,31 @@ fn a_write_in_a_comment_or_string_is_silent() {
     }
 }
 
+/// The field of another object of the same class, also without a path.
+#[test]
+fn a_field_written_through_a_parameter_is_seen() {
+    for v in versions(&field("here();", "other.t = 1;")) {
+        let (by, other) = match v.maker {
+            MergeSide::Ours => ("ours", "theirs"),
+            MergeSide::Theirs => ("theirs", "ours"),
+        };
+        let want = Finding {
+            path: None,
+            kind: FindingKind::MissingField,
+            symbol: "t".to_string(),
+            side: Some(v.maker),
+            message: format!("{by} made `K.t` final, but {other} added `other.t = 1`"),
+        };
+        assert_eq!(v.found(), [want], "{}", v.merged);
+    }
+}
+
 #[test]
 fn a_change_of_what_it_refers_to_is_silent() {
     for code in [
         "t.x = 1;",
         "t.x++;",
         "t[0] = 1;",
-        "other.t = 1;",
         "K.this.t = 1;",
         "this.t.x = 1;",
         "one(t == 1);",

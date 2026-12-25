@@ -12,6 +12,16 @@
 //! difference means [`Structured::Unsupported`], so the output never
 //! reformats a file.
 //!
+//! [`merge_config`] also reads a looser layout: translation files with
+//! thousands of keys, where a few lines have another indent or `"key":"v"`.
+//! There each member still has its own line, but the blanks on that line are
+//! free. They are kept with the member (see `Gaps`) and printed back, so
+//! every line neither side touched stays as it was, byte for byte, apart from
+//! the comma a last member gains or loses. Blanks merge like a value: a
+//! change on one side is taken, and different changes on both are a
+//! [`Structured::Conflict`]. An array, or an object written another way, is
+//! one value there (see `parse_loose` and `merge_loose`).
+//!
 //! Keys match by their spelling. A key may hold backslash escapes (a jest
 //! `transform` pattern like `"^.+\\.(t|j)s$"`).
 //!
@@ -40,6 +50,9 @@
 //! When every version of an object has its keys in sorted (byte) order, as
 //! npm keeps `dependencies`, the merged keys are sorted too.
 //!
+//! The final newline merges the same way as a value: a side that adds or
+//! removes it wins, and otherwise the file keeps its ending.
+//!
 //! In `package.json` ([`merge`]) one kind of value changed on both sides is
 //! not a conflict: a dependency (under `dependencies`, `devDependencies`,
 //! `peerDependencies` or `optionalDependencies`) or the top-level `version`
@@ -60,6 +73,11 @@
 //! higher). A downgrade, `workspace:*`, a git URL, a non-string value, or a
 //! removing side that moved the key to another dependency section keeps the
 //! conflict. [`clashes`] reports such a key as settled, as it does a bump.
+//!
+//! A string under the top-level `scripts` that both sides changed merges word
+//! by word when they changed different words, and commands both sides added at
+//! one place of an `&&` chain are all kept, ours first. Anything the rule is
+//! not sure of stays a conflict: see `resolve_scripts` and `merge_script`.
 
 use super::bump::{self, Scheme, Side};
 use super::Structured;
@@ -78,9 +96,10 @@ enum Kind<'a> {
     Array(Vec<Value<'a>>),
     /// Members in source order; each key as written, quotes included.
     Object(Vec<(&'a str, Value<'a>)>),
-    /// An array changed on both sides and merged as lines, or the
-    /// placeholder of one that can't be, printed as is. Only in merge output
-    /// (see `merge_array_lines` and `refuse_array`).
+    /// Text printed as is: an array changed on both sides and merged as
+    /// lines, the placeholder of one that can't be (see `merge_array_lines`
+    /// and `refuse_array`), or a script merged by words (`resolve_scripts`).
+    /// Never in a parsed document.
     Merged(String),
 }
 
@@ -90,16 +109,33 @@ struct Value<'a> {
     /// The source text of an array or object written on one line, printed
     /// as is.
     inline: Option<&'a str>,
+    /// The blanks around the member this value belongs to. Only in a loose
+    /// layout (see [`parse_loose`]), and then on every value.
+    gaps: Option<Gaps<'a>>,
+}
+
+/// The spaces and tabs of one member's lines, as written.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Gaps<'a> {
+    /// Before the key.
+    before: &'a str,
+    /// Between the key and the value: the `:` and the blanks around it.
+    colon: &'a str,
+    /// Between the value (or its comma) and the end of the line.
+    tail: &'a str,
+    /// Before the closing `}` of an object laid out over several lines.
+    close: &'a str,
 }
 
 impl PartialEq for Value<'_> {
     fn eq(&self, other: &Self) -> bool {
-        match (&self.kind, &other.kind) {
-            (Kind::Scalar(a), Kind::Scalar(b)) => a == b,
-            (Kind::Array(a), Kind::Array(b)) => a == b,
-            (Kind::Object(a), Kind::Object(b)) => a == b,
-            _ => false,
-        }
+        self.gaps == other.gaps
+            && match (&self.kind, &other.kind) {
+                (Kind::Scalar(a), Kind::Scalar(b)) => a == b,
+                (Kind::Array(a), Kind::Array(b)) => a == b,
+                (Kind::Object(a), Kind::Object(b)) => a == b,
+                _ => false,
+            }
     }
 }
 
@@ -133,6 +169,7 @@ pub fn merge_with(
         return Structured::Unsupported;
     };
     resolve_bumps(&b.root, &mut o.root, &mut t.root);
+    resolve_scripts(&b, &mut o, &mut t);
     let lines = ArrayLines::package_json(o.indent, diff_algorithm);
     merge_docs(&b, &o, &t, ours.len() + theirs.len() / 8, Some(lines))
 }
@@ -149,8 +186,13 @@ pub fn merge_with(
 /// A duplicate key elsewhere is kept as it is when neither side touched any
 /// of its copies.
 ///
+/// A file with one member per line but irregular blanks on those lines merges
+/// by key too, each line kept as written; an array changed on both sides is a
+/// conflict there. Such a file goes to the JSONC merge first, and keeps that
+/// answer if it has one.
+///
 /// Anything this merge cannot read (comments, as `tsconfig.json` allows;
-/// trailing commas; a layout it would not print back byte for byte; a
+/// trailing commas; blank lines, CRLF or two members on a line; a
 /// duplicate key a side added, removed, moved or edited) is
 /// [`Structured::Unsupported`], so the caller runs the line merge.
 pub fn merge_config(base: &str, ours: &str, theirs: &str) -> Structured {
@@ -166,7 +208,7 @@ pub fn merge_config_with(
     diff_algorithm: crate::line::DiffAlgorithm,
 ) -> Structured {
     let Some((b, o, t)) = parse_all(base, ours, theirs) else {
-        return Structured::Unsupported;
+        return merge_loose(base, ours, theirs);
     };
     let lines = ArrayLines {
         indent: o.indent,
@@ -177,13 +219,50 @@ pub fn merge_config_with(
     merge_docs(&b, &o, &t, ours.len() + theirs.len() / 8, Some(lines))
 }
 
+/// [`merge_config`] for three versions of which at least one is outside the
+/// strict layout but all are within the loose one (see [`parse_loose`]).
+fn merge_loose(base: &str, ours: &str, theirs: &str) -> Structured {
+    let (Some(b), Some(o), Some(t)) = (parse_loose(base), parse_loose(ours), parse_loose(theirs))
+    else {
+        return Structured::Unsupported;
+    };
+    // The strict merge refuses three strict versions only for a duplicate key
+    // a side touched. That answer stands.
+    if [&b, &o, &t].iter().any(|d| d.has_dups)
+        && [base, ours, theirs].iter().all(|s| parse_doc(s).is_some())
+    {
+        return Structured::Unsupported;
+    }
+    match super::jsonc::merge(base, ours, theirs) {
+        Structured::Unsupported => {}
+        answer => return answer,
+    }
+    // The caller's own check for split version parts reads the strict layout
+    // only.
+    if !old_duplicates_kept(&b.root, &o.root, &t.root)
+        || version_parts_split_in(&b.root, &o.root, &t.root, None)
+    {
+        return Structured::Unsupported;
+    }
+    let merged = merge_docs(&b, &o, &t, ours.len() + theirs.len() / 8, None);
+    if let Structured::Clean(text) = &merged {
+        let sound =
+            parse_loose(text).is_some_and(|m| old_duplicates_kept(&b.root, &m.root, &m.root));
+        if !sound {
+            return Structured::Unsupported;
+        }
+    }
+    merged
+}
+
 /// Every key of a `package.json` that both sides changed differently, as
 /// [`merge`] sees them, for reports (`yonk bench --why`); [`merge`] itself
 /// stops at the first. Each key is a dotted path as in
 /// [`Structured::clash_key`] (`version`, `dependencies.typescript`,
 /// `(root)`), in ours' order, then keys only theirs has. `settled` is true
-/// when the bump rule (`resolve_bumps`) takes the higher version there, so
-/// [`merge`] does not conflict on it. An array [`merge`] merges as lines is
+/// when the bump rule (`resolve_bumps`) takes the higher version there or the
+/// two edits of a script merge (`resolve_scripts`), so [`merge`] does not
+/// conflict on it. An array [`merge`] merges as lines is
 /// not listed; this is what [`merge`] sees with the default line diff
 /// (Myers), not [`merge_with`] another one. `None` when [`merge`] would
 /// return [`Structured::Unsupported`] (a layout it does not handle).
@@ -201,6 +280,7 @@ pub fn clashes(base: &str, ours: &str, theirs: &str) -> Option<Vec<Clash>> {
     );
     let (mut o, mut t) = (o, t);
     resolve_bumps(&b.root, &mut o.root, &mut t.root);
+    resolve_scripts(&b, &mut o, &mut t);
     let mut left = Vec::new();
     collect_clashes(
         Some(&b.root),
@@ -225,7 +305,8 @@ pub fn clashes(base: &str, ours: &str, theirs: &str) -> Option<Vec<Clash>> {
 pub struct Clash {
     /// The dotted key path.
     pub key: String,
-    /// Whether the bump rule settles it (both sides bumped a version).
+    /// Whether a rule settles it: both sides bumped a version, or changed
+    /// different words of one script.
     pub settled: bool,
 }
 
@@ -472,6 +553,497 @@ fn unquote(s: &str) -> Option<&str> {
         .filter(|s| !s.contains('\\'))
 }
 
+/// Merge every top-level `scripts` string both sides changed whose edits
+/// [`merge_script`] can combine: ours gets the merged text and theirs goes back
+/// to base's, so the key-wise merge sees a one-sided change. Every other script
+/// is left for [`merge_value`] to conflict on.
+fn resolve_scripts<'a>(b: &Doc<'a>, o: &mut Doc<'a>, t: &mut Doc<'a>) {
+    const SCRIPTS: &str = "\"scripts\"";
+    if b.has_dups || o.has_dups || t.has_dups {
+        return;
+    }
+    let (Some(bm), Some(om), Some(tm)) = (
+        members_at(&b.root, SCRIPTS),
+        members_at(&o.root, SCRIPTS),
+        members_at(&t.root, SCRIPTS),
+    ) else {
+        return;
+    };
+    let find = |m: &Members<'a>, key: &str| {
+        m.iter()
+            .find(|(k, _)| *k == key)
+            .and_then(|(_, v)| match v.kind {
+                Kind::Scalar(s) => Some(s),
+                _ => None,
+            })
+    };
+    let mut settled: Vec<(&'a str, &'a str, String)> = Vec::new();
+    for (key, ov) in om {
+        let Kind::Scalar(ov) = ov.kind else { continue };
+        let Some(tv) = find(tm, key).filter(|tv| *tv != ov) else {
+            continue;
+        };
+        let Some(bv) = find(bm, key).filter(|bv| *bv != ov && *bv != tv) else {
+            continue;
+        };
+        let (Some(bu), Some(ou), Some(tu)) = (unquote(bv), unquote(ov), unquote(tv)) else {
+            continue;
+        };
+        if let Some(text) = merge_script(bu, ou, tu) {
+            settled.push((key, bv, format!("\"{text}\"")));
+        }
+    }
+    for (key, base, text) in settled {
+        let path = [SCRIPTS, key];
+        if let (Some(ours), Some(theirs)) = (
+            value_slot(&mut o.root, &path),
+            scalar_slot(&mut t.root, &path),
+        ) {
+            *ours = Kind::Merged(text);
+            *theirs = base;
+        }
+    }
+}
+
+/// What joins the commands of a script [`merge_script`] reads.
+const AND: &str = "&&";
+
+/// A script as its words, and the range of words of each command between `&&`.
+struct Script<'a> {
+    words: Vec<&'a str>,
+    commands: Vec<std::ops::Range<usize>>,
+}
+
+impl<'a> Script<'a> {
+    /// `None` for an empty script or command, two spaces in a row, or a
+    /// character the shell could read as more than a part of a word (quotes,
+    /// `|`, `;`, `$`, parentheses, a lone `&`, redirections).
+    fn read(text: &'a str) -> Option<Self> {
+        let plain = |w: &str| {
+            !w.is_empty()
+                && w.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"_-./:@=,+*".contains(&c))
+        };
+        let words: Vec<&str> = text.split(' ').collect();
+        if !words.iter().all(|w| *w == AND || plain(w)) {
+            return None;
+        }
+        let mut commands = Vec::new();
+        let mut start = 0;
+        for command in words.split(|w| *w == AND) {
+            if command.is_empty() {
+                return None;
+            }
+            commands.push(start..start + command.len());
+            start += command.len() + 1;
+        }
+        Some(Script { words, commands })
+    }
+
+    fn command(&self, n: usize) -> &[&'a str] {
+        &self.words[self.commands[n].clone()]
+    }
+
+    fn all(&self) -> Vec<&[&'a str]> {
+        (0..self.commands.len()).map(|n| self.command(n)).collect()
+    }
+}
+
+/// One change a side made to base's words.
+struct ScriptEdit<'a> {
+    /// The words of base it replaces; empty for an insertion.
+    at: std::ops::Range<usize>,
+    /// The positions in base it reaches. The other side's edit may not meet
+    /// them.
+    span: (usize, usize),
+    new: Vec<&'a str>,
+    /// The command it changes words of, in base and in the side. `None` when
+    /// it adds or removes whole commands.
+    within: Option<(usize, usize)>,
+}
+
+/// The three-way merge of a script both sides changed, words split at spaces.
+/// `None`, a conflict, unless the edits are clearly independent:
+///
+/// - the sides changed different words, with an unchanged word between them.
+///   At one same place, only whole `&&` commands or file paths of a list are
+///   both kept, ours first;
+/// - each changed command is surely one of base's, edited (`surely_paired`);
+/// - neither changed an option in front of words the other changed, which may
+///   be the option's values;
+/// - no command either side touched changes the shell the others run in (`cd`);
+/// - no command one side wrote is, but for more arguments, one the other side
+///   wrote elsewhere, which would run it twice;
+/// - a command both sides edited still runs the same program, and holds no
+///   word or option twice in the result.
+fn merge_script(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    let (b, o, t) = (
+        Script::read(base)?,
+        Script::read(ours)?,
+        Script::read(theirs)?,
+    );
+    let (oe, te) = (script_edits(&b, &o)?, script_edits(&b, &t)?);
+    let same = |x: &ScriptEdit<'_>, y: &ScriptEdit<'_>| x.at == y.at && x.new == y.new;
+    let own = |x: &[ScriptEdit<'_>], y: &[ScriptEdit<'_>]| -> Vec<usize> {
+        (0..x.len())
+            .filter(|&i| !y.iter().any(|e| same(&x[i], e)))
+            .collect()
+    };
+    let (only_o, only_t) = (own(&oe, &te), own(&te, &oe));
+    if only_o.iter().any(|&i| sets_shell_state(&b, &o, &oe[i]))
+        || only_t.iter().any(|&i| sets_shell_state(&b, &t, &te[i]))
+    {
+        return None;
+    }
+    let mut both_edited = false;
+    for x in only_o.iter().map(|&i| &oe[i]) {
+        for y in only_t.iter().map(|&i| &te[i]) {
+            let touch = x.span.0 <= y.span.1 && y.span.0 <= x.span.1;
+            if touch && !both_kept(&b, x, y) {
+                return None;
+            }
+            let same_command =
+                matches!((x.within, y.within), (Some((bc, _)), Some((tb, _))) if bc == tb);
+            if !same_command && write_one_command(&new_commands(&o, x), &new_commands(&t, y)) {
+                return None;
+            }
+            let (Some((bc, oc)), Some((tb, tc))) = (x.within, y.within) else {
+                continue;
+            };
+            if bc != tb {
+                continue;
+            }
+            both_edited = true;
+            if reaches_values(&b, bc, x, y) || reaches_values(&b, bc, y, x) {
+                return None;
+            }
+            let program = program_of(b.command(bc))?;
+            if program_of(o.command(oc)) != Some(program)
+                || program_of(t.command(tc)) != Some(program)
+                || (RUNNERS.contains(&program) && !(x.at.is_empty() && y.at.is_empty()))
+            {
+                return None;
+            }
+        }
+    }
+
+    // Ours first where both insert: the sort is stable.
+    let mut edits: Vec<&ScriptEdit<'_>> = oe.iter().collect();
+    edits.extend(only_t.iter().map(|&i| &te[i]));
+    let merged = apply_edits(&b, edits)?.join(" ");
+    let m = Script::read(&merged)?;
+    let commands = m.all();
+    let distinct = commands.iter().collect::<HashSet<_>>().len() == commands.len();
+    let sound = distinct && (!both_edited || commands.iter().all(|c| words_once(c)));
+    sound.then_some(merged)
+}
+
+/// What turns base into `side`, in order. `None` when that is ambiguous: a
+/// command or word repeated or moved, or an edited command that could be another
+/// one of base's (see [`surely_paired`]).
+fn script_edits<'a>(b: &Script<'a>, side: &Script<'a>) -> Option<Vec<ScriptEdit<'a>>> {
+    let mut edits = Vec::new();
+    let gaps = align(&b.all(), &side.all())?;
+    if !surely_paired(b, side, &gaps) {
+        return None;
+    }
+    for (bg, sg) in gaps {
+        // Where base's command before the gap ends and the one after starts.
+        let before = bg.start.checked_sub(1).map(|n| b.commands[n].end);
+        let after = b.commands.get(bg.end).map(|c| c.start);
+        let span = (before.unwrap_or(0), after.unwrap_or(b.words.len()));
+        if bg.is_empty() {
+            let added = &side.words[side.commands[sg.start].start..side.commands[sg.end - 1].end];
+            let (at, new) = match before {
+                Some(end) => (end, [&[AND], added].concat()),
+                None => (0, [added, &[AND]].concat()),
+            };
+            edits.push(ScriptEdit {
+                at: at..at,
+                span,
+                new,
+                within: None,
+            });
+        } else if sg.is_empty() {
+            // One `&&` goes with the commands.
+            let at = match (before, after) {
+                (_, Some(next)) => b.commands[bg.start].start..next,
+                (Some(end), None) => end..b.words.len(),
+                (None, None) => return None,
+            };
+            edits.push(ScriptEdit {
+                at,
+                span,
+                new: Vec::new(),
+                within: None,
+            });
+        } else {
+            // `surely_paired`: one command, edited.
+            let (bc, sc) = (bg.start, sg.start);
+            let start = b.commands[bc].start;
+            for (bw, sw) in align(b.command(bc), side.command(sc))? {
+                let at = start + bw.start..start + bw.end;
+                edits.push(ScriptEdit {
+                    span: (at.start, at.end),
+                    at,
+                    new: side.command(sc)[sw].to_vec(),
+                    within: Some((bc, sc)),
+                });
+            }
+        }
+    }
+    (apply_edits(b, edits.iter().collect())? == side.words).then_some(edits)
+}
+
+/// Whether every command the side put in place of one of base's is surely an
+/// edit of that command. The other side's edit of it lands there, so a side that
+/// moved and edited commands, or dropped one and added another, must not pass:
+///
+/// - one command took the place of one, not a run of several;
+/// - neither shares a word with any other command the side changed, added or
+///   removed. A moved command keeps a word, its program if nothing else.
+fn surely_paired(
+    b: &Script<'_>,
+    side: &Script<'_>,
+    gaps: &[(std::ops::Range<usize>, std::ops::Range<usize>)],
+) -> bool {
+    let words = |n: usize| {
+        let (bg, sg) = &gaps[n];
+        let of_base = bg.clone().flat_map(|c| b.command(c));
+        of_base.chain(sg.clone().flat_map(|c| side.command(c)))
+    };
+    (0..gaps.len()).all(|n| {
+        let (bg, sg) = &gaps[n];
+        if bg.is_empty() || sg.is_empty() {
+            return true;
+        }
+        let own: HashSet<_> = words(n).collect();
+        let mut others = (0..gaps.len()).filter(|&m| m != n).flat_map(words);
+        bg.len() == 1 && sg.len() == 1 && !others.any(|w| own.contains(w))
+    })
+}
+
+/// The gaps between the items `base` and `side` share, as a range of each.
+/// `None` when an item repeats in either or the shared ones changed order.
+#[allow(clippy::type_complexity)]
+fn align<T: Eq + std::hash::Hash>(
+    base: &[T],
+    side: &[T],
+) -> Option<Vec<(std::ops::Range<usize>, std::ops::Range<usize>)>> {
+    let index: HashMap<&T, usize> = side.iter().enumerate().map(|(i, x)| (x, i)).collect();
+    if index.len() != side.len() || base.iter().collect::<HashSet<_>>().len() != base.len() {
+        return None;
+    }
+    let shared = base
+        .iter()
+        .enumerate()
+        .filter_map(|(i, x)| Some((i, *index.get(x)?)));
+    let mut gaps = Vec::new();
+    let (mut bi, mut si) = (0, 0);
+    for (i, j) in shared.chain([(base.len(), side.len())]) {
+        if j < si {
+            return None;
+        }
+        if i > bi || j > si {
+            gaps.push((bi..i, si..j));
+        }
+        (bi, si) = (i + 1, j + 1);
+    }
+    Some(gaps)
+}
+
+/// Base's words with `edits` made; `None` when two of them overlap.
+fn apply_edits<'a>(b: &Script<'a>, mut edits: Vec<&ScriptEdit<'a>>) -> Option<Vec<&'a str>> {
+    edits.sort_by_key(|e| (e.at.start, e.at.end));
+    let mut words = Vec::with_capacity(b.words.len() + 8);
+    let mut done = 0;
+    for e in edits {
+        words.extend_from_slice(b.words.get(done..e.at.start)?);
+        words.extend_from_slice(&e.new);
+        done = e.at.end;
+    }
+    words.extend_from_slice(b.words.get(done..)?);
+    Some(words)
+}
+
+/// The commands `edit` leaves in `side` that base does not have: the whole ones
+/// it adds, or the one it changes words of.
+fn new_commands<'e, 'a>(side: &'e Script<'a>, edit: &'e ScriptEdit<'a>) -> Vec<&'e [&'a str]> {
+    match edit.within {
+        Some((_, sc)) => vec![side.command(sc)],
+        None => {
+            let commands = edit.new.split(|w| *w == AND);
+            commands.filter(|c| !c.is_empty()).collect()
+        }
+    }
+}
+
+/// Whether some command of `x` and some command of `y` may be the same one with
+/// other arguments: all words of one are in the other.
+fn write_one_command(x: &[&[&str]], y: &[&[&str]]) -> bool {
+    let holds = |all: &[&str], some: &[&str]| some.iter().all(|w| all.contains(w));
+    x.iter()
+        .any(|c| y.iter().any(|d| holds(c, d) || holds(d, c)))
+}
+
+/// Whether two edits that meet are insertions at one place that can both stay:
+/// whole commands ([`write_one_command`] compares them), or file paths.
+fn both_kept(b: &Script<'_>, x: &ScriptEdit<'_>, y: &ScriptEdit<'_>) -> bool {
+    if x.at != y.at || !x.at.is_empty() {
+        return false;
+    }
+    match (x.within, y.within) {
+        (None, None) => true,
+        (Some((command, _)), Some(_)) => {
+            let mut new = x.new.iter().chain(&y.new).map(|w| path_extension(w));
+            let Some(Some(ext)) = new.next() else {
+                return false;
+            };
+            let listed = b
+                .command(command)
+                .iter()
+                .filter(|w| path_extension(w) == Some(ext));
+            // After an option, the first path could be its value.
+            let after_option = x.at.start > 0 && b.words[x.at.start - 1].starts_with('-');
+            new.all(|e| e == Some(ext)) && listed.count() >= 2 && !after_option
+        }
+        _ => false,
+    }
+}
+
+/// The extension of a word that can only be a file's path.
+fn path_extension(word: &str) -> Option<&str> {
+    if word.starts_with(['-', '@']) || word.contains(['=', ':']) {
+        return None;
+    }
+    let (stem, ext) = word.rsplit('/').next()?.rsplit_once('.')?;
+    let letters = ext.bytes().any(|c| c.is_ascii_alphabetic());
+    (!stem.is_empty() && letters && ext.bytes().all(|c| c.is_ascii_alphanumeric())).then_some(ext)
+}
+
+/// Whether `y` changes words that may be values of an option `x` adds, changes
+/// or removes: those from `x` up to the next option of base's command, or up to
+/// its end after a `--`.
+fn reaches_values(b: &Script<'_>, command: usize, x: &ScriptEdit<'_>, y: &ScriptEdit<'_>) -> bool {
+    let touched = || b.words[x.at.clone()].iter().chain(&x.new);
+    if y.at.start < x.at.end || !touched().any(|w| w.starts_with('-') && !w.contains('=')) {
+        return false;
+    }
+    let end = b.commands[command].end;
+    let next = (x.at.end..end).find(|&i| b.words[i].starts_with('-'));
+    touched().any(|w| *w == "--") || y.at.start <= next.unwrap_or(end)
+}
+
+/// Programs whose arguments pick what really runs, so two edits merge only when
+/// both just add words.
+const RUNNERS: [&str; 32] = [
+    "npm",
+    "npx",
+    "pnpm",
+    "pnpx",
+    "yarn",
+    "bun",
+    "bunx",
+    "node",
+    "deno",
+    "tsx",
+    "ts-node",
+    "sh",
+    "bash",
+    "python",
+    "python3",
+    "dotenv",
+    "dotenvx",
+    "env-cmd",
+    "cross-env-shell",
+    "nodemon",
+    "concurrently",
+    "npm-run-all",
+    "run-s",
+    "run-p",
+    "turbo",
+    "nx",
+    "lerna",
+    "nyc",
+    "c8",
+    "time",
+    "uv",
+    "poetry",
+];
+
+/// Whether `word` is a shell assignment, `NAME=value`.
+fn is_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+    })
+}
+
+/// The program a command runs: its first word after any variables it sets.
+fn program_of<'a>(command: &[&'a str]) -> Option<&'a str> {
+    let sets_env = |w: &str| is_assignment(w) || matches!(w, "cross-env" | "env");
+    command.iter().copied().find(|w| !sets_env(w))
+}
+
+/// Whether a command that `e` adds, removes or edits changes the shell for the
+/// commands after it, which the other side may have written for the old one.
+fn sets_shell_state(b: &Script<'_>, side: &Script<'_>, e: &ScriptEdit<'_>) -> bool {
+    const STATE: [&str; 15] = [
+        "cd", "pushd", "popd", "export", "set", "unset", "source", ".", "exec", "exit", "alias",
+        "eval", "trap", "umask", "return",
+    ];
+    let sets = |c: &[&str]| program_of(c).map_or(true, |p| STATE.contains(&p));
+    match e.within {
+        Some((bc, sc)) => sets(b.command(bc)) || sets(side.command(sc)),
+        None => [&b.words[e.at.clone()], &e.new]
+            .iter()
+            .flat_map(|words| words.split(|w| *w == AND))
+            .any(|c| !c.is_empty() && sets(c)),
+    }
+}
+
+/// Whether a command holds no word twice, options and variables counted by name.
+///
+/// - Long options are one however they are spelled: `--maxWorkers=2` and
+///   `--max-workers`, `--noEmit` and `--emit`.
+/// - A short option may hold several, or a value: `-sj8` is `-s` and `-j`. Every
+///   letter up to the first other character counts, and all numbers (`-5`) are
+///   one option.
+/// - A short option may not stand beside a long one it could abbreviate.
+fn words_once(command: &[&str]) -> bool {
+    let mut seen: HashSet<String> = HashSet::new();
+    let (mut short, mut long) = (HashSet::new(), HashSet::new());
+    for w in command {
+        let name = match w.split_once('=') {
+            Some((name, _)) if w.starts_with('-') || is_assignment(w) => name,
+            _ => w.strip_prefix("./").unwrap_or(w),
+        };
+        let mut keys: HashSet<String> = HashSet::new();
+        if let Some(option) = name.strip_prefix("--") {
+            let option = option.replace(['-', '_'], "").to_ascii_lowercase();
+            let positive = option.strip_prefix("no").unwrap_or(&option);
+            long.extend(option.chars().next());
+            long.extend(positive.chars().next());
+            keys.insert(format!("--{positive}"));
+        } else if let Some(option) = name.strip_prefix('-') {
+            let letters = option.chars().take_while(char::is_ascii_alphabetic);
+            keys.extend(letters.clone().map(|c| format!("-{c}")));
+            short.extend(letters.map(|c| c.to_ascii_lowercase()));
+            if keys.is_empty() {
+                let number = option.starts_with(|c: char| c.is_ascii_digit());
+                keys.insert(if number { "-0" } else { name }.to_owned());
+                short.extend(option.chars().next());
+            }
+        } else {
+            keys.insert(name.to_owned());
+        }
+        if !keys.into_iter().all(|key| seen.insert(key)) {
+            return false;
+        }
+    }
+    short.is_disjoint(&long)
+}
+
 /// Merge three versions of an npm lockfile (`package-lock.json`,
 /// `npm-shrinkwrap.json`): the key-wise merge, except for the project's own
 /// version. `package.json`'s dependency bump rule does not apply here.
@@ -557,6 +1129,7 @@ pub(super) fn merge_marking_arrays(
     }
     let (b, mut o, mut t) = parse_all(base, ours, theirs)?;
     resolve_bumps(&b.root, &mut o.root, &mut t.root);
+    resolve_scripts(&b, &mut o, &mut t);
     let refused = RefCell::new(Vec::new());
     let lines = ArrayLines {
         refused: Some(&refused),
@@ -611,7 +1184,14 @@ fn merge_docs(
             }
             let mut out = String::with_capacity(cap);
             write_value(&mut out, &root, 0, o.indent);
-            out.push_str(o.trailer);
+            // The final newline merges like a value: the side that changed it
+            // wins. It is there or not, so two sides that both changed it agree.
+            let trailer = if o.trailer == b.trailer {
+                t.trailer
+            } else {
+                o.trailer
+            };
+            out.push_str(trailer);
             Structured::Clean(out)
         }
         Ok(None) => Structured::Unsupported,
@@ -673,6 +1253,15 @@ fn scalar_at<'a>(v: &Value<'a>, path: &[&str]) -> Option<&'a str> {
 }
 
 fn scalar_slot<'v, 'a>(v: &'v mut Value<'a>, path: &[&str]) -> Option<&'v mut &'a str> {
+    match value_slot(v, path)? {
+        Kind::Scalar(s) => Some(s),
+        _ => None,
+    }
+}
+
+/// The value at `path`, if every object on the way is laid out over several
+/// lines.
+fn value_slot<'v, 'a>(v: &'v mut Value<'a>, path: &[&str]) -> Option<&'v mut Kind<'a>> {
     let mut cur = v;
     for key in path {
         if cur.inline.is_some() {
@@ -683,10 +1272,7 @@ fn scalar_slot<'v, 'a>(v: &'v mut Value<'a>, path: &[&str]) -> Option<&'v mut &'
         };
         cur = &mut members.iter_mut().find(|(k, _)| k == key)?.1;
     }
-    match &mut cur.kind {
-        Kind::Scalar(s) => Some(s),
-        _ => None,
-    }
+    Some(&mut cur.kind)
 }
 
 /// Parse the three versions of a merge. `None` when one of them is outside
@@ -726,6 +1312,46 @@ fn parse_doc(text: &str) -> Option<Doc<'_>> {
     (printed == body).then_some(Doc {
         root,
         indent,
+        trailer,
+        escaped_keys: p.escaped_keys,
+        has_dups: p.has_dups,
+    })
+}
+
+/// Parse `text`, a JSON object with one member per line but any blanks on
+/// those lines, and check it prints back byte for byte. An object in it that
+/// is laid out the same way is read member by member; any other value is kept
+/// as its source text, a [`Kind::Scalar`]. `None` for anything else: blank
+/// lines, comments, trailing commas, CRLF, a blank before a comma, a
+/// duplicate key inside a value kept as text.
+fn parse_loose(text: &str) -> Option<Doc<'_>> {
+    let (body, trailer) = match text.strip_suffix('\n') {
+        Some(b) => (b, "\n"),
+        None => (text, ""),
+    };
+    // `Parser` takes some strings and numbers JSON does not allow.
+    if !body.starts_with("{\n")
+        || body.contains('\r')
+        || serde_json::from_str::<serde::de::IgnoredAny>(body).is_err()
+    {
+        return None;
+    }
+    let mut p = Parser {
+        s: body,
+        b: body.as_bytes(),
+        i: 0,
+        escaped_keys: false,
+        has_dups: false,
+    };
+    let root = p.loose_object(0)?;
+    if p.i != p.b.len() {
+        return None;
+    }
+    let mut printed = String::with_capacity(body.len());
+    write_value(&mut printed, &root, 0, "");
+    (printed == body).then_some(Doc {
+        root,
+        indent: "",
         trailer,
         escaped_keys: p.escaped_keys,
         has_dups: p.has_dups,
@@ -777,14 +1403,15 @@ fn has_duplicate_keys(v: &Value<'_>) -> bool {
 }
 
 /// Whether two values are the same text, layout included (`==` ignores
-/// whether an array or object sits on one line).
+/// whether an array or object sits on one line), as are the blanks around
+/// them.
 fn same_text(a: &Value<'_>, b: &Value<'_>) -> bool {
     let print = |v: &Value<'_>| {
         let mut s = String::new();
         write_value(&mut s, v, 0, "  ");
         s
     };
-    print(a) == print(b)
+    a.gaps == b.gaps && print(a) == print(b)
 }
 
 /// Whether every duplicate key in the three values is an old one that
@@ -941,22 +1568,7 @@ impl<'a> Parser<'a> {
                         }
                     }
                 }
-                // Duplicate keys are ambiguous: flag them for the caller to
-                // check (see `parse_all`). An escaped key could equal
-                // another key spelled differently, so then keys compare
-                // decoded (an escape that does not decode is unsupported).
-                if escaped {
-                    self.escaped_keys = true;
-                    if duplicate_keys(&members)? {
-                        self.has_dups = true;
-                    }
-                } else {
-                    let mut keys: Vec<&str> = members.iter().map(|(k, _)| *k).collect();
-                    keys.sort_unstable();
-                    if keys.windows(2).any(|w| w[0] == w[1]) {
-                        self.has_dups = true;
-                    }
-                }
+                self.flag_keys(&members, escaped)?;
                 Kind::Object(members)
             }
             b'[' => {
@@ -987,7 +1599,119 @@ impl<'a> Parser<'a> {
                 (!raw.contains('\n')).then_some(raw)
             }
         };
-        Some(Value { kind, inline })
+        Some(Value {
+            kind,
+            inline,
+            gaps: None,
+        })
+    }
+
+    /// Duplicate keys are ambiguous: flag them for the caller to check (see
+    /// [`parse_all`]). An escaped key could equal another key spelled
+    /// differently, so when there is one, keys compare decoded (an escape
+    /// that does not decode is unsupported).
+    fn flag_keys(&mut self, members: &[(&'a str, Value<'a>)], escaped: bool) -> Option<()> {
+        if escaped {
+            self.escaped_keys = true;
+            if duplicate_keys(members)? {
+                self.has_dups = true;
+            }
+        } else {
+            let mut keys: Vec<&str> = members.iter().map(|(k, _)| *k).collect();
+            keys.sort_unstable();
+            if keys.windows(2).any(|w| w[0] == w[1]) {
+                self.has_dups = true;
+            }
+        }
+        Some(())
+    }
+
+    /// The spaces and tabs from here on.
+    fn blanks(&mut self) -> Option<&'a str> {
+        let start = self.i;
+        while matches!(self.b.get(self.i), Some(b' ' | b'\t')) {
+            self.i += 1;
+        }
+        self.s.get(start..self.i)
+    }
+
+    /// Whether an object starts here that has its first member on the next
+    /// line.
+    fn at_loose_object(&self) -> bool {
+        self.b.get(self.i..).is_some_and(|b| b.starts_with(b"{\n"))
+    }
+
+    /// An object with one member per line (see [`parse_loose`]). Its own
+    /// `gaps` hold only `close`; the caller fills in the rest.
+    fn loose_object(&mut self, depth: usize) -> Option<Value<'a>> {
+        if depth > MAX_DEPTH || !self.eat(b'{') || !self.eat(b'\n') {
+            return None;
+        }
+        let mut members: Vec<(&'a str, Value<'a>)> = Vec::new();
+        let mut escaped = false;
+        loop {
+            let before = self.blanks()?;
+            let key = self.string()?;
+            escaped |= key.contains('\\');
+            let colon = self.i;
+            self.blanks()?;
+            if !self.eat(b':') {
+                return None;
+            }
+            self.blanks()?;
+            let colon = self.s.get(colon..self.i)?;
+            let mut v = if self.at_loose_object() {
+                self.loose_object(depth + 1)?
+            } else {
+                self.value_as_text(depth + 1)?
+            };
+            let more = self.eat(b',');
+            let tail = self.blanks()?;
+            if !self.eat(b'\n') {
+                return None;
+            }
+            v.gaps = Some(Gaps {
+                before,
+                colon,
+                tail,
+                close: v.gaps.unwrap_or_default().close,
+            });
+            members.push((key, v));
+            if !more {
+                break;
+            }
+        }
+        let close = self.blanks()?;
+        if !self.eat(b'}') {
+            return None;
+        }
+        self.flag_keys(&members, escaped)?;
+        Some(Value {
+            kind: Kind::Object(members),
+            inline: None,
+            gaps: Some(Gaps {
+                close,
+                ..Gaps::default()
+            }),
+        })
+    }
+
+    /// The value that starts here, as its source text. `None` if it starts on
+    /// a later line or holds a duplicate key.
+    fn value_as_text(&mut self, depth: usize) -> Option<Value<'a>> {
+        let start = self.i;
+        if self.b.get(start) == Some(&b'\n') {
+            return None;
+        }
+        let v = self.value(depth)?;
+        if has_duplicate_keys(&v) {
+            return None;
+        }
+        Some(Value {
+            kind: Kind::Scalar(self.s.get(start..self.i)?),
+            inline: None,
+            gaps: None,
+        })
     }
 
     /// A string token, quotes included.
@@ -1031,7 +1755,8 @@ impl<'a> Parser<'a> {
 }
 
 /// Print `v` the way `JSON.stringify(v, null, indent)` does, keeping
-/// single-line arrays and objects as written.
+/// single-line arrays and objects as written. A member with [`Gaps`] gets
+/// those blanks instead.
 fn write_value(out: &mut String, v: &Value<'_>, depth: usize, indent: &str) {
     if let Some(raw) = v.inline {
         out.push_str(raw);
@@ -1068,6 +1793,24 @@ fn write_value(out: &mut String, v: &Value<'_>, depth: usize, indent: &str) {
                 return;
             }
             out.push('{');
+            if let Some(own) = v.gaps {
+                for (n, (k, item)) in members.iter().enumerate() {
+                    let gaps = item.gaps.unwrap_or_default();
+                    out.push('\n');
+                    out.push_str(gaps.before);
+                    out.push_str(k);
+                    out.push_str(gaps.colon);
+                    write_value(out, item, depth + 1, indent);
+                    if n + 1 < members.len() {
+                        out.push(',');
+                    }
+                    out.push_str(gaps.tail);
+                }
+                out.push('\n');
+                out.push_str(own.close);
+                out.push('}');
+                return;
+            }
             for (n, (k, item)) in members.iter().enumerate() {
                 if n > 0 {
                     out.push(',');
@@ -1121,13 +1864,24 @@ fn merge_value<'a>(
         }
         Some(_) => return Err(Conflict(Vec::new())),
     };
-    match (o.map(|v| &v.kind), t.map(|v| &v.kind)) {
-        (Some(Kind::Object(om)), Some(Kind::Object(tm))) => Ok(Some(Value {
-            kind: Kind::Object(merge_members(base_members, om, tm, depth + 1, lines)?),
-            inline: None,
-        })),
-        _ => Err(Conflict(Vec::new())),
-    }
+    let (Some(o), Some(t)) = (o, t) else {
+        return Err(Conflict(Vec::new()));
+    };
+    let (Kind::Object(om), Kind::Object(tm)) = (&o.kind, &t.kind) else {
+        return Err(Conflict(Vec::new()));
+    };
+    // The blanks around the object merge like a value.
+    let gaps = match b.map(|b| b.gaps) {
+        _ if o.gaps == t.gaps => o.gaps,
+        Some(b) if t.gaps == b => o.gaps,
+        Some(b) if o.gaps == b => t.gaps,
+        _ => return Err(Conflict(Vec::new())),
+    };
+    Ok(Some(Value {
+        kind: Kind::Object(merge_members(base_members, om, tm, depth + 1, lines)?),
+        inline: None,
+        gaps,
+    }))
 }
 
 /// Line merge of an array changed on both sides, each version printed as it
@@ -1189,6 +1943,7 @@ fn merge_array_lines<'a>(
     Some(Value {
         kind: Kind::Merged(text.to_owned()),
         inline: None,
+        gaps: None,
     })
 }
 
@@ -1220,6 +1975,7 @@ fn refuse_array<'a>(
     Some(Value {
         kind: Kind::Merged(format!("\0{index}\0")),
         inline: None,
+        gaps: None,
     })
 }
 
@@ -1330,41 +2086,48 @@ fn merge_members<'a>(
 }
 
 pub(super) fn version_parts_split(base: &str, ours: &str, theirs: &str) -> bool {
-    fn visit(b: &Value<'_>, o: &Value<'_>, t: &Value<'_>, parent: Option<&str>) -> bool {
-        let (Kind::Object(b), Kind::Object(o), Kind::Object(t)) = (&b.kind, &o.kind, &t.kind)
-        else {
-            return false;
-        };
-        let mut left = false;
-        let mut right = false;
-        for (key, b) in b {
-            let Some(name) = unquote(key) else { continue };
-            if !matches!(b.kind, Kind::Object(_))
-                && !crate::merge::version_parts::is_part_in(name, parent)
-            {
-                continue;
-            }
-            let (Some((_, o)), Some((_, t))) = (
-                o.iter().find(|(k, _)| k == key),
-                t.iter().find(|(k, _)| k == key),
-            ) else {
-                continue;
-            };
-            match (&b.kind, &o.kind, &t.kind) {
-                (Kind::Object(_), _, _) if visit(b, o, t, Some(name)) => return true,
-                (Kind::Scalar(b), Kind::Scalar(o), Kind::Scalar(t)) => {
-                    left |= o != b && t == b;
-                    right |= t != b && o == b;
-                }
-                _ => {}
-            }
-        }
-        left && right
-    }
     let Some((b, o, t)) = parse_all(base, ours, theirs) else {
         return false;
     };
-    visit(&b.root, &o.root, &t.root, None)
+    version_parts_split_in(&b.root, &o.root, &t.root, None)
+}
+
+/// [`version_parts_split`] for the objects `b`, `o` and `t` under the key
+/// `parent`.
+fn version_parts_split_in(
+    b: &Value<'_>,
+    o: &Value<'_>,
+    t: &Value<'_>,
+    parent: Option<&str>,
+) -> bool {
+    let (Kind::Object(b), Kind::Object(o), Kind::Object(t)) = (&b.kind, &o.kind, &t.kind) else {
+        return false;
+    };
+    let mut left = false;
+    let mut right = false;
+    for (key, b) in b {
+        let Some(name) = unquote(key) else { continue };
+        if !matches!(b.kind, Kind::Object(_))
+            && !crate::merge::version_parts::is_part_in(name, parent)
+        {
+            continue;
+        }
+        let (Some((_, o)), Some((_, t))) = (
+            o.iter().find(|(k, _)| k == key),
+            t.iter().find(|(k, _)| k == key),
+        ) else {
+            continue;
+        };
+        match (&b.kind, &o.kind, &t.kind) {
+            (Kind::Object(_), _, _) if version_parts_split_in(b, o, t, Some(name)) => return true,
+            (Kind::Scalar(b), Kind::Scalar(o), Kind::Scalar(t)) => {
+                left |= o != b && t == b;
+                right |= t != b && o == b;
+            }
+            _ => {}
+        }
+    }
+    left && right
 }
 
 #[cfg(test)]

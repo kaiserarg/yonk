@@ -114,7 +114,9 @@ Options:
 - [`yonk ci init`](#yonk-ci-init): Write a starting pipeline to .yonk/ci.toml
 - [`yonk ci plan`](#yonk-ci-plan): Print the pipeline of .yonk/ci.toml
 - [`yonk ci run`](#yonk-ci-run): Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails
+- [`yonk ci savings`](#yonk-ci-savings): From GitHub's run history: which workflows cost a lot and catch almost nothing by themselves, and what running them less often saves. Changes nothing; needs `gh`
 - [`yonk queue`](#yonk-queue): Merge queue: batch non-overlapping PRs, test the merge, land it
+- [`yonk queue init`](#yonk-queue-init): Write the GitHub workflow that runs the queue, .github/workflows/yonk-queue.yml. The main branch, the toolchains and the test command come from this repository; without tests to run it stops
 - [`yonk queue enqueue`](#yonk-queue-enqueue): Add a PR to the queue (again, after a new push: it goes to the back)
 - [`yonk queue dequeue`](#yonk-queue-dequeue): Take a PR out of the queue
 - [`yonk queue status`](#yonk-queue-status): Show the queue, the next batch and recent events
@@ -612,7 +614,7 @@ Options:
       --undo                       Remove what `yonk init` installs (with --agent and no --harness: for every harness)
       --keep-merge-driver          With --undo, leave the merge driver in place. The install receipt's undo command adds this when the driver was there before `yonk init` (for example from `yonk setup`)
       --no-merge-check             Do not install the git hooks that run `yonk check` on every merge before it is committed
-      --orient-hook                Also install the session-start hook that runs `yonk orient` (Claude Code and Codex), so each session opens with a short brief of where the worktree stands (implies --agent). Opt-in because it adds context to every session; --undo removes it either way
+      --orient-hook                Also install the session-start hook that runs `yonk orient` (Claude Code, Codex and Cursor), so each session opens with a short brief of where the worktree stands (implies --agent). Opt-in because it adds context to every session; --undo removes it either way
       --sync-claims                Make the auto-claim hook share its claims with other machines: after an edit it pushes them to `origin` (refs/yonk/claims), at most about once a minute for the same code. Claude Code only; implies --agent. Opt-in because it writes to the remote and adds network time to edits; --undo removes the hook either way
       --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
       --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
@@ -1076,8 +1078,9 @@ Options:
       --list                       Print the affected test ids, one per line, instead of running them (with Vitest, Jest, Bun, pytest, go test, cargo test or JUnit)
       --why <TEST>                 Show the shortest dependency chain from each reaching change to a repo-relative test path or --list id. Runs nothing
       --json                       Print the selection as one JSON object (for harnesses), with known flaky tests under `flaky` (still selected). Runs nothing
-      --history <N>                Replay the last N first-parent commits of HEAD instead: for each, how many tests verify would have selected with its first parent as the base, then the median and mean share and the top reasons for full runs. Runs no test and sends nothing anywhere. Prints Markdown, or one object with --json. Commits are checked out in a temporary worktree; yours is not touched
+      --history <N>                Replay the last N first-parent commits of HEAD instead: for each, how many tests verify would have selected with its first parent as the base, then the median and mean share and the top reasons for full runs. Runs no test (see --run-skipped) and sends nothing anywhere. Prints Markdown, or one object with --json. Commits are checked out in a temporary worktree; yours is not touched
       --junit <FILE>               With --history: a JUnit XML report of a full run, to add the seconds of tests each commit would have skipped (repeatable). A test file without a duration is counted as unknown, not as zero
+      --run-skipped                With --history: also run the tests each commit would have skipped, and report any that fails there but not on the parent commit. Slow: every commit starts from a clean checkout, without installed dependencies. Exits 1 if a failure was missed, or a commit or test could not run (the root commit skips nothing)
       --learn                      For CI: run every test, and report what the selection would have skipped and any failure it would have missed. Selected and other tests run apart where possible, and the whole suite runs too if a part fails: that decides the exit status. A failure that needs both parts to run together is not seen if each passes alone. Prints Markdown, and appends it to $GITHUB_STEP_SUMMARY when that is set
       --report <FILE>              With --learn: also write the report to this file as JSON (no source code, runner output or environment). Keep it out of the repository or ignored by git, or the next run sees it as a change
       --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
@@ -1283,10 +1286,11 @@ Run the .yonk/ci.toml pipeline on a change: claim, env, check, verify, policy, r
 Usage: yonk ci [OPTIONS] <COMMAND>
 
 Commands:
-  init  Write a starting pipeline to .yonk/ci.toml
-  plan  Print the pipeline of .yonk/ci.toml
-  run   Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails
-  help  Print this message or the help of the given subcommand(s)
+  init     Write a starting pipeline to .yonk/ci.toml
+  plan     Print the pipeline of .yonk/ci.toml
+  run      Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails
+  savings  From GitHub's run history: which workflows cost a lot and catch almost nothing by themselves, and what running them less often saves. Changes nothing; needs `gh`
+  help     Print this message or the help of the given subcommand(s)
 
 Options:
       --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
@@ -1378,6 +1382,35 @@ Example:
 yonk ci run --help
 ```
 
+## `yonk ci savings`
+
+From GitHub's run history: which workflows cost a lot and catch almost nothing by themselves, and what running them less often saves. Changes nothing; needs `gh`
+
+```text
+Usage: yonk ci savings [OPTIONS]
+
+Options:
+      --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
+      --github <OWNER/NAME>        The repository on GitHub (default: the one `origin` points to)
+      --days <N>                   How many days of runs to read [default: 14]
+      --every <HOURS>              Hours between runs of the workflows that catch almost nothing: 1, 2, 3, 4, 6, 8, 12 or 24 [default: 6]
+      --sample <N>                 Runs per workflow whose jobs are read to work out its cost [default: 40]
+      --from <FILE>                Read the history from a file written by --save instead of GitHub
+      --repo <DIR>                 The repository (default: the current directory)
+      --save <FILE>                Also write the history to a file
+      --json                       Print one `yonk/ci-savings` JSON document (see `schemas/ci-savings.schema.json`)
+      --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
+      --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
+      --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments
+  -h, --help                       Print help
+```
+
+Example:
+
+```bash
+yonk ci savings --help
+```
+
 ## `yonk queue`
 
 Merge queue: batch non-overlapping PRs, test the merge, land it
@@ -1386,6 +1419,7 @@ Merge queue: batch non-overlapping PRs, test the merge, land it
 Usage: yonk queue [OPTIONS] <COMMAND>
 
 Commands:
+  init     Write the GitHub workflow that runs the queue, .github/workflows/yonk-queue.yml. The main branch, the toolchains and the test command come from this repository; without tests to run it stops
   enqueue  Add a PR to the queue (again, after a new push: it goes to the back)
   dequeue  Take a PR out of the queue
   status   Show the queue, the next batch and recent events
@@ -1408,6 +1442,32 @@ Example:
 
 ```bash
 yonk queue --help
+```
+
+## `yonk queue init`
+
+Write the GitHub workflow that runs the queue, .github/workflows/yonk-queue.yml. The main branch, the toolchains and the test command come from this repository; without tests to run it stops
+
+```text
+Usage: yonk queue init [OPTIONS]
+
+Options:
+      --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
+      --force                      Replace the workflow if there is one
+      --test-cmd <CMD>             Shell command that tests a merge, instead of the installs this repository needs and `yonk verify`. It runs in a fresh worktree, so it must install what the tests need
+  -C, --repo <REPO>                The repository (default: the current directory)
+      --remote <REMOTE>            Fetch and push the queue, main and PR heads through this remote (default: work on local refs only)
+      --main <MAIN>                The branch PRs land on [default: main]
+      --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
+      --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
+      --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments
+  -h, --help                       Print help
+```
+
+Example:
+
+```bash
+yonk queue init --help
 ```
 
 ## `yonk queue enqueue`
@@ -1529,12 +1589,12 @@ Options:
       --retries <N>                Test a PR that failed on its own up to this many more times before ejecting it; if a run passes, it lands and is reported as flaky [default: 1]
       --test-timeout <SECS>        Stop the test command and everything it started after this many seconds; the run counts as failed [default: no limit]. With a limit, Ctrl-C stops the queue but not a test command that is running
       --max-batch <MAX_BATCH>      Most PRs in one batch [default: 8]
-  -C, --repo <REPO>                The repository (default: the current directory)
       --max-steps <MAX_STEPS>      Stop after this many steps (builds), even if PRs remain [default: 100]
+  -C, --repo <REPO>                The repository (default: the current directory)
       --once                       Run one step only
       --remote <REMOTE>            Fetch and push the queue, main and PR heads through this remote (default: work on local refs only)
-      --main <MAIN>                The branch PRs land on [default: main]
       --strict-check               Eject PRs that `yonk check` finds would break main
+      --main <MAIN>                The branch PRs land on [default: main]
       --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
       --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
       --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments
@@ -2231,6 +2291,7 @@ Usage: yonk orient [OPTIONS]
 Options:
       --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
       --json                       Print the brief as a `yonk/orient` JSON document
+      --from-hook <HARNESS>        Print the brief as the JSON that this harness's session-start hook must return (for use as the hook's command) [possible values: gemini, cursor]
       --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
       --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
       --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments

@@ -202,10 +202,6 @@ fn external_test_packages_are_not_reported() {
             with(vec![new("a/b_test.go", &test("apple_test"))]),
         ),
         (
-            "added with the old name",
-            with(vec![new("a/b_test.go", &test("a_test"))]),
-        ),
-        (
             "only the external test is renamed",
             vec![beside("apple_test"), new("a/b.go", B)],
         ),

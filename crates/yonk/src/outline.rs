@@ -924,7 +924,7 @@ mod tests {
         let go = "package p\n\ntype I interface {\n\tio.Reader\n\tM()\n}\n\ntype E struct {\n}\n";
         assert_eq!(
             render("a.go", go),
-            "type I 3-6\n  type Reader 4-4\n  type M 5-5\ntype E 8-9\n"
+            "type I 3-6\n  type io.Reader 4-4\n  type M 5-5\ntype E 8-9\n"
         );
     }
 

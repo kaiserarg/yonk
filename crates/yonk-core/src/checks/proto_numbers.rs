@@ -1,5 +1,9 @@
-//! One Protocol Buffers field number given to two fields, one by each side
-//! (bead yonk-ef9ju).
+//! Two breaks of Protocol Buffers files: one field number given to two fields,
+//! one by each side (bead yonk-ef9ju), and a field or an `rpc` whose message
+//! type the other side renamed or removed (beads yonk-1lp83.95 and
+//! yonk-1lp83.233).
+//!
+//! # One number for two fields
 //!
 //! Two pull requests that each take the next free number of a message, at
 //! different places of it, merge without a conflict in git, and protoc then
@@ -22,9 +26,38 @@
 //! Not reported: one field name that both sides added twice, fields of an
 //! `extend` block, a number inside an `extensions` range, and a message that
 //! one side renamed.
+//!
+//! # A field or an `rpc` of a lost type
+//!
+//! One side renames or deletes a message or enum, the other adds a field of
+//! that type (or gives a field that type), often in another file. Each is one
+//! [`FindingKind::BrokenReference`].
+//!
+//! The rule: the type of a field that only one side has resolves, by protoc's
+//! scoping, to one declaration in that side's version. The other side no
+//! longer declares it, and no `.proto` file of the merge declares any name the
+//! type could stand for. Every file the field's file imports must be in the
+//! merge and readable, except the well-known `google/protobuf/` and
+//! `google/api/` ones. A type that a side could not resolve on its own, or
+//! still uses after it removed the declaration, was broken before the merge.
+//!
+//! The same goes for a message that is the request or response type of an
+//! `rpc`, with or without `stream`: one finding per type of an `rpc`, so one
+//! when both are the same. A service that can't be read hides its own `rpc`s
+//! only, not the numbers and fields of its file.
+//!
+//! Not reported: a type when an import is not in the merge or lies under
+//! another top directory, a type whose file was deleted, one that moved to a
+//! file the field's file doesn't import, the types of `extend` fields, an
+//! `rpc` of a service that is defined twice or can't be read, and a type
+//! removed from under a field or an `rpc` both sides already had.
 
-use super::{has_extension, FileVersions, Finding, FindingKind, MAX_FILE_BYTES};
-use std::collections::BTreeMap;
+use super::{
+    has_extension, FileVersions, Finding, FindingKind, MergeSide, BASE, MAX_FILE_BYTES, MERGED,
+    OURS, THEIRS,
+};
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Deepest nesting of blocks read; a deeper file is not checked.
 const MAX_DEPTH: usize = 64;
@@ -42,8 +75,12 @@ const MAX_TOTAL_PATH_BYTES: usize = 1_000_000;
 /// checked, as each costs a pass over the fields of its scope.
 const MAX_CLASHES: usize = 100;
 
+/// Most fields and `rpc`s of a possibly lost type looked into in one merge.
+const MAX_USES: usize = 1_000;
+
 /// Report each number that only the merged version of a `.proto` file gives
-/// out twice.
+/// out twice, and each field or `rpc` whose type the merge lost
+/// ([`lost_types`]).
 pub(super) fn reused_numbers(files: &[FileVersions], out: &mut Vec<Finding>) {
     for f in files {
         if has_extension(f.path, &["proto"]) {
@@ -51,6 +88,7 @@ pub(super) fn reused_numbers(files: &[FileVersions], out: &mut Vec<Finding>) {
             let _ = check_file(f, out);
         }
     }
+    lost_types(files, out);
 }
 
 fn check_file(f: &FileVersions, out: &mut Vec<Finding>) -> Option<()> {
@@ -142,11 +180,418 @@ fn clash(
     ))
 }
 
+// ---------------------------------------------------------------------------
+// Lost types
+
+/// Report each field or `rpc` one side added of a type the other side renamed
+/// or removed.
+fn lost_types(files: &[FileVersions], out: &mut Vec<Finding>) {
+    fn read(text: &str) -> Option<ProtoFile<'_>> {
+        (text.len() <= MAX_FILE_BYTES)
+            .then(|| parse(text))
+            .flatten()
+    }
+    let mut protos: Vec<Proto> = files
+        .iter()
+        .filter(|f| has_extension(f.path, &["proto"]))
+        .map(|f| Proto {
+            path: f.path,
+            texts: [f.base, f.ours, f.theirs, f.merged],
+            read: [read(f.base), None, None, read(f.merged)],
+        })
+        .collect();
+    let lost: HashSet<String> = protos.iter().flat_map(Proto::lost).collect();
+    if lost.is_empty() {
+        return;
+    }
+    for f in &mut protos {
+        for v in [OURS, THEIRS] {
+            f.read[v] = read(f.texts[v]);
+        }
+    }
+    let mut merge = Merge {
+        files: &protos,
+        closures: HashMap::new(),
+    };
+    let uses = protos.iter().enumerate().flat_map(|(at, f)| {
+        f.clear(MERGED).into_iter().flat_map(move |m| {
+            let scopes = m.scopes.iter().filter(|(_, s)| !s.ambiguous);
+            let services = m.services.iter().filter(|(_, s)| !s.unclear);
+            scopes
+                .map(|(path, s)| (path.as_str(), &s.types))
+                .chain(services.map(|(name, s)| (*name, &s.types)))
+                .flat_map(move |(scope, types)| types.iter().map(move |u| (at, scope, u)))
+        })
+    });
+    for (at, scope, u) in uses
+        .filter(|(_, _, u)| lost.contains(last_part(u.ty)))
+        .take(MAX_USES)
+    {
+        for side in [MergeSide::Ours, MergeSide::Theirs] {
+            out.extend(merge.lost_type(at, scope, u, side));
+        }
+    }
+}
+
+/// The four versions of one `.proto` file.
+struct Proto<'a> {
+    path: &'a str,
+    texts: [&'a str; 4],
+    /// `None` when that version can't be read with certainty.
+    read: [Option<ProtoFile<'a>>; 4],
+}
+
+impl<'a> Proto<'a> {
+    /// Version `v`, when its names and imports are certain.
+    fn clear(&self, v: usize) -> Option<&ProtoFile<'a>> {
+        self.read[v].as_ref().filter(|p| !p.unclear)
+    }
+
+    /// The last part of each name base declares and merged may not.
+    fn lost(&self) -> Vec<String> {
+        let (Some(base), Some(merged)) = (self.clear(BASE), self.clear(MERGED)) else {
+            return Vec::new();
+        };
+        if self.texts[MERGED].is_empty() {
+            return Vec::new();
+        }
+        let moved = base.package != merged.package;
+        base.scopes
+            .keys()
+            .filter(|path| moved || !merged.scopes.contains_key(*path))
+            .map(|path| last_part(path).to_owned())
+            .collect()
+    }
+
+    /// Whether version `v` declares the type `full`, or can't be read and
+    /// mentions its name.
+    fn may_declare(&self, v: usize, full: &str) -> bool {
+        match self.clear(v) {
+            Some(p) => p.declared(full).is_some(),
+            None => self.texts[v].contains(last_part(full)),
+        }
+    }
+
+    /// [`Proto::may_declare`] for anything that can have a name inside it: a
+    /// type, a service or a package.
+    fn may_contain(&self, v: usize, full: &str) -> bool {
+        let named = |p: &ProtoFile| {
+            let in_package = p.package.strip_prefix(full);
+            in_package.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+                || p.local(full).is_some_and(|n| p.services.contains_key(n))
+        };
+        self.may_declare(v, full) || self.clear(v).is_some_and(named)
+    }
+}
+
+/// The files whose names one file sees.
+struct Closure {
+    files: BTreeSet<usize>,
+    /// Whether a well-known import outside the merge was left out.
+    skipped: bool,
+}
+
+struct Merge<'m, 'a> {
+    files: &'m [Proto<'a>],
+    /// By file and version; `None` when some visible file is unknown.
+    closures: HashMap<(usize, usize), Option<Closure>>,
+}
+
+impl Merge<'_, '_> {
+    /// The finding for the use `u` in `scope` (for an `rpc`, its service) of
+    /// the merged file `at`, when `side` lost its type and the other side
+    /// added it.
+    fn lost_type(
+        &mut self,
+        at: usize,
+        scope: &str,
+        u: &TypeUse,
+        side: MergeSide,
+    ) -> Option<Finding> {
+        let files = self.files;
+        let (remover, adder) = (side.version(), side.other().version());
+        let file = files.get(at)?;
+        let (base, removed) = (file.clear(BASE)?, file.clear(remover)?);
+        let (added, merged) = (file.clear(adder)?, file.clear(MERGED)?);
+        if !added.uses(scope, u)
+            || base.uses(scope, u)
+            || removed.uses(scope, u)
+            || added.package != merged.package
+        {
+            return None;
+        }
+        if u.is_rpc {
+            let service = |p: &ProtoFile| p.services.get(scope).is_some_and(|s| s.unclear);
+            // protoc finds the method `Req` of the service before the message.
+            if [base, removed, added, merged].into_iter().any(service)
+                || added.services.get(scope)?.methods.contains(&u.ty)
+            {
+                return None;
+            }
+        } else if added.scopes.get(scope)?.ambiguous {
+            return None;
+        }
+        let names = candidates(merged.package, scope, u.ty);
+        let may_declare = |v: usize, name: &str| files.iter().any(|f| f.may_declare(v, name));
+        if names.iter().any(|n| may_declare(MERGED, n)) {
+            return None;
+        }
+        let google = names.iter().any(|n| n.starts_with("google."));
+        let known = |c: &&Closure| !(c.skipped && google);
+        self.closure(at, MERGED).filter(known)?;
+        let seen = self.closure(at, adder).filter(known)?;
+        let mut found = names.iter().enumerate().flat_map(|(depth, name)| {
+            seen.files
+                .iter()
+                .filter_map(|i| files.get(*i))
+                .filter(|f| f.may_declare(adder, name))
+                .map(move |f| (depth, name, f))
+        });
+        let (depth, name, home) = found.next()?;
+        if found.next().is_some() || may_declare(remover, name) {
+            return None;
+        }
+        // A deleted file may now come from a dependency.
+        if home.texts[remover].is_empty() || home.texts[MERGED].is_empty() {
+            return None;
+        }
+        home.clear(remover)?;
+        home.clear(MERGED)?;
+        let declared = home.clear(adder)?.declared(name)?;
+        if declared.ambiguous || home.clear(BASE)?.declared(name)?.ambiguous {
+            return None;
+        }
+        // protoc rejects an `rpc` of an enum: broken before the merge.
+        if u.is_rpc && declared.is_enum {
+            return None;
+        }
+        // protoc looks up the first part of `a.B` alone and stops at the
+        // innermost one, whether or not that has a `B`. For an `rpc` it also
+        // stops at an innermost `B` that is no type.
+        let first = match u.ty.split_once('.') {
+            Some((first, _)) => Some(first).filter(|first| !first.is_empty()),
+            None => u.is_rpc.then_some(u.ty),
+        };
+        if let Some(first) = first {
+            let shadowed = candidates(merged.package, scope, first)
+                .iter()
+                .take(depth)
+                .any(|n| files.iter().any(|f| f.may_contain(adder, n)));
+            if shadowed {
+                return None;
+            }
+        }
+        if self.still_needs(remover, name) {
+            return None;
+        }
+        let before = file.texts[MERGED].as_bytes().get(..u.offset)?;
+        let line = before.iter().filter(|c| **c == b'\n').count() + 1;
+        let kind = if declared.is_enum { "enum" } else { "message" };
+        let user = if u.is_rpc {
+            format!("rpc `{}` with", u.field)
+        } else {
+            format!("field `{}` of", u.field)
+        };
+        Some(Finding {
+            path: Some(file.path.to_owned()),
+            kind: FindingKind::BrokenReference,
+            symbol: u.ty.to_owned(),
+            side: Some(side),
+            message: format!(
+                "{} renamed or removed the {kind} `{name}` ({}), but {} added the {user} \
+                 that type to `{scope}` (line {line}); protoc rejects that",
+                side.name(),
+                home.path,
+                side.other().name(),
+            ),
+        })
+    }
+
+    /// Whether version `v`, which doesn't declare `name`, has a field or an
+    /// `rpc` that only `name` could be the type of, or may have one in a
+    /// service that can't be read: then it was broken on its own.
+    fn still_needs(&self, v: usize, name: &str) -> bool {
+        let last = last_part(name);
+        let needs = |package: &str, scope: &str, types: &[TypeUse]| {
+            types.iter().filter(|u| last_part(u.ty) == last).any(|u| {
+                let names = candidates(package, scope, u.ty);
+                names.iter().any(|n| n == name)
+                    && !names
+                        .iter()
+                        .any(|n| self.files.iter().any(|f| f.may_declare(v, n)))
+            })
+        };
+        self.files.iter().any(|f| {
+            f.clear(v).is_some_and(|p| {
+                let mut scopes = p.scopes.iter();
+                let mut services = p.services.iter();
+                scopes.any(|(scope, s)| needs(p.package, scope, &s.types))
+                    || services.any(|(scope, s)| {
+                        needs(p.package, scope, &s.types)
+                            || (s.unclear && f.texts[v].contains(last))
+                    })
+            })
+        })
+    }
+
+    /// The files version `v` of the file `at` sees: itself, its imports and
+    /// what those import publicly.
+    fn closure(&mut self, at: usize, v: usize) -> Option<&Closure> {
+        let files = self.files;
+        self.closures
+            .entry((at, v))
+            .or_insert_with(|| visible(files, at, v))
+            .as_ref()
+    }
+}
+
+/// [`Merge::closure`]; `None` when it needs a file that is not in the merge
+/// or can't be read.
+fn visible(files: &[Proto], at: usize, v: usize) -> Option<Closure> {
+    let file = files.get(at)?;
+    let mut closure = Closure {
+        files: BTreeSet::from([at]),
+        skipped: false,
+    };
+    let imports = &file.clear(v)?.imports;
+    let mut open: Vec<(&str, &str)> = imports.iter().map(|(i, _)| (file.path, *i)).collect();
+    while let Some((from, import)) = open.pop() {
+        let mut shown = files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| imported(from, import, f.path));
+        let Some((i, f)) = shown.next() else {
+            if import.starts_with("google/protobuf/") || import.starts_with("google/api/") {
+                closure.skipped = true;
+                continue;
+            }
+            return None;
+        };
+        if shown.next().is_some() || f.texts[v].is_empty() {
+            return None;
+        }
+        let read = f.clear(v)?;
+        if closure.files.insert(i) {
+            let public = read.imports.iter().filter(|(_, public)| *public);
+            open.extend(public.map(|(import, _)| (f.path, *import)));
+        }
+    }
+    Some(closure)
+}
+
+/// Whether the file `from` may mean the file `shown` by `import`. Import paths
+/// start at a root protoc is told; it is taken to be a directory around both
+/// files, below which both are in the same top directory. So `v2/b.proto`
+/// can't mean `v1/a.proto` by `a.proto`.
+fn imported(from: &str, import: &str, shown: &str) -> bool {
+    fn top(path: &str) -> Option<&str> {
+        path.split_once('/').map(|(dir, _)| dir)
+    }
+    shown
+        .strip_suffix(import)
+        .filter(|root| root.is_empty() || root.ends_with('/'))
+        .and_then(|root| from.strip_prefix(root))
+        .is_some_and(|rest| top(rest) == top(import))
+}
+
+/// The full names the type `ty` of a field in the message `scope`, or of an
+/// `rpc` in the service `scope`, can stand for, innermost first.
+fn candidates(package: &str, scope: &str, ty: &str) -> Vec<String> {
+    if let Some(full) = ty.strip_prefix('.') {
+        return vec![full.to_owned()];
+    }
+    let join = |outer: &str, name: &str| match outer {
+        "" => name.to_owned(),
+        _ => format!("{outer}.{name}"),
+    };
+    let mut around = join(package, scope);
+    let mut names = vec![join(&around, ty)];
+    while !around.is_empty() {
+        around.truncate(around.rfind('.').unwrap_or(0));
+        names.push(join(&around, ty));
+    }
+    names
+}
+
+/// `C` of `a.B.C`.
+fn last_part(name: &str) -> &str {
+    name.rsplit('.').next().unwrap_or(name)
+}
+
+/// What one version of a `.proto` file declares and imports.
+#[derive(Debug, Default)]
+struct ProtoFile<'a> {
+    /// Empty without a `package`.
+    package: &'a str,
+    /// The import paths, and whether each is `import public`.
+    imports: Vec<(&'a str, bool)>,
+    /// The messages and enums by their path in the file (`M.Nested`).
+    scopes: BTreeMap<String, Scope<'a>>,
+    services: BTreeMap<&'a str, Service<'a>>,
+    /// Whether the numbers are certain but some type name or import is not.
+    unclear: bool,
+}
+
+impl<'a> ProtoFile<'a> {
+    /// `full` without the package, when it is in that.
+    fn local<'n>(&self, full: &'n str) -> Option<&'n str> {
+        if self.package.is_empty() {
+            return Some(full);
+        }
+        full.strip_prefix(self.package)?.strip_prefix('.')
+    }
+
+    /// The message or enum with the full name `full`.
+    fn declared(&self, full: &str) -> Option<&Scope<'a>> {
+        self.scopes.get(self.local(full)?)
+    }
+
+    /// Whether `scope` has the same field, or `rpc`, of the same type.
+    fn uses(&self, scope: &str, u: &TypeUse) -> bool {
+        let types = if u.is_rpc {
+            self.services.get(scope).map(|s| &s.types)
+        } else {
+            self.scopes.get(scope).map(|s| &s.types)
+        };
+        types.is_some_and(|types| types.iter().any(|t| t.field == u.field && t.ty == u.ty))
+    }
+}
+
+/// A field of a message or enum type, or an `rpc` with a message type.
+#[derive(Debug)]
+struct TypeUse<'a> {
+    /// The name of the field or `rpc`.
+    field: &'a str,
+    /// The type as written; the value type of a map.
+    ty: &'a str,
+    /// Where the type starts in the file.
+    offset: usize,
+    is_rpc: bool,
+}
+
+/// The `rpc`s of one service.
+#[derive(Debug, Default)]
+struct Service<'a> {
+    /// The request and response types, in file order; one for an `rpc` that
+    /// has the same type twice.
+    types: Vec<TypeUse<'a>>,
+    methods: Vec<&'a str>,
+    /// Whether the file defines it twice, or its body can't be read.
+    unclear: bool,
+}
+
+const SCALARS: [&str; 15] = [
+    "double", "float", "int32", "int64", "uint32", "uint64", "sint32", "sint64", "fixed32",
+    "fixed64", "sfixed32", "sfixed64", "bool", "string", "bytes",
+];
+
 /// The numbers of one message (with its oneofs) or enum.
 #[derive(Debug, Default)]
 struct Scope<'a> {
     /// The fields or enum values, in file order.
     fields: Vec<(&'a str, i64)>,
+    /// The fields of a message or enum type, in file order.
+    types: Vec<TypeUse<'a>>,
     /// The `reserved` ranges, ends included; sorted and disjoint after [`scan`].
     reserved: Vec<(i64, i64)>,
     is_enum: bool,
@@ -216,15 +661,18 @@ impl<'a> Scope<'a> {
 enum Token<'a> {
     /// An identifier, a keyword or a number.
     Word(&'a str),
-    Str,
+    /// A string, as written between the quotes.
+    Str(&'a str),
     Punct(u8),
 }
 
-/// The tokens of `text`, without comments.
-fn tokens(text: &str) -> Option<Vec<Token<'_>>> {
+/// The tokens of `text`, without comments, and where each starts.
+fn tokens(text: &str) -> Option<(Vec<Token<'_>>, Vec<usize>)> {
     let b = text.as_bytes();
     let mut out = Vec::new();
-    let mut i = 0;
+    let mut offsets = Vec::new();
+    // A byte order mark is no token.
+    let mut i = text.len() - text.strip_prefix('\u{feff}').unwrap_or(text).len();
     while let Some(&c) = b.get(i) {
         let start = i;
         i += 1;
@@ -254,7 +702,7 @@ fn tokens(text: &str) -> Option<Vec<Token<'_>>> {
                         _ => {}
                     }
                 }
-                out.push(Token::Str);
+                out.push(Token::Str(text.get(start + 1..i - 1)?));
             }
             b'{' | b'}' | b'[' | b']' | b'(' | b')' | b'<' | b'>' | b';' | b'=' | b',' | b'.'
             | b':' | b'-' | b'+' | b'/' => out.push(Token::Punct(c)),
@@ -266,8 +714,11 @@ fn tokens(text: &str) -> Option<Vec<Token<'_>>> {
             }
             _ => return None,
         }
+        if out.len() > offsets.len() {
+            offsets.push(start);
+        }
     }
-    Some(out)
+    Some((out, offsets))
 }
 
 fn is_word(c: u8) -> bool {
@@ -285,18 +736,26 @@ enum Block {
 /// The messages and enums of `text` by their path (`M.Nested`); `None` when it
 /// can't be read with certainty.
 fn scan(text: &str) -> Option<BTreeMap<String, Scope<'_>>> {
+    parse(text).map(|file| file.scopes)
+}
+
+/// [`scan`], with the package and the imports.
+fn parse(text: &str) -> Option<ProtoFile<'_>> {
     if text
         .lines()
         .any(|l| l.starts_with("<<<<<<<") || l.starts_with(">>>>>>>"))
     {
         return None;
     }
+    let (tokens, offsets) = tokens(text)?;
     let mut p = Scanner {
-        tokens: tokens(text.strip_prefix('\u{feff}').unwrap_or(text))?,
+        text,
+        tokens,
+        offsets,
         at: 0,
         open: Vec::new(),
         path_bytes: 0,
-        scopes: BTreeMap::new(),
+        file: ProtoFile::default(),
     };
     while p.peek().is_some() {
         p.statement()?;
@@ -304,18 +763,21 @@ fn scan(text: &str) -> Option<BTreeMap<String, Scope<'_>>> {
     if !p.open.is_empty() {
         return None;
     }
-    p.scopes.values_mut().for_each(Scope::sort_reserved);
-    Some(p.scopes)
+    p.file.scopes.values_mut().for_each(Scope::sort_reserved);
+    Some(p.file)
 }
 
 struct Scanner<'a> {
+    text: &'a str,
     tokens: Vec<Token<'a>>,
+    /// Where each token starts in `text`.
+    offsets: Vec<usize>,
     at: usize,
     /// The blocks around the cursor, each with the path of its scope.
     open: Vec<(Block, String)>,
     /// The length of all paths built so far.
     path_bytes: usize,
-    scopes: BTreeMap<String, Scope<'a>>,
+    file: ProtoFile<'a>,
 }
 
 impl<'a> Scanner<'a> {
@@ -365,7 +827,7 @@ impl<'a> Scanner<'a> {
 
     /// The scope the cursor is in.
     fn scope(&mut self) -> Option<&mut Scope<'a>> {
-        self.scopes.get_mut(&self.open.last()?.1)
+        self.file.scopes.get_mut(&self.open.last()?.1)
     }
 
     /// Read one statement, or the start or end of a block.
@@ -383,16 +845,26 @@ impl<'a> Scanner<'a> {
         };
         let block = self.open.last().map(|(block, _)| *block);
         match (block, word) {
-            (None, "syntax" | "edition" | "import" | "package" | "option")
+            (None, "import") => self.import(),
+            (None, "package") => self.package(),
+            (None, "syntax" | "edition" | "option")
             | (Some(Block::Message), "option" | "extensions")
             | (Some(Block::Oneof), "option") => self.skip_statement(),
             (None | Some(Block::Message), "message") => self.definition(Block::Message),
             (None | Some(Block::Message), "enum") => self.definition(Block::Enum),
-            (None, "service") | (None | Some(Block::Message), "extend") => {
+            (None, "service") => self.service(),
+            (None | Some(Block::Message), "extend") => {
                 self.at += 1;
                 self.type_name()?;
                 self.expect(b'{')?;
-                self.skip_to(b'}')
+                let body = self.at;
+                self.skip_to(b'}')?;
+                let body = self.tokens.get(body..self.at)?;
+                if body.contains(&Token::Word("group")) {
+                    // A group declares a message around the `extend`.
+                    self.file.unclear = true;
+                }
+                Some(())
             }
             (None, _) => None,
             (Some(Block::Message), "oneof") => {
@@ -423,6 +895,122 @@ impl<'a> Scanner<'a> {
         }
     }
 
+    /// `import "a.proto";`, maybe `public` or `weak`.
+    fn import(&mut self) -> Option<()> {
+        let after = |n: usize| self.tokens.get(self.at + n).copied();
+        let public = after(1) == Some(Token::Word("public"));
+        let word = public || after(1) == Some(Token::Word("weak"));
+        match (after(1 + usize::from(word)), after(2 + usize::from(word))) {
+            (Some(Token::Str(path)), Some(Token::Punct(b';'))) if !path.contains('\\') => {
+                self.file.imports.push((path, public));
+            }
+            _ => self.file.unclear = true,
+        }
+        self.skip_statement()
+    }
+
+    /// `package a.b;`
+    fn package(&mut self) -> Option<()> {
+        let start = self.at;
+        self.at += 1;
+        let name = self
+            .type_name()
+            .filter(|n| !n.starts_with('.') && self.peek() == Some(Token::Punct(b';')));
+        match name {
+            Some(name) if self.file.package.is_empty() => self.file.package = name,
+            _ => self.file.unclear = true,
+        }
+        self.at = start;
+        self.skip_statement()
+    }
+
+    /// `service Name { ... }`. One whose body can't be read is `unclear`, and
+    /// the rest of the file is still read.
+    fn service(&mut self) -> Option<()> {
+        self.at += 1;
+        let name = self.type_name()?;
+        self.expect(b'{')?;
+        let body = self.at;
+        self.skip_to(b'}')?;
+        let end = self.at;
+        let file_unclear = std::mem::replace(&mut self.file.unclear, false);
+        self.at = body;
+        let read = self.service_body();
+        let certain = self.at == end && !self.file.unclear;
+        self.file.unclear = file_unclear;
+        self.at = end;
+        let service = read.filter(|_| certain).unwrap_or_else(|| Service {
+            unclear: true,
+            ..Service::default()
+        });
+        match self.file.services.entry(name) {
+            Entry::Occupied(mut first) => first.get_mut().unclear = true,
+            Entry::Vacant(free) => {
+                free.insert(service);
+            }
+        }
+        Some(())
+    }
+
+    /// The statements of a service and its `}`.
+    fn service_body(&mut self) -> Option<Service<'a>> {
+        let mut service = Service::default();
+        loop {
+            match self.peek()? {
+                Token::Punct(b'}') => {
+                    self.at += 1;
+                    return Some(service);
+                }
+                Token::Punct(b';') => self.at += 1,
+                Token::Word("option") => self.skip_statement()?,
+                Token::Word("rpc") => self.rpc(&mut service)?,
+                _ => return None,
+            }
+        }
+    }
+
+    /// `rpc Name(stream Type) returns (Type);`, each `stream` optional, with a
+    /// block of options in place of the `;` or not.
+    fn rpc(&mut self, service: &mut Service<'a>) -> Option<()> {
+        self.at += 1;
+        let name = self.name()?;
+        service.methods.push(name);
+        let request = self.rpc_type()?;
+        if self.next()? != Token::Word("returns") {
+            return None;
+        }
+        let response = self.rpc_type()?;
+        let same = request.0 == response.0;
+        let types = std::iter::once(request).chain((!same).then_some(response));
+        service.types.extend(
+            types
+                .filter(|(ty, _)| !SCALARS.contains(ty))
+                .map(|(ty, offset)| TypeUse {
+                    field: name,
+                    ty,
+                    offset,
+                    is_rpc: true,
+                }),
+        );
+        if self.eat(b'{') {
+            return self.skip_to(b'}');
+        }
+        self.expect(b';')
+    }
+
+    /// `(Type)` or `(stream Type)`, and where the type starts.
+    fn rpc_type(&mut self) -> Option<(&'a str, usize)> {
+        self.expect(b'(')?;
+        // protoc takes a leading `stream` for the keyword, even in `stream.A`.
+        if self.peek() == Some(Token::Word("stream")) {
+            self.at += 1;
+        }
+        let offset = *self.offsets.get(self.at)?;
+        let ty = self.type_name()?;
+        self.expect(b')')?;
+        Some((ty, offset))
+    }
+
     /// `message Name {` or `enum Name {`.
     fn definition(&mut self, block: Block) -> Option<()> {
         self.at += 1;
@@ -447,14 +1035,14 @@ impl<'a> Scanner<'a> {
             Some(outer) => format!("{outer}.{name}"),
             None => name.to_owned(),
         };
-        match self.scopes.get_mut(&path) {
+        match self.file.scopes.get_mut(&path) {
             Some(scope) => scope.ambiguous = true,
             None => {
                 let scope = Scope {
                     is_enum: block == Block::Enum,
                     ..Scope::default()
                 };
-                self.scopes.insert(path.clone(), scope);
+                self.file.scopes.insert(path.clone(), scope);
             }
         }
         self.open.push((block, path));
@@ -467,22 +1055,34 @@ impl<'a> Scanner<'a> {
             self.at += 1;
         }
         let is_group = self.peek() == Some(Token::Word("group"));
+        let (ty, offset);
         if self.peek() == Some(Token::Word("map"))
             && self.tokens.get(self.at + 1) == Some(&Token::Punct(b'<'))
         {
             self.at += 2;
             self.type_name()?;
             self.expect(b',')?;
-            self.type_name()?;
+            offset = *self.offsets.get(self.at)?;
+            ty = self.type_name()?;
             self.expect(b'>')?;
         } else {
-            self.type_name()?;
+            offset = *self.offsets.get(self.at)?;
+            ty = self.type_name()?;
         }
         let name = self.name()?;
         self.expect(b'=')?;
         let n = self.int(false)?;
         self.field_options()?;
-        self.scope()?.fields.push((name, n));
+        let scope = self.scope()?;
+        scope.fields.push((name, n));
+        if !is_group && !SCALARS.contains(&ty) {
+            scope.types.push(TypeUse {
+                field: name,
+                ty,
+                offset,
+                is_rpc: false,
+            });
+        }
         if is_group && self.eat(b'{') {
             return self.enter(Block::Message, name);
         }
@@ -490,13 +1090,24 @@ impl<'a> Scanner<'a> {
     }
 
     /// `a`, `a.b` or `.a.b`.
-    fn type_name(&mut self) -> Option<()> {
-        self.eat(b'.');
-        self.name()?;
+    fn type_name(&mut self) -> Option<&'a str> {
+        let start = *self.offsets.get(self.at)?;
+        let mut dots = usize::from(self.eat(b'.'));
+        let mut last = self.name()?;
         while self.eat(b'.') {
-            self.name()?;
+            dots += 1;
+            last = self.name()?;
         }
-        Some(())
+        let end = self.offsets.get(self.at.checked_sub(1)?)? + last.len();
+        let name = self.text.get(start..end)?;
+        // Whitespace or a comment inside, or too much to look up.
+        if dots > MAX_DEPTH
+            || name.len() > MAX_PATH_BYTES
+            || !name.bytes().all(|c| is_word(c) || c == b'.')
+        {
+            self.file.unclear = true;
+        }
+        Some(name)
     }
 
     fn field_options(&mut self) -> Option<()> {
@@ -511,7 +1122,7 @@ impl<'a> Scanner<'a> {
         self.at += 1;
         let signed = block == Block::Enum;
         match self.peek()? {
-            Token::Str => return self.skip_statement(),
+            Token::Str(_) => return self.skip_statement(),
             Token::Word(w) if !w.starts_with(|c: char| c.is_ascii_digit()) => {
                 return self.skip_statement();
             }
@@ -660,6 +1271,161 @@ mod tests {
         ];
         for text in cases {
             assert_eq!(read(text), None, "{text:?}");
+        }
+    }
+
+    /// `package | import ... | scope.field:type@offset ...`, and `?` when
+    /// unclear.
+    fn names(text: &str) -> String {
+        let file = parse(text).expect(text);
+        let mut line = format!("{} |", file.package);
+        for (path, public) in &file.imports {
+            line.push_str(&format!(" {path}{}", if *public { "!" } else { "" }));
+        }
+        line.push_str(" |");
+        for (scope, s) in &file.scopes {
+            for u in &s.types {
+                assert!(text[u.offset..].starts_with(u.ty), "{text:?}");
+                line.push_str(&format!(" {scope}.{}:{}", u.field, u.ty));
+            }
+        }
+        line.push_str(if file.unclear { " ?" } else { "" });
+        line
+    }
+
+    #[test]
+    fn packages_imports_and_types() {
+        let long = "a".repeat(MAX_PATH_BYTES + 1);
+        let deep = "a.".repeat(MAX_DEPTH + 1) + "b";
+        let cases: &[(&str, &str)] = &[
+            ("", " | |"),
+            (
+                "\u{feff}package a.b; import 'x'; import public \"y/z\"; import weak \"w\";",
+                "a.b | x y/z! w |",
+            ),
+            (
+                "message M { int32 a = 1; A b = 2; repeated .p.B c = 3; map<string, C.D> d = 4; \
+                 map<int32, bytes> e = 5; oneof o { E f = 6; } optional group G = 7 { F g = 1; } }",
+                " | | M.b:A M.c:.p.B M.d:C.D M.f:E M.G.g:F",
+            ),
+            ("import \"a\" \"b\";", " | | ?"),
+            ("import option \"a\";", " | | ?"),
+            ("import \"a\\x2e\";", " | | ?"),
+            ("package a; package b;", "a | | ?"),
+            ("package .a;", " | | ?"),
+            ("package a . b;", "a . b | | ?"),
+            (&format!("package {long};"), &format!("{long} | | ?")),
+            (&format!("package {deep};"), &format!("{deep} | | ?")),
+            (
+                "message M { a /* x */ .B b = 1; }",
+                " | | M.b:a /* x */ .B ?",
+            ),
+            ("extend A { optional group G = 1 { } }", " | | ?"),
+            ("extend A { optional B b = 1; }", " | |"),
+        ];
+        for (text, want) in cases {
+            assert_eq!(names(text), *want, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn services_and_their_types() {
+        /// `rpc:type@offset ...` of the service `S`, whose body is `body`.
+        fn service(body: &str) -> Option<String> {
+            let text = format!("service S {{{body}}}\nmessage M {{ int32 x = 1; }}\n");
+            let file = parse(&text).expect("the rest of the file is read");
+            assert!(!file.unclear, "{body}");
+            assert!(file.scopes["M"].has("x", 1), "{body}");
+            let s = &file.services["S"];
+            let show = |u: &TypeUse| {
+                assert!(u.is_rpc && text[u.offset..].starts_with(u.ty), "{body}");
+                format!("{}:{}@{}", u.field, u.ty, u.offset - "service S {".len())
+            };
+            let types: Vec<String> = s.types.iter().map(show).collect();
+            (!s.unclear).then(|| types.join(" "))
+        }
+        let cases: &[(&str, Option<&str>)] = &[
+            ("", Some("")),
+            (";;", Some("")),
+            ("rpc L(A) returns (B);", Some("L:A@6 L:B@18")),
+            ("rpc L ( A ) returns(B){}", Some("L:A@8 L:B@20")),
+            ("rpc L(A) returns (A);", Some("L:A@6")),
+            ("rpc L(stream A) returns (stream A);", Some("L:A@13")),
+            (
+                "rpc L(stream a.B) returns (.a.B);",
+                Some("L:a.B@13 L:.a.B@27"),
+            ),
+            ("rpc L(stream.p.A) returns (B);", Some("L:.p.A@12 L:B@27")),
+            ("rpc L(streamA) returns (B);", Some("L:streamA@6 L:B@24")),
+            ("rpc L(string) returns (B);", Some("L:B@23")),
+            (
+                "option (o) = { a: 1 }; rpc L(A) returns (A) { option (h) = { get: \"/}\" }; };",
+                Some("L:A@29"),
+            ),
+            (
+                "rpc L(A) returns (A); rpc M(A) returns (A);",
+                Some("L:A@6 M:A@28"),
+            ),
+            ("rpc L(A) returns (B)", None),
+            ("rpc L(A);", None),
+            ("rpc L(A) return (B);", None),
+            ("rpc L() returns (B);", None),
+            ("rpc L(stream) returns (B);", None),
+            ("rpc L(A B) returns (B);", None),
+            ("rpc L(a . B) returns (B);", None),
+            ("rpc (A) returns (B);", None),
+            ("rpc 1(A) returns (B);", None),
+            ("stream L(A, B);", None),
+            ("rpc L(A) returns (B); message N {}", None),
+            ("option", None),
+        ];
+        for (body, want) in cases {
+            assert_eq!(service(body).as_deref(), *want, "{body}");
+        }
+        // Defined twice; what made the file unclear before stays.
+        let rpc = "service S { rpc L(A) returns (B); }\n";
+        let twice = rpc.repeat(2);
+        let twice = parse(&twice).expect("read");
+        assert!(twice.services["S"].unclear && !twice.unclear);
+        let import = format!("import \"a\" \"b\";\n{rpc}");
+        let import = parse(&import).expect("read");
+        assert!(import.unclear && !import.services["S"].unclear);
+    }
+
+    #[test]
+    fn names_a_type_can_stand_for() {
+        let cases: &[(&str, &str, &str, &[&str])] = &[
+            ("", "B", "A", &["B.A", "A"]),
+            ("p.q", "B", "A", &["p.q.B.A", "p.q.A", "p.A", "A"]),
+            ("p", "B.C", "A.N", &["p.B.C.A.N", "p.B.A.N", "p.A.N", "A.N"]),
+            ("p", "B", ".q.A", &["q.A"]),
+        ];
+        for (package, scope, ty, want) in cases {
+            assert_eq!(candidates(package, scope, ty), *want);
+        }
+    }
+
+    #[test]
+    fn files_an_import_can_mean() {
+        let cases = [
+            ("b.proto", "a.proto", "a.proto", true),
+            ("x/b.proto", "a.proto", "x/a.proto", true),
+            ("x/b.proto", "x/a.proto", "x/a.proto", true),
+            ("r/x/b.proto", "x/a.proto", "r/x/a.proto", true),
+            ("r/x/y/b.proto", "x/a.proto", "r/x/a.proto", true),
+            ("v2/b.proto", "a.proto", "v1/a.proto", false),
+            ("v2/b.proto", "a.proto", "a.proto", false),
+            ("b.proto", "a.proto", "ba.proto", false),
+            ("b.proto", "a.proto", "x/a.proto", false),
+            ("r/y/b.proto", "x/a.proto", "r/x/a.proto", false),
+            ("b.proto", "", "a.proto", false),
+        ];
+        for (from, import, shown, want) in cases {
+            assert_eq!(
+                imported(from, import, shown),
+                want,
+                "{from} {import} {shown}"
+            );
         }
     }
 

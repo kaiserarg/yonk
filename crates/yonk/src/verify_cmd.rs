@@ -71,7 +71,7 @@ pub struct VerifyArgs {
     /// Replay the last N first-parent commits of HEAD instead: for each, how
     /// many tests verify would have selected with its first parent as the
     /// base, then the median and mean share and the top reasons for full
-    /// runs. Runs no test and sends nothing anywhere. Prints Markdown, or one
+    /// runs. Runs no test (see --run-skipped) and sends nothing anywhere. Prints Markdown, or one
     /// object with --json. Commits are checked out in a temporary worktree;
     /// yours is not touched.
     #[arg(
@@ -86,6 +86,13 @@ pub struct VerifyArgs {
     /// a duration is counted as unknown, not as zero.
     #[arg(long, value_name = "FILE", requires = "history")]
     pub junit: Vec<PathBuf>,
+    /// With --history: also run the tests each commit would have skipped, and
+    /// report any that fails there but not on the parent commit. Slow: every
+    /// commit starts from a clean checkout, without installed dependencies.
+    /// Exits 1 if a failure was missed, or a commit or test could not run (the
+    /// root commit skips nothing).
+    #[arg(long, requires = "history")]
+    pub run_skipped: bool,
     /// For CI: run every test, and report what the selection would have
     /// skipped and any failure it would have missed. Selected and
     /// other tests run apart where possible, and the whole suite runs too if
@@ -172,7 +179,12 @@ pub(crate) struct Plan {
 
 pub fn run(args: VerifyArgs) -> Result<ExitCode> {
     if let Some(n) = args.history {
-        return history::run(n, &args.junit, args.json);
+        // `--dry-run` sets `list` after parsing: it must not run anything.
+        let run_skipped = args.run_skipped && !args.list;
+        if args.run_skipped && args.list {
+            eprintln!("yonk verify: --run-skipped would also run the tests each commit skips");
+        }
+        return history::run(n, &args.junit, args.json, run_skipped);
     }
     if args.learn {
         // `--dry-run` sets `list` after parsing: it must not run anything.

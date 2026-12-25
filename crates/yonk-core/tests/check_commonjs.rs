@@ -1,7 +1,10 @@
 //! A `require` one side adds of a name the other side dropped from
 //! `module.exports`: git merges it clean and the name is `undefined` at run
 //! time (bead yonk-k7p9r).
-use yonk_core::checks::{check_merge, FileVersions, Finding, FindingKind, MergeSide};
+use std::cell::Cell;
+use yonk_core::checks::{
+    check_merge, check_merge_in, FileVersions, Finding, FindingKind, MergeSide, RepoFiles,
+};
 
 /// A file as `[path, base, dropping, using, merged]`.
 type File<'a> = [&'a str; 5];
@@ -25,9 +28,8 @@ const fn same<'a>(path: &'a str, text: &'a str) -> File<'a> {
     [path, text, text, text, text]
 }
 
-/// Every finding of the merge, `dropping` being the side given.
-fn check(files: &[File], dropping: MergeSide) -> Vec<Finding> {
-    let versions: Vec<FileVersions> = files
+fn versions<'a>(files: &[File<'a>], dropping: MergeSide) -> Vec<FileVersions<'a>> {
+    files
         .iter()
         .map(|&[path, base, dropping_text, using, merged]| {
             let (ours, theirs) = match dropping {
@@ -42,8 +44,39 @@ fn check(files: &[File], dropping: MergeSide) -> Vec<Finding> {
                 merged,
             }
         })
-        .collect();
-    check_merge(&versions)
+        .collect()
+}
+
+/// Every finding of the merge, `dropping` being the side given.
+fn check(files: &[File], dropping: MergeSide) -> Vec<Finding> {
+    check_merge(&versions(files, dropping))
+}
+
+/// The merge's tree beyond its own files, counting the reads.
+struct Repo<'a> {
+    files: &'a [(&'a str, &'a str)],
+    reads: Cell<usize>,
+}
+
+impl RepoFiles for Repo<'_> {
+    fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+        self.reads.set(self.reads.get() + 1);
+        let text = |p: &String| self.files.iter().find(|(path, _)| path == p);
+        paths
+            .iter()
+            .map(|p| text(p).map(|(_, text)| text.to_string()))
+            .collect()
+    }
+}
+
+/// Every finding with the unchanged files `repo`, and how often they were read.
+fn check_in(files: &[File], repo: &[(&str, &str)], dropping: MergeSide) -> (Vec<Finding>, usize) {
+    let repo = Repo {
+        files: repo,
+        reads: Cell::new(0),
+    };
+    let found = check_merge_in(&versions(files, dropping), &repo);
+    (found, repo.reads.get())
 }
 
 const SIDES: [(MergeSide, &str, &str); 2] = [
@@ -328,5 +361,137 @@ fn a_deleted_function_is_reported_once() {
         let found = check(&files, side);
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].message.contains("renamed or deleted"), "{found:?}");
+    }
+}
+
+/// The bead's module: `h` is dropped and its definition deleted.
+const INDEX: &str = "function h() { return 1; }\nfunction k() { return 2; }\nmodule.exports = { h, k };\n";
+const INDEX_LEFT: &str = "function k() { return 2; }\nmodule.exports = { k };\n";
+const FILE_A: &str = "exports.h = () => 1;\n";
+const USE_A: &str = "const { h } = require(\"./a\");\nexports.u = h();\n";
+
+/// The merge that deletes `h` from `a/index.js` and gives `u.js` the text `user`.
+fn deleted(user: &str) -> [File<'_>; 2] {
+    [
+        removed("a/index.js", INDEX, INDEX_LEFT),
+        added("u.js", "exports.u = 0;\n", user),
+    ]
+}
+
+/// The merge that only drops `h` from the exports, which this module reports.
+fn dropped<'a>(home: &'a str, user: &'a str) -> [File<'a>; 2] {
+    [
+        removed(home, HOME, HOME_LEFT),
+        added("u.js", "exports.u = 0;\n", user),
+    ]
+}
+
+/// `./a` is `a.js` before `a/index.js` (bead yonk-1lp83.65).
+#[test]
+fn an_unchanged_file_wins_over_a_deleted_name() {
+    for user in [
+        USE_A,
+        "const { h: x } = require(\"./a\");\nexports.u = x();\n",
+        "const { k: h } = require(\"./a\");\nconst { h: x } = require(\"./a\");\nexports.u = h(x());\n",
+        "const h = require(\"./a\").h;\nexports.u = h();\n",
+        "exports.u = require(\"./a\").h();\n",
+    ] {
+        let files = deleted(user);
+        for (side, _, _) in SIDES {
+            let got = check_in(&files, &[("a.js", FILE_A)], side);
+            assert_eq!(got, (vec![], 1), "{user}, {side:?}");
+            let (found, reads) = check_in(&files, &[], side);
+            assert_eq!((found.len(), reads), (1, 1), "{user}, {side:?}: {found:?}");
+            assert_eq!(check(&files, side), found, "{user}, {side:?}");
+        }
+    }
+}
+
+/// A finding that the definition is gone stays on any doubt.
+#[test]
+fn a_deleted_name_that_may_be_used_stays_reported() {
+    let with = |more: &str| format!("{USE_A}{more}");
+    let forward = "module.exports = require(\"./a/index\"); // h\n";
+    let joined = "module.exports = require(__dirname + \"/a/index\"); // h\n";
+    let other_main = "{ \"main\": \"lib.js\" }";
+    for (name, user, unchanged, reads) in [
+        ("forwards", with(""), ("a.js", forward), 1),
+        ("forwards by directory", with(""), ("a.js", joined), 1),
+        ("lacks the name", with(""), ("a.js", "exports.k = 1;\n"), 1),
+        ("only another main", with(""), ("a/package.json", other_main), 1),
+        ("only another ending", with(""), ("a.ts", FILE_A), 1),
+        ("member of the index", with("exports.v = require(\"./a/index\").h;\n"), ("a.js", FILE_A), 0),
+        ("pattern of the index",
+            with("function v() {\n  const { h } = require(\"./a/index\");\n  h();\n}\n"),
+            ("a.js", FILE_A), 0),
+        ("import of the index", format!("import {{ h as g }} from \"./a/index\";\n{USE_A}g();\n"),
+            ("a.js", FILE_A), 0),
+        ("member of something", with("exports.v = exports.x.h;\n"), ("a.js", FILE_A), 0),
+        ("bound in a function only",
+            "function v() {\n  const { h } = require(\"./a\");\n  h();\n}\nh();\n".to_string(),
+            ("a.js", FILE_A), 0),
+    ] {
+        for (side, _, _) in SIDES {
+            let (found, read) = check_in(&deleted(&user), &[unchanged], side);
+            assert_eq!((found.len(), read), (1, reads), "{name}, {side:?}: {found:?}");
+            assert!(found[0].message.contains("renamed or deleted"), "{name}: {found:?}");
+        }
+    }
+}
+
+#[test]
+fn an_unchanged_file_wins_over_a_dropped_name() {
+    let index = "a/index.js";
+    for (name, home, source, unchanged, want) in [
+        ("nothing else", index, "./a", ("b.js", FILE_A), 1),
+        ("ts", index, "./a", ("a.ts", FILE_A), 0),
+        ("tsx", index, "./a", ("a.tsx", FILE_A), 0),
+        ("d.ts", index, "./a", ("a.d.ts", FILE_A), 0),
+        ("js", index, "./a", ("a.js", FILE_A), 0),
+        ("jsx", index, "./a", ("a.jsx", FILE_A), 0),
+        ("mjs", index, "./a", ("a.mjs", FILE_A), 0),
+        ("cjs", index, "./a", ("a.cjs", FILE_A), 0),
+        ("json", index, "./a", ("a.json", "{}"), 0),
+        ("another main", index, "./a", ("a/package.json", "{ \"main\": \"lib.js\" }"), 0),
+        ("another main, slash", index, "./a/", ("a/package.json", "{ \"main\": \"lib.js\" }"), 0),
+        ("the file itself", index, "./a/index", ("a/package.json", "{ \"main\": \"lib.js\" }"), 1),
+        ("invalid package.json", index, "./a", ("a/package.json", "{"), 0),
+        ("own main", index, "./a", ("a/package.json", "{ \"main\": \"./index.js\" }"), 1),
+        ("no main", index, "./a", ("a/package.json", "{ \"name\": \"a\" }"), 1),
+        ("main of the root", "index.js", ".", ("package.json", "{ \"main\": \"lib.js\" }"), 0),
+        ("the root", "index.js", ".", ("package.json", "{ \"main\": \"index.js\" }"), 1),
+        ("a space", "a b/index.js", "./a b", ("b.js", FILE_A), 0),
+    ] {
+        let user = USE_A.replace("./a", source);
+        for (side, _, _) in SIDES {
+            let (found, _) = check_in(&dropped(home, &user), &[unchanged], side);
+            assert_eq!(found.len(), want, "{name}, {side:?}: {found:?}");
+            assert_eq!(check(&dropped(home, &user), side).len(), 1, "{name}, {side:?}");
+        }
+    }
+}
+
+#[test]
+fn a_shadowed_require_does_not_hide_a_broken_one() {
+    let user = "const { h } = require(\"./a\");\nconst { h: g } = require(\"./a/index\");\nexports.u = h(g());\n";
+    for (side, _, _) in SIDES {
+        let (found, reads) = check_in(&dropped("a/index.js", user), &[("a.js", FILE_A)], side);
+        assert_eq!((found.len(), reads), (1, 1), "{side:?}: {found:?}");
+        assert!(found[0].message.ends_with("require(\"./a/index\")`"), "{found:?}");
+    }
+}
+
+#[test]
+fn the_repository_is_read_only_for_a_finding_on_an_index() {
+    let nested = USE_A.replace("./a", "./a/index");
+    for (name, files, want) in [
+        ("no index file", dropped("a.js", USE_A), 1),
+        ("the index by name", dropped("a/index.js", &nested), 1),
+        ("no use", dropped("a/index.js", "exports.u = 1;\n"), 0),
+    ] {
+        for (side, _, _) in SIDES {
+            let (found, reads) = check_in(&files, &[("a.js", FILE_A)], side);
+            assert_eq!((found.len(), reads), (want, 0), "{name}, {side:?}");
+        }
     }
 }

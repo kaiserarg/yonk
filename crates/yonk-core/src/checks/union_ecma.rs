@@ -12,67 +12,222 @@
 //! - the value of a variable annotated with exactly that alias,
 //! - the default value of such a parameter,
 //! - an argument of a call of a top-level function with such a parameter,
+//! - an argument of a call `k.run("slow")` of a method with such a parameter,
+//!   where `k` is a parameter annotated with exactly the class of the method,
+//! - checked by `satisfies` against exactly that alias,
 //! - returned by a function whose written return type is exactly that alias,
 //! - a key's value in an object literal in one of those places, where the type
 //!   is an interface whose property has exactly that alias as its type, or
 //! - compared (`===`, `!==`, `==`, `!=`) with a parameter annotated with exactly
 //!   that alias.
 //!
-//! A comparison counts only when nothing between the parameter and it mentions
-//! the parameter's name: any mention may shadow, reassign or narrow it. With
-//! `"fast"` alone left in `Mode`, the second `m` of
+//! A comparison or a method call counts only when nothing between the parameter
+//! and it mentions the parameter's name: any mention may shadow, reassign or
+//! narrow it. With `"fast"` alone left in `Mode`, the second `m` of
 //! `m === "fast" || m === "slow"` is a `never`, which compares with anything.
 //!
-//! Each name must be bound once in its file, at the top level or by a named
-//! import, through a relative path, of what exactly one other file of the merge
-//! exports where it declares it. Anything else is unknown, and unknown gives no
-//! finding: the merge driver rejects a clean merge that has one.
+//! The class must be a top-level one without type parameters or a base class,
+//! and the method a public one with one declaration and no type parameters.
 //!
-//! Not looked at: class fields, `new`, methods, functions held in a variable,
-//! `as` and `satisfies`, assignments, `switch` cases, the value of an arrow
-//! function without a block, what async and generator functions return, and
-//! comparisons of anything but a parameter.
+//! Each name must be bound once in its file, at the top level or by a named
+//! import, through a relative path, of what exactly one other file exports where
+//! it declares it. Anything else is unknown, and unknown gives no finding: the
+//! merge driver rejects a clean merge that has one.
+//!
+//! Not looked at: class fields, `new`, functions held in a variable, `as` (also
+//! in `"slow" as const satisfies Mode`), assignments, `switch` cases, the value
+//! of an arrow function without a block, what async and generator functions
+//! return, and comparisons of anything but a parameter. Of methods, not looked
+//! at are calls on anything but a parameter (`const k: K`, `this`, `new K()`),
+//! abstract, generic and derived classes, and static, private, protected,
+//! optional and overloaded methods.
+//!
+//! The function or class of a call may be in a file that neither side changed.
+//! With a repository to ask, that file is read once a union has lost a string
+//! and the other side has added a call with it whose target no file of the merge
+//! can be (bead yonk-1lp83.239). All such files are read at once. A second read
+//! asks whether another file could be meant by an import a finding rests on
+//! (`a.ts` for `./a` and `a/index.ts`). A path that could name two files stays
+//! unknown, as do a barrel, a package, a path alias, a file that can't be read or
+//! parsed, and an interface that only a further unchanged file declares.
 //!
 //! No syntax tree is read before the entities show that one side took a string
 //! out of a type alias and the other side changed a file that has the string.
 
 use super::keys_ecma::resolves_to;
+use super::moved_import_ecma::not_shadowed;
 use super::{
-    enum_member_name, node_field, plain_string, walk, FileAnalysis, Finding, FindingKind,
-    MergeSide, BASE, MERGED, OURS, THEIRS,
+    enum_member_name, node_field, parse_with_tree, plain_string, walk, FileAnalysis, Finding,
+    FindingKind, MergeSide, RepoFiles, BASE, MAX_FILE_BYTES, MERGED, OURS, THEIRS,
 };
 use crate::{EntityKind, Language};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::Path;
 use std::rc::Rc;
 use tree_sitter::{Node, Tree};
 
 /// The most characters of a use that a message quotes.
 const MAX_SHOWN: usize = 60;
 
-/// Run this check over the analyzed files (see [`super::run`]).
-pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Finding>) {
-    let files: Vec<&FileAnalysis> = files
-        .iter()
-        .filter(|f| matches!(f.lang, Language::TypeScript | Language::Tsx))
-        .collect();
-    let world = World {
-        files: &files,
+/// Run this check over the analyzed files (see [`super::run`]). `changed` has
+/// the path of every file of the merge, also of those not in `files`. Reads
+/// `repo` at most twice, and only for a new use of a string a union lost.
+pub(super) fn run(
+    files: &[FileAnalysis],
+    _opaque: &[&str],
+    repo: Option<&dyn RepoFiles>,
+    changed: &HashSet<&str>,
+    out: &mut Vec<Finding>,
+) {
+    let scripts: Vec<&FileAnalysis> = files.iter().filter(|f| is_typescript(f.lang)).collect();
+    let mut world = World {
+        files: scripts.iter().copied().map(File::Merge).collect(),
         modules: RefCell::default(),
+        followed: RefCell::default(),
+        changed: repo.map(|_| changed),
     };
-    for (home, f) in files.iter().enumerate() {
+    let mut candidates = Vec::new();
+    for (home, f) in scripts.iter().enumerate() {
         for side in [MergeSide::Ours, MergeSide::Theirs] {
             for (name, pieces) in changed_aliases(f, side.version()) {
-                let users = users(&files, &pieces, side);
+                let users = users(&scripts, &pieces, side);
                 if !users.is_empty() {
-                    let candidate = Candidate {
+                    candidates.push(Candidate {
                         home,
                         name,
                         side,
                         users,
-                    };
-                    world.report(&candidate, out);
+                    });
                 }
+            }
+        }
+    }
+    let mut pending = Vec::new();
+    for candidate in &candidates {
+        world.report(candidate, &mut pending, out);
+    }
+    let Some(repo) = repo.filter(|_| !pending.is_empty()) else {
+        return;
+    };
+    let wanted: BTreeSet<&String> = pending.iter().flat_map(|p| &p.targets).collect();
+    let wanted: Vec<String> = wanted.into_iter().cloned().collect();
+    let read = repo.read(&wanted);
+    if read.len() != wanted.len() {
+        return;
+    }
+    let texts: BTreeMap<String, Option<String>> = wanted.into_iter().zip(read).collect();
+    pending.retain(|p| only_target(p, &texts).is_some());
+    let known: BTreeMap<&str, &str> = pending
+        .iter()
+        .filter_map(|p| only_target(p, &texts))
+        .collect();
+    let known = known.into_iter().filter_map(|(p, s)| File::from_repo(p, s));
+    world.files.extend(known);
+    let found = pending
+        .iter()
+        .filter_map(|p| world.report_pending(p, &texts))
+        .collect();
+    out.extend(not_shadowed(files, Some(repo), found));
+}
+
+fn is_typescript(lang: Language) -> bool {
+    matches!(lang, Language::TypeScript | Language::Tsx)
+}
+
+/// The one file of `texts` that the import of `pending` can name, with its text.
+/// `None` if there is none or a second one.
+fn only_target<'t>(
+    pending: &Pending,
+    texts: &'t BTreeMap<String, Option<String>>,
+) -> Option<(&'t str, &'t str)> {
+    let mut standing = pending.targets.iter().filter_map(|path| {
+        let (path, text) = texts.get_key_value(path)?;
+        Some((path.as_str(), text.as_deref()?))
+    });
+    standing.next().filter(|_| standing.next().is_none())
+}
+
+/// The extensions a file may have that an import names without one.
+const EXTENSIONS: [&str; 9] = ["ts", "tsx", "d.ts", "mts", "cts", "js", "jsx", "mjs", "cjs"];
+
+/// Every path that the relative import `source` in the file at `importer` may
+/// name: a file, or the `index` of a directory. `None` for a package, a path
+/// alias and a path out of the repository.
+fn targets(importer: &str, source: &str) -> Option<Vec<String>> {
+    if !(matches!(source, "." | "..") || source.starts_with("./") || source.starts_with("../")) {
+        return None;
+    }
+    let mut parts: Vec<&str> = importer.split('/').collect();
+    parts.pop();
+    for part in source.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            _ => parts.push(part),
+        }
+    }
+    let path = parts.join("/");
+    parts.push("index");
+    let mut stems = vec![parts.join("/")];
+    if !matches!(source.rsplit('/').next(), Some("" | "." | "..")) {
+        // `./k.js` names `k.ts`.
+        let stem = path
+            .rsplit_once('.')
+            .filter(|(_, extension)| EXTENSIONS.contains(extension))
+            .map_or(path.as_str(), |(stem, _)| stem);
+        stems.push(stem.to_string());
+    }
+    let with_extensions = |stem: &String| EXTENSIONS.map(|e| format!("{stem}.{e}"));
+    Some(stems.iter().flat_map(with_extensions).collect())
+}
+
+/// A file this check looks at.
+enum File<'f, 'a> {
+    Merge(&'f FileAnalysis<'a>),
+    /// One the merge did not change, so the same in all four versions.
+    Repo {
+        path: &'f str,
+        lang: Language,
+        src: &'f str,
+    },
+}
+
+impl<'f> File<'f, '_> {
+    /// The unchanged file at `path`; `None` if it is too large or not
+    /// TypeScript.
+    fn from_repo(path: &'f str, src: &'f str) -> Option<Self> {
+        let lang = Language::from_path(Path::new(path)).filter(|l| is_typescript(*l))?;
+        (src.len() <= MAX_FILE_BYTES).then_some(File::Repo { path, lang, src })
+    }
+
+    fn path(&self) -> Option<&'f str> {
+        match self {
+            File::Merge(f) => f.path,
+            File::Repo { path, .. } => Some(path),
+        }
+    }
+
+    fn src(&self, v: usize) -> &'f str {
+        match self {
+            File::Merge(f) => f.src[v],
+            File::Repo { src, .. } => src,
+        }
+    }
+
+    /// What version `v` says. `None` with a syntax error.
+    fn module(&self, v: usize) -> Option<Module<'f>> {
+        let src = self.src(v);
+        match self {
+            // Also a version without the file.
+            _ if src.is_empty() => Some(Module::default()),
+            File::Merge(f) if f.tree_ok(v) => Some(Module::new(&*f.tree(v)?, src)),
+            File::Merge(_) => None,
+            File::Repo { lang, .. } => {
+                let tree = parse_with_tree(*lang, src).ok()?.tree;
+                (!tree.root_node().has_error()).then(|| Module::new(&tree, src))
             }
         }
     }
@@ -86,6 +241,17 @@ struct Candidate<'f> {
     side: MergeSide,
     /// The files the other side changed that may use such a string.
     users: Vec<usize>,
+}
+
+/// A new use of a string that a union lost, in a call whose target no file of
+/// the merge can be.
+struct Pending<'c, 'f> {
+    candidate: &'c Candidate<'f>,
+    /// The index of the file with the call, and that of the use in its sites.
+    file: usize,
+    site: usize,
+    /// The paths that the import of the target may name.
+    targets: Vec<String>,
 }
 
 /// The type aliases of `f` that version `x` changed, each with the quoted
@@ -167,6 +333,9 @@ enum Shape<'s> {
     Interface(HashMap<&'s str, Option<&'s str>>),
     /// A function: the type name of each parameter. `None`: another type.
     Function(Vec<Option<&'s str>>),
+    /// A class: what [`parameters`] says of each method. `None`: a member that
+    /// can't be called, or not surely with those types.
+    Class(HashMap<&'s str, Option<Vec<Option<&'s str>>>>),
 }
 
 struct Decl<'s> {
@@ -182,6 +351,15 @@ enum Place<'s> {
     Type(&'s str),
     /// The argument at `index` of a call of `function`.
     Argument { function: &'s str, index: usize },
+    /// The argument at `index` of a call of `method` on a parameter annotated
+    /// with the type name `class`.
+    Method {
+        class: &'s str,
+        method: &'s str,
+        index: usize,
+    },
+    /// Checked by `satisfies` against this type name.
+    Satisfies(&'s str),
     /// Returned by a function with this return type.
     Returned(&'s str),
     /// Compared with a parameter annotated with this type name.
@@ -200,7 +378,7 @@ struct Site<'s> {
     /// How a message quotes it.
     shown: String,
     /// This use is no error, or may be none: a comment turns off type errors
-    /// here, or the compared parameter may be narrowed. Kept all the same, as
+    /// here, or the parameter it is about may be narrowed. Kept all the same, as
     /// [`Module::count`] must see the uses that were there before.
     silenced: bool,
 }
@@ -229,7 +407,7 @@ impl<'s> Module<'s> {
     fn new(tree: &Tree, src: &'s str) -> Self {
         let mut out = Module::default();
         // Where each name was last mentioned. The walk is in source order, and
-        // sees a comparison before its operands.
+        // sees a comparison or call before its operands.
         let mut seen: HashMap<&'s str, usize> = HashMap::new();
         walk(tree, |node| {
             for name in bound_names(node, src) {
@@ -245,12 +423,14 @@ impl<'s> Module<'s> {
                         seen.insert(name, node.start_byte());
                     }
                 }
-                "type_alias_declaration" | "interface_declaration" | "function_declaration" => {
-                    out.add_decl(node, src);
-                }
+                "type_alias_declaration"
+                | "interface_declaration"
+                | "function_declaration"
+                | "class_declaration" => out.add_decl(node, src),
                 "import_specifier" => out.add_import(node, src),
                 "variable_declarator" | "required_parameter" => out.add_annotated(node, src),
-                "call_expression" => out.add_call(node, src),
+                "call_expression" => out.add_call(node, &seen, src),
+                "satisfies_expression" => out.add_satisfies(node, src),
                 "return_statement" => out.add_return(node, src),
                 "binary_expression" => out.add_comparison(node, &seen, src),
                 _ => {}
@@ -278,7 +458,9 @@ impl<'s> Module<'s> {
         let shape = match node.kind() {
             "type_alias_declaration" => Shape::Alias(union_members(node, src)),
             "interface_declaration" => Shape::Interface(properties(node, src)),
-            _ => Shape::Function(parameters(node, src)),
+            "function_declaration" => Shape::Function(parameters(node, src)),
+            "class_declaration" => Shape::Class(methods(node, src)),
+            _ => return,
         };
         let mut cursor = parent.walk();
         let default = parent.children(&mut cursor).any(|c| c.kind() == "default");
@@ -326,31 +508,85 @@ impl<'s> Module<'s> {
         self.add_value(value, node, owner, Place::Type(ty), &shown, src);
     }
 
-    /// The uses in the arguments of a call of a plain name.
-    fn add_call(&mut self, call: Node, src: &'s str) {
+    /// The uses in the arguments of a call of a plain name, or of a method of a
+    /// parameter. `seen` has the start of the last mention of each name before
+    /// `call`.
+    fn add_call(&mut self, call: Node, seen: &HashMap<&'s str, usize>, src: &'s str) {
         let (Some(function), Some(arguments)) = (
             call.child_by_field_name("function"),
             call.child_by_field_name("arguments"),
         ) else {
             return;
         };
-        if function.kind() != "identifier"
-            || arguments.kind() != "arguments"
-            || call.child_by_field_name("type_arguments").is_some()
-        {
+        if arguments.kind() != "arguments" || call.child_by_field_name("type_arguments").is_some() {
             return;
         }
-        let Some(function) = src.get(function.byte_range()) else {
-            return;
-        };
+        let arguments = children(arguments);
+        match function.kind() {
+            "identifier" => {
+                let Some(function) = src.get(function.byte_range()) else {
+                    return;
+                };
+                let place = |index| Place::Argument { function, index };
+                self.add_arguments(call, &arguments, &place, src);
+            }
+            "member_expression" => {
+                // Most calls end here, before the walk up to the parameter.
+                if !arguments
+                    .iter()
+                    .any(|a| matches!(a.kind(), "string" | "object"))
+                {
+                    return;
+                }
+                let Some((class, method, narrowed)) = method_call(call, function, seen, src) else {
+                    return;
+                };
+                let first = self.sites.len();
+                let place = |index| Place::Method {
+                    class,
+                    method,
+                    index,
+                };
+                self.add_arguments(call, &arguments, &place, src);
+                for site in self.sites.iter_mut().skip(first) {
+                    site.silenced |= narrowed;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The uses in `arguments` of `call`, up to a spread one.
+    fn add_arguments(
+        &mut self,
+        call: Node,
+        arguments: &[Node],
+        place: &dyn Fn(usize) -> Place<'s>,
+        src: &'s str,
+    ) {
         let shown = || shorten(src.get(call.byte_range()).unwrap_or(""));
-        for (index, argument) in children(arguments).into_iter().enumerate() {
+        for (index, argument) in arguments.iter().enumerate() {
             if argument.kind() == "spread_element" {
                 return;
             }
-            let place = Place::Argument { function, index };
-            self.add_value(argument, call, "", place, &shown, src);
+            self.add_value(*argument, call, "", place(index), &shown, src);
         }
+    }
+
+    /// The uses in a value that `satisfies` checks against a plain type name.
+    fn add_satisfies(&mut self, node: Node, src: &'s str) {
+        let parts = children(node);
+        let [value, ty] = parts.as_slice() else {
+            return;
+        };
+        if ty.kind() != "type_identifier" {
+            return;
+        }
+        let Some(ty) = src.get(ty.byte_range()) else {
+            return;
+        };
+        let shown = || shorten(src.get(node.byte_range()).unwrap_or(""));
+        self.add_value(*value, node, "", Place::Satisfies(ty), &shown, src);
     }
 
     /// The uses in what a function with a return type returns.
@@ -391,16 +627,9 @@ impl<'s> Module<'s> {
         else {
             return;
         };
-        let Some((parameter, repeated)) = compared_parameter(node, name, src) else {
+        let Some((ty, narrowed)) = parameter_type(node, name, seen, src) else {
             return;
         };
-        let Some(ty) = annotated_type(parameter, src) else {
-            return;
-        };
-        let declared = parameter
-            .child_by_field_name("pattern")
-            .map(|p| p.start_byte());
-        let narrowed = repeated || seen.get(name).copied() != declared;
         self.sites.push(Site {
             owner: "",
             place: Place::Compared(ty),
@@ -475,6 +704,13 @@ impl<'s> Module<'s> {
         self.decls.get(name)
     }
 
+    /// The module and the name there of the named import `name`, if nothing else
+    /// binds the name.
+    fn import(&self, name: &str) -> Option<(&'s str, &'s str)> {
+        (self.bound.get(name) == Some(&1)).then_some(())?;
+        self.imports.get(name).copied()
+    }
+
     /// The strings of the union `name`.
     fn union(&self, name: &str) -> Option<&[&'s str]> {
         match &self.decl(name)?.shape {
@@ -546,9 +782,45 @@ fn return_type<'s>(statement: Node, src: &'s str) -> Option<&'s str> {
     (!wrapped).then_some(ty)
 }
 
+/// The type name of the parameter that `name` at `node` means, and whether the
+/// name may mean something else or be narrowed there: `seen`, the start of the
+/// last mention of each name before `node`, has one after the parameter.
+fn parameter_type<'s>(
+    node: Node,
+    name: &str,
+    seen: &HashMap<&'s str, usize>,
+    src: &'s str,
+) -> Option<(&'s str, bool)> {
+    let (parameter, repeated) = used_parameter(node, name, src)?;
+    let ty = annotated_type(parameter, src)?;
+    let declared = parameter
+        .child_by_field_name("pattern")
+        .map(|p| p.start_byte());
+    Some((ty, repeated || seen.get(name).copied() != declared))
+}
+
+/// The class and method names of a `call` of `function`, `parameter.method`,
+/// and whether the parameter may be narrowed (see [`parameter_type`]).
+fn method_call<'s>(
+    call: Node,
+    function: Node,
+    seen: &HashMap<&'s str, usize>,
+    src: &'s str,
+) -> Option<(&'s str, &'s str, bool)> {
+    let object = function.child_by_field_name("object")?;
+    let property = function.child_by_field_name("property")?;
+    if object.kind() != "identifier" || property.kind() != "property_identifier" {
+        return None;
+    }
+    let name = src.get(object.byte_range())?;
+    let method = src.get(property.byte_range())?;
+    let (class, narrowed) = parameter_type(call, name, seen, src)?;
+    Some((class, method, narrowed))
+}
+
 /// The parameter `name` of the nearest function with one whose body has `node`,
 /// and whether `node` is in the last part of a `for`, which runs after the body.
-fn compared_parameter<'t>(node: Node<'t>, name: &str, src: &str) -> Option<(Node<'t>, bool)> {
+fn used_parameter<'t>(node: Node<'t>, name: &str, src: &str) -> Option<(Node<'t>, bool)> {
     let mut repeated = false;
     let mut child = node;
     while let Some(parent) = child.parent() {
@@ -631,6 +903,46 @@ fn parameters<'s>(node: Node, src: &'s str) -> Vec<Option<&'s str>> {
     out
 }
 
+/// The parameters of each method of a class that a call on an instance surely
+/// means; `None` for any other member and for a name with two members. Empty for
+/// a class with type parameters or a base class.
+fn methods<'s>(node: Node, src: &'s str) -> HashMap<&'s str, Option<Vec<Option<&'s str>>>> {
+    let mut out = HashMap::new();
+    let derived = children(node)
+        .into_iter()
+        .filter(|c| c.kind() == "class_heritage")
+        .flat_map(children)
+        .any(|c| c.kind() == "extends_clause");
+    if derived || node.child_by_field_name("type_parameters").is_some() {
+        return out;
+    }
+    let body = node.child_by_field_name("body");
+    for member in body.map(children).unwrap_or_default() {
+        let name = member.child_by_field_name("name");
+        let Some(name) = name.and_then(|n| enum_member_name(n, src)) else {
+            continue;
+        };
+        let types = is_plain_method(member, name, src).then(|| parameters(member, src));
+        out.entry(name).and_modify(|t| *t = None).or_insert(types);
+    }
+    out
+}
+
+/// Whether the class member `name` is a public instance method without type
+/// parameters. An overload has no body, so it is none.
+fn is_plain_method(member: Node, name: &str, src: &str) -> bool {
+    let mut cursor = member.walk();
+    // `k.constructor` is a `Function`, which takes any argument.
+    member.kind() == "method_definition"
+        && name != "constructor"
+        && member.child_by_field_name("type_parameters").is_none()
+        && !member.children(&mut cursor).any(|c| match c.kind() {
+            "static" | "get" | "set" | "?" => true,
+            "accessibility_modifier" => src.get(c.byte_range()) != Some("public"),
+            _ => false,
+        })
+}
+
 /// The names `node` itself binds, as a value or a type. Too many only make a
 /// name unknown.
 fn bound_names<'s>(node: Node, src: &'s str) -> Vec<&'s str> {
@@ -711,11 +1023,19 @@ fn silenced(site: Node, src: &str) -> bool {
         })
 }
 
-/// The files of the merge, and what was read of them so far.
-struct World<'f, 's> {
-    files: &'f [&'f FileAnalysis<'s>],
-    modules: RefCell<Modules<'s>>,
+/// The files of the merge, then those read from the repository, and what was
+/// read of them so far.
+struct World<'f, 'a> {
+    files: Vec<File<'f, 'a>>,
+    modules: RefCell<Modules<'f>>,
+    /// The imports that the last [`World::type_of`] followed.
+    followed: RefCell<Vec<Followed<'f>>>,
+    /// The path of every file of the merge, if there is a repository to ask.
+    changed: Option<&'f HashSet<&'f str>>,
 }
+
+/// An import: the index of its file, its path, and the index of the file it names.
+type Followed<'s> = (usize, &'s str, usize);
 
 /// What was read, by file and version. `None`: unknown.
 type Modules<'s> = HashMap<(usize, usize), Option<Rc<Module<'s>>>>;
@@ -723,25 +1043,17 @@ type Modules<'s> = HashMap<(usize, usize), Option<Rc<Module<'s>>>>;
 /// A top-level declaration: its file, what was read of that, and its name.
 type Found<'s> = (usize, Rc<Module<'s>>, &'s str);
 
-impl<'s> World<'_, 's> {
+impl<'s> World<'s, '_> {
+    fn path(&self, file: usize) -> Option<&'s str> {
+        self.files.get(file)?.path()
+    }
+
     /// Version `v` of `file`, read once.
     fn module(&self, file: usize, v: usize) -> Option<Rc<Module<'s>>> {
         if let Some(known) = self.modules.borrow().get(&(file, v)) {
             return known.clone();
         }
-        let read = || {
-            let f = self.files.get(file)?;
-            let src: &'s str = f.src[v];
-            // Also a version without the file.
-            if src.is_empty() {
-                return Some(Rc::default());
-            }
-            if !f.tree_ok(v) {
-                return None;
-            }
-            Some(Rc::new(Module::new(&*f.tree(v)?, src)))
-        };
-        let module = read();
+        let module = self.files.get(file).and_then(|f| f.module(v)).map(Rc::new);
         self.modules.borrow_mut().insert((file, v), module.clone());
         module
     }
@@ -752,33 +1064,61 @@ impl<'s> World<'_, 's> {
         if module.decl(name).is_some() {
             return Some((file, module, name));
         }
-        if module.bound.get(name) != Some(&1) {
-            return None;
-        }
-        let (source, exported) = *module.imports.get(name)?;
-        let importer = self.files.get(file)?.path;
+        let (source, exported) = module.import(name)?;
+        let importer = self.path(file);
         let mut homes = self.files.iter().enumerate().filter(|(_, f)| {
-            !f.src[MERGED].is_empty() && resolves_to(importer, source, f.path) == Some(true)
+            !f.src(MERGED).is_empty() && resolves_to(importer, source, f.path()) == Some(true)
         });
         let (home, _) = homes.next()?;
         if homes.next().is_some() {
             return None;
         }
+        self.followed.borrow_mut().push((file, source, home));
         let module = self.module(home, MERGED)?;
         module.decl(exported).filter(|d| d.exported)?;
         Some((home, module, exported))
     }
 
+    /// The paths that may have the function or class `site` of the merged `file`
+    /// calls, if it is imported and none of them is a file of the merge.
+    fn unread(&self, file: usize, module: &Module<'s>, site: &Site<'s>) -> Option<Vec<String>> {
+        let changed = self.changed?;
+        let (Place::Argument { function: name, .. } | Place::Method { class: name, .. }) =
+            site.place
+        else {
+            return None;
+        };
+        let (source, _) = module.import(name)?;
+        let targets = targets(self.path(file)?, source)?;
+        let unchanged = !targets.iter().any(|t| changed.contains(t.as_str()));
+        unchanged.then_some(targets)
+    }
+
     /// The file and name of the declaration of the type that `site` of the
     /// merged `file` must have.
     fn type_of(&self, file: usize, site: &Site<'s>) -> Option<(usize, &'s str)> {
+        self.followed.borrow_mut().clear();
         let (mut file, mut ty) = match site.place {
-            Place::Type(ty) | Place::Returned(ty) | Place::Compared(ty) => (file, ty),
+            Place::Type(ty) | Place::Satisfies(ty) | Place::Returned(ty) | Place::Compared(ty) => {
+                (file, ty)
+            }
             Place::Argument { function, index } => {
                 let (home, module, name) = self.resolve(file, function)?;
                 let Shape::Function(types) = &module.decl(name)?.shape else {
                     return None;
                 };
+                (home, (*types.get(index)?)?)
+            }
+            Place::Method {
+                class,
+                method,
+                index,
+            } => {
+                let (home, module, name) = self.resolve(file, class)?;
+                let Shape::Class(methods) = &module.decl(name)?.shape else {
+                    return None;
+                };
+                let types = methods.get(method)?.as_ref()?;
                 (home, (*types.get(index)?)?)
             }
         };
@@ -793,7 +1133,14 @@ impl<'s> World<'_, 's> {
         Some((home, name))
     }
 
-    fn report(&self, c: &Candidate, out: &mut Vec<Finding>) {
+    /// Report the uses of the strings `c` lost. Those that need a file outside
+    /// the merge go to `pending`.
+    fn report<'c>(
+        &self,
+        c: &'c Candidate<'s>,
+        pending: &mut Vec<Pending<'c, 's>>,
+        out: &mut Vec<Finding>,
+    ) {
         // Every version must be readable.
         let union = |v: usize| Some(self.module(c.home, v)?.union(c.name)?.to_vec());
         let [Some(base), Some(ours), Some(theirs), Some(merged)] =
@@ -811,23 +1158,34 @@ impl<'s> World<'_, 's> {
             return;
         }
         for &file in &c.users {
-            self.report_file(c, &removed, file, out);
+            self.report_file(c, &removed, file, pending, out);
         }
     }
 
     /// Report the uses of `removed` that the other side added to `file`.
-    fn report_file(&self, c: &Candidate, removed: &[&str], file: usize, out: &mut Vec<Finding>) {
+    fn report_file<'c>(
+        &self,
+        c: &'c Candidate<'s>,
+        removed: &[&str],
+        file: usize,
+        pending: &mut Vec<Pending<'c, 's>>,
+        out: &mut Vec<Finding>,
+    ) {
         let Some(merged) = self.module(file, MERGED) else {
             return;
         };
         let (x, y) = (c.side.version(), c.side.other().version());
-        for site in &merged.sites {
-            if site.silenced
-                || !removed.contains(&site.value)
-                || self.type_of(file, site) != Some((c.home, c.name))
-            {
+        for (index, site) in merged.sites.iter().enumerate() {
+            if site.silenced || !removed.contains(&site.value) {
                 continue;
             }
+            let targets = if self.type_of(file, site) == Some((c.home, c.name)) {
+                None
+            } else if let Some(targets) = self.unread(file, &merged, site) {
+                Some(targets)
+            } else {
+                continue;
+            };
             let [Some(base), Some(remover), Some(user)] =
                 [BASE, x, y].map(|v| self.module(file, v))
             else {
@@ -837,24 +1195,66 @@ impl<'s> World<'_, 's> {
             if remover.count(site) > 0 || user.count(site) <= base.count(site) {
                 continue;
             }
-            out.push(Finding {
-                path: self
-                    .files
-                    .get(file)
-                    .and_then(|f| f.path)
-                    .map(str::to_string),
-                kind: FindingKind::MissingField,
-                symbol: c.name.to_string(),
-                side: Some(c.side),
-                message: format!(
-                    "{} removed `\"{}\"` from `{}`, but {} added `{}`",
-                    c.side.name(),
-                    site.value,
-                    c.name,
-                    c.side.other().name(),
-                    site.shown
-                ),
-            });
+            match targets {
+                None => out.push(self.finding(c, file, site)),
+                Some(targets) => pending.push(Pending {
+                    candidate: c,
+                    file,
+                    site: index,
+                    targets,
+                }),
+            }
+        }
+    }
+
+    /// The finding for `p` now that the files it needs are known, with the paths
+    /// of which none may exist: an import it rests on could name them instead.
+    /// `texts` is what was read of the repository.
+    fn report_pending(
+        &self,
+        p: &Pending<'_, 's>,
+        texts: &BTreeMap<String, Option<String>>,
+    ) -> Option<(Finding, BTreeSet<String>)> {
+        let c = p.candidate;
+        let merged = self.module(p.file, MERGED)?;
+        let site = merged.sites.get(p.site)?;
+        if self.type_of(p.file, site) != Some((c.home, c.name)) {
+            return None;
+        }
+        let mut others = BTreeSet::new();
+        for &(importer, source, home) in self.followed.borrow().iter() {
+            let home = self.path(home)?;
+            for path in targets(self.path(importer)?, source)? {
+                if path == home {
+                    continue;
+                }
+                match texts.get(&path) {
+                    _ if self.changed?.contains(path.as_str()) => return None,
+                    Some(Some(_)) => return None,
+                    Some(None) => {} // No such file.
+                    None => {
+                        others.insert(path);
+                    }
+                }
+            }
+        }
+        Some((self.finding(c, p.file, site), others))
+    }
+
+    fn finding(&self, c: &Candidate, file: usize, site: &Site) -> Finding {
+        Finding {
+            path: self.path(file).map(str::to_string),
+            kind: FindingKind::MissingField,
+            symbol: c.name.to_string(),
+            side: Some(c.side),
+            message: format!(
+                "{} removed `\"{}\"` from `{}`, but {} added `{}`",
+                c.side.name(),
+                site.value,
+                c.name,
+                c.side.other().name(),
+                site.shown
+            ),
         }
     }
 }
@@ -881,7 +1281,7 @@ mod tests {
             })
             .collect();
         let mut out = Vec::new();
-        let bytes = reparsed::peak_of(|| run(&files, &[], &mut out));
+        let bytes = reparsed::peak_of(|| run(&files, &[], None, &HashSet::new(), &mut out));
         (out.len(), bytes)
     }
 
@@ -895,6 +1295,10 @@ mod tests {
 
         let both = "import { Mode } from './m';\nfunction g(m: Mode): Mode {\n  \
                     if (m === 'slow') return 'slow';\n  return m;\n}\n";
+
+        let checked = "import { Mode } from './m';\nclass K {\n  run(m: Mode) {}\n}\n\
+                       export const s = 'slow' satisfies Mode;\n\
+                       export const g = (k: K) => k.run('slow');\n";
 
         let bead = [("m.ts", [m, less, m, less]), ("b.ts", ["", "", user, user])];
         let (found, bytes) = run_dropped(&bead);
@@ -915,6 +1319,17 @@ mod tests {
             (
                 "only an added member, a return and a comparison",
                 [("m.ts", [m, more, m, more]), ("b.ts", ["", "", both, both])],
+            ),
+            (
+                "no alias change, a satisfies and a method call",
+                [("m.ts", [m; 4]), ("b.ts", ["", "", checked, checked])],
+            ),
+            (
+                "only an added member, a satisfies and a method call",
+                [
+                    ("m.ts", [m, more, m, more]),
+                    ("b.ts", ["", "", checked, checked]),
+                ],
             ),
             (
                 "only an added member",

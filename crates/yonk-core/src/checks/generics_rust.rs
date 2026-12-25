@@ -8,10 +8,21 @@
 //! A struct, enum or union is followed when every version of the merge defines
 //! it once, in the same place, one side changed its parameters, and the merge
 //! kept that. A use is a path with written arguments (`S<i32>`, `S::<i32>`)
-//! that leads there. A file is reported when the merged text has a use that
-//! doesn't fit the new parameters, and the other side added it and it did fit
-//! there. The side that changed the type must have no such use at all:
-//! otherwise it was broken before the merge, or misread here.
+//! that leads there. It may start with a module that the file imports once, by a
+//! plain `use` in the same inline module (`use crate::a; a::S<i32>`). A file is
+//! reported when the merged text has a use that doesn't fit the new parameters,
+//! and the other side added it and it did fit there. The side that changed the
+//! type must have no such use at all: otherwise it was broken before the merge,
+//! or misread here. A path that only may lead to the type doesn't count there:
+//! it may be of another type with the same name.
+//!
+//! The arguments of the standard macros that take plain values (`println!`,
+//! `assert!`, `vec!`, ..) are read too, from their tokens. There, `S<` only
+//! starts a type inside other generic arguments (`size_of::<S<i32>>()`) or a
+//! `<..>` that starts an expression (`<S<i32>>::new()`), or in the type after
+//! the `:` of a `let` or a closure parameter (`let s: S<i32> = ..`,
+//! `|s: S<i32>| ..`), and `S::<i32>` counts before another `::`. Any other `<`
+//! is a comparison.
 //!
 //! # What is left out
 //!
@@ -23,10 +34,21 @@
 //! an expression (`S::<'a>::new()`) all types.
 //!
 //! Known misses: a bare `S` where a type is needed, `S::<i32>(..)` (it may be a
-//! function), a macro's arguments, a glob import other than `super::*`, a
-//! re-export, a path that starts with an imported name (`use crate::a;
-//! a::S<i32>`), an argument of the wrong kind (a type for a constant), and a
-//! type under `#[cfg]`.
+//! function), a glob import other than `super::*`, a re-export, an argument of
+//! the wrong kind (a type for a constant), and a type under `#[cfg]`. So is `a::S<i32>` when the file binds `a` twice, or imports
+//! it with a glob, a `pub use`, a `use` in a function or under `#[cfg]`, or
+//! through a re-export or another import; and `self::a::S<i32>` for any
+//! imported `a`.
+//!
+//! With macros, the misses are: the arguments of any other macro, and
+//! `macro_rules!` bodies; a standard macro whose name the merge's files
+//! redefine, or the file imports from another crate (`pretty_assertions`); a
+//! type after `as` or a closure's `->`; a type after the `:` of a `const` or
+//! `static`, of a pattern of several tokens (`let P(x): ..`), or in a closure
+//! whose first parameter has no type; what follows any other `:` (a field or a
+//! binding), as it may be a value or a pattern; `S::<i32> { .. }`; and arguments
+//! that hold an item, an attribute or a `$`. A standard name redefined by a glob import, by
+//! `#[macro_use]` or in a file no side changed is not noticed.
 //!
 //! # Cost
 //!
@@ -66,6 +88,33 @@ const HARMLESS: &[&str] = &[
     "warn",
 ];
 
+/// The standard macros whose arguments are plain values.
+const VALUE_MACROS: &[&str] = &[
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "dbg",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "eprint",
+    "eprintln",
+    "format",
+    "format_args",
+    "panic",
+    "print",
+    "println",
+    "todo",
+    "unimplemented",
+    "unreachable",
+    "vec",
+    "write",
+    "writeln",
+];
+
+/// The crates that [`VALUE_MACROS`] come from.
+const STANDARD: &[&str] = &["alloc", "core", "std"];
+
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     let rust = || files.iter().filter(|f| f.lang.name() == "rust");
@@ -104,7 +153,7 @@ fn findings(files: &[RustFile], names: &BTreeSet<&str>) -> Option<Vec<Finding>> 
     }
     let merged = uses(files, &targets, MERGED)?;
     let misfits = |u: &Use| targets.get(u.name).is_some_and(|t| !u.fits(t.new));
-    if !merged.iter().any(misfits) {
+    if !merged.iter().any(|u| u.clear && misfits(u)) {
         return Some(out);
     }
     let base = uses(files, &targets, BASE)?;
@@ -116,7 +165,8 @@ fn findings(files: &[RustFile], names: &BTreeSet<&str>) -> Option<Vec<Finding>> 
             MergeSide::Ours => (&ours, &theirs),
             MergeSide::Theirs => (&theirs, &ours),
         };
-        if side.iter().any(|u| u.name == name && misfits(u)) {
+        // An unclear use may be of another type with this name: it hides nothing.
+        if side.iter().any(|u| u.clear && u.name == name && misfits(u)) {
             continue; // Broken before the merge.
         }
         for (file, f) in files.iter().enumerate() {
@@ -127,7 +177,8 @@ fn findings(files: &[RustFile], names: &BTreeSet<&str>) -> Option<Vec<Finding>> 
             };
             let added = merged
                 .iter()
-                .filter(|u| u.file == file && u.name == name && misfits(u) && u.fits(t.old))
+                .filter(|u| u.file == file && u.name == name && u.clear)
+                .filter(|u| misfits(u) && u.fits(t.old))
                 .find(|u| {
                     let key = u.key();
                     count(other, &key) > count(&base, &key)
@@ -429,21 +480,168 @@ fn definition<'a>(item: Node, src: &'a str) -> Option<(Vec<&'a str>, Params)> {
 fn always_there(item: Node, src: &str) -> bool {
     let mut next = Some(item);
     while let Some(n) = next {
-        let mut above = n.prev_sibling();
-        while let Some(a) = above.filter(|a| a.is_extra() || a.kind() == "attribute_item") {
-            let harmless = || {
-                let path = a.named_child(0).and_then(|a| a.named_child(0));
-                path.and_then(|p| text(p, src))
-                    .is_some_and(|p| HARMLESS.contains(&p))
-            };
-            if a.kind() == "attribute_item" && !harmless() {
-                return false;
-            }
-            above = a.prev_sibling();
+        if !harmless_attributes(n, src) {
+            return false;
         }
         next = n.parent();
     }
     true
+}
+
+/// Whether the attributes just above `item` are all [`HARMLESS`].
+fn harmless_attributes(item: Node, src: &str) -> bool {
+    let mut above = item.prev_sibling();
+    while let Some(a) = above.filter(|a| a.is_extra() || a.kind() == "attribute_item") {
+        let harmless = || {
+            let path = a.named_child(0).and_then(|a| a.named_child(0));
+            path.and_then(|p| text(p, src))
+                .is_some_and(|p| HARMLESS.contains(&p))
+        };
+        if a.kind() == "attribute_item" && !harmless() {
+            return false;
+        }
+        above = a.prev_sibling();
+    }
+    true
+}
+
+// ---------------------------------------------------------------- Imports
+
+/// What one version of a file binds that a path may start with (`a` in
+/// `a::S<i32>`).
+#[derive(Default)]
+struct Imports<'a> {
+    uses: Vec<Import<'a>>,
+    /// The names of items and type parameters, wherever they are.
+    others: HashSet<&'a str>,
+    /// A `use ..::*` inside a function, which may shadow any name there.
+    local_glob: bool,
+}
+
+/// One name a `use` binds.
+struct Import<'a> {
+    alias: &'a str,
+    path: Vec<&'a str>,
+    /// The inline modules around it; `None` inside a function.
+    scope: Option<Vec<&'a str>>,
+    /// Neither a re-export nor under an attribute that may remove it.
+    plain: bool,
+}
+
+impl<'a> Imports<'a> {
+    fn add(&mut self, node: Node, src: &'a str) {
+        match node.kind() {
+            "struct_item" | "union_item" | "enum_item" | "type_item" | "trait_item"
+            | "mod_item" | "type_parameter" => self.others.extend(name(node, "name", src)),
+            "extern_crate_declaration" => {
+                self.others.extend(name(node, "name", src));
+                self.others.extend(name(node, "alias", src));
+            }
+            "use_declaration" => self.add_use(node, src),
+            _ => {}
+        }
+    }
+
+    fn add_use(&mut self, item: Node, src: &'a str) {
+        let Some(arg) = item.child_by_field_name("argument") else {
+            return;
+        };
+        let scope = scope(item, src).and_then(|(s, nested)| (!nested).then_some(s));
+        let exported = || {
+            children(item)
+                .iter()
+                .any(|c| c.kind() == "visibility_modifier")
+        };
+        let plain = harmless_attributes(item, src) && !exported();
+        let mut todo = vec![(arg, Vec::new())];
+        while let Some((node, prefix)) = todo.pop() {
+            let joined = |n: Option<Node>| {
+                let mut path: Vec<&'a str> = prefix.clone();
+                path.extend(n.and_then(|n| text(n, src)).into_iter().flat_map(segments));
+                path
+            };
+            match node.kind() {
+                "use_list" => {
+                    todo.extend(children(node).into_iter().map(|n| (n, prefix.clone())));
+                }
+                "scoped_use_list" => {
+                    let path = joined(node.child_by_field_name("path"));
+                    todo.extend(node.child_by_field_name("list").map(|l| (l, path)));
+                }
+                "use_wildcard" => self.local_glob |= scope.is_none(),
+                "identifier" | "scoped_identifier" | "self" | "use_as_clause" => {
+                    let alias = name(node, "alias", src);
+                    let mut path = joined(match node.kind() {
+                        "use_as_clause" => node.child_by_field_name("path"),
+                        _ => Some(node),
+                    });
+                    if path.last() == Some(&"self") {
+                        path.pop(); // `use a::{self}` binds `a`.
+                    }
+                    if let Some(alias) = alias.or(path.last().copied()) {
+                        self.uses.push(Import {
+                            alias,
+                            path,
+                            scope: scope.clone(),
+                            plain,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Whether a `use` binds `alias` to something outside the standard library.
+    fn replaces(&self, alias: &str) -> bool {
+        let standard = |u: &Import| u.path.first().is_some_and(|c| STANDARD.contains(c));
+        self.uses.iter().any(|u| u.alias == alias && !standard(u))
+    }
+
+    /// The target that `path` leads to, and whether that is clear: `false`
+    /// when it only may lead there.
+    fn resolve<'t>(
+        &self,
+        path: &[&'a str],
+        at: &At<'_, 'a>,
+        resolver: &Resolver<'_, 't, 'a, Target<'a>>,
+    ) -> Option<(&'a str, bool)> {
+        let direct = resolver.resolve(path, at).map(|name| (name, true));
+        let Some((first, rest @ [.., last])) = path.split_first() else {
+            return direct; // A bare name: `Names` knows its imports.
+        };
+        let named = || self.uses.iter().filter(|u| u.alias == *first);
+        let here = |u: &Import| match &u.scope {
+            Some(scope) => *scope == at.scope,
+            None => at.nested,
+        };
+        if named().next().is_none() || (direct.is_some() && !named().any(here)) {
+            return direct;
+        }
+        let unclear = || Some((*resolver.items.get_key_value(last)?.0, false));
+        let mut all = named();
+        let (Some(import), None) = (all.next(), all.next()) else {
+            return unclear();
+        };
+        let hidden = self.others.contains(first) || (at.nested && self.local_glob);
+        if hidden || !import.plain || import.scope.as_ref() != Some(&at.scope) {
+            return unclear();
+        }
+        let full = [import.path.as_slice(), rest].concat();
+        if let Some(name) = resolver.resolve(&full, at) {
+            return Some((name, true));
+        }
+        // Another crate's module, unless the import may lead to a re-export.
+        let foreign = import.path.first().is_some_and(|root| {
+            !matches!(*root, "crate" | "self" | "super")
+                && !self.others.contains(root)
+                && !self.uses.iter().any(|u| u.alias == *root)
+        });
+        if foreign {
+            return None;
+        }
+        unclear()
+    }
 }
 
 // ---------------------------------------------------------------- Uses
@@ -455,6 +653,11 @@ struct Use<'a> {
     file: usize,
     text: &'a str,
     args: Args,
+    /// Whether the path surely leads to the target. If not, the use is neither
+    /// reported nor taken as a sign that a side was broken before the merge. It
+    /// only counts when looking for what a side added: a use that a side merely
+    /// made clear is not new.
+    clear: bool,
 }
 
 impl Use<'_> {
@@ -484,14 +687,16 @@ struct Args {
     inferred: bool,
 }
 
-/// The uses of `targets` in version `v`, in source order by file; `None` when a
-/// file can't be parsed again.
+/// The uses of `targets` in version `v`, by file: first those in ordinary code,
+/// in source order, then those in macros. `None` when a file can't be parsed
+/// again.
 fn uses<'a>(
     files: &[RustFile<'_, 'a>],
     targets: &BTreeMap<&'a str, Target<'a>>,
     v: usize,
 ) -> Option<Vec<Use<'a>>> {
     let resolver = Resolver::new(files, targets);
+    let redefined: HashSet<&str> = files.iter().flat_map(|f| macro_rules(f.src[v])).collect();
     let mut out = Vec::new();
     for (file, f) in files.iter().enumerate() {
         let src = f.src[v];
@@ -502,25 +707,35 @@ fn uses<'a>(
         // `Names` leaves enums out, but one may hide an import's `as` name.
         let mut enums = HashSet::new();
         let mut generic = Vec::new();
+        // The tokens of a macro, and whether they may be plain values.
+        let mut macros = Vec::new();
+        let mut imports = Imports::default();
         let tree = f.trees[v].get()?;
-        walk(&tree, |node| match node.kind() {
-            // Every type with a target's name is the target ([`targets`]).
-            "struct_item" | "union_item" | "enum_item"
-                if name(node, "name", src).is_some_and(|n| targets.contains_key(n)) => {}
-            "enum_item" => enums.extend(name(node, "name", src)),
-            "generic_type" | "generic_type_with_turbofish" => generic.push(node),
-            _ => names.add(node, src),
-        });
-        for node in generic {
-            let Some(path) = field_text(node, "type", src).map(segments) else {
-                continue;
-            };
-            if matches!(path[..], [one] if enums.contains(one)) {
-                continue;
+        walk(&tree, |node| {
+            imports.add(node, src);
+            match node.kind() {
+                // Every type with a target's name is the target ([`targets`]).
+                "struct_item" | "union_item" | "enum_item"
+                    if name(node, "name", src).is_some_and(|n| targets.contains_key(n)) => {}
+                "enum_item" => enums.extend(name(node, "name", src)),
+                "generic_type" | "generic_type_with_turbofish" => generic.push(node),
+                "macro_invocation" => {
+                    let tokens = children(node)
+                        .into_iter()
+                        .find(|c| c.kind() == "token_tree");
+                    macros.extend(tokens.map(|t| (t, standard_macro(node, src))));
+                }
+                "macro_rule" => {
+                    macros.extend(node.child_by_field_name("right").map(|t| (t, None)));
+                }
+                _ => names.add(node, src),
             }
-            let Some((scope, nested)) = scope(node, src) else {
-                continue;
-            };
+        });
+        let resolve = |node: Node, path: &[&'a str]| {
+            if matches!(path, [one] if enums.contains(one)) {
+                return None;
+            }
+            let (scope, nested) = scope(node, src)?;
             let at = At {
                 v,
                 file,
@@ -528,7 +743,13 @@ fn uses<'a>(
                 scope,
                 nested,
             };
-            let Some(name) = resolver.resolve(&path, &at) else {
+            imports.resolve(path, &at, &resolver)
+        };
+        for node in generic {
+            let Some(path) = field_text(node, "type", src).map(segments) else {
+                continue;
+            };
+            let Some((name, clear)) = resolve(node, &path) else {
                 continue;
             };
             if let (Some(args), Some(text)) = (arguments(node, src), text(node, src)) {
@@ -537,6 +758,25 @@ fn uses<'a>(
                     file,
                     text,
                     args,
+                    clear,
+                });
+            }
+        }
+        let plain = |name: &str| {
+            VALUE_MACROS.contains(&name) && !redefined.contains(name) && !imports.replaces(name)
+        };
+        for (tokens, name) in macros {
+            let value = name.is_some_and(plain);
+            for found in macro_uses(tokens, value, plain, src) {
+                let Some((name, clear)) = resolve(tokens, &segments(found.path)) else {
+                    continue;
+                };
+                out.push(Use {
+                    name,
+                    file,
+                    text: found.text,
+                    args: found.args,
+                    clear: clear && found.clear,
                 });
             }
         }
@@ -563,6 +803,252 @@ fn arguments(node: Node, src: &str) -> Option<Args> {
         others,
         inferred: others == 0 && path.trim_end().ends_with("::"),
     })
+}
+
+// ---------------------------------------------------------------- Macros
+
+/// The names of the `macro_rules!` in `src`, by a look at the text alone.
+fn macro_rules(src: &str) -> impl Iterator<Item = &str> {
+    src.split("macro_rules").skip(1).filter_map(|rest| {
+        let name = rest.trim_start().strip_prefix('!')?.trim_start();
+        let name = name.strip_prefix("r#").unwrap_or(name);
+        name.split(|c| !is_word(c)).next().filter(|n| !n.is_empty())
+    })
+}
+
+/// The name of the macro that `call` runs, if its path may lead to the standard
+/// library: `println` or `std::println`.
+fn standard_macro<'a>(call: Node, src: &'a str) -> Option<&'a str> {
+    let path = segments(field_text(call, "macro", src)?);
+    let (name, before) = path.split_last()?;
+    before
+        .first()
+        .map_or(true, |krate| STANDARD.contains(krate))
+        .then_some(*name)
+}
+
+/// A path with generic arguments among a macro's tokens.
+struct MacroUse<'a> {
+    start: usize,
+    path: &'a str,
+    text: &'a str,
+    args: Args,
+    /// Whether this surely is a type in a plain value.
+    clear: bool,
+}
+
+/// An open `<` among a macro's tokens.
+struct Frame {
+    /// The bytes of the path before it; `None` when it has none we can follow.
+    path: Option<(usize, usize)>,
+    /// `::` before the `<`.
+    turbofish: bool,
+    lifetimes: usize,
+    others: usize,
+    /// Whether the argument being read is a lifetime; `None` before its first
+    /// token.
+    argument: Option<bool>,
+    /// It has something that no struct, enum or union takes.
+    odd: bool,
+}
+
+impl Frame {
+    /// Read one token directly inside this `<..>`.
+    fn read(&mut self, token: &str) {
+        match token {
+            "," => {
+                self.odd |= self.argument.is_none();
+                self.end_argument();
+            }
+            "=" | ":" => self.odd = true,
+            _ => {
+                self.argument.get_or_insert(token == "'");
+            }
+        }
+    }
+
+    fn end_argument(&mut self) {
+        match self.argument.take() {
+            Some(true) => self.lifetimes += 1,
+            Some(false) => self.others += 1,
+            None => {}
+        }
+    }
+
+    /// The use that this `<..>` is, when it ends at byte `end`.
+    fn close(mut self, end: usize, clear: bool, src: &str) -> Option<MacroUse<'_>> {
+        self.end_argument(); // Or a trailing comma.
+        let (start, path_end) = self.path.filter(|_| !self.odd)?;
+        Some(MacroUse {
+            start,
+            path: src.get(start..path_end)?,
+            text: src.get(start..end)?,
+            args: Args {
+                lifetimes: self.lifetimes,
+                others: self.others,
+                inferred: self.others == 0 && self.turbofish,
+            },
+            clear,
+        })
+    }
+}
+
+/// The paths with generic arguments in `tree`, the tokens of a macro, in source
+/// order. None is clear unless the macro takes plain values (`value`); `plain`
+/// says so of a macro called in them.
+fn macro_uses<'a>(
+    tree: Node,
+    value: bool,
+    plain: impl Fn(&str) -> bool,
+    src: &'a str,
+) -> Vec<MacroUse<'a>> {
+    let mut out = Vec::new();
+    if !text(tree, src).is_some_and(|t| t.contains('<')) {
+        return out;
+    }
+    // Something we may misread makes every use in the macro unclear.
+    let mut doubt = false;
+    // Groups to read, whether they are inside a type, and whether they are clear.
+    let mut todo = vec![(tree, false, value)];
+    while let Some((group, mut is_type, clear)) = todo.pop() {
+        let is_array = group.child(0).is_some_and(|c| c.kind() == "[");
+        let mut tokens = children(group);
+        tokens.retain(|t| !matches!(t.kind(), "(" | ")" | "[" | "]" | "{" | "}"));
+        let kind = |i: Option<usize>| i.and_then(|i| tokens.get(i)).map(Node::kind);
+        let mut frames: Vec<Frame> = Vec::new();
+        // Inside the type after a `:`: the tokens that end it.
+        let mut until: Option<&[&str]> = None;
+        for (i, &token) in tokens.iter().enumerate() {
+            let typed = is_type || until.is_some() || !frames.is_empty();
+            let before = kind(i.checked_sub(1));
+            // Whether a `<` here opens generic arguments; if not, it compares.
+            let opens = typed || before == Some("::") || starts_expression(before);
+            let closes = match token.kind() {
+                ">" => 1,
+                ">>" => 2,
+                _ => 0,
+            };
+            if closes == 0 {
+                if let Some(frame) = frames.last_mut() {
+                    frame.read(token.kind());
+                }
+            }
+            match token.kind() {
+                "token_tree" | "token_repetition" => {
+                    let block = token.child(0).is_some_and(|c| c.kind() == "{");
+                    let called = (before == Some("!"))
+                        .then(|| i.checked_sub(2))
+                        .flatten()
+                        .filter(|&m| is_name(kind(Some(m))));
+                    let clear = clear
+                        && called.map_or(true, |m| {
+                            kind(m.checked_sub(1)) != Some("::")
+                                && tokens
+                                    .get(m)
+                                    .and_then(|m| text(*m, src))
+                                    .is_some_and(&plain)
+                        });
+                    todo.push((token, typed && !block, clear));
+                }
+                "<" if opens => frames.push(open(&tokens, i)),
+                "<<" if opens => doubt = true,
+                ">=" | ">>=" | "<=" | "<<=" if !frames.is_empty() => doubt = true,
+                ">" | ">>" => {
+                    doubt |= closes == 2 && frames.len() == 1;
+                    for n in 1..=closes {
+                        let Some(frame) = frames.pop() else {
+                            break;
+                        };
+                        // Outside a type, `S::<i32>(..)` may be a function.
+                        let in_type = is_type || until.is_some() || !frames.is_empty();
+                        if in_type || kind(Some(i + 1)) == Some("::") {
+                            out.extend(frame.close(token.start_byte() + n, clear, src));
+                        }
+                    }
+                }
+                // The length in `[T; N]`.
+                ";" if is_array => is_type = false,
+                // An item or attribute may give a name another meaning.
+                "#" | "$" | "struct" | "enum" | "union" | "type" | "trait" | "use" | "mod"
+                | "fn" | "impl" => doubt = true,
+                "identifier" if text(token, src) == Some("macro_rules") => doubt = true,
+                _ => {}
+            }
+            if frames.is_empty() {
+                if until.is_some_and(|ends| ends.contains(&token.kind())) {
+                    until = None;
+                } else if until.is_none() && !is_type && token.kind() == ":" {
+                    until = annotation(&tokens, i);
+                }
+            }
+        }
+        doubt |= !frames.is_empty() || until.is_some();
+    }
+    if doubt {
+        out.iter_mut().for_each(|u| u.clear = false);
+    }
+    out.sort_by_key(|u| u.start);
+    out
+}
+
+/// Whether an expression starts after the token `before`, so that a `<` there
+/// can't compare.
+fn starts_expression(before: Option<&str>) -> bool {
+    matches!(
+        before,
+        None | Some("," | "=" | "==" | "!=" | "&" | "&&" | "||" | "!" | "*" | ";")
+    )
+}
+
+/// The tokens that end the type which the `:` at `tokens[i]` starts. `None` when
+/// a value or a pattern may follow: only `let x:` and `|x:` are sure.
+fn annotation(tokens: &[Node], i: usize) -> Option<&'static [&'static str]> {
+    // The kind of the token `n` before the `:`.
+    let back = |n: usize| i.checked_sub(n).and_then(|i| tokens.get(i)).map(Node::kind);
+    if !matches!(back(1), Some("identifier" | "_" | "token_tree")) {
+        return None;
+    }
+    let mutable = back(2) == Some("mutable_specifier");
+    match back(2 + usize::from(mutable)) {
+        Some("let") => Some(&["=", ";"]),
+        Some("|") => Some(&["|"]),
+        _ => None,
+    }
+}
+
+/// Whether a token of this kind may be a segment of a path. Some keywords are
+/// only reserved in places.
+fn is_name(kind: Option<&str>) -> bool {
+    matches!(
+        kind,
+        Some("identifier" | "self" | "super" | "crate" | "default" | "gen")
+    )
+}
+
+/// The generic arguments that the `<` at `tokens[i]` opens.
+fn open(tokens: &[Node], i: usize) -> Frame {
+    // The token `n` before the `<`.
+    let back = |n: usize| i.checked_sub(n).and_then(|i| tokens.get(i));
+    let is = |n: usize, kind: &str| back(n).is_some_and(|t| t.kind() == kind);
+    let named = |n: usize| is_name(back(n).map(Node::kind));
+    let turbofish = is(1, "::");
+    let last = 1 + usize::from(turbofish);
+    let mut first = last;
+    while is(first + 1, "::") && named(first + 2) {
+        first += 2;
+    }
+    let whole = named(last) && !["::", ".", "$", "'"].iter().any(|k| is(first + 1, k));
+    Frame {
+        path: back(first)
+            .zip(back(last))
+            .filter(|_| whole)
+            .map(|(a, b)| (a.start_byte(), b.end_byte())),
+        turbofish,
+        lifetimes: 0,
+        others: 0,
+        argument: None,
+        odd: false,
+    }
 }
 
 #[cfg(test)]
@@ -714,8 +1200,22 @@ mod tests {
         let used = ["", "", USE, USE];
         let changed = [ONE, TWO, ONE, TWO];
         assert_eq!(cost(&[changed, used]), (1, true));
+        const PATH: &str = "use crate::a;\n\npub fn b(s: a::S<i32>) {}\n";
+        let path = ["", "", PATH, PATH];
+        assert_eq!(cost(&[changed, path]), (1, true));
+        const MACRO: &str =
+            "use crate::a::S;\n\npub fn b() {\n    println!(\"{}\", size_of::<S<i32>>());\n}\n";
+        let printed = ["", "", MACRO, MACRO];
+        assert_eq!(cost(&[changed, printed]), (1, true));
+        const LET: &str =
+            "use crate::a::S;\n\npub fn b() {\n    vec![{ let s: S<i32> = f(); s }];\n}\n";
+        let annotated = ["", "", LET, LET];
+        assert_eq!(cost(&[changed, annotated]), (1, true));
         for (name, files) in [
             ("a body edit", [[ONE, FIELD, ONE, FIELD], used]),
+            ("a body edit, path", [[ONE, FIELD, ONE, FIELD], path]),
+            ("a body edit, macro", [[ONE, FIELD, ONE, FIELD], printed]),
+            ("a body edit, let", [[ONE, FIELD, ONE, FIELD], annotated]),
             ("a renamed parameter", [[ONE, RENAMED, ONE, RENAMED], used]),
             ("a new generic type", [["", ONE, "", ONE], used]),
             ("not generic before", [[PLAIN, ONE, PLAIN, ONE], used]),

@@ -326,7 +326,8 @@ enum Why {
     /// Broken, but left out by the check's documentation:
     /// a class after the abstract one in the resolution order has the method,
     DefinedBehind,
-    /// the class has abstract methods of its own,
+    /// the class has abstract methods of its own, and it is not that one side
+    /// made it so and only the other calls it,
     AbstractItself,
     /// one of the sides alone, or base, is broken too,
     BrokenBefore,
@@ -384,7 +385,57 @@ impl Case {
                 .all(|v| v.classes.keys().all(|id| v.mro(*id).is_some()))
     }
 
-    fn verdict(&self, [base, ours, theirs, merged]: &[Version; 4], id: usize) -> Verdict {
+    /// The side that made the class itself abstract while the other one added a
+    /// call of it, and the methods as the message has them.
+    fn made_abstract(
+        &self,
+        [base, ours, theirs, merged]: &[Version; 4],
+        id: usize,
+    ) -> Option<(MergeSide, Vec<String>)> {
+        let unknown = |c: &usize| {
+            let extra = merged.classes[c].extra;
+            matches!(extra, Extra::Unknown | Extra::UnknownAttribute)
+        };
+        if !base.classes.contains_key(&id) || merged.family(id).iter().any(unknown) {
+            return None;
+        }
+        // The abstract declarations behind the methods the class misses.
+        let declared = |v: &Version| -> BTreeSet<(usize, usize)> {
+            let missing = v.missing(id);
+            let mut all = v.declarations(id);
+            all.retain(|(_, m)| missing.contains(m));
+            all.into_iter().collect()
+        };
+        let broken = declared(merged);
+        if !broken.iter().any(|(c, _)| *c == id) || !base.missing(id).is_empty() {
+            return None;
+        }
+        let sides = [
+            (MergeSide::Ours, ours, theirs),
+            (MergeSide::Theirs, theirs, ours),
+        ];
+        let (side, ..) = sides.into_iter().find(|(_, x, y)| {
+            // A call in a `try` or a lambda counts as an old one, but not one in
+            // a `with suppress(..)`.
+            let old_call = x.used(id, 0..CREATE + 1) || x.used(id, CREATE + 2..CREATE + GUARDED);
+            y.missing(id).is_empty()
+                && broken.is_subset(&declared(x))
+                && y.created(id)
+                && !old_call
+        })?;
+        let mut names: Vec<String> = broken
+            .iter()
+            .map(|(c, m)| format!("{}.{}", CLASSES[*c], METHODS[*m]))
+            .collect();
+        names.sort();
+        Some((side, names))
+    }
+
+    fn verdict(&self, versions: &[Version; 4], id: usize) -> Verdict {
+        if let Some((side, names)) = self.made_abstract(versions, id) {
+            return Verdict::Broken(side, names);
+        }
+        let [base, ours, theirs, merged] = versions;
         // The side that made a method abstract; `None` for an old one.
         let made_by = |(class, method): &(usize, usize)| match (
             base.is_abstract(*class, *method),
@@ -682,6 +733,8 @@ fn generator_reaches_the_check() {
     let mut sides = [0; 2];
     // By the distance to the furthest class with a missing method.
     let mut levels = [0; 3];
+    // Classes that one side made abstract and the other calls.
+    let mut itself = 0;
     let (mut old_class, mut several_methods, mut several_classes) = (0, 0, 0);
     let mut why: BTreeMap<Why, usize> = BTreeMap::new();
     for _ in 0..CASES {
@@ -696,6 +749,11 @@ fn generator_reaches_the_check() {
                     sides[SIDES.iter().position(|s| *s == side).unwrap()] += 1;
                     old_class += usize::from(id < OLD);
                     several_methods += usize::from(names.len() > 1);
+                    let own = format!("{}.", CLASSES[id]);
+                    if names.iter().any(|n| n.starts_with(&own)) {
+                        itself += 1;
+                        continue;
+                    }
                     let bases = &merged.classes[&id].bases;
                     let has = |c: &usize| {
                         let class = format!("{}.", CLASSES[*c]);
@@ -722,11 +780,12 @@ fn generator_reaches_the_check() {
     }
     eprintln!(
         "of {CASES}: broken {broken}, near misses {near}; sides {sides:?}, levels {levels:?}, \
-         old class {old_class}, several methods {several_methods}, \
+         itself {itself}, old class {old_class}, several methods {several_methods}, \
          several classes {several_classes}, silent {why:?}"
     );
     assert!(broken * 10 >= CASES && near * 10 >= CASES);
     assert!(sides.iter().chain(&levels).all(|n| *n >= 5));
+    assert!(itself > 0);
     assert!(old_class >= 10 && several_methods >= 5 && several_classes >= 5);
     for w in [
         Unrelated,

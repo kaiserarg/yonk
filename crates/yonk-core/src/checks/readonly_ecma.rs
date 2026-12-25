@@ -1,7 +1,12 @@
 //! A new write to a TypeScript property the other side made `readonly` (bead
-//! yonk-jls5j): `k.n = 2`, `k.n += 1`, `k.n++` or `[k.n] = a`, which no longer
-//! compiles. The property is one of a class or an interface, and the receiver a
-//! variable or, in a method of the class, `this`.
+//! yonk-jls5j): `k.n = 2`, `k.n += 1`, `k.n++`, `[k.n] = a` or `delete k.n`,
+//! which no longer compiles. The property is one of a class or an interface, and
+//! the receiver a variable or, in a method of the class, `this`.
+//!
+//! Also a new write to the elements of such a property after the other side
+//! changed its written type from `T[]` or `Array<T>` to `readonly T[]` or
+//! `ReadonlyArray<T>` (bead yonk-1lp83.204): a call of one of [`MUTATORS`]
+//! (`k.a.push(1)`), or `k.a[0] = x`, `k.a[0]++` or `[k.a[0]] = b`.
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
@@ -11,6 +16,8 @@
 //!   without `static`, `abstract`, `accessor` or a decorator ([`declared`]).
 //!   An interface is also neither generic nor extending, and neither its file
 //!   nor the using file extends it.
+//! - A `delete` counts as new only if the side that added it declares the
+//!   property with `?`: without one, strict TypeScript rejects it already.
 //! - The receiver is a parameter or a `const` or `let` variable annotated with
 //!   exactly the class, and nothing in its scope may rebind its name
 //!   ([`is_read`]) or, before the write, narrow it to a subclass, which may
@@ -20,23 +27,37 @@
 //! - The class's name means the class everywhere in the using file
 //!   ([`is_class_use`]), which declares it or imports it by name through a
 //!   relative path that fits no other file of the merge.
+//! - An array property has one of those four types in every version
+//!   ([`array_type`]), and is not optional for the side that added the write.
+//!   The names `Array` and `ReadonlyArray` mean the built-in types
+//!   ([`rebinds_array`]). Nothing before the write may narrow `k.a` itself, as
+//!   `Array.isArray(k.a)` does ([`Target::narrows_array`]).
 //! - The side that made the property `readonly` has no such write itself, and
 //!   the file has no `@ts-ignore` or the like.
 //!
 //! Limits: `this.n` anywhere in a constructor or directly in the initializer of
-//! a field, receivers without a written type, `for (k.n of a)`, `delete`,
-//! variables of a generic class, interfaces that are generic, extending,
-//! extended or written on one line, a field that became a parameter property,
-//! barrel files, namespace and default imports and path aliases are not
-//! reported. Files the merge did not change are not seen.
+//! a field, receivers without a written type, `for (k.n of a)`, `delete` of a
+//! property without `?` (also `n: T | undefined`, or where `strictNullChecks`
+//! is off), `delete k?.n`, `delete k["n"]`, variables of a generic class,
+//! interfaces that are generic, extending or extended, a property that became
+//! `readonly` in an interface written on one line, a field that became a
+//! parameter property, barrel files, namespace and default imports and path
+//! aliases are not reported. Files the merge did not change are not seen.
+//!
+//! Of arrays, these are missed too: optional properties, unions, tuples,
+//! `Readonly<T[]>` and type aliases as the property's type, properties of an
+//! object type alias, `k.a.length = 0`, `delete k.a[0]`, `k.a["push"](1)`,
+//! `k.a["0"] = x`, `k.a.push.apply(..)`, `for (k.a[0] of b)`, an array under
+//! another name (`const a = k.a`), and any write after `k.a` was passed to a
+//! call or compared.
 //!
 //! The kind is [`FindingKind::MissingField`], the one for code out of step
 //! with a changed declaration: the merge acts on a `BrokenReference` as if the
 //! name were gone, and `--fix` on an `ArityMismatch`.
 //!
 //! Cost: candidates come from the entities alone. Only when a side did add a
-//! `readonly`, and the other side changed a file that names the class, is a
-//! syntax tree read, one at a time.
+//! `readonly` or a `ReadonlyArray`, and the other side changed a file that
+//! names the class, is a syntax tree read, one at a time.
 
 use super::keys_ecma::resolves_to;
 use super::{
@@ -52,16 +73,39 @@ use tree_sitter::{Node, Tree};
 /// The longest write a message shows in full, in characters.
 const MAX_SNIPPET: usize = 60;
 
+/// The methods of `Array` that change it, which `ReadonlyArray` lacks.
+const MUTATORS: [&str; 9] = [
+    "push",
+    "pop",
+    "shift",
+    "unshift",
+    "splice",
+    "sort",
+    "reverse",
+    "fill",
+    "copyWithin",
+];
+
+/// What a side did to a property.
+#[derive(Clone, Copy, PartialEq)]
+enum Change {
+    /// It made the property `readonly`.
+    Property,
+    /// It made the property's type a readonly array.
+    Array,
+}
+
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     for home in 0..files.len() {
         for side in [MergeSide::Ours, MergeSide::Theirs] {
-            for (class, member) in changed_members(files, home, side) {
+            for (class, member, change) in changed_members(files, home, side) {
                 let target = Target {
                     files,
                     home,
                     class,
                     member,
+                    change,
                 };
                 if let Some(found) = target.check(opaque, side) {
                     out.extend(found);
@@ -77,12 +121,14 @@ fn is_typescript(f: &FileAnalysis) -> bool {
 }
 
 /// The class and name of each property of `files[home]` that `side` may have
-/// made `readonly`, judged by the entities; [`Target::confirm`] makes sure.
+/// made `readonly` or a readonly array, judged by the entities (and `side`'s
+/// tree for a constructor or an interface on one line); [`Target::confirm`]
+/// makes sure.
 fn changed_members<'f>(
     files: &'f [FileAnalysis],
     home: usize,
     side: MergeSide,
-) -> Vec<(&'f str, &'f str)> {
+) -> Vec<(&'f str, &'f str, Change)> {
     let (x, y) = (side.version(), side.other().version());
     let mut out = Vec::new();
     let Some(f) = files.get(home) else {
@@ -92,7 +138,9 @@ fn changed_members<'f>(
         || f.src[x] == f.src[BASE]
         || f.src[y] == f.src[MERGED]
         || f.path.is_some_and(|p| p.contains(".d."))
-        || !mentions(f.src[x], "readonly")
+        || !["readonly", "ReadonlyArray"]
+            .iter()
+            .any(|word| mentions(f.src[x], word))
     {
         return out;
     }
@@ -100,7 +148,7 @@ fn changed_members<'f>(
     let members = |v: usize| -> HashMap<&'f str, &'f str> {
         f.entities[v]
             .iter()
-            .filter(|e| e.kind == EntityKind::Method)
+            .filter(|e| matches!(e.kind, EntityKind::Method | EntityKind::Type))
             .filter_map(|e| Some((e.name.as_str(), f.src[v].get(e.span.clone())?)))
             .collect()
     };
@@ -110,17 +158,35 @@ fn changed_members<'f>(
         let Some(text) = f.src[x].get(e.span.clone()) else {
             continue;
         };
-        let Some((class, member)) = e.name.split_once('.') else {
+        if !text.contains("readonly") && !text.contains("ReadonlyArray") {
+            continue;
+        }
+        let once = |name: &str| {
+            [BASE, x, y, MERGED]
+                .iter()
+                .all(|&v| count(&f.defs[v], name) == 1)
+        };
+        // An interface whose members are no entities, as on one line.
+        let whole = e.kind == EntityKind::Type;
+        let (class, member) = if whole {
+            (e.name.as_str(), "")
+        } else if let Some(names) = e.name.split_once('.') {
+            names
+        } else {
             continue;
         };
-        if e.kind != EntityKind::Method
-            || !text.contains("readonly")
-            || !is_identifier(class)
+        if !is_identifier(class) || !once(class) {
+            continue;
+        }
+        if whole {
+            if !mentions(text, "interface") {
+                continue;
+            }
+        } else if e.kind != EntityKind::Method
             || !is_identifier(member)
+            || !once(&e.name)
             || ![BASE, x, y, MERGED].iter().all(|&v| {
-                count(&f.defs[v], class) == 1
-                    && count(&f.defs[v], &e.name) == 1
-                    && count(&f.defs[v], &format!("{class}.get {member}")) == 0
+                count(&f.defs[v], &format!("{class}.get {member}")) == 0
                     && count(&f.defs[v], &format!("{class}.set {member}")) == 0
             })
         {
@@ -134,21 +200,37 @@ fn changed_members<'f>(
         else {
             continue;
         };
-        if member == "constructor" {
-            let words = |text: &str| text.matches("readonly").count();
-            if words(text) > words(base)
-                && words(merged) > words(using)
-                && files.iter().any(|f| may_use(f, x, y, class))
-            {
-                let names = readonly_parameters(f, x, class).unwrap_or_default();
-                out.extend(names.into_iter().map(|n| (class, n)));
+        if whole || member == "constructor" {
+            let grew = |words: fn(&str) -> usize| {
+                words(text) > words(base) && words(merged) > words(using)
+            };
+            let property = !whole && grew(|text| text.matches("readonly").count());
+            let array = grew(array_words);
+            if (property || array) && files.iter().any(|f| may_use(f, x, y, class)) {
+                let found = readonly_members(f, x, class).unwrap_or_default();
+                out.extend(
+                    found
+                        .into_iter()
+                        .filter(|(_, change)| match change {
+                            Change::Property => property,
+                            Change::Array => array,
+                        })
+                        .map(|(name, change)| (class, name, change)),
+                );
             }
-        } else if field_readonly(text) == Some(true)
-            && field_readonly(base) == Some(false)
-            && field_readonly(using) == Some(false)
-            && field_readonly(merged) == Some(true)
+            continue;
+        }
+        let parts = [text, merged, base, using].map(field_parts);
+        let [Some(text), Some(merged), Some(base), Some(using)] = parts else {
+            continue;
+        };
+        if text.0 && merged.0 && !base.0 && !using.0 {
+            out.push((class, member, Change::Property));
+        }
+        if [text.1, merged.1].map(array_text) == [Some(true); 2]
+            && [base.1, using.1].map(array_text) == [Some(false); 2]
         {
-            out.push((class, member));
+            out.push((class, member, Change::Array));
         }
     }
     out
@@ -163,8 +245,14 @@ fn may_use(f: &FileAnalysis, x: usize, y: usize, class: &str) -> bool {
         && mentions(f.src[MERGED], class)
 }
 
-/// The names of the `readonly` parameter properties of `class` in version `v`.
-fn readonly_parameters<'a>(f: &FileAnalysis<'a>, v: usize, class: &str) -> Option<Vec<&'a str>> {
+/// The parameter properties of the class `class` in version `v`, or the
+/// properties of the interface, that are `readonly` or a readonly array, one
+/// item for each. Of an interface only the arrays.
+fn readonly_members<'a>(
+    f: &FileAnalysis<'a>,
+    v: usize,
+    class: &str,
+) -> Option<Vec<(&'a str, Change)>> {
     if !f.tree_ok(v) {
         return None;
     }
@@ -172,13 +260,42 @@ fn readonly_parameters<'a>(f: &FileAnalysis<'a>, v: usize, class: &str) -> Optio
     let src: &'a str = f.src[v];
     let (class, _) = top_level_class(tree, src, class)?;
     let mut out = Vec::new();
+    if is_interface(class) {
+        let body = class.child_by_field_name("body")?;
+        let mut c = body.walk();
+        for m in body.named_children(&mut c) {
+            if m.kind() == "property_signature" && array_type(m, src) == Some(true) {
+                out.extend(node_field(m, "name", src).map(|name| (name, Change::Array)));
+            }
+        }
+        return Some(out);
+    }
     for p in constructor_parameters(class, src) {
-        let name = p.child_by_field_name("pattern");
-        if let Some(name) = name.filter(|n| n.kind() == "identifier" && has_child(p, "readonly")) {
-            out.extend(src.get(name.byte_range()));
+        let Some(name) = p
+            .child_by_field_name("pattern")
+            .filter(|n| n.kind() == "identifier")
+            .and_then(|n| src.get(n.byte_range()))
+        else {
+            continue;
+        };
+        if has_child(p, "readonly") {
+            out.push((name, Change::Property));
+        }
+        if is_parameter_property(p) && array_type(p, src) == Some(true) {
+            out.push((name, Change::Array));
         }
     }
     Some(out)
+}
+
+/// How many types in `text` may be a readonly array: each `ReadonlyArray`, and
+/// each `readonly` right after a `:`, where it is no modifier.
+fn array_words(text: &str) -> usize {
+    let types = text.match_indices("readonly").filter(|(at, _)| {
+        text.get(..*at)
+            .is_some_and(|before| before.trim_end().ends_with(':'))
+    });
+    text.matches("ReadonlyArray").count() + types.count()
 }
 
 fn is_ident_char(c: char) -> bool {
@@ -207,10 +324,11 @@ fn skip_comments(text: &str) -> Option<&str> {
     }
 }
 
-/// Whether the public field whose source is `text` is `readonly`. `None` for a
-/// method, a member this check leaves alone (`static`, not public, decorated,
-/// ..), and anything that can't be read.
-fn field_readonly(text: &str) -> Option<bool> {
+/// Whether the public field whose source is `text` is `readonly`, and what
+/// follows its name and `?` or `!`. `None` for a method, a member this check
+/// leaves alone (`static`, not public, decorated, ..), and anything that can't
+/// be read.
+fn field_parts(text: &str) -> Option<(bool, &str)> {
     let mut rest = skip_comments(text)?;
     let mut readonly = false;
     loop {
@@ -231,7 +349,22 @@ fn field_readonly(text: &str) -> Option<bool> {
             continue;
         }
         let after = skip_comments(after.strip_prefix(['?', '!']).unwrap_or(after))?;
-        return matches!(after.chars().next(), Some(':' | '=' | ';') | None).then_some(readonly);
+        return matches!(after.chars().next(), Some(':' | '=' | ';') | None)
+            .then_some((readonly, after));
+    }
+}
+
+/// Whether the type that `rest`, the source of a field after its name, starts
+/// with looks like a readonly array (`Some(true)`) or another one. `None` if it
+/// has no type or one that is certainly no array. Only a guess: [`array_type`]
+/// makes sure.
+fn array_text(rest: &str) -> Option<bool> {
+    let text = skip_comments(rest.strip_prefix(':')?)?;
+    let end = text.find(|c| !is_ident_char(c)).unwrap_or(text.len());
+    match text.get(..end)? {
+        "ReadonlyArray" => Some(true),
+        "Array" => Some(false),
+        word => text.contains("[]").then_some(word == "readonly"),
     }
 }
 
@@ -241,6 +374,8 @@ struct Target<'f, 'a> {
     home: usize,
     class: &'f str,
     member: &'f str,
+    /// What one side did to it.
+    change: Change,
 }
 
 /// What the home file's trees say of the class.
@@ -252,9 +387,12 @@ struct Confirmed {
     guards: bool,
     /// It is an interface.
     interface: bool,
+    /// The writing side declares the property with `?`, so it may delete it.
+    optional: bool,
 }
 
-/// What one version of a file does with the property.
+/// What one version of a file does with the property. A `delete` is a write,
+/// and for [`Change::Array`] only a write to the elements is one.
 #[derive(Default)]
 struct Uses<'a> {
     /// Each write to it on a receiver that is certainly of the class.
@@ -298,6 +436,8 @@ impl<'a> Target<'_, 'a> {
                 let text = f.src[MERGED];
                 (text.contains("declare module") || text.contains("declare global"))
                     && mentions(text, class)
+                    // One that gives every readonly array more methods.
+                    || self.change == Change::Array && text.contains("interface ReadonlyArray")
             })
         {
             return None;
@@ -324,12 +464,16 @@ impl<'a> Target<'_, 'a> {
 
     fn finding(&self, i: usize, side: MergeSide, write: &str) -> Finding {
         let name = format!("{}.{}", self.class, self.member);
+        let made = match self.change {
+            Change::Property => "readonly",
+            Change::Array => "a readonly array",
+        };
         Finding {
             path: self.files.get(i).and_then(|f| f.path).map(str::to_string),
             kind: FindingKind::MissingField,
             side: Some(side),
             message: format!(
-                "{} made `{name}` readonly, but {} added `{}`",
+                "{} made `{name}` {made}, but {} added `{}`",
                 side.name(),
                 side.other().name(),
                 snippet(write),
@@ -346,13 +490,32 @@ impl<'a> Target<'_, 'a> {
             return None;
         }
         let mut confirmed: Option<Confirmed> = None;
+        let mut optional = false;
         // The last one is the merged file.
         for v in [BASE, y, x, MERGED] {
             let tree = &*f.tree(v)?;
             let src = f.src[v];
             let (node, exported) = top_level_class(tree, src, self.class)?;
-            if declared(node, src, self.member)? != (v == x || v == MERGED) {
+            let property = declared(node, src, self.member)?;
+            let question = has_child(property, "?");
+            let readonly = match self.change {
+                Change::Property => has_child(property, "readonly"),
+                // Without a `!`, a plain write to an optional one is an error.
+                Change::Array if v == y && question => return None,
+                Change::Array => {
+                    let generic = annotated(property, "type")?.kind() == "generic_type";
+                    if generic && rebinds_array(tree, src) {
+                        return None;
+                    }
+                    array_type(property, src)?
+                }
+            };
+            if readonly != (v == x || v == MERGED) {
                 return None;
+            }
+            // Not the merged one: the other side may have dropped the `?`.
+            if v == y {
+                optional = question;
             }
             let interface = !is_class(node);
             if confirmed.is_some_and(|c| c.interface != interface) {
@@ -362,6 +525,7 @@ impl<'a> Target<'_, 'a> {
                 exported,
                 guards: may_guard(node, src),
                 interface,
+                optional,
             });
         }
         confirmed
@@ -380,10 +544,9 @@ impl<'a> Target<'_, 'a> {
             return None;
         }
         let times = |uses: &Uses, write: &str| uses.bad.iter().filter(|w| **w == write).count();
-        merged
-            .bad
-            .into_iter()
-            .find(|write| times(&using, write) > times(&base, write))
+        merged.bad.into_iter().find(|write| {
+            (target.optional || !is_delete(write)) && times(&using, write) > times(&base, write)
+        })
     }
 
     /// The writes in version `v` of file `i`; `None` if it can't be judged.
@@ -426,7 +589,7 @@ impl<'a> Target<'_, 'a> {
             }
             "this" if i == self.home && !target.interface => {
                 // Most are neither, and need no look at what is around them.
-                let narrowing = narrows(node, src, target.guards);
+                let narrowing = narrows(node, src, target.guards) || self.narrows_array(node, src);
                 let write = self.write_on(node, src);
                 if !narrowing && write.is_none() {
                     return;
@@ -516,7 +679,8 @@ impl<'a> Target<'_, 'a> {
                 };
                 if r.declared != node.id() {
                     r.known = r.known && is_read(node, src);
-                    r.narrowed = r.narrowed || narrows(node, src, guards);
+                    r.narrowed =
+                        r.narrowed || narrows(node, src, guards) || self.narrows_array(node, src);
                     if innermost && !r.narrowed {
                         r.writes.extend(self.write_on(node, src));
                     }
@@ -539,8 +703,27 @@ impl<'a> Target<'_, 'a> {
         src.get(self.write_of(access, src)?.byte_range())
     }
 
-    /// The assignment or update that writes the property, if `access` is the
-    /// `k.n` it writes to, also as a target in a destructuring assignment.
+    /// Whether the array property of `receiver` is used in a way that may narrow
+    /// its type from there on, as `Array.isArray(k.a)` makes it writable again.
+    fn narrows_array(&self, receiver: Node, src: &str) -> bool {
+        if self.change != Change::Array {
+            return false;
+        }
+        let (receiver, Some(access)) = outermost(receiver) else {
+            return false;
+        };
+        let member = match access.kind() {
+            "member_expression" => node_field(access, "property", src) == Some(self.member),
+            // `k["a"]` is the same property, and any other index may be.
+            "subscript_expression" => true,
+            _ => false,
+        };
+        member && is_field(access, "object", receiver) && narrows(access, src, false)
+    }
+
+    /// The expression that writes the property, if `access` is the `k.n` it
+    /// writes to ([`written`]), or for [`Change::Array`] the one that writes the
+    /// elements of `access`.
     fn write_of<'t>(&self, access: Node<'t>, src: &str) -> Option<Node<'t>> {
         if access.kind() != "member_expression"
             || node_field(access, "property", src) != Some(self.member)
@@ -548,26 +731,81 @@ impl<'a> Target<'_, 'a> {
         {
             return None;
         }
-        let (mut target, mut parent) = outermost(access);
-        loop {
-            let p = parent?;
-            // The field of a pattern that holds what is written to.
-            let field = match p.kind() {
-                "assignment_expression" | "augmented_assignment_expression" => {
-                    return is_field(p, "left", target).then_some(p);
-                }
-                "update_expression" => return is_field(p, "argument", target).then_some(p),
-                "array_pattern" | "object_pattern" | "rest_pattern" => None,
-                "pair_pattern" => Some("value"),
-                "assignment_pattern" | "object_assignment_pattern" => Some("left"),
-                _ => return None,
-            };
-            if field.is_some_and(|field| !is_field(p, field, target)) {
-                return None;
+        if self.change == Change::Property {
+            return written(access, src);
+        }
+        let (array, parent) = outermost(access);
+        let parent = parent.filter(|p| is_field(*p, "object", array))?;
+        match parent.kind() {
+            "member_expression" => {
+                let mutates = MUTATORS.contains(&node_field(parent, "property", src)?);
+                outermost(parent).1.filter(|_| mutates && called(parent))
             }
-            (target, parent) = (p, p.parent());
+            "subscript_expression" => {
+                let index = parent.child_by_field_name("index")?;
+                if is_optional(parent) || index.kind() == "string" {
+                    return None;
+                }
+                written(parent, src).filter(|write| write.kind() != "unary_expression")
+            }
+            _ => None,
         }
     }
+}
+
+/// The assignment, update or `delete` that writes to `access`, also as a target
+/// in a destructuring assignment.
+fn written<'t>(access: Node<'t>, src: &str) -> Option<Node<'t>> {
+    let (mut target, mut parent) = outermost(access);
+    loop {
+        let p = parent?;
+        // The field of a pattern that holds what is written to.
+        let field = match p.kind() {
+            "assignment_expression" | "augmented_assignment_expression" => {
+                return is_field(p, "left", target).then_some(p);
+            }
+            "update_expression" => return is_field(p, "argument", target).then_some(p),
+            "unary_expression" => {
+                return (is_field(p, "argument", target)
+                    && node_field(p, "operator", src) == Some("delete")
+                    && !is_asserted(access, p))
+                .then_some(p);
+            }
+            "array_pattern" | "object_pattern" | "rest_pattern" => None,
+            "pair_pattern" => Some("value"),
+            "assignment_pattern" | "object_assignment_pattern" => Some("left"),
+            _ => return None,
+        };
+        if field.is_some_and(|field| !is_field(p, field, target)) {
+            return None;
+        }
+        (target, parent) = (p, p.parent());
+    }
+}
+
+/// Whether a `!` stands between `access` and `delete`, the expression that
+/// deletes it, or right after that: `delete k.n!` is an error of its own.
+fn is_asserted(access: Node, delete: Node) -> bool {
+    let mut at = access.parent();
+    while let Some(node) = at {
+        if node.kind() == "non_null_expression" {
+            return true;
+        }
+        if node.id() == delete.id() {
+            return delete
+                .parent()
+                .is_some_and(|p| p.kind() == "non_null_expression");
+        }
+        at = node.parent();
+    }
+    false
+}
+
+/// Whether `write`, the text of a write, is a `delete`.
+fn is_delete(write: &str) -> bool {
+    write
+        .strip_prefix("delete")
+        .is_some_and(|rest| !rest.starts_with(is_ident_char))
 }
 
 /// A write as a message shows it: on one line, and cut if it is long.
@@ -579,10 +817,9 @@ fn snippet(text: &str) -> String {
     }
 }
 
-/// Whether `class` declares the property `name` as `readonly`. `None` unless
-/// it is declared exactly once, as a public instance property. `class` may be
-/// an interface.
-fn declared(class: Node, src: &str, name: &str) -> Option<bool> {
+/// The declaration of the property `name` in `class`, which may be an interface.
+/// `None` unless it is declared exactly once, as a public instance property.
+fn declared<'t>(class: Node<'t>, src: &str, name: &str) -> Option<Node<'t>> {
     let body = class.child_by_field_name("body")?;
     let mut c = body.walk();
     let mut found: Vec<Node> = Vec::new();
@@ -591,12 +828,11 @@ fn declared(class: Node, src: &str, name: &str) -> Option<bool> {
             found.push(m);
         }
     }
-    found.extend(constructor_parameters(class, src).into_iter().filter(|p| {
-        node_field(*p, "pattern", src) == Some(name)
-            && ["accessibility_modifier", "override_modifier", "readonly"]
-                .iter()
-                .any(|kind| has_child(*p, kind))
-    }));
+    found.extend(
+        constructor_parameters(class, src)
+            .into_iter()
+            .filter(|p| node_field(*p, "pattern", src) == Some(name) && is_parameter_property(*p)),
+    );
     let [property] = found[..] else {
         return None;
     };
@@ -611,7 +847,61 @@ fn declared(class: Node, src: &str, name: &str) -> Option<bool> {
         "property_signature" => is_interface(class),
         _ => false,
     };
-    (plain && property_kind).then(|| has_child(property, "readonly"))
+    (plain && property_kind).then_some(property)
+}
+
+/// Whether the constructor parameter `node` also declares a property.
+fn is_parameter_property(node: Node) -> bool {
+    ["accessibility_modifier", "override_modifier", "readonly"]
+        .iter()
+        .any(|kind| has_child(node, kind))
+}
+
+/// Whether the written type of `property` is a readonly array (`readonly T[]`,
+/// `ReadonlyArray<T>`) or a plain one (`T[]`, `Array<T>`). `None` for any other
+/// type, or none.
+fn array_type(property: Node, src: &str) -> Option<bool> {
+    let written = annotated(property, "type")?;
+    match written.kind() {
+        "array_type" => Some(false),
+        "readonly_type" => {
+            let array = written.named_child(0)?;
+            (written.named_child_count() == 1 && array.kind() == "array_type").then_some(true)
+        }
+        "generic_type" => {
+            let arguments = written.child_by_field_name("type_arguments")?;
+            let readonly = match node_field(written, "name", src)? {
+                "Array" => false,
+                "ReadonlyArray" => true,
+                _ => return None,
+            };
+            (arguments.named_child_count() == 1).then_some(readonly)
+        }
+        _ => None,
+    }
+}
+
+/// Whether the file may give the name `Array` or `ReadonlyArray` a meaning of
+/// its own.
+fn rebinds_array(tree: &Tree, src: &str) -> bool {
+    let mut rebinds = false;
+    walk(tree, |node| {
+        if rebinds
+            || !matches!(node.kind(), "identifier" | "type_identifier")
+            || !matches!(src.get(node.byte_range()), Some("Array" | "ReadonlyArray"))
+        {
+            return;
+        }
+        rebinds = !node.parent().is_some_and(|p| match p.kind() {
+            "generic_type" => is_field(p, "name", node),
+            "member_expression" => is_field(p, "object", node),
+            "new_expression" => is_field(p, "constructor", node),
+            "call_expression" => is_field(p, "function", node),
+            "binary_expression" => true,
+            _ => false,
+        });
+    });
+    rebinds
 }
 
 /// The parameters of the constructor of `class`, also of its overloads.
@@ -1100,7 +1390,47 @@ mod tests {
             ("/* never closed", None),
             ("", None),
         ] {
-            assert_eq!(field_readonly(text), want, "{text}");
+            assert_eq!(field_parts(text).map(|(r, _)| r), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn array_types_are_guessed_from_the_text() {
+        for (text, want) in [
+            ("a: number[];", Some(false)),
+            ("a?: number[]", Some(false)),
+            ("a: Array<number>;", Some(false)),
+            ("a: /* readonly */ number[]", Some(false)),
+            ("readonly a: number[];", Some(false)),
+            ("a: (readonly number[])[];", Some(false)),
+            ("a: readonly number[];", Some(true)),
+            ("a!:readonly number[];", Some(true)),
+            ("public readonly a: readonly number[] = [];", Some(true)),
+            ("a: ReadonlyArray<number>;", Some(true)),
+            ("a: ReadonlyArray<number[]>;", Some(true)),
+            ("a: readonly [number];", None),
+            ("a: ReadonlySet<number>;", None),
+            ("a: number;", None),
+            ("a = [];", None),
+            ("a;", None),
+            ("a: /* never closed", None),
+        ] {
+            let (_, rest) = field_parts(text).unwrap();
+            assert_eq!(array_text(rest), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn readonly_array_types_are_counted_in_the_text() {
+        for (text, want) in [
+            ("interface K { a: readonly number[] }", 1),
+            ("interface K { a:\n readonly b[]; c: ReadonlyArray<d> }", 2),
+            ("interface K { readonly n: number }", 0),
+            ("constructor(public readonly a: number[]) {}", 0),
+            ("readonly", 0),
+            ("", 0),
+        ] {
+            assert_eq!(array_words(text), want, "{text}");
         }
     }
 
@@ -1198,6 +1528,105 @@ mod tests {
             let (peak, found) = cost(&[k(after), b(USER)]);
             assert_eq!(found.len(), 1);
             assert_eq!(peak, after.len().max(USER.len()));
+        }
+    }
+
+    #[test]
+    fn no_tree_is_read_for_a_delete_without_a_new_readonly() {
+        const BEFORE: &str = "export interface K {\n  n?: number;\n}\n";
+        const WIDER: &str = "export interface K {\n  n?: number | string;\n}\n";
+        const READONLY: &str = "export interface K {\n  readonly n?: number;\n}\n";
+        const USER: &str =
+            "import { K } from './k';\n\nexport function f(k: K) {\n  delete k.n;\n}\n";
+        for (after, want) in [(WIDER, 0), (READONLY, 1)] {
+            let (peak, found) = cost(&[
+                FileVersions {
+                    path: "k.ts",
+                    base: BEFORE,
+                    ours: after,
+                    theirs: BEFORE,
+                    merged: after,
+                },
+                FileVersions {
+                    path: "b.ts",
+                    base: "",
+                    ours: "",
+                    theirs: USER,
+                    merged: USER,
+                },
+            ]);
+            assert_eq!(found.len(), want, "{after}");
+            assert_eq!(peak, want * after.len().max(USER.len()), "{after}");
+        }
+    }
+
+    #[test]
+    fn no_tree_is_read_without_a_new_readonly_array() {
+        const USER: &str =
+            "import { K } from './k';\n\nexport function f(k: K) {\n  k.a.push(1);\n}\n";
+        let split = |field: &str| format!("export interface K {{\n  {field};\n}}\n");
+        let line = |field: &str| format!("export interface K {{ {field} }}\n");
+        let class =
+            |field: &str| format!("export class K {{\n  constructor(public {field}) {{}}\n}}\n");
+        let shapes: [&dyn Fn(&str) -> String; 3] = [&split, &line, &class];
+        for (shape, text) in shapes.into_iter().enumerate() {
+            for (before, after, want) in [
+                ("a: number[]", "a: string[]", 0),
+                ("a: Array<number>", "a: Array<string>", 0),
+                ("a: number[]", "a: readonly number[]", 1),
+                ("a: number[]", "a: ReadonlyArray<number>", 1),
+            ] {
+                let (before, after) = (text(before), text(after));
+                let k = FileVersions {
+                    path: "k.ts",
+                    base: &before,
+                    ours: &after,
+                    theirs: &before,
+                    merged: &after,
+                };
+                let b = |added: &'static str| FileVersions {
+                    path: "b.ts",
+                    base: "",
+                    ours: "",
+                    theirs: added,
+                    merged: added,
+                };
+                let (peak, found) = cost(&[k, b(USER)]);
+                assert_eq!(found.len(), want, "{shape} {after}");
+                assert_eq!(peak, want * after.len().max(USER.len()), "{after}");
+                // Nor when the other side adds nothing that names the class.
+                let (peak, found) = cost(&[k, b("export const g = 1;\n")]);
+                assert_eq!((peak, found.len()), (0, 0), "{after}");
+            }
+        }
+        // On one line, a property made `readonly` is not looked at.
+        let (before, after) = (line("a: number"), line("readonly a: number"));
+        let (peak, found) = cost(&[
+            FileVersions {
+                path: "k.ts",
+                base: &before,
+                ours: &after,
+                theirs: &before,
+                merged: &after,
+            },
+            FileVersions {
+                path: "b.ts",
+                base: "",
+                ours: "",
+                theirs: USER,
+                merged: USER,
+            },
+        ]);
+        assert_eq!((peak, found.len()), (0, 0));
+    }
+
+    #[test]
+    fn a_delete_is_told_from_a_name_that_starts_like_one() {
+        for write in ["delete k.n", "delete(k.n)", "delete\n  k.n"] {
+            assert!(is_delete(write), "{write}");
+        }
+        for write in ["deleted.n = 1", "delete$.n++", "k.n = 2", "[k.n] = [2]"] {
+            assert!(!is_delete(write), "{write}");
         }
     }
 }

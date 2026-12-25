@@ -769,6 +769,7 @@
         "--json",
         "--history <N>",
         "--junit <FILE>",
+        "--run-skipped",
         "--learn",
         "--report <FILE>",
         "--dry-run",
@@ -1000,6 +1001,59 @@
       "name": "ci run",
       "usage": "yonk ci run [OPTIONS]",
       "writes": "claims and an environment it removes again, and whatever the pipeline's tests and commands write"
+    },
+    {
+      "about": "From GitHub's run history: which workflows cost a lot and catch almost nothing by themselves, and what running them less often saves. Changes nothing; needs `gh`",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual; refused with --save (which writes the history)",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--github <OWNER/NAME>",
+        "--days <N>",
+        "--every <HOURS>",
+        "--sample <N>",
+        "--from <FILE>",
+        "--save <FILE>",
+        "--json",
+        "--repo <DIR>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "ci savings",
+      "usage": "yonk ci savings [OPTIONS]",
+      "writes": null
+    },
+    {
+      "about": "Write the GitHub workflow that runs the queue, .github/workflows/yonk-queue.yml. The main branch, the toolchains and the test command come from this repository; without tests to run it stops",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "prints the workflow and writes nothing",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--force",
+        "--test-cmd <CMD>",
+        "--repo <REPO>",
+        "--remote <REMOTE>",
+        "--main <MAIN>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": false,
+      "name": "queue init",
+      "usage": "yonk queue init [OPTIONS]",
+      "writes": ".github/workflows/yonk-queue.yml"
     },
     {
       "about": "Add a PR to the queue (again, after a new push: it goes to the back)",
@@ -1638,6 +1692,7 @@
       },
       "flags": [
         "--json",
+        "--from-hook <HARNESS>",
         "--dry-run",
         "--output-mode <OUTPUT_MODE>",
         "--budget <TOKENS>",

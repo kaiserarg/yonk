@@ -725,6 +725,82 @@ fn unknown_paths_are_unmapped() {
     assert_eq!(sel.tests.len(), 1);
 }
 
+/// A data file stays unmapped even when a test spells its path. One literal
+/// reader doesn't rule out others: in this repo `embedding_docs.rs` is the only
+/// test that spells `schemas/merge.schema.json`, yet `json_schemas.rs` reads it
+/// too, through `read_dir("schemas")`. Selecting only the literal reader would
+/// skip that second test, so the map must ask for a full run.
+#[test]
+fn data_file_with_a_literal_reader_still_needs_a_full_run() {
+    let repo = Scratch::new(
+        "data-literal",
+        &[
+            ("schemas/a.json", "{}\n"),
+            ("app.py", "def f():\n    return 1\n"),
+            (
+                "tests/test_literal.py",
+                "def test_literal():\n    assert open(\"schemas/a.json\").read()\n",
+            ),
+            (
+                "tests/test_walk.py",
+                "from pathlib import Path\n\n\ndef test_walk():\n    for p in Path(\"schemas\").iterdir():\n        assert p.read_text()\n",
+            ),
+            (
+                "tests/test_computed.py",
+                "def test_computed():\n    for name in [\"a\"]:\n        assert open(f\"schemas/{name}.json\").read()\n",
+            ),
+            (
+                "tests/test_app.py",
+                "from app import f\n\n\ndef test_f():\n    assert f() == 1\n",
+            ),
+        ],
+    );
+    let map = TestMap::build(&repo.0, None).unwrap();
+
+    let data = ChangedEntity::file("schemas/a.json");
+    let sel = map.affected(std::slice::from_ref(&data));
+    assert_eq!(sel.unmapped, ["schemas/a.json"]);
+
+    // A mapped change beside it must not hide the unmapped one.
+    let sel = map.affected(&[data, ChangedEntity::entity("app.py", "f")]);
+    assert_eq!(sel.unmapped, ["schemas/a.json"]);
+    assert!(sel.tests.iter().any(|t| t.path == "tests/test_app.py"));
+
+    // The full run covers every reader, however it finds the file.
+    let all: Vec<String> = map.tests().into_iter().map(|t| t.path).collect();
+    for reader in [
+        "tests/test_literal.py",
+        "tests/test_walk.py",
+        "tests/test_computed.py",
+    ] {
+        assert!(all.iter().any(|t| t == reader), "{reader} not in {all:?}");
+    }
+}
+
+#[test]
+fn data_file_without_a_known_reader_needs_a_full_run() {
+    let repo = Scratch::new(
+        "data-orphan",
+        &[
+            ("data/orphan.json", "{}\n"),
+            (
+                "tests/test_other.py",
+                "def test_other():\n    assert True\n",
+            ),
+        ],
+    );
+    let map = TestMap::build(&repo.0, None).unwrap();
+    for (changed, want) in [
+        ("data/orphan.json", "data/orphan.json"),
+        ("./data/orphan.json", "data/orphan.json"),
+        // Not on disk: a deleted data file.
+        ("data/deleted.json", "data/deleted.json"),
+    ] {
+        let sel = map.affected(&[ChangedEntity::file(changed)]);
+        assert_eq!(sel.unmapped, [want], "changed {changed}");
+    }
+}
+
 #[test]
 fn deleted_entity_counts_as_whole_file_change() {
     let map = map("ts");

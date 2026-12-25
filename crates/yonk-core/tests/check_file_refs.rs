@@ -364,7 +364,6 @@ fn ignores_steps_that_may_not_read_the_file() {
         "      - run: bash scripts/*.sh\n",
         "      - run: bash $DIR/scripts/run.sh\n",
         "      - run: bash ${{ env.DIR }}scripts/run.sh\n",
-        "      - run: bash scripts/run.sh --fast\n",
         "      - run: bash -x scripts/run.sh\n",
         "      - run: bash scripts/run.sh && true\n",
         "      - run: scripts/run.sh\n",

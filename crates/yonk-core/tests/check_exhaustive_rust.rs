@@ -210,6 +210,7 @@ fn a_new_match_without_the_new_variant_is_reported() {
         ("parentheses", with_arms("(E::A | E::B) => 1,")),
         ("references", with_arms("&E::A => 1,\n        &E::B => 2,")),
         ("captured", with_arms("x @ (E::A | E::B) => f(x),")),
+        ("tuple", with_arms("(E::A, _) => 1,\n        (E::B, _) => 2,")),
         ("comments", with_arms("// a\n        E::A => 1, // b\n        E::B /* c */ => 2,")),
         (
             "tuple and struct variants",
@@ -657,16 +658,8 @@ fn a_match_that_is_complete_or_unclear_is_not_reported() {
             "macro arm",
             with_arms("E::A => 1,\n        E::B => 2,\n        rest!() => 3,"),
         ),
-        ("tuple", two("(E::A, _) => 1,", "(E::B, _) => 2,")),
         ("one-element tuple", two("(E::A,) => 1,", "(E::B,) => 2,")),
         ("no arms", with_arms("")),
-        (
-            "bare names after use E::*",
-            vec![file(
-                BASE,
-                &arms("A => 1,\n        B => 2,").replace("    match", "    use E::*;\n    match"),
-            )],
-        ),
         (
             "if let",
             vec![file(

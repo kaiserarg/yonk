@@ -1,8 +1,18 @@
-//! A Python `self.x` one side removes while the other adds a read of it in
-//! the same class (bead yonk-dkrel). Git merges the two clean, and the read
-//! raises `AttributeError` when it runs.
+//! A Python attribute one side removes while the other adds a use of it.
+//! Git merges the two clean, and the use raises `AttributeError` when it
+//! runs. The use is one of these (the second and third are bead
+//! yonk-1lp83.154, the last is yonk-1lp83.205):
 //!
-//! Only classes this file fully explains are checked: top level, no base
+//! - `self.x` in the same class or its family in the file (bead yonk-dkrel);
+//! - `k.x` in any file of the merge, where `k` is a parameter annotated with
+//!   exactly the class: `k: K` ([`Read`]);
+//! - `self.x` in a class of another file whose only base is the class
+//!   ([`Lost::subclass_read`]);
+//! - `patch.object(K, "x")` or `monkeypatch.setattr(K, "x", ..)` in any file of
+//!   the merge, where `x` was a class attribute, such as a method
+//!   ([`Lost::mock_use`]).
+//!
+//! Only classes their file fully explains are checked: top level, no base
 //! class outside the file, no decorator but `dataclass`, no metaclass,
 //! `__slots__`, `__getattr__` or `__getattribute__`. The whole family (in-file
 //! bases and subclasses) must be like that, in all four versions. An
@@ -10,14 +20,69 @@
 //! relative, a store through another receiver (`obj.x = 1`), a name the file
 //! tests with `hasattr`, or any use of `setattr`, `__dict__` and the like.
 //! `validate` rejects an entity merge on a finding, so any doubt means none.
+//!
+//! The second and third kind need more:
+//!
+//! - The class name has one binding in the reading file: the class itself, or
+//!   a top-level `from M import K` that can only mean its file
+//!   ([`Lost::is_known_in`]).
+//! - The parameter keeps its value, and nothing around the read expects an
+//!   `AttributeError` or narrows the type.
+//! - No merged file gives a class another name, may set the attribute, or adds
+//!   a subclass that could ([`Lost::is_doubtful`]).
+//! - The side that removed the attribute has no such read, and the merge lost
+//!   none of its reads of that name: one may only have moved
+//!   ([`Lost::is_new`]).
+//!
+//! A mock needs the same of the class name, and of the merged files, but for
+//! the calls of [`mock_call`], which only replace what is there. It also needs:
+//!
+//! - `patch` or `mock` has one binding, its top-level import, and every `patch`
+//!   in a file that names the class or the attribute is such a call. A
+//!   `monkeypatch` is a parameter.
+//! - The call raises where it stands: `patch.object` is a `with` item, a
+//!   decorator or `.start()`ed, and nothing around it expects the error or
+//!   skips the test ([`Mocks`]).
+//! - The side that removed the attribute has no such call
+//!   ([`Lost::is_new_mock`]).
+//!
+//! Still missed for mocks: `m.K`, an alias or a subclass as the target,
+//! `mocker`, `patch("a.K.x")` and any file that has one, a patcher started
+//! later, imports inside a function, `monkeypatch` in the class's own file, a
+//! dataclass field, and an attribute that became `self.x = ..`.
+//!
+//! Still missed for reads: a class under an alias, `k: m.K`, `k: "K"`, a
+//! parameter with a default, a re-exported class, an import under
+//! `TYPE_CHECKING`, `k = K()`, an attribute that `K` itself inherits, and a
+//! class with several bases or with `K` as an indirect base. Files the merge
+//! did not change are not seen, so neither is a subclass there that sets the
+//! attribute.
 
+use super::arity::py_module_paths;
 use super::{mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide};
 use super::{BASE, MERGED, OURS, THEIRS};
 use crate::Language;
 use std::cell::OnceCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use tree_sitter::{Node, Tree};
+
+/// Decorators that run the function they wrap as written.
+const TRUSTED: [&str; 9] = [
+    "property",
+    "cached_property",
+    "setter",
+    "getter",
+    "deleter",
+    "abstractmethod",
+    "override",
+    "contextmanager",
+    "asynccontextmanager",
+];
+
+/// Words of a file that may replace a class or its attributes at run time,
+/// beside `patch` and those of [`Facts::scan_dynamic`].
+const REPLACES: [&str; 2] = ["globals", "sys.modules"];
 
 /// One file's [`Facts`] per version, filled on first use.
 type Lazy<'a> = [OnceCell<Option<Facts<'a>>>; 4];
@@ -37,7 +102,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
         {
             continue;
         }
-        let Some(merged) = facts(i, MERGED).filter(|m| !m.dynamic) else {
+        let Some(merged) = facts(i, MERGED).filter(|m| !m.is_dynamic()) else {
             continue;
         };
         let dangling = merged.dangling_reads();
@@ -93,6 +158,1115 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
             });
         }
     }
+    other_receivers(files, opaque, &facts, out);
+}
+
+/// Report new reads of a removed attribute through a parameter or in a
+/// subclass in another file, and new mocks of it. Reads no tree unless the
+/// texts show that one side dropped a name and the other added a `.name`, or a
+/// `"name"` in a file that may mock.
+fn other_receivers<'c, 'a: 'c>(
+    files: &[FileAnalysis<'a>],
+    opaque: &[&str],
+    facts: &impl Fn(usize, usize) -> Option<&'c Facts<'a>>,
+    out: &mut Vec<Finding>,
+) {
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        let (x, y) = (side.version(), side.other().version());
+        let homes: Vec<usize> = (0..files.len())
+            .filter(|&i| {
+                let f = &files[i];
+                f.lang == Language::Python
+                    && f.src[x] != f.src[BASE]
+                    && f.src[MERGED] != f.src[y]
+                    && (0..4).all(|v| f.tree_ok(v))
+            })
+            .collect();
+        if homes.is_empty() {
+            continue;
+        }
+        // Each `.name` the merge has more of than side `x`, and where.
+        let mut gained: HashMap<&str, Vec<usize>> = HashMap::new();
+        // The same for each `"name"` that a mock may have.
+        let mut mocked: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, f) in files.iter().enumerate() {
+            let same = f.src[y] == f.src[BASE] || f.src[MERGED] == f.src[x];
+            if f.lang != Language::Python || same {
+                continue;
+            }
+            let more = surplus(f.src[MERGED], f.src[x], |word, dotted| {
+                dotted && !word.starts_with("__")
+            });
+            for word in more {
+                gained.entry(word).or_default().push(i);
+            }
+            if ["patch", "setattr"]
+                .iter()
+                .any(|w| f.src[MERGED].contains(w))
+            {
+                for name in surplus_quoted(f.src[MERGED], f.src[x]) {
+                    mocked.entry(name).or_default().push(i);
+                }
+            }
+        }
+        if gained.is_empty() && mocked.is_empty() {
+            continue;
+        }
+        for home in homes {
+            let f = &files[home];
+            let dropped = surplus(f.src[BASE], f.src[x], |word, _| {
+                gained.contains_key(word) || mocked.contains_key(word)
+            });
+            for attr in dropped {
+                if opaque.iter().any(|t| mentions(t, attr)) {
+                    continue;
+                }
+                let (Some(base), Some(removing), Some(reading), Some(merged)) = (
+                    facts(home, BASE),
+                    facts(home, x),
+                    facts(home, y),
+                    facts(home, MERGED).filter(|m| !m.is_dynamic()),
+                ) else {
+                    break;
+                };
+                for class in base.classes.iter().filter(|c| c.defines(attr)) {
+                    let gone = merged.class(class.name).is_some_and(|c| {
+                        let family = merged.family(c);
+                        family.plain
+                            && !family.names.contains("__new__")
+                            && merged.undefined(c, attr)
+                    });
+                    if !gone || !removed(class.name, attr, base, removing, reading) {
+                        continue;
+                    }
+                    let lost = Lost {
+                        files,
+                        facts,
+                        home,
+                        class: class.name,
+                        attr,
+                        x,
+                    };
+                    let reported = |out: &[Finding], i: usize| {
+                        out.iter()
+                            .any(|o| o.path.as_deref() == files[i].path && o.symbol == attr)
+                    };
+                    for &i in gained.get(attr).into_iter().flatten() {
+                        if reported(out, i) {
+                            continue;
+                        }
+                        if let Some(read) = lost.added_read(i) {
+                            out.push(lost.finding(side, i, &read));
+                        }
+                    }
+                    // A mock looks at the class, not at an instance.
+                    let on_class = class.on_class.contains(attr)
+                        && reading
+                            .class(class.name)
+                            .is_some_and(|c| reading.classes[c].on_class.contains(attr));
+                    if !on_class {
+                        continue;
+                    }
+                    for &i in mocked.get(attr).into_iter().flatten() {
+                        if reported(out, i) {
+                            continue;
+                        }
+                        if let Some(mock) = lost.mock_use(i) {
+                            out.push(lost.mock_finding(side, i, &mock));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The words `more` has more often than `less`, sorted, of those `wanted`
+/// holds for: it gets the word and whether it follows a dot.
+fn surplus<'a>(more: &'a str, less: &str, wanted: impl Fn(&str, bool) -> bool) -> Vec<&'a str> {
+    let mut counts: BTreeMap<&str, isize> = BTreeMap::new();
+    words(more, |word, dotted| {
+        if wanted(word, dotted) {
+            *counts.entry(word).or_insert(0) += 1;
+        }
+    });
+    let mut fewer: HashMap<&str, isize> = HashMap::new();
+    words(less, |word, dotted| {
+        if counts.contains_key(word) && wanted(word, dotted) {
+            *fewer.entry(word).or_insert(0) += 1;
+        }
+    });
+    counts
+        .into_iter()
+        .filter(|(word, n)| *n > fewer.get(word).copied().unwrap_or(0))
+        .map(|(word, _)| word)
+        .collect()
+}
+
+/// The names that `more` has in quotes more often than `less`, of those a mock
+/// may miss on a class: `mro` comes from `type`, and `__x` is no name that a
+/// class body gives.
+fn surplus_quoted<'a>(more: &'a str, less: &str) -> Vec<&'a str> {
+    let mut extra: BTreeMap<&str, isize> = BTreeMap::new();
+    for name in quoted(more).filter(|n| *n != "mro" && !n.starts_with("__")) {
+        *extra.entry(name).or_insert(0) += 1;
+    }
+    for name in quoted(less) {
+        if let Some(n) = extra.get_mut(name) {
+            *n -= 1;
+        }
+    }
+    extra
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// Each identifier of `text` right between two quotes, of whatever strings.
+fn quoted(text: &str) -> impl Iterator<Item = &str> {
+    let mut pieces = text.split(['\'', '"']).skip(1).peekable();
+    std::iter::from_fn(move || {
+        let piece = pieces.next()?;
+        // The last one has no quote after it.
+        pieces.peek().map(|_| piece)
+    })
+    .filter(|piece| {
+        !piece.starts_with(|c: char| c.is_numeric())
+            && !piece.is_empty()
+            && piece.chars().all(|c| c.is_alphanumeric() || c == '_')
+    })
+}
+
+/// Call `each` on every word of `text`, also in comments and strings, and
+/// whether the last character before it that is no white space is a dot.
+fn words<'a>(text: &'a str, mut each: impl FnMut(&'a str, bool)) {
+    let mut dotted = false;
+    let mut start = None;
+    for (i, c) in text.char_indices() {
+        if c.is_alphanumeric() || c == '_' {
+            start.get_or_insert(i);
+            continue;
+        }
+        if let Some(word) = start.take().and_then(|from| text.get(from..i)) {
+            each(word, dotted);
+            dotted = false;
+        }
+        if !c.is_whitespace() {
+            dotted = c == '.';
+        }
+    }
+    if let Some(word) = start.and_then(|from| text.get(from..)) {
+        each(word, dotted);
+    }
+}
+
+/// `attr` of `class` in `files[home]`, which version `x` removed and the merge
+/// no longer has.
+struct Lost<'f, 'a, F> {
+    files: &'f [FileAnalysis<'a>],
+    facts: &'f F,
+    home: usize,
+    class: &'a str,
+    attr: &'a str,
+    x: usize,
+}
+
+impl<'c, 'a: 'c, F: Fn(usize, usize) -> Option<&'c Facts<'a>>> Lost<'_, 'a, F> {
+    /// A read of the attribute in file `i` that the merge broke.
+    fn added_read(&self, i: usize) -> Option<Read<'a>> {
+        let reads = attr_reads(self.files.get(i)?, MERGED, self.attr)?;
+        self.parameter_read(i, &reads)
+            .or_else(|| self.subclass_read(i, &reads))
+    }
+
+    /// One through a parameter annotated with the class.
+    fn parameter_read(&self, i: usize, reads: &[Read<'a>]) -> Option<Read<'a>> {
+        let mut sure = reads
+            .iter()
+            .filter(|r| r.sure && r.annotation == Some(self.class))
+            .peekable();
+        sure.peek()?;
+        if !self.is_known_in(i) || self.is_doubtful(None, false) {
+            return None;
+        }
+        sure.find(|r| self.is_new(Some((i, r)), None)).cloned()
+    }
+
+    /// One through `self` in a class of another file whose only base is the
+    /// class. Nothing in the family of that class there may be unknown but the
+    /// base, and each of them must run the `__init__` of its base.
+    fn subclass_read(&self, i: usize, reads: &[Read<'a>]) -> Option<Read<'a>> {
+        if i == self.home {
+            return None;
+        }
+        let facts = (self.facts)(i, MERGED)?;
+        let explained = |c: &Class| {
+            c.local
+                && c.runs_base_init
+                && c.bases.iter().all(|b| {
+                    *b == "object"
+                        || *b == self.class
+                        || (*b != c.name && facts.by_name.contains_key(b))
+                })
+        };
+        for (at, sub) in facts.classes.iter().enumerate() {
+            let candidate = sub.reads.contains(self.attr)
+                && sub.bases.len() == 1
+                && sub.bases.contains(self.class)
+                && facts.undefined(at, self.attr)
+                && facts
+                    .classes
+                    .iter()
+                    .filter(|c| c.family == sub.family)
+                    .all(explained);
+            if !candidate {
+                continue;
+            }
+            if !self.is_known_in(i) {
+                return None;
+            }
+            if self.is_doubtful(Some((i, sub.name)), false)
+                || !self.is_new(None, Some((i, sub.name)))
+            {
+                continue;
+            }
+            // For the message only: `sub.reads` has settled that there is one.
+            let direct = |r: &&Read| r.on_self && matches!(r.place[..], [c, _] if c == sub.name);
+            let shown = reads.iter().find(direct).cloned();
+            return Some(shown.unwrap_or(Read {
+                place: vec![sub.name],
+                object: "self",
+                annotation: None,
+                on_self: true,
+                sure: true,
+            }));
+        }
+        None
+    }
+
+    /// A mock of the attribute in file `i` that the merge broke.
+    fn mock_use(&self, i: usize) -> Option<MockUse<'a>> {
+        let mocks = Mocks::new(self.files.get(i)?, MERGED)?;
+        let mut sure = mocks
+            .uses
+            .into_iter()
+            .filter(|u| u.runs && u.name == self.attr && u.target == self.class)
+            .peekable();
+        sure.peek()?;
+        if !self.is_known_in(i) || self.is_doubtful(None, true) {
+            return None;
+        }
+        sure.find(|u| self.is_new_mock(i, u))
+    }
+
+    /// Whether the merge made `mock`, in file `i`: version `x` surely has no
+    /// mock of the attribute on the class, and none in the same place.
+    fn is_new_mock(&self, i: usize, mock: &MockUse) -> bool {
+        self.files.iter().enumerate().all(|(j, f)| {
+            let src = f.src[self.x];
+            let mocks = ["patch", "setattr"].iter().any(|w| src.contains(w));
+            if f.lang != Language::Python || !mocks || !mentions(src, self.attr) {
+                return true;
+            }
+            Mocks::new(f, self.x).is_some_and(|old| {
+                !old.unclear
+                    && !old.uses.iter().any(|u| {
+                        u.name == self.attr
+                            && (mentions(u.target, self.class) || (i == j && u.place == mock.place))
+                    })
+            })
+        })
+    }
+
+    /// Whether the name of the class certainly means the class in all of the
+    /// merged file `i`.
+    fn is_known_in(&self, i: usize) -> bool {
+        let Some(names) = self.files.get(i).and_then(|f| Names::new(f, self.class)) else {
+            return false;
+        };
+        if names.other || names.wildcard {
+            return false;
+        }
+        match (names.definitions, names.imports.as_slice()) {
+            (1, []) => i == self.home,
+            (0, [Some(import)]) => i != self.home && self.is_home(import),
+            _ => false,
+        }
+    }
+
+    /// Whether `import` can only mean the file of the class: not if that
+    /// depends on the directory Python runs in, or if another file of the merge
+    /// may be meant, even one that is empty or gone.
+    fn is_home(&self, import: &Import) -> bool {
+        let mut found = None;
+        for (i, m) in self.files.iter().enumerate() {
+            let Some(path) = m.path.filter(|_| m.lang == Language::Python) else {
+                continue;
+            };
+            let exact = import.paths.iter().any(|p| p == path);
+            let below = |p: &String| {
+                path.strip_suffix(p.as_str())
+                    .is_some_and(|dir| dir.ends_with('/'))
+            };
+            if !exact && !(import.absolute && import.paths.iter().any(below)) {
+                continue;
+            }
+            if found.replace((i, exact)).is_some() {
+                return false;
+            }
+        }
+        found == Some((self.home, true))
+    }
+
+    /// Whether some merged file may define the attribute or give the class, or
+    /// the subclass `sub` in the file of that index, another meaning. The calls
+    /// of [`mock_call`] do so for a read, as they may run around it, but not
+    /// for a use that is `mocked` itself, unless they replace the class.
+    fn is_doubtful(&self, sub: Option<(usize, &str)>, mocked: bool) -> bool {
+        self.files.iter().enumerate().any(|(j, f)| {
+            let src = f.src[MERGED];
+            if f.lang != Language::Python {
+                return false;
+            }
+            let names_attr = mentions(src, self.attr);
+            let names_class = mentions(src, self.class);
+            let names_sub = sub.filter(|(_, name)| mentions(src, name));
+            if !names_attr && !names_class && names_sub.is_none() {
+                return false;
+            }
+            let patches = mentions(src, "patch");
+            if !f.tree_ok(MERGED)
+                || (patches && !mocked)
+                || REPLACES.iter().any(|word| mentions(src, word))
+            {
+                return true;
+            }
+            let Some(merged) = (self.facts)(j, MERGED) else {
+                return true;
+            };
+            let stores = count(&merged.stores, self.attr);
+            if merged.dynamic
+                || (merged.monkeypatched && !mocked)
+                || merged.guarded.contains(self.attr)
+                || stores > count(&merged.own_stores, self.attr)
+            {
+                return true;
+            }
+            let replaced = (patches || merged.monkeypatched)
+                && Mocks::new(f, MERGED).map_or(true, |m| {
+                    m.unclear || m.uses.iter().any(|u| u.name == self.class)
+                });
+            if replaced {
+                return true;
+            }
+            let grew = stores > 0
+                && src != f.src[BASE]
+                && (self.facts)(j, BASE).map_or(true, |b| stores > count(&b.stores, self.attr));
+            // The families in the file of a class are known, others are not.
+            let unclear = |name: &str, own: usize, bases_matter: bool| {
+                Names::new(f, name)
+                    .map_or(true, |n| n.other || (bases_matter && n.is_base && j != own))
+            };
+            grew || (names_class && unclear(self.class, self.home, sub.is_none()))
+                || names_sub.is_some_and(|(own, name)| unclear(name, own, true))
+        })
+    }
+
+    /// Whether the merge made the read: `read` in the file of that index, or
+    /// those in the subclass `sub`. Not if version `x` alone may have it,
+    /// under whatever name or in whatever place.
+    fn is_new(&self, read: Option<(usize, &Read)>, sub: Option<(usize, &str)>) -> bool {
+        self.files.iter().enumerate().all(|(j, f)| {
+            if f.lang != Language::Python {
+                return true;
+            }
+            if let Some((_, name)) =
+                sub.filter(|(i, name)| *i == j && mentions(f.src[self.x], name))
+            {
+                // A new `helper(self)` may set the attribute.
+                let (Some(old), Some(base)) = ((self.facts)(j, self.x), (self.facts)(j, BASE))
+                else {
+                    return false;
+                };
+                let before = base.class(name).and_then(|c| base.classes.get(c));
+                let grew = old.classes.iter().filter(|c| c.name == name).any(|c| {
+                    c.bare_self
+                        .iter()
+                        .any(|(to, n)| *n > before.map_or(0, |b| count(&b.bare_self, to)))
+                });
+                if grew {
+                    return false;
+                }
+            }
+            if !mentions(f.src[self.x], self.attr) {
+                return true;
+            }
+            let (Some(facts), Some(old)) =
+                ((self.facts)(j, self.x), attr_reads(f, self.x, self.attr))
+            else {
+                return false;
+            };
+            let in_subclass = facts.classes.iter().any(|c| {
+                c.self_attrs.contains(self.attr)
+                    && (c.bases.contains(self.class) || sub.is_some_and(|(_, name)| c.name == name))
+            });
+            let on_parameter = old
+                .iter()
+                .any(|r| r.annotation.is_some_and(|a| mentions(a, self.class)));
+            let same = read.is_some_and(|(i, r)| i == j && old.iter().any(|o| o.is_like(r)));
+            if in_subclass || on_parameter || same {
+                return false;
+            }
+            if f.src[self.x] == f.src[MERGED] || old.is_empty() {
+                return true;
+            }
+            // A read that is gone may be the new one.
+            attr_reads(f, MERGED, self.attr).is_some_and(|new| {
+                let times = |all: &[Read], r: &Read| all.iter().filter(|o| o.is_like(r)).count();
+                old.iter().all(|r| times(&new, r) >= times(&old, r))
+            })
+        })
+    }
+
+    fn finding(&self, side: MergeSide, i: usize, read: &Read) -> Finding {
+        let path = |i: usize| self.files.get(i).and_then(|f| f.path);
+        let (attr, class) = (self.attr, self.class);
+        let home = path(self.home).map_or(String::new(), |p| format!(" ({p})"));
+        Finding {
+            path: path(i).map(str::to_string),
+            kind: FindingKind::BrokenReference,
+            symbol: attr.to_string(),
+            side: Some(side),
+            message: format!(
+                "{} removed `self.{attr}` of class `{class}`{home}, but {} added a read \
+                 `{}.{attr}` in `{}` that the merge kept",
+                side.name(),
+                side.other().name(),
+                read.object,
+                read.place.join("."),
+            ),
+        }
+    }
+
+    fn mock_finding(&self, side: MergeSide, i: usize, mock: &MockUse) -> Finding {
+        let path = |i: usize| self.files.get(i).and_then(|f| f.path);
+        let (attr, class) = (self.attr, self.class);
+        let home = path(self.home).map_or(String::new(), |p| format!(" ({p})"));
+        let place = match mock.place.as_slice() {
+            [] => "at the top level".to_string(),
+            place => format!("in `{}`", place.join(".")),
+        };
+        Finding {
+            path: path(i).map(str::to_string),
+            kind: FindingKind::BrokenReference,
+            symbol: attr.to_string(),
+            side: Some(side),
+            message: format!(
+                "{} removed `{attr}` of class `{class}`{home}, but {} added \
+                 `{}({class}, \"{attr}\")` {place} that the merge kept",
+                side.name(),
+                side.other().name(),
+                mock.call,
+            ),
+        }
+    }
+}
+
+/// The parts of a [`mock_call`].
+struct MockCall<'t, 'a> {
+    /// The text of the called function.
+    function: &'a str,
+    target: Node<'t>,
+    /// The attribute it replaces.
+    name: &'a str,
+}
+
+/// `call` as a `patch.object(target, "name", ..)`, `mock.patch.object(..)` or
+/// `monkeypatch.setattr(target, "name", value)` that raises if the target has
+/// no such attribute. `None` for any other call, and for one that may create
+/// the attribute.
+fn mock_call<'t, 'a>(call: Node<'t>, src: &'a str) -> Option<MockCall<'t, 'a>> {
+    if call.kind() != "call" {
+        return None;
+    }
+    let function = field_text(call, "function", src);
+    let monkeypatch = match function {
+        "patch.object" | "mock.patch.object" => false,
+        "monkeypatch.setattr" => true,
+        _ => return None,
+    };
+    let arguments = call
+        .child_by_field_name("arguments")
+        .filter(|a| a.kind() == "argument_list")?;
+    let mut positional = Vec::new();
+    let mut value = false;
+    for argument in children(arguments) {
+        match argument.kind() {
+            "comment" => {}
+            "list_splat" | "dictionary_splat" => return None,
+            "keyword_argument" => match field_text(argument, "name", src) {
+                "value" if monkeypatch => value = true,
+                "create" | "target" | "attribute" => return None,
+                _ if monkeypatch => return None,
+                _ => {}
+            },
+            _ => positional.push(argument),
+        }
+    }
+    // The next one would be `raising`, or `spec` and `create`.
+    let full = positional.len() + usize::from(value);
+    if full > 3 || (monkeypatch && full != 3) {
+        return None;
+    }
+    let [target, name, ..] = positional[..] else {
+        return None;
+    };
+    Some(MockCall {
+        function,
+        target,
+        name: plain_string(name, src)?,
+    })
+}
+
+/// One [`mock_call`] of a file.
+struct MockUse<'a> {
+    /// The names of the classes and functions around it, outermost first, and
+    /// of the one it decorates.
+    place: Vec<&'a str>,
+    /// The text of the object whose attribute it replaces.
+    target: &'a str,
+    name: &'a str,
+    /// The text of the called function.
+    call: &'a str,
+    /// It raises where it stands if the attribute is missing, and nothing
+    /// there expects that.
+    runs: bool,
+}
+
+/// What one version of a file mocks.
+#[derive(Default)]
+struct Mocks<'a> {
+    uses: Vec<MockUse<'a>>,
+    /// The file may replace something else, or its `patch`, `mock` or
+    /// `monkeypatch` may be another one.
+    unclear: bool,
+}
+
+impl<'a> Mocks<'a> {
+    /// `None` if version `v` of `f` can't be read.
+    fn new(f: &FileAnalysis<'a>, v: usize) -> Option<Self> {
+        if !f.tree_ok(v) {
+            return None;
+        }
+        let src = f.src[v];
+        let tree = f.tree(v)?;
+        let mut mocks = Mocks::default();
+        // Of `patch`, `mock` and `monkeypatch`: those imported from where they
+        // should be, and those bound in any other way but as a parameter.
+        let mut imported: HashSet<&str> = HashSet::new();
+        let mut bound: HashSet<&str> = HashSet::new();
+        // What is in the function of each call: the walk gets there later.
+        let mut known: HashSet<usize> = HashSet::new();
+        walk(&tree, |node| {
+            bindings(node, |leaf| {
+                let name = text(leaf, src);
+                if !matches!(name, "mock" | "monkeypatch") {
+                    return;
+                }
+                if is_mock_import(leaf, src) {
+                    imported.insert(name);
+                } else if !is_module_name(leaf) {
+                    bound.insert(name);
+                }
+            });
+            match node.kind() {
+                "function_definition" | "class_definition" => {
+                    let name = field_text(node, "name", src);
+                    if matches!(name, "mock" | "monkeypatch") {
+                        bound.insert(name);
+                    }
+                }
+                // `pytestmark = pytest.mark.skip`
+                "assignment" if field_text(node, "left", src) == "pytestmark" => {
+                    mocks.unclear |= may_skip(text(node, src));
+                }
+                "call" => {
+                    let Some(call) = mock_call(node, src) else {
+                        return;
+                    };
+                    if let Some(function) = node.child_by_field_name("function") {
+                        visit(function, |n| {
+                            known.insert(n.id());
+                            true
+                        });
+                    }
+                    mocks.uses.push(MockUse::new(node, &call, src));
+                }
+                "identifier" if text(node, src) == "patch" && !known.contains(&node.id()) => {
+                    if is_mock_import(node, src) {
+                        imported.insert("patch");
+                    } else {
+                        mocks.unclear = true;
+                    }
+                }
+                // `monkeypatch.setattr("a.K.x", ..)`, or a plain `setattr`.
+                "identifier" if text(node, src) == "setattr" => {
+                    mocks.unclear |= !known.contains(&node.id());
+                }
+                _ => {}
+            }
+        });
+        mocks.unclear |= mocks.uses.iter().any(|u| {
+            let root = u.call.split('.').next().unwrap_or("");
+            bound.contains(root) || (root != "monkeypatch" && !imported.contains(root))
+        });
+        Some(mocks)
+    }
+}
+
+impl<'a> MockUse<'a> {
+    fn new(node: Node, call: &MockCall<'_, 'a>, src: &'a str) -> Self {
+        let monkeypatch = call.function == "monkeypatch.setattr";
+        let mut place = Vec::new();
+        let mut runs = monkeypatch || is_started(node, src);
+        // A `monkeypatch` that is no parameter is an unknown one.
+        let mut given = !monkeypatch;
+        let mut at = node;
+        while let Some(parent) = at.parent() {
+            match parent.kind() {
+                "lambda" => runs = false,
+                "try_statement" => {
+                    runs &= !children(parent)
+                        .iter()
+                        .any(|c| c.kind().starts_with("except"));
+                }
+                "with_statement" => {
+                    runs &= !children(parent).iter().any(|c| {
+                        let clause = text(*c, src).to_lowercase();
+                        c.kind() == "with_clause"
+                            && (clause.contains("suppress") || clause.contains("raises"))
+                    });
+                }
+                "class_definition" => place.push(field_text(parent, "name", src)),
+                "function_definition" => {
+                    place.push(field_text(parent, "name", src));
+                    given |= monkeypatch && has_parameter(parent, "monkeypatch", src);
+                    let body = text(parent, src);
+                    runs &= !has_parameter(parent, "mock", src)
+                        && !mentions(body, "AttributeError")
+                        && !["skip(", "skipTest(", "xfail("]
+                            .iter()
+                            .any(|w| body.contains(w));
+                }
+                "decorated_definition" => {
+                    let definition = parent.child_by_field_name("definition");
+                    if let Some(definition) = definition.filter(|d| *d != at) {
+                        place.push(field_text(definition, "name", src));
+                        runs &= definition.kind() == "function_definition"
+                            || has_test_method(definition, src);
+                    }
+                    runs &= !mentions(text(parent, src), "AttributeError")
+                        && !children(parent)
+                            .iter()
+                            .any(|d| d.kind() == "decorator" && may_skip(text(*d, src)));
+                }
+                _ => {}
+            }
+            at = parent;
+        }
+        place.reverse();
+        MockUse {
+            place,
+            target: text(call.target, src),
+            name: call.name,
+            call: call.function,
+            runs: runs && given,
+        }
+    }
+}
+
+/// Whether the patcher that `call` makes is entered on the spot: as a `with`
+/// item, as a decorator or by `.start()`.
+fn is_started(call: Node, src: &str) -> bool {
+    let mut at = call;
+    while let Some(parent) = at.parent() {
+        match parent.kind() {
+            "with_item" | "decorator" => return true,
+            "as_pattern" | "tuple" | "parenthesized_expression" => at = parent,
+            "attribute" => {
+                return field_text(parent, "attribute", src) == "start"
+                    && parent.parent().is_some_and(|p| {
+                        p.kind() == "call" && p.child_by_field_name("function") == Some(parent)
+                    });
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Whether a decorator or mark may keep a test from running or let it fail.
+fn may_skip(mark: &str) -> bool {
+    ["skip", "xfail", "expectedFailure", "raises"]
+        .iter()
+        .any(|w| mark.contains(w))
+}
+
+/// Whether `class` has a method that a patcher on the class wraps.
+fn has_test_method(class: Node, src: &str) -> bool {
+    let mut found = false;
+    if let Some(body) = class.child_by_field_name("body") {
+        visit(body, |n| {
+            let function = n.kind() == "function_definition";
+            found |= function && field_text(n, "name", src).starts_with("test");
+            !function && n.kind() != "class_definition"
+        });
+    }
+    found
+}
+
+/// Whether `name` is the `patch` of a top-level `from unittest.mock import
+/// patch`, or the `mock` of `from unittest import mock` or `import mock`; both
+/// also from the `mock` package.
+fn is_mock_import(name: Node, src: &str) -> bool {
+    let Some(dotted) = name.parent().filter(|p| p.kind() == "dotted_name") else {
+        return false;
+    };
+    let Some(statement) = dotted.parent().filter(|s| is_top_level(*s)) else {
+        return false;
+    };
+    let module = statement.child_by_field_name("module_name");
+    if dotted.named_child_count() != 1 || module == Some(dotted) {
+        return false;
+    }
+    let from = module.map_or("", |m| text(m, src));
+    match (statement.kind(), text(name, src)) {
+        ("import_from_statement", "patch") => matches!(from, "unittest.mock" | "mock"),
+        ("import_from_statement", "mock") => from == "unittest",
+        ("import_statement", "mock") => true,
+        _ => false,
+    }
+}
+
+/// Whether `name` is the `M` of a `from M import ..`, which binds nothing.
+fn is_module_name(name: Node) -> bool {
+    name.parent().is_some_and(|dotted| {
+        dotted
+            .parent()
+            .is_some_and(|s| s.child_by_field_name("module_name") == Some(dotted))
+    })
+}
+
+/// A `.attr` that is no store, whatever the receiver.
+#[derive(Clone)]
+struct Read<'a> {
+    /// The names of the classes and functions around it, outermost first.
+    place: Vec<&'a str>,
+    /// The text of the receiver.
+    object: &'a str,
+    /// The annotation of the parameter that the receiver names.
+    annotation: Option<&'a str>,
+    /// The receiver is the first parameter of the function around it.
+    on_self: bool,
+    /// The receiver is a parameter of the function around it, with an
+    /// annotation and no default, that keeps its value there, and the read
+    /// raises if that value has no such attribute.
+    sure: bool,
+}
+
+impl<'a> Read<'a> {
+    fn new(node: Node, object: Node, src: &'a str) -> Self {
+        let mut read = Read {
+            place: Vec::new(),
+            object: text(object, src),
+            annotation: None,
+            on_self: false,
+            sure: false,
+        };
+        // Whether the innermost function, or a lambda or class, is passed.
+        let mut settled = false;
+        let mut guarded = false;
+        let mut at = node;
+        while let Some(parent) = at.parent() {
+            match parent.kind() {
+                "lambda" => settled = true,
+                "class_definition" => {
+                    settled = true;
+                    read.place.push(field_text(parent, "name", src));
+                }
+                "try_statement" => {
+                    guarded |= children(parent)
+                        .iter()
+                        .any(|c| c.kind().starts_with("except"));
+                }
+                "with_statement" => {
+                    guarded |= children(parent).iter().any(|c| {
+                        let clause = text(*c, src).to_lowercase();
+                        c.kind() == "with_clause"
+                            && (clause.contains("suppress") || clause.contains("raises"))
+                    });
+                }
+                "function_definition" => {
+                    read.place.push(field_text(parent, "name", src));
+                    // Not a default value, which runs outside the function.
+                    if parent.child_by_field_name("body") == Some(at) {
+                        let parameter = parameter(parent, read.object, src);
+                        if read.annotation.is_none() {
+                            read.annotation = parameter
+                                .and_then(|p| p.child_by_field_name("type"))
+                                .map(|t| text(t, src));
+                        }
+                        if !settled {
+                            read.on_self = first_parameter(parent, src) == Some(read.object);
+                            read.sure = !guarded
+                                && object.kind() == "identifier"
+                                && parameter.is_some_and(|p| {
+                                    p.kind() == "typed_parameter" && is_kept(parent, p, src)
+                                })
+                                && runs_as_written(parent, src);
+                        }
+                        settled = true;
+                    }
+                }
+                _ => {}
+            }
+            at = parent;
+        }
+        read.place.reverse();
+        read
+    }
+
+    fn is_like(&self, other: &Read) -> bool {
+        self.place == other.place && self.object == other.object
+    }
+}
+
+/// Each read of `.attr` in version `v` of `f`; `None` if it can't be read.
+fn attr_reads<'a>(f: &FileAnalysis<'a>, v: usize, attr: &str) -> Option<Vec<Read<'a>>> {
+    let src = f.src[v];
+    let mut found = Vec::new();
+    if !mentions(src, attr) {
+        return Some(found);
+    }
+    if !f.tree_ok(v) {
+        return None;
+    }
+    let tree = f.tree(v)?;
+    let mut targets = HashSet::new();
+    walk(&tree, |node| {
+        // A statement comes before the targets in it.
+        bindings(node, |leaf| {
+            if leaf.kind() == "attribute" {
+                targets.insert(leaf.id());
+            }
+        });
+        let object = match node.kind() {
+            "attribute"
+                if field_text(node, "attribute", src) == attr && !targets.contains(&node.id()) =>
+            {
+                node.child_by_field_name("object")
+            }
+            // `case k.b:` compares with the attribute.
+            "dotted_name" if !node.parent().is_some_and(|p| p.kind().contains("import")) => {
+                let parts = children(node);
+                let named = parts.iter().skip(1).any(|p| text(*p, src) == attr);
+                parts.first().copied().filter(|_| named)
+            }
+            _ => None,
+        };
+        if let Some(object) = object {
+            found.push(Read::new(node, object, src));
+        }
+    });
+    Some(found)
+}
+
+/// The parameter of `function` called `name`.
+fn parameter<'t>(function: Node<'t>, name: &str, src: &str) -> Option<Node<'t>> {
+    children(function.child_by_field_name("parameters")?)
+        .into_iter()
+        .find(|p| parameter_name(*p, src) == Some(name))
+}
+
+/// Whether nothing in `function` binds `parameter`, a `typed_parameter`,
+/// again, gives it another name or asks for its type.
+fn is_kept(function: Node, parameter: Node, src: &str) -> bool {
+    let Some(binds) = parameter.named_child(0) else {
+        return false;
+    };
+    let name = text(binds, src);
+    let mut kept = true;
+    visit(function, |n| {
+        if n.kind() == "identifier" && n.id() != binds.id() && text(n, src) == name {
+            kept &= n.parent().is_some_and(|p| match p.kind() {
+                "attribute" => true,
+                "argument_list" => is_argument_of_other_than(p, &["isinstance", "type"], src),
+                "keyword_argument" => p
+                    .parent()
+                    .is_some_and(|p| is_argument_of_other_than(p, &[], src)),
+                _ => false,
+            });
+        }
+        kept
+    });
+    kept
+}
+
+/// Whether `arguments` are those of a call of none of `functions`.
+fn is_argument_of_other_than(arguments: Node, functions: &[&str], src: &str) -> bool {
+    arguments.parent().is_some_and(|call| {
+        call.kind() == "call" && !functions.contains(&field_text(call, "function", src))
+    })
+}
+
+/// Whether `function` has no decorator that may change what it does or gets,
+/// and does not name the error of a missing attribute.
+fn runs_as_written(function: Node, src: &str) -> bool {
+    let decorated = function
+        .parent()
+        .filter(|p| p.kind() == "decorated_definition");
+    let trusted = decorated.map_or(true, |p| {
+        decorators(p).into_iter().all(|d| {
+            let name = last_part(d, src);
+            TRUSTED.contains(&name) || matches!(name, "staticmethod" | "classmethod")
+        })
+    });
+    trusted && !mentions(text(function, src), "AttributeError")
+}
+
+/// Where a `from M import name` may lead.
+struct Import {
+    paths: Vec<String>,
+    /// `M` has no leading dot.
+    absolute: bool,
+}
+
+/// What a merged file does with the name of a class.
+#[derive(Default)]
+struct Names {
+    /// Classes of that name at the top level.
+    definitions: usize,
+    /// Each import without an alias; `None` for one below the top level or of
+    /// an unknown module.
+    imports: Vec<Option<Import>>,
+    /// Some class has it as a base.
+    is_base: bool,
+    /// It may be bound, replaced or given another name.
+    other: bool,
+    /// The file has a `from M import *`.
+    wildcard: bool,
+}
+
+impl Names {
+    /// `None` if the merged `f` can't be read.
+    fn new(f: &FileAnalysis, name: &str) -> Option<Self> {
+        if !f.tree_ok(MERGED) {
+            return None;
+        }
+        let src = f.src[MERGED];
+        let tree = f.tree(MERGED)?;
+        let mut names = Names::default();
+        walk(&tree, |node| {
+            names.wildcard |= node.kind() == "wildcard_import";
+            // `K.__init__ = f`
+            bindings(node, |leaf| {
+                names.other |=
+                    leaf.kind() == "attribute" && field_text(leaf, "object", src) == name;
+            });
+            if node.kind() == "identifier" && text(node, src) == name {
+                names.add(node, f.path, src);
+            }
+        });
+        Some(names)
+    }
+
+    /// Note what `node`, an identifier spelled like the class, does, also in
+    /// `m.K`.
+    fn add(&mut self, node: Node, path: Option<&str>, src: &str) {
+        let Some(parent) = node.parent() else {
+            self.other = true;
+            return;
+        };
+        let mut at = node;
+        match parent.kind() {
+            "class_definition" => {
+                self.definitions += 1;
+                self.other |= !is_top_level(parent);
+                return;
+            }
+            "dotted_name" => {
+                let statement = parent
+                    .parent()
+                    .filter(|s| s.kind() == "import_from_statement");
+                let module = statement
+                    .and_then(|s| s.child_by_field_name("module_name"))
+                    .filter(|m| *m != parent);
+                let (Some(statement), Some(module)) = (statement, module) else {
+                    self.other = true;
+                    return;
+                };
+                let paths = path
+                    .filter(|_| is_top_level(statement))
+                    .and_then(|path| py_module_paths(module, path, src));
+                self.imports.push(paths.map(|paths| Import {
+                    paths,
+                    absolute: module.kind() == "dotted_name",
+                }));
+                return;
+            }
+            // Its own attributes; a store is noted above.
+            "attribute" if parent.child_by_field_name("object") == Some(node) => return,
+            "attribute" => at = parent,
+            _ => {}
+        }
+        let Some(user) = at.parent() else {
+            self.other = true;
+            return;
+        };
+        match user.kind() {
+            "call" if user.child_by_field_name("function") == Some(at) => {}
+            "argument_list" => match user.parent() {
+                Some(class) if class.kind() == "class_definition" => self.is_base = true,
+                Some(call) if field_text(call, "function", src) == "isinstance" => {}
+                // It replaces an attribute, which `Lost::is_doubtful` minds.
+                Some(call) if mock_call(call, src).is_some_and(|m| m.target == node) => {}
+                _ => self.other = true,
+            },
+            _ => self.other |= !is_annotation(at),
+        }
+    }
+}
+
+/// Whether `definition`, maybe decorated, or another statement is one of the
+/// module itself.
+fn is_top_level(statement: Node) -> bool {
+    let parent = match statement.parent() {
+        Some(p) if p.kind() == "decorated_definition" => p.parent(),
+        p => p,
+    };
+    parent.is_some_and(|p| p.kind() == "module")
+}
+
+/// Whether `node` is an annotation or a part of one: `K`, `K | None`,
+/// `list[K]`.
+fn is_annotation(node: Node) -> bool {
+    let mut at = node;
+    while let Some(parent) = at.parent() {
+        match parent.kind() {
+            "type" | "union_type" | "generic_type" | "type_parameter" | "subscript"
+            | "binary_operator" | "list" | "tuple" => at = parent,
+            "typed_parameter" | "typed_default_parameter" | "assignment" => {
+                return parent.child_by_field_name("type") == Some(at);
+            }
+            // Not `def g[K]`, which binds the name.
+            "function_definition" => {
+                return parent.child_by_field_name("return_type") == Some(at);
+            }
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// Whether the merge broke `self.attr` of `class` because the side
@@ -101,7 +1275,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
 fn removed(class: &str, attr: &str, base: &Facts, removing: &Facts, reading: &Facts) -> bool {
     let known = |f: &Facts| -> Option<usize> {
         let c = f.class(class)?;
-        (!f.dynamic && f.family(c).plain).then_some(c)
+        (!f.is_dynamic() && f.family(c).plain).then_some(c)
     };
     let (Some(b), Some(s), Some(t)) = (known(base), known(removing), known(reading)) else {
         return false;
@@ -138,6 +1312,9 @@ struct Facts<'a> {
     guarded: HashSet<&'a str>,
     /// The file may set attributes by computed name.
     dynamic: bool,
+    /// The file has a `monkeypatch.setattr` that [`mock_call`] knows, which
+    /// sets an attribute for a while.
+    monkeypatched: bool,
 }
 
 struct Family<'a> {
@@ -157,6 +1334,9 @@ struct Class<'a> {
     names: HashSet<&'a str>,
     /// The names among them that surely are class attributes.
     attrs: HashSet<&'a str>,
+    /// Those of them that the class itself has, not only its instances: a
+    /// field of a dataclass may be neither.
+    on_class: HashSet<&'a str>,
     /// `self.x` targets in its methods, by name: whatever may define `x`.
     own_stores: HashMap<&'a str, usize>,
     /// The names among them that are given a value: `self.x: int` and
@@ -170,8 +1350,15 @@ struct Class<'a> {
     bare_self: HashMap<&'a str, usize>,
     /// Every identifier among the base classes.
     bases: HashSet<&'a str>,
-    /// Nothing about the class itself is unknown.
+    /// Nothing about the class itself is unknown, and its bases are in the
+    /// file.
     plain: bool,
+    /// `plain`, but the bases may be any names.
+    local: bool,
+    /// Creating one surely runs the `__init__` of its base first: it has no
+    /// decorator and no `__new__`, and its own `__init__`, if any, starts with
+    /// `super().__init__(..)`.
+    runs_base_init: bool,
 }
 
 impl Class<'_> {
@@ -202,6 +1389,7 @@ impl<'a> Facts<'a> {
             own_stores: HashMap::new(),
             guarded: HashSet::new(),
             dynamic: false,
+            monkeypatched: false,
         };
         let mut bound = Bindings::default();
         let mut classes = Vec::new();
@@ -239,32 +1427,40 @@ impl<'a> Facts<'a> {
         for class in classes {
             let mut c = Class::new(class, src, &bound);
             // `class A(A)` extends an `A` from somewhere else.
-            c.plain &= count(&named, c.name) == 1
-                && !bound.names.contains(c.name)
-                && c.bases
-                    .iter()
-                    .all(|b| *b == "object" || (*b != c.name && named.contains_key(b)));
+            c.plain &= count(&named, c.name) == 1 && !bound.names.contains(c.name);
+            c.local = c.plain;
+            c.plain &= c
+                .bases
+                .iter()
+                .all(|b| *b == "object" || (*b != c.name && named.contains_key(b)));
             facts.classes.push(c);
         }
         facts.link_families();
         facts
     }
 
+    /// Whether the file may set attributes by name, also only for a while.
+    fn is_dynamic(&self) -> bool {
+        self.dynamic || self.monkeypatched
+    }
+
     /// Note what `node` says about attributes set or tested by name.
     fn scan_dynamic(&mut self, node: Node, src: &'a str) {
         match node.kind() {
             "exec_statement" => self.dynamic = true,
+            "identifier" if text(node, src) == "setattr" => {
+                let call = node.parent().and_then(|p| p.parent());
+                let known = call.is_some_and(|c| {
+                    mock_call(c, src).is_some_and(|m| m.function == "monkeypatch.setattr")
+                        && c.child_by_field_name("function") == node.parent()
+                });
+                self.monkeypatched |= known;
+                self.dynamic |= !known;
+            }
             "identifier" => {
                 self.dynamic |= matches!(
                     text(node, src),
-                    "setattr"
-                        | "__setattr__"
-                        | "__dict__"
-                        | "vars"
-                        | "locals"
-                        | "exec"
-                        | "eval"
-                        | "dir"
+                    "__setattr__" | "__dict__" | "vars" | "locals" | "exec" | "eval" | "dir"
                 )
             }
             "call" => {
@@ -406,6 +1602,7 @@ impl<'a> Class<'a> {
                 let name = field_text(n, "name", src);
                 c.names.insert(name);
                 c.attrs.insert(name);
+                c.on_class.insert(name);
                 if n.kind() == "function_definition" {
                     methods.push(n);
                 }
@@ -413,11 +1610,15 @@ impl<'a> Class<'a> {
             }
             "assignment" => {
                 // `x: int` alone sets nothing, except as a dataclass field.
-                if dataclass || n.child_by_field_name("right").is_some() {
+                let valued = n.child_by_field_name("right").is_some();
+                if dataclass || valued {
                     if let Some(left) = n.child_by_field_name("left") {
                         leaves(left, &mut |leaf| {
                             if leaf.kind() == "identifier" {
                                 c.attrs.insert(text(leaf, src));
+                                if !dataclass {
+                                    c.on_class.insert(text(leaf, src));
+                                }
                             }
                         });
                     }
@@ -437,6 +1638,16 @@ impl<'a> Class<'a> {
             c.plain &= n.kind() != "identifier" || text(n, src) != "AttributeError";
             c.plain
         });
+        let mut inits = methods
+            .iter()
+            .filter(|m| field_text(**m, "name", src) == "__init__")
+            .peekable();
+        c.runs_base_init = node
+            .parent()
+            .is_some_and(|p| p.kind() != "decorated_definition")
+            && !c.names.contains("__new__")
+            && inits.peek().is_some() == c.names.contains("__init__")
+            && inits.all(|m| starts_with_super(*m, src));
         for m in methods {
             c.add_method(m, src, bound);
         }
@@ -464,18 +1675,7 @@ impl<'a> Class<'a> {
             for d in decorators(p) {
                 let name = last_part(d, src);
                 instance &= !matches!(name, "staticmethod" | "classmethod");
-                trusted &= matches!(
-                    name,
-                    "property"
-                        | "cached_property"
-                        | "setter"
-                        | "getter"
-                        | "deleter"
-                        | "abstractmethod"
-                        | "override"
-                        | "contextmanager"
-                        | "asynccontextmanager"
-                );
+                trusted &= TRUSTED.contains(&name);
             }
         }
         let mut rebound = false;
@@ -549,6 +1749,20 @@ impl<'a> Class<'a> {
             );
         }
     }
+}
+
+/// Whether the first statement of `init` after its docstring is a call of
+/// `super().__init__`.
+fn starts_with_super(init: Node, src: &str) -> bool {
+    let is_docstring = |n: &Node| {
+        n.kind() == "expression_statement" && children(*n)[..].iter().all(|c| c.kind() == "string")
+    };
+    init.child_by_field_name("body")
+        .map(children)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|n| n.kind() != "comment" && !is_docstring(n))
+        .is_some_and(|n| text(n, src).starts_with("super().__init__("))
 }
 
 /// What the lone identifier `node` is passed to: the called function's text,
@@ -726,4 +1940,108 @@ fn has_parameter(function: Node, name: &str, src: &str) -> bool {
             _ => parameter_name(p, src) == Some(name),
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{analyze, reparsed};
+    use super::*;
+
+    /// The findings, and the most source bytes parsed again at once: 0 if no
+    /// tree was asked for, as none is kept.
+    fn run_without_trees(files: [(&'static str, [&'static str; 4]); 2]) -> (usize, usize) {
+        let files = files.map(|(path, src)| {
+            let mut f = analyze(Language::Python, Some(path), src).unwrap();
+            f.trees = Default::default();
+            f.reparse = true;
+            f
+        });
+        let mut out = Vec::new();
+        let peak = reparsed::peak_of(|| run(&files, &[], &mut out));
+        (out.len(), peak)
+    }
+
+    #[test]
+    fn no_tree_is_read_unless_a_removed_attribute_is_newly_read() {
+        const K: &str =
+            "class K:\n    def __init__(self):\n        self.a = 1\n        self.b = 2\n";
+        const WITHOUT: &str = "class K:\n    def __init__(self):\n        self.a = 1\n";
+        const EDITED: &str =
+            "class K:\n    def __init__(self):\n        self.a = 3\n        self.b = 2\n";
+        const OLD: &str = "from k import K\n";
+        const READ: &str = "from k import K\n\n\ndef g(k: K):\n    return k.b\n";
+        const OTHER: &str = "from k import K\n\n\ndef g(k: K):\n    return k.a\n";
+        let removed = ("k.py", [K, WITHOUT, K, WITHOUT]);
+        let reads = ("main.py", [OLD, OLD, READ, READ]);
+        for files in [
+            // No attribute was removed.
+            [("k.py", [K, EDITED, K, EDITED]), reads],
+            [("k.py", [K; 4]), reads],
+            // None is newly read.
+            [removed, ("main.py", [READ; 4])],
+            [removed, ("main.py", [OLD, OLD, OTHER, OTHER])],
+            // One side did both.
+            [removed, ("main.py", [OLD, READ, OLD, READ])],
+        ] {
+            assert_eq!(run_without_trees(files), (0, 0), "{files:?}");
+        }
+        // One tree at a time, and the count above does see a parse.
+        let peak = READ.len().max(K.len());
+        assert_eq!(run_without_trees([removed, reads]), (1, peak));
+    }
+
+    #[test]
+    fn no_tree_is_read_unless_a_removed_attribute_is_newly_mocked() {
+        const K: &str = "class K:\n    a = 1\n\n    def run(self):\n        return 1\n";
+        const RENAMED: &str = "class K:\n    a = 1\n\n    def go(self):\n        return 1\n";
+        const EDITED: &str = "class K:\n    a = 1\n\n    def run(self):\n        return 2\n";
+        const OLD: &str = "from k import K\n";
+        const MOCK: &str = "from unittest.mock import patch\nfrom k import K\n\nwith patch.object(K, \"run\"):\n    pass\n";
+        const OTHER: &str = "from unittest.mock import patch\nfrom k import K\n\nwith patch.object(K, \"a\"):\n    pass\n";
+        const QUOTED: &str = "from k import K\n\nprint(K, \"run\")\n";
+        let removed = ("k.py", [K, RENAMED, K, RENAMED]);
+        let mocks = ("main.py", [OLD, OLD, MOCK, MOCK]);
+        for files in [
+            // No attribute was removed.
+            [("k.py", [K, EDITED, K, EDITED]), mocks],
+            [("k.py", [K; 4]), mocks],
+            // None is newly mocked.
+            [removed, ("main.py", [MOCK; 4])],
+            [removed, ("main.py", [OLD, OLD, OTHER, OTHER])],
+            [removed, ("main.py", [OLD, OLD, QUOTED, QUOTED])],
+            // One side did both.
+            [removed, ("main.py", [OLD, MOCK, OLD, MOCK])],
+        ] {
+            assert_eq!(run_without_trees(files), (0, 0), "{files:?}");
+        }
+        let peak = MOCK.len().max(K.len());
+        assert_eq!(run_without_trees([removed, mocks]), (1, peak));
+    }
+
+    #[test]
+    fn quoted_names_are_whole_strings() {
+        let found: Vec<&str> = quoted("a 'b' \"c d\" '' \"e_1\" '2' f").collect();
+        assert_eq!(found, ["b", "e_1"]);
+        assert_eq!(
+            surplus_quoted("'a' 'a' 'b' 'mro' '__c'", "'a' 'b' 'd'"),
+            ["a"]
+        );
+    }
+
+    #[test]
+    fn words_are_read_with_the_dot_before_them() {
+        let mut found = Vec::new();
+        words("a.b .\n c(d. é)..e_1", |w, dotted| found.push((w, dotted)));
+        assert_eq!(
+            found,
+            [
+                ("a", false),
+                ("b", true),
+                ("c", true),
+                ("d", false),
+                ("é", true),
+                ("e_1", true)
+            ]
+        );
+    }
 }

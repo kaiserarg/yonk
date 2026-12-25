@@ -10,6 +10,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use anyhow::{bail, Context, Result};
+use yonk_core::checks::{is_in_dir, is_under_dir, submodule_hides};
 
 /// Run `git -C <repo> <args>` and return its stdout.
 pub fn git(repo: &Path, args: &[&str]) -> Result<String> {
@@ -78,6 +79,28 @@ pub fn diff_raw_with_submodules(
 ) -> Result<Vec<RawEntry>> {
     let all = ["--ignore-submodules=none"];
     parse(&raw_diff(repo, from, to, renames, &all)?, true)
+}
+
+/// [`diff_raw`] without renames, and the paths that are a submodule in either
+/// commit and differ: added, changed, removed, or a file in the other one. The
+/// last kind is in both lists.
+pub fn diff_raw_and_submodules(
+    repo: &Path,
+    from: &str,
+    to: &str,
+) -> Result<(Vec<RawEntry>, Vec<String>)> {
+    let all = ["--ignore-submodules=none"];
+    let out = raw_diff(repo, from, to, Renames::Off, &all)?;
+    // Without renames, each record is its data and one path.
+    let mut fields = out.split_terminator('\0');
+    let mut submodules = Vec::new();
+    while let (Some(meta), Some(path)) = (fields.next(), fields.next()) {
+        let mut modes = meta.trim_start_matches(':').split(' ').take(2);
+        if modes.any(|mode| mode == "160000") {
+            submodules.push(path.to_owned());
+        }
+    }
+    Ok((parse_raw(&out)?, submodules))
 }
 
 /// The output of `git diff --raw -z <options>` between two commits.
@@ -282,6 +305,81 @@ pub fn package_manifests(repo: &Path, rev: &str) -> Result<Vec<String>> {
         .collect())
 }
 
+/// The files directly in `dir` (`""` is the root) of `rev`'s tree, without
+/// those in `skip`: [`yonk_core::checks::RepoFiles::files_in`] for the readers
+/// of a git tree (`bench/checked.rs` keeps a copy: change both). `ls` runs git
+/// with the given arguments and returns its output, or `None` if git failed or
+/// printed something other than UTF-8.
+///
+/// `None` means the files are unknown: git failed, `dir` is not a plain path,
+/// or it is a submodule or lies in one.
+pub fn files_in(
+    dir: &str,
+    rev: &str,
+    skip: &dyn Fn(&str) -> bool,
+    ls: impl FnOnce(&[&str]) -> Option<String>,
+) -> Option<Vec<String>> {
+    list(dir, rev, false, skip, ls)
+}
+
+/// The files at any depth below `dir`, by the rules of [`files_in`]. A
+/// submodule below `dir` makes them unknown too.
+pub fn files_under(
+    dir: &str,
+    rev: &str,
+    skip: &dyn Fn(&str) -> bool,
+    ls: impl FnOnce(&[&str]) -> Option<String>,
+) -> Option<Vec<String>> {
+    list(dir, rev, true, skip, ls)
+}
+
+/// [`files_in`], or [`files_under`] with `deep`.
+fn list(
+    dir: &str,
+    rev: &str,
+    deep: bool,
+    skip: &dyn Fn(&str) -> bool,
+    ls: impl FnOnce(&[&str]) -> Option<String>,
+) -> Option<Vec<String>> {
+    // Git would normalize such a path, or reject it.
+    if !dir.is_empty() && dir.split('/').any(|part| matches!(part, "" | "." | "..")) {
+        return None;
+    }
+    // Without `--literal-pathspecs`, a leading `:` in `dir` is magic.
+    let mut args = vec!["--literal-pathspecs", "ls-tree"];
+    if deep {
+        args.push("-r");
+    }
+    args.extend(["-z", "--full-tree", rev, "--"]);
+    // The trailing slash lists what is in `dir`, not `dir` itself. The
+    // directories above it are named to see a submodule among them: git lists
+    // nothing for a path in one, as for a missing directory. With `-r`, it also
+    // lists all that is in them.
+    let children = format!("{dir}/");
+    if !dir.is_empty() {
+        args.extend(dir.match_indices('/').map(|(end, _)| &dir[..end]));
+        args.push(&children);
+    }
+    let mut files = Vec::new();
+    for entry in ls(&args)?.split_terminator('\0') {
+        // "<mode> <type> <id>\t<path>"
+        let (meta, path) = entry.split_once('\t')?;
+        let kind = meta.split(' ').nth(1)?;
+        let wanted = if deep {
+            is_under_dir(path, dir)
+        } else {
+            is_in_dir(path, dir)
+        };
+        if kind == "commit" && submodule_hides(path, dir, deep) {
+            return None;
+        }
+        if kind == "blob" && wanted && !skip(path) {
+            files.push(path.to_owned());
+        }
+    }
+    Some(files)
+}
+
 impl yonk_core::checks::RepoFiles for TreeFiles<'_> {
     fn package_manifests(&self) -> Vec<String> {
         package_manifests(self.repo, self.rev)
@@ -294,6 +392,14 @@ impl yonk_core::checks::RepoFiles for TreeFiles<'_> {
     fn files_named(&self, names: &[String]) -> Option<Vec<String>> {
         let tree = git(self.repo, &list_tree_args(self.rev)).ok()?;
         Some(paths_named(&tree, names))
+    }
+
+    fn files_in(&self, dir: &str) -> Option<Vec<String>> {
+        files_in(dir, self.rev, self.skip, |args| git(self.repo, args).ok())
+    }
+
+    fn files_under(&self, dir: &str) -> Option<Vec<String>> {
+        files_under(dir, self.rev, self.skip, |args| git(self.repo, args).ok())
     }
 
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {
@@ -449,6 +555,134 @@ mod tests {
         assert_eq!(tree("HEAD").files_named(&["L.java".into()]), Some(vec![]));
         assert_eq!(tree("no-such-rev").files_named(&names), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    type Listed = Option<Vec<String>>;
+
+    /// `tree`'s sorted listings of `dir`, by [`files_in`] and [`files_under`],
+    /// after checking that the bench's copies give the same ones.
+    fn listed(tree: &TreeFiles<'_>, dir: &str) -> (Listed, Listed) {
+        use crate::bench::checked;
+        use yonk_core::checks::RepoFiles;
+        let ls = |args: &[&str]| git(tree.repo, args).ok();
+        let sorted = |files: Listed, bench: Listed| {
+            assert_eq!(bench, files, "the bench's copy, {dir:?}");
+            files.map(|mut files| {
+                files.sort();
+                files
+            })
+        };
+        (
+            sorted(
+                tree.files_in(dir),
+                checked::files_in(dir, tree.rev, tree.skip, ls),
+            ),
+            sorted(
+                tree.files_under(dir),
+                checked::files_under(dir, tree.rev, tree.skip, ls),
+            ),
+        )
+    }
+
+    fn some(paths: &[&str]) -> Listed {
+        Some(paths.iter().map(|p| p.to_string()).collect())
+    }
+
+    #[test]
+    fn files_are_listed_by_directory() {
+        let files = [
+            "r.txt",
+            "s.txt",
+            "a/x.go",
+            "a/skip.go",
+            "a/n m.go",
+            "a/né.go",
+            "a/b/y.go",
+            "a/b/skip.go",
+            "a/b/c/w.go",
+            "ab/z.go",
+            "sp ace/é.txt",
+        ];
+        let dir = repo_with("in-dir", &files.map(|p| (p, "x\n")));
+        let list = |rev, path: &str| {
+            let tree = TreeFiles {
+                repo: &dir,
+                rev,
+                skip: &|p| p.ends_with("/skip.go") || p == "s.txt",
+            };
+            listed(&tree, path)
+        };
+        let in_a = ["a/n m.go", "a/né.go", "a/x.go"];
+        let under_a = ["a/b/c/w.go", "a/b/y.go", "a/n m.go", "a/né.go", "a/x.go"];
+        let all = [&under_a[..], &["ab/z.go", "r.txt", "sp ace/é.txt"]].concat();
+        for (path, files, below) in [
+            ("", &["r.txt"][..], &all[..]),
+            ("a", &in_a, &under_a),
+            ("a/b", &["a/b/y.go"], &["a/b/c/w.go", "a/b/y.go"]),
+            ("a/b/c", &["a/b/c/w.go"], &["a/b/c/w.go"]),
+            ("sp ace", &["sp ace/é.txt"], &["sp ace/é.txt"]),
+            ("nope", &[], &[]),
+            ("a/nope", &[], &[]),
+            ("r.txt", &[], &[]),
+        ] {
+            assert_eq!(list("HEAD", path), (some(files), some(below)), "{path:?}");
+        }
+        for path in ["a/", "../a", "a/./b", "/"] {
+            assert_eq!(list("HEAD", path), (None, None), "{path:?}");
+        }
+        for path in ["", "a"] {
+            assert_eq!(list("no-such-rev", path), (None, None), "{path:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A submodule's files are unknown, not absent, also for a directory in it.
+    #[test]
+    fn files_in_a_submodule_are_unknown() {
+        let dir = repo_with("in-sub", &[("a/x.go", "x\n"), ("a/b/y.go", "y\n")]);
+        let head = commit(&dir, "HEAD").unwrap();
+        for path in ["sub", "a/sub"] {
+            let info = format!("160000,{head},{path}");
+            git(&dir, &["update-index", "--add", "--cacheinfo", &info]).unwrap();
+        }
+        let rev = git(&dir, &["write-tree"]).unwrap();
+        let tree = TreeFiles {
+            repo: &dir,
+            rev: rev.trim(),
+            skip: &|_| false,
+        };
+        assert_eq!(listed(&tree, ""), (some(&[]), None));
+        assert_eq!(listed(&tree, "a"), (some(&["a/x.go"]), None));
+        assert_eq!(listed(&tree, "subs"), (some(&[]), some(&[])));
+        // `a/sub` is beside this one.
+        let beside = some(&["a/b/y.go"]);
+        assert_eq!(listed(&tree, "a/b"), (beside.clone(), beside));
+        for path in ["sub", "sub/x", "a/sub", "a/sub/x/y"] {
+            assert_eq!(listed(&tree, path), (None, None), "{path}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_listing_git_cannot_give_is_unknown() {
+        let list = |out: Option<&str>| {
+            let ls = |_: &[&str]| out.map(str::to_owned);
+            let skip = |_: &str| false;
+            (
+                files_in("d", "HEAD", &skip, ls),
+                files_under("d", "HEAD", &skip, ls),
+            )
+        };
+        assert_eq!(list(None), (None, None));
+        assert_eq!(list(Some("")), (some(&[]), some(&[])));
+        let ok = "100644 blob 1\td/f\0";
+        assert_eq!(list(Some(ok)), (some(&["d/f"]), some(&["d/f"])));
+        assert_eq!(list(Some("160000 commit 1\td\0")), (None, None));
+        let inside = format!("160000 commit 1\td/sub\0{ok}");
+        assert_eq!(list(Some(&inside)), (some(&["d/f"]), None));
+        for bad in ["d/g\0", "100644\td/g\0"] {
+            assert_eq!(list(Some(&format!("{ok}{bad}"))), (None, None), "{bad:?}");
+        }
     }
 
     /// Bead yonk-g4j6f: one side moves `p.K` to `q.K`, the other imports it from

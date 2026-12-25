@@ -1,0 +1,2006 @@
+{
+ "notes": [
+  "Bead yonk-rk03r: supabase/supabase, home-assistant/core, microsoft/vscode of the agent-PR corpus, landed merges and pairs, with git 2.43.0, Yonk main 63c3e3010619583603805b1a288eecc1c944b7d9 (release build, 0.0.1, the build of the 2026-12-24 run), weave-driver 0.7.1 and mergiraf 0.20.0. bench/run.sh, up to three repo halves or tools at once on 4 CPUs, --jobs 2, --why.",
+  "The second merge left the same files conflicted every time.",
+  "Left out whole, for lack of time: BerriAI/litellm, grafana/grafana. docs/BENCHMARK.md has the reasons."
+ ],
+ "generated_at": "2026-12-25T14:28:42+00:00",
+ "jobs": 2,
+ "repos": [
+  {
+   "added": 0,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "git_conflicts": 0,
+    "yonk_conflicts": 0
+   },
+   "commit": "7867731f8eacdca0f1992b07de9e7c318ecac9e6",
+   "differs_from_human_commits": [],
+   "git_conflicts": 0,
+   "head": "7867731f8e",
+   "human": {
+    "differences": {
+     "content": 0,
+     "human_only_edit": 0,
+     "order_only": 0,
+     "whitespace_only": 0
+    },
+    "differs_from_human": 0,
+    "false_clean_candidates": [],
+    "files_compared": 0,
+    "matches_human": 0,
+    "matches_human_ws": 0
+   },
+   "language": "ts",
+   "max_merges": 18,
+   "merges": 18,
+   "name": "microsoft/vscode",
+   "removed": 0,
+   "removed_by_bump": 0,
+   "repo": "microsoft/vscode",
+   "seconds": 63.4,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [],
+     "config": [],
+     "docs": [],
+     "generated": [],
+     "lockfile": [],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "conflicts_removed_percent": null,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 0,
+    "git_conflicted_merges": 0,
+    "git_conflicts": 0,
+    "git_hunks": 0,
+    "matches_human": 0,
+    "merges": 18,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 0,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 0,
+    "yonk_conflicts": 0,
+    "yonk_hunks": 0,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/microsoft/vscode",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 0,
+      "structured_clash": 0,
+      "toplevel_region": 0,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [],
+      "structured_clash": [],
+      "toplevel_region": [],
+      "unsupported_file": []
+     },
+     "files": 0
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 0,
+     "structured_clash": 0,
+     "toplevel_region": 0,
+     "unsupported_file": 0
+    },
+    "files": 0
+   }
+  },
+  {
+   "added": 0,
+   "caught_breaks": 1,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 1,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "git_conflicts": 0,
+    "yonk_conflicts": 1
+   },
+   "commit": "31994541852b061cc4873f2dd0bb67fd1af06cba",
+   "differs_from_human_commits": [],
+   "git_conflicts": 0,
+   "head": "3199454185",
+   "human": {
+    "differences": {
+     "content": 0,
+     "human_only_edit": 0,
+     "order_only": 0,
+     "whitespace_only": 0
+    },
+    "differs_from_human": 0,
+    "false_clean_candidates": [],
+    "files_compared": 0,
+    "matches_human": 0,
+    "matches_human_ws": 0
+   },
+   "language": "python",
+   "max_merges": 17,
+   "merges": 17,
+   "name": "home-assistant/core",
+   "removed": 0,
+   "removed_by_bump": 0,
+   "repo": "home-assistant/core",
+   "seconds": 421.6,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [],
+     "config": [],
+     "docs": [],
+     "generated": [],
+     "lockfile": [],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 1,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "conflicts_removed_percent": null,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 0,
+    "git_conflicted_merges": 0,
+    "git_conflicts": 0,
+    "git_hunks": 0,
+    "matches_human": 0,
+    "merges": 17,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 13,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 1,
+    "yonk_conflicts": 1,
+    "yonk_hunks": 3,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/home-assistant/core",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 1,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 0,
+      "structured_clash": 0,
+      "toplevel_region": 0,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [
+       {
+        "commit": "c3505c1e6f202279c1ec146054329ae865062e5c",
+        "detail": null,
+        "path": "tests/components/energy/test_sensor.py"
+       }
+      ],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [],
+      "structured_clash": [],
+      "toplevel_region": [],
+      "unsupported_file": []
+     },
+     "files": 1
+    },
+    "counts": {
+     "caught_break": 1,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 0,
+     "structured_clash": 0,
+     "toplevel_region": 0,
+     "unsupported_file": 0
+    },
+    "files": 1
+   }
+  },
+  {
+   "added": 0,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "git_conflicts": 0,
+    "yonk_conflicts": 0
+   },
+   "commit": "0e0f84ac30246128814dd5494a0dbc7bb62852bd",
+   "differs_from_human_commits": [],
+   "git_conflicts": 0,
+   "head": "0e0f84ac30",
+   "human": {
+    "differences": {
+     "content": 0,
+     "human_only_edit": 0,
+     "order_only": 0,
+     "whitespace_only": 0
+    },
+    "differs_from_human": 0,
+    "false_clean_candidates": [],
+    "files_compared": 0,
+    "matches_human": 0,
+    "matches_human_ws": 0
+   },
+   "language": "ts",
+   "max_merges": 18,
+   "merges": 18,
+   "name": "supabase/supabase",
+   "removed": 0,
+   "removed_by_bump": 0,
+   "repo": "supabase/supabase",
+   "seconds": 142.7,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [],
+     "config": [],
+     "docs": [],
+     "generated": [],
+     "lockfile": [],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "conflicts_removed_percent": null,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 0,
+    "git_conflicted_merges": 0,
+    "git_conflicts": 0,
+    "git_hunks": 0,
+    "matches_human": 0,
+    "merges": 18,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 0,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 0,
+    "yonk_conflicts": 0,
+    "yonk_hunks": 0,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/supabase/supabase",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 0,
+      "structured_clash": 0,
+      "toplevel_region": 0,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [],
+      "structured_clash": [],
+      "toplevel_region": [],
+      "unsupported_file": []
+     },
+     "files": 0
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 0,
+     "structured_clash": 0,
+     "toplevel_region": 0,
+     "unsupported_file": 0
+    },
+    "files": 0
+   }
+  },
+  {
+   "added": 1,
+   "caught_breaks": 0,
+   "clean_merges_refused": 1,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 1,
+    "conflicts_added": 1,
+    "conflicts_removed": 8,
+    "git_conflicts": 13,
+    "yonk_conflicts": 6
+   },
+   "commit": "b269b836e666027cf320fe12b2ae50a58f6d0aa2",
+   "differs_from_human_commits": [],
+   "git_conflicts": 14,
+   "head": "b269b836e6",
+   "human": null,
+   "language": "ts",
+   "max_merges": 80,
+   "merges": 80,
+   "name": "microsoft/vscode+pairs",
+   "removed": 8,
+   "removed_by_bump": 0,
+   "repo": "microsoft/vscode+pairs",
+   "seconds": 624.3,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [
+      {
+       "added": 0,
+       "file": "agentService.ts",
+       "git_conflicts": 2,
+       "removed": 2
+      },
+      {
+       "added": 0,
+       "file": "agentHostProtocolClient.ts",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "chatAccessibilityActions.ts",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "chatInputWindowService.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "chatModelPicker.test.ts",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "chatNewActions.ts",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "chatWidget.test.ts",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "quickInputTreeController.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "reducers.test.ts",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "sessionCustomizationDiscovery.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "terminalSuggestConfiguration.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "terminalVoice.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 1,
+       "file": "chatAttachmentWidgets.ts",
+       "git_conflicts": 0,
+       "removed": 0
+      }
+     ],
+     "config": [],
+     "docs": [
+      {
+       "added": 0,
+       "file": "AGENT_HOST_SESSIONS_PROVIDER.md",
+       "git_conflicts": 1,
+       "removed": 0
+      }
+     ],
+     "generated": [],
+     "lockfile": [],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 1,
+      "git_conflicts": 13,
+      "removed": 8,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 1,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 1,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 1,
+    "conflicts_added": 1,
+    "conflicts_removed": 8,
+    "conflicts_removed_percent": 57.1,
+    "crossfile_caught": 0,
+    "crossfile_findings": 1,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 363,
+    "git_conflicted_merges": 13,
+    "git_conflicts": 14,
+    "git_hunks": 23,
+    "matches_human": 0,
+    "merges": 80,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 1,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 229,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 7,
+    "yonk_conflicts": 7,
+    "yonk_hunks": 16,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/microsoft/vscode",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 1,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 5,
+      "structured_clash": 0,
+      "toplevel_region": 0,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [
+       {
+        "commit": "06b5d895c1bc6f8837fa908a4d485a838b37c725",
+        "detail": null,
+        "path": "src/vs/workbench/contrib/terminalContrib/voice/browser/terminalVoice.ts"
+       }
+      ],
+      "repo_attribute": [],
+      "same_entity_both_sides": [
+       {
+        "commit": "ac504ae6072f24174df70876a6d4a452e8119374",
+        "detail": null,
+        "path": "src/vs/platform/agentHost/node/copilot/sessionCustomizationDiscovery.ts"
+       },
+       {
+        "commit": "ce9c64e46404ad0a558b65a7cc2e0da0bae41dba",
+        "detail": null,
+        "path": "src/vs/platform/quickinput/browser/tree/quickInputTreeController.ts"
+       },
+       {
+        "commit": "67230196c5c9f2cf0f0be1d3e8e6d698a7a6d984",
+        "detail": null,
+        "path": "src/vs/workbench/contrib/chat/browser/attachments/chatAttachmentWidgets.ts"
+       }
+      ],
+      "structured_clash": [],
+      "toplevel_region": [],
+      "unsupported_file": []
+     },
+     "files": 6
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 1,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 5,
+     "structured_clash": 1,
+     "toplevel_region": 0,
+     "unsupported_file": 0
+    },
+    "files": 7
+   }
+  },
+  {
+   "added": 0,
+   "caught_breaks": 1,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 1,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 3,
+    "git_conflicts": 16,
+    "yonk_conflicts": 14
+   },
+   "commit": "e6bc47ac52a36999e69654f591bff79d9b7a4744",
+   "differs_from_human_commits": [],
+   "git_conflicts": 24,
+   "head": "e6bc47ac52",
+   "human": null,
+   "language": "python",
+   "max_merges": 80,
+   "merges": 80,
+   "name": "home-assistant/core+pairs",
+   "removed": 6,
+   "removed_by_bump": 2,
+   "repo": "home-assistant/core+pairs",
+   "seconds": 514.0,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [
+      {
+       "added": 0,
+       "file": "__init__.py",
+       "git_conflicts": 3,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "coordinator.py",
+       "git_conflicts": 3,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "config_flow.py",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "conftest.py",
+       "git_conflicts": 2,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "chat_log.py",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "number.py",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "test_config_entries.py",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "test_config_entry_flow.py",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "test_config_flow.py",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "test_sensor.py",
+       "git_conflicts": 1,
+       "removed": 0
+      }
+     ],
+     "config": [
+      {
+       "added": 0,
+       "file": "requirements_all.txt",
+       "git_conflicts": 3,
+       "removed": 2
+      },
+      {
+       "added": 0,
+       "file": "manifest.json",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "strings.json",
+       "git_conflicts": 1,
+       "removed": 1
+      }
+     ],
+     "docs": [
+      {
+       "added": 0,
+       "file": "README.md",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "copilot-instructions.md",
+       "git_conflicts": 1,
+       "removed": 0
+      }
+     ],
+     "generated": [],
+     "lockfile": [],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 16,
+      "removed": 3,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 6,
+      "removed": 3,
+      "removed_by_bump": 2
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 2,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 1,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 6,
+    "conflicts_removed_percent": 25.0,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 206,
+    "git_conflicted_merges": 16,
+    "git_conflicts": 24,
+    "git_hunks": 29,
+    "matches_human": 0,
+    "merges": 80,
+    "removed_by_bump": 2,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 133,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 16,
+    "yonk_conflicts": 19,
+    "yonk_hunks": 25,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/home-assistant/core",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 1,
+      "crossfile_kept": 0,
+      "delete_vs_change": 1,
+      "delete_vs_edit": 2,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 8,
+      "structured_clash": 0,
+      "toplevel_region": 2,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [
+       {
+        "commit": "07e065d73e22624ec45b70d19fecbf7b4b50ddba",
+        "detail": null,
+        "path": "homeassistant/helpers/location.py"
+       }
+      ],
+      "crossfile_kept": [],
+      "delete_vs_change": [
+       {
+        "commit": "a732a2a03784759a3e346ee1aacd19dfd26f0098",
+        "detail": null,
+        "path": "tests/components/nuheat/test_config_flow.py"
+       }
+      ],
+      "delete_vs_edit": [
+       {
+        "commit": "d852f935ed05d5b4205f0722cdeb09566a9aa784",
+        "detail": null,
+        "path": "homeassistant/components/mpd/config_flow.py"
+       },
+       {
+        "commit": "7e349f6867402518068c5d7f29c8e881f713ad77",
+        "detail": null,
+        "path": "homeassistant/components/conversation/chat_log.py"
+       }
+      ],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [
+       {
+        "commit": "d76006c9ba039ddd13f8c7b3548647e9a7431754",
+        "detail": null,
+        "path": "homeassistant/components/vistapool/__init__.py"
+       },
+       {
+        "commit": "9d55e7ce4b52907400af3b9c6f3444865e682115",
+        "detail": null,
+        "path": "homeassistant/components/nws/__init__.py"
+       },
+       {
+        "commit": "9d55e7ce4b52907400af3b9c6f3444865e682115",
+        "detail": null,
+        "path": "homeassistant/components/nws/config_flow.py"
+       }
+      ],
+      "structured_clash": [],
+      "toplevel_region": [
+       {
+        "commit": "57528d63d611b732476ce45655cd1b1bf3f3a082",
+        "detail": null,
+        "path": "tests/components/nightscout/test_sensor.py"
+       },
+       {
+        "commit": "113024e4b82d662e40252e8cc402f9fc2480560b",
+        "detail": null,
+        "path": "tests/components/lyric/conftest.py"
+       }
+      ],
+      "unsupported_file": []
+     },
+     "files": 14
+    },
+    "counts": {
+     "caught_break": 1,
+     "crossfile_kept": 0,
+     "delete_vs_change": 2,
+     "delete_vs_edit": 2,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 8,
+     "structured_clash": 4,
+     "toplevel_region": 2,
+     "unsupported_file": 0
+    },
+    "files": 19
+   }
+  },
+  {
+   "added": 1,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 5,
+    "git_conflicts": 16,
+    "yonk_conflicts": 11
+   },
+   "commit": "35fc89aadb8e45e5f1c961ab2f454ccfca1a3c39",
+   "differs_from_human_commits": [],
+   "git_conflicts": 29,
+   "head": "35fc89aadb",
+   "human": null,
+   "language": "ts",
+   "max_merges": 80,
+   "merges": 80,
+   "name": "supabase/supabase+pairs",
+   "removed": 5,
+   "removed_by_bump": 0,
+   "repo": "supabase/supabase+pairs",
+   "seconds": 569.8,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [
+      {
+       "added": 0,
+       "file": "NavigationMenu.constants.ts",
+       "git_conflicts": 3,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "ai-prompts.data.ts",
+       "git_conflicts": 2,
+       "removed": 2
+      },
+      {
+       "added": 0,
+       "file": "AccessToken.constants.ts",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "AiAssistantDropdown.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "AssistantChat.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "OrganizationCard.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "OrganizationDropdown.tsx",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "OrganizationLayout.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "database-charts.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "hooks.test.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "organization-query.ts",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "organizations-query.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "useTableEditorFiltersSort.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      }
+     ],
+     "config": [
+      {
+       "added": 0,
+       "file": "authors.json",
+       "git_conflicts": 1,
+       "removed": 0
+      }
+     ],
+     "docs": [
+      {
+       "added": 0,
+       "file": "2021-07-02-supabase-beta-june-2021.mdx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "2022-06-07-beta-update-may-2022.mdx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "2022-07-05-beta-update-june-2022.mdx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "2022-11-02-supabase-beta-update-october-2022.mdx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "2022-12-07-supabase-beta-november-2022.mdx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "2023-04-08-supabase-beta-update-march-2023.mdx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "2023-07-06-supabase-beta-update-june-2023.mdx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "2023-10-04-beta-update-september-2023.mdx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "2026-08-24-enterprise-managed-auth-for-the-supabase-mcp-server.mdx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "2026-11-10-set-up-supabase-for-every-expo-environment-in-one-command.mdx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "build-a-supabase-oauth-integration.mdx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "self-hosting.mdx",
+       "git_conflicts": 1,
+       "removed": 0
+      }
+     ],
+     "generated": [],
+     "lockfile": [
+      {
+       "added": 1,
+       "file": "pnpm-lock.yaml",
+       "git_conflicts": 0,
+       "removed": 0
+      }
+     ],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 16,
+      "removed": 5,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 1,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 12,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 1,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 1,
+    "conflicts_removed": 5,
+    "conflicts_removed_percent": 17.2,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 367,
+    "git_conflicted_merges": 14,
+    "git_conflicts": 29,
+    "git_hunks": 33,
+    "matches_human": 0,
+    "merges": 80,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 78593,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 14,
+    "yonk_conflicts": 25,
+    "yonk_hunks": 27,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/supabase/supabase",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 1,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 6,
+      "structured_clash": 0,
+      "toplevel_region": 4,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [
+       {
+        "commit": "9ccb77b304ef02015ebe6cef5b016650b7cf2e8c",
+        "detail": null,
+        "path": "apps/studio/data/reports/database-charts.ts"
+       }
+      ],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [
+       {
+        "commit": "7a7f882595424bcd87cce39779bd1d2f74d4a5a4",
+        "detail": null,
+        "path": "apps/docs/components/Navigation/NavigationMenu/NavigationMenu.constants.ts"
+       },
+       {
+        "commit": "507f144f508d1e2e935fa2eac5b8118d0693d0d7",
+        "detail": null,
+        "path": "apps/studio/components/ui/AIAssistantPanel/AssistantChat.tsx"
+       },
+       {
+        "commit": "02a4f3a20ecb9fe84b1ecf297479555cc88d3496",
+        "detail": null,
+        "path": "apps/docs/components/Navigation/NavigationMenu/NavigationMenu.constants.ts"
+       }
+      ],
+      "structured_clash": [],
+      "toplevel_region": [
+       {
+        "commit": "877fe2b5e78f12426a9f3ac3faad7b2c0795cc3d",
+        "detail": null,
+        "path": "apps/studio/components/interfaces/Explorer/__tests__/hooks.test.tsx"
+       },
+       {
+        "commit": "33b1077624c428d4c7f51eba08659f5364933327",
+        "detail": null,
+        "path": "apps/studio/components/interfaces/Organization/OrganizationCard.tsx"
+       },
+       {
+        "commit": "33b1077624c428d4c7f51eba08659f5364933327",
+        "detail": null,
+        "path": "apps/studio/components/layouts/OrganizationLayout.tsx"
+       }
+      ],
+      "unsupported_file": []
+     },
+     "files": 11
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 1,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 6,
+     "structured_clash": 2,
+     "toplevel_region": 4,
+     "unsupported_file": 12
+    },
+    "files": 25
+   }
+  }
+ ],
+ "tools": {
+  "repos": [
+   {
+    "name": "microsoft/vscode",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 71.8,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 71.3,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 63.4,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/microsoft/vscode"
+   },
+   {
+    "name": "home-assistant/core",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 17
+      },
+      "error": null,
+      "seconds": 97.6,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 2,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 17
+      },
+      "error": null,
+      "seconds": 647.9,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 17
+      },
+      "error": null,
+      "seconds": 421.6,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/home-assistant/core"
+   },
+   {
+    "name": "supabase/supabase",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 113.2,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 112.0,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 142.7,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/supabase/supabase"
+   },
+   {
+    "name": "microsoft/vscode+pairs",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 1,
+       "conflicts_removed": 10,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 1,
+       "git_conflicts": 14,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 487.2,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 6,
+       "conflicts_removed": 8,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 14,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 937.2,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 1,
+       "conflicts_removed": 8,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 1,
+       "git_conflicts": 14,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 624.3,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/microsoft/vscode"
+   },
+   {
+    "name": "home-assistant/core+pairs",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 11,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 24,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 445.3,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 1,
+       "conflicts_removed": 6,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 24,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 578.1,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 6,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 24,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 514.0,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/home-assistant/core"
+   },
+   {
+    "name": "supabase/supabase+pairs",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 9,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 29,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 575.4,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 5,
+       "conflicts_removed": 6,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 29,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 554.8,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 1,
+       "conflicts_removed": 5,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 29,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 569.8,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/supabase/supabase"
+   }
+  ],
+  "tools": [
+   {
+    "driver": null,
+    "name": "git",
+    "note": null,
+    "status": "ok",
+    "version": "git version 2.43.0"
+   },
+   {
+    "driver": null,
+    "name": "yonk",
+    "note": null,
+    "status": "ok",
+    "version": "yonk 0.0.1"
+   },
+   {
+    "driver": "'weave-driver' %O %A %B %L %P",
+    "name": "weave",
+    "note": null,
+    "status": "ok",
+    "version": "weave-driver 0.7.1"
+   },
+   {
+    "driver": "'mergiraf' merge --git %O %A %B -p %P -l %L",
+    "name": "mergiraf",
+    "note": null,
+    "status": "ok",
+    "version": "mergiraf 0.20.0"
+   }
+  ],
+  "totals": {
+   "mergiraf": {
+    "conflicts_added": 1,
+    "conflicts_removed": 30,
+    "differs_from_human": 0,
+    "driver_errors": 0,
+    "false_clean_merges": 1,
+    "git_conflicts": 67,
+    "merges": 293,
+    "repos_run": 6,
+    "seconds": 1790.5
+   },
+   "weave": {
+    "conflicts_added": 14,
+    "conflicts_removed": 20,
+    "differs_from_human": 0,
+    "driver_errors": 0,
+    "false_clean_merges": 0,
+    "git_conflicts": 67,
+    "merges": 293,
+    "repos_run": 6,
+    "seconds": 2901.3
+   },
+   "yonk": {
+    "conflicts_added": 2,
+    "conflicts_removed": 19,
+    "differs_from_human": 0,
+    "driver_errors": 0,
+    "false_clean_merges": 1,
+    "git_conflicts": 67,
+    "merges": 293,
+    "repos_run": 6,
+    "seconds": 2335.8
+   }
+  }
+ },
+ "totals": {
+  "caught_breaks": 2,
+  "clean_merges_refused": 1,
+  "code_caught_breaks": 2,
+  "code_clean_merges_refused": 1,
+  "code_conflicts_added": 1,
+  "code_conflicts_removed": 16,
+  "code_conflicts_removed_percent": 35.5,
+  "code_git_conflicts": 45,
+  "code_yonk_conflicts": 32,
+  "conflicts_removed": 19,
+  "conflicts_removed_percent": 28.3,
+  "differs_from_human": 0,
+  "git_conflicted_merges": 43,
+  "git_conflicts": 67,
+  "human": {
+   "differences": {
+    "content": 0,
+    "human_only_edit": 0,
+    "order_only": 0,
+    "whitespace_only": 0
+   },
+   "differences_repos": 3,
+   "differs_from_human": 0,
+   "files_compared": 0,
+   "matches_human": 0,
+   "matches_human_ws": 0,
+   "repos": 3
+  },
+  "matches_human": 0,
+  "merges": 293,
+  "repos_run": 6,
+  "repos_selected": 6,
+  "seconds": 2335.8,
+  "skipped": 0,
+  "why": {
+   "code": {
+    "counts": {
+     "caught_break": 2,
+     "crossfile_kept": 0,
+     "delete_vs_change": 1,
+     "delete_vs_edit": 3,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 1,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 19,
+     "structured_clash": 0,
+     "toplevel_region": 6,
+     "unsupported_file": 0
+    },
+    "examples": {
+     "caught_break": [
+      {
+       "commit": "c3505c1e6f202279c1ec146054329ae865062e5c",
+       "detail": null,
+       "path": "tests/components/energy/test_sensor.py",
+       "repo": "home-assistant/core"
+      },
+      {
+       "commit": "07e065d73e22624ec45b70d19fecbf7b4b50ddba",
+       "detail": null,
+       "path": "homeassistant/helpers/location.py",
+       "repo": "home-assistant/core+pairs"
+      }
+     ],
+     "crossfile_kept": [],
+     "delete_vs_change": [
+      {
+       "commit": "a732a2a03784759a3e346ee1aacd19dfd26f0098",
+       "detail": null,
+       "path": "tests/components/nuheat/test_config_flow.py",
+       "repo": "home-assistant/core+pairs"
+      }
+     ],
+     "delete_vs_edit": [
+      {
+       "commit": "d852f935ed05d5b4205f0722cdeb09566a9aa784",
+       "detail": null,
+       "path": "homeassistant/components/mpd/config_flow.py",
+       "repo": "home-assistant/core+pairs"
+      },
+      {
+       "commit": "9ccb77b304ef02015ebe6cef5b016650b7cf2e8c",
+       "detail": null,
+       "path": "apps/studio/data/reports/database-charts.ts",
+       "repo": "supabase/supabase+pairs"
+      },
+      {
+       "commit": "7e349f6867402518068c5d7f29c8e881f713ad77",
+       "detail": null,
+       "path": "homeassistant/components/conversation/chat_log.py",
+       "repo": "home-assistant/core+pairs"
+      }
+     ],
+     "other": [],
+     "overridden_attribute": [],
+     "parse_error": [
+      {
+       "commit": "06b5d895c1bc6f8837fa908a4d485a838b37c725",
+       "detail": null,
+       "path": "src/vs/workbench/contrib/terminalContrib/voice/browser/terminalVoice.ts",
+       "repo": "microsoft/vscode+pairs"
+      }
+     ],
+     "repo_attribute": [],
+     "same_entity_both_sides": [
+      {
+       "commit": "ac504ae6072f24174df70876a6d4a452e8119374",
+       "detail": null,
+       "path": "src/vs/platform/agentHost/node/copilot/sessionCustomizationDiscovery.ts",
+       "repo": "microsoft/vscode+pairs"
+      },
+      {
+       "commit": "d76006c9ba039ddd13f8c7b3548647e9a7431754",
+       "detail": null,
+       "path": "homeassistant/components/vistapool/__init__.py",
+       "repo": "home-assistant/core+pairs"
+      },
+      {
+       "commit": "7a7f882595424bcd87cce39779bd1d2f74d4a5a4",
+       "detail": null,
+       "path": "apps/docs/components/Navigation/NavigationMenu/NavigationMenu.constants.ts",
+       "repo": "supabase/supabase+pairs"
+      }
+     ],
+     "structured_clash": [],
+     "toplevel_region": [
+      {
+       "commit": "57528d63d611b732476ce45655cd1b1bf3f3a082",
+       "detail": null,
+       "path": "tests/components/nightscout/test_sensor.py",
+       "repo": "home-assistant/core+pairs"
+      },
+      {
+       "commit": "877fe2b5e78f12426a9f3ac3faad7b2c0795cc3d",
+       "detail": null,
+       "path": "apps/studio/components/interfaces/Explorer/__tests__/hooks.test.tsx",
+       "repo": "supabase/supabase+pairs"
+      },
+      {
+       "commit": "113024e4b82d662e40252e8cc402f9fc2480560b",
+       "detail": null,
+       "path": "tests/components/lyric/conftest.py",
+       "repo": "home-assistant/core+pairs"
+      }
+     ],
+     "unsupported_file": []
+    },
+    "files": 32,
+    "fixable": 26,
+    "real": 4
+   },
+   "counts": {
+    "caught_break": 2,
+    "crossfile_kept": 0,
+    "delete_vs_change": 2,
+    "delete_vs_edit": 3,
+    "other": 0,
+    "overridden_attribute": 0,
+    "parse_error": 1,
+    "repo_attribute": 0,
+    "same_entity_both_sides": 19,
+    "structured_clash": 7,
+    "toplevel_region": 6,
+    "unsupported_file": 12
+   },
+   "files": 52,
+   "repos": 6
+  },
+  "yonk_conflicted_merges": 38,
+  "yonk_conflicts": 52
+ },
+ "version": 1,
+ "yonk_version": "yonk 0.0.1"
+}

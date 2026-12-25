@@ -516,3 +516,325 @@ fn an_unparsable_file_with_the_trait_ends_the_check() {
         }
     }
 }
+
+// ---- A trait method of another shape (bead yonk-1lp83.89)
+
+/// The bead's trait with `fn a` as `new`, and `added`.
+fn reshaped(new: &str, added: &str) -> Vec<File> {
+    reshaped_from("fn a(&self);", new, added)
+}
+
+/// The same, with `fn a` as `old` in base.
+fn reshaped_from(old: &str, new: &str, added: &str) -> Vec<File> {
+    vec![file(&BASE.replace("fn a(&self);", old), old, new, added)]
+}
+
+/// The bead's impl with `method` as its `fn a`.
+fn impl_of(method: &str) -> String {
+    NEW_IMPL.replace("fn a(&self) {}", method)
+}
+
+/// The messages when ours changes the trait, checked to be alike when theirs
+/// does.
+fn messages(name: &str, files: &[File]) -> Vec<String> {
+    let merged: Vec<String> = files.iter().map(|f| merged(name, f)).collect();
+    let [ours, theirs] = SIDES.map(|side| {
+        let found = findings(files, &merged, side);
+        assert!(found.iter().all(|f| f.side == Some(side)), "{name}");
+        found.into_iter().map(|f| f.message).collect::<Vec<_>>()
+    });
+    let swap = |m: &String| {
+        m.replace("since theirs", "since ours")
+            .replace("from ours", "from theirs")
+    };
+    assert_eq!(ours, theirs.iter().map(swap).collect::<Vec<_>>(), "{name}");
+    ours
+}
+
+const MORE: &str = "fn a(&self, x: i32);";
+
+#[test]
+fn the_arity_beads_case_is_reported_once() {
+    let same = |path, text: &str| File {
+        path,
+        base: text.into(),
+        grown: text.into(),
+        implementing: text.into(),
+    };
+    let u = "pub const U: i32 = 0;\n";
+    let old = "pub trait T {\n    fn a(&self, x: i32);\n}\n";
+    let files = [
+        same("src/lib.rs", "pub mod a;\npub mod u;\n"),
+        file(old, "x: i32", "x: i32, y: i32", ""),
+        file(
+            u,
+            "",
+            "",
+            "use crate::a::T;\n\npub struct X;\nimpl T for X {\n    fn a(&self, _x: i32) {}\n}\n",
+        ),
+    ];
+    let [lib, mut a, mut b] = files;
+    a.path = "src/a.rs";
+    b.path = "src/u.rs";
+    let files = [lib, a, b];
+    let merged: Vec<String> = files.iter().map(|f| merged("arity", f)).collect();
+    for (side, message) in [
+        (
+            MergeSide::Ours,
+            "`T::a` takes `self` and 2 parameters since ours, but `impl T for X` from theirs \
+             defines it with `self` and 1 parameter (line 6)",
+        ),
+        (
+            MergeSide::Theirs,
+            "`T::a` takes `self` and 2 parameters since theirs, but `impl T for X` from ours \
+             defines it with `self` and 1 parameter (line 6)",
+        ),
+    ] {
+        let want = Finding {
+            path: Some("src/u.rs".into()),
+            kind: FindingKind::MissingField,
+            symbol: "T".into(),
+            side: Some(side),
+            message: message.into(),
+        };
+        assert_eq!(findings(&files, &merged, side), [want]);
+    }
+}
+
+#[test]
+fn an_impl_method_of_the_old_shape_is_reported() {
+    let two = "fn a(&self, x: i32);";
+    one_finding(vec![
+        ("parameter added", reshaped(MORE, NEW_IMPL)),
+        (
+            "parameter removed",
+            reshaped_from(two, "fn a(&self);", &impl_of("fn a(&self, _: i32) {}")),
+        ),
+        ("self removed", reshaped("fn a();", NEW_IMPL)),
+        (
+            "self added",
+            reshaped_from("fn a();", "fn a(&self);", &impl_of("fn a() {}")),
+        ),
+        (
+            "self turned into a parameter",
+            reshaped("fn a(x: &Self);", NEW_IMPL),
+        ),
+        (
+            "typed self",
+            reshaped_from(
+                "fn a(self: Box<Self>);",
+                "fn a(self: Box<Self>, x: i32);",
+                &impl_of("fn a(mut self: Box<Self>) {}"),
+            ),
+        ),
+        (
+            "default overridden",
+            reshaped_from("fn a(&self) {}", "fn a(&self, x: i32) {}", NEW_IMPL),
+        ),
+        (
+            "async_trait",
+            vec![file(
+                &BASE.replace("trait I", "#[async_trait]\ntrait I"),
+                "fn a(&self);",
+                MORE,
+                &NEW_IMPL.replace("impl I", "#[async_trait]\nimpl I"),
+            )],
+        ),
+        (
+            "known attribute",
+            reshaped(MORE, &impl_of("#[inline]\n    fn a(&self) {}")),
+        ),
+        (
+            "trailing comma and comment",
+            reshaped_from(
+                two,
+                "fn a(&self, x: i32, /* why, */ y: i32,);",
+                &impl_of("fn a(\n        &self, // me, you\n        _x: i32,\n    ) {}"),
+            ),
+        ),
+    ]);
+}
+
+#[test]
+fn each_fault_of_an_impl_is_a_finding() {
+    let old = "fn a(&self);\n    fn c();";
+    let files = reshaped_from(
+        old,
+        "fn a(&self, x: i32);\n    fn c(x: u8, y: u8);",
+        &impl_of("fn a(&self) {}\n    fn c() {}"),
+    );
+    assert_eq!(
+        messages("two methods", &files),
+        [
+            "`I::a` takes `self` and 1 parameter since ours, but `impl I for T` from theirs \
+             defines it with `self` and 0 parameters (line 14)",
+            "`I::c` takes 2 parameters since ours, but `impl I for T` from theirs \
+             defines it with 0 parameters (line 15)",
+        ]
+    );
+    let files = reshaped("fn a(&self, x: i32);\n    fn b(&self);", NEW_IMPL);
+    assert_eq!(
+        messages("missing and misshapen", &files),
+        [
+            "`I::a` takes `self` and 1 parameter since ours, but `impl I for T` from theirs \
+             defines it with `self` and 0 parameters (line 14)",
+            "`I` requires `b` since ours, but `impl I for T` from theirs doesn't define it",
+        ]
+    );
+}
+
+#[test]
+fn a_method_of_the_same_shape_is_not_reported() {
+    let old = "fn a(&self, x: i32);";
+    let imp = impl_of("fn a(&self, x: i32) {}");
+    no_finding(vec![
+        ("name", reshaped_from(old, "fn a(&self, y: i32);", &imp)),
+    ]);
+}
+
+#[test]
+fn a_method_macros_or_attributes_may_change_is_not_reported() {
+    let on_trait = |old: &str, new: &str| {
+        let base = BASE.replacen(old, new, 1);
+        vec![file(&base, "fn a(&self);", MORE, NEW_IMPL)]
+    };
+    let on_impl = |old: &str, new: &str| reshaped(MORE, &NEW_IMPL.replacen(old, new, 1));
+    no_finding(vec![
+        ("macro in the trait", on_trait("}\n", "    rest!();\n}\n")),
+        ("macro in the impl", on_impl("{}\n", "{}\n    rest!();\n")),
+        ("trait", on_trait("trait I", "#[automock]\ntrait I")),
+        ("impl", on_impl("impl I", "#[fill]\nimpl I")),
+        (
+            "#[cfg] trait method",
+            on_trait("fn a", "#[cfg(unix)]\n    fn a"),
+        ),
+        (
+            "unknown attribute on the trait method",
+            on_trait("fn a", "#[fill]\n    fn a"),
+        ),
+        (
+            "#[cfg] impl method",
+            on_impl("fn a", "#[cfg(unix)]\n    fn a"),
+        ),
+        (
+            "unknown attribute on the impl method",
+            on_impl("fn a", "#[instrument]\n    fn a"),
+        ),
+        (
+            "attribute on a trait parameter",
+            reshaped("fn a(&self, #[cfg(unix)] x: i32);", NEW_IMPL),
+        ),
+        (
+            "attribute on an impl parameter",
+            reshaped_from(
+                MORE,
+                "fn a(&self);",
+                &impl_of("fn a(&self, #[cfg(unix)] x: i32) {}"),
+            ),
+        ),
+        (
+            "where Self: Sized",
+            reshaped_from(
+                "fn a(&self) where Self: Sized;",
+                "fn a(&self, x: i32) where Self: Sized;",
+                NEW_IMPL,
+            ),
+        ),
+        (
+            "two #[cfg] variants",
+            on_impl(
+                "fn a(&self) {}",
+                "#[cfg(unix)]\n    fn a(&self) {}\n    #[cfg(windows)]\n    fn a(&self, x: i32) {}",
+            ),
+        ),
+        (
+            "defined twice",
+            on_impl("fn a(&self) {}", "fn a(&self) {}\n    fn a(&self) {}"),
+        ),
+    ]);
+}
+
+#[test]
+fn a_reshaped_method_of_an_unclear_trait_is_not_reported() {
+    let own = format!("\nmod m {{\n    trait I {{\n        fn a(&self);\n    }}\n{NEW_IMPL}}}\n");
+    let two = |head: &str| {
+        let mut files = two_files(head, NEW_IMPL);
+        let mut a = file(&format!("pub {BASE}"), "fn a(&self);", MORE, "");
+        a.path = "src/a.rs";
+        files[0] = a;
+        files
+    };
+    assert_found("one trait", &two("use crate::a::I;\n"), &["src/b.rs"]);
+    no_finding(vec![
+        ("two traits of that name", reshaped(MORE, &own)),
+        ("other crate", two("use other::I;\n")),
+        ("glob", two("use crate::a::*;\n")),
+    ]);
+}
+
+#[test]
+fn a_misshapen_method_the_merge_did_not_cause_is_not_reported() {
+    let old_impl = NEW_IMPL.replace('T', "Old");
+    let with_old = format!("{BASE}{old_impl}");
+    let in_base = format!("{BASE}{}", old_impl.replace("&self", "&self, x: u8, y: u8"));
+    let both = BASE.replace("fn a(&self);", MORE);
+    no_finding(vec![
+        (
+            "in base, and a new one",
+            vec![file(&in_base, "fn a(&self);", MORE, NEW_IMPL)],
+        ),
+        (
+            "on the trait's side",
+            vec![file(&with_old, "fn a(&self);", MORE, NEW_IMPL)],
+        ),
+        (
+            "never fit the trait",
+            reshaped(MORE, &impl_of("fn a(&self, x: u8, y: u8) {}")),
+        ),
+        (
+            "both sides changed the trait",
+            vec![File {
+                implementing: format!("{both}{NEW_IMPL}"),
+                ..file(BASE, "fn a(&self);", MORE, "")
+            }],
+        ),
+    ]);
+}
+
+/// An old misshapen impl hides new ones, but not an impl that lacks an item.
+#[test]
+fn a_misshapen_impl_in_base_does_not_hide_a_missing_item() {
+    let old = NEW_IMPL.replace('T', "Old").replace("&self", "&self, x: u8");
+    let old = old.replace("}\n}", "}\n    fn b(&self) {}\n}");
+    let base = format!("{BASE}{old}");
+    one_finding(vec![(
+        "missing",
+        vec![with(&base, "    fn b(&self);", NEW_IMPL)],
+    )]);
+}
+
+#[test]
+fn a_resolved_merge_with_the_new_shape_is_not_reported() {
+    let files = reshaped(MORE, NEW_IMPL);
+    let text = merged("resolved", &files[0]);
+    let fixed = text.replace("fn a(&self) {}", "fn a(&self, x: i32) {}");
+    assert_ne!(fixed, text);
+    for side in SIDES {
+        assert_eq!(findings(&files, std::slice::from_ref(&fixed), side), []);
+    }
+}
+
+#[test]
+fn a_merge_with_a_misshapen_method_stays_clean() {
+    let files = reshaped(MORE, NEW_IMPL);
+    let want = merged("misshapen", &files[0]);
+    for side in SIDES {
+        let (ours, theirs) = sides(&files[0], side);
+        let opts = MergeOptions::default();
+        let got = merge_files(Path::new("x.rs"), &files[0].base, ours, theirs, &opts);
+        match got.unwrap() {
+            MergeOutcome::Clean(text) => assert_eq!(text, want, "{side:?}"),
+            other => panic!("{side:?}: {other:?}"),
+        }
+    }
+}

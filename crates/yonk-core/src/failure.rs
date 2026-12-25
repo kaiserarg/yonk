@@ -7,7 +7,8 @@
 //! Logs and test names are untrusted. The setters remove ANSI codes, control
 //! characters and anything that looks like a secret from the *whole* input
 //! before they cut it, because a cut could drop the prefix that gives a secret
-//! away. [`Report::from_json`] keeps what it reads verbatim, so
+//! away. A private key is recognized by its BEGIN line, or by three whole lines
+//! from its middle. [`Report::from_json`] keeps what it reads verbatim, so
 //! [`Report::to_markdown`] cleans every string again.
 
 use serde::{Deserialize, Serialize};
@@ -142,7 +143,8 @@ impl Report {
 
     /// Keep the end of `log`, at most [`MAX_BYTES`] of it. Pass the whole log,
     /// not a tail you cut yourself: a private key whose BEGIN line is already
-    /// gone can't be recognized.
+    /// gone is recognized only from three whole lines of it, and a line that
+    /// is cut in the middle stays.
     pub fn set_log(&mut self, log: &str) {
         let log = clean(log);
         let log = log.trim_end();
@@ -522,12 +524,24 @@ fn redact(text: &str) -> String {
     let (mut word_end, mut run_end) = (0, 0);
     // A secret further on, found from the name before it.
     let mut ahead: Option<(usize, usize)> = None;
+    // The end of the last block that its label shows is not a private key.
+    let mut public_end = 0;
     while i < b.len() {
         let mut hit = None;
         if let Some((start, end)) = ahead {
             if start <= i {
                 ahead = None;
                 hit = Some(end).filter(|&end| end > i);
+            }
+        }
+        // Before the tokens: one of them could take only the first line.
+        if hit.is_none() && i >= public_end {
+            if let Some(end) = key_lines_end(b, i) {
+                if is_public_block(b, i, end) {
+                    public_end = end;
+                } else {
+                    hit = Some(end);
+                }
             }
         }
         if hit.is_none() {
@@ -633,6 +647,87 @@ fn pem_end(text: &str, i: usize) -> Option<usize> {
         }
         None => b.len(),
     })
+}
+
+/// The end of the lines at `i` that look like the middle of a private key whose
+/// BEGIN line is gone: only base64, all as wide as `openssl` or `ssh-keygen`
+/// writes them, and then maybe a shorter last line.
+fn key_lines_end(b: &[u8], i: usize) -> Option<usize> {
+    // `openssl` and `ssh-keygen`. Not 76: `base64` and MIME print that.
+    const WIDTHS: [usize; 2] = [64, 70];
+    // A lone digest or signature in base64 is at most 88 characters (64 bytes),
+    // so two lines, and a P-256 key is only three. More lines would miss that
+    // key and still not tell a certificate from an RSA key, which is as long:
+    // `is_public_block` does that by the label.
+    const MIN_LINES: usize = 3;
+    // A shorter last line is part of the key from this length on, or if it has
+    // a digit or a `=`. Otherwise it is a word, such as `FAIL`.
+    const NOT_A_WORD: usize = 16;
+
+    if i > 0 && b[i - 1] != b'\n' {
+        return None;
+    }
+    let (mut from, mut end) = (i, i);
+    let (mut lines, mut width, mut digit) = (0, 0, false);
+    while from < b.len() {
+        let stop = line_end(b, from);
+        let line = b[from..stop].trim_ascii();
+        let body = count(line, is_base64);
+        let padding = &line[body..];
+        if body == 0 || padding.len() > 2 || padding.iter().any(|&c| c != b'=') {
+            break;
+        }
+        if lines == 0 {
+            width = line.len();
+            if !WIDTHS.contains(&width) {
+                return None;
+            }
+        }
+        let has_digit = line.iter().any(u8::is_ascii_digit);
+        let full = line.len() == width;
+        let fits = if full {
+            // Hex digests and plain words have letters of one case only.
+            line.iter().any(u8::is_ascii_uppercase) && line.iter().any(u8::is_ascii_lowercase)
+        } else {
+            let not_a_word = has_digit || !padding.is_empty() || line.len() >= NOT_A_WORD;
+            line.len() < width && not_a_word
+        };
+        if !fits {
+            break;
+        }
+        lines += 1;
+        digit |= has_digit;
+        end = stop;
+        // No digit in three lines: names in CamelCase. Stop here, so that a
+        // failed match reads only a few lines and the scan stays linear.
+        if lines == MIN_LINES && !digit {
+            return None;
+        }
+        if !full || !padding.is_empty() {
+            break;
+        }
+        from = stop + 1;
+    }
+    (lines >= MIN_LINES).then_some(end)
+}
+
+/// Whether the BEGIN or END line next to the lines `start..end` says that they
+/// are something else than a private key, such as a certificate.
+fn is_public_block(b: &[u8], start: usize, end: usize) -> bool {
+    const PRIVATE: &[u8] = b"PRIVATE KEY";
+    let is_private = |line: &[u8]| line.windows(PRIVATE.len()).any(|w| w == PRIVATE);
+    let next = b.get(end + 1..).unwrap_or_default();
+    let next = next[..line_end(next, 0)].trim_ascii();
+    if next.starts_with(b"-----END ") {
+        return !is_private(next);
+    }
+    let before = &b[..start.saturating_sub(1)];
+    let line = before
+        .iter()
+        .rposition(|&c| c == b'\n')
+        .map_or(0, |n| n + 1);
+    let previous = before[line..].trim_ascii();
+    previous.starts_with(PEM_BEGIN.as_bytes()) && !is_private(previous)
 }
 
 /// The end of the token with a known prefix that starts at `i`.
@@ -1109,6 +1204,117 @@ mod tests {
             assert_eq!(clean(text), text);
         }
         assert_eq!(clean("a\r\nb\rc\x1b[31md\x07"), "a\nb\ncd");
+    }
+
+    /// A full line of a made-up key, as wide as `openssl` writes it.
+    fn line64() -> String {
+        "aB3x".repeat(16)
+    }
+    /// The same for `ssh-keygen`.
+    fn line70() -> String {
+        "aB3xY".repeat(14)
+    }
+    fn block(line: &str, lines: usize) -> String {
+        vec![line; lines].join("\n")
+    }
+
+    #[test]
+    fn key_fragments_are_removed() {
+        let (openssl, ssh) = (line64(), line70());
+        let five = block(&openssl, 5);
+        let two = block(&openssl, 2);
+        let short = "aB3x".repeat(9);
+        let table = [
+            (format!("a\n{five}\nb"), "a\n[redacted]\nb"),
+            (format!("a\n{}\nb", block(&ssh, 5)), "a\n[redacted]\nb"),
+            (format!("a\n{five}\naB3xaB==\nb"), "a\n[redacted]\nb"),
+            // A P-256 key, the shortest.
+            (format!("a\n{two}\n{short}\nb"), "a\n[redacted]\nb"),
+            (five.clone(), "[redacted]"),
+            (format!("{five}\n"), "[redacted]\n"),
+            (
+                format!("a\n  {}\nb", five.replace('\n', "\n  ")),
+                "a\n[redacted]\nb",
+            ),
+            (
+                format!("a\r\n{}\r\nb", five.replace('\n', "\r\n")),
+                "a\n[redacted]\nb",
+            ),
+            (
+                format!(
+                    "a\n\x1b[31m{}\x1b[0m\nb",
+                    five.replace('\n', "\x1b[0m\n\x1b[31m")
+                ),
+                "a\n[redacted]\nb",
+            ),
+            (
+                format!("a\neyJx{}\n{five}\nb", &openssl[4..]),
+                "a\n[redacted]\nb",
+            ),
+            (format!("a\n{five}\nFAIL\nb"), "a\n[redacted]\nFAIL\nb"),
+            // The first line is cut: the whole lines after it still go.
+            (format!("xY\n{five}\nb"), "xY\n[redacted]\nb"),
+            (
+                format!("a\n{five}\n-----END RSA PRIVATE KEY-----\nb"),
+                "a\n[redacted]\n-----END RSA PRIVATE KEY-----\nb",
+            ),
+        ];
+        for (input, left) in &table {
+            assert_eq!(&clean(input), left, "{input:?}");
+            let mut r = Report::new(Stage::Tests);
+            r.set_log(input);
+            r.add_test(input, input);
+            for text in [r.to_markdown(), r.to_json()] {
+                assert!(!text.contains("aB3x"), "{input:?} -> {text}");
+                assert!(text.contains(REDACTED), "{input:?} -> {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn other_base64_and_tables_stay() {
+        let line = line64();
+        let sha256 = "0a9f".repeat(16);
+        let body = block(&line, 20);
+        let begin = format!("{PEM_BEGIN}CERTIFICATE-----");
+        let end = "-----END CERTIFICATE-----";
+        for text in [
+            line.clone(),
+            block(&line, 2),
+            sha256.clone(),
+            block(&sha256, 10),
+            block(&sha256.to_uppercase(), 10),
+            format!(
+                "a\n//# sourceMappingURL=data:application/json;base64,{}\nb",
+                line.repeat(20)
+            ),
+            block("apple", 5),
+            block(&"word".repeat(16), 5),
+            block(&"WordName".repeat(8), 5),
+            block(&"aB3x".repeat(19), 5),
+            format!("a\n{begin}\n{body}\n{end}\nb"),
+            format!("a\n{begin}\n{body}"),
+            format!("{body}\n{end}\nb"),
+        ] {
+            assert_eq!(clean(&text), text);
+        }
+    }
+
+    #[test]
+    fn many_base64_lines_stay_linear() {
+        // 1 MB is enough to make a scan that is not linear take minutes.
+        const MB: usize = 1 << 20;
+        let line = line64() + "\n";
+        let fill = |piece: &str| piece.repeat(MB / piece.len());
+        assert_eq!(clean(&fill(&line)), "[redacted]\n");
+        for text in [
+            fill(&("WordName".repeat(8) + "\n")),
+            fill(&format!("{}\n", &line[..63])),
+            fill(&format!("{line}{line}\n")),
+            format!("{PEM_BEGIN}CERTIFICATE-----\n{}", fill(&line)),
+        ] {
+            assert!(clean(&text) == text, "{:?}", &text[..80]);
+        }
     }
 
     #[test]

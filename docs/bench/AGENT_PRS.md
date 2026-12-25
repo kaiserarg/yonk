@@ -7,8 +7,11 @@ Mergiraf on agent-PR pairs". The data is in
 the 80 files that git leaves conflicted, that weave 0.7.1 or Mergiraf 0.20.0
 merges, and that Yonk leaves conflicted.
 
-The run covers 14 of the corpus's 19 repos, so the groups below can change
-order once the rest is in.
+The run covers 14 of the corpus's 19 repos. The rerun of 2026-12-24 covers 14
+too, with sentry in place of supabase; its loss table is in
+[its own section](#2026-12-24-the-rerun-after-the-fixes-bead-yonk-ccmsd13).
+The run of 2026-12-25 adds repos the rerun left out; its loss table is in
+[the last section](#2026-12-25-the-repos-added-bead-yonk-rk03r).
 
 No result of Yonk's was found to be a false clean merge: of 68 removed
 conflicts, 66 read as right and 2 as unsure (the table in
@@ -177,30 +180,40 @@ python3 -I bench/runs/agent_pairs_replay.py extract --config $W/corpus.toml --wo
 
 The run, its totals and the repos it leaves out are in
 [BENCHMARK.md](../BENCHMARK.md#2026-12-24-git-yonk-weave-and-mergiraf-on-agent-prs-run-again-bead-yonk-ccmsd13).
-The data is in `bench/runs/20261224T133608Z-agent-prs-all/`. On its 11 repos Yonk removes
-35 of 199 conflicts, Mergiraf 59 and weave 40. This section explains the
-43 files that a rival merges and Yonk leaves conflicted. The columns are those
-of "The losses by reason" above.
+The data is in `bench/runs/20261224T133608Z-agent-prs-all/`. On its 14 repos Yonk removes
+74 of 347 conflicts, Mergiraf 126 and weave 90. This section explains the
+85 files that a rival merges and Yonk leaves conflicted. The columns are those
+of "The losses by reason" above. Of the results counted here, 36 of weave's 39
+and 57 of Mergiraf's 70 were read by hand.
 
 | Why Yonk leaves it | Files | weave merges | Mergiraf merges | Checked right | False clean | Unsure |
 |---|--:|--:|--:|--:|--:|--:|
-| same_entity_both_sides | 19 | 4 | 17 | 17 | 2 | 2 |
-| toplevel_region | 7 | 5 | 6 | 6 | 5 | 0 |
+| same_entity_both_sides | 44 | 10 | 42 | 38 | 4 | 2 |
+| toplevel_region | 14 | 10 | 12 | 9 | 6 | 0 |
+| same_entity_both_sides / nested_insert | 7 | 7 | 3 | 7 | 3 | 0 |
 | delete_vs_edit | 6 | 3 | 6 | 7 | 1 | 1 |
-| same_entity_both_sides / nested_insert | 5 | 5 | 3 | 5 | 3 | 0 |
-| structured_clash / json_config | 2 | 2 | 0 | 2 | 0 | 0 |
-| parse_error | 1 | 0 | 1 | 0 | 1 | 0 |
-| same_entity_both_sides / both_inserted | 1 | 1 | 0 | 1 | 0 | 0 |
+| structured_clash / json_config | 5 | 5 | 2 | 7 | 0 | 0 |
+| parse_error | 2 | 1 | 1 | 1 | 1 | 0 |
+| same_entity_both_sides / both_inserted | 2 | 2 | 0 | 2 | 0 | 0 |
+| structured_clash / gha_pins | 2 | 0 | 2 | 1 | 0 | 0 |
+| crossfile_kept | 1 | 1 | 0 | 1 | 0 | 0 |
 | structured_clash / package_lock_json | 1 | 0 | 1 | 1 | 0 | 0 |
 | structured_clash / toml_config | 1 | 0 | 1 | 0 | 0 | 1 |
+
+Half of these files (42) are in three repos: 27 in cal.com, 10 in temporal and
+5 in mlflow. All of them were losses on 2026-12-23 too. Five of temporal's are
+one shape in one file, the `if` condition in `physical_task_queue_manager.go`,
+and 3 of the 5 `json_config` files are the cal.com locale file of the section
+above.
 
 ### The five shapes of 2026-12-23: the fixtures merge, the real files don't
 
 Yonk now writes `expected` for all five fixtures of the earlier run. The files
-they were cut from still conflict, which is why the total barely moves. Each
-real file has one more detail than its fixture:
+they were cut from still conflicted in this run, which is why the total barely
+moves: 63 to 66 on the 13 repos both runs share. Each real file has one more
+detail than its fixture:
 
-| Shape | Its fixture | The real file | What still blocks it |
+| Shape | Its fixture | The real file | What blocked it |
 |---|---|---|---|
 | Names of one import | merges | `5569a802f3d5` conflicts | theirs also turned the file from LF to CRLF |
 | `if` condition and body | merges | `d3c05279e1b4` conflicts | the new condition has two lines and a comment above it |
@@ -209,15 +222,13 @@ real file has one more detail than its fixture:
 | Layout-only side | merges | `49754406b3d2` conflicts | ours drops a blank line inside a block theirs rewrites |
 
 The blockers were found by dropping edits from both sides of the real file, one
-at a time, for as long as Yonk still conflicted. temporal and cal.com are not
-in this run; for their files, here and below, today's Yonk merged the file
-alone, taken from the same merge.
+at a time, for as long as Yonk still conflicted.
 
 ### What to merge next
 
 Ordered by how safe the rule is. Each has a fixture in
-`bench/runs/20261224T133608Z-agent-prs-all/fixtures/` that Yonk leaves
-conflicted on main at `f99cb53`, and all of them are settled by the three
+`bench/runs/20261224T133608Z-agent-prs-all/fixtures/` that Yonk still leaves
+conflicted on main at `f00624a`, and all of them are settled by the three
 versions alone. Cut the next fixtures from the real file, not from a sketch of
 the shape.
 
@@ -227,25 +238,29 @@ the shape.
    conflict when both sides convert. Fixture `fixtures/line-endings-one-side`;
    vscode-pull-request-github, merge `5569a802f3d5` (`pullRequestOverview.ts` and
    `activityBarViewProvider.ts`; `c00fd6ed48b8` has the same two). With the
-   endings made equal, today's Yonk merges all four files. Mergiraf imports a
+   endings made equal, Yonk merges all four files. Mergiraf imports a
    name twice in one file of each merge.
-2. **Merge a class that one side only re-indented.** Compare the members without
-   indentation; where a member differs only in layout, take the other side's
-   edit in the new layout. Keep the conflict in Python, and in strings and
-   templates that span lines. Fixture `fixtures/reindented-class`; cal.com, merge
-   `9d991139ed93` (three `*AuditActionService.ts` files).
-3. **Merge code added just before a comment that the other side only rewords.**
+2. **Merge code added just before a comment that the other side only rewords.**
    Fixture `fixtures/insert-before-reworded-comment`; claude-code-action, merge
    `f71e811ce5e6` (`src/modes/tag/index.ts`).
-4. **Merge new keyed entries in a map inside a function literal.** The rule for
+3. **Merge new keyed entries in a map inside a function literal.** The rule for
    maps exists; it does not reach a map returned from a function that is an
    argument. Keep the conflict when both sides add one key. Fixture
    `fixtures/keyed-entries-in-closure`; typescript-go, merge `2bb4ef156371`
    (`internal/checker/utilities.go`).
-5. **Merge a changed `if` header of several lines, comment included, with a changed
-   body.** Keep the conflict when the body uses a name the old header declared.
-   Fixture `fixtures/if-condition-with-comment`; temporal, merge `d3c05279e1b4`
-   (`physical_task_queue_manager.go`).
+
+### Merged since this run
+
+Two more shapes were on the list above. Main at `f00624a` writes `expected` for both
+fixtures, but the run above was made before that and the real files were not
+merged again:
+
+- **A class that one side only re-indented** (#560). Fixture
+  `fixtures/reindented-class`; cal.com, merge `9d991139ed93` (three
+  `*AuditActionService.ts` files).
+- **A changed `if` header of several lines, comment included, with a changed
+  body** (#566), in Go only. Fixture `fixtures/if-condition-with-comment`;
+  temporal, merge `d3c05279e1b4` (`physical_task_queue_manager.go`).
 
 ### What should stay a conflict
 
@@ -255,3 +270,34 @@ the shape.
   safety rule and stays.
 - The groups under "What stays a conflict" above: `nested_insert`,
   `both_inserted`, `delete_vs_edit`, and two values for one key.
+
+## 2026-12-25: the repos added (bead yonk-rk03r)
+
+The run, its totals and the repos still left out are in
+[BENCHMARK.md](../BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-the-agent-pr-repos-left-out-bead-yonk-rk03r).
+The data is in `bench/runs/20261225T134119Z-agent-prs-pairs-5-repos/`. It adds
+home-assistant/core, microsoft/vscode and supabase/supabase to the 14 repos of the
+section above. This section explains the 16 files that a rival
+merges and Yonk leaves conflicted. The columns are those of the first table on
+this page; every rival result counted here was read by hand.
+
+| Why Yonk leaves it | Files | weave merges | Mergiraf merges | Checked right | False clean | Unsure |
+|---|--:|--:|--:|--:|--:|--:|
+| same_entity_both_sides | 8 | 2 | 8 | 8 | 2 | 0 |
+| toplevel_region | 6 | 2 | 6 | 6 | 2 | 0 |
+| delete_vs_edit | 1 | 0 | 1 | 1 | 0 | 0 |
+| structured_clash / requirements | 1 | 1 | 0 | 1 | 0 | 0 |
+
+- **Imports are most of `toplevel_region`.** In supabase `33b1077624c4` ours
+  rewrites the import paths of three files and theirs adds or drops imports in
+  the same block. Mergiraf merges all three, and two of its results don't
+  compile. In home-assistant's `lyric/conftest.py` and `nightscout/test_sensor.py`
+  both rivals join the two blocks right.
+- **`same_entity_both_sides` has the safest wins.** In home-assistant ours changes
+  one argument line and theirs a comment on the line above it (`cf2d96beb88d`),
+  or ours renames an attribute and theirs adds statements around it
+  (`c865cfd51ff9`). Each side's tokens are apart, and Mergiraf merges below the line.
+- **What should stay a conflict here:** both sides adding the same member with
+  something extra on one side, as in supabase `589b4ac16410`, where Mergiraf
+  declares `extraDropdownItems` twice. In vscode `8417feef2977` it writes one index
+  signature twice, for the same reason.

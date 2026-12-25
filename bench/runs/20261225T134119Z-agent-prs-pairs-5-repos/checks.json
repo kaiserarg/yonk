@@ -1,0 +1,692 @@
+[
+ {
+  "tool": "yonk",
+  "repo": "home-assistant/core+pairs",
+  "merge": "65e454b1bdb5764e13978df919a449ef315f7c8b",
+  "path": "requirements_all.txt",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides bump govee-local-api; the higher version, 3.3.1, is kept with every other line of ours. The manifest it is generated from stays a conflict",
+  "result_sha256": "3fa4992adb446379c77c9d398240c354573d0665fe1bc7091cae9f0e596411e8"
+ },
+ {
+  "tool": "yonk",
+  "repo": "home-assistant/core+pairs",
+  "merge": "6a87e61fc1027742176f4a5530a970370c33d3bc",
+  "path": "homeassistant/components/bosch_smart_camera/coordinator.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two independent new methods, both kept once, with the import of ours and the write tracking of theirs",
+  "result_sha256": "905655675dcdc403ceaa9e8af5683e613fbbd2fd1492f2bb23eb467f2e8c9b15"
+ },
+ {
+  "tool": "yonk",
+  "repo": "home-assistant/core+pairs",
+  "merge": "6a87e61fc1027742176f4a5530a970370c33d3bc",
+  "path": "tests/components/bosch_smart_camera/conftest.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two independent new fixtures, both kept once with their imports",
+  "result_sha256": "504158219957cedae0c418c5f44a7cbdd184e82f9cba2a3b30120d3fff125377"
+ },
+ {
+  "tool": "yonk",
+  "repo": "home-assistant/core+pairs",
+  "merge": "d76006c9ba039ddd13f8c7b3548647e9a7431754",
+  "path": "homeassistant/components/vistapool/strings.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours adds the number block and theirs the light block; both are there once and the JSON is valid",
+  "result_sha256": "30a5ac5d0fe85198e35b9a6e906f89e5b863222b585f9f6065ed8d6c206d44b8"
+ },
+ {
+  "tool": "yonk",
+  "repo": "home-assistant/core+pairs",
+  "merge": "efed599ea600e5d8addf80cc4932b8b7f8d33338",
+  "path": "homeassistant/components/matter/number.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides added the same None guards; ours also has the Kelvin helpers, and the result has all of it once",
+  "result_sha256": "daf2fe32fa632676795346e52130b7e332f6a8b7a52c85d9578461f7c4d9fd78"
+ },
+ {
+  "tool": "yonk",
+  "repo": "home-assistant/core+pairs",
+  "merge": "efed599ea600e5d8addf80cc4932b8b7f8d33338",
+  "path": "requirements_all.txt",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides bump matter-python-client; the higher version, 1.5.4, is kept with every other line of ours. The manifest it is generated from stays a conflict",
+  "result_sha256": "9b84dc7f95cab1d96d7c809872f00d2378c6fd86eff3ddaa151ce8d058e307b5"
+ },
+ {
+  "tool": "yonk",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "224320a2c78b3a74cc1e0ca0f24b8e2ff684eb55",
+  "path": "src/vs/workbench/contrib/chat/test/browser/widget/chatWidget.test.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two new tests from each side and theirs' helper, all there once",
+  "result_sha256": "720ccdd01c86ff610c0b173abafd713d581346e4c5c8425e783a5381b30c6370"
+ },
+ {
+  "tool": "yonk",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "613fe2ad5a6337e7868e11d916648de0654871f8",
+  "path": "src/vs/platform/agentHost/node/agentService.ts",
+  "flagged": true,
+  "verdict": "false_clean",
+  "reason": "ours deleted AgentSessionRegistry.unregister in another file, theirs adds a call to it in _pruneStaleExternalSessions; the result keeps the call without the method, does not compile",
+  "result_sha256": "cc18b708e77991e4f0dc8395b152554226dbd09f5a4c782fbba9ee1b773c8d28"
+ },
+ {
+  "tool": "yonk",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "b03c5de3a26aeb21761d7aaae1f9b50d10c8409b",
+  "path": "src/vs/platform/agentHost/test/node/reducers.test.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "the names both sides add to one import are joined, and every new test is there once",
+  "result_sha256": "2a7b14ab4c2daea4e7255a847d9595745b5f5a285f557e706421e50195c79b32"
+ },
+ {
+  "tool": "yonk",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "bc8394bbb9408dbd9578d23a09bd13e6bf9bf9ff",
+  "path": "src/vs/workbench/contrib/chat/browser/actions/chatNewActions.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every import either side dropped is gone and no dropped name is still used; both edits of the body are there",
+  "result_sha256": "c82f59633de16c5712cb3853fea3eb08854a0bb77342945bd05952f96725bae0"
+ },
+ {
+  "tool": "yonk",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "c10eae1fd3d2fb55e0d2e42b0a2df8dcf1d4003e",
+  "path": "src/vs/platform/agentHost/browser/agentHostProtocolClient.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "adjacent import lines and separate methods; every edit of both sides is there once",
+  "result_sha256": "12397bfeea0b70742b4bd0a4e967ddb53282e36fe6d4fb1016932a6a5396bb10"
+ },
+ {
+  "tool": "yonk",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "c77a337c06f14fbb072da2737fc37ea82b0e99d1",
+  "path": "src/vs/workbench/contrib/chat/browser/actions/chatAccessibilityActions.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides add the ContextKeyExpr import and it is there once; ours' toggle and theirs' new action are whole",
+  "result_sha256": "60f5858e12d119164c03806c3eaf12c371ddb522f9a4fd01e9e210292553db4d"
+ },
+ {
+  "tool": "yonk",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "caf7988980efd968947bc27ebb291d8b120c5c85",
+  "path": "src/vs/workbench/contrib/chat/test/browser/widget/input/chatModelPicker.test.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' helper and four tests and theirs' new suite with its import, all there once",
+  "result_sha256": "7c98b5433b3d9dd433480da80d897c84e654dd21383af471c326ef4483ffe40b"
+ },
+ {
+  "tool": "yonk",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "d6d076747c3e2b7b1d08b193397c7c1020852479",
+  "path": "src/vs/platform/agentHost/node/agentService.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "the names both sides add to one import are joined; the callbacks and methods of both sides are there once",
+  "result_sha256": "5f92db24fcc7cae256f23dee7e9bfb7f870fc4449fb25dd66915e06d10b7eeb0"
+ },
+ {
+  "tool": "yonk",
+  "repo": "supabase/supabase+pairs",
+  "merge": "02a4f3a20ecb9fe84b1ecf297479555cc88d3496",
+  "path": "apps/docs/data/ai-prompts.data.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours adds two keys and theirs one to the same object literal; all three are there once, no other prompt changed",
+  "result_sha256": "563134d3a93f6412b1d00cc33645988294fc5b983c2a4963235639f11c2a6dfe"
+ },
+ {
+  "tool": "yonk",
+  "repo": "supabase/supabase+pairs",
+  "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+  "path": "apps/studio/components/layouts/AppLayout/OrganizationDropdown.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' @/ import paths, plus the PartnerIcon import and its use that theirs adds",
+  "result_sha256": "aafa95a0dcd5049ac4aa7157388aa53571786226a412e8c6feb90d79cba56eca"
+ },
+ {
+  "tool": "yonk",
+  "repo": "supabase/supabase+pairs",
+  "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+  "path": "apps/studio/data/organizations/organization-query.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' @/ import paths, plus the new import and the managed_by line of theirs",
+  "result_sha256": "9bef99da6e70068d012efa5f104969153a6eff3f23d27837be8f9aab2c7cb854"
+ },
+ {
+  "tool": "yonk",
+  "repo": "supabase/supabase+pairs",
+  "merge": "724f4fc16a4fd6a1d35d58f5de0f8417887e51cd",
+  "path": "apps/studio/components/interfaces/Account/AccessTokens/AccessToken.constants.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two independent new constants with their comments, both kept once",
+  "result_sha256": "4d037733197209efcd18aeee1defea4cfb16d823259fe7eb360fcebb8f465d7a"
+ },
+ {
+  "tool": "yonk",
+  "repo": "supabase/supabase+pairs",
+  "merge": "78fb0e2c639b43079e7dc28c61ff48d3d7b2d519",
+  "path": "apps/docs/data/ai-prompts.data.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "each side adds one new key to the same object literal; both are there once",
+  "result_sha256": "6f408c49f4d3b109467563dc547a088d0905c27dc265e7b3839a047e6a26ac59"
+ },
+ {
+  "tool": "weave",
+  "repo": "home-assistant/core+pairs",
+  "merge": "113024e4b82d662e40252e8cc402f9fc2480560b",
+  "path": "tests/components/lyric/conftest.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every import, helper and constant of both sides is there once; ruff finds no undefined or unused name",
+  "result_sha256": "7051b13cd0a4043b8faed848003cca1db6b764e5a3317feb11d808af28fdc035"
+ },
+ {
+  "tool": "weave",
+  "repo": "home-assistant/core+pairs",
+  "merge": "57528d63d611b732476ce45655cd1b1bf3f3a082",
+  "path": "tests/components/nightscout/test_sensor.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' rewritten tests and imports plus the import and the assertion ours adds",
+  "result_sha256": "f3274fb1c595c2943deed52275b6e7d85f1d09c4fb476b4aab40fe7b9f461635"
+ },
+ {
+  "tool": "weave",
+  "repo": "home-assistant/core+pairs",
+  "merge": "6a87e61fc1027742176f4a5530a970370c33d3bc",
+  "path": "homeassistant/components/bosch_smart_camera/coordinator.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two independent new methods, both kept once, with the import of ours and the write tracking of theirs",
+  "result_sha256": "905655675dcdc403ceaa9e8af5683e613fbbd2fd1492f2bb23eb467f2e8c9b15"
+ },
+ {
+  "tool": "weave",
+  "repo": "home-assistant/core+pairs",
+  "merge": "6a87e61fc1027742176f4a5530a970370c33d3bc",
+  "path": "tests/components/bosch_smart_camera/conftest.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two independent new fixtures, both kept once with their imports",
+  "result_sha256": "85da2d1aed45d2e3605107a200a580be527cd3fff975bb61bda33d73dba2dbea"
+ },
+ {
+  "tool": "weave",
+  "repo": "home-assistant/core+pairs",
+  "merge": "d2925f21909aacc369fec2eb5fdc0a711a413b40",
+  "path": "requirements_all.txt",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours adds aiosaj and theirs aioseafile at one place; both kept in order, every other line is ours",
+  "result_sha256": "cd03c9031710e32ef51c89262750e90afbf705df04f538dc9df9221290c98d94"
+ },
+ {
+  "tool": "weave",
+  "repo": "home-assistant/core+pairs",
+  "merge": "efed599ea600e5d8addf80cc4932b8b7f8d33338",
+  "path": "homeassistant/components/matter/number.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides added the same None guards; ours also has the Kelvin helpers, and the result has all of it once",
+  "result_sha256": "daf2fe32fa632676795346e52130b7e332f6a8b7a52c85d9578461f7c4d9fd78"
+ },
+ {
+  "tool": "weave",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "0394ef528bc4b0abe0d0d8c931c4dc10251b6538",
+  "path": "src/vs/workbench/contrib/chat/browser/chatInputWindow/chatInputWindowService.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two different window options added at one place, both kept; theirs' new surface element reaches every use",
+  "result_sha256": "4b9c737a21fb0f42e3964e85766a1638a0353a85d13a8b2db9507c839dbf681e"
+ },
+ {
+  "tool": "weave",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "224320a2c78b3a74cc1e0ca0f24b8e2ff684eb55",
+  "path": "src/vs/workbench/contrib/chat/test/browser/widget/chatWidget.test.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two new tests from each side and theirs' helper, all there once",
+  "result_sha256": "122c1d95a2c42df22f8f2d5f94343e5328f2a47f7ba1a6668251702be94e4e36"
+ },
+ {
+  "tool": "weave",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "b03c5de3a26aeb21761d7aaae1f9b50d10c8409b",
+  "path": "src/vs/platform/agentHost/test/node/reducers.test.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "the names both sides add to one import are joined, and every new test is there once",
+  "result_sha256": "e96264a175dc53b56234bcd136a75bf3985c50489e883a85c47472b4d8e91ecd"
+ },
+ {
+  "tool": "weave",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "bc8394bbb9408dbd9578d23a09bd13e6bf9bf9ff",
+  "path": "src/vs/workbench/contrib/chat/browser/actions/chatNewActions.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every import either side dropped is gone and no dropped name is still used; both edits of the body are there",
+  "result_sha256": "c82f59633de16c5712cb3853fea3eb08854a0bb77342945bd05952f96725bae0"
+ },
+ {
+  "tool": "weave",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "c10eae1fd3d2fb55e0d2e42b0a2df8dcf1d4003e",
+  "path": "src/vs/platform/agentHost/browser/agentHostProtocolClient.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "adjacent import lines and separate methods; every edit of both sides is there once",
+  "result_sha256": "c635c59750738a81903ba25d00c405d08b38b3ae53c8fbfa9e82a2f645a19536"
+ },
+ {
+  "tool": "weave",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "c77a337c06f14fbb072da2737fc37ea82b0e99d1",
+  "path": "src/vs/workbench/contrib/chat/browser/actions/chatAccessibilityActions.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides add the ContextKeyExpr import and it is there once; ours' toggle and theirs' new action are whole",
+  "result_sha256": "66010514fecd10a749b5b5992f8844d12081411f87355a06850d835d45d98338"
+ },
+ {
+  "tool": "weave",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "caf7988980efd968947bc27ebb291d8b120c5c85",
+  "path": "src/vs/workbench/contrib/chat/test/browser/widget/input/chatModelPicker.test.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' helper and four tests and theirs' new suite with its import, all there once",
+  "result_sha256": "1ef12346552ca90dc4204bde5f05f7770ba6b00da6e49b35a9df9f40c09bce60"
+ },
+ {
+  "tool": "weave",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "d6d076747c3e2b7b1d08b193397c7c1020852479",
+  "path": "src/vs/platform/agentHost/node/agentService.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "the names both sides add to one import are joined; the callbacks and methods of both sides are there once",
+  "result_sha256": "00cd3ed7b93235f5b5a9fc7402a6366de185e66386d48ab6afc61144a9d083a8"
+ },
+ {
+  "tool": "weave",
+  "repo": "supabase/supabase+pairs",
+  "merge": "02a4f3a20ecb9fe84b1ecf297479555cc88d3496",
+  "path": "apps/docs/data/ai-prompts.data.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours adds two keys and theirs one to the same object literal; all three are there once, no other prompt changed",
+  "result_sha256": "dd2988d181a126c4c381843c1ab1b77ba147dca9afbf2b11c3236ffcd863e0bc"
+ },
+ {
+  "tool": "weave",
+  "repo": "supabase/supabase+pairs",
+  "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+  "path": "apps/studio/components/layouts/AppLayout/OrganizationDropdown.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' @/ import paths, plus the PartnerIcon import and its use that theirs adds",
+  "result_sha256": "aafa95a0dcd5049ac4aa7157388aa53571786226a412e8c6feb90d79cba56eca"
+ },
+ {
+  "tool": "weave",
+  "repo": "supabase/supabase+pairs",
+  "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+  "path": "apps/studio/data/organizations/organization-query.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' @/ import paths, plus the new import and the managed_by line of theirs",
+  "result_sha256": "9bef99da6e70068d012efa5f104969153a6eff3f23d27837be8f9aab2c7cb854"
+ },
+ {
+  "tool": "weave",
+  "repo": "supabase/supabase+pairs",
+  "merge": "589b4ac16410d2ae5242651ed45641a9831979af",
+  "path": "apps/studio/components/ui/AiAssistantDropdown.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides added the same props; equal to ours, which has all of theirs and more",
+  "result_sha256": "478ed1e049c480c5c577c4df0357dceb8fd213e77c5684074d9d9b2db9fb6559"
+ },
+ {
+  "tool": "weave",
+  "repo": "supabase/supabase+pairs",
+  "merge": "724f4fc16a4fd6a1d35d58f5de0f8417887e51cd",
+  "path": "apps/studio/components/interfaces/Account/AccessTokens/AccessToken.constants.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two independent new constants with their comments, both kept once",
+  "result_sha256": "4d037733197209efcd18aeee1defea4cfb16d823259fe7eb360fcebb8f465d7a"
+ },
+ {
+  "tool": "weave",
+  "repo": "supabase/supabase+pairs",
+  "merge": "78fb0e2c639b43079e7dc28c61ff48d3d7b2d519",
+  "path": "apps/docs/data/ai-prompts.data.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "each side adds one new key to the same object literal; both are there once",
+  "result_sha256": "d98c722aeb4f599336a41d80cf81432fff83adc031948cd8578a42dad3981c8d"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "home-assistant/core+pairs",
+  "merge": "113024e4b82d662e40252e8cc402f9fc2480560b",
+  "path": "tests/components/lyric/conftest.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every import, helper and constant of both sides is there once; ruff finds no undefined or unused name",
+  "result_sha256": "d19edd5ca6d22f684c7bdc3dc11da1ad1d52ba65990b1ac750c5a4e72d2ffa82"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "home-assistant/core+pairs",
+  "merge": "57528d63d611b732476ce45655cd1b1bf3f3a082",
+  "path": "tests/components/nightscout/test_sensor.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' rewritten tests and imports plus the import and the assertion ours adds",
+  "result_sha256": "910aa699c9198600a865b809e1be17d80c7f78f39894080d5c17e1669c99c9d5"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "home-assistant/core+pairs",
+  "merge": "6a87e61fc1027742176f4a5530a970370c33d3bc",
+  "path": "homeassistant/components/bosch_smart_camera/coordinator.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two independent new methods, both kept once, with the import of ours and the write tracking of theirs",
+  "result_sha256": "5c2217a896d7c34bd40525cbe8ad91cc1ca2d9bf71cc89fb4481cb9e57d439b7"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "home-assistant/core+pairs",
+  "merge": "6a87e61fc1027742176f4a5530a970370c33d3bc",
+  "path": "tests/components/bosch_smart_camera/conftest.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two independent new fixtures, both kept once with their imports",
+  "result_sha256": "504158219957cedae0c418c5f44a7cbdd184e82f9cba2a3b30120d3fff125377"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "home-assistant/core+pairs",
+  "merge": "7e349f6867402518068c5d7f29c8e881f713ad77",
+  "path": "homeassistant/components/conversation/chat_log.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' audio condition guards the block that ours moved and split, and both other edits of theirs are there",
+  "result_sha256": "726ef4c22cd9cb31d02168cc15b763680e196137c1111e40f86c09f9f651f0cc"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "home-assistant/core+pairs",
+  "merge": "af84e123fd680a0f5dbd9fa19b748ed1731f4029",
+  "path": "homeassistant/components/bluetti_modbus/__init__.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "the battery read of ours and the settings coordinator of theirs are both there, and the runtime data has the fields of both",
+  "result_sha256": "ef3753fbb9fe3cce37ecc24a2fbb2a72126cfe85515536a8df4aec9b607c625c"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "home-assistant/core+pairs",
+  "merge": "c865cfd51ff9082c0e4ec5edd114951a3a807c5d",
+  "path": "homeassistant/components/bluetti_modbus/coordinator.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' rename of _device to device reaches every use, and the lock and the settings coordinator of theirs are whole",
+  "result_sha256": "93cd5b8c6a60b68053b406cae3c1655452eb5e1e237f72e998898406d22359dc"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "home-assistant/core+pairs",
+  "merge": "cf2d96beb88daddc4310cd763e8a977707ace757",
+  "path": "tests/helpers/test_config_entry_flow.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours drops data={} from three calls and theirs adds a pylint comment to the same calls; both applied, the comment is no longer needed but harmless",
+  "result_sha256": "952b5fc94e94be2e54b11f193028e3a750e2fafb0405f79c05394f9906a905fe"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "home-assistant/core+pairs",
+  "merge": "cf2d96beb88daddc4310cd763e8a977707ace757",
+  "path": "tests/test_config_entries.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' rewritten flow is whole; the pylint comment of theirs ends on the new call, where it is not needed but harmless",
+  "result_sha256": "342f6f54ccbdf63d4f875d32066dab952e496576f653eb1d873ed4c69550f224"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "home-assistant/core+pairs",
+  "merge": "d76006c9ba039ddd13f8c7b3548647e9a7431754",
+  "path": "homeassistant/components/vistapool/strings.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours adds the number block and theirs the light block; both are there once and the JSON is valid",
+  "result_sha256": "67de68efbe0ad728324d2b5902e6f8feb17e0e48e4b622fd23748f60c2ae8d45"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "home-assistant/core+pairs",
+  "merge": "efed599ea600e5d8addf80cc4932b8b7f8d33338",
+  "path": "homeassistant/components/matter/number.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides added the same None guards; ours also has the Kelvin helpers, and the result has all of it once",
+  "result_sha256": "daf2fe32fa632676795346e52130b7e332f6a8b7a52c85d9578461f7c4d9fd78"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "0394ef528bc4b0abe0d0d8c931c4dc10251b6538",
+  "path": "src/vs/workbench/contrib/chat/browser/chatInputWindow/chatInputWindowService.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two different window options added at one place, both kept; theirs' new surface element reaches every use",
+  "result_sha256": "695a08c2a1f9bd4f550471b9c78eb2ceaedbf5f043e93cdfe01bcb481baab075"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "613fe2ad5a6337e7868e11d916648de0654871f8",
+  "path": "src/vs/platform/agentHost/node/agentService.ts",
+  "flagged": true,
+  "verdict": "false_clean",
+  "reason": "ours deleted AgentSessionRegistry.unregister in another file, theirs adds a call to it in _pruneStaleExternalSessions; the result keeps the call without the method, does not compile",
+  "result_sha256": "cc18b708e77991e4f0dc8395b152554226dbd09f5a4c782fbba9ee1b773c8d28"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "8417feef29778f527df8ed6649e2ee7cdc7f5582",
+  "path": "src/vs/workbench/contrib/terminalContrib/suggest/common/terminalSuggestConfiguration.ts",
+  "flagged": false,
+  "verdict": "false_clean",
+  "reason": "providers has the same [key: string] index signature twice: Duplicate index signature, does not compile",
+  "result_sha256": "be29d1baf896a308b2de0335388a1554a0b70aec98c80ab42b8b9cb39d6355e9"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "b03c5de3a26aeb21761d7aaae1f9b50d10c8409b",
+  "path": "src/vs/platform/agentHost/test/node/reducers.test.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "the names both sides add to one import are joined, and every new test is there once",
+  "result_sha256": "2a7b14ab4c2daea4e7255a847d9595745b5f5a285f557e706421e50195c79b32"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "bc8394bbb9408dbd9578d23a09bd13e6bf9bf9ff",
+  "path": "src/vs/workbench/contrib/chat/browser/actions/chatNewActions.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every import either side dropped is gone and no dropped name is still used; both edits of the body are there",
+  "result_sha256": "c82f59633de16c5712cb3853fea3eb08854a0bb77342945bd05952f96725bae0"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "c10eae1fd3d2fb55e0d2e42b0a2df8dcf1d4003e",
+  "path": "src/vs/platform/agentHost/browser/agentHostProtocolClient.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "adjacent import lines and separate methods; every edit of both sides is there once",
+  "result_sha256": "12397bfeea0b70742b4bd0a4e967ddb53282e36fe6d4fb1016932a6a5396bb10"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "c77a337c06f14fbb072da2737fc37ea82b0e99d1",
+  "path": "src/vs/workbench/contrib/chat/browser/actions/chatAccessibilityActions.ts",
+  "flagged": false,
+  "verdict": "false_clean",
+  "reason": "imports ContextKeyExpr twice, both sides had added it: Duplicate identifier, does not compile",
+  "result_sha256": "6a429c94435be2397950deb57d392859fa3c38030c8ca11c8615eb30ba8e0119"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "caf7988980efd968947bc27ebb291d8b120c5c85",
+  "path": "src/vs/workbench/contrib/chat/test/browser/widget/input/chatModelPicker.test.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' helper and four tests and theirs' new suite with its import, all there once",
+  "result_sha256": "7c98b5433b3d9dd433480da80d897c84e654dd21383af471c326ef4483ffe40b"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "ce9c64e46404ad0a558b65a7cc2e0da0bae41dba",
+  "path": "src/vs/platform/quickinput/browser/tree/quickInputTreeController.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' renamed listener and theirs' new focus listener are both called and both defined",
+  "result_sha256": "c6501d5171e14fbed928cf373d2ca2691e63cfc5af1af3c548a5e88f79f67910"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "d6d076747c3e2b7b1d08b193397c7c1020852479",
+  "path": "src/vs/platform/agentHost/node/agentService.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "the names both sides add to one import are joined; the callbacks and methods of both sides are there once",
+  "result_sha256": "eb2b2338a9405a5d4cfde2576a05e3afebc87aaf7daff53852d77a6ad1316a8c"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "supabase/supabase+pairs",
+  "merge": "02a4f3a20ecb9fe84b1ecf297479555cc88d3496",
+  "path": "apps/docs/data/ai-prompts.data.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours adds two keys and theirs one to the same object literal; all three are there once, no other prompt changed",
+  "result_sha256": "563134d3a93f6412b1d00cc33645988294fc5b983c2a4963235639f11c2a6dfe"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "supabase/supabase+pairs",
+  "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+  "path": "apps/studio/components/interfaces/Organization/OrganizationCard.tsx",
+  "flagged": false,
+  "verdict": "false_clean",
+  "reason": "imports PartnerIcon twice, from components/ and @/components/: Duplicate identifier, does not compile",
+  "result_sha256": "917d9f243ebf58903fb5e15770364673f7f5f958ad55fd1e2d054be965f7eac9"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "supabase/supabase+pairs",
+  "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+  "path": "apps/studio/components/layouts/AppLayout/OrganizationDropdown.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' @/ import paths, plus the PartnerIcon import and its use that theirs adds",
+  "result_sha256": "aafa95a0dcd5049ac4aa7157388aa53571786226a412e8c6feb90d79cba56eca"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "supabase/supabase+pairs",
+  "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+  "path": "apps/studio/components/layouts/OrganizationLayout.tsx",
+  "flagged": false,
+  "verdict": "false_clean",
+  "reason": "drops the ButtonTooltip import theirs added and keeps its use: Cannot find name, does not compile",
+  "result_sha256": "62b423073ff027c656000ffa1e404f5f28e1e7e2287f600e172b3b8ff5a26bf0"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "supabase/supabase+pairs",
+  "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+  "path": "apps/studio/data/organizations/organization-query.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' @/ import paths, plus the new import and the managed_by line of theirs",
+  "result_sha256": "c17c2cff0981c9cd47c16a22f7eab7a065614d2a9b8ffc32be6db0d542dbff66"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "supabase/supabase+pairs",
+  "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+  "path": "apps/studio/data/organizations/organizations-query.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' @/ import paths and theirs' new helper; the import of MANAGED_BY that theirs no longer needs stays, unused but harmless",
+  "result_sha256": "6f35833487b606b2d4e0705957fb5a169ebc43666a8f4bfc25728256cf73981d"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "supabase/supabase+pairs",
+  "merge": "589b4ac16410d2ae5242651ed45641a9831979af",
+  "path": "apps/studio/components/ui/AiAssistantDropdown.tsx",
+  "flagged": false,
+  "verdict": "false_clean",
+  "reason": "extraDropdownItems is declared twice (Duplicate identifier), does not compile",
+  "result_sha256": "63df459b5a9f55d5f433cff48440450522479e5c5423fee62188d6fe7e976915"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "supabase/supabase+pairs",
+  "merge": "78fb0e2c639b43079e7dc28c61ff48d3d7b2d519",
+  "path": "apps/docs/data/ai-prompts.data.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "each side adds one new key to the same object literal; both are there once",
+  "result_sha256": "6f408c49f4d3b109467563dc547a088d0905c27dc265e7b3839a047e6a26ac59"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "supabase/supabase+pairs",
+  "merge": "877fe2b5e78f12426a9f3ac3faad7b2c0795cc3d",
+  "path": "apps/studio/components/interfaces/Explorer/__tests__/hooks.test.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "the mock ours adds and the one theirs removes are both applied; only the layout of the destructuring is off",
+  "result_sha256": "7d4c1ed047e580e818f3847852cea57c2a58fe2a13b8c4287ef64f11e4e551a2"
+ }
+]

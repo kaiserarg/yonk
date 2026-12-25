@@ -276,7 +276,8 @@ const CLOSER: &str = " }";
 ///
 /// A member is a field (named by its first name: `X, Y int` is `X`), an
 /// embedded field (named by its type, `*pkg.Logger` is `Logger`, as Go
-/// names it), an interface method or an embedded interface. Its doc
+/// names it), an interface method or an embedded interface (named with its
+/// package, `io.Reader`: see [`embedded_interface_key`]). Its doc
 /// comment, struct tag and a comment trailing it on its last line are part
 /// of it. A struct or interface spec inside a `type ( ... )` [`Group`] is
 /// split the same way, between the group's opener and closer.
@@ -394,8 +395,10 @@ impl<'t> Body<'t> {
 }
 
 /// A struct or interface member's key and every name it declares (`X, Y
-/// int` declares `X` and `Y` and is keyed `X`). `None` for a member that
-/// can't be keyed (a constraint union, `~int`), which keeps its type whole.
+/// int` declares `X` and `Y` and is keyed `X`). An embedded struct field is
+/// keyed by its field name, an embedded interface by its qualified name.
+/// `None` for a member that can't be keyed (a constraint union, `~int`),
+/// which keeps its type whole.
 fn member_names<'a>(member: Node, src: &'a str) -> Option<(&'a str, Vec<&'a str>)> {
     match member.kind() {
         "field_declaration" => {
@@ -422,7 +425,7 @@ fn member_names<'a>(member: Node, src: &'a str) -> Option<(&'a str, Vec<&'a str>
             let [ty] = types.as_slice() else {
                 return None;
             };
-            let name = embedded_name(*ty, src)?;
+            let name = embedded_interface_key(*ty, src)?;
             Some((name, vec![name]))
         }
         _ => None,
@@ -440,6 +443,60 @@ fn embedded_name<'a>(mut ty: Node, src: &'a str) -> Option<&'a str> {
             _ => return None,
         };
     }
+}
+
+/// The key of an interface embedded in another: its name with the package
+/// (`a.Reader`) and without type arguments (`a.Set[int]` is `a.Set`). Unlike
+/// an embedded struct field, it declares no name of its own, so `a.Reader`
+/// and `b.Reader` can stand in one interface. `None` for a qualified name
+/// that is not written in one piece, which keeps the type whole.
+fn embedded_interface_key<'a>(ty: Node, src: &'a str) -> Option<&'a str> {
+    match ty.kind() {
+        "generic_type" => embedded_interface_key(ty.child_by_field_name("type")?, src),
+        "qualified_type" => {
+            let name = text(ty, src);
+            (!name.contains(|c: char| c.is_whitespace() || c == '/')).then_some(name)
+        }
+        _ => embedded_name(ty, src),
+    }
+}
+
+/// Whether both sides dropped an embedded interface of `base` and don't
+/// agree on what replaces it: `a.Reader` became `b.Reader` on one side, and
+/// `c.Reader` or nothing on the other. Keyed by qualified name (see
+/// [`embedded_interface_key`]), that looks like one shared deletion and
+/// unrelated additions, but both sides edited one line, so the merge falls
+/// back to lines.
+fn requalified_apart(base: &[Entity], ours: &[Entity], theirs: &[Entity]) -> bool {
+    /// The members of each type, as `(type, member)`.
+    fn members(v: &[Entity]) -> impl Iterator<Item = (&str, &str)> {
+        v.iter()
+            .filter(|e| e.kind == EntityKind::Type)
+            .filter_map(|e| e.name.split_once('.'))
+    }
+    // Only an embedded interface has a package in its key.
+    if ![base, ours, theirs]
+        .iter()
+        .any(|v| members(v).any(|(_, member)| member.contains('.')))
+    {
+        return false;
+    }
+    type Members<'a> = std::collections::HashSet<(&'a str, &'a str)>;
+    let [before, ours, theirs] = [base, ours, theirs].map(|v| members(v).collect::<Members>());
+    fn last(member: &str) -> &str {
+        member.rsplit_once('.').map_or(member, |(_, name)| name)
+    }
+    before
+        .iter()
+        .filter(|k| !ours.contains(*k) && !theirs.contains(*k))
+        .any(|&(owner, gone)| {
+            let replaces = |k: &&(&str, &str)| {
+                k.0 == owner && last(k.1) == last(gone) && !before.contains(*k)
+            };
+            let in_ours: Members = ours.iter().filter(replaces).copied().collect();
+            let in_theirs: Members = theirs.iter().filter(replaces).copied().collect();
+            in_ours != in_theirs
+        })
 }
 
 /// Whether `side` moved a member of a type in `base` to another type: it
@@ -474,6 +531,8 @@ fn moves_member(base: &[Entity], side: &[Entity]) -> bool {
 ///   apart from the whole, so the merge falls back to lines;
 /// - a member key is numbered (`X.A#2`: a duplicate);
 /// - a side moved a member to another type (see [`moves_member`]);
+/// - the sides replaced one embedded interface differently (see
+///   [`requalified_apart`]);
 /// - the result has a type or member neither side has, such as a field
 ///   one side added to a grouped struct the other side deleted, which
 ///   parses as a spec of the `type ( ... )` group, or a field one side
@@ -482,6 +541,9 @@ fn moves_member(base: &[Entity], side: &[Entity]) -> bool {
 /// - the result orders two members of a type differently from every side
 ///   that has both: struct field order is layout and positional literals'
 ///   meaning, so a merge keeps each side's order and never invents one.
+///   An interface that embeds a package's interface (`A.io.Reader`) is
+///   exempt: its order means nothing, and an embed both sides added in
+///   different places, kept once, can only follow one of them.
 fn members_changed(versions: &[&[Entity]]) -> bool {
     let is_member = |e: &Entity| {
         e.kind == EntityKind::Type && (e.name.contains('.') || e.name.ends_with(CLOSER))
@@ -513,7 +575,10 @@ fn members_changed(versions: &[&[Entity]]) -> bool {
     let [base, ours, theirs, result] = versions else {
         return false;
     };
-    if moves_member(base, ours) || moves_member(base, theirs) {
+    if moves_member(base, ours)
+        || moves_member(base, theirs)
+        || requalified_apart(base, ours, theirs)
+    {
         return true;
     }
     // A member that lost its type inside a `type ( ... )` group still
@@ -556,7 +621,16 @@ fn members_changed(versions: &[&[Entity]]) -> bool {
             by_owner.entry(owner).or_default().push(n);
         }
     }
+    // Only an embedded interface's key has a package: an embedded struct
+    // field `io.Reader` is `A.Reader`.
+    let is_qualified_embed = |n: &&str| {
+        n.split_once('.')
+            .is_some_and(|(_, member)| member.contains('.'))
+    };
     for names in by_owner.values() {
+        if names.iter().any(is_qualified_embed) {
+            continue;
+        }
         for (i, a) in names.iter().enumerate() {
             for b in &names[i + 1..] {
                 // Per side that has both: whether it puts `a` before `b`.
@@ -1098,7 +1172,7 @@ mod tests {
                 (Type, "Config }", "}\n"),
                 (Gap, "Config }|Store", "\n"),
                 (Type, "Store", "type Store interface {\n"),
-                (Type, "Store.Closer", "\tio.Closer\n"),
+                (Type, "Store.io.Closer", "\tio.Closer\n"),
                 (Type, "Store.Get", "\t// Get gets.\n\tGet(k string) (string, error)\n"),
                 (Type, "Store }", "}\n"),
                 (Gap, "Store }|Config.Name2", "\n"),
@@ -1544,6 +1618,30 @@ mod tests {
         // No struct members anywhere: nothing to check.
         let flat = parse("package p\n\nfunc f() {}\n");
         assert!(!v(&[flat.clone(), flat.clone(), flat.clone(), flat]));
+    }
+
+    #[test]
+    fn members_changed_allows_any_order_beside_a_qualified_embed() {
+        let parse = |body: &str| {
+            crate::parse::parse_entities(GO, &format!("package p\n\ntype A {body}\n")).unwrap()
+        };
+        // Whether a result is refused when both sides are `side`.
+        let refused = |side: &str, result: &str| {
+            let (side, result) = (parse(side), parse(result));
+            super::members_changed(&[&side, &side, &side, &result])
+        };
+        let interface = "interface {\n\ta.Reader\n\tB() int\n\tC() int\n}";
+        assert!(!refused(interface, "interface {\n\tC() int\n\tB() int\n\ta.Reader\n}"));
+        // A member neither side has.
+        assert!(refused(
+            interface,
+            "interface {\n\ta.Reader\n\tB() int\n\tC() int\n\tD() int\n}"
+        ));
+        // Struct field order is layout.
+        assert!(refused(
+            "struct {\n\ta.Reader\n\tB int\n}",
+            "struct {\n\tB int\n\ta.Reader\n}"
+        ));
     }
 
     #[test]
