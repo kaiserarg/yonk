@@ -1048,7 +1048,7 @@ pub fn replay_merge_inspect(
         format!(
             "merge.yonk.driver={}",
             yonk_run_driver_line(bin)
-                .unwrap_or_else(|| format!("{} merge %O %A %B %P", sh_quote(bin)))
+                .unwrap_or_else(|| format!("{} merge --marker-size %L %O %A %B %P", sh_quote(bin)))
         ),
         format!("core.attributesFile={attrs}"),
     ];
@@ -2961,23 +2961,32 @@ req.param = function(name, defaultValue){
             // Bare-name patterns match the whole file name only, case-sensitively.
             ("Cargo.lock.bak", false),
             ("myCargo.lock", false),
-            ("go.sum/readme.txt", false),
+            ("go.sum/readme.txt", true),
             // The changelog globs match any case form yonk setup lists.
             ("changelog.md", true),
             // Every other Markdown file goes to the Markdown driver (`*.md`).
             ("ChangeLog.md", true),
             ("README.md", true),
             ("docs/guide.markdown", true),
-            ("notes.txt", false),
+            // Any `*.txt` or YAML file, Prisma schemas and `.env.example`.
+            ("notes.txt", true),
+            ("notes.rst", false),
+            ("notes.txt.bak", false),
+            ("conf/app.yaml", true),
+            ("conf/app.YML", false),
+            ("db/schema.prisma", true),
+            ("web/.env.example", true),
+            (".env", false),
+            (".env.example.local", false),
             // yonk-7v72: Docker Compose files, plain and `.<variant>`.
             ("docker-compose.yml", true),
             ("deploy/compose.yaml", true),
             ("docker-compose.override.yml", true),
             ("compose.prod.yaml", true),
             ("compose.yml.bak", false),
-            ("composer.yml", false),
-            ("docker-compose-dev.yml", false),
-            ("my-compose.yml", false),
+            ("composer.yml", true),
+            ("docker-compose-dev.yml", true),
+            ("my-compose.yml", true),
             // git's `*` also matches nothing; the driver then line merges.
             ("compose..yml", true),
             // Mid-name globs route like git: `requirements*.txt`.
@@ -2994,13 +3003,13 @@ req.param = function(name, defaultValue){
             ("a/b/constraints/pins.in", true),
             ("requirements/.txt", true), // git's `*` matches nothing too
             ("requirements/README.md", true), // by `*.md`
-            ("requirements/sub/dev.txt", false),
-            ("my-requirements/dev.txt", false),
-            ("Requirements/dev.txt", false),
+            ("requirements/sub/dev.txt", true),
+            ("my-requirements/dev.txt", true),
+            ("Requirements/dev.txt", true),
             ("requirements/dev.TXT", false),
             ("requirements/dev.cfg", false),
             ("docs/pins.in", false),
-            ("requirements.txt/a.txt", false),
+            ("requirements.txt/a.txt", true),
         ];
         for (path, want) in table {
             assert_eq!(routed_to_yonk(path), want, "{path}");

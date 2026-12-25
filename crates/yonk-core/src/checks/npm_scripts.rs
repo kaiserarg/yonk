@@ -1,6 +1,6 @@
 //! A new `npm run`, `npm run-script`, `yarn x` or `pnpm x` of a `package.json`
-//! script that the other side renamed or removed (beads yonk-1lp83.49 and
-//! yonk-1lp83.59).
+//! script that the other side renamed or removed (beads yonk-1lp83.49,
+//! yonk-1lp83.59 and yonk-1lp83.238).
 //!
 //! One side renames the script `build` to `compile` in `package.json`, the
 //! other adds a workflow step `npm run build`, or a script `"test": "npm run
@@ -35,11 +35,21 @@
 //! `build/index.js`) or the `main` of a directory, so it is reported only when
 //! the repository has none ([`Lost::bun_may_run_a_file`]).
 //!
-//! Limits: commands inside quotes (`concurrently "npm run build"`) are not
-//! seen. Not known here: files that an earlier step generates, commands that a
-//! yarn plugin adds, binaries from the dependencies of a workspace root, and
-//! other programs on the machine's `PATH`, which `bun run x` and `pnpm x`
-//! start as well.
+//! `concurrently "npm run build" "npm run lint"`, also started with `npx`, runs
+//! each quoted text as a shell command of its own, and fails if one of them
+//! does. So a quoted `npm run` or `npm run-script` is a use too, when each
+//! option is known to change neither ([`concurrent_commands`]) and nothing
+//! inside the quotes may hide the failure ([`quoted_uses`]).
+//!
+//! Limits: other commands inside quotes are not seen. Still missed are the
+//! short form and wildcards of `concurrently` (`npm:build`, `npm:build*`),
+//! `yarn`, `pnpm` and `bun` inside its quotes, `yarn concurrently` and `pnpm
+//! exec concurrently`, a call of it with any variable or another option
+//! (`--success`, `--teardown`, `-P`), and all other programs that take a
+//! quoted command (`sh -c`, `start-server-and-test`). Not known here: files
+//! that an earlier step generates, commands that a yarn plugin adds, binaries
+//! from the dependencies of a workspace root, and other programs on the
+//! machine's `PATH`, which `bun run x` and `pnpm x` start as well.
 //!
 //! Cost: only a changed `package.json` is parsed up front. Other files are
 //! read only once a script is gone, and only when they contain its name. The
@@ -633,9 +643,8 @@ const PNPM_COMMANDS: &[&str] = &[
 /// [`Use`]. Empty when it can't be read with certainty.
 fn uses_in(script: &str) -> Vec<(&'static str, &'static str, String)> {
     let mut out = Vec::new();
-    // `npm_config_prefix=app` is `--prefix app`, also when exported.
     let may_run = ["run", "yarn", "pnpm"].iter().any(|w| script.contains(w));
-    if !may_run || names_npm_config(script) {
+    if !may_run || names_runner_config(script) {
         return out;
     }
     let Some(lists) = command_lists(script) else {
@@ -643,13 +652,15 @@ fn uses_in(script: &str) -> Vec<(&'static str, &'static str, String)> {
     };
     for list in &lists {
         for command in &list.commands {
-            let start = command.iter().take_while(|w| is_assignment(w)).count();
-            let words = &command[start..];
+            let words = without_assignments(command);
             if changes_context(words) {
                 return Vec::new();
             }
             if !list.or {
                 out.extend(script_run_by(words));
+                for text in concurrent_commands(words).unwrap_or_default() {
+                    out.extend(quoted_uses(text));
+                }
             }
         }
     }
@@ -677,8 +688,95 @@ fn is_assignment(word: &str) -> bool {
     })
 }
 
-fn names_npm_config(text: &str) -> bool {
-    text.contains("npm_config_") || text.contains("NPM_CONFIG_")
+/// The command after its leading `NAME=value` words.
+fn without_assignments(command: &[String]) -> &[String] {
+    let start = command.iter().take_while(|w| is_assignment(w)).count();
+    &command[start..]
+}
+
+/// Whether a variable may set an option of npm or `concurrently`:
+/// `npm_config_prefix=app` is `--prefix app`, `CONCURRENTLY_SUCCESS=first` is
+/// `--success first`, also when exported.
+fn names_runner_config(text: &str) -> bool {
+    ["npm_config_", "NPM_CONFIG_", "CONCURRENTLY_"]
+        .iter()
+        .any(|prefix| text.contains(prefix))
+}
+
+/// The quoted commands that `concurrently` runs, if `words` start it and it
+/// fails when one of them does. `None` for an option not known to keep that
+/// so, and for any variable: an unquoted one may hold options.
+fn concurrent_commands(words: &[String]) -> Option<Vec<&str>> {
+    let mut rest = words.iter().map(String::as_str);
+    let mut program = rest.next()?;
+    if program == "npx" {
+        program = rest.find(|w| !matches!(*w, "-y" | "--yes"))?;
+        if program.starts_with("concurrently@") {
+            program = "concurrently";
+        }
+    }
+    if program != "concurrently" || words.iter().any(|w| w.contains(['$', '`'])) {
+        return None;
+    }
+    let mut out = Vec::new();
+    while let Some(word) = rest.next() {
+        if !word.starts_with('-') {
+            // One word with a space in it was quoted. Others are commands
+            // too, but `npm` alone runs no script.
+            if word.contains(char::is_whitespace) {
+                out.push(word);
+            }
+            continue;
+        }
+        let (flag, value) = match word.split_once('=') {
+            Some((flag, value)) => (flag, Some(value)),
+            None => (word, None),
+        };
+        match flag {
+            "-k"
+            | "--kill-others"
+            | "--kill-others-on-fail"
+            | "-r"
+            | "--raw"
+            | "-g"
+            | "--group"
+            | "-i"
+            | "--handle-input"
+            | "--timings"
+            | "--no-color"
+            | "--pad-prefix"
+                if value.is_none() => {}
+            "-n" | "--names" | "-c" | "--prefix-colors" | "-p" | "--prefix" | "-l"
+            | "--prefix-length" | "-m" | "--max-processes" | "--name-separator"
+            | "--restart-tries" | "--restart-after" => {
+                if value.is_none() && rest.next()?.starts_with('-') {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+/// The scripts that npm runs in one quoted command of `concurrently`; see
+/// [`uses_in`]. Empty when its failure may be hidden or a wildcard is in it.
+fn quoted_uses(text: &str) -> Vec<(&'static str, &'static str, String)> {
+    if text.contains(['|', '*']) {
+        return Vec::new();
+    }
+    // More than one list: `;`, `&` or a newline.
+    let Some([list]) = command_lists(text).and_then(|lists| <[_; 1]>::try_from(lists).ok()) else {
+        return Vec::new();
+    };
+    let commands = || list.commands.iter().map(|c| without_assignments(c));
+    if commands().any(changes_context) {
+        return Vec::new();
+    }
+    commands()
+        .filter_map(script_run_by)
+        .filter(|(runner, ..)| *runner == "npm")
+        .collect()
 }
 
 /// The script that one command runs in the current directory.
@@ -916,7 +1014,7 @@ struct Workflow {
 /// The uses in the `run:` steps of a workflow, or `None` if it can't be read
 /// with certainty.
 fn workflow_uses(text: &str) -> Option<Vec<Use>> {
-    if text.contains("{%") || text.contains("workflow_call") || names_npm_config(text) {
+    if text.contains("{%") || text.contains("workflow_call") || names_runner_config(text) {
         return None;
     }
     let workflow = Workflow::parse(text)?;

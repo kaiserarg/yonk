@@ -1,8 +1,9 @@
 //! Part of check 1, [`FindingKind::BrokenReference`]: one side removes a
-//! method from a Java class or interface, or changes its return type, and the
-//! other adds an `@Override` of it. Git merges this cleanly, but the result
-//! does not compile (`method does not override or implement a method from a
-//! supertype`, or `return type int is not compatible with long`).
+//! method from a Java class or interface, or changes its parameters or its
+//! return type, and the other adds an `@Override` of it as it was. Git merges
+//! this cleanly, but the result does not compile (`method does not override or
+//! implement a method from a supertype`, or `return type int is not compatible
+//! with long`).
 //!
 //! # A removed method
 //!
@@ -21,10 +22,25 @@
 //! type named `Override`. An `@Override` of the same method name that had no
 //! target before the merge keeps the check silent too.
 //!
-//! A method whose parameters only changed was not removed: the supertype must
-//! have fewer methods of that name than before. That change is deliberately
-//! not reported here. Nor is a method removed from a type nested more than one
-//! level deep, whose methods are no entities of their own.
+//! The supertype must have fewer methods of that name than before; else the
+//! parameters may have changed, see below. Not reported is a method removed
+//! from a type nested more than one level deep, whose methods are no entities
+//! of their own.
+//!
+//! # Changed parameters
+//!
+//! The same `@Override` without a target, when the supertype has as many
+//! methods of that name as before or more, and exactly one of them has
+//! parameters that no method of that name had: the other side changed the
+//! types or the number of the parameters. The merge must have kept that
+//! method, and the old one must be the only one the override could match, with
+//! the same parameters. The rules for doubt above hold here as well.
+//!
+//! Known misses: a parameter with type arguments, or whose type is a type
+//! parameter, in the old method, the new one or the override; a type replaced
+//! by one of the same simple name from another package; two or more new
+//! overloads at once; a method of a type nested more than one level deep; an
+//! override without `@Override`, which is legal Java but no longer overrides.
 //!
 //! # A changed return type
 //!
@@ -48,6 +64,7 @@
 //!
 //! A type in another file is found as in the `impls_java` module: by package,
 //! in the same source tree or, from a test tree, the main tree of its module.
+//! Files without a `package` share the default package of their tree.
 //!
 //! An `@Override` that the name-only check already reported as a use of the
 //! method is not reported again.
@@ -55,10 +72,11 @@
 //! # Cost
 //!
 //! Nothing but a look at the entities' names and headers unless a side removed
-//! a method from a Java type, or changed a return type to or from a primitive
-//! or `void`, and the other changed a Java file that has the word `Override`
-//! and that method's name. Then one walk of each Java file per version, and of
-//! the input versions only when the merged text has such an `@Override`.
+//! a method from a Java type, changed the types or number of a method's
+//! parameters, or changed a return type to or from a primitive or `void`, and
+//! the other changed a Java file that has the word `Override` and that
+//! method's name. Then one walk of each Java file per version, and of the
+//! input versions only when the merged text has such an `@Override`.
 
 use super::{
     strip_dup_suffix, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS,
@@ -100,7 +118,8 @@ const EXACT: &[&str] = &[
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     let files: Vec<&FileAnalysis> = files.iter().filter(|f| f.lang.name() == "java").collect();
-    let names = candidates(&files);
+    let mut names = candidates(&files);
+    names.extend(reparametered(&files));
     let retyped = retyped(&files);
     if names.is_empty() && retyped.is_empty() {
         return;
@@ -130,9 +149,10 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
         clashing.retain(|c| !old.contains(c.method.name));
     }
 
-    // By type, method name and the side that removed the method: the name of
-    // the supertype it was in.
-    let mut broken: BTreeMap<(usize, &str, MergeSide), &str> = BTreeMap::new();
+    // The name of the supertype the method was in.
+    let mut broken: BTreeMap<Key, &str> = BTreeMap::new();
+    // That name, and the method's parameters before and after.
+    let mut moved: BTreeMap<Key, [String; 3]> = BTreeMap::new();
     for d in &dangling {
         let Some(ty) = merged.types.get(d.ty) else {
             continue;
@@ -151,29 +171,40 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
             {
                 continue;
             }
+            let key = (d.ty, d.method.name, side);
+            let versions = [&base, remover, adder, &merged];
+            let inherits = |up: &Type| added.iter().any(|&t| adder.reaches(t, up));
             let target = reached()
-                .filter(|up| {
-                    removed(up, d.method, ty, [&base, remover, adder, &merged]) == Some(true)
-                        && added.iter().any(|&t| adder.reaches(t, up))
-                })
+                .filter(|up| removed(up, d.method, ty, versions) == Some(true) && inherits(up))
                 .map(|up| up.name)
                 .min();
-            if let Some(name) = target {
-                broken
-                    .entry((d.ty, d.method.name, side))
-                    .and_modify(|n| *n = name.min(*n))
-                    .or_insert(name);
-            }
+            keep_least(&mut broken, key, target);
+            let target = reached()
+                .filter_map(|up| {
+                    let (old, new) = changed_params(up, d.method, ty, versions)?;
+                    inherits(up).then(|| [up.name.to_string(), old, new])
+                })
+                .min();
+            keep_least(&mut moved, key, target);
         }
     }
     for (key, target) in broken {
         let did = format!("removed `{target}.{}`", key.1);
         report(&files, &merged, key, &did, "", out);
     }
+    for (key, [up, old, new]) in moved {
+        let did = format!(
+            "changed the parameters of `{up}.{}` from `{old}` to `{new}`",
+            key.1
+        );
+        // The override has exactly the old ones.
+        let how = format!(" with `{old}`");
+        report(&files, &merged, key, &did, &how, out);
+    }
 
-    // By the same key: the supertype's name, its method's return type before
-    // and after, and that of the override.
-    let mut wrong: BTreeMap<(usize, &str, MergeSide), [String; 4]> = BTreeMap::new();
+    // The supertype's name, its method's return type before and after, and
+    // that of the override.
+    let mut wrong: BTreeMap<Key, [String; 4]> = BTreeMap::new();
     for c in &clashing {
         let (Some(ty), Some(returns)) = (merged.types.get(c.ty), c.method.returns) else {
             continue;
@@ -211,16 +242,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
                     Some([up.name.to_string(), old.text(), new.text(), returns.text()])
                 })
                 .min();
-            if let Some(target) = target {
-                let key = (c.ty, c.method.name, side);
-                match wrong.get_mut(&key) {
-                    Some(found) if *found <= target => {}
-                    Some(found) => *found = target,
-                    None => {
-                        wrong.insert(key, target);
-                    }
-                }
-            }
+            keep_least(&mut wrong, (c.ty, c.method.name, side), target);
         }
     }
     for (key, [up, old, new, returns]) in wrong {
@@ -233,13 +255,31 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     }
 }
 
+/// What a finding is about: the merged type with the `@Override`, the method's
+/// name, and the side that changed the supertype.
+type Key<'a> = (usize, &'a str, MergeSide);
+
+/// Put `value` at `key`, unless a smaller one is there.
+fn keep_least<K: Ord, V: Ord>(map: &mut BTreeMap<K, V>, key: K, value: Option<V>) {
+    let Some(value) = value else {
+        return;
+    };
+    match map.get_mut(&key) {
+        Some(found) if *found <= value => {}
+        Some(found) => *found = value,
+        None => {
+            map.insert(key, value);
+        }
+    }
+}
+
 /// Add the finding for the `@Override` of `method` in the merged type `t`:
 /// what `side` `did`, and what else there is to say of the override. Nothing
 /// when the file already has one for that method and side.
 fn report(
     files: &[&FileAnalysis],
     merged: &Version,
-    (t, method, side): (usize, &str, MergeSide),
+    (t, method, side): Key,
     did: &str,
     how: &str,
     out: &mut Vec<Finding>,
@@ -313,6 +353,49 @@ fn candidates<'f>(files: &[&'f FileAnalysis]) -> HashSet<&'f str> {
 /// of [`EXACT`], when the other side changed a file that may have an
 /// `@Override` of it. Reads no tree.
 fn retyped<'f>(files: &[&'f FileAnalysis]) -> HashSet<&'f str> {
+    changed_headers(files, |_, base, new| {
+        // Any two may be the same method: a parameter's name may have changed
+        // too. An overload only added or removed has no pair.
+        base.iter().any(|(old, _)| {
+            new.iter()
+                .any(|(new, _)| old != new && (EXACT.contains(old) || EXACT.contains(new)))
+        })
+    })
+}
+
+/// The names of the methods of which one side changed the types or the number
+/// of the parameters, when the other side changed a file that may have an
+/// `@Override` of it. Reads no tree.
+fn reparametered<'f>(files: &[&'f FileAnalysis]) -> HashSet<&'f str> {
+    changed_headers(files, |full, base, new| {
+        let mut parts = full.rsplit('.');
+        if parts.next() == parts.next() {
+            // A constructor.
+            return false;
+        }
+        let mut old: Vec<_> = base.iter().map(|(_, p)| written_types(p)).collect();
+        let mut added = false;
+        for (_, params) in new {
+            let types = written_types(params);
+            match old.iter().position(|o| *o == types) {
+                Some(at) => {
+                    old.swap_remove(at);
+                }
+                None => added = true,
+            }
+        }
+        added && !old.is_empty()
+    })
+}
+
+/// The names of the methods one side changed, when the other side changed a
+/// file that may have an `@Override` of it. `is` gets the full name, the
+/// headers of the methods of that name that only base has, and those only that
+/// side has. Reads no tree.
+fn changed_headers<'f>(
+    files: &[&'f FileAnalysis],
+    is: impl Fn(&str, &[Header], &[Header]) -> bool,
+) -> HashSet<&'f str> {
     let mut out = HashSet::new();
     for side in [MergeSide::Ours, MergeSide::Theirs] {
         let (s, o) = (side.version(), side.other().version());
@@ -325,8 +408,6 @@ fn retyped<'f>(files: &[&'f FileAnalysis]) -> HashSet<&'f str> {
             continue;
         }
         for f in files.iter().filter(|f| f.src[s] != f.src[BASE]) {
-            // The headers of each method name that only base has, and those
-            // only this side has.
             let mut changed: HashMap<&'f str, [Vec<Header>; 2]> = HashMap::new();
             for (v, i) in [(BASE, 0), (s, 1)] {
                 for e in f.entities[v].iter() {
@@ -350,12 +431,7 @@ fn retyped<'f>(files: &[&'f FileAnalysis]) -> HashSet<&'f str> {
             }
             out.extend(changed.into_iter().filter_map(|(full, [base, new])| {
                 let (_, method) = full.rsplit_once('.')?;
-                // Any two may be the same method: a parameter's name may have
-                // changed too. An overload only added or removed has no pair.
-                let found = base.iter().any(|(old, _)| {
-                    new.iter()
-                        .any(|(new, _)| old != new && (EXACT.contains(old) || EXACT.contains(new)))
-                }) && texts.iter().any(|text| text.contains(method));
+                let found = is(full, &base, &new) && texts.iter().any(|text| text.contains(method));
                 found.then_some(method)
             }));
         }
@@ -371,8 +447,6 @@ type Header<'a> = (&'a str, &'a str);
 /// `name (`, and what the parentheses hold. `None` for anything but a method.
 /// Only a first look: the syntax trees decide.
 fn returned<'a>(text: &'a str, name: &str) -> Option<Header<'a>> {
-    // An annotation is a word of its own, never the method's name.
-    let in_word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '@');
     let mut depth = 0usize;
     // The last two tokens outside parentheses, empty unless a word.
     let (mut before, mut last) = ("", "");
@@ -380,21 +454,16 @@ fn returned<'a>(text: &'a str, name: &str) -> Option<Header<'a>> {
     let mut params = None;
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
-        let len = match c {
-            '/' if rest.starts_with("//") => rest.find('\n').unwrap_or(rest.len()),
-            '/' if rest.starts_with("/*") => {
-                let end = rest.get(2..).and_then(|r| r.find("*/"));
-                end.map_or(rest.len(), |i| i + 4)
-            }
-            '"' | '\'' => 1 + quoted(rest.get(1..)?, c),
-            _ if in_word(c) => {
+        let len = match skipped(rest) {
+            Some(len) => len,
+            None if in_word(c) => {
                 let len = rest.find(|c| !in_word(c)).unwrap_or(rest.len());
                 if depth == 0 {
                     (before, last) = (last, rest.get(..len)?);
                 }
                 len
             }
-            _ => {
+            None => {
                 match c {
                     '(' => {
                         if depth == 0 && last == name {
@@ -421,6 +490,72 @@ fn returned<'a>(text: &'a str, name: &str) -> Option<Header<'a>> {
         rest = rest.get(len..)?;
     }
     None
+}
+
+/// The last word of each parameter's type and its array dimensions, read from
+/// the text of a method's parameters. Only a first look, as [`returned`].
+fn written_types(params: &str) -> Vec<(&str, usize)> {
+    let mut out = Vec::new();
+    // In parentheses or type arguments.
+    let mut depth = 0usize;
+    // Of the current parameter: its last two words, and its dimensions.
+    let (mut before, mut last, mut dims) = ("", "", 0);
+    let mut rest = params;
+    loop {
+        let c = rest.chars().next();
+        if c.is_none() || (c == Some(',') && depth == 0) {
+            // `K this` is the receiver.
+            if !before.is_empty() && last != "this" {
+                out.push((before, dims));
+            }
+            (before, last, dims) = ("", "", 0);
+        }
+        let Some(c) = c else {
+            return out;
+        };
+        let len = match skipped(rest) {
+            Some(len) => len,
+            None if in_word(c) => {
+                let len = rest.find(|c| !in_word(c)).unwrap_or(rest.len());
+                if let (0, Some(word)) = (depth, rest.get(..len).filter(|_| c != '@')) {
+                    (before, last) = (last, word);
+                }
+                len
+            }
+            None if depth == 0 && rest.starts_with("...") => {
+                dims += 1;
+                3
+            }
+            None => {
+                match c {
+                    '(' | '<' => depth += 1,
+                    ')' | '>' => depth = depth.saturating_sub(1),
+                    '[' if depth == 0 => dims += 1,
+                    _ => {}
+                }
+                c.len_utf8()
+            }
+        };
+        rest = rest.get(len..).unwrap_or("");
+    }
+}
+
+/// Whether `c` is part of a word. An annotation is a word of its own, never a
+/// method's name.
+fn in_word(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '$' | '@')
+}
+
+/// The length of the comment or literal `text` starts with.
+fn skipped(text: &str) -> Option<usize> {
+    if text.starts_with("//") {
+        return Some(text.find('\n').unwrap_or(text.len()));
+    }
+    if let Some(comment) = text.strip_prefix("/*") {
+        return Some(comment.find("*/").map_or(text.len(), |i| i + 4));
+    }
+    let quote = text.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    Some(1 + quoted(text.get(1..)?, quote))
 }
 
 /// The length of a literal up to and with its closing `quote`.
@@ -468,6 +603,38 @@ fn removed(
     };
     let count = |t: &Type| t.methods.iter().filter(|m| m.name == method.name).count();
     Some(has(b) && has(a) && !r.methods.iter().any(|m| m.may_match(method)) && count(r) < count(b))
+}
+
+/// The parameters, before and after, of the method that `method` of the merged
+/// type `ty` overrides in `up`, when only `changer` changed their types or
+/// number and the merge kept that. `up` is found as in [`removed`].
+fn changed_params(
+    up: &Type,
+    method: &Method,
+    ty: &Type,
+    [base, changer, adder, merged]: [&Version; 4],
+) -> Option<(String, String)> {
+    let same_package = merged.same_package(up, ty)?;
+    let (before, after) = (base.same(up)?, changer.same(up)?);
+    let old = before.target(method, same_package)?;
+    adder.same(up)?.target(method, same_package)?;
+    let named = |t: &Type| t.methods.iter().filter(|m| m.name == method.name).count();
+    if after.methods.iter().any(|m| m.may_match(method)) || named(after) < named(before) {
+        return None;
+    }
+    // The only method of that name that base has nothing like.
+    let mut added = after
+        .methods
+        .iter()
+        .filter(|m| m.name == method.name && !before.methods.iter().any(|old| old.may_match(m)));
+    let new = added.next().filter(|_| added.next().is_none())?;
+    let kept = merged
+        .same(up)?
+        .methods
+        .iter()
+        .any(|m| m.surely_matches(new));
+    let clear = kept && ![old, new, method].iter().any(|m| m.is_generic);
+    clear.then_some((old.signature()?, new.signature()?))
 }
 
 /// The return types, before and after, of the method of `up` that `method` of
@@ -548,6 +715,8 @@ struct Method<'a> {
     params: Vec<Option<Param<'a>>>,
     /// `None` for a type not read.
     returns: Option<Param<'a>>,
+    /// A parameter may have type arguments.
+    is_generic: bool,
     is_override: bool,
     /// Private, static or final: nothing overrides it.
     is_fixed: bool,
@@ -575,6 +744,12 @@ impl Method<'_> {
         self.name == other.name
             && self.params == other.params
             && self.params.iter().all(|p| p.is_some_and(|p| !p.var))
+    }
+
+    /// The types of the parameters; `None` if one was not read.
+    fn signature(&self) -> Option<String> {
+        let types: Option<Vec<String>> = self.params.iter().map(|p| Some((*p)?.text())).collect();
+        Some(format!("({})", types?.join(", ")))
     }
 
     /// Whether the return type of one surely does not fit the other's.
@@ -713,14 +888,13 @@ impl<'a> Version<'a> {
         if !sees(here.root?, there.root?) {
             return None;
         }
-        let package = there.package?;
-        let from = here.package?;
         let mut imports = here.imports.iter().filter(|(n, _)| *n == name).peekable();
         let found = if imports.peek().is_some() {
-            let full = format!("{package}.{name}");
+            // Nothing can import from the default package.
+            let full = format!("{}.{name}", there.package?);
             imports.all(|(_, path)| *path == full)
         } else {
-            from == package
+            here.package == there.package
         };
         (ty.top_level && found).then_some(t)
     }
@@ -1092,9 +1266,10 @@ fn method<'a>(node: Node, src: &'a str) -> Option<Method<'a>> {
                 .and_then(|n| text(n, src))
                 .is_some_and(|name| matches!(name, "Override" | "java.lang.Override"))
     };
+    let params = node.child_by_field_name("parameters")?;
     Some(Method {
         name: text(node.child_by_field_name("name")?, src)?,
-        params: children(node.child_by_field_name("parameters")?)
+        params: children(params)
             .into_iter()
             .filter(|n| n.is_named() && n.kind() != "receiver_parameter")
             .map(|n| param(n, src))
@@ -1102,6 +1277,7 @@ fn method<'a>(node: Node, src: &'a str) -> Option<Method<'a>> {
         returns: node
             .child_by_field_name("type")
             .and_then(|ty| type_of(ty, dimensions(node), src)),
+        is_generic: text(params, src)?.contains('<'),
         is_override: children(node)
             .into_iter()
             .filter(|c| c.kind() == "modifiers")
@@ -1371,6 +1547,87 @@ mod tests {
             "int size(int x",
         ] {
             assert_eq!(returned(odd, "size"), None, "{odd}");
+        }
+    }
+
+    /// Without a name here either, the check reads no tree.
+    #[test]
+    fn only_changed_parameter_types_are_reparametered() {
+        let class = |methods: &str| format!("class K {{\n    {methods}\n}}\n");
+        let sub = "class B extends K {\n    @Override\n    void run(int x) {\n    }\n}\n";
+        let plain = sub.replace("    @Override\n", "");
+        let of = |base: &str, k: &str, b: &str| names_of(reparametered, &class(base), &class(k), b);
+        let old = "void run(int x) {}";
+        for (base, k) in [
+            (old, "void run(long x) {}"),
+            (old, "void run(Integer x) {}"),
+            (old, "void run(int[] x) {}"),
+            (old, "void run(int... x) {}"),
+            (old, "void run() {}"),
+            ("void run() {}", old),
+            (old, "void run(int x, int y) {}"),
+            (old, "void run(@A(\"int x\") final /* int */ long x) {}"),
+            // One of two overloads.
+            (
+                "void run(int x) {}\n\n    void run(char x) {}",
+                "void run(char x) {}\n\n    void run(long x) {}",
+            ),
+        ] {
+            assert_eq!(of(base, k, sub), ["run"], "{base} -> {k}");
+            assert!(of(base, k, &plain).is_empty(), "no Override: {base} -> {k}");
+            assert!(of(base, k, "").is_empty(), "alone: {base} -> {k}");
+        }
+        for (what, base, k) in [
+            ("nothing", old, old),
+            ("a body edit", old, "void run(int x) { go(); }"),
+            ("a return type", old, "int run(int x) { return 1; }"),
+            ("a renamed parameter", old, "void run(int y) {}"),
+            ("final", old, "void run(final int x) {}"),
+            ("an annotation", old, "void run(@A(1) int x) {}"),
+            ("a receiver", old, "void run(K this, int x) {}"),
+            (
+                "a written package",
+                "void run(String x) {}",
+                "void run(java.lang.String x) {}",
+            ),
+            (
+                "type arguments",
+                "void run(Map<A, B> x) {}",
+                "void run(Map<A, List<B>> x) {}",
+            ),
+            ("dimensions", "void run(int[] x) {}", "void run(int x[]) {}"),
+            (
+                "an overload",
+                old,
+                "void run(long x) {}\n\n    void run(int y) {}",
+            ),
+            (
+                "a removed overload",
+                "void run(long x) {}\n\n    void run(int y) {}",
+                old,
+            ),
+            ("a constructor", "K(int run) {}", "K(long run) {}"),
+            ("a field", "int run = 1;", "long run = 1;"),
+        ] {
+            assert!(of(base, k, sub).is_empty(), "{what}");
+        }
+    }
+
+    #[test]
+    fn any_text_has_written_types() {
+        let text = "K this, final @Ünï(\"\\\")é,\") Größe /*é,*/ a, a.b.Map<int[], X<Y>>[] b[], int... c // d,\n";
+        let types = [("Größe", 0), ("Map", 2), ("int", 1)];
+        assert_eq!(written_types(text), types);
+        for i in 0..=text.len() {
+            for part in [text.get(..i), text.get(i..)].into_iter().flatten() {
+                written_types(part);
+            }
+        }
+        for odd in [
+            "", " ", ",", ",,", "int", "\"", "'\\", "/*", "/*/", "/", ")(", ">", "é", "\"é",
+            "K this", "(int x", "[...",
+        ] {
+            assert_eq!(written_types(odd), [], "{odd}");
         }
     }
 }

@@ -322,7 +322,7 @@ fn a_literal_that_compiles_or_is_unclear_is_not_reported() {
         ("match", body("match e {\n        E::V { a, .. } => f(a),\n        _ => {}\n    }")),
         ("if let", body("if let E::V { a, .. } = e {\n        f(a);\n    }")),
         ("let else", body("let E::V { a, .. } = e else { return };\n    f(a);")),
-        ("matches!", body("f(matches!(e, E::V { a }));")),
+        ("matches!", body("f(matches!(e, E::V { a, .. }));")),
         ("another macro", body("f(smallvec![E::V { a: 1 }]);")),
         ("closure parameters", body("f(vec![|x, E::V { a }, y| a]);")),
         ("deeper in vec!", body("f(vec![g(E::V { a: 1 })]);")),

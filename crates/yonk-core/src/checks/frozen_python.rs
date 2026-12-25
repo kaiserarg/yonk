@@ -1,9 +1,11 @@
-//! A write to a field of a Python dataclass that the other side made frozen:
-//! one side turns `@dataclass class P` into `@dataclass(frozen=True)` while
-//! the other adds `p.x = 2`. The edits don't touch, so the merge is clean, and
-//! the write raises a `FrozenInstanceError` at run time. It is reported as a
-//! [`FindingKind::MissingField`]: the class no longer has the writable field
-//! that the write was made for.
+//! A write to a field of a Python dataclass that the other side made frozen,
+//! or a new plain dataclass that inherits from it: one side turns
+//! `@dataclass class P` into `@dataclass(frozen=True)` while the other adds
+//! `p.x = 2`, `p.x += 1`, `del p.x` or `@dataclass class Q(P)`. The edits don't
+//! touch, so the merge is clean. The write raises a `FrozenInstanceError` at
+//! run time, and the class a `TypeError` at import. Both are reported as a
+//! [`FindingKind::MissingField`]: the class no longer has the writable fields
+//! that the other side's code was made for.
 //!
 //! # What counts
 //!
@@ -16,23 +18,36 @@
 //! A write is an assignment, an augmented assignment or a `del` of a field, or
 //! a field as the target of a `for` or `with`. It counts if its receiver is
 //! surely a `P`: a name with one binding in its function, which is a parameter
-//! `p: P` or an assignment `p: P = ..`.
+//! `p: P` or an assignment `p: P = ..`. At module level it is a name with one
+//! binding in the whole file, an earlier `p = P(..)` or `p: P = P(..)`, and both
+//! statements stand directly in the module.
 //!
-//! It must also be new. Writes on any receiver are counted in all four
+//! A write must also be new. Writes on any receiver are counted in all four
 //! versions, because a new annotation can make the receiver of an old write
 //! readable without adding one. The merge must have more of them than the side
 //! that froze the class, and the other side more than base, by more than the
 //! new ones with an unsure receiver explain: per file, and over all files, so
 //! that moved code stays quiet. Each file and class gets one finding.
 //!
+//! An heir is a top-level class `Q(P)` with that one base, the only binding of
+//! its name in its file, whose one decorator is the standard `@dataclass`
+//! without `frozen=True`. It must be new on the other side: neither base nor
+//! the freezing side has a decorated class `Q` with bases in any file of the
+//! merge, and the freezing side has no heir of `P` at all. Each heir gets one
+//! finding.
+//!
 //! The rest is unknown, or no break, and reports nothing:
 //!
 //! - a class with a base class or type parameters, a second decorator, a
 //!   decorator argument that isn't readable (`frozen=flag`, `**opts`), its own
-//!   `__setattr__` or `__delattr__`, or a body with anything but fields, plain
-//!   assignments and functions;
-//! - a class that a merged file subclasses, or whose name a merged file
-//!   mentions beside a `__setattr__` or `__delattr__` other than `object`'s;
+//!   `__setattr__`, `__delattr__` or `__new__`, or a body with anything but
+//!   fields, plain assignments and functions;
+//! - for writes only: a class that a merged file subclasses, or whose name a
+//!   merged file mentions beside a `__setattr__` or `__delattr__` other than
+//!   `object`'s;
+//! - a subclass that is itself frozen or no dataclass, or that has a second
+//!   decorator, a metaclass, type parameters or a decorator argument that isn't
+//!   readable;
 //! - a class of which the freezing side itself still has a sure write: it was
 //!   already broken;
 //! - a write in a `try`, in a `with` that names an error, in a test that is
@@ -46,21 +61,27 @@
 //!
 //! Also missed:
 //!
-//! - a receiver without an annotation, such as `p = P(1)`, and `self.x = 2` in
-//!   a method of the class;
+//! - a receiver without an annotation in a function, such as `p = P(1)`, and
+//!   `self.x = 2` in a method of the class;
+//! - a module-level write inside a block (`if`, `for`, `with`, ...);
+//! - an heir with several bases or the base `a.P`, one inside a block, a
+//!   function or a class, and an old subclass with bases and another decorator
+//!   that becomes a dataclass or gets the base `P`;
 //! - a quoted annotation, `Optional[P]`, `P | None` and the like;
 //! - a class imported under `if TYPE_CHECKING` or inside a function, as
 //!   `import a` with `a.P`, or through a module that re-exports it;
 //! - `from dataclasses import dataclass as d`, and other libraries' classes
 //!   (`attrs`, pydantic);
 //! - a write in a nested function to a name of the outer one;
-//! - a class or a write in a file that the merge doesn't change.
+//! - a class, a write or an heir in a file that the merge doesn't change.
 //!
 //! # Cost
 //!
 //! The entities say whether a side changed the decorators of a class to
 //! mention `frozen`. Without that no tree is read, let alone parsed again, nor
 //! when no file that the other side changed mentions the class once merged.
+//! Heirs are looked for only in such a file in which the other side has another
+//! class with `dataclass` in its decorators. One tree is held at a time.
 
 use super::arity::py_module_paths;
 use super::{
@@ -99,6 +120,9 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
             for class in candidates(files, home, side) {
                 // `None`: something can't be read, so nothing is known.
                 if let Some(found) = check_class(files, opaque, home, side, class) {
+                    out.extend(found);
+                }
+                if let Some(found) = check_heirs(files, opaque, home, side, class) {
                     out.extend(found);
                 }
             }
@@ -241,6 +265,147 @@ fn check_class<'a>(
     Some(findings.collect())
 }
 
+/// The new plain dataclasses that inherit from `class` of `home`, which `side`
+/// made frozen; `None` when there are none or something can't be read.
+fn check_heirs<'a>(
+    files: &[FileAnalysis<'a>],
+    opaque: &[&str],
+    home: &FileAnalysis<'a>,
+    side: MergeSide,
+    class: &str,
+) -> Option<Vec<Finding>> {
+    let (x, y) = (side.version(), side.other().version());
+    let changed: Vec<_> = files
+        .iter()
+        .filter(|f| f.src[y] != f.src[BASE] && readable(f) && may_have_heirs(f, y, class))
+        .filter(|f| mentions(f.src[MERGED], class))
+        .collect();
+    if changed.is_empty() {
+        return None;
+    }
+    let read = |v: usize| read_class(home.tree(v)?.root_node(), home.src[v], class);
+    read(MERGED).filter(|c| c.frozen)?;
+    let mut merged = Vec::new();
+    for f in changed {
+        let names = heirs(files, f, MERGED, home, class)?;
+        if !names.is_empty() {
+            merged.push((f, names));
+        }
+    }
+    if merged.is_empty() || !read(x)?.frozen || read(y)?.frozen || read(BASE)?.frozen {
+        return None;
+    }
+    for f in files.iter().filter(|f| f.lang == Language::Python) {
+        if may_have_heirs(f, x, class) && !heirs(files, f, x, home, class)?.is_empty() {
+            return None; // It was broken before the merge.
+        }
+    }
+    let mut out = Vec::new();
+    for (f, names) in merged {
+        let added = heirs(files, f, y, home, class)?;
+        for heir in names {
+            if !added.contains(&heir)
+                || opaque.iter().any(|t| mentions(t, heir))
+                || files.iter().any(|f| may_have_had(f, [BASE, x], heir))
+            {
+                continue;
+            }
+            out.push(Finding {
+                path: f.path.map(str::to_string),
+                kind: FindingKind::MissingField,
+                symbol: class.to_string(),
+                side: Some(side),
+                message: format!(
+                    "{} made the dataclass `{class}` frozen, but {} made the dataclass `{heir}`, which is not frozen, inherit from it",
+                    side.name(),
+                    side.other().name(),
+                ),
+            });
+        }
+    }
+    Some(out)
+}
+
+/// Whether version `v` of `f` mentions `class` and has another class with
+/// `dataclass` in its decorators. Reads no tree.
+fn may_have_heirs(f: &FileAnalysis, v: usize, class: &str) -> bool {
+    mentions(f.src[v], class)
+        && class_heads(f, v).any(|(name, head)| name != class && mentions(head, "dataclass"))
+}
+
+/// The top-level classes in version `v` of `f` that surely are dataclasses,
+/// not frozen, with `class` of `home` as their only base. `None` when the
+/// version can't be read.
+fn heirs<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    v: usize,
+    home: &FileAnalysis<'a>,
+    class: &str,
+) -> Option<Vec<&'a str>> {
+    let src = f.src[v];
+    if !f.tree_ok(v) {
+        return None;
+    }
+    let tree = f.tree(v)?;
+    let root = tree.root_node();
+    if dynamic(src) || any_under(root, |n| n.kind() == "wildcard_import") {
+        return Some(Vec::new());
+    }
+    // What the file calls the class, and where its definition ends.
+    let known = if std::ptr::eq(f, home) {
+        find_class(root, src, class)
+            .and_then(|(_, def)| Some((def_name(def, src)?, def.end_byte())))
+    } else {
+        imported_as(files, f, v, root, home, class).map(|local| (local, 0))
+    };
+    let Some((local, from)) = known else {
+        return Some(Vec::new());
+    };
+    let heir = |outer: Node| -> Option<&'a str> {
+        let def = undecorated(outer);
+        if def.kind() != "class_definition"
+            || outer.start_byte() < from
+            || def.child_by_field_name("type_parameters").is_some()
+        {
+            return None;
+        }
+        let bases = children(def.child_by_field_name("superclasses")?);
+        let [base] = bases.as_slice() else {
+            return None;
+        };
+        if base.kind() != "identifier" || text(*base, src)? != local {
+            return None;
+        }
+        let name = def_name(def, src)?;
+        (!read_decorator(root, outer, src)? && bindings(root, name, src) == 1).then_some(name)
+    };
+    Some(children(root).into_iter().filter_map(heir).collect())
+}
+
+/// Whether one of `versions` of `f` has a decorated class `name` with bases,
+/// at any depth. In doubt, it has.
+fn may_have_had(f: &FileAnalysis, versions: [usize; 2], name: &str) -> bool {
+    f.lang == Language::Python
+        && versions.into_iter().any(|v| {
+            let src = f.src[v];
+            if !mentions(src, name) {
+                return false;
+            }
+            let Some(tree) = f.tree(v).filter(|_| f.tree_ok(v)) else {
+                return true;
+            };
+            let found = any_under(tree.root_node(), |n| {
+                n.kind() == "class_definition"
+                    && def_name(n, src) == Some(name)
+                    && n.child_by_field_name("superclasses").is_some()
+                    && n.parent()
+                        .is_some_and(|p| p.kind() == "decorated_definition")
+            });
+            found
+        })
+}
+
 /// How many of `writes` are in the same place, to the same field of the same
 /// receiver, as `like`.
 fn count<'w, 'a: 'w>(writes: impl IntoIterator<Item = &'w Write<'a>>, like: &Write) -> usize {
@@ -372,7 +537,7 @@ fn read_class<'a>(root: Node, src: &'a str, class: &str) -> Option<Class<'a>> {
     }
     if bound
         .iter()
-        .any(|(name, _)| matches!(*name, "__setattr__" | "__delattr__"))
+        .any(|(name, _)| matches!(*name, "__setattr__" | "__delattr__" | "__new__"))
     {
         return None;
     }
@@ -545,10 +710,14 @@ fn shown<'a>(attribute: Node, src: &'a str) -> Option<&'a str> {
 
 /// Whether the expression `object` surely is an instance of the class that the
 /// file calls `local`: a name whose one binding in its function is annotated
-/// with exactly that.
+/// with exactly that, or at module level as [`is_module_instance`] says.
 fn is_instance(object: Node, local: &str, src: &str) -> bool {
     if object.kind() != "identifier" {
         return false;
+    }
+    // Not just outside a running function: a default value is, too.
+    if !ancestors(object).any(|n| matches!(n.kind(), "function_definition" | "class_definition")) {
+        return is_module_instance(object, local, src).unwrap_or(false);
     }
     let (Some(name), Some(function)) = (text(object, src), running_function(object)) else {
         return false;
@@ -584,6 +753,46 @@ fn is_instance(object: Node, local: &str, src: &str) -> bool {
             }
             _ => false,
         }
+}
+
+/// Whether the name `object`, in a statement directly in the module, surely is
+/// an instance of the class that the file calls `local`: its one binding in the
+/// file is an earlier `p = P(..)` directly in the module.
+fn is_module_instance(object: Node, local: &str, src: &str) -> Option<bool> {
+    let name = text(object, src)?;
+    let in_module = |n: Node| n.parent().is_some_and(|p| p.kind() == "module");
+    // The targets of `for`, `with` and a comprehension may never be assigned.
+    let write = ancestors(object)
+        .find(|n| n.kind() == "for_in_clause" || n.kind().ends_with("_statement"))
+        .filter(|n| matches!(n.kind(), "expression_statement" | "delete_statement"))?;
+    let root = write.parent().filter(|_| in_module(write))?;
+    let mut binding = None;
+    let several = any_under(root, |n| {
+        n.kind() == "identifier"
+            && text(n, src) == Some(name)
+            && binds(n)
+            && binding.replace(n).is_some()
+    });
+    if several {
+        return None;
+    }
+    let left = binding?;
+    let assignment = left.parent().filter(|n| n.kind() == "assignment")?;
+    let statement = assignment
+        .parent()
+        .filter(|n| n.kind() == "expression_statement")?;
+    let right = assignment.child_by_field_name("right")?;
+    let function = right.child_by_field_name("function")?;
+    let annotation = assignment.child_by_field_name("type");
+    Some(
+        in_module(statement)
+            && statement.end_byte() <= write.start_byte()
+            && assignment.child_by_field_name("left")?.id() == left.id()
+            && annotation.map_or(true, |t| text(t, src) == Some(local))
+            && right.kind() == "call"
+            && function.kind() == "identifier"
+            && text(function, src) == Some(local),
+    )
 }
 
 /// What version `v` of `f` calls `class` of `home`: `None` if it doesn't
@@ -896,5 +1105,18 @@ mod tests {
         assert_eq!(cost(&frozen, "", "def g(q):\n    q.x = 2\n"), (0, 0));
         // One tree at a time when there is one.
         assert_eq!(cost(&frozen, "", WRITER), (frozen.len(), 1));
+    }
+
+    #[test]
+    fn reads_one_tree_at_a_time_for_an_heir() {
+        let frozen = PLAIN.replace("@dataclass", "@dataclass(frozen=True)");
+        // Longer than `a.py`, so that the peak shows whether it was parsed.
+        let import = "from dataclasses import dataclass\nfrom a import P\n";
+        let plain = format!("{import}\n\nclass Q(P):\n    y: int\n{}", "#\n".repeat(99));
+        let heir = plain.replace("class Q", "@dataclass\nclass Q");
+        assert!(plain.len() > frozen.len());
+        // No other dataclass: only the frozen class itself is read.
+        assert_eq!(cost(&frozen, "", &plain), (frozen.len(), 0));
+        assert_eq!(cost(&frozen, "", &heir), (heir.len(), 1));
     }
 }

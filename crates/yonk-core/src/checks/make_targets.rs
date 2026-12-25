@@ -1,5 +1,5 @@
 //! A Makefile target that one side renamed or removed, where the other side
-//! added a use of it (bead yonk-1lp83.110).
+//! added a use of it (beads yonk-1lp83.110 and yonk-1lp83.207).
 //!
 //! One side renames the rule `gen` to `generate`, the other adds `all: gen`.
 //! The two edits don't touch, so the merge is clean, but `make all` stops with
@@ -8,9 +8,19 @@
 //! a prerequisite the other side added. The files are `Makefile`,
 //! `GNUmakefile` and `*.mk`.
 //!
-//! A line scanner reads the four versions, and only when both sides changed
-//! the file; `merged` is read only when a side lost a target the other kept,
-//! and the repository is asked only when there is something to report.
+//! The use may also be a workflow step: one side renames `build` in the
+//! Makefile at the root, the other adds `run: make build` to a file in
+//! `.github/workflows/`. That is one finding per name and workflow, in the
+//! workflow. The step counts if `make` has only plain target names and
+//! certainly runs at the root, on this commit's Makefile (see [`make_uses`]).
+//! If the removing side's own version of a workflow in the merge still has
+//! `make` and the name on a line, nothing is reported.
+//!
+//! A line scanner reads the versions of a Makefile, and only when both sides
+//! changed it, or one did and a changed workflow has the word `make`. `merged`
+//! is read only when a side lost a target the other kept, a workflow only when
+//! its adding side has more lines with `make` and that name, and the
+//! repository is asked only when there is something to report.
 //!
 //! # What is missed
 //!
@@ -27,8 +37,8 @@
 //! - A name that a pattern or suffix rule may make, that is still in `.PHONY`,
 //!   or that the removing side still uses or has in a variable. A target like
 //!   `.env` reads as a suffix rule, which may make any name.
-//! - Uses in another file than the lost rule, and a `Makefile` beside a
-//!   `GNUmakefile` or `makefile`, which make reads instead.
+//! - Uses in another file than the lost rule, except workflows, and a
+//!   `Makefile` beside a `GNUmakefile` or `makefile`, which make reads instead.
 //! - A file that another Makefile includes, unless that one includes nothing
 //!   else, and can't make the name and doesn't mention it either. A `*.mk` file
 //!   that no Makefile includes is skipped; a `Makefile` is not.
@@ -36,11 +46,34 @@
 //!   repository, or a file it includes, has a variable or a glob in an
 //!   `include`, or includes a file that can't be read (a generated one, say).
 //!
-//! Known limit: a directory with only subdirectories looks absent, because
-//! [`RepoFiles::files_in`] lists files.
+//! And for workflow steps:
+//!
+//! - `make` with an option or a `NAME=value`, `$(MAKE)`, `gmake`, and `make`
+//!   behind another word (`sudo make build`).
+//! - The rest of a `run` from the first line with a quote, `;`, `|`, `$` or
+//!   other special character, a `cd`, or control flow. A folded (`>`) `run`.
+//! - A step, job or workflow with a `working-directory` or another shell than
+//!   `bash` and `sh`, or that may fail; a job that checks out something else
+//!   or may write a Makefile; a reusable or templated workflow, and one that
+//!   sets `MAKEFLAGS`.
+//! - A name that an earlier command or `with:` value of the job has too, as it
+//!   may create that file.
+//! - A Makefile outside the root, a deleted one, and `makefile`.
+//! - Workflows the merge didn't change: they are not read, so it isn't noticed
+//!   either that one of them was broken before the merge.
+//!
+//! Known limits: a directory with only subdirectories looks absent, because
+//! [`RepoFiles::files_in`] lists files. An earlier step may create a file with
+//! the target's name without naming it (`make z build`, where `z` writes
+//! `build`).
 
-use super::{FileVersions, Finding, FindingKind, MergeSide, RepoFiles, BASE, MAX_FILE_BYTES};
+use super::{
+    is_yaml_block_header, yaml_quoted, yaml_split_key, yaml_uncommented, FileVersions, Finding,
+    FindingKind, MergeSide, RepoFiles, BASE, MAX_FILE_BYTES, MERGED,
+};
+use crate::structured::{yaml, Structured};
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::HashSet;
 
 /// The names make looks for, in its order.
@@ -126,9 +159,16 @@ impl Makefile {
 }
 
 /// Push a finding onto `out` for each target that one side removed from a
-/// Makefile while the other side added a rule that needs it.
+/// Makefile while the other side added a rule that needs it, or a workflow
+/// step that makes it.
 pub(super) fn run(files: &[FileVersions], repo: Option<&dyn RepoFiles>, out: &mut Vec<Finding>) {
     let Some(repo) = repo else { return };
+    check_rules(files, repo, out);
+    // `None`: nothing to look at, or a file can't be read with certainty.
+    out.extend(check_workflows(files, repo).unwrap_or_default());
+}
+
+fn check_rules(files: &[FileVersions], repo: &dyn RepoFiles, out: &mut Vec<Finding>) {
     for f in files {
         if !is_makefile(f.path) || !both_changed(f) {
             continue;
@@ -173,26 +213,35 @@ fn split_path(path: &str) -> (&str, &str) {
     (path.strip_suffix(name).unwrap_or(""), name)
 }
 
-fn both_changed(f: &FileVersions) -> bool {
+/// Whether every version is there and small enough to read.
+fn is_complete(f: &FileVersions) -> bool {
     [f.base, f.ours, f.theirs, f.merged]
         .iter()
         .all(|t| !t.is_empty() && t.len() <= MAX_FILE_BYTES)
-        && f.ours != f.base
-        && f.theirs != f.base
-        && f.ours != f.theirs
 }
 
-/// The findings of one file, before anything outside it is looked at.
-fn check_file(f: &FileVersions) -> Option<Vec<Finding>> {
-    let read = |text| scan(text).filter(|m| m.includes.is_empty());
-    let versions = [read(f.base)?, read(f.ours)?, read(f.theirs)?];
-    let base = versions.get(BASE)?;
+fn both_changed(f: &FileVersions) -> bool {
+    is_complete(f) && f.ours != f.base && f.theirs != f.base && f.ours != f.theirs
+}
 
-    // The targets exactly one side lost, with that side.
-    let mut lost: Vec<(MergeSide, &Rule, &str)> = Vec::new();
-    for side in [MergeSide::Ours, MergeSide::Theirs] {
-        let removing = versions.get(side.version())?.targets();
-        let adding = versions.get(side.other().version())?.targets();
+/// Read a Makefile that includes nothing.
+fn read(text: &str) -> Option<Makefile> {
+    scan(text).filter(|m| m.includes.is_empty())
+}
+
+/// The targets of base that exactly one side lost, with that side and the rule
+/// in base.
+fn lost_targets<'m>(
+    base: &'m Makefile,
+    ours: &Makefile,
+    theirs: &Makefile,
+) -> Vec<(MergeSide, &'m Rule, &'m str)> {
+    let mut lost = Vec::new();
+    for (side, removing, adding) in [
+        (MergeSide::Ours, ours, theirs),
+        (MergeSide::Theirs, theirs, ours),
+    ] {
+        let (removing, adding) = (removing.targets(), adding.targets());
         let mut seen = HashSet::new();
         for rule in base.rules.iter().filter(|r| r.defines) {
             for name in rule.targets.iter().map(String::as_str) {
@@ -206,6 +255,15 @@ fn check_file(f: &FileVersions) -> Option<Vec<Finding>> {
             }
         }
     }
+    lost
+}
+
+/// The findings of one file, before anything outside it is looked at.
+fn check_file(f: &FileVersions) -> Option<Vec<Finding>> {
+    let versions = [read(f.base)?, read(f.ours)?, read(f.theirs)?];
+    let base = versions.get(BASE)?;
+    let [_, ours, theirs] = &versions;
+    let mut lost = lost_targets(base, ours, theirs);
     if lost.is_empty() {
         return None;
     }
@@ -280,6 +338,102 @@ fn new_name<'r>(
         .filter(|t| !base.has_target(t) && merged.has_target(t));
     let name = new.next()?;
     new.next().is_none().then_some(name)
+}
+
+/// The findings in workflows, for the Makefile at the root.
+fn check_workflows(files: &[FileVersions], repo: &dyn RepoFiles) -> Option<Vec<Finding>> {
+    let changed = |f: &FileVersions| f.ours != f.base || f.theirs != f.base;
+    let makefile = files.iter().find(|f| {
+        matches!(f.path, "Makefile" | "GNUmakefile")
+            && changed(f)
+            && is_complete(f)
+            // Make reads this one, not the `Makefile` beside it.
+            && (f.path != "Makefile" || !files.iter().any(|o| o.path == "GNUmakefile"))
+    })?;
+    let workflows: Vec<Workflow> = files
+        .iter()
+        .filter(|f| is_workflow(f.path))
+        .map(Workflow::new)
+        .collect();
+    if !workflows
+        .iter()
+        .any(|w| changed(w.file) && w.file.merged.contains("make"))
+    {
+        return None;
+    }
+
+    let versions = [
+        read(makefile.base)?,
+        read(makefile.ours)?,
+        read(makefile.theirs)?,
+    ];
+    let base = versions.get(BASE)?;
+    let [_, ours, theirs] = &versions;
+    let lost = lost_targets(base, ours, theirs);
+    if lost.is_empty() || !workflows.iter().all(Workflow::is_small) {
+        return None;
+    }
+    let merged = read(makefile.merged)?;
+
+    let mut found = Vec::new();
+    for (side, rule, name) in lost {
+        let removing = versions.get(side.version())?;
+        // Still used by the side that removed it: that side was broken already.
+        if merged.may_make(name) || removing.mentions(name) {
+            continue;
+        }
+        let uses = added_steps(&workflows, name, side.other());
+        if uses.is_empty()
+            || is_shadowed(makefile.path, files, repo)
+            || may_exist("", name, files, repo)
+        {
+            continue;
+        }
+        let (remover, adder) = (side.name(), side.other().name());
+        let path = makefile.path;
+        let change = match new_name(rule, base, removing, &merged) {
+            Some(new) => format!("{remover} renamed the target `{name}` to `{new}` in {path}"),
+            None => format!("{remover} removed the target `{name}` from {path}"),
+        };
+        found.extend(uses.into_iter().map(|(workflow, step)| Finding {
+            path: Some(workflow.to_string()),
+            kind: FindingKind::BrokenReference,
+            symbol: name.to_string(),
+            side: Some(side),
+            message: format!(
+                "{change}, but {adder} added `make {name}` to the job `{}` (line {})",
+                step.job, step.line
+            ),
+        }));
+    }
+    Some(found)
+}
+
+/// The workflows in which only the side `adder` added a `make name`, each with
+/// its first such step in the merge.
+fn added_steps<'w>(
+    workflows: &'w [Workflow],
+    name: &str,
+    adder: MergeSide,
+) -> Vec<(&'w str, &'w Use)> {
+    let count = |v: usize| -> usize { workflows.iter().map(|w| w.mentions(name, v)).sum() };
+    // A step that moved to another workflow is not new.
+    if count(adder.other().version()) > 0 || count(adder.version()) <= count(BASE) {
+        return Vec::new();
+    }
+    let added = |w: &'w Workflow| {
+        if w.mentions(name, adder.version()) <= w.mentions(name, BASE) {
+            return None;
+        }
+        let adding = w.uses(adder.version())?;
+        let step = w.uses(MERGED)?.iter().find(|u| {
+            let same = |a: &&Use| a.name == name && a.job == u.job;
+            u.name == name && adding.iter().any(|a| same(&a))
+        })?;
+        // Last, as it parses each version.
+        w.is_readable().then_some((w.file.path, step))
+    };
+    workflows.iter().filter_map(added).collect()
 }
 
 /// Whether a lost target of this name can be reported at all.
@@ -754,4 +908,420 @@ fn rule(line: usize, targets: &str, rest: &str, certain: bool) -> Option<Rule> {
             .collect(),
         targets,
     })
+}
+
+// ---------------------------------------------------------------------------
+// Workflows
+
+fn is_workflow(path: &str) -> bool {
+    path.strip_prefix(".github/workflows/").is_some_and(|name| {
+        !name.contains('/') && (name.ends_with(".yml") || name.ends_with(".yaml"))
+    })
+}
+
+/// One target of a `make` in a workflow.
+struct Use {
+    job: String,
+    /// The line of the command, from 1.
+    line: usize,
+    name: String,
+}
+
+/// A workflow of the merge; each version is read at most once.
+struct Workflow<'a> {
+    file: &'a FileVersions<'a>,
+    uses: [OnceCell<Option<Vec<Use>>>; 4],
+    readable: OnceCell<bool>,
+}
+
+impl<'a> Workflow<'a> {
+    fn new(file: &'a FileVersions<'a>) -> Self {
+        Workflow {
+            file,
+            uses: Default::default(),
+            readable: OnceCell::new(),
+        }
+    }
+
+    fn versions(&self) -> [&'a str; 4] {
+        let f = self.file;
+        [f.base, f.ours, f.theirs, f.merged]
+    }
+
+    fn version(&self, v: usize) -> &'a str {
+        self.versions().get(v).copied().unwrap_or("")
+    }
+
+    fn is_small(&self) -> bool {
+        self.versions().iter().all(|t| t.len() <= MAX_FILE_BYTES)
+    }
+
+    /// How many lines of version `v` have a `make` and `name`.
+    fn mentions(&self, name: &str, v: usize) -> usize {
+        let text = self.version(v);
+        if !text.contains(name) {
+            return 0;
+        }
+        logical_lines(text)
+            .filter(|l| !is_comment(l) && l.1.contains("make") && has_word(&l.1, name))
+            .count()
+    }
+
+    /// See [`make_uses`].
+    fn uses(&self, v: usize) -> Option<&[Use]> {
+        let read = || make_uses(self.version(v));
+        self.uses.get(v)?.get_or_init(read).as_deref()
+    }
+
+    /// Whether each version is in the subset of YAML that the structural merge
+    /// reads: no anchors, duplicate keys, tabs or conflict markers.
+    fn is_readable(&self) -> bool {
+        let readable = |text: &str| {
+            let text = match text.ends_with('\n') {
+                true => Cow::Borrowed(text),
+                false => Cow::Owned(format!("{text}\n")),
+            };
+            matches!(yaml::merge(&text, &text, &text), Structured::Clean(_))
+        };
+        *self.readable.get_or_init(|| {
+            let mut versions = self.versions().into_iter();
+            versions.all(|t| t.is_empty() || readable(t))
+        })
+    }
+}
+
+/// Whether a line of [`logical_lines`] is only a comment. In a shell a
+/// backslash doesn't continue one, so a joined line is more than that.
+fn is_comment((_, line): &(usize, Cow<str>)) -> bool {
+    matches!(line, Cow::Borrowed(l) if l.trim_start().starts_with('#'))
+}
+
+/// The targets that the steps of a workflow certainly make with the Makefile
+/// at the root. `None` if the workflow can't be read with certainty.
+fn make_uses(text: &str) -> Option<Vec<Use>> {
+    const UNCLEAR: [&str; 4] = ["{%", "workflow_call", "MAKEFLAGS", "MAKEFILES"];
+    if UNCLEAR.iter().any(|w| text.contains(w)) {
+        return None;
+    }
+    let mut out = Vec::new();
+    for job in parse_jobs(text)? {
+        if job.skipped || job.steps.iter().any(Step::replaces_files) {
+            continue;
+        }
+        // What ran before, and may have created a file.
+        let mut earlier: Vec<String> = Vec::new();
+        for step in job.steps {
+            let mut reading = !step.skipped;
+            let lines = logical_lines(step.run.as_deref().unwrap_or(""));
+            for (number, line) in lines.filter(|l| !is_comment(l)) {
+                let Some(commands) = commands(&line).filter(|_| reading) else {
+                    reading = false;
+                    earlier.push(line.into_owned());
+                    continue;
+                };
+                for command in commands {
+                    reading = reading && !changes_context(command);
+                    let Some(names) = made_by(command).filter(|_| reading) else {
+                        earlier.push(command.to_string());
+                        continue;
+                    };
+                    for name in names {
+                        if !earlier.iter().any(|t| has_path(t, name)) {
+                            out.push(Use {
+                                job: job.id.clone(),
+                                line: step.above + number,
+                                name: name.to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+            earlier.extend(step.with);
+        }
+    }
+    Some(out)
+}
+
+/// The commands of a shell line that has nothing but plain words and `&&`.
+fn commands(line: &str) -> Option<Vec<&str>> {
+    let plain = |c: char| is_name_char(c) || matches!(c, '=' | ':' | ',' | ' ' | '\t');
+    let commands: Vec<&str> = line.split("&&").map(str::trim).collect();
+    let all = commands.iter().all(|c| c.chars().all(plain));
+    all.then_some(commands)
+}
+
+/// Whether a command may change the directory, what `make` means, or whether
+/// the later ones run.
+fn changes_context(command: &str) -> bool {
+    let mut words = command.split_whitespace();
+    match words.next().unwrap_or("") {
+        "cd" | "pushd" | "popd" | "test" | "exit" | "return" | "if" | "for" | "while" | "until"
+        | "case" | "function" | "source" | "." | "exec" | "eval" | "trap" | "alias" | "export" => {
+            true
+        }
+        "set" => words.any(|w| w.starts_with('+')),
+        _ => false,
+    }
+}
+
+/// The targets of a `make` with nothing but plain target names.
+fn made_by(command: &str) -> Option<Vec<&str>> {
+    let names: Vec<&str> = command
+        .strip_prefix("make")?
+        .strip_prefix([' ', '\t'])?
+        .split_whitespace()
+        .collect();
+    let plain = |n: &&str| is_plain(n) && n.chars().all(is_name_char);
+    names.iter().all(plain).then_some(names)
+}
+
+/// Whether `text` has the path `name`, also inside a longer path.
+fn has_path(text: &str, name: &str) -> bool {
+    let name = format!("/{name}/");
+    pieces(text).any(|w| format!("/{w}/").contains(&name))
+}
+
+#[derive(Default)]
+struct Step {
+    /// The script, and the number of the line above its first one.
+    run: Option<String>,
+    above: usize,
+    /// Its `run` is not read: elsewhere, never run, or allowed to fail.
+    skipped: bool,
+    checkout: bool,
+    /// Its `with:` sets `path`, `repository` or `ref`.
+    placed: bool,
+    /// The values of its `with:`.
+    with: Vec<String>,
+}
+
+impl Step {
+    /// Whether later steps may see another Makefile than this commit's.
+    fn replaces_files(&self) -> bool {
+        const COMMANDS: [&str; 8] = [
+            "git checkout",
+            "git switch",
+            "git clone",
+            "gh pr checkout",
+            "cmake",
+            "configure",
+            "Makefile",
+            "makefile",
+        ];
+        (self.checkout && self.placed)
+            || (self.run.as_ref()).is_some_and(|run| COMMANDS.iter().any(|c| run.contains(c)))
+    }
+}
+
+#[derive(Default)]
+struct Job {
+    id: String,
+    /// Its steps are not read, as in [`Step::skipped`].
+    skipped: bool,
+    steps: Vec<Step>,
+}
+
+/// The value of a key.
+struct Value {
+    text: String,
+    /// The number of the line above its first one.
+    above: usize,
+    /// It has escapes, or is folded, which is not read.
+    unclear: bool,
+}
+
+/// An open key or list item (`-`) around the current line.
+struct Open<'a> {
+    /// Twice the column, plus one for an item: the items of a list may be at
+    /// the column of its key.
+    rank: usize,
+    key: &'a str,
+    /// It has a value on its own line, so nothing may be nested in it.
+    valued: bool,
+}
+
+fn open<'a>(stack: &mut Vec<Open<'a>>, rank: usize, key: &'a str) -> Option<()> {
+    while stack.last().is_some_and(|o| o.rank >= rank) {
+        stack.pop();
+    }
+    if stack.last().is_some_and(|o| o.valued) {
+        return None;
+    }
+    stack.push(Open {
+        rank,
+        key,
+        valued: false,
+    });
+    Some(())
+}
+
+fn path<'a>(stack: &[Open<'a>]) -> Vec<&'a str> {
+    stack.iter().map(|o| o.key).collect()
+}
+
+fn indent(line: &str) -> usize {
+    line.len() - line.trim_start_matches(' ').len()
+}
+
+/// The jobs of a workflow. `None` if it can't be read with certainty, or its
+/// steps run elsewhere by default. The same line scanner as in `npm_scripts`.
+fn parse_jobs(text: &str) -> Option<Vec<Job>> {
+    let mut jobs: Vec<Job> = Vec::new();
+    let mut stack: Vec<Open> = Vec::new();
+    let text = text.trim_start_matches('\u{feff}');
+    let mut lines = (1..).zip(text.lines()).peekable();
+    while let Some((number, line)) = lines.next() {
+        let line = line.trim_end();
+        let mut column = indent(line);
+        let mut rest = line.trim_start_matches(' ');
+        if rest.is_empty() || rest.starts_with('#') || (line == "---" && stack.is_empty()) {
+            continue;
+        }
+        // The column that a block scalar's lines are deeper than.
+        let mut owner = column;
+        let mut is_item = false;
+        while let Some(item) = rest
+            .strip_prefix('-')
+            .filter(|item| item.is_empty() || item.starts_with(' '))
+        {
+            open(&mut stack, 2 * column + 1, "-")?;
+            if let ["jobs", _, "steps", "-"] = path(&stack).as_slice() {
+                jobs.last_mut()?.steps.push(Step::default());
+            }
+            owner = column;
+            is_item = true;
+            let item = item.trim_start();
+            column += rest.len() - item.len();
+            rest = item;
+        }
+        if rest.is_empty() || rest.starts_with('#') {
+            continue;
+        }
+        let is_flow = rest.starts_with(['{', '[']);
+        let (key, value) = match is_flow {
+            true => (None, rest),
+            false => yaml_split_key(rest),
+        };
+        if let Some(key) = key {
+            open(&mut stack, 2 * column, key.trim_end())?;
+            owner = column;
+        } else if !is_item || (is_flow && path(&stack).ends_with(&["steps", "-"])) {
+            return None;
+        }
+        let value = if is_yaml_block_header(value) {
+            let mut body = Vec::new();
+            while let Some((_, line)) =
+                lines.next_if(|(_, l)| l.trim().is_empty() || indent(l) > owner)
+            {
+                body.push(line.trim_end());
+            }
+            Value {
+                text: body.join("\n"),
+                above: number,
+                unclear: value.starts_with('>'),
+            }
+        } else {
+            let (text, unclear) = scalar(value)?;
+            Value {
+                text,
+                above: number - 1,
+                unclear,
+            }
+        };
+        let valued = !value.text.is_empty();
+        if key.is_some() {
+            set(&mut jobs, &path(&stack), value)?;
+        }
+        stack.last_mut()?.valued = valued;
+    }
+    Some(jobs)
+}
+
+/// The value of a one-line scalar, and whether it has escapes that are not
+/// read. `None` for an unclosed quote, or text after the closing one.
+fn scalar(value: &str) -> Option<(String, bool)> {
+    let Some((content, after)) = yaml_quoted(value) else {
+        return Some((yaml_uncommented(value).to_string(), false));
+    };
+    // Without a closing quote the content is the rest of the line.
+    if content.len() + 1 == value.len() || !yaml_uncommented(after).is_empty() {
+        return None;
+    }
+    Some(match value.starts_with('\'') {
+        true => (content.replace("''", "'"), false),
+        false => (content.to_string(), content.contains('\\')),
+    })
+}
+
+/// Whether a setting of `defaults: run:`, or of a step, has its commands run in
+/// another directory or by another shell.
+fn is_elsewhere(key: &str, value: &str) -> bool {
+    match key {
+        "working-directory" => true,
+        "shell" => !matches!(value, "bash" | "sh"),
+        _ => false,
+    }
+}
+
+/// Whether the key means that a step or job never runs, or may fail.
+fn is_optional(key: &str, value: &str) -> bool {
+    match key {
+        "continue-on-error" => value != "false",
+        "if" => matches!(value, "false" | "${{ false }}"),
+        _ => false,
+    }
+}
+
+/// Keep what the check needs of one key. `None` for an inline value where a
+/// block is expected, and for a default that has all steps run elsewhere.
+fn set(jobs: &mut Vec<Job>, path: &[&str], value: Value) -> Option<()> {
+    let text = value.text.as_str();
+    match path {
+        ["jobs" | "defaults"]
+        | ["defaults", "run"]
+        | ["jobs", _]
+        | ["jobs", _, "steps" | "defaults"]
+        | ["jobs", _, "defaults", "run"]
+        | ["jobs", _, "steps", "-", "with"]
+            if !text.is_empty() =>
+        {
+            return None
+        }
+        ["defaults", "run", key] if is_elsewhere(key, text) => return None,
+        ["jobs", id] => {
+            let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+            if id.is_empty() || !id.chars().all(plain) {
+                return None; // templated
+            }
+            jobs.push(Job {
+                id: id.to_string(),
+                ..Job::default()
+            });
+        }
+        ["jobs", _, "defaults", "run", key] => {
+            jobs.last_mut()?.skipped |= is_elsewhere(key, text);
+        }
+        ["jobs", _, "steps", "-", rest @ ..] => {
+            let step = jobs.last_mut()?.steps.last_mut()?;
+            match rest {
+                // An inline value, or a second `run`.
+                ["run"] if text.starts_with(['{', '[']) || step.run.is_some() => return None,
+                ["run"] => {
+                    step.skipped |= value.unclear;
+                    step.above = value.above;
+                    step.run = Some(value.text);
+                }
+                ["uses"] => step.checkout = text.contains("checkout"),
+                ["with", key] => {
+                    step.placed |= matches!(*key, "path" | "repository" | "ref");
+                    step.with.push(value.text);
+                }
+                [key] => step.skipped |= is_elsewhere(key, text) || is_optional(key, text),
+                _ => {}
+            }
+        }
+        ["jobs", _, key] => jobs.last_mut()?.skipped |= is_optional(key, text),
+        _ => {}
+    }
+    Some(())
 }

@@ -676,7 +676,8 @@ pub fn classify_stages(path: &str, stages: &Stages, src: &StageSource<'_>) -> Fi
     if stages[1].is_none() || stages[2].is_none() {
         return FileWhy::new(path, Reason::DeleteVsChange, None);
     }
-    let format = structured::format_for(Path::new(path));
+    // A format whose module is still empty is as good as none.
+    let format = structured::format_for(Path::new(path)).filter(|f| !f.line_only());
     let lang = Language::from_path(Path::new(path));
     if !src.routed || (lang.is_none() && format.is_none()) {
         return FileWhy::new(path, Reason::UnsupportedFile, Some(&file_kind(path)));
@@ -885,6 +886,9 @@ pub fn format_name(format: Format, path: &str) -> &'static str {
         Format::GhaPins => "gha_pins",
         Format::YamlConfig => "yaml_config",
         Format::PreCommit => "pre_commit_config",
+        Format::HeadedList => "headed_list",
+        Format::PrismaFields => "prisma_fields",
+        Format::YamlSideBySide => "yaml_side_by_side",
     }
 }
 
@@ -1726,6 +1730,9 @@ mod tests {
             ("pom.xml", "pom_xml"),
             (".gitignore", "ignore"),
             ("requirements.txt", "requirements"),
+            ("notes.txt", "headed_list"),
+            ("db/schema.prisma", "prisma_fields"),
+            ("conf/app.yml", "yaml_side_by_side"),
         ];
         for (path, want) in cases {
             let format = structured::format_for(Path::new(path)).unwrap();
