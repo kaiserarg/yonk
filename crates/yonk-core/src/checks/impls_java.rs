@@ -27,11 +27,33 @@
 //! show. Paths can't tell which modules depend on each other, so a class that
 //! implements an interface of another module is deliberately not reported.
 //!
+//! # A type that became `sealed`
+//!
+//! Also here, as [`FindingKind::BrokenReference`]: one side makes a class or
+//! interface `sealed` with a `permits` list, the other adds a class, record,
+//! enum or interface that extends or implements it. A subtype the list does not
+//! name does not compile, wherever it is.
+//!
+//! The supertype is found by the rules above, and it must be the only type of
+//! its name, in one file, in every version. Only a direct subtype that is new on
+//! the other side counts, and nothing is reported when the side that sealed the
+//! type left a subtype out of the list itself, or when a file that can't be
+//! read may declare the type. The list is compared by simple name, so a
+//! permitted type of the same name elsewhere hides a finding.
+//!
+//! Still missed: anonymous classes and lambdas; a type `sealed` without
+//! `permits`, which allows the subtypes in its own file; a type that was
+//! `sealed` before and whose `permits` changed; a supertype written with its
+//! package or outer type (`implements p.K`) or imported by `import p.*`; a
+//! subtype in another file when either has no `package`; and a name declared
+//! twice.
+//!
 //! # Cost
 //!
-//! Nothing unless a side changed a Java file with the word `interface`. Then
-//! one walk of each Java file in base, ours and theirs, and in the merged text
-//! only when an interface gained a method.
+//! Nothing unless a side changed a Java file with the word `interface`, or
+//! wrote one with the word `permits`. Then one walk of each Java file in base,
+//! ours and theirs, and in the merged text only when an interface gained a
+//! method or a type became `sealed`.
 
 use super::{walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -88,7 +110,15 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
         let [base, ours, theirs, _] = f.src;
         base.contains("interface") && (ours != base || theirs != base)
     };
-    if !files.iter().any(changed) {
+    let permits = |f: &&FileAnalysis| {
+        let [base, ours, theirs, _] = f.src;
+        [ours, theirs]
+            .iter()
+            .any(|side| *side != base && side.contains("permits"))
+    };
+    let grows = files.iter().any(changed);
+    let seals = files.iter().any(permits);
+    if !grows && !seals {
         return;
     }
     let (Some(base), Some(ours), Some(theirs)) = (
@@ -98,13 +128,49 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     ) else {
         return;
     };
-    let grown = grown(&base, &ours, &theirs);
-    if grown.is_empty() {
+    let grown = if grows {
+        grown(&base, &ours, &theirs)
+    } else {
+        HashMap::new()
+    };
+    let sealed = if seals {
+        sealed(&base, &ours, &theirs)
+    } else {
+        Vec::new()
+    };
+    if grown.is_empty() && sealed.is_empty() {
         return;
     }
     let Some(merged) = Version::new(&files, MERGED) else {
         return;
     };
+    for (name, side) in sealed {
+        let (sealer, other) = match side {
+            MergeSide::Ours => (&ours, &theirs),
+            MergeSide::Theirs => (&theirs, &ours),
+        };
+        not_permitted(
+            name,
+            side,
+            [&base, sealer, other, &merged],
+            opaque,
+            |file, message| {
+                out.push(Finding {
+                    path: files
+                        .get(file)
+                        .and_then(|f| f.path)
+                        .map(|path| path.to_string()),
+                    kind: FindingKind::BrokenReference,
+                    symbol: name.to_string(),
+                    side: Some(side),
+                    message,
+                });
+            },
+        );
+    }
+    if grown.is_empty() {
+        return;
+    }
 
     let mut missing: Vec<(usize, Member)> = Vec::new();
     for t in 0..merged.types.len() {
@@ -219,6 +285,104 @@ fn grown<'a>(
     out
 }
 
+/// The classes and interfaces exactly one side made `sealed` with a `permits`
+/// list, and that side. Each is the only type of its name, in one file, in every
+/// version.
+fn sealed<'a>(
+    base: &Version<'a>,
+    ours: &Version<'a>,
+    theirs: &Version<'a>,
+) -> Vec<(&'a str, MergeSide)> {
+    let mut out = Vec::new();
+    for name in base.by_name.keys() {
+        let (Some(b), Some(o), Some(t)) = (
+            base.only_type(name),
+            ours.only_type(name),
+            theirs.only_type(name),
+        ) else {
+            continue;
+        };
+        if !matches!(b.kind, Kind::Class | Kind::Interface)
+            || b.is_sealed
+            || [o, t].iter().any(|n| (n.file, n.kind) != (b.file, b.kind))
+        {
+            continue;
+        }
+        if o.permits.is_some() && !t.is_sealed {
+            out.push((*name, MergeSide::Ours));
+        } else if t.permits.is_some() && !o.is_sealed {
+            out.push((*name, MergeSide::Theirs));
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+/// Report, by file and message, each subtype of `name` that is new on the other
+/// side and that the `permits` list `side` wrote does not name.
+fn not_permitted(
+    name: &str,
+    side: MergeSide,
+    [base, sealer, other, merged]: [&Version; 4],
+    opaque: &[&str],
+    mut report: impl FnMut(usize, String),
+) {
+    let (Some(old), Some(new)) = (sealer.only_type(name), merged.only_type(name)) else {
+        return;
+    };
+    let (Some(own), Some(list)) = (&old.permits, &new.permits) else {
+        return;
+    };
+    if (old.file, old.kind) != (new.file, new.kind) {
+        return;
+    }
+    let elsewhere = ["interface", "class", "record", "enum"].map(|kind| format!("{kind} {name}"));
+    if opaque
+        .iter()
+        .any(|o| elsewhere.iter().any(|text| o.contains(text)))
+    {
+        return;
+    }
+    let before = sealer.subtypes(name);
+    // Broken before the merge.
+    if before.iter().any(|(ty, _)| !own.contains(&ty.name)) {
+        return;
+    }
+    let was = base.subtypes(name);
+    let added = other.subtypes(name);
+    let permitted: Vec<String> = list.iter().map(|p| format!("`{p}`")).collect();
+    for (ty, line) in merged.subtypes(name) {
+        let among = |uses: &[(&Type, usize)]| {
+            uses.iter()
+                .any(|(u, _)| (u.file, u.name) == (ty.file, ty.name))
+        };
+        if list.contains(&ty.name) || !among(&added) || among(&was) || among(&before) {
+            continue;
+        }
+        let kind = match ty.kind {
+            Kind::Record => "record",
+            Kind::Enum => "enum",
+            Kind::Interface => "interface",
+            _ => "class",
+        };
+        let verb = if new.kind == Kind::Class || ty.kind == Kind::Interface {
+            "extends"
+        } else {
+            "implements"
+        };
+        report(
+            ty.file,
+            format!(
+                "`{name}` became `sealed` in {} and permits only {}, but {kind} `{}` from {} {verb} it (line {line})",
+                side.name(),
+                permitted.join(", "),
+                ty.name,
+                side.other().name(),
+            ),
+        );
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Class,
@@ -231,6 +395,14 @@ enum Kind {
     Anonymous,
     /// The body of an enum constant.
     Constant,
+}
+
+/// A supertype as a declaration names it.
+struct Super<'a> {
+    /// `None` for a form not read.
+    name: Option<&'a str>,
+    /// The line it is on, from 1.
+    line: usize,
 }
 
 /// A type one version of a file declares.
@@ -246,8 +418,12 @@ struct Type<'a> {
     scope: Range<usize>,
     /// The type whose body it is in.
     outer: Option<usize>,
-    /// Superclass and interfaces; `None` for a form not read.
-    supers: Vec<Option<&'a str>>,
+    /// Superclass and interfaces.
+    supers: Vec<Super<'a>>,
+    is_sealed: bool,
+    /// The simple names a `sealed` type permits; `None` without a list, or with
+    /// a form not read.
+    permits: Option<Vec<&'a str>>,
     /// Whether each method is one an interface asks its classes to write.
     methods: HashMap<Method<'a>, bool>,
     is_abstract: bool,
@@ -337,11 +513,66 @@ impl<'a> Version<'a> {
         }
     }
 
+    /// [`only`](Self::only), as a type.
+    fn only_type(&self, name: &str) -> Option<&Type<'a>> {
+        self.types.get(self.only(name)?)
+    }
+
     /// The only type called `name`, if it is an interface.
     fn interface(&self, name: &str) -> Option<&Type<'a>> {
-        self.types
-            .get(self.only(name)?)
-            .filter(|ty| ty.kind == Kind::Interface)
+        self.only_type(name).filter(|ty| ty.kind == Kind::Interface)
+    }
+
+    /// The named types that surely name the only type called `name` as a
+    /// supertype, and the line where they do.
+    fn subtypes(&self, name: &str) -> Vec<(&Type<'a>, usize)> {
+        let Some(target) = self.only(name) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for ty in &self.types {
+            if !matches!(
+                ty.kind,
+                Kind::Class | Kind::Record | Kind::Enum | Kind::Interface
+            ) {
+                continue;
+            }
+            let Some(sup) = ty.supers.iter().find(|s| s.name == Some(name)) else {
+                continue;
+            };
+            if self.resolve(ty.file, name, ty.at) == Some(target) && self.outers_known(ty) {
+                out.push((ty, sup.line));
+            }
+        }
+        out
+    }
+
+    /// Whether the merge shows every type the types around `ty` inherit from.
+    /// One it doesn't show may have a member type that hides the one
+    /// [`resolve`](Self::resolve) finds.
+    fn outers_known(&self, ty: &Type) -> bool {
+        let mut todo: Vec<usize> = ty.outer.into_iter().collect();
+        let mut seen: HashSet<usize> = todo.iter().copied().collect();
+        while let Some(t) = todo.pop() {
+            let Some(up) = self.types.get(t) else {
+                return false;
+            };
+            let mut next: Vec<usize> = up.outer.into_iter().collect();
+            for sup in &up.supers {
+                let Some(name) = sup.name else {
+                    return false;
+                };
+                if self.is_marker(up.file, name) {
+                    continue;
+                }
+                let Some(t) = self.resolve(up.file, name, up.at) else {
+                    return false;
+                };
+                next.push(t);
+            }
+            todo.extend(next.into_iter().filter(|t| seen.insert(*t)));
+        }
+        true
     }
 
     /// The type of the merge that `name` means at `at` in `file`, if that is
@@ -430,8 +661,8 @@ impl<'a> Version<'a> {
                 }
             }
             let mut next: Vec<(usize, bool)> = up.outer.map(|o| (o, false)).into_iter().collect();
-            for name in &up.supers {
-                let name = (*name)?;
+            for sup in &up.supers {
+                let name = sup.name?;
                 if self.is_marker(up.file, name) {
                     continue;
                 }
@@ -564,6 +795,8 @@ fn declared<'a>(node: Node, src: &'a str, outer: Option<usize>) -> Option<Type<'
         scope: 0..0,
         outer,
         supers: Vec::new(),
+        is_sealed: false,
+        permits: None,
         methods: HashMap::new(),
         is_abstract: false,
         unclear: kind == Kind::Annotation,
@@ -571,9 +804,12 @@ fn declared<'a>(node: Node, src: &'a str, outer: Option<usize>) -> Option<Type<'
     match kind {
         Kind::Constant => return Some(ty),
         Kind::Anonymous => {
-            ty.supers = vec![parent
-                .child_by_field_name("type")
-                .and_then(|n| type_name(n, src))];
+            ty.supers = vec![Super {
+                name: parent
+                    .child_by_field_name("type")
+                    .and_then(|n| type_name(n, src)),
+                line: node.start_position().row + 1,
+            }];
             // `outer.new I() {}` names a member of the type of `outer`.
             ty.unclear = parent.child(0).map_or(true, |c| c.kind() != "new");
             return Some(ty);
@@ -592,13 +828,20 @@ fn declared<'a>(node: Node, src: &'a str, outer: Option<usize>) -> Option<Type<'
         _ => node.start_byte()..parent.end_byte(),
     };
     ty.is_abstract = has_modifier(node, |m| m == "abstract");
+    ty.is_sealed = has_modifier(node, |m| m == "sealed");
     ty.unclear |= kind != Kind::Interface && has_modifier(node, is_annotation);
     for child in children(node) {
         match child.kind() {
             // A class is never one of `MARKERS`, so such a name is unclear.
-            "superclass" => ty.supers.extend(types(child, src).into_iter().map(|name| {
-                name.filter(|name| !MARKERS.iter().any(|(_, n, p)| n == name || p == name))
+            "superclass" => ty.supers.extend(types(child, src).into_iter().map(|s| {
+                Super {
+                    name: s
+                        .name
+                        .filter(|name| !MARKERS.iter().any(|(_, n, p)| n == name || p == name)),
+                    ..s
+                }
             })),
+            "permits" if ty.is_sealed => ty.permits = permitted(child, src),
             "super_interfaces" | "extends_interfaces" => {
                 for list in children(child) {
                     if list.kind() == "type_list" {
@@ -628,11 +871,34 @@ fn declared<'a>(node: Node, src: &'a str, outer: Option<usize>) -> Option<Type<'
 }
 
 /// The types a `type_list` or `superclass` names.
-fn types<'a>(list: Node, src: &'a str) -> Vec<Option<&'a str>> {
+fn types<'a>(list: Node, src: &'a str) -> Vec<Super<'a>> {
     children(list)
         .into_iter()
         .filter(|n| n.is_named())
-        .map(|n| type_name(n, src))
+        .map(|n| Super {
+            name: type_name(n, src),
+            line: n.start_position().row + 1,
+        })
+        .collect()
+}
+
+/// The simple names in a `permits` clause; `None` if one can't be read.
+fn permitted<'a>(clause: Node, src: &'a str) -> Option<Vec<&'a str>> {
+    let list = children(clause)
+        .into_iter()
+        .find(|c| c.kind() == "type_list")?;
+    children(list)
+        .into_iter()
+        .filter(|n| n.is_named())
+        .map(|n| match n.kind() {
+            "type_identifier" => text(n, src),
+            // `p.A`
+            "scoped_type_identifier" => children(n)
+                .pop()
+                .filter(|last| last.kind() == "type_identifier")
+                .and_then(|last| text(last, src)),
+            _ => None,
+        })
         .collect()
 }
 
