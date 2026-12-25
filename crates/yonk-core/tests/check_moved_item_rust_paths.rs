@@ -257,7 +257,6 @@ fn a_name_the_home_still_has_is_fine() {
 fn a_path_in_a_macro_or_an_attribute_is_left_out() {
     let body = |line: &str| used(&format!("pub fn z() {{\n    {line}\n}}\n"));
     no_finding(vec![
-        ("vec!", body("let _p = vec![crate::a::P::new()];")),
         ("argument", body("m!(crate::a::P);")),
         ("name of a macro", body("crate::a::P!();")),
         ("macro item", used("m! {\n    fn z(_: crate::a::P) {}\n}\n")),

@@ -15,7 +15,9 @@
 //! has more paths through the crate (`anyhow::Result`, `use anyhow::..`) on
 //! the adding side than in base, and still has one in the merge. Paths in a
 //! `#[derive(thiserror::Error)]` are counted the same way, on their own, except
-//! behind any `cfg` or in a `cfg_attr`. The finding is a
+//! behind any `cfg` or in a `cfg_attr`. So are paths in the arguments of a
+//! standard macro that takes plain values (`println!("{}", anyhow::f())`), also
+//! nested in groups and other such macros. The finding is a
 //! [`FindingKind::BrokenReference`] to the crate, blaming the side that removed
 //! it. Names are compared with `-` as `_`.
 //!
@@ -26,11 +28,16 @@
 //! similar name (`md-5` for `md5`), or a manifest or a Rust file that names the
 //! crate cannot be read. Nor when the removing side still uses the crate: that
 //! was broken before the merge. In edition 2015, or an unknown one, only derives
-//! are checked: a `use` path starts at the crate root there.
+//! are checked: a `use` path starts at the crate root there. A path in a macro's
+//! arguments does not count when the file imports a macro of a standard name from
+//! elsewhere (`use defmt::println`), or a file of the package defines one.
 //!
-//! Limits: a use inside a macro's arguments (`println!("{}", anyhow::f())`) is
-//! not found, as its tokens are not parsed. A `cfg` on the `mod b;` line in
-//! another file is not seen.
+//! Limits: in a macro's arguments, not found are uses in any other macro, also
+//! one inside a standard one (`assert!(matches!(x, anyhow::K))`), in arguments
+//! with the keyword of an item (`use`, `fn`, `struct`, ..), which may bind the
+//! name, and after `as`. Not seen are a `println!` of the crate's own that an
+//! unchanged file other than the crate root defines, or that a `#[macro_use]
+//! extern crate` brings in, and a `cfg` on the `mod b;` line in another file.
 //! Only files where Cargo looks by default are checked: `src/`, and the
 //! targets in `tests/`, `examples/` and `benches/`.
 //!
@@ -503,6 +510,47 @@ fn is_source(rel: &str) -> bool {
 
 // ---------------------------------------------------------------- Uses
 
+/// The standard macros whose arguments are plain values.
+const VALUE_MACROS: &[&str] = &[
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "dbg",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "eprint",
+    "eprintln",
+    "format",
+    "format_args",
+    "panic",
+    "print",
+    "println",
+    "todo",
+    "unimplemented",
+    "unreachable",
+    "vec",
+    "write",
+    "writeln",
+];
+
+/// Tokens in a macro's arguments that may start an item, which may bind the
+/// crate's name there.
+const ITEM_TOKENS: &[&str] = &[
+    "use",
+    "mod",
+    "extern",
+    "struct",
+    "enum",
+    "union",
+    "type",
+    "trait",
+    "fn",
+    "impl",
+    "macro_rules",
+    "macro",
+];
+
 /// What one version of a Rust file says about one crate name.
 #[derive(Debug, Default)]
 struct Scan {
@@ -514,6 +562,13 @@ struct Scan {
     derives: usize,
     /// The first of them.
     first_derive: String,
+    /// How many paths in the arguments of one of [`VALUE_MACROS`] start at the
+    /// crate, not in `uses`.
+    args: usize,
+    /// The first of them.
+    first_arg: String,
+    /// A `use` binds the name of one of [`VALUE_MACROS`] to another macro.
+    macro_import: bool,
     /// A macro's arguments have a path that may start at the crate.
     in_macro: bool,
     /// Something else is bound to the name.
@@ -534,17 +589,34 @@ fn scan(f: &FileAnalysis, v: usize, name: &str) -> Option<Scan> {
         return None;
     }
     let tree = f.tree(v)?;
+    // The last macro's arguments looked at, and whether they have an item: they
+    // are searched once, however many paths they have.
+    let mut items: Option<(usize, bool)> = None;
     super::walk(&tree, |node| match node.kind() {
         "identifier" if text(node, src).is_some_and(|t| plain(t) == name) => {
             if node.parent().is_some_and(|p| p.kind() == "token_tree") {
                 let near = |n: Option<Node>| n.and_then(|n| text(n, src)).unwrap_or_default();
-                out.in_macro |= near(node.next_sibling()) == "::";
-                out.bound |= matches!(near(node.prev_sibling()), "mod" | "crate" | "as");
+                out.in_macro |= near(beside(node, Node::next_sibling)) == "::";
+                let before = near(beside(node, Node::prev_sibling));
+                out.bound |= matches!(before, "mod" | "crate" | "as");
                 if let Some(path) = derive_path(node, src) {
                     out.derives += 1;
                     if out.derives == 1 {
                         let whole = !path.contains(char::is_whitespace);
                         out.first_derive = if whole { path } else { name }.to_string();
+                    }
+                } else if let Some((path, args)) = arg_path(node, src) {
+                    let has_item = match items {
+                        Some((id, known)) if id == args.id() => known,
+                        _ => has_item_token(args, src),
+                    };
+                    items = Some((args.id(), has_item));
+                    if !has_item {
+                        out.args += 1;
+                        if out.args == 1 {
+                            let whole = !path.contains(|c: char| c.is_whitespace() || c == '/');
+                            out.first_arg = if whole { path } else { name }.to_string();
+                        }
                     }
                 }
             } else if let Some(root) = path_root(node) {
@@ -563,6 +635,9 @@ fn scan(f: &FileAnalysis, v: usize, name: &str) -> Option<Scan> {
         "use_declaration" => scan_use(node, src, name, &mut out),
         _ => {}
     });
+    if out.macro_import {
+        out.args = 0;
+    }
     Some(out)
 }
 
@@ -663,6 +738,119 @@ fn derive_path<'a>(node: Node, src: &'a str) -> Option<&'a str> {
     src.get(start.start_byte()..end.end_byte())
 }
 
+/// The next token on one side of `n`, comments skipped.
+fn beside<'t>(n: Node<'t>, step: fn(&Node<'t>) -> Option<Node<'t>>) -> Option<Node<'t>> {
+    let mut next = step(&n);
+    while let Some(t) = next.filter(Node::is_extra) {
+        next = step(&t);
+    }
+    next
+}
+
+/// The path that starts at the identifier `node`, a crate's name, in the
+/// arguments of one of [`VALUE_MACROS`], and the whole of these arguments;
+/// `None` if it is anything else.
+fn arg_path<'a, 't>(node: Node<'t>, src: &'a str) -> Option<(&'a str, Node<'t>)> {
+    let is = |n: Option<Node>, any: &[&str]| {
+        n.and_then(|n| text(n, src))
+            .is_some_and(|t| any.contains(&t))
+    };
+    // The name after `n` and a `::`.
+    let segment = |n: Node<'t>| {
+        let colons = beside(n, Node::next_sibling).filter(|c| is(Some(*c), &["::"]))?;
+        beside(colons, Node::next_sibling).filter(|n| n.kind() == "identifier")
+    };
+    let mut end = segment(node)?;
+    let mut start = node;
+    let before = beside(node, Node::prev_sibling);
+    if is(before, &["::"]) {
+        // `::anyhow`, not `foo::anyhow` or `<T>::anyhow`.
+        start = before?;
+        if !is(beside(start, Node::prev_sibling), &["(", "[", ",", "&"]) {
+            return None;
+        }
+    } else if is(before, &[".", "mod", "crate", "as"]) {
+        return None;
+    }
+    let args = value_args(node, src)?;
+    while let Some(next) = segment(end) {
+        end = next;
+    }
+    Some((src.get(start.start_byte()..end.end_byte())?, args))
+}
+
+/// The arguments of the macro around the token `node`, when it is one of
+/// [`VALUE_MACROS`] and no group in between is an attribute or the arguments
+/// of another macro.
+fn value_args<'t>(node: Node<'t>, src: &str) -> Option<Node<'t>> {
+    let mut group = node.parent()?;
+    loop {
+        let parent = group.parent()?;
+        if parent.kind() == "macro_invocation" {
+            let mut path = segments(text(parent.child_by_field_name("macro")?, src)?);
+            path.retain(|s| !s.is_empty());
+            let known = match path.as_slice() {
+                [m] | ["std" | "core" | "alloc", m] => VALUE_MACROS.contains(m),
+                _ => false,
+            };
+            return known.then_some(group);
+        }
+        if parent.kind() != "token_tree" || !is_value_group(group, src) {
+            return None;
+        }
+        group = parent;
+    }
+}
+
+/// Whether the token group, inside a macro's arguments, is neither an attribute
+/// nor the arguments of a macro other than [`VALUE_MACROS`].
+fn is_value_group(group: Node, src: &str) -> bool {
+    let before = |n: Node<'_>| beside(n, Node::prev_sibling).and_then(|t| text(t, src));
+    let Some(token) = beside(group, Node::prev_sibling) else {
+        return true;
+    };
+    match text(token, src) {
+        Some("#") => false,
+        Some("!") => match beside(token, Node::prev_sibling) {
+            Some(m) if m.kind() == "identifier" => {
+                text(m, src).is_some_and(|m| VALUE_MACROS.contains(&m)) && before(m) != Some("::")
+            }
+            // `!(a && b)`, or an inner attribute's `#!`.
+            m => m.and_then(|m| text(m, src)) != Some("#"),
+        },
+        _ => true,
+    }
+}
+
+/// Whether one of [`ITEM_TOKENS`] is anywhere in the token group `args`.
+fn has_item_token(args: Node, src: &str) -> bool {
+    let mut todo = vec![args];
+    while let Some(group) = todo.pop() {
+        for n in children(group) {
+            if n.kind() == "token_tree" {
+                todo.push(n);
+            } else if text(n, src).is_some_and(|t| ITEM_TOKENS.contains(&t)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether the text has a `macro_rules!` with the name of one of
+/// [`VALUE_MACROS`].
+fn defines_value_macro(src: &str) -> bool {
+    src.split("macro_rules").skip(1).any(|rest| {
+        let Some(rest) = rest.trim_start().strip_prefix('!') else {
+            return false;
+        };
+        let word = plain(rest.trim_start())
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .next();
+        word.is_some_and(|w| VALUE_MACROS.contains(&w))
+    })
+}
+
 /// The path of an `attribute`: `derive` in `#[derive(..)]`.
 fn attribute_path<'a>(attribute: Node, src: &'a str) -> Option<&'a str> {
     text(attribute.named_child(0)?, src)
@@ -686,7 +874,8 @@ fn cfg_near<'t>(node: Node<'t>, step: fn(&Node<'t>) -> Option<Node<'t>>, src: &s
 }
 
 /// Notes in `out` whether the `use` binds `name` to something other than the
-/// crate or its macro (`use anyhow::anyhow`), or may do so with a glob.
+/// crate or its macro (`use anyhow::anyhow`), or may do so with a glob; and
+/// whether it binds the name of one of [`VALUE_MACROS`].
 fn scan_use(decl: Node, src: &str, name: &str, out: &mut Scan) {
     let mut todo: Vec<(Node, Vec<&str>)> = decl
         .child_by_field_name("argument")
@@ -719,16 +908,29 @@ fn scan_use(decl: Node, src: &str, name: &str, out: &mut Scan) {
                 };
                 out.glob |= !known;
             }
-            "use_as_clause" => out.bound |= name_in(node, "alias", src) == Some(name),
+            "use_as_clause" => {
+                let alias = name_in(node, "alias", src);
+                out.bound |= alias == Some(name);
+                let path = joined(node.child_by_field_name("path"));
+                out.macro_import |= other_macro(alias, path.first());
+            }
             _ => {
                 let mut path = joined(Some(node));
                 if path.last() == Some(&"self") {
                     path.pop(); // `use a::{self}` binds `a`.
                 }
                 out.bound |= path.last() == Some(&name) && path.first() != Some(&name);
+                out.macro_import |= other_macro(path.last().copied(), path.first());
             }
         }
     }
+}
+
+/// Whether a `use` that binds `bound`, by a path from `root`, gives the name of
+/// one of [`VALUE_MACROS`] to something not from the standard library.
+fn other_macro(bound: Option<&str>, root: Option<&&str>) -> bool {
+    bound.is_some_and(|b| VALUE_MACROS.contains(&b))
+        && !matches!(root, Some(&("std" | "core" | "alloc")))
 }
 
 fn in_inline_mod(node: Node) -> bool {
@@ -781,6 +983,8 @@ struct Candidate<'a> {
     path: &'a str,
     /// The use is a `workspace = true` in a `Cargo.toml`, not Rust code.
     inherited: bool,
+    /// The use is in the arguments of one of [`VALUE_MACROS`].
+    in_args: bool,
     finding: Finding,
 }
 
@@ -808,7 +1012,9 @@ impl Candidate<'_> {
             // A plain package on the way up to the root is normal.
             Manifest::parse(text).map_or(true, |m| m.workspace || m.elsewhere)
         } else {
-            manifest_dir(path).is_some() || text.contains(&self.name)
+            manifest_dir(path).is_some()
+                || text.contains(&self.name)
+                || (self.in_args && defines_value_macro(text))
         }
     }
 }
@@ -923,6 +1129,7 @@ fn inherited<'a>(manifests: &[Parsed<'_, 'a>], out: &mut Vec<Candidate<'a>>) {
                 name: crate_name(key),
                 path,
                 inherited: true,
+                in_args: false,
                 finding: Finding {
                     path: Some(path.to_string()),
                     kind: FindingKind::BrokenReference,
@@ -998,21 +1205,23 @@ fn new_uses<'a>(
     out: &mut Vec<Candidate<'a>>,
 ) {
     let (y, x) = (side.version(), side.other().version());
-    let new: Vec<(&str, String)> = members
+    // The file, the use, and whether that is in a macro's arguments.
+    let mut new: Vec<(&str, String, bool)> = members
         .iter()
         .filter(|m| is_source(m.rel) && [y, MERGED].iter().all(|&v| m.src[v].contains(name)))
         .filter(|m| !old || m.src[y].contains("derive"))
         .filter_map(|m| {
             let in_y = m.scan(y, name)?;
-            if in_y.derives == 0 && (old || in_y.uses == 0) {
+            if in_y.derives == 0 && (old || in_y.uses + in_y.args == 0) {
                 return None;
             }
             let base = m.scan(BASE, name)?;
             let path_new = !old && in_y.uses > base.uses;
+            let arg_new = !old && in_y.args > base.args;
             // `::anyhow` starts at the crate root in edition 2015.
             let rooted = old && in_y.first_derive.starts_with("::");
             let derive_new = in_y.derives > base.derives && !rooted;
-            if !path_new && !derive_new {
+            if !path_new && !arg_new && !derive_new {
                 return None;
             }
             let merged = m.scan(MERGED, name)?;
@@ -1020,12 +1229,18 @@ fn new_uses<'a>(
                 return None;
             }
             if path_new && merged.uses > 0 {
-                Some((m.path, in_y.first))
+                Some((m.path, in_y.first, false))
+            } else if arg_new && merged.args > 0 {
+                Some((m.path, in_y.first_arg, true))
             } else {
-                (derive_new && merged.derives > 0).then_some((m.path, in_y.first_derive))
+                (derive_new && merged.derives > 0).then_some((m.path, in_y.first_derive, false))
             }
         })
         .collect();
+    let own_macro = |m: &Member| defines_value_macro(m.src[MERGED]);
+    if new.iter().any(|(.., in_args)| *in_args) && members.iter().any(own_macro) {
+        new.retain(|(.., in_args)| !in_args);
+    }
     let own_module = |m: &Member| {
         let module = m.rel.strip_suffix(".rs").unwrap_or(m.rel);
         let module = module.strip_suffix("/mod").unwrap_or(module);
@@ -1040,11 +1255,12 @@ fn new_uses<'a>(
         return;
     }
     let (remover, adder) = (side.other().name(), side.name());
-    out.extend(new.into_iter().map(|(path, used)| Candidate {
+    out.extend(new.into_iter().map(|(path, used, in_args)| Candidate {
         dir,
         name: name.to_string(),
         path,
         inherited: false,
+        in_args,
         finding: Finding {
             path: Some(path.to_string()),
             kind: FindingKind::BrokenReference,
