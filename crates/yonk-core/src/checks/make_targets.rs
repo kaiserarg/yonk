@@ -29,8 +29,12 @@
 //!   `.env` reads as a suffix rule, which may make any name.
 //! - Uses in another file than the lost rule, and a `Makefile` beside a
 //!   `GNUmakefile` or `makefile`, which make reads instead.
-//! - A `*.mk` file, unless a `Makefile` of the repository includes it, and
-//!   nothing else, and can't make the name either.
+//! - A file that another Makefile includes, unless that one includes nothing
+//!   else, and can't make the name and doesn't mention it either. A `*.mk` file
+//!   that no Makefile includes is skipped; a `Makefile` is not.
+//! - Any file, if it can't be told who includes it: a Makefile anywhere in the
+//!   repository, or a file it includes, has a variable or a glob in an
+//!   `include`, or includes a file that can't be read (a generated one, say).
 //!
 //! Known limit: a directory with only subdirectories looks absent, because
 //! [`RepoFiles::files_in`] lists files.
@@ -102,17 +106,22 @@ impl Makefile {
 
     /// Whether make may accept or build `name` because of this file.
     fn may_make(&self, name: &str) -> bool {
-        let last = split_path(name).1;
         let sources = sources(name);
-        self.rules.iter().any(|r| {
-            let special = r.targets.iter().any(|t| t.starts_with('.'));
-            let mut words = r.targets.iter().chain(&r.needs);
-            (special && has(&r.needs, name))
-                || r.targets
-                    .iter()
-                    .any(|t| t == name || matches_pattern(t, name, last) || matches_suffix(t, name))
-                || words.any(|w| w != name && sources.iter().any(|s| w.starts_with(s.as_str())))
-        })
+        self.may_build(name)
+            || copied_from(name).is_some_and(|n| self.may_build(n))
+            || self.rules.iter().any(|r| {
+                let special = r.targets.iter().any(|t| t.starts_with('.'));
+                let mut words = r.targets.iter().chain(&r.needs);
+                (special && has(&r.needs, name))
+                    || words.any(|w| w != name && sources.iter().any(|s| w.starts_with(s.as_str())))
+            })
+    }
+
+    /// Whether a rule of this file is, or may be, for `name`.
+    fn may_build(&self, name: &str) -> bool {
+        let last = split_path(name).1;
+        let mut targets = self.rules.iter().flat_map(|r| &r.targets);
+        targets.any(|t| t == name || matches_pattern(t, name, last) || matches_suffix(t, name))
     }
 }
 
@@ -131,18 +140,24 @@ pub(super) fn run(files: &[FileVersions], repo: Option<&dyn RepoFiles>, out: &mu
         }
         let dir = split_path(f.path).0;
         found.retain(|x| !may_exist(dir, &x.symbol, files, repo));
-        if !found.is_empty() && !MAIN.contains(&split_path(f.path).1) {
-            let includers = includers(f.path, files, repo).unwrap_or_default();
-            found.retain(|x| {
-                let name = x.symbol.as_str();
-                !includers.is_empty()
-                    && includers.iter().all(|(at, makefile)| {
-                        !makefile.mentions(name)
-                            && !makefile.may_make(name)
-                            && (*at == dir || !may_exist(at, name, files, repo))
-                    })
-            });
+        if found.is_empty() {
+            continue;
         }
+        let Some(includers) = includers(f.path, files, repo) else {
+            continue;
+        };
+        // Nobody runs a `*.mk` file that nothing includes.
+        if includers.is_empty() && !MAIN.contains(&split_path(f.path).1) {
+            continue;
+        }
+        found.retain(|x| {
+            let name = x.symbol.as_str();
+            includers.iter().all(|(at, makefile)| {
+                !makefile.mentions(name)
+                    && !makefile.may_make(name)
+                    && (*at == dir || !may_exist(at, name, files, repo))
+            })
+        });
         out.append(&mut found);
     }
 }
@@ -310,6 +325,12 @@ fn sources(name: &str) -> Vec<String> {
     found
 }
 
+/// The file that the built-in rule `%.out: %` copies to `name`.
+fn copied_from(name: &str) -> Option<&str> {
+    let from = name.strip_suffix(".out")?;
+    (!from.is_empty() && !from.ends_with('/')).then_some(from)
+}
+
 /// Whether the pattern rule `target` matches `name`, or its last part.
 fn matches_pattern(target: &str, name: &str, last: &str) -> bool {
     let Some((start, end)) = target.split_once('%') else {
@@ -372,9 +393,10 @@ fn may_exist(dir: &str, name: &str, files: &[FileVersions], repo: &dyn RepoFiles
         || repo
             .files_named(&[last.to_string()])
             .map_or(true, |named| named.contains(&path))
+        || copied_from(name).is_some_and(|n| may_exist(dir, n, files, repo))
 }
 
-/// The Makefiles that include the `*.mk` file `path`, each with its directory,
+/// The Makefiles that include the file `path`, each with its directory,
 /// where make runs. `None` if they can't all be told or read.
 fn includers(
     path: &str,
@@ -408,17 +430,24 @@ fn includers(
     }
 
     let mut found = Vec::new();
+    // The other files that a Makefile includes, with the directory it runs in.
+    let mut nested: Vec<(&str, String)> = Vec::new();
     for (p, text) in &all {
         if text.len() > MAX_FILE_BYTES {
             return None;
         }
         let words = included(text)?;
+        let (at, name) = split_path(p);
         if !words.iter().any(|w| split_path(w).1 == own) {
+            if MAIN.contains(&name) {
+                for word in &words {
+                    nested.push((at, resolve(at, word)?));
+                }
+            }
             continue;
         }
         // One that is included itself, or includes more, may get the name from
         // there.
-        let (at, name) = split_path(p);
         let [word] = words.as_slice() else {
             return None;
         };
@@ -426,6 +455,28 @@ fn includers(
             return None;
         }
         found.push((at.to_string(), scan(text)?));
+    }
+
+    // One of those may include `path` too. Then nothing is said, as what the
+    // Makefile and the files between them define is not put together.
+    let mut seen = HashSet::new();
+    while let Some((at, p)) = nested.pop() {
+        if !seen.insert((at, p.clone())) {
+            continue;
+        }
+        let text = match files.iter().find(|f| f.path == p) {
+            Some(f) => Cow::Borrowed(f.merged),
+            None => Cow::Owned(repo.read(std::slice::from_ref(&p)).pop()??),
+        };
+        if text.len() > MAX_FILE_BYTES {
+            return None;
+        }
+        for word in included(&text)? {
+            if split_path(&word).1 == own {
+                return None;
+            }
+            nested.push((at, resolve(at, &word)?));
+        }
     }
     Some(found)
 }
@@ -437,6 +488,9 @@ fn included(text: &str) -> Option<Vec<String>> {
         return Some(found);
     }
     for (_, line) in logical_lines(text) {
+        if line.contains("include") && has_word(&line, "eval") {
+            return None;
+        }
         let (word, rest) = first_word(line.trim());
         if is_include(word) {
             let rest = rest.split('#').next().unwrap_or(rest);

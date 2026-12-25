@@ -552,8 +552,89 @@ fn an_included_file_is_read_with_its_includer() {
     let text = merged(&bead(), MergeSide::Ours);
     let [base, removing, adding] = &bead();
     let v = [base.as_str(), removing, adding, &text];
-    let v = versions("rules.mk", v, MergeSide::Ours);
-    assert_eq!(check_merge_in(&[v], &Unreadable), []);
+    for path in ["rules.mk", "sub/Makefile"] {
+        let v = versions(path, v, MergeSide::Ours);
+        assert_eq!(check_merge_in(&[v], &Unreadable), [], "{path}");
+    }
+}
+
+/// A `Makefile` may be included too, but needs no includer to be reported.
+#[test]
+fn a_makefile_that_another_one_includes_is_read_with_it() {
+    let root = |text: &'static str| vec![("Makefile", text)];
+    for (name, files, want) in [
+        ("nobody", vec![], 1),
+        ("no include", root("x:\n\t$(MAKE) -C sub\n"), 1),
+        ("cannot make it", root("include sub/Makefile\n"), 1),
+        ("defines it", root("include sub/Makefile\n\ngen:\n\techo gen\n"), 0),
+        ("pattern", root("include sub/Makefile\n\ng%:\n\techo $@\n"), 0),
+        ("needs it", root("include sub/Makefile\nx: gen\n"), 0),
+        ("variable", root("include $(DIR)/Makefile\n"), 0),
+        ("eval", root("$(eval include sub/Makefile)\n"), 0),
+        ("glob", root("-include */Makefile\n"), 0),
+        ("conditional", root("ifdef X\ninclude sub/Makefile\nendif\n"), 0),
+        ("and another", root("include sub/Makefile x.mk\n"), 0),
+        ("not there", root("include generated.mk\n"), 0),
+        ("GNUmakefile", vec![("a/GNUmakefile", "include ../sub/Makefile\ngen:\n")], 0),
+        ("beside it", vec![("sub/x.mk", "include Makefile\ngen:\n")], 0),
+        (
+            "another file",
+            vec![("Makefile", "include mk/x.mk\ngen:\n"), ("mk/x.mk", "X = 1\n")],
+            1,
+        ),
+        (
+            "through another file",
+            vec![
+                ("Makefile", "include mk/x.mk\ngen:\n"),
+                ("mk/x.mk", "include mk/y.mk\n"),
+                ("mk/y.mk", "include mk/x.mk\ninclude sub/Makefile\n"),
+            ],
+            0,
+        ),
+        (
+            "in a circle",
+            vec![("Makefile", "include mk/x.mk\n"), ("mk/x.mk", "include mk/x.mk\n")],
+            1,
+        ),
+        (
+            "variable in another file",
+            vec![("Makefile", "include mk/x.mk\n"), ("mk/x.mk", "include $(X)\n")],
+            0,
+        ),
+        (
+            "file beside the includer",
+            vec![("Makefile", "include sub/Makefile\n"), ("gen", "")],
+            0,
+        ),
+    ] {
+        for path in ["sub/Makefile", "sub/GNUmakefile"] {
+            let own = |t: &str| t.replace("sub/Makefile", path).replace("e Makefile", &format!("e {}", &path[4..]));
+            let texts: Vec<(&str, String)> = files.iter().map(|(p, t)| (*p, own(t))).collect();
+            let files: Vec<(&str, &str)> = texts.iter().map(|(p, t)| (*p, t.as_str())).collect();
+            for side in SIDES {
+                // The including file unchanged, then part of the merge.
+                let got = found(path, &bead(), &[], &Repo::with(&files), side);
+                assert_eq!(got.len(), want, "{name}, {path}: {got:?}");
+                let got = found(path, &bead(), &files, &Repo::default(), side);
+                assert_eq!(got.len(), want, "{name}, {path}, in the merge: {got:?}");
+            }
+        }
+    }
+}
+
+/// The built-in rule `%.out: %` copies `gen` to `gen.out`.
+#[test]
+fn a_file_that_make_copies_is_silent() {
+    let out = bead().map(|s| s.replace("gen:", "gen.out:").replace(": gen", ": gen.out"));
+    for (path, want) in [("gen", 0), ("gen.c", 0), ("general", 1)] {
+        for side in SIDES {
+            let got = found("Makefile", &out, &[], &Repo::with(&[(path, "")]), side);
+            assert_eq!(got.len(), want, "{path}");
+        }
+    }
+    let [base, removing, adding] = &out;
+    let top = "gen:\n\techo x > gen\n\n";
+    silent("a target gen", &[base, removing, adding].map(|s| format!("{top}{s}")));
 }
 
 #[test]
