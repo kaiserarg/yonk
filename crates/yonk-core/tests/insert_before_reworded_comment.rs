@@ -226,6 +226,12 @@ fn doubtful_cases_stay_conflicts() {
             [&insert, BELOW],
         ),
         (
+            "the new comment names a part of an added name",
+            [OLD, BELOW],
+            ["  // Append what is not denied\n", BELOW],
+            [&with("  const deniedTools = 1;\n\n"), BELOW],
+        ),
+        (
             "the new comment spells out an added name of old words",
             [OLD, BELOW],
             ["  // Append unless the start input is empty\n", BELOW],
@@ -290,6 +296,15 @@ fn a_comment_that_reads_two_ways_stays_a_conflict() {
         &split(OLD),
         &split(NEW),
         &split(&format!("{CODE}{OLD}")),
+    );
+    // The insertion goes on with the statement above.
+    let chain = |mid: &str| format!("function run(a) {{\n  const b = a\n{mid}  return b;\n}}\n");
+    conflicts(
+        "chain",
+        "a.js",
+        &chain(OLD),
+        &chain(NEW),
+        &chain(&format!("    .trim();\n{OLD}")),
     );
     // The comment ends its block, so it is about no statement below it.
     let last = |mid: &str| format!("function run(input) {{\n  start(input);\n\n{mid}}}\n");
