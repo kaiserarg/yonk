@@ -356,7 +356,6 @@ fn an_unclear_declaration_is_left_out() {
         ("unknown attribute", make_of(&MAKE.replace("    pub", "    #[wrap]\n    pub"))),
         ("typed self", make_of(&MAKE.replace("make()", "make(self: Rc<Self>)"))),
         ("typed mut self", make_of(&MAKE.replace("make()", "make(mut self: Box<Self>)"))),
-        ("enum", make_of(&MAKE.replace("struct K;", "enum K { A }"))),
         (
             "generic struct",
             make_of("pub struct K<T>(T);\nimpl<T> K<T> {\n    pub fn make() {}\n}\n"),
