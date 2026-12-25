@@ -913,6 +913,9 @@ fn moved_hunk(
     if above == 0 || below == 0 || code.count() < 3 {
         return None;
     }
+    if !only_new_callers(base, mover, kept, helper, helper_name) {
+        return None;
+    }
 
     // The edit says the same thing there.
     let (old_names, new_names) = (base.names(&old), other.names(&new));
@@ -1009,6 +1012,139 @@ fn calls_of<'a>(v: &Version<'a>, function: Node<'a>, callee: &str) -> Vec<Node<'
             .find_map(|f| called.child_by_field_name(f));
         if v.str(member.unwrap_or(called)) == callee {
             found.push(n);
+        }
+    });
+    found
+}
+
+/// Methods (and Go's `init`) that run without being called by name.
+const IMPLICIT: &[&str] = &[
+    "constructor",
+    "init",
+    "toString",
+    "toJSON",
+    "valueOf",
+    "String",
+    "Error",
+];
+
+/// Whether nothing that was there in base reaches `helper` in `mover`, but for
+/// `kept`, the function the code left. An existing function that now calls it
+/// (in place of a loop of its own, say) would get the edit too, and nobody
+/// edited that function. New callers are fine, unless existing code reaches
+/// the helper through them. Only this file is seen: a caller in another one
+/// goes unnoticed.
+fn only_new_callers<'a>(
+    base: &Version<'a>,
+    mover: &Version<'a>,
+    kept: Node<'a>,
+    helper: Node<'a>,
+    helper_name: &'a str,
+) -> bool {
+    let in_base = |name: &str| base.lines.iter().any(|l| super::mentions(l, name));
+    let mut seen = HashSet::from([helper_name]);
+    let mut todo = vec![helper_name];
+    let mut new_callers = false;
+    while let Some(name) = todo.pop() {
+        // Not only calls: a list, a decorator or a string can hand it on.
+        let mut found = Vec::new();
+        mover.walk(&(0..mover.lines.len()), |n| {
+            if n.child_count() == 0 && mover.str(n) == name && !names_class(n) {
+                found.push(n);
+            }
+        });
+        for leaf in found {
+            let around: Vec<Node> = std::iter::successors(leaf.parent(), |n| n.parent())
+                .filter(|n| is_named_function(*n))
+                .collect();
+            if around.iter().any(|f| *f == kept || *f == helper) {
+                continue;
+            }
+            let is_new = |f: &Node<'a>| plain_name(mover, *f).is_some_and(|n| !in_base(n));
+            if !around.iter().all(is_new) {
+                return false;
+            }
+            // No function around it: code that runs with the file.
+            let Some(caller) = around.last().copied() else {
+                return false;
+            };
+            let Some(caller_name) = plain_name(mover, caller) else {
+                return false;
+            };
+            // A method of an object literal: whoever has the object calls it.
+            if caller.kind() == "method_definition" && class_of(caller).is_none() {
+                return false;
+            }
+            let class = enclosing_class(caller).and_then(|c| mover.name(c));
+            let new_class = class.filter(|c| !in_base(c));
+            let dunder = caller_name.starts_with("__") && caller_name.ends_with("__");
+            if new_class.is_none() && (dunder || IMPLICIT.contains(&caller_name)) {
+                return false;
+            }
+            new_callers = true;
+            todo.extend(
+                [Some(caller_name), new_class]
+                    .into_iter()
+                    .flatten()
+                    .filter(|n| seen.insert(n)),
+            );
+        }
+    }
+    // One that looks new may be an existing function under a new name.
+    !new_callers || {
+        let now = function_names(mover);
+        let was = function_names(base);
+        was.iter().all(|(n, c)| now.get(n).is_some_and(|m| m >= c))
+    }
+}
+
+/// The name of `function`, unless it is computed or in quotes.
+fn plain_name<'a>(v: &Version<'a>, function: Node<'a>) -> Option<&'a str> {
+    let name = function.child_by_field_name("name")?;
+    (name.child_count() == 0).then(|| v.name(function))?
+}
+
+/// Whether the leaf `node` is the name in the head of a class.
+fn names_class(node: Node) -> bool {
+    node.parent().is_some_and(|p| {
+        let class = [
+            "class_definition",
+            "class_declaration",
+            "abstract_class_declaration",
+            "class",
+        ];
+        class.contains(&p.kind()) && p.child_by_field_name("name") == Some(node)
+    })
+}
+
+/// The names of all functions in the file, counted, with those that a
+/// function without a name of its own is given: `f` for `const f = () => 1`.
+fn function_names<'a>(v: &Version<'a>) -> HashMap<&'a str, usize> {
+    let mut found = HashMap::new();
+    v.walk(&(0..v.lines.len()), |n| {
+        let name = match n.kind() {
+            "arrow_function"
+            | "function_expression"
+            | "generator_function"
+            | "lambda"
+            | "func_literal" => {
+                // Go has a list on both sides of `f := func() {}`.
+                let holder = n.parent().and_then(|p| match p.kind() {
+                    "expression_list" => p.parent(),
+                    _ => Some(p),
+                });
+                holder.and_then(|p| {
+                    ["name", "key", "property", "left"]
+                        .iter()
+                        .find_map(|f| p.child_by_field_name(f))
+                        .map(|n| v.str(n))
+                })
+            }
+            _ if is_named_function(n) => v.name(n),
+            _ => None,
+        };
+        if let Some(name) = name {
+            *found.entry(name).or_insert(0) += 1;
         }
     });
     found

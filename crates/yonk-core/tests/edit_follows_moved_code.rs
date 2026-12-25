@@ -1702,3 +1702,185 @@ function deliver(item: Item, users: User[]) {
 fn ts_new_target_in_the_edit() {
     conflicts("a.ts", TS_BASE, TS_MOVED, &ts_edit("send(user, new.target);"));
 }
+
+const INVOICE_BASE: &str = "\
+def invoice(lines):
+    check(lines)
+    if lines:
+        amount = 0
+        for line in lines:
+            note(line)
+            amount += line.price
+            log(line)
+        return amount
+    return 0
+";
+
+const INVOICE_MOVED: &str = "\
+def invoice(lines):
+    check(lines)
+    if lines:
+        return total_of(lines)
+    return 0
+
+
+def total_of(lines):
+    amount = 0
+    for line in lines:
+        note(line)
+        amount += line.price
+        log(line)
+    return amount
+";
+
+#[test]
+fn an_existing_function_gets_the_local_that_the_helper_returns() {
+    let line = "amount += line.price";
+    let edit = |text: &str| swap_line(text, line, "amount += line.price * line.count");
+    let (other, want) = (edit(INVOICE_BASE), edit(INVOICE_MOVED));
+    clean("a.py", INVOICE_BASE, INVOICE_MOVED, &other, &want);
+
+    let own = "\n\ndef report(lines):\n    total = 0\n    for each in lines:\n        \
+               total += each.price\n    return total\n";
+    let switched = "\n\ndef report(lines):\n    return total_of(lines)\n";
+    conflicts(
+        "a.py",
+        &format!("{INVOICE_BASE}{own}"),
+        &format!("{INVOICE_MOVED}{switched}"),
+        &format!("{other}{own}"),
+    );
+}
+
+/// `TS_BASE` and `TS_MOVED`, each with more code at the end, and an edit that
+/// only changes what the loop does.
+const SIDE_EFFECTS: [&str; 2] = ["send(user.open);", WITH_ITEM];
+
+#[track_caller]
+fn ts_more_conflicts(was: &str, now: &str) {
+    for to in SIDE_EFFECTS {
+        let (base, moved) = (format!("{TS_BASE}{was}"), format!("{TS_MOVED}{now}"));
+        conflicts("a.ts", &base, &moved, &swap_line(&base, SEND, to));
+    }
+}
+
+#[track_caller]
+fn ts_more_clean(was: &str, now: &str) {
+    for to in SIDE_EFFECTS {
+        let (base, moved) = (format!("{TS_BASE}{was}"), format!("{TS_MOVED}{now}"));
+        let want = swap_line(&moved, SEND, to);
+        clean("a.ts", &base, &moved, &swap_line(&base, SEND, to), &want);
+    }
+}
+
+/// A function of base with a loop of its own.
+const RESEND: &str = "
+export function resend(item: Item, users: User[], label: string) {
+  users.forEach(u => mail(u, item, label));
+}
+";
+
+/// The same function, calling the helper instead.
+const RESEND_CALLS: &str = "
+export function resend(item: Item, users: User[], label: string) {
+  deliver(item, users, label);
+}
+";
+
+#[test]
+fn an_existing_function_gets_a_side_effect() {
+    ts_more_clean(RESEND, RESEND);
+    ts_more_conflicts(RESEND, RESEND_CALLS);
+}
+
+#[test]
+fn go_an_existing_function_gets_a_side_effect() {
+    let edit = |text: &str| swap_line(text, "start(j)", "start(j, 1)");
+    let func = |line: &str| format!("\nfunc Again(jobs []*Job, base int) {{\n\t{line}\n}}\n");
+    let base = format!("{LIMIT_BASE}{}", func("each(jobs, base)"));
+    let same = format!("{LIMIT_MOVED}{}", func("each(jobs, base)"));
+    clean("a.go", &base, &same, &edit(&base), &edit(&same));
+    let moved = format!("{LIMIT_MOVED}{}", func("startAll(jobs, base)"));
+    conflicts("a.go", &base, &moved, &edit(&base));
+}
+
+#[test]
+fn code_that_runs_by_itself_calls_the_helper() {
+    for now in [
+        "\ndeliver(item, users, label);\n",
+        "\nexport const again = (item, users, label) => deliver(item, users, label);\n",
+        "\nconst jobs = {\n  again(item, users, label) {\n    deliver(item, users, label);\n  },\n};\n",
+    ] {
+        ts_more_conflicts("", now);
+    }
+    let edit = |text: &str| swap_line(text, "start(j)", "start(j, 1)");
+    for name in ["init()", "(b Jobs) String() string"] {
+        let moved = format!("{LIMIT_MOVED}\nfunc {name} {{\n\tstartAll(jobs, base)\n}}\n");
+        conflicts("a.go", LIMIT_BASE, &moved, &edit(LIMIT_BASE));
+    }
+}
+
+#[test]
+fn an_existing_function_reaches_the_helper_through_a_new_one() {
+    let wrapper = "
+function wrapped(item: Item, users: User[], label: string) {
+  deliver(item, users, label);
+}
+";
+    let calls = RESEND_CALLS.replace("deliver(", "wrapped(");
+    ts_more_clean(RESEND, &format!("{RESEND}{wrapper}"));
+    ts_more_conflicts(RESEND, &format!("{calls}{wrapper}"));
+}
+
+#[test]
+fn a_renamed_function_calls_the_helper() {
+    ts_more_conflicts(RESEND, &RESEND_CALLS.replace("resend", "sendAgain"));
+    // The same for one that is a value.
+    let value = "\nexport const resend = (users: User[]) => {\n  users.forEach(mail);\n};\n";
+    ts_more_conflicts(value, &RESEND_CALLS.replace("resend", "sendAgain"));
+}
+
+#[test]
+fn a_function_inside_an_existing_one_calls_the_helper() {
+    for call in [
+        "users.forEach(u => deliver(item, [u], label));",
+        "function inner() {\n    deliver(item, users, label);\n  }\n  inner();",
+    ] {
+        let now = RESEND_CALLS.replace(CALL, call);
+        assert_ne!(now, RESEND_CALLS);
+        ts_more_conflicts(RESEND, &now);
+    }
+}
+
+/// A class whose method `name` calls the helper.
+fn ts_class(name: &str) -> String {
+    format!(
+        "
+class Again {{
+  {name}(item: Item, users: User[], label: string) {{
+    deliver(item, users, label);
+  }}
+}}
+"
+    )
+}
+
+#[test]
+fn a_class_calls_the_helper() {
+    let makes = RESEND_CALLS.replace("deliver(", "new Again(");
+    // A new class that nothing uses.
+    ts_more_clean(RESEND, &format!("{RESEND}{}", ts_class("constructor")));
+    ts_more_conflicts(RESEND, &format!("{makes}{}", ts_class("constructor")));
+    // A class that was there: its new constructor runs wherever it is made.
+    let was = "\nclass Again {\n  size = 0;\n}\n";
+    ts_more_clean(was, &ts_class("again"));
+    for name in ["constructor", "toString", "[Symbol.iterator]"] {
+        ts_more_conflicts(was, &ts_class(name));
+    }
+}
+
+#[test]
+fn a_new_function_calls_the_helper_too() {
+    let new = RESEND_CALLS.replace("resend", "sendAgain");
+    ts_more_clean("", &new);
+    ts_more_clean(RESEND, &format!("{RESEND}{new}"));
+}
