@@ -768,7 +768,7 @@ mod tests {
         }
         // No pack, no structured driver: git merges these as usual.
         for path in [
-            "notes.txt",
+            "notes.rst",
             "x.javax",
             "x.pyc",
             "x.class",
@@ -787,6 +787,7 @@ mod tests {
     /// driver, git agrees, and the bench replay routes the same paths.
     #[test]
     fn install_routes_requirements_dirs() {
+        use yonk_core::structured::{line_set::Flavor, Format};
         let (_tmp, ctx) = sandbox();
         run_setup(&ctx, SetupArgs::default());
         let b = block("");
@@ -794,36 +795,38 @@ mod tests {
             let line = format!("{p} merge=yonk");
             assert_eq!(b.lines().filter(|l| *l == line).count(), 1, "{line}\n{b}");
         }
+        let requirements = Some(Format::LineSet(Flavor::Requirements));
+        // `None`: not routed. Another `*.txt` file is routed, but not merged
+        // as requirements.
         for (path, want) in [
-            ("requirements/dev.txt", true),
-            ("requirements/docs.in", true),
-            ("backend/requirements/prod.txt", true),
-            ("constraints/py311.txt", true),
-            ("a/b/constraints/pins.in", true),
-            ("requirements/.txt", true),
-            ("requirements/sub/dev.txt", false),
-            ("my-requirements/dev.txt", false),
-            ("Requirements/dev.txt", false),
-            ("requirements/dev.TXT", false),
-            ("requirements/dev.cfg", false),
-            ("docs/pins.in", false),
-            ("requirements.txt/a.txt", false),
+            ("requirements/dev.txt", Some(requirements)),
+            ("requirements/docs.in", Some(requirements)),
+            ("backend/requirements/prod.txt", Some(requirements)),
+            ("constraints/py311.txt", Some(requirements)),
+            ("a/b/constraints/pins.in", Some(requirements)),
+            ("requirements/.txt", Some(None)),
+            ("requirements/sub/dev.txt", Some(None)),
+            ("my-requirements/dev.txt", Some(None)),
+            ("Requirements/dev.txt", Some(None)),
+            ("requirements/dev.TXT", None),
+            ("requirements/dev.cfg", None),
+            ("docs/pins.in", None),
+            ("requirements.txt/a.txt", Some(None)),
         ] {
             let out = ctx.git_ok(&["check-attr", "merge", "--", path]).unwrap();
-            let attr = if want { "yonk" } else { "unspecified" };
+            let attr = if want.is_some() {
+                "yonk"
+            } else {
+                "unspecified"
+            };
             assert_eq!(out, format!("{path}: merge: {attr}"), "{path}");
-            assert_eq!(crate::bench::replay::routed_to_yonk(path), want, "{path}");
+            let routed = crate::bench::replay::routed_to_yonk(path);
+            assert_eq!(routed, want.is_some(), "{path}");
             // What git sends to the driver, the driver merges as requirements
             // (`requirements/.txt` has no stem: the line merge, as before).
-            let format = yonk_core::structured::format_for(Path::new(path));
-            if want && path != "requirements/.txt" {
-                assert_eq!(
-                    format,
-                    Some(yonk_core::structured::Format::LineSet(
-                        yonk_core::structured::line_set::Flavor::Requirements
-                    )),
-                    "{path}"
-                );
+            if let Some(format) = want {
+                let got = yonk_core::structured::format_for(Path::new(path));
+                assert_eq!(got, format, "{path}");
             }
         }
     }
@@ -834,6 +837,7 @@ mod tests {
     /// merges each routed workflow as `uses:` pins.
     #[test]
     fn install_routes_github_workflows() {
+        use yonk_core::structured::Format;
         let (_tmp, ctx) = sandbox();
         run_setup(&ctx, SetupArgs::default());
         let b = block("");
@@ -843,42 +847,35 @@ mod tests {
         ] {
             assert_eq!(b.lines().filter(|l| *l == line).count(), 1, "{line}\n{b}");
         }
+        // `None`: not routed.
         for (path, want) in [
-            (".github/workflows/ci.yml", true),
-            (".github/workflows/release.yaml", true),
-            ("sub/.github/workflows/ci.yml", true),
-            ("a/b/.github/workflows/ci.yaml", true),
+            (".github/workflows/ci.yml", Some(Format::GhaPins)),
+            (".github/workflows/release.yaml", Some(Format::GhaPins)),
+            ("sub/.github/workflows/ci.yml", Some(Format::GhaPins)),
+            ("a/b/.github/workflows/ci.yaml", Some(Format::GhaPins)),
             // `action.yml` is routed by name, anywhere.
-            (".github/actions/setup/action.yml", true),
-            (".github/workflows/sub/ci.yml", false),
-            (".github/workflows/ci.yml.bak", false),
-            (".github/workflows/README.md", true), // `*.md`: Markdown
-            (".github/ci.yml", false),
-            ("workflows/ci.yml", false),
-            ("x.github/workflows/ci.yml", false),
-            (".github/dependabot.yml", false),
-            (".github/workflows/ci.YML", false),
-            ("ci.yml", false),
+            (".github/actions/setup/action.yml", Some(Format::GhaPins)),
+            (".github/workflows/sub/ci.yml", Some(Format::YamlSideBySide)),
+            (".github/workflows/ci.yml.bak", None),
+            (".github/workflows/README.md", Some(Format::Markdown)),
+            (".github/ci.yml", Some(Format::YamlSideBySide)),
+            ("workflows/ci.yml", Some(Format::YamlSideBySide)),
+            ("x.github/workflows/ci.yml", Some(Format::YamlSideBySide)),
+            (".github/dependabot.yml", Some(Format::YamlSideBySide)),
+            (".github/workflows/ci.YML", None),
+            ("ci.yml", Some(Format::YamlSideBySide)),
         ] {
             let out = ctx.git_ok(&["check-attr", "merge", "--", path]).unwrap();
-            let attr = if want { "yonk" } else { "unspecified" };
+            let attr = if want.is_some() {
+                "yonk"
+            } else {
+                "unspecified"
+            };
             assert_eq!(out, format!("{path}: merge: {attr}"), "{path}");
-            assert_eq!(crate::bench::replay::routed_to_yonk(path), want, "{path}");
+            let routed = crate::bench::replay::routed_to_yonk(path);
+            assert_eq!(routed, want.is_some(), "{path}");
             let format = yonk_core::structured::format_for(Path::new(path));
-            let gha = path.ends_with(".yml") || path.ends_with(".yaml");
-            if want && gha {
-                assert_eq!(
-                    format,
-                    Some(yonk_core::structured::Format::GhaPins),
-                    "{path}"
-                );
-            } else if !want {
-                assert_ne!(
-                    format,
-                    Some(yonk_core::structured::Format::GhaPins),
-                    "{path}"
-                );
-            }
+            assert_eq!(format, want, "{path}");
         }
     }
 
@@ -888,6 +885,7 @@ mod tests {
     /// paths, and the driver merges each one as YAML config, not workflows.
     #[test]
     fn install_routes_compose_files() {
+        use yonk_core::structured::Format;
         let (_tmp, ctx) = sandbox();
         run_setup(&ctx, SetupArgs::default());
         let b = block("");
@@ -899,26 +897,31 @@ mod tests {
         ] {
             assert_eq!(b.lines().filter(|l| *l == line).count(), 1, "{line}\n{b}");
         }
+        // `None`: not routed.
         for (path, want) in [
-            ("docker-compose.yml", true),
-            ("docker-compose.yaml", true),
-            ("compose.yml", true),
-            ("deploy/compose.yaml", true),
-            ("docker-compose.override.yml", true),
-            ("a/b/compose.prod.yaml", true),
-            ("composer.yml", false),
-            ("docker-compose-dev.yml", false),
-            ("my-compose.yml", false),
-            ("compose.yml.bak", false),
-            ("docker-compose.YML", false),
+            ("docker-compose.yml", Some(Format::YamlConfig)),
+            ("docker-compose.yaml", Some(Format::YamlConfig)),
+            ("compose.yml", Some(Format::YamlConfig)),
+            ("deploy/compose.yaml", Some(Format::YamlConfig)),
+            ("docker-compose.override.yml", Some(Format::YamlConfig)),
+            ("a/b/compose.prod.yaml", Some(Format::YamlConfig)),
+            ("composer.yml", Some(Format::YamlSideBySide)),
+            ("docker-compose-dev.yml", Some(Format::YamlSideBySide)),
+            ("my-compose.yml", Some(Format::YamlSideBySide)),
+            ("compose.yml.bak", None),
+            ("docker-compose.YML", None),
         ] {
             let out = ctx.git_ok(&["check-attr", "merge", "--", path]).unwrap();
-            let attr = if want { "yonk" } else { "unspecified" };
+            let attr = if want.is_some() {
+                "yonk"
+            } else {
+                "unspecified"
+            };
             assert_eq!(out, format!("{path}: merge: {attr}"), "{path}");
-            assert_eq!(crate::bench::replay::routed_to_yonk(path), want, "{path}");
+            let routed = crate::bench::replay::routed_to_yonk(path);
+            assert_eq!(routed, want.is_some(), "{path}");
             let format = yonk_core::structured::format_for(Path::new(path));
-            let want_format = want.then_some(yonk_core::structured::Format::YamlConfig);
-            assert_eq!(format, want_format, "{path}");
+            assert_eq!(format, want, "{path}");
         }
     }
 
@@ -1441,14 +1444,18 @@ mod tests {
             "CHANGELOG* merge=yonk",
             "History* merge=yonk",
             "NEWS* merge=yonk",
+            "*.txt merge=yonk",
+            "*.prisma merge=yonk",
+            ".env.example merge=yonk",
+            "*.yml merge=yonk",
+            "*.yaml merge=yonk",
         ] {
             assert_eq!(b.lines().filter(|l| *l == want).count(), 1, "{want}\n{b}");
         }
         for name in yonk_core::structured::ATTR_PATTERNS {
-            assert!(
-                yonk_core::structured::format_for(Path::new(name)).is_some(),
-                "{name}"
-            );
+            // `.env.example` has no format: it is merged by lines and checked.
+            let format = yonk_core::structured::format_for(Path::new(name));
+            assert_eq!(format.is_none(), *name == ".env.example", "{name}");
         }
         // Changelogs get only the globs: no line per name, which the globs
         // already cover.
