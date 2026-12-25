@@ -1,40 +1,44 @@
 //! Part of check 2, [`FindingKind::DuplicateDefinition`]: both sides add a Go
-//! test function with the same name, in two `_test.go` files of one package.
+//! function with the same name, a test or a helper such as `setup`, in two
+//! `_test.go` files of one package.
 //! Git merges the two files cleanly, but `go test` and `go vet` fail to build
 //! the package: the function is redeclared. The cross-file check for Go
 //! ([`super::go_cross_file_duplicates`]) skips `_test.go` files.
 //!
 //! # What counts
 //!
-//! A top-level function whose name starts with `Test`, `Benchmark`, `Fuzz` or
-//! `Example`, that ours added to one file and theirs to another of the same
-//! directory and `package` clause, and that the merged text of both has once.
+//! A top-level function, test and helper alike, that ours added to one file and
+//! theirs to another of the same directory and `package` clause, and that the
+//! merged text of both has once.
 //!
-//! Left out: `TestMain`, methods (`func (s *Suite) TestLoad()`), packages `a`
-//! and `a_test` next to each other, files that some builds leave out (a build
-//! tag, `x_linux_test.go`, `_x_test.go`), directories that `./...` skips
-//! (`testdata`, `vendor`), and a package that had the name twice before the
-//! merge. So is a pair when a file of the merge that can't be read may hold
-//! the name in the same package.
+//! Left out: `TestMain`, `init`, the blank name `_`, methods
+//! (`func (s *Suite) TestLoad()`), packages `a` and `a_test` next to each
+//! other, files that some builds leave out (a build tag, `x_linux_test.go`,
+//! `_x_test.go`), directories that `./...` skips (`testdata`, `vendor`), and a
+//! side that declared the name twice itself, be it as a function, a type, a
+//! variable or a constant. So is a pair when a file of the merge that can't be
+//! read may hold the name in the same package.
 //!
-//! Missed on purpose: helper functions, types and variables of test files, and
-//! a name in both `a.go` and `a_test.go`. Files that the merge did not change
-//! are not seen, so a side that already repeated a name of one of those is
-//! still reported.
+//! Missed on purpose: types, variables and constants that both sides added to
+//! test files, and a name in both `a.go` and `a_test.go`. Files that the merge
+//! did not change are not seen, so a side that already repeated a name of one
+//! of those is still reported.
 //!
 //! # Cost
 //!
 //! A look at the entity names of the `_test.go` files a side changed. Trees are
-//! read only when both sides added one name in one directory; then only those of
-//! the files that define it, for their `package` clause.
+//! read only when both sides added one function name in one directory; then only
+//! those of its files that mention the name, for their `package` clause and
+//! grouped declarations.
 
 use super::{
-    count, go_dir, mentions, strip_dup_suffix, FileAnalysis, Finding, FindingKind, BASE, MERGED,
-    OURS, THEIRS,
+    count, go_dir, may_repeat, mentions, strip_dup_suffix, FileAnalysis, Finding, FindingKind,
+    BASE, MERGED, OURS, THEIRS,
 };
 use crate::entity::EntityKind;
 use crate::Language;
 use std::collections::BTreeMap;
+use tree_sitter::Node;
 
 /// `GOOS` and `GOARCH` values that constrain a file by its name
 /// (`x_linux.go`), from Go's `internal/syslist`.
@@ -57,8 +61,8 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     }
 }
 
-/// By directory and name, the `_test.go` files that each side added a test
-/// function to. Reads no tree.
+/// By directory and name, the `_test.go` files that each side added a
+/// function to, a test or a helper. Reads no tree.
 fn candidates<'f, 'a>(
     files: &'f [FileAnalysis<'a>],
 ) -> BTreeMap<(&'a str, &'f str), Added<'f, 'a>> {
@@ -74,7 +78,7 @@ fn candidates<'f, 'a>(
             for e in f.entities[v].iter() {
                 let name = strip_dup_suffix(&e.name);
                 if e.kind == EntityKind::Function
-                    && is_test(name)
+                    && is_reported(name)
                     && count(&f.defs[BASE], name) == 0
                     && count(&f.defs[v], name) == 1
                     && count(&f.defs[MERGED], name) == 1
@@ -87,13 +91,10 @@ fn candidates<'f, 'a>(
     found
 }
 
-/// Whether `go test` may run a function of this name. `TestMain` is set up by
-/// hand, often once per build tag.
-fn is_test(name: &str) -> bool {
-    name != "TestMain"
-        && ["Test", "Benchmark", "Fuzz", "Example"]
-            .iter()
-            .any(|prefix| name.starts_with(prefix))
+/// Whether a package may declare a function of this name only once: not `init`
+/// or `_`. `TestMain` is set up by hand, often once per build tag.
+fn is_reported(name: &str) -> bool {
+    name != "TestMain" && !may_repeat(Language::Go, name)
 }
 
 /// The finding for `name`, which ours added to `x` and theirs to `y`, if the
@@ -120,9 +121,9 @@ fn judge<'a>(
     let repeated = |own: &FileAnalysis, v: usize| {
         files.iter().any(|f| {
             f.lang == Language::Go
-                && f.path != own.path
                 && f.path.is_some_and(|p| go_dir(p) == dir)
-                && count(&f.defs[v], name) > 0
+                && ((f.path != own.path && count(&f.defs[v], name) > 0)
+                    || spec_declares(f, v, name))
                 && package(f, v).map_or(true, |p| p == pkg)
         })
     };
@@ -147,6 +148,44 @@ fn judge<'a>(
             file_name(first),
             file_name(last),
         ),
+    })
+}
+
+/// Whether version `v` declares `name` at the top level as a type, a variable
+/// or a constant, or may do so. Unlike `defs`, this sees every name of
+/// `var a, b int` and of a group. Reads the tree only if the text has the name.
+fn spec_declares(f: &FileAnalysis, v: usize, name: &str) -> bool {
+    let src = f.src[v];
+    if !mentions(src, name) {
+        return false;
+    }
+    let Some(tree) = f.tree(v) else {
+        return true;
+    };
+    let declares = |spec: Node| {
+        let mut c = spec.walk();
+        let mut names = spec.children_by_field_name("name", &mut c);
+        names.any(|n| src.get(n.byte_range()) == Some(name))
+    };
+    let root = tree.root_node();
+    let mut c = root.walk();
+    let mut decls = root.named_children(&mut c).filter(|n| {
+        matches!(
+            n.kind(),
+            "const_declaration" | "var_declaration" | "type_declaration"
+        )
+    });
+    decls.any(|decl| {
+        let mut c = decl.walk();
+        let mut specs = decl.named_children(&mut c);
+        specs.any(|spec| {
+            if spec.kind() != "var_spec_list" {
+                return declares(spec);
+            }
+            let mut c = spec.walk();
+            let mut grouped = spec.named_children(&mut c);
+            grouped.any(declares)
+        })
     })
 }
 
@@ -236,16 +275,27 @@ mod tests {
         const EDITED: &str = "package a\n\nfunc TestLoad() { load() }\n";
         const SAVE: &str = "package a\n\nfunc TestSave() {}\n";
         const HELPER: &str = "package a\n\nfunc load() {}\n";
+        const HELPER_EDITED: &str = "package a\n\nfunc load() { save() }\n";
+        const OTHER_HELPER: &str = "package a\n\nfunc save() {}\n";
+        const INIT: &str = "package a\n\nfunc init() {}\n";
         let ours = ["", LOAD, "", LOAD];
         assert_eq!(cost(&[ours, ["", "", LOAD, LOAD]]), (1, true));
+        let helper = ["", HELPER, "", HELPER];
+        assert_eq!(cost(&[helper, ["", "", HELPER, HELPER]]), (1, true));
         for (name, files) in [
             ("another name", [ours, ["", "", SAVE, SAVE]]),
             ("one side", [ours, ["", LOAD, "", LOAD]]),
             ("an edited body", [ours, [LOAD, LOAD, EDITED, EDITED]]),
+            ("a helper on one side", [helper, ["", HELPER, "", HELPER]]),
             (
-                "helpers",
-                [["", HELPER, "", HELPER], ["", "", HELPER, HELPER]],
+                "two helpers",
+                [helper, ["", "", OTHER_HELPER, OTHER_HELPER]],
             ),
+            (
+                "an edited helper",
+                [helper, [HELPER, HELPER, HELPER_EDITED, HELPER_EDITED]],
+            ),
+            ("init", [["", INIT, "", INIT], ["", "", INIT, INIT]]),
         ] {
             assert_eq!(cost(&files), (0, false), "{name}");
         }
