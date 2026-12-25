@@ -20,9 +20,11 @@
 //! finding.
 //!
 //! Still missed: `steps['build']`, a bare `steps.build`, an expression split
-//! over several plain lines, a use after a `#` or `//` in a script, a job
-//! that was renamed in the same merge, and the steps of a composite
-//! `action.yml`.
+//! over several plain lines, a job that was renamed in the same merge, and
+//! the steps of a composite `action.yml`. So is a use after a `#` or `//`, or
+//! in a `/* … */`, `<# … #>` or `<!-- … -->`: any input of an action may be a
+//! script (`command:`, `inlineScript:`), where that is a comment. Only in
+//! `body:` is a `#` text, such as a Markdown heading.
 //!
 //! Only files directly in `.github/workflows/` count, and only when both
 //! sides changed them. A line scanner finds the jobs; whatever it can't read
@@ -388,7 +390,8 @@ struct Scalar<'a> {
     column: usize,
     /// Whether all of it is an expression, as the value of `if:` is.
     whole: bool,
-    /// Whether it may be a script, where `#` or `//` starts a comment.
+    /// Whether it may be a script, where `#` or `//` starts a comment. The key
+    /// doesn't tell: actions take scripts under names of their own.
     script: bool,
     /// The index in the job's body of each line of `text`.
     lines: Vec<usize>,
@@ -401,9 +404,26 @@ impl Scalar<'_> {
         self.lines.get(before.matches('\n').count()).copied()
     }
 
-    /// Whether `offset` may be in a comment of a script.
+    /// Whether `offset` may be in a comment of a script or of Markdown.
     fn is_comment(&self, offset: usize) -> bool {
+        if self.whole {
+            return false; // an expression has no comments
+        }
         let before = self.text.get(..offset).unwrap_or_default();
+        // The start of a word, as `dist/*` opens no comment.
+        let is_open = |(open, close): (&str, &str)| {
+            before
+                .match_indices(open)
+                .filter(|(i, _)| *i == 0 || before[..*i].ends_with(char::is_whitespace))
+                .last()
+                .is_some_and(|(i, _)| !before[i + open.len()..].contains(close))
+        };
+        if [("/*", "*/"), ("<#", "#>"), ("<!--", "-->")]
+            .into_iter()
+            .any(is_open)
+        {
+            return true;
+        }
         let line = before.rsplit('\n').next().unwrap_or_default();
         self.script
             && line
@@ -451,8 +471,7 @@ fn scalars<'a>(job: &Job<'a>) -> Vec<Scalar<'a>> {
             text: Cow::Borrowed(""),
             column,
             whole: key == Some("if"),
-            // Without a key it may be the next line of a script.
-            script: matches!(key, None | Some("run" | "script")),
+            script: !matches!(key, Some("if" | "body")),
             lines: Vec::new(),
         };
         if is_yaml_block_header(value) {

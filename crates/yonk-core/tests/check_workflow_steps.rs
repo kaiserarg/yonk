@@ -231,6 +231,52 @@ fn a_comment_or_a_lookalike_is_silent() {
     }
 }
 
+/// Actions take scripts under keys of their own, so a `#` or `//` may start a
+/// comment under any of them.
+#[test]
+fn a_comment_in_a_script_under_any_key_is_silent() {
+    const E: &str = "${{ steps.build.outputs.v }}";
+    for key in ["run", "script", "command", "inlineScript", "cmd"] {
+        for lines in [
+            format!("# echo {E}\nmake"),
+            format!("make # {E}"),
+            format!("// {E}\nf()"),
+            format!("f() // {E}"),
+            format!("/*\n * {E}\n */\nf()"),
+            format!("<#\n{E}\n#>\nmake"),
+        ] {
+            let lines = lines.replace('\n', "\n            ");
+            let step = match key {
+                "run" => format!("      - run: |\n            {lines}\n"),
+                _ => format!("      - uses: n/a@v3\n        with:\n          {key}: |\n            {lines}\n"),
+            };
+            let [base, removing, adding] = renamed(&step);
+            silent(&step, &base, &removing, &adding);
+        }
+    }
+    for step in [
+        format!("      - uses: n/a@v3\n        with:\n          command: \"make # {E}\"\n"),
+        format!("      - uses: n/a@v3\n        with:\n          body: |\n            <!-- {E} -->\n"),
+    ] {
+        let [base, removing, adding] = renamed(&step);
+        silent(&step, &base, &removing, &adding);
+    }
+}
+
+#[test]
+fn a_use_beside_a_comment_in_a_script_is_reported() {
+    for lines in [
+        "# note\n            echo ${{ steps.build.outputs.v }}",
+        "/* note */\n            echo ${{ steps.build.outputs.v }}",
+        "ls dist/*\n            echo ${{ steps.build.outputs.v }}",
+        "curl https://x.y\n            echo ${{ steps.build.outputs.v }}",
+    ] {
+        let step = format!("      - uses: n/a@v3\n        with:\n          command: |\n            {lines}\n");
+        let [base, removing, adding] = renamed(&step);
+        reports(&step, &base, &removing, &adding, &RENAMED.replace("line 11", "line 15"));
+    }
+}
+
 #[test]
 fn a_script_line_is_no_id() {
     let script = |id: &str| format!("      - run: |\n          id: {id}\n");
