@@ -1,6 +1,9 @@
 //! A TypeScript class one side adds that lacks the interface member the other
 //! side adds: git merges it clean and it no longer compiles (bead yonk-gnoo9).
-use yonk_core::checks::{check, check_merge, FileVersions, Finding, FindingKind, MergeSide};
+use std::cell::Cell;
+use yonk_core::checks::{
+    check, check_merge, check_merge_in, FileVersions, Finding, FindingKind, MergeSide, RepoFiles,
+};
 use yonk_core::line::{merge_lines, Labels};
 use yonk_core::Language;
 
@@ -710,4 +713,143 @@ fn cycles_across_files_terminate() {
         new_file("src/t.ts", &class),
     ];
     assert_merge("imports", &files, &[("src/t.ts", "I", &want)]);
+}
+
+/// A file only one side changed, as `[path, before, after]`, and whether that
+/// is the side that adds the member.
+type OneSided<'a> = ([&'a str; 3], bool);
+
+fn versions<'a>(files: &[OneSided<'a>], adding: MergeSide) -> Vec<FileVersions<'a>> {
+    files
+        .iter()
+        .map(|&([path, base, after], adds)| {
+            let ours = adds == (adding == MergeSide::Ours);
+            FileVersions {
+                path,
+                base,
+                ours: if ours { after } else { base },
+                theirs: if ours { base } else { after },
+                merged: after,
+            }
+        })
+        .collect()
+}
+
+/// The merge's tree beyond its own files, counting the reads.
+struct Repo<'a> {
+    files: &'a [(&'a str, &'a str)],
+    reads: Cell<usize>,
+}
+
+impl RepoFiles for Repo<'_> {
+    fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+        self.reads.set(self.reads.get() + 1);
+        let text = |p: &String| self.files.iter().find(|(path, _)| path == p);
+        paths
+            .iter()
+            .map(|p| text(p).map(|(_, text)| text.to_string()))
+            .collect()
+    }
+}
+
+/// Every finding with the unchanged files `repo`, and how often they were read.
+fn check_in(files: &[OneSided], repo: &[(&str, &str)], adding: MergeSide) -> (Vec<Finding>, usize) {
+    let repo = Repo {
+        files: repo,
+        reads: Cell::new(0),
+    };
+    let found = check_merge_in(&versions(files, adding), &repo);
+    (found, repo.reads.get())
+}
+
+const ENDINGS: [&str; 7] = ["ts", "tsx", "d.ts", "js", "jsx", "mjs", "cjs"];
+const SIDES: [MergeSide; 2] = [MergeSide::Ours, MergeSide::Theirs];
+const INDEX: &str = "export interface I { a(): void }\n";
+const INDEX_B: &str = "export interface I { a(): void; b(): void }\n";
+const OLD_U: &str = "export const u = 0;\n";
+
+fn user_of(source: &str) -> String {
+    format!("import {{ I }} from '{source}';\nexport class C implements I {{\n  a() {{}}\n}}\n")
+}
+
+/// `./i` is `i.ts` before `i/index.ts` (bead yonk-1lp83.65).
+#[test]
+fn an_unchanged_file_wins_over_the_index() {
+    let user = user_of("./i");
+    let files = [
+        (["src/i/index.ts", INDEX, INDEX_B], true),
+        (["src/u.ts", OLD_U, &user], false),
+    ];
+    for side in SIDES {
+        for ending in ENDINGS {
+            let path = format!("src/i.{ending}");
+            let got = check_in(&files, &[(&path, INDEX)], side);
+            assert_eq!(got, (vec![], 1), "{path}, {side:?}");
+        }
+        let (found, reads) = check_in(&files, &[], side);
+        assert_eq!((found.len(), reads), (1, 1), "{side:?}: {found:?}");
+        assert_eq!(found[0].kind, FindingKind::MissingField);
+        assert_eq!(check_merge(&versions(&files, side)), found, "{side:?}");
+    }
+}
+
+#[test]
+fn the_repository_is_read_only_for_a_finding_on_an_index() {
+    let unchanged = [("src/i.ts", INDEX)];
+    for (name, home, source, after, want) in [
+        ("the index by name", "src/i/index.ts", "./i/index", INDEX_B, 1),
+        ("a directory", "src/i/index.ts", "./i/", INDEX_B, 1),
+        ("no index file", "src/i.ts", "./i", INDEX_B, 1),
+        ("optional member", "src/i/index.ts", "./i",
+            "export interface I { a(): void; b?(): void }\n", 0),
+        ("a space, never read", "src/i j/index.ts", "./i j", INDEX_B, 0),
+    ] {
+        let user = user_of(source);
+        let files = [
+            ([home, INDEX, after], true),
+            (["src/u.ts", OLD_U, &user], false),
+        ];
+        for side in SIDES {
+            let (found, reads) = check_in(&files, &unchanged, side);
+            assert_eq!((found.len(), reads), (want, 0), "{name}, {side:?}");
+        }
+    }
+}
+
+/// Any import between the class and the member can be of another file.
+#[test]
+fn an_unchanged_file_wins_over_the_index_of_a_base() {
+    let base_iface = "import { I } from './i';\nexport interface J extends I { c?: number }\n";
+    let base_class = "export class B {\n  a() {}\n}\n";
+    let by_iface = "import { J } from './j';\nexport class C implements J {\n  a() {}\n}\n";
+    let by_class = "import { I } from './i/index';\nimport { B } from './b';\nexport class C extends B implements I {}\n";
+    let home = (["src/i/index.ts", INDEX, INDEX_B], true);
+    for (name, middle, user, shadow) in [
+        ("interface", ["src/j.ts", base_iface, base_iface], by_iface, "src/i.ts"),
+        ("class", ["src/b/index.ts", base_class, base_class], by_class, "src/b.ts"),
+    ] {
+        let files = [home, (middle, false), (["src/u.ts", OLD_U, user], false)];
+        for side in SIDES {
+            let got = check_in(&files, &[(shadow, "export {};\n")], side);
+            assert_eq!(got, (vec![], 1), "{name}, {side:?}");
+            let (found, reads) = check_in(&files, &[], side);
+            assert_eq!((found.len(), reads), (1, 1), "{name}, {side:?}: {found:?}");
+        }
+    }
+}
+
+/// Another interface of the class says nothing about this one.
+#[test]
+fn a_shadowed_other_interface_does_not_hide_the_finding() {
+    let user = "import { I } from './i/index';\nimport { K } from './k';\nexport class C implements K, I {\n  a() {}\n}\n";
+    let k = "export interface K { a(): void }\n";
+    let files = [
+        (["src/i/index.ts", INDEX, INDEX_B], true),
+        (["src/k/index.ts", k, k], false),
+        (["src/u.ts", OLD_U, user], false),
+    ];
+    for side in SIDES {
+        let (found, reads) = check_in(&files, &[("src/k.ts", k)], side);
+        assert_eq!((found.len(), reads), (1, 0), "{side:?}: {found:?}");
+    }
 }

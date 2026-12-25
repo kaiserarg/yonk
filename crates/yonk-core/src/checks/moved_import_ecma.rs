@@ -23,24 +23,31 @@
 //! destructured export, a syntax error) is unknown, never one that lacks the
 //! name, and anything unknown gives no finding.
 //!
-//! Known limit: only files of the merge are seen, so `./b` is taken for
-//! `b/index.ts` there even when an unchanged `b.ts` outside it is what the
-//! import really names.
+//! `./b` names `b.ts` before `b/index.ts`. When a finding rests on an index
+//! file, the repository is asked once whether an unchanged file wins over it
+//! ([`before_index`]); if one does, or that can't be told, there is no finding
+//! (bead yonk-1lp83.65). [`super::check_merge`] has no repository to ask and
+//! still takes the import for the index file.
 
 use super::keys_ecma::resolves_to;
 use super::{
     mentions, node_field, plain_string, uses_ts, FileAnalysis, Finding, FindingKind, MergeSide,
-    BASE, MERGED,
+    RepoFiles, BASE, MERGED,
 };
 use std::cell::OnceCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use tree_sitter::Node;
 
 /// The name a default export has in an import.
 const DEFAULT: &str = "default";
 
 /// Run this check over the analyzed files (see [`super::run`]).
-pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+pub(super) fn run(
+    files: &[FileAnalysis],
+    opaque: &[&str],
+    repo: Option<&dyn RepoFiles>,
+    out: &mut Vec<Finding>,
+) {
     if files.len() < 2 {
         return;
     }
@@ -50,9 +57,107 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
         .map(Module::new)
         .collect();
     let world = World { modules, opaque };
+    let mut found = Vec::new();
     for side in [MergeSide::Ours, MergeSide::Theirs] {
-        world.check(side, out);
+        world.check(side, &mut found);
     }
+    found.retain(|(finding, _)| !is_reported(finding, out));
+    for finding in not_shadowed(files, repo, found) {
+        // Again: two paths in one file can lead to the same finding.
+        if !is_reported(&finding, out) {
+            out.push(finding);
+        }
+    }
+}
+
+fn is_reported(finding: &Finding, out: &[Finding]) -> bool {
+    out.iter().any(|o| {
+        o.kind == finding.kind
+            && o.path == finding.path
+            && o.symbol == finding.symbol
+            && o.side == finding.side
+    })
+}
+
+/// What may follow a path that an import tries before the directory's index.
+const WINNERS: [&str; 7] = ["ts", "tsx", "d.ts", "js", "jsx", "mjs", "cjs"];
+
+/// The files that win over the index file `home` for the relative import
+/// `source` in the file at `importer`: `b.ts` and the like for `./b` and
+/// `b/index.ts`. Empty when `home` is no index file or `source` can only name
+/// it (`./b/index`, `./b/`, `.`).
+pub(super) fn before_index(
+    importer: Option<&str>,
+    source: &str,
+    home: Option<&str>,
+) -> Vec<String> {
+    let directory = home
+        .and_then(|h| h.rsplit_once('.'))
+        .and_then(|(stem, _)| stem.strip_suffix("/index"));
+    let Some(directory) = directory else {
+        return Vec::new();
+    };
+    if resolves_to(importer, source, Some(directory)) != Some(true) {
+        return Vec::new();
+    }
+    // `./b.js` names `b.ts` before `b.js/index.ts`.
+    let script = directory
+        .rsplit_once('.')
+        .filter(|(_, e)| WINNERS.contains(e) || matches!(*e, "mts" | "cts"))
+        .map(|(stem, _)| stem);
+    std::iter::once(directory)
+        .chain(script)
+        .flat_map(|stem| WINNERS.iter().map(move |e| format!("{stem}.{e}")))
+        .collect()
+}
+
+/// Those of the paths `wanted` that exist outside the merge, or of which that
+/// can't be told, with their text where it is known. Reads the repository at
+/// most once. `files` are those of the merge.
+pub(super) fn read_standing(
+    files: &[FileAnalysis],
+    repo: &dyn RepoFiles,
+    wanted: BTreeSet<String>,
+) -> HashMap<String, Option<String>> {
+    let merged: HashSet<&str> = files.iter().filter_map(|f| f.path).collect();
+    // The repository leaves out the files of the merge, and never reads a path
+    // with a space.
+    let (unknown, ask): (Vec<String>, Vec<String>) = wanted
+        .into_iter()
+        .partition(|p| merged.contains(p.as_str()) || p.contains(char::is_whitespace));
+    let mut standing: HashMap<_, _> = unknown.into_iter().map(|p| (p, None)).collect();
+    if ask.is_empty() {
+        return standing;
+    }
+    let mut texts = repo.read(&ask).into_iter();
+    for path in ask {
+        match texts.next() {
+            Some(None) => {} // No such file.
+            Some(text) => {
+                standing.insert(path, text);
+            }
+            None => {
+                standing.insert(path, None);
+            }
+        }
+    }
+    standing
+}
+
+/// The findings of `found` that no file outside the merge refutes: each comes
+/// with the paths ([`before_index`]) of which none may exist. All of them
+/// without a repository.
+pub(super) fn not_shadowed(
+    files: &[FileAnalysis],
+    repo: Option<&dyn RepoFiles>,
+    mut found: Vec<(Finding, BTreeSet<String>)>,
+) -> Vec<Finding> {
+    if let Some(repo) = repo {
+        let wanted = found.iter().flat_map(|(_, paths)| paths).cloned().collect();
+        let standing = read_standing(files, repo, wanted);
+        found.retain(|(_, paths)| !paths.iter().any(|p| standing.contains_key(p)));
+    }
+    found.into_iter().map(|(finding, _)| finding).collect()
 }
 
 /// What one version of a module exports.
@@ -335,8 +440,9 @@ struct World<'f, 's> {
 }
 
 impl<'s> World<'_, 's> {
-    /// Report the imports the other side added of what `side` moved.
-    fn check(&self, side: MergeSide, out: &mut Vec<Finding>) {
+    /// Add a finding for each import the other side added of what `side`
+    /// moved, with the files that would win over the module it names.
+    fn check(&self, side: MergeSide, out: &mut Vec<(Finding, BTreeSet<String>)>) {
         let (x, y) = (side.version(), side.other().version());
         // The modules `side` may have moved something out of.
         let homes: Vec<&Module> = self
@@ -373,21 +479,15 @@ impl<'s> World<'_, 's> {
                     continue;
                 };
                 let path = importer.file.path;
-                let reported = out.iter().any(|o| {
-                    o.kind == FindingKind::BrokenReference
-                        && o.path.as_deref() == path
-                        && o.symbol == symbol
-                        && o.side == Some(side)
-                });
-                if !reported {
-                    out.push(Finding {
-                        path: path.map(str::to_string),
-                        kind: FindingKind::BrokenReference,
-                        symbol: symbol.to_string(),
-                        side: Some(side),
-                        message,
-                    });
-                }
+                let finding = Finding {
+                    path: path.map(str::to_string),
+                    kind: FindingKind::BrokenReference,
+                    symbol: symbol.to_string(),
+                    side: Some(side),
+                    message,
+                };
+                let winners = before_index(path, source, home.file.path);
+                out.push((finding, winners.into_iter().collect()));
             }
         }
     }
