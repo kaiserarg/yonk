@@ -5,6 +5,6 @@
   "yonk_version": "yonk 0.0.1",
   "yonk_commit": "abb08b52ad1356d73b00fea686a133b5821456d2",
   "variance": [],
-  "seconds": 108.7,
-  "error": "yonk exited with -9:"
+  "seconds": 127.7,
+  "error": "yonk was killed by SIGKILL after its memory grew to 11.3 GiB"
 }

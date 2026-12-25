@@ -19,7 +19,7 @@ typical change selected nearly every test file.
 | supabase/supabase (`2bf7139575`) | TypeScript | 50 | 100.0% | 95.2% | 33 | `changed *.mdx` (14 commits) |
 | mlflow/mlflow (`e47b8f21b7`) | Python | 50 | 100.0% | 99.5% | 34 | `changed *.json` (31 commits) |
 | microsoft/vscode (`6fe227983f`) | TypeScript | no result: no saved result | | | | |
-| vercel/next.js (`f4e2a01463`) | TypeScript | no result: yonk exited with -9: | | | | |
+| vercel/next.js (`f4e2a01463`) | TypeScript | no result: yonk was killed by SIGKILL after its memory grew to 11.3 GiB | | | | |
 | apache/airflow (`ec2430922c`) | Python | no result: no saved result | | | | |
 
 The median repo is the median of the 7 repos with a result, not of all 10.
@@ -51,17 +51,39 @@ Yonk's source was last changed in `abb08b52ad`.
 - A commit that could not be replayed has no share. It is left out of the
   averages, never counted as 0%.
 
-**The poor results.** In supabase, opentelemetry-collector-contrib and
-home-assistant the median change selected 100% of the test files, so for a
-typical change Yonk skips nothing. backstage is close behind at 99.5%.
+**The poor results.** In supabase, opentelemetry-collector-contrib,
+home-assistant and mlflow the median change selected 100% of the test files, so
+for a typical change Yonk skips nothing. mlflow is the worst: 99.5% on average.
+backstage is close behind.
 
-**No result: `vercel/next.js`.** Yonk ran out of memory on the first of the 50
-commits, in two runs out of two. The kernel log has both kills: one at 11.2 GiB
-and one at 13.1 GiB, on a machine that allows 13.4 GiB for everything. A stack
-trace taken twice while the memory grew shows Yonk building its import graph
-(`Resolver::open` and `export_in` in `crates/yonk-core/src/verify/graph.rs`),
-following re-exported names from file to file. A bigger machine might finish it;
-we did not have one.
+**What causes the full runs**
+
+- Manifests and lockfiles (`go.mod`, `go.sum`, `package.json`): a dependency
+  change can break any test, so a full run is right.
+- Data files (`*.json`, `*.txt`, `*.yaml`): code may read them at run time, and
+  Yonk cannot see where. One locale file, `en.json`, is named in 30 of mlflow's
+  34 full runs.
+- CI, linter and changelog files (most of the `*.yml`): 26 full runs in 4 repos
+  named nothing else. Most of these files cannot change a test result.
+- Source files (`*.ts`, `*.go`): all of those named had been deleted in the
+  commit. Yonk's test map covers the new version only, so it does not know them.
+
+### `vercel/next.js`: no result
+
+Yonk ran out of memory on the first of the 50 commits, in three runs out of
+three. The kernel log has each kill, with Yonk at 11.2, 13.1 and 11.3 GiB; the
+machine allows 13.4 GiB for everything running on it. Two stack traces taken
+while the memory grew both show Yonk building its import graph, following
+re-exported names from file to file (`Resolver::open` and `export_in` in
+`crates/yonk-core/src/verify/graph.rs`). A bigger machine might finish it; we
+did not have one.
+
+### `microsoft/vscode`: no result
+
+Yonk had not finished the first of the 50 commits when the 10-minute limit
+ended. An earlier run was stopped by hand after 26 minutes, still on the first
+commit. Memory stayed near 1.1 GiB, so here the problem is time. We did not look
+for the cause. Other replays were running on the same 4 cores both times.
 
 ## How the repos were chosen
 
@@ -70,6 +92,12 @@ They are the 10 repos and commits of `bench/main-breaks/repos.toml`, unchanged:
 question, before any selection number existed. Each repo is busy, has a
 permissive licence and has a real test suite. `repos-history.toml` was committed
 before the first replay, and no repo was swapped afterwards.
+
+Each repo had up to 45 minutes, vscode less (see above). A repo can be replayed
+in parts that run side by side (`--parts`). Yonk replays each commit on its own,
+so this changes the time taken and not the numbers: replayed in two parts,
+opentelemetry-collector-contrib gave the same 50 rows as in one. Only airflow's
+saved result is in parts (three).
 
 The 50 changes are the last 50 first-parent commits up to the pinned commit,
 each compared with its first parent.
