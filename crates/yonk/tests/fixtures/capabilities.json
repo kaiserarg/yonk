@@ -1691,6 +1691,7 @@
       },
       "flags": [
         "--json",
+        "--from-hook <HARNESS>",
         "--dry-run",
         "--output-mode <OUTPUT_MODE>",
         "--budget <TOKENS>",

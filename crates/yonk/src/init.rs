@@ -105,9 +105,9 @@ pub struct InitArgs {
     #[arg(long, conflicts_with = "undo")]
     pub no_merge_check: bool,
     /// Also install the session-start hook that runs `yonk orient` (Claude
-    /// Code and Codex), so each session opens with a short brief of where the
-    /// worktree stands (implies --agent). Opt-in because it adds context to
-    /// every session; --undo removes it either way.
+    /// Code, Codex and Cursor), so each session opens with a short brief of
+    /// where the worktree stands (implies --agent). Opt-in because it adds
+    /// context to every session; --undo removes it either way.
     #[arg(long)]
     pub orient_hook: bool,
     /// Make the auto-claim hook share its claims with other machines: after an
@@ -3799,6 +3799,8 @@ mod tests {
         // A flag the description already names is not repeated.
         let stats = rows.iter().find(|r| r.contains("`yonk stats`")).unwrap();
         assert_eq!(stats.matches("`--badge`").count(), 1, "{stats}");
+        let orient = rows.iter().find(|r| r.contains("`yonk orient`")).unwrap();
+        assert!(orient.contains("Flags: `--from-hook`."), "{orient}");
     }
 
     #[test]
@@ -4377,6 +4379,22 @@ mod tests {
             assert_eq!(read(&ctx, CURSOR_HOOKS).unwrap(), bad.to_string());
             assert_eq!(skipped_whats(&r, "cursor"), ["hook"], "{r:#}");
         }
+    }
+
+    #[test]
+    fn orient_hook_help_names_its_harnesses() {
+        let cli = <crate::Cli as clap::CommandFactory>::command();
+        let init = cli.find_subcommand("init").unwrap();
+        let arg = init
+            .get_arguments()
+            .find(|a| a.get_long() == Some("orient-hook"))
+            .unwrap();
+        let help = arg.get_help().unwrap().to_string();
+        for name in ["Claude Code", "Codex", "Cursor"] {
+            assert!(help.contains(name), "{name}: {help}");
+        }
+        // `yonk init` has no Gemini harness.
+        assert!(!help.contains("Gemini"), "{help}");
     }
 
     /// The installed command is one this CLI accepts.
