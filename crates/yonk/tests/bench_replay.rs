@@ -612,11 +612,11 @@ fn files_both_merge_cleanly_but_differently_are_reported() {
     use std::os::unix::fs::PermissionsExt;
     let mut sb = Sandbox::new("cleandiff");
     let driver = sb.root.join("fake-yonk");
-    // Called as: fake-yonk merge %O %A %B %P
+    // Called as: fake-yonk merge --marker-size %L %O %A %B %P
     enospc::io_ok(
         std::fs::write(
             &driver,
-            "#!/bin/sh\ngit merge-file \"$3\" \"$2\" \"$4\" || exit 1\necho '# yonk' >> \"$3\"\n",
+            "#!/bin/sh\ngit merge-file \"$5\" \"$4\" \"$6\" || exit 1\necho '# yonk' >> \"$5\"\n",
         ),
         "writing the driver script",
     );

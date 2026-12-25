@@ -9,6 +9,12 @@
 //! while the other side adds a call that passes the field by position. That is
 //! a [`FindingKind::ArityMismatch`] in the file of the call.
 //!
+//! And one side gives a field of a dataclass `P` a default, or adds a field
+//! with one, while the other side adds a dataclass `Q(P)` that has a field
+//! without a default. Python then raises `non-default argument follows default
+//! argument` when it creates `Q`. That is a [`FindingKind::MissingField`] in
+//! the file of `Q` (see [Subclasses](#subclasses)).
+//!
 //! # What counts
 //!
 //! The fields of a top-level class are known in all four versions, changed on
@@ -55,18 +61,41 @@
 //! now sets another field without an error.
 //!
 //! Not followed: `import p.a`, `import p.a as m`, `from p import a as m`,
-//! `from . import a`, a class with any base class, a subclass, and
+//! `from . import a`, a class with any base class, a call of a subclass, and
 //! `namedtuple(..)`.
 //!
 //! Not seen: a `p/__init__.py` that binds `a` but is not in the merge, since
 //! neither side changed it. `from p import a` is then taken for the module.
+//!
+//! # Subclasses
+//!
+//! `P` must be clear in all four versions by the rules above, with no default
+//! in base, and `Q` a new top-level class that has a standard `@dataclass` as
+//! its only decorator and `P` as its only base. `Q` is in the file of `P` or in
+//! one with a top-level `from M import P`. Keyword-only fields and those with
+//! `init=False` don't count, for they have no place in the order. Nothing is
+//! reported when a field of either class is bound in the other one too: `Q`
+//! may define it again, or inherit a default.
+//!
+//! Still missed:
+//!
+//! - `Q(a.P)`, a `P` imported as another name, a `Q` with several bases, and a
+//!   subclass of a subclass;
+//! - a field added to a `Q` that was in base;
+//! - a `Q` with a field that `P` binds too, even `x: int` again, which still
+//!   inherits the default of `P.x`;
+//! - a `P` that had `kw_only` in base, or a default on another field;
+//! - every `Q`, when the side that changed `P` has a decorated class that
+//!   names `P` and is not clear, or that already breaks this way.
 //!
 //! # Cost
 //!
 //! Nothing is walked, and no version parsed again, unless the entities show
 //! that one side changed an annotated member of a class, or brought `kw_only`
 //! into its decorator, and the other side changed a file that mentions the
-//! class ([`candidates`]). A calling file is walked once more for each name
+//! class ([`candidates`]). Subclasses are read only if `P` got its first
+//! default and the entities show a new decorated class that names `P`
+//! ([`added_classes`]). A calling file is walked once more for each name
 //! `P` is imported as, and for each `x` of its calls `x.P(..)` that may be the
 //! module. One more walk looks for aliases of the module, only if some `x` is
 //! not the module's own name.
@@ -99,6 +128,15 @@ struct Class<'a> {
     fields: Vec<Field<'a>>,
     /// The source mentions `kw_only` or `KW_ONLY`, whatever its value.
     kw_only: bool,
+}
+
+/// A class in one version, with what matters to a subclass.
+struct Made<'a> {
+    class: Class<'a>,
+    /// `@dataclass` made it, not `NamedTuple`.
+    dataclass: bool,
+    /// Every name its body binds, fields or not.
+    bound: BTreeSet<&'a str>,
 }
 
 /// One `P(..)` call whose arguments are known.
@@ -217,6 +255,7 @@ fn check_class<'a>(
         (false, true) => (MergeSide::Theirs, &theirs),
         _ => return,
     };
+    check_subclasses(files, home, class, (&base, new), side, out);
     // The fields that may break a call: now keyword-only, or newly required.
     let suspects: Vec<&str> = new
         .fields
@@ -313,6 +352,173 @@ fn check_class<'a>(
     out.append(&mut found);
 }
 
+/// Report each dataclass `Q(class)` that the other side added with a field
+/// without a default, when `side` gave `class` its first field with one.
+fn check_subclasses<'a>(
+    files: &[FileAnalysis<'a>],
+    home: &FileAnalysis<'a>,
+    class: &str,
+    (base, new): (&Class, &Class),
+    side: MergeSide,
+    out: &mut Vec<Finding>,
+) {
+    let (changer, other) = (side.version(), side.other().version());
+    if !new.fields.iter().any(has_default) || base.fields.iter().any(has_default) {
+        return;
+    }
+    let added = added_classes(files, class, changer, other);
+    if added.is_empty() {
+        return;
+    }
+    let merged = home
+        .tree(MERGED)
+        .and_then(|tree| read_made(&tree, home.src[MERGED], class, None));
+    let Some(parent) = merged.filter(|p| p.dataclass && p.class == *new) else {
+        return;
+    };
+    // Already broken before the merge, perhaps by a class that the other side
+    // only renamed or moved.
+    let broken = files.iter().filter(|f| readable(f)).any(|f| {
+        decorated_classes(f, changer, class)
+            .into_iter()
+            .filter(|q| *q != class)
+            .any(|q| {
+                subclass(files, f, home, changer, class, q).map_or(true, |q| clashes(&parent, &q))
+            })
+    });
+    if broken {
+        return;
+    }
+    let (changed, gained): (Vec<&str>, Vec<&str>) = new
+        .fields
+        .iter()
+        .filter(|f| has_default(f))
+        .map(|f| f.name)
+        .partition(|name| base.fields.iter().any(|b| b.name == *name));
+    for (f, name) in added {
+        let read = |v: usize| subclass(files, f, home, v, class, name);
+        let (Some(before), Some(child)) = (read(other), read(MERGED)) else {
+            continue;
+        };
+        if before.class != child.class || !clashes(&parent, &child) {
+            continue;
+        }
+        let open: Vec<&str> = child
+            .class
+            .fields
+            .iter()
+            .filter(|f| lacks_default(f))
+            .map(|f| f.name)
+            .collect();
+        out.push(Finding {
+            path: f.path.map(str::to_string),
+            kind: FindingKind::MissingField,
+            symbol: name.to_string(),
+            side: Some(side),
+            message: format!(
+                "{} {}, but {} added the dataclass `{name}({class})` with the {} without a default",
+                side.name(),
+                defaulted(class, &changed, &gained),
+                side.other().name(),
+                list(&open),
+            ),
+        });
+    }
+}
+
+/// Whether `field` can be passed by position and has a default.
+fn has_default(field: &Field) -> bool {
+    !field.required && !field.kw
+}
+
+/// Whether `field` can be passed by position and has no default.
+fn lacks_default(field: &Field) -> bool {
+    field.required && !field.kw
+}
+
+/// Whether the dataclass `child` can't be created because its base `parent`
+/// has a field with a default. `false` when a field of one is bound in the
+/// other, which may change the order or the defaults.
+fn clashes(parent: &Made, child: &Made) -> bool {
+    let apart = |a: &Made, b: &Made| a.class.fields.iter().all(|f| !b.bound.contains(f.name));
+    parent.class.fields.iter().any(has_default)
+        // Every class has some of the `__x__` names, such as `__doc__`.
+        && child.class.fields.iter().any(|f| lacks_default(f) && !f.name.starts_with("__"))
+        && apart(parent, child)
+        && apart(child, parent)
+}
+
+/// The top-level classes in version `v` of `f` that have a decorator and
+/// mention `class`. Reads only the text and entities.
+fn decorated_classes<'f>(f: &'f FileAnalysis, v: usize, class: &str) -> Vec<&'f str> {
+    let entities = f.entities[v].iter().filter_map(|e| {
+        let name = strip_dup_suffix(&e.name);
+        let text = f.src[v].get(e.span.clone())?;
+        (e.kind == EntityKind::Class
+            && !name.contains(['.', '/'])
+            && text.contains('@')
+            && mentions(text, class))
+        .then_some(name)
+    });
+    entities.collect()
+}
+
+/// The [`decorated_classes`] that only the version `other` added, and that the
+/// merge kept, each with its file.
+fn added_classes<'f, 'a>(
+    files: &'f [FileAnalysis<'a>],
+    class: &str,
+    changer: usize,
+    other: usize,
+) -> Vec<(&'f FileAnalysis<'a>, &'f str)> {
+    files
+        .iter()
+        .filter(|f| f.src[other] != f.src[BASE] && readable(f))
+        .flat_map(|f| {
+            decorated_classes(f, other, class)
+                .into_iter()
+                .map(move |name| (f, name))
+        })
+        .filter(|(f, name)| {
+            let defined = |v: usize| f.defs[v].contains_key(*name);
+            !defined(BASE) && !defined(changer) && defined(MERGED)
+        })
+        .collect()
+}
+
+/// The dataclass `name` in version `v` of `f`, whose only base is the `class`
+/// of `home`; `None` when that is not sure.
+fn subclass<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    home: &FileAnalysis<'a>,
+    v: usize,
+    class: &str,
+    name: &str,
+) -> Option<Made<'a>> {
+    let src = f.src[v];
+    if binds_unseen(src) {
+        return None;
+    }
+    let tree = f.tree(v)?;
+    let is_home = match uses(&tree, src, class)?.binding? {
+        Binding::Class(_) => std::ptr::eq(f, home),
+        Binding::From(module) => reaches(files, f, home, v, module),
+        Binding::Module(_) | Binding::Alias(_) => false,
+    };
+    if !is_home {
+        return None;
+    }
+    read_made(&tree, src, name, Some(class))
+}
+
+/// Whether a file mentions a way to bind names or members from outside.
+fn binds_unseen(src: &str) -> bool {
+    ["setattr", "patch", "globals"]
+        .iter()
+        .any(|word| mentions(src, word))
+}
+
 /// Whether a merged text names the constructor of `class`, by its own name or
 /// one it is imported as: `P.__new__.__defaults__ = ..` gives fields a default
 /// from outside.
@@ -364,6 +570,17 @@ fn required(class: &str, added: &[&str], changed: &[&str]) -> String {
             list(added),
             list(changed)
         ),
+    }
+}
+
+/// What the side did that gave `class` fields with a default.
+fn defaulted(class: &str, changed: &[&str], added: &[&str]) -> String {
+    let gave = format!("gave the {} of `{class}` a default", list(changed));
+    let gained = format!("added the {} to `{class}` with a default", list(added));
+    match (changed, added) {
+        (_, []) => gave,
+        ([], _) => gained,
+        _ => format!("{gave} and {gained}"),
     }
 }
 
@@ -424,10 +641,7 @@ fn calls<'a>(
     if !mentions(src, name) {
         return Some(Vec::new());
     }
-    if ["setattr", "patch", "globals"]
-        .iter()
-        .any(|word| mentions(src, word))
-    {
+    if binds_unseen(src) {
         return None;
     }
     // `pytestmark = pytest.mark.xfail` marks every test in the file.
@@ -955,6 +1169,13 @@ fn is_target(node: Node) -> bool {
 /// The parameters of the constructor that `@dataclass` or `NamedTuple` writes
 /// for the class `name`; `None` when they are not known for sure.
 fn read_class<'a>(tree: &Tree, src: &'a str, name: &str) -> Option<Class<'a>> {
+    read_made(tree, src, name, None).map(|made| made.class)
+}
+
+/// Like [`read_class`], for a class without a base class of its own, or for a
+/// dataclass whose only one is written `base`. A subclass is read without what
+/// it inherits.
+fn read_made<'a>(tree: &Tree, src: &'a str, name: &str, base: Option<&str>) -> Option<Made<'a>> {
     let marker = mentions(src, "KW_ONLY");
     if marker {
         // Unsure for an alias too, which would hide a marker.
@@ -980,6 +1201,13 @@ fn read_class<'a>(tree: &Tree, src: &'a str, name: &str) -> Option<Class<'a>> {
         .filter(|n| n.kind() == "decorator")
         .collect();
     let made = match (decorators.as_slice(), bases.as_slice()) {
+        ([decorator], [only]) if base.is_some() => {
+            if only.kind() != "identifier" || text(*only, src) != base {
+                return None;
+            }
+            Some(file.dataclass(*decorator)?)
+        }
+        _ if base.is_some() => return None,
         ([], [base]) if file.is_std(*base, "typing", "NamedTuple") => None,
         ([decorator], []) => Some(file.dataclass(*decorator)?),
         ([decorator], [base]) if text(*base, src) == Some("object") => {
@@ -987,9 +1215,13 @@ fn read_class<'a>(tree: &Tree, src: &'a str, name: &str) -> Option<Class<'a>> {
         }
         _ => return None,
     };
-    let mut class = file.fields(class.child_by_field_name("body")?, made)?;
+    let (mut class, bound) = file.fields(class.child_by_field_name("body")?, made)?;
     class.kw_only |= marker;
-    Some(class)
+    Some(Made {
+        class,
+        dataclass: made.is_some(),
+        bound,
+    })
 }
 
 /// The arguments of a `@dataclass` that matter here.
@@ -1055,8 +1287,12 @@ impl<'a> File<'_, 'a> {
     }
 
     /// The fields in `body`, of a class that `dataclass` decorates or else a
-    /// `NamedTuple`.
-    fn fields(&self, body: Node, dataclass: Option<Dataclass>) -> Option<Class<'a>> {
+    /// `NamedTuple`, and every name that `body` binds.
+    fn fields(
+        &self,
+        body: Node,
+        dataclass: Option<Dataclass>,
+    ) -> Option<(Class<'a>, BTreeSet<&'a str>)> {
         let src = self.src;
         let mut fields: Vec<Field> = Vec::new();
         let mut bound: HashMap<&str, usize> = HashMap::new();
@@ -1151,7 +1387,7 @@ impl<'a> File<'_, 'a> {
             .map(|f| f.name)
             .chain(marker)
             .all(|name| bound.get(name) == Some(&1))
-            .then_some(Class { fields, kw_only })
+            .then(|| (Class { fields, kw_only }, bound.into_keys().collect()))
     }
 
     /// Whether `annotation` is `ClassVar` or `ClassVar[..]`; `None` if it may
@@ -1290,5 +1526,38 @@ mod tests {
         assert!(found(&decorated("frozen=True"), CALLER).is_empty());
         assert!(found(&kw_only, "").is_empty(), "kw_only, one side only");
         assert!(found(&kw_only, "O = 1\n").is_empty(), "kw_only, no P");
+    }
+
+    #[test]
+    fn no_added_classes_without_a_new_subclass() {
+        let ours = HOME.replace("x: int\n", "x: int = 0\n");
+        let added = |before: &str, after: &str| -> Vec<String> {
+            let files = [
+                analyze(Language::Python, Some("a.py"), [HOME, &ours, HOME, &ours]).unwrap(),
+                analyze(
+                    Language::Python,
+                    Some("b.py"),
+                    [before, before, after, after],
+                )
+                .unwrap(),
+            ];
+            added_classes(&files, "P", OURS, THEIRS)
+                .into_iter()
+                .map(|(f, name)| format!("{} {name}", f.path.unwrap_or_default()))
+                .collect()
+        };
+        let import = "from dataclasses import dataclass\nfrom a import P\n";
+        let sub = format!("{import}\n\n@dataclass\nclass Q(P):\n    y: int\n");
+        assert_eq!(added(import, &sub), ["b.py Q"]);
+        assert!(added("", CALLER).is_empty(), "a call");
+        assert!(added(&sub, &sub).is_empty(), "nothing changed");
+        assert!(
+            added(&sub, &format!("{sub}    z: int\n")).is_empty(),
+            "Q was in base"
+        );
+        let plain = sub.replace("@dataclass\n", "");
+        assert!(added(import, &plain).is_empty(), "no decorator");
+        let other = sub.replace("Q(P)", "Q(R)");
+        assert!(added(import, &other).is_empty(), "another base");
     }
 }

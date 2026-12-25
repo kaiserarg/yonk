@@ -12,6 +12,8 @@ fn render(path: &str, map: &Map) -> String {
     }
     let (header, sep) = if path == "config.toml" {
         ("[settings]\n", " = ")
+    } else if path == ".env.example" {
+        ("", "=")
     } else {
         ("", ": ")
     };
@@ -34,6 +36,8 @@ fn parse(path: &str, text: &str) -> Map {
     let sep = if path == "config.toml" {
         assert_eq!(lines.next(), Some("[settings]"));
         " = "
+    } else if path == ".env.example" {
+        "="
     } else {
         ": "
     };
@@ -104,7 +108,10 @@ proptest! {
                     }
                 }
             }
-            for path in ["config.json", "compose.yaml", "config.toml"] {
+            for path in [
+                "config.json", "compose.yaml", "config.toml", "list.txt",
+                "schema.prisma", "config.yml", "config.yaml", ".env.example",
+            ] {
                 let [base, ours, theirs] = std::array::from_fn(|i| render(path, &maps[i]));
                 let result = merge_files(Path::new(path), &base, &ours, &theirs, &MergeOptions::default()).unwrap();
                 let must_merge = !overlap && git_clean(&base, &ours, &theirs);

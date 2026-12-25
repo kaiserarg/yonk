@@ -332,7 +332,6 @@ fn an_unclear_receiver_is_silent() {
         (IMPORT, "\nexport const f = (k = new K()) => k.run();\n"),
         (IMPORT, "\nconst k = new K() as any;\nk.run();\n"),
         (IMPORT, "\nconst k = new K.J();\nk.run();\n"),
-        (IMPORT, "\nnew K().run();\n"),
         (IMPORT, "\n// @ts-expect-error\nconst k = new K();\nk.run();\n"),
         ("import type { K } from './k';\n", NEW_USE),
         ("import { type K } from './k';\n", NEW_USE),

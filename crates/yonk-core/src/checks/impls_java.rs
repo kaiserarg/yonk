@@ -6,9 +6,10 @@
 //! # What counts
 //!
 //! Classes, records, enums and anonymous classes, against the interfaces they
-//! name or inherit. Methods are matched by name and parameter count. A type is
-//! reported only when the merged text lacks a method that exactly one side
-//! added, and no type in base, ours or theirs lacks that method already.
+//! name or inherit. An anonymous class `new I() { .. }` is read as a class that
+//! extends or implements `I`. Methods are matched by name and parameter count. A
+//! type is reported only when the merged text lacks a method that exactly one
+//! side added, and no type in base, ours or theirs lacks that method already.
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out: an abstract class; a supertype the merge's files don't show, or whose
@@ -26,6 +27,12 @@
 //! tree may see its own type of that package and name, which the merge need not
 //! show. Paths can't tell which modules depend on each other, so a class that
 //! implements an interface of another module is deliberately not reported.
+//! Files without a `package` share the unnamed package when they are in the same
+//! directory, or in those two trees. The types of a file with a method outside a
+//! type (a compact source file) are seen in that file only.
+//!
+//! Still missed: a type and its interface in two files of which only one has a
+//! `package`, and an abstract method added to an abstract class.
 //!
 //! # A type that became `sealed`
 //!
@@ -41,11 +48,11 @@
 //! read may declare the type. The list is compared by simple name, so a
 //! permitted type of the same name elsewhere hides a finding.
 //!
-//! Still missed: anonymous classes; a type `sealed` without `permits`, which
+//! Still missed: an anonymous class of the `sealed` type; a type `sealed` without `permits`, which
 //! allows the subtypes in its own file; a type that was `sealed` before and
 //! whose `permits` changed; a supertype written with its package or outer type
 //! (`implements p.K`) or imported by `import p.*`; a subtype in another file when
-//! either has no `package`; and a name declared twice.
+//! only one of them has a `package`; and a name declared twice.
 //!
 //! # A lambda for an interface that gained a second method
 //!
@@ -618,6 +625,9 @@ struct Names<'a> {
     /// The path before `.*` of each other import.
     globs: Vec<&'a str>,
     type_params: HashSet<&'a str>,
+    /// It has a method outside a type, so its types are members of a class
+    /// without a name and no other file sees them.
+    compact: bool,
 }
 
 /// One version of all Java files of the merge.
@@ -789,14 +799,19 @@ impl<'a> Version<'a> {
         if !sees(here.root?, there.root?) {
             return None;
         }
-        let package = there.package?;
-        let from = here.package?;
         let mut imports = here.imports.iter().filter(|(n, _)| *n == name).peekable();
-        let found = if imports.peek().is_some() {
-            let full = format!("{package}.{name}");
-            imports.all(|(_, path)| *path == full)
-        } else {
-            from == package
+        let found = match (here.package, there.package) {
+            (Some(from), Some(package)) => {
+                if imports.peek().is_some() {
+                    let full = format!("{package}.{name}");
+                    imports.all(|(_, path)| *path == full)
+                } else {
+                    from == package
+                }
+            }
+            // The unnamed package, from which nothing can be imported.
+            (None, None) => imports.peek().is_none() && !there.compact,
+            _ => false,
         };
         (ty.top_level && found).then_some(t)
     }
@@ -955,6 +970,7 @@ impl<'a> Version<'a> {
                 ),
                 "method_declaration" | "field_declaration" => {
                     let Some(ty) = within.and_then(|t| self.types.get_mut(t)) else {
+                        names.compact = true;
                         return;
                     };
                     if node.kind() == "field_declaration" {

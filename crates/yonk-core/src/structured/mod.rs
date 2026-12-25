@@ -79,8 +79,10 @@
 //!   added lines, both sets are kept next to the base line they followed.
 //! - **Other `*.txt` files** ([`line_set`]): git's line merge, but where it
 //!   conflicts and all three versions are the same kind of sorted list with
-//!   no repeats, every kept and added line, sorted. They have no [`Format`],
-//!   and `yonk setup` does not route them.
+//!   no repeats, every kept and added line, sorted. Where that does not
+//!   apply either, the private `headed_list` module is asked; it is still
+//!   empty. Licenses, `CMakeLists.txt`, `robots.txt` and `llms.txt` have no
+//!   [`Format`] and always take git's line merge.
 //! - **`.pre-commit-config.yaml`** ([`precommit`]): `repos:` blocks merged
 //!   by URL.
 //! - **GitHub Actions workflows** ([`yaml::merge_gha`]:
@@ -99,14 +101,18 @@
 //!   whole-file conflict whose opening marker names the key. Workflows and
 //!   Compose files conflict on such a key too, and so does
 //!   `.pre-commit-config.yaml` where its own merge can't read the file.
+//!   Where git's line merge conflicts, the private `yaml_side_by_side` module
+//!   is asked; it is still empty.
 //! - **`.env`, `.env.*` and `*.properties`** (the private `dotenv` module):
 //!   git's line merge, but a clean one that defines a key more often than
 //!   base and both sides do is a whole-file conflict whose opening marker
-//!   names the key.
+//!   names the key. `yonk setup` routes only `.env.example` of these.
 //! - **`*.proto`, `*.graphql` and `*.gql`, `*.tf`, `*.prisma`** (the private
 //!   `added_twice_*` modules): git's line merge. Each module may refuse a
 //!   clean one that repeats a name in a block, as for `.env`, but their
-//!   checks are still empty, so git's result is always kept.
+//!   checks are still empty, so git's result is always kept. Where git's
+//!   line merge of a `*.prisma` file conflicts, the private `prisma_fields`
+//!   module is asked; it is still empty too.
 //!
 //! Version bumped on both sides: Renovate, Dependabot and release branches
 //! often move the same version to two different, higher values. These
@@ -170,6 +176,8 @@ mod dotenv;
 pub mod gha_pins;
 pub mod go_mod;
 pub mod go_sum;
+// Lists under headings in `*.txt`: still empty.
+mod headed_list;
 pub mod json;
 // JSONC config files (comments, trailing commas), on the keyed core.
 mod jsonc;
@@ -180,10 +188,14 @@ pub mod line_set;
 pub mod markdown;
 pub mod pnpm_lock;
 pub mod precommit;
+// Fields both sides added to a `*.prisma` block: still empty.
+mod prisma_fields;
 pub mod toml;
 pub mod toml_lock;
 pub mod xml_deps;
 pub mod yaml;
+// Entries both sides added side by side in plain YAML: still empty.
+mod yaml_side_by_side;
 pub mod yarn_lock;
 
 use crate::line;
@@ -191,7 +203,8 @@ use crate::merge::{FallbackReason, MergeOptions, MergeOutcome, MergeReport, Merg
 use std::path::Path;
 
 /// `.gitattributes` patterns for the files [`format_for`] recognises by
-/// exact name, so `yonk setup` routes them to the merge driver. Changelogs
+/// name, so `yonk setup` routes them to the merge driver. `.env.example` is
+/// here without a [`Format`]: it is line-merged and only checked. Changelogs
 /// are routed by the globs in [`changelog::ATTR_PATTERNS`] (`CHANGELOG*`,
 /// ...), which cover every name a list here could hold.
 pub const ATTR_PATTERNS: &[&str] = &[
@@ -230,6 +243,11 @@ pub const ATTR_PATTERNS: &[&str] = &[
     "compose.*.yaml",
     "*.json",
     "*.toml",
+    "*.txt",
+    "*.prisma",
+    ".env.example",
+    "*.yml",
+    "*.yaml",
 ];
 
 /// `.gitattributes` patterns for the files [`format_for`] recognises by
@@ -294,6 +312,36 @@ pub enum Format {
     YamlConfig,
     /// `.pre-commit-config.yaml`: its `repos:` blocks, keyed by URL.
     PreCommit,
+    /// Any other `*.txt`, except names known to hold something else
+    /// (`LICENSE.txt`, `CMakeLists.txt`): lists under headings.
+    HeadedList,
+    /// `*.prisma`: fields both sides added.
+    PrismaFields,
+    /// Any other `*.yml` or `*.yaml`: entries both sides added side by side.
+    YamlSideBySide,
+}
+
+impl Format {
+    /// Whether git's line merge, with the checks and the sorted-list merge a
+    /// file of this kind had before it had a format, decides first, and
+    /// [`merge_with`] is asked only where that leaves git's conflict.
+    fn after_line_merge(self) -> bool {
+        matches!(
+            self,
+            Format::HeadedList | Format::PrismaFields | Format::YamlSideBySide
+        )
+    }
+
+    /// Whether the format's own module is still empty, so that [`merge_with`]
+    /// is always [`Structured::Unsupported`] and reports should treat the file
+    /// as one without a structured merge. A module that starts to merge takes
+    /// its format out of this list.
+    pub fn line_only(self) -> bool {
+        matches!(
+            self,
+            Format::HeadedList | Format::PrismaFields | Format::YamlSideBySide
+        )
+    }
 }
 
 /// The outcome of a structured merge.
@@ -380,7 +428,16 @@ pub fn format_for(path: &Path) -> Option<Format> {
         _ => line_set::flavor_for_path(path)
             .map(Format::LineSet)
             .or_else(|| changelog::is_changelog_name(name).then_some(Format::Changelog))
-            .or_else(|| markdown::is_markdown_name(name).then_some(Format::Markdown)),
+            .or_else(|| markdown::is_markdown_name(name).then_some(Format::Markdown))
+            .or_else(|| line_set::is_text_list_path(path).then_some(Format::HeadedList))
+            .or_else(|| {
+                (NamedFile::for_path(path) == Some(NamedFile::Prisma))
+                    .then_some(Format::PrismaFields)
+            })
+            .or_else(|| {
+                (is_yaml_name(path) && crate::Language::from_path(path).is_none())
+                    .then_some(Format::YamlSideBySide)
+            }),
     }
 }
 
@@ -422,6 +479,9 @@ pub fn merge_with(
         Format::GhaPins => yaml::merge_gha(base, ours, theirs, diff_algorithm),
         Format::YamlConfig => yaml::merge_config(base, ours, theirs, diff_algorithm),
         Format::PreCommit => precommit::merge(base, ours, theirs),
+        Format::HeadedList => headed_list::merge(base, ours, theirs),
+        Format::PrismaFields => prisma_fields::merge(base, ours, theirs),
+        Format::YamlSideBySide => yaml_side_by_side::merge(base, ours, theirs),
     };
     // Check after the JSONC fallback so it cannot undo this decision.
     if matches!(result, Structured::Clean(_))
@@ -513,11 +573,12 @@ pub fn with_bump_policy<R>(
 /// repeats a key more often than the inputs explain, and clean line merges
 /// that move a TOML key into another table are refused. A structural conflict
 /// also prevents a clean line merge from restoring a deleted TOML key.
-/// A `*.txt` file without a format is line-merged here too, and where that
+/// A [`Format::HeadedList`] file is line-merged here too, and where that
 /// conflicts may merge as a sorted list (`text_list_report`).
-/// YAML files without a format of their own, `.env` and `.properties` files,
-/// and the files of [`NamedFile`] are line-merged here too, to refuse a clean
-/// result that holds a key twice (`plain_yaml_report`, `checked_line_report`).
+/// [`Format::YamlSideBySide`], `.env` and `.properties` files, and the files
+/// of [`NamedFile`] are line-merged here too, to refuse a clean result that
+/// holds a key twice (`plain_yaml_report`, `checked_line_report`). Only where
+/// the result is still git's conflict is the format's own module asked.
 pub(crate) fn merge_report(
     path: &Path,
     base: &str,
@@ -531,33 +592,12 @@ pub(crate) fn merge_report(
         return None;
     }
     let Some(format) = format else {
-        if is_yaml_name(path) {
-            return plain_yaml_report(path, base, ours, theirs, opts);
-        }
-        if let Some(flavor) = dotenv::flavor(path) {
-            return checked_line_report(path, base, ours, theirs, opts, |sides, merged| {
-                dotenv::added_twice(flavor, sides, merged)
-            });
-        }
-        if line_set::is_text_list_path(path) {
-            return text_list_report(path, base, ours, theirs, opts);
-        }
-        let file = NamedFile::for_path(path)?;
-        return checked_line_report(path, base, ours, theirs, opts, |sides, merged| {
-            file.added_twice(sides, merged)
-        });
+        return formatless_report(path, base, ours, theirs, opts);
     };
-    // Bumps count only when this merge is clean: a conflict writes the line
-    // merge's text, where nothing was resolved.
-    let before = bump::SCOPE.with(|s| s.borrow().resolved.as_ref().map_or(0, Vec::len));
-    let structured = merge_with(format, base, ours, theirs, opts.line.diff_algorithm);
-    if !matches!(structured, Structured::Clean(_)) {
-        bump::SCOPE.with(|s| {
-            if let Some(v) = s.borrow_mut().resolved.as_mut() {
-                v.truncate(before);
-            }
-        });
+    if format.after_line_merge() {
+        return after_line_report(format, path, base, ours, theirs, opts);
     }
+    let structured = merge_in_scope(format, base, ours, theirs, opts);
     let mut labels = line::Labels::default();
     // Git's clean line merge of a TOML config file that defines a key or
     // table twice is not TOML at all: a semantic break, kept as a conflict
@@ -678,6 +718,79 @@ pub(crate) fn merge_report(
         config_clash: None,
         config_break,
     })
+}
+
+/// [`merge_with`] in the caller's bump scope. Bumps count only when this merge
+/// is clean: a conflict writes the line merge's text, where nothing was
+/// resolved.
+fn merge_in_scope(
+    format: Format,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    opts: &MergeOptions,
+) -> Structured {
+    let before = bump::SCOPE.with(|s| s.borrow().resolved.as_ref().map_or(0, Vec::len));
+    let structured = merge_with(format, base, ours, theirs, opts.line.diff_algorithm);
+    if !matches!(structured, Structured::Clean(_)) {
+        bump::SCOPE.with(|s| {
+            if let Some(v) = s.borrow_mut().resolved.as_mut() {
+                v.truncate(before);
+            }
+        });
+    }
+    structured
+}
+
+/// The merge of a file by its path alone, for one without a [`Format`] or
+/// with one that comes after the line merge ([`Format::after_line_merge`]):
+/// git's line merge with the check or the sorted-list merge for its kind.
+/// `None` for any other file.
+fn formatless_report(
+    path: &Path,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    opts: &MergeOptions,
+) -> Option<MergeReport> {
+    if is_yaml_name(path) {
+        return plain_yaml_report(path, base, ours, theirs, opts);
+    }
+    if let Some(flavor) = dotenv::flavor(path) {
+        return checked_line_report(path, base, ours, theirs, opts, |sides, merged| {
+            dotenv::added_twice(flavor, sides, merged)
+        });
+    }
+    if line_set::is_text_list_path(path) {
+        return text_list_report(path, base, ours, theirs, opts);
+    }
+    let file = NamedFile::for_path(path)?;
+    checked_line_report(path, base, ours, theirs, opts, |sides, merged| {
+        file.added_twice(sides, merged)
+    })
+}
+
+/// The merge of a file whose format comes after the line merge
+/// ([`Format::after_line_merge`]): [`formatless_report`], unless that leaves
+/// git's own conflict and the format's module merges it cleanly.
+fn after_line_report(
+    format: Format,
+    path: &Path,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    opts: &MergeOptions,
+) -> Option<MergeReport> {
+    let mut report = formatless_report(path, base, ours, theirs, opts)?;
+    if matches!(report.outcome, MergeOutcome::Conflict { .. })
+        && matches!(report.strategy, MergeStrategy::Line(_))
+    {
+        if let Structured::Clean(text) = merge_in_scope(format, base, ours, theirs, opts) {
+            report.outcome = MergeOutcome::Clean(text);
+            report.strategy = MergeStrategy::Entity;
+        }
+    }
+    Some(report)
 }
 
 /// Whether the file name ends in `.yaml` or `.yml`.
@@ -1264,11 +1377,23 @@ mod tests {
             ("history.py", None),
             ("README.md", Some(Format::Markdown)),
             ("docs/guide.markdown", Some(Format::Markdown)),
-            ("notes.txt", None),
+            ("notes.txt", Some(Format::HeadedList)),
+            ("LICENSE.txt", None),
+            ("src/CMakeLists.txt", None),
+            ("robots.txt", None),
+            ("my-requirements/dev.txt", None),
+            ("notes.TXT", Some(Format::HeadedList)),
+            ("notes.txt.bak", None),
+            ("db/schema.prisma", Some(Format::PrismaFields)),
+            ("schema.PRISMA", None),
+            (".env.example", None),
+            (".env", None),
+            ("conf/app.yaml", Some(Format::YamlSideBySide)),
+            ("app.YML", None),
             ("src/main.go", None),
             (".github/workflows/ci.yml", Some(Format::GhaPins)),
             ("action.yaml", Some(Format::GhaPins)),
-            ("ci.yml", None),
+            ("ci.yml", Some(Format::YamlSideBySide)),
             ("docker-compose.yml", Some(Format::YamlConfig)),
             (
                 "deploy/docker-compose.override.yaml",
@@ -1279,7 +1404,7 @@ mod tests {
             // A workflow named like a Compose file is still a workflow.
             (".github/workflows/compose.yml", Some(Format::GhaPins)),
             ("docker-compose.yml.bak", None),
-            ("composer.yml", None),
+            ("composer.yml", Some(Format::YamlSideBySide)),
         ];
         for (path, want) in cases {
             assert_eq!(format_for(Path::new(path)), *want, "{path}");
@@ -1307,9 +1432,156 @@ mod tests {
     fn every_attr_pattern_is_recognised() {
         for p in ATTR_PATTERNS {
             let format = format_for(Path::new(p));
-            assert!(format.is_some(), "{p}");
+            // Merged by lines with the `dotenv` check only.
+            assert_eq!(format.is_none(), *p == ".env.example", "{p}");
             // Changelogs are routed by the changelog globs, not by name.
             assert_ne!(format, Some(Format::Changelog), "{p}");
+        }
+    }
+
+    /// The files that had a format before the last five patterns of
+    /// [`ATTR_PATTERNS`] were added still have the same one.
+    #[test]
+    fn earlier_patterns_keep_their_format() {
+        use line_set::Flavor::{Ignore, Requirements};
+        use toml_lock::Flavor::{Cargo, Poetry, Uv};
+        let by_name = [
+            ("package.json", Format::Json),
+            ("package-lock.json", Format::NpmLock),
+            ("npm-shrinkwrap.json", Format::NpmLock),
+            ("pnpm-lock.yaml", Format::PnpmLock),
+            ("go.sum", Format::GoSum),
+            ("go.mod", Format::GoMod),
+            ("Cargo.lock", Format::TomlLock(Cargo)),
+            ("uv.lock", Format::TomlLock(Uv)),
+            ("poetry.lock", Format::TomlLock(Poetry)),
+            ("yarn.lock", Format::YarnLock),
+            ("pom.xml", Format::XmlDeps),
+            ("*.csproj", Format::XmlDeps),
+            ("*.fsproj", Format::XmlDeps),
+            ("*.vbproj", Format::XmlDeps),
+            ("Directory.Packages.props", Format::XmlDeps),
+            ("*.md", Format::Markdown),
+            ("*.markdown", Format::Markdown),
+            ("requirements*.txt", Format::LineSet(Requirements)),
+            ("constraints*.txt", Format::LineSet(Requirements)),
+            (".gitignore", Format::LineSet(Ignore)),
+            (".dockerignore", Format::LineSet(Ignore)),
+            (".npmignore", Format::LineSet(Ignore)),
+            ("action.yml", Format::GhaPins),
+            ("action.yaml", Format::GhaPins),
+            (".pre-commit-config.yaml", Format::PreCommit),
+            ("docker-compose.yml", Format::YamlConfig),
+            ("docker-compose.yaml", Format::YamlConfig),
+            ("docker-compose.*.yml", Format::YamlConfig),
+            ("docker-compose.*.yaml", Format::YamlConfig),
+            ("compose.yml", Format::YamlConfig),
+            ("compose.yaml", Format::YamlConfig),
+            ("compose.*.yml", Format::YamlConfig),
+            ("compose.*.yaml", Format::YamlConfig),
+            ("*.json", Format::JsonConfig),
+            ("*.toml", Format::Toml),
+        ];
+        // The table holds every pattern but the new ones, in order.
+        let (earlier, new) = ATTR_PATTERNS.split_at(by_name.len());
+        assert_eq!(by_name.map(|(p, _)| p), earlier);
+        assert_eq!(
+            new,
+            ["*.txt", "*.prisma", ".env.example", "*.yml", "*.yaml"]
+        );
+        let by_path = [
+            ("requirements/dev.txt", Format::LineSet(Requirements)),
+            ("a/requirements/dev.in", Format::LineSet(Requirements)),
+            ("constraints/py311.txt", Format::LineSet(Requirements)),
+            ("constraints/py311.in", Format::LineSet(Requirements)),
+            (".github/workflows/ci.yml", Format::GhaPins),
+            ("a/.github/workflows/ci.yaml", Format::GhaPins),
+            ("CHANGES.txt", Format::Changelog),
+            ("CHANGELOG.txt", Format::Changelog),
+        ];
+        for (pattern, want) in by_name.into_iter().chain(by_path) {
+            for dir in ["", "a/b/"] {
+                let path = format!("{dir}{}", pattern.replace('*', "dev"));
+                assert_eq!(format_for(Path::new(&path)), Some(want), "{path}");
+            }
+            assert!(!want.line_only(), "{pattern}");
+        }
+        for glob in changelog::ATTR_PATTERNS {
+            let path = glob.replace('*', ".md");
+            let want = Some(Format::Changelog);
+            assert_eq!(format_for(Path::new(&path)), want, "{path}");
+        }
+    }
+
+    /// The rules these files had before they had a format still apply: a
+    /// sorted list merges, a name added twice is refused, and git's result
+    /// stands everywhere else.
+    #[test]
+    fn formats_after_the_line_merge_keep_the_earlier_rules() {
+        let o = MergeOptions::default();
+        let report = |path: &str, [base, ours, theirs]: [&str; 3]| {
+            merge_report(Path::new(path), base, ours, theirs, &o).unwrap()
+        };
+        let base: String = (10..40).map(|i| format!("w{i}\n")).collect();
+        let ours = base.replace("w20\n", "w20\nw20a\n");
+        let theirs = base.replace("w20\n", "w20\nw20b\n");
+        let both = base.replace("w20\n", "w20\nw20a\nw20b\n");
+        for sides in [[&*base, &ours, &theirs], [&base, &theirs, &ours]] {
+            let r = report("words.txt", sides);
+            assert_eq!(r.outcome, MergeOutcome::Clean(both.clone()));
+            assert_eq!(r.strategy, MergeStrategy::Entity);
+            assert_eq!(r.line_conflicts, Some(1));
+        }
+
+        let yaml = [
+            "a: 1\nb: 1\nc: 1\n",
+            "n: 1\na: 1\nb: 1\nc: 1\n",
+            "a: 1\nb: 1\nc: 1\nn: 2\n",
+        ];
+        for path in ["app.yml", "app.yaml"] {
+            for sides in [yaml, [yaml[0], yaml[2], yaml[1]]] {
+                let r = report(path, sides);
+                assert!(r.refused_clean, "{path} {r:?}");
+                assert!(r.outcome.text().contains("defines YAML key `n` twice"));
+            }
+        }
+
+        let env = [
+            "A=1\nB=1\nC=1\n",
+            "N=1\nA=1\nB=1\nC=1\n",
+            "A=1\nB=1\nC=1\nN=2\n",
+        ];
+        assert!(report(".env.example", env).refused_clean);
+
+        // Git's conflict stands, reported as the line fallback would.
+        let line = MergeStrategy::Line(FallbackReason::UnsupportedLanguage);
+        for path in [
+            "notes.txt",
+            "a.prisma",
+            "app.yml",
+            "app.yaml",
+            ".env.example",
+        ] {
+            let [base, ours, theirs] = CLASH;
+            let labels = line::Labels::default();
+            let git = line::merge_lines_with_options(base, ours, theirs, &labels, &o.line);
+            let r = report(path, CLASH);
+            assert_eq!(r.outcome.text(), git.text, "{path}");
+            assert_eq!(r.outcome.conflicts(), git.conflicts, "{path}");
+            assert_eq!(r.strategy, line, "{path}");
+        }
+    }
+
+    #[test]
+    fn empty_formats_merge_nothing() {
+        for format in [
+            Format::HeadedList,
+            Format::PrismaFields,
+            Format::YamlSideBySide,
+        ] {
+            assert!(format.line_only() && format.after_line_merge());
+            let got = merge(format, "a\n", "b\n", "a\n");
+            assert_eq!(got, Structured::Unsupported, "{format:?}");
         }
     }
 
@@ -1391,6 +1663,9 @@ mod tests {
                     Format::GhaPins => "gha",
                     Format::YamlConfig => "yaml-config",
                     Format::PreCommit => "pre-commit",
+                    Format::HeadedList => "headed-list",
+                    Format::PrismaFields => "prisma-fields",
+                    Format::YamlSideBySide => "yaml-side-by-side",
                 })
                 .or_default();
             let r = crate::merge::merge_files_report(
@@ -1822,7 +2097,8 @@ mod tests {
             let path = Path::new(path);
             assert_eq!(NamedFile::for_path(path), want, "{path:?}");
             if want.is_some() {
-                assert_eq!(format_for(path), None, "{path:?}");
+                let format = (want == Some(NamedFile::Prisma)).then_some(Format::PrismaFields);
+                assert_eq!(format_for(path), format, "{path:?}");
             }
         }
         assert_eq!(format_for(Path::new("a.tf.json")), Some(Format::JsonConfig));

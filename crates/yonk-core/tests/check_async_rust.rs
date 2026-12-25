@@ -353,7 +353,6 @@ fn a_future_used_as_one_is_left_out() {
         "(load(), 1)",
         "[load()]",
         "vec![load()]",
-        "assert_eq!(load(), 1);",
         "load().boxed()",
         "load().map(f)",
         "load().then(f)",

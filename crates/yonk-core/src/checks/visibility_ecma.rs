@@ -12,8 +12,9 @@
 //! - The use is `k.member`, where the nearest `k` is a parameter or a `const`
 //!   or `let` whose written type is exactly the class, or a `const` that is
 //!   exactly `new K(..)` ([`Uses::binding`]), and every other mention of `k` in
-//!   its scope only reads it ([`is_read`]). For `new K(..)`, every mention of
-//!   `K` in the file must be the class too ([`Uses::class_is_certain`]).
+//!   its scope only reads it ([`is_read`]). Or it is `new K(..).member` itself.
+//!   For both forms of `new K(..)`, every mention of `K` in the file must be
+//!   the class too ([`Uses::class_is_certain`]).
 //! - The use of a static member is `K.member`, where every mention of `K` in
 //!   the file is the class or a read of it ([`Uses::class_is_certain`]).
 //! - The using file declares the class, or imports it by name, or for a written
@@ -25,14 +26,16 @@
 //!   the class, which TypeScript lets in ([`may_bind_this`]).
 //!
 //! Limits: other receivers without a written type are not reported (`let k =
-//! new K()`, `new K().run()`, `new a.K()`), nor are default imports, `import a =
-//! require()`, barrel files and path aliases, nor uses inside any decorator or
-//! in files the merge did not change. Neither is a use of a static member
-//! through a namespace (`a.K.member`), a subclass (`S.member`) or `this`, nor
-//! one of a `protected` member, on `K` or on `new K(..)`, in a file that passes
-//! `K` to a function, compares it or calls another method on it. The check
-//! only sees the files of the merge: it takes `./k` for a changed `k/index.ts`
-//! even when an unchanged `k.ts` beside it is what the import means.
+//! new K()`, `new a.K()`, a `new K` without parentheses, a cast such as `(new
+//! K() as K).run()`), nor are default imports, `import a = require()`, barrel
+//! files and path aliases, nor uses inside any decorator or in files the merge
+//! did not change. An index (`new K()['run']()`) is none either: TypeScript
+//! allows it. Neither is a use of a static member through a namespace
+//! (`a.K.member`), a subclass (`S.member`) or `this`, nor one of a `protected`
+//! member, on `K` or on `new K(..)`, in a file that passes `K` to a function,
+//! compares it or calls another method on it. The check only sees the files of
+//! the merge: it takes `./k` for a changed `k/index.ts` even when an unchanged
+//! `k.ts` beside it is what the import means.
 //!
 //! The kind is not `BrokenReference`: the merge acts on that one as if the
 //! name were gone.
@@ -507,7 +510,8 @@ enum Receiver {
     Doubt,
     /// The class, by its written type.
     Written,
-    /// What `new K(..)` made, if [`Uses::class_is_certain`] confirms `K`.
+    /// What `new K(..)` made, in a `const` or used at once, if
+    /// [`Uses::class_is_certain`] confirms `K`.
     Constructed,
 }
 
@@ -531,22 +535,31 @@ struct Uses<'s> {
 
 impl<'s> Uses<'s> {
     /// Whether the member access `node` is on a variable that certainly holds
-    /// the class, from where the member can't be used. For a static member, it
-    /// is on the class's name. [`Uses::class_is_certain`] has to confirm that
-    /// name, and the one in `new K(..)`.
+    /// the class, or on `new K(..)` itself, from where the member can't be used.
+    /// For a static member, it is on the class's name.
+    /// [`Uses::class_is_certain`] has to confirm that name, and the one in
+    /// `new K(..)`.
     fn is_outside_use(&mut self, node: Node) -> bool {
-        let Some(name) = node
-            .child_by_field_name("object")
-            .map(unwrapped)
-            .filter(|o| o.kind() == "identifier")
-            .and_then(|o| self.src.get(o.byte_range()))
-        else {
+        let Some(object) = node.child_by_field_name("object").map(unwrapped) else {
+            return false;
+        };
+        let direct = !self.is_static && self.is_new_class(object);
+        let name = if direct {
+            // No variable to look up: `certain` is known from the start.
+            ""
+        } else if let Some(name) = self
+            .src
+            .get(object.byte_range())
+            .filter(|_| object.kind() == "identifier")
+        {
+            name
+        } else {
             return false;
         };
         if self.is_static {
             return Some(name) == self.class && self.is_outside_class(node);
         }
-        let mut certain = None;
+        let mut certain = direct.then_some(Receiver::Constructed);
         let mut at = node;
         while let Some(scope) = at.parent() {
             at = scope;
@@ -690,13 +703,18 @@ impl<'s> Uses<'s> {
                 .parent()
                 .is_some_and(|p| node_field(p, "kind", self.src) == Some("const"));
         is_const
-            && binding.child_by_field_name("value").is_some_and(|value| {
-                value.kind() == "new_expression"
-                    && value.child_by_field_name("arguments").is_some()
-                    && value
-                        .child_by_field_name("constructor")
-                        .is_some_and(|c| c.kind() == "identifier" && self.is_local_class(c))
-            })
+            && binding
+                .child_by_field_name("value")
+                .is_some_and(|value| self.is_new_class(value))
+    }
+
+    /// Whether `value` is exactly `new K(..)`, with `K` the class's name.
+    fn is_new_class(&self, value: Node) -> bool {
+        value.kind() == "new_expression"
+            && value.child_by_field_name("arguments").is_some()
+            && value
+                .child_by_field_name("constructor")
+                .is_some_and(|c| c.kind() == "identifier" && self.is_local_class(c))
     }
 
     /// Whether the text of `node` is the class's name in this file.
@@ -1008,6 +1026,7 @@ mod tests {
         assert_eq!(gate(PRIVATE_K, ""), none, "no use");
         for using in [
             "import { K } from './k';\nconst k = new K();\nk.run();\n",
+            "import { K } from './k';\nnew K().run();\n",
             "import * as a from './k';\nexport const f = (k: a.K) => k.run();\n",
         ] {
             assert_eq!(gate(PRIVATE_K, using), ["run"], "{using}");

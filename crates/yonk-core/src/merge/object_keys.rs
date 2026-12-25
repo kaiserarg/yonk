@@ -19,6 +19,10 @@
 //! return `None`, and the caller keeps its line merge. A clean result is
 //! parsed again and must hold exactly the entries the merge meant to write.
 //!
+//! A TS/JS unit can start with the end of the definition above it (the `}` of
+//! an interface right above the constant). Those closers count as text before
+//! the literal, merged like the rest of it.
+//!
 //! Go keyed composite literals (`map[string]T{"a": x}`, `Options{Name: x}`,
 //! `&Options{Name: x}`), in a `var` of their own or as one spec of a
 //! `var (...)` group (its own unit, see `go_parse`), merge the same
@@ -134,6 +138,18 @@ pub(super) fn literal(lang: Language, unit: &str, shape: Shape) -> Option<Litera
     if go {
         let (parsed, src, offset) = go_parse(unit)?;
         return literal_in(lang, unit, &parsed, &src, offset, shape);
+    }
+    // The end of the definition above belongs to this unit when nothing
+    // separates the two: `}` before `export const x = {`.
+    if is_ecma(lang) && shape == Shape::Object {
+        let code = unit.trim_start_matches(|c: char| c.is_whitespace() || "})];,".contains(c));
+        let cut = unit.len() - code.len();
+        if !blank(unit.get(..cut)?) {
+            let parsed = parse_with_tree(lang, code).ok()?;
+            let mut lit = literal_in(lang, code, &parsed, code, 0, shape)?;
+            lit.pre = unit.get(..cut + lit.pre.len())?;
+            return Some(lit);
+        }
     }
     let parsed = parse_with_tree(lang, unit).ok()?;
     literal_in(lang, unit, &parsed, unit, 0, shape)

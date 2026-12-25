@@ -17,6 +17,9 @@
 //!   also checks for stale yonk blocks in the root `.gitattributes`,
 //!   `info/attributes` and the global attributes file (yonk-saz0, yonk-yb0d).
 //!   An info block must repeat the repo's merge exclusions or it overrides them.
+//!   And it warns about each `merge=<driver>` the repo's `.gitattributes` files
+//!   name that this clone has no `merge.<driver>.driver` for (yonk-cw5k9.19):
+//!   git then falls back to its line merge, silently, and Yonk stays out.
 //! - `version`: this binary's version, and the driver binary's when it differs.
 //!   The driver's `--version` gets [`VERSION_TIMEOUT`]; one that hangs is
 //!   killed and reported as a warning (it would hang every merge too).
@@ -139,7 +142,10 @@ pub fn diagnose(cwd: &Path) -> Vec<Check> {
 
     let (driver_check, driver_bin) = check_driver(&git, top.as_deref());
     checks.push(driver_check);
-    checks.push(check_attributes(top.as_deref()));
+    checks.push(with_missing_drivers(
+        check_attributes(top.as_deref()),
+        top.as_deref(),
+    ));
     checks.push(check_version(driver_bin.as_deref()));
     checks.push(check_jj(cwd));
     checks
@@ -729,6 +735,140 @@ fn check_attributes(top: Option<&Path>) -> Check {
     }
 }
 
+/// A merge driver and the patterns that name it.
+type NamedDriver = (String, Vec<String>);
+
+/// `check`, plus a warning for each merge driver the repo names and this clone
+/// has not installed. An `ok` becomes a `warn`; a `fail` stays one.
+fn with_missing_drivers(mut check: Check, top: Option<&Path>) -> Check {
+    let Some(top) = top else {
+        return check;
+    };
+    let missing = missing_drivers(&Git { cwd: top }, top);
+    if missing.is_empty() {
+        return check;
+    }
+    if check.status == Status::Ok {
+        check.status = Status::Warn;
+    }
+    for (name, patterns) in &missing {
+        let patterns: Vec<&str> = patterns.iter().map(String::as_str).collect();
+        check.detail.push_str(&format!(
+            "; .gitattributes names merge driver `{name}`, which this clone has not installed \
+             (merge.{name}.driver is not set), for: {}",
+            short_list(&patterns)
+        ));
+    }
+    let keys: Vec<String> = missing
+        .iter()
+        .map(|(name, _)| format!("merge.{name}.driver"))
+        .collect();
+    let (drivers, are) = match keys.len() {
+        1 => ("driver", "is"),
+        _ => ("drivers", "are"),
+    };
+    let fix = format!(
+        "install the repo's own merge {drivers} (its docs or setup script should say how) so that \
+         {} {are} set; until then Yonk leaves these files to git",
+        keys.join(", ")
+    );
+    check.fix = Some(match check.fix.take() {
+        Some(first) => format!("{first}; {fix}"),
+        None => fix,
+    });
+    check
+}
+
+/// The drivers the repo's attributes files name that have no command in the
+/// git config. `merge.<name>.name` alone, or an empty command, is not one.
+fn missing_drivers(git: &Git, top: &Path) -> Vec<NamedDriver> {
+    const FILE: &str = ".gitattributes";
+    let root = read_attributes(&top.join(FILE)).unwrap_or_default();
+    let mut nested: Vec<(String, String)> = Vec::new();
+    let args = ["ls-files", "-z", "--", ":(glob)**/.gitattributes"];
+    if let Some((0, paths)) = git.run(&args) {
+        for path in paths.split('\0').filter(|p| !p.is_empty() && *p != FILE) {
+            if let Some(text) = read_attributes(&top.join(path)) {
+                nested.push((path.to_owned(), text));
+            }
+        }
+    }
+    let mut named = named_drivers(&root, &nested);
+    named.retain(|(name, _)| {
+        match git.run(&["config", "--get", &format!("merge.{name}.driver")]) {
+            Some((0, driver)) => driver.is_empty(),
+            // 1: no such key. Anything else says nothing about the driver.
+            other => matches!(other, Some((1, _))),
+        }
+    });
+    named
+}
+
+/// The text of an attributes file as git reads it: not through a symlink, and
+/// without a leading byte order mark. `None` when there is none to read.
+fn read_attributes(path: &Path) -> Option<String> {
+    // Only a regular file: opening a FIFO would hang.
+    if !std::fs::symlink_metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&std::fs::read(path).ok()?).into_owned();
+    Some(match text.strip_prefix('\u{feff}') {
+        Some(rest) => rest.to_owned(),
+        None => text,
+    })
+}
+
+/// The merge drivers that the root attributes file and the `nested` ones (path,
+/// text) name, git's own and `yonk` left out, each with its patterns. Both in
+/// the order first seen, without repeats (`yonk setup` repeats the repo's lines).
+fn named_drivers(root: &str, nested: &[(String, String)]) -> Vec<NamedDriver> {
+    let is_macro = |line: &&str| line.trim_start().starts_with("[attr]");
+    // git honours macro definitions in the root file only.
+    let macros: String = root
+        .lines()
+        .filter(is_macro)
+        .flat_map(|line| [line, "\n"])
+        .collect();
+    let mut named: Vec<NamedDriver> = Vec::new();
+    let mut add = |text: &str, file: Option<&str>| {
+        let kept = crate::bench::attrs::MergeAttrs::parse(text).kept_lines();
+        for line in kept.lines() {
+            // From the right: a quoted pattern may hold spaces.
+            let Some((pattern, setting)) = line.rsplit_once(' ') else {
+                continue;
+            };
+            let Some(name) = setting.strip_prefix("merge=") else {
+                continue;
+            };
+            // U+FFFD: not valid UTF-8, so the name cannot be looked up.
+            if matches!(name, "" | "text" | "binary" | "union" | "yonk")
+                || name.contains('\u{fffd}')
+            {
+                continue;
+            }
+            let pattern = match file {
+                Some(file) => format!("{pattern} (in {file})"),
+                None => pattern.to_owned(),
+            };
+            match named.iter_mut().find(|(n, _)| n == name) {
+                Some((_, patterns)) if patterns.contains(&pattern) => {}
+                Some((_, patterns)) => patterns.push(pattern),
+                None => named.push((name.to_owned(), vec![pattern])),
+            }
+        }
+    };
+    add(root, None);
+    for (file, text) in nested {
+        let mut own = macros.clone();
+        for line in text.lines().filter(|line| !is_macro(line)) {
+            own.push_str(line);
+            own.push('\n');
+        }
+        add(&own, Some(file));
+    }
+    named
+}
+
 /// How many lines of each kind a stale-block detail names before `and N more`.
 const STALE_LIST_MAX: usize = 5;
 
@@ -1140,6 +1280,88 @@ mod tests {
         ];
         for (input, want) in cases {
             assert_eq!(driver_program(input).as_deref(), *want, "for {input:?}");
+        }
+    }
+
+    #[test]
+    fn named_drivers_table() {
+        type Case<'a> = (&'a str, &'a str, &'a str, &'a [(&'a str, &'a [&'a str])]);
+        let in_block = crate::setup::install_block("codes.json merge=codes\n");
+        // (name, root file, sub/.gitattributes, drivers with their patterns)
+        let cases: &[Case] = &[
+            (
+                "plain",
+                "codes.json merge=codes\n",
+                "",
+                &[("codes", &["codes.json"])],
+            ),
+            (
+                "built-ins and yonk",
+                "a merge=text\nb merge=binary\nc merge=union\nd merge=yonk\ne merge\nf merge=\n",
+                "",
+                &[],
+            ),
+            ("no merge", "a -merge\nb binary\nc !merge\n", "", &[]),
+            ("comment", "# a merge=codes\n", "", &[]),
+            (
+                "names are case-sensitive",
+                "a merge=Text\n",
+                "",
+                &[("Text", &["a"])],
+            ),
+            (
+                "root macro, used in the root and nested",
+                "[attr]gen merge=codes\na gen\n",
+                "b gen\n",
+                &[("codes", &["a", "b (in sub/.gitattributes)"])],
+            ),
+            (
+                "git ignores a nested macro",
+                "",
+                "[attr]gen merge=codes\nb gen\n",
+                &[],
+            ),
+            (
+                "quoted pattern with a space",
+                "\"my codes.json\" merge=codes\n",
+                "",
+                &[("codes", &["\"my codes.json\""])],
+            ),
+            (
+                "crlf",
+                "codes.json merge=codes\r\n",
+                "",
+                &[("codes", &["codes.json"])],
+            ),
+            (
+                "repeated in the yonk block",
+                &in_block,
+                "",
+                &[("codes", &["codes.json"])],
+            ),
+            (
+                "handed back to git later",
+                "codes.json merge=codes\ncodes.json merge=text\n",
+                "",
+                &[],
+            ),
+            (
+                "two drivers",
+                "a merge=one\nb merge=two\nc merge=one\n",
+                "",
+                &[("one", &["a", "c"]), ("two", &["b"])],
+            ),
+            ("not utf-8", "a merge=c\u{fffd}\n", "", &[]),
+        ];
+        for (case, root, sub, want) in cases {
+            let nested = [("sub/.gitattributes".to_owned(), (*sub).to_owned())];
+            let got = named_drivers(root, &nested);
+            let got: Vec<(&str, Vec<&str>)> = got
+                .iter()
+                .map(|(n, p)| (n.as_str(), p.iter().map(String::as_str).collect()))
+                .collect();
+            let want: Vec<(&str, Vec<&str>)> = want.iter().map(|(n, p)| (*n, p.to_vec())).collect();
+            assert_eq!(got, want, "{case}");
         }
     }
 

@@ -610,7 +610,7 @@ fn requirement(l: &str) -> Option<(String, String)> {
 /// sorted by chance.
 const TEXT_LIST_MIN_LINES: usize = 20;
 
-/// Whether a file with no format of its own may be a sorted list by its
+/// Whether a file may be a sorted or headed list by its
 /// path: `*.txt`, but no name known to hold something else (a license,
 /// `CMakeLists.txt`, `robots.txt`, `llms.txt`, pip requirements, also by
 /// their directory). [`merge_text_list`] decides by content.
@@ -1277,7 +1277,10 @@ mod tests {
                 );
             }
         }
-        assert_eq!(format_for(Path::new("docs/notes.txt")), None);
+        assert_eq!(
+            format_for(Path::new("docs/notes.txt")),
+            Some(Format::HeadedList)
+        );
     }
 
     /// The fixture under `tests/fixtures/bumps/requirements/<case>`.
