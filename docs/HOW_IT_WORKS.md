@@ -119,7 +119,7 @@ its own merge:
 | `*.toml` (`pyproject.toml`, `Cargo.toml`, `ruff.toml`; not the lockfiles) | Tables and their keys merge key by key, keeping ours' layout and comments; an array changed on both sides merges as lines; where git's line merge is clean anyway, its result is used | [`toml.rs`](../crates/yonk-core/src/structured/toml.rs) |
 | `.pre-commit-config.yaml` | `repos:` blocks keyed by `repo:` URL; a `rev:` bumped on both sides takes the higher tag, or conflicts when that is unclear | [`precommit.rs`](../crates/yonk-core/src/structured/precommit.rs) |
 | `CHANGELOG`, `CHANGES`, `HISTORY`, `NEWS` (`.md`, `.rst`, `.txt`) | Entries both sides added at the same place are both kept, ours first unless the repo's past merges put theirs first | [`changelog.rs`](../crates/yonk-core/src/structured/changelog.rs) |
-| `*.md`, `*.markdown` (other than changelogs) | Section by section, matched by heading path; only tried when the line merge conflicts, and any section it cannot vouch for leaves git's conflicts | [`markdown.rs`](../crates/yonk-core/src/structured/markdown.rs) |
+| `*.md`, `*.markdown`, `*.mdx` (other than changelogs) | Section by section, matched by heading path; only tried when the line merge conflicts, and any section it cannot vouch for leaves git's conflicts | [`markdown.rs`](../crates/yonk-core/src/structured/markdown.rs) |
 
 Each driver answers `Clean`, `Conflict` or `Unsupported`. `Unsupported` (a
 parse error, duplicate keys, a layout it cannot reproduce byte for byte), or a
