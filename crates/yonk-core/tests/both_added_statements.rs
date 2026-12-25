@@ -733,6 +733,9 @@ fn a_go_function_reached_by_another_name_stays_a_conflict() {
         ("item set later", "each(hooks)", "\nvar hooks [1]func(string)\n\nfunc init() {\n\thooks[0] = bump\n}\n"),
         ("field", "c.hook(name)", "\nvar c = Config{hook: bump}\n"),
         ("field set later", "c.hook(name)", "\nfunc init() {\n\tc.hook = bump\n}\n"),
+        ("given to a method", "registry.Run(name)", "\nfunc init() {\n\tregistry.Add(bump)\n}\n"),
+        ("object passed on", "each(c)", "\nfunc init() {\n\tc.hook = bump\n}\n"),
+        ("field and method", "c.hook(name)", "\nvar c = Config{hook: bump}\n\nfunc (o *Other) hook(name string) {}\n"),
         ("pointer", "*current = 2", "\nvar current = &level\n"),
         ("pointer passed on", "fill(current)", "\nvar current = &level\n"),
         ("parameter set", "note(nil)", "\nfunc note(hook func(string)) {\n\thook = bump\n\teach(hook)\n}\n"),
@@ -754,6 +757,7 @@ fn a_python_function_reached_by_another_name_stays_a_conflict() {
         ("variable", head, "hook(key)", "\n\nhook = bump\n"),
         ("list", head, each, "\n\nHOOKS = [bump]\n"),
         ("list passed on", head, "each(HOOKS)", "\n\nHOOKS = [bump]\n"),
+        ("item added", head, "each(HOOKS)", "\n\nHOOKS = []\nHOOKS.append(bump)\n"),
         ("dict passed on", head, "each(HOOKS)", "\n\nHOOKS = {\"a\": bump}\n"),
         ("default", default, "hook(key)", ""),
         ("default passed on", default, "each(hook)", ""),
@@ -762,6 +766,7 @@ fn a_python_function_reached_by_another_name_stays_a_conflict() {
         ("plain parameter set", "def register(key, hook, **options)", "hook = bump\n    each(hook)", ""),
         ("set by a function", head, "each(HOOK)", "\n\ndef use():\n    global HOOK\n    HOOK = bump\n"),
         ("attribute", head, "app.hook(key)", "\n\napp.hook = bump\n"),
+        ("object passed on", head, "each(app)", "\n\napp.hook = bump\n"),
         ("lambda", head, "hook(key)", "\n\nhook = lambda key: bump(key)\n"),
         ("wrapped helper", head, "note(key)", "\n\n@around(bump)\ndef note(key):\n    pass\n"),
     ] {
@@ -784,12 +789,19 @@ fn a_harmless_name_that_is_followed_is_clean() {
     let note = "\nfunc note(name string) {\n\treport(name)\n}\n";
     for (why, body, more) in [
         ("list", "each(hooks)", "\nvar hooks = []func(string){note}\n"),
+        ("method and field", "c.note(name)", "\nvar d = Config{note: size}\n\nfunc (c *Checker) note(name string) {}\n"),
+        ("a field has its name", "once()", "\nvar once = core.Memoize(func() int { return 1 })\nvar d = Config{once: size, two: level > 1}\n"),
+        ("computed from it", "report(big, max)", "\nvar big = level > 1\nvar max = size(level)\n"),
         ("wrapped closure", "once()", "\nvar once = core.Memoize(func() int { return 1 })\n"),
         ("hidden by a parameter", "note(name)", "\nfunc other() {\n\tname := level\n\treport(name)\n}\n"),
     ] {
         let file = defined(GO_PACKAGE, body, &[more, note].concat());
         keeps_defined(why, "a.go", &file, GO_X, GO_LEVEL);
     }
+    // A closure passed to a function of a package is not one of `core`.
+    let once = "\nvar once = core.Memoize(func() int { return load() })\n";
+    let file = defined(GO_PACKAGE, "report(name, value)", once);
+    keeps_defined("package", "a.go", &file, GO_X, GO_LEVEL);
     let python = defined(PY_DEF, "each(HOOKS)", "\n\nHOOKS = [note]\n\n\ndef note(key):\n    pass\n");
     keeps_defined("python", "a.py", &python, PY_A, PY_LEVEL);
 }
