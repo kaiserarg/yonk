@@ -344,6 +344,35 @@ fn a_service_of_another_compose_file_is_silent() {
 }
 
 #[test]
+fn an_unusual_compose_file_name_is_silent_where_it_can_be_listed() {
+    let bead = steps(UP);
+    // At the root, whether or not the reader can list directories.
+    for unlisted in [false, true] {
+        for path in ["compose.odd-name.yml", "docker-compose.x.y.yaml"] {
+            let repo = Repo {
+                unlisted,
+                ..Repo::with(path, BASE)
+            };
+            let got = count_in(&bead, &repo);
+            assert_eq!(got, [0, 0], "{path}, unlisted: {unlisted}");
+        }
+    }
+    // Below the root only a changed one is seen, or one with a usual name.
+    let path = "infra/compose.odd-name.yml";
+    let mut changed = bead.clone();
+    changed.push(change(path, [REMOVED, BASE, REMOVED]));
+    silent(path, &changed);
+    let unlisted = Repo {
+        unlisted: true,
+        ..Repo::with(path, BASE)
+    };
+    assert_eq!(count_in(&bead, &unlisted), [0, 0]);
+    // A known gap: `RepoFiles` has no way to find this file. Compose itself
+    // doesn't read it for a command at the root, so the step is broken.
+    assert_eq!(count_in(&bead, &Repo::with(path, BASE)), [1, 1]);
+}
+
+#[test]
 fn include_and_extends_are_silent() {
     let include = "include:\n  - db.yml\n";
     let extends = "    extends:\n      file: c.yml\n      service: s\n";
@@ -505,7 +534,7 @@ fn the_repository_is_asked_only_when_something_is_wrong() {
         unlisted: true,
         ..Repo::default()
     };
-    assert_eq!(count_in(&steps(UP), &unlisted), [1, 1]);
+    assert_eq!(count_in(&steps(UP), &unlisted), [0, 0]);
     let unnamed = Repo {
         unnamed: true,
         ..Repo::default()

@@ -31,10 +31,12 @@
 //!   that side has more of them than base.
 //! - No workflow of the merge names the service near `compose` on the removing
 //!   side: that side was broken already.
-//! - No other YAML file of the merge but a workflow mentions the name, nor
-//!   does an unchanged Compose file anywhere in the tree. If the tree can't be
-//!   listed, nothing is reported. Without a repository only the merge's own
-//!   files are known.
+//! - No other YAML file of the merge but a workflow mentions the name.
+//! - No unchanged Compose file that can be looked up mentions it: one at the
+//!   root under any Compose name (`compose.odd.yml`, [`RepoFiles::files_in`]),
+//!   or one in any directory under a usual name ([`NAMES`], [`VARIANTS`],
+//!   [`RepoFiles::files_named`]). If either can't be listed, nothing is
+//!   reported. Without a repository only the merge's own files are known.
 //!
 //! Still missed, always on the side of silence:
 //!
@@ -44,12 +46,17 @@
 //! - Pipes, background commands, `>` blocks, plain scalars over several lines,
 //!   and every script with control flow, `cd`, `||`, a heredoc or a word such
 //!   as `test` ([`GIVE_UP`]), even as an argument (`npm test`).
+//! - Everything, for a caller whose [`RepoFiles`] doesn't list directories. The
+//!   one behind `yonk check --base/--head` doesn't yet; the check of a merge
+//!   commit does.
 //! - Compose projects in a subdirectory, and scripts and Makefiles that a step
 //!   calls.
 //!
-//! Not known here: an unchanged Compose file with an unusual name
-//! (`infra/db.yml`) that `COMPOSE_FILE` names outside the workflow and the
-//! root `.env`, and what an earlier step's script or action writes.
+//! Not known here, so a finding ignores it: an unchanged Compose file with an
+//! unusual name in a subdirectory (`infra/compose.odd.yml`), because
+//! [`RepoFiles`] can't list a whole tree. Compose doesn't read it for a command
+//! at the root unless `COMPOSE_FILE` names it outside the workflow and the root
+//! `.env`. Nor is it known what an earlier step's script or action writes.
 
 use super::{
     is_yaml_block_header, is_yaml_path, yaml_quoted, yaml_split_key, yaml_uncommented,
@@ -642,7 +649,8 @@ fn long_volume<'a>(item: &[Line<'a>]) -> Option<Option<&'a str>> {
     }
 }
 
-/// The parts of a variant's name (`compose.dev.yaml`) looked for in the tree.
+/// The parts of a variant's name (`compose.dev.yaml`) looked for in every
+/// directory; at the root any variant is found.
 const VARIANTS: [&str; 9] = [
     "",
     ".override",
@@ -832,9 +840,9 @@ fn drop_elsewhere(
         }
     }
     let mut paths = repo.files_named(&wanted)?;
-    // Finds other variants at the root, where the reader can list them.
-    let root = repo.files_in("").unwrap_or_default().into_iter();
-    paths.extend(root.filter(|p| yaml::is_compose_name(p)));
+    // Any other variant at the root. An unknown listing is not an empty one.
+    let root = repo.files_in("")?;
+    paths.extend(root.into_iter().filter(|p| yaml::is_compose_name(p)));
     // The repository may hold an older version of the merge's own files.
     paths.retain(|p| {
         (p == ".env" || split_path(p).1 != ".env") && !files.iter().any(|f| f.path == p)
