@@ -42,7 +42,7 @@
 //! override without `@Override`; the accessors of a record, and methods named
 //! like those of `Object` or of every enum; an override that another supertype
 //! still agrees with; `[]` added or removed after the parameters
-//! (`int size()[]`).
+//! (`int size()[]`); a method of a type nested more than one level deep.
 //!
 //! # Both
 //!
@@ -325,26 +325,37 @@ fn retyped<'f>(files: &[&'f FileAnalysis]) -> HashSet<&'f str> {
             continue;
         }
         for f in files.iter().filter(|f| f.src[s] != f.src[BASE]) {
-            // How many more methods of a name return a type than in base.
-            let mut more: HashMap<&'f str, HashMap<&str, isize>> = HashMap::new();
-            for (v, n) in [(BASE, -1), (s, 1)] {
+            // The headers of each method name that only base has, and those
+            // only this side has.
+            let mut changed: HashMap<&'f str, [Vec<Header>; 2]> = HashMap::new();
+            for (v, i) in [(BASE, 0), (s, 1)] {
                 for e in f.entities[v].iter() {
                     let full = strip_dup_suffix(&e.name);
                     let Some((_, method)) = full.rsplit_once('.') else {
                         continue;
                     };
                     let text = f.src[v].get(e.span.clone());
-                    if let Some(word) = text.and_then(|text| returned(text, method)) {
-                        *more.entry(full).or_default().entry(word).or_default() += n;
+                    let Some(header) = text.and_then(|text| returned(text, method)) else {
+                        continue;
+                    };
+                    let [base, new] = changed.entry(full).or_default();
+                    if i == 0 {
+                        base.push(header);
+                    } else if let Some(at) = base.iter().position(|h| *h == header) {
+                        base.swap_remove(at);
+                    } else {
+                        new.push(header);
                     }
                 }
             }
-            out.extend(more.into_iter().filter_map(|(full, words)| {
+            out.extend(changed.into_iter().filter_map(|(full, [base, new])| {
                 let (_, method) = full.rsplit_once('.')?;
-                let found = words.values().any(|n| *n < 0)
-                    && words.values().any(|n| *n > 0)
-                    && words.iter().any(|(w, n)| *n != 0 && EXACT.contains(w))
-                    && texts.iter().any(|text| text.contains(method));
+                // Any two may be the same method: a parameter's name may have
+                // changed too. An overload only added or removed has no pair.
+                let found = base.iter().any(|(old, _)| {
+                    new.iter()
+                        .any(|(new, _)| old != new && (EXACT.contains(old) || EXACT.contains(new)))
+                }) && texts.iter().any(|text| text.contains(method));
                 found.then_some(method)
             }));
         }
@@ -352,15 +363,21 @@ fn retyped<'f>(files: &[&'f FileAnalysis]) -> HashSet<&'f str> {
     out
 }
 
-/// The word before `name (` in the header of the method `text` declares: its
-/// return type, or empty when that ends in `]` or `>`. `None` for anything
-/// but a method. Only a first look: the syntax trees decide.
-fn returned<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+/// The last word of a method's return type, empty when that ends in `]` or `>`,
+/// and the text of its parameters.
+type Header<'a> = (&'a str, &'a str);
+
+/// The [`Header`] of the method `name` that `text` declares: the word before
+/// `name (`, and what the parentheses hold. `None` for anything but a method.
+/// Only a first look: the syntax trees decide.
+fn returned<'a>(text: &'a str, name: &str) -> Option<Header<'a>> {
     // An annotation is a word of its own, never the method's name.
     let in_word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '@');
     let mut depth = 0usize;
     // The last two tokens outside parentheses, empty unless a word.
     let (mut before, mut last) = ("", "");
+    // The text after the parenthesis that opens the parameters.
+    let mut params = None;
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
         let len = match c {
@@ -379,9 +396,19 @@ fn returned<'a>(text: &'a str, name: &str) -> Option<&'a str> {
             }
             _ => {
                 match c {
-                    '(' if depth == 0 && last == name => return Some(before),
-                    '(' => depth += 1,
-                    ')' => depth = depth.saturating_sub(1),
+                    '(' => {
+                        if depth == 0 && last == name {
+                            params = Some(rest.get(1..)?);
+                        }
+                        depth += 1;
+                    }
+                    ')' => {
+                        depth = depth.saturating_sub(1);
+                        if let (0, Some(params)) = (depth, params) {
+                            let len = params.len().checked_sub(rest.len())?;
+                            return Some((before, params.get(..len)?));
+                        }
+                    }
                     '{' | ';' | '=' if depth == 0 => return None,
                     _ => {}
                 }
@@ -1254,6 +1281,19 @@ mod tests {
                 &doc("abstract int /* a */ size /* b */ (int x);"),
                 &doc("abstract long size(int x);"),
             ),
+            // An overload that has the old or the new type.
+            (
+                old,
+                "long size(int y) { return 1; }\n\n    int size() { return 1; }",
+            ),
+            (
+                "int size(int x) { return 1; }\n\n    long size() { return 1; }",
+                "long size(int x) { return 1; }",
+            ),
+            (
+                "int size(int x) { return 1; }\n\n    long size() { return 1; }",
+                "long size(int x) { return 1; }\n\n    int size() { return 1; }",
+            ),
         ] {
             assert_eq!(of(base, k, sub), ["size"], "{base} -> {k}");
             assert!(of(base, k, &plain).is_empty(), "no Override: {base} -> {k}");
@@ -1274,6 +1314,21 @@ mod tests {
                 format!("{old}\n\n    long size(long x) {{ return 1; }}"),
             ),
             (
+                "an overload and a body edit",
+                old,
+                "long size() { return 1; }\n\n    int size(int x) { return 3; }".into(),
+            ),
+            (
+                "a removed overload",
+                "int size(int x) { return 1; }\n\n    long size() { return 1; }",
+                old.into(),
+            ),
+            (
+                "two methods in another order",
+                "int size(int x) { return 1; }\n\n    long size() { return 1; }",
+                "long size() { return 1; }\n\n    int size(int x) { return 1; }".into(),
+            ),
+            (
                 "two class types",
                 "Number size(int x) { return 1; }",
                 "Integer size(int x) { return 1; }".into(),
@@ -1288,16 +1343,32 @@ mod tests {
     fn any_text_has_a_returned_word_or_none() {
         let text =
             "/** é size( */ @Ünï(\"\\\")é\") @size(1) public <T> Größe /*é*/ size (int x) { }";
-        assert_eq!(returned(text, "size"), Some("Größe"));
-        assert_eq!(returned("a.b.List<int[]> size()", "size"), Some(""));
-        assert_eq!(returned("size()", "size"), Some(""));
+        assert_eq!(returned(text, "size"), Some(("Größe", "int x")));
+        assert_eq!(returned("a.b.List<int[]> size()", "size"), Some(("", "")));
+        assert_eq!(returned("size()", "size"), Some(("", "")));
+        assert_eq!(
+            returned("int size(@A(\")\") int x /* ) */, int y) {}", "size"),
+            Some(("int", "@A(\")\") int x /* ) */, int y"))
+        );
         for i in 0..=text.len() {
             for part in [text.get(..i), text.get(i..)].into_iter().flatten() {
                 returned(part, "size");
             }
         }
         for odd in [
-            "", "\"", "'\\", "/*", "/*/", "/", "//", ")(", "é", "\"é", "int size",
+            "",
+            "\"",
+            "'\\",
+            "/*",
+            "/*/",
+            "/",
+            "//",
+            ")(",
+            "é",
+            "\"é",
+            "int size",
+            "int size(",
+            "int size(int x",
         ] {
             assert_eq!(returned(odd, "size"), None, "{odd}");
         }

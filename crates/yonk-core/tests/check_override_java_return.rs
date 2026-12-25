@@ -249,6 +249,48 @@ fn every_kind_of_subtype_is_reported() {
     );
 }
 
+/// An overload the same side adds, removes or retypes has the old or the new
+/// return type, so no type is lost or none is new.
+#[test]
+fn a_changed_overload_does_not_hide_the_change() {
+    let class = |methods: &[&str]| {
+        let methods: Vec<String> = methods
+            .iter()
+            .map(|m| format!("    {m} {{\n        return 1;\n    }}\n"))
+            .collect();
+        format!("package p;\n\npublic class K {{\n{}}}\n", methods.join("\n"))
+    };
+    let (int, long) = ("int size()", "long size()");
+    let (int_x, long_x) = ("int size(int x)", "long size(int x)");
+    for (name, base, changed) in [
+        ("added after", vec![int], vec![long, int_x]),
+        ("added before", vec![int], vec![int_x, long]),
+        ("removed after", vec![int, long_x], vec![long]),
+        ("removed before", vec![long_x, int], vec![long]),
+        ("swapped types", vec![int, long_x], vec![long, int_x]),
+        ("swapped types, other order", vec![long_x, int], vec![int_x, long]),
+    ] {
+        let files = [
+            edits("p/K.java", &class(&base), &class(&changed)),
+            adds("p/U.java", U, SUB),
+        ];
+        assert_found(name, &files, Some(BEAD));
+    }
+    // The method itself keeps its type.
+    no_finding(
+        [
+            ("added", vec![int], vec![int, long_x]),
+            ("removed", vec![int, long_x], vec![int]),
+            ("moved", vec![int, long_x], vec![long_x, int]),
+        ]
+        .map(|(name, base, changed)| {
+            let k = edits("p/K.java", &class(&base), &class(&changed));
+            (name, vec![k, adds("p/U.java", U, SUB)])
+        })
+        .into(),
+    );
+}
+
 /// One file without a path, as the merge driver checks it.
 #[test]
 fn one_file_without_a_path_is_reported() {
