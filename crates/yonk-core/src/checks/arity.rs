@@ -115,6 +115,13 @@
 //!   such calls on it are skipped; so are calls inside an anonymous class,
 //!   methods `Object` or every enum has, and a method that a type and its
 //!   supertype both declare.
+//! - `x.k(..)` and `this.x.k(..)` to the written type of `x`: a parameter
+//!   (also of a lambda), a local, a `for` variable, a resource, a record
+//!   component or a field, declared in the innermost type around the call
+//!   ([`JavaFile::variable`]). As that type and those around it may inherit a
+//!   nested type of the same name, all their supertypes must be in the merge
+//!   ([`JavaVersion::inherits_no_type`]). The finding names the lines of the
+//!   calls.
 //! - `new K(..)`, `this(..)` and enum constants to the constructors of the
 //!   type: the declared ones, a record's components, or the implicit one
 //!   without parameters. They are unknown when a Lombok annotation adds some.
@@ -127,11 +134,16 @@
 //!   declarations of it in the file make it ambiguous. A nested type that a
 //!   class inherits from outside the merge is not seen.
 //!
-//! Not followed: calls on any other receiver (`x.k(1)`, whose type is not
-//! known), `super.k(..)`, `o.new K(..)`, qualified type names (`a.K`), method
-//! references, and the implicit `super()` of a constructor or class that
-//! writes none. A syntax error in any Java file of the merge turns the Java
-//! check off.
+//! Not followed: calls on a variable whose type is not written or not a plain
+//! name (`var`, an untyped lambda parameter, an enum constant, an array), on
+//! a pattern or `catch` variable or any variable that shares its name with a
+//! pattern variable of the file, on one inherited or declared outside the
+//! innermost type, and in or on a type with a supertype outside the merge
+//! (the JDK included); chained receivers (`a.b.k(1)`, `f().k(1)`,
+//! `new K().k(1)`), `super.k(..)`, `o.new K(..)`, qualified type names
+//! (`a.K`), method references, and the implicit `super()` of a constructor or
+//! class that writes none. A syntax error in any Java file of the merge turns
+//! the Java check off.
 //!
 //! # Rust
 //!
@@ -4614,8 +4626,10 @@ enum JavaCallee<'a> {
     Bare(&'a str),
     /// `this.k(..)`
     This(&'a str),
-    /// `X.k(..)`: the type, the method.
+    /// `X.k(..)`: the type or variable, the method.
     Static(&'a str, &'a str),
+    /// `this.x.k(..)`: the field, the method.
+    Field(&'a str, &'a str),
     /// `new K(..)`
     New(&'a str),
     /// `this(..)`, or an enum constant: a constructor of the type around it.
@@ -4633,6 +4647,31 @@ struct JavaCall<'a> {
     within: usize,
 }
 
+/// A declaration of a variable.
+#[derive(Debug)]
+struct JavaBinding<'a> {
+    /// The simple name of its type; `None` if not written or another form.
+    ty: Option<&'a str>,
+    /// Where its declaration starts.
+    at: usize,
+    /// Where its name reaches it, unless a smaller scope hides it.
+    /// [`JAVA_ANYWHERE`] if that is not worked out.
+    scope: Range<usize>,
+    /// The type whose body it is in.
+    within: Option<usize>,
+    is_field: bool,
+}
+
+/// The scope of a pattern variable, which follows the flow of the code.
+const JAVA_ANYWHERE: Range<usize> = 0..usize::MAX;
+
+/// A part of a file that variables are declared in.
+struct JavaScope {
+    range: Range<usize>,
+    /// The parameters directly in it are the components of a record.
+    is_record: bool,
+}
+
 /// What one version of one Java file declares and calls.
 #[derive(Debug, Default)]
 struct JavaFile<'a> {
@@ -4643,9 +4682,42 @@ struct JavaFile<'a> {
     /// Fields, locals, parameters and pattern variables, and what a static
     /// import may bind.
     variables: HashSet<&'a str>,
+    /// The declarations of each variable, but not the static imports.
+    bindings: HashMap<&'a str, Vec<JavaBinding<'a>>>,
     types: Vec<JavaType<'a>>,
     by_name: HashMap<&'a str, Vec<usize>>,
     calls: Vec<JavaCall<'a>>,
+}
+
+impl<'a> JavaFile<'a> {
+    /// The type name of the variable that `name` (`this.name` if `this`)
+    /// means at `call`, and where it is declared, if both are certain.
+    fn variable(&self, name: &str, call: &JavaCall, this: bool) -> Option<(&'a str, usize)> {
+        let bindings = self.bindings.get(name)?;
+        let found = if this {
+            let mut fields = bindings
+                .iter()
+                .filter(|b| b.is_field && b.within == Some(call.within));
+            let field = fields.next()?;
+            if fields.next().is_some() {
+                return None;
+            }
+            field
+        } else {
+            if bindings.iter().any(|b| b.scope == JAVA_ANYWHERE) {
+                return None;
+            }
+            let reaching = || bindings.iter().filter(|b| b.scope.contains(&call.at));
+            let nearest = reaching().min_by_key(|b| b.scope.len())?;
+            let tied = reaching().filter(|b| b.scope.len() == nearest.scope.len());
+            // A type in between may inherit another variable of that name.
+            if tied.count() > 1 || nearest.within != Some(call.within) {
+                return None;
+            }
+            nearest
+        };
+        Some((found.ty?, found.at))
+    }
 }
 
 /// A type: its file (an index among the Java files), its index there.
@@ -4656,6 +4728,15 @@ struct JavaVersion<'a> {
     files: Vec<JavaFile<'a>>,
     /// Top-level types by package and name.
     top: HashMap<(&'a str, &'a str), Vec<JavaTypeId>>,
+}
+
+/// A call to a changed overload set.
+struct JavaHit<'c, C> {
+    change: &'c C,
+    args: usize,
+    at: usize,
+    /// It is `x.k(..)` or `this.x.k(..)` with a variable `x`.
+    on_variable: bool,
 }
 
 /// Which type's `k` a call of `k` on some type reaches.
@@ -4776,6 +4857,66 @@ impl<'a> JavaVersion<'a> {
         owner
     }
 
+    /// Whether the type `t` of `file` and the types around it certainly
+    /// inherit no nested type `name`, which would hide other types `name`.
+    fn inherits_no_type(&self, file: usize, t: usize, name: &str) -> bool {
+        let mut seen = HashSet::new();
+        // Each type, and whether it is a supertype.
+        let mut todo = Vec::new();
+        let mut around = Some(t);
+        while let Some(t) = around {
+            todo.push(((file, t), false));
+            around = self.ty((file, t)).and_then(|ty| ty.outer);
+        }
+        while let Some((id, inherited)) = todo.pop() {
+            if !seen.insert((id, inherited)) {
+                continue;
+            }
+            let Some(ty) = self.ty(id).filter(|ty| ty.known) else {
+                return false;
+            };
+            let declares = || {
+                let f = self.files.get(id.0)?;
+                let mut named = f.by_name.get(name)?.iter();
+                named.find(|&&n| f.types.get(n).is_some_and(|n| n.outer == Some(id.1)))
+            };
+            if inherited && declares().is_some() {
+                return false;
+            }
+            for up in &ty.supers {
+                let Some(up) = up.and_then(|up| self.resolve(id.0, up, ty.at)) else {
+                    return false;
+                };
+                todo.push((up, true));
+            }
+        }
+        true
+    }
+
+    /// The type and member that `x.member(..)` or `this.x.member(..)` runs,
+    /// for a variable `x`.
+    fn variable_target(
+        &self,
+        file: usize,
+        call: &JavaCall<'a>,
+        (x, this): (&str, bool),
+        member: &'a str,
+    ) -> Option<(JavaTypeId, &'a str)> {
+        let f = self.files.get(file)?;
+        let (ty, at) = f.variable(x, call, this)?;
+        let start = self.resolve(file, ty, at)?;
+        let JavaOwner::Found(id) = self.owner(start, member) else {
+            return None;
+        };
+        // A call of a method out of reach never compiled.
+        let visible = match self.ty(id)?.members.get(member)?.reach {
+            JavaReach::Own => id.0 == file,
+            JavaReach::Package => id.0 == file || self.files.get(id.0)?.package == f.package,
+            JavaReach::All => true,
+        };
+        (visible && self.inherits_no_type(file, call.within, ty)).then_some((id, member))
+    }
+
     /// The type and member that `call` in `file` runs, if that is certain.
     fn target(&self, file: usize, call: &JavaCall<'a>) -> Option<(JavaTypeId, &'a str)> {
         let (start, member) = match call.callee {
@@ -4792,9 +4933,12 @@ impl<'a> JavaVersion<'a> {
             JavaCallee::This(name) => ((file, call.within), name),
             JavaCallee::Static(ty, name) => {
                 if self.files.get(file)?.variables.contains(ty) {
-                    return None;
+                    return self.variable_target(file, call, (ty, false), name);
                 }
                 (self.resolve(file, ty, call.at)?, name)
+            }
+            JavaCallee::Field(x, name) => {
+                return self.variable_target(file, call, (x, true), name);
             }
             JavaCallee::New(ty) => (self.resolve(file, ty, call.at)?, JAVA_INIT),
             JavaCallee::Own => ((file, call.within), JAVA_INIT),
@@ -4811,14 +4955,13 @@ impl<'a> JavaVersion<'a> {
         }
     }
 
-    /// The calls of `file` to one of the overload sets in `changed`, each
-    /// with that set's change and its argument count.
+    /// The calls of `file` to one of the overload sets in `changed`.
     fn calls_to<'c, C>(
         &'c self,
         file: usize,
         symbols: &HashSet<&str>,
         changed: &'c BTreeMap<(usize, &'c str, &'c str), C>,
-    ) -> Vec<(&'c C, usize)> {
+    ) -> Vec<JavaHit<'c, C>> {
         let Some(f) = self.files.get(file) else {
             return Vec::new();
         };
@@ -4829,6 +4972,7 @@ impl<'a> JavaVersion<'a> {
                     JavaCallee::Bare(name)
                     | JavaCallee::This(name)
                     | JavaCallee::Static(_, name)
+                    | JavaCallee::Field(_, name)
                     | JavaCallee::New(name) => Some(name),
                     JavaCallee::Own => f.types.get(call.within).map(|ty| ty.name),
                     JavaCallee::Super => f.types.get(call.within).and_then(JavaType::superclass),
@@ -4838,7 +4982,16 @@ impl<'a> JavaVersion<'a> {
             .filter_map(|call| {
                 let (id, member) = self.target(file, call)?;
                 let change = changed.get(&(id.0, self.ty(id)?.path.as_str(), member))?;
-                Some((change, call.args))
+                Some(JavaHit {
+                    change,
+                    args: call.args,
+                    at: call.at,
+                    on_variable: match call.callee {
+                        JavaCallee::Static(x, _) => f.variables.contains(x),
+                        JavaCallee::Field(..) => true,
+                        _ => false,
+                    },
+                })
             })
             .collect()
     }
@@ -4909,24 +5062,33 @@ fn java_mismatches(files: &[FileAnalysis], out: &mut Vec<Finding>) {
         (&theirs, Some(MergeSide::Theirs)),
     ] {
         for file in 0..files.len() {
-            for (c, args) in version.calls_to(file, &symbols, &changed) {
+            for hit in version.calls_to(file, &symbols, &changed) {
+                let c = hit.change;
                 let sig = if side == Some(c.side) { c.new } else { c.old };
-                fits[c.index] &= sig.accepts(args);
+                fits[c.index] &= sig.accepts(hit.args);
             }
         }
     }
 
     for (file, f) in files.iter().enumerate() {
-        let mut stale = vec![0; changed.len()];
-        for (c, args) in merged.calls_to(file, &symbols, &changed) {
-            if fits[c.index] && c.old.accepts(args) && !c.new.accepts(args) {
-                stale[c.index] += 1;
+        let mut stale: Vec<Vec<JavaHit<_>>> = changed.values().map(|_| Vec::new()).collect();
+        for hit in merged.calls_to(file, &symbols, &changed) {
+            let c = hit.change;
+            if fits[c.index] && c.old.accepts(hit.args) && !c.new.accepts(hit.args) {
+                stale[c.index].push(hit);
             }
         }
-        for (c, &extra) in changed.values().zip(&stale) {
+        for (c, hits) in changed.values().zip(&stale) {
+            let extra = hits.len();
             if extra == 0 {
                 continue;
             }
+            // The name alone may be that of another type's method.
+            let lines = if hits.iter().any(|hit| hit.on_variable) {
+                line_list(f.src[MERGED], hits.iter().map(|hit| hit.at))
+            } else {
+                String::new()
+            };
             out.push(Finding {
                 path: f.path.map(str::to_string),
                 kind: FindingKind::ArityMismatch,
@@ -4934,7 +5096,7 @@ fn java_mismatches(files: &[FileAnalysis], out: &mut Vec<Finding>) {
                 side: Some(c.side),
                 message: format!(
                     "{} changed `{}` to take {}, but {} added {extra} call{} with {} that \
-                     the merge kept",
+                     the merge kept{lines}",
                     c.side.name(),
                     c.symbol,
                     c.new.describe(),
@@ -4955,16 +5117,26 @@ fn java_file<'a>(tree: &Tree, src: &'a str) -> Option<JavaFile<'a>> {
     let mut out = JavaFile::default();
     // The types around the current node, innermost last: end byte, index.
     let mut around: Vec<(usize, usize)> = Vec::new();
+    // The scopes around it, or that it is, innermost last.
+    let mut scopes: Vec<JavaScope> = Vec::new();
     walk(tree, |node| {
         while around.last().is_some_and(|a| node.start_byte() >= a.0) {
             around.pop();
         }
+        while scopes
+            .last()
+            .is_some_and(|s| node.start_byte() >= s.range.end)
+        {
+            scopes.pop();
+        }
+        scopes.extend(java_scope(node));
         let within = around.last().map(|a| a.1);
         if let Some(t) = java_type(node, src, within, &mut out) {
             around.push((node.end_byte(), t));
             return;
         }
         java_node(node, src, within, &mut out);
+        java_bind(node, src, within, scopes.last(), &mut out);
     });
     // A path declared twice names neither.
     let mut paths: HashMap<&str, usize> = HashMap::new();
@@ -5070,6 +5242,115 @@ fn java_type<'a>(
     Some(t)
 }
 
+/// The scope that `node` is for the variables declared directly in it.
+fn java_scope(node: Node) -> Option<JavaScope> {
+    let end = match node.kind() {
+        "class_body"
+        | "interface_body"
+        | "annotation_type_body"
+        | "enum_body"
+        | "record_declaration"
+        | "method_declaration"
+        | "constructor_declaration"
+        | "constructor_body"
+        | "lambda_expression"
+        | "block"
+        | "switch_block"
+        | "for_statement"
+        | "catch_clause" => node.end_byte(),
+        // A resource does not reach `catch` and `finally`.
+        "try_with_resources_statement" => node.child_by_field_name("body")?.end_byte(),
+        _ => return None,
+    };
+    Some(JavaScope {
+        range: node.start_byte()..end,
+        is_record: node.kind() == "record_declaration",
+    })
+}
+
+/// Record the variables that `node` declares. `scope` is the innermost one
+/// around it, or itself.
+fn java_bind<'a>(
+    node: Node,
+    src: &'a str,
+    within: Option<usize>,
+    scope: Option<&JavaScope>,
+    out: &mut JavaFile<'a>,
+) {
+    let field = |of: Node<'_>, name: &str| of.child_by_field_name(name).and_then(|n| text(n, src));
+    let whole = || scope.map_or(0..src.len(), |s| s.range.clone());
+    let from_here = || node.start_byte()..whole().end;
+    let mut bind = |name: Option<&'a str>, ty, scope, is_field| {
+        if let Some(name) = name {
+            out.bindings.entry(name).or_default().push(JavaBinding {
+                ty,
+                at: node.start_byte(),
+                scope,
+                within,
+                is_field,
+            });
+        }
+    };
+    // The type of what `declarator` in `node` declares: not `K k[]`.
+    let ty = |declarator: Node| {
+        if declarator.child_by_field_name("dimensions").is_some() {
+            return None;
+        }
+        java_simple_type(node.child_by_field_name("type")?, src).filter(|&ty| ty != "var")
+    };
+    let mut cursor = node.walk();
+    match node.kind() {
+        "field_declaration" | "constant_declaration" => {
+            for d in node.children_by_field_name("declarator", &mut cursor) {
+                bind(field(d, "name"), ty(d), whole(), true);
+            }
+        }
+        "local_variable_declaration" => {
+            for d in node.children_by_field_name("declarator", &mut cursor) {
+                bind(field(d, "name"), ty(d), from_here(), false);
+            }
+        }
+        "formal_parameter" => {
+            let is_field = scope.is_some_and(|s| s.is_record);
+            bind(field(node, "name"), ty(node), whole(), is_field);
+        }
+        "spread_parameter" => {
+            let is_field = scope.is_some_and(|s| s.is_record);
+            bind(java_param_name(node, src), None, whole(), is_field);
+        }
+        "resource" => bind(field(node, "name"), ty(node), from_here(), false),
+        "enhanced_for_statement" => {
+            let body = node.child_by_field_name("body");
+            let scope = body.map_or_else(whole, |b| b.byte_range());
+            bind(field(node, "name"), ty(node), scope, false);
+        }
+        "catch_formal_parameter" => bind(field(node, "name"), None, whole(), false),
+        "enum_constant" => bind(field(node, "name"), None, whole(), true),
+        "lambda_expression" => {
+            let single = node
+                .child_by_field_name("parameters")
+                .filter(|p| p.kind() == "identifier");
+            bind(single.and_then(|p| text(p, src)), None, whole(), false);
+        }
+        "inferred_parameters" => {
+            for p in node.named_children(&mut cursor) {
+                if p.kind() == "identifier" {
+                    bind(text(p, src), None, whole(), false);
+                }
+            }
+        }
+        "instanceof_expression" => bind(field(node, "name"), None, JAVA_ANYWHERE, false),
+        "type_pattern" | "record_pattern_component" => {
+            for p in node.named_children(&mut cursor) {
+                if p.kind() == "identifier" {
+                    bind(text(p, src), None, JAVA_ANYWHERE, false);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Record what `node`, in the body of the type `within`, declares or calls.
 fn java_node<'a>(node: Node, src: &'a str, within: Option<usize>, out: &mut JavaFile<'a>) {
     let field = |name: &str| node.child_by_field_name(name);
@@ -5170,6 +5451,14 @@ fn java_callee<'a>(node: Node, src: &'a str) -> Option<JavaCallee<'a>> {
                 Some(o) if o.kind() == "this" => Some(JavaCallee::This(name)),
                 Some(o) if o.kind() == "identifier" => {
                     Some(JavaCallee::Static(text(o, src)?, name))
+                }
+                Some(o) if o.kind() == "field_access" => {
+                    let field = o.child_by_field_name("field")?;
+                    let mut cursor = o.walk();
+                    let plain = o.child_by_field_name("object")?.kind() == "this"
+                        && field.kind() == "identifier"
+                        && !o.children(&mut cursor).any(|c| c.kind() == "super");
+                    plain.then(|| Some(JavaCallee::Field(text(field, src)?, name)))?
                 }
                 Some(_) => None,
             }
