@@ -54,20 +54,43 @@
 //! that doesn't re-parse into exactly the sections that were written.
 //! So the outcome is never worse than git's: a clean merge, or git's own
 //! conflicts.
+//!
+//! **MDX** (`*.mdx`, [`merge_mdx_with`]) follows the same rules, and more
+//! conflicts stay, because a section can hold code:
+//!
+//! - in any version or in the result, a section that doesn't stand on its own:
+//!   a JSX tag, `{expression}`, code fence or `import`/`export` block left
+//!   open at its end, or anything the scan can't read. This is file-wide: where
+//!   a wrapper spans sections, it is unclear if a new one goes in or after it;
+//! - an `import`/`export` block that a side removed or edited, or blocks added
+//!   on both sides: the other side may use a name that is gone or taken;
+//! - a section both sides changed differently that has, in any version, an
+//!   `import`/`export` block, an `{expression}` or a tag over several lines.
 
 use super::Structured;
 use crate::line::{self, Labels};
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 /// Does a file name look like a Markdown file this merge handles?
 /// Changelogs (`CHANGELOG.md`, `HISTORY.md`, ...) belong to the changelog
 /// merge and are excluded.
 pub fn is_markdown_name(name: &str) -> bool {
-    let Some((_, ext)) = name.rsplit_once('.') else {
+    let Some((stem, ext)) = name.rsplit_once('.') else {
         return false;
     };
+    if ext.eq_ignore_ascii_case("mdx") {
+        // The changelog merge doesn't know `.mdx`, so ask about the `.md` name.
+        return !super::changelog::is_changelog_name(&format!("{stem}.md"));
+    }
     (ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
         && !super::changelog::is_changelog_name(name)
+}
+
+/// Is `path` an MDX file, which [`merge_mdx_with`] merges?
+pub fn is_mdx_path(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("mdx"))
 }
 
 /// Merge three versions of a Markdown file with the default line diff.
@@ -83,6 +106,26 @@ pub fn merge_with(
     theirs: &str,
     diff_algorithm: line::DiffAlgorithm,
 ) -> Structured {
+    merge_flavor(base, ours, theirs, diff_algorithm, false)
+}
+
+/// [`merge_with`] for MDX, with the extra conflicts the module docs list.
+pub fn merge_mdx_with(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    diff_algorithm: line::DiffAlgorithm,
+) -> Structured {
+    merge_flavor(base, ours, theirs, diff_algorithm, true)
+}
+
+fn merge_flavor(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    diff_algorithm: line::DiffAlgorithm,
+    mdx: bool,
+) -> Structured {
     let opts = &line::MergeOptions {
         diff_algorithm,
         ..line::MergeOptions::default()
@@ -91,7 +134,7 @@ pub fn merge_with(
     if line::merge_lines_with_options(base, ours, theirs, &labels, opts).is_clean() {
         return Structured::Unsupported;
     }
-    match merge_sections(base, ours, theirs, opts) {
+    match merge_sections(base, ours, theirs, opts, mdx) {
         Ok(s) => s,
         Err(Unsupported) => Structured::Unsupported,
     }
@@ -503,8 +546,20 @@ fn merge_sections(
     ours: &str,
     theirs: &str,
     opts: &line::MergeOptions,
+    mdx: bool,
 ) -> Result<Structured, Unsupported> {
     let (b, o, t) = (parse(base)?, parse(ours)?, parse(theirs)?);
+    let facts = if mdx {
+        match (all_mdx_facts(&b), all_mdx_facts(&o), all_mdx_facts(&t)) {
+            (Ok(b), Ok(o), Ok(t)) => Some([b, o, t]),
+            (Err(key), ..) | (_, Err(key), _) | (.., Err(key)) => return Ok(clash(key)),
+        }
+    } else {
+        None
+    };
+    if facts.as_ref().is_some_and(esm_clash) {
+        return Ok(Structured::Conflict(None));
+    }
     let (bi, oi) = (index(&b)?, index(&o)?);
     index(&t)?;
     let (mut om, mut tm) = (match_by_key(&o, &bi), match_by_key(&t, &bi));
@@ -561,6 +616,14 @@ fn merge_sections(
         let key = bs.key.as_str();
         match (orev[g], trev[g]) {
             (Some(i), Some(j)) => {
+                if let Some([bf, of, tf]) = &facts {
+                    // A section added below it can bring just a blank line.
+                    let [bt, ot, tt] = [bs.text, o[i].text, t[j].text].map(str::trim_end);
+                    let both = ot != bt && tt != bt && ot != tt;
+                    if both && (bf[g].has_code() || of[i].has_code() || tf[j].has_code()) {
+                        return Ok(clash(key));
+                    }
+                }
                 let blank = last_with_blank_before(&o, i) || last_with_blank_before(&t, j);
                 let m =
                     line::merge_lines_with_options(bs.text, o[i].text, t[j].text, &labels, opts);
@@ -623,7 +686,322 @@ fn merge_sections(
             }
         }
     }
+    if mdx {
+        if let Err(key) = all_mdx_facts(&check) {
+            return Ok(clash(key));
+        }
+    }
     Ok(Structured::Clean(out.text))
+}
+
+/// What the MDX rules need to know about a section that stands on its own.
+#[derive(Default)]
+struct MdxFacts<'a> {
+    /// It has an `{expression}`, or a JSX tag written over several lines.
+    code: bool,
+    /// Its `import` and `export` blocks.
+    esm: Vec<&'a str>,
+}
+
+impl MdxFacts<'_> {
+    fn has_code(&self) -> bool {
+        self.code || !self.esm.is_empty()
+    }
+}
+
+/// [`mdx_facts`] of each section (nothing for front matter, which is YAML), or
+/// the key of the first one that doesn't stand on its own.
+fn all_mdx_facts<'a, 's>(sections: &'s [Section<'a>]) -> Result<Vec<MdxFacts<'a>>, &'s str> {
+    sections
+        .iter()
+        .map(|s| match s.key.as_str() {
+            FRONT_MATTER => Ok(MdxFacts::default()),
+            key => mdx_facts(s.text).ok_or(key),
+        })
+        .collect()
+}
+
+/// Did a side remove or edit an `import`/`export` block, or did both add one?
+fn esm_clash([b, o, t]: &[Vec<MdxFacts<'_>>; 3]) -> bool {
+    /// How many blocks `side` adds, or `None` if one of base's is gone.
+    fn added(base: &[MdxFacts<'_>], side: &[MdxFacts<'_>]) -> Option<usize> {
+        let mut left: HashMap<&str, usize> = HashMap::new();
+        for block in side.iter().flat_map(|f| &f.esm) {
+            *left.entry(block).or_default() += 1;
+        }
+        for block in base.iter().flat_map(|f| &f.esm) {
+            let n = left.get_mut(block).filter(|n| **n > 0)?;
+            *n -= 1;
+        }
+        Some(left.values().sum())
+    }
+    match (added(b, o), added(b, t)) {
+        (Some(o), Some(t)) => o > 0 && t > 0,
+        _ => true,
+    }
+}
+
+/// Scan one section of an MDX file. `None` when it doesn't stand on its own:
+/// something in it is still open at its end or closes what it didn't open, or
+/// the scan can't tell.
+fn mdx_facts(text: &str) -> Option<MdxFacts<'_>> {
+    let mut facts = MdxFacts::default();
+    // The JSX tags still open.
+    let mut open: Vec<&str> = Vec::new();
+    let mut rest = text;
+    let mut line_start = true;
+    // Can an `import`/`export` block start on this line?
+    let mut block_start = true;
+    while !rest.is_empty() {
+        if std::mem::take(&mut line_start) {
+            let line = rest.lines().next().unwrap_or_default();
+            if let Some(len) = mdx_fence(rest, line)? {
+                rest = &rest[len..];
+                (line_start, block_start) = (true, true);
+                continue;
+            }
+            if starts_esm(line) {
+                let len = rest
+                    .split_inclusive('\n')
+                    .take_while(|l| !l.trim().is_empty())
+                    .map(str::len)
+                    .sum();
+                let block = &rest[..len];
+                if !balanced(block) {
+                    return None;
+                }
+                facts.esm.push(block.trim_end());
+                // In a paragraph it may be prose, so scan it as that too.
+                if block_start {
+                    rest = &rest[len..];
+                    line_start = true;
+                    continue;
+                }
+            }
+            block_start = line.trim().is_empty() || heading(line).is_some();
+        }
+        let Some(at) = rest.find(['\n', '\\', '`', '{', '}', '<']) else {
+            break;
+        };
+        rest = &rest[at..];
+        let len = match rest.as_bytes()[0] {
+            b'\n' => {
+                line_start = true;
+                1
+            }
+            b'\\' if rest[1..].starts_with(|c: char| c.is_ascii_punctuation()) => 2,
+            b'\\' => 1,
+            b'`' => code_span(rest)?,
+            b'{' => {
+                facts.code = true;
+                expression(rest)?
+            }
+            b'<' if rest[1..].starts_with(char::is_whitespace) => 1,
+            b'<' => {
+                let tag = jsx_tag(rest)?;
+                facts.code |= tag.code;
+                match tag.kind {
+                    TagKind::Open => open.push(tag.name),
+                    TagKind::Close if open.pop() != Some(tag.name) => return None,
+                    TagKind::Close | TagKind::Empty => {}
+                }
+                tag.len
+            }
+            // A `}` that closes nothing.
+            _ => return None,
+        };
+        rest = &rest[len..];
+    }
+    open.is_empty().then_some(facts)
+}
+
+/// The length of the fenced code block that `text` starts with (`line` is its
+/// first line), if it does; `None` when the fence is never closed. MDX has no
+/// indented code, so a fence may be indented by any amount, and it may start
+/// in a block quote or a list item.
+fn mdx_fence(text: &str, line: &str) -> Option<Option<usize>> {
+    let mut s = line.trim_start();
+    let mut quoted = false;
+    loop {
+        let inner = if let Some(inner) = s.strip_prefix('>') {
+            quoted = true;
+            inner
+        } else {
+            let marker = s.trim_start_matches(|c: char| c.is_ascii_digit());
+            let after = if marker.len() < s.len() {
+                marker.strip_prefix(['.', ')'])
+            } else {
+                s.strip_prefix(['-', '*', '+'])
+            };
+            match after.filter(|a| a.starts_with([' ', '\t'])) {
+                Some(after) => after,
+                None => break,
+            }
+        };
+        s = inner.trim_start();
+    }
+    let Some((ch, len)) = opens_fence(s) else {
+        return Some(None);
+    };
+    let mut end = 0;
+    for (i, l) in text.split_inclusive('\n').enumerate() {
+        end += l.len();
+        let l = if quoted {
+            l.trim_start_matches(|c: char| c == '>' || c.is_whitespace())
+        } else {
+            l.trim_start()
+        };
+        if i > 0 && closes_fence(l, ch, len) {
+            return Some(Some(end));
+        }
+    }
+    None
+}
+
+/// Could an `import` or `export` block start with `line`?
+fn starts_esm(line: &str) -> bool {
+    ["import", "export"].iter().any(|word| {
+        line.strip_prefix(word).is_some_and(|after| {
+            after.is_empty()
+                || after.starts_with(|c: char| c.is_whitespace() || "{*'\"".contains(c))
+        })
+    })
+}
+
+/// Does `code` close every bracket, comment and template literal it opens?
+/// Strings are not read, so one with a bracket in it can make this false.
+fn balanced(code: &str) -> bool {
+    let (mut braces, mut parens, mut brackets, mut ticks) = (0i64, 0i64, 0i64, 0usize);
+    for b in code.bytes() {
+        match b {
+            b'{' => braces += 1,
+            b'}' => braces -= 1,
+            b'(' => parens += 1,
+            b')' => parens -= 1,
+            b'[' => brackets += 1,
+            b']' => brackets -= 1,
+            b'`' => ticks += 1,
+            _ => continue,
+        }
+        if braces < 0 || parens < 0 || brackets < 0 {
+            return false;
+        }
+    }
+    (braces, parens, brackets, ticks % 2) == (0, 0, 0, 0)
+        && code.matches("/*").count() == code.matches("*/").count()
+}
+
+/// The length of the `{expression}` that `text` starts with. Tags in it are
+/// not looked at.
+fn expression(text: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, b) in text.bytes().enumerate() {
+        match b {
+            b'{' => depth += 1,
+            b'}' if depth == 1 => return balanced(&text[..=i]).then_some(i + 1),
+            b'}' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The length of the code span that `text` starts with, or of its backticks
+/// alone when no run as long closes it in the paragraph. `None` for a span over
+/// several lines that hides markup: the lines may not be one paragraph.
+fn code_span(text: &str) -> Option<usize> {
+    let body = text.trim_start_matches('`');
+    let ticks = text.len() - body.len();
+    let mut pos = ticks;
+    for (i, line) in body.split_inclusive('\n').enumerate() {
+        if i > 0 && line.trim().is_empty() {
+            break;
+        }
+        let mut rest = line;
+        while let Some(at) = rest.find('`') {
+            let after = rest[at..].trim_start_matches('`');
+            let run = rest.len() - at - after.len();
+            if run == ticks {
+                let end = pos + (line.len() - after.len());
+                let hidden = &text[ticks..end - ticks];
+                let markup = hidden.contains(['<', '{', '}'])
+                    || hidden.contains("```")
+                    || hidden.contains("~~~");
+                return (i == 0 || !markup).then_some(end);
+            }
+            rest = after;
+        }
+        pos += line.len();
+    }
+    Some(ticks)
+}
+
+enum TagKind {
+    Open,
+    Close,
+    /// `<Name />`
+    Empty,
+}
+
+struct Tag<'a> {
+    kind: TagKind,
+    /// Empty for a fragment (`<>`).
+    name: &'a str,
+    len: usize,
+    /// It has an `{expression}` or a line break in it.
+    code: bool,
+}
+
+/// The JSX tag that `text` starts with. `None` when it isn't finished or isn't
+/// one (`<!-- -->`, `<https://...>`, `<3`).
+fn jsx_tag(text: &str) -> Option<Tag<'_>> {
+    let in_name = |c: char| c.is_alphanumeric() || "_$-.:".contains(c);
+    let inner = text.strip_prefix('<')?;
+    let (inner, closes) = match inner.strip_prefix('/') {
+        Some(inner) => (inner, true),
+        None => (inner, false),
+    };
+    let mut rest = inner.trim_start_matches(in_name);
+    let name = &inner[..inner.len() - rest.len()];
+    if name.starts_with(|c: char| c.is_numeric() || "-.:".contains(c))
+        || (name.is_empty() && !rest.starts_with('>'))
+    {
+        return None;
+    }
+    let mut has_expression = false;
+    let kind = loop {
+        let c = rest.chars().next()?;
+        let after = &rest[c.len_utf8()..];
+        rest = match c {
+            '>' if closes => break TagKind::Close,
+            '>' => break TagKind::Open,
+            c if c.is_whitespace() => after,
+            _ if closes => return None,
+            '/' if after.starts_with('>') => {
+                rest = after;
+                break TagKind::Empty;
+            }
+            '"' | '\'' => after.split_once(c)?.1,
+            '{' => {
+                has_expression = true;
+                let after = &rest[expression(rest)?..];
+                // `{"}"}` ends later than `expression` says.
+                if !after.starts_with(|c: char| c.is_whitespace() || "/>{".contains(c)) {
+                    return None;
+                }
+                after
+            }
+            c if in_name(c) || c == '=' => after,
+            _ => return None,
+        };
+    };
+    let len = text.len() - rest.len() + 1;
+    Some(Tag {
+        kind,
+        name,
+        len,
+        code: has_expression || text[..len].contains('\n'),
+    })
 }
 
 /// A table row or a list item.
@@ -2122,7 +2500,7 @@ mod tests {
         let ours = "# A\n\na\n\n## Child\n\nc\n\n# New\n\nn\n\n# B\n\nb\n\n";
         let theirs = "# A\n\na\n\n# B\n\nb\n\n# New\n\nn\n\n## Child\n\nc\n\n";
         assert!(matches!(
-            merge_sections(base, ours, theirs, &line::MergeOptions::default()),
+            merge_sections(base, ours, theirs, &line::MergeOptions::default(), false),
             Err(Unsupported)
         ));
     }
@@ -2133,7 +2511,7 @@ mod tests {
         let ours = "# A\n\na\n\n# C\n\nc\n\n# O\n\no\n";
         let theirs = "# A\n\na\n\n# C\n\nc\n\n# T\n\nt\n";
         assert!(matches!(
-            merge_sections(base, ours, theirs, &line::MergeOptions::default()),
+            merge_sections(base, ours, theirs, &line::MergeOptions::default(), false),
             Err(Unsupported)
         ));
     }
@@ -2144,7 +2522,7 @@ mod tests {
         let ours = base.replace("- a\n- b", "- b\n- a") + "# Ours\n";
         let theirs = base.replace("- a\n", "") + "# Theirs\n";
         assert!(matches!(
-            merge_sections(base, &ours, &theirs, &line::MergeOptions::default()),
+            merge_sections(base, &ours, &theirs, &line::MergeOptions::default(), false),
             Err(Unsupported)
         ));
     }
@@ -2249,7 +2627,7 @@ mod tests {
 
     #[test]
     fn markdown_names() {
-        for n in ["README.md", "guide.markdown", "X.MD"] {
+        for n in ["README.md", "guide.markdown", "X.MD", "a.mdx", "B.MDX"] {
             assert!(is_markdown_name(n), "{n}");
         }
         for n in [
@@ -2257,10 +2635,66 @@ mod tests {
             "History.md",
             "changes.markdown",
             "md",
-            "a.mdx",
+            "CHANGELOG.mdx",
+            "mdx",
             "a.txt",
         ] {
             assert!(!is_markdown_name(n), "{n}");
+        }
+    }
+
+    #[test]
+    fn mdx_sections_that_stand_on_their_own() {
+        // (text, has code, import/export blocks)
+        for (text, code, esm) in [
+            ("", false, 0),
+            ("a < b, \\<b, \\{x, \\`, é\\é\n", false, 0),
+            ("<Tabs>\n\n<A.B id=\"a>b\" on />\n\n</Tabs>\n", false, 0),
+            ("<>x</>\n", false, 0),
+            ("`<Tabs>` ``{ ` <A>`` and ` alone\n", false, 0),
+            ("    ```\n<Tabs> {\n    ```\n", false, 0),
+            ("- ```\n  <Tabs>\n  ```\n> ~~~\n> {\n> ~~~\n", false, 0),
+            ("Hi {name}.\n", true, 0),
+            ("{/* <Tabs> */}\n", true, 0),
+            ("<A b={{ c: 1 }} />\n", true, 0),
+            ("<A\n  b\n/>\n", true, 0),
+            (
+                "import A from 'a'\nimport B from 'b'\n\nexport const c = <A>\n",
+                false,
+                2,
+            ),
+            ("importing\nexports\n", false, 0),
+        ] {
+            let facts = mdx_facts(text).unwrap_or_else(|| panic!("{text:?}"));
+            assert_eq!((facts.code, facts.esm.len()), (code, esm), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn mdx_sections_that_do_not() {
+        for text in [
+            "<Tabs>\n",
+            "</Tabs>\n",
+            "<A><B></A></B>\n",
+            "<A b=\"\n",
+            "<A b={\"}\"} />\n",
+            "<br>\n",
+            "<!-- x -->\n",
+            "<https://a.b>\n",
+            "<3\n",
+            "é<",
+            "{\n",
+            "}\n",
+            "{`\n",
+            "{/* }\n",
+            "```\nx\n",
+            "> ```\n> x\n",
+            "a ` b <Tabs>\n- c ` d\n",
+            "export const a = {\n\n}\n",
+            "export const a = `\n",
+            "prose\nimport the <Tabs> here\n",
+        ] {
+            assert!(mdx_facts(text).is_none(), "{text:?}");
         }
     }
 }
