@@ -311,7 +311,7 @@ fn parameter_types(list: &str) -> Vec<&str> {
                 (start, typed) = (i + 1, false);
             }
             ':' if depth == 0 && !typed && before != ':' => {
-                if chars.peek().is_none_or(|&(_, next)| next != ':') {
+                if !chars.peek().is_some_and(|&(_, next)| next == ':') {
                     (start, typed) = (i + 1, true);
                 }
             }
@@ -557,11 +557,11 @@ fn is_open(node: Node, src: &str, generics: &HashSet<&str>) -> bool {
     while let Some(n) = todo.pop() {
         match n.kind() {
             "dynamic_type" | "abstract_type" => return true,
-            "type_identifier" | "identifier"
-                if text(n, src)
-                    .is_none_or(|t| generics.contains(t.strip_prefix("r#").unwrap_or(t))) =>
-            {
-                return true;
+            "type_identifier" | "identifier" => {
+                let name = text(n, src).map(|t| t.strip_prefix("r#").unwrap_or(t));
+                if name.is_some_and(|n| generics.contains(n)) {
+                    return true;
+                }
             }
             _ => todo.extend(children(n)),
         }
@@ -750,7 +750,7 @@ fn takes(ty: Ty, arg: &Arg) -> Option<bool> {
         (Ty::Unclear, _) | (_, Arg::Other) => return None,
         (Ty::Int(ty), Arg::Int { negative: true, .. }) if ty.starts_with('u') => return None,
         (Ty::Int(ty), Arg::Int { suffix, .. }) | (Ty::Float(ty), Arg::Float { suffix }) => {
-            suffix.is_none_or(|s| s == ty)
+            !suffix.is_some_and(|s| s != ty)
         }
         (Ty::Ref { known: None }, Arg::Str) => return None,
         (Ty::Struct { name, unit }, Arg::Struct { path, unit: bare }) => {
