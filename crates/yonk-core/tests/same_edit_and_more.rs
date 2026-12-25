@@ -235,6 +235,13 @@ fn everything_in_doubt_stays_a_conflict() {
             edit(TS, &[("  return name.length;\n", "  b();\n  a();\n  c();\n  let n = 2;\n  let m = n;\n  return n;\n")]),
         ),
         (
+            "a longer insertion inside a function",
+            "load.ts",
+            TS.to_owned(),
+            edit(TS, &[("  return name.length;\n", "  a();\n  return name.length;\n")]),
+            edit(TS, &[("  return name.length;\n", "  a();\n  b();\n  return name.length;\n")]),
+        ),
+        (
             "the same lines in a comment",
             "load.ts",
             TS.to_owned(),

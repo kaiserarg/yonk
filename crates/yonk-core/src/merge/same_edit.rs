@@ -6,16 +6,17 @@
 //! The changes are compared, not the files' lines: a line that is somewhere in
 //! the larger side proves nothing. Without a base there are no changes to
 //! compare (a line only one side has may be one the other removed), so a file
-//! both sides added stays a conflict. So does everything in doubt.
+//! both sides added stays a conflict. So does everything in doubt, and a longer
+//! insertion inside a function ([`longer_insert_in_body`]).
 
 use super::{code_line, line};
-use crate::Language;
+use crate::{EntityKind, Language};
 use std::ops::Range;
 
 pub(super) fn merge(
     [base, ours, theirs]: [&str; 3],
     opts: &line::MergeOptions,
-    _lang: Language,
+    lang: Language,
 ) -> Option<String> {
     if base.trim().is_empty() {
         return None;
@@ -23,13 +24,58 @@ pub(super) fn merge(
     let base_lines: Vec<&str> = base.split_inclusive('\n').collect();
     let ours = Side::new(base, ours, opts);
     let theirs = Side::new(base, theirs, opts);
-    if holds(&base_lines, &ours, &theirs) {
-        Some(theirs.text.to_owned())
+    let (small, large) = if holds(&base_lines, &ours, &theirs) {
+        (ours, theirs)
     } else if holds(&base_lines, &theirs, &ours) {
-        Some(ours.text.to_owned())
+        (theirs, ours)
     } else {
-        None
+        return None;
+    };
+    (!longer_insert_in_body(lang, base, &base_lines, &small, &large)).then(|| large.text.to_owned())
+}
+
+/// Whether both sides only inserted lines at one place inside a function, one
+/// of them more than the other. `yonk why` calls that conflict `nested_insert`
+/// and sends it to `yonk restack` or a person: it is what a branch stacked on
+/// a squash-merged one looks like. A base that doesn't parse is in doubt.
+fn longer_insert_in_body(
+    lang: Language,
+    base: &str,
+    base_lines: &[&str],
+    small: &Side,
+    large: &Side,
+) -> bool {
+    let mut places = small
+        .hunks
+        .iter()
+        .filter(|(at, new)| {
+            at.is_empty()
+                && large
+                    .hunks
+                    .iter()
+                    .any(|(a, l)| a == at && l.len() > new.len())
+        })
+        .map(|(at, _)| {
+            base_lines
+                .iter()
+                .take(at.start)
+                .map(|l| l.len())
+                .sum::<usize>()
+        })
+        .peekable();
+    if places.peek().is_none() {
+        return false;
     }
+    let Ok(units) = crate::parse::parse_entities(lang, base) else {
+        return true;
+    };
+    places.any(|at| {
+        units.iter().any(|u| {
+            matches!(u.kind, EntityKind::Function | EntityKind::Method)
+                && u.span.start < at
+                && at < u.span.end
+        })
+    })
 }
 
 /// One side: its lines, and its changes as (base lines, their new lines).
@@ -303,6 +349,19 @@ mod tests {
         ] {
             assert_eq!(ask(base, small, large), None, "{name}");
         }
+    }
+
+    #[test]
+    fn a_longer_insert_in_a_function_is_declined() {
+        let f = |body: &str| format!("function f() {{\n  a();\n{body}  z();\n}}\n");
+        let c = |body: &str| format!("class C {{\n  a = 1;\n{body}  z = 2;\n}}\n");
+        let x = "  b();\n";
+        assert_eq!(ask(&f(""), &f(x), &f("  b();\n  c();\n")), None);
+        let large = c("  b = 3;\n  c = 4;\n");
+        assert_eq!(ask(&c(""), &c("  b = 3;\n"), &large), Some(large));
+        // Replaced lines are not an insertion.
+        let large = f("  b();\n  c();\n");
+        assert_eq!(ask(&f("  q();\n"), &f(x), &large), Some(large));
     }
 
     #[test]
