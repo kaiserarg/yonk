@@ -25,6 +25,9 @@ use tree_sitter::Node;
 /// What a method is wrapped in, since it does not parse on its own.
 const CLASS: [&str; 2] = ["class _ {\n", "}\n"];
 
+/// JavaScript also ends a line at a carriage return alone.
+const LINE_BREAK: [char; 2] = ['\n', '\r'];
+
 pub(super) fn merge(
     texts: [&str; 3],
     kind: EntityKind,
@@ -53,6 +56,9 @@ pub(super) fn merge(
         (false, true) => (&theirs, &ours),
         _ => return None,
     };
+    if only_reindented(&base, formatter) {
+        return None;
+    }
 
     let lead = pick(base.lead(), formatter.lead(), editor.lead())?;
     if lead != editor.lead() && !base.lead_only_moved(formatter) {
@@ -66,6 +72,13 @@ pub(super) fn merge(
     }
     let inner = merged.strip_prefix(wrap[0])?.strip_suffix(wrap[1])?;
     Some(inner.to_owned())
+}
+
+/// Whether the lines differ in indentation alone. `reindent` owns that case,
+/// and refused it when this rule is asked.
+fn only_reindented(base: &Code, formatter: &Code) -> bool {
+    let lines = base.text.lines().map(str::trim_start);
+    lines.eq(formatter.text.lines().map(str::trim_start))
 }
 
 /// The three-way pick of a text at most one side changed.
@@ -293,7 +306,7 @@ fn same(x: &Code, y: &Code) -> bool {
             |i: usize, j: usize| Some(c.tokens.get(i)?.range.end..c.tokens.get(j)?.range.start);
         gap(i, j)
             .and_then(|gap| c.text.get(gap))
-            .is_some_and(|gap| gap.contains('\n'))
+            .is_some_and(|gap| gap.contains(LINE_BREAK))
     };
     // Equal shapes hold their comments at the same places.
     code(x).windows(2).all(|pair| {
@@ -381,7 +394,7 @@ fn apply(formatter: &Code, editor: &Code) -> Option<String> {
                 editor.text.get(span(editor, &to)?)?,
             )
         };
-        if new.contains('\n') {
+        if new.contains(LINE_BREAK) {
             return None;
         }
         text.get(cut.clone())?;

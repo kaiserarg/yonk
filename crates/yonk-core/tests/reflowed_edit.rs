@@ -201,6 +201,22 @@ fn a_break_after_return_conflicts() {
     unless("return", "a.ts", "  return a;", "  return\n  a;");
 }
 
+/// A carriage return alone ends a line too.
+#[test]
+fn a_carriage_return_after_return_conflicts() {
+    unless("return", "a.ts", "  return a;", "  return\r  a;");
+}
+
+/// `reindent` owns a side that only changed indentation, and leaves an uneven
+/// one alone (`reindented_class.rs`).
+#[test]
+fn an_uneven_reindentation_conflicts() {
+    let base = "class C {\n    m(a) {\n        log(a,\n            1,\n              2);\n        return a;\n    }\n}\n";
+    let formatted = "class C {\n  m(a) {\n    log(a,\n      1,\n        2);\n    return a;\n  }\n}\n";
+    let edit = base.replace("return a", "return a + 1");
+    conflicts("uneven", "a.ts", base, formatted, &edit);
+}
+
 #[test]
 fn a_break_before_a_parenthesis_conflicts() {
     unless("(", "a.ts", "  const x = a(b);", "  const x = a\n  (b);");
