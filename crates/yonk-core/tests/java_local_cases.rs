@@ -238,6 +238,52 @@ fn one_guarded_case_from_both_sides_conflicts() {
 }
 
 #[test]
+fn one_guarded_case_under_two_names_conflicts() {
+    for form in FORMS {
+        for (first, second) in [
+            ("Nn a when a.r() > 10", "Nn z when z.r() > 10"),
+            ("Nn(int r) when r > 10", "Nn(int s) when s > 10"),
+        ] {
+            let one = form.arm(first, 10);
+            for value in [10, 90] {
+                let two = form.arm(second, value);
+                assert_conflict(
+                    &format!("{first}, {second}, {value}, {form:?}"),
+                    [
+                        &patterns(form, "", ""),
+                        &patterns(form, &one, ""),
+                        &patterns(form, "", &two),
+                    ],
+                    &[&one, &two],
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn guards_that_only_look_alike_merge_clean() {
+    for form in FORMS {
+        for (first, second) in [
+            // The first `z` is not the one that the pattern binds.
+            ("Nn a when z.r() > 10", "Nn z when z.r() > 10"),
+            ("Nn a when a.r() > 10", "Nn z when z.r() > 5"),
+        ] {
+            let (one, two) = (form.arm(first, 10), form.arm(second, 90));
+            assert_clean(
+                &format!("{first}, {second}, {form:?}"),
+                [
+                    &patterns(form, "", ""),
+                    &patterns(form, &one, ""),
+                    &patterns(form, "", &two),
+                ],
+                &patterns(form, &one, &two),
+            );
+        }
+    }
+}
+
+#[test]
 fn different_guards_merge_clean() {
     for form in FORMS {
         let one = form.arm("Nn a when a.r() > 10", 10);

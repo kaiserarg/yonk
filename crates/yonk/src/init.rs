@@ -23,8 +23,9 @@
 //! `first_to_answer`). `--orient-hook` (opt-in, implies `--agent`) also adds
 //! the `SessionStart` hook that runs `yonk orient` (from
 //! `integrations/{claude-code,codex}/hooks/orient.json`) for Claude Code and
-//! Codex; the other harnesses report that step as skipped. Undo removes it
-//! with or without the flag. `--sync-claims` (opt-in, implies `--agent`) makes
+//! Codex, and Cursor's `sessionStart` hook (`yonk orient --from-hook cursor`,
+//! which answers in the JSON Cursor expects); the other harnesses report that
+//! step as skipped. Undo removes it with or without the flag. `--sync-claims` (opt-in, implies `--agent`) makes
 //! Claude Code's auto-claim hook `yonk claim --auto --from-hook --sync`, which
 //! also shares the claims with other machines through `origin`; a default hook
 //! already there is changed in place, one the user wrote is left alone and
@@ -36,7 +37,8 @@
 //! - Only what the repository documents is installed. The radar hook format is
 //!   confirmed for Claude Code and Codex (`integrations/README.md`). Cursor
 //!   and Grok Build get provisional hooks: Cursor's reads payload fields its
-//!   docs do not list yet and lets unknown payloads through; Grok Build's
+//!   docs do not list yet and lets unknown payloads through, and its
+//!   session-start hook depends on Cursor showing the context; Grok Build's
 //!   field names come from its source, not its docs
 //!   (`integrations/grok-build/README.md`); the receipt says so for both. For
 //!   OpenCode the hook step is reported as skipped, with the reason, instead
@@ -491,7 +493,7 @@ fn execute(args: &InitArgs, ctx: &Ctx) -> Result<Value> {
             Harness::Opencode => opencode(&mut run)?,
             Harness::GrokBuild => grok_build(&mut run)?,
         }
-        if run.orient && !matches!(h, Harness::ClaudeCode | Harness::Codex) {
+        if run.orient && !matches!(h, Harness::ClaudeCode | Harness::Codex | Harness::Cursor) {
             run.skip("orient-hook", ORIENT_HOOK_UNSUPPORTED);
         }
         if run.sync_claims && h != Harness::ClaudeCode {
@@ -792,10 +794,11 @@ const ORIENT_MARK: &str = "yonk orient";
 /// `integrations/{claude-code,codex}/hooks/orient.json`: fails open (no
 /// output, exit 0) without `yonk` or outside a repository.
 const ORIENT_COMMAND: &str = "yonk orient --budget 300 2>/dev/null || true";
-/// Why `--orient-hook` skips the harnesses other than Claude Code and Codex.
+/// Why `--orient-hook` skips the harnesses other than Claude Code, Codex and
+/// Cursor.
 const ORIENT_HOOK_UNSUPPORTED: &str = "no session-start hook config is shipped for this \
-     harness (Gemini CLI and Cursor expect JSON from session-start hooks, OpenCode has \
-     plugins, not hooks); its instruction file tells the agent to run `yonk orient` itself";
+     harness (OpenCode has plugins, not hooks); its instruction file tells the agent to \
+     run `yonk orient` itself";
 const CLAUDE_SETTINGS: &str = ".claude/settings.json";
 const CLAUDE_LOCAL_SETTINGS: &str = ".claude/settings.local.json";
 
@@ -1384,6 +1387,13 @@ const CURSOR_EVENT: &str = "preToolUse";
 const CURSOR_HOOK_NOTE: &str = "Cursor's radar hook reads provisional preToolUse \
      fields (tool_input.file_path of Write and Delete; integrations/cursor/README.md): \
      until Cursor documents them, an edit whose payload differs is let through unchecked";
+const CURSOR_ORIENT_EVENT: &str = "sessionStart";
+/// Fails open like [`ORIENT_COMMAND`]. No `--budget`: the response is one line
+/// of JSON, so it cannot be cut.
+const CURSOR_ORIENT_COMMAND: &str = "yonk orient --from-hook cursor 2>/dev/null || true";
+const CURSOR_ORIENT_NOTE: &str = "Cursor's session-start hook (yonk orient) is provisional: \
+     users report Cursor versions that accept its `additional_context` but never show it to \
+     the agent; if the brief does not appear, the agent can run `yonk orient` itself";
 
 /// The `preToolUse` entry of `integrations/cursor/hooks/hooks.json`.
 fn cursor_hook_entry() -> Value {
@@ -1394,8 +1404,14 @@ fn cursor_hook_entry() -> Value {
     })
 }
 
-/// Adds missing Cursor radar and heads-up entries.
-fn add_cursor_hook(m: &mut Map<String, Value>) -> std::result::Result<bool, String> {
+/// The `sessionStart` entry `--orient-hook` adds (`timeout` is in seconds).
+fn cursor_orient_entry() -> Value {
+    json!({ "command": CURSOR_ORIENT_COMMAND, "timeout": 10 })
+}
+
+/// Adds missing Cursor radar and heads-up entries, and with `orient` the
+/// session-start one.
+fn add_cursor_hooks(m: &mut Map<String, Value>, orient: bool) -> std::result::Result<bool, String> {
     let mut changed = add_cursor_entry(m, CURSOR_EVENT, HOOK_MARK, cursor_hook_entry())?;
     for event in [CURSOR_EVENT, "afterFileEdit"] {
         changed |= add_cursor_entry(
@@ -1404,6 +1420,9 @@ fn add_cursor_hook(m: &mut Map<String, Value>) -> std::result::Result<bool, Stri
             HEADSUP_MARK,
             cursor_headsup()["hooks"][event][0].clone(),
         )?;
+    }
+    if orient {
+        changed |= add_cursor_entry(m, CURSOR_ORIENT_EVENT, ORIENT_MARK, cursor_orient_entry())?;
     }
     Ok(changed)
 }
@@ -1431,13 +1450,15 @@ fn add_cursor_entry(
     Ok(true)
 }
 
-/// Removes the radar and heads-up entries, then whatever that leaves empty (and the
+/// Removes the radar, heads-up and session-start entries (the last whether or
+/// not `--orient-hook` added it), then whatever that leaves empty (and the
 /// `version` key when nothing else is left, so undo deletes a file init made).
 fn remove_cursor_hook(m: &mut Map<String, Value>) -> std::result::Result<bool, String> {
     let mut changed = remove_cursor_entry(m, CURSOR_EVENT, HOOK_MARK)?;
     for event in [CURSOR_EVENT, "afterFileEdit"] {
         changed |= remove_cursor_entry(m, event, HEADSUP_MARK)?;
     }
+    changed |= remove_cursor_entry(m, CURSOR_ORIENT_EVENT, ORIENT_MARK)?;
     Ok(changed)
 }
 
@@ -1492,8 +1513,12 @@ fn cursor(run: &mut Run) -> Result<()> {
     )?;
     let mut seed = Map::new();
     seed.insert("version".into(), json!(1));
-    run.edit_json("hook", CURSOR_HOOKS, seed, add_cursor_hook)?;
+    let orient = run.orient;
+    run.edit_json("hook", CURSOR_HOOKS, seed, |m| add_cursor_hooks(m, orient))?;
     run.notes.push(CURSOR_HOOK_NOTE.to_owned());
+    if orient {
+        run.notes.push(CURSOR_ORIENT_NOTE.to_owned());
+    }
     run.put(
         "instructions",
         ".cursor/rules/yonk.mdc",
@@ -1723,9 +1748,12 @@ const LEAN_SNIPPET_MAX: usize = 1_200;
 /// skill reference carries an empty command-table block, which [`render`] fills from
 /// the CLI at install time; so a new subcommand changes neither these files
 /// nor this module. The remaining instruction files
-/// have no table and are installed as they are. The unit test `agent_docs`
-/// keeps `assets/` in step with `integrations/` and regenerates both
-/// ([`REGENERATE`]).
+/// have no table and are installed as they are.
+///
+/// `reference.md` is the source of the skill references under
+/// `integrations/`: edit its prose here. Every other file is a copy of the one
+/// under `integrations/`: edit it there. The unit test `agent_docs` keeps both
+/// directions in step and regenerates the outputs ([`REGENERATE`]).
 mod assets {
     /// `integrations/hooks/yonk-headsup.py`
     pub const HEADSUP: &str = include_str!("../assets/yonk-headsup.py");
@@ -1733,7 +1761,7 @@ mod assets {
     pub const HOOK_SCRIPT: &str = include_str!("../assets/yonk-radar.py");
     /// `integrations/claude-code/skills/yonk/SKILL.md`
     pub const SKILL: &str = include_str!("../assets/SKILL.md");
-    /// `integrations/claude-code/skills/yonk/reference.md`
+    /// The template of `integrations/claude-{code,plugin}/skills/yonk/reference.md`
     pub const SKILL_REFERENCE: &str = include_str!("../assets/reference.md");
     /// `integrations/codex/AGENTS.snippet.md`
     pub const CODEX_SNIPPET: &str = include_str!("../assets/AGENTS.snippet.md");
@@ -1751,7 +1779,8 @@ mod assets {
 const COMMANDS_BEGIN: &str = "<!-- yonk:commands:begin -->";
 const COMMANDS_END: &str = "<!-- yonk:commands:end -->";
 
-/// Rewrites every generated command table and the `assets/` copies.
+/// Rewrites every generated command table, the skill references from their
+/// template in `assets/`, and the `assets/` copies of the other files.
 #[cfg(test)]
 const REGENERATE: &str = "UPDATE_AGENT_DOCS=1 cargo test -p yonk --bin yonk agent_docs";
 
@@ -3384,14 +3413,18 @@ mod tests {
         assert!(err.to_string().contains("not inside a git repository"));
     }
 
-    /// Repo files whose command table is generated, and the `assets/` copy
-    /// (with an empty table) each embedded one is kept in step with.
+    /// Repo files whose command table is generated, and the prose template in
+    /// `assets/` (with an empty table) that the whole file is generated from.
+    /// `None`: the file holds its own prose and only its table is generated.
     const GENERATED: &[(&str, Option<&str>)] = &[
         (
             "integrations/claude-code/skills/yonk/reference.md",
             Some("reference.md"),
         ),
-        ("integrations/claude-plugin/skills/yonk/reference.md", None),
+        (
+            "integrations/claude-plugin/skills/yonk/reference.md",
+            Some("reference.md"),
+        ),
         ("integrations/grok-build/yonk.md", None),
         ("llms.txt", None),
         ("llms-full.txt", None),
@@ -3431,7 +3464,8 @@ mod tests {
     /// branches that each add a command append a row at the same place; git
     /// merges the files that carry a table with `merge=union`
     /// (`.gitattributes`), which may leave the rows out of CLI order, so
-    /// order is not drift.
+    /// order is not drift. A row that union brought back or doubled is:
+    /// duplicates are kept, and [`repaired`] fixes them.
     fn table_parts(text: &str) -> Option<(String, Vec<&str>)> {
         let (s, e) = table_span(text)?;
         let mut rows: Vec<&str> = text[s..e].lines().collect();
@@ -3439,31 +3473,99 @@ mod tests {
         Some((format!("{}{}", &text[..s], &text[e..]), rows))
     }
 
-    /// Every generated table matches the CLI, and `assets/` matches
-    /// `integrations/` apart from its (empty) table. With
-    /// `UPDATE_AGENT_DOCS=1` it rewrites them instead: the one command to run
-    /// after adding, renaming or describing a subcommand, or after editing an
-    /// installed file under `integrations/`.
+    /// Exactly one well-formed marker pair and no conflict markers: the only
+    /// shape in which a table can be replaced without guessing.
+    fn one_table(text: &str) -> bool {
+        let count = |marker: &str| text.lines().filter(|l| l.trim_end() == marker).count();
+        count(COMMANDS_BEGIN) == 1
+            && count(COMMANDS_END) == 1
+            && table_span(text).is_some()
+            && !text
+                .lines()
+                .any(|l| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> "))
+    }
+
+    /// What to write over `have` when only the rows of its table are wrong,
+    /// as after a union merge that brought back a row main had changed or
+    /// removed. `None` when there is nothing to fix, or when anything outside
+    /// the table differs too: that needs a person.
+    fn repaired(have: &str, want: &str) -> Option<String> {
+        if !one_table(have) || !one_table(want) {
+            return None;
+        }
+        let (have_text, have_rows) = table_parts(have)?;
+        let (want_text, want_rows) = table_parts(want)?;
+        (have_text == want_text && have_rows != want_rows).then(|| want.to_owned())
+    }
+
+    /// Whether the value of the `CI` variable means this is a CI run.
+    fn is_ci(v: Option<&std::ffi::OsStr>) -> bool {
+        v.is_some_and(|v| {
+            !(v.is_empty() || v == "0" || v.to_string_lossy().eq_ignore_ascii_case("false"))
+        })
+    }
+
+    /// Every generated table matches the CLI, the skill references match their
+    /// template in `assets/`, and the other `assets/` files match
+    /// `integrations/`. With `UPDATE_AGENT_DOCS=1` it rewrites the outputs
+    /// instead: the one command to run after adding, renaming or describing a
+    /// subcommand, or after editing `assets/reference.md` or an installed file
+    /// under `integrations/` (see [`assets`] for which side is the source).
+    ///
+    /// Without it, a file whose table alone is wrong (see [`repaired`]) is
+    /// rewritten too, except in CI, but the test still fails: passing would
+    /// let the stale committed file be pushed. Other drift is only reported,
+    /// because the test can't tell which copy is right.
     #[test]
     fn agent_docs() {
         let update = std::env::var_os("UPDATE_AGENT_DOCS").is_some();
+        let ci = is_ci(std::env::var_os("CI").as_deref());
+        // Before anything is written, so no rewrite goes unreported.
+        // Only the sources: a file with a template is rewritten whole.
+        for (rel, template) in GENERATED {
+            let (source, path) = match template {
+                Some(name) => (format!("crates/yonk/assets/{name}"), asset_file(name)),
+                None => (rel.to_string(), repo_file(rel)),
+            };
+            let text = std::fs::read_to_string(path).unwrap();
+            assert!(
+                one_table(&text),
+                "{source}: needs exactly one {COMMANDS_BEGIN} ... {COMMANDS_END} block and no \
+                 conflict markers; fix it by hand"
+            );
+            assert!(
+                template.is_none() || table_span(&text).is_some_and(|(s, e)| s == e),
+                "{source}: its command table must stay empty; delete the rows between the markers"
+            );
+        }
         let table = command_table();
         let mut drift = Vec::new();
+        let mut fixed = Vec::new();
         let mut check = |label: String, path: PathBuf, want: String, rows_only: bool| {
             let have = std::fs::read_to_string(&path).unwrap_or_default();
-            let same = if rows_only {
-                table_parts(&have).is_some() && table_parts(&have) == table_parts(&want)
-            } else {
-                have == want
-            };
-            if same {
+            if have == want {
                 return;
             }
             if update {
+                // Also puts reordered rows back in CLI order.
                 std::fs::write(&path, &want).unwrap();
-            } else {
-                drift.push(label);
+                return;
             }
+            if rows_only {
+                let parts = table_parts(&have);
+                if parts.is_some() && parts == table_parts(&want) {
+                    return;
+                }
+                if !ci {
+                    if let Some(text) = repaired(&have, &want) {
+                        if std::fs::write(&path, text).is_ok() {
+                            fixed.push(label);
+                            return;
+                        }
+                    }
+                }
+            }
+            drift.push(label);
         };
         let skill =
             std::fs::read_to_string(repo_file("integrations/claude-code/skills/yonk/SKILL.md"))
@@ -3476,29 +3578,18 @@ mod tests {
             skill,
             false,
         );
-        let reference = std::fs::read_to_string(repo_file(GENERATED[0].0)).unwrap();
-        for (rel, asset) in GENERATED {
-            let mut text = std::fs::read_to_string(repo_file(rel)).unwrap();
-            if rel.contains("claude-plugin") {
-                // The plugin ships the same skill (tests/listings.rs).
-                text = reference.clone();
-            }
+        for (rel, template) in GENERATED {
+            let (label, source) = match template {
+                Some(name) => (
+                    format!("{rel} (prose comes from crates/yonk/assets/{name}; edit it there)"),
+                    asset_file(name),
+                ),
+                None => (rel.to_string(), repo_file(rel)),
+            };
+            let text = std::fs::read_to_string(source).unwrap();
             let filled = fill_table(&text, &table)
                 .unwrap_or_else(|| panic!("{rel}: no {COMMANDS_BEGIN} ... {COMMANDS_END} block"));
-            if let Some(name) = asset {
-                check(
-                    format!("crates/yonk/assets/{name}"),
-                    asset_file(name),
-                    fill_table(&text, "").unwrap(),
-                    false,
-                );
-            }
-            check(
-                rel.to_string(),
-                repo_file(rel),
-                filled,
-                !rel.contains("claude-plugin"),
-            );
+            check(label, repo_file(rel), filled, true);
         }
         for (rel, name) in COPIED {
             check(
@@ -3508,10 +3599,152 @@ mod tests {
                 false,
             );
         }
-        assert!(
-            drift.is_empty(),
-            "generated agent docs are out of date: {drift:?}\nRegenerate them with:\n  {REGENERATE}"
-        );
+        let mut report = String::new();
+        if !fixed.is_empty() {
+            report.push_str(&format!(
+                "regenerated the command tables in {fixed:?}: they did not match the CLI, \
+                 probably after a union merge.\nCheck `git diff`, commit the files and rerun.\n"
+            ));
+        }
+        if !drift.is_empty() {
+            report.push_str(&format!(
+                "generated agent docs are out of date: {drift:?}\nRegenerate them with:\n  {REGENERATE}\n"
+            ));
+        }
+        assert!(fixed.is_empty() && drift.is_empty(), "{report}");
+    }
+
+    /// A doc with a command table holding `rows`.
+    fn table_doc(rows: &[&str]) -> String {
+        let rows: String = rows.iter().map(|r| format!("| {r} |\n")).collect();
+        format!("intro\n{COMMANDS_BEGIN}\n{rows}{COMMANDS_END}\noutro\n")
+    }
+
+    #[test]
+    fn union_merge_leftovers_are_repaired() {
+        // (case, base, ours, theirs, the row union brings back, the CLI's rows)
+        type Rows = &'static [&'static str];
+        let cases: &[(&str, Rows, Rows, Rows, &str, Rows)] = &[
+            (
+                "main changed a row beside the added one",
+                &["a", "b old", "z"],
+                &["a", "b new", "z"],
+                &["a", "b old", "c", "z"],
+                "| b old |",
+                &["a", "b new", "c", "z"],
+            ),
+            (
+                "main removed a row beside the added one",
+                &["a", "b old", "z"],
+                &["a", "z"],
+                &["a", "b old", "c", "z"],
+                "| b old |",
+                &["a", "c", "z"],
+            ),
+        ];
+        for (case, base, ours, theirs, back, cli) in cases {
+            let (_tmp, ctx) = sandbox();
+            write(&ctx, "base", &table_doc(base));
+            write(&ctx, "ours", &table_doc(ours));
+            write(&ctx, "theirs", &table_doc(theirs));
+            // In place: `git_ok` trims what git prints.
+            ctx.git_ok(&["merge-file", "--union", "ours", "base", "theirs"])
+                .unwrap();
+            let merged = read(&ctx, "ours").unwrap();
+            assert!(merged.lines().any(|l| l == *back), "{case}: {merged}");
+            let want = table_doc(cli);
+            assert_eq!(repaired(&merged, &want), Some(want), "{case}");
+        }
+    }
+
+    /// Union keeps both versions of a sentence that two branches edited. In a
+    /// file with a template that is harmless: the template is merged as text,
+    /// so the edits conflict there, and the file is rewritten from it.
+    #[test]
+    fn union_doubled_prose_is_regenerated_from_the_template() {
+        let doc = |prose: &str, rows: &[&str]| table_doc(rows).replace("intro", prose);
+        let (_tmp, ctx) = sandbox();
+        write(&ctx, "base", &doc("old", &["a"]));
+        write(&ctx, "ours", &doc("mine", &["a", "b"]));
+        write(&ctx, "theirs", &doc("yours", &["a", "c"]));
+        ctx.git_ok(&["merge-file", "--union", "ours", "base", "theirs"])
+            .unwrap();
+        let merged = read(&ctx, "ours").unwrap();
+        for prose in ["mine", "yours"] {
+            assert!(merged.lines().any(|l| l == prose), "{merged}");
+        }
+        let want = doc("both", &["a", "b", "c"]);
+        // Reported as drift, never quietly rewritten without UPDATE.
+        assert_eq!(repaired(&merged, &want), None);
+
+        write(&ctx, "t-base", &doc("old", &[]));
+        write(&ctx, "t-ours", &doc("mine", &[]));
+        write(&ctx, "t-theirs", &doc("yours", &[]));
+        assert!(ctx
+            .git_ok(&["merge-file", "t-ours", "t-base", "t-theirs"])
+            .is_err());
+        let conflicted = read(&ctx, "t-ours").unwrap();
+        assert!(conflicted.contains("<<<<<<< "), "{conflicted}");
+        // `agent_docs` refuses to generate from it until a person resolves it.
+        assert!(!one_table(&conflicted));
+        let resolved = doc("both", &[]);
+        assert_eq!(fill_table(&resolved, "| a |\n| b |\n| c |\n"), Some(want));
+    }
+
+    #[test]
+    fn repaired_table() {
+        let want = table_doc(&["a", "b"]);
+        let cases: &[(&str, String, bool)] = &[
+            ("equal", want.clone(), false),
+            ("reordered only", table_doc(&["b", "a"]), false),
+            ("stale row", table_doc(&["a", "b old", "b"]), true),
+            ("duplicate row", table_doc(&["a", "b", "b"]), true),
+            ("missing row", table_doc(&["a"]), true),
+            (
+                "prose differs too",
+                table_doc(&["a"]).replace("outro", "outro 2"),
+                false,
+            ),
+            ("no markers", "intro\noutro\n".to_owned(), false),
+            (
+                "end before begin",
+                format!("intro\n{COMMANDS_END}\n{COMMANDS_BEGIN}\noutro\n"),
+                false,
+            ),
+            ("two pairs", table_doc(&["a"]).repeat(2), false),
+            (
+                "doubled begin",
+                table_doc(&["a"]).replace("| a |", COMMANDS_BEGIN),
+                false,
+            ),
+            (
+                "conflict markers",
+                table_doc(&["a"]).replace("| a |", "<<<<<<< ours\n| a |\n=======\n>>>>>>> theirs"),
+                false,
+            ),
+        ];
+        for (case, have, fixes) in cases {
+            let expected = fixes.then(|| want.clone());
+            assert_eq!(repaired(have, &want), expected, "{case}");
+        }
+        // Nor is a broken text ever the one written.
+        let two = want.repeat(2);
+        assert_eq!(repaired(&table_doc(&["a"]), &two), None);
+    }
+
+    #[test]
+    fn is_ci_table() {
+        for (value, want) in [
+            (None, false),
+            (Some(""), false),
+            (Some("0"), false),
+            (Some("false"), false),
+            (Some("FALSE"), false),
+            (Some("1"), true),
+            (Some("true"), true),
+        ] {
+            assert_eq!(is_ci(value.map(std::ffi::OsStr::new)), want, "{value:?}");
+        }
     }
 
     #[test]
@@ -3622,6 +3855,15 @@ mod tests {
         let out = render(assets::SKILL_REFERENCE);
         assert!(out.contains("| `yonk claim` | "));
         assert!(out.contains("| `yonk who` | "));
+
+        let (_tmp, ctx) = sandbox();
+        let args = InitArgs {
+            harnesses: vec![Harness::ClaudeCode],
+            ..agent()
+        };
+        init(&ctx, &args);
+        let installed = read(&ctx, ".claude/skills/yonk/reference.md").unwrap();
+        assert!(installed.contains(&command_table()), "{installed}");
     }
 
     /// Codex, Cursor and OpenCode load their instruction file in every
@@ -3772,6 +4014,28 @@ mod tests {
             assert!(
                 union.contains(&rel),
                 "{rel} has a command table and belongs on merge=union"
+            );
+        }
+        // Prose is safe from union: it lives in a template that git merges as
+        // text, or the comment names the file as one that can't be split.
+        for &(rel, template) in GENERATED {
+            let Some(name) = template else {
+                assert!(
+                    gitattributes
+                        .lines()
+                        .filter(|l| l.starts_with('#'))
+                        .flat_map(str::split_whitespace)
+                        .any(|w| w.trim_end_matches([',', '.', ':']) == rel),
+                    "{rel} holds prose: say in .gitattributes why it can't be split"
+                );
+                continue;
+            };
+            let path = format!("crates/yonk/assets/{name}");
+            assert!(!union.contains(&path.as_str()), "{path} holds prose");
+            let text = std::fs::read_to_string(asset_file(name)).unwrap();
+            assert!(
+                table_span(&text).is_some_and(|(s, e)| s == e),
+                "{path}: its command table must stay empty"
             );
         }
     }
@@ -3991,8 +4255,14 @@ mod tests {
         assert!(has_orient_hook(
             json_of(&ctx, CLAUDE_SETTINGS).as_object().unwrap()
         ));
-        assert!(!skipped_whats(&r, "claude-code").contains(&"orient-hook".to_owned()));
-        for h in ["cursor", "opencode", "grok-build"] {
+        assert_eq!(
+            json_of(&ctx, CURSOR_HOOKS)["hooks"]["sessionStart"],
+            json!([cursor_orient_entry()])
+        );
+        for h in ["claude-code", "cursor"] {
+            assert!(!skipped_whats(&r, h).contains(&"orient-hook".to_owned()));
+        }
+        for h in ["opencode", "grok-build"] {
             assert!(
                 skipped_whats(&r, h).contains(&"orient-hook".to_owned()),
                 "{h}: {r:#}"
@@ -4004,6 +4274,120 @@ mod tests {
         for h in ["cursor", "opencode", "grok-build"] {
             assert!(!skipped_whats(&r, h).contains(&"orient-hook".to_owned()));
         }
+    }
+
+    /// Cursor's `sessionStart` hook is opt-in, lands after the user's own,
+    /// survives a rerun without the flag, and undo restores the file.
+    #[test]
+    fn cursor_orient_hook_installs_and_undo_removes_it() {
+        let (_tmp, ctx) = sandbox();
+        let theirs = json!({ "version": 1, "hooks": {
+            "sessionStart": [{ "command": "./hello.sh" }],
+            "stop": [{ "command": "./bye.sh" }]
+        } });
+        let original = pretty(&theirs).unwrap();
+        write(&ctx, CURSOR_HOOKS, &original);
+        let plain = InitArgs {
+            harnesses: vec![Harness::Cursor],
+            ..InitArgs::default()
+        };
+        let has_note = |r: &Value| {
+            let notes = r["notes"].as_array().unwrap();
+            notes.contains(&json!(CURSOR_ORIENT_NOTE))
+        };
+        let r = init(&ctx, &plain);
+        assert!(!has_note(&r), "{r:#}");
+        assert_eq!(
+            json_of(&ctx, CURSOR_HOOKS)["hooks"]["sessionStart"],
+            theirs["hooks"]["sessionStart"]
+        );
+
+        let args = orient_args(&[Harness::Cursor]);
+        let r = init(&ctx, &args);
+        assert!(has_note(&r), "{r:#}");
+        assert_eq!(skipped_whats(&r, "cursor"), Vec::<String>::new(), "{r:#}");
+        let want = json!([theirs["hooks"]["sessionStart"][0], cursor_orient_entry()]);
+        assert_eq!(json_of(&ctx, CURSOR_HOOKS)["hooks"]["sessionStart"], want);
+        assert_idempotent(&ctx, &args);
+        assert_idempotent(&ctx, &plain);
+
+        init(&ctx, &undo_all());
+        assert_eq!(read(&ctx, CURSOR_HOOKS).unwrap(), original);
+    }
+
+    /// Into a fresh repository: no `sessionStart` without the flag, a dry run
+    /// matches the real one, and undo deletes the file `init` created.
+    #[test]
+    fn cursor_orient_hook_fresh_file_and_dry_run() {
+        let (_tmp, ctx) = sandbox();
+        let args = orient_args(&[Harness::Cursor]);
+        let before = snapshot(&ctx);
+        let dry = init(
+            &ctx,
+            &InitArgs {
+                dry_run: true,
+                ..orient_args(&[Harness::Cursor])
+            },
+        );
+        assert_eq!(snapshot(&ctx), before, "dry run wrote files");
+        let real = init(&ctx, &args);
+        assert_eq!(actions(&dry), actions(&real));
+        assert_eq!(dry["notes"], real["notes"]);
+        assert_eq!(
+            json_of(&ctx, CURSOR_HOOKS)["hooks"]["sessionStart"],
+            json!([cursor_orient_entry()])
+        );
+        init(&ctx, &undo_all());
+        assert!(!ctx.cwd.join(CURSOR_HOOKS).exists());
+
+        let (_tmp, ctx) = sandbox();
+        init(
+            &ctx,
+            &InitArgs {
+                harnesses: vec![Harness::Cursor],
+                ..InitArgs::default()
+            },
+        );
+        let hooks = json_of(&ctx, CURSOR_HOOKS);
+        assert!(hooks["hooks"].get("sessionStart").is_none(), "{hooks:#}");
+    }
+
+    /// A hand-written `yonk orient` entry is not doubled; a malformed
+    /// `sessionStart` or `hooks` leaves the file as it was and is reported.
+    #[test]
+    fn cursor_orient_hook_respects_what_is_there() {
+        let args = orient_args(&[Harness::Cursor]);
+        let (_tmp, ctx) = sandbox();
+        let by_hand = json!([{ "command": "yonk orient --from-hook cursor" }]);
+        let file = json!({ "version": 1, "hooks": { "sessionStart": by_hand } });
+        write(&ctx, CURSOR_HOOKS, &file.to_string());
+        init(&ctx, &args);
+        assert_eq!(
+            json_of(&ctx, CURSOR_HOOKS)["hooks"]["sessionStart"],
+            by_hand
+        );
+
+        for bad in [
+            json!({ "version": 1, "hooks": { "sessionStart": {} } }),
+            json!({ "version": 1, "hooks": [] }),
+        ] {
+            let (_tmp, ctx) = sandbox();
+            write(&ctx, CURSOR_HOOKS, &bad.to_string());
+            let r = init(&ctx, &args);
+            assert_eq!(read(&ctx, CURSOR_HOOKS).unwrap(), bad.to_string());
+            assert_eq!(skipped_whats(&r, "cursor"), ["hook"], "{r:#}");
+        }
+    }
+
+    /// The installed command is one this CLI accepts.
+    #[test]
+    fn cursor_orient_hook_command_parses() {
+        let (command, _) = CURSOR_ORIENT_COMMAND.split_once("2>").unwrap();
+        let cli = <crate::Cli as clap::Parser>::try_parse_from(command.split_whitespace()).unwrap();
+        let crate::Cmd::Orient(args) = cli.command else {
+            panic!("not `yonk orient`: {command}");
+        };
+        assert_eq!(args.from_hook, Some(crate::orient::Hook::Cursor));
     }
 
     /// An orient hook already in the personal settings file counts; a dry
@@ -4357,6 +4741,7 @@ mod tests {
             (&["hooks"], false),
             (&["hooks", "preToolUse"], true),
             (&["hooks", "afterFileEdit"], true),
+            (&["hooks", "sessionStart"], true),
         ];
         const SERVERS: &[(&[&str], bool)] = &[(&["mcpServers"], false)];
         const OPENCODE: &[(&[&str], bool)] = &[(&["instructions"], true), (&["mcp"], false)];
@@ -4391,7 +4776,7 @@ mod tests {
             },
             Kind {
                 file: CURSOR_HOOKS,
-                add: add_cursor_hook,
+                add: |m| add_cursor_hooks(m, true),
                 remove: remove_cursor_hook,
                 containers: FLAT,
             },
@@ -4555,7 +4940,15 @@ mod tests {
         /// commands appear only under the stop event, which Yonk never edits.
         fn hooks_section(flat: bool) -> BoxedStrategy<Option<Value>> {
             let (events, stop): (&[&str], &str) = if flat {
-                (&["preToolUse", "afterFileEdit", "beforeReadFile"], "stop")
+                (
+                    &[
+                        "preToolUse",
+                        "afterFileEdit",
+                        "sessionStart",
+                        "beforeReadFile",
+                    ],
+                    "stop",
+                )
             } else {
                 (
                     &[

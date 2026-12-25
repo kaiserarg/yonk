@@ -415,28 +415,6 @@ fn rewritten(path: &str, case: &Case, text: &str) -> bool {
     })
 }
 
-/// Whether block `text`, or a comment next to it with no definition between,
-/// has a look-alike in any version: another comment with the same first line.
-/// A line diff can pair a comment with its look-alike.
-fn look_alike(path: &str, case: &Case, text: &str) -> bool {
-    let versions = [&case.base, &case.sides[0].items, &case.sides[1].items];
-    let first = |x: &Item| x.render(path).lines().next().map(str::to_owned);
-    let doubled = |x: &Item| {
-        let mut all = versions.iter().flat_map(|v| v.iter());
-        x.is_comment() && all.any(|y| y.is_comment() && y.id != x.id && first(y) == first(x))
-    };
-    versions.iter().any(|v| {
-        (0..v.len())
-            .filter(|&k| v[k].render(path) == text)
-            .any(|k| {
-                let run = |x: &&Item| x.is_comment();
-                doubled(&v[k])
-                    || v[..k].iter().rev().take_while(run).any(doubled)
-                    || v[k + 1..].iter().take_while(run).any(doubled)
-            })
-    })
-}
-
 /// The base comments reading `text` that side `i` moved, or moved something
 /// across, tested with `f`.
 fn moved_comment(path: &str, case: &Case, text: &str, f: impl Fn(&Item, usize) -> bool) -> bool {
@@ -493,17 +471,13 @@ fn anchors_swapped(base: &[Item], side: &Side, other: &Side, x: &str, c: &str) -
 
 /// Check one clean result of `case`, whose files are `files`.
 ///
-/// Two shapes get a wrong clean merge from git too, and Yonk takes git's text.
-/// They pass only when the result is exactly that text:
-/// - Comments with the same first line ([`look_alike`]). Base `a X X' b`,
-///   where `X'` is `X` plus a second line, ours `a o X Y' d b` (`X'` edited to
-///   `Y'`), theirs `a X t X' b`: `t` lands above `X`. So it does with two
-///   equal comments: base `a X X b`, ours `a o X p X q b`, theirs `a X t X b`.
-/// - A definition one side deleted and the other moved
-///   ([`deleted_and_moved`]). Base `X a b c`, ours `b X a c`, theirs `X a c`:
-///   `b` stays. For a swap Yonk takes `git merge-file`'s text, which can be
-///   clean where `git merge` conflicts: Go, base `X a b c`,
-///   ours `b o X p a c` (`o` and `p` constants), theirs `X a c`.
+/// One shape gets a wrong clean merge from git too, and Yonk takes git's text.
+/// It passes only when the result is exactly that text: a definition one side
+/// deleted and the other moved ([`deleted_and_moved`]). Base `X a b c`, ours
+/// `b X a c`, theirs `X a c`: `b` stays. For a swap Yonk takes
+/// `git merge-file`'s text, which can be clean where `git merge` conflicts:
+/// Go, base `X a b c`, ours `b o X p a c` (`o` and `p` constants), theirs
+/// `X a c`.
 fn check(path: &str, case: &Case, files: &[String; 3], merged: &str) -> Result<(), String> {
     let out = blocks(merged);
     let [b, o, t] = files.each_ref().map(|f| blocks(f));
@@ -536,8 +510,7 @@ fn check(path: &str, case: &Case, files: &[String; 3], merged: &str) -> Result<(
             continue;
         };
         let known = || {
-            look_alike(path, case, text) && *as_git
-                || n + 1 == want && written_twice(path, case, text)
+            n + 1 == want && written_twice(path, case, text)
                 || deleted_and_moved(path, case, text) && (*as_git || *as_merge_file)
         };
         if n != want && !known() {
@@ -596,7 +569,7 @@ fn check(path: &str, case: &Case, files: &[String; 3], merged: &str) -> Result<(
                     continue;
                 }
                 let before = (copies(&mine, in_side), copies(&out, in_out));
-                if before.0 != before.1 && !(look_alike(path, case, &text) && *as_git) {
+                if before.0 != before.1 {
                     return Err(format!("{def:?} moved across {text:?}"));
                 }
             }
@@ -929,6 +902,91 @@ fn header_comment_deleted_by_one_side_and_moved_by_the_other_conflicts() {
             ],
         );
     }
+}
+
+/// `ours` and `theirs` conflict on `base` in every language and in both side
+/// orders, with an import and without.
+fn assert_look_alike_conflict(base: &[Item], ours: &[Item], theirs: &[Item]) {
+    for (path, import) in PATHS.into_iter().flat_map(|p| [(p, false), (p, true)]) {
+        let [b, o, t] = [base, ours, theirs].map(|v| render(path, import, v));
+        for (o, t) in [(&o, &t), (&t, &o)] {
+            let merged = merge(path, &b, o, t);
+            assert!(
+                merged.is_none(),
+                "{path}: {b:?} {o:?} {t:?} merged {merged:?}"
+            );
+        }
+    }
+}
+
+/// Base `a X X b`, ours `a o X p X q b`, theirs `a X t X b`: `t` landed above
+/// both comments (bead yonk-nrtxs).
+#[test]
+fn addition_between_equal_comments_is_not_moved_above_them() {
+    let [a, b, o, p, q, t] = ["a", "b", "o", "p", "q", "t"].map(|id| Item::def(id, false));
+    let [x, x2] = ["c0", "c1"].map(|id| Item::comment(id, 0, false));
+    assert_look_alike_conflict(
+        &[a.clone(), x.clone(), x2.clone(), b.clone()],
+        &[a.clone(), o, x.clone(), p, x2.clone(), q, b.clone()],
+        &[a, x, t, x2, b],
+    );
+}
+
+/// `X`, `X+` (`X` plus a second line) and `X+` edited to `Y+`, once with
+/// another section's title and once with one of its own.
+fn second_line_look_alikes() -> (Item, Item, [Item; 2]) {
+    let plus = Item::comment("c1", 0, true);
+    let mut edited = plus.clone();
+    edited.edit('o');
+    let titled = Item::comment("c1", 1, true);
+    (Item::comment("c0", 0, false), plus, [titled, edited])
+}
+
+/// Base `a X X+ b`, ours `a o X Y+ d b` (`X+` edited to `Y+`), theirs
+/// `a X t X+ b`: a clean merge is fine, but only with `t` between the two
+/// comments. It landed above both (bead yonk-nrtxs).
+#[test]
+fn addition_before_an_edited_look_alike_stays_between_the_comments() {
+    let [a, b, d, o, t] = ["a", "b", "d", "o", "t"].map(|id| Item::def(id, false));
+    let (x, plus, edits) = second_line_look_alikes();
+    let base = [a.clone(), x.clone(), plus.clone(), b.clone()];
+    let theirs = [a.clone(), x.clone(), t.clone(), plus, b.clone()];
+    for y in edits {
+        let ours = [&a, &o, &x, &y, &d, &b].map(Item::clone);
+        for path in PATHS {
+            let [base, ours, theirs] = [&base[..], &ours, &theirs].map(|v| render(path, false, v));
+            for (o, t_side) in [(&ours, &theirs), (&theirs, &ours)] {
+                let Some(merged) = merge(path, &base, o, t_side) else {
+                    continue;
+                };
+                let out = blocks(&merged);
+                let at = |i: &Item| out.iter().position(|v| *v == i.render(path));
+                let order = [at(&x), at(&t), at(&y)];
+                assert!(
+                    order.iter().all(Option::is_some) && order.is_sorted(),
+                    "{path}: {merged:?}"
+                );
+            }
+        }
+    }
+}
+
+/// The same with a definition `p` of ours between the comments, or with `X+`
+/// deleted: `t` landed above `X` too, and here no order is git's to pick.
+#[test]
+fn addition_before_an_edited_look_alike_conflicts_next_to_another() {
+    let [a, b, d, o, p, t] = ["a", "b", "d", "o", "p", "t"].map(|id| Item::def(id, false));
+    let (x, plus, edits) = second_line_look_alikes();
+    let base = [&a, &x, &plus, &b].map(Item::clone);
+    let theirs = [&a, &x, &t, &plus, &b].map(Item::clone);
+    for y in edits {
+        let ours = [&a, &o, &x, &p, &y, &d, &b].map(Item::clone);
+        assert_look_alike_conflict(&base, &ours, &theirs);
+        let ours = [&a, &o, &x, &p, &y, &b].map(Item::clone);
+        assert_look_alike_conflict(&base, &ours, &theirs);
+    }
+    let ours = [&a, &o, &x, &d, &b].map(Item::clone);
+    assert_look_alike_conflict(&base, &ours, &theirs);
 }
 
 /// A base file with the index of a comment that follows a definition, and

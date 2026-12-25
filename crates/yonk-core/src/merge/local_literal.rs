@@ -1,10 +1,10 @@
 //! A key that both sides added to one object literal inside a function, a
 //! method or a class field, at different places (bead yonk-a1pyn), or to one
 //! Python dict or the keyword arguments of one Python call (bead yonk-kzrpo),
-//! or to one Go map or struct literal (bead yonk-7c8so), or a field that both
-//! added to one Go struct type (bead yonk-6l8tz), which is read as a literal
-//! whose keys are its fields. The entries of a JavaScript `new Map([...])` are
-//! read the same way (bead yonk-8n4tp).
+//! or to one Go map or struct literal (bead yonk-7c8so), or to the attributes
+//! of one JSX element (bead yonk-6eepw), or a field that both added to one Go
+//! struct type (bead yonk-6l8tz), which is read as a literal whose keys are
+//! its fields.
 //!
 //! ```ts
 //! export function f() {
@@ -19,7 +19,7 @@
 //! The line merge keeps both entries: JavaScript silently uses the last one,
 //! TypeScript doesn't compile. Python also uses the last entry of a dict, and
 //! can't load a file that repeats a keyword argument. Go doesn't compile
-//! either repeat.
+//! either repeat. A repeated JSX attribute behaves like a repeated object key.
 //!
 //! `object_keys` compares the entries of top-level literals only, as those can
 //! be matched by name. [`doubled`] matches no literals between versions: it looks at a clean result and asks whether more
@@ -30,8 +30,8 @@
 //! It can only refuse a clean result, never make one. Text that doesn't parse
 //! is not judged.
 //!
-//! A language needs [`Rules`]: a module like [`ecma`], [`python`] or [`go`] and
-//! an arm in [`rules`].
+//! A language needs [`Rules`]: a module like [`ecma`], [`jsx`], [`python`] or
+//! [`go`] and an arm in [`rules`].
 
 use crate::parse::{named_children, parse_with_tree};
 use crate::Language;
@@ -41,8 +41,8 @@ use tree_sitter::Node;
 // Declared by path: next to this file, not in a directory of its own.
 #[path = "local_literal_go.rs"]
 mod go;
-#[path = "local_literal_map.rs"]
-mod map;
+#[path = "local_literal_jsx.rs"]
+mod jsx;
 #[path = "local_literal_python.rs"]
 mod python;
 
@@ -79,7 +79,9 @@ struct Rules {
 /// The rules for `lang`, if its literals are checked.
 fn rules(lang: Language) -> Option<&'static Rules> {
     match lang {
-        Language::TypeScript | Language::Tsx | Language::JavaScript => Some(&ecma::RULES),
+        Language::TypeScript => Some(&ecma::RULES),
+        // `.jsx` files are `JavaScript`; plain `.ts` has no JSX.
+        Language::Tsx | Language::JavaScript => Some(&jsx::RULES),
         Language::Python => Some(&python::RULES),
         Language::Go => Some(&go::RULES),
         _ => None,
@@ -146,14 +148,14 @@ fn repeated(entries: Vec<Entry<'_>>) -> Vec<Key<'_>> {
     by_key.into_keys().collect()
 }
 
-/// TypeScript and JavaScript object literals, and the entries of a `new Map`.
+/// TypeScript and JavaScript object literals.
 mod ecma {
     use super::{Entry, Role, Rules};
     use crate::parse::named_children;
     use tree_sitter::Node;
 
     pub(super) const RULES: Rules = Rules {
-        open: &['{', '['],
+        open: &['{'],
         wraps: &[
             ("", ""),
             // A method or a field.
@@ -167,16 +169,13 @@ mod ecma {
     };
 
     /// Not of an `object_pattern`, which binds and may read a key twice.
-    fn entries<'a>(node: Node, src: &'a str) -> Option<Vec<Entry<'a>>> {
-        if node.kind() != "object" {
-            return super::map::entries(node, src);
-        }
-        let entries = named_children(node).into_iter();
-        Some(
-            entries
+    pub(super) fn entries<'a>(node: Node, src: &'a str) -> Option<Vec<Entry<'a>>> {
+        (node.kind() == "object").then(|| {
+            named_children(node)
+                .into_iter()
                 .filter_map(|e| Some((("", key(e, src)?), role(e))))
-                .collect(),
-        )
+                .collect()
+        })
     }
 
     /// The key an entry sets, by the rules of `object_key` in
@@ -305,42 +304,5 @@ mod tests {
         assert!(!doubled(TS, [one, one, one], one));
         assert!(!doubled(TS, ["f({}); g({});", one, "f({}); g({});"], one));
         assert!(doubled(TS, [one, one, one], two));
-    }
-
-    #[test]
-    fn map_keys() {
-        let cases = [
-            ("['n', 1], [\"n\", 2]", true),
-            ("['', 1], ['', 2]", true),
-            ("['__proto__', 1], ['__proto__', 2]", true),
-            ("[1, 1], [1, 2]", true),
-            ("[/* c */ 'n', 1], /* d */ ['n', 2]", true),
-            ("['n'], ['n', 2]", true),
-            ("[1, 1], ['1', 2]", false),
-            ("['n', 1], ['p', 1]", false),
-            ("[n, 1], [n, 2]", false),
-            ("[`n`, 1], [`n`, 2]", false),
-            ("[-1, 1], [-1, 2]", false),
-            ("[, 'n'], [, 'n']", false),
-            ("[], []", false),
-            ("...['n', 1], ...['n', 2]", false),
-        ];
-        for (entries, want) in cases {
-            let merged = format!("new Map([{entries}]);");
-            assert_eq!(doubled(TS, ["new Map([]);"; 3], &merged), want, "{entries}");
-        }
-        for none in ["new Map();", "new Map;", "new Map(x);"] {
-            assert!(!doubled(TS, ["", "", ""], &format!("{none} [];")), "{none}");
-        }
-    }
-
-    #[test]
-    fn a_map_and_an_object_do_not_explain_each_other() {
-        let none = "f({}); new Map([]);";
-        let object = "f({ n: 1, n: 2 }); new Map([]);";
-        let map = "f({}); new Map([['n', 1], ['n', 2]]);";
-        assert!(doubled(TS, [none, object, none], map));
-        assert!(doubled(TS, [none, map, none], object));
-        assert!(!doubled(TS, [none, map, none], map));
     }
 }

@@ -29,10 +29,21 @@
 //! lines are merged as they are and never re-indented. Only when the
 //! re-indenting side itself moved every string along with the block, as
 //! formatters do with docstrings, are they treated as code (see [`follow`]).
+//!
+//! A side can also re-indent a class without moving it: from four spaces to
+//! two, say. Then a method's header and body move by different amounts, and
+//! no single pad fits. [`relaid`] handles that for brace languages: if base
+//! rewritten in the new step is that side's text byte for byte, the side
+//! changed nothing else, and the result is the other side's text rewritten
+//! the same way. Strings and templates that span lines stay out of it, found
+//! in the syntax tree ([`literals_on_one_line`]), and so does every language
+//! without an entry there, Python among them.
 
 use std::ops::Range;
 
 use super::{defines, line, line_merge, mentions, split_blank_prefix};
+use crate::parse::{named_children, parse_with_tree};
+use crate::Language;
 
 /// A version of the unit taken apart: `wrapper` + `core` indented by `pad`,
 /// with `export` in front of the core's header line.
@@ -56,6 +67,7 @@ pub(super) fn merge(
     texts: [&str; 3],
     names: [&str; 3],
     opts: &line::MergeOptions,
+    lang: Language,
 ) -> Option<(String, usize)> {
     let split = texts.map(split_blank_prefix);
     let prefix = split[pick(split.map(|s| s.0))?].0;
@@ -75,6 +87,9 @@ pub(super) fn merge(
     let mut pads = [""; 3];
     for i in 0..3 {
         pads[i] = indents[i].strip_prefix(shallow)?;
+    }
+    if let Some((text, side)) = relaid(bodies, &lines, headers, indents, names, lang) {
+        return Some((format!("{prefix}{text}"), side));
     }
     let python = python(lines[0][headers[0]]);
     let [Some(b), Some(o), Some(t)] = bodies.map(|b| multiline_strings(b, python)) else {
@@ -133,6 +148,134 @@ pub(super) fn merge(
         out.push_str(l);
     }
     Some((out, side))
+}
+
+/// Whether every string and template literal of `text`, a method in `lang`,
+/// is on one line, so that no line's indentation is a literal's content. Read
+/// from the syntax tree: telling a string from a regex, a lifetime or a raw
+/// string takes the language's own lexer. False when `text` doesn't parse as
+/// a member, or `lang` has no entry here.
+fn literals_on_one_line(lang: Language, text: &str) -> bool {
+    let before = match lang.name() {
+        "typescript" | "tsx" | "javascript" | "java" => "class Y {\n",
+        "rust" => "impl Y {\n",
+        _ => return false,
+    };
+    let Ok(parsed) = parse_with_tree(lang, &[before, text, "\n}\n"].concat()) else {
+        return false;
+    };
+    let mut work = vec![parsed.tree.root_node()];
+    while let Some(node) = work.pop() {
+        // Only what spans lines can hold a literal that does.
+        if node.start_position().row == node.end_position().row {
+            continue;
+        }
+        // `string`, `string_literal`, `raw_string_literal`, `template_string`
+        // and `template_literal_type`, in the grammars above.
+        if node.kind().contains("string") || node.kind().contains("template") {
+            return false;
+        }
+        work.extend(named_children(node));
+    }
+    true
+}
+
+/// The merge of a brace-language method that one side only re-indented,
+/// from one indentation step to another at the same nesting depth: the other
+/// side's text in the new step, and the side (1 ours, 2 theirs) whose name
+/// it has. The arguments are the versions' texts, those texts' lines, their
+/// header lines with the indentation of each, the method's names and its
+/// language. `None` unless base in the new step is the re-indented side byte
+/// for byte, and when a string or template spans lines.
+fn relaid(
+    bodies: [&str; 3],
+    lines: &[Vec<&str>; 3],
+    headers: [usize; 3],
+    indents: [&str; 3],
+    names: [&str; 3],
+    lang: Language,
+) -> Option<(String, usize)> {
+    let (moved, other) = match [1, 2].map(|i| indents[i] == indents[0]) {
+        [false, true] => (1, 2),
+        [true, false] => (2, 1),
+        _ => return None,
+    };
+    // The body's first line is one step deeper than the header.
+    let step = |i: usize| {
+        let first = lines[i].iter().skip(headers[i] + 1).find(|l| !blank(l))?;
+        let step = indent_of(first).strip_prefix(indents[i])?;
+        (step.len() >= 2 && spaces(step)).then_some(step.len())
+    };
+    let (from, to) = (step(0)?, step(moved)?);
+    let depth = levels(indents[0], from)?;
+    // At another depth, the side moved the method into or out of a block.
+    if from == to || depth == 0 || levels(indents[moved], to) != Some(depth) {
+        return None;
+    }
+    if relay(&lines[0], from, to)? != bodies[moved] {
+        return None;
+    }
+    let out = relay(&lines[other], from, to)?;
+    let whole = |text: &str, header: usize| {
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        method(&lines, header)
+            && self_contained(&lines, &vec![false; lines.len()], indents[moved], &names)
+    };
+    if !whole(bodies[moved], headers[moved]) || !whole(&out, headers[other]) {
+        return None;
+    }
+    // Last, as it parses. The re-indented side is base but for its layout.
+    if ![0, other]
+        .iter()
+        .all(|&i| literals_on_one_line(lang, bodies[i]))
+    {
+        return None;
+    }
+    // The text is the other side's, so its name is the merged one.
+    Some((out, pick(names)?))
+}
+
+/// `lines` with each line's indentation, a whole number of `from` spaces,
+/// made as many times `to` spaces. A line starting with `*` may have one
+/// space more, as in a JSDoc comment. `None` for any other indentation.
+fn relay(lines: &[&str], from: usize, to: usize) -> Option<String> {
+    let mut out = String::with_capacity(lines.iter().map(|l| l.len()).sum::<usize>() * 5 / 4);
+    for l in lines {
+        if blank(l) {
+            out.push_str(l);
+            continue;
+        }
+        let indent = indent_of(l);
+        let code = l.strip_prefix(indent)?;
+        let (levels, extra) = match (levels(indent, from), indent.strip_suffix(' ')) {
+            (Some(n), _) => (n, ""),
+            (None, Some(less)) if code.starts_with('*') => (levels(less, from)?, " "),
+            _ => return None,
+        };
+        out.extend(std::iter::repeat(' ').take(levels * to));
+        out.push_str(extra);
+        out.push_str(code);
+    }
+    Some(out)
+}
+
+/// How many times `step` spaces `indent` is, if it is that exactly.
+fn levels(indent: &str, step: usize) -> Option<usize> {
+    (step > 0 && spaces(indent) && indent.len() % step == 0).then(|| indent.len() / step)
+}
+
+fn spaces(s: &str) -> bool {
+    s.bytes().all(|b| b == b' ')
+}
+
+/// Whether the definition with header line `header` looks like a method with
+/// a braced body: not a property or a Python class-level dict (`X = {`).
+fn method(lines: &[&str], header: usize) -> bool {
+    let closed = lines.iter().rev().find(|l| !blank(l));
+    let name = lines
+        .get(header)
+        .and_then(|l| l.split(['(', '{', '<']).next());
+    closed.is_some_and(|l| l.trim() == "}") && name.is_some_and(|n| !n.contains(['=', ':']))
 }
 
 /// Whether one side moved the Python definition named `names` out of its
@@ -593,7 +736,10 @@ mod tests {
     use super::*;
 
     fn run(b: &str, o: &str, t: &str, name: &str) -> Option<String> {
-        merge([b, o, t], [name; 3], &line::MergeOptions::default()).map(|r| r.0)
+        // The language only matters to `relaid`, which no Python text reaches
+        // the end of: it doesn't parse as TypeScript.
+        let opts = line::MergeOptions::default();
+        merge([b, o, t], [name; 3], &opts, Language::TypeScript).map(|r| r.0)
     }
 
     const PY_BASE: &str = "\n\ndef f(a):\n    x = a + 1\n    y = x * 2\n    return y\n";
@@ -1155,6 +1301,113 @@ mod tests {
                     panic!("{e}");
                 }
             }
+        }
+    }
+
+    /// [`relaid`] on TypeScript texts whose method is `m`.
+    fn relay_all(texts: [&str; 3]) -> Option<(String, usize)> {
+        let lines = texts.map(|t| t.split_inclusive('\n').collect::<Vec<_>>());
+        let headers = [0, 1, 2].map(|i| header(&lines[i], "m").unwrap_or(0));
+        let indents = [0, 1, 2].map(|i| lines[i].get(headers[i]).copied().map_or("", indent_of));
+        relaid(
+            texts,
+            &lines,
+            headers,
+            indents,
+            ["m"; 3],
+            Language::TypeScript,
+        )
+    }
+
+    #[test]
+    fn relaid_takes_the_edit_in_the_new_step() {
+        let base = "    m(a) {\n        return a;\n    }\n";
+        let two = "  m(a) {\n    return a;\n  }\n";
+        let edit = base.replace("return a", "return b");
+        let want = two.replace("return a", "return b");
+        assert_eq!(relay_all([base, two, &edit]), Some((want.clone(), 1)));
+        assert_eq!(relay_all([base, &edit, two]), Some((want.clone(), 1)));
+        assert_eq!(run(base, two, &edit, "m"), Some(want));
+    }
+
+    #[test]
+    fn relaid_refuses_what_is_not_one_restepped_method() {
+        let base = "    m(a) {\n        return a;\n    }\n";
+        let two = "  m(a) {\n    return a;\n  }\n";
+        let edit = base.replace("return a", "return b");
+        let after = format!("{base}    n();\n");
+        let cases = [
+            ("a statement after the method", [base, two, &after]),
+            (
+                "wrapped, not re-stepped",
+                [two, "    m(a) {\n      return a;\n    }\n", two],
+            ),
+            (
+                "another depth",
+                [
+                    two,
+                    "        m(a) {\n            return a;\n        }\n",
+                    two,
+                ],
+            ),
+            ("no side moved", [base, &edit, base]),
+            ("both sides moved", [base, two, two]),
+            (
+                "empty body",
+                ["    m() {\n    }\n", "  m() {\n  }\n", "    m() {\n    }\n"],
+            ),
+            (
+                "one line",
+                ["    m() {}\n", "  m() {}\n", "    m() { n(); }\n"],
+            ),
+            (
+                "a property",
+                [
+                    "    m = {\n        a,\n    }\n",
+                    "  m = {\n    a,\n  }\n",
+                    "    m = {\n        b,\n    }\n",
+                ],
+            ),
+            ("nothing", ["", "", ""]),
+        ];
+        for (name, [b, o, t]) in cases {
+            assert_eq!(relay_all([b, o, t]), None, "{name}");
+            assert_eq!(relay_all([b, t, o]), None, "{name}, swapped");
+        }
+    }
+
+    #[test]
+    fn literals_on_one_line_cases() {
+        let cases = [
+            ("typescript", "x(/`/, `${a}`, 'it\\'s');", true),
+            ("typescript", "// it's `\n/* \" ` */", true),
+            ("typescript", "x(`a\nb`);", false),
+            ("typescript", "x(`${\na}`);", false),
+            ("typescript", "x(\"a \\\nb\");", false),
+            ("typescript", "let t: `a${\nB}`;", false),
+            ("tsx", "return <b title=\"x\">\nit's\n</b>;", true),
+            ("tsx", "return <b title=\"x\ny\" />;", false),
+            (
+                "javascript",
+                "const r = /\\/*/; x(`a${`b\nc`}`); /* d */",
+                false,
+            ),
+            ("java", "x(\"a\", '\"');\ny();", true),
+            ("java", "x(\"\"\"\n  a\"\"\");", false),
+            ("rust", "x::<'static>(r#\"a\"#, '\"');\ny();", true),
+            ("rust", "x(r##\"\"a\nb\"\"##);", false),
+            ("rust", "x!(\"a\nb\");", false),
+            ("rust", "x(b\"a\nb\");", false),
+            // Not a method that parses, or no entry for the language.
+            ("typescript", "x(;", false),
+            ("go", "x()", false),
+            ("python", "x()", false),
+        ];
+        for (lang, body, want) in cases {
+            let head = if lang == "rust" { "fn m()" } else { "m()" };
+            let text = format!("{head} {{\n{body}\n}}\n");
+            let lang = Language::from_name(lang).expect("built in");
+            assert_eq!(literals_on_one_line(lang, &text), want, "{lang:?}: {body}");
         }
     }
 }

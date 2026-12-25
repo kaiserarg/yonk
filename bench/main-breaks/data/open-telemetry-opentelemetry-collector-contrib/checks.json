@@ -1,7 +1,7 @@
 {
  "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
  "repo": "open-telemetry/opentelemetry-collector-contrib",
- "yonk": "a9f541fac005ec13c4e8b835b82f7ba577b3d161",
+ "yonk": "68584aedd0eb967742a37945dc1634ffeed89b63",
  "breaks": [
   {
    "candidate": "f233b5d7c869faf0b89b6af334e28b04fd9a47f5",
@@ -122,9 +122,18 @@
    "merge_base": "b35553ccd14337dcfa6e7a11755f2f552cbdf612",
    "same_tree": true,
    "status": "ok",
-   "exit": 0,
+   "exit": 2,
    "files": 138,
-   "findings": [],
+   "findings": [
+    {
+     "path": "pkg/ottl/ottlfuncs/func_is_root_span_test.go",
+     "kind": "broken-reference",
+     "symbol": "NewIsRootSpanFactoryNew",
+     "side": "theirs",
+     "message": "`NewIsRootSpanFactoryNew` was renamed or deleted by theirs, but ours added 3 uses of it that the merge kept",
+     "line": 49
+    }
+   ],
    "conflicts": []
   },
   {
@@ -137,9 +146,18 @@
    "merge_base": "a14d2936970c351eda2dc4eccf7dc8911a400e88",
    "same_tree": true,
    "status": "ok",
-   "exit": 0,
+   "exit": 2,
    "files": 225,
-   "findings": [],
+   "findings": [
+    {
+     "path": "processor/tailsamplingprocessor/internal/sampling/bytes_limiting.go",
+     "kind": "broken-reference",
+     "symbol": "TraceData.Lock",
+     "side": "ours",
+     "message": "ours removed the embedded `sync.Mutex` of `TraceData`, but theirs uses `Lock`, `Unlock` on it, which the merge kept",
+     "line": 63
+    }
+   ],
    "conflicts": []
   },
   {
@@ -152,9 +170,42 @@
    "merge_base": "84aea483a132b68e2f843b4ff85ef6aae7a89fd8",
    "same_tree": true,
    "status": "ok",
-   "exit": 0,
+   "exit": 2,
    "files": 794,
-   "findings": [],
+   "findings": [
+    {
+     "path": "exporter/coralogixexporter/logs_client_test.go",
+     "kind": "broken-reference",
+     "symbol": "TLSSetting",
+     "side": "ours",
+     "message": "`TLSSetting` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+     "line": 386
+    },
+    {
+     "path": "exporter/coralogixexporter/metrics_client_test.go",
+     "kind": "broken-reference",
+     "symbol": "TLSSetting",
+     "side": "ours",
+     "message": "`TLSSetting` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+     "line": 405
+    },
+    {
+     "path": "exporter/coralogixexporter/profiles_client_test.go",
+     "kind": "broken-reference",
+     "symbol": "TLSSetting",
+     "side": "ours",
+     "message": "`TLSSetting` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+     "line": 402
+    },
+    {
+     "path": "exporter/coralogixexporter/traces_client_test.go",
+     "kind": "broken-reference",
+     "symbol": "TLSSetting",
+     "side": "ours",
+     "message": "`TLSSetting` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+     "line": 390
+    }
+   ],
    "conflicts": []
   },
   {
@@ -336,18 +387,9 @@
   {
    "merge": "ab8022a4ba6bfa32e4ed0681c15b86dd5a86e3ad",
    "status": "ok",
-   "exit": 2,
+   "exit": 0,
    "files": 685,
-   "findings": [
-    {
-     "path": "pkg/translator/faro/faro_to_logs.go",
-     "kind": "broken-reference",
-     "symbol": "Errorf",
-     "side": "ours",
-     "message": "`Errorf` was renamed or deleted by ours, but theirs added 2 uses of it that the merge kept",
-     "line": 158
-    }
-   ],
+   "findings": [],
    "conflicts": []
   },
   {

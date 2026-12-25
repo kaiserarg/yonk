@@ -144,6 +144,7 @@ mod dups_go;
 mod dups_jsx;
 mod dups_python;
 mod dups_test_go;
+mod embed_go;
 mod exhaustive_rust;
 mod field_dups_rust;
 pub(crate) mod fields;
@@ -213,6 +214,7 @@ mod type_only_ecma;
 mod union_ecma;
 mod unsafe_rust;
 mod unused_import_go;
+mod unused_local_go;
 mod variant_kind_rust;
 mod visibility_ecma;
 mod visibility_java;
@@ -579,6 +581,7 @@ fn check_merge_budget(
     file_refs::run(files, repo, &mut out);
     migrations_sql::run(files, repo, &mut out);
     npm_scripts::run(files, repo, &mut out);
+    embed_go::run(files, &analyses, repo, &mut out);
     out.sort();
     out.dedup();
     out
@@ -1542,6 +1545,7 @@ fn run_go(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     cases_go::run(files, opaque, out);
     dups_go::run(files, opaque, out);
     unused_import_go::run(files, opaque, out);
+    unused_local_go::run(files, out);
 }
 
 /// The checks of Python.

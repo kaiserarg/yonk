@@ -9,7 +9,7 @@
 candidate = "3bc522ec5fdc0a23e548ea760656920e0e893396"
 flagged = false
 conflict = false
-why = "the name FormContext still exists, now as a named export; that a module no longer has a default export is not checked"
+why = "a check for a default export that became a named one exists now, but it follows only relative paths; here the import uses the path alias sentry/* of tsconfig.json"
 catchable = true
 kind = "An import of a name that the module no longer has (TypeScript, Python)"
 catchable_why = "the module is in the merge without \"export default\", and \"import FormContext from\" it never compiles"
@@ -46,12 +46,9 @@ why = "yonk leaves the file in conflict where git merges it cleanly, so the pull
 
 [[break]]
 candidate = "30321a59a99887b4d2a6cbf1abad58d238982d5f"
-flagged = false
+flagged = true
 conflict = false
-why = "the type still exists but became an interface; that it can no longer have methods is not checked"
-catchable = true
-kind = "A Go method on a type that became an interface"
-catchable_why = "the merged package declares Store as an interface and a method with a *Store receiver: Go always rejects that"
+why = "names the type that became an interface and the method added to it"
 
 [[break]]
 candidate = "d553da53371cf9d1abffe984aef97c2ea3c4dbf6"
@@ -69,7 +66,7 @@ why = "names the struct literals written for the removed field. A second finding
 candidate = "9927298e12f3ccf24cee1f44af58ae02e0e6a0dc"
 flagged = false
 conflict = false
-why = "the type moved to another package, so its name still exists; without the new package in the merge it is flagged"
+why = "the check for a moved Go name stays silent because two test files that also use GroupDelta call new() with a value (Go 1.26), which yonk's Go grammar can't parse; it counts them as unknown. Without those two files it is flagged"
 catchable = true
 kind = "A Go name used through a package that no longer declares it"
 catchable_why = "rulestore.GroupDelta names a package of the merge that no longer declares GroupDelta: it never compiles"
@@ -154,12 +151,9 @@ catchable_why = "needs a type checker"
 
 [[break]]
 candidate = "efd0e7789d879188a1e64a07b47a8d20fd97129e"
-flagged = false
+flagged = true
 conflict = false
-why = "both sides changed the parameters of the function (the first change added an optional one), and then yonk does not check its calls; with a change on one side only it is flagged"
-catchable = true
-kind = "A Python call that no longer fits when both sides changed the parameters"
-catchable_why = "the merged parameter list is known, and a call that leaves out a required parameter always fails, whoever changed the list"
+why = "names the call and the new required parameter"
 
 [[break]]
 candidate = "0b1a8bb1f6386dd0b60105f63cf67337cb775a56"
@@ -177,12 +171,9 @@ why = "a lint rule"
 
 [[break]]
 candidate = "9dcb67dc9ff20d9b9ae29875bb610273ba4149ed"
-flagged = false
+flagged = true
 conflict = false
-why = "the helper functions moved to another module, so their names still exist; the module path in the import is not looked at"
-catchable = true
-kind = "An import of a name that the module no longer has (TypeScript, Python)"
-catchable_why = "the path in \"from ray.tests.authentication_test_utils import ...\" names a file that the other side moved away: the import always fails"
+why = "names the moved module and the added import of it from the old place"
 
 [[break]]
 candidate = "b2355ec50e9c46360866870e3b5a3961d19a5c4a"
@@ -272,19 +263,16 @@ why = "the header of a generated lock file"
 candidate = "143ee3b4c9eb7fd25b5343cf3d2621a0f1bfa7c7"
 flagged = false
 conflict = false
-why = "the function moved to another module, so its name still exists; without the new module in the merge it is flagged"
+why = "the check for a moved name stays silent when the old module has a __getattr__; the one here only answers PIN_MEMORY"
 catchable = true
 kind = "An import of a name that the module no longer has (TypeScript, Python)"
 catchable_why = "\"from vllm.utils.torch_utils import is_quantized_kv_cache\" names a module that no longer defines the function: the import always fails"
 
 [[break]]
 candidate = "2c9c07c85e56c799afffd5a671a8a0bace377a39"
-flagged = false
+flagged = true
 conflict = false
-why = "the module still exists; that it became private is not checked"
-catchable = true
-kind = "A path into a Rust module that became private"
-catchable_why = "\"pub mod convert\" became \"mod convert\", and a path through it from outside its parent module never compiles"
+why = "names the module that became private and the added path through it"
 
 [[break]]
 candidate = "335dd77b09161c5d63139b4e7ae51bb9928305b1"

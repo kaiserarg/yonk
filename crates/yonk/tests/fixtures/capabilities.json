@@ -442,6 +442,7 @@
         "--head <HEAD>",
         "--format <FORMAT>",
         "--repo <REPO>",
+        "--history <N>",
         "--fix",
         "--onto <REV>",
         "--from <REV>",

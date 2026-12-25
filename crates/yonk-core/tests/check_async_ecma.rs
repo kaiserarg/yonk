@@ -890,3 +890,532 @@ fn names_that_are_not_ascii_are_read() {
     let file = declares("x.ts", &name(SYNC), &name(ASYNC), added);
     assert_broken("umlauts", &[file], "x.ts", "größe");
 }
+
+// Bead yonk-1lp83.57: a call used directly as a condition, and a call of a
+// class method that became async.
+
+const OK_SYNC: &str = "export function ok(x: string) {\n  return x.length > 1;\n}\n";
+const OK_ASYNC: &str = "export async function ok(x: string) {\n  return x.length > 1;\n}\n";
+const OK_IMPORT: &str = "import { ok } from './a';\n";
+const S_SYNC: &str = "export class S {\n  load(): number[] {\n    return [1];\n  }\n}\n";
+const S_ASYNC: &str =
+    "export class S {\n  async load(): Promise<number[]> {\n    return [1];\n  }\n}\n";
+const S_IMPORT: &str = "import { S } from './a';\n";
+
+/// `ok` made async in `a.ts`, and a new function with `body` in `u.ts`.
+fn condition(body: &str) -> [File; 2] {
+    let added = format!("\nexport async function g(x: string, y: boolean) {{\n  {body}\n}}\n");
+    [
+        declares("a.ts", OK_SYNC, OK_ASYNC, ""),
+        user("u.ts", OK_IMPORT, &added),
+    ]
+}
+
+/// `S.load` made async in `a.ts`, and `added` to `u.ts`.
+fn method(added: &str) -> [File; 2] {
+    [
+        declares("a.ts", S_SYNC, S_ASYNC, ""),
+        user("u.ts", S_IMPORT, added),
+    ]
+}
+
+/// A new function with a parameter `s: S` and `body`.
+fn on_s(body: &str) -> String {
+    format!("\nexport async function g(s: S) {{\n  {body}\n}}\n")
+}
+
+/// A use that is broken once `s.load()` is a promise.
+const LENGTH: &str = "const r = s.load();\n  return r.length;";
+
+/// The two smallest cases of the bead, word for word.
+#[test]
+fn the_smallest_cases_are_reported_with_both_changes() {
+    let base = "export const u = 0;\n";
+    for (name, before, after, calling) in [
+        (
+            "ok",
+            OK_SYNC,
+            OK_ASYNC,
+            "import { ok } from './a';\nexport function g(x: string) {\n  if (ok(x)) {\n    \
+             return 1;\n  }\n  return 2;\n}\n",
+        ),
+        (
+            "S.load",
+            S_SYNC,
+            S_ASYNC,
+            "import { S } from './a';\nexport function g(s: S) {\n  const r = s.load();\n  \
+             return r.length;\n}\n",
+        ),
+    ] {
+        let files = [
+            File {
+                path: "a.ts",
+                base: before.into(),
+                making: after.into(),
+                calling: before.into(),
+            },
+            File {
+                path: "u.ts",
+                base: base.into(),
+                making: base.into(),
+                calling: calling.into(),
+            },
+        ];
+        assert_broken(name, &files, "u.ts", name);
+        for (side, by, other) in [
+            (MergeSide::Ours, "ours", "theirs"),
+            (MergeSide::Theirs, "theirs", "ours"),
+        ] {
+            assert_eq!(
+                check_files(&files, side)[0].message,
+                format!(
+                    "`{name}` was made async by {by}, but {other} added 1 call that uses its \
+                     result without `await`"
+                )
+            );
+        }
+    }
+}
+
+#[test]
+fn a_call_used_as_a_condition_is_reported() {
+    for body in [
+        "if (ok(x)) return 1;",
+        "if ((ok(x))!) return 1;",
+        "if (y) return 1;\n  else if (ok(x)) return 2;",
+        "while (ok(x)) x += 'a';",
+        "do x += 'a';\n  while (ok(x));",
+        "return ok(x) ? 1 : 2;",
+        "return !ok(x);",
+        "if (!ok(x)) return 1;",
+        "if (y && !ok(x)) return 1;",
+    ] {
+        assert_broken(body, &condition(body), "u.ts", "ok");
+    }
+    let added = "\nfunction g(x: string) {\n  if (ok(x)) one();\n}\n";
+    for (before, after) in [
+        (OK_SYNC, OK_ASYNC),
+        (
+            "function ok(x): boolean {\n  return hash(x);\n}\n",
+            "async function ok(x): Promise<boolean> {\n  return digest(x);\n}\n",
+        ),
+        (
+            "const ok = (x) => x.length > 1;\n",
+            "const ok = async (x) => x.length > 1;\n",
+        ),
+        (
+            "function ok(x) {\n  if (!x) return;\n  run(() => { return hash(x); });\n  \
+             return (x > 1 ? 'a' : null) ?? !x;\n}\n",
+            "async function ok(x) {\n  return digest(x);\n}\n",
+        ),
+    ] {
+        assert_broken(before, &[declares("a.ts", before, after, added)], "a.ts", "ok");
+    }
+}
+
+#[test]
+fn a_call_that_is_no_condition_or_is_awaited_is_silent() {
+    for body in [
+        "if (await ok(x)) return 1;",
+        "if (!(await ok(x))) return 1;",
+        "return ok(x);",
+        "return one(ok(x));",
+        "return ok(x).then(one);",
+        "return y ? ok(x) : ok('a');",
+        "if (ok?.(x)) return 1;",
+        "if (ok(x) && y) return 1;",
+        "if (y || ok(x)) return 1;",
+        "if (one(ok(x))) return 1;",
+        "if (y) ok(x);",
+        "ok(x);",
+        "if (ok(x)) return 1;\n  one((ok) => ok);",
+        "if (ok(x)) return 1;\n  const ok = one;",
+    ] {
+        assert_silent(body, &condition(body));
+    }
+}
+
+/// Without a type, a condition counts only if the body returns plain values.
+#[test]
+fn a_condition_on_an_unknown_result_is_silent() {
+    let added = "\nfunction g(x: string) {\n  if (ok(x)) one();\n}\n";
+    for body in [
+        "return hash(x);",
+        "return x;",
+        "return x.a;",
+        "return x[0];",
+        "return x as boolean;",
+        "return x > 1 && hash(x);",
+        "return x ? true : hash(x);",
+        "if (x) return true;\n  return hash(x);",
+        "return;",
+        "hash(x);",
+        "run(() => { return true; });",
+    ] {
+        let before = format!("function ok(x) {{\n  {body}\n}}\n");
+        let after = "async function ok(x) {\n  return await digest(x);\n}\n";
+        assert_silent(body, &[declares("a.ts", &before, after, added)]);
+    }
+}
+
+#[test]
+fn a_call_of_a_method_made_async_is_reported() {
+    for added in [
+        on_s(LENGTH),
+        on_s("if (s.load()) return 1;"),
+        on_s("return !(s).load();"),
+        format!("\nexport const g = (s: S) => {{\n  {LENGTH}\n}};\n"),
+        format!("\nclass C {{\n  g(s?: S) {{\n    {LENGTH}\n  }}\n}}\n"),
+        format!("\nfunction g() {{\n  const s: S = new S();\n  {LENGTH}\n}}\n"),
+        "\nexport let s: S = make();\nconst r = s.load();\none(r.length, s, { s });\n".into(),
+        // Another `s` in a scope of its own.
+        format!("{}\nfunction p(s) {{\n  return s;\n}}\n", on_s(LENGTH)),
+    ] {
+        assert_broken(&added, &method(&added), "u.ts", "S.load");
+        let same_file = declares("a.ts", S_SYNC, S_ASYNC, &added);
+        assert_broken(&added, &[same_file], "a.ts", "S.load");
+    }
+    let aliased = on_s(LENGTH).replace(": S", ": T");
+    for import in [
+        "import { S as T } from './a';\n",
+        "import type { S as T } from './a.js';\n",
+    ] {
+        let files = [
+            declares("a.ts", S_SYNC, S_ASYNC, ""),
+            user("u.ts", import, &aliased),
+        ];
+        assert_broken(import, &files, "u.ts", "S.load");
+    }
+    let two = on_s(LENGTH) + &on_s("if (s.load()) one();").replace("g(", "h(");
+    let found = check_files(&method(&two), MergeSide::Ours);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].message.contains("2 calls that use their result"));
+}
+
+/// Every way to write the class for which the old result is known.
+#[test]
+fn every_plain_method_is_read() {
+    let clause = |text: &str| text.replace("export ", "") + "export { S };\n";
+    let unannotated = |text: &str| {
+        text.replace(": number[]", "")
+            .replace(": Promise<number[]>", "")
+            .replace("[1]", "`a`")
+    };
+    let class = |head: &str| {
+        let with = |text: &str| text.replace("export class S {", head);
+        (with(S_SYNC), with(S_ASYNC))
+    };
+    let member = |before: &str, after: &str| {
+        (
+            S_SYNC.replace("load(): number[]", before),
+            S_SYNC.replace("load(): number[]", after),
+        )
+    };
+    for (before, after) in [
+        (clause(S_SYNC), clause(S_ASYNC)),
+        (unannotated(S_SYNC), unannotated(S_ASYNC)),
+        class("export abstract class S {"),
+        class("export class S extends Base implements I {\n  static other = 1;\n  @dec() b = 2;"),
+        member("public load(): Rows", "public async load(): Promise<Rows>"),
+    ] {
+        let files = [
+            declares("a.ts", &before, &after, ""),
+            user("u.ts", S_IMPORT, &on_s(LENGTH)),
+        ];
+        assert_broken(&before, &files, "u.ts", "S.load");
+    }
+}
+
+#[test]
+fn a_method_call_that_may_want_the_promise_is_silent() {
+    for body in [
+        "const r = await s.load();\n  return r.length;",
+        "const r = s.load();\n  return (await r).length;",
+        "if (await s.load()) return 1;",
+        "return s.load();",
+        "return one(s.load());",
+        "return s.load().then(one);",
+        "const r = s.load();\n  r.then(one);",
+        "const r = s?.load();\n  return r.length;",
+        "const r = s.load?.();\n  return r.length;",
+        "if (s.load) return 1;",
+        "if (s.load() && x) return 1;",
+        "return s.load().length;",
+        "const r = s.other();\n  return r.length;",
+        "const r = s.a.load();\n  return r.length;",
+        "s.load();",
+    ] {
+        assert_silent(body, &method(&on_s(body)));
+        let same_file = declares("a.ts", S_SYNC, S_ASYNC, &on_s(body));
+        assert_silent(body, &[same_file]);
+    }
+}
+
+#[test]
+fn a_receiver_that_may_not_be_the_class_is_silent() {
+    for typed in [
+        "(s)",
+        "(s: any)",
+        "(s: S | T)",
+        "(s: S[])",
+        "(s: Sub)",
+        "(s: S<string>)",
+        "(s: m.S)",
+        "({ s }: { s: S })",
+        "(...s: S[])",
+    ] {
+        let added = on_s(LENGTH).replace("(s: S)", typed);
+        assert_silent(typed, &method(&added));
+    }
+    for body in [
+        format!("s = other;\n  {LENGTH}"),
+        format!("[s] = other;\n  {LENGTH}"),
+        format!("s.load = other;\n  {LENGTH}"),
+        format!("{{ const s = other; {LENGTH} }}"),
+        format!("{{ class s {{}} {LENGTH} }}"),
+        format!("return other.map((s) => {{ {LENGTH} }});"),
+        format!("return other.map(({{ s }}) => {{ {LENGTH} }});"),
+        "const t = s;\n  const r = t.load();\n  return r.length;".into(),
+        "const r = this.load();\n  return r.length;".into(),
+    ] {
+        assert_silent(&body, &method(&on_s(&body)));
+    }
+    for added in [
+        format!("\nfunction g() {{\n  var s: S = new S();\n  {LENGTH}\n}}\n"),
+        format!("\nfunction g() {{\n  const s = new S();\n  {LENGTH}\n}}\n"),
+        // The name of the class means something else.
+        format!("\nfunction g<S>(s: S) {{\n  {LENGTH}\n}}\n"),
+        format!("{}\nfunction p() {{\n  class S {{}}\n}}\n", on_s(LENGTH)),
+        format!("{}\ninterface S {{}}\n", on_s(LENGTH)),
+    ] {
+        assert_silent(&added, &method(&added));
+    }
+    for import in [
+        "",
+        "import { S } from './b';\n",
+        "import { S } from 'a';\n",
+        "import S from './a';\n",
+        "import * as S from './a';\n",
+        "import { T as S } from './a';\n",
+        "import { S } from './a';\nimport { S as T } from './a';\n",
+        "import { S } from './a';\nvi.mock('./a');\n",
+        "import { S } from './a';\ndeclare module './a' {\n  interface S {}\n}\n",
+    ] {
+        let files = [
+            declares("a.ts", S_SYNC, S_ASYNC, ""),
+            user("u.ts", import, &on_s(LENGTH)),
+        ];
+        assert_silent(import, &files);
+    }
+    let [home, user_file] = method(&on_s(LENGTH));
+    let index = user("a/index.ts", S_SYNC, "\ntwo();\n");
+    assert_silent("two homes", &[home, index, user_file]);
+}
+
+#[test]
+fn a_method_whose_kind_is_not_certain_is_silent() {
+    let member = |before: &str, after: &str| {
+        (
+            format!("export class S {{\n  {before}\n}}\n"),
+            format!("export class S {{\n  {after}\n}}\n"),
+        )
+    };
+    let around = |before: &str, after: &str| {
+        (
+            format!("{before}{S_SYNC}{after}"),
+            format!("{before}{S_ASYNC}{after}"),
+        )
+    };
+    for (what, (before, after)) in [
+        ("class twice", around("", "{\n  class S {}\n}\n")),
+        ("same class twice", around("", S_SYNC)),
+        ("interface beside it", around("interface S {}\n", "")),
+        ("namespace beside it", around("", "namespace S {}\n")),
+        (
+            "overloads",
+            member(
+                "load(): number;\n  load(a?: any): number { return 1; }",
+                "load(): number;\n  async load(a?: any): Promise<number> { return 1; }",
+            ),
+        ),
+        (
+            "method twice",
+            member(
+                "load() { return 1; }\n  load() { return 1; }",
+                "async load() { return 1; }\n  load() { return 1; }",
+            ),
+        ),
+        (
+            "a quoted twin",
+            member(
+                "load() { return 1; }\n  'load'() { return 1; }",
+                "async load() { return 1; }\n  'load'() { return 1; }",
+            ),
+        ),
+        (
+            "static",
+            member("static load() { return 1; }", "static async load() { return 1; }"),
+        ),
+        (
+            "private",
+            member("private load() { return 1; }", "private async load() { return 1; }"),
+        ),
+        (
+            "protected",
+            member(
+                "protected load() { return 1; }",
+                "protected async load() { return 1; }",
+            ),
+        ),
+        (
+            "getter",
+            member("get load() { return 1; }", "async load() { return 1; }"),
+        ),
+        (
+            "generator",
+            member("*load() { return 1; }", "async *load() { return 1; }"),
+        ),
+        (
+            "decorated",
+            member("@dec() load() { return 1; }", "@dec() async load() { return 1; }"),
+        ),
+        (
+            "decorated, on a line of its own",
+            member("@dec\n  load() { return 1; }", "@dec\n  async load() { return 1; }"),
+        ),
+        (
+            "field",
+            member("load = () => 1;", "load = async () => 1;"),
+        ),
+        (
+            "a promise before",
+            member(
+                "load(): Promise<number> { return fetch(u); }",
+                "async load(): Promise<number> { return fetch(u); }",
+            ),
+        ),
+        (
+            "maybe a promise before",
+            member("load() { return fetch(u); }", "async load() { return fetch(u); }"),
+        ),
+        (
+            "any",
+            member(
+                "load(): any { return fetch(u); }",
+                "async load(): Promise<any> { return fetch(u); }",
+            ),
+        ),
+        (
+            "generic method",
+            member(
+                "load<T>(): T { return fetch(u); }",
+                "async load<T>(): Promise<T> { return fetch(u); }",
+            ),
+        ),
+        (
+            "generic class",
+            (
+                "export class S<T = any> {\n  load(): T { return this.a; }\n}\n".into(),
+                "export class S<T = any> {\n  async load(): Promise<T> { return this.a; }\n}\n"
+                    .into(),
+            ),
+        ),
+        (
+            "async only inside",
+            member(
+                "load() { return 1; }",
+                "load() { run(async () => 2); return 1; }",
+            ),
+        ),
+        (
+            "made sync",
+            member("async load() { return 1; }", "load() { return 1; } // async"),
+        ),
+        (
+            "not exported",
+            (S_SYNC.replace("export ", ""), S_ASYNC.replace("export ", "")),
+        ),
+        (
+            "default export",
+            (
+                S_SYNC.replace("export ", "export default "),
+                S_ASYNC.replace("export ", "export default "),
+            ),
+        ),
+    ] {
+        let files = [
+            declares("a.ts", &before, &after, ""),
+            user("u.ts", S_IMPORT, &on_s(LENGTH)),
+        ];
+        assert_silent(what, &files);
+    }
+}
+
+#[test]
+fn a_condition_or_method_call_the_merge_did_not_break_is_silent() {
+    let check_ok = "\nexport async function g(x: string) {\n  if (ok(x)) one();\n}\n";
+    for (before, after, import, name, bad) in [
+        (OK_SYNC, OK_ASYNC, OK_IMPORT, "ok", check_ok.to_string()),
+        (S_SYNC, S_ASYNC, S_IMPORT, "S.load", on_s(LENGTH)),
+    ] {
+        let home = || declares("a.ts", before, after, "");
+        let kept = format!("{import}{bad}");
+        assert_silent("in base", &[home(), user("u.ts", &kept, "\nthree();\n")]);
+        let both = File {
+            path: "u.ts",
+            base: format!("{import}{PADS}"),
+            making: format!("{import}{PADS}{bad}"),
+            calling: format!("{import}{PADS}{bad}"),
+        };
+        assert_silent("on both sides", &[home(), both]);
+        let both = File {
+            path: "a.ts",
+            base: format!("{before}{PADS}"),
+            making: format!("{after}{PADS}"),
+            calling: format!("{after}{PADS}{bad}"),
+        };
+        assert_silent("async on both sides", &[both]);
+        let own = File {
+            path: "a.ts",
+            base: format!("{before}{PADS}"),
+            making: format!("{after}{PADS}{bad}"),
+            calling: format!("{before}{}", PADS.replace("two", "four")),
+        };
+        assert_silent("the async side's own call", &[own]);
+        // One side made both changes, the other did nothing.
+        let alone = File {
+            path: "a.ts",
+            base: format!("{before}{PADS}"),
+            making: format!("{after}{PADS}{bad}"),
+            calling: format!("{before}{PADS}"),
+        };
+        assert_silent("one side only", &[alone]);
+        // One call in base that the async side awaits, and a new one.
+        let old = bad.replace("function g", "function old");
+        let awaited = old.replace("ok(x)", "await ok(x)").replace("s.load", "await s.load");
+        let file = File {
+            path: "a.ts",
+            base: format!("{before}{old}{PADS}"),
+            making: format!("{after}{awaited}{PADS}"),
+            calling: format!("{before}{old}{PADS}{bad}"),
+        };
+        assert_broken("one new", &[file], "a.ts", name);
+    }
+}
+
+/// `: S` added to the receiver of an old call doesn't make the call new, not
+/// even beside a new call that is fine.
+#[test]
+fn an_annotation_on_an_old_method_call_is_silent() {
+    let old = on_s(LENGTH).replace("(s: S)", "(s)");
+    for added in ["", "\nexport const p = async (o) => one(await o.load());\n"] {
+        let annotated = File {
+            path: "u.ts",
+            base: format!("{S_IMPORT}{old}{PADS}"),
+            making: format!("{S_IMPORT}{old}{PADS}"),
+            calling: format!("{S_IMPORT}{}{PADS}{added}", on_s(LENGTH)),
+        };
+        let files = [declares("a.ts", S_SYNC, S_ASYNC, ""), annotated];
+        assert_silent(added, &files);
+    }
+}
