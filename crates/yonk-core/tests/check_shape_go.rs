@@ -597,6 +597,15 @@ impl RepoFiles for Repo {
             .map(|p| text(p).map(|(_, text)| text.to_string()))
             .collect()
     }
+
+    fn files_in(&self, dir: &str) -> Option<Vec<String>> {
+        let paths = self.0.iter().map(|(path, _)| path.to_string());
+        Some(
+            paths
+                .filter(|p| p.rsplit_once('/').map_or("", |(d, _)| d) == dir)
+                .collect(),
+        )
+    }
 }
 
 #[test]
@@ -651,6 +660,36 @@ fn a_go_mod_that_only_the_repository_has_is_enough() {
     quiet("no go.mod", &files);
 }
 
+/// The limit in the module docs: the check is not given the files that only the
+/// repository has. Each of these declares `Load` twice in some build of base,
+/// which fails there already, or only has a build constraint.
+#[test]
+fn a_file_that_only_the_repository_has_does_not_hide_a_call() {
+    let files = go_shape_other_pkg();
+    let want = [("b/b.go", "a.Load(a.C{})")];
+    for repo in [
+        Repo(&[
+            ("go.mod", GO_MOD),
+            ("a/c.go", "package a\n\nfunc Load(c C) int { return 2 }\n"),
+        ]),
+        Repo(&[
+            ("go.mod", GO_MOD),
+            (
+                "a/c.go",
+                "//go:build linux\n\npackage a\n\nfunc Load(c C) int { return 2 }\n",
+            ),
+        ]),
+        Repo(&[
+            ("go.mod", GO_MOD),
+            ("a/c.go", "//go:build linux\n\npackage a\n"),
+        ]),
+    ] {
+        found_in(Some(&repo), repo.0[1].1, &files, MADE_METHOD, &want);
+    }
+}
+
+/// The file `a/c.go` is one of the merge's files here, also where no side
+/// changed it. See the test above for one that is not.
 #[test]
 fn a_name_the_imported_package_still_declares_is_quiet() {
     for body in [

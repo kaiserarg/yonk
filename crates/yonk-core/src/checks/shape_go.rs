@@ -25,8 +25,10 @@
 //!   in the same module, and no file of the converted package that is in the
 //!   merge may have a build constraint.
 //!
-//! Not seen: files of the package that the merge did not change. One that also
-//! declares `Load`, or that has a build constraint, does not silence a finding.
+//! Not seen: files of the package that the merge did not change. One that has
+//! a build constraint, or that declares `Load` again, does not silence a
+//! finding. Go allows no second `Load` in one build of a package, so such a
+//! finding is wrong only for builds that already failed in base.
 //!
 //! Missed on purpose: method calls from other packages (`v.Load()` with
 //! `v a.C`), packages imported with a dot, importers in another module or with
