@@ -1,17 +1,425 @@
-//! Imports that both sides edited and that do not merge as a set of
-//! statements. `_files` is the whole of each version, to tell whether the rest
-//! of a file uses a name that an edit binds anew. Not built yet: it declines
-//! every case.
+//! TS/JS imports where one side only changed module paths and the other
+//! rewrote the block: sorted it, dropped its blank lines, joined two
+//! statements from one module (bead yonk-cw5k9.5).
+//!
+//! ```ts
+//! import { a } from './old/a';     // ours: './new/a'
+//!
+//! import { b } from './b';         // theirs: sorted, no blank line
+//! ```
+//!
+//! [`crate::imports::merge_imports`] needs the same lines between the
+//! statements in every version and one statement per key, so it declines. Here
+//! the result is the rewriting side's text with the other side's new paths put
+//! into it, and nothing else. It is only given when each statement with a new
+//! path is still there, with the same names and the old path, and when neither
+//! side's new code uses a name (or a quoted path) that the other side changed.
+//! Every doubt declines, and the conflict stays.
 
-use super::line;
+use super::{line, mentions};
+use crate::parse::{parse_entities_many, parse_with_tree};
 use crate::{EntityKind, Language};
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use tree_sitter::Node;
 
+/// Merge the import unit `texts` (`[base, ours, theirs]`) of `files`.
 pub(super) fn merge(
-    _texts: [&str; 3],
-    _kind: EntityKind,
+    texts: [&str; 3],
+    kind: EntityKind,
     _opts: &line::MergeOptions,
-    _lang: Language,
-    _files: [&str; 3],
+    lang: Language,
+    files: [&str; 3],
 ) -> Option<String> {
-    None
+    if kind != EntityKind::Import
+        || !matches!(
+            lang,
+            Language::TypeScript | Language::Tsx | Language::JavaScript
+        )
+    {
+        return None;
+    }
+    // A side that changed the line endings is `line_endings`' case.
+    let crlf = files.map(|f| f.contains("\r\n"));
+    if crlf != [crlf[0]; 3] {
+        return None;
+    }
+    let [b, o, t] = texts;
+    let base = Block::read(lang, b)?;
+    let ours = Block::read(lang, o)?;
+    let theirs = Block::read(lang, t)?;
+    let text = match (
+        repathed(&base, &ours, &theirs),
+        repathed(&base, &theirs, &ours),
+    ) {
+        (Some(x), Some(y)) if x != y => return None,
+        (x, y) => x.or(y)?,
+    };
+    // Neither side's new code may use what the other side changed.
+    let [fb, fo, ft] = files;
+    let code = base.cut_from(fb)?;
+    for (side, file, other) in [(&ours, fo, &theirs), (&theirs, ft, &ours)] {
+        let changed = Changed::between(&base, other);
+        // Nor may its imports take a new name from a path the other side left.
+        let had = base.meanings();
+        if side
+            .meanings()
+            .iter()
+            .any(|m| changed.left.contains(m.path) && !had.contains(m))
+        {
+            return None;
+        }
+        if new_code_uses(lang, &code, &side.cut_from(file)?, &changed)? {
+            return None;
+        }
+    }
+    Some(text)
+}
+
+/// One name an import statement binds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct Binding<'a> {
+    local: &'a str,
+    /// `default`, `*` or the name in the module.
+    imported: &'a str,
+    /// `import { type A }`.
+    typed: bool,
+}
+
+/// One `import ... from '...'` statement.
+struct Stmt<'a> {
+    range: Range<usize>,
+    /// Where the module path is, without its quotes.
+    path_at: Range<usize>,
+    path: &'a str,
+    /// `import type ...`.
+    typed: bool,
+    /// Sorted, never empty.
+    bindings: Vec<Binding<'a>>,
+}
+
+impl<'a> Stmt<'a> {
+    /// `None` for every form this module does not know to be safe.
+    fn read(node: Node, src: &'a str) -> Option<Self> {
+        let (mut typed, mut source, mut bindings) = (false, None, Vec::new());
+        for child in children(node) {
+            match child.kind() {
+                "import" | "from" | ";" => {}
+                "type" => typed = true,
+                "string" => source = Some(child),
+                "import_clause" => read_clause(child, src, &mut bindings)?,
+                // Attributes, `x = require()`, `typeof`, a comment.
+                _ => return None,
+            }
+        }
+        // A side-effect import, or one that binds nothing.
+        if bindings.is_empty() {
+            return None;
+        }
+        bindings.sort_unstable();
+        let source = source?;
+        let path_at = source.start_byte() + 1..source.end_byte().checked_sub(1)?;
+        Some(Self {
+            range: node.byte_range(),
+            path: src.get(path_at.clone())?,
+            path_at,
+            typed,
+            bindings,
+        })
+    }
+
+    /// What each local name stands for, however the statement is written.
+    fn meanings(&self) -> impl Iterator<Item = Meaning<'a>> + '_ {
+        self.bindings.iter().map(|b| Meaning {
+            local: b.local,
+            path: self.path,
+            imported: b.imported,
+            typed: self.typed || b.typed,
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Meaning<'a> {
+    local: &'a str,
+    path: &'a str,
+    imported: &'a str,
+    typed: bool,
+}
+
+fn children(node: Node) -> impl Iterator<Item = Node> {
+    let mut cursor = node.walk();
+    let all: Vec<_> = node.children(&mut cursor).collect();
+    all.into_iter()
+}
+
+fn read_clause<'a>(clause: Node, src: &'a str, out: &mut Vec<Binding<'a>>) -> Option<()> {
+    let text = |n: Node| src.get(n.byte_range());
+    for child in children(clause) {
+        match child.kind() {
+            "," => {}
+            "identifier" => out.push(Binding {
+                local: text(child)?,
+                imported: "default",
+                typed: false,
+            }),
+            "namespace_import" => {
+                for n in children(child) {
+                    match n.kind() {
+                        "*" | "as" => {}
+                        "identifier" => out.push(Binding {
+                            local: text(n)?,
+                            imported: "*",
+                            typed: false,
+                        }),
+                        _ => return None,
+                    }
+                }
+            }
+            "named_imports" => {
+                for n in children(child) {
+                    match n.kind() {
+                        "{" | "}" | "," => {}
+                        "import_specifier" => out.push(read_specifier(n, src)?),
+                        _ => return None,
+                    }
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(())
+}
+
+fn read_specifier<'a>(node: Node, src: &'a str) -> Option<Binding<'a>> {
+    let mut typed = false;
+    for n in children(node) {
+        match n.kind() {
+            "identifier" | "default" | "as" => {}
+            "type" => typed = true,
+            // `typeof`, a name in quotes, a comment.
+            _ => return None,
+        }
+    }
+    let name = node.child_by_field_name("name")?;
+    let local = node.child_by_field_name("alias").unwrap_or(name);
+    Some(Binding {
+        local: src.get(local.byte_range())?,
+        imported: src.get(name.byte_range())?,
+        typed,
+    })
+}
+
+/// One version of the import unit.
+struct Block<'a> {
+    text: &'a str,
+    stmts: Vec<Stmt<'a>>,
+}
+
+impl<'a> Block<'a> {
+    /// `None` when the text has anything but import statements and comments,
+    /// or binds one name twice.
+    fn read(lang: Language, text: &'a str) -> Option<Self> {
+        let parsed = parse_with_tree(lang, text).ok()?;
+        let mut stmts = Vec::new();
+        for node in children(parsed.tree.root_node()) {
+            match node.kind() {
+                "import_statement" => stmts.push(Stmt::read(node, text)?),
+                "comment" => {}
+                _ => return None,
+            }
+        }
+        let mut locals = HashSet::new();
+        let once = stmts
+            .iter()
+            .flat_map(|s| &s.bindings)
+            .all(|b| locals.insert(b.local));
+        (once && !stmts.is_empty()).then_some(Self { text, stmts })
+    }
+
+    /// The block's text with the paths of some statements (by index) replaced.
+    fn with_paths(&self, paths: &HashMap<usize, &str>) -> Option<String> {
+        let mut out = String::with_capacity(self.text.len() + 64);
+        let mut done = 0;
+        for (i, s) in self.stmts.iter().enumerate() {
+            let Some(path) = paths.get(&i) else {
+                continue;
+            };
+            out.push_str(self.text.get(done..s.path_at.start)?);
+            out.push_str(path);
+            done = s.path_at.end;
+        }
+        out.push_str(self.text.get(done..)?);
+        Some(out)
+    }
+
+    /// `file` without this block's import statements: moved import lines are
+    /// no uses. `None` unless the block is in `file` exactly once.
+    fn cut_from(&self, file: &str) -> Option<String> {
+        let mut found = file.match_indices(self.text);
+        let (at, _) = found.next()?;
+        if found.next().is_some() {
+            return None;
+        }
+        let mut out = String::with_capacity(file.len());
+        let mut done = 0;
+        for s in &self.stmts {
+            out.push_str(file.get(done..at + s.range.start)?);
+            done = at + s.range.end;
+        }
+        out.push_str(file.get(done..)?);
+        Some(out)
+    }
+
+    fn meanings(&self) -> HashSet<Meaning<'a>> {
+        self.stmts.iter().flat_map(Stmt::meanings).collect()
+    }
+}
+
+/// `layout`'s text with the paths that `paths` changed, when `paths` changed
+/// nothing else and `layout` still has each of those statements as in base.
+fn repathed(base: &Block, paths: &Block, layout: &Block) -> Option<String> {
+    if paths.stmts.len() != base.stmts.len() {
+        return None;
+    }
+    let old = base.stmts.iter().map(|s| s.path).enumerate().collect();
+    if paths.with_paths(&old)? != base.text {
+        return None;
+    }
+    let mut new_paths: HashMap<usize, &str> = HashMap::new();
+    let mut left: HashSet<&str> = HashSet::new();
+    for (was, now) in base.stmts.iter().zip(&paths.stmts) {
+        if was.path == now.path {
+            continue;
+        }
+        if now.path.contains(['"', '\'', '\\', '\n', '\r']) {
+            return None;
+        }
+        let shares = |s: &Stmt| {
+            let has = |b: &Binding| was.bindings.iter().any(|w| w.local == b.local);
+            s.bindings.iter().any(has)
+        };
+        let mut at = layout.stmts.iter().enumerate().filter(|(_, s)| shares(s));
+        let (i, s) = at.next()?;
+        if at.next().is_some()
+            || (s.path, s.typed, &s.bindings) != (was.path, was.typed, &was.bindings)
+        {
+            return None;
+        }
+        new_paths.insert(i, now.path);
+        left.insert(was.path);
+    }
+    if new_paths.is_empty() {
+        return None;
+    }
+    // A name `layout` newly takes from a path that `paths` left: that module
+    // may be gone.
+    let had = base.meanings();
+    if layout
+        .meanings()
+        .iter()
+        .any(|m| left.contains(m.path) && !had.contains(m))
+    {
+        return None;
+    }
+    // Two statements from one module where neither side has two.
+    let in_paths = counts(paths.stmts.iter().map(|s| (s.typed, s.path)));
+    let in_layout = counts(layout.stmts.iter().map(|s| (s.typed, s.path)));
+    let in_result = counts(
+        layout
+            .stmts
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.typed, new_paths.get(&i).copied().unwrap_or(s.path))),
+    );
+    if in_result.iter().any(|(k, n)| {
+        n > in_paths
+            .get(k)
+            .unwrap_or(&0)
+            .max(in_layout.get(k).unwrap_or(&0))
+    }) {
+        return None;
+    }
+    layout.with_paths(&new_paths)
+}
+
+fn counts<'a>(list: impl Iterator<Item = (bool, &'a str)>) -> HashMap<(bool, &'a str), usize> {
+    let mut n = HashMap::new();
+    for key in list {
+        *n.entry(key).or_insert(0) += 1;
+    }
+    n
+}
+
+/// What one side changed in the imports.
+struct Changed<'a> {
+    /// Names it added, removed or bound to something else.
+    locals: HashSet<&'a str>,
+    /// Paths it no longer imports from.
+    left: HashSet<&'a str>,
+    /// The same in each kind of quotes, as code would name them.
+    quoted: Vec<String>,
+}
+
+impl<'a> Changed<'a> {
+    fn between(base: &Block<'a>, side: &Block<'a>) -> Self {
+        let (was, now) = (base.meanings(), side.meanings());
+        let kept: HashSet<&str> = side.stmts.iter().map(|s| s.path).collect();
+        let left: HashSet<&str> = base
+            .stmts
+            .iter()
+            .map(|s| s.path)
+            .filter(|p| !kept.contains(p))
+            .collect();
+        Self {
+            locals: was.symmetric_difference(&now).map(|m| m.local).collect(),
+            quoted: left
+                .iter()
+                .flat_map(|p| ['"', '\'', '`'].map(|q| format!("{q}{p}{q}")))
+                .collect(),
+            left,
+        }
+    }
+
+    fn used_in(&self, text: &str) -> bool {
+        self.locals.iter().any(|n| mentions(text, n))
+            || self.quoted.iter().any(|p| text.contains(p.as_str()))
+    }
+}
+
+/// Whether code that `side` has and `base` lacks uses something in `changed`:
+/// a line it inserted, or any line of an entity it added, even one that the
+/// line diff matches to a line elsewhere. An entity it edited may keep its old
+/// uses. Both texts are without their imports. `None` when one does not parse.
+fn new_code_uses(lang: Language, base: &str, side: &str, changed: &Changed) -> Option<bool> {
+    // Nothing to find: save the diff and the parses.
+    if !changed.used_in(side) {
+        return Some(false);
+    }
+    let lines: Vec<&str> = side.split_inclusive('\n').collect();
+    let inserted = crate::line::inserted_hunks(base, side);
+    if inserted
+        .into_iter()
+        .flat_map(|r| lines.get(r).unwrap_or_default())
+        .any(|l| changed.used_in(l))
+    {
+        return Some(true);
+    }
+    let [old, new] = parse_entities_many(lang, [base, side]);
+    let (old, new) = (old.ok()?, new.ok()?);
+    // Code between entities has no name to go by: its text must be old.
+    let loose = |k: EntityKind| k == EntityKind::Interstitial;
+    let mut known = HashSet::new();
+    for e in &old {
+        let text = base.get(e.span.clone())?.trim();
+        known.insert((e.kind, if loose(e.kind) { text } else { e.name.as_str() }));
+    }
+    for e in &new {
+        let text = side.get(e.span.clone())?.trim();
+        let key = (e.kind, if loose(e.kind) { text } else { e.name.as_str() });
+        if !known.contains(&key) && changed.used_in(text) {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
