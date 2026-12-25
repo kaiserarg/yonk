@@ -115,6 +115,7 @@ Options:
 - [`yonk ci plan`](#yonk-ci-plan): Print the pipeline of .yonk/ci.toml
 - [`yonk ci run`](#yonk-ci-run): Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails
 - [`yonk queue`](#yonk-queue): Merge queue: batch non-overlapping PRs, test the merge, land it
+- [`yonk queue init`](#yonk-queue-init): Write the GitHub workflow that runs the queue, .github/workflows/yonk-queue.yml. The main branch, the toolchains and the test command come from this repository; without tests to run it stops
 - [`yonk queue enqueue`](#yonk-queue-enqueue): Add a PR to the queue (again, after a new push: it goes to the back)
 - [`yonk queue dequeue`](#yonk-queue-dequeue): Take a PR out of the queue
 - [`yonk queue status`](#yonk-queue-status): Show the queue, the next batch and recent events
@@ -1386,6 +1387,7 @@ Merge queue: batch non-overlapping PRs, test the merge, land it
 Usage: yonk queue [OPTIONS] <COMMAND>
 
 Commands:
+  init     Write the GitHub workflow that runs the queue, .github/workflows/yonk-queue.yml. The main branch, the toolchains and the test command come from this repository; without tests to run it stops
   enqueue  Add a PR to the queue (again, after a new push: it goes to the back)
   dequeue  Take a PR out of the queue
   status   Show the queue, the next batch and recent events
@@ -1408,6 +1410,32 @@ Example:
 
 ```bash
 yonk queue --help
+```
+
+## `yonk queue init`
+
+Write the GitHub workflow that runs the queue, .github/workflows/yonk-queue.yml. The main branch, the toolchains and the test command come from this repository; without tests to run it stops
+
+```text
+Usage: yonk queue init [OPTIONS]
+
+Options:
+      --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
+      --force                      Replace the workflow if there is one
+      --test-cmd <CMD>             Shell command that tests a merge, instead of the installs this repository needs and `yonk verify`. It runs in a fresh worktree, so it must install what the tests need
+  -C, --repo <REPO>                The repository (default: the current directory)
+      --remote <REMOTE>            Fetch and push the queue, main and PR heads through this remote (default: work on local refs only)
+      --main <MAIN>                The branch PRs land on [default: main]
+      --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
+      --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
+      --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments
+  -h, --help                       Print help
+```
+
+Example:
+
+```bash
+yonk queue init --help
 ```
 
 ## `yonk queue enqueue`
@@ -1529,12 +1557,12 @@ Options:
       --retries <N>                Test a PR that failed on its own up to this many more times before ejecting it; if a run passes, it lands and is reported as flaky [default: 1]
       --test-timeout <SECS>        Stop the test command and everything it started after this many seconds; the run counts as failed [default: no limit]. With a limit, Ctrl-C stops the queue but not a test command that is running
       --max-batch <MAX_BATCH>      Most PRs in one batch [default: 8]
-  -C, --repo <REPO>                The repository (default: the current directory)
       --max-steps <MAX_STEPS>      Stop after this many steps (builds), even if PRs remain [default: 100]
+  -C, --repo <REPO>                The repository (default: the current directory)
       --once                       Run one step only
       --remote <REMOTE>            Fetch and push the queue, main and PR heads through this remote (default: work on local refs only)
-      --main <MAIN>                The branch PRs land on [default: main]
       --strict-check               Eject PRs that `yonk check` finds would break main
+      --main <MAIN>                The branch PRs land on [default: main]
       --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
       --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
       --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments

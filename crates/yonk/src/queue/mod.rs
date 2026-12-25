@@ -26,6 +26,7 @@
 //!   why the PR was ejected: the failing tests, the end of the log, the clash.
 //!   `status --mine` says what became of the PRs this agent queued ([`mine`]).
 //! - `yonk queue wait --pr N` ends when the PR has landed or was ejected.
+//! - `yonk queue init` writes the GitHub workflow that runs all this ([`init`]).
 //!
 //! With `--remote origin` the queue ref, main and PR heads are fetched from
 //! and pushed to the remote (what the GitHub Action in `action/queue` does);
@@ -50,6 +51,7 @@ use yonk_core::queue::git::{self, Check, Git, GitBackend, QuickBackend};
 use yonk_core::queue::{state, Error};
 
 pub mod env;
+pub mod init;
 pub mod mine;
 pub mod wait;
 
@@ -67,13 +69,17 @@ pub struct QueueArgs {
     /// (default: work on local refs only).
     #[arg(long, global = true)]
     pub remote: Option<String>,
-    /// The branch PRs land on.
-    #[arg(long, global = true, default_value = "main")]
-    pub main: String,
+    /// The branch PRs land on [default: main].
+    #[arg(long, global = true)]
+    pub main: Option<String>,
 }
 
 #[derive(Subcommand, Debug)]
 pub enum QueueCmd {
+    /// Write the GitHub workflow that runs the queue, .github/workflows/yonk-queue.yml.
+    /// The main branch, the toolchains and the test command come from this
+    /// repository; without tests to run it stops.
+    Init(init::InitArgs),
     /// Add a PR to the queue (again, after a new push: it goes to the back).
     Enqueue {
         /// PR number.
@@ -158,7 +164,11 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
         Some(p) => p.clone(),
         None => std::env::current_dir().context("reading the current directory")?,
     };
+    if let QueueCmd::Init(a) = &args.cmd {
+        return init::run(&repo, args.main.as_deref(), a);
+    }
     let git = Git { repo };
+    let main = args.main.as_deref().unwrap_or("main");
     let remote = args.remote.as_deref();
     let functions = Functions::default();
     let backend = |test_cmd: Option<String>, strict_check: bool| -> Result<GitBackend<'_>> {
@@ -166,13 +176,14 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
         Ok(GitBackend {
             git: &git,
             remote: args.remote.clone(),
-            main: args.main.clone(),
+            main: main.to_string(),
             test_cmd: test_cmd.unwrap_or_else(|| git::default_test_cmd(&yonk)),
             yonk,
             strict_check: strict_check.then(|| semantic_check(functions.clone())),
         })
     };
     match args.cmd {
+        QueueCmd::Init(_) => unreachable!("handled above"),
         QueueCmd::Enqueue { pr, ref head } => {
             let head = match git.rev_parse(head)? {
                 Some(h) => h,
@@ -190,7 +201,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                 })
             })?;
             // The PR is queued: a note that can't be written is no failure.
-            if let Err(e) = mine::remember(&git, pr, &head, remote, &args.main) {
+            if let Err(e) = mine::remember(&git, pr, &head, remote, main) {
                 eprintln!("yonk: warning: `yonk queue status --mine` won't show #{pr}: {e:#}");
             }
             println!("queued #{pr} at {} ({n} touches)", short(&head));

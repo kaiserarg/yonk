@@ -1,0 +1,612 @@
+//! `yonk queue init` on temp git repos (bead yonk-1lp83.55): the YAML it writes,
+//! and what it refuses to write. No network.
+//!
+//! The helpers and the YAML reader are copies of the ones in `ci_init.rs`.
+
+#[path = "../src/test_support.rs"]
+mod test_support;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use test_support::TempDir;
+
+const WORKFLOW: &str = ".github/workflows/yonk-queue.yml";
+const ACTION: &str = "kaiserarg/yonk/action/queue@main";
+
+#[derive(Debug, Clone, PartialEq)]
+enum Yaml {
+    Scalar(String),
+    Seq(Vec<Yaml>),
+    Map(Vec<(String, Yaml)>),
+}
+
+impl Yaml {
+    fn get(&self, key: &str) -> Option<&Yaml> {
+        match self {
+            Yaml::Map(entries) => entries.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+    fn at(&self, path: &[&str]) -> &Yaml {
+        let mut cur = self;
+        for (n, key) in path.iter().enumerate() {
+            cur = cur
+                .get(key)
+                .unwrap_or_else(|| panic!("no `{}` in the workflow", path[..=n].join(".")));
+        }
+        cur
+    }
+    fn str(&self) -> &str {
+        match self {
+            Yaml::Scalar(s) => s,
+            other => panic!("expected a scalar, got {other:?}"),
+        }
+    }
+    fn seq(&self) -> &[Yaml] {
+        match self {
+            Yaml::Seq(items) => items,
+            other => panic!("expected a sequence, got {other:?}"),
+        }
+    }
+}
+
+fn indent_of(line: &str) -> usize {
+    line.len() - line.trim_start_matches(' ').len()
+}
+
+fn insignificant(line: &str) -> bool {
+    let t = line.trim();
+    t.is_empty() || t.starts_with('#')
+}
+
+fn is_item(line: &str) -> bool {
+    let t = line.trim_start();
+    t == "-" || t.starts_with("- ")
+}
+
+/// An inline scalar: decodes `"..."`, which must be one whole JSON string, and
+/// drops a trailing ` # comment` from any other.
+fn unquote(raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.starts_with('"') {
+        return serde_json::from_str(raw).unwrap_or_else(|e| panic!("{e}: {raw}"));
+    }
+    raw.find(" #")
+        .map_or(raw, |i| raw[..i].trim_end())
+        .to_string()
+}
+
+/// An inline value: a scalar, or a list of plain scalars like `[a, b]`.
+fn inline(raw: &str) -> Yaml {
+    let plain = raw.find(" #").map_or(raw, |i| raw[..i].trim_end());
+    match plain.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+        Some(items) => Yaml::Seq(items.split(',').map(|i| Yaml::Scalar(unquote(i))).collect()),
+        None => Yaml::Scalar(unquote(raw)),
+    }
+}
+
+struct Parser {
+    lines: Vec<String>,
+    i: usize,
+}
+
+impl Parser {
+    fn skip(&mut self) {
+        while self.i < self.lines.len() && insignificant(&self.lines[self.i]) {
+            self.i += 1;
+        }
+    }
+
+    fn peek(&mut self) -> Option<&str> {
+        self.skip();
+        self.lines.get(self.i).map(String::as_str)
+    }
+
+    fn block(&mut self, indent: usize) -> Result<Yaml, String> {
+        match self.peek() {
+            Some(l) if is_item(l) => self.seq(indent),
+            Some(_) => self.map(indent),
+            None => Ok(Yaml::Scalar(String::new())),
+        }
+    }
+
+    fn seq(&mut self, indent: usize) -> Result<Yaml, String> {
+        let mut items = Vec::new();
+        while let Some(line) = self.peek().map(str::to_string) {
+            let line = line.as_str();
+            if indent_of(line) != indent || !is_item(line) {
+                break;
+            }
+            let rest = line.trim_start()[1..].trim_start().to_string();
+            if rest.is_empty() {
+                self.i += 1;
+                let child = self.peek().map_or(0, indent_of);
+                if child <= indent {
+                    return Err(format!("line {}: empty sequence item", self.i));
+                }
+                items.push(self.block(child)?);
+            } else if rest.starts_with('"') || (!rest.contains(": ") && !rest.ends_with(':')) {
+                items.push(Yaml::Scalar(unquote(&rest)));
+                self.i += 1;
+            } else {
+                // Re-read the item's content as a block two columns deeper.
+                self.lines[self.i] = format!("{}{rest}", " ".repeat(indent + 2));
+                items.push(self.block(indent + 2)?);
+            }
+        }
+        Ok(Yaml::Seq(items))
+    }
+
+    fn map(&mut self, indent: usize) -> Result<Yaml, String> {
+        let mut entries: Vec<(String, Yaml)> = Vec::new();
+        while let Some(line) = self.peek().map(str::to_string) {
+            let line = line.as_str();
+            let here = indent_of(line);
+            if here < indent || (is_item(line) && here == indent) {
+                break;
+            }
+            if here > indent {
+                return Err(format!("line {}: unexpected indent", self.i + 1));
+            }
+            let t = line.trim();
+            let (key, rest) = match t.find(": ") {
+                Some(at) => (&t[..at], t[at + 2..].trim()),
+                None if t.ends_with(':') => (&t[..t.len() - 1], ""),
+                None => return Err(format!("line {}: not `key: value`: {t}", self.i + 1)),
+            };
+            let (key, rest) = (unquote(key), rest.to_string());
+            if entries.iter().any(|(k, _)| *k == key) {
+                return Err(format!("line {}: duplicate key `{key}`", self.i + 1));
+            }
+            self.i += 1;
+            let value = if rest.starts_with('|') || rest.starts_with('>') {
+                let mut text = Vec::new();
+                while let Some(l) = self.lines.get(self.i) {
+                    if !l.trim().is_empty() && indent_of(l) <= indent {
+                        break;
+                    }
+                    text.push(l.trim().to_string());
+                    self.i += 1;
+                }
+                Yaml::Scalar(text.join("\n").trim_end().to_string())
+            } else if rest.is_empty() || rest.starts_with('#') {
+                match self.peek() {
+                    Some(l) if indent_of(l) > indent => {
+                        let child = indent_of(l);
+                        self.block(child)?
+                    }
+                    Some(l) if indent_of(l) == indent && is_item(l) => self.seq(indent)?,
+                    _ => Yaml::Scalar(String::new()),
+                }
+            } else {
+                inline(&rest)
+            };
+            entries.push((key, value));
+        }
+        Ok(Yaml::Map(entries))
+    }
+}
+
+fn parse(text: &str) -> Result<Yaml, String> {
+    if text.contains('\t') {
+        return Err("tabs are not valid YAML indentation".into());
+    }
+    let mut p = Parser {
+        lines: text.lines().map(str::to_string).collect(),
+        i: 0,
+    };
+    let doc = p.block(0)?;
+    match p.peek().map(str::to_string) {
+        None => Ok(doc),
+        Some(l) => Err(format!("line {}: left over: {l}", p.i + 1)),
+    }
+}
+
+fn command(program: &str, dir: &Path) -> Command {
+    let mut c = Command::new(program);
+    c.current_dir(dir)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", dir.join("no-such-gitconfig"))
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.com")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.com");
+    c
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = command("git", dir).args(args).output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+fn write(root: &Path, rel: &str, text: &str) {
+    let p = root.join(rel);
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(p, text).unwrap();
+}
+
+/// A git repository on `main` holding `files`, uncommitted.
+fn repo(files: &[(&str, &str)]) -> TempDir {
+    let dir = TempDir::new("queue-init");
+    git(&dir, &["init", "-q", "-b", "main"]);
+    for (rel, text) in files {
+        write(&dir, rel, text);
+    }
+    dir
+}
+
+fn yonk(dir: &Path, args: &[&str]) -> Output {
+    let mut c = command(env!("CARGO_BIN_EXE_yonk"), dir);
+    c.args(args).output().unwrap()
+}
+
+fn init(dir: &Path, extra: &[&str]) -> Output {
+    yonk(dir, &[&["queue", "init"], extra].concat())
+}
+
+fn text(out: &Output) -> String {
+    format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+fn read(root: &Path, rel: &str) -> String {
+    fs::read_to_string(root.join(rel)).unwrap_or_else(|e| panic!("read {rel}: {e}"))
+}
+
+/// Every file under `dir`, `.git` included.
+fn tree(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in fs::read_dir(d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                stack.push(p.clone());
+            }
+            out.push(p);
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Runs `queue init`, which must succeed, and reads what it wrote.
+fn workflow(dir: &Path, extra: &[&str]) -> Yaml {
+    let out = init(dir, extra);
+    assert!(out.status.success(), "{}", text(&out));
+    let yaml = read(dir, WORKFLOW);
+    parse(&yaml).unwrap_or_else(|e| panic!("{e}\n{yaml}"))
+}
+
+fn steps<'a>(wf: &'a Yaml, job: &str) -> &'a [Yaml] {
+    wf.at(&["jobs", job, "steps"]).seq()
+}
+
+/// The `with:` of every step that uses the queue action, in order.
+fn queue_steps(wf: &Yaml) -> Vec<&Yaml> {
+    let all = steps(wf, "entry").iter().chain(steps(wf, "run"));
+    all.filter(|s| s.get("uses").is_some_and(|u| u.str() == ACTION))
+        .map(|s| s.at(&["with"]))
+        .collect()
+}
+
+fn test_command(wf: &Yaml) -> String {
+    queue_steps(wf)[2].at(&["test-command"]).str().to_string()
+}
+
+/// The branch in the push filter, and the `main` each action step gets.
+fn mains(wf: &Yaml) -> (String, Vec<String>) {
+    let [filter] = wf.at(&["on", "push", "branches"]).seq() else {
+        panic!("one branch");
+    };
+    let inputs = queue_steps(wf).into_iter();
+    let inputs = inputs.map(|w| w.at(&["main"]).str().to_string());
+    (filter.str().to_string(), inputs.collect())
+}
+
+const JEST: &str = r#"{"name":"x","devDependencies":{"jest":"29"}}"#;
+const JS_TEST: &str = "test('a', () => {});\n";
+const PY_TEST: &str = "def test_a():\n    assert True\n";
+const GO_TEST: &str = "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n";
+const VERIFY: &str = r#"yonk verify --base "$YONK_QUEUE_BASE""#;
+
+/// Name, repo files, install part of the test command, toolchain action and
+/// its input.
+type Case = (
+    &'static str,
+    &'static [(&'static str, &'static str)],
+    &'static str,
+    (&'static str, &'static str, &'static str),
+);
+
+const CASES: &[Case] = &[
+    (
+        "npm",
+        &[
+            ("package.json", JEST),
+            ("package-lock.json", "{}"),
+            ("a.test.js", JS_TEST),
+        ],
+        "npm ci && ",
+        ("actions/setup-node@v4", "node-version", "22"),
+    ),
+    (
+        "npm in a subdirectory",
+        &[
+            ("bob's app/package.json", JEST),
+            ("bob's app/a.test.js", JS_TEST),
+        ],
+        r"(cd './bob'\''s app' && npm install --no-package-lock) && ",
+        ("actions/setup-node@v4", "node-version", "22"),
+    ),
+    (
+        "python",
+        &[
+            ("pyproject.toml", "[project]\nname = \"x\"\n"),
+            ("requirements.txt", ""),
+            ("tests/test_a.py", PY_TEST),
+        ],
+        "pip install pytest -r requirements.txt -e . && ",
+        ("actions/setup-python@v5", "python-version", "3.x"),
+    ),
+    (
+        "go",
+        &[
+            ("svc/go.mod", "module x\n\ngo 1.22\n"),
+            ("svc/a_test.go", GO_TEST),
+        ],
+        "",
+        ("actions/setup-go@v5", "go-version-file", "svc/go.mod"),
+    ),
+];
+
+#[test]
+fn queue_init_fills_in_the_toolchain_and_the_test_command() {
+    for (name, files, install, (action, input, value)) in CASES {
+        let dir = repo(files);
+        let wf = workflow(&dir, &[]);
+        assert_eq!(test_command(&wf), format!("{install}{VERIFY}"), "{name}");
+        let with = queue_steps(&wf)[2];
+        assert_eq!(with.at(&["strict-check"]).str(), "true", "{name}");
+
+        // Checkout, ignore, toolchain, queue: no install in the checkout.
+        let run = steps(&wf, "run");
+        assert_eq!(run.len(), 4, "{name}: {run:?}");
+        assert_eq!(run[2].at(&["uses"]).str(), *action, "{name}");
+        assert_eq!(run[2].at(&["with", input]).str(), *value, "{name}");
+        assert_eq!(run[3].at(&["uses"]).str(), ACTION, "{name}");
+        assert_eq!(mains(&wf), ("main".into(), vec!["main".into(); 3]));
+    }
+}
+
+/// The example in the comment of `action/queue/action.yml`.
+fn example() -> Yaml {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let example: String = read(&root, "action/queue/action.yml")
+        .lines()
+        .skip_while(|l| *l != "#   on:")
+        .take_while(|l| l.starts_with("#   "))
+        .map(|l| l[4..].to_string() + "\n")
+        .collect();
+    parse(&example).unwrap_or_else(|e| panic!("{e}\n{example}"))
+}
+
+#[test]
+fn queue_init_matches_the_example_of_the_action() {
+    let dir = repo(CASES[0].1);
+    let (wf, example) = (workflow(&dir, &[]), example());
+    for key in ["on", "permissions"] {
+        assert_eq!(wf.at(&[key]), example.at(&[key]), "{key}");
+    }
+    assert!(wf.get("concurrency").is_none() && example.get("concurrency").is_none());
+    for job in ["entry", "run"] {
+        for key in ["concurrency", "if", "needs", "permissions", "runs-on"] {
+            let of = |wf: &Yaml| wf.at(&["jobs", job]).get(key).cloned();
+            assert_eq!(of(&wf), of(&example), "{job}.{key}");
+        }
+        assert!(wf.at(&["jobs", job]).get("concurrency").is_some(), "{job}");
+    }
+    // The action's steps are the example's, plus the name of main.
+    let (ours, theirs) = (queue_steps(&wf), queue_steps(&example));
+    assert_eq!((ours.len(), theirs.len()), (3, 3));
+    for (ours, theirs) in ours.into_iter().zip(theirs) {
+        let Yaml::Map(inputs) = ours else {
+            panic!("{ours:?}");
+        };
+        let inputs = inputs.iter().filter(|(k, _)| k != "main").cloned();
+        assert_eq!(&Yaml::Map(inputs.collect()), theirs);
+    }
+}
+
+#[test]
+fn queue_init_never_checks_out_a_fork() {
+    let dir = repo(CASES[0].1);
+    let wf = workflow(&dir, &[]);
+    let refuse = &steps(&wf, "entry")[0];
+    assert_eq!(
+        refuse.at(&["if"]).str(),
+        "github.event.action == 'labeled' && \
+         github.event.pull_request.head.repo.full_name != github.repository"
+    );
+    assert!(refuse.at(&["run"]).str().ends_with("\nexit 1"));
+    assert_eq!(wf.at(&["jobs", "run", "needs"]).str(), "entry");
+
+    let mut checkouts = 0;
+    for step in steps(&wf, "entry").iter().chain(steps(&wf, "run")) {
+        if let Some(run) = step.get("run") {
+            assert!(!run.str().contains("${{"), "{run:?}");
+        }
+        assert!(step.get("continue-on-error").is_none());
+        if step.get("uses").is_some_and(|u| u.str().starts_with("actions/checkout@")) {
+            checkouts += 1;
+            // No `ref` or `repository`: the base repository's own branch.
+            let depth = ("fetch-depth".to_string(), Yaml::Scalar("0".into()));
+            assert_eq!(step.at(&["with"]), &Yaml::Map(vec![depth]));
+        }
+    }
+    assert_eq!(checkouts, 2);
+}
+
+#[test]
+fn queue_init_says_what_only_a_person_can_do() {
+    let dir = repo(CASES[0].1);
+    for extra in [&["--dry-run"][..], &[]] {
+        let out = init(&dir, extra);
+        let said = String::from_utf8(out.stderr).unwrap();
+        for want in ["gh label create queue", "protected", "`token`", "from a fork"] {
+            assert!(said.contains(want), "{extra:?}: no {want:?} in {said}");
+        }
+    }
+}
+
+#[test]
+fn queue_init_replaces_a_workflow_only_with_force() {
+    let dir = repo(CASES[0].1);
+    write(&dir, WORKFLOW, "name: mine\n");
+    let out = init(&dir, &[]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    assert!(text(&out).contains("--force"), "{}", text(&out));
+    assert_eq!(read(&dir, WORKFLOW), "name: mine\n");
+
+    let wf = workflow(&dir, &["--force"]);
+    assert_eq!(wf.at(&["name"]).str(), "Yonk queue");
+}
+
+#[cfg(unix)]
+#[test]
+fn queue_init_never_writes_through_a_symlink() {
+    use std::os::unix::fs::symlink;
+    // The link, and what it points to from its own directory.
+    for (link, target) in [
+        (WORKFLOW, "../../out/yonk-queue.yml"),
+        (".github/workflows", "../out"),
+        (".github", "out"),
+    ] {
+        let dir = repo(CASES[0].1);
+        write(&dir, "out/yonk-queue.yml", "name: other\n");
+        fs::create_dir_all(dir.join(link).parent().unwrap()).unwrap();
+        symlink(target, dir.join(link)).unwrap();
+        let before = tree(&dir);
+        for extra in [&[][..], &["--force"]] {
+            let out = init(&dir, extra);
+            assert_eq!(out.status.code(), Some(2), "{link}: {}", text(&out));
+            assert_eq!(read(&dir, "out/yonk-queue.yml"), "name: other\n", "{link}");
+            assert_eq!(tree(&dir), before, "{link}");
+        }
+    }
+}
+
+// Windows allows no `"` in a file name, and a branch is one.
+#[cfg(unix)]
+#[test]
+fn queue_init_quotes_a_main_with_an_odd_name() {
+    let odd = r#"rel+1,#x"y"#;
+    let want = (r#"rel\+1,#x"y"#.to_string(), vec![odd.to_string(); 3]);
+    let dir = repo(CASES[0].1);
+    git(&dir, &["checkout", "-q", "-b", odd]);
+    assert_eq!(mains(&workflow(&dir, &[])), want, "the unborn branch");
+    git(&dir, &["checkout", "-q", "-b", "other"]);
+    assert_eq!(mains(&workflow(&dir, &["--force", "--main", odd])), want);
+
+    for bad in ["", "-x", "a b", "a..b", "x${{y}}"] {
+        let out = init(&dir, &["--force", &format!("--main={bad}")]);
+        assert_eq!(out.status.code(), Some(2), "{bad:?}: {}", text(&out));
+        assert_eq!(mains(&parse(&read(&dir, WORKFLOW)).unwrap()), want, "{bad:?}");
+    }
+}
+
+#[test]
+fn queue_init_finds_main() {
+    let dir = repo(CASES[0].1);
+    git(&dir, &["checkout", "-q", "-b", "topic"]);
+    git(&dir, &["commit", "-q", "--allow-empty", "-m", "x"]);
+    let out = init(&dir, &[]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    assert!(text(&out).contains("--main"), "{}", text(&out));
+    assert!(!dir.join(".github").exists());
+
+    let found = |extra: &[&str]| mains(&workflow(&dir, &[&["--force"], extra].concat())).0;
+    git(&dir, &["branch", "master"]);
+    assert_eq!(found(&[]), "master");
+    git(&dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    assert_eq!(found(&[]), "main");
+    let head = "refs/remotes/origin/HEAD";
+    git(&dir, &["symbolic-ref", head, "refs/remotes/origin/trunk"]);
+    assert_eq!(found(&[]), "main", "origin/trunk is gone");
+    git(&dir, &["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
+    assert_eq!(found(&[]), "trunk");
+    assert_eq!(found(&["--main", "main"]), "main");
+}
+
+#[test]
+fn queue_init_never_writes_a_queue_that_tests_nothing() {
+    let dir = repo(&[("README.md", "hi\n")]);
+    let before = tree(&dir);
+    for extra in [
+        &[][..],
+        &["--dry-run"],
+        &["--test-cmd", ""],
+        &["--test-cmd", " \n"],
+    ] {
+        let out = init(&dir, extra);
+        assert_eq!(out.status.code(), Some(2), "{extra:?}: {}", text(&out));
+        assert!(text(&out).contains("--test-cmd"), "{}", text(&out));
+        assert!(out.stdout.is_empty(), "{extra:?}: {}", text(&out));
+        assert_eq!(tree(&dir), before, "{extra:?}");
+    }
+    let cmd = "make deps # \"all\": 'x'\nmake test";
+    assert_eq!(test_command(&workflow(&dir, &["--test-cmd", cmd])), cmd);
+
+    // It also replaces the command found in the repository.
+    let dir = repo(CASES[0].1);
+    assert_eq!(test_command(&workflow(&dir, &["--test-cmd", cmd])), cmd);
+}
+
+#[test]
+fn queue_init_dry_run_prints_what_a_real_run_writes() {
+    let dir = repo(CASES[2].1);
+    let before = tree(&dir);
+    let out = init(&dir, &["--dry-run"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let printed = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(tree(&dir), before);
+
+    // From a subdirectory too: the file goes to the root of the repository.
+    let out = init(&dir.join("tests"), &[]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(read(&dir, WORKFLOW), printed);
+}
+
+/// The generated test command, run by `sh` as the queue does, with fake
+/// installs: it must fail when the install fails.
+#[cfg(unix)]
+#[test]
+fn queue_init_test_command_fails_when_an_install_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = repo(CASES[1].1);
+    let cmd = test_command(&workflow(&dir, &[]));
+    let bin = dir.join("bin");
+    for (npm, passes) in [("exit 1", false), ("exit 0", true)] {
+        for (name, script) in [("npm", npm), ("yonk", "test \"$3\" = base")] {
+            write(&bin, name, &format!("#!/bin/sh\n{script}\n"));
+            fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        let out = command("sh", &dir)
+            .args(["-c", &cmd])
+            .env("PATH", path)
+            .env("YONK_QUEUE_BASE", "base")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), passes, "{npm}: {}", text(&out));
+    }
+}
