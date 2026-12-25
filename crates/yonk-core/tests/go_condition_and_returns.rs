@@ -241,6 +241,97 @@ fn a_new_return_or_recursive_call_conflicts() {
     );
 }
 
+/// The other side turns one closure into a plain block and one plain block
+/// into a closure. The function has as many `return`s as before and none of
+/// their lines changed, but they are not the same ones.
+#[test]
+fn a_swapped_closure_conflicts() {
+    const BASE: &str = "package q
+
+func (c *manager) TrySync(id string) (who string, err error) {
+\tif c.disabled(id) {
+\t\tc.log(id)
+\t\treturn noPoller, nil
+\t}
+\tc.each(func() (string, error) {
+\t\tc.log(one)
+\t\treturn one, nil
+\t})
+\tc.count(id)
+\tc.seen(id)
+\tif c.n > 1 {
+\t\tc.log(two)
+\t\treturn
+\t}
+\twho = c.route(id)
+\treturn
+}
+";
+    let mine: Edits = &[
+        ("(who string, err error)", "(who string, ok bool, err error)"),
+        RETURN,
+    ];
+    // The closure's `return` sits inside one of the function's own.
+    let inside = edit(
+        BASE,
+        &[
+            ("\tc.each(func()", "\treturn c.each(func()"),
+            ("\t\treturn\n", "\t\tc.stop()\n"),
+        ],
+    );
+    check(
+        &[
+            (
+                "one unwrapped, one wrapped",
+                BASE,
+                mine,
+                &[
+                    TRIP,
+                    ("\tc.each(func() (string, error) {\n", "\tif c.n > 5 {\n"),
+                    ("\t})\n", "\t}\n"),
+                    ("\tif c.n > 1 {\n", "\tc.run(func() {\n"),
+                    ("\t\treturn\n\t}\n", "\t\treturn\n\t})\n"),
+                ],
+            ),
+            (
+                "one unwrapped, another return deleted",
+                BASE,
+                mine,
+                &[
+                    TRIP,
+                    ("\tc.each(func() (string, error) {\n", "\tif c.n > 5 {\n"),
+                    ("\t})\n", "\t}\n"),
+                    ("\t\treturn\n", ""),
+                ],
+            ),
+            (
+                "one wrapped",
+                BASE,
+                mine,
+                &[
+                    TRIP,
+                    ("\tif c.n > 1 {\n", "\tc.run(func() {\n"),
+                    ("\t\treturn\n\t}\n", "\t\treturn\n\t})\n"),
+                ],
+            ),
+            (
+                "unwrapped from inside a return",
+                &inside,
+                mine,
+                &[
+                    TRIP,
+                    (
+                        "\treturn c.each(func() (string, error) {\n",
+                        "\tif c.n > 5 {\n",
+                    ),
+                    ("\t})\n", "\t}\n"),
+                ],
+            ),
+        ],
+        false,
+    );
+}
+
 /// The new condition reads a name the side that changed the results removed.
 #[test]
 fn a_condition_on_a_removed_name_conflicts() {
