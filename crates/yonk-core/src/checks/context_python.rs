@@ -1,21 +1,32 @@
 //! A `with` over a Python function that one side adds after the other side
-//! dropped the function's `@contextmanager` (bead yonk-1lp83.103): the
-//! function no longer returns a context manager, so `with lock():` raises. The
-//! `with` is in the file that defines the function or in one that imports it
-//! with `from M import lock`.
+//! made the function return no context manager of that kind, so the `with`
+//! raises. The `with` is in the file that defines the function or in one that
+//! imports it with `from M import lock`. The other side either
+//!
+//! - dropped `@contextmanager` (bead yonk-1lp83.103), or
+//! - changed `@contextmanager` to `@asynccontextmanager`, which `with lock():`
+//!   can't enter, or the reverse, which `async with lock():` can't enter (bead
+//!   yonk-1lp83.197).
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
 //!
 //! - The function is top-level and defined once in every version. In base and
-//!   on the side with the new `with`, its only decorator is `contextmanager`
-//!   of `contextlib` ([`is_manager`]). On the other side and in the merge it
-//!   has none and is not `async`.
-//! - Its new body certainly returns something else ([`not_a_manager`]): it
-//!   still has a `yield`, or each `return` is a literal, a container or
-//!   missing. A stub, or a body that ends in a `raise`, doesn't count.
-//! - The call is an item of a `with` that is not `async` ([`is_with_item`]),
-//!   and no `try` or `with` around it may expect the error ([`guarded`]).
+//!   on the side with the new `with`, its only decorator is the old one of
+//!   `contextlib` ([`is_manager`]). On the other side and in the merge it has
+//!   only the new one, or none and is not `async`. `asynccontextmanager` has
+//!   to be on an `async def`, `contextmanager` on a plain one.
+//! - A decorator used by its bare name is imported from `contextlib` by a
+//!   statement of the module, and no import in the file gives that name
+//!   another meaning ([`imports_from_contextlib`]).
+//! - After a dropped decorator, the new body certainly returns something else
+//!   ([`not_a_manager`]): it still has a `yield`, or each `return` is a
+//!   literal, a container or missing. A stub, or a body that ends in a
+//!   `raise`, doesn't count.
+//! - The call is an item of a `with` of the old kind ([`is_with_item`]), and
+//!   no `try` or `with` around it may expect the error ([`guarded`]). An
+//!   `async with` has to be directly in an `async` function: elsewhere it is a
+//!   syntax error, so its side was broken before the merge.
 //! - The name has no other meaning in the file of the `with` or, once merged,
 //!   in the defining one, wherever the `with` is: no second `def`, import,
 //!   assignment, `global` or `del`, not even under an `if` or a `try`
@@ -29,14 +40,17 @@
 //!   `cm = lock()` was broken before the merge ([`Uses::growth`]).
 //!
 //! Limits: not reported are `a.lock()` through a module, methods, aliases,
-//! names imported from a file that only imports them itself,
-//! `asynccontextmanager` and `async with`, a manager held in a variable,
-//! functions with more decorators, `return`s of anything but a literal or
-//! container, and `with (lock(), other):`, which is parsed as a tuple. Files
-//! the merge did not change are not seen.
+//! names imported from a file that only imports them itself, a manager held in
+//! a variable, functions with more decorators, `return`s of anything but a
+//! literal or container, and `with (lock(), other):`, which is parsed as a
+//! tuple. Neither are a dropped `@asynccontextmanager`, one on a plain `def`,
+//! `enter_async_context(lock())` and `enter_context(lock())`, and a `with`
+//! that takes the place of an `async with` or the reverse, as the number of
+//! calls stays the same. Files the merge did not change are not seen.
 //!
-//! Cost: no tree is read until the texts show a dropped decorator and a
-//! changed file that has both the name and `with`; then one at a time.
+//! Cost: no tree is read until the texts show a dropped or changed decorator
+//! and a changed file that has both the name and `with` (and `async`, if that
+//! is the `with` to look for); then one at a time.
 //!
 //! The kind is [`FindingKind::ArityMismatch`], as in
 //! [`async_python`](super::async_python).
@@ -66,6 +80,46 @@ const CATCHES: [&str; 4] = ["TypeError", "AttributeError", "Exception", "BaseExc
 /// Context managers that expect an error.
 const EXPECTS: [&str; 4] = ["raises", "assertRaises", "assertRaisesRegex", "suppress"];
 
+/// The kind of context manager a decorator of `contextlib` makes.
+#[derive(Clone, Copy, PartialEq)]
+enum Manager {
+    Sync,
+    Async,
+}
+
+impl Manager {
+    fn decorator(self) -> &'static str {
+        match self {
+            Manager::Sync => "contextmanager",
+            Manager::Async => "asynccontextmanager",
+        }
+    }
+
+    /// The statement that enters it.
+    fn statement(self) -> &'static str {
+        match self {
+            Manager::Sync => "with",
+            Manager::Async => "async with",
+        }
+    }
+
+    fn other(self) -> Manager {
+        match self {
+            Manager::Sync => Manager::Async,
+            Manager::Async => Manager::Sync,
+        }
+    }
+}
+
+/// What one side did to a function's decorator.
+#[derive(Clone, Copy)]
+struct Change {
+    /// The kind of manager the function was.
+    old: Manager,
+    /// Whether it is now the other kind, not a plain function.
+    swapped: bool,
+}
+
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     for home in 0..files.len() {
@@ -76,7 +130,8 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
 }
 
 /// Report new `with`s over the functions of `files[home]` that `side` took
-/// `@contextmanager` from. Reads no tree before the texts show both.
+/// `@contextmanager` from, or changed to the other kind of manager. Reads no
+/// tree before the texts show both.
 fn check_home(
     files: &[FileAnalysis],
     opaque: &[&str],
@@ -90,6 +145,7 @@ fn check_home(
     let (x, y) = (side.version(), side.other().version());
     if f.lang != Language::Python
         || f.src[x] == f.src[BASE]
+        // Also true of `asynccontextmanager`.
         || !f.src[BASE].contains("contextmanager")
         || !(0..4).all(|v| f.tree_ok(v))
     {
@@ -100,21 +156,37 @@ fn check_home(
         if entity.kind != EntityKind::Function
             || name.contains(['.', '/', '#'])
             || !f.defs.iter().all(|defs| defs.get(name) == Some(&1))
-            || has_decorator_line(f, BASE, name) != Some(true)
-            || has_decorator_line(f, x, name) != Some(false)
-            || !files.iter().any(|c| {
-                c.lang == Language::Python
-                    && c.src[y] != c.src[BASE]
-                    && mentions(c.src[MERGED], name)
-                    && mentions(c.src[MERGED], "with")
-            })
-            || opaque.iter().any(|t| may_replace(t, name))
-            || ![BASE, y].into_iter().all(|v| is_manager(f, v, name))
-            || ![x, MERGED].into_iter().all(|v| lost_manager(f, v, name))
         {
             continue;
         }
-        let target = Target { files, home, name };
+        let Some(change) = decorator_change(f, x, name) else {
+            continue;
+        };
+        let old = change.old;
+        if !files.iter().any(|c| {
+            c.lang == Language::Python
+                && c.src[y] != c.src[BASE]
+                && mentions(c.src[MERGED], name)
+                && mentions(c.src[MERGED], "with")
+                && (old == Manager::Sync || mentions(c.src[MERGED], "async"))
+        }) || opaque.iter().any(|t| may_replace(t, name))
+            || ![BASE, y].into_iter().all(|v| is_manager(f, v, name, old))
+            || ![x, MERGED].into_iter().all(|v| {
+                if change.swapped {
+                    is_manager(f, v, name, old.other())
+                } else {
+                    lost_manager(f, v, name)
+                }
+            })
+        {
+            continue;
+        }
+        let target = Target {
+            files,
+            home,
+            name,
+            old,
+        };
         let mut added = Vec::new();
         for (i, user) in files.iter().enumerate() {
             if let Some(lines) = target.added(i, x, y) {
@@ -132,15 +204,32 @@ fn check_home(
             continue;
         }
         for (path, lines) in added {
-            out.push(finding(path, name, side, &lines));
+            out.push(finding(path, name, side, change, &lines));
         }
     }
 }
 
+/// What version `x` did to the decorator of the function `name`, as far as the
+/// lines above it show. `None` if nothing this check looks for.
+fn decorator_change(f: &FileAnalysis, x: usize, name: &str) -> Option<Change> {
+    let old = if has_decorator_line(f, BASE, name, Manager::Sync)? {
+        Manager::Sync
+    } else {
+        Manager::Async
+    };
+    let had = |kind| has_decorator_line(f, BASE, name, kind);
+    if !had(old)? || had(old.other())? || has_decorator_line(f, x, name, old)? {
+        return None;
+    }
+    let swapped = has_decorator_line(f, x, name, old.other())?;
+    // A dropped `@asynccontextmanager` is not looked at.
+    (swapped || old == Manager::Sync).then_some(Change { old, swapped })
+}
+
 /// Whether a line above the `def` of the function `name` in version `v` is a
-/// decorator that names `contextmanager`. Read without a parse, so only a
+/// decorator that names the one of `kind`. Read without a parse, so only a
 /// hint. `None` if the function isn't found.
-fn has_decorator_line(f: &FileAnalysis, v: usize, name: &str) -> Option<bool> {
+fn has_decorator_line(f: &FileAnalysis, v: usize, name: &str, kind: Manager) -> Option<bool> {
     let entity = f.entities[v]
         .iter()
         .find(|e| e.kind == EntityKind::Function && e.name == name)?;
@@ -150,7 +239,7 @@ fn has_decorator_line(f: &FileAnalysis, v: usize, name: &str) -> Option<bool> {
         text.lines()
             .map(str::trim_start)
             .take_while(|line| !line.starts_with("def ") && !line.starts_with("async "))
-            .any(|line| line.starts_with('@') && mentions(line, "contextmanager")),
+            .any(|line| line.starts_with('@') && mentions(line, kind.decorator())),
     )
 }
 
@@ -160,8 +249,9 @@ fn may_replace(text: &str, name: &str) -> bool {
 }
 
 /// Whether version `v` of `f` defines the top-level function `name` with
-/// `contextmanager` of `contextlib` as its only decorator.
-fn is_manager(f: &FileAnalysis, v: usize, name: &str) -> bool {
+/// the decorator of `contextlib` for `kind` as its only one, and is `async` if
+/// that needs it.
+fn is_manager(f: &FileAnalysis, v: usize, name: &str, kind: Manager) -> bool {
     let src = f.src[v];
     let Some(tree) = f.tree(v) else {
         return false;
@@ -173,20 +263,46 @@ fn is_manager(f: &FileAnalysis, v: usize, name: &str) -> bool {
         return false;
     };
     let text = only_child(*decorator).and_then(|n| src.get(n.byte_range()));
-    let imported = |words: &[&str]| {
-        f.import_texts(v)
-            .iter()
-            .any(|import| words.iter().all(|word| mentions(import, word)))
+    let Some(text) = text else {
+        return false;
     };
-    !is_async(def)
-        && match text {
-            Some("contextmanager") => {
-                !f.defs[v].contains_key("contextmanager")
-                    && imported(&["contextlib", "contextmanager"])
-            }
-            Some("contextlib.contextmanager") => imported(&["contextlib"]),
-            _ => false,
+    let word = kind.decorator();
+    let from_contextlib = if text == word {
+        !f.defs[v].contains_key(word) && imports_from_contextlib(&tree, src, word)
+    } else {
+        text.strip_prefix("contextlib.") == Some(word)
+            && f.import_texts(v).iter().any(|i| mentions(i, "contextlib"))
+    };
+    from_contextlib && is_async(def) == (kind == Manager::Async)
+}
+
+/// Whether a statement of the module imports `word` from `contextlib`, and no
+/// import anywhere in the file binds that name to something else.
+fn imports_from_contextlib(tree: &Tree, src: &str, word: &str) -> bool {
+    let (mut found, mut unsure) = (false, false);
+    walk(tree, |n| {
+        if !matches!(n.kind(), "import_from_statement" | "import_statement") {
+            return;
         }
+        let mut c = n.walk();
+        for name in n.children_by_field_name("name", &mut c) {
+            let alias = name.kind() == "aliased_import";
+            let bound = if alias {
+                node_field(name, "alias", src)
+            } else {
+                src.get(name.byte_range())
+            };
+            if bound != Some(word) {
+                continue;
+            }
+            if alias || node_field(n, "module_name", src) != Some("contextlib") {
+                unsure = true;
+            } else {
+                found |= n.parent().is_some_and(|p| p.kind() == "module");
+            }
+        }
+    });
+    found && !unsure
 }
 
 /// Whether version `v` of `f` defines the top-level function `name` without
@@ -305,12 +421,24 @@ fn only_child(node: Node) -> Option<Node> {
     child
 }
 
-fn finding(path: Option<&str>, name: &str, side: MergeSide, lines: &[usize]) -> Finding {
+fn finding(
+    path: Option<&str>,
+    name: &str,
+    side: MergeSide,
+    change: Change,
+    lines: &[usize],
+) -> Finding {
     let shown: Vec<String> = lines.iter().map(usize::to_string).collect();
     let place = match shown.split_last() {
         Some((last, [])) => format!("line {last}"),
         Some((last, before)) => format!("lines {} and {last}", before.join(", ")),
         None => String::new(),
+    };
+    let (old, new) = (change.old.decorator(), change.old.other().decorator());
+    let changed = if change.swapped {
+        format!("changed `{name}` from `@{old}` to `@{new}`")
+    } else {
+        format!("dropped `@{old}` from `{name}`")
     };
     Finding {
         path: path.map(str::to_string),
@@ -318,15 +446,15 @@ fn finding(path: Option<&str>, name: &str, side: MergeSide, lines: &[usize]) -> 
         symbol: name.to_string(),
         side: Some(side),
         message: format!(
-            "{} dropped `@contextmanager` from `{name}`, but {} added `with {name}()` on {place}, \
-             where it raises",
+            "{} {changed}, but {} added `{} {name}()` on {place}, where it raises",
             side.name(),
             side.other().name(),
+            change.old.statement(),
         ),
     }
 }
 
-/// A call of the function that is an item of a `with`.
+/// A call of the function that is an item of a `with` of the old kind.
 struct Use {
     /// Its line, from 1.
     line: usize,
@@ -337,11 +465,12 @@ struct Use {
 /// The calls in one version of a file.
 #[derive(Default)]
 struct Uses {
-    /// Those that certainly run the function as an item of a `with`, and whose
-    /// error nothing may expect, in the order of the text.
+    /// Those that certainly run the function as an item of a `with` of the old
+    /// kind, and whose error nothing may expect, in the order of the text.
     sure: Vec<Use>,
     /// All calls of anything with the name. A `with` is not new when an edit
-    /// only makes it certain, so a new one raises both numbers.
+    /// only makes it certain or changes its kind, so a new one raises both
+    /// numbers.
     calls: usize,
 }
 
@@ -362,12 +491,14 @@ struct Target<'f, 'a> {
     files: &'f [FileAnalysis<'a>],
     home: usize,
     name: &'f str,
+    /// The kind of manager it was: what the `with`s to look for enter.
+    old: Manager,
 }
 
 impl Target<'_, '_> {
     /// The lines of the `with`s in the merged file `i` that version `y` added
-    /// and version `x`, without the decorator, does not have. `None` if there
-    /// are none or that is unknown.
+    /// and version `x`, without the old decorator, does not have. `None` if
+    /// there are none or that is unknown.
     fn added(&self, i: usize, x: usize, y: usize) -> Option<Vec<usize>> {
         let f = self.files.get(i)?;
         if f.src[y] == f.src[BASE] {
@@ -453,7 +584,7 @@ impl Target<'_, '_> {
         let tree = f.tree(v)?;
         let mut uses = Uses::default();
         for call in self.function_calls(f, i, v, &tree)? {
-            if is_with_item(call) && !guarded(call, src) {
+            if is_with_item(call, self.old) && !guarded(call, src) {
                 uses.sure.push(Use {
                     line: call.start_position().row + 1,
                     key: key(call, src)?,
@@ -584,8 +715,9 @@ fn key(call: Node, src: &str) -> Option<String> {
     Some(key)
 }
 
-/// Whether `call` is what an item of a `with`, not an `async with`, enters.
-fn is_with_item(call: Node) -> bool {
+/// Whether `call` is what an item of a `with` that enters a manager of `kind`
+/// enters. An `async with` counts only where it is allowed.
+fn is_with_item(call: Node, kind: Manager) -> bool {
     let mut at = call;
     while let Some(parent) = at.parent() {
         match parent.kind() {
@@ -595,12 +727,22 @@ fn is_with_item(call: Node) -> bool {
             "with_item" => {
                 return std::iter::successors(parent.parent(), |n| n.parent())
                     .find(|n| n.kind() == "with_statement")
-                    .is_some_and(|with| !is_async(with));
+                    .is_some_and(|with| match kind {
+                        Manager::Sync => !is_async(with),
+                        Manager::Async => is_async(with) && in_async_function(with),
+                    });
             }
             _ => return false,
         }
     }
     false
+}
+
+/// Whether the closest function or class around `node` is an `async` function.
+fn in_async_function(node: Node) -> bool {
+    std::iter::successors(node.parent(), |n| n.parent())
+        .find(|n| matches!(n.kind(), "function_definition" | "class_definition"))
+        .is_some_and(|n| n.kind() == "function_definition" && is_async(n))
 }
 
 /// Whether a `try` or `with` around `call` may expect the error that a `with`
@@ -723,7 +865,7 @@ mod tests {
     }
 
     #[test]
-    fn no_tree_is_read_unless_a_decorator_was_dropped() {
+    fn no_tree_is_read_unless_a_decorator_was_dropped_or_changed() {
         const MANAGER: &str = "from contextlib import contextmanager\n\n\
             # A lock.\n@contextmanager\ndef lock():\n    yield 1\n";
         const EDITED: &str = "from contextlib import contextmanager\n\n\
@@ -750,5 +892,27 @@ mod tests {
         assert_eq!(found, 1);
         // One tree at a time, and the count above does see a parse.
         assert_eq!(peak, MANAGER.len().max(PLAIN.len()).max(USE.len()));
+
+        const ASYNC: &str = "from contextlib import asynccontextmanager\n\n\
+            # A lock.\n@asynccontextmanager\nasync def lock():\n    yield 1\n";
+        const ASYNC_EDITED: &str = "from contextlib import asynccontextmanager\n\n\
+            # A lock.\n@asynccontextmanager\nasync def lock():\n    yield 2\n";
+        for a in [
+            [ASYNC, ASYNC, ASYNC, ASYNC],
+            [ASYNC, ASYNC_EDITED, ASYNC, ASYNC_EDITED],
+            // Dropped, which is not looked at.
+            [ASYNC, PLAIN, ASYNC, PLAIN],
+            // The changed file has no `async with`.
+            [ASYNC, MANAGER, ASYNC, MANAGER],
+        ] {
+            assert_eq!(run_without_trees([("a.py", a), user]), (0, 0), "{a:?}");
+        }
+        let changed = ("a.py", [MANAGER, ASYNC, MANAGER, ASYNC]);
+        for user in [["", "", CALL, CALL], [USE, USE, USE, USE]] {
+            assert_eq!(run_without_trees([changed, ("b.py", user)]), (0, 0));
+        }
+        let (found, peak) = run_without_trees([changed, user]);
+        assert_eq!(found, 1);
+        assert_eq!(peak, MANAGER.len().max(ASYNC.len()).max(USE.len()));
     }
 }
