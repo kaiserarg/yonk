@@ -1,15 +1,16 @@
 //! Part of check 1, [`FindingKind::BrokenReference`]: one side makes a Java
 //! method or constructor throw a checked exception, the other adds a call that
-//! neither catches nor declares it. Git merges this cleanly, but the result does not
-//! compile (`unreported exception X; must be caught or declared to be thrown`).
+//! neither catches nor declares it. Git merges this cleanly, but the result
+//! does not compile (`unreported exception X; must be caught or declared to be
+//! thrown`).
 //!
 //! # What counts
 //!
 //! A method `m` of a top-level class or interface `K`, the only `m` there in
-//! every version, or the only constructor of such a class, whose `throws` one side changed and the merge kept. An
-//! exception is new when it is checked and no exception the method threw
-//! before is one of its parents. A call counts when it has as many arguments
-//! and is one of:
+//! every version, or the only constructor of such a class, whose `throws` one
+//! side changed and the merge kept. An exception is new when it is checked and
+//! no exception thrown before is one of its parents. A call counts when it has
+//! as many arguments and is one of:
 //!
 //! - `k.m(..)` or `this.k.m(..)`, where `k` is a parameter, local, `for`
 //!   variable or own field written with the type `K`;
@@ -47,8 +48,8 @@
 //!
 //! Nothing but a look at the entities' headers unless a side added to the
 //! `throws` of a Java method or constructor and the other changed a Java file
-//! that has its name. Then one walk of each Java file of the merged text, and of
-//! the input versions only when the merged text has a call that ignores the
+//! that has its name. Then one walk of each Java file of the merged text, and
+//! of the input versions only when the merged text has a call that ignores the
 //! exception.
 
 use super::{FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
@@ -191,6 +192,10 @@ type Chain = Vec<String>;
 /// A caller: the file, its type with the types around it, its name.
 type Caller = (usize, String, String);
 
+/// What of a candidate the merged text ignores: whether it is a constructor,
+/// and each checked exception with the calls that ignore it.
+type Ignored = (bool, Vec<(Chain, Calls)>);
+
 /// How many calls a caller has, and how many of them surely ignore an
 /// exception.
 type Calls = BTreeMap<Caller, (usize, usize)>;
@@ -207,9 +212,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     let Some(merged) = version(MERGED) else {
         return;
     };
-    // The checked exceptions of each candidate that a merged call ignores, and
-    // whether it is a constructor.
-    let mut ignored: Vec<(Candidate, bool, Vec<(Chain, Calls)>)> = Vec::new();
+    let mut ignored: Vec<(Candidate, Ignored)> = Vec::new();
     for c in candidates {
         let Some(target) = merged.target(&c) else {
             continue;
@@ -227,7 +230,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
             .filter(|(_, calls)| calls.values().any(|n| n.1 > 0))
             .collect();
         if !bad.is_empty() {
-            ignored.push((c, target.method.is_constructor, bad));
+            ignored.push((c, (target.method.is_constructor, bad)));
         }
     }
     if ignored.is_empty() {
@@ -237,7 +240,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     else {
         return;
     };
-    for (c, is_constructor, bad) in ignored {
+    for (c, (is_constructor, bad)) in ignored {
         let (thrower, caller) = match c.side {
             MergeSide::Ours => (&ours, &theirs),
             MergeSide::Theirs => (&theirs, &ours),
