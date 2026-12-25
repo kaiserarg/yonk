@@ -134,29 +134,87 @@ fn a_name_in_both_new_imports_is_imported_once() {
     assert_clean([base, &with("D, S"), &with("C, S")], &with("C, D, S"));
 }
 
-/// Until line endings merge (bead `yonk-hiywb`) this may conflict, but a clean
-/// result must have each name once.
+/// One side also converted the file to CRLF, as in the vscode merges.
 #[test]
 fn line_endings_never_double_a_name() {
+    let crlf = |text: &str| text.replace('\n', "\r\n");
     let base = "import { z } from './z';\n\nexport const tail = z;\n";
     let with = |names: &str| format!("import {{ {names} }} from './keys';\n{base}");
-    let theirs = with("C, S").replace('\n', "\r\n");
-    for (at, got) in both_ways([base, &with("D, S"), &theirs]) {
-        if let MergeOutcome::Clean(text) = got {
-            for name in ["C", "D", "S"] {
-                let is_name = |w: &&str| *w == name;
-                let n = text.split(|c: char| !c.is_alphanumeric()).filter(is_name);
-                assert_eq!(n.count(), 1, "{at}: {name} in {text}");
-            }
-        }
-    }
-    // The new rule itself: a re-sorted block in the other line endings.
-    let (ours, theirs) = (edit(BASE, &[PANEL]), SORTED.replace('\n', "\r\n"));
-    for (at, got) in both_ways([BASE, &ours, &theirs]) {
-        if let MergeOutcome::Clean(text) = got {
-            assert_eq!(text.matches("import Panel").count(), 1, "{at}: {text}");
-            assert!(text.contains(PANEL.1), "{at}: {text}");
-        }
+    assert_clean(
+        [base, &with("D, S"), &crlf(&with("C, S"))],
+        &crlf(&with("C, D, S")),
+    );
+    // A new path and a sorted block in the other line endings.
+    let ours = edit(BASE, &[PANEL]);
+    let want = crlf(&edit(SORTED, &[PANEL]));
+    assert_clean([BASE, &ours, &crlf(SORTED)], &want);
+}
+
+/// The shape of the cal.com file.
+#[test]
+fn new_paths_go_into_a_sorted_block_with_an_added_name() {
+    let ours = edit(BASE, &[PANEL, PICKER]);
+    let added = [("{ a, b }", "{ a, b, extra }"), ("return 1", "return extra")];
+    let theirs = edit(SORTED, &added);
+    assert_clean([BASE, &ours, &theirs], &edit(&theirs, &[PANEL, PICKER]));
+}
+
+/// The imports of the sentry file, without the type that its other side
+/// rewrote.
+#[test]
+fn a_name_added_beside_a_removed_import_merges() {
+    let base = "\
+import { a } from './a';
+import type { M } from './m';
+import { old } from './old';
+
+export function one(m: M) {
+  return old(a, m);
+}
+
+export function two() {
+  return 2;
+}
+";
+    let old = "import { old } from './old';\n";
+    let kind = "import type { Kind } from './types';\n";
+    let uses_kind = ("two() {", "two(kind?: Kind) {");
+    let ours = edit(base, &[(old, &format!("{old}{kind}")), uses_kind]);
+    let near = "import type { M }";
+    let neu = format!("import {{ neu }} from './b';\n{near}");
+    let theirs = edit(base, &[(old, ""), (near, &neu), ("old(a", "neu(a")]);
+    let want = edit(&ours, &[(old, ""), (near, &neu), ("old(a", "neu(a")]);
+    assert_clean([base, &ours, &theirs], &want);
+}
+
+/// The imports of the continue file. Which of the two comes first may depend
+/// on the side order.
+#[test]
+fn different_imports_added_at_one_place_are_both_kept() {
+    let base = "\
+import { a } from './a';
+import { z } from './z';
+
+export function one() {
+  return a;
+}
+
+export function two() {
+  return z;
+}
+";
+    let near = "import { z }";
+    let (m, n) = ("import { m } from './m';\n", "import { n } from './n';\n");
+    let ours = edit(base, &[(near, &format!("{m}{near}")), ("return a", "return a + m")]);
+    let theirs = edit(base, &[(near, &format!("{n}{near}")), ("return z", "return z + n")]);
+    for (at, got) in both_ways([base, &ours, &theirs]) {
+        let MergeOutcome::Clean(text) = got else {
+            panic!("{at}: {got:?}");
+        };
+        // `edit` also checks that each is there exactly once.
+        let rest = edit(&text, &[(m, ""), (n, "")]);
+        let uses = [("return a", "return a + m"), ("return z", "return z + n")];
+        assert_eq!(rest, edit(base, &uses), "{at}");
     }
 }
 
@@ -203,8 +261,9 @@ fn a_removed_statement_with_a_new_path_conflicts() {
     assert_conflict([BASE, &ours, &theirs]);
 }
 
-/// Beside a new path. `merge_imports` still takes ours' order when nothing but
-/// the order changed, or a name was added.
+/// One side also moved the import with the new path. Not covered: when a side
+/// only swaps the two, and no blank line follows them, `merge_imports` answers
+/// first and its clean result can lose the swap.
 #[test]
 fn reordered_side_effect_imports_conflict() {
     let base = "import './one';\nimport './two';\n\nimport { a } from './old';\n\na();\n";
