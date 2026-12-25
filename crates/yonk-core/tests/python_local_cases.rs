@@ -130,6 +130,11 @@ fn every_spelling_of_a_case_is_that_case() {
         ("case {'a': 1}: return 10", "case {'a': 1,}: return 90"),
         ("case 'n' if y: return 10", "case 'n' if y: return 90"),
         ("case 'n' if (y): return 10", "case 'n' if y: return 90"),
+        ("case 1: return 10", "case 0x1: return 90"),
+        ("case 0x1: return 10", "case 1: return 90"),
+        ("case 1_000: return 10", "case 1000: return 90"),
+        ("case -1: return 10", "case -0x1: return 90"),
+        ("case 1.0: return 10", "case 1.00: return 90"),
     ] {
         let ours = fill(FUNCTION, first, "");
         let theirs = fill(FUNCTION, "", last);
@@ -167,6 +172,9 @@ fn different_cases_merge_clean() {
             ("case P(1,): return 10", "case P(2): return 90"),
             ("case P((1,)): return 10", "case P(1,): return 90"),
             ("case {'a': 1,}: return 10", "case {'b': 1}: return 90"),
+            ("case 1: return 10", "case 0x2: return 90"),
+            ("case 10: return 10", "case 0x10: return 90"),
+            ("case 1: return 10", "case 1.0: return 90"),
         ] {
             let ours = fill(shell, first, "");
             let theirs = fill(shell, "", last);
@@ -222,12 +230,38 @@ fn a_case_that_an_input_repeats_is_left_alone() {
         [&commas, &other(&commas), &edit(&commas)],
         &other(&edit(&commas)),
     );
+    let numbers = fill(FUNCTION, "case 1: return 10", "case 0x1: return 90");
+    assert_clean(
+        "base repeats it with another spelling of a number",
+        BOTH,
+        [&numbers, &other(&numbers), &edit(&numbers)],
+        &other(&edit(&numbers)),
+    );
     assert_clean(
         "one side repeats it",
         BOTH,
         [&once, &twice, &edit(&once)],
         &edit(&twice),
     );
+}
+
+/// Each side then has the number twice, but no input has `case 1` twice.
+#[test]
+fn another_spelling_in_base_does_not_explain_a_new_repeat() {
+    let text = |first: &str, last: &str| {
+        fill(FUNCTION, first, last).replace("case 'd'", "case 0x1")
+    };
+    let ours = text("case 1: return 10", "");
+    let theirs = text("", "case 1: return 90");
+    assert_conflict("0x1 in base", BOTH, [&text("", ""), &ours, &theirs], BODIES);
+}
+
+#[test]
+fn two_spellings_of_a_number_with_one_body_conflict() {
+    let base = fill(FUNCTION, "", "");
+    let ours = fill(FUNCTION, "case 1: return 10", "");
+    let theirs = fill(FUNCTION, "", "case 0x1: return 10");
+    assert_conflict("one body", BOTH, [&base, &ours, &theirs], &BODIES[..1]);
 }
 
 #[test]
