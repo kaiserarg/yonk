@@ -19,18 +19,23 @@ fn theirs(path: &str) -> File {
     (path.into(), ["", "", NEW, NEW])
 }
 
-/// The tree without the merge's files; `None` when it can't be listed.
+/// The tree without the merge's files.
 struct Repo {
-    list: Option<Vec<String>>,
+    list: Vec<String>,
+    /// The directories that can't be listed.
+    unlistable: &'static [&'static str],
     listed: RefCell<Vec<String>>,
 }
 
 impl RepoFiles for Repo {
     fn files_in(&self, dir: &str) -> Option<Vec<String>> {
         self.listed.borrow_mut().push(dir.to_string());
-        let list = self.list.as_ref()?;
+        if self.unlistable.contains(&dir) {
+            return None;
+        }
         let parent = |p: &str| p.rsplit_once('/').map_or("", |(d, _)| d).to_string();
-        Some(list.iter().filter(|p| parent(p) == dir).cloned().collect())
+        let files = self.list.iter().filter(|p| parent(p) == dir);
+        Some(files.cloned().collect())
     }
 
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {
@@ -40,7 +45,8 @@ impl RepoFiles for Repo {
 
 fn repo(list: &[&str]) -> Repo {
     Repo {
-        list: Some(list.iter().map(|p| p.to_string()).collect()),
+        list: list.iter().map(|p| p.to_string()).collect(),
+        unlistable: &[],
         listed: RefCell::default(),
     }
 }
@@ -254,8 +260,8 @@ fn uncertain() {
     let clash = [ours(FOO), theirs(BAR)];
     for files in [clash.to_vec(), swapped(&clash)] {
         let unlisted = Repo {
-            list: None,
-            listed: RefCell::default(),
+            unlistable: &["migrations"],
+            ..repo(&BASE)
         };
         assert_eq!(check_merge_in(&versions(&files), &unlisted), []);
         assert_eq!(*unlisted.listed.borrow(), ["migrations"]);
@@ -296,6 +302,28 @@ fn uncertain() {
     ] {
         let [a, b] = [a, b].map(|name| format!("migrations/{name}"));
         silent(&a, &BASE, &[ours(&a), theirs(&b)]);
+    }
+}
+
+#[test]
+fn a_directory_that_cannot_be_listed_silences_only_itself() {
+    let clash = [
+        ours("a/3_x.sql"),
+        theirs("a/3_y.sql"),
+        ours("b/3_x.sql"),
+        theirs("b/3_y.sql"),
+    ];
+    for files in [clash.to_vec(), swapped(&clash)] {
+        let repo = Repo {
+            unlistable: &["a"],
+            ..repo(&["a/1_a.sql", "a/2_b.sql", "b/1_a.sql", "b/2_b.sql"])
+        };
+        let found = check_merge_in(&versions(&files), &repo);
+        assert_eq!(found.len(), 1, "{found:?}");
+        for path in ["`b/3_x.sql`", "`b/3_y.sql`"] {
+            assert!(found[0].message.contains(path), "{found:?}");
+        }
+        assert_eq!(*repo.listed.borrow(), ["a", "b"]);
     }
 }
 
