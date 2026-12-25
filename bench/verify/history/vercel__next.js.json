@@ -1,0 +1,10 @@
+{
+  "name": "vercel/next.js",
+  "head": "f4e2a0146342763467ae273d4413cf6896e30f71",
+  "config_sha256": "7a7b5dad8ecc1a569ee19aa2c8288e9523bb1e0343fd58d7551cc32133253325",
+  "yonk_version": "yonk 0.0.1",
+  "yonk_commit": "abb08b52ad1356d73b00fea686a133b5821456d2",
+  "variance": [],
+  "seconds": 127.7,
+  "error": "yonk was killed by SIGKILL after its memory grew to 11.3 GiB"
+}
