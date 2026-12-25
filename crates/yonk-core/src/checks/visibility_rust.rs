@@ -2,30 +2,35 @@
 //! function, method, associated function or struct field private (`pub fn
 //! load()` to `fn load()`, `pub x: i32` to `x: i32`, `K(pub i32)` to `K(i32)`),
 //! the other adds a use of it from outside its module. Git merges this cleanly,
-//! but the result does not compile (`E0603`, `E0624`, `E0616` or `E0451`).
+//! but the result does not compile (`E0603`, `E0624`, `E0616`, `E0451`, or
+//! `E0423` and `E0532` for a tuple struct's constructor).
 //!
 //! # What counts
 //!
 //! A function of a module, a field of a module's struct (by its name, or by its
-//! number for the first twelve of a tuple struct), or a function of a struct
-//! without type parameters, in an `impl` next to that struct (a method with a
-//! plain `self`, `&self` or `&mut self`, or an associated function without a
-//! `self`), is followed when every version
-//! of the merge declares it once, in the same file, one side made it private to
-//! its module, the other side did not touch who sees it, and the merge kept it
-//! private. A use is *out of reach* when it sits in the same crate, outside
-//! that module, but where base let it see the item. A file is reported when the
-//! other side added such a use to it and the merged text has one. The narrowing
-//! side must have none at all: otherwise it was broken before the merge, or
-//! misread here.
+//! number for the first twelve of a tuple struct), a tuple struct's
+//! constructor, or a function of a struct or enum without type parameters, in
+//! an `impl` next to that type (a method with a plain `self`, `&self` or `&mut
+//! self`, or an associated function without a `self`), is followed when every
+//! version of the merge declares it once, in the same file, one side made it
+//! private to its module, the other side did not touch who sees it, and the
+//! merge kept it private. No `pub` is written on a constructor: it is seen
+//! where the struct and all of its fields are, so one field made private makes
+//! it private too, unless another one was before. A use is *out of reach* when
+//! it sits in the same crate, outside that module, but where base let it see
+//! the item. A file is reported when the other side added such a use to it and
+//! the merged text has one. The narrowing side must have none at all: otherwise
+//! it was broken before the merge, or misread here.
 //!
 //! - A function is used by an import of it, or by a path to it in code. A bare
 //!   `load()` doesn't count: the import that binds it does.
 //! - A field is used by a struct literal or pattern that names it, and by `p.x`
 //!   or `p.0` when `p` is a parameter or `let` with a written type, and nothing
 //!   else in the function binds `p`.
+//! - A constructor is used by a call of it (`K(1)`, `a::K::<u8>(1)`) and by a
+//!   pattern (`K(x)`).
 //! - A method is used by a call `k.load()`, when `k` is such a local and its
-//!   type is the struct or a reference to it.
+//!   type is the struct or enum or a reference to it.
 //! - An associated function is used by a path to it in code (`K::make()`,
 //!   `map(a::K::make)`).
 //!
@@ -36,17 +41,23 @@
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out: an item under `#[cfg]` or declared twice, a tuple struct with a field
-//! under `#[cfg]` (the numbers of the others depend on it), any `#[path]` or
-//! `include!` in the merge, a parent module that two files or an import may
-//! hold, a function whose module may offer something else of that name, and a
-//! struct that may have a `Deref` (`p.x` may then be a field of its target).
+//! under `#[cfg]` (the numbers of the others and the constructor depend on it),
+//! any `#[path]` or `include!` in the merge, a parent module that two files or
+//! an import may hold, a function whose module may offer something else of that
+//! name, and a struct or enum that may have a `Deref` (`p.x` may then be a
+//! field of its target), except for a constructor, which no `Deref` provides.
+//! An import of a struct whose constructor is private binds the type alone, so
+//! a bare `K(1)` may then be something else: it is left out in a file with a
+//! glob import, or with a function, constant, static or local of that name
+//! anywhere, and so are the prelude's `Some`, `Ok` and `Err`. A function with
+//! the name of a variant of its enum is left out too: `K::make` is the variant.
 //! The compiler skips a private method for one a trait provides, so a method or
 //! associated function is left out when a trait in the merge has a function of
-//! its name, when its struct implements or derives a trait that is not a
+//! its name, when its type implements or derives a trait that is not a
 //! well-known one, when an attribute or macro may add to either, and when std's
 //! traits have the name (`clone`, `next`; `default` or `from` without a
 //! `self`). An associated function is also left out when a second `impl` of a
-//! struct of that name has one of its name. A trait in a file outside the merge
+//! type of that name has one of its name. A trait in a file outside the merge
 //! can only step in where it is in scope, so such a use is also left out in a
 //! file with a glob import, or with an import not known to be something else
 //! than a trait: an item or module of the merge's files, or a well-known part
@@ -56,20 +67,21 @@
 //! file itself.
 //!
 //! Known misses: a visibility narrowed to `pub(super)`, `pub(self)` or the
-//! like; a tuple struct's constructor (`K(1)`, or `K(x)` as a pattern), its
-//! fields past the twelfth, and a pattern that numbers them (`K { 0: x }`);
-//! unions; functions of an enum, of a generic struct, in an `impl` outside the
-//! struct's module or with a typed `self` (`self: Rc<Self>`); a method named by
-//! its path (`K::load(&k)`), and an associated function named by `Self::make()`
-//! or `<K>::make()`; a use
-//! in a macro's arguments, through a glob import or from another crate (a file
-//! in `tests/`); and a field or method of anything but a plainly typed local
-//! (`a.b.x`, `Box<P>`, an inferred `let`).
+//! like; a tuple struct's fields past the twelfth, also when only one of those
+//! made the constructor private, and a pattern that numbers its fields
+//! (`K { 0: x }`); a constructor as a bare value (`map(K)`) or as `Self(1)`; unions;
+//! functions of a generic struct or enum, in an `impl` outside the type's
+//! module or with a typed `self` (`self: Rc<Self>`); a method named by its path
+//! (`K::load(&k)`), and an associated function named by `Self::make()` or
+//! `<K>::make()`; a use in a macro's arguments, through a glob import or from
+//! another crate (a file in `tests/`); and a field or method of anything but a
+//! plainly typed local (`a.b.x`, `Box<P>`, an inferred `let`).
 //!
-//! Known false alarms, all from a file that is not part of the merge: a `Deref`
-//! for the struct there, and an `impl` for it there of a trait that a macro
-//! brings into scope, or of `Iterator` when the private method has the name of
-//! one that trait has by default (`count`).
+//! Known false alarms: a bare `K(1)` when a macro called inside that function
+//! defines a function `K`. The others all come from a file that is not part of
+//! the merge: a `Deref` for the type there, and an `impl` for it there of a
+//! trait that a macro brings into scope, or of `Iterator` when the private
+//! method has the name of one that trait has by default (`count`).
 //!
 //! # Cost
 //!
@@ -150,7 +162,7 @@ fn findings(
                 out.push(Finding {
                     path: f.path.map(str::to_string),
                     kind: FindingKind::BrokenReference,
-                    symbol: t.name.to_string(),
+                    symbol: t.symbol().to_string(),
                     side: Some(t.side),
                     message: t.message(files, &places),
                 });
@@ -171,11 +183,16 @@ fn moves_modules(src: &str) -> bool {
 // ---------------------------------------------------------------- Text scan
 
 /// A function or method (`true`) or field (`false`) by its name, without `r#`.
-/// A tuple struct's field has one of [`INDICES`] as its name.
+/// A tuple struct's field has one of [`INDICES`] as its name, its constructor
+/// has [`CONSTRUCTOR`].
 type Declared<'a> = (bool, &'a str);
 
 /// The names of the tuple fields this check follows.
 const INDICES: [&str; 12] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"];
+
+/// The name of a tuple struct's constructor in a [`Declared`]. No field has it,
+/// and every text that uses a constructor holds it.
+const CONSTRUCTOR: &str = "(";
 
 /// What one side may have made private in a file, by its text alone: one of its
 /// `pub`s is gone there and in the merged text, but the item is not.
@@ -487,25 +504,28 @@ fn place(path: &str) -> Place<'_> {
     }
 }
 
-/// What a struct's member is, by how it is used.
+/// What a member of a struct or enum is, by how it is used.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     /// `k.x`, `k.0`, `K { x }`.
     Field,
+    /// `K(1)`, also as a pattern.
+    Constructor,
     /// `k.load()`.
     Method,
     /// `K::make`: it has no `self`.
     Associated,
 }
 
-/// A function, method or field that one side made private to its module.
+/// A function, method, field or constructor that one side made private to its
+/// module.
 struct Target<'a> {
-    /// A function or method, not a field.
+    /// A function or method, not a field or constructor.
     is_fn: bool,
     /// Has a `self`.
     takes_self: bool,
     name: &'a str,
-    /// The struct of a field or method; `None` for a function.
+    /// The struct or enum of a member; `None` for a function.
     owner: Option<&'a str>,
     /// The file that declares it, and the inline modules around it there.
     file: usize,
@@ -522,10 +542,23 @@ impl<'a> Target<'a> {
         (self.is_fn, self.name)
     }
 
-    /// How a use names it, if it is a struct's.
+    fn is_constructor(&self) -> bool {
+        !self.is_fn && self.name == CONSTRUCTOR
+    }
+
+    /// The name a reader knows it by.
+    fn symbol(&self) -> &'a str {
+        match self.owner {
+            Some(owner) if self.is_constructor() => owner,
+            _ => self.name,
+        }
+    }
+
+    /// How a use names it, if it is a member.
     fn member(&self) -> Option<(Kind, &'a str)> {
         self.owner?;
         let kind = match (self.is_fn, self.takes_self) {
+            (false, _) if self.is_constructor() => Kind::Constructor,
             (false, _) => Kind::Field,
             (true, true) => Kind::Method,
             (true, false) => Kind::Associated,
@@ -533,7 +566,7 @@ impl<'a> Target<'a> {
         Some((kind, self.name))
     }
 
-    /// The struct of a method or associated function.
+    /// The struct or enum of a method or associated function.
     fn method_owner(&self) -> Option<&'a str> {
         self.owner.filter(|_| self.is_fn)
     }
@@ -556,6 +589,9 @@ impl<'a> Target<'a> {
                     format!("{kind} `{name}` of `{owner}`"),
                     format!("{owner}::{name}"),
                 )
+            }
+            Some(owner) if self.is_constructor() => {
+                (format!("constructor of `{owner}`"), format!("{owner}(..)"))
             }
             Some(owner) => (
                 format!("field `{name}` of `{owner}`"),
@@ -591,13 +627,16 @@ impl<'a> Target<'a> {
         }
         let derefs = |s: &str| s.contains("Deref") && s.contains(owner);
         may_define(opaque, "struct", owner)
-            || opaque.iter().any(|s| derefs(s))
-            || files.iter().any(|f| derefs(f.src[MERGED]))
+            || may_define(opaque, "enum", owner)
+            // No `Deref` provides a constructor.
+            || (!self.is_constructor()
+                && (opaque.iter().any(|s| derefs(s))
+                    || files.iter().any(|f| derefs(f.src[MERGED]))))
     }
 }
 
-/// An item of a file: the inline modules around it, its struct if it is a
-/// field or method, and whether it is a function or method, with its name.
+/// An item of a file: the inline modules around it, its struct or enum if it is
+/// a member, and whether it is a function or method, with its name.
 type Key<'a> = (Vec<&'a str>, Option<&'a str>, Declared<'a>);
 
 /// The `candidates` of each file that only one side made private; `None` when
@@ -620,9 +659,7 @@ fn made_private<'a>(
             let src = f.src[v];
             walk(&*f.trees[v].get()?, |node| {
                 if node.kind() == "ordered_field_declaration_list" {
-                    for (key, vis) in tuple_items(node, src, wanted) {
-                        let parent = [place.module.as_slice(), &key.0].concat();
-                        let reach = vis.and_then(|vis| reach(vis, src, parent));
+                    for (key, reach) in tuple_items(node, src, &place.module, wanted) {
                         let entry = found.entry(key).or_default();
                         entry[v].push(reach.map(|r| (r, false)));
                     }
@@ -716,13 +753,18 @@ fn item<'a>(node: Node, src: &'a str, wanted: &HashSet<Declared>) -> Option<Key<
     }
 }
 
-/// The `wanted` fields of the tuple struct with the field list `list`, each with
-/// its visibility, if it has one; `None` when an attribute makes it unclear.
-fn tuple_items<'t, 'a>(
-    list: Node<'t>,
+/// The `wanted` fields of the tuple struct with the field list `list`, in a file
+/// that is `module`, and with any of them its constructor. Each with its
+/// [`reach`]; `None` when that is unclear, also by an attribute.
+fn tuple_items<'a>(
+    list: Node,
     src: &'a str,
+    module: &[&'a str],
     wanted: &HashSet<Declared>,
-) -> Vec<(Key<'a>, Option<Option<Node<'t>>>)> {
+) -> Vec<(Key<'a>, Option<Vec<&'a str>>)> {
+    if !INDICES.iter().any(|i| wanted.contains(&(false, *i))) {
+        return Vec::new();
+    }
     // Not an enum's variant.
     let owner = list.parent().filter(|p| p.kind() == "struct_item");
     let Some((owner, struct_name)) = owner.and_then(|o| Some((o, name(o, "name", src)?))) else {
@@ -731,12 +773,17 @@ fn tuple_items<'t, 'a>(
     let Some((scope, false)) = scope(owner, src) else {
         return Vec::new();
     };
+    let parent = [module, &scope].concat();
+    let key = |name| (scope.clone(), Some(struct_name), (false, name));
     let parts = children(list);
     // One field less, or misread, shifts the numbers of those after it.
     let shifts = list.has_error()
         || parts.iter().any(|n| {
             n.kind() == "attribute_item" && text(*n, src).map_or(true, |text| text.contains("cfg"))
         });
+    // The constructor is seen where the struct and every field are: the longest
+    // of their reaches, which all are modules around the struct or its own.
+    let mut narrowest = reach(visibility(owner), src, parent.clone());
     let mut out = Vec::new();
     let mut indices = INDICES.iter();
     let mut vis = None;
@@ -746,16 +793,21 @@ fn tuple_items<'t, 'a>(
             "visibility_modifier" => vis = Some(part),
             _ => {
                 let vis = vis.take();
-                let Some(index) = indices.next() else { break };
-                let declared = (false, *index);
-                if wanted.contains(&declared) {
-                    // Attributes come before the visibility.
-                    let clear = !shifts && !unclear_attributes(vis.unwrap_or(part), src);
-                    let key = (scope.clone(), Some(struct_name), declared);
-                    out.push((key, clear.then_some(vis)));
+                // Attributes come before the visibility.
+                let clear = !shifts && !unclear_attributes(vis.unwrap_or(part), src);
+                let seen = clear.then(|| reach(vis, src, parent.clone())).flatten();
+                narrowest = narrowest
+                    .zip(seen.clone())
+                    .map(|(a, b)| if b.len() > a.len() { b } else { a });
+                // Fields past the last index still count for the constructor.
+                if let Some(index) = indices.next().filter(|i| wanted.contains(&(false, **i))) {
+                    out.push((key(*index), seen));
                 }
             }
         }
+    }
+    if !out.is_empty() {
+        out.push((key(CONSTRUCTOR), narrowest));
     }
     out
 }
@@ -768,8 +820,8 @@ fn block_of(node: Node) -> Option<Node> {
 }
 
 /// Whether the function `node` of an inherent `impl` has a plain `self`. `None`
-/// for a typed one, and unless it is surely a function of a plain struct of the
-/// same module that no attribute can change.
+/// for a typed one, and unless it is surely a function of a plain struct or enum
+/// of the same module that no attribute can change.
 fn takes_self(node: Node, src: &str) -> Option<bool> {
     let mut takes_self = false;
     for parameter in children(node.child_by_field_name("parameters")?) {
@@ -791,7 +843,17 @@ fn takes_self(node: Node, src: &str) -> Option<bool> {
         return None;
     };
     let generic = |n: Node| n.child_by_field_name("type_parameters").is_some();
-    let clear = ty.kind() == "struct_item"
+    // `K::make` is then the variant.
+    let is_variant = || {
+        let variants = ty.child_by_field_name("body").map(children);
+        let own = name(node, "name", src);
+        variants
+            .into_iter()
+            .flatten()
+            .any(|n| n.kind() == "enum_variant" && name(n, "name", src) == own)
+    };
+    let clear = matches!(ty.kind(), "struct_item" | "enum_item")
+        && !is_variant()
         && !generic(ty)
         && !generic(block)
         && [node, block, ty].iter().all(|n| only_harmless(*n, src));
@@ -958,7 +1020,8 @@ fn has_attribute(item: Node, src: &str, is: impl Fn(&str) -> bool) -> bool {
 
 // ---------------------------------------------------------------- Uses
 
-/// A path to a function, or to the struct of a used member, as it is written.
+/// A path to a function, or to the struct or enum of a used member, as it is
+/// written.
 struct Written<'a> {
     path: Vec<&'a str>,
     /// The used member; `None` for a path to a function.
@@ -1014,6 +1077,9 @@ struct Facts<'a> {
     trait_impls: Vec<Option<&'a str>>,
     /// The text of each `macro_rules!`.
     macro_rules: Vec<&'a str>,
+    /// What a bare `K(1)` may be instead of a constructor: functions, constants
+    /// and statics, wherever they are, and locals. Only read for a wanted one.
+    values: HashSet<&'a str>,
 }
 
 impl<'a> Facts<'a> {
@@ -1027,6 +1093,7 @@ impl<'a> Facts<'a> {
         };
         // The end of the last `use` or visibility: their paths are no code.
         let mut skip = 0;
+        let constructors = wanted.contains(&(false, CONSTRUCTOR));
         walk(&tree, |node| match node.kind() {
             "use_declaration" => {
                 skip = node.end_byte();
@@ -1066,8 +1133,28 @@ impl<'a> Facts<'a> {
             "function_item" | "function_signature_item" => {
                 facts.add_trait_fn(node, src, wanted);
                 facts.add_plain(node, src);
+                if constructors {
+                    facts.add_value(node, src);
+                }
             }
-            "const_item" | "static_item" => facts.add_plain(node, src),
+            "const_item" | "static_item" => {
+                facts.add_plain(node, src);
+                if constructors {
+                    facts.add_value(node, src);
+                }
+            }
+            "call_expression" | "tuple_struct_pattern" if constructors => {
+                facts.add_constructor(node, src);
+            }
+            "identifier" if constructors => {
+                let binds = node.parent().is_some_and(|p| {
+                    p.kind() == "closure_parameters"
+                        || p.child_by_field_name("pattern") == Some(node)
+                });
+                if binds {
+                    facts.values.extend(plain_text(node, src));
+                }
+            }
             _ => facts.add_item(node, src),
         });
         Some(facts)
@@ -1098,6 +1185,28 @@ impl<'a> Facts<'a> {
     fn add_member(&mut self, ty: Option<Node>, member: (Kind, &'a str), node: Node, src: &'a str) {
         if let Some(path) = ty.and_then(|t| type_path(t, src)) {
             self.add_written(path, Some(member), node, src);
+        }
+    }
+
+    /// The call or pattern `node` may be of a tuple struct's constructor.
+    fn add_constructor(&mut self, node: Node, src: &'a str) {
+        let named = match node.kind() {
+            "call_expression" => node.child_by_field_name("function").and_then(|f| {
+                if f.kind() == "generic_function" {
+                    f.child_by_field_name("function") // `K::<u8>(1)`
+                } else {
+                    Some(f)
+                }
+            }),
+            _ => node.child_by_field_name("type"),
+        };
+        self.add_member(named, (Kind::Constructor, CONSTRUCTOR), node, src);
+    }
+
+    fn add_value(&mut self, node: Node, src: &'a str) {
+        // One of an `impl` or `trait` is only found by a longer path.
+        if !block_of(node).is_some_and(|b| matches!(b.kind(), "impl_item" | "trait_item")) {
+            self.values.extend(name(node, "name", src));
         }
     }
 
@@ -1297,6 +1406,15 @@ impl<'a> Facts<'a> {
     /// `None` when that is unclear.
     fn resolve(&self, w: &Written<'a>, place: &Place<'a>) -> Option<Vec<&'a str>> {
         let (first, rest) = w.path.split_first()?;
+        // An import of a struct with a private constructor binds the type alone.
+        if rest.is_empty()
+            && w.member == Some((Kind::Constructor, CONSTRUCTOR))
+            && (self.any_glob
+                || self.values.contains(first)
+                || matches!(*first, "Some" | "Ok" | "Err"))
+        {
+            return None;
+        }
         let keyword = matches!(*first, "crate" | "self" | "super");
         if !keyword && w.nested && (self.local_glob || self.locals.contains(first)) {
             return None; // It may be a local item.
@@ -1392,11 +1510,16 @@ fn named_fields<'a>(node: Node, src: &'a str) -> Vec<&'a str> {
             "field_pattern" => name(n, "name", src),
             "shorthand_field_initializer" => {
                 let own = children(n).into_iter().find(|c| c.kind() == "identifier")?;
-                text(own, src).map(|t| t.strip_prefix("r#").unwrap_or(t))
+                plain_text(own, src)
             }
             _ => None,
         })
         .collect()
+}
+
+/// The text of the identifier `node`, without `r#`.
+fn plain_text<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+    text(node, src).map(|t| t.strip_prefix("r#").unwrap_or(t))
 }
 
 /// The path of the type `node`, behind references and without type arguments.
@@ -1496,7 +1619,7 @@ fn only_binder<'t>(func: Node<'t>, local: &str, src: &str) -> Option<Node<'t>> {
 struct Use<'a> {
     /// The module it is written in.
     at: Vec<&'a str>,
-    /// The full path of the function, or of the member's struct.
+    /// The full path of the function, or of the member's struct or enum.
     path: Vec<&'a str>,
     /// See [`Written::member`].
     member: Option<(Kind, &'a str)>,
@@ -1695,7 +1818,7 @@ impl<'m, 't, 'a> Version<'m, 't, 'a> {
 }
 
 impl<'a> Facts<'a> {
-    /// Whether the type name `ty` may be the struct `owner`, or an import of it.
+    /// Whether the type name `ty` may be the type `owner`, or an import of it.
     fn may_name(&self, ty: &str, owner: &str) -> bool {
         ty == owner
             || self

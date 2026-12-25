@@ -58,6 +58,9 @@ CACHE = os.path.join("~", ".cache", "yonk-conflicts")
 RIGHT, TOKENS, CONFLICT, CHECK, WRONG, FAILED, GONE = STATES = (
     "right", "right (same tokens)", "conflict", "needs a check", "wrong", "failed", "cannot rebuild")
 ORDERS = ("ours<-theirs", "theirs<-ours")
+# A result's token_hash(). Secret scanners take a hash named `tokens`, its name
+# until bead yonk-cw5k9.29, for a leaked secret; older results still have it.
+SAME_CODE, OLD_SAME_CODE = "same_code_sha256", "tokens"
 MERGE_KEYS = ("repo", "url", "merge", "parents", "base", "pr", "prs")
 
 
@@ -190,6 +193,11 @@ def token_hash(path, data):
 
 # ----------------------------------------------------------------- judge
 
+def same_code(result):
+    """The token hash of a result in cases.json, under its new or old name."""
+    return result[SAME_CODE if SAME_CODE in result else OLD_SAME_CODE]
+
+
 def judge(case, data):
     """What the hand checks say about a clean result (None: no file)."""
     if data is None:
@@ -199,7 +207,7 @@ def judge(case, data):
     if said:
         return {("right",): RIGHT, ("false_clean",): WRONG}.get(tuple(said), CHECK)
     toks = token_hash(case["path"], data)
-    said = {r["verdict"] for r in case["results"] if toks and r["tokens"] == toks}
+    said = {r["verdict"] for r in case["results"] if toks and same_code(r) == toks}
     return {("right",): TOKENS, ("false_clean",): WRONG}.get(tuple(said), CHECK)
 
 
@@ -490,7 +498,7 @@ def show(cache, merge, row, write):
             part("to record a verdict, add to this file's results in cases.json", json.dumps({
                 "tool": "yonk", "verdict": "right | false_clean | unsure",
                 "sha256": hashlib.sha256(data[order]).hexdigest(),
-                "tokens": token_hash(c["path"], data[order])}).encode())
+                SAME_CODE: token_hash(c["path"], data[order])}).encode())
 
 
 def status(rows, version):
@@ -528,7 +536,7 @@ def list_cases(run, kept=()):
     cases = []
     for merge, path in sorted(why, key=lambda k: (corpus[k[0]]["repo"], k)):
         reason, detail = why[merge, path]
-        results = [{"tool": c["tool"], "verdict": c["verdict"], "sha256": c["result_sha256"], "tokens": None}
+        results = [{"tool": c["tool"], "verdict": c["verdict"], "sha256": c["result_sha256"], SAME_CODE: None}
                    for c in checks if (c["merge"], c["path"]) == (merge, path)]
         cases.append({"repo": corpus[merge]["repo"], "merge": merge, "path": path, "reason": reason,
                       "detail": detail, "results": results + own.get((merge, path), [])})
@@ -569,7 +577,7 @@ def add_tokens(doc, cache, a, errors, log):
                     lines.append(f"not confirmed: {tool} {m['merge'][:12]} {p}: "
                                  + ("a conflict" if left else "another result"))
                 else:
-                    r["tokens"] = token_hash(p, data)
+                    r[SAME_CODE] = token_hash(p, data)
         return lines
 
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:

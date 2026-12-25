@@ -278,7 +278,7 @@ fn a_class_with_other_members_is_silent() {
     let merged = "\nexport interface K {\n  more: string;\n}\n";
     assert_silent(&class("export class K", METHOD, GETTER, CALLS, merged));
     // A subclass may declare the member itself.
-    let sub = |added: &str| format!("\nexport class S extends K {{\n  a = 1;\n{added}}}\n");
+    let sub = |added: &str| format!("\nexport class S extends K {{\n  size = () => 1;\n{added}}}\n");
     let text = |member: &str, added: &str| {
         format!("export class K {{\n{member}{PAD}}}\n{}", sub(added))
     };

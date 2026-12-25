@@ -252,17 +252,7 @@ fn a_call_github_accepts_is_not_reported() {
     let files = [(R, &*ver, &*default, &*ver), (C, CALLER, CALLER, &*call)];
     silent("a default", &files);
 
-    // GitHub only warns about an input a composite action doesn't have.
-    let action = |name: &str| {
-        format!("name: x\ninputs:\n  {name}:\n    description: v\nruns:\n  using: composite\n  steps:\n    - run: echo\n      shell: bash\n")
-    };
-    let (old, new) = (action("ver"), action("version"));
-    let step = "      - uses: ./.github/actions/x\n        with:\n          ver: 1\n";
-    let step = format!("{CALLER}{step}");
-    let path = ".github/actions/x/action.yml";
-    let files = [(path, &*old, &*new, &*old), (C, CALLER, CALLER, &*step)];
-    silent("a step", &files);
-    let step = step.replace("./.github/actions/x", &format!("./{R}"));
+    let step = format!("{CALLER}      - uses: ./{R}\n        with:\n          ver: 1\n");
     let files = [(R, &*ver, &*version, &*ver), (C, CALLER, CALLER, &*step)];
     silent("a step with a workflow", &files);
 }

@@ -345,7 +345,9 @@ fn types_of_another_package_are_quiet() {
         path: "a/a.go".to_string(),
         ..t
     };
-    quiet("pkg.Ts", &[t, adds("n/b.go", import)]);
+    let in_m_ts = " (in a literal of `m.Ts`)";
+    let files = [t, adds("n/b.go", import)];
+    found("pkg.Ts", &files, "n/b.go", ADDED_C, ONE, in_m_ts);
 }
 
 // ----------------------------------------- Silent: not made by the merge

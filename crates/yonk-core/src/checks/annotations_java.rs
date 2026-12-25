@@ -11,7 +11,8 @@
 //! is followed when one side and the merge require it, and base and the other
 //! side don't: they lack it, or give it a default. It is missed by an `@A`,
 //! `@A("x")` or `@A(name = "x")` without it, wherever an annotation can stand,
-//! also inside another one.
+//! also inside another one. The full name of a top-level annotation type
+//! (`@p.A`) is read like `@A`.
 //!
 //! A file is reported, once for each element, when the other side added such a
 //! use to it and the merged text has one. The use must fit the annotation as
@@ -31,7 +32,15 @@
 //! it may inherit a member type of that name. A use on such a type itself is
 //! not inside it, so it is reported.
 //!
-//! Known misses: qualified names (`@p.A`, `@Outer.A`) and `@ A`; annotations
+//! The `p` of `@p.A` may also be a type, which wins over the package. So a use
+//! by full name is left out if a part of the package's name is also a type of
+//! the merge, a type parameter or an import, and in a file with a `.*` import
+//! from outside `java.`.
+//!
+//! A type `p` in a file that is not part of the merge is not seen, so a use
+//! that means a member of it is taken for one of the package's annotation.
+//!
+//! Known misses: `@Outer.A`, `@p.Outer.A`, `@p . A` and `@ A`; annotations
 //! imported from another package with `.*`; an annotation that moved to another
 //! file; an element that moved between two annotations of one file; an element
 //! with a comment inside its `max( )` or before the `;`; an element written
@@ -44,9 +53,10 @@
 //!
 //! A text scan for elements without a default in each Java file a side changed
 //! that has an `@interface`. Only when there are more of one name than in base,
-//! and a file the other side changed has an `@A` for an annotation declared
-//! there: one walk of every merged Java file, and then, only if one has a use
-//! without a required element, of the other versions that differ from it.
+//! and a file the other side changed has an `@A` or `@p.A` for an annotation
+//! declared there: one walk of every merged Java file, and then, only if one
+//! has a use without a required element, of the other versions that differ from
+//! it.
 
 use super::paths_rust::{children, text};
 use super::{
@@ -129,10 +139,11 @@ fn candidates<'a>(files: &[&FileAnalysis<'a>]) -> BTreeSet<&'a str> {
     let mut out = BTreeSet::new();
     for (side, other) in [(OURS, THEIRS), (THEIRS, OURS)] {
         let used = |name: &str| {
-            let name = format!("@{name}");
-            files
-                .iter()
-                .any(|f| f.src[other] != f.src[BASE] && mentions(f.src[other], &name))
+            let short = format!("@{name}");
+            files.iter().any(|f| {
+                let src = f.src[other];
+                src != f.src[BASE] && (mentions(src, &short) || qualified_use(src, name))
+            })
         };
         for f in files.iter().filter(|f| f.src[side] != f.src[BASE]) {
             let (old, new) = (f.src[BASE], f.src[side]);
@@ -151,6 +162,14 @@ fn candidates<'a>(files: &[&FileAnalysis<'a>]) -> BTreeSet<&'a str> {
 
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+/// Whether `src` has an `@p.A`, for the name `A` and any `p`.
+fn qualified_use(src: &str, name: &str) -> bool {
+    src.split('@').skip(1).any(|rest| {
+        let path = rest.split(|c| !is_word(c) && c != '.').next().unwrap_or("");
+        path.strip_suffix(name).is_some_and(|p| p.ends_with('.'))
+    })
 }
 
 /// How often `src` has a `name();`, by name: an element without a default, or
@@ -203,6 +222,8 @@ fn looks_like_java(text: &str) -> bool {
 struct Target<'v> {
     /// The annotation.
     name: &'v str,
+    /// Its package in the merge; `None` if it has none or is nested.
+    package: Option<&'v str>,
     element: &'v str,
     /// Whether base has the element, with a default.
     dropped: bool,
@@ -215,9 +236,13 @@ struct Target<'v> {
 /// and the merge. None if they don't all declare it once, in the same place and
 /// readably.
 fn targets<'v>(name: &'v str, versions: [&'v Version; 4]) -> Vec<Target<'v>> {
+    let [.., merged] = versions;
     let [Some(b), Some(o), Some(t), Some(m)] = versions.map(|v| v.only(name)) else {
         return Vec::new();
     };
+    let ((file, _), ty) = m;
+    let file = merged.files.get(file).filter(|_| ty.top_level);
+    let package = file.and_then(|f| f.package);
     let place = |((file, _), ty): (At, &'v Type)| (file, ty.path.as_str());
     if [b, o, t].iter().any(|ty| place(*ty) != place(m)) {
         return Vec::new();
@@ -233,6 +258,7 @@ fn targets<'v>(name: &'v str, versions: [&'v Version; 4]) -> Vec<Target<'v>> {
             if requires(m, e.name) && !requires(b, e.name) && !requires(others, e.name) {
                 out.push(Target {
                     name,
+                    package,
                     element: e.name,
                     dropped: b.iter().any(|old| old.name == e.name),
                     side,
@@ -245,6 +271,16 @@ fn targets<'v>(name: &'v str, versions: [&'v Version; 4]) -> Vec<Target<'v>> {
 }
 
 impl Target<'_> {
+    /// Whether `u` may be a use of the annotation: not if it names another
+    /// package.
+    fn may_mean(&self, u: &Use) -> bool {
+        let same = |package: &str| {
+            // `p . A` is not read further, so it may be any package.
+            self.package == Some(package) || package.contains(|c| !is_word(c) && c != '.')
+        };
+        u.name == self.name && u.package.map_or(true, same)
+    }
+
     /// Whether `u` lacks the element, but was right on the other side.
     fn breaks(&self, u: &Use) -> bool {
         let Some(keys) = &u.keys else {
@@ -310,9 +346,11 @@ struct Type<'a> {
     supers: Vec<Option<&'a str>>,
 }
 
-/// `@A`, `@A(..)`
+/// `@A`, `@A(..)`, `@p.A`
 struct Use<'a> {
     name: &'a str,
+    /// What is before the last dot, as written: a package or a type.
+    package: Option<&'a str>,
     /// The elements it sets; `None` if they can't be read.
     keys: Option<Vec<&'a str>>,
     at: usize,
@@ -334,6 +372,9 @@ struct JavaFile<'a> {
     package: Option<&'a str>,
     /// Single imports, static ones too: the simple name, the full path.
     imports: Vec<(&'a str, &'a str)>,
+    /// Whether it has a `.*` import, static ones too, from outside `java.`: it
+    /// may bring in any name.
+    star: bool,
     type_params: HashSet<&'a str>,
     types: Vec<Type<'a>>,
     uses: Vec<Use<'a>>,
@@ -384,7 +425,9 @@ impl<'a> JavaFile<'a> {
             "package_declaration" => self.package = Some(text(path(node)?, src)?),
             "import_declaration" => {
                 let path = path(node)?;
-                if !children(node).iter().any(|c| c.kind() == "asterisk") {
+                if children(node).iter().any(|c| c.kind() == "asterisk") {
+                    self.star |= !text(path, src)?.starts_with("java.");
+                } else {
                     let name = path.child_by_field_name("name").unwrap_or(path);
                     self.imports.push((text(name, src)?, text(path, src)?));
                 }
@@ -397,15 +440,21 @@ impl<'a> JavaFile<'a> {
             }
             "marker_annotation" | "annotation" => {
                 let name = node.child_by_field_name("name")?;
-                // Not `@p.A`.
-                if name.kind() == "identifier" {
-                    self.uses.push(Use {
-                        name: text(name, src)?,
-                        keys: keys(node, src),
-                        at: node.start_byte(),
-                        within,
-                    });
-                }
+                let (name, package) = match name.kind() {
+                    "identifier" => (name, None),
+                    "scoped_identifier" => (
+                        name.child_by_field_name("name")?,
+                        Some(text(name.child_by_field_name("scope")?, src)?),
+                    ),
+                    _ => return Some(()),
+                };
+                self.uses.push(Use {
+                    name: text(name, src)?,
+                    package,
+                    keys: keys(node, src),
+                    at: node.start_byte(),
+                    within,
+                });
             }
             _ => {}
         }
@@ -683,6 +732,29 @@ impl<'a, 'o> Version<'a, 'o> {
         found.then_some((to, t))
     }
 
+    /// The top-level type of the merge that `package.name` means in `file`, if
+    /// that is certain once no type around the use inherits another one.
+    fn lookup_full(&self, file: usize, package: &str, name: &str) -> Option<At> {
+        let ((to, t), ty) = self.only(name)?;
+        let (here, there) = (self.files.get(file)?, self.files.get(to)?);
+        if !ty.top_level || there.package != Some(package) || here.star || self.may_hide(name) {
+            return None;
+        }
+        // A type in scope wins over a package of the same name.
+        let may_be_type = |part: &str| {
+            self.by_name.contains_key(part)
+                || here.type_params.contains(part)
+                || here.imports.iter().any(|i| i.0 == part)
+                || self.may_hide(part)
+        };
+        if package.split('.').any(may_be_type) {
+            return None;
+        }
+        let visible = to == file
+            || (sees(here.root?, there.root?) && (ty.is_public || here.package == there.package));
+        visible.then_some((to, t))
+    }
+
     /// Whether the merge shows every supertype of the type `t` and of those
     /// around it, and in turn of each of these.
     ///
@@ -710,10 +782,10 @@ impl<'a, 'o> Version<'a, 'o> {
         Some((at, self.get(at)?))
     }
 
-    /// The uses in `file` of any annotation with the name that lack the element.
+    /// The uses in `file` that may mean the annotation and lack the element.
     fn lacking<'s>(&'s self, file: usize, t: &'s Target) -> impl Iterator<Item = &'s Use<'a>> {
         let uses = self.files.get(file).into_iter().flat_map(|f| &f.uses);
-        uses.filter(|u| u.name == t.name && u.lacks(t.element))
+        uses.filter(|u| t.may_mean(u) && u.lacks(t.element))
     }
 
     /// Those that surely mean the only annotation of the merge with that name,
@@ -724,7 +796,10 @@ impl<'a, 'o> Version<'a, 'o> {
     }
 
     fn is_sure(&self, file: usize, u: &Use) -> Option<()> {
-        self.lookup(file, u.name, u.at)?;
+        match u.package {
+            Some(package) => self.lookup_full(file, package, u.name)?,
+            None => self.lookup(file, u.name, u.at)?,
+        };
         let mut around = u.within;
         if let Some(t) = around {
             let ty = self.get((file, t))?;
@@ -762,6 +837,27 @@ impl<'a, 'o> Version<'a, 'o> {
 mod tests {
     use super::super::{analyze_file, reparsed, FileVersions};
     use super::*;
+
+    #[test]
+    fn a_use_by_full_name_is_seen_in_the_text() {
+        for (text, want) in [
+            ("@p.A", true),
+            ("@a.b.A(", true),
+            ("@é.A", true),
+            ("@B @p.A class é", true),
+            ("@p.Ab", false),
+            ("@p.bA", false),
+            ("@p.éA", false),
+            ("@p.A.B", false),
+            ("@A", false),
+            ("p.A", false),
+            ("@p A", false),
+            ("@", false),
+            ("", false),
+        ] {
+            assert_eq!(qualified_use(text, "A"), want, "{text:?}");
+        }
+    }
 
     #[test]
     fn elements_without_a_default_are_seen_in_the_text() {
@@ -837,6 +933,8 @@ mod tests {
             "package p;\n\n@interface A {\n    String name();\n    int N = 1;\n}\n";
         const USE: &str = "package p;\n\n@A(name = \"x\")\nclass U {\n}\n";
         const OTHER: &str = "package p;\n\n@Ab\nclass U {\n    A a;\n}\n";
+        const FULL: &str = "package r;\n\n@p.A(name = \"x\")\nclass U {\n}\n";
+        const FULL_OTHER: &str = "package r;\n\n@p.Ab\nclass U {\n    p.A a;\n}\n";
         let used = ["", "", USE, USE];
         let a = [ONE, TWO, ONE, TWO];
         assert_eq!(cost(&[a, used]), (1, true));
@@ -846,6 +944,14 @@ mod tests {
             ("a constant", [[ONE, EDITED, ONE, EDITED], used]),
             ("a new annotation", [["", TWO, "", TWO], used]),
             ("no use of the name", [a, ["", "", OTHER, OTHER]]),
+            (
+                "a default, and a full name",
+                [[ONE, DEFAULTED, ONE, DEFAULTED], ["", "", FULL, FULL]],
+            ),
+            (
+                "no use of the full name",
+                [a, ["", "", FULL_OTHER, FULL_OTHER]],
+            ),
             ("a use on the same side", [a, ["", USE, "", USE]]),
         ] {
             assert_eq!(cost(&files), (0, false), "{name}");

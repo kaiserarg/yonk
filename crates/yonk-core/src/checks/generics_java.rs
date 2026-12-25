@@ -1,15 +1,18 @@
 //! Part of check 1, [`FindingKind::BrokenReference`]: one side adds a type
-//! parameter to a generic Java class, interface or record, and the other adds a
-//! use with the old number of type arguments. Git merges this cleanly, but the
-//! result does not compile (`wrong number of type arguments; required 2`).
+//! parameter to a generic Java class, interface or record, or removes one, and
+//! the other adds a use with the old number of type arguments. Git merges this
+//! cleanly, but the result does not compile (`wrong number of type arguments;
+//! required 2`, or `type K does not take parameters` when none is left).
 //!
 //! # What counts
 //!
 //! A type is followed when every version of the merge declares its name once,
 //! in the same file and class, base has at least one type parameter, exactly
-//! one side has more, and the merge kept that side's number. It is broken by a
-//! `K<..>` with base's number of arguments, wherever a type can stand:
-//! `K<String> k`, `new K<String>()`, `extends K<String>`, `List<K<String>>`.
+//! one side has another number of them, and the merge kept that side's number.
+//! That number may be 0, also because the type became an enum. The type is
+//! broken by a `K<..>` with base's number of arguments, wherever a type can
+//! stand: `K<String> k`, `new K<String>()`, `extends K<String>`,
+//! `List<K<String>>`.
 //!
 //! A file is reported, once, when the other side added such a use to it and
 //! the merged text has one. The side that changed the type must have none at
@@ -25,23 +28,24 @@
 //! out: a merge with a Java file that can't be parsed (see [`looks_like_java`]);
 //! a type name that is declared twice, is a type parameter, or is imported from
 //! elsewhere; a type of another source tree (see [`sees`]), or of another
-//! package without `public`; and a type name used inside a type with a supertype
-//! the merge doesn't show, from which it may inherit a member type of that name.
-//! That holds for the supertypes of the JDK too.
+//! package without `public`; a type of the default package when a file that
+//! can't be parsed, in any language, has its name; and a type name used inside a
+//! type with a supertype the merge doesn't show, from which it may inherit a
+//! member type of that name. That holds for the supertypes of the JDK too.
 //!
-//! Known misses: a type parameter that was removed; a type that was not generic
-//! before, or is no longer; a type that moved to another file; qualified names
-//! (`p.K<..>`, `Outer.K<..>`); types imported with `.*`; a declaration with a
-//! comment between `class`, its name and its `<`; and what is left out above,
-//! most often a use inside a type that extends or implements an unseen one.
+//! Known misses: a type that was not generic before; a type that was deleted,
+//! renamed or moved to another file; qualified names (`p.K<..>`, `Outer.K<..>`);
+//! types imported with `.*`; a declaration with a comment between `class`, its
+//! name and its `<`; and what is left out above, most often a use inside a type
+//! that extends or implements an unseen one.
 //!
 //! # Cost
 //!
 //! A text scan for generic declarations in each Java file a side changed. Only
-//! when a type parameter list differs there and a file the other side changed
-//! has the type's name: one walk of every merged Java file, and then, only if
-//! one has a use with too few arguments, of the other versions that differ from
-//! it.
+//! when a type parameter list differs there, or is gone from a type the file still
+//! declares, and a file the other side changed has the type's name: one walk of
+//! every merged Java file, and then, only if one has a use with the wrong number
+//! of arguments, of the other versions that differ from it.
 
 use super::paths_rust::{children, text};
 use super::{
@@ -54,6 +58,9 @@ use tree_sitter::{Node, Tree};
 
 /// The words that declare a type that can have type parameters.
 const GENERIC_KINDS: &[&str] = &["class", "interface", "record"];
+
+/// The words that declare a type.
+const KINDS: &[&str] = &["class", "interface", "record", "enum"];
 
 /// The most characters a type parameter list is read for, so that text with
 /// many unclosed `<` is not scanned to its end for each.
@@ -79,7 +86,7 @@ fn findings(
 ) -> Option<Vec<Finding>> {
     let merged = Version::new(files, MERGED, opaque, None)?;
     let mut names: Vec<&str> = names.iter().copied().collect();
-    names.retain(|name| merged.has_short_use(name));
+    names.retain(|name| merged.has_wrong_use(name));
     if names.is_empty() {
         return Some(Vec::new());
     }
@@ -140,8 +147,13 @@ fn candidates<'a>(files: &[&FileAnalysis<'a>]) -> BTreeSet<&'a str> {
             if base.is_empty() {
                 continue;
             }
-            for (name, lists) in headers(f.src[side]) {
-                if base.get(name).is_some_and(|old| *old != lists) && used(name) {
+            let now = headers(f.src[side]);
+            for (name, old) in base {
+                let changed = match now.get(name) {
+                    Some(lists) => *lists != old,
+                    None => declares(f.src[side], name),
+                };
+                if changed && used(name) {
                     out.insert(name);
                 }
             }
@@ -153,24 +165,40 @@ fn candidates<'a>(files: &[&FileAnalysis<'a>]) -> BTreeSet<&'a str> {
 /// The `<..>` after each `class K`, `interface K` and `record K` in `src`, by
 /// name. Comments and strings are read too: this only says where to look.
 fn headers(src: &str) -> HashMap<&str, Vec<&str>> {
-    let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
     let mut out: HashMap<&str, Vec<&str>> = HashMap::new();
-    for word in GENERIC_KINDS {
-        for (at, _) in src.match_indices(word) {
-            let before = src.get(..at).and_then(|s| s.chars().next_back());
-            let rest = src.get(at + word.len()..).unwrap_or("");
-            if before.is_some_and(is_word) || !rest.starts_with(char::is_whitespace) {
-                continue;
-            }
-            let rest = rest.trim_start();
-            let name = rest.split(|c| !is_word(c)).next().unwrap_or("");
-            let rest = rest.strip_prefix(name).unwrap_or("").trim_start();
-            if let (false, Some(list)) = (name.is_empty(), type_list(rest)) {
-                out.entry(name).or_default().push(list);
-            }
+    for (name, rest) in declarations(src, GENERIC_KINDS) {
+        if let Some(list) = type_list(rest.trim_start()) {
+            out.entry(name).or_default().push(list);
         }
     }
     out
+}
+
+/// Whether `src` has a `class K`, or another kind of type, with this name.
+fn declares(src: &str, name: &str) -> bool {
+    declarations(src, KINDS).any(|(found, _)| found == name)
+}
+
+/// The name after each of the words `kinds` in `src`, and the text after it.
+fn declarations<'a>(
+    src: &'a str,
+    kinds: &'static [&'static str],
+) -> impl Iterator<Item = (&'a str, &'a str)> {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let found = kinds.iter().flat_map(move |word| {
+        src.match_indices(*word)
+            .map(move |(at, _)| (at, word.len()))
+    });
+    found.filter_map(move |(at, len)| {
+        let before = src.get(..at)?.chars().next_back();
+        let rest = src.get(at + len..)?;
+        if before.is_some_and(is_word) || !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
+        let rest = rest.trim_start();
+        let name = rest.split(|c| !is_word(c)).next()?;
+        (!name.is_empty()).then_some((name, rest.strip_prefix(name)?))
+    })
 }
 
 /// The `<..>` that `text` starts with; `None` without one or if it is not
@@ -211,7 +239,7 @@ fn looks_like_java(text: &str) -> bool {
 
 // ----------------------------------------------------------------- Target
 
-/// A type that one side gave more type parameters.
+/// A generic type that one side gave another number of type parameters.
 struct Target<'v> {
     /// `Outer.Inner`
     path: &'v str,
@@ -223,8 +251,8 @@ struct Target<'v> {
 
 impl<'v> Target<'v> {
     /// The type `name`, given base, ours, theirs and the merge. `None` if they
-    /// don't all declare it once and in the same place, or no single side added
-    /// parameters to a type that had some.
+    /// don't all declare it once and in the same place, or no single side changed
+    /// the number of parameters of a type that had some.
     fn new(name: &str, versions: [&'v Version; 4]) -> Option<Self> {
         let [Some(b), Some(o), Some(t), Some(m)] = versions.map(|v| v.only(name)) else {
             return None;
@@ -233,13 +261,13 @@ impl<'v> Target<'v> {
         if [b, o, t].iter().any(|ty| place(*ty) != place(m)) {
             return None;
         }
-        let (old, new) = (b.1.params?, m.1.params?);
-        let side = match (o.1.params?, t.1.params?) {
+        let (old, new) = (b.1.params, m.1.params);
+        let side = match (o.1.params, t.1.params) {
             (o, t) if o == new && t == old => MergeSide::Ours,
             (o, t) if o == old && t == new => MergeSide::Theirs,
             _ => return None,
         };
-        (old >= 1 && new > old).then_some(Target {
+        (old >= 1 && new != old).then_some(Target {
             path: place(m).1,
             old,
             new,
@@ -276,8 +304,8 @@ struct Type<'a> {
     name: &'a str,
     /// `Outer.Inner`
     path: String,
-    /// How many type parameters it has; `None` if it can't have any.
-    params: Option<usize>,
+    /// How many type parameters it has; 0 for a kind that can't have any.
+    params: usize,
     is_public: bool,
     top_level: bool,
     /// The type whose body it is in.
@@ -471,7 +499,7 @@ fn declared<'a>(
     Some(Type {
         name,
         path,
-        params: is_generic_kind.then_some(params),
+        params: if is_generic_kind { params } else { 0 },
         is_public: children(node)
             .into_iter()
             .filter(|c| c.kind() == "modifiers")
@@ -616,10 +644,20 @@ impl<'a, 'o> Version<'a, 'o> {
         if to == file {
             return ty.scope.contains(&at).then_some((to, t));
         }
-        let (from, package) = (here.package?, there.package?);
         if !ty.top_level || !sees(here.root?, there.root?) {
             return None;
         }
+        let (from, package) = match (here.package, there.package) {
+            (Some(from), Some(package)) => (from, package),
+            (None, None) => {
+                // The default package: its types can't be imported, and a text
+                // that can't be read is not known to be Java without a `package`.
+                let unclear = here.imports.iter().any(|i| i.0 == name)
+                    || self.opaque.iter().any(|o| mentions(o, name));
+                return (!unclear).then_some((to, t));
+            }
+            _ => return None,
+        };
         if from != package && !ty.is_public {
             return None;
         }
@@ -698,13 +736,13 @@ impl<'a, 'o> Version<'a, 'o> {
         }
     }
 
-    /// Whether some use surely has fewer type arguments than the type `name`
-    /// has parameters.
-    fn has_short_use(&self, name: &str) -> bool {
-        let params = self.only(name).and_then(|(_, ty)| ty.params).unwrap_or(0);
+    /// Whether some use surely has another number of type arguments than the
+    /// type `name` has parameters.
+    fn has_wrong_use(&self, name: &str) -> bool {
+        let params = self.only(name).map_or(0, |(_, ty)| ty.params);
         self.files.iter().enumerate().any(|(file, f)| {
-            let mut short = f.uses.iter().filter(|u| u.name == name && u.args < params);
-            short.any(|u| self.is_sure(file, u).is_some())
+            let mut wrong = f.uses.iter().filter(|u| u.name == name && u.args != params);
+            wrong.any(|u| self.is_sure(file, u).is_some())
         })
     }
 }
@@ -776,17 +814,24 @@ mod tests {
         const ONE: &str = "package p;\n\nclass K<T> {\n}\n";
         const TWO: &str = "package p;\n\nclass K<T, V> {\n}\n";
         const EDITED: &str = "package p;\n\nclass K<T> {\n    int n;\n}\n";
+        const RENAMED: &str = "package p;\n\nclass L<T> {\n}\n";
         const USE: &str = "package p;\n\nclass U {\n    K<String> k;\n}\n";
         const OTHER: &str = "package p;\n\nclass U {\n    int k;\n}\n";
         let used = ["", "", USE, USE];
         let k = [ONE, TWO, ONE, TWO];
         assert_eq!(cost(&[k, used]), (1, true));
+        let removed = [ONE, PLAIN, ONE, PLAIN];
+        assert_eq!(cost(&[removed, used]), (1, true));
         for (name, files) in [
             ("an edited type", [[ONE, EDITED, ONE, EDITED], used]),
             ("not generic before", [[PLAIN, ONE, PLAIN, ONE], used]),
             ("a new type", [["", TWO, "", TWO], used]),
             ("no use of the name", [k, ["", "", OTHER, OTHER]]),
             ("a use on the same side", [k, ["", USE, "", USE]]),
+            ("a deleted type", [[ONE, "", ONE, ""], used]),
+            ("a renamed type", [[ONE, RENAMED, ONE, RENAMED], used]),
+            ("removed, no use", [removed, ["", "", OTHER, OTHER]]),
+            ("removed, same side", [removed, ["", USE, "", USE]]),
         ] {
             assert_eq!(cost(&files), (0, false), "{name}");
         }

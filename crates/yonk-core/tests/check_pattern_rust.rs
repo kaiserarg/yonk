@@ -514,17 +514,13 @@ fn a_name_a_local_macro_may_define_is_not_reported() {
 }
 
 #[test]
-fn a_pattern_in_a_macro_is_not_reported() {
-    no_finding(vec![
-        (
-            "matches!",
-            matched("use crate::a::E;\n\nfn b(e: E) -> bool {\n    matches!(e, E::A { x })\n}\n"),
-        ),
-        (
-            "macro_rules!",
-            matched("use crate::a::E;\n\nmacro_rules! m {\n    ($e:expr) => {\n        if let E::A { x } = $e {}\n    };\n}\n"),
-        ),
-    ]);
+fn a_pattern_in_a_macro_is_reported_only_in_matches() {
+    let files = matched("use crate::a::E;\n\nfn b(e: E) -> bool {\n    matches!(e, E::A { x })\n}\n");
+    assert_found("matches!", &files, "src/b.rs", TO_A, "E::A { x }");
+    no_finding(vec![(
+        "macro_rules!",
+        matched("use crate::a::E;\n\nmacro_rules! m {\n    ($e:expr) => {\n        if let E::A { x } = $e {}\n    };\n}\n"),
+    )]);
 }
 
 #[test]

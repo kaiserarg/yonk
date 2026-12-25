@@ -409,14 +409,24 @@ fn a_function_without_one_certain_result_is_silent() {
             assert_silent(&format!("{head}{what}"), &files);
         }
     }
-    for use_ in both_callers() {
-        for (what, old, new) in [
-            ("made async", TWO, ASYNC_THREE),
-            ("made plain", ASYNC_TWO, THREE),
-        ] {
-            let files = [declares("a.py", old, new, ""), user("b.py", IMPORT, &use_)];
-            assert_silent(what, &files);
-        }
+    let [direct, awaited] = both_callers();
+    for (what, old, new, use_) in [
+        ("made async", TWO, ASYNC_THREE, &direct),
+        ("made async, awaited", TWO, ASYNC_THREE, &awaited),
+        ("made plain", ASYNC_TWO, THREE, &direct),
+    ] {
+        let files = [declares("a.py", old, new, ""), user("b.py", IMPORT, use_)];
+        assert_silent(what, &files);
+    }
+    // The `await` raises before the unpacking: `check_await_sync_python.rs`.
+    let files = [
+        declares("a.py", ASYNC_TWO, THREE, ""),
+        user("b.py", IMPORT, &awaited),
+    ];
+    for side in SIDES {
+        let found = check_files(&files, side);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].message.contains("made `f` a plain function"));
     }
 }
 
