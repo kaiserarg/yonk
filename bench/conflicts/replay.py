@@ -26,10 +26,12 @@ inside this repo) and deletes the clones. Later runs need no network. Only the
 inputs are cached, never a result.
 
     python3 -I bench/conflicts/replay.py --make-cases --yonk P --weave P --mergiraf P
+        [--run DIR ...]
 
-writes cases.json again from the benchmark run and its hand checks: it reruns
-the rivals to confirm the recorded hashes and to add token hashes, and keeps
-the verdicts on Yonk's own results. It never makes up a verdict.
+writes cases.json again from the benchmark runs in RUNS (or each --run) and
+their hand checks: it reruns the rivals to confirm the recorded hashes and to
+add token hashes, and keeps the verdicts on Yonk's own results. A result that
+cases.json already has stays as it is. It never makes up a verdict.
 
 Tests: python3 -m unittest discover -s bench/conflicts
 """
@@ -50,7 +52,9 @@ import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-RUN = os.path.join(ROOT, "bench", "runs", "20261224T133608Z-agent-prs-all")
+# Newest first, so that a new run is added above the older cases.
+RUNS = tuple(os.path.join(ROOT, "bench", "runs", name) for name in (
+    "20261225T134119Z-agent-prs-pairs-5-repos", "20261224T133608Z-agent-prs-all"))
 CASES = os.path.join(HERE, "cases.json")
 STATUS = os.path.join(HERE, "status.json")
 CACHE = os.path.join("~", ".cache", "yonk-conflicts")
@@ -61,6 +65,8 @@ ORDERS = ("ours<-theirs", "theirs<-ours")
 # A result's token_hash(). Secret scanners take a hash named `tokens`, its name
 # until bead yonk-cw5k9.29, for a leaked secret; older results still have it.
 SAME_CODE, OLD_SAME_CODE = "same_code_sha256", "tokens"
+# The reason of a false clean file that Yonk did not leave in conflict.
+MERGED = "merged"
 MERGE_KEYS = ("repo", "url", "merge", "parents", "base", "pr", "prs")
 
 
@@ -520,28 +526,53 @@ def dump(path, doc):
 
 # ------------------------------------------------------------ make cases
 
-def list_cases(run, kept=()):
-    """merges and cases of a run directory, without token hashes. `kept`:
-    old cases, whose verdicts on Yonk's own results stay."""
+def list_cases(runs, kept=()):
+    """merges and cases of the run directories, in that order, without token
+    hashes. `kept`: old cases. Their results stay as they are, and so do their
+    verdicts on Yonk's own results. A file that two runs have is one case, with
+    the reason of the first run and the results of both."""
+    old = {(c["merge"], c["path"]): c["results"] for c in kept}
+    merges, cases = {}, {}
+    for run in runs:
+        for merge, case in run_cases(run):
+            key = merge["merge"], case["path"]
+            merges.setdefault(merge["merge"], merge)
+            have = cases.setdefault(key, {**case, "results": []})["results"]
+            have += [r for r in case["results"] if not any(same_result(r, h) for h in have)]
+    for key, case in cases.items():
+        before = old.get(key, [])
+        case["results"] = [next((dict(o) for o in before if same_result(r, o)), r) for r in case["results"]]
+        case["results"] += [o for o in before if o["tool"] == "yonk"
+                            and not any(same_result(o, r) for r in case["results"])]
+    return {"runs": [os.path.basename(run) for run in runs], "merges": list(merges.values()),
+            "cases": list(cases.values())}
+
+
+def same_result(a, b):
+    return all(a[k] == b[k] for k in ("tool", "verdict", "sha256"))
+
+
+def run_cases(run):
+    """[(merge, case)] of one run directory."""
     files = bench.load_run(run)
     with open(os.path.join(run, "checks.json")) as f:
         checks = json.load(f)
     why = {(m, p): key for key, g in bench.losses(files, checks) for _, m, p in g["files"]}
     for c in checks:
+        key = c["merge"], c["path"]
         if c["verdict"] == "false_clean":
-            why.setdefault((c["merge"], c["path"]), ((files[c["merge"], c["path"]]["why"] or ("?",))[0], None))
+            why.setdefault(key, ((files[key]["why"] or (MERGED,))[0], None))
     with open(os.path.join(run, "corpus.toml"), "rb") as f:
         corpus = {m["merge"]: m for m in tomllib.load(f)["merge"]}
-    own = {(c["merge"], c["path"]): [r for r in c["results"] if r["tool"] == "yonk"] for c in kept}
-    cases = []
+    got = []
     for merge, path in sorted(why, key=lambda k: (corpus[k[0]]["repo"], k)):
         reason, detail = why[merge, path]
         results = [{"tool": c["tool"], "verdict": c["verdict"], "sha256": c["result_sha256"], SAME_CODE: None}
                    for c in checks if (c["merge"], c["path"]) == (merge, path)]
-        cases.append({"repo": corpus[merge]["repo"], "merge": merge, "path": path, "reason": reason,
-                      "detail": detail, "results": results + own.get((merge, path), [])})
-    merges = [{k: corpus[m][k] for k in MERGE_KEYS if k in corpus[m]} for m in dict.fromkeys(c["merge"] for c in cases)]
-    return {"run": os.path.basename(run), "merges": merges, "cases": cases}
+        m = {k: corpus[merge][k] for k in MERGE_KEYS if k in corpus[merge]}
+        got.append((m, {"repo": m["repo"], "merge": merge, "path": path, "reason": reason,
+                        "detail": detail, "results": results}))
+    return got
 
 
 def add_tokens(doc, cache, a, errors, log):
@@ -577,7 +608,7 @@ def add_tokens(doc, cache, a, errors, log):
                     lines.append(f"not confirmed: {tool} {m['merge'][:12]} {p}: "
                                  + ("a conflict" if left else "another result"))
                 else:
-                    r[SAME_CODE] = token_hash(p, data)
+                    r[OLD_SAME_CODE if OLD_SAME_CODE in r else SAME_CODE] = token_hash(p, data)
         return lines
 
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
@@ -648,7 +679,9 @@ def run(argv, cases, status_file):
     ap.add_argument("--show", metavar="[MERGE:]FILE", help="print the versions and Yonk's result of one file")
     ap.add_argument("--save", action="store_true", help="write status.json")
     ap.add_argument("--jobs", type=int, default=4)
-    ap.add_argument("--make-cases", action="store_true", help="write cases.json from the benchmark run")
+    ap.add_argument("--make-cases", action="store_true", help="write cases.json from the benchmark runs")
+    ap.add_argument("--run", action="append", metavar="DIR", help="for --make-cases: a run directory "
+                    "instead of the two of RUNS; give it once per run")
     ap.add_argument("--weave")
     ap.add_argument("--mergiraf")
     a = ap.parse_args(argv)
@@ -656,6 +689,8 @@ def run(argv, cases, status_file):
         ap.error("--save needs the whole list: drop --only, --shape and --show")
     if a.make_cases and not (a.weave and a.mergiraf):
         ap.error("--make-cases needs --weave and --mergiraf")
+    if a.run and not a.make_cases:
+        ap.error("--run needs --make-cases")
     a.yonk = os.path.abspath(a.yonk)
     version = tool_version(a.yonk)
     cache = cache_dir(a.cache)
@@ -667,7 +702,7 @@ def run(argv, cases, status_file):
     if not a.make_cases or os.path.exists(cases):
         with open(cases, encoding="utf-8") as f:
             old = json.load(f)
-    doc = list_cases(RUN, old["cases"]) if a.make_cases else old
+    doc = list_cases([os.path.abspath(r) for r in a.run or RUNS], old["cases"]) if a.make_cases else old
     chosen = doc["cases"] if a.make_cases else select(doc, a)
     ids = {c["merge"] for c in chosen}
     merges = [m for m in with_paths(doc) if m["merge"] in ids]

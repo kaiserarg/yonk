@@ -12,7 +12,8 @@
 //! side don't: they lack it, or give it a default. It is missed by an `@A`,
 //! `@A("x")` or `@A(name = "x")` without it, wherever an annotation can stand,
 //! also inside another one. The full name of a top-level annotation type
-//! (`@p.A`) is read like `@A`.
+//! (`@p.A`) is read like `@A`, and so is `@O.A` for an `A` declared directly in
+//! the type `O` of the same file or package.
 //!
 //! A file is reported, once for each element, when the other side added such a
 //! use to it and the merged text has one. The use must fit the annotation as
@@ -37,10 +38,17 @@
 //! the merge, a type parameter or an import, and in a file with a `.*` import
 //! from outside `java.`.
 //!
+//! The `O` of `@O.A` must surely be the type around `A`. So such a use is left
+//! out if `O` is declared twice, is a type parameter, is imported from
+//! elsewhere, or is also a part of the name of a package of the merge; and if
+//! `A` is `private`. When `A` is nested, an `@X.A` with any `X` on the side that
+//! changed it counts as a use that may mean it: `X` may inherit `A` from `O`.
+//!
 //! A type `p` in a file that is not part of the merge is not seen, so a use
 //! that means a member of it is taken for one of the package's annotation.
 //!
-//! Known misses: `@Outer.A`, `@p.Outer.A`, `@p . A` and `@ A`; annotations
+//! Known misses: `@Outer.A` in another package than `Outer`; `@p.Outer.A` and
+//! `@X.Outer.A`; `@P.A` where `P` inherits `A`; `@p . A` and `@ A`; annotations
 //! imported from another package with `.*`; an annotation that moved to another
 //! file; an element that moved between two annotations of one file; an element
 //! with a comment inside its `max( )` or before the `;`; an element written
@@ -53,10 +61,10 @@
 //!
 //! A text scan for elements without a default in each Java file a side changed
 //! that has an `@interface`. Only when there are more of one name than in base,
-//! and a file the other side changed has an `@A` or `@p.A` for an annotation
-//! declared there: one walk of every merged Java file, and then, only if one
-//! has a use without a required element, of the other versions that differ from
-//! it.
+//! and a file the other side changed has an `@A`, `@p.A` or `@O.A` for an
+//! annotation declared there: one walk of every merged Java file, and then,
+//! only if one has a use without a required element, of the other versions that
+//! differ from it.
 
 use super::paths_rust::{children, text};
 use super::{
@@ -224,6 +232,8 @@ struct Target<'v> {
     name: &'v str,
     /// Its package in the merge; `None` if it has none or is nested.
     package: Option<&'v str>,
+    /// Whether it is declared in another type.
+    nested: bool,
     element: &'v str,
     /// Whether base has the element, with a default.
     dropped: bool,
@@ -241,7 +251,8 @@ fn targets<'v>(name: &'v str, versions: [&'v Version; 4]) -> Vec<Target<'v>> {
         return Vec::new();
     };
     let ((file, _), ty) = m;
-    let file = merged.files.get(file).filter(|_| ty.top_level);
+    let nested = !ty.top_level;
+    let file = merged.files.get(file).filter(|_| !nested);
     let package = file.and_then(|f| f.package);
     let place = |((file, _), ty): (At, &'v Type)| (file, ty.path.as_str());
     if [b, o, t].iter().any(|ty| place(*ty) != place(m)) {
@@ -259,6 +270,7 @@ fn targets<'v>(name: &'v str, versions: [&'v Version; 4]) -> Vec<Target<'v>> {
                 out.push(Target {
                     name,
                     package,
+                    nested,
                     element: e.name,
                     dropped: b.iter().any(|old| old.name == e.name),
                     side,
@@ -271,14 +283,15 @@ fn targets<'v>(name: &'v str, versions: [&'v Version; 4]) -> Vec<Target<'v>> {
 }
 
 impl Target<'_> {
-    /// Whether `u` may be a use of the annotation: not if it names another
-    /// package.
+    /// Whether `u` may be a use of the annotation: not if that is top-level and
+    /// `u` names another package. A nested one may be a member of any type that
+    /// `u` names, as types inherit it.
     fn may_mean(&self, u: &Use) -> bool {
         let same = |package: &str| {
             // `p . A` is not read further, so it may be any package.
             self.package == Some(package) || package.contains(|c| !is_word(c) && c != '.')
         };
-        u.name == self.name && u.package.map_or(true, same)
+        u.name == self.name && (self.nested || u.package.map_or(true, same))
     }
 
     /// Whether `u` lacks the element, but was right on the other side.
@@ -333,6 +346,7 @@ struct Type<'a> {
     /// Those of an annotation; `None` for another type, or if one is repeated.
     elements: Option<Vec<Element<'a>>>,
     is_public: bool,
+    is_private: bool,
     top_level: bool,
     /// The type whose body it is in.
     outer: Option<usize>,
@@ -346,7 +360,7 @@ struct Type<'a> {
     supers: Vec<Option<&'a str>>,
 }
 
-/// `@A`, `@A(..)`, `@p.A`
+/// `@A`, `@A(..)`, `@p.A`, `@O.A`
 struct Use<'a> {
     name: &'a str,
     /// What is before the last dot, as written: a package or a type.
@@ -569,15 +583,19 @@ fn declared<'a>(
         "record_declaration" => node.child_by_field_name("parameters")?,
         _ => node.child_by_field_name("body")?,
     };
+    let has = |modifier: &str| {
+        children(node)
+            .into_iter()
+            .filter(|c| c.kind() == "modifiers")
+            .flat_map(children)
+            .any(|m| m.kind() == modifier)
+    };
     Some(Type {
         name,
         path,
         elements: elements(node, src),
-        is_public: children(node)
-            .into_iter()
-            .filter(|c| c.kind() == "modifiers")
-            .flat_map(children)
-            .any(|m| m.kind() == "public"),
+        is_public: has("public"),
+        is_private: has("private"),
         top_level: parent.kind() == "program",
         outer,
         range: node.byte_range(),
@@ -755,6 +773,23 @@ impl<'a, 'o> Version<'a, 'o> {
         visible.then_some((to, t))
     }
 
+    /// The member type of the merge that `outer.name` means at `at` in `file`, if
+    /// that is certain once no type around `at` inherits another `outer`: one
+    /// declared directly in the type `outer` of the same file or package.
+    fn lookup_member(&self, file: usize, outer: &str, name: &str, at: usize) -> Option<At> {
+        let ((to, t), ty) = self.only(name)?;
+        if ty.is_private || self.lookup(file, outer, at)? != (to, ty.outer?) {
+            return None;
+        }
+        let (here, there) = (self.files.get(file)?, self.files.get(to)?);
+        if to != file && here.package != there.package {
+            return None;
+        }
+        let mut packages = self.files.iter().filter_map(|f| f.package);
+        let is_package = packages.any(|p| p.split('.').any(|part| part == outer));
+        (!is_package).then_some((to, t))
+    }
+
     /// Whether the merge shows every supertype of the type `t` and of those
     /// around it, and in turn of each of these.
     ///
@@ -797,7 +832,9 @@ impl<'a, 'o> Version<'a, 'o> {
 
     fn is_sure(&self, file: usize, u: &Use) -> Option<()> {
         match u.package {
-            Some(package) => self.lookup_full(file, package, u.name)?,
+            Some(q) => self
+                .lookup_full(file, q, u.name)
+                .or_else(|| self.lookup_member(file, q, u.name, u.at))?,
             None => self.lookup(file, u.name, u.at)?,
         };
         let mut around = u.within;
@@ -935,11 +972,31 @@ mod tests {
         const OTHER: &str = "package p;\n\n@Ab\nclass U {\n    A a;\n}\n";
         const FULL: &str = "package r;\n\n@p.A(name = \"x\")\nclass U {\n}\n";
         const FULL_OTHER: &str = "package r;\n\n@p.Ab\nclass U {\n    p.A a;\n}\n";
+        const NESTED: &str =
+            "package p;\n\nclass O {\n    @interface A {\n        String name();\n    }\n}\n";
+        const NESTED_USE: &str = "package p;\n\n@O.A(name = \"x\")\nclass U {\n}\n";
+        let nested = |element: &str| {
+            let to = format!("name();\n        {element}\n");
+            NESTED.replace("name();\n", &to)
+        };
+        let (wide, wide_defaulted) = (nested("int max();"), nested("int max() default 0;"));
+        let nested_used = ["", "", NESTED_USE, NESTED_USE];
         let used = ["", "", USE, USE];
         let a = [ONE, TWO, ONE, TWO];
         assert_eq!(cost(&[a, used]), (1, true));
         assert_eq!(cost(&[[DEFAULTED, TWO, DEFAULTED, TWO], used]), (1, true));
+        assert_eq!(
+            cost(&[[NESTED, &wide, NESTED, &wide], nested_used]),
+            (1, true)
+        );
         for (name, files) in [
+            (
+                "a default, nested",
+                [
+                    [NESTED, &wide_defaulted, NESTED, &wide_defaulted],
+                    nested_used,
+                ],
+            ),
             ("a default", [[ONE, DEFAULTED, ONE, DEFAULTED], used]),
             ("a constant", [[ONE, EDITED, ONE, EDITED], used]),
             ("a new annotation", [["", TWO, "", TWO], used]),

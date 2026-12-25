@@ -769,6 +769,7 @@
         "--json",
         "--history <N>",
         "--junit <FILE>",
+        "--run-skipped",
         "--learn",
         "--report <FILE>",
         "--dry-run",
