@@ -10,19 +10,26 @@
 //!
 //! Uses are read from `Dockerfile` at the repository root (its build context
 //! is taken to be the root) and from the files directly in
-//! `.github/workflows/`: `uses: ./path`, and a `run:` that is only
-//! `bash path`, `sh path` or `./path`, or `python path`, `python3 path` or
-//! `node path` with or without plain arguments after it. Line scanners read
-//! both; a use they can't read with certainty is [doubtful](Use::certain). A
-//! doubtful use is never reported, but still shows that a version already had
-//! the use.
+//! `.github/workflows/`: `uses: ./path`, and a `run:` that calls a script:
+//! `./path`, or `bash`, `sh`, `python`, `python3` or `node` and a path, with
+//! or without plain arguments after it. A `run: |` block is read up to the
+//! first line that may change the directory, create the file or skip the
+//! call, which is any but a comment, `true`, `:`, `pwd`, `ls`, `mkdir`,
+//! `chmod`, `set` with the options `euxo`, and an `echo` of plain or quoted
+//! text. Line scanners read both kinds of file; a use they can't read with
+//! certainty is [doubtful](Use::certain). A doubtful use is never reported,
+//! but still shows that a version already had the use.
 //!
-//! Still missed in a `run:`: an option before the path (`python -u path`),
-//! `bash`, `sh` and `./path` with arguments, `node` with a path that doesn't
-//! end in `.js`, `.mjs` or `.cjs` (Node may add the extension), other
-//! programs (`python3.12`, `ruby`), a block of more than one line, and a
-//! JavaScript file when the merge changed a TypeScript or JSX file of the
-//! same name, as a build may create it.
+//! Still missed in a `run:`:
+//! - an option before the path (`python -u path`, `bash -x path`);
+//! - a quoted or variable path or argument;
+//! - `node` with a path that doesn't end in `.js`, `.mjs` or `.cjs` (Node may
+//!   add the extension), and other programs (`python3.12`, `ruby`);
+//! - in a block, a call with a comment or a `\` after it, and one after any
+//!   other command or after another script;
+//! - a `>` block of more than one line;
+//! - a JavaScript file when the merge changed a TypeScript or JSX file of the
+//!   same name, as a build may create it.
 //!
 //! In any `package.json`, the paths in `bin`, `main`, `module`, `types` and
 //! `exports` are uses too, relative to its directory: the merged package
@@ -959,15 +966,23 @@ fn workflow_uses(text: &str) -> Option<Vec<Use<'_>>> {
             }
         }
         let (mut step_uses, mut step_runs) = (Vec::new(), Vec::new());
+        let mut own_lines: HashSet<(usize, &str)> = HashSet::new();
         let mut certain = true;
         for step in &steps {
             certain &= !checks_out_elsewhere(step);
             step_uses.extend(own(step, "uses").and_then(|e| local_use(e, Kind::Action)));
-            step_runs.extend(script_call(step));
+            let runs_here = runs_here(step);
+            for mut u in script_calls(step) {
+                // A doubtful call says nothing about the lines before it, so
+                // it casts doubt on other steps, like any line with the path.
+                if u.certain {
+                    own_lines.insert((u.line, u.path));
+                }
+                u.certain &= runs_here;
+                step_runs.push(u);
+            }
         }
-        let own_lines: HashSet<(usize, &str)> = (step_uses.iter().chain(&step_runs))
-            .map(|u| (u.line, u.path))
-            .collect();
+        own_lines.extend(step_uses.iter().map(|u| (u.line, u.path)));
         let first = job.first().map_or(0, |e| e.line);
         for u in step_uses.iter_mut().chain(&mut step_runs) {
             // Another line with the path may create the file, or test for it.
@@ -1061,36 +1076,96 @@ fn is_plain_argument(word: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || "._-/+=,".contains(c))
 }
 
-/// The script that is all the step runs.
-fn script_call<'a>(step: &[Entry<'a>]) -> Option<Use<'a>> {
-    let (value, line, text) = own(step, "run")?.scalar()?;
-    let mut words = value.split_ascii_whitespace();
-    let (program, script) = (words.next()?, words.next());
-    let script = match (program, script) {
-        ("bash" | "sh", Some(script)) if words.next().is_none() => script,
-        ("python" | "python3", Some(script))
-            if !script.starts_with('-') && words.all(is_plain_argument) =>
-        {
-            script
-        }
+/// The script that the command `line` runs with plain arguments, if that is
+/// all it does.
+fn called_script(line: &str) -> Option<&str> {
+    let mut words = line.split_ascii_whitespace();
+    let program = words.next()?;
+    let script = match program {
+        "bash" | "sh" | "python" | "python3" => words.next()?,
         // Node looks for `path.js` too, so a path without it is unclear.
-        ("node", Some(script))
-            if !script.starts_with('-')
-                && stem_and_extension(script)
-                    .is_some_and(|(_, e)| NODE_EXTENSIONS.contains(&e))
-                && words.all(is_plain_argument) =>
-        {
-            script
-        }
-        (script, None) if script.starts_with("./") => script,
-        _ => return None,
+        "node" => words.next().filter(|script| {
+            stem_and_extension(script).is_some_and(|(_, e)| NODE_EXTENSIONS.contains(&e))
+        })?,
+        _ => program.strip_prefix("./").map(|_| program)?,
     };
-    Some(Use {
+    let is_option = script.starts_with(['-', '+']);
+    if is_option || !words.all(is_plain_argument) {
+        return None;
+    }
+    plain_path(script)
+}
+
+/// Whether the step sets no directory or unknown shell for its `run:`.
+fn runs_here(step: &[Entry]) -> bool {
+    own(step, "working-directory").is_none()
+        && !own(step, "shell").is_some_and(|e| !is_posix_shell(e))
+}
+
+/// The scripts the step runs. One in a block is certain if no line before it
+/// may change the directory, create the file or skip the call.
+fn script_calls<'a>(step: &[Entry<'a>]) -> Vec<Use<'a>> {
+    let call = |path, line, text, certain| Use {
         kind: Kind::File,
-        path: plain_path(script)?,
+        path,
         line,
         text,
-        certain: own(step, "working-directory").is_none()
-            && !own(step, "shell").is_some_and(|e| !is_posix_shell(e)),
-    })
+        certain,
+    };
+    let Some(e) = own(step, "run") else {
+        return Vec::new();
+    };
+    if let Some((value, line, text)) = e.scalar() {
+        let path = called_script(value);
+        return path
+            .map(|p| call(p, line, text, true))
+            .into_iter()
+            .collect();
+    }
+    let mut calls: Vec<Use> = Vec::new();
+    // A `>` block joins its lines.
+    let is_literal = yaml_uncommented(e.value).starts_with('|');
+    let Some(block) = e.block.as_ref().filter(|_| is_literal) else {
+        return calls;
+    };
+    let mut safe = true;
+    for &(line, text) in block {
+        if text.starts_with('#') {
+            continue;
+        }
+        if let Some(path) = called_script(text) {
+            // The step already fails at an earlier call of the same script.
+            let certain = safe || calls.iter().any(|c| c.certain && c.path == path);
+            calls.push(call(path, line, text, certain));
+            safe = false; // the script may create files
+        } else {
+            safe &= is_harmless(text);
+        }
+    }
+    calls
+}
+
+/// Whether the line of a shell script is surely a whole command that changes
+/// no directory, creates no file and lets the script go on as before.
+fn is_harmless(line: &str) -> bool {
+    let mut words = line.split_ascii_whitespace();
+    match words.next() {
+        Some("true" | ":" | "pwd" | "ls" | "mkdir" | "chmod") => words.all(is_plain_argument),
+        // Not `+e`, which goes on after an error, or `-n`, which runs nothing.
+        Some("set") => words.all(|word| {
+            let options = word.strip_prefix('-');
+            word == "pipefail"
+                || options.is_some_and(|o| !o.is_empty() && o.chars().all(|c| "euxo".contains(c)))
+        }),
+        Some("echo") => {
+            let count = |quote| line.chars().filter(|c| *c == quote).count();
+            let (single, double) = (count('\''), count('"'));
+            (single == 0 || double == 0)
+                && (single + double) % 2 == 0
+                && line
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || " ._-/+=,:!%@'\"".contains(c))
+        }
+        _ => false,
+    }
 }
