@@ -373,6 +373,17 @@ def child_peak() -> int:
     return peak if sys.platform == "darwin" else peak * 1024
 
 
+def position(clone: Path, place: Path, commits: int) -> str:
+    """Which commit an unfinished replay is at, from its temporary worktree."""
+    try:
+        (tree,) = place.glob("part-0/tmp/yonk-history-*")
+        head = git(tree, "rev-parse", "HEAD").strip()
+        ids = git(clone, "rev-list", "--first-parent", "-n", str(commits), "HEAD").split()
+        return f", at commit {ids.index(head) + 1} of {commits}"
+    except (ValueError, RuntimeError, OSError):
+        return ""  # not started, or just removed
+
+
 def replay(yonk: Path, clone: Path, commits: int, parts: int, place: Path, timeout: float) -> list[dict]:
     """Yonk's documents for the last `commits` commits, newest first, from
     `parts` runs side by side. Yonk replays each commit on its own, so parts
@@ -422,6 +433,7 @@ def replay(yonk: Path, clone: Path, commits: int, parts: int, place: Path, timeo
             docs.append(json.loads((run_dir / "out").read_text()))
         return docs
     except subprocess.TimeoutExpired:
+        at = position(clone, place, commits) if parts == 1 else ""
         # SIGINT lets yonk remove its worktree.
         for proc in procs:
             proc.send_signal(signal.SIGINT)
@@ -429,7 +441,7 @@ def replay(yonk: Path, clone: Path, commits: int, parts: int, place: Path, timeo
         with contextlib.suppress(subprocess.TimeoutExpired):
             for proc in procs:
                 proc.wait(timeout=max(0, grace - time.monotonic()))
-        raise RuntimeError(f"timed out after {timeout / 60:g} minutes") from None
+        raise RuntimeError(f"timed out after {timeout / 60:g} minutes{at}") from None
     finally:
         for proc in procs:
             if proc.poll() is None:

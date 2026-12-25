@@ -280,6 +280,9 @@ if marker == "killed":
     block = b"x" * 300_000_000
     os.kill(os.getpid(), 9)
 if marker == "slow":
+    import subprocess
+    tree = os.environ["TMPDIR"] + "/yonk-history-1"
+    subprocess.run(["git", "worktree", "add", "-q", "--detach", tree, "HEAD"], check=True)
     time.sleep(60)
 n = int(sys.argv[sys.argv.index("--history") + 1])
 import subprocess
@@ -367,8 +370,8 @@ class Runner(unittest.TestCase):
 
     def test_a_timeout_is_saved(self):
         self.config(["slow"])
-        self.assertEqual(self.run_it("--timeout", "1"), 1)
-        self.assertRegex(self.saved("slow")["error"], "^timed out after")
+        self.assertEqual(self.run_it("--timeout", "2"), 1)
+        self.assertRegex(self.saved("slow")["error"], r"^timed out after \S+ minutes, at commit 1 of 1$")
 
 
     def test_a_kill_names_the_signal_and_the_memory(self):
