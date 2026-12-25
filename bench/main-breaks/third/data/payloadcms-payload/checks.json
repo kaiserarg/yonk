@@ -1,0 +1,539 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "payloadcms/payload",
+ "yonk": "2f5a90bf4e018ad05d7191e4a5245ffadae8ba27",
+ "breaks": [],
+ "sample": [
+  {
+   "merge": "33d5482e9de1e30af03467a022dd656c5bde0bb6",
+   "status": "ok",
+   "exit": 0,
+   "files": 53,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "ca1189f70c15a8e6ea20f3991b7c45ab37aed9ca",
+   "status": "ok",
+   "exit": 0,
+   "files": 160,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "e2f7889d72abbc28b2e941b4644277dc5f77353a",
+   "status": "ok",
+   "exit": 0,
+   "files": 435,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "cbbf98e873c2b1237e2fdc0a87fc5fda7d7828be",
+   "status": "ok",
+   "exit": 0,
+   "files": 37,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "12539c61d4d47aa6caac217414b3dfad676bb2f3",
+   "status": "ok",
+   "exit": 0,
+   "files": 529,
+   "findings": [
+    {
+     "path": "packages/payload/src/config/defaults.ts",
+     "kind": "both-edited",
+     "symbol": "addDefaultsToConfig",
+     "side": null,
+     "message": "both sides edited `addDefaultsToConfig`; the combined change was never seen by either side, review it",
+     "line": 82
+    },
+    {
+     "path": "packages/translations/src/clientKeys.ts",
+     "kind": "both-edited",
+     "symbol": "clientTranslationKeys",
+     "side": null,
+     "message": "both sides edited `clientTranslationKeys`; the combined change was never seen by either side, review it",
+     "line": 7
+    },
+    {
+     "path": "packages/translations/src/languages/ar.ts",
+     "kind": "both-edited",
+     "symbol": "arTranslations",
+     "side": null,
+     "message": "both sides edited `arTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/az.ts",
+     "kind": "both-edited",
+     "symbol": "azTranslations",
+     "side": null,
+     "message": "both sides edited `azTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/bg.ts",
+     "kind": "both-edited",
+     "symbol": "bgTranslations",
+     "side": null,
+     "message": "both sides edited `bgTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/bnBd.ts",
+     "kind": "both-edited",
+     "symbol": "bnBdTranslations",
+     "side": null,
+     "message": "both sides edited `bnBdTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/bnIn.ts",
+     "kind": "both-edited",
+     "symbol": "bnInTranslations",
+     "side": null,
+     "message": "both sides edited `bnInTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/ca.ts",
+     "kind": "both-edited",
+     "symbol": "caTranslations",
+     "side": null,
+     "message": "both sides edited `caTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/cs.ts",
+     "kind": "both-edited",
+     "symbol": "csTranslations",
+     "side": null,
+     "message": "both sides edited `csTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/da.ts",
+     "kind": "both-edited",
+     "symbol": "daTranslations",
+     "side": null,
+     "message": "both sides edited `daTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/de.ts",
+     "kind": "both-edited",
+     "symbol": "deTranslations",
+     "side": null,
+     "message": "both sides edited `deTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/en.ts",
+     "kind": "both-edited",
+     "symbol": "enTranslations",
+     "side": null,
+     "message": "both sides edited `enTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/es.ts",
+     "kind": "both-edited",
+     "symbol": "esTranslations",
+     "side": null,
+     "message": "both sides edited `esTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/et.ts",
+     "kind": "both-edited",
+     "symbol": "etTranslations",
+     "side": null,
+     "message": "both sides edited `etTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/fa.ts",
+     "kind": "both-edited",
+     "symbol": "faTranslations",
+     "side": null,
+     "message": "both sides edited `faTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/fr.ts",
+     "kind": "both-edited",
+     "symbol": "frTranslations",
+     "side": null,
+     "message": "both sides edited `frTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/he.ts",
+     "kind": "both-edited",
+     "symbol": "heTranslations",
+     "side": null,
+     "message": "both sides edited `heTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/hr.ts",
+     "kind": "both-edited",
+     "symbol": "hrTranslations",
+     "side": null,
+     "message": "both sides edited `hrTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/hu.ts",
+     "kind": "both-edited",
+     "symbol": "huTranslations",
+     "side": null,
+     "message": "both sides edited `huTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/hy.ts",
+     "kind": "both-edited",
+     "symbol": "hyTranslations",
+     "side": null,
+     "message": "both sides edited `hyTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/it.ts",
+     "kind": "both-edited",
+     "symbol": "itTranslations",
+     "side": null,
+     "message": "both sides edited `itTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/ja.ts",
+     "kind": "both-edited",
+     "symbol": "jaTranslations",
+     "side": null,
+     "message": "both sides edited `jaTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/ko.ts",
+     "kind": "both-edited",
+     "symbol": "koTranslations",
+     "side": null,
+     "message": "both sides edited `koTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/lt.ts",
+     "kind": "both-edited",
+     "symbol": "ltTranslations",
+     "side": null,
+     "message": "both sides edited `ltTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/lv.ts",
+     "kind": "both-edited",
+     "symbol": "lvTranslations",
+     "side": null,
+     "message": "both sides edited `lvTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/my.ts",
+     "kind": "both-edited",
+     "symbol": "myTranslations",
+     "side": null,
+     "message": "both sides edited `myTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/nb.ts",
+     "kind": "both-edited",
+     "symbol": "nbTranslations",
+     "side": null,
+     "message": "both sides edited `nbTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/nl.ts",
+     "kind": "both-edited",
+     "symbol": "nlTranslations",
+     "side": null,
+     "message": "both sides edited `nlTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/pl.ts",
+     "kind": "both-edited",
+     "symbol": "plTranslations",
+     "side": null,
+     "message": "both sides edited `plTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/pt.ts",
+     "kind": "both-edited",
+     "symbol": "ptTranslations",
+     "side": null,
+     "message": "both sides edited `ptTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/ro.ts",
+     "kind": "both-edited",
+     "symbol": "roTranslations",
+     "side": null,
+     "message": "both sides edited `roTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/rs.ts",
+     "kind": "both-edited",
+     "symbol": "rsTranslations",
+     "side": null,
+     "message": "both sides edited `rsTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/rsLatin.ts",
+     "kind": "both-edited",
+     "symbol": "rsLatinTranslations",
+     "side": null,
+     "message": "both sides edited `rsLatinTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/ru.ts",
+     "kind": "both-edited",
+     "symbol": "ruTranslations",
+     "side": null,
+     "message": "both sides edited `ruTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/sk.ts",
+     "kind": "both-edited",
+     "symbol": "skTranslations",
+     "side": null,
+     "message": "both sides edited `skTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/sl.ts",
+     "kind": "both-edited",
+     "symbol": "slTranslations",
+     "side": null,
+     "message": "both sides edited `slTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/sv.ts",
+     "kind": "both-edited",
+     "symbol": "svTranslations",
+     "side": null,
+     "message": "both sides edited `svTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/th.ts",
+     "kind": "both-edited",
+     "symbol": "thTranslations",
+     "side": null,
+     "message": "both sides edited `thTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/tr.ts",
+     "kind": "both-edited",
+     "symbol": "trTranslations",
+     "side": null,
+     "message": "both sides edited `trTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/uk.ts",
+     "kind": "both-edited",
+     "symbol": "ukTranslations",
+     "side": null,
+     "message": "both sides edited `ukTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/vi.ts",
+     "kind": "both-edited",
+     "symbol": "viTranslations",
+     "side": null,
+     "message": "both sides edited `viTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/zh.ts",
+     "kind": "both-edited",
+     "symbol": "zhTranslations",
+     "side": null,
+     "message": "both sides edited `zhTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    },
+    {
+     "path": "packages/translations/src/languages/zhTw.ts",
+     "kind": "both-edited",
+     "symbol": "zhTwTranslations",
+     "side": null,
+     "message": "both sides edited `zhTwTranslations`; the combined change was never seen by either side, review it",
+     "line": 3
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "a313627a12fd68482f8c3956fccd10f74650507b",
+   "status": "ok",
+   "exit": 0,
+   "files": 116,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "138938ec5518ec591e4de070dd97e35886f26aaa",
+   "status": "ok",
+   "exit": 0,
+   "files": 23,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "5448061ac5bbb3d2bd656a329f129596dc1ecdba",
+   "status": "ok",
+   "exit": 0,
+   "files": 786,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "362bf2fd2639f1ef941ed6a6a39fd98605e0ea23",
+   "status": "ok",
+   "exit": 0,
+   "files": 15,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "fd42ad5f52ad95ecc345d11f7e3fdd7d6dd262e5",
+   "status": "ok",
+   "exit": 0,
+   "files": 207,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b2526585335aa7fec01228552e9f535ab96fdca5",
+   "status": "ok",
+   "exit": 0,
+   "files": 31,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "9a8769967ceea55738f86bc39a750c5a906b6b57",
+   "status": "ok",
+   "exit": 2,
+   "files": 68,
+   "findings": [
+    {
+     "path": "packages/ui/src/elements/BulkUpload/EditMany/DrawerContent.tsx",
+     "kind": "broken-reference",
+     "symbol": "slug",
+     "side": "theirs",
+     "message": "`slug` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept",
+     "line": 30
+    },
+    {
+     "path": "packages/ui/src/elements/BulkUpload/EditMany/index.tsx",
+     "kind": "broken-reference",
+     "symbol": "slug",
+     "side": "theirs",
+     "message": "`slug` was renamed or deleted by theirs, but ours added 3 uses of it that the merge kept",
+     "line": 22
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "138e51688e4df28dc8b10ce3162043a3b027e927",
+   "status": "ok",
+   "exit": 0,
+   "files": 16,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "2511c022e6dad82d1ea439cc5ecde4f060074126",
+   "status": "ok",
+   "exit": 0,
+   "files": 143,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "e04be4bf628d9f6528ff5c4cddb23b80eb1d00c4",
+   "status": "ok",
+   "exit": 0,
+   "files": 5,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "e39b1b5f987f89fc123cfcc492f440cbed228d9d",
+   "status": "ok",
+   "exit": 0,
+   "files": 242,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "caf68e48880707f4ae1710adeb2ff7b31ba0473e",
+   "status": "ok",
+   "exit": 0,
+   "files": 23,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "7a80820ce48dc71420d92e32ca076dc7d004375e",
+   "status": "ok",
+   "exit": 0,
+   "files": 137,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "84abfdf84ab84362a42909bb197025b8e27747d5",
+   "status": "ok",
+   "exit": 0,
+   "files": 5,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "219fd01717961e69db19796d9acf8d91a53b5e36",
+   "status": "ok",
+   "exit": 0,
+   "files": 76,
+   "findings": [
+    {
+     "path": "test/database/config.ts",
+     "kind": "both-edited",
+     "symbol": "default",
+     "side": null,
+     "message": "both sides edited `default`; the combined change was never seen by either side, review it",
+     "line": 29
+    }
+   ],
+   "conflicts": []
+  }
+ ]
+}
