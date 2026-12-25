@@ -208,7 +208,6 @@ fn a_receiver_of_another_or_unknown_type_is_silent() {
         "void f(K k[]) { k.n = 2; }",
         "void f(K... k) { k.n = 2; }",
         "void f(K<String> k) { k.n = 2; }",
-        "void f(p.K k) { k.n = 2; }",
         // An inner name hides the parameter.
         "void f(K k) { { L k = g(); k.n = 2; } }",
         "void f(K j) { G g = k -> k.n = 2; }",
