@@ -672,6 +672,8 @@ struct ScriptEdit<'a> {
 /// - neither changed an option in front of words the other changed, which may
 ///   be the option's values;
 /// - no command either side touched changes the shell the others run in (`cd`);
+/// - no command one side wrote is, but for more arguments, one the other side
+///   wrote elsewhere, which would run it twice;
 /// - a command both sides edited still runs the same program, and holds no
 ///   word or option twice in the result.
 fn merge_script(base: &str, ours: &str, theirs: &str) -> Option<String> {
@@ -698,6 +700,11 @@ fn merge_script(base: &str, ours: &str, theirs: &str) -> Option<String> {
         for y in only_t.iter().map(|&i| &te[i]) {
             let touch = x.span.0 <= y.span.1 && y.span.0 <= x.span.1;
             if touch && !both_kept(&b, x, y) {
+                return None;
+            }
+            let same_command =
+                matches!((x.within, y.within), (Some((bc, _)), Some((tb, _))) if bc == tb);
+            if !same_command && write_one_command(&new_commands(&o, x), &new_commands(&t, y)) {
                 return None;
             }
             let (Some((bc, oc)), Some((tb, tc))) = (x.within, y.within) else {
@@ -859,20 +866,34 @@ fn apply_edits<'a>(b: &Script<'a>, mut edits: Vec<&ScriptEdit<'a>>) -> Option<Ve
     Some(words)
 }
 
+/// The commands `edit` leaves in `side` that base does not have: the whole ones
+/// it adds, or the one it changes words of.
+fn new_commands<'e, 'a>(side: &'e Script<'a>, edit: &'e ScriptEdit<'a>) -> Vec<&'e [&'a str]> {
+    match edit.within {
+        Some((_, sc)) => vec![side.command(sc)],
+        None => {
+            let commands = edit.new.split(|w| *w == AND);
+            commands.filter(|c| !c.is_empty()).collect()
+        }
+    }
+}
+
+/// Whether some command of `x` and some command of `y` may be the same one with
+/// other arguments: all words of one are in the other.
+fn write_one_command(x: &[&[&str]], y: &[&[&str]]) -> bool {
+    let holds = |all: &[&str], some: &[&str]| some.iter().all(|w| all.contains(w));
+    x.iter()
+        .any(|c| y.iter().any(|d| holds(c, d) || holds(d, c)))
+}
+
 /// Whether two edits that meet are insertions at one place that can both stay:
-/// whole commands, none of them the start of another, or file paths.
+/// whole commands ([`write_one_command`] compares them), or file paths.
 fn both_kept(b: &Script<'_>, x: &ScriptEdit<'_>, y: &ScriptEdit<'_>) -> bool {
     if x.at != y.at || !x.at.is_empty() {
         return false;
     }
     match (x.within, y.within) {
-        (None, None) => {
-            fn commands<'e, 'a>(e: &'e ScriptEdit<'a>) -> impl Iterator<Item = &'e [&'a str]> {
-                e.new.split(|w| *w == AND).filter(|c| !c.is_empty())
-            }
-            commands(x)
-                .all(|c| commands(y).all(|other| !c.starts_with(other) && !other.starts_with(c)))
-        }
+        (None, None) => true,
         (Some((command, _)), Some(_)) => {
             let mut new = x.new.iter().chain(&y.new).map(|w| path_extension(w));
             let Some(Some(ext)) = new.next() else {
@@ -981,33 +1002,46 @@ fn sets_shell_state(b: &Script<'_>, side: &Script<'_>, e: &ScriptEdit<'_>) -> bo
     }
 }
 
-/// Whether a command holds no word twice. Options and variables count by name
-/// (`--x=1` and `--no-x` are both `--x`), and a short option may not stand
-/// beside a long one it could abbreviate.
+/// Whether a command holds no word twice, options and variables counted by name.
+///
+/// - Long options are one however they are spelled: `--maxWorkers=2` and
+///   `--max-workers`, `--noEmit` and `--emit`.
+/// - A short option may hold several, or a value: `-sj8` is `-s` and `-j`. Every
+///   letter up to the first other character counts, and all numbers (`-5`) are
+///   one option.
+/// - A short option may not stand beside a long one it could abbreviate.
 fn words_once(command: &[&str]) -> bool {
     let mut seen: HashSet<String> = HashSet::new();
-    let mut names = command.iter().map(|w| {
+    let (mut short, mut long) = (HashSet::new(), HashSet::new());
+    for w in command {
         let name = match w.split_once('=') {
             Some((name, _)) if w.starts_with('-') || is_assignment(w) => name,
             _ => w.strip_prefix("./").unwrap_or(w),
         };
-        match name.strip_prefix("--no-") {
-            Some(positive) => format!("--{positive}"),
-            None => name.to_owned(),
+        let mut keys: HashSet<String> = HashSet::new();
+        if let Some(option) = name.strip_prefix("--") {
+            let option = option.replace(['-', '_'], "").to_ascii_lowercase();
+            let positive = option.strip_prefix("no").unwrap_or(&option);
+            long.extend(option.chars().next());
+            long.extend(positive.chars().next());
+            keys.insert(format!("--{positive}"));
+        } else if let Some(option) = name.strip_prefix('-') {
+            let letters = option.chars().take_while(char::is_ascii_alphabetic);
+            keys.extend(letters.clone().map(|c| format!("-{c}")));
+            short.extend(letters.map(|c| c.to_ascii_lowercase()));
+            if keys.is_empty() {
+                let number = option.starts_with(|c: char| c.is_ascii_digit());
+                keys.insert(if number { "-0" } else { name }.to_owned());
+                short.extend(option.chars().next());
+            }
+        } else {
+            keys.insert(name.to_owned());
         }
-    });
-    if !names.all(|name| seen.insert(name)) {
-        return false;
+        if !keys.into_iter().all(|key| seen.insert(key)) {
+            return false;
+        }
     }
-    let first = |name: &str, dashes: &str| {
-        let c = name.strip_prefix(dashes)?.chars().next()?;
-        (c != '-').then_some(c.to_ascii_lowercase())
-    };
-    let long: HashSet<char> = seen.iter().filter_map(|n| first(n, "--")).collect();
-    !seen
-        .iter()
-        .filter_map(|n| first(n, "-"))
-        .any(|c| long.contains(&c))
+    short.is_disjoint(&long)
 }
 
 /// Merge three versions of an npm lockfile (`package-lock.json`,

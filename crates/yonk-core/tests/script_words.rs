@@ -184,6 +184,38 @@ fn the_same_option_or_word_added_twice() {
     ] {
         conflict("lint src lib web", ours, theirs);
     }
+    // A value attached to a short option, and one name spelled two ways.
+    for (base, ours, theirs) in [
+        ("make -k a b", "make -j8 -k a b", "make -k a b -j4"),
+        ("make -k a b", "make -sj8 -k a b", "make -k a b -j4"),
+        ("gcc -c a.c b.c", "gcc -O2 -c a.c b.c", "gcc -c a.c b.c -O3"),
+        ("head -q a b", "head -5 -q a b", "head -q a b -10"),
+        (
+            "vitest --run a b",
+            "vitest --maxWorkers=2 --run a b",
+            "vitest --run a b --max-workers=4",
+        ),
+        (
+            "tsc --run a b",
+            "tsc --noEmit=true --run a b",
+            "tsc --run a b --no-emit",
+        ),
+        // `-n` may be short for `--node`, and `-c` for `--no-color`.
+        ("lint --run a b", "lint --node=1 --run a b", "lint --run a b -n"),
+        ("lint --run a b", "lint --no-color=1 --run a b", "lint --run a b -c"),
+    ] {
+        conflict(base, ours, theirs);
+    }
+}
+
+#[test]
+fn different_short_options_added() {
+    clean(
+        "make -k a b",
+        "make -s -k a b",
+        "make -k a b -i",
+        "make -s -k a b -i",
+    );
 }
 
 #[test]
@@ -203,6 +235,29 @@ fn a_command_removed_and_edited() {
 fn the_same_new_command_with_other_arguments() {
     conflict("lint", "lint && pack", "lint && pack --all");
     conflict("lint && check", "lint && check && pack", "pack && lint && check");
+    // At different places.
+    conflict("a && b", "pack && a && b", "a && b && pack --all");
+    conflict("a && b", "pack src && a && b", "a && b && pack --all src");
+    // Edited into it.
+    conflict("a && b", "pack && b", "a && pack --all");
+    conflict("a && b", "pack && b", "a && b && pack --all");
+}
+
+#[test]
+fn different_commands_added_at_different_places() {
+    clean(
+        "a && b",
+        "pack && a && b",
+        "a && b && ship",
+        "pack && a && b && ship",
+    );
+    // The same program with other arguments is another command.
+    clean(
+        "a && b",
+        "npm run test:c && a && b",
+        "a && b && npm run test:d",
+        "npm run test:c && a && b && npm run test:d",
+    );
 }
 
 #[test]
@@ -352,7 +407,10 @@ fn clashes_reports_a_merged_script_as_settled() {
 
 #[test]
 fn odd_scripts_do_not_panic() {
-    let odd = ["", " ", "&&", "a &&", "&& a", "é ü", "a", "a && b", "--", "=", "- -", "/ . ./"];
+    let odd = [
+        "", " ", "&&", "a &&", "&& a", "é ü", "a", "a && b", "--", "=", "- -", "/ . ./", "-", "--no",
+        "--=", "-é", "a -5 -x", "a b", "a - b", "a b --", "a --no b", "a b --=",
+    ];
     for b in odd {
         for o in odd {
             for t in odd {
