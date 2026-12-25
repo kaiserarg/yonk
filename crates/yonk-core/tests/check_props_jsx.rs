@@ -698,6 +698,35 @@ fn silent_default_imports() {
     }
 }
 
+/// `<link>` is the native element even where `link` is imported.
+#[test]
+fn a_native_element_named_like_an_import_is_silent() {
+    let base = "export default function Link(p: { a: number }) {\n  return <b>{p.a}</b>;\n}\nexport { Link };\n";
+    let x = base.replace("a: number", "a: number; b: number");
+    for (name, import) in [
+        ("default import", "import link from './link';"),
+        ("default as", "import { default as link } from './link';"),
+        ("named alias", "import { Link as link } from './link';"),
+    ] {
+        for element in ["<link rel=\"icon\" />", "<link rel=\"icon\"></link>"] {
+            let y = format!("{import}\nexport const parts = [link];\nexport const u = {element};\n");
+            let files = [("link.tsx", base, &*x, base), ("u.tsx", "", "", &*y)];
+            assert_silent(name, &files);
+        }
+    }
+    // The component under a name of its own, beside the native element.
+    let y = "import link, { Link } from './link';\nexport const parts = [link];\nexport const u = <p><link rel=\"icon\" /><Link a={1} /></p>;\n";
+    let files = [("link.tsx", base, &*x, base), ("u.tsx", "", "", y)];
+    for (_, found) in both_orders("both", &files) {
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].message.contains("added `<Link>` without it"));
+    }
+    // Setting its default props through the lowercase name still counts.
+    let y = y.replace("export const parts = [link]", "link.defaultProps = { b: 1 }");
+    let files = [("link.tsx", base, &*x, base), ("u.tsx", "", "", &*y)];
+    assert_silent("default props", &files);
+}
+
 #[test]
 fn silent_default_exports() {
     for (name, tail) in [

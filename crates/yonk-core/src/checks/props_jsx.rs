@@ -17,6 +17,8 @@
 //!   nothing reads a member of it, such as `Button.defaultProps`.
 //! - A default import counts only if the component itself is the declaring
 //!   file's one default export: `export default memo(Button)` is not.
+//! - A tag that starts with a lowercase letter is a native element, whatever
+//!   the file imports under that name.
 //! - An element with a spread or type arguments is not judged, and neither is
 //!   a file with a `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck`.
 //! - `key`, `ref`, `children`, `css`, names with a `-` or `:`, and props with
@@ -431,7 +433,8 @@ impl<'f> Target<'f, '_> {
                 .map(|(local, _)| local)
                 .collect()
         };
-        if locals.is_empty() {
+        // Without a name that an element can use, there is nothing to judge.
+        if locals.iter().all(|local| is_native(local)) {
             return Some(out);
         }
         if ["@ts-ignore", "@ts-expect-error", "@ts-nocheck"]
@@ -473,6 +476,9 @@ impl<'f> Target<'f, '_> {
         if element.child_by_field_name("type_arguments").is_some() {
             return;
         }
+        if node_field(element, "name", src).is_some_and(is_native) {
+            return;
+        }
         let tag = element.child_by_field_name("name").map(|n| n.id());
         let mut passed = HashSet::new();
         let mut c = element.walk();
@@ -504,6 +510,12 @@ impl<'f> Target<'f, '_> {
         self.files.get(self.home).is_some_and(names)
             && self.files.iter().filter(|f| names(f)).count() == 1
     }
+}
+
+/// Whether JSX reads the tag `name` as a native element, such as `<link>`, even
+/// where a binding has that name.
+fn is_native(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_lowercase())
 }
 
 /// Whether `node` is one of `names` as a value, or the name of a class, which
