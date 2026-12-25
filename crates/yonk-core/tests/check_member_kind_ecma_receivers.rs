@@ -287,7 +287,6 @@ fn several_calls_are_one_finding() {
 #[test]
 fn a_receiver_that_may_be_something_else_is_silent() {
     for text in [
-        "let k = new K();\nk.size();\n",
         "var k = new K();\nk.size();\n",
         "const k: Other = new K();\nk.size();\n",
         "const k = new K() as Other;\nk.size();\n",

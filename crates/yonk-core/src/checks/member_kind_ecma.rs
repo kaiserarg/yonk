@@ -1,8 +1,8 @@
 //! A use of a TypeScript class member that no longer fits because the other
 //! side changed what kind of member it is (beads yonk-dxf04, yonk-1lp83.60,
-//! yonk-1lp83.248): a property or a getter became a method and the new code
-//! still computes with it (`u.size + 1`), or a method became a getter and the
-//! new code still calls it (`u.size()`).
+//! yonk-1lp83.248, yonk-1lp83.296): a property or a getter became a method and
+//! the new code still computes with it (`u.size + 1`), or a method became a
+//! getter and the new code still calls it (`u.size()`).
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
@@ -18,6 +18,12 @@
 //! - For a call of a new getter, the receiver may also be:
 //!   - `new K()` itself, or a `const k = new K()` without a type ([`is_new`]),
 //!     under the same rules for the scope.
+//!   - a `let k = new K()` without a type, if the class has no base class.
+//!     Assigning to `k` anywhere in its scope rules it out ([`is_read`]).
+//!   - a parameter or variable annotated with exactly `a.K`, after an
+//!     `import * as a` of the class's file ([`is_space_class`]), if the class
+//!     has no base class. The file may use the name `a` only for that import,
+//!     as in `a.K` or `a.other` ([`is_space_use`]).
 //!   - `this` in a method, the constructor or a field value of the class itself
 //!     ([`own_member`]), directly or in arrow functions there. The class has no
 //!     base class, and nothing in that member may narrow `this`
@@ -28,22 +34,26 @@
 //!     class has no base class, and its file has no `this is L` type.
 //!
 //!   A file that sets up mocks ([`has_mock`]) may have replaced the class, so
-//!   there `new K()` and subclasses don't count.
+//!   there `new K()`, also as the value of a `k`, and subclasses don't count.
 //! - The class's name means the class everywhere in the using file
 //!   ([`is_class_use`]), which declares it or imports it by name through a
 //!   relative path that fits no other file of the merge.
 //! - A property use counts only where a function makes no sense
 //!   ([`needs_value`]): `g(u.size)` or `return u.size` may want the method.
 //!
-//! Limits: `?.`, a getter without a written type, barrel files, namespace and
-//! default imports and path aliases are not reported. Files the merge did not
-//! change are not seen. Of receivers without a written type, these are missed:
-//! `let k = new K()` and `var`, a `k` that another file imports, a parameter,
-//! the result of a call, and a property read on `new K()` or such a `k` after
-//! the member became a method. Of `this`, these are missed: one read as a
-//! property after the member became a method; one in a class with a base class
-//! other than a subclass as above, so also in a subclass of a subclass; one in a
-//! class expression, a static member, or a `function` or an object literal's
+//! Limits: `?.`, a getter without a written type, barrel files, default imports
+//! and path aliases are not reported. Files the merge did not change are not
+//! seen. Of namespace imports, these are missed: `new a.K()`, `extends a.K`, a
+//! property read on a `k: a.K` after the member became a method, and a file that
+//! uses the name `a` for anything else, such as a parameter or `g(a)`. Of
+//! receivers without a written type, these are missed: `var k = new K()`, a `k`
+//! that another file imports, a parameter, the result of a call, and a property
+//! read on `new K()` or such a `k` after the member became a method. A
+//! `let k = new K()` and a `k: a.K` are also missed when the class has a base
+//! class, or its file a `this is L` type. Of `this`, these are missed: one read
+//! as a property after the member became a method; one in a class with a base
+//! class other than a subclass as above, so also in a subclass of a subclass; one
+//! in a class expression, a static member, or a `function` or an object literal's
 //! method; and one in a member that also compares `this` or passes it to a call,
 //! or in a file with a `this is L` type. `super.size()` is missed too.
 //!
@@ -279,6 +289,8 @@ struct Receiver<'a> {
     /// The id of the node that declares it.
     declared: usize,
     scope: Range<usize>,
+    /// Its type is written `a.K`, through a namespace import.
+    by_space: bool,
     /// Nothing in its scope may rebind the name.
     known: bool,
     broken: usize,
@@ -360,7 +372,8 @@ impl<'a> Target<'_, 'a> {
     /// Check the class and the member's type in the home file's trees: `None`
     /// if in doubt, else whether the merged file exports the class by name, and
     /// whether `this` in a subclass is sure to have the class's members: the
-    /// class has no base class and the file no `this is L` type.
+    /// class has no base class and the file no `this is L` type. A
+    /// `let k = new K()` and a `k: a.K` count only then, too.
     fn confirm(&self, x: usize, y: usize) -> Option<(bool, bool)> {
         let Changed {
             class,
@@ -446,23 +459,38 @@ impl<'a> Target<'_, 'a> {
         }
         let tree = &*f.tree(v)?;
         // What the class is called here, and the id of the import that says so.
+        // The same of the one `import * as a` of its file, where that counts.
+        let getter = self.changed.now == Kind::Getter;
+        let mut space = None;
         let (local, import) = if i == self.home {
             (class, None)
         } else {
-            let mut imports = imports(tree, src, class)
+            let (named, spaces) = imports(tree, src, class);
+            if getter && plain_base {
+                let mut spaces = spaces
+                    .into_iter()
+                    .filter(|(_, _, source)| self.is_home(f.path, source));
+                space = match (spaces.next(), spaces.next()) {
+                    (Some((id, name, _)), None) => Some((id, name)),
+                    _ => None,
+                };
+            }
+            let mut named = named
                 .into_iter()
                 .filter(|(_, _, source)| self.is_home(f.path, source));
-            match (imports.next(), imports.next()) {
+            match (named.next(), named.next()) {
                 (Some((id, local, _)), None) => (local, Some(id)),
                 (None, _) => (class, None),
                 _ => return None,
             }
         };
-        let getter = self.changed.now == Kind::Getter;
+        let space_name = space.map(|(_, name)| name);
         // Whether `new K()` and what extends the class are sure to be of it.
         let real = getter && !has_mock(src);
         let mut all = 0;
         let mut known = true;
+        // Whether the namespace's name means that import everywhere.
+        let mut space_known = true;
         let mut receivers: Vec<Receiver<'a>> = Vec::new();
         // The class member around each broken use on `this`, and those members
         // in which `this` may be narrowed to another type.
@@ -501,23 +529,44 @@ impl<'a> Target<'_, 'a> {
                 all += usize::from(node_field(node, "property", src) == Some(member));
             }
             "required_parameter" | "optional_parameter" | "variable_declarator" => {
-                receivers.extend(receiver(node, src, local, real));
+                receivers.extend(receiver(
+                    node,
+                    src,
+                    |t| is_space_class(t, src, space_name, class),
+                    local,
+                    real,
+                    plain_base,
+                ));
             }
             "identifier"
             | "type_identifier"
             | "shorthand_property_identifier"
             | "shorthand_property_identifier_pattern"
-                if known && src.get(node.byte_range()) == Some(local) =>
+                if known =>
             {
-                known = match import {
-                    // Without an import any mention is of something unknown.
-                    None if i != self.home => false,
-                    _ => is_class_use(node, import),
-                };
+                let name = src.get(node.byte_range());
+                if name == Some(local) {
+                    let in_space = node
+                        .parent()
+                        .is_some_and(|p| is_space_class(p, src, space_name, class));
+                    known = in_space
+                        || match import {
+                            // Without an import any mention is of something unknown.
+                            None if i != self.home => false,
+                            _ => is_class_use(node, import),
+                        };
+                }
+                if let Some((id, space)) = space {
+                    if name == Some(space) {
+                        space_known &= is_space_use(node, id);
+                    }
+                }
             }
             _ => {}
         });
-        if !known {
+        // Without those receivers an old use could look new, so not even the
+        // others are counted.
+        if !known || (!space_known && receivers.iter().any(|r| r.by_space)) {
             return None;
         }
         let mut broken = if receivers.is_empty() {
@@ -836,10 +885,38 @@ fn is_plain(node: Node, src: &str) -> bool {
     true
 }
 
-/// Each `import { class }` or `import { class as local }`: the specifier's id,
-/// the local name and the module.
-fn imports<'a>(tree: &Tree, src: &'a str, class: &str) -> Vec<(usize, &'a str, &'a str)> {
+/// Whether `node`, a type, is `space.class`, where `space` is what the file
+/// calls the namespace import of the class's file.
+fn is_space_class(node: Node, src: &str, space: Option<&str>, class: &str) -> bool {
+    space.is_some()
+        && node.kind() == "nested_type_identifier"
+        && node_field(node, "name", src) == Some(class)
+        && node
+            .child_by_field_name("module")
+            .is_some_and(|m| m.kind() == "identifier" && src.get(m.byte_range()) == space)
+}
+
+/// Whether `node`, spelled like a namespace import, certainly is that import:
+/// its own name, with the id `import`, or the `a` of a type or value `a.b`.
+/// Anything else may give the name another meaning or pass the namespace on.
+fn is_space_use(node: Node, import: usize) -> bool {
+    node.kind() == "identifier"
+        && (node.id() == import
+            || node.parent().is_some_and(|p| match p.kind() {
+                "nested_type_identifier" => is_field(p, "module", node),
+                "member_expression" => is_field(p, "object", node),
+                _ => false,
+            }))
+}
+
+/// The id of the node that imports something, its local name and the module.
+type Import<'a> = (usize, &'a str, &'a str);
+
+/// Each `import { class }` or `import { class as local }`, with the specifier's
+/// id, and each `import * as local`, with the id of the name.
+fn imports<'a>(tree: &Tree, src: &'a str, class: &str) -> (Vec<Import<'a>>, Vec<Import<'a>>) {
     let mut out = Vec::new();
+    let mut spaces = Vec::new();
     let root = tree.root_node();
     let mut c = root.walk();
     for statement in root.named_children(&mut c) {
@@ -857,6 +934,15 @@ fn imports<'a>(tree: &Tree, src: &'a str, class: &str) -> Vec<(usize, &'a str, &
             let mut c = clause.walk();
             for named in clause.named_children(&mut c) {
                 let mut c = named.walk();
+                if named.kind() == "namespace_import" {
+                    let name = named
+                        .named_children(&mut c)
+                        .find(|n| n.kind() == "identifier");
+                    spaces.extend(
+                        name.and_then(|n| Some((n.id(), src.get(n.byte_range())?, source))),
+                    );
+                    continue;
+                }
                 for spec in named.named_children(&mut c) {
                     if spec.kind() != "import_specifier"
                         || node_field(spec, "name", src) != Some(class)
@@ -870,16 +956,27 @@ fn imports<'a>(tree: &Tree, src: &'a str, class: &str) -> Vec<(usize, &'a str, &
             }
         }
     }
-    out
+    (out, spaces)
 }
 
 /// The receiver that the parameter or declarator `node` declares, if it is a
-/// plain name annotated with exactly `class` or, with `own`, a `const` that is
-/// a `new class(..)`.
-fn receiver<'a>(node: Node, src: &'a str, class: &str, own: bool) -> Option<Receiver<'a>> {
-    let is_typed = annotated(node, "type")
-        .is_some_and(|t| t.kind() == "type_identifier" && src.get(t.byte_range()) == Some(class));
-    if !is_typed && !(own && is_new(node, src, class)) {
+/// plain name annotated with exactly `class` or a type that is `in_space`, or,
+/// with `own`, a `const` (or `let`, with `with_let`) that is a `new class(..)`.
+fn receiver<'a>(
+    node: Node,
+    src: &'a str,
+    in_space: impl Fn(Node) -> bool,
+    class: &str,
+    own: bool,
+    with_let: bool,
+) -> Option<Receiver<'a>> {
+    let annotation = annotated(node, "type");
+    let by_space = annotation.is_some_and(in_space);
+    let is_typed = by_space
+        || annotation.is_some_and(|t| {
+            t.kind() == "type_identifier" && src.get(t.byte_range()) == Some(class)
+        });
+    if !is_typed && !(own && is_new(node, src, class, with_let)) {
         return None;
     }
     let (name, scope) = if node.kind() == "variable_declarator" {
@@ -914,6 +1011,7 @@ fn receiver<'a>(node: Node, src: &'a str, class: &str, own: bool) -> Option<Rece
         name: src.get(name.byte_range())?,
         declared: name.id(),
         scope: scope.byte_range(),
+        by_space,
         known: true,
         broken: 0,
     })
@@ -961,12 +1059,18 @@ fn is_read(node: Node, src: &str) -> bool {
     }
 }
 
-/// Whether `node` is the `k = new class(..)` of a `const` without a type.
-fn is_new(node: Node, src: &str, class: &str) -> bool {
+/// Whether `node` is the `k = new class(..)` of a `const`, or of a `let` with
+/// `with_let`, without a type.
+fn is_new(node: Node, src: &str, class: &str, with_let: bool) -> bool {
     node.kind() == "variable_declarator"
         && node.child_by_field_name("type").is_none()
         && node.parent().is_some_and(|d| {
-            d.kind() == "lexical_declaration" && node_field(d, "kind", src) == Some("const")
+            d.kind() == "lexical_declaration"
+                && match node_field(d, "kind", src) {
+                    Some("const") => true,
+                    Some("let") => with_let,
+                    _ => false,
+                }
         })
         && node
             .child_by_field_name("value")
@@ -1324,6 +1428,8 @@ mod tests {
         for used in [
             "export const n = new U().size();\n",
             "const u = new U();\nexport const n = u.size();\n",
+            "let u = new U();\nexport const n = u.size();\n",
+            "import * as a from './u';\nexport const f = (u: a.U) => u.size();\n",
             "export class V extends U {\n  f() {\n    return this.size();\n  }\n}\n",
         ] {
             let user = format!("import {{ U }} from './u';\n\n{used}");
