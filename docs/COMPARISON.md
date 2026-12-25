@@ -128,12 +128,13 @@ change merges that Origin runs on its server.
 
 ## Benchmark
 
-These numbers come from two runs recorded in BENCHMARK.md: the human merges
+These numbers come from three runs recorded in BENCHMARK.md: the human merges
 from the [2026-12-14 head-to-head](BENCHMARK.md#2026-12-14-git-yonk-weave-and-mergiraf-head-to-head-bead-yonk-slg73), and the agent PRs
-from the [2026-12-24 run](BENCHMARK.md#2026-12-24-git-yonk-weave-and-mergiraf-on-agent-prs-run-again-bead-yonk-ccmsd13).
-Both replay the same past merges once with plain Git and once with each of
+from the [2026-12-24 run](BENCHMARK.md#2026-12-24-git-yonk-weave-and-mergiraf-on-agent-prs-run-again-bead-yonk-ccmsd13) of 14 repos
+plus the [2026-12-25 run](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-the-agent-pr-repos-left-out-bead-yonk-rk03r) of 3 more, on the same Yonk build.
+Each replays its merges once with plain Git and once with each of
 Yonk, weave 0.7.1 and Mergiraf 0.20.0 as the merge driver
-(`yonk bench --driver`), each run on one machine. Conflicts are
+(`yonk bench --driver`). Conflicts are
 counted in files, in every language, including files a tool cannot parse.
 "Removed" means Git left the file conflicted and the tool merged it cleanly;
 "added" means Git merged the file cleanly and the tool conflicted on it.
@@ -146,9 +147,9 @@ Aura has not been run on these merges.
 | Human merges: newest 100 merges of 20 pinned repos (1,989 merges), conflicted files removed ([BENCHMARK.md](BENCHMARK.md#2026-12-14-git-yonk-weave-and-mergiraf-head-to-head-bead-yonk-slg73)) | 598 conflicted files, the baseline ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 60 removed (10.0%), 13 added ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 103 removed (17.2%), 4 added ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 223 removed (37.3%), 0 added ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) |
 | Code files only, same run | 277 conflicted files ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 39 removed ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | **70 removed**: Mergiraf merges more code than Yonk ([BENCHMARK.md](BENCHMARK.md#where-yonk-loses)) | 40 removed ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) |
 | Config (mostly `package.json`) and changelogs, same run | 170 config and 88 changelog files conflicted ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 3 config, 2 changelogs ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 10 config, 3 changelogs ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 83 config, 82 changelogs; most of Yonk's lead, mostly in express ([BENCHMARK.md](BENCHMARK.md#where-yonk-loses)) |
-| False clean merges among the conflicts each tool removed (human merges, then agent PRs) | Not applicable: Git left these files conflicted ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 0 and 3 of the 87 agent-PR results read ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each), [agent PRs](BENCHMARK.md#2026-12-24-git-yonk-weave-and-mergiraf-on-agent-prs-run-again-bead-yonk-ccmsd13)) | 5 and 12 of the 112 agent-PR results read: mostly a name declared or imported twice, or a use of a name the other side removed ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each), [agent PRs](BENCHMARK.md#2026-12-24-git-yonk-weave-and-mergiraf-on-agent-prs-run-again-bead-yonk-ccmsd13)) | 0 and 0, with all 74 agent-PR results read and 2 unsure ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each), [agent PRs](BENCHMARK.md#2026-12-24-git-yonk-weave-and-mergiraf-on-agent-prs-run-again-bead-yonk-ccmsd13)). An earlier run (1,500 merges of 5 repos) found 2 among the 7 conflicts Yonk removed then; both are fixed on main ([BENCHMARK.md](BENCHMARK.md#2026-12-12-five-repos-after-never-worse-than-git-bead-yonk-9h9), [yonk check](BENCHMARK.md#2026-12-12-does-yonk-check-flag-the-two-false-clean-merges-bead-yonk-fk44)) |
+| False clean merges among the conflicts each tool removed (human merges, then agent PRs) | Not applicable: Git left these files conflicted ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 0 and 3 of the 107 agent-PR results read ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each), [agent PRs](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-the-agent-pr-repos-left-out-bead-yonk-rk03r)) | 5 and 18 of the 142 agent-PR results read: mostly a name declared or imported twice, or a use of a name the other side removed ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each), [agent PRs](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-the-agent-pr-repos-left-out-bead-yonk-rk03r)) | 0 and 1, with all 93 agent-PR results read and 2 unsure. The 1 is vscode `613fe2ad5a63`: the result calls a method the other side deleted in another file. `yonk check` flags it, but the merge driver did not keep the conflict ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each), [agent PRs](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-the-agent-pr-repos-left-out-bead-yonk-rk03r)). An earlier run (1,500 merges of 5 repos) found 2 among the 7 conflicts Yonk removed then; both are fixed on main ([BENCHMARK.md](BENCHMARK.md#2026-12-12-five-repos-after-never-worse-than-git-bead-yonk-9h9), [yonk check](BENCHMARK.md#2026-12-12-does-yonk-check-flag-the-two-false-clean-merges-bead-yonk-fk44)) |
 | Removed conflicts whose clean result differs from the human merge commit, same run | Baseline ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 17 ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 33 ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 88: 14 order only, 42 where the human also edited, 32 content; 72 of the 88 are express. Not hand-triaged in this run ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) |
-| Agent PRs: 865 entries (merges and pairs of open PRs) of 14 repos ([agent PRs](BENCHMARK.md#2026-12-24-git-yonk-weave-and-mergiraf-on-agent-prs-run-again-bead-yonk-ccmsd13)) | 347 conflicted files ([agent PRs](BENCHMARK.md#2026-12-24-git-yonk-weave-and-mergiraf-on-agent-prs-run-again-bead-yonk-ccmsd13)) | 90 removed (25.9%), 30 added ([agent PRs](BENCHMARK.md#2026-12-24-git-yonk-weave-and-mergiraf-on-agent-prs-run-again-bead-yonk-ccmsd13)) | **126 removed (36.3%)**, 1 added ([agent PRs](BENCHMARK.md#2026-12-24-git-yonk-weave-and-mergiraf-on-agent-prs-run-again-bead-yonk-ccmsd13)) | 74 removed (21.3%), 4 added ([agent PRs](BENCHMARK.md#2026-12-24-git-yonk-weave-and-mergiraf-on-agent-prs-run-again-bead-yonk-ccmsd13)) |
+| Agent PRs: 865 and 293 entries (merges and pairs of open PRs) of 17 repos ([agent PRs](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-the-agent-pr-repos-left-out-bead-yonk-rk03r)) | 414 conflicted files ([agent PRs](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-the-agent-pr-repos-left-out-bead-yonk-rk03r)) | 110 removed (26.5%), 44 added ([agent PRs](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-the-agent-pr-repos-left-out-bead-yonk-rk03r)) | **156 removed (37.6%)**, 2 added ([agent PRs](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-the-agent-pr-repos-left-out-bead-yonk-rk03r)) | 93 removed (22.4%), the fewest of the three, 6 added ([agent PRs](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-the-agent-pr-repos-left-out-bead-yonk-rk03r)) |
 | Time for the 1,989 human merges, seconds ([BENCHMARK.md](BENCHMARK.md#2026-12-14-git-yonk-weave-and-mergiraf-head-to-head-bead-yonk-slg73)) | Every run replays Git too, so it has no separate time ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 594 ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 675 ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 576. A wash: the replay, not the driver, dominates ([BENCHMARK.md](BENCHMARK.md#where-yonk-loses)) |
 
 Where Yonk loses ([BENCHMARK.md](BENCHMARK.md#where-yonk-loses)):
@@ -159,13 +160,22 @@ Where Yonk loses ([BENCHMARK.md](BENCHMARK.md#where-yonk-loses)):
   both sides edited conflicted. Mergiraf pays for it with 5 confirmed false
   clean merges where Yonk has none
   ([BENCHMARK.md](BENCHMARK.md#where-yonk-loses)).
-- **Agent PRs**: Yonk trails both rivals. Of the 347 conflicted files, Mergiraf
-  removes 126, weave 90 and Yonk 74
-  ([BENCHMARK.md](BENCHMARK.md#2026-12-24-git-yonk-weave-and-mergiraf-on-agent-prs-run-again-bead-yonk-ccmsd13)).
-  Mergiraf merges two edits inside one function more often. Mergiraf has 12
-  false clean merges among the 112 results read, weave 3 among 87 and Yonk 0
-  among 74; every file Yonk removed was read, and a sample for weave and
-  Mergiraf. The run covers 14 of the corpus's 19 repos.
+- **Agent PRs**: Yonk removes the fewest conflicts of the three. Of the 414
+  conflicted files, Mergiraf removes 156, weave 110 and Yonk 93
+  ([BENCHMARK.md](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-the-agent-pr-repos-left-out-bead-yonk-rk03r)).
+  Mergiraf merges two edits inside one function more often. Mergiraf has 18
+  false clean merges among the 142 results read, weave 3 among 107 and Yonk 1
+  among 93; every file Yonk removed was read, and only part of the 14-repo
+  run's results for weave and Mergiraf.
+- **One known wrong merge on agent PRs**: in vscode `613fe2ad5a63`, one side
+  deleted a method and the other added a call to it in another file,
+  `agentService.ts`. Yonk merged that file cleanly and the result does not
+  compile. `yonk check` flags it, but the merge driver did not keep the
+  conflict. Mergiraf makes the same wrong merge
+  ([BENCHMARK.md](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-the-agent-pr-repos-left-out-bead-yonk-rk03r)).
+- **Agent-PR repos not run**: the runs cover 17 of the corpus's 19 repos.
+  BerriAI/litellm and grafana/grafana are missing, both for lack of time
+  ([BENCHMARK.md](BENCHMARK.md#repos-still-left-out)).
 - Yonk's lead in total removed files comes from `package.json` and
   changelogs, mostly in one repo (express), not from code.
 
@@ -196,10 +206,11 @@ and we have not reproduced them.
   In the later run on 1,989 human merges, Yonk had no confirmed false clean
   merge and Mergiraf had 5
   ([BENCHMARK.md](BENCHMARK.md#2026-12-14-git-yonk-weave-and-mergiraf-head-to-head-bead-yonk-slg73)).
-  On 865 agent-PR entries, Yonk had 0 among 74 removed conflicts and Mergiraf 12
-  among the 112 read, but Mergiraf removed more conflicts: 126 to Yonk's 74 and
-  weave's 90
-  ([BENCHMARK.md](BENCHMARK.md#2026-12-24-git-yonk-weave-and-mergiraf-on-agent-prs-run-again-bead-yonk-ccmsd13)).
+  On the agent PRs of 17 repos, Yonk had 1 among 93 removed conflicts (vscode
+  `613fe2ad5a63`, which `yonk check` flags), weave 3 among the 107 read and
+  Mergiraf 18 among the 142 read. Yonk also removed the fewest conflicts: 93 to
+  weave's 110 and Mergiraf's 156
+  ([BENCHMARK.md](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-the-agent-pr-repos-left-out-bead-yonk-rk03r)).
   `yonk setup` installs git hooks that run `yonk check` on every merge
   before it is committed; keep them on rather than trusting a clean result
   alone.

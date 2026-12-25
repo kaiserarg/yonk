@@ -9,7 +9,9 @@ merges, and that Yonk leaves conflicted.
 
 The run covers 14 of the corpus's 19 repos. The rerun of 2026-12-24 covers 14
 too, with sentry in place of supabase; its loss table is in
-[the last section](#2026-12-24-the-rerun-after-the-fixes-bead-yonk-ccmsd13).
+[its own section](#2026-12-24-the-rerun-after-the-fixes-bead-yonk-ccmsd13).
+The run of 2026-12-25 adds repos the rerun left out; its loss table is in
+[the last section](#2026-12-25-the-repos-added-bead-yonk-rk03r).
 
 No result of Yonk's was found to be a false clean merge: of 68 removed
 conflicts, 66 read as right and 2 as unsure (the table in
@@ -268,3 +270,34 @@ merged again:
   safety rule and stays.
 - The groups under "What stays a conflict" above: `nested_insert`,
   `both_inserted`, `delete_vs_edit`, and two values for one key.
+
+## 2026-12-25: the repos added (bead yonk-rk03r)
+
+The run, its totals and the repos still left out are in
+[BENCHMARK.md](../BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-the-agent-pr-repos-left-out-bead-yonk-rk03r).
+The data is in `bench/runs/20261225T134119Z-agent-prs-pairs-5-repos/`. It adds
+home-assistant/core, microsoft/vscode and supabase/supabase to the 14 repos of the
+section above. This section explains the 16 files that a rival
+merges and Yonk leaves conflicted. The columns are those of the first table on
+this page; every rival result counted here was read by hand.
+
+| Why Yonk leaves it | Files | weave merges | Mergiraf merges | Checked right | False clean | Unsure |
+|---|--:|--:|--:|--:|--:|--:|
+| same_entity_both_sides | 8 | 2 | 8 | 8 | 2 | 0 |
+| toplevel_region | 6 | 2 | 6 | 6 | 2 | 0 |
+| delete_vs_edit | 1 | 0 | 1 | 1 | 0 | 0 |
+| structured_clash / requirements | 1 | 1 | 0 | 1 | 0 | 0 |
+
+- **Imports are most of `toplevel_region`.** In supabase `33b1077624c4` ours
+  rewrites the import paths of three files and theirs adds or drops imports in
+  the same block. Mergiraf merges all three, and two of its results don't
+  compile. In home-assistant's `lyric/conftest.py` and `nightscout/test_sensor.py`
+  both rivals join the two blocks right.
+- **`same_entity_both_sides` has the safest wins.** In home-assistant ours changes
+  one argument line and theirs a comment on the line above it (`cf2d96beb88d`),
+  or ours renames an attribute and theirs adds statements around it
+  (`c865cfd51ff9`). Each side's tokens are apart, and Mergiraf merges below the line.
+- **What should stay a conflict here:** both sides adding the same member with
+  something extra on one side, as in supabase `589b4ac16410`, where Mergiraf
+  declares `extraDropdownItems` twice. In vscode `8417feef2977` it writes one index
+  signature twice, for the same reason.

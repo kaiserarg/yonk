@@ -198,3 +198,131 @@ fn one_embedded_interface_replaced_by_one_side_or_alike_merges_clean() {
         assert_clean(&format!("{name}, one side"), [&base, &ours, &edited], &want);
     }
 }
+
+/// The shells whose interface is split into members. One inside a function
+/// is kept whole.
+fn split_shells() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    SHELLS.iter().filter(|(name, _)| *name != "function")
+}
+
+fn sorted_lines(text: &str) -> Vec<&str> {
+    let mut lines: Vec<&str> = text.lines().collect();
+    lines.sort_unstable();
+    lines
+}
+
+/// Clean, with exactly the lines of `want`. Where an interface's members
+/// stand means nothing, and depends on which side is ours.
+fn assert_clean_in_any_order(name: &str, texts: [&str; 3], want: &str) {
+    each_way(texts, |how, got| match got {
+        MergeOutcome::Clean(text) => assert_eq!(
+            sorted_lines(&text),
+            sorted_lines(want),
+            "{name} ({how})\n{text}"
+        ),
+        MergeOutcome::Conflict { merged, .. } => panic!("{name} ({how}) conflicts:\n{merged}"),
+    });
+}
+
+#[test]
+fn one_interface_added_at_two_places_with_another_edit_is_kept_once() {
+    for (name, shell) in split_shells() {
+        for x in ["a.Reader", "a.Set[int]"] {
+            let base = fill(shell, "", "");
+            let first = fill(shell, x, "");
+            let last = fill(shell, "", x);
+            let first_n = fill(shell, &format!("{x}\n\tN() int"), "");
+            let m_last = fill(shell, "", &format!("M() int\n\t{x}"));
+            let both = fill(shell, x, "b.Reader");
+            let cases = [
+                ("method before last", &base, &first, m_last.clone(), m_last.clone()),
+                ("method after first", &base, &first_n, last.clone(), first_n.clone()),
+                (
+                    "a method each",
+                    &base,
+                    &first_n,
+                    m_last.clone(),
+                    fill(shell, &format!("{x}\n\tN() int"), "M() int"),
+                ),
+                (
+                    "another embed",
+                    &base,
+                    &first,
+                    fill(shell, "", &format!("c.Closer\n\t{x}")),
+                    fill(shell, x, "c.Closer"),
+                ),
+                (
+                    "changed method",
+                    &base,
+                    &first,
+                    last.replace("E() int", "E() string"),
+                    first.replace("E() int", "E() string"),
+                ),
+                (
+                    "deleted method",
+                    &base,
+                    &first,
+                    last.replace("\tE() int\n", ""),
+                    first.replace("\tE() int\n", ""),
+                ),
+                (
+                    "replaced embed",
+                    &fill(shell, "", "b.Reader"),
+                    &both,
+                    fill(shell, "", &format!("b.Writer\n\t{x}")),
+                    fill(shell, x, "b.Writer"),
+                ),
+            ];
+            for (case, base, ours, theirs, want) in cases {
+                assert_clean_in_any_order(
+                    &format!("{name}, {x}, {case}"),
+                    [base, ours, &theirs],
+                    &want,
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn two_interfaces_added_with_another_edit_stay_two() {
+    for (name, shell) in split_shells() {
+        assert_clean_in_any_order(
+            name,
+            [
+                &fill(shell, "", ""),
+                &fill(shell, "a.Reader", ""),
+                &fill(shell, "", "M() int\n\tb.Reader"),
+            ],
+            &fill(shell, "a.Reader", "M() int\n\tb.Reader"),
+        );
+    }
+}
+
+#[test]
+fn one_interface_added_at_two_places_leaves_other_conflicts() {
+    for (name, shell) in split_shells() {
+        let base = fill(shell, "", "");
+        let first = fill(shell, "a.Reader", "");
+        let last = fill(shell, "", "a.Reader");
+        assert_conflict(
+            &format!("{name}, one method changed differently"),
+            [
+                &base,
+                &first.replace("E() int", "E() string"),
+                &last.replace("E() int", "E() error"),
+            ],
+            &["E() string", "E() error"],
+        );
+        let (id, by_name) = ("New(id int) error", "New(name string) error");
+        assert_conflict(
+            &format!("{name}, one method added differently"),
+            [
+                &base,
+                &fill(shell, &format!("a.Reader\n\t{id}"), ""),
+                &fill(shell, "", &format!("{by_name}\n\ta.Reader")),
+            ],
+            &[id, by_name],
+        );
+    }
+}
