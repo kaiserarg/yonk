@@ -9,7 +9,9 @@
 //! doubt means no finding:
 //!
 //! - The component is a top-level function, or a `const` that is directly a
-//!   function, declared once. Its one parameter has a type written in place
+//!   function, declared once, or a default export without a name that is
+//!   directly a function: `export default function (p: P) {}` or
+//!   `export default (p: P) => ..`. Its one parameter has a type written in place
 //!   or declared once in the same file, as an interface that extends nothing
 //!   or an alias of an object type, without type parameters. This holds in
 //!   all four versions, which leaves out `forwardRef`, `memo` and `React.FC`.
@@ -31,9 +33,11 @@
 //!
 //! Limits: only `.tsx` files are read. Barrel files, `export * as N`, packages
 //! and path aliases are not followed, and neither is a component taken out of
-//! a namespace first: `const { B } = N`, `const B = N.B` or `N['B']`. Default
-//! exports without a name are not read, and files the merge did not change are
-//! not seen.
+//! a namespace first: `const { B } = N`, `const B = N.B` or `N['B']`. A default
+//! export without a name is not read if it is wrapped in a call, a cast or
+//! parentheses, or if one of the versions names it. A change inside a declared
+//! props type with each member on its own line is not noticed. Files the merge
+//! did not change are not seen.
 
 use super::fields::ts_object_members;
 use super::keys_ecma::resolves_to;
@@ -45,6 +49,10 @@ use crate::entity::EntityKind;
 use crate::Language;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use tree_sitter::{Node, Tree};
+
+/// The name here of a default export without one. It is a reserved word, so no
+/// component is called that.
+const DEFAULT: &str = "default";
 
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], out: &mut Vec<Finding>) {
@@ -85,7 +93,7 @@ fn check_home(
         .filter(|name| {
             files.iter().any(|f| {
                 may_add_element(f, y)
-                    && (mentions(f.src[MERGED], name)
+                    && ((**name != *DEFAULT && mentions(f.src[MERGED], name))
                         || (d.src[MERGED].contains("default") && may_import(f.src[MERGED], d.path)))
             })
         })
@@ -125,7 +133,7 @@ fn check_home(
         for (i, f) in files.iter().enumerate() {
             if may_add_element(f, y) {
                 if let Some(broken) = target.added(i, y) {
-                    out.push(finding(f.path, name, side, &broken));
+                    out.push(finding(f.path, d.path, name, side, &broken));
                 }
             }
         }
@@ -246,7 +254,20 @@ fn declarations(tree: &Tree) -> Vec<Node<'_>> {
         .collect()
 }
 
-/// The top-level functions with a capitalised name, and their props.
+/// The function that `statement` exports as the default without a name, if it
+/// is one as it is: not in a call, a cast or parentheses.
+fn unnamed_default(statement: Node) -> Option<Node> {
+    if statement.kind() != "export_statement" || !has_child(statement, "default") {
+        return None;
+    }
+    statement.child_by_field_name("value").filter(|v| {
+        matches!(v.kind(), "arrow_function" | "function_expression")
+            && v.child_by_field_name("name").is_none()
+    })
+}
+
+/// The top-level functions with a capitalised name, and their props. A default
+/// export without a name is called [`DEFAULT`].
 fn components<'a>(tree: &Tree, src: &'a str) -> Shapes<'a> {
     let mut out = Shapes::new();
     let mut add = |named: Node, function: Option<Node>, types: &[Node]| {
@@ -278,6 +299,14 @@ fn components<'a>(tree: &Tree, src: &'a str) -> Shapes<'a> {
             }
             _ => {}
         }
+    }
+    let root = tree.root_node();
+    let mut c = root.walk();
+    for function in root.named_children(&mut c).filter_map(unnamed_default) {
+        let shape = props(function, &all, src);
+        out.entry(DEFAULT)
+            .and_modify(|s| *s = None)
+            .or_insert(shape);
     }
     out
 }
@@ -389,9 +418,11 @@ struct Broken<'a> {
     without: Names<'a>,
     /// Removed props that some of them pass.
     with: Names<'a>,
+    /// The tag of the first of them, as written.
+    tag: Option<&'a str>,
 }
 
-/// Component `name`, which `files[home]` declares.
+/// Component `name`, which `files[home]` declares; [`DEFAULT`] if it has none.
 struct Target<'f, 'a> {
     files: &'f [FileAnalysis<'a>],
     home: usize,
@@ -420,10 +451,15 @@ impl<'f> Target<'f, '_> {
         if f.lang != Language::Tsx || (i != self.home && !self.exported && !self.default) {
             return Some(out);
         }
+        // Its own file has no name for it that an element could use.
+        let unnamed = self.name == DEFAULT;
+        if unnamed && i == self.home {
+            return Some(out);
+        }
         // A default import may bind any name.
         let home = self.files.get(self.home)?.path;
         let renamed = i != self.home && self.default && may_import(src, home);
-        if !renamed && !mentions(src, self.name) {
+        if !renamed && (unnamed || !mentions(src, self.name)) {
             return Some(out);
         }
         if !f.tree_ok(v) {
@@ -512,7 +548,7 @@ impl<'f> Target<'f, '_> {
     }
 
     /// Add `element` to `out` if it does not fit the changed props.
-    fn judge(&self, element: Node, src: &str, out: &mut Broken<'f>) {
+    fn judge(&self, element: Node, src: &'f str, out: &mut Broken<'f>) {
         if element.child_by_field_name("type_arguments").is_some() {
             return;
         }
@@ -540,6 +576,7 @@ impl<'f> Target<'f, '_> {
         let with = self.removed.iter().filter(|p| passed.contains(*p));
         if without.clone().chain(with.clone()).next().is_some() {
             out.count += 1;
+            out.tag = out.tag.or(node_field(element, "name", src));
             out.without.extend(without);
             out.with.extend(with);
         }
@@ -680,8 +717,9 @@ fn exports(tree: &Tree, src: &str, name: &str) -> bool {
     found
 }
 
-/// Whether the module's one default export is its own `name`, as it is: not
-/// wrapped in a call, and not from another module.
+/// Whether the module's one default export is its own `name`, or a function
+/// without a name for [`DEFAULT`], as it is: not wrapped in a call, and not
+/// from another module.
 fn exports_default(tree: &Tree, src: &str, name: &str) -> bool {
     let root = tree.root_node();
     // The local name of each default export; `None` if it has none.
@@ -700,7 +738,8 @@ fn exports_default(tree: &Tree, src: &str, name: &str) -> bool {
                 .child_by_field_name("value")
                 .filter(|v| v.kind() == "identifier")
                 .and_then(|v| src.get(v.byte_range()));
-            defaults.push(declared.or(value));
+            let unnamed = unnamed_default(statement).map(|_| DEFAULT);
+            defaults.push(declared.or(value).or(unnamed));
             continue;
         }
         let own = statement.child_by_field_name("source").is_none() && !is_type_only(statement);
@@ -803,12 +842,27 @@ fn imports<'a>(
     out
 }
 
-fn finding(path: Option<&str>, name: &str, side: MergeSide, broken: &Broken) -> Finding {
+/// The finding for the file at `path` about component `name` of the file at
+/// `home`.
+fn finding(
+    path: Option<&str>,
+    home: Option<&str>,
+    name: &str,
+    side: MergeSide,
+    broken: &Broken,
+) -> Finding {
+    let (component, tag) = if name == DEFAULT {
+        let home = home.unwrap_or_default();
+        let tag = broken.tag.unwrap_or(name);
+        (format!("the default export of `{home}`"), tag)
+    } else {
+        (format!("`{name}`"), name)
+    };
     let (without, with) = (listed(&broken.without), listed(&broken.with));
     let required = if broken.without.len() == 1 {
-        format!("made {without} a required prop of `{name}`")
+        format!("made {without} a required prop of {component}")
     } else {
-        format!("made {without} required props of `{name}`")
+        format!("made {without} required props of {component}")
     };
     let props = if broken.with.len() == 1 {
         "prop"
@@ -819,7 +873,7 @@ fn finding(path: Option<&str>, name: &str, side: MergeSide, broken: &Broken) -> 
     let (change, element) = match (broken.without.is_empty(), broken.with.is_empty()) {
         (false, true) => (required, format!("without {}", it(&broken.without))),
         (true, _) => (
-            format!("removed the {props} {with} of `{name}`"),
+            format!("removed the {props} {with} of {component}"),
             format!("with {}", it(&broken.with)),
         ),
         (false, false) => (
@@ -833,7 +887,7 @@ fn finding(path: Option<&str>, name: &str, side: MergeSide, broken: &Broken) -> 
         symbol: name.to_string(),
         side: Some(side),
         message: format!(
-            "{} {change}, but {} added `<{name}>` {element}",
+            "{} {change}, but {} added `<{tag}>` {element}",
             side.name(),
             side.other().name(),
         ),
@@ -912,5 +966,54 @@ mod tests {
         let (peak, found) = cost(&[a(BASE_A, REQUIRED), u]);
         assert_eq!(found.len(), 1);
         assert!(peak >= user.len());
+    }
+
+    #[test]
+    fn an_unnamed_default_export_costs_no_more() {
+        let user = format!(
+            "import A from './a';\nexport const u = () => <A a={{1}} />;\n{}",
+            "// A line that makes this file larger than the others.\n".repeat(20)
+        );
+        let a = |base: &'static str, ours: &'static str| FileVersions {
+            path: "a.tsx",
+            base,
+            ours,
+            theirs: base,
+            merged: ours,
+        };
+        let u = FileVersions {
+            path: "u.tsx",
+            base: "",
+            ours: "",
+            theirs: &user,
+            merged: &user,
+        };
+        const DEFAULT_NAMED: &str =
+            "type P = { a: number };\nexport default function (p: P) {\n  return null;\n}\n";
+        const DEFAULT_NAMED_EDITED: &str =
+            "type P = { a: number };\nexport default function (p: P) {\n  return 1;\n}\n";
+        let (peak, found) = cost(&[a(DEFAULT_NAMED, DEFAULT_NAMED_EDITED), u]);
+        assert_eq!((peak, found.len()), (0, 0), "only the body changed");
+        const ARROW: &str = "export default (p: { a: number }) => null;\n";
+        const ARROW_EDITED: &str = "export default (p: { a: number }) => 1;\n";
+        const ARROW_REQUIRED: &str = "export default (p: { a: number; b: number }) => null;\n";
+        let (peak, found) = cost(&[a(ARROW, ARROW_EDITED), u]);
+        assert!(peak < user.len(), "the user's tree was read");
+        assert_eq!(found.len(), 0);
+        let (peak, found) = cost(&[a(ARROW, ARROW_REQUIRED), u]);
+        assert_eq!(found.len(), 1);
+        assert!(peak >= user.len());
+        // A file that has the word `default` but does not import it is not read.
+        let other =
+            user.replace("'./a'", "'./other'").replace("a={1}", "z={1}") + "export default u;\n";
+        assert!(other.len() > 4 * ARROW_REQUIRED.len());
+        let other = FileVersions {
+            theirs: &other,
+            merged: &other,
+            ..u
+        };
+        let (peak, found) = cost(&[a(ARROW, ARROW_REQUIRED), other]);
+        assert!(peak < other.merged.len(), "the other file's tree was read");
+        assert_eq!(found.len(), 0);
     }
 }
