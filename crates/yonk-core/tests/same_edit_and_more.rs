@@ -256,6 +256,95 @@ fn everything_in_doubt_stays_a_conflict() {
     }
 }
 
+/// `base` is an expression over several lines at top level. The larger side has
+/// another operand, so that the operator of the shared line (or of base below
+/// it) applies to that one instead: an inactive owner would be allowed.
+#[test]
+fn an_operator_with_another_operand_stays_a_conflict() {
+    let py = |body: &str| format!("allowed = (\n{body})\n");
+    let ts = |body: &str| format!("export const allowed = (\n{body});\n");
+    let rs = |body: &str| format!("const ALLOWED: bool = (\n{body});\n");
+    type Case<'a> = (&'a str, &'a str, &'a dyn Fn(&str) -> String, [&'a str; 3]);
+    let cases: [Case; 7] = [
+        (
+            "Python words",
+            "a.py",
+            &py,
+            [
+                "    is_admin\n    or is_owner\n",
+                "    is_admin\n    or is_owner\n    and active\n",
+                "    is_admin\n    or is_owner\n    or is_staff\n    and active\n",
+            ],
+        ),
+        (
+            "TypeScript",
+            "a.ts",
+            &ts,
+            [
+                "  isAdmin\n  || isOwner\n",
+                "  isAdmin\n  || isOwner\n  && active\n",
+                "  isAdmin\n  || isOwner\n  || isStaff\n  && active\n",
+            ],
+        ),
+        (
+            "Rust",
+            "a.rs",
+            &rs,
+            [
+                "    IS_ADMIN\n    || IS_OWNER\n",
+                "    IS_ADMIN\n    || IS_OWNER\n    && ACTIVE\n",
+                "    IS_ADMIN\n    || IS_OWNER\n    || IS_STAFF\n    && ACTIVE\n",
+            ],
+        ),
+        (
+            "Python signs",
+            "a.py",
+            &py,
+            [
+                "    price\n    + tax\n",
+                "    price\n    + tax\n    * count\n",
+                "    price\n    + tax\n    + tip\n    * count\n",
+            ],
+        ),
+        (
+            "the operator is in base, below",
+            "a.py",
+            &py,
+            [
+                "    is_admin\n    or is_owner\n    and active\n",
+                "    is_admin\n    or is_manager\n    and active\n",
+                "    is_admin\n    or is_manager\n    or is_staff\n    and active\n",
+            ],
+        ),
+        (
+            "Python words at the ends of the lines",
+            "a.py",
+            &py,
+            [
+                "    is_admin or\n    is_owner\n",
+                "    is_admin or\n    is_manager\n",
+                "    is_admin or\n    active and\n    is_manager\n",
+            ],
+        ),
+        (
+            "TypeScript, at the ends of the lines",
+            "a.ts",
+            &ts,
+            [
+                "  isAdmin ||\n  isOwner\n",
+                "  isAdmin ||\n  isManager\n",
+                "  isAdmin ||\n  active &&\n  isManager\n",
+            ],
+        ),
+    ];
+    for (name, path, file, bodies) in cases {
+        let [base, small, large] = bodies.map(file);
+        for (how, got) in each_way(path, &base, &small, &large) {
+            assert!(got.conflicts() > 0, "{name} ({how}): {got:?}");
+        }
+    }
+}
+
 /// The same lines, but now part of other code: in another class, or a
 /// decorator above another function. The larger side is not the result.
 /// Merging by function keeps both edits.

@@ -11,6 +11,7 @@
 
 use super::{code_line, line};
 use crate::{EntityKind, Language};
+use std::collections::HashMap;
 use std::ops::Range;
 
 pub(super) fn merge(
@@ -24,9 +25,9 @@ pub(super) fn merge(
     let base_lines: Vec<&str> = base.split_inclusive('\n').collect();
     let ours = Side::new(base, ours, opts);
     let theirs = Side::new(base, theirs, opts);
-    let (small, large) = if holds(&base_lines, &ours, &theirs) {
+    let (small, large) = if holds(&base_lines, &ours, &theirs, lang) {
         (ours, theirs)
-    } else if holds(&base_lines, &theirs, &ours) {
+    } else if holds(&base_lines, &theirs, &ours, lang) {
         (theirs, ours)
     } else {
         return None;
@@ -94,46 +95,62 @@ impl<'a> Side<'a> {
         }
     }
 
-    /// How many lines are `code`, whatever their indentation.
-    fn count(&self, code: &str) -> usize {
-        self.lines.iter().filter(|l| l.trim() == code).count()
+    /// How often each line is there, whatever its indentation.
+    fn counts(&self) -> HashMap<&'a str, usize> {
+        let mut counts = HashMap::with_capacity(self.lines.len());
+        for line in &self.lines {
+            *counts.entry(line.trim()).or_default() += 1;
+        }
+        counts
     }
 }
 
 /// Whether every change of `small` is in `large`: a change of exactly the same
 /// base lines (an overlapping or wider one is a different edit) whose new
 /// lines hold the smaller change's.
-fn holds(base: &[&str], small: &Side, large: &Side) -> bool {
-    !small.hunks.is_empty()
-        && small.hunks.iter().all(|(at, new)| {
-            let Ok(i) = large
-                .hunks
-                .binary_search_by_key(&(at.start, at.end), |(a, _)| (a.start, a.end))
-            else {
-                return false;
-            };
-            let (Some(removed), Some(s), Some(l)) = (
-                base.get(at.clone()),
-                small.lines.get(new.clone()),
-                large.lines.get(large.hunks[i].1.clone()),
-            ) else {
-                return false;
-            };
-            // A line the smaller side removed and the larger one kept, moved
-            // or indented is a change the larger side doesn't have. Also when
-            // both removed it here: the larger may have it further down.
-            contains(base.get(..at.start).unwrap_or_default(), s, l)
-                && removed
-                    .iter()
-                    .filter_map(|r| code_line(r))
-                    .all(|r| large.count(r) <= small.count(r))
-        })
+fn holds(base: &[&str], small: &Side, large: &Side, lang: Language) -> bool {
+    if small.hunks.is_empty() {
+        return false;
+    }
+    let mut gone = Vec::new();
+    for (at, new) in &small.hunks {
+        let Ok(i) = large
+            .hunks
+            .binary_search_by_key(&(at.start, at.end), |(a, _)| (a.start, a.end))
+        else {
+            return false;
+        };
+        let (Some(removed), Some(s), Some(l)) = (
+            base.get(at.clone()),
+            small.lines.get(new.clone()),
+            large.lines.get(large.hunks[i].1.clone()),
+        ) else {
+            return false;
+        };
+        let around = [
+            base.get(..at.start).unwrap_or_default(),
+            base.get(at.end..).unwrap_or_default(),
+        ];
+        if !contains(around, s, l, lang) {
+            return false;
+        }
+        gone.extend(removed.iter().filter_map(|r| code_line(r)));
+    }
+    if gone.is_empty() {
+        return true;
+    }
+    // A line the smaller side removed and the larger one kept, moved or
+    // indented is a change the larger side doesn't have. Also when both
+    // removed it here: the larger may have it further down.
+    let (small, large) = (small.counts(), large.counts());
+    let count = |side: &HashMap<&str, usize>, line| side.get(line).copied().unwrap_or(0);
+    gone.iter().all(|r| count(&large, r) <= count(&small, r))
 }
 
 /// Whether the new lines `l` are the new lines `s` with only whole pieces of
 /// code before and after them, so that `s` means the same in both. `above`
-/// are the lines of base before the change.
-fn contains(above: &[&str], s: &[&str], l: &[&str]) -> bool {
+/// and `below` are the lines of base before and after the change.
+fn contains([above, below]: [&[&str]; 2], s: &[&str], l: &[&str], lang: Language) -> bool {
     if s == l {
         return true;
     }
@@ -154,22 +171,98 @@ fn contains(above: &[&str], s: &[&str], l: &[&str]) -> bool {
     }
     let filled = |x: &&&str| !x.trim().is_empty();
     let first = s.iter().find(filled).copied().unwrap_or_default();
-    if pre.iter().any(|x| !x.trim().is_empty()) {
+    let has_text = |lines: &[&str]| lines.iter().any(|x| !x.trim().is_empty());
+    if has_text(pre) {
         // Python has no brackets to count: `class B:` before the same method
         // is only seen by its smaller indentation.
         let outdented = |x: &&str| !x.trim().is_empty() && indent(x) < indent(first);
-        if ends_open(pre) || binds_previous(first) || pre.iter().any(outdented) {
+        if ends_open(pre)
+            || binds_previous(first_code(s, lang).unwrap_or_default(), lang)
+            || starts_a_call(pre, s, lang)
+            || pre.iter().any(outdented)
+        {
             return false;
         }
         // A decorator or `if (x)` of base right above the change now belongs
-        // to the larger side's extra lines.
-        if waits_for_code(above) {
+        // to the larger side's extra lines. So does the rest of an expression
+        // that base leaves open there.
+        if waits_for_code(above) || last_code(above, lang).is_some_and(ends_in_operator) {
             return false;
         }
     }
     // Both added `@cached` above `f`, and the larger side also a new `g`
-    // between them: the decorator is now on `g`.
-    !(post.iter().any(|x| !x.trim().is_empty()) && ends_open(s))
+    // between them: the decorator is now on `g`. An operator after `s`, in the
+    // extra lines or in base below them, is the same doubt: `and active` below
+    // `or is_manager` now limits the larger side's `or is_staff` instead.
+    let continued = |x| first_code(x, lang).is_some_and(|c| continues_expression(c, lang));
+    !(has_text(post)
+        && (ends_open(s)
+            || continued(post)
+            || continued(below)
+            || starts_a_call(s, post, lang)
+            || starts_a_call(post, below, lang)))
+}
+
+/// Whether a line is a comment from its start. `//` divides in Python.
+fn line_comment(line: &str, lang: Language) -> bool {
+    line.starts_with('#') || (line.starts_with("//") && lang != Language::Python)
+}
+
+/// The first code in `lines`, from there to the end of its line: after blank
+/// lines and comments.
+fn first_code<'a>(lines: &[&'a str], lang: Language) -> Option<&'a str> {
+    let mut in_comment = false;
+    for line in lines {
+        let mut rest = line.trim();
+        loop {
+            if in_comment {
+                let Some((_, after)) = rest.split_once("*/") else {
+                    break;
+                };
+                rest = after.trim_start();
+                in_comment = false;
+            }
+            if rest.is_empty() || line_comment(rest, lang) {
+                break;
+            }
+            let Some(comment) = rest.strip_prefix("/*") else {
+                return Some(rest);
+            };
+            rest = comment;
+            in_comment = true;
+        }
+    }
+    None
+}
+
+/// The last line with code in `lines`, trimmed: before blank lines and
+/// comments.
+fn last_code<'a>(lines: &[&'a str], lang: Language) -> Option<&'a str> {
+    let mut in_comment = false;
+    for line in lines.iter().rev().map(|l| l.trim()) {
+        in_comment |= line.ends_with("*/");
+        if in_comment {
+            let Some((code, _)) = line.rsplit_once("/*") else {
+                continue;
+            };
+            in_comment = false;
+            if code.trim().is_empty() {
+                continue;
+            }
+        }
+        if !line.is_empty() && !line_comment(line, lang) {
+            return Some(line);
+        }
+    }
+    None
+}
+
+/// Whether the code in `after` starts with a bracket or template that the last
+/// line of `before` may take as its arguments or index: JavaScript without
+/// semicolons. Not after a line that is clearly complete, as in a list of rows.
+fn starts_a_call(before: &[&str], after: &[&str], lang: Language) -> bool {
+    first_code(after, lang).is_some_and(|c| c.starts_with(['(', '[', '`']))
+        && last_code(before, lang).is_some_and(|c| !c.ends_with([',', ';', '{', '}', '(', '[']))
 }
 
 /// The width of a line's leading blanks.
@@ -304,19 +397,72 @@ fn binds_next(line: &str) -> bool {
         .iter()
         .any(|p| line.starts_with(p))
         || leaves_or_opens(line)
-        || line.ends_with([
-            ':', '(', '[', '{', '=', '+', '-', '*', '/', '&', '|', '?', '.', '\\', '<',
-        ])
-        || line.ends_with("=>")
+        || line.ends_with([':', '(', '[', '{', '/'])
+        || ends_in_operator(line)
 }
 
-/// Whether a line may belong to the code before it: a further branch of a
-/// statement, which an `if` or `try` put before it would take over, or a
-/// further call of a chain (but not `...rest`).
-fn binds_previous(line: &str) -> bool {
-    let line = line.trim_start();
-    let chained = line.starts_with("?.") || (line.starts_with('.') && !line.starts_with(".."));
-    chained
+/// Whether a line ends in an operator, so that its expression goes on in the
+/// next line. A comment after the operator doesn't hide it.
+fn ends_in_operator(line: &str) -> bool {
+    let ends = |code: &str| {
+        let code = code.trim_end();
+        let word = code
+            .rsplit(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .next()
+            .unwrap_or_default();
+        code.ends_with([
+            '=', '+', '-', '*', '/', '%', '&', '|', '^', '?', '.', '\\', '<', '>',
+        ]) || is_operator_word(word)
+            || matches!(word, "not" | "if" | "else")
+    };
+    (ends(line) && !line.ends_with("*/"))
+        || ["//", " #", "/*"]
+            .iter()
+            .filter_map(|mark| line.split_once(mark))
+            .any(|(code, _)| ends(code))
+}
+
+/// Whether a word stands between the two halves of an expression or type.
+fn is_operator_word(word: &str) -> bool {
+    matches!(
+        word,
+        "and" | "or" | "in" | "is" | "as" | "instanceof" | "satisfies" | "extends"
+    )
+}
+
+/// Whether a line may go on with the expression before it: it starts with an
+/// operator, or is a further call of a chain (but not `...rest`). With other
+/// code before it, its operand is another one: `and c` after `or b` is not
+/// `and c` after `a`. A sign, `*args` or `<Tag>` looks the same and is in
+/// doubt.
+fn continues_expression(line: &str, lang: Language) -> bool {
+    let line = line.trim();
+    if line.starts_with([
+        '?', ':', '&', '|', '+', '-', '*', '/', '%', '^', '<', '>', '=',
+    ]) || (line.starts_with('.') && !line.starts_with(".."))
+        || ["!=", "!in ", "!is ", "@ "]
+            .iter()
+            .any(|p| line.starts_with(p))
+    {
+        return true;
+    }
+    match first_word(line) {
+        // `if x else y` and the `if x` of a comprehension or match arm, unless
+        // it is clearly the header of a statement.
+        "if" => {
+            let opens = if lang == Language::Python { ':' } else { '{' };
+            !line.ends_with(opens) || line.contains(" else ") || line.contains("=>")
+        }
+        "not" => line.split_whitespace().nth(1) == Some("in"),
+        word => is_operator_word(word),
+    }
+}
+
+/// Whether a line may belong to the code before it: the rest of an expression,
+/// or a further branch of a statement, which an `if` or `try` put before it
+/// would take over.
+fn binds_previous(line: &str, lang: Language) -> bool {
+    continues_expression(line, lang)
         || matches!(
             first_word(line),
             "else" | "elif" | "except" | "catch" | "finally"
@@ -332,6 +478,10 @@ mod tests {
     /// diffs. Asked directly: in a whole merge another rule or check could
     /// hide a missing guard.
     fn ask(base: &str, small: &str, large: &str) -> Option<String> {
+        ask_in(Language::TypeScript, base, small, large)
+    }
+
+    fn ask_in(lang: Language, base: &str, small: &str, large: &str) -> Option<String> {
         let mut answers = Vec::new();
         for diff_algorithm in [DiffAlgorithm::Myers, DiffAlgorithm::Histogram] {
             let opts = line::MergeOptions {
@@ -339,7 +489,7 @@ mod tests {
                 ..Default::default()
             };
             for texts in [[base, small, large], [base, large, small]] {
-                answers.push(merge(texts, &opts, Language::TypeScript));
+                answers.push(merge(texts, &opts, lang));
             }
         }
         assert!(answers.iter().all(|a| *a == answers[0]), "{answers:?}");
@@ -553,6 +703,216 @@ mod tests {
         ] {
             assert_eq!(ask(base, small, large), None, "{name}");
         }
+    }
+
+    /// The shared line goes on with an expression, and the larger side has
+    /// another operand before it.
+    #[test]
+    fn declines_an_operator_after_other_code() {
+        for rest in [
+            "&& c",
+            "|| c",
+            "?? c",
+            "? c",
+            ": c",
+            "+ c",
+            "- c",
+            "* c",
+            "/ c",
+            "% c",
+            "| c",
+            "& c",
+            "^ c",
+            "< c",
+            "> c",
+            "<= c",
+            ">= c",
+            "== c",
+            "!== c",
+            "!= c",
+            "= c",
+            "<< c",
+            "?.c()",
+            ".c()",
+            "in c",
+            "instanceof C",
+            "as C",
+            "satisfies C",
+            "// why\n&& c",
+            "/* why\n * so */\n&& c",
+            "/* why */ && c",
+        ] {
+            let small = format!("a\nb\n{rest}\n");
+            let large = format!("a\nb\nd\n{rest}\n");
+            assert_eq!(
+                ask_in(Language::TypeScript, "a\nb\n", &small, &large),
+                None,
+                "{rest}"
+            );
+        }
+        for rest in [
+            "and c",
+            "or c",
+            "in c",
+            "not in c",
+            "is c",
+            "is not c",
+            "if c else d",
+            "if c",
+            "if c else {1:",
+            "// 2",
+            "@ c",
+            "# why\nand c",
+        ] {
+            let small = format!("a\nb\n{rest}\n");
+            let large = format!("a\nb\nd\n{rest}\n");
+            assert_eq!(
+                ask_in(Language::Python, "a\nb\n", &small, &large),
+                None,
+                "{rest}"
+            );
+        }
+    }
+
+    /// The same with the operator on another line than the first shared one.
+    #[test]
+    fn declines_an_operator_around_the_change() {
+        for (name, lang, base, small, large) in [
+            (
+                "the extra line",
+                Language::TypeScript,
+                "a\n",
+                "a\nx\n",
+                "a\nx\n|| y\n",
+            ),
+            (
+                "the line below",
+                Language::TypeScript,
+                "a\n|| b\n&& c\n",
+                "a\n|| x\n&& c\n",
+                "a\n|| x\n|| y\n&& c\n",
+            ),
+            (
+                "the line below, no operator between",
+                Language::TypeScript,
+                "a\nb\n// why\n&& c\n",
+                "a\nx\n// why\n&& c\n",
+                "a\nx\ny\n// why\n&& c\n",
+            ),
+            (
+                "a call below",
+                Language::TypeScript,
+                "a\nb\n.c()\n",
+                "a\nx\n.c()\n",
+                "a\nx\ny\n.c()\n",
+            ),
+            (
+                "at the end of the line before",
+                Language::Python,
+                "a or\nb\n",
+                "a or\nx\n",
+                "a or\ny and\nx\n",
+            ),
+            (
+                "at the end, with a comment",
+                Language::Python,
+                "a or\nb\n",
+                "a or\nx\n",
+                "a or\ny and  # why\nx\n",
+            ),
+            (
+                "at the end of the shared line",
+                Language::Python,
+                "a or\nb\n",
+                "a or\nx and\nb\n",
+                "a or\nx and\ny or\nb\n",
+            ),
+            (
+                "at the end of the line above",
+                Language::TypeScript,
+                "[a ||\nb,\n]\n",
+                "[a ||\nx,\n]\n",
+                "[a ||\ny,\nx,\n]\n",
+            ),
+            (
+                "at the end of the line above, comments between",
+                Language::TypeScript,
+                "[a || // one\n/* two\n three */\nb,\n]\n",
+                "[a || // one\n/* two\n three */\nx,\n]\n",
+                "[a || // one\n/* two\n three */\ny,\nx,\n]\n",
+            ),
+            (
+                "arguments",
+                Language::TypeScript,
+                "a\n",
+                "a\n(x)\n",
+                "a\ny\n(x)\n",
+            ),
+        ] {
+            assert_eq!(ask_in(lang, base, small, large), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn no_operator_is_no_doubt() {
+        for (name, lang, base, small, large) in [
+            (
+                "an `if` block",
+                Language::TypeScript,
+                "a;\n",
+                "a;\nif (x) {\n  y;\n}\n",
+                "a;\nb;\nif (x) {\n  y;\n}\n",
+            ),
+            (
+                "a Python `if` block",
+                Language::Python,
+                "a\n",
+                "a\nif x:\n    y\n",
+                "a\nb\nif x:\n    y\n",
+            ),
+            (
+                "a word that starts like an operator",
+                Language::Python,
+                "a\n",
+                "a\nis_admin()\n",
+                "a\nb\nis_admin()\n",
+            ),
+            (
+                "an `else` below",
+                Language::Python,
+                "if a:\n    b\nelse:\n    c\n",
+                "if a:\n    x\nelse:\n    c\n",
+                "if a:\n    x\n    y\nelse:\n    c\n",
+            ),
+            (
+                "rows below",
+                Language::Python,
+                "[\n    a,\n    (1, 2),\n]\n",
+                "[\n    x,\n    (1, 2),\n]\n",
+                "[\n    x,\n    y,\n    (1, 2),\n]\n",
+            ),
+            (
+                "under a comment",
+                Language::TypeScript,
+                "/** One. */\na;\n",
+                "/** One. */\nx;\n",
+                "/** One. */\ny;\nx;\n",
+            ),
+        ] {
+            let got = ask_in(lang, base, small, large);
+            assert_eq!(got.as_deref(), Some(large), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_large_deletion_on_both_sides() {
+        let gone: String = (0..3000).map(|i| format!("gone({i});\n")).collect();
+        let base = format!("a;\n{gone}b;\nc;\n");
+        let (small, large) = ("a;\nb;\nx;\n", "a;\nb;\nx;\ny;\n");
+        assert_eq!(ask(&base, small, large).as_deref(), Some(large));
+        // One of the lines is still further down: moved, not deleted.
+        let moved = format!("{large}gone(2999);\n");
+        assert_eq!(ask(&base, small, &moved), None);
     }
 
     #[test]
