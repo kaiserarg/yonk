@@ -1,8 +1,8 @@
 //! A Python unpacking with the old number of values that one side adds after
 //! the other side changed how many values the function returns (bead
 //! yonk-rgukv): `x, y = f()` with an `f` that now returns three. The call is
-//! one of these (the second and third are bead yonk-1lp83.69, the last is bead
-//! yonk-1lp83.129):
+//! one of these (the second and third are bead yonk-1lp83.69, the fourth is
+//! bead yonk-1lp83.129, the last two are bead yonk-1lp83.270):
 //!
 //! - `f()` in the file that defines the function or in one that imports it
 //!   with `from M import f`;
@@ -11,7 +11,11 @@
 //! - `k.f()` for a method, where `k` is a parameter of the function around it,
 //!   annotated with exactly the class: `k: K` ([`is_instance`]);
 //! - `self.f()` in an undecorated method directly in the class, where `self` is
-//!   its first parameter, whatever its name, and keeps its value ([`is_self`]).
+//!   its first parameter, whatever its name, and keeps its value ([`is_self`]);
+//! - `K().f()`, with any arguments for `K` ([`is_new`]);
+//! - `k.f()` after `k = K()`, the only binding of `k` in that function or
+//!   module, in the same block as the call or one around it
+//!   ([`is_new_local`]).
 //!
 //! The unpacking may also use the result in one of these ways (bead
 //! yonk-1lp83.180):
@@ -41,15 +45,19 @@
 //!   where they are used.
 //! - No file of the merge may subclass the class, give it another name or
 //!   replace the method ([`Target::class_is_kept`]).
+//! - For `K().f()` and `k = K()`, the defining file has no `__getattr__`.
 //! - The merge has more such unpackings than the side with the new length
 //!   alone, over all files: one that only moved was broken before the merge.
 //!   So was one through a receiver that only now is certain ([`gained`]).
 //!
 //! Limits: aliases of the function or class, a module from `from pkg import a`
 //! or imported twice (`import p.a` beside `import p.b`), a method on any other
-//! receiver (`cls.f()`, `K().f()`, `k = K()`, `k: "K"`, `k: a.K`, a `K`
-//! imported under `TYPE_CHECKING`), inherited methods and classes with bases
-//! are not reported. Nor is a variable with any other use (`print(r)`, `r[0]`,
+//! receiver (`cls.f()`, `a.K().f()`, `(K()).f()`, `k = a.K()`, `k: "K"`,
+//! `k: a.K`, a `K` imported under `TYPE_CHECKING`), inherited methods, classes
+//! with bases and any class with a subclass in the merge, even for `K().f()`,
+//! are not reported. Nor is a `k = K()` where `k` is from another scope, bound
+//! twice or used other than for attributes and arguments of calls (`return k`,
+//! `if k:`; for a `k` of the module, anywhere in the file). Nor is a variable with any other use (`print(r)`, `r[0]`,
 //! a second assignment; for a variable of the module, the same name anywhere in
 //! the file), one unpacked in another scope or outside the block that assigns
 //! it, one from `r = s = f()` or `(r := f())`, `r = f()` with a later
@@ -741,12 +749,21 @@ impl<'a> Target<'_, 'a> {
             let class = self
                 .class
                 .filter(|class| !replaces && self.class_is_known(i, v, root, class));
+            let plain = self
+                .files
+                .get(self.home)
+                .is_some_and(|home| !mentions(home.src[v], "__getattr__"));
             for (call, unpacked, names) in qualified {
                 let object = call
                     .child_by_field_name("function")
                     .and_then(|function| function.child_by_field_name("object"));
                 let proven = object.is_some_and(|object| match class {
-                    Some(class) => is_instance(object, src, class) || is_self(object, src, class),
+                    Some(class) => {
+                        is_instance(object, src, class)
+                            || is_self(object, src, class)
+                            || (plain
+                                && (is_new(object, src, class) || is_new_local(object, src, class)))
+                    }
                     None => dotted(object, src).is_some_and(|names| modules.contains(&names)),
                 });
                 if let Some(statement) = unpacked {
@@ -1073,6 +1090,52 @@ fn is_instance(object: Node, src: &str, class: &str) -> bool {
         exact.then_some(binds)
     });
     parameter.is_some_and(|parameter| is_kept(function, parameter, src))
+}
+
+/// Whether `node` is `K(..)`, a new instance of `class` by its bare name.
+fn is_new(node: Node, src: &str, class: &str) -> bool {
+    node.kind() == "call"
+        && node.child_by_field_name("function").is_some_and(|callee| {
+            callee.kind() == "identifier" && src.get(callee.byte_range()) == Some(class)
+        })
+}
+
+/// Whether `object`, the receiver of a call, is a variable that certainly has
+/// the new instance of a `k = K()` before it: the only binding of the name in
+/// its function or module, which also gives the value no other name.
+fn is_new_local(object: Node, src: &str, class: &str) -> bool {
+    new_binding(object, src).is_some_and(|(statement, value)| {
+        is_new(value, src, class)
+            && statement.end_byte() <= object.start_byte()
+            && statement
+                .parent()
+                .is_some_and(|block| object.end_byte() <= block.end_byte())
+    })
+}
+
+/// The statement `k = <value>` that alone binds the variable `object` in its
+/// function or module, and the value. `None` if another use there may bind it,
+/// or is neither for an attribute nor an argument of a call.
+fn new_binding<'t>(object: Node<'t>, src: &str) -> Option<(Node<'t>, Node<'t>)> {
+    if object.kind() != "identifier" {
+        return None;
+    }
+    let name = src.get(object.byte_range())?;
+    let mut binding = None;
+    let twice = any_under(scope_of(object)?, |n| {
+        n.kind() == "identifier"
+            && src.get(n.byte_range()) == Some(name)
+            && !keeps_value(n)
+            && binding.replace(n).is_some()
+    });
+    let binding = binding.filter(|_| !twice)?;
+    let assignment = binding.parent().filter(|p| p.kind() == "assignment")?;
+    // Not `j = k = K()`.
+    let statement = assignment
+        .parent()
+        .filter(|p| p.kind() == "expression_statement")?;
+    let value = assignment.child_by_field_name("right")?;
+    is_field(assignment, "left", binding).then_some((statement, value))
 }
 
 /// Whether `object`, the receiver of a call, is the first parameter of an
@@ -1471,7 +1534,11 @@ mod tests {
         const A_TWO: &str = "async def f():\n    return 1, 2\n";
         const A_THREE: &str = "async def f():\n    return 1, 2, 3\n";
         const A_OTHER: &str = "async def f():\n    return 3, 4\n";
+        const K_NEW: &str = "from a import K\n\ndef g():\n    x, y = K().f()\n";
+        const K_LOCAL: &str = "from a import K\n\ndef g():\n    k = K()\n    x, y = k.f()\n";
         for (use_, two, three, other) in [
+            (K_NEW, K_TWO, K_THREE, K_OTHER),
+            (K_LOCAL, K_TWO, K_THREE, K_OTHER),
             (VARIABLE, TWO, THREE, OTHER),
             (AWAIT, A_TWO, A_THREE, A_OTHER),
         ] {

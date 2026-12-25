@@ -284,7 +284,6 @@ fn a_receiver_that_may_be_something_else_is_silent() {
         "class C:\n            a, b = self.f()",
         "a, b = self.k.f()",
         "a, b = d.f()",
-        "a, b = K().f()",
     ] {
         assert_silent(body, &[k_file(&method(body))]);
     }
