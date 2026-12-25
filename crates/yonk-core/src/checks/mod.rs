@@ -451,9 +451,24 @@ pub trait RepoFiles {
     /// the root; no trailing slash) in this revision, without subdirectories.
     /// A directory that does not exist gives an empty list. Files the merge
     /// changed are left out, unlike in [`files_named`](Self::files_named), so
-    /// a caller must add the merge's own files. `None` if the directory can't
-    /// be listed, which must never be read as "empty".
+    /// a caller must add the merge's own files. `None`, which must never be
+    /// read as "empty", if the directory can't be listed: an error, `dir` is a
+    /// submodule or lies in one, or a changed file directly in it was left out
+    /// of the merge's files (in conflict, or not UTF-8), so that the caller
+    /// can't add it.
     fn files_in(&self, dir: &str) -> Option<Vec<String>> {
+        let _ = dir;
+        None
+    }
+
+    /// The repository-relative paths of the files at any depth below `dir`
+    /// (`""` is the root; no trailing slash) in this revision, by the rules of
+    /// [`files_in`](Self::files_in): files the merge changed are left out, and
+    /// a directory that does not exist gives an empty list. `None`, which must
+    /// never be read as "empty", if they are not all known: an error, a
+    /// submodule at, above or below `dir`, or a changed file below it that was
+    /// left out of the merge's files.
+    fn files_under(&self, dir: &str) -> Option<Vec<String>> {
         let _ = dir;
         None
     }
@@ -461,6 +476,21 @@ pub trait RepoFiles {
     /// The text of each repository-relative path, in order: `None` for a
     /// path that does not exist or cannot be read as text.
     fn read(&self, paths: &[String]) -> Vec<Option<String>>;
+}
+
+/// Whether the file `path` is directly in `dir`, as [`RepoFiles::files_in`]
+/// means it (`""` is the root).
+pub fn is_in_dir(path: &str, dir: &str) -> bool {
+    path.rsplit_once('/').map_or("", |(parent, _)| parent) == dir
+}
+
+/// Whether the file `path` is at any depth below `dir`, as
+/// [`RepoFiles::files_under`] means it (`""` is the root).
+pub fn is_under_dir(path: &str, dir: &str) -> bool {
+    dir.is_empty()
+        || path
+            .strip_prefix(dir)
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// [`check_merge`], with `repo` for the unchanged files the checks need:
@@ -3907,5 +3937,43 @@ mod go_type_use_tests {
         let merged = file(false, &with, &format!("{W}type S int\n"), ADDITIONS[0]);
         assert_eq!(broken(&base, &ours, &theirs, &merged), []);
         assert_eq!(broken(&base, &theirs, &ours, &merged), []);
+    }
+}
+
+#[cfg(test)]
+mod repo_files_tests {
+    use super::*;
+
+    #[test]
+    fn listings_are_unknown_by_default() {
+        struct ReadOnly;
+        impl RepoFiles for ReadOnly {
+            fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+                vec![None; paths.len()]
+            }
+        }
+        for dir in ["", "a"] {
+            assert_eq!(ReadOnly.files_in(dir), None, "{dir:?}");
+            assert_eq!(ReadOnly.files_under(dir), None, "{dir:?}");
+        }
+    }
+
+    #[test]
+    fn a_path_is_in_or_under_a_directory() {
+        for (path, dir, is_in, is_under) in [
+            ("x", "", true, true),
+            ("a/x", "", false, true),
+            ("a/x", "a", true, true),
+            ("a/b/x", "a", false, true),
+            ("a/b/x", "a/b", true, true),
+            ("a/b/x", "b", false, false),
+            ("ab/x", "a", false, false),
+            ("a/x", "ab", false, false),
+            ("a", "a", false, false),
+            ("x", "a", false, false),
+        ] {
+            assert_eq!(is_in_dir(path, dir), is_in, "{path:?} in {dir:?}");
+            assert_eq!(is_under_dir(path, dir), is_under, "{path:?} under {dir:?}");
+        }
     }
 }

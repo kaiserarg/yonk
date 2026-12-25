@@ -32,7 +32,8 @@ use std::process::Stdio;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use yonk_core::checks::{
-    check_merge_in, FileVersions, Finding, FindingKind, RepoFiles, MAX_FILE_BYTES,
+    check_merge_in, is_in_dir, is_under_dir, FileVersions, Finding, FindingKind, RepoFiles,
+    MAX_FILE_BYTES,
 };
 use yonk_core::merge::{merge_files_report, MergeOptions};
 
@@ -404,13 +405,28 @@ fn merge_findings(view: &MergeView<'_>, merged: Merged<'_>) -> Result<Vec<Findin
         .collect();
     // Files neither side changed (a `go.mod`, an imported decorator module)
     // come from ours' tree, as in `yonk check`; a changed one left out above
-    // (conflicted, binary) is not read.
+    // (conflicted, binary) is not read, and makes a listing it belongs in
+    // unknown.
+    let checked: BTreeSet<&str> = files.iter().map(|f| f.0).collect();
+    let left_out = left_out(&conflicted, paths.keys().map(String::as_str), &checked);
     let tree = ViewTree {
         view,
         rev: p1,
+        left_out: &left_out,
         skip: &|p| paths.contains_key(p) || conflicted.contains(p),
     };
     Ok(check_merge_in(&versions, &tree))
+}
+
+/// The paths the merge changed that the checks don't get: the `conflicted`
+/// ones, and those of `changed` that are not `checked` (not UTF-8, too large).
+fn left_out<'a>(
+    conflicted: &BTreeSet<&'a str>,
+    changed: impl Iterator<Item = &'a str>,
+    checked: &BTreeSet<&str>,
+) -> Vec<&'a str> {
+    let unread = changed.filter(|p| !checked.contains(p));
+    conflicted.iter().copied().chain(unread).collect()
 }
 
 /// One commit's tree in the replay's worktree, as [`RepoFiles`] (bead
@@ -421,6 +437,17 @@ struct ViewTree<'a> {
     view: &'a MergeView<'a>,
     rev: &'a str,
     skip: &'a dyn Fn(&str) -> bool,
+    /// See [`left_out`].
+    left_out: &'a [&'a str],
+}
+
+impl ViewTree<'_> {
+    fn list(&self, dir: &str, deep: bool) -> Option<Vec<String>> {
+        known_files(dir, self.rev, deep, self.skip, self.left_out, |args| {
+            let out = self.view.git_stdout(args, "listing a directory").ok()?;
+            String::from_utf8(out).ok()
+        })
+    }
 }
 
 impl RepoFiles for ViewTree<'_> {
@@ -439,10 +466,11 @@ impl RepoFiles for ViewTree<'_> {
     }
 
     fn files_in(&self, dir: &str) -> Option<Vec<String>> {
-        files_in(dir, self.rev, self.skip, |args| {
-            let out = self.view.git_stdout(args, "listing a directory").ok()?;
-            String::from_utf8(out).ok()
-        })
+        self.list(dir, false)
+    }
+
+    fn files_under(&self, dir: &str) -> Option<Vec<String>> {
+        self.list(dir, true)
     }
 
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {
@@ -458,6 +486,27 @@ impl RepoFiles for ViewTree<'_> {
     }
 }
 
+/// [`files_in`], or [`files_under`] with `deep`; `None` too if one of
+/// `left_out` belongs in the listing. `rev`'s tree need not have that file.
+fn known_files(
+    dir: &str,
+    rev: &str,
+    deep: bool,
+    skip: &dyn Fn(&str) -> bool,
+    left_out: &[&str],
+    ls: impl FnOnce(&[&str]) -> Option<String>,
+) -> Option<Vec<String>> {
+    let within = if deep { is_under_dir } else { is_in_dir };
+    if left_out.iter().any(|p| within(p, dir)) {
+        return None;
+    }
+    if deep {
+        files_under(dir, rev, skip, ls)
+    } else {
+        files_in(dir, rev, skip, ls)
+    }
+}
+
 /// The files directly in `dir` (`""` is the root) of `rev`'s tree, without
 /// those in `skip`; `None` when they are unknown. `ls` runs git with the given
 /// arguments. A copy of `gitread::files_in`, because the bench's integration
@@ -469,22 +518,42 @@ pub fn files_in(
     skip: &dyn Fn(&str) -> bool,
     ls: impl FnOnce(&[&str]) -> Option<String>,
 ) -> Option<Vec<String>> {
+    list(dir, rev, false, skip, ls)
+}
+
+/// The files at any depth below `dir`, by the rules of [`files_in`]. A
+/// submodule below `dir` makes them unknown too.
+pub fn files_under(
+    dir: &str,
+    rev: &str,
+    skip: &dyn Fn(&str) -> bool,
+    ls: impl FnOnce(&[&str]) -> Option<String>,
+) -> Option<Vec<String>> {
+    list(dir, rev, true, skip, ls)
+}
+
+/// [`files_in`], or [`files_under`] with `deep`.
+fn list(
+    dir: &str,
+    rev: &str,
+    deep: bool,
+    skip: &dyn Fn(&str) -> bool,
+    ls: impl FnOnce(&[&str]) -> Option<String>,
+) -> Option<Vec<String>> {
     // Git would normalize such a path, or reject it.
     if !dir.is_empty() && dir.split('/').any(|part| matches!(part, "" | "." | "..")) {
         return None;
     }
     // Without `--literal-pathspecs`, a leading `:` in `dir` is magic.
-    let mut args = vec![
-        "--literal-pathspecs",
-        "ls-tree",
-        "-z",
-        "--full-tree",
-        rev,
-        "--",
-    ];
+    let mut args = vec!["--literal-pathspecs", "ls-tree"];
+    if deep {
+        args.push("-r");
+    }
+    args.extend(["-z", "--full-tree", rev, "--"]);
     // The trailing slash lists what is in `dir`, not `dir` itself. The
     // directories above it are named to see a submodule among them: git lists
-    // nothing for a path in one, as for a missing directory.
+    // nothing for a path in one, as for a missing directory. With `-r`, it also
+    // lists all that is in them.
     let children = format!("{dir}/");
     if !dir.is_empty() {
         args.extend(dir.match_indices('/').map(|(end, _)| &dir[..end]));
@@ -495,15 +564,16 @@ pub fn files_in(
         // "<mode> <type> <id>\t<path>"
         let (meta, path) = entry.split_once('\t')?;
         let kind = meta.split(' ').nth(1)?;
-        let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
-        if kind == "commit"
-            && children
-                .strip_prefix(path)
-                .is_some_and(|rest| rest.starts_with('/'))
-        {
+        let wanted = if deep {
+            is_under_dir(path, dir)
+        } else {
+            is_in_dir(path, dir)
+        };
+        // A submodule at or above `dir`, or below it.
+        if kind == "commit" && (is_under_dir(&children, path) || (deep && wanted)) {
             return None;
         }
-        if kind == "blob" && parent == dir && !skip(path) {
+        if kind == "blob" && wanted && !skip(path) {
             files.push(path.to_owned());
         }
     }
@@ -725,6 +795,63 @@ mod tests {
             let listed = files_in(dir, "abc", &|_| false, |_| Some(String::new()));
             assert_eq!(listed, None, "{dir:?}");
         }
+    }
+
+    #[test]
+    fn a_deep_listing_is_exact_or_unknown() {
+        let list = |out: Option<&str>| {
+            files_under("a/d", "abc", &|p| p == "a/d/skip", |args| {
+                let want = "--literal-pathspecs ls-tree -r -z --full-tree abc -- a a/d/";
+                assert_eq!(args.join(" "), want);
+                out.map(str::to_owned)
+            })
+        };
+        // Git lists all of `a`, because it is named.
+        let ok = "100644 blob 1\ta/x\x00160000 commit 1\ta/sub\0\
+                  100644 blob 1\ta/d/e/f\x00100644 blob 1\ta/d/skip\0\
+                  100644 blob 1\ta/dd/g\0";
+        assert_eq!(list(Some(ok)), Some(vec!["a/d/e/f".to_owned()]));
+        assert_eq!(list(Some("")), Some(vec![]));
+        assert_eq!(list(None), None);
+        for bad in ["a", "a/d", "a/d/sub", "a/d/e/sub"] {
+            let out = format!("{ok}160000 commit 1\t{bad}\0");
+            assert_eq!(list(Some(&out)), None, "{bad:?}");
+        }
+        assert_eq!(list(Some(&format!("{ok}a/d/g\0"))), None);
+    }
+
+    #[test]
+    fn conflicted_and_unreadable_files_are_left_out() {
+        let conflicted = BTreeSet::from(["d/conflict"]);
+        let changed = ["d/binary", "d/checked"];
+        let checked = BTreeSet::from(["d/checked"]);
+        assert_eq!(
+            left_out(&conflicted, changed.into_iter(), &checked),
+            ["d/conflict", "d/binary"]
+        );
+    }
+
+    /// Also when git does not list the file, because only theirs added it.
+    #[test]
+    fn a_left_out_file_makes_its_directories_unknown() {
+        let list = |dir: &str, deep, left_out: &[&str]| {
+            let skip = |p: &str| p == "d/checked" || left_out.contains(&p);
+            known_files(dir, "abc", deep, &skip, left_out, |_| {
+                let out = "100644 blob 1\td/checked\x00100644 blob 1\td/keep\0";
+                Some(out.to_owned())
+            })
+        };
+        let keep = Some(vec!["d/keep".to_owned()]);
+        for (left_out, is_in, is_under) in [
+            (&[][..], &keep, &keep),
+            (&["e/new", "dd/new", "new"], &keep, &keep),
+            (&["d/new"], &None, &None),
+            (&["d/sub/new"], &keep, &None),
+        ] {
+            assert_eq!(&list("d", false, left_out), is_in, "{left_out:?}");
+            assert_eq!(&list("d", true, left_out), is_under, "{left_out:?}");
+        }
+        assert_eq!(list("", true, &["d/sub/new"]), None);
     }
 
     #[test]
