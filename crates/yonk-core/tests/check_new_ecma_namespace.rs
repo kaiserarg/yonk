@@ -158,6 +158,10 @@ fn positives() -> Vec<(&'static str, Vec<File<'static>>, &'static str, &'static 
             "import * as a from './a';\nexport const t = a.T;\nexport const u: a.S = new a.S();\n",
         ),
         (
+            "by name, beside a namespace used as a whole",
+            "import * as a from './a';\nimport { S } from './a';\nexport const all = f(a);\nexport const u = new S();\n",
+        ),
+        (
             "in a class that extends nothing",
             "import * as a from './a';\nexport class T {\n  s = new a.S();\n}\n",
         ),
@@ -243,6 +247,12 @@ fn a_merge_that_was_already_broken_is_silent() {
             "moved, to a namespace",
             &[home, used("u.ts", NAMED, NONE), used("v.ts", "", SPACE)],
         );
+        // The namespace is also used as a whole.
+        let both = "import * as a from './a';\nimport { S } from './a';\nexport const all = f(a);\nexport const u = new S();\n";
+        for through in ["new a.S()", "new a[\"S\"]()"] {
+            let before = both.replace("new S()", through);
+            assert_silent(through, &[home, used("u.ts", &before, both)]);
+        }
     }
 }
 
@@ -358,6 +368,8 @@ fn a_namespace_name_that_may_mean_something_else_is_silent() {
         ("argument", "export const v = f(a);\nexport const u = new a.S();\n"),
         ("shorthand", "export const v = { a };\nexport const u = new a.S();\n"),
         ("subscript", "export const u = new a[\"S\"]();\n"),
+        ("not null", "export const v = f(a);\nexport const u = new a!.S();\n"),
+        ("parentheses", "export const v = f(a);\nexport const u = new (a.S)();\n"),
     ] {
         let user = format!("import * as a from './a';\n{rest}");
         for home in CLOSED {
@@ -382,6 +394,25 @@ fn a_barrel_file_is_silent() {
                 );
             }
         }
+    }
+}
+
+/// A limit of the check, not a merge that compiles.
+#[test]
+fn a_class_exported_under_another_name_is_silent() {
+    let renamed = |class: &str| {
+        let class = class.replace("export ", "");
+        format!("{class}\nexport {{ S as T }};\n")
+    };
+    let user = SPACE.replace("a.S()", "a.T()");
+    for [path, base, breaking, ..] in CLOSED {
+        assert_silent(
+            "export { S as T }",
+            &[
+                broke(path, &renamed(base), &renamed(breaking)),
+                used("u.ts", NONE, &user),
+            ],
+        );
     }
 }
 

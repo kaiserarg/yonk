@@ -21,9 +21,12 @@
 //! extends `K`; a class that extends anything else may do so indirectly, so a
 //! file with a `new K()` in one is not judged ([`is_allowed`]).
 //!
-//! Limits: default-exported classes without a name, barrel files and other
-//! re-exports, path aliases, a file that imports itself, a protected
-//! constructor made private and files outside the merge are not seen.
+//! Limits: default-exported classes without a name, a class exported under
+//! another name (`export { K as L }`), barrel files and other re-exports, path
+//! aliases, a file that imports itself, a protected constructor made private
+//! and files outside the merge are not seen. Nor is a `new` through a
+//! namespace that the file also uses as a whole (`f(a)`) or shadows, or a
+//! protected class's `new` inside a class that extends something else.
 //! JavaScript callers are not reported: the modifiers are gone at run time.
 //!
 //! Which class changed is read from the entities, so a merge without such a
@@ -390,9 +393,10 @@ fn count_new(tree: &Tree, src: &str, local: &str, home: bool, closed: State) -> 
 
 /// The `new space.K()` in one file that a `closed` class does not allow, where
 /// `space` is an `import * as` of the declaring file and `is_member` tells
-/// which of its members are the class; `None` if `space` may mean something
-/// else somewhere in the file, or is used as a whole. Iterative, like
-/// [`count_new`].
+/// which of its members are the class. If `space` may mean something else
+/// somewhere in the file, or is used as a whole, that is `None` when the file
+/// has any `new` through it, and otherwise 0: the namespace then says nothing
+/// against a `new K()` by name. Iterative, like [`count_new`].
 fn count_new_in(
     tree: &Tree,
     src: &str,
@@ -402,9 +406,15 @@ fn count_new_in(
 ) -> Option<usize> {
     let mut count = 0;
     let mut bound = false;
+    // Whether `space` has a use that isn't understood, and whether anything
+    // may be created through it, as in `new a["K"]()`.
+    let (mut unclear, mut created) = (false, false);
     let mut cursor = tree.walk();
     loop {
         let node = cursor.node();
+        if node.kind() == "new_expression" {
+            created |= node_field(node, "constructor", src).is_some_and(|c| mentions(c, space));
+        }
         if is_name(node, src, space) {
             let parent = node.parent()?;
             match parent.kind() {
@@ -422,7 +432,7 @@ fn count_new_in(
                 // The types `a.K` and `a.b.K`.
                 "nested_type_identifier" if is_field(parent, "module", node) => {}
                 "nested_identifier" if is_field(parent, "object", node) => {}
-                _ => return None,
+                _ => unclear = true,
             }
         }
         if cursor.goto_first_child() {
@@ -430,7 +440,10 @@ fn count_new_in(
         }
         while !cursor.goto_next_sibling() {
             if !cursor.goto_parent() {
-                return bound.then_some(count);
+                if unclear || !bound {
+                    return (!created).then_some(0);
+                }
+                return Some(count);
             }
         }
     }
