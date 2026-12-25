@@ -1,9 +1,9 @@
-//! Part of check 5, [`FindingKind::MissingField`]: one side gives a Go method
-//! a pointer receiver (`func (c *C) Do()`), the other assigns a value of the
-//! type to an interface that lists the method (`var X I = C{}`), returns one as
-//! that interface (`func New() I { return C{} }`), or passes one to a function
-//! that takes the interface (`Use(C{})`). Git merges this cleanly, but only
-//! `*C` has the method now, so the result does not compile.
+//! Part of check 5, [`FindingKind::MissingField`]: one side gives a Go method a
+//! pointer receiver (`func (c *C) Do()`), the other assigns a value of the type
+//! to an interface that lists the method (`var X I = C{}`), returns one as that
+//! interface (`func New() I { return C{} }`), or passes one to a function or
+//! method that takes the interface (`Use(C{})`, `s.Use(C{})`). Git merges this
+//! cleanly, but only `*C` has the method now, so the result does not compile.
 //!
 //! # What counts
 //!
@@ -19,6 +19,14 @@
 //! parameter, in a file without a build constraint, and the call must have an
 //! argument for each parameter. No local, parameter or type parameter may hide
 //! the function's name.
+//!
+//! Or as an argument of a call `s.Use(C{})`, where `Use` is a method of the
+//! package's own type `S`, by the same rules, and `s` is surely an `S` or a
+//! `*S`: a parameter, a receiver or a `var` of that type, or a variable
+//! declared with `S{..}` or `&S{..}`. Exactly one declaration in the file may
+//! give `s` a meaning at the call, and `S` may not be the name of a local type
+//! or a type parameter. The side that changed the receiver must have no call
+//! `x.Use(C{})` that can't be judged: it may have been broken before the merge.
 //!
 //! In another package, only a `var` whose type and literal both go through one
 //! import counts (`var X a.I = a.C{}`), with an empty literal or one that names
@@ -45,13 +53,17 @@
 //! several results, or of a type that embeds another; plain assignments,
 //! conversions (`I(C{})`), a variable as the value (`var X I = c`), and
 //! interfaces in files that the merge did not change. Of arguments: those of
-//! methods, function values, generic or variadic functions, and functions of
-//! another package or in a file that the merge did not change; a variable
-//! (`Use(c)`); and a type that embeds another. A parameter that became the
-//! interface is missed if the call's file is unchanged. In another package also
-//! a `return`, an argument, a dot import, a literal without field names
-//! (`a.C{1}`), an interface and a type of two packages (`var X I = a.C{}`,
-//! `var X a.I = C{}`), and a `package a_test` in the same directory.
+//! function values, generic or variadic functions and methods, and functions
+//! and methods of another package or in a file that the merge did not change; a
+//! variable (`Use(c)`); and a type that embeds another. Of methods also those
+//! promoted from an embedded type, and any receiver but a local variable of
+//! clear type: `S{}.Use(C{})`, `x.f.Use(C{})`, `newS().Use(C{})`, a
+//! package-level variable, and one declared from a call (`s := newS()`). A
+//! parameter that became the interface is missed if the call's file is
+//! unchanged. In another package also a `return`, an argument, a dot import, a
+//! literal without field names (`a.C{1}`), an interface and a type of two
+//! packages (`var X I = a.C{}`, `var X a.I = C{}`), and a `package a_test` in
+//! the same directory.
 //!
 //! # Cost
 //!
@@ -61,7 +73,9 @@
 //! the type's literal right after a `(` or a `,` (in another directory: the
 //! name, `var` and the package's import path); then only those of the files in
 //! the type's directory, and of the files elsewhere that have the import path
-//! and `var`, the merged ones first.
+//! and `var`, the merged ones first. A file that passes a literal in a call is
+//! walked once more for the names it binds, and once more for the types of its
+//! variables if the call is one of a method.
 
 use super::{
     arity::GoModules, go_dir, mentions, node_field, strip_dup_suffix, unwrapped, walk,
@@ -477,10 +491,15 @@ impl Merge<'_, '_> {
         let same = |p: &Pkg, a: &Assign| p.uses(foreign).iter().filter(|b| *b == a).count();
         let callable = |a: &Assign| {
             let declared = |p: &Pkg| {
-                let file = p.only_func(a.name).and_then(|(i, _)| self.files.get(i));
-                file.is_some_and(|f| !constrained(f))
+                let file = p.only_func(a.recv, a.name);
+                let file = file.and_then(|(i, _)| self.files.get(i));
+                let recv = a.recv.and_then(|ty| p.only_type(ty));
+                let recv = recv.and_then(|(i, _)| self.files.get(i));
+                file.is_some_and(|f| !constrained(f)) && recv.map_or(true, |f| !constrained(f))
             };
-            a.kind != Kind::Arg || (declared(user) && declared(merged))
+            // The changing side may have been broken by a call like this one.
+            let doubt = a.recv.is_some() && changer.unclear.contains(&(a.name, a.ty));
+            a.kind != Kind::Arg || (!doubt && declared(user) && declared(merged))
         };
         let added = merged.uses(foreign).iter().filter(of).find(|a| {
             !(a.kind != Kind::Var && embedding)
@@ -507,7 +526,10 @@ impl Merge<'_, '_> {
         let added_as = match added.kind {
             Kind::Var => format!("added `var {name} {through}{iface} = {value}`"),
             Kind::Return => format!("made `{name}` return `{value}` as `{through}{iface}`"),
-            Kind::Arg => format!("passed `{value}` to `{name}` as `{through}{iface}`"),
+            Kind::Arg => {
+                let of = added.recv.map(|ty| format!("{ty}.")).unwrap_or_default();
+                format!("passed `{value}` to `{of}{name}` as `{through}{iface}`")
+            }
         };
         Some(Finding {
             path: self.files.get(added.file)?.path.map(str::to_string),
@@ -577,7 +599,7 @@ enum Kind {
     Var,
     /// The function or method `name` returns it as its only result.
     Return,
-    /// An argument of a call of the function `name`.
+    /// An argument of a call of the function or method `name`.
     Arg,
 }
 
@@ -590,12 +612,14 @@ struct Assign<'a> {
     qualifier: &'a str,
     ty: &'a str,
     iface: &'a str,
+    /// The type whose method `name` is, for an argument of a method.
+    recv: Option<&'a str>,
     name: &'a str,
     value: &'a str,
     kind: Kind,
 }
 
-/// A top-level function.
+/// A top-level function or a method.
 struct Func<'a> {
     file: usize,
     /// The type of each parameter, empty if it is not a plain name; `None` for
@@ -603,11 +627,15 @@ struct Func<'a> {
     params: Option<Vec<&'a str>>,
 }
 
-/// A literal `ty{..}` as argument `index` of `count` in the call `func(..)`.
+/// A literal `ty{..}` as argument `index` of `count` in the call `func(..)` or
+/// `recv.func(..)`.
 struct Call<'a> {
     file: usize,
     /// The offset of the call.
     at: usize,
+    /// `None` for a plain name. Otherwise the variable before the dot, which
+    /// [`collect`] replaces by its type; empty if it is unclear.
+    recv: Option<&'a str>,
     func: &'a str,
     ty: &'a str,
     value: &'a str,
@@ -626,6 +654,11 @@ struct Pkg<'a> {
     methods: BTreeMap<(&'a str, &'a str), Vec<(usize, bool)>>,
     /// The functions declared at the top level.
     funcs: BTreeMap<&'a str, Vec<Func<'a>>>,
+    /// Type -> method -> its declarations.
+    method_funcs: BTreeMap<&'a str, BTreeMap<&'a str, Vec<Func<'a>>>>,
+    /// The method and the literal's type of the calls `x.method(ty{..})` that
+    /// can't be judged.
+    unclear: BTreeSet<(&'a str, &'a str)>,
     /// The calls that [`Pkg::resolve_calls`] has not looked at yet.
     calls: Vec<Call<'a>>,
     assigns: Vec<Assign<'a>>,
@@ -661,34 +694,54 @@ impl<'a> Pkg<'a> {
         }
     }
 
-    /// The only declaration of a function with clear parameters: its file, and
-    /// the types of the parameters.
-    fn only_func(&self, name: &str) -> Option<(usize, &[&'a str])> {
-        match self.funcs.get(name)?.as_slice() {
+    /// The only declaration of a function, or of a method of the type `recv`,
+    /// with clear parameters: its file, and the types of the parameters.
+    fn only_func(&self, recv: Option<&str>, name: &str) -> Option<(usize, &[&'a str])> {
+        let declared = match recv {
+            None => self.funcs.get(name),
+            Some(ty) => self.method_funcs.get(ty)?.get(name),
+        };
+        match declared?.as_slice() {
             [only] => Some((only.file, only.params.as_deref()?)),
             _ => None,
         }
     }
 
-    /// Turn the calls of the package's own functions into assignments to the
-    /// parameters; call this once every file is added.
+    /// Whether `recv` is the name of one type of the package, as far as the
+    /// merge's files tell. An embedded type's methods are not looked for.
+    fn clear_receiver(&self, recv: &str) -> bool {
+        !self.rebound.contains(recv)
+            && (!self.types.contains_key(recv)
+                || matches!(self.only_type(recv), Some((_, Def::Plain { .. }))))
+    }
+
+    /// Turn the calls of the package's own functions and methods into
+    /// assignments to the parameters; call this once every file is added.
     fn resolve_calls(&mut self) {
         for call in std::mem::take(&mut self.calls) {
-            if self.rebound.contains(call.func) {
-                continue;
-            }
+            let clear = match call.recv {
+                None => !self.rebound.contains(call.func),
+                Some(recv) => self.clear_receiver(recv),
+            };
             let param = self
-                .only_func(call.func)
-                .filter(|(_, params)| params.len() == call.count)
+                .only_func(call.recv, call.func)
+                .filter(|(_, params)| clear && params.len() == call.count)
                 .and_then(|(_, params)| params.get(call.index).copied());
-            let Some(iface) = param.filter(|p| !p.is_empty() && *p != call.ty) else {
+            let Some(iface) = param else {
+                if call.recv.is_some() {
+                    self.unclear.insert((call.func, call.ty));
+                }
                 continue;
             };
+            if iface.is_empty() || iface == call.ty {
+                continue;
+            }
             self.assigns.push(Assign {
                 file: call.file,
                 qualifier: "",
                 ty: call.ty,
                 iface,
+                recv: call.recv,
                 name: call.func,
                 value: call.value,
                 kind: Kind::Arg,
@@ -720,6 +773,9 @@ impl<'a> Pkg<'a> {
                 if let Some((ty, method, pointer)) = method(node, src) {
                     let at = self.methods.entry((ty, method)).or_default();
                     at.push((file, pointer));
+                    let params = params(node, src);
+                    let all = self.method_funcs.entry(ty).or_default();
+                    all.entry(method).or_default().push(Func { file, params });
                 } else if let Some(receiver) = node.child_by_field_name("receiver") {
                     // The arguments of `func (b *Box[T])` are type parameters.
                     let mut todo = vec![receiver];
@@ -777,6 +833,7 @@ impl<'a> Pkg<'a> {
                     qualifier: "",
                     ty: text(ty, src)?,
                     iface,
+                    recv: None,
                     name: text(name, src)?,
                     value: text(value, src)?,
                     kind: Kind::Var,
@@ -827,6 +884,7 @@ impl<'a> Pkg<'a> {
             qualifier: "",
             ty: text(ty, src)?,
             iface: text(iface, src)?,
+            recv: None,
             name: node_field(func, "name", src)?,
             value: text(value, src)?,
             kind: Kind::Return,
@@ -835,13 +893,22 @@ impl<'a> Pkg<'a> {
     }
 
     /// Add the literals among the arguments of a call; `None` if it is not a
-    /// plain call of a plain name.
+    /// plain call of a plain name or of a method.
     fn add_calls(&mut self, call: Node, src: &'a str, file: usize) -> Option<()> {
         let func = call.child_by_field_name("function")?;
-        if func.kind() != "identifier" || call.child_by_field_name("type_arguments").is_some() {
+        if call.child_by_field_name("type_arguments").is_some() {
             return None;
         }
-        let func = text(func, src)?;
+        let (recv, func) = match func.kind() {
+            "identifier" => (None, text(func, src)?),
+            "selector_expression" => {
+                let of = func.child_by_field_name("operand")?;
+                let of = Some(of).filter(|n| n.kind() == "identifier");
+                let var = of.and_then(|n| text(n, src)).unwrap_or_default();
+                (Some(var), node_field(func, "field", src)?)
+            }
+            _ => return None,
+        };
         let args = children(call.child_by_field_name("arguments")?);
         if args.iter().any(|a| a.kind() == "variadic_argument") {
             return None;
@@ -856,6 +923,7 @@ impl<'a> Pkg<'a> {
                 self.calls.push(Call {
                     file,
                     at: call.start_byte(),
+                    recv,
                     func,
                     ty: text(ty, src)?,
                     value: text(value, src)?,
@@ -883,7 +951,14 @@ fn collect<'a>(files: &[&FileAnalysis<'a>], v: usize) -> Option<BTreeMap<&'a str
         if pkg.calls.iter().any(|c| c.file == i) {
             let scan = GoUses::new(&tree, src, "");
             pkg.calls
-                .retain(|c| c.file != i || !hidden(&scan, c.at, c.func));
+                .retain(|c| c.file != i || c.recv.is_some() || !hidden(&scan, c.at, c.func));
+            let mut types = None;
+            for call in pkg.calls.iter_mut().filter(|c| c.file == i) {
+                if let Some(var) = call.recv {
+                    let types = types.get_or_insert_with(|| local_types(&tree, src));
+                    call.recv = Some(type_of(&scan, types, call.at, var).unwrap_or_default());
+                }
+            }
         }
     }
     pkgs.values_mut().for_each(Pkg::resolve_calls);
@@ -895,6 +970,97 @@ fn collect<'a>(files: &[&FileAnalysis<'a>], v: usize) -> Option<BTreeMap<&'a str
 fn hidden(scan: &GoUses, at: usize, name: &str) -> bool {
     let bindings = scan.bindings.get(name);
     bindings.is_some_and(|all| all.iter().any(|b| b.range.contains(&at)))
+}
+
+/// The local variables of a file whose type is clear: the name and where its
+/// scope starts, as in [`GoUses::bindings`], and the `S` of `S` or `*S`.
+type LocalTypes<'a> = BTreeMap<(&'a str, usize), &'a str>;
+
+/// The type of the variable `var` at the offset `at`, if exactly one
+/// declaration of the name is visible there, and its type is clear.
+fn type_of<'a>(scan: &GoUses, types: &LocalTypes<'a>, at: usize, var: &'a str) -> Option<&'a str> {
+    let mut visible = scan.bindings.get(var)?.iter();
+    let binding = visible.find(|b| b.range.contains(&at))?;
+    if visible.any(|b| b.range.contains(&at)) {
+        return None;
+    }
+    types.get(&(var, binding.range.start)).copied()
+}
+
+/// The parameters, receivers and variables with a clear type. A package-level
+/// variable is never found by its scope, which starts at 0.
+fn local_types<'a>(tree: &tree_sitter::Tree, src: &'a str) -> LocalTypes<'a> {
+    let mut types = LocalTypes::new();
+    walk(tree, |node| match node.kind() {
+        "function_declaration" | "method_declaration" | "func_literal" => {
+            let Some(body) = node.child_by_field_name("body") else {
+                return;
+            };
+            let lists = ["receiver", "parameters"].map(|f| node.child_by_field_name(f));
+            for param in lists.into_iter().flatten().flat_map(children) {
+                if param.kind() == "parameter_declaration" {
+                    let ty = param.child_by_field_name("type");
+                    if let Some(ty) = ty.and_then(|t| pointed(t, src)) {
+                        let names = names(param, src).into_iter().flatten();
+                        types.extend(names.map(|name| ((name, body.start_byte()), ty)));
+                    }
+                }
+            }
+        }
+        "var_spec" | "short_var_declaration" => {
+            let (names, values) = match node.kind() {
+                "var_spec" => (names(node, src), node.child_by_field_name("value")),
+                _ => {
+                    let left = node.child_by_field_name("left").map(children);
+                    let left = left.unwrap_or_default().into_iter();
+                    let names = left.map(|n| text(n, src)).collect();
+                    (names, node.child_by_field_name("right"))
+                }
+            };
+            let found: Vec<Option<&str>> = match node.child_by_field_name("type") {
+                Some(ty) => vec![pointed(ty, src); names.len()],
+                None => {
+                    let values = values.map(children).unwrap_or_default().into_iter();
+                    values.map(|v| literal_type(v, src)).collect()
+                }
+            };
+            if names.len() == found.len() {
+                let typed = names.into_iter().zip(found);
+                types.extend(typed.filter_map(|(n, ty)| Some(((n?, node.end_byte()), ty?))));
+            }
+        }
+        _ => {}
+    });
+    types
+}
+
+/// The names that a parameter or a `var_spec` declares.
+fn names<'a>(node: Node, src: &'a str) -> Vec<Option<&'a str>> {
+    let mut c = node.walk();
+    node.children_by_field_name("name", &mut c)
+        .filter(|n| n.is_named())
+        .map(|n| text(n, src))
+        .collect()
+}
+
+/// The `S` of the type `S` or `*S`.
+fn pointed<'a>(ty: Node, src: &'a str) -> Option<&'a str> {
+    let ty = match ty.kind() {
+        "pointer_type" => only(ty)?,
+        _ => ty,
+    };
+    (ty.kind() == "type_identifier").then(|| text(ty, src))?
+}
+
+/// The `S` of the value `S{..}` or `&S{..}`.
+fn literal_type<'a>(value: Node, src: &'a str) -> Option<&'a str> {
+    let mut value = unwrapped(value);
+    if value.kind() == "unary_expression" && node_field(value, "operator", src) == Some("&") {
+        value = unwrapped(value.child_by_field_name("operand")?);
+    }
+    let ty = value.child_by_field_name("type")?;
+    let plain = value.kind() == "composite_literal" && ty.kind() == "type_identifier";
+    plain.then(|| text(ty, src))?
 }
 
 /// The name in the file's `package` clause.
@@ -979,6 +1145,7 @@ fn qualified_assigns<'a>(spec: Node, src: &'a str, file: usize) -> Option<Vec<As
             qualifier,
             ty,
             iface,
+            recv: None,
             name: text(name, src)?,
             value: text(value, src)?,
             kind: Kind::Var,
@@ -1175,10 +1342,14 @@ mod tests {
         let returns = ["", "", returned, returned];
         let passed = "package a\n\nfunc use(i I) {}\n\nfunc f() { use(C{}) }\n";
         let passes = ["", "", passed, passed];
+        let method = "package a\n\ntype S struct{}\n\nfunc (S) Use(i I) {}\n\n\
+                      func f(s S) { s.Use(C{}) }\n";
+        let to_method = ["", "", method, method];
         let neither = "package a\n\nfunc f() { _ = C{} }\n";
         assert_eq!(cost(&[changed, used]), (1, true));
         assert_eq!(cost(&[changed, returns]), (1, true));
         assert_eq!(cost(&[changed, passes]), (1, true));
+        assert_eq!(cost(&[changed, to_method]), (1, true));
         for (name, files) in [
             ("an edited body", [[VALUE, &edited, VALUE, &edited], used]),
             (
@@ -1188,6 +1359,14 @@ mod tests {
             (
                 "an edited body and an argument",
                 [[VALUE, &edited, VALUE, &edited], passes],
+            ),
+            (
+                "an edited body and an argument of a method",
+                [[VALUE, &edited, VALUE, &edited], to_method],
+            ),
+            (
+                "an argument of a method on the same side",
+                [changed, ["", method, "", method]],
             ),
             ("a new pointer method", [[VALUE, &more, VALUE, &more], used]),
             (
