@@ -17,12 +17,12 @@ typical change selected nearly every test file.
 | backstage/backstage (`c084432725`) | TypeScript | 50 | 99.5% | 91.6% | 25 | `changed yarn.lock` (12 commits) |
 | open-telemetry/opentelemetry-collector-contrib (`f74d34fe30`) | Go | 50 | 100.0% | 88.0% | 44 | `changed go.mod` (21 commits) |
 | supabase/supabase (`2bf7139575`) | TypeScript | 50 | 100.0% | 95.2% | 33 | `changed *.mdx` (14 commits) |
+| mlflow/mlflow (`e47b8f21b7`) | Python | 50 | 100.0% | 99.5% | 34 | `changed *.json` (31 commits) |
 | microsoft/vscode (`6fe227983f`) | TypeScript | no result: no saved result | | | | |
 | vercel/next.js (`f4e2a01463`) | TypeScript | no result: yonk exited with -9: | | | | |
 | apache/airflow (`ec2430922c`) | Python | no result: no saved result | | | | |
-| mlflow/mlflow (`e47b8f21b7`) | Python | no result: no saved result | | | | |
 
-The median repo is the median of the 6 repos with a result, not of all 10.
+The median repo is the median of the 7 repos with a result, not of all 10.
 
 Reasons for full runs found in 3 or more repos:
 
@@ -30,11 +30,12 @@ Reasons for full runs found in 3 or more repos:
 |---|---:|---:|
 | `changed *.yml` | 5 | 25 |
 | `changed *.txt` | 5 | 10 |
+| `changed *.json` | 4 | 60 |
 | `changed *.yaml` | 4 | 15 |
 | `changed go.mod` | 3 | 31 |
-| `changed *.json` | 3 | 29 |
 | `changed go.sum` | 3 | 24 |
 | `changed package.json` | 3 | 13 |
+| `changed *.ts` | 3 | 4 |
 
 Yonk's source was last changed in `abb08b52ad`.
 <!-- table:end -->
