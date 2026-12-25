@@ -62,15 +62,9 @@ pub struct OrientArgs {
     /// Print the brief as a `yonk/orient` JSON document.
     #[arg(long)]
     pub json: bool,
-    /// Print the session-start JSON response for this harness.
-    // Hidden until yonk-vlk8 ships the configs and docs.
-    #[arg(
-        long,
-        value_enum,
-        value_name = "HARNESS",
-        hide = true,
-        conflicts_with = "json"
-    )]
+    /// Print the brief as the JSON that this harness's session-start hook must
+    /// return (for use as the hook's command).
+    #[arg(long, value_enum, value_name = "HARNESS", conflicts_with = "json")]
     pub from_hook: Option<Hook>,
 }
 
@@ -565,6 +559,16 @@ mod tests {
             let line = output(&args, &b);
             assert!(!line.contains('\n'));
             assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn from_hook_is_in_help() {
+        let mut cli = <crate::Cli as clap::CommandFactory>::command();
+        let orient = cli.find_subcommand_mut("orient").unwrap();
+        let help = orient.render_help().to_string();
+        for text in ["--from-hook <HARNESS>", "gemini", "cursor"] {
+            assert!(help.contains(text), "{text}: {help}");
         }
     }
 

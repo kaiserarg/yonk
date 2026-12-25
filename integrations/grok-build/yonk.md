@@ -90,7 +90,7 @@ on every pull request and posts the findings as annotations.
 | `yonk restack` | Rebase a stack of branches onto a moved base with the Yonk driver; never pushes. Flags: `--stack`, `--onto`, `--json`. |
 | `yonk diff` | A diff by function: per file, the entities added, deleted, modified or renamed, with +/- lines; `--entity <path>::<name>` opens one. Flags: `--staged`, `--entity`, `--full`, `--json`. |
 | `yonk plan` | Before work starts: predict which tasks in a list touch the same functions and suggest an order (`--json`). Flags: `--tasks`, `--repo`. |
-| `yonk orient` | Start of a session: branch, ahead/behind, changed entities, untracked count, other agents' claims on those files, open conflict packets, last 5 commits; in about 150 tokens (`--json`). |
+| `yonk orient` | Start of a session: branch, ahead/behind, changed entities, untracked count, other agents' claims on those files, open conflict packets, last 5 commits; in about 150 tokens (`--json`). Flags: `--from-hook`. |
 | `yonk save` | Commit with intent: stage tracked changes (or `--staged`), add `Yonk-Entities:`, `Yonk-Intent:` and `Bead:` (`--bead`) trailers. Exits 1 if nothing to save. Flags: `--intent`, `--json`. |
 | `yonk undo` | Undo the last Yonk command that changed the repo (sync, land, save, resolve, setup): prints what changes, then restores HEAD, the branch, the index and the files; `N` goes N ops back, `--list` shows the log. Flags: `--json`. |
 | `yonk headsup` | Heads-up notes between agents: `scan` queues a note for each agent whose code uses a function you changed; bare, prints and delivers yours (`--peek`, `--json`); `--impact <path>::<fn>` lists who uses it before you change it. Flags: `--impact`, `--agent`. |

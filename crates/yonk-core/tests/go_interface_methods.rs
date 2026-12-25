@@ -174,12 +174,12 @@ fn embedded_interfaces_and_unions_merge_as_before() {
         [&base, &ours, &theirs],
         &fill(EXPORTED, "io.Reader", "fmt.Stringer"),
     );
-    // Go allows both, but one last name conflicted before this check too.
+    // An embedded interface has no name of its own, so Go allows both.
     let [base, ours, theirs] = sides("a.Reader", "b.Reader");
-    assert_conflict(
+    assert_clean(
         "one last name",
         [&base, &ours, &theirs],
-        &["a.Reader", "b.Reader"],
+        &fill(EXPORTED, "a.Reader", "b.Reader"),
     );
     for (name, shell) in UNIONS {
         let base = fill(shell, "", "");
