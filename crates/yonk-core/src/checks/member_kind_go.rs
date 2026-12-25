@@ -23,18 +23,37 @@
 //! - *Variable to function*: `Root` counts unless the file gives the name to
 //!   something else where the use is.
 //!
-//! Missed on purpose: uses from other packages (`a.Root`), operands of
-//! unknown type (a call result, a package-level variable, the field in
-//! `a.b.Timeout`), `&&`, `||` and unary operators, assignments (`+=`, `++`),
-//! constants, names like a builtin's, and packages with build constraints or
-//! files that can't be read where they matter.
+//! # Other packages
+//!
+//! A use through an import counts too: `a.Root + "/b"`, or `t.Timeout + 1`
+//! where `t` is written as an `a.C` or `*a.C`. The file must import exactly
+//! the path that the nearest `go.mod` gives the package, be in the same
+//! module, and both must hold in every version. `a` is the import's alias or
+//! the package's own name, and no local may hide it.
+//!
+//! Such uses are not reported at all if a file of the changed package has a
+//! build constraint, its directory's files disagree on the package's name, a
+//! `_test.go` file there declares a name involved, a file that may have such a
+//! use can't be read, or the side that made the change still has one.
+//!
+//! # Missed on purpose
+//!
+//! - Operands of unknown type (a call result such as `a.New().Root`, a
+//!   package-level variable, the field in `a.b.Timeout`), `&&`, `||` and unary
+//!   operators, assignments (`+=`, `++`), constants and names like a
+//!   builtin's.
+//! - Packages with build constraints or files that can't be read where they
+//!   matter.
+//! - From other packages: dot imports, files that use cgo, another module, and
+//!   any import when no `go.mod` is known or one side changed the module path.
 //!
 //! # Cost
 //!
 //! A look at the names that changed Go files define. Trees are read only when
 //! one side seems to have converted a field or variable and the other side
-//! changed a file that has its name; then only those of the files in that
-//! directory that have the names involved, each distinct version once.
+//! changed a file that has its name (in another directory, also the package's
+//! import path); then only those of the files in that directory, or with that
+//! import path, that have the names involved, each distinct version once.
 
 use super::{
     arity::GoModules, count, fields::go_struct_members, go_dir, mentions, node_field,
@@ -43,6 +62,7 @@ use super::{
 };
 use crate::entity::EntityKind;
 use crate::Language;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use tree_sitter::Node;
@@ -75,17 +95,32 @@ struct Candidate<'a> {
 pub(super) fn run(
     files: &[FileAnalysis],
     opaque: &[&str],
-    _modules: &GoModules,
+    modules: &GoModules,
     out: &mut Vec<Finding>,
 ) {
     let mut dirs: BTreeMap<&str, Vec<&FileAnalysis>> = BTreeMap::new();
+    let mut all: Vec<&FileAnalysis> = Vec::new();
     for f in files.iter().filter(|f| f.lang == Language::Go) {
         if let Some(path) = f.path {
             dirs.entry(go_dir(path)).or_default().push(f);
+            all.push(f);
         }
     }
     for (dir, files) in dirs {
-        let candidates = candidates(&files);
+        let import = OnceCell::new();
+        let import = || import.get_or_init(|| sure_import(dir, modules)).as_ref();
+        // Whether side `y` changed a file that may use the package's `name`
+        // through an import.
+        let elsewhere = |name: &str, y: usize| {
+            exported(name)
+                && import().is_some_and(|(_, path)| {
+                    all.iter().any(|f| {
+                        let has = |v: usize| f.src[v].contains(path) && mentions(f.src[v], name);
+                        f.src[y] != f.src[BASE] && has(y) && has(MERGED)
+                    })
+                })
+        };
+        let candidates = candidates(&files, &elsewhere);
         // A file that can't be read may declare anything.
         if candidates.is_empty()
             || skipped_dir(dir)
@@ -104,16 +139,29 @@ pub(super) fn run(
             files: &files,
             facts: &facts,
         };
+        let others = import().map(|(module, path)| Others {
+            files: &all,
+            facts: all.iter().map(|_| OnceCell::new()).collect(),
+            names: &names,
+            modules,
+            dir,
+            module,
+            path,
+        });
         for c in &candidates {
             // `None` means something is unclear: report nothing.
-            let _ = package.judge(c, opaque, out);
+            let _ = package.judge(c, others.as_ref(), opaque, out);
         }
     }
 }
 
 /// The conversions in one directory, when the other side changed a file that
-/// has the name. Reads no tree.
-fn candidates<'f>(files: &[&'f FileAnalysis]) -> BTreeSet<Candidate<'f>> {
+/// has the name, in the directory or, as `elsewhere` tells for a name and that
+/// side's version, in another one. Reads no tree.
+fn candidates<'f>(
+    files: &[&'f FileAnalysis],
+    elsewhere: &dyn Fn(&str, usize) -> bool,
+) -> BTreeSet<Candidate<'f>> {
     let mut found = BTreeSet::new();
     for side in [MergeSide::Ours, MergeSide::Theirs] {
         let (x, y) = (side.version(), side.other().version());
@@ -164,12 +212,14 @@ fn candidates<'f>(files: &[&'f FileAnalysis]) -> BTreeSet<Candidate<'f>> {
                     }
                     _ => continue,
                 };
-                let used = files.iter().any(|f| {
-                    f.src[y] != f.src[BASE]
-                        && mentions(f.src[y], c.name)
-                        && mentions(f.src[MERGED], c.name)
-                });
-                if used && !SKIPPED.split(' ').any(|s| s == c.name) {
+                let used = || {
+                    files.iter().any(|f| {
+                        f.src[y] != f.src[BASE]
+                            && mentions(f.src[y], c.name)
+                            && mentions(f.src[MERGED], c.name)
+                    }) || elsewhere(c.name, y)
+                };
+                if !SKIPPED.split(' ').any(|s| s == c.name) && used() {
                     found.insert(c);
                 }
             }
@@ -229,7 +279,13 @@ impl<'a> Package<'_, 'a> {
     }
 
     /// Report the uses that `c` breaks, once per file.
-    fn judge(&self, c: &Candidate, opaque: &[&str], out: &mut Vec<Finding>) -> Option<()> {
+    fn judge(
+        &self,
+        c: &Candidate,
+        others: Option<&Others<'_, 'a>>,
+        opaque: &[&str],
+        out: &mut Vec<Finding>,
+    ) -> Option<()> {
         let (x, y) = (c.side.version(), c.side.other().version());
         let name = c.name;
         let package = match c.ty {
@@ -263,36 +319,81 @@ impl<'a> Package<'_, 'a> {
             let (Some(merged), Some(user), Some(base)) = (uses(merged), uses(user), base) else {
                 continue;
             };
-            let times = |all: &[String], text: &String| all.iter().filter(|u| *u == text).count();
-            let added = merged
-                .iter()
-                .find(|text| times(&user, text) > times(&base, text));
-            let Some(text) = added.filter(|_| user.len() > base.len() && !constrained(f)) else {
-                continue;
+            report(c, f, [&base, &user, &merged], out);
+        }
+        self.judge_others(c, package, others?, opaque, out)
+    }
+
+    /// Report the uses that `c` breaks in files that import the package, once
+    /// per file. `package` is its name.
+    fn judge_others(
+        &self,
+        c: &Candidate,
+        package: &'a str,
+        others: &Others<'_, 'a>,
+        opaque: &[&str],
+        out: &mut Vec<Finding>,
+    ) -> Option<()> {
+        let name = c.name;
+        if !exported(name) || !c.ty.map_or(true, exported) {
+            return None;
+        }
+        let method = c.ty.map(|ty| format!("{ty}.{name}"));
+        let involved = [Some(name), c.ty, method.as_deref()];
+        for (f, facts) in self.files.iter().zip(self.facts) {
+            let unclear = if f.path.is_some_and(|p| p.ends_with("_test.go")) {
+                // Other packages don't see what it declares.
+                let mut names = involved.iter().flatten();
+                names.any(|n| f.defs.iter().any(|defs| count(defs, n) > 0))
+            } else {
+                facts.iter().flatten().any(|f| f.package != package)
             };
-            let reported = out.iter().any(|o| {
-                o.kind != FindingKind::BothEdited && o.path.as_deref() == f.path && o.symbol == name
-            });
-            if reported {
+            if unclear || constrained(f) {
+                return None;
+            }
+        }
+        let path = others.path;
+        let may_use = |text: &str| text.contains(path) && mentions(text, name);
+        if opaque.iter().any(|t| may_use(t)) {
+            return None;
+        }
+        let mut users = Vec::new();
+        for (i, f) in others.files.iter().enumerate() {
+            let dir = go_dir(f.path?);
+            if !f.src.iter().any(|t| may_use(t))
+                || sure_import(dir, others.modules).map_or(true, |(at, _)| at != others.module)
+            {
                 continue;
             }
-            let (old, new) = match c.ty {
-                Some(_) => ("field", "method"),
-                None => ("variable", "function"),
-            };
-            out.push(Finding {
-                path: f.path.map(str::to_string),
-                kind: FindingKind::ArityMismatch,
-                symbol: name.to_string(),
-                side: Some(c.side),
-                message: format!(
-                    "{} made the {old} `{name}` a {new}, but {} reads it without a call: `{text}`",
-                    c.side.name(),
-                    c.side.other().name(),
-                ),
+            // `None` if the file can't be read: it may have been broken before.
+            let facts = self.facts_of(f).or_else(|| others.read(i))?;
+            let uses = [BASE, OURS, THEIRS, MERGED].map(|v| match facts[v].as_deref() {
+                // The package itself, which `judge` looks at.
+                Some(facts) if dir == others.dir && facts.package == package => Vec::new(),
+                Some(facts) => facts.foreign_uses(c, path, package),
+                None => Vec::new(),
             });
+            // Broken before the merge.
+            if !uses[c.side.version()].is_empty() {
+                return None;
+            }
+            // Without cgo, the build leaves the file out.
+            let cgo = |facts: &Rc<Facts>| facts.imported.iter().any(|(_, path)| *path == "C");
+            if !facts.iter().flatten().any(cgo) {
+                users.push((f, uses));
+            }
+        }
+        let y = c.side.other().version();
+        for (f, uses) in &users {
+            report(c, f, [&uses[BASE], &uses[y], &uses[MERGED]], out);
         }
         Some(())
+    }
+
+    /// The facts of `f`, if it is one of the directory's files.
+    fn facts_of(&self, f: &FileAnalysis<'a>) -> Option<&Versions<'a>> {
+        let i = self.files.iter().position(|own| std::ptr::eq(*own, f))?;
+        self.facts.get(i)
     }
 
     /// The package in which side `x` surely turned the field `name` of the
@@ -344,6 +445,107 @@ impl<'a> Package<'_, 'a> {
             _ => None,
         }
     }
+}
+
+/// What is needed to find a package's uses through an import.
+struct Others<'o, 'a> {
+    /// Every Go file of the merge.
+    files: &'o [&'o FileAnalysis<'a>],
+    /// What each of `files` says, once read; `None` inside if it can't be.
+    facts: Vec<OnceCell<Option<Versions<'a>>>>,
+    /// The names to read the files for.
+    names: &'o BTreeSet<&'o str>,
+    modules: &'o GoModules<'o>,
+    /// The package's directory, that of its module, and its import path.
+    dir: &'o str,
+    module: &'o str,
+    path: &'o str,
+}
+
+impl<'a> Others<'_, 'a> {
+    /// The facts of file `i`. `None` if a version can't be read.
+    fn read(&self, i: usize) -> Option<&Versions<'a>> {
+        let f = self.files.get(i)?;
+        let facts = self.facts.get(i)?.get_or_init(|| {
+            let readable = (0..4).all(|v| f.tree_ok(v));
+            readable.then(|| read(f, self.names)).flatten()
+        });
+        facts.as_ref()
+    }
+}
+
+/// Report the first use in `f` that the side which didn't make the change `c`
+/// added, given the uses in base, on that side and in the merge.
+fn report(
+    c: &Candidate,
+    f: &FileAnalysis,
+    [base, user, merged]: [&[String]; 3],
+    out: &mut Vec<Finding>,
+) {
+    let name = c.name;
+    let times = |all: &[String], text: &String| all.iter().filter(|u| *u == text).count();
+    let added = merged
+        .iter()
+        .find(|text| times(user, text) > times(base, text));
+    let Some(text) = added.filter(|_| user.len() > base.len() && !constrained(f)) else {
+        return;
+    };
+    let reported = out.iter().any(|o| {
+        o.kind != FindingKind::BothEdited && o.path.as_deref() == f.path && o.symbol == name
+    });
+    if reported {
+        return;
+    }
+    let (old, new) = match c.ty {
+        Some(_) => ("field", "method"),
+        None => ("variable", "function"),
+    };
+    out.push(Finding {
+        path: f.path.map(str::to_string),
+        kind: FindingKind::ArityMismatch,
+        symbol: name.to_string(),
+        side: Some(c.side),
+        message: format!(
+            "{} made the {old} `{name}` a {new}, but {} reads it without a call: `{text}`",
+            c.side.name(),
+            c.side.other().name(),
+        ),
+    });
+}
+
+/// Whether other packages see the name.
+fn exported(name: &str) -> bool {
+    name.starts_with(char::is_uppercase)
+}
+
+/// The directory of the module that holds `dir` and the import path of the
+/// package in `dir`, if they are known and the same in every version.
+fn sure_import<'m>(dir: &str, modules: &GoModules<'m>) -> Option<(&'m str, String)> {
+    if skipped_dir(dir) {
+        return None;
+    }
+    let base = import_path(dir, &modules[BASE])?;
+    let same = |v: usize| import_path(dir, &modules[v]).as_ref() == Some(&base);
+    [OURS, THEIRS, MERGED].into_iter().all(same).then_some(base)
+}
+
+/// The same for one version, whose modules (directory, module path) are
+/// `modules`: the innermost that holds `dir` decides.
+fn import_path<'m>(dir: &str, modules: &[(&'m str, &'m str)]) -> Option<(&'m str, String)> {
+    let below = |at: &str| match at {
+        "" => Some(dir),
+        _ if dir == at => Some(""),
+        _ => dir.strip_prefix(at)?.strip_prefix('/'),
+    };
+    let (at, module, rest) = modules
+        .iter()
+        .filter_map(|&(at, module)| Some((at, module, below(at)?)))
+        .max_by_key(|(at, ..)| at.len())?;
+    let path = match rest {
+        "" => module.to_string(),
+        _ => format!("{module}/{rest}"),
+    };
+    Some((at, path))
 }
 
 /// Whether a line of `text` starts with the clause `package <name>`.
@@ -411,14 +613,17 @@ struct Use<'a> {
     text: &'a str,
 }
 
+/// A written type: the package before its name, if any, and the name.
+type TypeName<'a> = (Option<&'a str>, &'a str);
+
 /// What one version of a file says, apart from any tree.
 struct Facts<'a> {
     package: &'a str,
     /// What the file binds, and where.
     uses: GoUses<'a>,
-    /// The type `T` of the bindings in `uses` that are written as a `T` or
-    /// `*T`, by name and start of the range.
-    typed: HashMap<(&'a str, usize), &'a str>,
+    /// The type `T` or `p.T` of the bindings in `uses` that are written as
+    /// that or a pointer to it, by name and start of the range.
+    typed: HashMap<(&'a str, usize), TypeName<'a>>,
     /// The uses of the wanted names as a plain value.
     values: Vec<Use<'a>>,
     /// The package-level variables.
@@ -434,6 +639,8 @@ struct Facts<'a> {
     /// `[K, V]` of `func (m *Map[K, V])`.
     receiver_arguments: Vec<&'a str>,
     dot_import: bool,
+    /// The imports: the name written before the path, if any, and the path.
+    imported: Vec<(Option<&'a str>, &'a str)>,
 }
 
 impl<'a> Facts<'a> {
@@ -456,6 +663,7 @@ impl<'a> Facts<'a> {
             type_parameters: HashSet::new(),
             receiver_arguments: Vec::new(),
             dot_import: false,
+            imported: Vec::new(),
         };
         for decl in root {
             match decl.kind() {
@@ -512,7 +720,10 @@ impl<'a> Facts<'a> {
             "var_spec" => facts.type_names(node, node.end_byte(), src),
             "short_var_declaration" => {
                 if let Some((name, ty)) = typed_value(node, src) {
-                    facts.typed.insert((name, node.end_byte()), ty);
+                    // `new(p.x)` of a local `p` names no type.
+                    if !ty.0.is_some_and(|p| facts.hides(p, node.start_byte())) {
+                        facts.typed.insert((name, node.end_byte()), ty);
+                    }
                 }
             }
             "type_identifier" => facts.type_identifiers.extend(text(node)),
@@ -524,6 +735,10 @@ impl<'a> Facts<'a> {
             "import_spec" => {
                 let name = node.child_by_field_name("name");
                 facts.dot_import |= name.is_some_and(|n| n.kind() == "dot");
+                if let Some(path) = node_field(node, "path", src) {
+                    let path = path.trim_matches(['"', '`']);
+                    facts.imported.push((name.and_then(text), path));
+                }
             }
             _ => {}
         });
@@ -577,7 +792,38 @@ impl<'a> Facts<'a> {
         {
             return None;
         }
-        Some(self.texts(|u| u.name == name && self.type_of(u) == Some(ty)))
+        Some(self.texts(|u| u.name == name && self.type_of(u) == Some((None, ty))))
+    }
+
+    /// The uses that `c` breaks through an import of exactly `path`, the
+    /// package named `package`.
+    fn foreign_uses(&self, c: &Candidate, path: &str, package: &str) -> Vec<String> {
+        let imports = self.imported.iter().filter(|(_, p)| *p == path);
+        let locals: Vec<&str> = imports
+            .map(|(alias, _)| alias.unwrap_or(package))
+            .filter(|local| !matches!(*local, "." | "_"))
+            .collect();
+        if locals.is_empty() {
+            return Vec::new();
+        }
+        self.texts(|u| {
+            u.name == c.name
+                && match c.ty {
+                    Some(ty) => matches!(
+                        self.type_of(u),
+                        Some((Some(p), t)) if t == ty && locals.contains(&p)
+                    ),
+                    None => {
+                        u.on.is_some_and(|p| locals.contains(&p) && !self.hides(p, u.at))
+                    }
+                }
+        })
+    }
+
+    /// Whether something other than an import has the name at `at`.
+    fn hides(&self, name: &str, at: usize) -> bool {
+        let bound = self.uses.bindings.get(name);
+        bound.is_some_and(|all| all.iter().any(|b| b.range.contains(&at)))
     }
 
     /// Whether a type parameter of the file has the name.
@@ -587,7 +833,7 @@ impl<'a> Facts<'a> {
     }
 
     /// The type of the variable that `u` reads a field of, if it is written.
-    fn type_of(&self, u: &Use<'a>) -> Option<&'a str> {
+    fn type_of(&self, u: &Use<'a>) -> Option<TypeName<'a>> {
         let on = u.on?;
         let start = self
             .uses
@@ -661,31 +907,40 @@ fn value_use<'a>(operand: Node, around: Node, src: &'a str) -> Option<Use<'a>> {
     })
 }
 
-/// `T` for the type `T` or `*T`, where `T` is a plain name.
-fn type_name<'a>(ty: Node, src: &'a str) -> Option<&'a str> {
-    let ty = match ty.kind() {
-        "pointer_type" => *children(ty).first()?,
-        _ => ty,
-    };
-    (ty.kind() == "type_identifier")
-        .then(|| src.get(ty.byte_range()))
-        .flatten()
+/// The type `T` or `p.T`, also of a pointer to it.
+fn type_name<'a>(ty: Node, src: &'a str) -> Option<TypeName<'a>> {
+    match ty.kind() {
+        "pointer_type" => plain_type(*children(ty).first()?, src),
+        _ => plain_type(ty, src),
+    }
+}
+
+/// The type `T` or `p.T`.
+fn plain_type<'a>(ty: Node, src: &'a str) -> Option<TypeName<'a>> {
+    match ty.kind() {
+        "type_identifier" => Some((None, src.get(ty.byte_range())?)),
+        "qualified_type" => Some((
+            Some(node_field(ty, "package", src)?),
+            node_field(ty, "name", src)?,
+        )),
+        _ => None,
+    }
 }
 
 /// The name and type `T` of `v := T{..}`, `v := &T{..}` or `v := new(T)`.
-fn typed_value<'a>(node: Node, src: &'a str) -> Option<(&'a str, &'a str)> {
+fn typed_value<'a>(node: Node, src: &'a str) -> Option<(&'a str, TypeName<'a>)> {
     let only = |field: &str| match children(node.child_by_field_name(field)?).as_slice() {
         [one] => Some(*one),
         _ => None,
     };
     let (name, mut value) = (only("left")?, only("right")?);
+    let name = src.get(name.byte_range())?;
     if value.kind() == "call_expression" {
         if node_field(value, "function", src) != Some("new") {
             return None;
         }
         let args = children(value.child_by_field_name("arguments")?);
-        let ty = args.first().filter(|t| t.kind() == "type_identifier")?;
-        return Some((src.get(name.byte_range())?, src.get(ty.byte_range())?));
+        return Some((name, plain_type(*args.first()?, src)?));
     }
     if value.kind() == "unary_expression" && node_field(value, "operator", src) == Some("&") {
         value = value.child_by_field_name("operand")?;
@@ -693,10 +948,7 @@ fn typed_value<'a>(node: Node, src: &'a str) -> Option<(&'a str, &'a str)> {
     if value.kind() != "composite_literal" {
         return None;
     }
-    let ty = value.child_by_field_name("type")?;
-    (ty.kind() == "type_identifier")
-        .then(|| Some((src.get(name.byte_range())?, src.get(ty.byte_range())?)))
-        .flatten()
+    Some((name, plain_type(value.child_by_field_name("type")?, src)?))
 }
 
 /// The field names of a struct type, including embedded fields. A promoted
@@ -732,11 +984,10 @@ mod tests {
     use super::*;
 
     /// The findings, and whether a dropped tree was parsed again.
-    fn cost(files: &[[&str; 4]]) -> (usize, bool) {
+    fn cost(files: &[(&str, [&str; 4])], modules: &GoModules) -> (usize, bool) {
         let files: Vec<FileAnalysis> = files
             .iter()
-            .zip(["a/a.go", "a/b.go"])
-            .map(|(&[base, ours, theirs, merged], path)| {
+            .map(|&(path, [base, ours, theirs, merged])| {
                 let f = FileVersions {
                     path,
                     base,
@@ -748,7 +999,7 @@ mod tests {
             })
             .collect();
         let mut out = Vec::new();
-        let peak = reparsed::peak_of(|| run(&files, &[], &Default::default(), &mut out));
+        let peak = reparsed::peak_of(|| run(&files, &[], modules, &mut out));
         (out.len(), peak > 0)
     }
 
@@ -789,7 +1040,35 @@ mod tests {
                 (0, false),
             ),
         ] {
-            assert_eq!(cost(&files), want, "{name}");
+            let [def, user] = files;
+            let files = [("a/a.go", def), ("a/b.go", user)];
+            assert_eq!(cost(&files, &Default::default()), want, "{name}");
+        }
+        const IMPORTED: &str = "package b\n\nimport \"m/a\"\n\nvar X = a.Root + \"/b\"\n";
+        const TYPED: &str =
+            "package b\n\nimport \"m/a\"\n\nfunc f(c a.C) int { return c.Timeout + 1 }\n";
+        let modules: GoModules = [(); 4].map(|()| vec![("", "m")]);
+        for (name, def, user, modules, want) in [
+            ("variable", ours(VAR, FUNC), IMPORTED, &modules, (1, true)),
+            ("field", ours(FIELD, METHOD), TYPED, &modules, (1, true)),
+            ("an edit", ours(VAR, EDITED), IMPORTED, &modules, (0, false)),
+            (
+                "an unrelated method",
+                ours(FIELD, OTHER_METHOD),
+                TYPED,
+                &modules,
+                (0, false),
+            ),
+            (
+                "no go.mod",
+                ours(VAR, FUNC),
+                IMPORTED,
+                &Default::default(),
+                (0, false),
+            ),
+        ] {
+            let files = [("a/a.go", def), ("b/b.go", added(user))];
+            assert_eq!(cost(&files, modules), want, "imported: {name}");
         }
     }
 }

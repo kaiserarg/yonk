@@ -698,7 +698,7 @@ fn quiet_for_a_derive_behind_a_cfg() {
 #[test]
 fn quiet_for_the_arguments_of_other_macros() {
     for b in [
-        "fn f() { println!(\"{}\", anyhow::f()) }\n",
+        "fn f() { other!(\"{}\", anyhow::f()) }\n",
         "make! {\n    #[derive(anyhow::Error)]\n    struct B;\n}\n",
         "macro_rules! m {\n    () => { #[derive(anyhow::Error)] struct B; };\n}\n",
         "#[other(anyhow::Error)]\nstruct B;\n",

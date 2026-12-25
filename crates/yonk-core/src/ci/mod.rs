@@ -10,6 +10,7 @@
 //! kind = "queue"
 //! ```
 pub mod config;
+pub mod savings;
 #[cfg(test)]
 mod tests;
 

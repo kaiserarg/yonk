@@ -20,6 +20,7 @@ mod check_cmd;
 mod check_history;
 mod ci_cmd;
 mod ci_init;
+mod ci_savings;
 mod claim_board;
 mod claims_cmd;
 mod completions;

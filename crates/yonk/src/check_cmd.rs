@@ -41,12 +41,15 @@ use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
 use clap::{Args, ValueEnum};
-use yonk_core::checks::{check_merge_in, FileVersions, Finding, FindingKind, RepoFiles};
+use yonk_core::checks::{
+    check_merge_in, is_in_dir, is_under_dir, submodule_hides, FileVersions, Finding, FindingKind,
+    RepoFiles,
+};
 use yonk_core::merge::merge_files_report;
 use yonk_core::structured::changelog::with_side_order;
 use yonk_core::{MergeOptions, MergeOutcome};
 
-use crate::gitread::{cat_blobs, commit, diff_raw, git, Renames};
+use crate::gitread::{cat_blobs, commit, diff_raw_and_submodules, git};
 
 /// Exit code when the check found a break (same as merge-commit mode).
 const EXIT_FOUND: u8 = 2;
@@ -184,6 +187,20 @@ pub fn check_refs(repo: &Path, base: &str, head: &str) -> Result<Report> {
 
 /// [`check_refs`], on every changed file with `every_file`.
 fn check_refs_with(repo: &Path, base: &str, head: &str, every_file: bool) -> Result<Report> {
+    check_refs_by(repo, base, head, every_file, &check_merge_in)
+}
+
+/// The checks to run: [`check_merge_in`], but for tests.
+type Check<'a> = &'a dyn Fn(&[FileVersions], &dyn RepoFiles) -> Vec<Finding>;
+
+/// [`check_refs_with`], with `check` for the checks.
+fn check_refs_by(
+    repo: &Path,
+    base: &str,
+    head: &str,
+    every_file: bool,
+    check: Check,
+) -> Result<Report> {
     let base_c = commit(repo, base)?;
     let head_c = commit(repo, head)?;
     let ancestor = git(repo, &["merge-base", &base_c, &head_c])
@@ -193,8 +210,11 @@ fn check_refs_with(repo: &Path, base: &str, head: &str, every_file: bool) -> Res
     // Path -> blobs. A path changed on only one side keeps the ancestor's
     // blob on the other.
     let mut paths: BTreeMap<String, Blobs> = BTreeMap::new();
+    let mut submodules: Vec<String> = Vec::new();
     for (side_is_base, side) in [(true, &base_c), (false, &head_c)] {
-        for entry in diff_raw(repo, &ancestor, side, Renames::Off)? {
+        let (entries, changed) = diff_raw_and_submodules(repo, &ancestor, side)?;
+        submodules.extend(changed);
+        for entry in entries {
             let b = paths.entry(entry.path).or_insert_with(|| Blobs {
                 ancestor: entry.old.clone(),
                 base: entry.old.clone(),
@@ -285,7 +305,17 @@ fn check_refs_with(repo: &Path, base: &str, head: &str, every_file: bool) -> Res
         .map(|(p, _, _, _, m)| (*p, m.as_str()))
         .collect();
     // Files neither side changed (a `go.mod`) come from the base's tree;
-    // a changed one left out above (conflicted, binary) is not read.
+    // a changed one left out above (conflicted, binary) is not read, and makes
+    // a listing it belongs in unknown. So does a changed submodule, which only
+    // the head may have.
+    let unknown = Unknown {
+        files: paths
+            .keys()
+            .map(String::as_str)
+            .filter(|p| !merged_by_path.contains_key(p))
+            .collect(),
+        submodules,
+    };
     let tree = crate::gitread::TreeFiles {
         repo,
         rev: &base_c,
@@ -298,7 +328,7 @@ fn check_refs_with(repo: &Path, base: &str, head: &str, every_file: bool) -> Res
             *keep = relevant.get(*at).copied().unwrap_or(true);
         }
     }
-    report.findings = check_kept(&versions, keep, &tree)
+    report.findings = check_kept(&versions, keep, &unknown, &tree, check)
         .into_iter()
         .map(|finding| {
             let line = finding
@@ -316,10 +346,25 @@ fn check_refs_with(repo: &Path, base: &str, head: &str, every_file: bool) -> Res
 /// every file.
 const MAX_ROUNDS: usize = 4;
 
+/// What the merge changed that no round checks.
+#[derive(Default)]
+struct Unknown<'a> {
+    /// Files in conflict, or not UTF-8.
+    files: Vec<&'a str>,
+    /// Submodules either side added, changed or removed.
+    submodules: Vec<String>,
+}
+
 /// Check those of `files` that `keep` says. A check may read a file left out,
-/// such as the module a decorator comes from; then it is kept as well, and all
-/// is checked again.
-fn check_kept(files: &[FileVersions], mut keep: Vec<bool>, repo: &dyn RepoFiles) -> Vec<Finding> {
+/// such as the module a decorator comes from, or list its directory; then it is
+/// kept as well, and all is checked again. `unknown` is what `files` lacks.
+fn check_kept(
+    files: &[FileVersions],
+    mut keep: Vec<bool>,
+    unknown: &Unknown,
+    repo: &dyn RepoFiles,
+    check: Check,
+) -> Vec<Finding> {
     for _ in 0..MAX_ROUNDS {
         let kept: Vec<FileVersions> = files
             .iter()
@@ -333,10 +378,11 @@ fn check_kept(files: &[FileVersions], mut keep: Vec<bool>, repo: &dyn RepoFiles)
             .collect();
         let recorder = Recorder {
             repo,
+            unknown,
             left_out,
             asked_for: RefCell::default(),
         };
-        let findings = check_merge_in(&kept, &recorder);
+        let findings = check(&kept, &recorder);
         let asked_for = recorder.asked_for.into_inner();
         if asked_for.is_empty() {
             return findings;
@@ -345,14 +391,49 @@ fn check_kept(files: &[FileVersions], mut keep: Vec<bool>, repo: &dyn RepoFiles)
             *keep |= asked_for.contains(f.path);
         }
     }
-    check_merge_in(files, repo)
+    let recorder = Recorder {
+        repo,
+        unknown,
+        left_out: HashSet::new(),
+        asked_for: RefCell::default(),
+    };
+    check(files, &recorder)
 }
 
-/// Notes which files left out of the check are asked for.
+/// Notes which files left out of the check are asked for, and gives no listing
+/// that lacks a file the check can't know of.
 struct Recorder<'a> {
     repo: &'a dyn RepoFiles,
+    unknown: &'a Unknown<'a>,
+    /// Files this round does not check, though it could.
     left_out: HashSet<&'a str>,
     asked_for: RefCell<BTreeSet<String>>,
+}
+
+impl Recorder<'_> {
+    /// `files`, the repository's listing of `dir`, at any depth if `deep`. A
+    /// file left out that belongs in it is asked for: the listing lacks it, as
+    /// it lacks every changed file.
+    fn list(
+        &self,
+        dir: &str,
+        deep: bool,
+        files: impl FnOnce() -> Option<Vec<String>>,
+    ) -> Option<Vec<String>> {
+        let within = if deep { is_under_dir } else { is_in_dir };
+        let hidden = |s: &String| submodule_hides(s, dir, deep);
+        if self.unknown.files.iter().any(|p| within(p, dir))
+            || self.unknown.submodules.iter().any(hidden)
+        {
+            return None;
+        }
+        let files = files()?;
+        let left_out = self.left_out.iter().filter(|p| within(p, dir));
+        self.asked_for
+            .borrow_mut()
+            .extend(left_out.map(|p| p.to_string()));
+        Some(files)
+    }
 }
 
 impl RepoFiles for Recorder<'_> {
@@ -362,6 +443,14 @@ impl RepoFiles for Recorder<'_> {
 
     fn files_named(&self, names: &[String]) -> Option<Vec<String>> {
         self.repo.files_named(names)
+    }
+
+    fn files_in(&self, dir: &str) -> Option<Vec<String>> {
+        self.list(dir, false, || self.repo.files_in(dir))
+    }
+
+    fn files_under(&self, dir: &str) -> Option<Vec<String>> {
+        self.list(dir, true, || self.repo.files_under(dir))
     }
 
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {
@@ -1544,6 +1633,252 @@ mod tests {
         r.git(&["checkout", "-q", "main"]);
         r.commit("rename foo", &[("util.py", "def bar():\n    return 1\n")]);
         r
+    }
+
+    type Listed = Option<Vec<String>>;
+
+    /// One round of checks, as a check sees it.
+    #[derive(Debug, PartialEq)]
+    struct Round {
+        /// The paths of the merge's files.
+        versions: Vec<String>,
+        /// `files_in` and `files_under` of each directory asked for, sorted.
+        listed: Vec<(Listed, Listed)>,
+    }
+
+    /// The rounds of `yonk check --base <base> --head <head>` with a check that
+    /// lists `dirs`.
+    fn rounds(r: &Repo, base: &str, head: &str, dirs: &[&str]) -> Vec<Round> {
+        let rounds = RefCell::new(Vec::new());
+        let sorted = |files: Listed| {
+            files.map(|mut files| {
+                files.sort();
+                files
+            })
+        };
+        let check = |files: &[FileVersions], repo: &dyn RepoFiles| {
+            let list = |dir: &&str| (sorted(repo.files_in(dir)), sorted(repo.files_under(dir)));
+            rounds.borrow_mut().push(Round {
+                versions: files.iter().map(|f| f.path.to_string()).collect(),
+                listed: dirs.iter().map(list).collect(),
+            });
+            Vec::new()
+        };
+        check_refs_by(r.path(), base, head, false, &check).unwrap();
+        rounds.into_inner()
+    }
+
+    const SIDES: [(&str, &str); 2] = [("main", "pr"), ("pr", "main")];
+
+    fn some(paths: &[&str]) -> Listed {
+        Some(paths.iter().map(|p| p.to_string()).collect())
+    }
+
+    /// A changed file that is in the merge's files is left out of a listing, and
+    /// does not make it unknown.
+    #[test]
+    fn a_check_lists_a_directory() {
+        let r = Repo::new("list");
+        r.commit(
+            "init",
+            &[
+                ("d/keep.txt", "keep\n"),
+                ("d/old.txt", "old\n"),
+                ("d/sub/deep.txt", "deep\n"),
+                ("dd/x.txt", "x\n"),
+            ],
+        );
+        r.git(&["checkout", "-q", "-b", "pr"]);
+        r.commit("add", &[("d/new.txt", "new\n")]);
+        r.git(&["checkout", "-q", "main"]);
+        r.commit("edit", &[("d/old.txt", "older\n")]);
+        for (base, head) in SIDES {
+            let want = Round {
+                versions: vec!["d/new.txt".into(), "d/old.txt".into()],
+                listed: vec![
+                    (
+                        some(&["d/keep.txt"]),
+                        some(&["d/keep.txt", "d/sub/deep.txt"]),
+                    ),
+                    (some(&[]), some(&[])),
+                ],
+            };
+            let got = rounds(&r, base, head, &["d", "nope"]);
+            assert_eq!(got, [want], "{head} onto {base}");
+        }
+    }
+
+    /// The caller can't add a changed file that is not in the merge's files, so
+    /// it must not take the listing for a full one.
+    #[test]
+    fn a_changed_file_the_merge_leaves_out_makes_a_listing_unknown() {
+        type Bytes = Option<&'static [u8]>;
+        let old: Bytes = Some(b"one\n");
+        // The file in the merge base, on main and in the pull request.
+        let cases: [(&str, [Bytes; 3]); 3] = [
+            ("not UTF-8, added", [None, None, Some(b"\xff\xfe\n")]),
+            ("conflict", [old, Some(b"two\n"), Some(b"three\n")]),
+            ("modified and deleted", [old, Some(b"two\n"), None]),
+        ];
+        for (name, [ancestor, main, pr]) in cases {
+            for (path, listed_in) in [("d/c.txt", None), ("d/sub/c.txt", some(&["d/keep.txt"]))] {
+                let r = Repo::new("unknown");
+                r.commit(
+                    "init",
+                    &[
+                        ("d/keep.txt", "keep\n"),
+                        ("d/sub/keep.txt", "keep\n"),
+                        ("e/keep.txt", "keep\n"),
+                    ],
+                );
+                if ancestor.is_some() {
+                    r.commit_bytes("file", path, ancestor);
+                }
+                r.git(&["checkout", "-q", "-b", "pr"]);
+                r.commit_bytes("pr", path, pr);
+                r.git(&["checkout", "-q", "main"]);
+                if main != ancestor {
+                    r.commit_bytes("main", path, main);
+                }
+                for (base, head) in SIDES {
+                    let want = Round {
+                        versions: vec![],
+                        listed: vec![
+                            (listed_in.clone(), None),
+                            (some(&["e/keep.txt"]), some(&["e/keep.txt"])),
+                        ],
+                    };
+                    let got = rounds(&r, base, head, &["d", "e"]);
+                    assert_eq!(got, [want], "{name}, {path}, {head} onto {base}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_listing_the_repository_cannot_give_stays_unknown() {
+        let r = Repo::new("no-list");
+        r.commit("init", &[("d/keep.txt", "keep\n")]);
+        let head = r.git(&["rev-parse", "HEAD"]);
+        let info = format!("160000,{},d/sub", head.trim());
+        r.git(&["update-index", "--add", "--cacheinfo", &info]);
+        let with_submodule = r.git(&["write-tree"]);
+        let keep = some(&["d/keep.txt"]);
+        for (rev, dir, is_in, is_under) in [
+            ("HEAD", "d", &keep, &keep),
+            ("no-such-rev", "d", &None, &None),
+            (with_submodule.trim(), "d", &keep, &None),
+            (with_submodule.trim(), "d/sub", &None, &None),
+        ] {
+            let recorder = Recorder {
+                repo: &crate::gitread::TreeFiles {
+                    repo: r.path(),
+                    rev,
+                    skip: &|_| false,
+                },
+                unknown: &Unknown::default(),
+                left_out: HashSet::new(),
+                asked_for: RefCell::default(),
+            };
+            assert_eq!(&recorder.files_in(dir), is_in, "{rev} {dir}");
+            assert_eq!(&recorder.files_under(dir), is_under, "{rev} {dir}");
+        }
+    }
+
+    /// The base's tree lacks a submodule only the head has, so git's listing
+    /// alone would read as complete, or as empty.
+    #[test]
+    fn a_submodule_one_side_changes_makes_a_listing_unknown() {
+        const ID: [&str; 2] = [
+            "1111111111111111111111111111111111111111",
+            "2222222222222222222222222222222222222222",
+        ];
+        let submodule = |r: &Repo, id: &str| {
+            let info = format!("160000,{id},d/sub");
+            r.git(&["update-index", "--add", "--cacheinfo", &info]);
+            r.git(&["commit", "-q", "-m", "submodule"]);
+        };
+        let remove = |r: &Repo| {
+            r.git(&["rm", "-q", "--cached", "d/sub"]);
+            r.git(&["commit", "-q", "-m", "remove"]);
+        };
+        // What `d/sub` is in the merge base, and what the pull request does.
+        for case in ["added", "was a file", "changed", "removed", "ignored"] {
+            let r = Repo::new("submodule");
+            r.commit("init", &[("d/keep.txt", "keep\n"), ("e/x.txt", "x\n")]);
+            match case {
+                "was a file" => r.commit("file", &[("d/sub", "file\n")]),
+                "changed" | "removed" => submodule(&r, ID[0]),
+                "ignored" => {
+                    let text = "[submodule \"s\"]\n\tpath = d/sub\n\turl = u\n\tignore = all\n";
+                    r.commit("modules", &[(".gitmodules", text)]);
+                }
+                _ => {}
+            }
+            r.git(&["checkout", "-q", "-b", "pr"]);
+            match case {
+                "removed" => remove(&r),
+                "was a file" => {
+                    remove(&r);
+                    submodule(&r, ID[1]);
+                }
+                _ => submodule(&r, ID[1]),
+            }
+            // Move only the branch: the work tree has no `d/sub` to check out.
+            r.git(&["symbolic-ref", "HEAD", "refs/heads/main"]);
+            r.git(&["reset", "-q"]);
+            let _ = std::fs::remove_file(r.path().join("d/sub"));
+            r.git(&["commit", "-q", "--allow-empty", "-m", "main"]);
+            let (keep, x) = (some(&["d/keep.txt"]), some(&["e/x.txt"]));
+            for (base, head) in SIDES {
+                let got = rounds(&r, base, head, &["d", "d/sub", "d/sub/x", "", "e"]);
+                let last = got.last().unwrap();
+                let root = if case == "ignored" {
+                    some(&[".gitmodules"])
+                } else {
+                    some(&[])
+                };
+                let want = [
+                    (keep.clone(), None),
+                    (None, None),
+                    (None, None),
+                    (root, None),
+                    (x.clone(), x.clone()),
+                ];
+                assert_eq!(last.listed, want, "{case}, {head} onto {base}");
+            }
+        }
+    }
+
+    /// A file left out as irrelevant is in no listing, so listing its directory
+    /// brings it back.
+    #[test]
+    fn listing_a_directory_asks_for_the_files_left_out_of_it() {
+        let r = Repo::new("ask");
+        r.commit(
+            "init",
+            &[
+                ("pr.py", "def one():\n    pass\n"),
+                ("d/idle.py", "A = 1\n"),
+                ("d/keep.py", "B = 1\n"),
+            ],
+        );
+        r.git(&["checkout", "-q", "-b", "pr"]);
+        r.commit("pr", &[("pr.py", "ONE = 1\n")]);
+        r.git(&["checkout", "-q", "main"]);
+        r.commit("idle", &[("d/idle.py", "A = 2\n")]);
+        let versions = |dirs: &[&str]| -> Vec<Vec<String>> {
+            let rounds = rounds(&r, "main", "pr", dirs);
+            rounds.into_iter().map(|round| round.versions).collect()
+        };
+        assert_eq!(versions(&["e"]), [["pr.py"]]);
+        assert_eq!(
+            versions(&["d"]),
+            [vec!["pr.py"], vec!["d/idle.py", "pr.py"]]
+        );
+        let last = rounds(&r, "main", "pr", &["d"]).pop().unwrap();
+        let keep = some(&["d/keep.py"]);
+        assert_eq!(last.listed, [(keep.clone(), keep)]);
     }
 
     /// The paths [`skip::relevant`] keeps of `files`, each a path with its text
