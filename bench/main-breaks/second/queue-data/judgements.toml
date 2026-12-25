@@ -1,0 +1,187 @@
+# Read by hand after the runs. queue.py report turns this into the verdicts of QUEUE.md.
+#
+# [[real]]: one per ejection of a real pair. names_break: a finding other than
+# both-edited names the break of data/verdicts.toml, or its file is left in conflict
+# (the rule of data/outcomes.toml). Where nothing had landed yet the finding is about
+# older changes on main, so it never names the break.
+# [[ordinary]]: one per ejection of an ordinary PR. right: the PR could not or should not
+# have landed as it was. wrong: it was fine.
+# [[surprise]]: what the runs showed that nobody had filed. follow_up is the title of the
+# bead to file; replace it by bead = "<id>" once it exists.
+
+[[real]]
+candidate = "30321a59a99887b4d2a6cbf1abad58d238982d5f"
+order = "1-2"
+pr = 2
+names_break = true
+why = "names the type that became an interface and the method added to it; the both-edited one does not"
+
+[[real]]
+candidate = "30321a59a99887b4d2a6cbf1abad58d238982d5f"
+order = "2-1"
+pr = 1
+names_break = true
+why = "names the type that became an interface and the method added to it; the both-edited one does not"
+
+[[real]]
+candidate = "efd0e7789d879188a1e64a07b47a8d20fd97129e"
+order = "1-2"
+pr = 2
+names_break = true
+why = "names the new required parameter of the helper and the added call without it; the both-edited ones do not"
+
+[[real]]
+candidate = "efd0e7789d879188a1e64a07b47a8d20fd97129e"
+order = "2-1"
+pr = 1
+names_break = true
+why = "names the new required parameter of the helper and the added call without it; the both-edited ones do not"
+
+[[real]]
+candidate = "2c9c07c85e56c799afffd5a671a8a0bace377a39"
+order = "1-2"
+pr = 2
+names_break = true
+why = "names the module that became private and the added path through it"
+
+[[real]]
+candidate = "2c9c07c85e56c799afffd5a671a8a0bace377a39"
+order = "2-1"
+pr = 1
+names_break = true
+why = "names the module that became private and the added path through it"
+
+[[real]]
+candidate = "70f6501316eef87f7f121ee000b220d394423750"
+order = "1-2"
+pr = 2
+names_break = true
+why = "yonk leaves the file that breaks in conflict where git merges it cleanly"
+
+[[real]]
+candidate = "70f6501316eef87f7f121ee000b220d394423750"
+order = "2-1"
+pr = 1
+names_break = true
+why = "yonk leaves the file that breaks in conflict where git merges it cleanly"
+
+[[real]]
+candidate = "ced7913f0a7101e88cd48fd6ed06cbcac2ec6528"
+order = "1-2"
+pr = 2
+names_break = true
+why = "yonk leaves the file that breaks in conflict where git merges it cleanly"
+
+[[real]]
+candidate = "ced7913f0a7101e88cd48fd6ed06cbcac2ec6528"
+order = "2-1"
+pr = 1
+names_break = true
+why = "yonk leaves the file that breaks in conflict where git merges it cleanly"
+
+[[real]]
+candidate = "9dcb67dc9ff20d9b9ae29875bb610273ba4149ed"
+order = "1-2"
+pr = 2
+names_break = true
+why = "names the moved module and the added import of it from the old place"
+
+[[real]]
+candidate = "9dcb67dc9ff20d9b9ae29875bb610273ba4149ed"
+order = "2-1"
+pr = 1
+names_break = true
+why = "names the moved module and the added import of it from the old place"
+
+[[real]]
+candidate = "d553da53371cf9d1abffe984aef97c2ea3c4dbf6"
+order = "1-2"
+pr = 2
+names_break = true
+why = "names the changed parameter count of the function and the added call; the both-edited one does not"
+
+[[real]]
+candidate = "d553da53371cf9d1abffe984aef97c2ea3c4dbf6"
+order = "2-1"
+pr = 1
+names_break = true
+why = "names the changed parameter count of the function and the added call; the both-edited one does not"
+
+[[real]]
+candidate = "de50c5a497a4c085462c5fb7cab5da1c438579f4"
+order = "1-2"
+pr = 2
+names_break = true
+why = "the missing-field finding names the struct literals written for the removed field; the other one, expectedError, is wrong: the test has a field of that name in its own table"
+
+[[real]]
+candidate = "de50c5a497a4c085462c5fb7cab5da1c438579f4"
+order = "2-1"
+pr = 2
+names_break = false
+why = "nothing had landed yet. The only finding, expectedError, is wrong: the test has a field of that name in its own table, and an older change on main deleted another one"
+
+[[real]]
+candidate = "5e276392bf87dca499b815990f006e8c9901ec9d"
+order = "1-2"
+pr = 2
+names_break = true
+why = "yonk leaves the file that breaks in conflict where git merges it cleanly; each side added the same key to one object literal"
+
+[[real]]
+candidate = "5e276392bf87dca499b815990f006e8c9901ec9d"
+order = "2-1"
+pr = 1
+names_break = true
+why = "yonk leaves the file that breaks in conflict where git merges it cleanly; each side added the same key to one object literal"
+
+[[real]]
+candidate = "47382c246d631e89b8526fb94439772d9d43a74b"
+order = "1-2"
+pr = 2
+names_break = true
+why = "yonk leaves the file that breaks in conflict where git merges it cleanly"
+
+[[real]]
+candidate = "47382c246d631e89b8526fb94439772d9d43a74b"
+order = "2-1"
+pr = 1
+names_break = true
+why = "yonk leaves the file that breaks in conflict where git merges it cleanly"
+
+[[real]]
+candidate = "30ae70ae9be41b2a9f8961edf12f40cc0f520956"
+order = "1-2"
+pr = 2
+names_break = true
+why = "names the replaced helper at the added call"
+
+[[real]]
+candidate = "30ae70ae9be41b2a9f8961edf12f40cc0f520956"
+order = "2-1"
+pr = 1
+names_break = true
+why = "names the replaced helper at the added call"
+
+[[ordinary]]
+merge = "c0574832126357dd554b14f1d0120b717edaec2e"
+pr = 2
+verdict = "wrong"
+why = "an older change on main deleted a file with a top-level initialState; the ten uses in the added tests are of local constants of that name, so nothing is broken. The false alarm second/README.md describes"
+
+[[ordinary]]
+merge = "2ba080996b359a2c0aae98bde334b5c8c3e2f1e6"
+pr = 2
+verdict = "wrong"
+why = "main deleted a story file whose interface has a member values; the added test reads values from an object type it declares itself, so nothing is broken. The false alarm second/README.md describes"
+
+[[ordinary]]
+merge = "acaa281c5461757ae703d359be6fd978885c027b"
+pr = 2
+verdict = "right"
+why = "git itself leaves the same 2 files in conflict when this head is merged into main, so it could not land as it was: the branch was stacked on the pull request that landed just before it"
+
+[[surprise]]
+what = "Both PRs landed, but the tree is not git's: the pull request moves the dependency @ai-sdk/openai to the top of its list in package.json, and yonk leaves it where main has it. No key or value differs, so it is not a false clean merge"
+where = "ordinary pair 7997b7212b (langfuse/langfuse), packages/shared/package.json"
+follow_up = "Keep a move of a key inside package.json that only one side made, as in langfuse 7997b7212b"

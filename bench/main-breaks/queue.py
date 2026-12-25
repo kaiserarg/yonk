@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Run the broken pairs of bench/main-breaks through `yonk queue` (bead yonk-1lp83.14).
 
-    python3 -I queue.py run --work WORK --only REPO --yonk PATH --yonk-commit SHA [--retry]
+    python3 -I queue.py run --work WORK --only REPO --yonk PATH --yonk-commit SHA [--retry] [--sample DIR]
         Clone REPO, queue its pairs as two pull requests each, write
         queue-data/<slug>.json after every pair, and delete the clone. --retry
         keeps the saved results of the same yonk and runs only what is missing
         or ended in an error. Run one repo at a time: a check can need 6 GB.
-    python3 -I queue.py report [--check]
+    python3 -I queue.py report [--check] [--sample DIR]
         Rebuild the tables of QUEUE.md from queue-data/, offline. --check exits
         1 if they are not up to date.
+
+--sample picks the directory with the sample's repos.toml, data/, queue-data/ and
+QUEUE.md. The default is this directory, the first sample; `second` is the other.
+The samples are never added together.
 
 A real pair is queued on the commit just before its first change landed, once in
 each order. An ordinary pair is a sample merge and the commit it landed on,
@@ -60,12 +64,26 @@ if __name__ != "queue":  # nobody uses this copy, and its importer may be half l
     git, out, slug = collect.git, collect.out, collect.slug
 
 DATA = os.path.join(HERE, "queue-data")
+QUEUE_MD = os.path.join(HERE, "QUEUE.md")
 BRANCH = "yonk-bench-queue"
 QUEUE_REF = "refs/yonk/queue"
 ORDERS = ([1, 2], [2, 1])
 ORDINARY_PER_REPO = 10
 WHO = {f"GIT_{who}_{k}": v for who in ("AUTHOR", "COMMITTER")
        for k, v in (("NAME", "yonk-bench"), ("EMAIL", "bench@yonk.invalid"), ("DATE", "1700000000 +0000"))}
+
+
+def use(root):
+    """Read and write the sample in directory `root` from here on."""
+    global DATA, QUEUE_MD
+    root = os.path.abspath(root)
+    config = os.path.join(root, "repos.toml")
+    if not os.path.isfile(config):
+        sys.exit(f"queue.py: no sample in {root}: repos.toml is missing")
+    DATA, QUEUE_MD = os.path.join(root, "queue-data"), os.path.join(root, "QUEUE.md")
+    collect.DATA, collect.CONFIG = os.path.join(root, "data"), config
+    # Both took the first sample's path as a default argument when they were defined.
+    collect.config_hash.__defaults__ = collect.load_config.__defaults__ = (config,)
 
 
 # ------------------------------------------------------------------ pairs
@@ -342,7 +360,6 @@ def describe(c):
 
 # ------------------------------------------------------------------ report
 
-QUEUE_MD = os.path.join(HERE, "QUEUE.md")
 RESULTS = ("check", "conflict", "other", "landed", "error")
 
 
@@ -535,7 +552,9 @@ def report(check):
     new = tables.splice(old, render(load()))
     if check:
         if new != old:
-            print("bench/main-breaks/QUEUE.md is not up to date: run queue.py report", file=sys.stderr)
+            root = os.path.dirname(QUEUE_MD)
+            name, option = ("bench/main-breaks/QUEUE.md", "") if root == HERE else (QUEUE_MD, f" --sample {root}")
+            print(f"{name} is not up to date: run queue.py report{option}", file=sys.stderr)
         return int(new != old)
     with open(QUEUE_MD, "w", encoding="utf-8") as f:
         f.write(new)
@@ -552,7 +571,10 @@ def main(argv):
     p.add_argument("--timeout", type=int, default=3600, help="seconds per yonk command")
     p = sub.add_parser("report")
     p.add_argument("--check", action="store_true")
+    for p in sub.choices.values():
+        p.add_argument("--sample", default=HERE, metavar="DIR", help="the sample's directory (default: the first sample)")
     a = ap.parse_args(argv)
+    use(a.sample)
     if a.cmd == "report":
         return report(a.check)
     run_repo(collect.load_config(), a)

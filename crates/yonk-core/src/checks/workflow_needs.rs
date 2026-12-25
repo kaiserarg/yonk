@@ -19,12 +19,24 @@
 //! can't be read with certainty (`- {id: build}`, `id: ${{ … }}`) give no
 //! finding.
 //!
+//! And for a job output (bead yonk-1lp83.115): one side renames or removes
+//! `ver` in the `outputs:` of the job `a`, the other adds
+//! `${{ needs.a.outputs.ver }}` to a job that needs `a`. The expression is
+//! silently empty. There is one finding per output and job that reads it,
+//! with the output as the symbol. Nothing is reported if `a` calls a reusable
+//! workflow (`uses:`), if its `outputs:` can't be read with certainty in all
+//! four versions (an inline map, an expression as a name), if base didn't
+//! declare the output or gave it no value, or if any job of the removing side
+//! still mentions it, even in a comment.
+//!
 //! Still missed: `steps['build']`, a bare `steps.build`, an expression split
 //! over several plain lines, a job that was renamed in the same merge, and
 //! the steps of a composite `action.yml`. So is a use after a `#` or `//`, or
 //! in a `/* … */`, `<# … #>` or `<!-- … -->`: any input of an action may be a
 //! script (`command:`, `inlineScript:`), where that is a comment. Only in
-//! `body:` is a `#` text, such as a Markdown heading.
+//! `body:` is a `#` text, such as a Markdown heading. Of the job outputs,
+//! `needs['a']`, `outputs['ver']`, `needs.*`, `toJSON(needs)` and the
+//! `jobs.a.outputs.ver` of `on: workflow_call` are missed too.
 //!
 //! Only files directly in `.github/workflows/` count, and only when both
 //! sides changed them. A line scanner finds the jobs; whatever it can't read
@@ -62,7 +74,7 @@ type Jobs<'a> = HashMap<String, Job<'a>>;
 
 /// Push a finding onto `out` for each job of a merged workflow that needs a
 /// job one side removed, where the other side added that need, and for each
-/// step id that was lost the same way.
+/// step id and job output that was lost the same way.
 pub(super) fn removed_needs(files: &[FileVersions], out: &mut Vec<Finding>) {
     for f in files {
         let reads = f.merged.contains("needs") || f.merged.contains("steps.");
@@ -99,6 +111,7 @@ fn check_file(f: &FileVersions, out: &mut Vec<Finding>) -> Option<()> {
     let mut found = Vec::new();
     lost_needs(f.path, &versions, &mut found);
     lost_steps(f.path, &versions, &mut found);
+    lost_outputs(f.path, &versions, &mut found);
     // The strict reader costs a parse, so it runs only for a file with
     // something to report.
     if !found.is_empty() && texts.into_iter().all(is_readable) {
@@ -699,24 +712,14 @@ fn lost_step(path: &str, jobs: [&Job; 4], steps: &[Steps; 4], lost: &Step) -> Op
         return None; // broken before the merge
     }
 
-    // How often each line of base has a use, counted down by the adder's.
-    let mut old: HashMap<&str, usize> = HashMap::new();
-    for used in step_uses(&scalars(jobs[BASE]), jobs[BASE], id, |_, _| true) {
-        *old.entry(used.line).or_default() += 1;
-    }
     let from = steps[adder].position(id)?;
     let works = |scalar: &Scalar, index| works_at(jobs[adder], &steps[adder], from, scalar, index);
-    let mut new = Vec::new();
-    for used in step_uses(&scalars(jobs[adder]), jobs[adder], id, works) {
-        match old.get_mut(used.line) {
-            Some(left) if *left > 0 => *left -= 1,
-            _ => new.push(used.line),
-        }
-    }
     let merged = scalars(jobs[MERGED]);
-    let used = step_uses(&merged, jobs[MERGED], id, |_, _| true)
-        .into_iter()
-        .find(|used| new.contains(&used.line))?;
+    let used = added_use(
+        &step_uses(&scalars(jobs[BASE]), jobs[BASE], id, |_, _| true),
+        &step_uses(&scalars(jobs[adder]), jobs[adder], id, works),
+        step_uses(&merged, jobs[MERGED], id, |_, _| true),
+    )?;
     let line = jobs[MERGED].at.get(used.index)?;
 
     let job = jobs[MERGED].id;
@@ -742,18 +745,23 @@ fn lost_step(path: &str, jobs: [&Job; 4], steps: &[Steps; 4], lost: &Step) -> Op
 /// `steps['<id>']`.
 fn mentions_step(job: &Job, id: &str) -> bool {
     let id = id.to_ascii_lowercase();
-    let (dotted, index) = (format!("steps.{id}"), format!("steps['{id}']"));
+    mentions(job, &[format!("steps.{id}"), format!("steps['{id}']")])
+}
+
+/// Whether any line of `job`, even a comment, has one of the lowercase
+/// `names`, and not just as the start of a longer id.
+fn mentions(job: &Job, names: &[String]) -> bool {
     job.body.iter().any(|line| {
         let line = line.to_ascii_lowercase();
-        line.contains(&index)
-            || line
-                .match_indices(&dotted)
-                .any(|(i, m)| !line[i + m.len()..].starts_with(is_id_char))
+        names.iter().any(|name| {
+            line.match_indices(name.as_str())
+                .any(|(i, m)| m.ends_with(']') || !line[i + m.len()..].starts_with(is_id_char))
+        })
     })
 }
 
-/// A `steps.<id>.<property>` in a job.
-struct StepUse<'s, 'a> {
+/// A `steps.<id>.<property>` or `needs.<id>.outputs.<name>` in a job.
+struct Use<'s, 'a> {
     text: &'s str,
     /// The index of its line in the job's body.
     index: usize,
@@ -768,15 +776,30 @@ fn step_uses<'s, 'a>(
     job: &Job<'a>,
     id: &str,
     counts: impl Fn(&Scalar, usize) -> bool,
-) -> Vec<StepUse<'s, 'a>> {
+) -> Vec<Use<'s, 'a>> {
+    let is_result = |text: &str| {
+        let property = text.split('.').nth(2).unwrap_or_default();
+        ["outputs", "outcome", "conclusion"]
+            .iter()
+            .any(|p| property.eq_ignore_ascii_case(p))
+    };
+    uses(scalars, job, ("steps.", id), is_result, counts)
+}
+
+/// The uses of `<context><id>` that aren't in a comment, where `accepts` takes
+/// the text of the use, and `counts` the value it is in and the index of the
+/// line in the job's body.
+fn uses<'s, 'a>(
+    scalars: &'s [Scalar],
+    job: &Job<'a>,
+    (context, id): (&str, &str),
+    accepts: impl Fn(&str) -> bool,
+    counts: impl Fn(&Scalar, usize) -> bool,
+) -> Vec<Use<'s, 'a>> {
     let mut found = Vec::new();
     for scalar in scalars {
-        for (offset, text) in uses_in(&scalar.text, scalar.whole, "steps.", id) {
-            let property = text.split('.').nth(2).unwrap_or_default();
-            let is_result = ["outputs", "outcome", "conclusion"]
-                .iter()
-                .any(|p| property.eq_ignore_ascii_case(p));
-            if !is_result || scalar.is_comment(offset) {
+        for (offset, text) in uses_in(&scalar.text, scalar.whole, context, id) {
+            if !accepts(text) || scalar.is_comment(offset) {
                 continue;
             }
             let Some(index) = scalar.line_at(offset).filter(|&i| counts(scalar, i)) else {
@@ -785,15 +808,38 @@ fn step_uses<'s, 'a>(
             let Some(line) = job.body.get(index).map(|l| without_dash(l)) else {
                 continue;
             };
-            found.push(StepUse { text, index, line });
+            found.push(Use { text, index, line });
         }
     }
     found
 }
 
+/// The first use in `merged` on a line that `adder` has more often than
+/// `base`.
+fn added_use<'s, 'a>(base: &[Use], adder: &[Use], merged: Vec<Use<'s, 'a>>) -> Option<Use<'s, 'a>> {
+    // How often each line of base has a use, counted down by the adder's.
+    let mut old: HashMap<&str, usize> = HashMap::new();
+    for used in base {
+        *old.entry(used.line).or_default() += 1;
+    }
+    let mut new = Vec::new();
+    for used in adder {
+        match old.get_mut(used.line) {
+            Some(left) if *left > 0 => *left -= 1,
+            _ => new.push(used.line),
+        }
+    }
+    merged.into_iter().find(|used| new.contains(&used.line))
+}
+
 fn without_dash(line: &str) -> &str {
     let line = line.trim();
     line.strip_prefix("- ").map_or(line, str::trim_start)
+}
+
+/// The column of the job's own keys.
+fn job_level(job: &Job) -> Option<usize> {
+    job.body.iter().find(|l| !is_trivia(l)).map(|l| indent(l))
 }
 
 /// Whether the result of the step at position `from` can be read in `scalar`,
@@ -804,7 +850,7 @@ fn works_at(job: &Job, steps: &Steps, from: usize, scalar: &Scalar, index: usize
         return (steps.list.iter().skip(from + 1))
             .any(|s| s.body.contains(&index) && (!scalar.whole || scalar.column == s.column));
     }
-    let Some(level) = job.body.iter().find(|l| !is_trivia(l)).map(|l| indent(l)) else {
+    let Some(level) = job_level(job) else {
         return false;
     };
     let key = |line: &&str| yaml_split_key(line.trim_start()).0.map(str::to_string);
@@ -862,4 +908,215 @@ fn step_renamed_to<'a>(
         ([new], 1) => Some(new),
         _ => None,
     }
+}
+
+/// One entry of a job's `outputs:`.
+struct Output<'a> {
+    name: &'a str,
+    /// Its value as written: the rest of its line, then the lines below it.
+    value: Vec<&'a str>,
+}
+
+impl Output<'_> {
+    /// Whether nothing could ever be read from it.
+    fn is_blank(&self) -> bool {
+        let value = self.value.first().map_or("", |v| yaml_uncommented(v));
+        self.value.len() < 2 && matches!(value, "" | "''" | "\"\"" | "~" | "null")
+    }
+}
+
+/// The output `name`, compared without case as GitHub does.
+fn output<'o, 'a>(outputs: &'o [Output<'a>], name: &str) -> Option<&'o Output<'a>> {
+    outputs.iter().find(|o| o.name.eq_ignore_ascii_case(name))
+}
+
+/// The entries of the job's `outputs:`, empty without one. `None` if they
+/// can't be read with certainty, or are in another file (`uses:`).
+fn outputs<'a>(job: &Job<'a>) -> Option<Vec<Output<'a>>> {
+    let Some(level) = job_level(job) else {
+        return Some(Vec::new());
+    };
+    let mut found: Vec<Output> = Vec::new();
+    let mut seen = false;
+    let mut inside = false;
+    let mut item_column = None;
+    for &line in job.body.iter().filter(|l| !is_trivia(l)) {
+        let column = indent(line);
+        let own = line.trim();
+        if column < level {
+            return None;
+        }
+        if column == level {
+            if own.starts_with('-') && !inside {
+                continue; // a list may be at the column of its key
+            }
+            let (Some(key), value) = yaml_split_key(own) else {
+                return None;
+            };
+            let key = key.trim_end();
+            inside = key == "outputs";
+            if key == "uses" || (inside && (seen || !yaml_uncommented(value).is_empty())) {
+                return None;
+            }
+            seen |= inside;
+            continue;
+        }
+        if !inside {
+            continue;
+        }
+        let item_column = *item_column.get_or_insert(column);
+        if column > item_column {
+            found.last_mut()?.value.push(own);
+            continue;
+        }
+        let (Some(name), value) = yaml_split_key(own) else {
+            return None;
+        };
+        let name = name.trim_end();
+        if column < item_column || !is_id(name) || output(&found, name).is_some() {
+            return None;
+        }
+        found.push(Output {
+            name,
+            value: vec![value],
+        });
+    }
+    (!seen || !found.is_empty()).then_some(found)
+}
+
+/// The jobs of a version from top to bottom.
+fn in_order<'j, 'a>(jobs: &'j Jobs<'a>) -> Vec<(&'j String, &'j Job<'a>)> {
+    let mut list: Vec<_> = jobs.iter().collect();
+    list.sort_by_key(|(_, job)| job.at.first().copied());
+    list
+}
+
+/// The uses of a job output that one side removed and the other added.
+fn lost_outputs(path: &str, versions: &[Jobs; 4], found: &mut Vec<Finding>) {
+    for (key, base) in in_order(&versions[BASE]) {
+        let [Some(ours), Some(theirs), Some(merged)] =
+            [OURS, THEIRS, MERGED].map(|v| versions[v].get(key))
+        else {
+            continue;
+        };
+        if ours.body == base.body && theirs.body == base.body {
+            continue;
+        }
+        let [Some(b), Some(o), Some(t), Some(m)] = [base, ours, theirs, merged].map(outputs) else {
+            continue;
+        };
+        let declared = [b, o, t, m];
+        for lost in &declared[BASE] {
+            lost_output(path, versions, (key, base.id), &declared, lost, found);
+        }
+    }
+}
+
+/// A finding for each job that reads the output `lost` of the job `key`
+/// (written `id`), if one side removed that output and the other added the use.
+fn lost_output(
+    path: &str,
+    versions: &[Jobs; 4],
+    (key, id): (&str, &str),
+    declared: &[Vec<Output>; 4],
+    lost: &Output,
+    found: &mut Vec<Finding>,
+) {
+    let name = lost.name;
+    let has = |v: usize| output(&declared[v], name).is_some();
+    let side = match (has(OURS), has(THEIRS), has(MERGED)) {
+        (false, true, false) => MergeSide::Ours,
+        (true, false, false) => MergeSide::Theirs,
+        _ => return,
+    };
+    let (remover, adder) = (side.version(), side.other().version());
+    if lost.is_blank() || mentions_output(&versions[remover], key, name) {
+        return; // broken before the merge
+    }
+    let change = match output_renamed_to(lost, &declared[BASE], &declared[remover]) {
+        Some(to) => format!("renamed the output `{name}` of the job `{id}` to `{to}`"),
+        None => format!("removed the output `{name}` of the job `{id}`"),
+    };
+    let read = format!("{key}.outputs.{name}");
+    for (reader, merged) in in_order(&versions[MERGED]) {
+        let Some(added) = versions[adder].get(reader) else {
+            continue;
+        };
+        let waits = |job: &Job| needs(job).is_some_and(|n| lists(&n, key));
+        if !waits(merged) || !waits(added) {
+            continue;
+        }
+        let old = versions[BASE].get(reader);
+        let old_values = old.map(scalars).unwrap_or_default();
+        let old_uses = old.map_or(Vec::new(), |job| output_uses(&old_values, job, &read));
+        let added_values = scalars(added);
+        let added_uses = output_uses(&added_values, added, &read);
+        let values = scalars(merged);
+        let uses = output_uses(&values, merged, &read);
+        let Some(used) = added_use(&old_uses, &added_uses, uses) else {
+            continue;
+        };
+        let Some(line) = merged.at.get(used.index) else {
+            continue;
+        };
+        found.push(Finding {
+            path: Some(path.to_string()),
+            kind: FindingKind::BrokenReference,
+            symbol: name.to_string(),
+            side: Some(side),
+            message: format!(
+                "{} {change}, but {} added `{}` to `{}` (line {line})",
+                side.name(),
+                side.other().name(),
+                used.text,
+                merged.id
+            ),
+        });
+    }
+}
+
+/// Whether any job, even in a comment, reads the output `name` of `job`.
+fn mentions_output(jobs: &Jobs, job: &str, name: &str) -> bool {
+    let (job, name) = (job.to_ascii_lowercase(), name.to_ascii_lowercase());
+    let names = [
+        format!("needs.{job}.outputs.{name}"),
+        format!("needs.{job}.outputs['{name}']"),
+        format!("needs['{job}'].outputs.{name}"),
+        format!("needs['{job}'].outputs['{name}']"),
+    ];
+    jobs.values().any(|job| mentions(job, &names))
+}
+
+/// The uses of `needs.<read>` in `job`, where `read` is `<id>.outputs.<name>`.
+fn output_uses<'s, 'a>(scalars: &'s [Scalar], job: &Job<'a>, read: &str) -> Vec<Use<'s, 'a>> {
+    // An output is a string, so `ver.x` was always empty.
+    let is_output = |text: &str| text.len() == "needs.".len() + read.len();
+    let counts = |scalar: &Scalar, index| !scalar.whole || is_condition(job, scalar, index);
+    uses(scalars, job, ("needs.", read), is_output, counts)
+}
+
+/// Whether the `if:` with the value `scalar`, at the line `index` of the body
+/// of `job`, is the condition of the job or of a step, not an input.
+fn is_condition(job: &Job, scalar: &Scalar, index: usize) -> bool {
+    job_level(job) == Some(scalar.column)
+        || steps(job).is_some_and(|steps| {
+            (steps.list.iter()).any(|s| s.body.contains(&index) && s.column == scalar.column)
+        })
+}
+
+/// The new name of the output `lost`: the one output that is new in `after`
+/// with the same value, unless another lost output had that value too.
+fn output_renamed_to<'a>(
+    lost: &Output,
+    before: &[Output],
+    after: &[Output<'a>],
+) -> Option<&'a str> {
+    let mut new = (after.iter())
+        .filter(|o| o.value == lost.value && output(before, o.name).is_none())
+        .map(|o| o.name);
+    let found = new.next()?;
+    let lost_alike = (before.iter())
+        .filter(|o| o.value == lost.value && output(after, o.name).is_none())
+        .count();
+    (new.next().is_none() && lost_alike == 1).then_some(found)
 }

@@ -20,9 +20,14 @@
 //!   direct subclass there. That subclass is a plain top-level class with this
 //!   one base, and no class of the merge with several bases descends from it:
 //!   `super()` may then reach another class. Only a keyword the constructor no
-//!   longer accepts counts, not a new required parameter;
+//!   longer accepts counts, not a new required parameter. `B.__init__(self, ..)`
+//!   counts under the same conditions, but for the classes with several bases:
+//!   it names the class it runs (see [`base_calls`]);
 //! - another method of a top-level class, called as `self.m(..)` in a method
-//!   of that class.
+//!   of that class, or as `x.m(..)` on a parameter `x: K` of a function or
+//!   method, where `K` is that class in one of the same places by its bare
+//!   name. The method then has no decorator, and the class only bases its file
+//!   shows (see [`param_calls`]).
 //!
 //! A finding needs a merged call with a keyword argument that fits the old
 //! parameters and not the new ones, while every call in base, ours and theirs
@@ -52,25 +57,39 @@
 //! - a `super().__init__(..)` in a `try` or `with` statement, a comprehension
 //!   or a function of its own, or in a file that also uses `B.__init__` or
 //!   gives `super` another meaning, or when a file of the merge replaces some
-//!   `__init__` (see [`super_calls`]).
+//!   `__init__` (see [`super_calls`]);
+//! - a `B.__init__(self, ..)` or `x.m(..)` in a `try` or `with` statement, a
+//!   lambda, a comprehension or a nested `def`, where `self` or `x` is bound
+//!   again, or where a file of the merge replaces the method. Also when the
+//!   side that changed the parameters has a call in that file, on any object,
+//!   that passes the lost keyword to a method of the same name: it may be the
+//!   same call, already broken;
+//! - an `x: K` in a function that is decorated, defined twice or mentions
+//!   `isinstance`, and any in a file that also uses `K` within another type.
 //!
 //! Not followed: inherited methods, `super(K, self).__init__(..)`,
-//! `Base.__init__(self, ..)`, `super().__init__(..)` where the base is written
-//! `x.B` or gets its `__init__` from a class further up, `cls(..)`,
-//! `obj.m(..)`, the constructor a dataclass generates, and calls through a
-//! module imported with `from pkg import mod`: `pkg/__init__.py` may bind
-//! `mod` to something else.
+//! `x.B.__init__(self, ..)`, `B.__init__(self, ..)` anywhere but in the
+//! `__init__` of a class whose one base is `B`, `super().__init__(..)` where
+//! the base is written `x.B` or gets its `__init__` from a class further up,
+//! `cls(..)`, `x.m(..)` on a local or an attribute (`self.x.m(..)`), on a
+//! parameter annotated `Optional[K]`, `K | None`, `"K"` or `mod.K`, or where a
+//! base of `K` is in another file, the constructor a dataclass generates, and
+//! calls through a module imported with `from pkg import mod`:
+//! `pkg/__init__.py` may bind `mod` to something else.
 //!
 //! # Cost
 //!
 //! Only the top-level statements and those of top-level classes are read
 //! unless one side changed some parameters. Then the merged trees that
 //! mention the name are walked (again for calls through a module, if they
-//! mention the module too, and for a constructor if they mention `super`), and
-//! the other versions only if a call there no longer fits. The classes of all
-//! merged files are read once, if a subclass passes a keyword to a changed
-//! constructor. Only when a call no longer fits are the unchanged decorator
-//! modules of the repository parsed, once each.
+//! mention the module too, for a constructor if they mention `super` or
+//! `__init__`, and for a method if they mention its class), and the other
+//! versions only if a call there no longer fits. The classes of all merged
+//! files are read once, if a subclass passes a keyword to a changed
+//! constructor, and those that mention a changed method are walked for an
+//! assignment to it, if a call on a parameter passes a keyword. Only when a
+//! call no longer fits are the unchanged decorator modules of the repository
+//! parsed, once each.
 
 use super::arity::{
     py_keeps_signature, py_module_paths, py_param_list, ParamRole, PyModules, PyScope,
@@ -110,7 +129,7 @@ enum Callee<'a> {
     Function(&'a str),
     /// The `__init__` of the top-level class of this name.
     Constructor(&'a str),
-    /// A method of a top-level class, called on `self`.
+    /// A method of a top-level class, called on `self` or a parameter.
     Method { class: &'a str, name: &'a str },
 }
 
@@ -135,10 +154,14 @@ enum Via {
     Module,
     /// For a constructor, by `super().__init__(..)` in a direct subclass.
     Super,
+    /// For a constructor, by `B.__init__(self, ..)` in a direct subclass.
+    Base,
+    /// For a method, on a parameter annotated with the class.
+    Param,
 }
 
 impl Via {
-    const ALL: [Via; 3] = [Via::Name, Via::Module, Via::Super];
+    const ALL: [Via; 5] = [Via::Name, Via::Module, Via::Super, Via::Base, Via::Param];
 }
 
 /// What [`forked`] returns for the merged files, once something asks.
@@ -258,13 +281,42 @@ pub(super) fn run(
             if !plain {
                 continue;
             }
+            // A parameter may hold more than `self` does: only a plain method
+            // of a class whose bases are all known will do.
+            let plain_method = || {
+                [(BASE, b), (OURS, o), (THEIRS, t), (MERGED, m)]
+                    .into_iter()
+                    .all(|(v, function)| {
+                        function.outer.kind() != "decorated_definition"
+                            && function.class.is_some_and(|class| {
+                                std::iter::successors(Some(class), |n| n.parent())
+                                    .last()
+                                    .is_some_and(|module| {
+                                        plain_constructor(module, class, home.src[v])
+                                    })
+                            })
+                    })
+            };
+            let changed = if side == MergeSide::Ours {
+                OURS
+            } else {
+                THEIRS
+            };
             // One entry for each file, whichever way it calls.
             let mut kept: Vec<Broken> = Vec::new();
             for entry in broken {
                 let known = [BASE, OURS, THEIRS].into_iter().all(|v| {
                     calls(files, entry.file, home, v, callee, entry.via, &forked).is_some()
                 });
-                if !known {
+                let doubtful = match entry.via {
+                    Via::Name | Via::Module | Via::Super => false,
+                    Via::Base => passes(entry.file, changed, "__init__", &entry.rejected),
+                    Via::Param => {
+                        passes(entry.file, changed, callee.name(), &entry.rejected)
+                            || !plain_method()
+                    }
+                };
+                if !known || doubtful {
                     continue;
                 }
                 match kept.last_mut() {
@@ -889,8 +941,36 @@ fn broken_calls<'f, 'a>(
     Some(out)
 }
 
+/// Whether version `v` of `f` has a call `<any object>.method(..)` that passes
+/// one of `keywords`, or any keyword if there are none.
+fn passes(f: &FileAnalysis, v: usize, method: &str, keywords: &BTreeSet<&str>) -> bool {
+    let src = f.src[v];
+    if !mentions(src, method) {
+        return false;
+    }
+    let Some(tree) = f.tree(v) else {
+        return true;
+    };
+    let lost = |arg: Node| {
+        arg.kind() == "keyword_argument"
+            && (keywords.is_empty()
+                || arg
+                    .child_by_field_name("name")
+                    .and_then(|n| text(n, src))
+                    .map_or(true, |k| keywords.contains(k)))
+    };
+    any_under(tree.root_node(), |n| {
+        n.kind() == "call"
+            && n.child_by_field_name("function").is_some_and(|function| {
+                function.kind() == "attribute" && field_is(function, "attribute", method, src)
+            })
+            && n.child_by_field_name("arguments")
+                .is_some_and(|args| args.named_children(&mut args.walk()).any(lost))
+    })
+}
+
 /// The calls in version `v` of `f` to the `callee` of `home` made `via` its
-/// name, its module or `super()`, without those whose arguments are unknown.
+/// name, its module, `super()`, its class or a parameter, without those whose arguments are unknown.
 /// `None` when the name may mean something else there.
 fn calls<'a>(
     files: &[FileAnalysis<'a>],
@@ -910,7 +990,26 @@ fn calls<'a>(
             return Some(Vec::new());
         }
     }
+    let by_base = via == Via::Base;
+    if by_base && !(matches!(callee, Callee::Constructor(_)) && mentions(f.src[v], "__init__")) {
+        return Some(Vec::new());
+    }
     let name = match callee {
+        Callee::Method { class, name } if via == Via::Param => {
+            let src = f.src[v];
+            // `x.__m` means another name in a class.
+            if !mentions(src, name) || !mentions(src, class) || name.starts_with("__") {
+                return Some(Vec::new());
+            }
+            if ["setattr", "patch", "sys.modules"]
+                .iter()
+                .any(|word| mentions(src, word))
+            {
+                return None;
+            }
+            class
+        }
+        _ if via == Via::Param => return Some(Vec::new()),
         Callee::Function(name) | Callee::Constructor(name) if via == Via::Module => {
             return module_calls(files, f, home, v, name);
         }
@@ -926,7 +1025,9 @@ fn calls<'a>(
         return Some(Vec::new());
     }
     // Either may replace a constructor.
-    if by_super && (mentions(home.src[v], "__init_subclass__") || mentions(src, "setattr")) {
+    if (by_super || by_base)
+        && (mentions(home.src[v], "__init_subclass__") || mentions(src, "setattr"))
+    {
         return None;
     }
     let tree = f.tree(v)?;
@@ -935,6 +1036,8 @@ fn calls<'a>(
     let mut imports = Vec::new();
     let mut found = Vec::new();
     let mut subclasses = Vec::new();
+    let mut explicit = Vec::new();
+    let mut params = Vec::new();
     walk(&tree, |node| {
         if node.kind() == "wildcard_import" || by_super && replaces_super(node, src) {
             unsure = true;
@@ -955,6 +1058,18 @@ fn calls<'a>(
             "attribute" if by_super && field_is(parent, "attribute", "__init__", src) => {
                 unsure = true;
             }
+            "attribute" if by_base && field_is(parent, "attribute", "__init__", src) => {
+                match parent.parent().filter(|call| {
+                    call.kind() == "call"
+                        && call
+                            .child_by_field_name("function")
+                            .is_some_and(|function| function.id() == parent.id())
+                }) {
+                    Some(call) => explicit.push(call),
+                    // `B.__init__ = f`, `g = B.__init__`.
+                    None => unsure = true,
+                }
+            }
             "argument_list" | "keyword_argument" | "attribute" | "decorator"
             | "return_statement" => {}
             "function_definition" | "class_definition" if top_level(parent) => defs += 1,
@@ -968,7 +1083,14 @@ fn calls<'a>(
                             | "assignment"
                             | "function_definition"
                     )
-                }) => {}
+                }) =>
+            {
+                params.extend(
+                    parent.parent().filter(|p| {
+                        matches!(p.kind(), "typed_parameter" | "typed_default_parameter")
+                    }),
+                );
+            }
             "dotted_name" if parent.named_child_count() == 1 => match imported_from(parent) {
                 Some(module) => imports.push(module),
                 None => unsure = true,
@@ -989,6 +1111,36 @@ fn calls<'a>(
     }
     if by_super {
         return super_calls(files, &subclasses, &tree, src, v, forked);
+    }
+    let with_keyword = |calls: &[Call]| calls.iter().any(|c| !c.keywords.is_empty());
+    if by_base {
+        let calls = base_calls(&explicit, name, &tree, src);
+        // Which classes have several bases doesn't matter here, but a file
+        // that replaces the constructor does.
+        if v == MERGED && with_keyword(&calls) {
+            forked.get_or_init(|| self::forked(files)).as_ref()?;
+            let unread = files.iter().any(|f| {
+                f.lang == Language::Python && !f.tree_ok(MERGED) && mentions(f.src[MERGED], name)
+            });
+            if unread {
+                return None;
+            }
+        }
+        return Some(calls);
+    }
+    if let (Via::Param, Callee::Method { name: method, .. }) = (via, callee) {
+        let calls = param_calls(&params, method, src);
+        if with_keyword(&calls) {
+            // The class may be bound to something else at home.
+            if !std::ptr::eq(f, home) {
+                let class = Callee::Constructor(name);
+                self::calls(files, home, home, v, class, Via::Name, forked)?;
+            }
+            if v == MERGED && replaced(files, method) {
+                return None;
+            }
+        }
+        return Some(calls);
     }
     Some(read_calls(found, src))
 }
@@ -1088,6 +1240,157 @@ fn super_calls<'a>(
         out.extend(calls);
     }
     Some(out)
+}
+
+/// Those of `calls`, each a `B.__init__(..)` for the class called `base`, that
+/// are surely made on the instance itself: in the only `__init__` of a plain
+/// class with this one base, which passes its own first parameter on. Without
+/// those whose arguments are unknown, and without `self` in the count.
+fn base_calls<'a>(calls: &[Node], base: &str, tree: &Tree, src: &'a str) -> Vec<Call<'a>> {
+    if calls.is_empty() {
+        return Vec::new();
+    }
+    let single: HashSet<usize> = definitions(tree.root_node(), src)
+        .into_iter()
+        .map(|(_, def, _)| def.id())
+        .collect();
+    let on_self = |call: Node| -> Option<bool> {
+        let init = function_around(call)?;
+        // Not a block for a decorated `__init__`.
+        let body = init.parent()?;
+        let class = body.parent().filter(|c| c.kind() == "class_definition")?;
+        let bases = class.child_by_field_name("superclasses")?;
+        let params = py_param_list(init.child_by_field_name("parameters")?);
+        let first = params
+            .first()
+            .filter(|p| matches!(p.role, ParamRole::Required))?;
+        let itself = param_name(first.node, src)?;
+        let args = call.child_by_field_name("arguments")?;
+        let passed = args
+            .named_children(&mut args.walk())
+            .find(|a| a.kind() != "comment")?;
+        Some(
+            runs_in(call, init)
+                && single.contains(&class.id())
+                && plain_subclass(class)
+                && bases
+                    .named_children(&mut bases.walk())
+                    .any(|b| b.kind() == "identifier" && text(b, src) == Some(base))
+                && !defines(class, src, "__new__")
+                && !body_mentions(class, src, &["__init__", "__new__"])
+                && definitions(body, src)
+                    .iter()
+                    .any(|(outer, _, name)| outer.id() == init.id() && *name == "__init__")
+                && passed.kind() == "identifier"
+                && text(passed, src) == Some(itself)
+                && !rebinds(init.child_by_field_name("body")?, itself, src),
+        )
+    };
+    let kept = calls
+        .iter()
+        .copied()
+        .filter(|&call| on_self(call) == Some(true))
+        .collect();
+    read_calls(kept, src)
+        .into_iter()
+        .filter_map(|mut call| {
+            call.positional = call.positional.checked_sub(1)?;
+            Some(call)
+        })
+        .collect()
+}
+
+/// The `x.method(..)` calls on each `x` of `params`, parameters annotated with
+/// the class of `method`, without those whose arguments are unknown. Only in
+/// an undecorated function of the module or of a top-level class, the only one
+/// of its name there, that surely leaves `x` as it was passed.
+fn param_calls<'a>(params: &[Node], method: &str, src: &'a str) -> Vec<Call<'a>> {
+    let calls_on = |param: Node| -> Option<Vec<Call<'a>>> {
+        let name = match param.kind() {
+            "typed_parameter" => param.named_child(0)?,
+            _ => param.child_by_field_name("name")?,
+        };
+        // `*x: K` is a tuple. `method_calls` reads those on `self`.
+        if name.kind() != "identifier" {
+            return None;
+        }
+        let name = text(name, src).filter(|n| !matches!(*n, "self" | "cls"))?;
+        let def = function_around(param)?;
+        let scope = def.parent()?;
+        let of_class = |scope: Node| {
+            scope
+                .parent()
+                .is_some_and(|c| c.kind() == "class_definition" && top_level(c))
+        };
+        let single = (scope.kind() == "module" || of_class(scope))
+            && definitions(scope, src)
+                .iter()
+                .any(|(outer, _, _)| outer.id() == def.id());
+        let body = def.child_by_field_name("body")?;
+        if !single || mentions(text(body, src)?, "isinstance") || rebinds(body, name, src) {
+            return None;
+        }
+        let mut found = Vec::new();
+        any_under(body, |n| {
+            let on_param = n.kind() == "call"
+                && n.child_by_field_name("function").is_some_and(|function| {
+                    function.kind() == "attribute"
+                        && field_is(function, "attribute", method, src)
+                        && function
+                            .child_by_field_name("object")
+                            .is_some_and(|x| x.kind() == "identifier" && text(x, src) == Some(name))
+                });
+            if on_param && runs_in(n, def) {
+                found.push(n);
+            }
+            false
+        });
+        Some(read_calls(found, src))
+    };
+    params
+        .iter()
+        .copied()
+        .filter_map(calls_on)
+        .flatten()
+        .collect()
+}
+
+/// The innermost `function_definition` around `node`.
+fn function_around(node: Node) -> Option<Node> {
+    std::iter::successors(node.parent(), |n| n.parent()).find(|n| n.kind() == "function_definition")
+}
+
+/// Whether something under `node` may bind `name`.
+fn rebinds(node: Node, name: &str, src: &str) -> bool {
+    any_under(node, |n| {
+        n.kind() == "identifier"
+            && text(n, src) == Some(name)
+            && (is_bound(n)
+                // `case [*x]` and `case y as x`.
+                || n.parent()
+                    .is_some_and(|p| matches!(p.kind(), "splat_pattern" | "as_pattern")))
+    })
+}
+
+/// Whether a merged file may replace the method `name` of some class or
+/// instance, or can't be read.
+fn replaced(files: &[FileAnalysis], name: &str) -> bool {
+    files.iter().any(|f| {
+        let src = f.src[MERGED];
+        if f.lang != Language::Python || !mentions(src, name) {
+            return false;
+        }
+        let quoted = [format!("\"{name}\""), format!("'{name}'")];
+        if mentions(src, "setattr") && quoted.iter().any(|q| src.contains(q)) {
+            return true;
+        }
+        let Some(tree) = f.tree(MERGED).filter(|_| f.tree_ok(MERGED)) else {
+            return true;
+        };
+        any_under(tree.root_node(), |n| {
+            n.kind() == "attribute" && field_is(n, "attribute", name, src) && is_target(n)
+        })
+    })
 }
 
 /// Whether `class` is an undecorated statement of the module with one base,
