@@ -52,6 +52,8 @@
 #         - uses: kaiserarg/yonk/action/queue@main
 #           with:
 #             command: run
+#             # Sends back a PR that `yonk check` finds would break main, even if the tests pass; `false` turns it off.
+#             strict-check: true
 #             test-command: npm ci && yonk verify --base "$YONK_QUEUE_BASE"
 #
 # `entry` doesn't wait for `run`, so a PR can leave the queue while others are
@@ -112,9 +114,9 @@ inputs:
     required: false
     default: "8"
   strict-check:
-    description: Eject PRs that `yonk check` has semantic findings for.
+    description: Send back a PR that `yonk check` finds would break main, such as a call to a function that another PR renamed, even if the tests pass (`run`). `false` turns it off.
     required: false
-    default: "false"
+    default: "true"
   label:
     description: The label that queues a PR; removed from a PR that is sent back.
     required: false

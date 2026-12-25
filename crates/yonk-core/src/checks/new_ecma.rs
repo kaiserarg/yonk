@@ -4,8 +4,8 @@
 //! result does not compile.
 //!
 //! The `new` is in the file that declares the class or in one that imports it
-//! by name. A finding here can make the merge driver refuse a clean merge, so
-//! every doubt means no finding:
+//! by name or as the default. A finding here can make the merge driver refuse a
+//! clean merge, so every doubt means no finding:
 //!
 //! - The class is top-level, is the only one of its name in its file, and was
 //!   open in base and on the side that adds the `new`.
@@ -17,9 +17,10 @@
 //! `new K()` inside `K` is fine with a private constructor, but not when `K`
 //! is abstract.
 //!
-//! Limits: default and namespace imports, re-exports, path aliases, `protected`
-//! constructors and files outside the merge are not seen. JavaScript callers
-//! are not reported: both modifiers are gone at run time.
+//! Limits: namespace imports, default-exported classes without a name,
+//! re-exports, path aliases, `protected` constructors and files outside the
+//! merge are not seen. JavaScript callers are not reported: both modifiers are
+//! gone at run time.
 //!
 //! Which class changed is read from the entities, so a merge without such a
 //! change walks no tree and parses nothing again.
@@ -64,12 +65,14 @@ fn candidates<'a>(files: &[FileAnalysis], f: &FileAnalysis<'a>, side: MergeSide)
         return Vec::new();
     }
     let may_add = |name: &str| {
+        // A default import can give the class any name.
+        let default = mentions(f.src[MERGED], "default");
         files.iter().any(|g| {
+            let both = |word: &str| mentions(g.src[y], word) && mentions(g.src[MERGED], word);
             is_typed(g.lang)
                 && g.src[y] != g.src[BASE]
-                && [y, MERGED]
-                    .iter()
-                    .all(|&v| mentions(g.src[v], "new") && mentions(g.src[v], name))
+                && both("new")
+                && (both(name) || (default && both("import")))
         })
     };
     // The name as a slice of the source, which outlives the entities.
@@ -167,6 +170,16 @@ fn is_private(member: Node, src: &str) -> bool {
     found
 }
 
+/// How each version of the declaring file exports the class. A side can turn a
+/// named export into the default, or move the default to another class.
+struct Exported {
+    /// Under its own name. In base and on the closing side also if only the
+    /// merge does: a `new` counted there can only prevent a finding.
+    named: [bool; 4],
+    /// As the default.
+    default: [bool; 4],
+}
+
 /// Class `name`, which `files[home]` declares.
 struct Target<'f, 'a> {
     files: &'f [FileAnalysis<'a>],
@@ -185,15 +198,27 @@ impl Target<'_, '_> {
         if state(MERGED)? != closed || state(BASE)? != State::Open || state(y)? != State::Open {
             return None;
         }
-        let exported = exports(&*f.tree(MERGED)?, f.src[MERGED], self.name);
+        let mut exported = Exported {
+            named: [false; 4],
+            default: [false; 4],
+        };
+        for v in 0..4 {
+            let (tree, src) = (&*f.tree(v)?, f.src[v]);
+            exported.named[v] = exports(tree, src, self.name);
+            exported.default[v] = mentions(src, "default") && exports_default(tree, src, self.name);
+        }
+        for v in [BASE, x] {
+            exported.named[v] |= exported.named[MERGED];
+        }
+        let importable = exported.named.contains(&true) || exported.default.contains(&true);
         // Over all files, so that a use which only moved is not a new one.
         let (mut before, mut after) = (0, 0);
         let mut found = Vec::new();
         for (i, g) in self.files.iter().enumerate() {
-            if (i != self.home && !exported) || g.src[x] == g.src[MERGED] {
+            if (i != self.home && !importable) || g.src[x] == g.src[MERGED] {
                 continue;
             }
-            let uses = |v: usize| self.uses(i, v, closed);
+            let uses = |v: usize| self.uses(i, v, closed, &exported);
             // Without this count, a `new` that moved out of the file looks new.
             let breaking = uses(x)?;
             let Some(merged) = uses(MERGED) else {
@@ -254,14 +279,21 @@ impl Target<'_, '_> {
 
     /// How often version `v` of file `i` creates the class where a `closed`
     /// one can't be; `None` if the file can't be judged.
-    fn uses(&self, i: usize, v: usize, closed: State) -> Option<usize> {
+    fn uses(&self, i: usize, v: usize, closed: State, exported: &Exported) -> Option<usize> {
         let f = self.files.get(i)?;
         let src = f.src[v];
-        if !is_typed(f.lang) || !mentions(src, self.name) {
+        let (named, default) = (exported.named[v], exported.default[v]);
+        let named_here = mentions(src, self.name);
+        if !is_typed(f.lang) || !(named_here || (default && mentions(src, "new"))) {
             return Some(0);
         }
-        let silenced = ["@ts-nocheck", "@ts-ignore", "@ts-expect-error"];
-        if !f.tree_ok(v) || silenced.iter().any(|s| src.contains(s)) {
+        if !f.tree_ok(v) {
+            return None;
+        }
+        let silenced = ["@ts-nocheck", "@ts-ignore", "@ts-expect-error"]
+            .iter()
+            .any(|s| src.contains(s));
+        if silenced && named_here {
             return None;
         }
         let tree = &*f.tree(v)?;
@@ -269,8 +301,11 @@ impl Target<'_, '_> {
             return count_new(tree, src, self.name, true, closed);
         }
         let mut count = 0;
-        for (local, source) in imports(tree, src, self.name) {
+        for (local, source) in imports(tree, src, self.name, named, default) {
             if self.is_home(f.path, source) {
+                if silenced {
+                    return None;
+                }
                 count += count_new(tree, src, local, false, closed)?;
             }
         }
@@ -289,10 +324,13 @@ impl Target<'_, '_> {
 }
 
 /// The `new local()` in one file that a `closed` class does not allow; `None`
-/// if the name may mean something else somewhere in it. `home` is whether the
-/// file declares the class. Iterative: deep trees must not overflow the stack.
+/// if the name may mean something else somewhere in it, such as when two
+/// imports bind it. `home` is whether the file declares the class. Iterative:
+/// deep trees must not overflow the stack.
 fn count_new(tree: &Tree, src: &str, local: &str, home: bool, closed: State) -> Option<usize> {
     let mut count = 0;
+    // The class itself binds the name in its own file.
+    let mut bound = home;
     let mut cursor = tree.walk();
     loop {
         let node = cursor.node();
@@ -303,6 +341,11 @@ fn count_new(tree: &Tree, src: &str, local: &str, home: bool, closed: State) -> 
                 count += usize::from(!allowed);
             } else if !is_harmless(node, parent, home) {
                 return None;
+            } else if is_import_binding(node, parent) {
+                if bound {
+                    return None;
+                }
+                bound = true;
             }
         }
         if cursor.goto_first_child() {
@@ -313,6 +356,17 @@ fn count_new(tree: &Tree, src: &str, local: &str, home: bool, closed: State) -> 
                 return Some(count);
             }
         }
+    }
+}
+
+/// Whether an import gives the name `node` its meaning in this file.
+fn is_import_binding(node: Node, parent: Node) -> bool {
+    match parent.kind() {
+        "import_clause" => true,
+        "import_specifier" => {
+            is_field(parent, "alias", node) || parent.child_by_field_name("alias").is_none()
+        }
+        _ => false,
     }
 }
 
@@ -330,6 +384,7 @@ fn is_harmless(node: Node, parent: Node, home: bool) -> bool {
         "assignment_expression" => is_field(parent, "right", node),
         "call_expression"
         | "new_expression"
+        | "import_clause"
         | "import_specifier"
         | "export_specifier"
         | "export_statement"
@@ -434,9 +489,56 @@ fn exports(tree: &Tree, src: &str, name: &str) -> bool {
     found
 }
 
-/// The local names a file's `import { name }` and `import { name as local }`
-/// bind to a value, each with the module it comes from.
-fn imports<'a>(tree: &Tree, src: &'a str, name: &str) -> Vec<(&'a str, &'a str)> {
+/// Whether the module's default export is its own class `name`.
+fn exports_default(tree: &Tree, src: &str, name: &str) -> bool {
+    let root = tree.root_node();
+    let mut c = root.walk();
+    let found = root
+        .named_children(&mut c)
+        .filter(|n| {
+            n.kind() == "export_statement"
+                && n.child_by_field_name("source").is_none()
+                && !has_child(*n, "type")
+        })
+        .any(|statement| {
+            if has_child(statement, "default") {
+                let class = statement
+                    .child_by_field_name("declaration")
+                    .is_some_and(|n| is_class(n) && node_field(n, "name", src) == Some(name));
+                let value = statement.child_by_field_name("value").is_some_and(|n| {
+                    n.kind() == "identifier" && src.get(n.byte_range()) == Some(name)
+                });
+                return class || value;
+            }
+            let mut c = statement.walk();
+            let found = statement
+                .named_children(&mut c)
+                .filter(|part| part.kind() == "export_clause")
+                .any(|clause| {
+                    let mut c = clause.walk();
+                    let found = clause.named_children(&mut c).any(|n| {
+                        n.kind() == "export_specifier"
+                            && !has_child(n, "type")
+                            && node_field(n, "name", src) == Some(name)
+                            && node_field(n, "alias", src) == Some("default")
+                    });
+                    found
+                });
+            found
+        });
+    found
+}
+
+/// The local names a file's imports bind to a value, each with the module it
+/// comes from: `import { name }` and `import { name as local }` if `named`,
+/// `import local` and `import { default as local }` if `default`.
+fn imports<'a>(
+    tree: &Tree,
+    src: &'a str,
+    name: &str,
+    named: bool,
+    default: bool,
+) -> Vec<(&'a str, &'a str)> {
     let mut out = Vec::new();
     let root = tree.root_node();
     let mut c = root.walk();
@@ -452,18 +554,31 @@ fn imports<'a>(tree: &Tree, src: &'a str, name: &str) -> Vec<(&'a str, &'a str)>
         };
         let mut c = statement.walk();
         for clause in statement.named_children(&mut c) {
+            if clause.kind() != "import_clause" {
+                continue;
+            }
             let mut c = clause.walk();
-            for named in clause.named_children(&mut c) {
-                let mut c = named.walk();
-                for spec in named.named_children(&mut c) {
-                    if spec.kind() == "import_specifier"
-                        && !has_child(spec, "type")
-                        && node_field(spec, "name", src) == Some(name)
-                    {
-                        let local = node_field(spec, "alias", src)
-                            .or_else(|| node_field(spec, "name", src));
-                        out.extend(local.map(|l| (l, source)));
+            for part in clause.named_children(&mut c) {
+                if part.kind() == "identifier" {
+                    let local = src.get(part.byte_range()).filter(|_| default);
+                    out.extend(local.map(|l| (l, source)));
+                    continue;
+                }
+                let mut c = part.walk();
+                for spec in part.named_children(&mut c) {
+                    if spec.kind() != "import_specifier" || has_child(spec, "type") {
+                        continue;
                     }
+                    let imported = node_field(spec, "name", src);
+                    let alias = node_field(spec, "alias", src);
+                    let local = if default && imported == Some("default") {
+                        alias
+                    } else if named && imported == Some(name) {
+                        alias.or(imported)
+                    } else {
+                        None
+                    };
+                    out.extend(local.map(|l| (l, source)));
                 }
             }
         }
@@ -513,12 +628,25 @@ mod tests {
         let open = "export class K {\n  a() {\n    return 1;\n  }\n}\n";
         let closed = open.replace("class", "abstract class");
         let private = "export class K {\n  private constructor() {}\n  a = 1;\n}\n";
+        let default = "export default class K {\n  a() {\n    return 1;\n  }\n}\n";
+        let default_closed = default.replace("class", "abstract class");
         let beside = format!("{open}\nabstract class L {{}}\n");
         for (name, base, theirs) in [
             ("a method body", open, open.replace('1', "2")),
             ("abstract before", &closed, closed.replace('1', "2")),
             ("private before", private, private.replace('1', "2")),
             ("private body", private, private.replace("{}", "{ go(); }")),
+            ("a default class", default, default.replace('1', "2")),
+            (
+                "a default class, abstract before",
+                &default_closed,
+                default_closed.replace('1', "2"),
+            ),
+            (
+                "a private member of a default class",
+                default,
+                default.replace("  a()", "  private b = 1;\n  a()"),
+            ),
             ("another class", &beside, beside.replace('1', "2")),
             ("another class closed", open, beside.clone()),
             (
