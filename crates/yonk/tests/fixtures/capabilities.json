@@ -1002,6 +1002,31 @@
       "writes": "claims and an environment it removes again, and whatever the pipeline's tests and commands write"
     },
     {
+      "about": "Write the GitHub workflow that runs the queue, .github/workflows/yonk-queue.yml. The main branch, the toolchains and the test command come from this repository; without tests to run it stops",
+      "changes_files": true,
+      "dry_run": "preview",
+      "dry_run_note": "prints the workflow and writes nothing",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--force",
+        "--test-cmd <CMD>",
+        "--repo <REPO>",
+        "--remote <REMOTE>",
+        "--main <MAIN>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": false,
+      "name": "queue init",
+      "usage": "yonk queue init [OPTIONS]",
+      "writes": ".github/workflows/yonk-queue.yml"
+    },
+    {
       "about": "Add a PR to the queue (again, after a new push: it goes to the back)",
       "changes_files": true,
       "dry_run": "refused",
