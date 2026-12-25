@@ -1,11 +1,12 @@
 {
  "yonk": {
   "version": "yonk 0.0.1",
-  "commit": "f00624a6d84a7eccdd4eefea65646491fca9f95b"
+  "commit": "61e0cebe1215c16c03014ed093851364ac2d9247"
  },
  "counts": {
-  "right": 8,
-  "conflict": 77
+  "right": 26,
+  "right (same tokens)": 2,
+  "conflict": 57
  },
  "files": [
   {
@@ -22,50 +23,50 @@
    "repo": "anthropics/claude-code-action+pairs",
    "merge": "414662af4d6398f4554b793980160c96a891dd47",
    "path": "src/github/context.ts",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
    "repo": "anthropics/claude-code-action+pairs",
    "merge": "49b890aa195fa5d353d2e87b8f8c33e77a1aba59",
    "path": "src/github/context.ts",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
    "repo": "anthropics/claude-code-action+pairs",
    "merge": "5870f107f5b5b517f830a43df81fa1cc274788d3",
    "path": "base-action/src/index.ts",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
    "repo": "anthropics/claude-code-action+pairs",
    "merge": "e8531714a896b5254b7e393306a642ec621333f2",
    "path": "src/entrypoints/run.ts",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
    "repo": "anthropics/claude-code-action+pairs",
    "merge": "f71e811ce5e6e0b819d43e81210573da4576d13a",
    "path": "src/modes/tag/index.ts",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -112,10 +113,10 @@
    "repo": "calcom/cal.com+pairs",
    "merge": "3ac4342a75d6ba23ac8371958314be0ade5544c0",
    "path": "apps/web/public/static/locales/en/common.json",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -172,20 +173,20 @@
    "repo": "calcom/cal.com+pairs",
    "merge": "83c9ab4ef9e122dbbf2e8dc7b84ac4434a2be285",
    "path": "packages/features/booking-audit/lib/service/BookingAuditViewerService.ts",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
    "repo": "calcom/cal.com+pairs",
    "merge": "9cad9ea1701068ab6f25a836cec2a247321c3206",
    "path": "apps/web/modules/embed/components/Embed.tsx",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -262,10 +263,10 @@
    "repo": "calcom/cal.com+pairs",
    "merge": "e08aa861ba54ff4c00deee3b38f0a4162831a617",
    "path": "apps/web/public/static/locales/en/common.json",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -362,10 +363,10 @@
    "repo": "getsentry/sentry+pairs",
    "merge": "058396f9a2ab313d0c2e685e762a09696e02b4ec",
    "path": "static/app/components/core/form/generatedFieldRegistry.ts",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -452,10 +453,10 @@
    "repo": "getsentry/sentry+pairs",
    "merge": "d08c96a88de7d33798772e68c77918a577b9491f",
    "path": "static/app/views/settings/project/projectAttributes.tsx",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -502,10 +503,10 @@
    "repo": "microsoft/typescript-go+pairs",
    "merge": "2bb4ef156371df56ffa034cd6805d9b6f520ed6a",
    "path": "internal/checker/utilities.go",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -562,10 +563,10 @@
    "repo": "microsoft/vscode-pull-request-github+pairs",
    "merge": "7e4f872f11faaebcd39bcfa5e47f2fd2c38f890c",
    "path": "src/github/createPRViewProvider.ts",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -622,20 +623,20 @@
    "repo": "microsoft/vscode-pull-request-github+pairs",
    "merge": "ccf580ca564aa331413a4565b4b800643dda1c25",
    "path": "src/common/settingKeys.ts",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
    "repo": "microsoft/vscode-pull-request-github+pairs",
    "merge": "e1d55e345cbce87b494c396f7af921cf58ed92a8",
    "path": "src/@types/vscode.proposed.chatParticipantAdditions.d.ts",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -652,10 +653,10 @@
    "repo": "mlflow/mlflow+pairs",
    "merge": "20e6e109ed6883e485dcade3d19c766ce999e99f",
    "path": "docs/sidebarsClassicML.ts",
-   "state": "conflict",
+   "state": "right (same tokens)",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right (same tokens)",
+    "theirs<-ours": "right (same tokens)"
    }
   },
   {
@@ -672,20 +673,20 @@
    "repo": "mlflow/mlflow+pairs",
    "merge": "6b6302c88f2d7a87b598255862c3ecb13d763c73",
    "path": "mlflow/server/js/src/assistant/AssistantChatPanel.test.tsx",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
    "repo": "mlflow/mlflow+pairs",
    "merge": "9e9ad6bce52675cbd16fda1a36da12e53b1c26f7",
    "path": "mlflow/tracing/constant.py",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -752,20 +753,20 @@
    "repo": "temporalio/temporal+pairs",
    "merge": "a3c18a428050b46f01b5ea6c809051fd47879880",
    "path": "common/wideevents/replication_events_test.go",
-   "state": "conflict",
+   "state": "right (same tokens)",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right (same tokens)",
+    "theirs<-ours": "right (same tokens)"
    }
   },
   {
    "repo": "temporalio/temporal+pairs",
    "merge": "a3c18a428050b46f01b5ea6c809051fd47879880",
    "path": "service/history/replication/replication_events.go",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
