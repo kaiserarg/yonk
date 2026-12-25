@@ -726,7 +726,7 @@ fn a_name_that_may_mean_something_else_is_silent() {
         home(),
         user("src/u.ts", "import * as k from './k';\n", &namespace),
     ];
-    assert_silent("namespace", &files);
+    assert_broken("namespace", &files, "src/u.ts", "f");
     // Two files `./k` may name.
     let files = [
         home(),

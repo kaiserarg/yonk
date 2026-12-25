@@ -18,8 +18,9 @@
 //!
 //! A literal of a struct type declared in the file is left alone: its keys
 //! are field names. Known limits: a map type and keys all declared in other
-//! files; literals inside another literal or a function; and variables
-//! assigned again at run time.
+//! files; literals inside another literal or a function, except a map
+//! returned from a function literal that is a call's sole argument
+//! (`object_keys::go_value`); and variables assigned again at run time.
 
 use super::{object_keys, slice};
 use crate::line;

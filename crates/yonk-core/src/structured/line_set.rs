@@ -35,9 +35,29 @@
 //! ([`bump::pick_higher`], PEP 440) when both sides bumped it. Each pin's
 //! `# via` lines travel with it, and packages both sides inserted at the
 //! same place (such as both appended at the end) are kept from each side.
+//!
+//! Any other `*.txt` file may be a sorted list with no repeats (skipped
+//! tests, known failures), one entry a line. It has no [`Flavor`], since only
+//! its content tells: at least 20 lines in base, and all three versions
+//! strictly increasing in the same order (by bytes, ignoring case, or as
+//! JavaScript's `localeCompare`), with no blank, indented or comment line.
+//! Where git's line merge conflicts on such a file, the result is every kept
+//! and added line, sorted; a line either side removed stays removed. It stays
+//! git's conflict when that is in doubt:
+//!
+//! - a license, `CMakeLists.txt`, `robots.txt`, `llms.txt` or pip file;
+//! - orders that all fit the three versions but not their union, or entries
+//!   that differ only in case;
+//! - both sides removed the same line and one added a line of its own (it may
+//!   be the same line changed in two ways);
+//! - one side added an entry (`foo=1`) whose name the other side removed or
+//!   added with something else after it (`foo=2`);
+//! - both sides changed the same stretch, and one of them did more than only
+//!   add, only remove, or change one line.
 
 use super::{bump, Structured};
 use crate::line;
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -584,6 +604,224 @@ fn requirement(l: &str) -> Option<(String, String)> {
         .collect();
     let spec: String = l[end..].chars().filter(|c| !c.is_whitespace()).collect();
     Some((name, spec))
+}
+
+/// Fewest lines base must have for [`merge_text_list`]: a short file can be
+/// sorted by chance.
+const TEXT_LIST_MIN_LINES: usize = 20;
+
+/// Whether a file with no format of its own may be a sorted list by its
+/// path: `*.txt`, but no name known to hold something else (a license,
+/// `CMakeLists.txt`, `robots.txt`, `llms.txt`, pip requirements, also by
+/// their directory). [`merge_text_list`] decides by content.
+pub(super) fn is_text_list_path(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let lower = name.to_ascii_lowercase();
+    let Some(stem) = lower.strip_suffix(".txt") else {
+        return false;
+    };
+    let never = ["license", "licence", "cmakelists", "robots", "llms"];
+    let pip = path.components().any(|c| {
+        let c = c.as_os_str().to_string_lossy().to_ascii_lowercase();
+        c.contains("requirements") || c.contains("constraints")
+    });
+    !never.iter().any(|n| stem.starts_with(n)) && !pip && crate::Language::from_path(path).is_none()
+}
+
+/// A sort order a text list may be in. Lines that compare equal count as a
+/// repeat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Order {
+    /// By bytes (`LC_ALL=C sort`).
+    Bytes,
+    /// By bytes, ASCII letters lowercased.
+    Caseless,
+    /// As JavaScript's `localeCompare` for `en-US` orders ASCII text:
+    /// punctuation, digits, then letters whatever their case.
+    Locale,
+}
+
+/// ASCII characters in [`Order::Locale`], letters lowercased.
+const LOCALE_ORDER: &[u8; 69] =
+    b" _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$0123456789abcdefghijklmnopqrstuvwxyz";
+
+/// Each byte's place in [`LOCALE_ORDER`].
+const LOCALE_RANK: [u8; 256] = {
+    let mut rank = [u8::MAX; 256];
+    let mut i = 0;
+    while i < LOCALE_ORDER.len() {
+        rank[LOCALE_ORDER[i] as usize] = i as u8;
+        rank[LOCALE_ORDER[i].to_ascii_uppercase() as usize] = i as u8;
+        i += 1;
+    }
+    rank
+};
+
+impl Order {
+    const ALL: [Order; 3] = [Order::Bytes, Order::Caseless, Order::Locale];
+
+    fn cmp(self, a: &str, b: &str) -> Ordering {
+        let by = |f: fn(u8) -> u8| a.bytes().map(f).cmp(b.bytes().map(f));
+        match self {
+            Order::Bytes => a.cmp(b),
+            Order::Caseless => by(|c| c.to_ascii_lowercase()),
+            Order::Locale => by(|c| LOCALE_RANK[c as usize]),
+        }
+    }
+
+    /// Whether `lines` are strictly increasing in this order.
+    fn holds(self, lines: &[&str]) -> bool {
+        (self != Order::Locale || lines.iter().all(|l| l.is_ascii()))
+            && lines
+                .windows(2)
+                .all(|w| self.cmp(w[0], w[1]) == Ordering::Less)
+    }
+}
+
+/// The lines of one version of a text list; `None` when it is empty, has no
+/// final newline, or holds a line that is no list entry (blank, indented,
+/// with trailing space or a control character, or a comment or negation).
+fn text_list_lines(text: &str) -> Option<Vec<&str>> {
+    let lines: Vec<&str> = text.strip_suffix('\n')?.split('\n').collect();
+    lines
+        .iter()
+        .all(|l| {
+            !l.is_empty()
+                && l.trim() == *l
+                && !l.contains(char::is_control)
+                && !["#", "//", "!"].iter().any(|p| l.starts_with(p))
+        })
+        .then_some(lines)
+}
+
+/// What a list entry is about: the line, lowercased, up to the first
+/// character after its first that may start a value or a note (`foo` for
+/// `foo=1` and `Foo # flaky`).
+fn text_list_key(line: &str) -> String {
+    let end = line
+        .char_indices()
+        .skip(1)
+        .find(|(_, c)| c.is_whitespace() || "=:,;|#@<>~!".contains(*c))
+        .map_or(line.len(), |(i, _)| i);
+    line[..end].to_lowercase()
+}
+
+/// A line of a text list and the versions that hold it.
+struct ListRow<'a> {
+    line: &'a str,
+    base: bool,
+    /// Ours, theirs.
+    sides: [bool; 2],
+}
+
+impl ListRow<'_> {
+    fn removed(&self, side: usize) -> bool {
+        self.base && !self.sides[side]
+    }
+
+    fn added(&self, side: usize) -> bool {
+        !self.base && self.sides[side]
+    }
+
+    /// Added by `side` only.
+    fn added_alone(&self, side: usize) -> bool {
+        self.added(side) && !self.sides[1 - side]
+    }
+}
+
+/// Merge three versions of a sorted list with no repeats, one entry a line,
+/// that git's line merge conflicts on: every kept and added line, sorted.
+/// Only [`Structured::Clean`] or [`Structured::Unsupported`]; see the module
+/// docs for what is refused.
+pub(super) fn merge_text_list(base: &str, ours: &str, theirs: &str) -> Structured {
+    text_list_union(base, ours, theirs).map_or(Structured::Unsupported, Structured::Clean)
+}
+
+fn text_list_union(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    let versions = [
+        text_list_lines(base)?,
+        text_list_lines(ours)?,
+        text_list_lines(theirs)?,
+    ];
+    if versions[0].len() < TEXT_LIST_MIN_LINES {
+        return None;
+    }
+    let orders: Vec<Order> = Order::ALL
+        .into_iter()
+        .filter(|o| versions.iter().all(|v| o.holds(v)))
+        .collect();
+    let first = *orders.first()?;
+    let mut all = versions.concat();
+    all.sort_by(|a, b| first.cmp(a, b));
+    all.dedup();
+    // Where the orders place a new line differently, or two lines differ only
+    // in case, the right result is unclear.
+    if !orders.iter().all(|o| o.holds(&all)) {
+        return None;
+    }
+
+    // Every version is a subsequence of `all`, so one walk finds who has what.
+    let mut rest = versions.each_ref().map(|v| v.iter().peekable());
+    let rows: Vec<ListRow> = all
+        .into_iter()
+        .map(|line| {
+            let [base, ours, theirs] = rest
+                .each_mut()
+                .map(|r| r.next_if(|l| **l == line).is_some());
+            let sides = [ours, theirs];
+            ListRow { line, base, sides }
+        })
+        .collect();
+    if both_renamed(&rows) || keys_clash(&rows) || unclear_change(&rows) {
+        return None;
+    }
+
+    let mut out = String::with_capacity(ours.len() + theirs.len());
+    for r in rows.iter().filter(|r| !r.removed(0) && !r.removed(1)) {
+        out.push_str(r.line);
+        out.push('\n');
+    }
+    Some(out)
+}
+
+/// Whether both sides removed a line and either added one the other lacks:
+/// they may have changed that line in two ways.
+fn both_renamed(rows: &[ListRow]) -> bool {
+    rows.iter().any(|r| r.removed(0) && r.removed(1))
+        && rows.iter().any(|r| r.added_alone(0) || r.added_alone(1))
+}
+
+/// Whether one side added an entry with the key of one the other side removed
+/// or added (`foo=1` against `foo=2`).
+fn keys_clash(rows: &[ListRow]) -> bool {
+    (0..2).any(|side| {
+        let other = 1 - side;
+        let touched: HashSet<String> = rows
+            .iter()
+            .filter(|r| r.removed(other) || r.added_alone(other))
+            .map(|r| text_list_key(r.line))
+            .collect();
+        rows.iter()
+            .any(|r| r.added_alone(side) && touched.contains(&text_list_key(r.line)))
+    })
+}
+
+/// Whether, between two lines all versions share, both sides changed
+/// something and one of them both removed and added lines, but not exactly
+/// one of each.
+fn unclear_change(rows: &[ListRow]) -> bool {
+    rows.split(|r| r.base && r.sides == [true; 2])
+        .any(|region| {
+            let [ours, theirs] = [0, 1].map(|side| {
+                let removed = region.iter().filter(|r| r.removed(side)).count();
+                let added = region.iter().filter(|r| r.added(side)).count();
+                (removed, added)
+            });
+            let unclear = |(removed, added)| removed > 0 && added > 0 && (removed, added) != (1, 1);
+            ours != (0, 0) && theirs != (0, 0) && (unclear(ours) || unclear(theirs))
+        })
 }
 
 #[cfg(test)]

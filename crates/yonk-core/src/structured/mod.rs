@@ -77,6 +77,10 @@
 //!   (routed by [`ATTR_PATH_PATTERNS`]),
 //!   `.gitignore`, `.dockerignore`, `.npmignore`): where both sides only
 //!   added lines, both sets are kept next to the base line they followed.
+//! - **Other `*.txt` files** ([`line_set`]): git's line merge, but where it
+//!   conflicts and all three versions are the same kind of sorted list with
+//!   no repeats, every kept and added line, sorted. They have no [`Format`],
+//!   and `yonk setup` does not route them.
 //! - **`.pre-commit-config.yaml`** ([`precommit`]): `repos:` blocks merged
 //!   by URL.
 //! - **GitHub Actions workflows** ([`yaml::merge_gha`]:
@@ -509,6 +513,8 @@ pub fn with_bump_policy<R>(
 /// repeats a key more often than the inputs explain, and clean line merges
 /// that move a TOML key into another table are refused. A structural conflict
 /// also prevents a clean line merge from restoring a deleted TOML key.
+/// A `*.txt` file without a format is line-merged here too, and where that
+/// conflicts may merge as a sorted list (`text_list_report`).
 /// YAML files without a format of their own, `.env` and `.properties` files,
 /// and the files of [`NamedFile`] are line-merged here too, to refuse a clean
 /// result that holds a key twice (`plain_yaml_report`, `checked_line_report`).
@@ -532,6 +538,9 @@ pub(crate) fn merge_report(
             return checked_line_report(path, base, ours, theirs, opts, |sides, merged| {
                 dotenv::added_twice(flavor, sides, merged)
             });
+        }
+        if line_set::is_text_list_path(path) {
+            return text_list_report(path, base, ours, theirs, opts);
         }
         let file = NamedFile::for_path(path)?;
         return checked_line_report(path, base, ours, theirs, opts, |sides, merged| {
@@ -717,6 +726,36 @@ fn plain_yaml_report(
         line_conflicts: Some(0),
         breaks: 0,
         refused_clean,
+        config_clash: None,
+        config_break: None,
+    })
+}
+
+/// The merge of a `*.txt` file that may be a sorted list: git's line merge,
+/// unless it conflicts and [`line_set::merge_text_list`] is clean.
+fn text_list_report(
+    path: &Path,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    opts: &MergeOptions,
+) -> Option<MergeReport> {
+    let labels = line::Labels::default();
+    let lm = line::merge_lines_with_options(base, ours, theirs, &labels, &opts.line);
+    if lm.is_clean() {
+        return line_kept(path, lm, None);
+    }
+    let Structured::Clean(text) = line_set::merge_text_list(base, ours, theirs) else {
+        return line_kept(path, lm, None);
+    };
+    Some(MergeReport {
+        outcome: MergeOutcome::Clean(text),
+        strategy: MergeStrategy::Entity,
+        entities: None,
+        import_sets: 0,
+        line_conflicts: Some(lm.conflicts),
+        breaks: 0,
+        refused_clean: false,
         config_clash: None,
         config_break: None,
     })
