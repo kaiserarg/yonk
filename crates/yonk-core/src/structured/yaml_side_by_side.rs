@@ -12,7 +12,11 @@
 //! in which a list of mappings is split too: an item with a `name:` is keyed
 //! by it, any other by its first line. So one side can add, change or remove
 //! a key or an item next to one the other side touched. What both sides added
-//! at one place comes out ours first, then theirs.
+//! at one place comes out ours first, then theirs. The order of a list has
+//! meaning (steps run in turn), so there [`arrange`] puts what one side added
+//! in place of an item it removed where that item was: what the other side
+//! added before or after the item stays before or after its replacement,
+//! whichever side is ours.
 //!
 //! What both sides changed stays a conflict: a scalar, a flow collection, a
 //! `>` text, a plain list. The one exception is a `|` text (a `run: |`
@@ -43,13 +47,17 @@ fn try_merge(base: &str, ours: &str, theirs: &str) -> Option<String> {
     if !safe(&b, &o, &t, Kind::Map) {
         return None;
     }
-    let (text, keys) =
+    let (joined, keys) =
         keyed::merge_body_with(Some(&b), &o, &t, &literal_ok, &|_, _, _| None).ok()?;
+    let mut text = String::with_capacity(joined.len());
+    let j = yaml::parse_lists(&joined)?;
+    arrange(&j, [&b, &o, &t], Kind::Map, &mut text)?;
     let m = yaml::parse_lists(&text)?;
     let same_keys = m.members.iter().map(|e| e.key.as_str()).eq(keys);
     let ok = same_keys
         && yaml::preserves_lines([&b, &o, &t, &m])
         && yaml::added_twice([base, ours, theirs], &text).is_none()
+        && !comment_twice([base, ours, theirs], &text)
         && sound(&m, [Some(&b), Some(&o), Some(&t)], Kind::Map)
         && !dangling(&b, &o, ours, &text)
         && !dangling(&b, &t, theirs, &text);
@@ -63,6 +71,19 @@ fn line_ending(text: &str) -> Option<bool> {
         return Some(false);
     }
     (cr == text.matches("\r\n").count() && cr == text.matches('\n').count()).then_some(true)
+}
+
+/// Whether the merged text repeats a comment more often than the two sides'
+/// edits account for: both added a key after one trailing comment, and each
+/// key took that comment along.
+fn comment_twice([b, o, t]: [&str; 3], merged: &str) -> bool {
+    let mut counts: HashMap<&str, [usize; 4]> = HashMap::new();
+    for (i, text) in [b, o, t, merged].into_iter().enumerate() {
+        for l in text.lines().map(str::trim).filter(|l| l.starts_with('#')) {
+            counts.entry(l).or_default()[i] += 1;
+        }
+    }
+    counts.values().any(|&[b, o, t, m]| m + b > o + t)
 }
 
 /// What a [`Body`] is: a mapping, a list, or the mapping of one list item.
@@ -146,7 +167,12 @@ fn safe(b: &Body<'_>, o: &Body<'_>, t: &Body<'_>, kind: Kind) -> bool {
         return false;
     }
     let kind_ok = match kind {
-        Kind::List => list_safe(b, [(o, &oi), (t, &ti)], &bi) && !same_work(&new_o, &new_t),
+        Kind::List => {
+            list_safe(b, [(o, &oi), (t, &ti)], &bi)
+                && !same_work(&new_o, &new_t)
+                && !moved(b, o, &oi, &new_o)
+                && !moved(b, t, &ti, &new_t)
+        }
         // The first key carries the dash.
         Kind::Item => {
             let first = |x: &Body<'_>| x.members[0].key.clone();
@@ -191,17 +217,119 @@ fn list_safe(b: &Body<'_>, sides: [(&Body<'_>, &Index<'_, '_>); 2], bi: &Index<'
     })
 }
 
+/// Where in a list an item goes. The item at `i` in base is at `2 * i + 2`,
+/// so the odd numbers are the gaps between two base items.
+type Place = usize;
+
+/// The place of each item of `side`, by key. What the side added goes in the
+/// gap where it stands; where the side also removed base items there, it
+/// replaces them and goes to the place of the first. The second value holds
+/// the first and last place of each such replaced run. The side keeps base's
+/// order ([`list_safe`]).
+fn places<'e>(b: &Body<'_>, side: &'e Body<'_>) -> (HashMap<&'e str, Place>, Vec<(Place, Place)>) {
+    let base: HashMap<&str, Place> = b
+        .members
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.key.as_str(), 2 * i + 2))
+        .collect();
+    let mut out = HashMap::with_capacity(side.members.len());
+    let mut runs = Vec::new();
+    let mut new: Vec<&str> = Vec::new();
+    let mut prev = 0;
+    let end = 2 * b.members.len() + 2;
+    let keys = side.members.iter().map(|e| Some(e.key.as_str()));
+    for k in keys.chain([None]) {
+        let at = k.map_or(Some(end), |k| base.get(k).copied());
+        let Some(at) = at else {
+            new.extend(k);
+            continue;
+        };
+        if !new.is_empty() {
+            let replaced = at > prev + 2;
+            if replaced {
+                runs.push((prev + 2, at - 2));
+            }
+            let place = if replaced { prev + 2 } else { prev + 1 };
+            out.extend(new.drain(..).map(|k| (k, place)));
+        }
+        out.extend(k.map(|k| (k, at)));
+        prev = at;
+    }
+    (out, runs)
+}
+
+/// Write the merged `m` to `out`, with the items of every list both sides
+/// changed at their [`places`]. `None` when one side added an item in the
+/// middle of a run of items the other side replaced: nothing says which of
+/// them the replacement stands for.
+fn arrange(m: &Body<'_>, [b, o, t]: [&Body<'_>; 3], kind: Kind, out: &mut String) -> Option<()> {
+    let (bi, oi, ti) = (index(b), index(o), index(t));
+    let mut members: Vec<&Entry<'_>> = m.members.iter().collect();
+    if kind == Kind::List {
+        let ((po, runs_o), (pt, runs_t)) = (places(b, o), places(b, t));
+        let inside = |runs: &[(Place, Place)], x: &HashMap<&str, Place>| {
+            x.values()
+                .any(|p| p % 2 == 1 && runs.iter().any(|(first, last)| first < p && p < last))
+        };
+        if inside(&runs_o, &pt) || inside(&runs_t, &po) {
+            return None;
+        }
+        // A stable sort: ours stay first where both added in one gap.
+        members.sort_by_key(|e| {
+            let k = e.key.as_str();
+            po.get(k).or_else(|| pt.get(k)).copied()
+        });
+    }
+    out.push_str(m.head);
+    for e in members {
+        let k = e.key.as_str();
+        match (&e.body, bi.get(k), oi.get(k), ti.get(k)) {
+            (Some(inner), Some(be), Some(oe), Some(te))
+                if oe.text != te.text && oe.text != be.text && te.text != be.text =>
+            {
+                let below = [be.body.as_ref()?, oe.body.as_ref()?, te.body.as_ref()?];
+                arrange(inner, below, child(kind, inner), out)?;
+            }
+            _ => out.push_str(e.text),
+        }
+    }
+    out.push_str(m.tail);
+    Some(())
+}
+
+/// Whether `side` removed an item and added one that does the same work
+/// elsewhere in the list: renamed and moved, so what the other side put next
+/// to it may belong to it still.
+fn moved(b: &Body<'_>, side: &Body<'_>, si: &Index<'_, '_>, new: &[&Entry<'_>]) -> bool {
+    let (at, runs) = places(b, side);
+    b.members.iter().enumerate().any(|(i, old)| {
+        if si.contains_key(old.key.as_str()) {
+            return false;
+        }
+        let was = work(old);
+        let run = runs
+            .iter()
+            .find(|(first, last)| (*first..=*last).contains(&(2 * i + 2)));
+        new.iter().any(|e| {
+            at.get(e.key.as_str()) != run.map(|r| &r.0) && work(e).iter().any(|w| was.contains(w))
+        })
+    })
+}
+
+/// What an item does: its `id`, script, image and action.
+fn work(e: &Entry<'_>) -> Vec<(&'static str, String)> {
+    let field = |k: &'static str| {
+        let v = value(find(e.body.as_ref()?, k)?);
+        Some((k, if k == "uses" { action(&v) } else { v }))
+    };
+    let fields = ["id", "run", "image", "uses"];
+    fields.into_iter().filter_map(field).collect()
+}
+
 /// Whether an item one side added does the work of one the other side added:
 /// the same `id`, script, image or action under two names.
 fn same_work(new_o: &[&Entry<'_>], new_t: &[&Entry<'_>]) -> bool {
-    let work = |e: &Entry<'_>| -> Vec<(&'static str, String)> {
-        let field = |k: &'static str| {
-            let v = value(find(e.body.as_ref()?, k)?);
-            Some((k, if k == "uses" { action(&v) } else { v }))
-        };
-        let fields = ["id", "run", "image", "uses"];
-        fields.into_iter().filter_map(field).collect()
-    };
     let ours: HashSet<_> = new_o.iter().flat_map(|e| work(e)).collect();
     new_t
         .iter()

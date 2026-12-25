@@ -97,7 +97,8 @@ fn list_items_added_next_to_removed_keys() {
 }
 
 /// The `*)` of a shell `case` is no alias, a script merges where its lines
-/// do, and steps both sides added come out ours first.
+/// do, and `Copy session`, added before `Save log`, stays before the step
+/// that replaced `Save log`.
 #[test]
 fn workflow_steps_side_by_side() {
     let b = wf("      - uses: actions/checkout@v4\n      - name: Test\n        env:\n          MODE: fast\n          TEXT: |\n            Old words.\n        run: |\n          case \"$MODE\" in\n            *) echo ok ;;\n          esac\n          tool --a \\\n            --b \\\n            \"$TEXT\"\n      - name: Save log\n        run: save log\n      - name: Stop\n        run: stop\n");
@@ -113,9 +114,89 @@ fn workflow_steps_side_by_side() {
     clean(
         WORKFLOW,
         [&b, &o, &t],
-        &merged(&format!("{file}{session}"), &format!("{stage}{copy}")),
+        &merged(&format!("{file}{session}"), &format!("{copy}{stage}")),
         &merged(&format!("{session}{file}"), &format!("{copy}{stage}")),
     );
+}
+
+fn step(name: &str, run: &str) -> String {
+    format!("      - name: {name}\n        run: {run}\n")
+}
+
+/// Both orders give `want`, as a workflow and as a plain list.
+#[track_caller]
+fn steps_clean([b, o, t]: [&[String]; 3], want: &[String]) {
+    let [b, o, t, want] = [b, o, t, want].map(|s| wf(&s.concat()));
+    for path in [WORKFLOW, PLAIN] {
+        clean(path, [&b, &o, &t], &want, &want);
+    }
+}
+
+/// A new step stays on its side of the step that the other side replaced.
+#[test]
+fn a_step_added_after_or_before_a_replaced_step() {
+    let [first, build, done] = [("Checkout", "get"), ("Build", "make"), ("Done", "end")]
+        .map(|(n, r)| step(n, r));
+    let [all, upload, prepare] = [
+        ("Build all", "make all"),
+        ("Upload", "upload dist"),
+        ("Prepare", "prepare"),
+    ]
+    .map(|(n, r)| step(n, r));
+    let list = |s: &[&String]| s.iter().map(|x| (*x).clone()).collect::<Vec<_>>();
+    let b = list(&[&first, &build, &done]);
+    let o = list(&[&first, &all, &done]);
+    steps_clean(
+        [&b, &o, &list(&[&first, &build, &upload, &done])],
+        &list(&[&first, &all, &upload, &done]),
+    );
+    steps_clean(
+        [&b, &o, &list(&[&first, &prepare, &build, &done])],
+        &list(&[&first, &prepare, &all, &done]),
+    );
+    steps_clean(
+        [&b, &o, &list(&[&first, &prepare, &build, &upload, &done])],
+        &list(&[&first, &prepare, &all, &upload, &done]),
+    );
+    // The same at the ends of the list.
+    steps_clean(
+        [&b[1..2], &o[1..2], &list(&[&prepare, &build, &upload])],
+        &list(&[&prepare, &all, &upload]),
+    );
+    // Each side replaces its own step.
+    steps_clean(
+        [&b, &o, &list(&[&first, &build, &upload])],
+        &list(&[&first, &all, &upload]),
+    );
+}
+
+/// Two steps became one: a step added between them has no place.
+#[test]
+fn a_step_added_between_two_replaced_steps() {
+    let [a, b, c, new] = ["a", "b", "c", "new"].map(|x| step(x, x));
+    steps_conflict([
+        &format!("{a}{b}{c}"),
+        &format!("{}{c}", step("ab", "a and b")),
+        &format!("{a}{new}{b}{c}"),
+    ]);
+}
+
+/// Renamed and moved: the step added after it may still need it first.
+#[test]
+fn a_step_added_after_a_step_renamed_and_moved() {
+    let [a, b, c, new] = ["a", "b", "c", "new"].map(|x| step(x, x));
+    steps_conflict([
+        &format!("{a}{b}{c}"),
+        &format!("{a}{c}{}", step("B", "b")),
+        &format!("{a}{b}{new}{c}"),
+    ]);
+}
+
+/// Both sides add a key after one trailing comment: it would come out twice.
+#[test]
+fn a_trailing_comment_both_sides_added_after() {
+    let b = "a: 1\n# end\n";
+    conflict(PLAIN, [b, &format!("{b}b: 2\n"), &format!("{b}c: 3\n")]);
 }
 
 #[test]
@@ -532,14 +613,26 @@ fn read(text: &str) -> Steps {
 /// One edit: (kind, step, key, value).
 type Edit = (u8, usize, usize, u8);
 
-fn apply(base: &Steps, edits: &[Edit], first_new: u8) -> Steps {
+/// The edited steps, and for each new step that took the place of a base step
+/// the two names.
+fn apply(base: &Steps, edits: &[Edit], first_new: u8) -> (Steps, Vec<(u8, u8)>) {
     let mut steps = base.clone();
+    let mut replaced = Vec::new();
     for (n, &(kind, at, key, v)) in edits.iter().enumerate() {
         let i = at % steps.len();
+        let name = first_new + n as u8;
+        let new = (name, BTreeMap::from([("run", first_new + v)]));
         match kind {
-            0 => {
-                let new = (first_new + n as u8, BTreeMap::from([("run", first_new + v)]));
-                steps.insert(i + 1, new);
+            0 => steps.insert(i + 1, new),
+            5 => steps.insert(i, new),
+            6 | 7 => {
+                let old = steps[i].0;
+                let origin = replaced.iter().find(|r: &&(u8, u8)| r.0 == old);
+                let origin = origin.map_or(old, |r| r.1);
+                if usize::from(origin) < base.len() {
+                    replaced.push((name, origin));
+                }
+                steps[i] = new;
             }
             1 if steps.len() > 1 => {
                 steps.remove(i);
@@ -552,25 +645,61 @@ fn apply(base: &Steps, edits: &[Edit], first_new: u8) -> Steps {
             }
         }
     }
-    steps
+    (steps, replaced)
+}
+
+/// Whether `x` comes before `y`, where `s` holds both.
+fn before(s: &Steps, x: u8, y: u8) -> Option<bool> {
+    let at = |n| s.iter().position(|step| step.0 == n);
+    Some(at(x)? < at(y)?)
 }
 
 fn edits() -> impl Strategy<Value = Vec<Edit>> {
-    prop::collection::vec((0u8..5, 0usize..6, 0usize..4, 0u8..6), 1..4)
+    prop::collection::vec((0u8..8, 0usize..6, 0usize..4, 0u8..6), 1..4)
 }
 
 proptest! {
     /// Where git conflicts and Yonk is clean, every key of every step has the
     /// value a three-way merge by step and key gives it, and no step is lost
-    /// or doubled.
+    /// or doubled. Two steps keep the order they have in any version that
+    /// holds both, and a step that replaced another has its place among the
+    /// steps of the other side. Swapping the sides never changes whether the
+    /// merge is clean.
     #[test]
     fn a_clean_result_holds_both_edits(ours in edits(), theirs in edits()) {
         let base: Steps = (0..3).map(|n| (n, KEYS.into_iter().take(3).map(|k| (k, 9)).collect())).collect();
-        let (o, t) = (apply(&base, &ours, 10), apply(&base, &theirs, 20));
+        let ((o, new_o), (t, new_t)) = (apply(&base, &ours, 10), apply(&base, &theirs, 20));
         let [bt, ot, tt] = [&base, &o, &t].map(render);
         prop_assume!(git_conflicts(&bt, &ot, &tt));
-        let MergeOutcome::Clean(text) = run(PLAIN, &bt, &ot, &tt) else { return Ok(()) };
+        let swapped = run(PLAIN, &bt, &tt, &ot);
+        let MergeOutcome::Clean(text) = run(PLAIN, &bt, &ot, &tt) else {
+            prop_assert!(swapped.conflicts() > 0, "clean only when swapped:\n{}", swapped.text());
+            return Ok(());
+        };
+        prop_assert_eq!(swapped.conflicts(), 0);
         let merged = read(&text);
+        for (text, m) in [(text.as_str(), &merged), (swapped.text(), &read(swapped.text()))] {
+            for (x, _) in m {
+                for (y, _) in m {
+                    let now = before(m, *x, *y);
+                    for side in [&base, &o, &t] {
+                        let was = before(side, *x, *y);
+                        prop_assert!(was.is_none() || was == now, "{} and {}:\n{}", x, y, text);
+                    }
+                }
+            }
+            for (replaced, other) in [(&new_o, &t), (&new_t, &o)] {
+                for (new, old) in replaced {
+                    for (x, _) in other.iter().filter(|x| x.0 != *old) {
+                        let (was, now) = (before(other, *x, *old), before(m, *x, *new));
+                        prop_assert!(
+                            was.is_none() || now.is_none() || was == now,
+                            "{} and {} for {}:\n{}", x, new, old, text
+                        );
+                    }
+                }
+            }
+        }
         let step = |s: &Steps, n: u8| s.iter().find(|x| x.0 == n).map(|x| x.1.clone());
         for n in 0..40 {
             let [b, o, t, m] = [&base, &o, &t, &merged].map(|s| step(s, n));
