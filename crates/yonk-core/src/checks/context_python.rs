@@ -1,6 +1,754 @@
-//! A Python context manager that one side changed so that a `with` statement
-//! the other side added no longer works. Not built yet: it reports nothing.
+//! A `with` over a Python function that one side adds after the other side
+//! dropped the function's `@contextmanager` (bead yonk-1lp83.103): the
+//! function no longer returns a context manager, so `with lock():` raises. The
+//! `with` is in the file that defines the function or in one that imports it
+//! with `from M import lock`.
+//!
+//! A finding here can make the merge driver refuse a clean merge, so every
+//! doubt means no finding:
+//!
+//! - The function is top-level and defined once in every version. In base and
+//!   on the side with the new `with`, its only decorator is `contextmanager`
+//!   of `contextlib` ([`is_manager`]). On the other side and in the merge it
+//!   has none and is not `async`.
+//! - Its new body certainly returns something else ([`not_a_manager`]): it
+//!   still has a `yield`, or each `return` is a literal, a container or
+//!   missing. A stub, or a body that ends in a `raise`, doesn't count.
+//! - The call is an item of a `with` that is not `async` ([`is_with_item`]),
+//!   and no `try` or `with` around it may expect the error ([`guarded`]).
+//! - The name has no other meaning in the file of the `with` or, once merged,
+//!   in the defining one, wherever the `with` is: no second `def`, import,
+//!   assignment, `global` or `del`, not even under an `if` or a `try`
+//!   ([`Target::function_calls`]). No file of the merge may replace the
+//!   function at run time ([`REPLACES`], [`Target::may_be_replaced`]).
+//! - The import is a statement of the module, or of the body of the function
+//!   the call is in, and can only mean the defining file ([`Target::reaches`]).
+//! - The merge has more such `with`s than the side without the decorator
+//!   alone, in the file and over all files, and more calls of anything of that
+//!   name: a `with` that only moved, lost its `try` or took the place of
+//!   `cm = lock()` was broken before the merge ([`Uses::growth`]).
+//!
+//! Limits: not reported are `a.lock()` through a module, methods, aliases,
+//! names imported from a file that only imports them itself,
+//! `asynccontextmanager` and `async with`, a manager held in a variable,
+//! functions with more decorators, `return`s of anything but a literal or
+//! container, and `with (lock(), other):`, which is parsed as a tuple. Files
+//! the merge did not change are not seen.
+//!
+//! Cost: no tree is read until the texts show a dropped decorator and a
+//! changed file that has both the name and `with`; then one at a time.
+//!
+//! The kind is [`FindingKind::ArityMismatch`], as in
+//! [`async_python`](super::async_python).
 
-use super::{FileAnalysis, Finding};
+use super::arity::py_module_paths;
+use super::{
+    mentions, node_field, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED,
+};
+use crate::{EntityKind, Language};
+use tree_sitter::{Node, Tree};
 
-pub(super) fn run(_files: &[FileAnalysis], _opaque: &[&str], _out: &mut Vec<Finding>) {}
+/// Words of a file that may bind a name to something else at run time.
+const REPLACES: [&str; 7] = [
+    "setattr",
+    "patch",
+    "globals",
+    "sys.modules",
+    "__dict__",
+    "vars",
+    "exec",
+];
+
+/// Errors whose name in a `try` or `with` means that the one a `with` raises
+/// may be expected: which it is depends on the version of Python.
+const CATCHES: [&str; 4] = ["TypeError", "AttributeError", "Exception", "BaseException"];
+
+/// Context managers that expect an error.
+const EXPECTS: [&str; 4] = ["raises", "assertRaises", "assertRaisesRegex", "suppress"];
+
+/// Run this check over the analyzed files (see [`super::run`]).
+pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    for home in 0..files.len() {
+        for side in [MergeSide::Ours, MergeSide::Theirs] {
+            check_home(files, opaque, home, side, out);
+        }
+    }
+}
+
+/// Report new `with`s over the functions of `files[home]` that `side` took
+/// `@contextmanager` from. Reads no tree before the texts show both.
+fn check_home(
+    files: &[FileAnalysis],
+    opaque: &[&str],
+    home: usize,
+    side: MergeSide,
+    out: &mut Vec<Finding>,
+) {
+    let Some(f) = files.get(home) else {
+        return;
+    };
+    let (x, y) = (side.version(), side.other().version());
+    if f.lang != Language::Python
+        || f.src[x] == f.src[BASE]
+        || !f.src[BASE].contains("contextmanager")
+        || !(0..4).all(|v| f.tree_ok(v))
+    {
+        return;
+    }
+    for entity in f.entities[x].iter() {
+        let name = entity.name.as_str();
+        if entity.kind != EntityKind::Function
+            || name.contains(['.', '/', '#'])
+            || !f.defs.iter().all(|defs| defs.get(name) == Some(&1))
+            || has_decorator_line(f, BASE, name) != Some(true)
+            || has_decorator_line(f, x, name) != Some(false)
+            || !files.iter().any(|c| {
+                c.lang == Language::Python
+                    && c.src[y] != c.src[BASE]
+                    && mentions(c.src[MERGED], name)
+                    && mentions(c.src[MERGED], "with")
+            })
+            || opaque.iter().any(|t| may_replace(t, name))
+            || ![BASE, y].into_iter().all(|v| is_manager(f, v, name))
+            || ![x, MERGED].into_iter().all(|v| lost_manager(f, v, name))
+        {
+            continue;
+        }
+        let target = Target { files, home, name };
+        let mut added = Vec::new();
+        for (i, user) in files.iter().enumerate() {
+            if let Some(lines) = target.added(i, x, y) {
+                added.push((user.path, lines));
+            }
+        }
+        if added.is_empty()
+            || target.adds_overall(x) != Some(true)
+            // The defining file may bind the name again, as in
+            // `if FAST: lock = contextmanager(lock)`. The two above skip it
+            // when the `with` is in another file.
+            || target.uses(home, MERGED).is_none()
+            || target.may_be_replaced()
+        {
+            continue;
+        }
+        for (path, lines) in added {
+            out.push(finding(path, name, side, &lines));
+        }
+    }
+}
+
+/// Whether a line above the `def` of the function `name` in version `v` is a
+/// decorator that names `contextmanager`. Read without a parse, so only a
+/// hint. `None` if the function isn't found.
+fn has_decorator_line(f: &FileAnalysis, v: usize, name: &str) -> Option<bool> {
+    let entity = f.entities[v]
+        .iter()
+        .find(|e| e.kind == EntityKind::Function && e.name == name)?;
+    // The span starts with the comments above the function.
+    let text = f.src[v].get(entity.span.clone())?;
+    Some(
+        text.lines()
+            .map(str::trim_start)
+            .take_while(|line| !line.starts_with("def ") && !line.starts_with("async "))
+            .any(|line| line.starts_with('@') && mentions(line, "contextmanager")),
+    )
+}
+
+/// Whether `text` names the function and a way to replace it.
+fn may_replace(text: &str, name: &str) -> bool {
+    mentions(text, name) && REPLACES.iter().any(|word| mentions(text, word))
+}
+
+/// Whether version `v` of `f` defines the top-level function `name` with
+/// `contextmanager` of `contextlib` as its only decorator.
+fn is_manager(f: &FileAnalysis, v: usize, name: &str) -> bool {
+    let src = f.src[v];
+    let Some(tree) = f.tree(v) else {
+        return false;
+    };
+    let Some((def, decorators)) = top_level_def(tree.root_node(), src, name) else {
+        return false;
+    };
+    let [decorator] = decorators.as_slice() else {
+        return false;
+    };
+    let text = only_child(*decorator).and_then(|n| src.get(n.byte_range()));
+    let imported = |words: &[&str]| {
+        f.import_texts(v)
+            .iter()
+            .any(|import| words.iter().all(|word| mentions(import, word)))
+    };
+    !is_async(def)
+        && match text {
+            Some("contextmanager") => {
+                !f.defs[v].contains_key("contextmanager")
+                    && imported(&["contextlib", "contextmanager"])
+            }
+            Some("contextlib.contextmanager") => imported(&["contextlib"]),
+            _ => false,
+        }
+}
+
+/// Whether version `v` of `f` defines the top-level function `name` without
+/// decorators, and calling it certainly gives no context manager.
+fn lost_manager(f: &FileAnalysis, v: usize, name: &str) -> bool {
+    f.tree(v).is_some_and(|tree| {
+        top_level_def(tree.root_node(), f.src[v], name).is_some_and(|(def, decorators)| {
+            decorators.is_empty() && !is_async(def) && not_a_manager(def)
+        })
+    })
+}
+
+/// The function `name` that is a statement of the module `root`, and its
+/// decorators.
+fn top_level_def<'t>(root: Node<'t>, src: &str, name: &str) -> Option<(Node<'t>, Vec<Node<'t>>)> {
+    let mut c = root.walk();
+    let found = root.named_children(&mut c).find_map(|statement| {
+        let def = match statement.kind() {
+            "decorated_definition" => statement.child_by_field_name("definition")?,
+            _ => statement,
+        };
+        let is_it =
+            def.kind() == "function_definition" && node_field(def, "name", src) == Some(name);
+        is_it.then_some((statement, def))
+    });
+    let (statement, def) = found?;
+    let mut c = statement.walk();
+    let decorators = statement
+        .named_children(&mut c)
+        .filter(|n| n.kind() == "decorator")
+        .collect();
+    Some((def, decorators))
+}
+
+/// Whether a `def` or `with` has `async` in front.
+fn is_async(statement: Node) -> bool {
+    let mut c = statement.walk();
+    let found = statement.children(&mut c).any(|n| n.kind() == "async");
+    found
+}
+
+/// Whether calling the undecorated, sync function `def` certainly gives no
+/// context manager: it is a generator, or returns only plain values.
+fn not_a_manager(def: Node) -> bool {
+    let Some(body) = def.child_by_field_name("body") else {
+        return false;
+    };
+    let mut plain = true;
+    let mut c = body.walk();
+    'nodes: loop {
+        let node = c.node();
+        let inner = match node.kind() {
+            "yield" => return true, // Whatever it returns.
+            "function_definition" | "class_definition" | "lambda" => false,
+            "return_statement" => {
+                plain &= returns_plain_value(node);
+                true // A `yield` may be in there.
+            }
+            _ => true,
+        };
+        if inner && c.goto_first_child() {
+            continue;
+        }
+        while !c.goto_next_sibling() {
+            if !c.goto_parent() {
+                break 'nodes;
+            }
+        }
+    }
+    let mut c = body.walk();
+    let mut last = None;
+    let mut stub = true;
+    for statement in body.named_children(&mut c).filter(|n| !n.is_extra()) {
+        stub &= statement.kind() == "expression_statement"
+            && only_child(statement).is_some_and(|n| matches!(n.kind(), "string" | "ellipsis"));
+        last = Some(statement.kind());
+    }
+    plain && !stub && last != Some("raise_statement")
+}
+
+/// Whether the `return` `statement` has no value, or a literal or container.
+fn returns_plain_value(statement: Node) -> bool {
+    let mut value = only_child(statement);
+    while let Some(inner) = value.filter(|n| n.kind() == "parenthesized_expression") {
+        value = only_child(inner);
+        if value.is_none() {
+            return false;
+        }
+    }
+    value.map_or(true, |value| {
+        matches!(
+            value.kind(),
+            "integer"
+                | "float"
+                | "string"
+                | "concatenated_string"
+                | "true"
+                | "false"
+                | "none"
+                | "list"
+                | "tuple"
+                | "expression_list"
+                | "dictionary"
+                | "set"
+                | "list_comprehension"
+                | "set_comprehension"
+                | "dictionary_comprehension"
+        )
+    })
+}
+
+/// The first named child that is not a comment.
+fn only_child(node: Node) -> Option<Node> {
+    let mut c = node.walk();
+    let child = node.named_children(&mut c).find(|n| !n.is_extra());
+    child
+}
+
+fn finding(path: Option<&str>, name: &str, side: MergeSide, lines: &[usize]) -> Finding {
+    let shown: Vec<String> = lines.iter().map(usize::to_string).collect();
+    let place = match shown.split_last() {
+        Some((last, [])) => format!("line {last}"),
+        Some((last, before)) => format!("lines {} and {last}", before.join(", ")),
+        None => String::new(),
+    };
+    Finding {
+        path: path.map(str::to_string),
+        kind: FindingKind::ArityMismatch,
+        symbol: name.to_string(),
+        side: Some(side),
+        message: format!(
+            "{} dropped `@contextmanager` from `{name}`, but {} added `with {name}()` on {place}, \
+             where it raises",
+            side.name(),
+            side.other().name(),
+        ),
+    }
+}
+
+/// A call of the function that is an item of a `with`.
+struct Use {
+    /// Its line, from 1.
+    line: usize,
+    /// The functions and classes around it, and its text.
+    key: String,
+}
+
+/// The calls in one version of a file.
+#[derive(Default)]
+struct Uses {
+    /// Those that certainly run the function as an item of a `with`, and whose
+    /// error nothing may expect, in the order of the text.
+    sure: Vec<Use>,
+    /// All calls of anything with the name. A `with` is not new when an edit
+    /// only makes it certain, so a new one raises both numbers.
+    calls: usize,
+}
+
+impl Uses {
+    /// How many `with`s were added since `before`: 0 unless both numbers grew.
+    fn growth(&self, before: &Uses) -> usize {
+        let sure = self.sure.len().saturating_sub(before.sure.len());
+        sure.min(self.calls.saturating_sub(before.calls))
+    }
+
+    fn count(&self, key: &str) -> usize {
+        self.sure.iter().filter(|u| u.key == key).count()
+    }
+}
+
+/// The function `name` that `files[home]` defines.
+struct Target<'f, 'a> {
+    files: &'f [FileAnalysis<'a>],
+    home: usize,
+    name: &'f str,
+}
+
+impl Target<'_, '_> {
+    /// The lines of the `with`s in the merged file `i` that version `y` added
+    /// and version `x`, without the decorator, does not have. `None` if there
+    /// are none or that is unknown.
+    fn added(&self, i: usize, x: usize, y: usize) -> Option<Vec<usize>> {
+        let f = self.files.get(i)?;
+        if f.src[y] == f.src[BASE] {
+            return None;
+        }
+        let merged = self.uses(i, MERGED).filter(|u| !u.sure.is_empty())?;
+        let old = self.uses(i, x)?;
+        if merged.growth(&old) == 0 {
+            return None;
+        }
+        let (base, new) = (self.uses(i, BASE)?, self.uses(i, y)?);
+        if new.growth(&base) == 0 {
+            return None;
+        }
+        let mut lines = Vec::new();
+        for (at, found) in merged.sure.iter().enumerate() {
+            let key = found.key.as_str();
+            // Of equal ones, the later ones count as new.
+            let earlier = merged.sure.iter().take(at).filter(|u| u.key == key).count();
+            if earlier >= old.count(key) && new.count(key) > base.count(key) {
+                lines.push(found.line);
+            }
+        }
+        lines.dedup();
+        (!lines.is_empty()).then_some(lines)
+    }
+
+    /// Whether the merged files together have more such `with`s than version
+    /// `x`: one that only moved to another file was already broken there.
+    /// `None` if version `x` of a file can't be read with certainty.
+    fn adds_overall(&self, x: usize) -> Option<bool> {
+        let (mut before, mut after) = (Uses::default(), Uses::default());
+        for (i, f) in self.files.iter().enumerate() {
+            if f.src[MERGED] == f.src[x] {
+                continue; // The same ones in both.
+            }
+            let uses = self.uses(i, x)?;
+            before.sure.extend(uses.sure);
+            before.calls += uses.calls;
+            // Uses that may be broken don't count as new ones.
+            let uses = self.uses(i, MERGED).unwrap_or_default();
+            after.sure.extend(uses.sure);
+            after.calls += uses.calls;
+        }
+        Some(after.growth(&before) > 0)
+    }
+
+    /// Whether a merged file may put something else in the function's place,
+    /// as in `a.lock = fake`.
+    fn may_be_replaced(&self) -> bool {
+        self.files.iter().any(|f| {
+            let src = f.src[MERGED];
+            if f.lang != Language::Python || !mentions(src, self.name) {
+                return false;
+            }
+            if !f.tree_ok(MERGED) || may_replace(src, self.name) {
+                return true;
+            }
+            let Some(tree) = f.tree(MERGED) else {
+                return true;
+            };
+            let mut replaced = false;
+            walk(&tree, |n| {
+                replaced |= n.kind() == "attribute"
+                    && node_field(n, "attribute", src) == Some(self.name)
+                    && replaces_member(n, src);
+            });
+            replaced
+        })
+    }
+
+    /// The calls in version `v` of file `i`; `None` if the name may mean
+    /// something else there.
+    fn uses(&self, i: usize, v: usize) -> Option<Uses> {
+        let f = self.files.get(i)?;
+        let src = f.src[v];
+        if f.lang != Language::Python || !mentions(src, self.name) {
+            return Some(Uses::default());
+        }
+        if !f.tree_ok(v) || may_replace(src, self.name) {
+            return None;
+        }
+        let tree = f.tree(v)?;
+        let mut uses = Uses::default();
+        for call in self.function_calls(f, i, v, &tree)? {
+            if is_with_item(call) && !guarded(call, src) {
+                uses.sure.push(Use {
+                    line: call.start_position().row + 1,
+                    key: key(call, src)?,
+                });
+            }
+        }
+        walk(&tree, |node| {
+            if node.kind() != "call" {
+                return;
+            }
+            let called = node.child_by_field_name("function").and_then(|callee| {
+                if callee.kind() == "attribute" {
+                    node_field(callee, "attribute", src)
+                } else {
+                    src.get(callee.byte_range())
+                }
+            });
+            uses.calls += usize::from(called == Some(self.name));
+        });
+        Some(uses)
+    }
+
+    /// The calls in version `v` of `f`, which is file `i`, that certainly
+    /// reach the function; `None` if its name may mean something else there.
+    fn function_calls<'t>(
+        &self,
+        f: &FileAnalysis,
+        i: usize,
+        v: usize,
+        tree: &'t Tree,
+    ) -> Option<Vec<Node<'t>>> {
+        let src = f.src[v];
+        let mut unsure = false;
+        let mut defs = 0;
+        let mut imports = Vec::new();
+        let mut calls = Vec::new();
+        walk(tree, |node| {
+            if node.kind() == "wildcard_import" {
+                unsure = true;
+            }
+            if unsure
+                || node.kind() != "identifier"
+                || src.get(node.byte_range()) != Some(self.name)
+            {
+                return;
+            }
+            let Some(parent) = node.parent() else {
+                unsure = true;
+                return;
+            };
+            match parent.kind() {
+                "call" if is_field(parent, "function", node) => calls.push(parent),
+                "argument_list" | "keyword_argument" | "decorator" | "return_statement" => {}
+                "attribute" => {
+                    unsure = is_field(parent, "attribute", node) && replaces_member(parent, src);
+                }
+                "function_definition" if top_level(parent) => defs += 1,
+                "dotted_name" if parent.named_child_count() == 1 => match imported_from(parent) {
+                    Some(import) => imports.push(import),
+                    None => unsure = true,
+                },
+                _ => unsure = true,
+            }
+        });
+        if unsure {
+            return None;
+        }
+        match (defs, imports.as_slice()) {
+            (1, []) if i == self.home => {}
+            (1, []) => calls.clear(), // Its own function of that name.
+            (0, []) if calls.is_empty() => {}
+            (0, [(module, statement)]) if i != self.home => {
+                if self.reaches(f, v, *module)? {
+                    // Elsewhere the name is a builtin, or not defined.
+                    let scope = binding_scope(*statement)?.byte_range();
+                    calls.retain(|call| scope.contains(&call.start_byte()));
+                } else {
+                    calls.clear();
+                }
+            }
+            _ => return None,
+        }
+        Some(calls)
+    }
+
+    /// Whether `module`, the name of a module that `f` imports, is the
+    /// defining file in version `v`. `None` if that depends on the directory
+    /// Python runs in, or more than one file of the merge may be meant.
+    fn reaches(&self, f: &FileAnalysis, v: usize, module: Node) -> Option<bool> {
+        let paths = py_module_paths(module, f.path?, f.src[v])?;
+        let absolute = module.kind() == "dotted_name";
+        let mut found = None;
+        for (i, m) in self.files.iter().enumerate() {
+            let Some(path) = m.path else {
+                continue;
+            };
+            if m.lang != Language::Python || m.src[v].is_empty() {
+                continue;
+            }
+            let exact = paths.iter().any(|p| p == path);
+            let below = |p: &String| {
+                path.strip_suffix(p.as_str())
+                    .is_some_and(|dir| dir.ends_with('/'))
+            };
+            if !exact && !(absolute && paths.iter().any(below)) {
+                continue;
+            }
+            if found.replace((i, exact)).is_some() {
+                return None;
+            }
+        }
+        match found {
+            Some((i, exact)) if i == self.home => exact.then_some(true),
+            _ => Some(false),
+        }
+    }
+}
+
+/// The names of the functions and classes around `call`, and its text.
+fn key(call: Node, src: &str) -> Option<String> {
+    let mut key = src.get(call.byte_range())?.to_string();
+    for n in std::iter::successors(call.parent(), |n| n.parent()) {
+        if matches!(n.kind(), "function_definition" | "class_definition") {
+            key.push('\n');
+            key.push_str(node_field(n, "name", src)?);
+        }
+    }
+    Some(key)
+}
+
+/// Whether `call` is what an item of a `with`, not an `async with`, enters.
+fn is_with_item(call: Node) -> bool {
+    let mut at = call;
+    while let Some(parent) = at.parent() {
+        match parent.kind() {
+            "parenthesized_expression" => at = parent,
+            // Not the alias.
+            "as_pattern" if only_child(parent).is_some_and(|n| n.id() == at.id()) => at = parent,
+            "with_item" => {
+                return std::iter::successors(parent.parent(), |n| n.parent())
+                    .find(|n| n.kind() == "with_statement")
+                    .is_some_and(|with| !is_async(with));
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Whether a `try` or `with` around `call` may expect the error that a `with`
+/// over something else than a context manager raises.
+fn guarded(call: Node, src: &str) -> bool {
+    let names = |node: Node, words: &[&str]| {
+        src.get(node.byte_range())
+            .map_or(true, |text| words.iter().any(|word| mentions(text, word)))
+    };
+    std::iter::successors(call.parent(), |n| n.parent()).any(|n| {
+        let mut c = n.walk();
+        match n.kind() {
+            "try_statement" => {
+                names(n, &CATCHES)
+                    || n.named_children(&mut c).any(|clause| {
+                        clause.kind() == "except_clause"
+                            && only_child(clause).map_or(true, |first| first.kind() == "block")
+                    })
+            }
+            "with_statement" => n
+                .named_children(&mut c)
+                .filter(|clause| clause.kind() == "with_clause")
+                .any(|clause| names(clause, &CATCHES) || names(clause, &EXPECTS)),
+            _ => false,
+        }
+    })
+}
+
+fn is_field(parent: Node, field: &str, node: Node) -> bool {
+    parent
+        .child_by_field_name(field)
+        .is_some_and(|n| n.id() == node.id())
+}
+
+/// Whether a statement assigns to `attribute` or deletes it, and it may be the
+/// function in its module: not `self.lock` or `cls.lock`.
+fn replaces_member(attribute: Node, src: &str) -> bool {
+    !matches!(node_field(attribute, "object", src), Some("self" | "cls")) && is_target(attribute)
+}
+
+/// Whether a statement assigns to `node` or deletes it.
+fn is_target(node: Node) -> bool {
+    let mut at = node;
+    while let Some(parent) = at.parent() {
+        match parent.kind() {
+            "pattern_list"
+            | "tuple_pattern"
+            | "list_pattern"
+            | "list_splat_pattern"
+            | "expression_list"
+            | "tuple"
+            | "list"
+            | "parenthesized_expression"
+            | "type" => at = parent,
+            // `type(x).name = f` is read as a type alias, for the soft keyword
+            // `type`, and `type(x).name: T = f` as one with a constraint.
+            "constrained_type" if parent.named_child(0).is_some_and(|n| n.id() == at.id()) => {
+                at = parent;
+            }
+            "assignment"
+            | "augmented_assignment"
+            | "for_statement"
+            | "for_in_clause"
+            | "type_alias_statement" => {
+                return is_field(parent, "left", at);
+            }
+            "delete_statement" | "as_pattern_target" => return true,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Whether a `function_definition` is a statement of the module itself.
+fn top_level(def: Node) -> bool {
+    let parent = match def.parent() {
+        Some(p) if p.kind() == "decorated_definition" => p.parent(),
+        p => p,
+    };
+    parent.is_some_and(|p| p.kind() == "module")
+}
+
+/// The module of the `from M import name` that `name`, a `dotted_name`, is
+/// imported by without an alias, and that statement.
+fn imported_from(name: Node) -> Option<(Node, Node)> {
+    let statement = name
+        .parent()
+        .filter(|s| s.kind() == "import_from_statement")?;
+    let module = statement.child_by_field_name("module_name")?;
+    (module.id() != name.id()).then_some((module, statement))
+}
+
+/// The module or function body where the import `statement` certainly binds
+/// its names. `None` if it is in a class, or under an `if`, a `try` or the
+/// like.
+fn binding_scope(statement: Node) -> Option<Node> {
+    let scope = statement.parent()?;
+    let whole = scope.kind() == "module"
+        || (scope.kind() == "block" && scope.parent()?.kind() == "function_definition");
+    whole.then_some(scope)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{analyze, reparsed};
+    use super::*;
+
+    /// The findings, and the most source bytes parsed again at once: 0 if no
+    /// tree was asked for, as none is kept.
+    fn run_without_trees(files: [(&'static str, [&'static str; 4]); 2]) -> (usize, usize) {
+        let files = files.map(|(path, src)| {
+            let mut f = analyze(Language::Python, Some(path), src).unwrap();
+            f.trees = Default::default();
+            f.reparse = true;
+            f
+        });
+        let mut out = Vec::new();
+        let peak = reparsed::peak_of(|| run(&files, &[], &mut out));
+        (out.len(), peak)
+    }
+
+    #[test]
+    fn no_tree_is_read_unless_a_decorator_was_dropped() {
+        const MANAGER: &str = "from contextlib import contextmanager\n\n\
+            # A lock.\n@contextmanager\ndef lock():\n    yield 1\n";
+        const EDITED: &str = "from contextlib import contextmanager\n\n\
+            # A lock.\n@contextmanager\ndef lock():\n    yield 2\n";
+        const PLAIN: &str = "from contextlib import contextmanager\n\n\
+            # Not a @contextmanager.\ndef lock():\n    return 1\n";
+        const USE: &str = "from a import lock\n\n\ndef use():\n    with lock():\n        pass\n";
+        const CALL: &str = "from a import lock\n\n\ndef use():\n    return lock()\n";
+        let user = ("b.py", ["", "", USE, USE]);
+        for a in [
+            [MANAGER, MANAGER, MANAGER, MANAGER],
+            [MANAGER, EDITED, MANAGER, EDITED],
+            [PLAIN, MANAGER, PLAIN, MANAGER],
+            [PLAIN, EDITED, PLAIN, EDITED],
+        ] {
+            assert_eq!(run_without_trees([("a.py", a), user]), (0, 0), "{a:?}");
+        }
+        let dropped = ("a.py", [MANAGER, PLAIN, MANAGER, PLAIN]);
+        // No `with`, or none in a file the other side changed.
+        for user in [["", "", CALL, CALL], [USE, USE, USE, USE]] {
+            assert_eq!(run_without_trees([dropped, ("b.py", user)]), (0, 0));
+        }
+        let (found, peak) = run_without_trees([dropped, user]);
+        assert_eq!(found, 1);
+        // One tree at a time, and the count above does see a parse.
+        assert_eq!(peak, MANAGER.len().max(PLAIN.len()).max(USE.len()));
+    }
+}

@@ -1,14 +1,17 @@
 //! A Python unpacking with the old number of values that one side adds after
 //! the other side changed how many values the function returns (bead
 //! yonk-rgukv): `x, y = f()` with an `f` that now returns three. The call is
-//! one of these (the last two are bead yonk-1lp83.69):
+//! one of these (the second and third are bead yonk-1lp83.69, the last is bead
+//! yonk-1lp83.129):
 //!
 //! - `f()` in the file that defines the function or in one that imports it
 //!   with `from M import f`;
 //! - `a.f()` after a top-level `import a`, `m.f()` after `import a as m`, or
 //!   `p.a.f()` after `import p.a` ([`Target::modules`]);
 //! - `k.f()` for a method, where `k` is a parameter of the function around it,
-//!   annotated with exactly the class: `k: K` ([`is_instance`]).
+//!   annotated with exactly the class: `k: K` ([`is_instance`]);
+//! - `self.f()` in an undecorated method directly in the class, where `self` is
+//!   its first parameter, whatever its name, and keeps its value ([`is_self`]).
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
@@ -34,10 +37,15 @@
 //!
 //! Limits: aliases of the function or class, a module from `from pkg import a`
 //! or imported twice (`import p.a` beside `import p.b`), a method on any other
-//! receiver (`self.f()`, `K().f()`, `k = K()`, `k: "K"`, `k: a.K`, a `K`
+//! receiver (`cls.f()`, `K().f()`, `k = K()`, `k: "K"`, `k: a.K`, a `K`
 //! imported under `TYPE_CHECKING`), inherited methods and classes with bases,
-//! `await f()` and results used through a variable are not reported. Files the
-//! merge did not change are not seen.
+//! `await f()` and results used through a variable are not reported. Nor is
+//! `self.f()` in a nested function, a lambda or a decorated method, with an
+//! annotated `self`, or in a method that uses `self` other than for attributes
+//! and arguments of calls (`s = self`, `return self`), nor an unpacking spelled
+//! exactly like an uncertain one that the file already has (`a, b = self.f()`
+//! in another class). Files the merge did not change are not seen, so neither
+//! is a subclass there that overrides the method.
 //!
 //! The kind is [`FindingKind::ArityMismatch`], as for the number of results of
 //! a Go function.
@@ -424,6 +432,12 @@ fn method_def<'t>(root: Node<'t>, src: &str, class: &str, name: &str) -> Option<
             return None;
         }
     }
+    only_method(owner, src, name)
+}
+
+/// The undecorated method `name` directly in the class `owner`. `None` if the
+/// class defines it twice or another statement of its body names it.
+fn only_method<'t>(owner: Node<'t>, src: &str, name: &str) -> Option<Node<'t>> {
     let body = owner.child_by_field_name("body")?;
     let mut c = body.walk();
     let mut found = None;
@@ -677,7 +691,7 @@ impl<'a> Target<'_, 'a> {
                 .child_by_field_name("function")
                 .and_then(|function| function.child_by_field_name("object"));
             let proven = object.is_some_and(|object| match class {
-                Some(class) => is_instance(object, src, class),
+                Some(class) => is_instance(object, src, class) || is_self(object, src, class),
                 None => dotted(object, src).is_some_and(|names| modules.contains(&names)),
             });
             let text = src.get(statement.byte_range())?;
@@ -923,17 +937,8 @@ fn is_instance(object: Node, src: &str, class: &str) -> bool {
         return false;
     }
     let name = src.get(object.byte_range());
-    let mut at = object;
-    let function = loop {
-        let Some(parent) = at.parent() else {
-            return false;
-        };
-        match parent.kind() {
-            "lambda" | "class_definition" => return false,
-            "function_definition" if is_field(parent, "body", at) => break parent,
-            "function_definition" => return false,
-            _ => at = parent,
-        }
+    let Some(function) = enclosing_function(object) else {
+        return false;
     };
     let Some(parameters) = function.child_by_field_name("parameters") else {
         return false;
@@ -952,13 +957,64 @@ fn is_instance(object: Node, src: &str, class: &str) -> bool {
             && src.get(annotation.byte_range()) == Some(class);
         exact.then_some(binds)
     });
-    parameter.is_some_and(|parameter| {
-        !any_under(function, |n| {
-            n.kind() == "identifier"
-                && src.get(n.byte_range()) == name
-                && n.id() != parameter.id()
-                && !keeps_value(n)
-        })
+    parameter.is_some_and(|parameter| is_kept(function, parameter, src))
+}
+
+/// Whether `object`, the receiver of a call, is the first parameter of an
+/// undecorated method directly in the top-level class `class`, and keeps its
+/// value: `self`, whatever its name.
+fn is_self(object: Node, src: &str, class: &str) -> bool {
+    self_parameter(object, src, class).is_some_and(|(method, first)| is_kept(method, first, src))
+}
+
+/// The method around `object` and its first parameter, if [`is_self`] may hold:
+/// all but that the parameter keeps its value.
+fn self_parameter<'t>(object: Node<'t>, src: &str, class: &str) -> Option<(Node<'t>, Node<'t>)> {
+    if object.kind() != "identifier" {
+        return None;
+    }
+    let method = enclosing_function(object)?;
+    // A decorated one is in a `decorated_definition`.
+    let owner = method.parent().filter(|p| p.kind() == "block")?.parent()?;
+    let in_class = owner.kind() == "class_definition"
+        && node_field(owner, "name", src) == Some(class)
+        && owner.parent().is_some_and(|p| p.kind() == "module");
+    let name = node_field(method, "name", src)?;
+    // Python passes the class to these two without a decorator.
+    if !in_class
+        || matches!(name, "__init_subclass__" | "__class_getitem__")
+        || only_method(owner, src, name)?.id() != method.id()
+    {
+        return None;
+    }
+    let first = only_child(method.child_by_field_name("parameters")?)?;
+    let same =
+        first.kind() == "identifier" && src.get(first.byte_range()) == src.get(object.byte_range());
+    same.then_some((method, first))
+}
+
+/// The function whose body `node` is in, with no lambda or class between them.
+fn enclosing_function(node: Node) -> Option<Node> {
+    let mut at = node;
+    loop {
+        let parent = at.parent()?;
+        match parent.kind() {
+            "lambda" | "class_definition" => return None,
+            "function_definition" => return is_field(parent, "body", at).then_some(parent),
+            _ => at = parent,
+        }
+    }
+}
+
+/// Whether `parameter`, the name that a parameter of `function` binds, keeps
+/// its value and gets no other name in all of `function`.
+fn is_kept(function: Node, parameter: Node, src: &str) -> bool {
+    let name = src.get(parameter.byte_range());
+    !any_under(function, |n| {
+        n.kind() == "identifier"
+            && src.get(n.byte_range()) == name
+            && n.id() != parameter.id()
+            && !keeps_value(n)
     })
 }
 
@@ -1181,6 +1237,22 @@ mod tests {
         ] {
             assert_eq!(run_without_trees(files), (0, 0), "{files:?}");
         }
+        // The other side adds `self.f()` beside the edited method.
+        const K_SELF: &str = "\n    def g(self):\n        a, b = self.f()\n";
+        let with_self =
+            |f: &str| -> &'static str { Box::leak(format!("{f}{K_SELF}").into_boxed_str()) };
+        let unused = ("b.py", [""; 4]);
+        let same_size = (
+            "a.py",
+            [K_TWO, K_OTHER, with_self(K_TWO), with_self(K_OTHER)],
+        );
+        assert_eq!(run_without_trees([same_size, unused]), (0, 0));
+        let k_changed_here = (
+            "a.py",
+            [K_TWO, K_THREE, with_self(K_TWO), with_self(K_THREE)],
+        );
+        assert_eq!(run_without_trees([k_changed_here, unused]).0, 1);
+
         let (found, peak) = run_without_trees([k_changed, k_caller]);
         assert_eq!((found, peak), (1, K_USE.len().max(K_THREE.len())));
         // Nobody added a use.

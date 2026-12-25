@@ -1,7 +1,7 @@
 //! A new write to a TypeScript property the other side made `readonly` (bead
-//! yonk-jls5j): `k.n = 2`, `k.n += 1`, `k.n++` or `[k.n] = a`, which no longer
-//! compiles. The property is one of a class or an interface, and the receiver a
-//! variable or, in a method of the class, `this`.
+//! yonk-jls5j): `k.n = 2`, `k.n += 1`, `k.n++`, `[k.n] = a` or `delete k.n`,
+//! which no longer compiles. The property is one of a class or an interface, and
+//! the receiver a variable or, in a method of the class, `this`.
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
@@ -11,6 +11,8 @@
 //!   without `static`, `abstract`, `accessor` or a decorator ([`declared`]).
 //!   An interface is also neither generic nor extending, and neither its file
 //!   nor the using file extends it.
+//! - A `delete` counts as new only if the side that added it declares the
+//!   property with `?`: without one, strict TypeScript rejects it already.
 //! - The receiver is a parameter or a `const` or `let` variable annotated with
 //!   exactly the class, and nothing in its scope may rebind its name
 //!   ([`is_read`]) or, before the write, narrow it to a subclass, which may
@@ -24,11 +26,13 @@
 //!   the file has no `@ts-ignore` or the like.
 //!
 //! Limits: `this.n` anywhere in a constructor or directly in the initializer of
-//! a field, receivers without a written type, `for (k.n of a)`, `delete`,
-//! variables of a generic class, interfaces that are generic, extending,
-//! extended or written on one line, a field that became a parameter property,
-//! barrel files, namespace and default imports and path aliases are not
-//! reported. Files the merge did not change are not seen.
+//! a field, receivers without a written type, `for (k.n of a)`, `delete` of a
+//! property without `?` (also `n: T | undefined`, or where `strictNullChecks`
+//! is off), `delete k?.n`, `delete k["n"]`, variables of a generic class,
+//! interfaces that are generic, extending, extended or written on one line, a
+//! field that became a parameter property, barrel files, namespace and default
+//! imports and path aliases are not reported. Files the merge did not change
+//! are not seen.
 //!
 //! The kind is [`FindingKind::MissingField`], the one for code out of step
 //! with a changed declaration: the merge acts on a `BrokenReference` as if the
@@ -252,9 +256,11 @@ struct Confirmed {
     guards: bool,
     /// It is an interface.
     interface: bool,
+    /// The writing side declares the property with `?`, so it may delete it.
+    optional: bool,
 }
 
-/// What one version of a file does with the property.
+/// What one version of a file does with the property. A `delete` is a write.
 #[derive(Default)]
 struct Uses<'a> {
     /// Each write to it on a receiver that is certainly of the class.
@@ -346,13 +352,19 @@ impl<'a> Target<'_, 'a> {
             return None;
         }
         let mut confirmed: Option<Confirmed> = None;
+        let mut optional = false;
         // The last one is the merged file.
         for v in [BASE, y, x, MERGED] {
             let tree = &*f.tree(v)?;
             let src = f.src[v];
             let (node, exported) = top_level_class(tree, src, self.class)?;
-            if declared(node, src, self.member)? != (v == x || v == MERGED) {
+            let (readonly, question) = declared(node, src, self.member)?;
+            if readonly != (v == x || v == MERGED) {
                 return None;
+            }
+            // Not the merged one: the other side may have dropped the `?`.
+            if v == y {
+                optional = question;
             }
             let interface = !is_class(node);
             if confirmed.is_some_and(|c| c.interface != interface) {
@@ -362,6 +374,7 @@ impl<'a> Target<'_, 'a> {
                 exported,
                 guards: may_guard(node, src),
                 interface,
+                optional,
             });
         }
         confirmed
@@ -380,10 +393,9 @@ impl<'a> Target<'_, 'a> {
             return None;
         }
         let times = |uses: &Uses, write: &str| uses.bad.iter().filter(|w| **w == write).count();
-        merged
-            .bad
-            .into_iter()
-            .find(|write| times(&using, write) > times(&base, write))
+        merged.bad.into_iter().find(|write| {
+            (target.optional || !is_delete(write)) && times(&using, write) > times(&base, write)
+        })
     }
 
     /// The writes in version `v` of file `i`; `None` if it can't be judged.
@@ -539,8 +551,9 @@ impl<'a> Target<'_, 'a> {
         src.get(self.write_of(access, src)?.byte_range())
     }
 
-    /// The assignment or update that writes the property, if `access` is the
-    /// `k.n` it writes to, also as a target in a destructuring assignment.
+    /// The assignment, update or `delete` that writes the property, if `access`
+    /// is the `k.n` it writes to, also as a target in a destructuring
+    /// assignment.
     fn write_of<'t>(&self, access: Node<'t>, src: &str) -> Option<Node<'t>> {
         if access.kind() != "member_expression"
             || node_field(access, "property", src) != Some(self.member)
@@ -557,6 +570,12 @@ impl<'a> Target<'_, 'a> {
                     return is_field(p, "left", target).then_some(p);
                 }
                 "update_expression" => return is_field(p, "argument", target).then_some(p),
+                "unary_expression" => {
+                    return (is_field(p, "argument", target)
+                        && node_field(p, "operator", src) == Some("delete")
+                        && !is_asserted(access, p))
+                    .then_some(p);
+                }
                 "array_pattern" | "object_pattern" | "rest_pattern" => None,
                 "pair_pattern" => Some("value"),
                 "assignment_pattern" | "object_assignment_pattern" => Some("left"),
@@ -570,6 +589,31 @@ impl<'a> Target<'_, 'a> {
     }
 }
 
+/// Whether a `!` stands between `access` and `delete`, the expression that
+/// deletes it, or right after that: `delete k.n!` is an error of its own.
+fn is_asserted(access: Node, delete: Node) -> bool {
+    let mut at = access.parent();
+    while let Some(node) = at {
+        if node.kind() == "non_null_expression" {
+            return true;
+        }
+        if node.id() == delete.id() {
+            return delete
+                .parent()
+                .is_some_and(|p| p.kind() == "non_null_expression");
+        }
+        at = node.parent();
+    }
+    false
+}
+
+/// Whether `write`, the text of a write, is a `delete`.
+fn is_delete(write: &str) -> bool {
+    write
+        .strip_prefix("delete")
+        .is_some_and(|rest| !rest.starts_with(is_ident_char))
+}
+
 /// A write as a message shows it: on one line, and cut if it is long.
 fn snippet(text: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -579,10 +623,10 @@ fn snippet(text: &str) -> String {
     }
 }
 
-/// Whether `class` declares the property `name` as `readonly`. `None` unless
-/// it is declared exactly once, as a public instance property. `class` may be
-/// an interface.
-fn declared(class: Node, src: &str, name: &str) -> Option<bool> {
+/// Whether `class` declares the property `name` as `readonly`, and whether with
+/// `?`. `None` unless it is declared exactly once, as a public instance
+/// property. `class` may be an interface.
+fn declared(class: Node, src: &str, name: &str) -> Option<(bool, bool)> {
     let body = class.child_by_field_name("body")?;
     let mut c = body.walk();
     let mut found: Vec<Node> = Vec::new();
@@ -611,7 +655,7 @@ fn declared(class: Node, src: &str, name: &str) -> Option<bool> {
         "property_signature" => is_interface(class),
         _ => false,
     };
-    (plain && property_kind).then(|| has_child(property, "readonly"))
+    (plain && property_kind).then(|| (has_child(property, "readonly"), has_child(property, "?")))
 }
 
 /// The parameters of the constructor of `class`, also of its overloads.
@@ -1198,6 +1242,45 @@ mod tests {
             let (peak, found) = cost(&[k(after), b(USER)]);
             assert_eq!(found.len(), 1);
             assert_eq!(peak, after.len().max(USER.len()));
+        }
+    }
+
+    #[test]
+    fn no_tree_is_read_for_a_delete_without_a_new_readonly() {
+        const BEFORE: &str = "export interface K {\n  n?: number;\n}\n";
+        const WIDER: &str = "export interface K {\n  n?: number | string;\n}\n";
+        const READONLY: &str = "export interface K {\n  readonly n?: number;\n}\n";
+        const USER: &str =
+            "import { K } from './k';\n\nexport function f(k: K) {\n  delete k.n;\n}\n";
+        for (after, want) in [(WIDER, 0), (READONLY, 1)] {
+            let (peak, found) = cost(&[
+                FileVersions {
+                    path: "k.ts",
+                    base: BEFORE,
+                    ours: after,
+                    theirs: BEFORE,
+                    merged: after,
+                },
+                FileVersions {
+                    path: "b.ts",
+                    base: "",
+                    ours: "",
+                    theirs: USER,
+                    merged: USER,
+                },
+            ]);
+            assert_eq!(found.len(), want, "{after}");
+            assert_eq!(peak, want * after.len().max(USER.len()), "{after}");
+        }
+    }
+
+    #[test]
+    fn a_delete_is_told_from_a_name_that_starts_like_one() {
+        for write in ["delete k.n", "delete(k.n)", "delete\n  k.n"] {
+            assert!(is_delete(write), "{write}");
+        }
+        for write in ["deleted.n = 1", "delete$.n++", "k.n = 2", "[k.n] = [2]"] {
+            assert!(!is_delete(write), "{write}");
         }
     }
 }

@@ -18,11 +18,13 @@ sys.path[:] = _path
 
 import argparse
 import contextlib
+import hashlib
 import importlib.util
 import io
 import re
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from unittest import mock
 
@@ -235,8 +237,12 @@ class Shadowing(unittest.TestCase):
 class SavedData(unittest.TestCase):
     """What is committed under queue-data/, against the acceptance criteria."""
 
+    SAMPLE, PAIRS = HERE, 27
+
     @classmethod
     def setUpClass(cls):
+        cls.mbq = mbq = load("queue")  # a copy of its own: `use` changes the module
+        mbq.use(cls.SAMPLE)
         cls.d = mbq.load()
         with open(mbq.QUEUE_MD, encoding="utf-8") as f:
             cls.text = f.read()
@@ -245,11 +251,13 @@ class SavedData(unittest.TestCase):
         return [e for doc in self.d["repos"].values() for e in doc[kind]]
 
     def test_queue_md_is_what_the_script_makes_of_the_data(self):
-        self.assertEqual(mbq.main(["report", "--check"]), 0)
+        mbq = self.mbq
+        self.assertEqual(mbq.main(["report", "--check", "--sample", self.SAMPLE]), 0)
 
     def test_every_pair_was_queued(self):
+        mbq = self.mbq
         kept = [k for k, v in self.d["verdicts"].items() if v["cause"] == "two_changes"]
-        self.assertEqual(len(kept), 27)
+        self.assertEqual(len(kept), self.PAIRS)
         self.assertEqual(sorted(e["id"] for e in self.entries("real")), sorted(kept))
         for e in self.entries("real"):
             self.assertTrue(e.get("error") or [r["order"] for r in e["runs"]] == list(mbq.ORDERS), e["id"])
@@ -262,12 +270,14 @@ class SavedData(unittest.TestCase):
                     self.assertEqual(e["heads"], [m["base"], m["head"]])
 
     def test_all_data_was_made_with_these_rules_and_one_yonk(self):
+        mbq = self.mbq
         docs = self.d["repos"].values()
         self.assertEqual({d["config"] for d in docs}, {mbq.collect.config_hash()})
         self.assertEqual(len({d["yonk"] for d in docs}), 1)
         self.assertIn(next(iter(docs))["yonk"][:9], self.text)
 
     def test_every_ejection_has_one_judgement(self):
+        mbq = self.mbq
         want = {(e["id"], mbq.order_name(o), x["pr"]): x for e in self.entries("real") for i, o in enumerate(mbq.ORDERS)
                 for x in mbq.result_of(e, i).get("ejections", [])}
         self.assertEqual(set(self.d["real"]), set(want))
@@ -291,8 +301,14 @@ class SavedData(unittest.TestCase):
             else:
                 self.assertTrue(s["follow_up"])
 
+    def head(self):
+        """The text above the tables, on one line."""
+        mbq = self.mbq
+        return " ".join(self.text.split(mbq.tables.START)[0].split())
+
     def test_the_headline_has_the_numbers_of_the_tables(self):
-        head = " ".join(self.text.split(mbq.tables.START)[0].split())
+        mbq = self.mbq
+        head = self.head()
         pairs = self.entries("real")
         for i in range(len(mbq.ORDERS)):
             n = mbq.collections.Counter(mbq.real_result(self.d, e, i) for e in pairs)
@@ -317,7 +333,132 @@ class SavedData(unittest.TestCase):
                     self.assertLessEqual(set(files), set(run["git"]["conflicts"]))
 
     def test_the_tables_quote_nobody(self):
+        mbq = self.mbq
         self.assertNotIn("@", self.text.split(mbq.tables.START)[1].split(mbq.tables.END)[0])
+
+
+SECOND = os.path.join(HERE, "second")
+
+
+class SecondSavedData(SavedData):
+    """The same for the second sample, whose runs and prose are its own."""
+
+    SAMPLE, PAIRS = SECOND, 25
+
+    def test_the_headline_has_the_numbers_of_the_tables(self):
+        mbq, head = self.mbq, self.head()
+        pairs = self.entries("real")
+        for i, name in enumerate(("As they landed", "The other way round")):
+            n = mbq.collections.Counter(mbq.real_result(self.d, e, i) for e in pairs)
+            self.assertIn(f"| {name} | {n['check'] + n['conflict']} of {len(pairs)} | {n['check']} | {n['conflict']} "
+                          f"| {n['other']} | {n['landed']} | {n['error']} |", head)
+        wrong = sum(j["verdict"] == "wrong" for j in self.d["ordinary"].values())
+        self.assertIn(f"Of {2 * len(self.entries('ordinary'))} ordinary pull requests, "
+                      f"the queue wrongly rejects {wrong}", head)
+
+    def test_a_rejection_called_right_is_one_git_makes_too(self):
+        mbq = self.mbq
+        for _, e, x in mbq.ordinary_ejections(self.d):
+            if self.d["ordinary"][e["id"], x["pr"]]["verdict"] == "right" and x["by"] == "conflict":
+                with self.subTest(e["id"], pr=x["pr"]):
+                    self.assertTrue(set(x["reason"].split(": ", 1)[1].split(", ")) & set(e["runs"][0]["git"]["conflicts"]))
+
+    def test_every_surprise_has_a_bead_or_says_what_to_file(self):
+        for s in self.d["surprises"]:  # there may be none
+            self.assertTrue(s["what"] and s["where"] and (s.get("bead") or s.get("follow_up")))
+
+    def test_every_pair_is_listed_with_its_outcome_in_each_order(self):
+        mbq = self.mbq
+        table = self.text.split("## Every real pair\n")[1].split("\n## ")[0]
+        rows = [re.split(r"(?<!\\) \| ", line) for line in table.splitlines() if "/commit/" in line]
+        self.assertEqual(len(rows), self.PAIRS)
+        for (_, e), row in zip(mbq.rows_real(self.d), rows):
+            v = self.d["verdicts"][e["id"]]
+            self.assertIn(v["first"], row[1])
+            self.assertIn(v["second"], row[2])
+            self.assertEqual(row[4:6], [mbq.WORDS[mbq.real_result(self.d, e, i)] for i in (0, 1)])
+
+    def test_the_whole_yonk_commit_is_named(self):
+        [sha] = {d["yonk"] for d in self.d["repos"].values()}
+        self.assertRegex(sha, "^[0-9a-f]{40}$")
+        self.assertIn(sha, self.text)
+
+    def test_the_pairs_that_checks_were_written_from_are_named(self):
+        head = self.head()
+        for name in ("FormContext", "authentication_test_utils", "is_quantized_kv_cache", "enable_prompt_embeds",
+                     "chat_completions::convert", "rulestore.GroupDelta", "Store.GetFolders"):
+            self.assertIn(f"`{name}`", head)
+
+
+class Sample(unittest.TestCase):
+    """`--sample` picks the directory; without it everything is the first sample."""
+
+    def setUp(self):
+        self.mbq = load("queue")
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.dir = t.name
+
+    def report(self, *args):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = self.mbq.main(["report", "--check", *args])
+        return code, err.getvalue()
+
+    def assert_reads(self, root, pairs):
+        mbq = self.mbq
+        with open(os.path.join(root, "repos.toml"), "rb") as f:
+            raw = f.read()
+        self.assertEqual(mbq.collect.config_hash(), hashlib.sha256(raw).hexdigest())
+        d = mbq.load()
+        self.assertEqual(list(d["repos"]), [r["name"] for r in tomllib.loads(raw.decode())["repo"]])
+        self.assertEqual(len(mbq.rows_real(d)), pairs)
+        self.assertEqual(mbq.QUEUE_MD, os.path.join(root, "QUEUE.md"))
+
+    def test_no_option_reads_the_first_sample_also_after_another(self):
+        self.assertEqual(self.report(), (0, ""))
+        self.assert_reads(HERE, 27)
+        self.assertEqual(self.report("--sample", SECOND), (0, ""))
+        self.assert_reads(SECOND, 25)
+        self.assertEqual(self.report(), (0, ""))
+        self.assert_reads(HERE, 27)
+
+    def test_a_relative_directory_is_made_absolute(self):
+        self.assertEqual(self.report("--sample", os.path.relpath(SECOND)), (0, ""))
+        self.assert_reads(SECOND, 25)
+
+    def test_a_stale_report_is_named(self):
+        for name in ("data", "repos.toml", "queue-data"):
+            os.symlink(os.path.join(SECOND, name), os.path.join(self.dir, name))
+        path = os.path.join(self.dir, "QUEUE.md")
+        with open(os.path.join(SECOND, "QUEUE.md"), encoding="utf-8") as f:
+            text = f.read()
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text.replace("## Every real pair", "## Every pair"))
+        code, err = self.report("--sample", self.dir)
+        self.assertEqual(code, 1)
+        self.assertIn(path, err)
+        self.assertIn(f"report --sample {self.dir}", err)
+
+    def test_a_directory_without_a_sample_is_refused(self):
+        with self.assertRaisesRegex(SystemExit, "repos.toml is missing"):
+            self.report("--sample", self.dir)
+
+    def test_a_run_writes_under_the_chosen_sample_only(self):
+        mbq, repo = self.mbq, "n8n-io/n8n"
+        for name in ("data", "repos.toml"):
+            os.symlink(os.path.join(SECOND, name), os.path.join(self.dir, name))
+        with mock.patch.object(mbq.collect, "ensure_clone", return_value="clone"), \
+                mock.patch.object(mbq, "queued", return_value={"error": "x", "runs": []}), \
+                mock.patch.object(mbq.collect, "write_json", wraps=mbq.collect.write_json) as write, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(mbq.main(["run", "--sample", self.dir, "--work", self.dir, "--only", repo,
+                                       "--yonk", "y", "--yonk-commit", "c"]), 0)
+        path = os.path.join(self.dir, "queue-data", mbq.slug(repo) + ".json")
+        self.assertEqual({c.args[0] for c in write.call_args_list}, {path})
+        doc = mbq.collect.read_json(path)
+        self.assertEqual((len(doc["real"]), len(doc["ordinary"])), (1, 10))
+        self.assertEqual(doc["config"], mbq.collect.config_hash())
 
 
 class Results(unittest.TestCase):
