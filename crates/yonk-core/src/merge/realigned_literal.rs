@@ -6,10 +6,11 @@
 //! padding, but only for the literal a top-level declaration assigns. This
 //! module finds two more kinds of literal and hands them to it:
 //!
-//! - **Go**: the literals in a function or method, or in a closure of a
-//!   top-level `var`. Versions are paired by the line that opens the literal,
-//!   which must be there once in each. The merged literal then replaces all
-//!   three versions of it, and the rest of the unit merges line by line.
+//! - **Go**: the literals in a function or method. Versions are paired by the
+//!   line that opens the literal, which must be there once in each. The merged
+//!   literal then replaces all three versions of it, and the rest of the unit
+//!   merges line by line. A top-level `var` is left to `object_keys`, also
+//!   with a closure in it: what that refuses there stays a conflict.
 //! - **TypeScript and JavaScript**: a top-level object whose unit starts with
 //!   the closing bracket of the code above it, which doesn't parse alone.
 //!
@@ -56,7 +57,7 @@ pub(super) fn merge(
     files: [&str; 3],
 ) -> Option<String> {
     let go = match (lang.name(), kind) {
-        ("go", EntityKind::Function | EntityKind::Method | EntityKind::Constant) => true,
+        ("go", EntityKind::Function | EntityKind::Method) => true,
         ("typescript" | "tsx" | "javascript", EntityKind::Constant) => false,
         _ => return None,
     };
@@ -66,7 +67,7 @@ pub(super) fn merge(
     }
     let texts = [base, ours, theirs];
     let merged = if go {
-        go_unit(texts, kind, opts, files)?
+        go_unit(texts, opts, files)?
     } else if prefix.contains(['}', ')', ']']) {
         clean_keys(lang, texts, opts)?
     } else {
@@ -95,15 +96,10 @@ fn clean_keys(lang: Language, texts: [&str; 3], opts: &line::MergeOptions) -> Op
 }
 
 /// Merges the literals of a Go unit by key and the code around them by line.
-fn go_unit(
-    texts: [&str; 3],
-    kind: EntityKind,
-    opts: &line::MergeOptions,
-    files: [&str; 3],
-) -> Option<String> {
+fn go_unit(texts: [&str; 3], opts: &line::MergeOptions, files: [&str; 3]) -> Option<String> {
     let [b, o, t] = texts;
     let parsed = [parse(b)?, parse(o)?, parse(t)?];
-    let [lb, lo, lt] = [0, 1, 2].map(|i| literals(&parsed[i], texts[i], kind));
+    let [lb, lo, lt] = [0, 1, 2].map(|i| literals(&parsed[i], texts[i]));
     let mut edits: [Vec<(Range<usize>, String)>; 3] = Default::default();
     for (opener, at) in lb {
         // `None` for an opener that a version has twice.
@@ -156,19 +152,13 @@ fn replace(src: &str, mut edits: Vec<(Range<usize>, String)>) -> Option<String> 
 
 /// The composite literals of a unit that are in no other, by the text from
 /// the start of their line through their opening brace: where each is, or
-/// `None` if several open alike. In a top-level `var` only those in a closure:
-/// `object_keys` and `go_map_keys` own the others.
-fn literals<'a>(
-    parsed: &Parsed,
-    src: &'a str,
-    kind: EntityKind,
-) -> HashMap<&'a str, Option<Range<usize>>> {
+/// `None` if several open alike.
+fn literals<'a>(parsed: &Parsed, src: &'a str) -> HashMap<&'a str, Option<Range<usize>>> {
     let mut out = HashMap::new();
-    let mut todo = vec![(parsed.tree.root_node(), kind != EntityKind::Constant)];
-    while let Some((node, wanted)) = todo.pop() {
+    let mut todo = vec![parsed.tree.root_node()];
+    while let Some(node) = todo.pop() {
         if node.kind() != "composite_literal" {
-            let wanted = wanted || node.kind() == "func_literal";
-            todo.extend(named_children(node).into_iter().map(|n| (n, wanted)));
+            todo.extend(named_children(node));
             continue;
         }
         let range = node.byte_range();
@@ -176,7 +166,7 @@ fn literals<'a>(
             let line = src.get(..range.start)?.rfind('\n').map_or(0, |i| i + 1);
             src.get(line..body.start_byte() + 1)
         });
-        if let (Some(opener), true) = (opener, wanted) {
+        if let Some(opener) = opener {
             out.entry(opener)
                 .and_modify(|at| *at = None)
                 .or_insert(Some(range));

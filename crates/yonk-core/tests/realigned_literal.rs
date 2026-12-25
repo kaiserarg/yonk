@@ -565,11 +565,13 @@ fn fields_of_a_struct_declared_in_the_file_merge() {
         ("Task", "id"),
         ("TargetCluster", "1"),
     ];
-    for shell in NAMED {
-        let [b, o, t] = named(above, shell);
-        let want = go(&format!("package a\n\n{above}\n{shell}"), both);
-        assert_clean("a.go", shell, [&b, &o, &t], &want);
-    }
+    let [function, closure] = NAMED;
+    let [b, o, t] = named(above, function);
+    let want = go(&format!("package a\n\n{above}\n{function}"), both);
+    assert_clean("a.go", function, [&b, &o, &t], &want);
+    // `object_keys` takes only a map from a closure (`keyed_entries_in_closure`).
+    let [b, o, t] = named(above, closure);
+    assert_conflict("a.go", closure, [&b, &o, &t]);
 }
 
 /// Code that ends in a bracket right above the registry.
