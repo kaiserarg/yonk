@@ -44,8 +44,8 @@ build, main `c0f86749` (bead yonk-dpa4); see
 below. It replaces the run `20261214T010530Z` (main `1c7147ce`, with its
 flask and nest entries rerun alone on later builds), which is kept as
 `bench/runs/20261214T010530Z.json`; the nest splice is frozen as
-`bench/runs/20261214T010530Z-nest-rerun.json`, the run the second launch
-post is checked against.
+`bench/runs/20261214T010530Z-nest-rerun.json`. The second launch post is
+checked against `bench/runs/20261221T201354Z.json`.
 `20261213T224155Z` reran them on main `6b2ad9f0`; see
 [its section](#2026-12-13-rerun-on-main-6b2ad9f0).
 `20261213T182944Z` was the first over all 20; see
