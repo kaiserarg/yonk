@@ -230,7 +230,7 @@ fn a_clash_on_one_side_or_from_before_is_silent() {
 #[test]
 fn clashes_that_are_still_missed() {
     assert_silent("deeper header", &tool("lint = 1\n", "[tool.lint.sub]\nd = 1\n"));
-    assert_silent("array of tables", &tool("lint = 1\n", "[[tool.lint]]\nd = 1\n"));
+    assert_silent("deeper array of tables", &tool("lint = 1\n", "[[tool.lint.sub]]\nd = 1\n"));
 }
 
 #[test]
