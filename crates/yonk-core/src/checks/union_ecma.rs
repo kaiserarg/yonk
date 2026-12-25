@@ -30,9 +30,9 @@
 //! and the method a public one with one declaration and no type parameters.
 //!
 //! Each name must be bound once in its file, at the top level or by a named
-//! import, through a relative path, of what exactly one other file of the merge
-//! exports where it declares it. Anything else is unknown, and unknown gives no
-//! finding: the merge driver rejects a clean merge that has one.
+//! import, through a relative path, of what exactly one other file exports where
+//! it declares it. Anything else is unknown, and unknown gives no finding: the
+//! merge driver rejects a clean merge that has one.
 //!
 //! Not looked at: class fields, `new`, functions held in a variable, `as` (also
 //! in `"slow" as const satisfies Mode`), assignments, `switch` cases, the value
@@ -42,50 +42,192 @@
 //! abstract, generic and derived classes, and static, private, protected,
 //! optional and overloaded methods.
 //!
-//! A declaration in a file that is not among those given is unknown too. `yonk
-//! check` gives only the files a side changed, so it misses a call of a
-//! function or method whose own file neither side touched.
+//! The function or class of a call may be in a file that neither side changed.
+//! With a repository to ask, that file is read once a union has lost a string
+//! and the other side has added a call with it whose target no file of the merge
+//! can be (bead yonk-1lp83.239). All such files are read at once. A second read
+//! asks whether another file could be meant by an import a finding rests on
+//! (`a.ts` for `./a` and `a/index.ts`). A path that could name two files stays
+//! unknown, as do a barrel, a package, a path alias, a file that can't be read or
+//! parsed, and an interface that only a further unchanged file declares.
 //!
 //! No syntax tree is read before the entities show that one side took a string
 //! out of a type alias and the other side changed a file that has the string.
 
 use super::keys_ecma::resolves_to;
+use super::moved_import_ecma::not_shadowed;
 use super::{
-    enum_member_name, node_field, plain_string, walk, FileAnalysis, Finding, FindingKind,
-    MergeSide, BASE, MERGED, OURS, THEIRS,
+    enum_member_name, node_field, parse_with_tree, plain_string, walk, FileAnalysis, Finding,
+    FindingKind, MergeSide, RepoFiles, BASE, MAX_FILE_BYTES, MERGED, OURS, THEIRS,
 };
 use crate::{EntityKind, Language};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::Path;
 use std::rc::Rc;
 use tree_sitter::{Node, Tree};
 
 /// The most characters of a use that a message quotes.
 const MAX_SHOWN: usize = 60;
 
-/// Run this check over the analyzed files (see [`super::run`]).
-pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Finding>) {
-    let files: Vec<&FileAnalysis> = files
-        .iter()
-        .filter(|f| matches!(f.lang, Language::TypeScript | Language::Tsx))
-        .collect();
-    let world = World {
-        files: &files,
+/// Run this check over the analyzed files (see [`super::run`]). `changed` has
+/// the path of every file of the merge, also of those not in `files`. Reads
+/// `repo` at most twice, and only for a new use of a string a union lost.
+pub(super) fn run(
+    files: &[FileAnalysis],
+    _opaque: &[&str],
+    repo: Option<&dyn RepoFiles>,
+    changed: &HashSet<&str>,
+    out: &mut Vec<Finding>,
+) {
+    let scripts: Vec<&FileAnalysis> = files.iter().filter(|f| is_typescript(f.lang)).collect();
+    let mut world = World {
+        files: scripts.iter().copied().map(File::Merge).collect(),
         modules: RefCell::default(),
+        followed: RefCell::default(),
+        changed: repo.map(|_| changed),
     };
-    for (home, f) in files.iter().enumerate() {
+    let mut candidates = Vec::new();
+    for (home, f) in scripts.iter().enumerate() {
         for side in [MergeSide::Ours, MergeSide::Theirs] {
             for (name, pieces) in changed_aliases(f, side.version()) {
-                let users = users(&files, &pieces, side);
+                let users = users(&scripts, &pieces, side);
                 if !users.is_empty() {
-                    let candidate = Candidate {
+                    candidates.push(Candidate {
                         home,
                         name,
                         side,
                         users,
-                    };
-                    world.report(&candidate, out);
+                    });
                 }
+            }
+        }
+    }
+    let mut pending = Vec::new();
+    for candidate in &candidates {
+        world.report(candidate, &mut pending, out);
+    }
+    let Some(repo) = repo.filter(|_| !pending.is_empty()) else {
+        return;
+    };
+    let wanted: BTreeSet<&String> = pending.iter().flat_map(|p| &p.targets).collect();
+    let wanted: Vec<String> = wanted.into_iter().cloned().collect();
+    let read = repo.read(&wanted);
+    if read.len() != wanted.len() {
+        return;
+    }
+    let texts: BTreeMap<String, Option<String>> = wanted.into_iter().zip(read).collect();
+    pending.retain(|p| only_target(p, &texts).is_some());
+    let known: BTreeMap<&str, &str> = pending
+        .iter()
+        .filter_map(|p| only_target(p, &texts))
+        .collect();
+    let known = known.into_iter().filter_map(|(p, s)| File::from_repo(p, s));
+    world.files.extend(known);
+    let found = pending
+        .iter()
+        .filter_map(|p| world.report_pending(p, &texts))
+        .collect();
+    out.extend(not_shadowed(files, Some(repo), found));
+}
+
+fn is_typescript(lang: Language) -> bool {
+    matches!(lang, Language::TypeScript | Language::Tsx)
+}
+
+/// The one file of `texts` that the import of `pending` can name, with its text.
+/// `None` if there is none or a second one.
+fn only_target<'t>(
+    pending: &Pending,
+    texts: &'t BTreeMap<String, Option<String>>,
+) -> Option<(&'t str, &'t str)> {
+    let mut standing = pending.targets.iter().filter_map(|path| {
+        let (path, text) = texts.get_key_value(path)?;
+        Some((path.as_str(), text.as_deref()?))
+    });
+    standing.next().filter(|_| standing.next().is_none())
+}
+
+/// The extensions a file may have that an import names without one.
+const EXTENSIONS: [&str; 9] = ["ts", "tsx", "d.ts", "mts", "cts", "js", "jsx", "mjs", "cjs"];
+
+/// Every path that the relative import `source` in the file at `importer` may
+/// name: a file, or the `index` of a directory. `None` for a package, a path
+/// alias and a path out of the repository.
+fn targets(importer: &str, source: &str) -> Option<Vec<String>> {
+    if !(matches!(source, "." | "..") || source.starts_with("./") || source.starts_with("../")) {
+        return None;
+    }
+    let mut parts: Vec<&str> = importer.split('/').collect();
+    parts.pop();
+    for part in source.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            _ => parts.push(part),
+        }
+    }
+    let path = parts.join("/");
+    parts.push("index");
+    let mut stems = vec![parts.join("/")];
+    if !matches!(source.rsplit('/').next(), Some("" | "." | "..")) {
+        // `./k.js` names `k.ts`.
+        let stem = path
+            .rsplit_once('.')
+            .filter(|(_, extension)| EXTENSIONS.contains(extension))
+            .map_or(path.as_str(), |(stem, _)| stem);
+        stems.push(stem.to_string());
+    }
+    let with_extensions = |stem: &String| EXTENSIONS.map(|e| format!("{stem}.{e}"));
+    Some(stems.iter().flat_map(with_extensions).collect())
+}
+
+/// A file this check looks at.
+enum File<'f, 'a> {
+    Merge(&'f FileAnalysis<'a>),
+    /// One the merge did not change, so the same in all four versions.
+    Repo {
+        path: &'f str,
+        lang: Language,
+        src: &'f str,
+    },
+}
+
+impl<'f> File<'f, '_> {
+    /// The unchanged file at `path`; `None` if it is too large or not
+    /// TypeScript.
+    fn from_repo(path: &'f str, src: &'f str) -> Option<Self> {
+        let lang = Language::from_path(Path::new(path)).filter(|l| is_typescript(*l))?;
+        (src.len() <= MAX_FILE_BYTES).then_some(File::Repo { path, lang, src })
+    }
+
+    fn path(&self) -> Option<&'f str> {
+        match self {
+            File::Merge(f) => f.path,
+            File::Repo { path, .. } => Some(path),
+        }
+    }
+
+    fn src(&self, v: usize) -> &'f str {
+        match self {
+            File::Merge(f) => f.src[v],
+            File::Repo { src, .. } => src,
+        }
+    }
+
+    /// What version `v` says. `None` with a syntax error.
+    fn module(&self, v: usize) -> Option<Module<'f>> {
+        let src = self.src(v);
+        match self {
+            // Also a version without the file.
+            _ if src.is_empty() => Some(Module::default()),
+            File::Merge(f) if f.tree_ok(v) => Some(Module::new(&*f.tree(v)?, src)),
+            File::Merge(_) => None,
+            File::Repo { lang, .. } => {
+                let tree = parse_with_tree(*lang, src).ok()?.tree;
+                (!tree.root_node().has_error()).then(|| Module::new(&tree, src))
             }
         }
     }
@@ -99,6 +241,17 @@ struct Candidate<'f> {
     side: MergeSide,
     /// The files the other side changed that may use such a string.
     users: Vec<usize>,
+}
+
+/// A new use of a string that a union lost, in a call whose target no file of
+/// the merge can be.
+struct Pending<'c, 'f> {
+    candidate: &'c Candidate<'f>,
+    /// The index of the file with the call, and that of the use in its sites.
+    file: usize,
+    site: usize,
+    /// The paths that the import of the target may name.
+    targets: Vec<String>,
 }
 
 /// The type aliases of `f` that version `x` changed, each with the quoted
@@ -551,6 +704,13 @@ impl<'s> Module<'s> {
         self.decls.get(name)
     }
 
+    /// The module and the name there of the named import `name`, if nothing else
+    /// binds the name.
+    fn import(&self, name: &str) -> Option<(&'s str, &'s str)> {
+        (self.bound.get(name) == Some(&1)).then_some(())?;
+        self.imports.get(name).copied()
+    }
+
     /// The strings of the union `name`.
     fn union(&self, name: &str) -> Option<&[&'s str]> {
         match &self.decl(name)?.shape {
@@ -863,11 +1023,19 @@ fn silenced(site: Node, src: &str) -> bool {
         })
 }
 
-/// The files of the merge, and what was read of them so far.
-struct World<'f, 's> {
-    files: &'f [&'f FileAnalysis<'s>],
-    modules: RefCell<Modules<'s>>,
+/// The files of the merge, then those read from the repository, and what was
+/// read of them so far.
+struct World<'f, 'a> {
+    files: Vec<File<'f, 'a>>,
+    modules: RefCell<Modules<'f>>,
+    /// The imports that the last [`World::type_of`] followed.
+    followed: RefCell<Vec<Followed<'f>>>,
+    /// The path of every file of the merge, if there is a repository to ask.
+    changed: Option<&'f HashSet<&'f str>>,
 }
+
+/// An import: the index of its file, its path, and the index of the file it names.
+type Followed<'s> = (usize, &'s str, usize);
 
 /// What was read, by file and version. `None`: unknown.
 type Modules<'s> = HashMap<(usize, usize), Option<Rc<Module<'s>>>>;
@@ -875,25 +1043,17 @@ type Modules<'s> = HashMap<(usize, usize), Option<Rc<Module<'s>>>>;
 /// A top-level declaration: its file, what was read of that, and its name.
 type Found<'s> = (usize, Rc<Module<'s>>, &'s str);
 
-impl<'s> World<'_, 's> {
+impl<'s> World<'s, '_> {
+    fn path(&self, file: usize) -> Option<&'s str> {
+        self.files.get(file)?.path()
+    }
+
     /// Version `v` of `file`, read once.
     fn module(&self, file: usize, v: usize) -> Option<Rc<Module<'s>>> {
         if let Some(known) = self.modules.borrow().get(&(file, v)) {
             return known.clone();
         }
-        let read = || {
-            let f = self.files.get(file)?;
-            let src: &'s str = f.src[v];
-            // Also a version without the file.
-            if src.is_empty() {
-                return Some(Rc::default());
-            }
-            if !f.tree_ok(v) {
-                return None;
-            }
-            Some(Rc::new(Module::new(&*f.tree(v)?, src)))
-        };
-        let module = read();
+        let module = self.files.get(file).and_then(|f| f.module(v)).map(Rc::new);
         self.modules.borrow_mut().insert((file, v), module.clone());
         module
     }
@@ -904,26 +1064,40 @@ impl<'s> World<'_, 's> {
         if module.decl(name).is_some() {
             return Some((file, module, name));
         }
-        if module.bound.get(name) != Some(&1) {
-            return None;
-        }
-        let (source, exported) = *module.imports.get(name)?;
-        let importer = self.files.get(file)?.path;
+        let (source, exported) = module.import(name)?;
+        let importer = self.path(file);
         let mut homes = self.files.iter().enumerate().filter(|(_, f)| {
-            !f.src[MERGED].is_empty() && resolves_to(importer, source, f.path) == Some(true)
+            !f.src(MERGED).is_empty() && resolves_to(importer, source, f.path()) == Some(true)
         });
         let (home, _) = homes.next()?;
         if homes.next().is_some() {
             return None;
         }
+        self.followed.borrow_mut().push((file, source, home));
         let module = self.module(home, MERGED)?;
         module.decl(exported).filter(|d| d.exported)?;
         Some((home, module, exported))
     }
 
+    /// The paths that may have the function or class `site` of the merged `file`
+    /// calls, if it is imported and none of them is a file of the merge.
+    fn unread(&self, file: usize, module: &Module<'s>, site: &Site<'s>) -> Option<Vec<String>> {
+        let changed = self.changed?;
+        let (Place::Argument { function: name, .. } | Place::Method { class: name, .. }) =
+            site.place
+        else {
+            return None;
+        };
+        let (source, _) = module.import(name)?;
+        let targets = targets(self.path(file)?, source)?;
+        let unchanged = !targets.iter().any(|t| changed.contains(t.as_str()));
+        unchanged.then_some(targets)
+    }
+
     /// The file and name of the declaration of the type that `site` of the
     /// merged `file` must have.
     fn type_of(&self, file: usize, site: &Site<'s>) -> Option<(usize, &'s str)> {
+        self.followed.borrow_mut().clear();
         let (mut file, mut ty) = match site.place {
             Place::Type(ty) | Place::Satisfies(ty) | Place::Returned(ty) | Place::Compared(ty) => {
                 (file, ty)
@@ -959,7 +1133,14 @@ impl<'s> World<'_, 's> {
         Some((home, name))
     }
 
-    fn report(&self, c: &Candidate, out: &mut Vec<Finding>) {
+    /// Report the uses of the strings `c` lost. Those that need a file outside
+    /// the merge go to `pending`.
+    fn report<'c>(
+        &self,
+        c: &'c Candidate<'s>,
+        pending: &mut Vec<Pending<'c, 's>>,
+        out: &mut Vec<Finding>,
+    ) {
         // Every version must be readable.
         let union = |v: usize| Some(self.module(c.home, v)?.union(c.name)?.to_vec());
         let [Some(base), Some(ours), Some(theirs), Some(merged)] =
@@ -977,23 +1158,34 @@ impl<'s> World<'_, 's> {
             return;
         }
         for &file in &c.users {
-            self.report_file(c, &removed, file, out);
+            self.report_file(c, &removed, file, pending, out);
         }
     }
 
     /// Report the uses of `removed` that the other side added to `file`.
-    fn report_file(&self, c: &Candidate, removed: &[&str], file: usize, out: &mut Vec<Finding>) {
+    fn report_file<'c>(
+        &self,
+        c: &'c Candidate<'s>,
+        removed: &[&str],
+        file: usize,
+        pending: &mut Vec<Pending<'c, 's>>,
+        out: &mut Vec<Finding>,
+    ) {
         let Some(merged) = self.module(file, MERGED) else {
             return;
         };
         let (x, y) = (c.side.version(), c.side.other().version());
-        for site in &merged.sites {
-            if site.silenced
-                || !removed.contains(&site.value)
-                || self.type_of(file, site) != Some((c.home, c.name))
-            {
+        for (index, site) in merged.sites.iter().enumerate() {
+            if site.silenced || !removed.contains(&site.value) {
                 continue;
             }
+            let targets = if self.type_of(file, site) == Some((c.home, c.name)) {
+                None
+            } else if let Some(targets) = self.unread(file, &merged, site) {
+                Some(targets)
+            } else {
+                continue;
+            };
             let [Some(base), Some(remover), Some(user)] =
                 [BASE, x, y].map(|v| self.module(file, v))
             else {
@@ -1003,24 +1195,66 @@ impl<'s> World<'_, 's> {
             if remover.count(site) > 0 || user.count(site) <= base.count(site) {
                 continue;
             }
-            out.push(Finding {
-                path: self
-                    .files
-                    .get(file)
-                    .and_then(|f| f.path)
-                    .map(str::to_string),
-                kind: FindingKind::MissingField,
-                symbol: c.name.to_string(),
-                side: Some(c.side),
-                message: format!(
-                    "{} removed `\"{}\"` from `{}`, but {} added `{}`",
-                    c.side.name(),
-                    site.value,
-                    c.name,
-                    c.side.other().name(),
-                    site.shown
-                ),
-            });
+            match targets {
+                None => out.push(self.finding(c, file, site)),
+                Some(targets) => pending.push(Pending {
+                    candidate: c,
+                    file,
+                    site: index,
+                    targets,
+                }),
+            }
+        }
+    }
+
+    /// The finding for `p` now that the files it needs are known, with the paths
+    /// of which none may exist: an import it rests on could name them instead.
+    /// `texts` is what was read of the repository.
+    fn report_pending(
+        &self,
+        p: &Pending<'_, 's>,
+        texts: &BTreeMap<String, Option<String>>,
+    ) -> Option<(Finding, BTreeSet<String>)> {
+        let c = p.candidate;
+        let merged = self.module(p.file, MERGED)?;
+        let site = merged.sites.get(p.site)?;
+        if self.type_of(p.file, site) != Some((c.home, c.name)) {
+            return None;
+        }
+        let mut others = BTreeSet::new();
+        for &(importer, source, home) in self.followed.borrow().iter() {
+            let home = self.path(home)?;
+            for path in targets(self.path(importer)?, source)? {
+                if path == home {
+                    continue;
+                }
+                match texts.get(&path) {
+                    _ if self.changed?.contains(path.as_str()) => return None,
+                    Some(Some(_)) => return None,
+                    Some(None) => {} // No such file.
+                    None => {
+                        others.insert(path);
+                    }
+                }
+            }
+        }
+        Some((self.finding(c, p.file, site), others))
+    }
+
+    fn finding(&self, c: &Candidate, file: usize, site: &Site) -> Finding {
+        Finding {
+            path: self.path(file).map(str::to_string),
+            kind: FindingKind::MissingField,
+            symbol: c.name.to_string(),
+            side: Some(c.side),
+            message: format!(
+                "{} removed `\"{}\"` from `{}`, but {} added `{}`",
+                c.side.name(),
+                site.value,
+                c.name,
+                c.side.other().name(),
+                site.shown
+            ),
         }
     }
 }
@@ -1047,7 +1281,7 @@ mod tests {
             })
             .collect();
         let mut out = Vec::new();
-        let bytes = reparsed::peak_of(|| run(&files, &[], &mut out));
+        let bytes = reparsed::peak_of(|| run(&files, &[], None, &HashSet::new(), &mut out));
         (out.len(), bytes)
     }
 
