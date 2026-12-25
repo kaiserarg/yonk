@@ -1,5 +1,6 @@
-//! A Rust function or struct field one side makes private, and a use of it the
-//! other side adds from outside its module (bead yonk-kx4u9).
+//! A Rust function, method or struct field one side makes private, and a use of
+//! it the other side adds from outside its module (beads yonk-kx4u9 and
+//! yonk-1lp83.81).
 use std::path::Path;
 use yonk_core::checks::{check, check_merge, FileVersions, Finding, FindingKind, MergeSide};
 use yonk_core::line::{merge_lines, Labels};
@@ -79,7 +80,7 @@ fn rust() -> Language {
 }
 
 fn assert_parses(name: &str, files: &[File]) {
-    for f in files {
+    for f in files.iter().filter(|f| f.path.ends_with(".rs")) {
         for src in [&f.base, &f.narrowed, &f.using, &f.merged] {
             let parsed = parse_entities(rust(), src);
             assert!(parsed.is_ok(), "{name}: {}: {parsed:?}\n{src}", f.path);
@@ -98,7 +99,9 @@ fn no_finding(cases: Vec<(&str, Vec<File>)>) {
 
 const LOAD: &str = "pub fn load() -> i32 {\n    1\n}\n\npub fn k() -> i32 {\n    load()\n}\n";
 const P: &str = "pub struct P {\n    pub x: i32,\n}\n";
+const K: &str = "pub struct K;\nimpl K {\n    pub fn load(&self) -> i32 {\n        1\n    }\n}\n";
 const USE_LOAD: &str = "use crate::a::load;\n\npub fn b() -> i32 {\n    load() + 1\n}\n";
+const USE_K: &str = "use crate::a::K;\npub fn u(k: &K) -> i32 {\n    k.load()\n}\n";
 const USE_X: &str = "use crate::a::P;\n\npub fn b(p: &P) -> i32 {\n    p.x\n}\n";
 
 /// `src/a.rs`, where `from` in `base` becomes `to`.
@@ -117,6 +120,11 @@ fn private_field() -> File {
     a(P, "pub x", "x")
 }
 
+/// `src/a.rs` with `K::load` made private.
+fn private_method() -> File {
+    a(K, "pub fn", "fn")
+}
+
 /// `load` made private, and `text` in a new `src/b.rs`.
 fn fn_used(text: &str) -> Vec<File> {
     vec![private_fn(), new("src/b.rs", text)]
@@ -125,6 +133,16 @@ fn fn_used(text: &str) -> Vec<File> {
 /// `P.x` made private, and `text` in a new `src/b.rs`.
 fn field_used(text: &str) -> Vec<File> {
     vec![private_field(), new("src/b.rs", text)]
+}
+
+/// `K::load` made private, and `text` in a new `src/b.rs`.
+fn method_used(text: &str) -> Vec<File> {
+    vec![private_method(), new("src/b.rs", text)]
+}
+
+/// `K::load` made private in `base`, and a plain call of it in `src/b.rs`.
+fn method_of(base: &str) -> Vec<File> {
+    vec![a(base, "pub fn load", "fn load"), new("src/b.rs", USE_K)]
 }
 
 fn finding(path: Option<&str>, side: MergeSide, symbol: &str, what: &str, used: &str) -> Finding {
@@ -154,6 +172,16 @@ fn assert_field(name: &str, files: &[File], path: &str) {
     for side in SIDES {
         let what = "field `x` of `P` private to `a`";
         let want = finding(Some(path), side, "x", what, "crate::a::P.x");
+        assert_eq!(findings(files, side), [want], "{name} ({side:?})");
+    }
+}
+
+/// Exactly one finding, for `K::load`, in both side orders.
+fn assert_method(name: &str, files: &[File], path: &str) {
+    assert_parses(name, files);
+    for side in SIDES {
+        let what = "method `load` of `K` private to `a`";
+        let want = finding(Some(path), side, "load", what, "crate::a::K::load");
         assert_eq!(findings(files, side), [want], "{name} ({side:?})");
     }
 }
@@ -251,9 +279,9 @@ fn each_using_file_is_reported() {
 
 #[test]
 fn an_inline_module_is_reported_without_a_path() {
-    let base = "mod a {\n    pub fn load() {}\n    pub struct P { pub x: i32 }\n}\n\nfn m() {}\n";
+    let base = "mod a {\n    pub fn load() {}\n    pub struct P { pub x: i32 }\n    pub struct K;\n    impl K { pub fn go(&self) {} }\n}\n\nfn m() {}\n";
     for (from, to, added, symbol, what, used) in [
-        ("pub fn", "fn", "fn h() { a::load(); }", "load", "`load` private to `a`", "a::load"),
+        ("pub fn load", "fn load", "fn h() { a::load(); }", "load", "`load` private to `a`", "a::load"),
         (
             "pub x",
             "x",
@@ -261,6 +289,14 @@ fn an_inline_module_is_reported_without_a_path() {
             "x",
             "field `x` of `P` private to `a`",
             "a::P.x",
+        ),
+        (
+            "pub fn go",
+            "fn go",
+            "use a::K;\nfn h(k: &K) { k.go(); }",
+            "go",
+            "method `go` of `K` private to `a`",
+            "a::K::go",
         ),
     ] {
         let narrowed = base.replace(from, to);
@@ -506,7 +542,7 @@ fn a_break_the_merge_did_not_make_is_left_out() {
 fn damaged_files_never_panic() {
     let texts: [fn(&mut File) -> &mut String; 4] =
         [|f| &mut f.base, |f| &mut f.narrowed, |f| &mut f.using, |f| &mut f.merged];
-    for files in [fn_used(USE_LOAD), field_used(USE_X)] {
+    for files in [fn_used(USE_LOAD), field_used(USE_X), method_used(USE_K)] {
         for i in 0..files.len() {
             for text in texts {
                 let len = text(&mut files[i].clone()).len();
@@ -518,6 +554,256 @@ fn damaged_files_never_panic() {
                     }
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn a_method_made_private_is_reported_once() {
+    let toml = "[package]\nname = \"m\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    let u = "pub const U: i32 = 0;\n";
+    let files = [
+        same("Cargo.toml", toml),
+        same("src/lib.rs", "pub mod a;\npub mod u;\n"),
+        file("src/u.rs", u, u, USE_K),
+        private_method(),
+    ];
+    assert_method("bead", &files, "src/u.rs");
+    assert_eq!(
+        findings(&files, MergeSide::Theirs)[0].message,
+        "theirs made method `load` of `K` private to `a`, but ours added a use of \
+         `crate::a::K::load`"
+    );
+}
+
+#[test]
+fn every_plain_call_of_the_method_is_reported() {
+    for text in [
+        "use crate::a::K;\nfn h(k: &mut K) { k.load(); }\n",
+        "use crate::a::K;\nfn h(k: K) { k.load(); }\n",
+        "use crate::a::K;\nfn h() { let k: K = make(); k.load(); }\n",
+        "use crate::a::K;\nfn h(k: &K) { k.load(1, 2); }\n",
+        "use crate::a::K;\nfn h(k: &K) { k.load::<u8>(); }\n",
+        "use crate::a::K as Q;\nfn h(k: &Q) { k.load(); }\n",
+        "use crate::a;\nfn h(k: &a::K) { k.load(); }\n",
+        "fn h(k: &crate::a::K) { k.load(); }\n",
+        "use crate::a::K;\nstruct S;\nimpl S { fn go(&self, k: &K) { k.load(); } }\n",
+    ] {
+        assert_method(text, &method_used(text), "src/b.rs");
+    }
+    let limited = K.replace("pub fn", "pub(crate) fn");
+    let files = [a(&limited, "pub(crate) fn", "fn"), new("src/b.rs", USE_K)];
+    assert_method("from pub(crate)", &files, "src/b.rs");
+    let display = "impl std::fmt::Display for K {\n    fn fmt(&self, f: &mut F) -> R { f.go() }\n}\n";
+    for (name, base) in [
+        ("derive", format!("#[derive(Debug, std::clone::Clone,)]\n{K}")),
+        ("&mut self", K.replace("&self", "&mut self")),
+        ("self", K.replace("&self", "self")),
+        ("harmless attributes", K.replace("    pub", "    /// Loads.\n    #[inline(always)]\n    #[must_use]\n    pub")),
+        ("known trait", format!("{K}{display}")),
+        ("other type's trait", format!("{K}pub struct Z;\nimpl Has for Z {{}}\n")),
+        ("free function too", format!("{K}fn load() {{}}\n")),
+    ] {
+        assert_method(name, &method_of(&base), "src/b.rs");
+    }
+}
+
+#[test]
+fn a_call_in_the_methods_module_or_below_is_fine() {
+    let within = |added: &str| {
+        let using = format!("{K}\n{added}\n");
+        vec![file("src/a.rs", K, &K.replace("pub fn", "fn"), &using)]
+    };
+    no_finding(vec![
+        ("same file", within("fn h(k: &K) { k.load(); }")),
+        ("inline tests", within("mod tests {\n    use super::K;\n    fn h(k: &K) { k.load(); }\n}")),
+        ("child file", vec![private_method(), new("src/a/c.rs", USE_K)]),
+    ]);
+}
+
+#[test]
+fn a_method_a_trait_may_provide_is_left_out() {
+    let has = "pub trait Has { fn load(&self) -> i32; }\n";
+    let imp = "impl Has for K { fn load(&self) -> i32 { 2 } }\n";
+    let beside = |text: &str| method_of(&format!("{K}{text}"));
+    let elsewhere = |text: &str| [method_used(USE_K), vec![same("src/c.rs", text)]].concat();
+    let clone = K.replace("load", "clone");
+    no_finding(vec![
+        ("same file", beside(&format!("{has}{imp}"))),
+        ("other file", elsewhere(&format!("use crate::a::K;\n{has}{imp}"))),
+        ("trait alone", elsewhere(has)),
+        ("default method", elsewhere("pub trait Has { fn load(&self) -> i32 { 2 } }\n")),
+        ("other crate", [method_used(USE_K), vec![same("other/src/c.rs", has)]].concat()),
+        ("blanket", elsewhere("impl<T> Ext for T { fn load(&self) -> i32 { 2 } }\n")),
+        ("blanket of an unknown trait", elsewhere("impl<T> Ext for T {}\n")),
+        ("unknown trait", beside("impl other::Has for K {}\n")),
+        ("unknown trait, reference", beside("impl other::Has for &K {}\n")),
+        ("unknown trait, alias", elsewhere("use crate::a::K as Q;\nimpl other::Has for Q {}\n")),
+        ("extension attribute", elsewhere("#[ext(KExt)]\nimpl K { fn load(&self) -> i32 { 2 } }\n")),
+        ("unknown derive", method_of(&format!("#[derive(Debug, Other)]\n{K}"))),
+        (
+            "std's clone",
+            vec![
+                a(&format!("#[derive(Clone)]\n{clone}"), "pub fn", "fn"),
+                new("src/b.rs", &USE_K.replace("load", "clone")),
+            ],
+        ),
+        ("macro call with the struct", elsewhere("implement!(K);\n")),
+        ("macro call with the method", elsewhere("implement!(load);\n")),
+        (
+            "macro_rules",
+            elsewhere("macro_rules! m { ($t:ty) => { impl X for $t { fn load(&self) {} } } }\n"),
+        ),
+    ]);
+}
+
+/// The trait's own file is unchanged, so the check never gets it: only the
+/// calling file shows that a trait may be in scope.
+#[test]
+fn a_method_an_unseen_trait_may_provide_is_left_out() {
+    let mut cases: Vec<_> = [
+        "use crate::c::Has;\n",
+        "use crate::c::Has as _;\n",
+        "use crate::c::Has as H;\n",
+        "use crate::c::*;\n",
+        "use crate::{c::{Z, Has}};\n",
+        "use crate::a::Has;\n",
+        "use super::c::Has;\n",
+        "use other::Has;\n",
+        "use ::other::Has;\n",
+        "use std::io::Read;\n",
+        "use std::fmt::{self, Write as _};\n",
+        "#[cfg(unix)]\nuse crate::c::Has;\n",
+        "pub use crate::c::Has;\n",
+        "mod std;\nuse std::collections::Has;\n",
+        "use other as std;\nuse std::collections::Has;\n",
+        "fn g() { use crate::c::Has; }\n",
+        "fn g() { use crate::c::*; }\n",
+    ]
+    .map(|import| (import, method_used(&format!("{import}{USE_K}"))))
+    .into();
+    let inside = "use crate::a::K;\nfn h(k: &K) -> i32 {\n    use crate::c::Has as _;\n    k.load()\n}\n";
+    cases.push(("in the function", method_used(inside)));
+    // In the merge, but passed on from a file that is not, or under a `#[cfg]`.
+    let user = format!("use crate::d::Has;\n{USE_K}");
+    for text in ["pub use crate::c::Has;\n", "#[cfg(unix)]\npub struct Has;\n#[cfg(windows)]\npub use crate::c::Has;\n"] {
+        cases.push((text, [method_used(&user), vec![same("src/d.rs", text)]].concat()));
+    }
+    // A trait of the prelude needs no import.
+    for name in ["next", "as_ref", "into_iter"] {
+        let user = new("src/b.rs", &USE_K.replace("load", name));
+        cases.push((name, vec![a(&K.replace("load", name), "pub fn", "fn"), user]));
+    }
+    no_finding(cases);
+}
+
+#[test]
+fn an_import_that_is_no_trait_changes_nothing() {
+    let d = "pub struct Z;\npub enum E { A }\npub type T = Z;\npub const N: i32 = 1;\npub static S: i32 = 1;\npub fn go() {}\npub mod m { pub struct Y; }\n";
+    for import in [
+        "use crate::d::{Z, E, T, N, S, go};\n",
+        "use crate::d;\n",
+        "use crate::d::{self, m, m::Y};\n",
+        "use super::d::Z as _;\n",
+        "use crate::a;\n",
+        "use std::fmt;\n",
+        "use std::fmt::{self, Debug, Display};\n",
+        "use std::collections::{hash_map::Entry, HashMap};\nuse std::sync::Arc;\n",
+        "extern crate other;\n",
+        "fn g() { use crate::d::Z; }\n",
+    ] {
+        let files = [method_used(&format!("{import}{USE_K}")), vec![same("src/d.rs", d)]].concat();
+        assert_method(import, &files, "src/b.rs");
+    }
+    // Another file's import of a trait is not in scope here.
+    let other = same("src/d.rs", "use crate::c::Has;\n");
+    assert_method("other file", &[method_used(USE_K), vec![other]].concat(), "src/b.rs");
+    // A function needs no trait, so an unknown import doesn't matter.
+    assert_fn("function", &fn_used(&format!("use crate::c::Has;\n{USE_LOAD}")), "src/b.rs");
+}
+
+#[test]
+fn a_method_of_a_struct_with_a_deref_is_left_out() {
+    let deref = "impl std::ops::Deref for K {\n    type Target = Q;\n    fn deref(&self) -> &Q { &self.q }\n}\n";
+    no_finding(vec![
+        ("same file", method_of(&format!("{K}{deref}"))),
+        ("other file", [method_used(USE_K), vec![same("src/c.rs", deref)]].concat()),
+    ]);
+}
+
+#[test]
+fn a_call_on_an_unclear_receiver_is_left_out() {
+    let import = "use crate::a::K;\n";
+    let mut cases: Vec<_> = [
+        "fn h() { let k = make(); k.load(); }\n",
+        "fn h() { all().map(|k| k.load()); }\n",
+        "fn h(k: &K) { let k = other(k); k.load(); }\n",
+        "fn h(k: &K) { all().map(|k| k.load()); }\n",
+        "fn h(k: Box<K>) { k.load(); }\n",
+        "fn h<K: Has>(k: K) { k.load(); }\n",
+        "fn h(s: &S) { s.k.load(); }\n",
+        "fn h(k: &K) { k.load; }\n",
+        "fn h(k: &K) { k.other(); }\n",
+        "fn h(k: &Z) { k.load(); }\n",
+    ]
+    .map(|text| (text, method_used(&format!("{import}{text}"))))
+    .into();
+    let other = USE_K.replace("crate::a", "crate::c");
+    cases.push(("another module's struct", method_used(&other)));
+    no_finding(cases);
+}
+
+#[test]
+fn an_unclear_method_is_left_out() {
+    let on_method = |attribute: &str| K.replace("    pub", &format!("    {attribute}\n    pub"));
+    let block = "impl K {\n    pub fn load(&self) -> i32 {\n        1\n    }\n}\n";
+    let user = || new("src/b.rs", USE_K);
+    no_finding(vec![
+        ("cfg on the method", method_of(&on_method("#[cfg(unix)]"))),
+        ("unknown attribute", method_of(&on_method("#[wrap]"))),
+        ("cfg on the impl", method_of(&K.replace("impl", "#[cfg(unix)]\nimpl"))),
+        ("cfg on the struct", method_of(&format!("#[cfg(unix)]\n{K}"))),
+        (
+            "cfg twins",
+            method_of(&format!("{}#[cfg(windows)]\n{block}", K.replace("impl", "#[cfg(unix)]\nimpl"))),
+        ),
+        ("twins", method_of(&format!("{K}{block}"))),
+        (
+            "generic struct",
+            method_of("pub struct K<T>(T);\nimpl<T> K<T> {\n    pub fn load(&self) {}\n}\n"),
+        ),
+        ("enum", method_of(&K.replace("struct K;", "enum K { A }"))),
+        ("impl in another module", method_of(&format!("use crate::c::K;\n{block}"))),
+        ("no self", method_of(&K.replace("&self", ""))),
+        ("typed self", method_of(&K.replace("&self", "self: Rc<Self>"))),
+        ("pub(crate)", vec![a(K, "pub fn", "pub(crate) fn"), user()]),
+        ("pub(super)", vec![a(K, "pub fn", "pub(super) fn"), user()]),
+    ]);
+}
+
+#[test]
+fn a_private_method_the_merge_did_not_break_is_left_out() {
+    let (narrow, user) = (private_method(), new("src/b.rs", USE_K));
+    let mut kept = narrow.clone();
+    kept.merged.clone_from(&kept.base);
+    let more = format!("{USE_K}fn h(k: &K) {{ k.load(); }}\n");
+    no_finding(vec![
+        ("only made private", vec![narrow.clone()]),
+        ("only used", vec![same("src/a.rs", K), user.clone()]),
+        ("both on one side", vec![narrow.clone(), file("src/b.rs", "", USE_K, "")]),
+        ("use in base", vec![narrow, file("src/b.rs", USE_K, USE_K, &more)]),
+        ("private in base", vec![same("src/a.rs", &K.replace("pub fn", "fn")), user.clone()]),
+        ("merged keeps pub", vec![kept, user]),
+    ]);
+}
+
+#[test]
+fn a_method_an_unparsable_file_may_provide_is_left_out() {
+    for text in ["trait Has { fn load( {\nfn (\n", "impl Has for K {\nfn (\n"] {
+        assert!(!parse_entities(rust(), text).is_ok_and(|p| !p.is_empty()));
+        let files = [private_method(), new("src/b.rs", USE_K), same("src/c.rs", text)];
+        for side in SIDES {
+            assert_eq!(findings(&files, side), [], "{text} ({side:?})");
         }
     }
 }
