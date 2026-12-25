@@ -18,7 +18,8 @@
 //! - **A module** (`import a.b`, `from a import b`, `from a.b import name`): the
 //!   file is gone, and a new file has its name or all its definitions.
 //! - **A read** (`a.name`, after `from p import a`, `import a` or `import p.a as
-//!   a` at the top of the file, new or not): `name` left the home `a` as above,
+//!   a` at the top of the file, new or not, and `p.a.name` after a plain `import
+//!   p.a` there): `name` left the home `a` as above,
 //!   and another file of the merge binds it now, also if the home only imported
 //!   it. The importing side has more such reads than the base, and the side that
 //!   moved the name has none.
@@ -40,7 +41,15 @@
 //! - for a read, a file that does anything with `a` but import it once and read
 //!   its attributes (a parameter or a local `a`, `hasattr(a, ..)`, `f(a)`), or
 //!   that mentions `AttributeError`; and a name that a file of the merge may set
-//!   as an attribute (`a.name = f`).
+//!   as an attribute (`a.name = f`);
+//! - for a read `p.a.name`, also: a file that does anything with `p` but import
+//!   it and its modules and read its attributes, or anything with `p.a` but read
+//!   its attributes; an `__init__.py` of a package on the path that mentions the
+//!   next part or `name`, or may bind names unseen; a file that may set an
+//!   attribute named like a part of the path (`p.a = Fake()`); a file that can't
+//!   be analyzed and may be Python, as it may be such an `__init__.py`; and a
+//!   side that moved the name but still reads or imports it from the home in
+//!   another way (`m.name` after `import p.a as m`), as that was broken before.
 //!
 //! An import under a plain `if TYPE_CHECKING:` is checked like any other. A
 //! home that has the name only under `if TYPE_CHECKING:` still has it for such
@@ -50,14 +59,16 @@
 //!
 //! Only the files of the merge are known. An unchanged `a/__init__.py` that
 //! binds `b` itself, or an unchanged submodule with the name of a moved
-//! definition, is not seen. A missing file and an empty one look the same, so a
+//! definition, is not seen. Nor is an unchanged `p/__init__.py` that replaces
+//! `a`, for a read `p.a.name`. A missing file and an empty one look the same, so a
 //! module that was emptied but not deleted counts as gone. A module that became
 //! an extension (`a/b.pyx`) is not seen either.
 //!
 //! Of the reads, these are missed:
 //!
-//! - `p.a.name` after `import p.a`, and any read of a module that is imported
-//!   inside a function or a block;
+//! - any read of a module that is imported inside a function or a block;
+//! - `(p.a).name`, `q = p.a` and then `q.name`, and `p.a.name` in a file that
+//!   only has `import p.a.b`;
 //! - one in an annotation or a conditional expression, and one with a guarded
 //!   read of the same name in the file;
 //! - one through `import a` of a plain `a.py`, which may be a library, or
@@ -189,6 +200,9 @@ enum Binding {
 struct Uses<'a> {
     /// How many imports bind it, in any scope.
     imports: usize,
+    /// For a dotted module `p.a`: whether an `import p` or `import p.c` binds
+    /// the package `p`. All of them bind the same one.
+    package: bool,
     /// Something else than an import and a read of an attribute: it may be
     /// bound again, tested or passed on.
     other: bool,
@@ -211,7 +225,7 @@ impl Uses<'_> {
 
     /// Whether the name surely means what its only import binds.
     fn only_imported(&self) -> bool {
-        self.imports == 1 && !self.other
+        !self.other && self.imports + usize::from(self.package) == 1
     }
 }
 
@@ -332,18 +346,19 @@ impl<'a> Merge<'_, 'a> {
                     message,
                 });
             }
-            self.check_reads(f, side, (&new, &merged), &mut bound, out);
+            self.check_reads(f, side, (&new, &merged, &old), &mut bound, out);
         }
     }
 
-    /// Report the reads `a.name` in `f` that broke because `side` moved `name`
-    /// out of the module `a`. `new` and `merged` are the imports of the other
-    /// side's version and of the merged one.
+    /// Report the reads `a.name`, and `p.a.name` after `import p.a`, in `f`
+    /// that broke because `side` moved `name` out of the module `a`. `new`,
+    /// `merged` and `old` are the imports of the other side's version, of the
+    /// merged one and of the version of `side`.
     fn check_reads(
         &self,
         f: &FileAnalysis<'a>,
         side: MergeSide,
-        (new, merged): (&[Import<'a>], &[Import<'a>]),
+        (new, merged, old): (&[Import<'a>], &[Import<'a>], &[Import<'a>]),
         bound: &mut HashMap<(usize, &'a str), bool>,
         out: &mut Vec<Finding>,
     ) {
@@ -351,13 +366,22 @@ impl<'a> Merge<'_, 'a> {
         // `None`: not looked at yet.
         let mut unclear = None;
         for import in merged {
-            let Some(local) = import.local else { continue };
+            // The bare name the read starts with, and the attributes that lead
+            // from it to the module.
+            let (local, rest): (&str, Vec<&str>) = match import.local {
+                Some(local) => (local, Vec::new()),
+                None => match import.module.split_once('.') {
+                    Some((package, rest)) => (package, rest.split('.').collect()),
+                    None => continue,
+                },
+            };
             let candidate = |i: &Import| {
                 i.name.is_none()
                     && i.top
                     && i.context == Context::Plain
                     && i.home == import.home
-                    && i.local == Some(local)
+                    && i.local == import.local
+                    && (i.local.is_some() || i.module == import.module)
             };
             let may_lose = self
                 .files
@@ -375,16 +399,30 @@ impl<'a> Merge<'_, 'a> {
             if !self.parent_lacks(import.home, y) {
                 continue;
             }
-            let Some(in_merge) = attribute_uses(f, MERGED, local) else {
+            let packages = if rest.is_empty() {
+                Vec::new()
+            } else {
+                // Any of them may be the `__init__.py` of a package on the path.
+                if self.opaque.iter().any(|text| maybe_python(text)) {
+                    continue;
+                }
+                match self.packages(import.home, rest.len()) {
+                    Some(packages) if packages.iter().all(|(p, part)| lacks(p, y, part)) => {
+                        packages
+                    }
+                    _ => continue,
+                }
+            };
+            let Some(in_merge) = attribute_uses(f, MERGED, local, &rest) else {
                 continue;
             };
             if !in_merge.only_imported() || in_merge.reads.is_empty() {
                 continue;
             }
             let (Some(in_y), Some(in_base), Some(in_x)) = (
-                attribute_uses(f, y, local),
-                attribute_uses(f, BASE, local),
-                attribute_uses(f, x, local),
+                attribute_uses(f, y, local, &rest),
+                attribute_uses(f, BASE, local, &rest),
+                attribute_uses(f, x, local, &rest),
             ) else {
                 continue;
             };
@@ -400,6 +438,9 @@ impl<'a> Merge<'_, 'a> {
                     || self.name_moved(import.home, name, (x, y), bound) != Some(Gone::Fully)
                     || !self.bound_elsewhere(import.home, name, x, bound)
                     || self.may_be_set(name)
+                    || packages.iter().any(|(p, _)| !lacks(p, y, name))
+                    || rest.iter().any(|part| self.sets(part))
+                    || (!rest.is_empty() && reaches(f, x, old, import.home, name))
                 {
                     continue;
                 }
@@ -411,13 +452,14 @@ impl<'a> Merge<'_, 'a> {
                 if reported {
                     continue;
                 }
+                let module = import.local.unwrap_or(&import.module);
                 out.push(Finding {
                     path: f.path.map(str::to_string),
                     kind: FindingKind::BrokenReference,
                     symbol: name.to_string(),
                     side: Some(side),
                     message: format!(
-                        "{} moved `{name}` out of `{}`, but {} added a read of `{local}.{name}`",
+                        "{} moved `{name}` out of `{}`, but {} added a read of `{module}.{name}`",
                         side.name(),
                         import.module,
                         side.other().name(),
@@ -435,6 +477,12 @@ impl<'a> Merge<'_, 'a> {
         if self.opaque.iter().any(|text| text.contains(&dotted)) {
             return true;
         }
+        self.sets(name)
+    }
+
+    /// Whether a Python file of the merge may set an attribute `name` of
+    /// something from outside.
+    fn sets(&self, name: &str) -> bool {
         self.files
             .iter()
             .filter(|f| f.lang == Language::Python && f.src[MERGED].contains(name))
@@ -649,28 +697,25 @@ impl<'a> Merge<'_, 'a> {
     /// Whether the package of the module `home` surely has no name of its own
     /// that hides that the module is gone, as far as the merge shows.
     fn parent_lacks(&self, home: usize, y: usize) -> bool {
-        let Some(module) = self
-            .files
-            .get(home)
-            .and_then(|f| f.path)
-            .and_then(module_path)
-        else {
-            return false;
-        };
-        let package = module.rsplit_once('/').map_or("", |(dir, _)| dir);
-        self.files
-            .iter()
-            .filter(|f| {
+        self.packages(home, 1)
+            .is_some_and(|packages| packages.iter().all(|(f, part)| lacks(f, y, part)))
+    }
+
+    /// The `__init__.py` files in the merge of the `depth` innermost packages
+    /// that the module `home` is in, each with the next part of its path.
+    fn packages(&self, home: usize, depth: usize) -> Option<Vec<(&FileAnalysis<'a>, &'a str)>> {
+        let mut module = self.files.get(home)?.path.and_then(module_path)?;
+        let mut out = Vec::new();
+        for _ in 0..depth {
+            let package = module.rsplit_once('/').map_or("", |(dir, _)| dir);
+            let inits = self.files.iter().filter(|f| {
                 f.path
                     .is_some_and(|p| is_init(p) && module_path(p) == Some(package))
-            })
-            .all(|f| {
-                readable(f)
-                    && !is_dynamic(f, MERGED)
-                    && [y, MERGED]
-                        .iter()
-                        .all(|&v| f.bare_refs(v, last_part(module)) == Some(0))
-            })
+            });
+            out.extend(inits.map(|f| (f, last_part(module))));
+            module = package;
+        }
+        Some(out)
     }
 
     fn mentions_bare(&self, file: usize, v: usize, name: &str) -> bool {
@@ -864,9 +909,59 @@ fn may_lose_name(home: &FileAnalysis, (x, y): (usize, usize)) -> bool {
     home.import_texts(BASE).iter().any(|i| !kept.contains(i))
 }
 
+/// Whether the `__init__.py` `f` surely doesn't bind `name`, in the merge and in
+/// version `y`.
+fn lacks(f: &FileAnalysis, y: usize, name: &str) -> bool {
+    readable(f)
+        && !is_dynamic(f, MERGED)
+        && [y, MERGED].iter().all(|&v| f.bare_refs(v, name) == Some(0))
+}
+
+/// Whether version `v` of `f`, whose imports are `imports`, imports `name` from
+/// `home` or reads it through a name bound to `home`; also if that can't be told.
+fn reaches(f: &FileAnalysis, v: usize, imports: &[Import], home: usize, name: &str) -> bool {
+    imports
+        .iter()
+        .filter(|i| i.home == home)
+        .any(|i| match (i.name, i.local) {
+            (Some(taken), _) => taken == name,
+            (None, Some(local)) => {
+                attribute_uses(f, v, local, &[]).map_or(true, |uses| uses.reads_of(name) > 0)
+            }
+            (None, None) => false,
+        })
+}
+
+/// Whether `text`, the merged text of a file that can't be analyzed and whose
+/// path is not known, may be Python: not if it is empty, looks like JSON, TOML
+/// or XML, or is a list of names, which is all that is kept of YAML.
+fn maybe_python(text: &str) -> bool {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut lines = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'));
+    let Some(first) = lines.next() else {
+        return false;
+    };
+    // A conflict marker says nothing about the language.
+    if first.starts_with(['{', '[', '<']) && !first.starts_with("<<<<<<<") {
+        return false;
+    }
+    std::iter::once(first)
+        .chain(lines)
+        .any(|line| !line.chars().all(is_word))
+}
+
 /// What version `v` of `f` does with the name `local`; `None` if it can't be
-/// read.
-fn attribute_uses<'a>(f: &FileAnalysis<'a>, v: usize, local: &str) -> Option<Uses<'a>> {
+/// read. With `rest`, the reads are those of the module `local.rest`: `p` and
+/// `["a"]` for `p.a.name`. Another attribute of `local` is then ignored.
+fn attribute_uses<'a>(
+    f: &FileAnalysis<'a>,
+    v: usize,
+    local: &str,
+    rest: &[&str],
+) -> Option<Uses<'a>> {
     let src = f.src[v];
     let mut uses = Uses::default();
     if !src.contains(local) {
@@ -878,14 +973,25 @@ fn attribute_uses<'a>(f: &FileAnalysis<'a>, v: usize, local: &str) -> Option<Use
             return;
         }
         if let Some(binds) = bound_by_import(node) {
-            uses.imports += usize::from(binds);
+            if !rest.is_empty() && binds_package(node) {
+                uses.package = true;
+            } else {
+                uses.imports += usize::from(binds);
+            }
             return;
         }
-        let attribute = node.parent().filter(|p| p.kind() == "attribute");
-        let name = attribute
-            .and_then(|a| a.child_by_field_name("attribute"))
-            .and_then(|n| text(n, src));
-        let (Some(attribute), Some(name)) = (attribute, name) else {
+        let mut module = node;
+        for part in rest {
+            match read_of(module, src) {
+                Some((attribute, name)) if name == *part => module = attribute,
+                Some(_) => return,
+                None => {
+                    uses.other = true;
+                    return;
+                }
+            }
+        }
+        let Some((attribute, name)) = read_of(module, src) else {
             uses.other = true;
             return;
         };
@@ -897,6 +1003,25 @@ fn attribute_uses<'a>(f: &FileAnalysis<'a>, v: usize, local: &str) -> Option<Use
         }
     });
     Some(uses)
+}
+
+/// The `attribute` node that reads an attribute of `object`, and the name of it.
+fn read_of<'t, 'a>(object: Node<'t>, src: &'a str) -> Option<(Node<'t>, &'a str)> {
+    let attribute = object.parent().filter(|p| p.kind() == "attribute")?;
+    let name = text(attribute.child_by_field_name("attribute")?, src)?;
+    Some((attribute, name))
+}
+
+/// Whether the identifier `node` in an import is the package that `import node`
+/// or `import node.b` binds.
+fn binds_package(node: Node) -> bool {
+    node.parent().is_some_and(|name| {
+        name.kind() == "dotted_name"
+            && name.named_child(0) == Some(node)
+            && name
+                .parent()
+                .is_some_and(|p| p.kind() == "import_statement")
+    })
 }
 
 /// Whether the import around the identifier `node` binds it (`Some(false)` for
@@ -1197,6 +1322,7 @@ mod tests {
     use super::*;
 
     const READS: &str = "from p import a\n\na.load()\n";
+    const DOTTED: &str = "import p.a\n\np.a.load()\n";
     const HOME: &str = "import os\n\n\ndef load():\n    return 1\n\n\ndef keep():\n    return 2\n";
     const KEEP: &str = "import os\n\n\ndef keep():\n    return 2\n";
     const LOAD: &str = "def load():\n    return 1\n";
@@ -1218,19 +1344,19 @@ mod tests {
     }
 
     /// Our side turns `p/a.py` from [`HOME`] into `home` and `p/b.py` into
-    /// `other`, theirs adds a file that reads `a.load`: a new one, so it is no
-    /// home whose imports our files are walked for.
-    fn files<'a>(home: &'a str, other: &'a str) -> Vec<FileAnalysis<'a>> {
+    /// `other`, theirs adds the file `reader`: a new one, so it is no home whose
+    /// imports our files are walked for.
+    fn files<'a>(home: &'a str, other: &'a str, reader: &'a str) -> Vec<FileAnalysis<'a>> {
         analyzed([
             ("p/a.py", [HOME, home, HOME, home]),
             ("p/b.py", ["", other, "", other]),
-            ("main.py", ["", "", READS, READS]),
+            ("main.py", ["", "", reader, reader]),
         ])
     }
 
     /// The most source bytes re-parsed at once by [`run`], and its findings.
-    fn cost(home: &str, other: &str) -> (usize, usize) {
-        let files = files(home, other);
+    fn cost(home: &str, other: &str, reader: &str) -> (usize, usize) {
+        let files = files(home, other, reader);
         let mut out = Vec::new();
         let peak = reparsed::peak_of(|| run(&files, &[], &mut out));
         (peak, out.len())
@@ -1240,15 +1366,45 @@ mod tests {
     fn reads_no_home_that_lost_no_name() {
         const { assert!(HOME.len() > READS.len()) };
         // Only the imports of the reader, as before the check of reads.
-        assert_eq!(cost(&HOME.replace('1', "3"), LOAD), (READS.len(), 0));
+        assert_eq!(cost(&HOME.replace('1', "3"), LOAD, READS), (READS.len(), 0));
         // One tree at a time when a name is gone.
-        assert_eq!(cost(KEEP, LOAD), (HOME.len(), 1));
+        assert_eq!(cost(KEEP, LOAD, READS), (HOME.len(), 1));
+    }
+
+    #[test]
+    fn reads_no_home_that_lost_no_name_for_a_dotted_read() {
+        const { assert!(HOME.len() > DOTTED.len()) };
+        let changed = HOME.replace('1', "3");
+        assert_eq!(cost(&changed, LOAD, DOTTED), (DOTTED.len(), 0));
+        assert_eq!(cost(KEEP, LOAD, DOTTED), (HOME.len(), 1));
+    }
+
+    #[test]
+    fn tells_what_may_be_python() {
+        for text in [
+            "def f(:\n",
+            "# a comment\n\nX = (\n",
+            "load\nX = 1\n",
+            "<<<<<<< ours\nX = 1\n",
+        ] {
+            assert!(maybe_python(text), "{text}");
+        }
+        for text in [
+            "",
+            "\n# only a comment\n",
+            "{\n  \"a\": 1\n}\n",
+            "# a comment\n[tool]\nx = 1\n",
+            "<a>b c</a>\n",
+            "Pet\ngetPet\n",
+        ] {
+            assert!(!maybe_python(text), "{text}");
+        }
     }
 
     #[test]
     fn a_home_may_lose_a_definition_or_an_import() {
         let may_lose = |home: &str| {
-            let files = files(home, "");
+            let files = files(home, "", READS);
             may_lose_name(&files[0], (OURS, THEIRS))
         };
         assert!(!may_lose(HOME));

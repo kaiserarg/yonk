@@ -19,6 +19,10 @@
 //!   merge's Java files, no file that can't be analyzed (Kotlin, a syntax error)
 //!   may mention it, and the writing file must be in its package and directory,
 //!   or import it by name within the same source tree;
+//! - `k` may also be declared by the full name, `p.K k` (bead
+//!   yonk-1lp83.269), whatever the file imports, if both files are in one source
+//!   tree. The first name of the package must be no type, variable or single
+//!   import of the writing file, and no type another file of the merge declares;
 //! - a `private` field counts only for writes inside its own class.
 //!
 //! There is one finding for each writing file and field, and none if the side
@@ -28,8 +32,12 @@
 //!
 //! - a write through `K.n`, a call, `(k).n`, a longer chain (`this.a.k.n`,
 //!   `U.this.k.n`) or a record component;
-//! - a write through a variable of type `K[]`, `K<..>` or `p.K`, a `var` with any
-//!   other value, or Lombok's `val`;
+//! - a write through a variable of type `K[]`, `K<..>`, `p.K[]`, `p.K<..>` or
+//!   `p.K.In`, a `var` with any other value (`new p.K()` too), or Lombok's `val`;
+//! - a type `p.K` with a space, comment or annotation inside, or where `p` may
+//!   mean something else. A class named `p` that only an unchanged file declares,
+//!   in the same package or behind an `import x.*`, can't be seen: the check then
+//!   takes `p` for the package;
 //! - a write through a variable inside a class with a supertype, which may
 //!   bring its own `K`, or in a class nested in the scope of `k` (so also when
 //!   `k` is a field of an outer class), which may inherit a field `k`;
@@ -234,6 +242,8 @@ struct Target<'t> {
     path: &'t str,
     package: &'t str,
     class: &'t str,
+    /// `package.class`.
+    full: String,
     name: &'t str,
     /// Code in other packages may use it.
     public: bool,
@@ -313,6 +323,7 @@ impl<'a> Merge<'_, 'a> {
             path: self.files.get(home)?.path.unwrap_or_default(),
             package,
             class,
+            full: format!("{package}.{class}"),
             name,
             public: field.public,
             private: field.private,
@@ -340,7 +351,17 @@ impl<'a> Merge<'_, 'a> {
             self.scan(user, y)?,
             self.scan(user, MERGED)?,
         );
-        if !y.knows(path, target) || !merged.knows(path, target) {
+        let mut types = Vec::new();
+        if y.knows(path, target) && merged.knows(path, target) {
+            types.push(target.class);
+        }
+        if y.knows_full(path, target)
+            && merged.knows_full(path, target)
+            && !self.declares_type(first_part(target.package))
+        {
+            types.push(&target.full);
+        }
+        if types.is_empty() {
             return None;
         }
         let old = |text: &str| {
@@ -348,7 +369,7 @@ impl<'a> Merge<'_, 'a> {
             base.far.iter().filter(same).count()
         };
         let writes = |scan: &Scan<'a>| -> Option<Vec<&'a str>> {
-            let mut writes = scan.writes_to(target.class, target.name, true)?;
+            let mut writes = scan.writes_to(&types, target.name, true)?;
             if target.private {
                 // Elsewhere in the file it never compiled.
                 let class = &scan.field(target.class, target.name)?.range;
@@ -359,6 +380,13 @@ impl<'a> Merge<'_, 'a> {
         let new = writes(y)?;
         let added = |text: &str| new.iter().filter(|w| **w == text).count() > old(text);
         writes(merged)?.into_iter().find(|text| added(text))
+    }
+
+    /// Whether a file of the merge may declare a type `name`, from the text only.
+    fn declares_type(&self, name: &str) -> bool {
+        let merged = self.files.iter().map(|f| f.src[MERGED]);
+        let mut texts = merged.chain(self.opaque.iter().copied());
+        texts.any(|text| may_declare_type(text, name))
     }
 
     /// Whether no other class may be meant, and `side` alone compiles: it has
@@ -385,7 +413,8 @@ impl<'a> Merge<'_, 'a> {
             }
             if named(x) && mentions(f.src[x], target.name) {
                 let writes = self.scan(i, x)?;
-                let writes = writes.writes_to(target.class, target.name, false)?;
+                let types = [target.class, &target.full];
+                let writes = writes.writes_to(&types, target.name, false)?;
                 if !writes.is_empty() {
                     return Some(false);
                 }
@@ -493,6 +522,24 @@ fn words(line: &str) -> impl Iterator<Item = &str> {
         .filter(|w| !w.is_empty() && !w.starts_with(|c: char| c.is_ascii_digit()))
 }
 
+/// Whether `text` has a keyword that declares a type right before `name`.
+fn may_declare_type(text: &str, name: &str) -> bool {
+    let mut before = "";
+    words(text).any(|word| {
+        let keyword = std::mem::replace(&mut before, word);
+        let declares = matches!(
+            keyword,
+            "class" | "interface" | "enum" | "record" | "object" | "typealias"
+        );
+        declares && word == name
+    })
+}
+
+/// The `a` of a dotted name `a.b.c`.
+fn first_part(name: &str) -> &str {
+    name.split('.').next().unwrap_or_default()
+}
+
 /// A write as a message shows it: on one line, and cut if it is long.
 fn snippet(text: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -521,7 +568,8 @@ struct Binding<'a> {
     field: bool,
     kind: Kind,
     /// The type of a parameter, local, `for` variable or field, if it is
-    /// written as one plain name, or is `var` with a value `new K(..)`.
+    /// written as one plain name `K` or a full one `p.K`, or is `var` with a
+    /// value `new K(..)`.
     ty: Option<&'a str>,
 }
 
@@ -659,7 +707,6 @@ impl<'a> Scan<'a> {
         if !near && !target.public {
             return false;
         }
-        let full = format!("{}.{}", target.package, target.class);
         let last = |i: &&Import| i.path.rsplit('.').next() == Some(target.class);
         let mut named = self.imports.iter().filter(last).peekable();
         if named.peek().is_none() {
@@ -667,15 +714,33 @@ impl<'a> Scan<'a> {
             return near && directory(path) == directory(target.path);
         }
         let root = source_root(path, &self.package);
-        named.all(|i| !i.is_static && i.path == full)
+        named.all(|i| !i.is_static && i.path == target.full)
             && root.is_some()
             && root == source_root(target.path, target.package)
     }
 
+    /// Whether the full name `p.K` of `target`'s class surely means it in this
+    /// file, at `path`, and the field may be used here. The imports of `K` don't
+    /// matter to a full name, but `p` must be nothing else the file names.
+    fn knows_full(&self, path: &str, target: &Target) -> bool {
+        if target.package.is_empty() || !(target.public || self.package == target.package) {
+            return false;
+        }
+        let first = first_part(target.package);
+        let imported = |i: &Import| i.path.rsplit('.').next() == Some(first);
+        let root = source_root(path, &self.package);
+        root.is_some()
+            && root == source_root(target.path, target.package)
+            && !self.types.contains(&first)
+            && !self.bindings.iter().any(|b| b.name == first)
+            && !self.imports.iter().any(imported)
+    }
+
     /// The writes `k.name = ..` and `this.k.name = ..` where `k` is declared as
-    /// `class`, in order; `None` if there is too much to look up. With `sure`,
-    /// only those where no supertype may give `k` or `class` another meaning.
-    fn writes_to(&self, class: &str, name: &str, sure: bool) -> Option<Vec<&FarWrite<'a>>> {
+    /// one of `types`, in order; `None` if there is too much to look up. With
+    /// `sure`, only those where no supertype may give `k` or the type another
+    /// meaning.
+    fn writes_to(&self, types: &[&str], name: &str, sure: bool) -> Option<Vec<&FarWrite<'a>>> {
         let writes: Vec<&FarWrite> = self.far.iter().filter(|w| w.name == name).collect();
         let lookups = self.bindings.len().saturating_add(self.heirs.len());
         if lookups.saturating_mul(writes.len()) > MAX_LOOKUPS {
@@ -701,7 +766,7 @@ impl<'a> Scan<'a> {
                 let own = w.class.as_ref().is_some_and(|c| c.start <= b.range.start);
                 own && !self.heirs.iter().any(|h| h.contains(&w.at))
             };
-            b.ty == Some(class) && (!sure || certain())
+            b.ty.is_some_and(|t| types.contains(&t)) && (!sure || certain())
         };
         Some(writes.into_iter().filter(hits).collect())
     }
@@ -726,7 +791,8 @@ impl<'a> Scan<'a> {
         self.bind_as(name, src, range, kind, field);
         let ty = declaration.child_by_field_name("type");
         let ty = ty.filter(|t| {
-            t.kind() == "type_identifier" && declarator.child_by_field_name("dimensions").is_none()
+            matches!(t.kind(), "type_identifier" | "scoped_type_identifier")
+                && declarator.child_by_field_name("dimensions").is_none()
         });
         let ty = match ty.and_then(|t| src.get(t.byte_range())) {
             // The `value` of a `for (var k : ks)` is what it loops over.
@@ -734,7 +800,11 @@ impl<'a> Scan<'a> {
                 created(declarator, src)
             }
             // Lombok's `val` infers the type, as `var` does.
-            ty => ty.filter(|t| !matches!(*t, "var" | "val")),
+            // A full name may have type arguments, annotations or comments inside.
+            ty => ty.filter(|t| {
+                let plain = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '.');
+                !matches!(*t, "var" | "val") && t.chars().all(plain)
+            }),
         };
         for b in self.bindings.iter_mut().skip(before) {
             b.ty = ty;
@@ -1159,7 +1229,9 @@ fn declared(node: Node) -> Kind {
 
 #[cfg(test)]
 mod tests {
-    use super::{candidates, made_final, run, snippet, source_root, wrote_member};
+    use super::{
+        candidates, made_final, may_declare_type, run, snippet, source_root, wrote_member,
+    };
     use crate::checks::{analyze_file, FileVersions};
 
     /// Without such a change nothing is parsed or walked.
@@ -1294,6 +1366,25 @@ mod tests {
         }
         // Two texts of each file, however often they are asked for.
         assert_eq!(check(&made, &wrote), (1, 4));
+
+        // The same for the full name of the class.
+        let full = wrote.replace("K k", "p.K k");
+        assert_eq!(check(&K.replace("int n", "long n"), &full), (0, 0));
+        assert_eq!(check(&made, &full), (1, 4));
+    }
+
+    #[test]
+    fn a_type_declaration_is_found_in_the_text() {
+        for (text, want) in [
+            ("package q;\nclass p {\n}\n", true),
+            ("public interface p<T> { }", true),
+            ("typealias p = q.L", true),
+            ("package p;\nclass K {\n}\n", false),
+            ("class pp { p.K k; }", false),
+            ("", false),
+        ] {
+            assert_eq!(may_declare_type(text, "p"), want, "{text:?}");
+        }
     }
 
     #[test]

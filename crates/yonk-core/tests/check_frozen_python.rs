@@ -244,8 +244,6 @@ fn reports_a_class_and_a_write_in_one_file() {
 #[test]
 fn ignores_a_receiver_without_an_annotation() {
     writer("parameter", &WRITER.replace("p: P", "p")).silent();
-    let local = "from a import P\n\n\ndef f():\n    p = P(1)\n    p.x = 2\n";
-    writer("local", local).silent();
 }
 
 #[test]

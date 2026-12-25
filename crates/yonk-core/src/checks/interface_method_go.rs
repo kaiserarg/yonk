@@ -26,34 +26,56 @@
 //! added method. The side with the interface must have none left, or it was
 //! broken before the merge.
 //!
+//! # Other packages
+//!
+//! Literals `a.K{}` and calls `k.Run()` on a `k` written as `*a.K` or
+//! `k := new(a.K)` are reported in the other directories of the same module
+//! too. The import path must be exactly the one that a known `go.mod` gives
+//! the package's directory, the same in all versions; the name before the dot
+//! is the import's alias, or else the name in the package's own clause. The
+//! rules are stricter here:
+//!
+//! - The type and the method are exported, and neither is declared in a
+//!   `_test.go` file. The directory has one package, which is not `main`.
+//! - No Go file of either directory has a build constraint.
+//! - The literal is empty or has only exported field names as keys.
+//! - `k` is never assigned again and shares its name with no other variable
+//!   in a part of its scope, also when it is written as `*a.K`.
+//! - The side with the interface has no use left in any file of the merge.
+//!
 //! Anything unclear is left out: aliases, types named after other types, type
 //! parameters, build constraints (another file may declare the type again), a
 //! side that already had a method on its own interface, a file that gives the
 //! type's name another meaning, files that can't be read, and a file without a
 //! path (its package is unknown).
 //!
-//! Missed on purpose: literals and calls in other packages (`a.K{}`); calls on
-//! any other `:=` variable (`k := &K{}` too, though its literal is reported),
-//! on `var k = new(K)`, on a package-level variable of another file, on a
-//! field or a call's result (`new(K).Run()`), and on `(k)`; method values
-//! (`k.Run` without a call); promoted methods; literals without their type
-//! (`[]K{{}}`); and types in a `type (...)` group that the parser keeps whole.
+//! Missed on purpose: calls on any other `:=` variable (`k := &K{}` too, though
+//! its literal is reported), on `var k = new(K)`, on a package-level variable
+//! of another file, on a field or a call's result (`new(K).Run()`), and on
+//! `(k)`; method values (`k.Run` without a call); promoted methods; literals
+//! without their type (`[]K{{}}`); and types in a `type (...)` group that the
+//! parser keeps whole. In other packages also: dot imports; another module, or
+//! one without a known `go.mod`; literals with positional or unexported fields,
+//! or with the elements of a map, slice or array; and the package `a_test` in
+//! the directory of `a`.
 //!
 //! # Cost
 //!
 //! The top-level declarations of the merged files, when their text has the
 //! word `interface`; those of the other versions only when a merged file
 //! declares a method on an interface, or when one side made a type an
-//! interface and the other changed a file of the directory that names it. In
-//! that last case the files the other side changed are walked too, if they
-//! have the name, and after a new literal or call those of the first side.
+//! interface and the other changed a file that names it, in the directory or
+//! with the package's import path. In that last case the files the other side
+//! changed are walked too, if they have the name (and the path), and after a
+//! new literal or call those of the first side.
 
 use super::{
-    go_dir, mentions, strip_dup_suffix, walk, FileAnalysis, Finding, FindingKind, GoUses,
-    MergeSide, BASE, MERGED, OURS, THEIRS,
+    arity::GoModules, go_dir, mentions, node_field, strip_dup_suffix, walk, FileAnalysis, Finding,
+    FindingKind, GoUses, MergeSide, BASE, MERGED, OURS, THEIRS,
 };
 use crate::entity::EntityKind;
 use crate::Language;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use tree_sitter::Node;
 
@@ -65,7 +87,12 @@ const PLATFORMS: &str = "aix android darwin dragonfly freebsd hurd illumos ios j
     s390 s390x sparc sparc64 wasm";
 
 /// Run this check over the analyzed files (see [`super::run`]).
-pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+pub(super) fn run(
+    files: &[FileAnalysis],
+    opaque: &[&str],
+    modules: &GoModules,
+    out: &mut Vec<Finding>,
+) {
     let files: Vec<&FileAnalysis> = files
         .iter()
         .filter(|f| f.lang == Language::Go && f.path.is_some())
@@ -80,7 +107,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     let Some(merged) = collect(&files, MERGED) else {
         return;
     };
-    let converted = conversions(&files);
+    let converted = conversions(&files, modules);
     if converted.is_empty() && merged.values().all(|p| p.candidates().next().is_none()) {
         return;
     }
@@ -90,6 +117,13 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
         collect(&files, THEIRS),
     ) else {
         return;
+    };
+    // Whether an import of the directory can only mean one package.
+    let one_package = |dir: &str| {
+        [&base, &ours, &theirs, &merged].iter().all(|pkgs| {
+            let names = pkgs.keys().filter(|(d, _)| *d == dir);
+            names.filter(|(_, name)| !name.ends_with("_test")).count() == 1
+        })
     };
     for (key, merged) in &merged {
         let (Some(base), Some(ours), Some(theirs)) =
@@ -118,15 +152,22 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
                 // `None` means something is unclear: report nothing.
                 let found = merge.judge_uses(ty, out).unwrap_or_default();
                 out.extend(found);
+                if one_package(key.0) {
+                    let found = merge.judge_foreign(ty, modules, opaque, out);
+                    out.extend(found.unwrap_or_default());
+                }
             }
         }
     }
 }
 
 /// The types, by directory, that one side seems to have made an interface
-/// while the other changed a file of the directory that has the name. Reads
-/// no tree.
-fn conversions<'f>(files: &[&'f FileAnalysis]) -> BTreeSet<(&'f str, &'f str)> {
+/// while the other changed a file that has the name, in the directory or, for
+/// an exported type, with the import path of the package. Reads no tree.
+fn conversions<'f>(
+    files: &[&'f FileAnalysis],
+    modules: &GoModules,
+) -> BTreeSet<(&'f str, &'f str)> {
     let mut found = BTreeSet::new();
     for side in [MergeSide::Ours, MergeSide::Theirs] {
         let (x, y) = (side.version(), side.other().version());
@@ -135,12 +176,21 @@ fn conversions<'f>(files: &[&'f FileAnalysis]) -> BTreeSet<(&'f str, &'f str)> {
                 continue;
             };
             let in_dir = || files.iter().filter(|g| g.path.map(go_dir) == Some(dir));
+            let import = OnceCell::new();
+            let imported = |ty: &str| {
+                let import = import.get_or_init(|| proven(dir, modules));
+                exported(ty)
+                    && import
+                        .as_ref()
+                        .is_some_and(|(_, path)| files.iter().any(|g| may_use(g, y, dir, path, ty)))
+            };
             for (ty, interface) in type_entities(f, x) {
                 if interface
                     && in_dir()
                         .flat_map(|g| type_entities(g, BASE))
                         .any(|(name, interface)| name == ty && !interface)
-                    && in_dir().any(|g| g.src[y] != g.src[BASE] && mentions(g.src[y], ty))
+                    && (in_dir().any(|g| g.src[y] != g.src[BASE] && mentions(g.src[y], ty))
+                        || imported(ty))
                 {
                     found.insert((dir, ty));
                 }
@@ -148,6 +198,55 @@ fn conversions<'f>(files: &[&'f FileAnalysis]) -> BTreeSet<(&'f str, &'f str)> {
         }
     }
     found
+}
+
+/// Whether version `y` changed the file, which is outside `dir`, and the text
+/// has the import path `path` and the name `ty`, there and in the merge.
+fn may_use(f: &FileAnalysis, y: usize, dir: &str, path: &str, ty: &str) -> bool {
+    f.src[y] != f.src[BASE]
+        && f.path.is_some_and(|p| go_dir(p) != dir)
+        && [y, MERGED]
+            .into_iter()
+            .all(|v| f.src[v].contains(path) && mentions(f.src[v], ty))
+}
+
+/// The directory of the module that holds `dir`, and the import path of the
+/// package in `dir`, if all versions agree on them and the `go` command does
+/// not ignore it.
+fn proven<'m>(dir: &str, modules: &GoModules<'m>) -> Option<(&'m str, String)> {
+    let ignored = |d: &str| matches!(d, "testdata" | "vendor") || d.starts_with(['_', '.']);
+    if dir.split('/').any(ignored) {
+        return None;
+    }
+    let first = import_path(dir, &modules[MERGED])?;
+    [BASE, OURS, THEIRS]
+        .into_iter()
+        .all(|v| import_path(dir, &modules[v]).as_ref() == Some(&first))
+        .then_some(first)
+}
+
+/// The directory of the module that holds `dir`, the innermost of `modules`
+/// (directory, module path), and the import path of the package in `dir`.
+fn import_path<'m>(dir: &str, modules: &[(&'m str, &'m str)]) -> Option<(&'m str, String)> {
+    let below = |at: &str| match at {
+        "" => Some(dir),
+        _ if dir == at => Some(""),
+        _ => dir.strip_prefix(at)?.strip_prefix('/'),
+    };
+    let (at, module, rest) = modules
+        .iter()
+        .filter_map(|&(at, module)| Some((at, module, below(at)?)))
+        .max_by_key(|(at, ..)| at.len())?;
+    let path = match rest {
+        "" => module.to_string(),
+        _ => format!("{module}/{rest}"),
+    };
+    Some((at, path))
+}
+
+/// Whether other packages can use the name.
+fn exported(name: &str) -> bool {
+    name.starts_with(char::is_uppercase)
 }
 
 /// The types that are entities in version `v`, and whether their declaration
@@ -190,7 +289,7 @@ struct Merge<'m, 'a> {
     pkgs: [&'m Pkg<'a>; 4],
 }
 
-impl Merge<'_, '_> {
+impl<'m, 'a> Merge<'m, 'a> {
     /// The side that made `ty` an interface, if the other side still has it
     /// as it was in base and every build has all of its declarations.
     fn conversion(&self, ty: &str) -> Option<MergeSide> {
@@ -259,77 +358,164 @@ impl Merge<'_, '_> {
     fn judge_uses(&self, ty: &str, out: &[Finding]) -> Option<Vec<Finding>> {
         let side = self.conversion(ty)?;
         let (x, y) = (side.version(), side.other().version());
-        let adder = self.pkgs[y];
-        let Def::Concrete { literal } = adder.only_type(ty)?.1 else {
-            return None;
-        };
-        let in_dir = || {
-            let files = self.files.iter().copied();
-            files.filter(|f| f.path.map(go_dir) == Some(self.dir))
-        };
-        let mut found = Vec::new();
-        for f in in_dir().filter(|f| f.src[y] != f.src[BASE] && !constrained(f)) {
-            let read = |v: usize| read_uses(f, v, self.package, ty);
-            // Each only if the one before has a use.
-            let Some(merged) = read(MERGED).filter(|m| !m.is_empty()) else {
-                continue;
-            };
-            let Some(added) = read(y).filter(|a| !a.is_empty()) else {
-                continue;
-            };
-            let Some(base) = read(BASE) else { continue };
-            let times = |all: &[Use], u: &Use| all.iter().filter(|o| o.text == u.text).count();
-            let reported = |symbol: &str| {
-                out.iter()
-                    .any(|o| o.path.as_deref() == f.path && o.symbol == symbol)
-            };
-            let new = merged.iter().find(|u| {
-                !u.unsure
-                    && times(&added, u) > times(&base, u)
-                    && match u.method {
-                        None => literal && !reported(ty),
-                        // Otherwise it was broken before, or is promoted.
-                        Some(m) => adder.methods.contains_key(&(ty, m)) && !reported(m),
-                    }
-            });
-            let Some(new) = new else { continue };
-            let (symbol, what) = match new.method {
-                None => (
-                    ty.to_string(),
-                    format!(
-                        "the literal `{}`; an interface type has no literals",
-                        new.shown
-                    ),
-                ),
-                Some(method) => (
-                    format!("{ty}.{method}"),
-                    format!(
-                        "the call `{}` on a `*{ty}`; a pointer to an interface has no methods",
-                        new.shown
-                    ),
-                ),
-            };
-            found.push(Finding {
-                path: f.path.map(str::to_string),
-                kind: FindingKind::MissingField,
-                symbol,
-                side: Some(side),
-                message: format!(
-                    "{} made `{ty}` an interface, but {} added {what}",
-                    side.name(),
-                    side.other().name(),
-                ),
-            });
-        }
+        let read = |f: &FileAnalysis<'a>, v| read_uses(f, v, self.package, ty, None);
+        // Otherwise it was broken before, or is promoted.
+        let had = |m: &str| self.pkgs[y].methods.contains_key(&(ty, m));
+        let found: Vec<Finding> = self
+            .in_dir(self.dir)
+            .filter(|f| f.src[y] != f.src[BASE] && !constrained(f))
+            .filter_map(|f| self.new_use(f, side, ty, read, had, out))
+            .collect();
         // A use on the converting side was broken before the merge.
         if !found.is_empty() {
-            for f in in_dir() {
-                if !read_uses(f, x, self.package, ty)?.is_empty() {
+            for f in self.in_dir(self.dir) {
+                if !read(f, x)?.is_empty() {
                     return None;
                 }
             }
         }
         Some(found)
+    }
+
+    /// The findings of [`judge_uses`](Self::judge_uses) for the files of the
+    /// module's other directories. The package must be the only one of its own.
+    fn judge_foreign(
+        &self,
+        ty: &str,
+        modules: &GoModules,
+        opaque: &[&str],
+        out: &[Finding],
+    ) -> Option<Vec<Finding>> {
+        if !exported(ty) || self.package == "main" || self.package.ends_with("_test") {
+            return None;
+        }
+        let side = self.conversion(ty)?;
+        let (x, y) = (side.version(), side.other().version());
+        let (module, path) = proven(self.dir, modules)?;
+        let importers: Vec<&FileAnalysis<'a>> = self
+            .files
+            .iter()
+            .copied()
+            .filter(|f| may_use(f, y, self.dir, &path, ty))
+            .collect();
+        let for_every_build = |dir: &str| !self.in_dir(dir).any(constrained);
+        let in_test = |file: usize| {
+            let path = self.files.get(file).and_then(|f| f.path);
+            path.map_or(true, |p| p.ends_with("_test.go"))
+        };
+        let mut types = self.pkgs.iter().filter_map(|p| p.only_type(ty));
+        if importers.is_empty()
+            || types.any(|(file, _)| in_test(file))
+            || !for_every_build(self.dir)
+        {
+            return None;
+        }
+        let read = |f: &FileAnalysis<'a>, v| read_uses(f, v, self.package, ty, Some(&path));
+        let had = |m: &str| {
+            let declared = self.pkgs[y].methods.get(&(ty, m));
+            exported(m) && declared.is_some_and(|all| !all.iter().any(|&(file, _)| in_test(file)))
+        };
+        let mut found = Vec::new();
+        for f in importers {
+            let dir = f.path.map(go_dir)?;
+            if proven(dir, modules).map(|(at, _)| at) != Some(module) || !for_every_build(dir) {
+                continue;
+            }
+            let Some(finding) = self.new_use(f, side, ty, read, had, out) else {
+                continue;
+            };
+            // A file that can't be read may be of the importer's package.
+            if !opaque.is_empty() {
+                let tree = f.tree(MERGED)?;
+                let name = package_name(&children(tree.root_node()), f.src[MERGED])?;
+                if opaque.iter().any(|t| in_package(t, name)) {
+                    continue;
+                }
+            }
+            found.push(finding);
+        }
+        // A use on the converting side was broken before the merge.
+        if !found.is_empty() {
+            for f in self.in_dir(self.dir) {
+                if !read_uses(f, x, self.package, ty, None)?.is_empty() {
+                    return None;
+                }
+            }
+            for f in self.files {
+                if !read(f, x)?.is_empty() {
+                    return None;
+                }
+            }
+        }
+        Some(found)
+    }
+
+    /// The files of a directory.
+    fn in_dir<'s>(&'s self, dir: &'s str) -> impl Iterator<Item = &'m FileAnalysis<'a>> + 's {
+        let files = self.files.iter().copied();
+        files.filter(move |f| f.path.map(go_dir) == Some(dir))
+    }
+
+    /// The finding for the first use in `f` that the side without the
+    /// interface added, if the merge broke it. `read` gives a version's uses,
+    /// and `had` says whether `ty` had a method that `f` could call.
+    fn new_use(
+        &self,
+        f: &FileAnalysis<'a>,
+        side: MergeSide,
+        ty: &str,
+        read: impl Fn(&FileAnalysis<'a>, usize) -> Option<Vec<Use<'a>>>,
+        had: impl Fn(&str) -> bool,
+        out: &[Finding],
+    ) -> Option<Finding> {
+        let y = side.other().version();
+        let Def::Concrete { literal } = self.pkgs[y].only_type(ty)?.1 else {
+            return None;
+        };
+        // Each only if the one before has a use.
+        let merged = read(f, MERGED).filter(|m| !m.is_empty())?;
+        let added = read(f, y).filter(|a| !a.is_empty())?;
+        let base = read(f, BASE)?;
+        let times = |all: &[Use], u: &Use| all.iter().filter(|o| o.text == u.text).count();
+        let reported = |symbol: &str| {
+            out.iter()
+                .any(|o| o.path.as_deref() == f.path && o.symbol == symbol)
+        };
+        let new = merged.iter().find(|u| {
+            !u.unsure
+                && times(&added, u) > times(&base, u)
+                && match u.method {
+                    None => literal && !reported(ty),
+                    Some(m) => had(m) && !reported(m),
+                }
+        })?;
+        let (symbol, what) = match new.method {
+            None => (
+                ty.to_string(),
+                format!(
+                    "the literal `{}`; an interface type has no literals",
+                    new.shown
+                ),
+            ),
+            Some(method) => (
+                format!("{ty}.{method}"),
+                format!(
+                    "the call `{}` on a `*{}`; a pointer to an interface has no methods",
+                    new.shown, new.written
+                ),
+            ),
+        };
+        Some(Finding {
+            path: f.path.map(str::to_string),
+            kind: FindingKind::MissingField,
+            symbol,
+            side: Some(side),
+            message: format!(
+                "{} made `{ty}` an interface, but {} added {what}",
+                side.name(),
+                side.other().name(),
+            ),
+        })
     }
 }
 
@@ -346,8 +532,10 @@ struct Use<'a> {
     text: String,
     /// The expression as a message shows it.
     shown: String,
-    /// The variable is assigned again or shares its name: counted, not
-    /// reported.
+    /// The type as the file writes it: `K` or `a.K`.
+    written: String,
+    /// The variable is assigned again or shares its name, or another package
+    /// may not write the literal: counted, not reported.
     unsure: bool,
 }
 
@@ -358,9 +546,9 @@ impl<'a> Use<'a> {
         head: &str,
         short: &str,
         method: Option<&'a str>,
-        src: &str,
+        names: &Names<'_, 'a>,
     ) -> Option<Self> {
-        let whole = text(node, src)?;
+        let whole = text(node, names.src)?;
         let shown = if whole.len() > SHOWN_MAX || whole.contains(['\n', '`']) {
             format!("{head}{short}")
         } else {
@@ -370,41 +558,140 @@ impl<'a> Use<'a> {
             method,
             text: whole.split_whitespace().collect::<Vec<_>>().join(" "),
             shown,
+            written: names.written(),
             unsure: false,
         })
     }
 }
 
-/// The literals of the package's type `ty` in version `v` of the file, and the
-/// calls on variables written as `*ty` or `k := new(ty)`, in source order; none
-/// if the file is not in `package`. `None` if the version can't be read or may
-/// give `ty` another meaning.
-fn read_uses<'a>(f: &FileAnalysis<'a>, v: usize, package: &str, ty: &str) -> Option<Vec<Use<'a>>> {
+/// How a file writes a type: `K` in its own package, `a.K` in another.
+struct Names<'s, 'a> {
+    ty: &'s str,
+    /// The name of the import; `None` in the type's own package.
+    qualifier: Option<&'s str>,
+    scan: &'s GoUses<'a>,
+    src: &'a str,
+}
+
+impl Names<'_, '_> {
+    /// Whether the type node names the type.
+    fn matches(&self, node: Node) -> bool {
+        let Some(qualifier) = self.qualifier else {
+            return node.kind() == "type_identifier" && text(node, self.src) == Some(self.ty);
+        };
+        let hidden = || {
+            let bindings = self.scan.bindings.get(qualifier);
+            let at = node.start_byte();
+            bindings.is_some_and(|all| all.iter().any(|b| b.range.contains(&at)))
+        };
+        node.kind() == "qualified_type"
+            && node_field(node, "package", self.src) == Some(qualifier)
+            && node_field(node, "name", self.src) == Some(self.ty)
+            && !hidden()
+    }
+
+    fn written(&self) -> String {
+        match self.qualifier {
+            Some(qualifier) => format!("{qualifier}.{}", self.ty),
+            None => self.ty.to_string(),
+        }
+    }
+}
+
+/// The name that a file with these top-level nodes gives the import of exactly
+/// `path`, a package named `package`: `Some(None)` if it has none, and `None`
+/// if that is unclear.
+fn import_name<'s>(
+    decls: &[Node],
+    path: &str,
+    package: &'s str,
+    src: &'s str,
+) -> Option<Option<&'s str>> {
+    let mut specs = Vec::new();
+    for decl in decls.iter().filter(|d| d.kind() == "import_declaration") {
+        for node in children(*decl) {
+            match node.kind() {
+                "import_spec_list" => specs.extend(children(node)),
+                _ => specs.push(node),
+            }
+        }
+    }
+    let read = |spec: &Node| {
+        let path = node_field(*spec, "path", src)?.trim_matches(['"', '`']);
+        Some((node_field(*spec, "name", src), path))
+    };
+    let imports: Vec<(Option<&str>, &str)> = specs.iter().map(read).collect::<Option<_>>()?;
+    let mut ours = imports.iter().filter(|(_, p)| *p == path);
+    let alias = match (ours.next(), ours.next()) {
+        (None, _) => return Some(None),
+        (Some((alias, _)), None) => alias,
+        (Some(_), Some(_)) => return None,
+    };
+    let name = match alias.unwrap_or(package) {
+        "." => return None,
+        "_" => return Some(None),
+        name => name,
+    };
+    // Another import may have the same name.
+    let last = |p: &'s str| p.rsplit('/').next().unwrap_or(p);
+    let mut others = imports.iter().filter(|(_, p)| *p != path);
+    (!others.any(|(alias, p)| alias.unwrap_or(last(p)) == name)).then_some(Some(name))
+}
+
+/// The literals of the type `ty` of `package` in version `v` of the file, and
+/// the calls on variables written as `*ty` or `k := new(ty)`, in source order.
+/// Without `import` the file must be in `package`, or it has none; with it, the
+/// file is in another package and must import exactly that path. `None` if the
+/// version can't be read or may give the type's name another meaning.
+fn read_uses<'a>(
+    f: &FileAnalysis<'a>,
+    v: usize,
+    package: &str,
+    ty: &str,
+    import: Option<&str>,
+) -> Option<Vec<Use<'a>>> {
     let src = f.src[v];
-    if !mentions(src, ty) {
+    if import.is_some_and(|path| !src.contains(path)) || !mentions(src, ty) {
         return Some(Vec::new());
     }
     let tree = f.tree(v)?;
-    if package_name(&children(tree.root_node()), src)? != package {
+    let decls = children(tree.root_node());
+    let qualifier = match import {
+        Some(path) => import_name(&decls, path, package, src)?,
+        None => None,
+    };
+    if match import {
+        Some(_) => qualifier.is_none(),
+        None => package_name(&decls, src)? != package,
+    } {
         return Some(Vec::new());
     }
     let scan = GoUses::new(&tree, src, "");
     let bound = scan.bindings.get(ty);
-    if scan.imports.contains_key(ty)
-        || bound.is_some_and(|all| all.iter().any(|b| b.range.start != 0))
+    if import.is_none()
+        && (scan.imports.contains_key(ty)
+            || bound.is_some_and(|all| all.iter().any(|b| b.range.start != 0)))
     {
         return None;
     }
+    let names = Names {
+        ty,
+        qualifier,
+        scan: &scan,
+        src,
+    };
+    // The name that decides what the type is.
+    let first = qualifier.unwrap_or(ty);
     let mut other_meaning = false;
     let mut found: Vec<Use> = Vec::new();
     // The variables written as `*ty`, by name and start of their binding.
     let mut pointers: HashSet<(&str, usize)> = HashSet::new();
     let mut note = |node: Node, start: usize| {
         let ty_node = node.child_by_field_name("type");
-        if ty_node.is_some_and(|t| is_pointer_to(t, ty, src)) {
+        if ty_node.is_some_and(|t| is_pointer_to(t, &names)) {
             let mut c = node.walk();
-            let names = node.children_by_field_name("name", &mut c);
-            pointers.extend(names.filter_map(|n| Some((text(n, src)?, start))));
+            let vars = node.children_by_field_name("name", &mut c);
+            pointers.extend(vars.filter_map(|n| Some((text(n, src)?, start))));
         }
     };
     // The variables of `k := new(ty)`, in the same way.
@@ -424,7 +711,7 @@ fn read_uses<'a>(f: &FileAnalysis<'a>, v: usize, package: &str, ty: &str) -> Opt
             let args = receiver
                 .and_then(|r| text(r, src))
                 .and_then(|r| r.split_once('['));
-            other_meaning |= args.is_some_and(|(_, args)| mentions(args, ty));
+            other_meaning |= args.is_some_and(|(_, args)| mentions(args, first));
             if let Some(body) = node.child_by_field_name("body") {
                 for list in ["parameters", "result"] {
                     let list = node.child_by_field_name(list);
@@ -448,7 +735,7 @@ fn read_uses<'a>(f: &FileAnalysis<'a>, v: usize, package: &str, ty: &str) -> Opt
             let mut c = node.walk();
             for name in node.children_by_field_name("name", &mut c) {
                 let name = text(name, src);
-                other_meaning |= name == Some(ty);
+                other_meaning |= name == Some(first);
                 own_new |= name == Some("new");
             }
         }
@@ -458,29 +745,31 @@ fn read_uses<'a>(f: &FileAnalysis<'a>, v: usize, package: &str, ty: &str) -> Opt
             let (left, right) = (left.unwrap_or_default(), right.unwrap_or_default());
             if left.len() == right.len() {
                 let pairs = left.into_iter().zip(right);
-                let new = pairs.filter(|(_, value)| is_new_of(*value, ty, src));
+                let new = pairs.filter(|(_, value)| is_new_of(*value, &names));
                 made.extend(new.filter_map(|(k, _)| Some((text(k, src)?, node.end_byte()))));
             }
         }
         // With `:=` the last two declare; that is a second binding anyway.
         "assignment_statement" | "range_clause" | "receive_statement" => {
             let left = node.child_by_field_name("left").map(children);
-            let names = left.unwrap_or_default().into_iter();
-            let names = names.filter(|n| n.kind() == "identifier");
-            assigned.extend(names.filter_map(|n| Some((text(n, src)?, n.start_byte()))));
+            let vars = left.unwrap_or_default().into_iter();
+            let vars = vars.filter(|n| n.kind() == "identifier");
+            assigned.extend(vars.filter_map(|n| Some((text(n, src)?, n.start_byte()))));
         }
         "composite_literal" => {
-            let literal = node
-                .child_by_field_name("type")
-                .filter(|t| t.kind() == "type_identifier" && text(*t, src) == Some(ty));
-            if literal.is_some() {
-                found.extend(Use::new(node, ty, "{...}", None, src));
+            let literal = node.child_by_field_name("type");
+            if literal.is_some_and(|t| names.matches(t)) {
+                let literal = Use::new(node, &names.written(), "{...}", None, &names);
+                found.extend(literal.map(|literal| Use {
+                    unsure: qualifier.is_some() && !names_its_fields(node, src),
+                    ..literal
+                }));
             }
         }
         "call_expression" => {
             if let Some((on, method)) = called(node, src) {
                 let head = format!("{on}.{method}");
-                if let Some(call) = Use::new(node, &head, "(...)", Some(method), src) {
+                if let Some(call) = Use::new(node, &head, "(...)", Some(method), &names) {
                     calls.push((found.len(), on, node.start_byte()));
                     found.push(call);
                 }
@@ -496,12 +785,18 @@ fn read_uses<'a>(f: &FileAnalysis<'a>, v: usize, package: &str, ty: &str) -> Opt
         let all = scan.bindings.get(on).map_or(&[][..], Vec::as_slice);
         let around = || all.iter().filter(|b| b.range.contains(&at));
         let innermost = around().max_by_key(|b| b.range.start);
-        if innermost.is_some_and(|b| pointers.contains(&(on, b.range.start))) {
+        // In another package these must be as sure as those of `new`.
+        let strict = qualifier.is_some();
+        if !strict && innermost.is_some_and(|b| pointers.contains(&(on, b.range.start))) {
             continue;
         }
         // `k, err := f()` in the same scope assigns to the `k` before it.
         let variable = innermost.and_then(|inner| {
-            around().find(|b| b.range.end == inner.range.end && made.contains(&(on, b.range.start)))
+            around().find(|b| {
+                let at = (on, b.range.start);
+                b.range.end == inner.range.end
+                    && (made.contains(&at) || strict && pointers.contains(&at))
+            })
         });
         let Some(variable) = variable else {
             dropped.insert(i);
@@ -519,7 +814,8 @@ fn read_uses<'a>(f: &FileAnalysis<'a>, v: usize, package: &str, ty: &str) -> Opt
                 .any(|(k, at)| *k == on && scope.contains(at))
         };
         if let Some(call) = found.get_mut(i) {
-            call.unsure = own_new || shared || again();
+            let by_new = made.contains(&(on, scope.start));
+            call.unsure = (by_new && own_new) || shared || again();
         }
     }
     let mut i = 0;
@@ -544,21 +840,37 @@ fn called<'a>(call: Node, src: &'a str) -> Option<(&'a str, &'a str)> {
     Some((text(on, src)?, text(method, src)?))
 }
 
-/// Whether the type is written `*name`.
-fn is_pointer_to(ty: Node, name: &str, src: &str) -> bool {
-    ty.kind() == "pointer_type"
-        && only(ty).is_some_and(|t| t.kind() == "type_identifier" && text(t, src) == Some(name))
+/// Whether a literal is empty or has only exported fields with their names:
+/// another package may not be able to write any other one.
+fn names_its_fields(literal: Node, src: &str) -> bool {
+    let named = |element: Node| {
+        let mut key = children(element).into_iter().next()?;
+        if key.kind() == "literal_element" {
+            key = only(key)?;
+        }
+        let field = element.kind() == "keyed_element" && key.kind() == "identifier";
+        Some(field && exported(text(key, src)?))
+    };
+    literal.child_by_field_name("body").is_some_and(|body| {
+        let mut elements = children(body).into_iter();
+        elements.all(|e| named(e) == Some(true))
+    })
 }
 
-/// Whether the expression is `new(name)`.
-fn is_new_of(value: Node, name: &str, src: &str) -> bool {
+/// Whether the type is a pointer to the named type, like `*K`.
+fn is_pointer_to(ty: Node, names: &Names) -> bool {
+    ty.kind() == "pointer_type" && only(ty).is_some_and(|t| names.matches(t))
+}
+
+/// Whether the expression is `new` of the named type.
+fn is_new_of(value: Node, names: &Names) -> bool {
     let field = |field| value.child_by_field_name(field);
     value.kind() == "call_expression"
         && field("function")
-            .is_some_and(|f| f.kind() == "identifier" && text(f, src) == Some("new"))
+            .is_some_and(|f| f.kind() == "identifier" && text(f, names.src) == Some("new"))
         && field("arguments")
             .and_then(only)
-            .is_some_and(|t| t.kind() == "type_identifier" && text(t, src) == Some(name))
+            .is_some_and(|t| names.matches(t))
 }
 
 /// Whether a `var_spec` stands outside any function.
@@ -752,12 +1064,16 @@ mod tests {
     const USE: &str = "package a\n\nfunc G() { _ = K{} }\n";
     const NEW: &str = "package a\n\nfunc G() {\n\tk := new(K)\n\tk.Run()\n}\n";
     const OTHER: &str = "package a\n\nfunc G() {}\n";
+    const FOREIGN: &str = "package b\n\nimport \"m/a\"\n\nvar X = a.K{}\n";
+    /// The paths of two files of one package, and of two packages.
+    const OWN: [&str; 2] = ["a/k.go", "a/u.go"];
+    const APART: [&str; 2] = ["a/k.go", "b/u.go"];
 
     /// The files as `[base, ours, theirs, merged]`, without their trees.
-    fn analyzed<'a>(files: &[[&'a str; 4]]) -> Vec<FileAnalysis<'a>> {
+    fn analyzed<'a>(files: &[[&'a str; 4]], paths: [&'a str; 2]) -> Vec<FileAnalysis<'a>> {
         files
             .iter()
-            .zip(["a/k.go", "a/u.go"])
+            .zip(paths)
             .map(|(&[base, ours, theirs, merged], path)| {
                 let f = FileVersions {
                     path,
@@ -773,9 +1089,14 @@ mod tests {
 
     /// The findings, and the most source bytes parsed again at once.
     fn cost(files: &[[&str; 4]]) -> (usize, usize) {
-        let files = analyzed(files);
+        cost_in(files, OWN, &Default::default())
+    }
+
+    /// [`cost`] of files at these `paths`, in these `modules`.
+    fn cost_in(files: &[[&str; 4]], paths: [&str; 2], modules: &GoModules) -> (usize, usize) {
+        let files = analyzed(files, paths);
         let mut out = Vec::new();
-        let peak = reparsed::peak_of(|| run(&files, &[], &mut out));
+        let peak = reparsed::peak_of(|| run(&files, &[], modules, &mut out));
         (out.len(), peak)
     }
 
@@ -805,10 +1126,10 @@ mod tests {
             ("no use", [ours(K, INTERFACE), added(OTHER)], false),
             ("one side", [ours(K, INTERFACE), ours("", USE)], false),
         ] {
-            let files = analyzed(&files);
+            let files = analyzed(&files, OWN);
             let files: Vec<&FileAnalysis> = files.iter().collect();
             let mut found = BTreeSet::new();
-            let peak = reparsed::peak_of(|| found = conversions(&files));
+            let peak = reparsed::peak_of(|| found = conversions(&files, &Default::default()));
             let want: BTreeSet<_> = want.then_some(("a", "K")).into_iter().collect();
             assert_eq!((found, peak), (want, 0), "{name}");
         }
@@ -842,5 +1163,68 @@ mod tests {
             let longest = k.len().max(INTERFACE.len()).max(used.len());
             assert!(peak <= longest, "{peak}");
         }
+    }
+
+    #[test]
+    fn a_conversion_is_seen_from_another_package_without_a_tree() {
+        let known: GoModules = [(); 4].map(|()| vec![("", "m")]);
+        let unknown = GoModules::default();
+        let edited = K.replace("{}", "{ n int }");
+        let converted = [K, INTERFACE, K, INTERFACE];
+        let used = ["", "", FOREIGN, FOREIGN];
+        let other_import = FOREIGN.replace("m/a", "x/a");
+        let other_type = FOREIGN.replace("a.K", "a.J");
+        let (lower_k, lower_i) = (K.replace('K', "k"), INTERFACE.replace('K', "k"));
+        let lower_use = FOREIGN.replace("a.K", "a.k");
+        for (name, files, modules, want) in [
+            ("converted", [converted, used], &known, true),
+            ("no go.mod", [converted, used], &unknown, false),
+            (
+                "a new field",
+                [[K, &edited, K, &edited], used],
+                &known,
+                false,
+            ),
+            (
+                "one side",
+                [converted, ["", FOREIGN, "", FOREIGN]],
+                &known,
+                false,
+            ),
+            (
+                "another import",
+                [converted, ["", "", &other_import, &other_import]],
+                &known,
+                false,
+            ),
+            (
+                "another type",
+                [converted, ["", "", &other_type, &other_type]],
+                &known,
+                false,
+            ),
+            (
+                "not exported",
+                [
+                    [&lower_k, &lower_i, &lower_k, &lower_i],
+                    ["", "", &lower_use, &lower_use],
+                ],
+                &known,
+                false,
+            ),
+        ] {
+            let analyses = analyzed(&files, APART);
+            let analyses: Vec<&FileAnalysis> = analyses.iter().collect();
+            let mut found = BTreeSet::new();
+            let peak = reparsed::peak_of(|| found = conversions(&analyses, modules));
+            let expected: BTreeSet<_> = want.then_some(("a", "K")).into_iter().collect();
+            assert_eq!((found, peak), (expected, 0), "{name}");
+            let (count, peak) = cost_in(&files, APART, modules);
+            assert_eq!(count, usize::from(want), "{name}");
+            let longest = files.iter().flatten().map(|t| t.len()).max();
+            assert!(Some(peak) <= longest, "{name}: {peak}");
+        }
+        let edited = [[K, &edited, K, &edited], used];
+        assert_eq!(cost_in(&edited, APART, &known), (0, 0));
     }
 }
