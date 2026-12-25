@@ -10,23 +10,29 @@
 //! parsed for this when a side added a line that may hold an abstract member,
 //! or an abstract class with an `extends` clause.
 //!
+//! A base written `ns.K` is followed when `ns` is a namespace import (`import *
+//! as ns`) of the one file of the merge that declares and exports `K` (bead
+//! yonk-1lp83.268).
+//!
 //! Still missed for abstract classes: class expressions, `declare` classes, a
-//! base written `ns.K` or taken from a package, optional abstract members,
-//! `abstract accessor`, a subclass in a `.js` file, and an existing abstract
-//! class that gets a base when `extends` is on another line than `abstract
-//! class`. A gone class whose base is unknown hides every such finding, since
-//! it may be the old name of a subclass that was broken before the merge.
+//! base taken from a package, a base `ns.K` whose `ns` is a package, a barrel
+//! file, an `import type * as ns` or an `import ns = require()`, a longer path
+//! (`a.b.K`), optional abstract members, `abstract accessor`, a subclass in a
+//! `.js` file, and an existing abstract class that gets a base when `extends`
+//! is on another line than `abstract class`. A gone class whose base is unknown
+//! hides every such finding, since it may be the old name of a subclass that
+//! was broken before the merge.
 //!
 //! The class, the interface and all their bases must be top-level declarations
 //! in files of the merge. An imported name is followed one step, through a
 //! relative import to the one file of the merge it names, when that file
-//! declares and exports it (bead yonk-0irnk). A re-export, a namespace import,
-//! a package, a path alias and a file outside the merge are unknown. So is a
-//! name declared twice (merged declarations), in two script files (which share
-//! one global scope) or inside a `declare module` or `declare global`, an
-//! index signature and a computed key. Anything unknown gives no finding,
-//! since the merge driver turns a clean merge with such a finding into a
-//! conflict.
+//! declares and exports it (bead yonk-0irnk). A re-export, an interface written
+//! `ns.I` (after `implements`, or after `extends` of an interface), a package,
+//! a path alias and a file outside the merge are unknown. So is a name declared
+//! twice (merged declarations), in two script files (which share one global
+//! scope) or inside a `declare module` or `declare global`, an index signature
+//! and a computed key. Anything unknown gives no finding, since the merge
+//! driver turns a clean merge with such a finding into a conflict.
 //!
 //! A re-export can rename, so a class that lists an unknown import may already
 //! implement any interface of another file. A type alias is unknown too: a
@@ -366,6 +372,29 @@ fn bind<'s, V: PartialEq>(map: &mut HashMap<&'s str, Option<V>>, key: &'s str, v
     }
 }
 
+/// What an imported name stands for, with the module it comes from.
+#[derive(Clone, Copy, PartialEq)]
+enum Import<'s> {
+    /// One export: the module and the name there (`default` for a default
+    /// import).
+    Named(&'s str, &'s str),
+    /// All exports of the module: `* as ns`.
+    Space(&'s str),
+}
+
+/// A name after `extends`: `K`, or `ns.K` with `ns` as its `space`.
+#[derive(Clone, Copy, PartialEq)]
+struct Base<'s> {
+    space: Option<&'s str>,
+    name: &'s str,
+}
+
+impl<'s> Base<'s> {
+    fn plain(name: &'s str) -> Self {
+        Base { space: None, name }
+    }
+}
+
 /// An interface or a class, read from its syntax tree.
 struct Decl<'s> {
     interface: bool,
@@ -374,8 +403,9 @@ struct Decl<'s> {
     /// class the instance members and parameter properties, each with whether
     /// it is abstract (an optional one is not). `None`: one is unreadable.
     members: Option<Vec<(&'s str, bool)>>,
-    /// The local names it extends. `None`: one is unreadable (`mixin(B)`).
-    bases: Option<Vec<&'s str>>,
+    /// What it extends, as written: `ns.K` only for a class. `None`: one is
+    /// unreadable (`mixin(B)`).
+    bases: Option<Vec<Base<'s>>>,
     /// The types a class lists after `implements`.
     implements: Vec<Listed<'s>>,
     /// Whether it is a class that must have every member itself (not an
@@ -414,9 +444,9 @@ struct Decls<'s> {
     classes: Vec<&'s str>,
     /// Its type aliases, which may name any interface.
     aliases: HashSet<&'s str>,
-    /// Each imported name with its module and its name there (`default` for a
-    /// default import). `None`: a namespace, or bound more than once.
-    imports: HashMap<&'s str, Option<(&'s str, &'s str)>>,
+    /// What each imported name stands for. `None`: unknown (`import type * as
+    /// ns`, `import ns = require()`), or bound more than once.
+    imports: HashMap<&'s str, Option<Import<'s>>>,
     /// The local name of each export, without re-exports. `None`: unknown.
     exports: HashMap<&'s str, Option<&'s str>>,
     /// Names declared in a `declare module` or `declare global`, which may add
@@ -504,11 +534,16 @@ impl<'s> Decls<'s> {
                 match part.kind() {
                     "identifier" => {
                         let from = source.filter(|_| clause.kind() == "import_clause");
-                        self.bind_import(self.text(part), from.map(|s| (s, "default")));
+                        self.bind_import(
+                            self.text(part),
+                            from.map(|s| Import::Named(s, "default")),
+                        );
                     }
                     "namespace_import" => {
+                        // `import type * as ns` is no value to extend.
+                        let from = source.filter(|_| !has_child(statement, &["type"]));
                         for name in children(part) {
-                            self.bind_import(self.text(name), None);
+                            self.bind_import(self.text(name), from.map(Import::Space));
                         }
                     }
                     "named_imports" => {
@@ -516,7 +551,8 @@ impl<'s> Decls<'s> {
                             let name = self.name(spec);
                             let alias = spec.child_by_field_name("alias");
                             let local = alias.map_or(name, |a| self.text(a));
-                            self.bind_import(local, source.zip(name));
+                            let from = source.zip(name);
+                            self.bind_import(local, from.map(|(s, n)| Import::Named(s, n)));
                         }
                     }
                     _ => {}
@@ -525,7 +561,7 @@ impl<'s> Decls<'s> {
         }
     }
 
-    fn bind_import(&mut self, local: Option<&'s str>, from: Option<(&'s str, &'s str)>) {
+    fn bind_import(&mut self, local: Option<&'s str>, from: Option<Import<'s>>) {
         let Some(local) = local else {
             return;
         };
@@ -597,7 +633,10 @@ impl<'s> Decls<'s> {
                 interface: true,
                 is_abstract: false,
                 members: self.interface_members(node),
-                bases: bases.into_iter().map(|b| self.type_name(b)).collect(),
+                bases: bases
+                    .into_iter()
+                    .map(|b| self.type_name(b).map(Base::plain))
+                    .collect(),
                 implements: Vec::new(),
                 checked: false,
             };
@@ -607,8 +646,7 @@ impl<'s> Decls<'s> {
         let bases = match clause("extends_clause") {
             Some(clause) => clause
                 .child_by_field_name("value")
-                .filter(|base| base.kind() == "identifier")
-                .and_then(|base| self.text(base))
+                .and_then(|base| self.class_base(base))
                 .map(|base| vec![base]),
             None => Some(Vec::new()),
         };
@@ -622,6 +660,24 @@ impl<'s> Decls<'s> {
             checked: node.kind() == "class_declaration"
                 && !self.src.contains("@ts-nocheck")
                 && !silenced(statement, node, self.src),
+        }
+    }
+
+    /// The class `node` names, `K` or `ns.K`: `None` for any other expression.
+    fn class_base(&self, node: Node) -> Option<Base<'s>> {
+        match node.kind() {
+            "identifier" => self.text(node).map(Base::plain),
+            "member_expression" if !has_child(node, &["optional_chain"]) => {
+                let part = |field: &str, kind: &str| {
+                    let part = node.child_by_field_name(field)?;
+                    (part.kind() == kind).then(|| self.text(part))?
+                };
+                Some(Base {
+                    space: Some(part("object", "identifier")?),
+                    name: part("property", "property_identifier")?,
+                })
+            }
+            _ => None,
         }
     }
 
@@ -773,7 +829,32 @@ impl<'s> World<'s> {
         if importer.by_name.contains_key(name) {
             return None;
         }
-        let (source, exported) = (*import)?;
+        match (*import)? {
+            Import::Named(source, exported) => self.exported(importer, source, exported),
+            Import::Space(_) => None,
+        }
+    }
+
+    /// The declaration that `base`, written in `file`, means (see
+    /// [`World::resolve`]). `None` when that is unknown.
+    fn resolve_base(&self, file: usize, base: Base<'s>) -> Option<Id<'s>> {
+        let Some(space) = base.space else {
+            return self.resolve(file, base.name);
+        };
+        let importer = self.files.get(file)?;
+        if importer.by_name.contains_key(space) {
+            return None;
+        }
+        match (*importer.imports.get(space)?)? {
+            Import::Space(source) => self.exported(importer, source, base.name),
+            Import::Named(..) => None,
+        }
+    }
+
+    /// The declaration that the module `source`, imported by `importer`,
+    /// exports as `exported`. `None` unless one file of the merge is that
+    /// module and declares it itself.
+    fn exported(&self, importer: &Decls<'s>, source: &str, exported: &str) -> Option<Id<'s>> {
         // Any path `source` names contains this: skip the others cheaply.
         let last = source.rsplit('/').next().unwrap_or_default();
         let part = last.split('.').next().unwrap_or_default();
@@ -801,17 +882,18 @@ impl<'s> World<'s> {
             let (Some(file), Some(decl)) = (self.files.get(id.0), self.declaration(id)) else {
                 continue;
             };
-            let bases = decl.bases.iter().flatten().map(|name| (*name, false));
+            let bases = decl.bases.iter().flatten().map(|base| (*base, false));
             let listed = decl.implements.iter().filter(|_| id == class);
-            let listed = listed.filter_map(|l| Some((l.name?, true)));
-            for (name, implements) in bases.chain(listed) {
-                let Some(to) = self.resolve(id.0, name) else {
+            let listed = listed.filter_map(|l| Some((Base::plain(l.name?), true)));
+            for (base, implements) in bases.chain(listed) {
+                let Some(to) = self.resolve_base(id.0, base) else {
                     continue;
                 };
                 if implements && to != iface {
                     continue; // Another interface of the class.
                 }
-                if let Some(Some((source, _))) = file.imports.get(name) {
+                let import = file.imports.get(base.space.unwrap_or(base.name));
+                if let Some(Some(Import::Named(source, _) | Import::Space(source))) = import {
                     let home = self.files.get(to.0).and_then(|f| f.path);
                     out.extend(before_index(file.path, source, home));
                 }
@@ -864,7 +946,7 @@ impl<'s> World<'s> {
                 out.entry(*member).or_insert(*required);
             }
             for base in decl.bases.as_ref()? {
-                let base = self.resolve(id.0, base)?;
+                let base = self.resolve_base(id.0, *base)?;
                 if seen.insert(base) {
                     queue.push_back(base);
                 }
@@ -885,7 +967,7 @@ impl<'s> World<'s> {
             let Some(base) = decl.bases.as_ref()?.first() else {
                 return Some(out);
             };
-            id = self.resolve(id.0, base)?;
+            id = self.resolve_base(id.0, *base)?;
         }
         // The bases form a cycle.
         None
@@ -1027,9 +1109,9 @@ mod tests {
     use super::run;
 
     /// The findings of a merge in which theirs edits `a.ts` from `base` to
-    /// `theirs` and ours adds a subclass of `K`, and how many parses they took.
-    fn check(base: &str, theirs: &str) -> (usize, usize) {
-        let user = "import { K } from \"./a\";\n\nexport class S extends K {}\n";
+    /// `theirs` and ours adds `user`, a subclass of `K`, and how many parses
+    /// they took.
+    fn check(user: &str, base: &str, theirs: &str) -> (usize, usize) {
         let versions = [
             FileVersions {
                 path: "a.ts",
@@ -1060,6 +1142,10 @@ mod tests {
 
     #[test]
     fn it_parses_nothing_unless_an_abstract_member_was_added() {
+        let users = [
+            "import { K } from \"./a\";\n\nexport class S extends K {}\n",
+            "import * as m from \"./a\";\n\nexport class S extends m.K {}\n",
+        ];
         let base = "export abstract class K {\n  a() {\n    return 1;\n  }\n}\n";
         let member = "  abstract run(): void;\n";
         let added = base.replace("  a()", &format!("{member}  a()"));
@@ -1083,10 +1169,14 @@ mod tests {
                 format!("{base}\nabstract class L {{}}\n"),
             ),
         ] {
-            assert_eq!(check(base, &theirs), (0, 0), "{name}");
+            for user in users {
+                assert_eq!(check(user, base, &theirs), (0, 0), "{name}: {user}");
+            }
         }
-        let (found, parses) = check(base, &added);
-        assert_eq!(found, 1);
-        assert!(parses > 0, "the count above would miss a parse");
+        for user in users {
+            let (found, parses) = check(user, base, &added);
+            assert_eq!(found, 1, "{user}");
+            assert!(parses > 0, "the count above would miss a parse");
+        }
     }
 }
