@@ -1,5 +1,6 @@
 //! One parameter added by both sides to a Python `def`, or one attribute to a
-//! class that one side renames (bead yonk-rb04e).
+//! class that one side renames (bead yonk-rb04e), or one field to a class and
+//! to a class it extends, with different types (bead yonk-kwoef).
 
 use std::path::Path;
 use yonk_core::line::DiffAlgorithm;
@@ -274,4 +275,168 @@ fn text_that_does_not_parse_is_not_judged() {
     let theirs = fill(shell, PARAMETERS, "", "n=2,");
     let want = fill(shell, PARAMETERS, "n=1,", "n=2,");
     assert_clean("broken", [&base, &ours, &theirs], &want);
+}
+
+/// Three versions that apply `ours` and `theirs`, lists of replacements, to
+/// `base`, and the text with both.
+fn edited(base: &str, ours: &[(&str, &str)], theirs: &[(&str, &str)]) -> [String; 4] {
+    let apply = |text: &str, edits: &[(&str, &str)]| {
+        edits.iter().fold(text.to_owned(), |text, (from, to)| {
+            assert_eq!(text.matches(from).count(), 1, "{from:?} in\n{text}");
+            text.replace(from, to)
+        })
+    };
+    let ours_text = apply(base, ours);
+    let both = apply(&ours_text, theirs);
+    [base.to_owned(), ours_text, apply(base, theirs), both]
+}
+
+/// A base class, a class between, and a class with room to edit.
+const FAMILY: &str = "\
+class Root:
+    r: int
+    s: int
+    t: int
+
+
+class Mid(Root):
+    m: int
+    o: int
+    p: int
+
+
+class Leaf(Mid):
+    '''Doc.'''
+
+    a: int
+    b: int
+    c: int
+    d: int
+";
+
+#[test]
+fn a_field_also_in_a_new_base_class_conflicts() {
+    let base = "\
+from typing import Literal, Mapping, TypedDict
+
+
+class Blob(TypedDict):
+    data: str
+
+
+class Part(TypedDict, total=False):
+    '''One part.'''
+
+    inline_data: Blob
+    file_data: Blob
+
+
+def parts() -> list[Part]:
+    return []
+";
+    let ours = "media_resolution: Literal[\"low\", \"high\"]";
+    let theirs = "media_resolution: Mapping[str, str]";
+    let class = format!(
+        "class Meta(TypedDict, total=False):\n    {theirs}\n\n\nclass Part(Meta, total=False):"
+    );
+    let [b, o, t, _] = edited(
+        base,
+        &[(
+            "    file_data: Blob\n",
+            &format!("    file_data: Blob\n    {ours}\n"),
+        )],
+        &[
+            ("class Part(TypedDict, total=False):", &class),
+            (
+                "    inline_data: Blob\n",
+                "    video_metadata: Blob\n    inline_data: Blob\n",
+            ),
+        ],
+    );
+    assert_conflict("new base", [&b, &o, &t], &[ours, theirs]);
+}
+
+#[test]
+fn a_field_also_in_an_existing_ancestor_conflicts() {
+    let leaf = ("    d: int\n", "    d: int\n    n: str\n");
+    for (name, ours, theirs) in [
+        (
+            "parent",
+            vec![leaf],
+            vec![("    m: int\n", "    n: bytes\n    m: int\n")],
+        ),
+        (
+            "grandparent",
+            vec![leaf],
+            vec![("    r: int\n", "    n: bytes\n    r: int\n")],
+        ),
+        (
+            "renamed by the side that adds to it",
+            vec![leaf, ("class Leaf(", "class Tip(")],
+            vec![("    r: int\n", "    n: bytes\n    r: int\n")],
+        ),
+        (
+            "renamed by the other side",
+            vec![leaf],
+            vec![
+                ("    r: int\n", "    n: bytes\n    r: int\n"),
+                ("class Leaf(", "class Tip("),
+            ],
+        ),
+    ] {
+        let [b, o, t, _] = edited(FAMILY, &ours, &theirs);
+        assert_conflict(name, [&b, &o, &t], &["n: str", "n: bytes"]);
+    }
+}
+
+#[test]
+fn a_field_that_agrees_with_the_ancestors_merges_clean() {
+    for (name, leaf, root) in [
+        ("same type", "n: dict[str, int]", "n: dict[str, int]"),
+        ("spaced differently", "n: dict[str, int]", "n: dict[str,int]"),
+        ("no annotations", "n = 1", "n = 2"),
+        ("one annotation", "n = 1", "n: int = 2"),
+        ("other names", "n: str", "k: bytes"),
+    ] {
+        let leaf = format!("    d: int\n    {leaf}\n");
+        let root = format!("    {root}\n    r: int\n");
+        let [b, o, t, both] = edited(
+            FAMILY,
+            &[("    d: int\n", &leaf)],
+            &[("    r: int\n", &root)],
+        );
+        assert_clean(name, [&b, &o, &t], &both);
+    }
+    // Two classes that have nothing to do with each other.
+    let apart = FAMILY.replace("(Mid)", "").replace("(Root)", "");
+    let [b, o, t, both] = edited(
+        &apart,
+        &[("    d: int\n", "    d: int\n    n: str\n")],
+        &[("    r: int\n", "    n: bytes\n    r: int\n")],
+    );
+    assert_clean("unrelated", [&b, &o, &t], &both);
+}
+
+#[test]
+fn an_override_an_input_has_adds_no_conflict() {
+    // In base: each side changes something else.
+    let base = FAMILY
+        .replace("    s: int\n", "    s: int\n    n: bytes\n")
+        .replace("    c: int\n", "    c: int\n    n: str\n");
+    let [b, o, t, both] = edited(
+        &base,
+        &[("    a: int\n", "    a: bool\n")],
+        &[("    r: int\n", "    r: bool\n")],
+    );
+    assert_clean("in base", [&b, &o, &t], &both);
+    // One side adds both.
+    let [b, o, t, both] = edited(
+        FAMILY,
+        &[
+            ("    d: int\n", "    d: int\n    n: str\n"),
+            ("    r: int\n", "    n: bytes\n    r: int\n"),
+        ],
+        &[("    o: int\n", "    o: bool\n")],
+    );
+    assert_clean("in one side", [&b, &o, &t], &both);
 }
