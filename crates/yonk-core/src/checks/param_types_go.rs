@@ -1011,8 +1011,8 @@ impl<'p, 'r, 'f, 'a> Change<'p, 'r, 'f, 'a> {
                  `{shown}`",
                 self.side.name(),
                 param.index + 1,
-                param.old.0,
-                param.new.0,
+                one_line(param.old.0),
+                one_line(param.new.0),
                 self.side.other().name(),
             ),
         })
@@ -1184,6 +1184,11 @@ impl<'p, 'r, 'f, 'a> Change<'p, 'r, 'f, 'a> {
             args: args.into_iter().map(|a| arg(a, src, package)).collect(),
         })
     }
+}
+
+/// The text of a type on one line.
+fn one_line(ty: &str) -> String {
+    ty.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Whether the node is in the receiver of a method.

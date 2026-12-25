@@ -298,6 +298,13 @@ fn every_way_to_write_the_call_is_reported() {
 }
 
 #[test]
+fn a_type_of_several_lines_is_shown_on_one() {
+    let a = retyped("", "x int", "x struct {\n\tN int\n}");
+    let change = (1, "int", "struct { N int }");
+    found("struct", &[a, calls("a.F(1)")], "b/b.go", change, "a.F(1)");
+}
+
+#[test]
 fn a_call_in_the_package_itself_is_reported() {
     let g = "package a\n\nfunc g() {}\n";
     for (a, call, change) in [
