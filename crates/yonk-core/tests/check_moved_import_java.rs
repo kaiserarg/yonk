@@ -402,11 +402,11 @@ fn the_repository_is_not_read_without_an_import_to_report() {
     }
 }
 
+/// `check_moved_import_java_nested.rs` has `import p.K.Inner`.
 #[test]
 fn nested_classes_are_silent() {
     let class = "public class K {\n    public static class Inner {\n    }\n}\n";
     for import in [
-        "import p.K.Inner;",
         "import p.K.*;",
         "import static p.K.Inner;",
         "import static p.K.Inner.*;",
