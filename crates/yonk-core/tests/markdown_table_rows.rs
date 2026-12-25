@@ -912,6 +912,175 @@ fn a_move_that_the_other_side_left_alone_merges() {
     );
 }
 
+/// One side adds `mode` at the top and the other at the bottom, so the line
+/// merge of that table or list is clean and keeps both; only the part next to
+/// it is merged by row.
+#[test]
+fn one_name_added_to_a_part_the_line_merge_handles_conflicts() {
+    let rows = |rows: Rows| format!("| Input | Meaning |\n| --- | --- |\n{}", rows.join("\n"));
+    let items = |items: Rows| items.join("\n");
+    let old_rows: Rows = &["| `a` | a |", "| `b` | b |", "| `c` | c |"];
+    let old_items: Rows = &["- cut", "- fold", "- glue"];
+    // The part merged by row, in each version.
+    let outputs = ["", "| `x` | x |", "| `y` | y |"]
+        .map(|new| rows(&["| `old` | d |", new]).trim_end().to_owned());
+    type Way<'a> = (&'a str, &'a dyn Fn(&str) -> String);
+    let ways: [Way; 3] = [
+        ("another section", &|part| sections(&[("Inputs", part), ("Outputs", "@")])),
+        ("another section above", &|part| sections(&[("Outputs", "@"), ("Inputs", part)])),
+        ("a table below", &|part| sections(&[("Inputs", &format!("{part}\n\nOutputs:\n\n@"))])),
+    ];
+    let row_cases: [(&str, Rows, Rows); 8] = [
+        ("two texts", &["| `mode` | one |"], &["| `mode` | two |"]),
+        ("one text twice", &["| `mode` | one |"], &["| `mode` | one |"]),
+        ("two spellings", &["| `mode` | one |"], &["| **Mode**: | two |"]),
+        ("HTML", &["| `mode` | one |"], &["| <b>mode</b> | two |"]),
+        ("a character reference", &["| my mode | one |"], &["| my&nbsp;mode | two |"]),
+        ("one version", &["| 1.5 | one |"], &["| v1.5.0 | two |"]),
+        ("without a first cell", &["| | one |"], &["| | two |"]),
+        (
+            "among others",
+            &["| `mode` | one |", "| `p` | p |"],
+            &["| `q` | q |", "| `mode` | two |"],
+        ),
+    ];
+    let item_cases: [(&str, Rows, Rows); 9] = [
+        ("two texts", &["- mode: one"], &["- mode: two"]),
+        ("a lead and a whole item", &["- mode"], &["- `mode` two"]),
+        ("a bold start", &["- **add** tape"], &["- add tape"]),
+        ("checkbox state", &["- [ ] add tape"], &["- [x] add tape"]),
+        ("final period", &["- add tape"], &["- Add tape."]),
+        ("wrapped", &["- add", "  tape"], &["- add tape"]),
+        ("wrapped, nested lines", &["- add", "  tape", "  - clear"], &["- add tape"]),
+        ("wrapped lead", &["- **add", "  tape** one"], &["- **add tape** two"]),
+        ("HTML", &["- add tape"], &["- add", "  <b>tape</b>"]),
+    ];
+    let check = |what: &str, base: &str, ours: &str, theirs: &str| {
+        for (way, file) in ways {
+            // Outputs may not share a header with the table above it.
+            let with = |part: &str, k: usize| {
+                file(part).replace('@', &outputs[k].replace("| Input |", "| Output |"))
+            };
+            conflicts(
+                &format!("{what}, {way}"),
+                &with(base, 0),
+                &with(ours, 1),
+                &with(theirs, 2),
+            );
+        }
+    };
+    for (what, top, bottom) in row_cases {
+        let (base, ours, theirs) = (
+            rows(old_rows),
+            rows(&[top, old_rows].concat()),
+            rows(&[old_rows, bottom].concat()),
+        );
+        check(&format!("a row, {what}"), &base, &ours, &theirs);
+        // The same in a table without outer pipes, and in a quoted one.
+        if what == "two texts" {
+            let bare = |t: &str| t.replace("\n| ", "\n").replace(" |\n", "\n");
+            let bare = |t: &str| bare(&format!("\n{t}\n")).trim().to_owned();
+            check("a row without outer pipes", &bare(&base), &bare(&ours), &bare(&theirs));
+            let quoted = |t: &str| format!("> {}", t.replace('\n', "\n> "));
+            check("a quoted row", &quoted(&base), &quoted(&ours), &quoted(&theirs));
+        }
+    }
+    for (what, top, bottom) in item_cases {
+        check(
+            &format!("an item, {what}"),
+            &items(old_items),
+            &items(&[top, old_items].concat()),
+            &items(&[old_items, bottom].concat()),
+        );
+    }
+    check(
+        "a numbered step",
+        "1. cut\n1. fold\n1. glue",
+        "1. mode: one\n1. cut\n1. fold\n1. glue",
+        "1. cut\n1. fold\n1. glue\n1. mode: two",
+    );
+    check(
+        "a nested item",
+        "- cut\n  - a\n  - b\n  - c",
+        "- cut\n  - mode: one\n  - a\n  - b\n  - c",
+        "- cut\n  - a\n  - b\n  - c\n  - mode: two",
+    );
+}
+
+/// The check above is about one name added by both sides, nothing else.
+#[test]
+fn other_changes_next_to_a_part_merged_by_row_merge() {
+    let rows = |head: &str, rows: Rows| {
+        format!("| {head} | Meaning |\n| --- | --- |\n{}", rows.join("\n"))
+    };
+    let [a, b, c, old, x, y] =
+        ["a", "b", "c", "old", "x", "y"].map(|k| format!("| `{k}` | {k} |"));
+    let [a, b, c, old, x, y] = [&a, &b, &c, &old, &x, &y].map(String::as_str);
+    let (one, two) = ("| `mode` | one |", "| `mode` | two |");
+    let file = |inputs: Rows, items: Rows, outputs: Rows| {
+        sections(&[
+            ("Inputs", &rows("Input", inputs)),
+            ("Steps", &items.join("\n")),
+            ("Outputs", &rows("Output", outputs)),
+        ])
+    };
+    let steps: Rows = &["- cut", "- fold", "- glue"];
+    // The rows of the inputs, and the steps.
+    type File<'a> = [Rows<'a>; 2];
+    let cases: [(&str, File, File, File); 4] = [
+        (
+            "two names",
+            [&[one, a, b, c], &["- mode: one", "- cut", "- fold", "- glue"]],
+            [&[a, b, c, x], &["- cut", "- fold", "- glue", "- ink: two"]],
+            [
+                &[one, a, b, c, x],
+                &["- mode: one", "- cut", "- fold", "- glue", "- ink: two"],
+            ],
+        ),
+        (
+            "one row and one item, added alike",
+            [&[one, a, b, c], &["- mode", "- cut", "- fold", "- glue"]],
+            [&[one, a, b, c, x], &["- mode", "- cut", "- fold", "- glue"]],
+            [&[one, a, b, c, x], &["- mode", "- cut", "- fold", "- glue"]],
+        ),
+        (
+            "one name in two sections",
+            [&[one, a, b, c], steps],
+            [&[a, b, c], &["- cut", "- fold", "- glue", "- mode: two"]],
+            [&[one, a, b, c], &["- cut", "- fold", "- glue", "- mode: two"]],
+        ),
+        (
+            "HTML that one side adds alone",
+            [&["| <b>mode</b> | one |", a, b, c], steps],
+            [&[a, b, c], steps],
+            [&["| <b>mode</b> | one |", a, b, c], steps],
+        ),
+    ];
+    for (what, ours, theirs, want) in cases {
+        clean(
+            what,
+            [
+                &file(&[a, b, c], steps, &[old]),
+                &file(ours[0], ours[1], &[old, x]),
+                &file(theirs[0], theirs[1], &[old, y]),
+            ],
+            &file(want[0], want[1], &[old, x, y]),
+            &file(want[0], want[1], &[old, y, x]),
+        );
+    }
+    // An existing `mode` edited in the other table is no new one.
+    clean(
+        "added to one section, edited in another",
+        [
+            &file(&[a, b, c], steps, &[one, old]),
+            &file(&[two, a, b, c], steps, &[one, old, x]),
+            &file(&[a, b, c], steps, &[two, old, y]),
+        ],
+        &file(&[two, a, b, c], steps, &[two, old, x, y]),
+        &file(&[two, a, b, c], steps, &[two, old, y, x]),
+    );
+}
+
 /// A row of the model below: its first cell and its second.
 type Row = (u8, u8);
 

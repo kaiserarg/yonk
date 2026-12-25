@@ -26,7 +26,9 @@
 //! a conflict when a side keeps no item of a list that both sides changed, or
 //! has an item of another list in it. A section can look right on its own while
 //! the file is not: when a row or item that one side moved to another section and
-//! the other side deleted would come back, the file stays a conflict.
+//! the other side deleted would come back, the file stays a conflict. So it does
+//! when both sides added one name to a section, even where the line merge kept
+//! both (one at the top of a table, one at the bottom).
 //!
 //! Only a merge the line merge itself can't do cleanly is attempted: when
 //! git's merge is clean, the result is [`Structured::Unsupported`] and the
@@ -549,6 +551,8 @@ fn merge_sections(
     };
     // The last section whose tables and lists were merged by row and item.
     let mut by_block = None;
+    // The sections both sides changed: base, ours, theirs and merged.
+    let mut changed = Vec::new();
     ins.write(&mut out, 0)?;
     for (g, bs) in b.iter().enumerate() {
         let key = bs.key.as_str();
@@ -583,6 +587,10 @@ fn merge_sections(
                     (false, false) => key,
                 };
                 out.push(new_key, &text, blank)?;
+                let sides = [bs.text, o[i].text, t[j].text];
+                if key != FRONT_MATTER && sides[1] != sides[0] && sides[2] != sides[0] {
+                    changed.push((key, sides, text));
+                }
             }
             // Removed on one side: fine if the other side left it alone, a
             // conflict if it edited it.
@@ -603,6 +611,13 @@ fn merge_sections(
             || !nothing_came_back(base, ours, theirs, &out.text)
         {
             return Ok(clash(key));
+        }
+        // Once a part is merged by row, the file is no longer git's own merge,
+        // so the parts that the line merge handled must hold up too.
+        for (key, [b, o, t], merged) in &changed {
+            if added_twice([b, o, t, merged]) {
+                return Ok(clash(key));
+            }
         }
     }
     Ok(Structured::Clean(out.text))
@@ -895,27 +910,120 @@ fn is_delimiter(line: &str) -> bool {
     line.contains('|') && line.contains('-') && line.trim().bytes().all(|b| b"|-: \t".contains(&b))
 }
 
+/// The text of a list item from its marker's last character on (`true`), or the
+/// first cell of a table row (`false`). `None` for any other line.
+fn entry(line: &str) -> Option<(bool, &str)> {
+    let line = line.trim();
+    if bullet(line).is_some() {
+        return Some((true, line));
+    }
+    let number = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    if number.len() < line.len() && (number.starts_with(". ") || number.starts_with(") ")) {
+        return Some((true, number));
+    }
+    let row = line.strip_prefix('|').unwrap_or(line);
+    let (end, _) = row
+        .match_indices('|')
+        .find(|(i, _)| !row[..*i].ends_with('\\'))?;
+    Some((false, &row[..end]))
+}
+
 /// What a table row or list item is about, however its table or list is written:
 /// the first cell, or what the item starts with (its whole first line if nothing
 /// marks that). `None` for any other line.
 fn entry_name(line: &str) -> Option<String> {
-    let line = line.trim();
-    let number = line.trim_start_matches(|c: char| c.is_ascii_digit());
-    let name = if bullet(line).is_some()
-        || (number.len() < line.len() && (number.starts_with(". ") || number.starts_with(") ")))
-    {
-        // From the marker's last character on, as for a bullet.
-        let item = if bullet(line).is_some() { line } else { number };
-        lead(item).unwrap_or_else(|| row_key(item_text(item)))
+    let (item, text) = entry(line)?;
+    let name = if item {
+        lead(text).unwrap_or_else(|| row_key(item_text(text)))
     } else {
-        let row = line.strip_prefix('|').unwrap_or(line);
-        let end = row
-            .match_indices('|')
-            .find(|(i, _)| !row[..*i].ends_with('\\'))?
-            .0;
-        row_key(&row[..end])
+        row_key(text)
     };
     (!name.is_empty()).then_some(name)
+}
+
+/// Did both sides add a row or item with one name to a section, and does its
+/// merge have both? Its tables and lists are read as one, since a table or list
+/// can't be told from the next one for sure. Also `true` when both sides added
+/// something and one of the new names is [`unreadable`].
+fn added_twice(versions: [&str; 4]) -> bool {
+    // Per name: how often each version has it, and whether it can be read.
+    let mut counts = HashMap::<String, ([usize; 4], bool)>::new();
+    for (i, text) in versions.into_iter().enumerate() {
+        for (names, hidden) in entries(text) {
+            for name in names {
+                let count = counts.entry(name).or_default();
+                count.0[i] += 1;
+                count.1 |= hidden;
+            }
+        }
+    }
+    let (mut ours, mut theirs, mut unread) = (false, false, false);
+    for ([b, o, t, m], hidden) in counts.into_values() {
+        match (o > b, t > b) {
+            // The same addition on both sides is written once.
+            (true, true) if m > o.max(t) => return true,
+            (true, false) => ours = true,
+            (false, true) => theirs = true,
+            _ => continue,
+        }
+        unread |= hidden;
+    }
+    ours && theirs && unread
+}
+
+/// Every table row and list item of a section, nested, numbered and quoted ones
+/// included: its names, as [`merge_rows`] and [`merge_list`] compare them, and
+/// whether they are [`unreadable`].
+fn entries(section: &str) -> Vec<(HashSet<String>, bool)> {
+    // Per entry: is it an item, its first line and all its lines.
+    let mut found: Vec<(bool, &str, String)> = Vec::new();
+    let mut opaque = Opaque::default();
+    // Is the next line a wrapped line of the last item, if it is no entry?
+    let mut open = false;
+    fn unquoted(l: &str) -> &str {
+        l.trim_start_matches([' ', '\t', '>'])
+    }
+    let mut lines = section.lines().peekable();
+    while let Some(line) = lines.next() {
+        if opaque.covers(line) {
+            open = false;
+            continue;
+        }
+        let text = unquoted(line);
+        if lines.next_if(|l| is_delimiter(unquoted(l))).is_some() {
+            // A table's header.
+            open = false;
+        } else if let Some((item, first)) = entry(text) {
+            found.push((item, first, first.to_owned()));
+            open = item;
+        } else if text.trim().is_empty() {
+            open = false;
+        } else if let Some((_, _, whole)) = found.last_mut().filter(|_| open) {
+            whole.push(' ');
+            whole.push_str(text.trim());
+        }
+    }
+    let names = |(item, first, whole): (bool, &str, String)| {
+        if !item {
+            let key = trim_name(&row_key(first));
+            // `1.5` and `v1.5.0` are one version.
+            let key = version(&key).map_or(key, |v| format!("{v:?}"));
+            return (HashSet::from([key]), unreadable(first));
+        }
+        let names = [first, &whole]
+            .into_iter()
+            .flat_map(|text| [lead(text), Some(row_key(item_text(text)))])
+            .flatten()
+            .map(|name| trim_name(&name))
+            .collect();
+        (names, unreadable(item_text(&whole)))
+    };
+    found.into_iter().map(names).collect()
+}
+
+/// A name without the punctuation it may end with.
+fn trim_name(name: &str) -> String {
+    name.trim_end_matches([':', '.', ' ']).to_owned()
 }
 
 /// The base items `s..e` that a side replaced with its items `new`; nothing
@@ -1302,8 +1410,8 @@ fn merge_list(b: &Items<'_>, o: &Items<'_>, t: &Items<'_>) -> Option<String> {
                 .iter()
                 .flat_map(|i| [i.value[0], i.raw])
                 .map(|text| row_key(item_text(text)));
-            let trim = |name: String| name.trim_end_matches([':', '.', ' ']).to_owned();
-            Some(leads.into_iter().chain(texts).map(trim).collect())
+            let names = leads.into_iter().chain(texts);
+            Some(names.map(|name| trim_name(&name)).collect())
         };
         if !names(&on)?.is_disjoint(&names(&tn)?) {
             return None;
