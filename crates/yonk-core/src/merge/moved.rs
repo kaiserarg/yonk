@@ -14,9 +14,10 @@
 //! Git conflicts instead when the code went into a new function that the old
 //! place now calls. [`merge`] then makes the other side's edit in that helper
 //! itself, where every sign says the code there is the same code and the edit
-//! means the same thing in it: the names it uses must hold the same values
-//! ([`Values`]) and not be copies that it could change, and `self` or `this`
-//! be the same object. A name that is private to a class (`__key` in Python,
+//! means the same thing in it: the old place calls the helper once, in the very
+//! cases in which the code ran ([`runs_as_before`]), the names it uses must
+//! hold the same values ([`Values`]) and not be copies that it could change,
+//! and `self` or `this` be the same object. A name that is private to a class (`__key` in Python,
 //! `#key` or a `private` member in TypeScript) must stay in that class
 //! ([`private_names_hold`]). In doubt it declines and the conflict stays.
 
@@ -873,7 +874,11 @@ fn moved_hunk(
         return None;
     }
     let calls = calls_of(mover, kept, helper_name);
-    if calls.is_empty() || !calls.iter().all(|c| reaches(mover, *c, kept, helper)) {
+    // A second call may stand for other code that only looked alike.
+    let [call] = calls[..] else {
+        return None;
+    };
+    if !reaches(mover, call, kept, helper) {
         return None;
     }
 
@@ -916,6 +921,23 @@ fn moved_hunk(
     if !only_new_callers(base, mover, kept, helper, helper_name) {
         return None;
     }
+    let spot = |v, function, code| Spot {
+        v,
+        function,
+        code,
+        caller: None,
+        params: HashMap::new(),
+    };
+    let in_kept = spot(mover, kept, call);
+    let in_helper = Spot {
+        caller: Some(&in_kept),
+        params: params(mover, helper),
+        ..spot(mover, helper, mover.first(at.start)?)
+    };
+    let in_base = spot(base, function, base.first(old.start)?);
+    if !runs_as_before(&in_base, &in_kept, &in_helper) {
+        return None;
+    }
 
     // The edit says the same thing there.
     let (old_names, new_names) = (base.names(&old), other.names(&new));
@@ -951,7 +973,7 @@ fn moved_hunk(
         .any(|f| ["return", "yield"].contains(f));
     let everywhere = every_call(mover, helper, helper_name);
     let only_caller = everywhere.as_ref().is_some_and(|c| c.len() == calls.len());
-    if gives_back && !(only_caller && calls.iter().all(|c| is_returned(*c))) {
+    if gives_back && !(only_caller && is_returned(call)) {
         return None;
     }
     let values = Values {
@@ -1029,7 +1051,7 @@ const IMPLICIT: &[&str] = &[
 ];
 
 /// Whether nothing that was there in base reaches `helper` in `mover`, but for
-/// `kept`, the function the code left. An existing function that now calls it
+/// one call in `kept`, the function the code left. An existing function that now calls it
 /// (in place of a loop of its own, say) would get the edit too, and nobody
 /// edited that function. New callers are fine, unless existing code reaches
 /// the helper through them. Only this file is seen: a caller in another one
@@ -1044,7 +1066,7 @@ fn only_new_callers<'a>(
     let in_base = |name: &str| base.lines.iter().any(|l| super::mentions(l, name));
     let mut seen = HashSet::from([helper_name]);
     let mut todo = vec![helper_name];
-    let mut new_callers = false;
+    let (mut new_callers, mut called) = (false, false);
     while let Some(name) = todo.pop() {
         // Not only calls: a list, a decorator or a string can hand it on.
         let mut found = Vec::new();
@@ -1057,7 +1079,18 @@ fn only_new_callers<'a>(
             let around: Vec<Node> = std::iter::successors(leaf.parent(), |n| n.parent())
                 .filter(|n| is_named_function(*n))
                 .collect();
-            if around.iter().any(|f| *f == kept || *f == helper) {
+            // The old function names the helper in its one call, and nothing
+            // that leads there as well. The helper doesn't call itself.
+            if around.contains(&kept) {
+                if name != helper_name || std::mem::replace(&mut called, true) {
+                    return false;
+                }
+                continue;
+            }
+            if around.contains(&helper) {
+                if helper.child_by_field_name("name") != Some(leaf) {
+                    return false;
+                }
                 continue;
             }
             let is_new = |f: &Node<'a>| plain_name(mover, *f).is_some_and(|n| !in_base(n));
@@ -1095,6 +1128,581 @@ fn only_new_callers<'a>(
         let now = function_names(mover);
         let was = function_names(base);
         was.iter().all(|(n, c)| now.get(n).is_some_and(|m| m >= c))
+    }
+}
+
+/// Statements after which the code that follows them may not run.
+const EXITS: &[&str] = &[
+    "return_statement",
+    "throw_statement",
+    "raise_statement",
+    "break_statement",
+    "continue_statement",
+    "goto_statement",
+    "fallthrough_statement",
+    "assert_statement",
+];
+
+/// Calls that end the program, or in Go the function.
+const ENDS: &[&str] = &["panic", "os.Exit", "log.Fatal", "process.exit", "sys.exit"];
+
+/// Kinds of nodes that always run what is in them, once.
+const PLAIN: &[&str] = &[
+    "block",
+    "statement_block",
+    "statement_list",
+    "switch_body",
+    "expression_statement",
+    "return_statement",
+    "lexical_declaration",
+    "variable_declaration",
+    "variable_declarator",
+    "var_declaration",
+    "var_spec",
+    "assignment",
+    "assignment_expression",
+    "assignment_statement",
+    "short_var_declaration",
+    "expression_list",
+    "parenthesized_expression",
+    "await",
+    "await_expression",
+    "arguments",
+    "argument_list",
+    "keyword_argument",
+    "unary_expression",
+    "not_operator",
+    "object",
+    "pair",
+    "array",
+    "list",
+    "tuple",
+    "dictionary",
+];
+
+fn is_loop(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "for_statement" | "for_in_statement" | "while_statement" | "do_statement"
+    )
+}
+
+fn is_function(node: Node) -> bool {
+    is_named_function(node)
+        || matches!(
+            node.kind(),
+            "arrow_function"
+                | "function_expression"
+                | "generator_function"
+                | "func_literal"
+                | "lambda"
+        )
+}
+
+/// One case of a `switch`, `select` or `match`.
+fn is_case(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "switch_case"
+            | "switch_default"
+            | "expression_case"
+            | "type_case"
+            | "default_case"
+            | "communication_case"
+            | "case_clause"
+    )
+}
+
+fn contains(outer: Node, inner: Node) -> bool {
+    let (outer, inner) = (outer.byte_range(), inner.byte_range());
+    outer.start <= inner.start && inner.end <= outer.end
+}
+
+/// A part of what decides whether some code runs.
+#[derive(Clone, PartialEq)]
+enum Token<'a> {
+    Text(&'a str),
+    /// A variable, with every place that sets it; none for a name that the
+    /// function doesn't bind.
+    Name(&'a str, Vec<SetBy<'a>>),
+    /// What a loop goes over, with the function whose result alone it is.
+    Over(Option<&'a str>, Vec<Token<'a>>),
+}
+
+#[derive(Clone, PartialEq)]
+struct SetBy<'a> {
+    how: Vec<&'a str>,
+    /// The function whose result alone it is.
+    made: Option<&'a str>,
+    /// Set before the code runs, by its place in the file.
+    before: bool,
+    param: bool,
+}
+
+/// When some code runs: the branches, loops and closures around it, outermost
+/// first, and the ways to leave before it is reached or reached again.
+struct Runs<'a> {
+    around: Vec<Token<'a>>,
+    exits_before: Vec<Vec<Token<'a>>>,
+    /// Behind it, in a loop around it.
+    exits_after: Vec<Vec<Token<'a>>>,
+}
+
+/// The place of `code` in `function`. For a helper, `caller` is the place of
+/// its only call, by which its parameters are read as their arguments.
+struct Spot<'s, 'a> {
+    v: &'s Version<'a>,
+    function: Node<'a>,
+    code: Node<'a>,
+    caller: Option<&'s Spot<'s, 'a>>,
+    params: HashMap<&'a str, Option<usize>>,
+}
+
+impl<'a> Spot<'_, 'a> {
+    /// The nodes around `node` within the function, inside out.
+    fn above(&self, node: Node<'a>) -> impl Iterator<Item = Node<'a>> {
+        let function = self.function;
+        std::iter::successors(node.parent(), |n| n.parent()).take_while(move |n| *n != function)
+    }
+
+    /// `None` if that can't be told.
+    fn runs(&self) -> Option<Runs<'a>> {
+        let mut exits = Vec::new();
+        let f = self.function;
+        let rows = f.start_position().row..f.end_position().row + 1;
+        self.v.walk(&rows, |n| {
+            let called = n.child_by_field_name("function");
+            let ends = matches!(n.kind(), "call" | "call_expression")
+                && called.is_some_and(|c| ENDS.contains(&self.v.str(c)));
+            if (EXITS.contains(&n.kind()) || ends) && contains(f, n) && !contains(n, self.code) {
+                exits.push(n);
+            }
+        });
+        exits.sort_by_key(Node::start_byte);
+        let mut runs = Runs {
+            around: self.around(self.code)?,
+            exits_before: Vec::new(),
+            exits_after: Vec::new(),
+        };
+        for exit in exits {
+            let before = exit.start_byte() < self.code.start_byte();
+            if !self.matters(exit, before) {
+                continue;
+            }
+            let mut tokens = self.around(exit)?;
+            tokens.push(Token::Text(exit.kind()));
+            match before {
+                true => runs.exits_before.push(tokens),
+                false => runs.exits_after.push(tokens),
+            }
+        }
+        Some(runs)
+    }
+
+    /// Whether leaving at `exit` can keep the code from running.
+    fn matters(&self, exit: Node<'a>, before: bool) -> bool {
+        let mut looped = false;
+        for n in self.above(exit) {
+            let holds = contains(n, self.code);
+            if is_function(n) {
+                // It only leaves this function.
+                return holds && (before || looped);
+            }
+            looped |= is_loop(n) && holds;
+            let switch = n.kind().contains("switch") || n.kind() == "select_statement";
+            let target = match exit.kind() {
+                "break_statement" => {
+                    is_loop(n) || switch && n.kind() != "switch_body" && !is_case(n)
+                }
+                "continue_statement" => is_loop(n),
+                _ => false,
+            };
+            // With a label it may leave more than the nearest one.
+            if target && exit.named_child_count() == 0 {
+                return holds && (before || looped);
+            }
+        }
+        before || looped
+    }
+
+    /// What is around `node` that decides whether and how often it runs.
+    fn around(&self, node: Node<'a>) -> Option<Vec<Token<'a>>> {
+        let mut parts = Vec::new();
+        let mut child = node;
+        for parent in self.above(node) {
+            let mut part = vec![
+                Token::Text(parent.kind()),
+                Token::Text(field_of(parent, child).unwrap_or("")),
+            ];
+            if is_case(parent) {
+                self.cases(parent, &mut part)?;
+                parts.push(part);
+            } else if !self.is_plain(parent) {
+                // A closure runs as often as what it is given to calls it.
+                let given = parent.parent().filter(|_| is_function(parent));
+                let given = given.filter(|p| matches!(p.kind(), "arguments" | "argument_list"));
+                if let Some(call) = given.and_then(|p| p.parent()) {
+                    let callee = call.child_by_field_name("function");
+                    let callee = callee.or_else(|| call.child_by_field_name("constructor"))?;
+                    self.tokens(callee, None, &mut part)?;
+                }
+                self.tokens(parent, Some(child), &mut part)?;
+                parts.push(part);
+            }
+            child = parent;
+        }
+        parts.reverse();
+        Some(parts.concat())
+    }
+
+    fn is_plain(&self, node: Node<'a>) -> bool {
+        match node.kind() {
+            // `a?.each(f())` may not call `f`.
+            "call" | "call_expression" => !leaves(node, true)
+                .iter()
+                .any(|l| self.v.str(*l).starts_with("?.")),
+            "binary_expression" | "binary_operator" => {
+                let operator = node.child_by_field_name("operator");
+                operator.is_some_and(|o| !["&&", "||", "??"].contains(&self.v.str(o)))
+            }
+            kind => PLAIN.contains(&kind),
+        }
+    }
+
+    /// The heads of `case` and of those that are tried before it.
+    fn cases(&self, case: Node<'a>, out: &mut Vec<Token<'a>>) -> Option<()> {
+        let all = parts(case.parent()?);
+        // The default is what is left by all others.
+        let default = case.kind().contains("default");
+        for one in all.into_iter().filter(|n| is_case(*n)) {
+            if one.start_byte() > case.start_byte() && !default {
+                break;
+            }
+            out.push(Token::Text(if one == case { "here" } else { "other" }));
+            let mut cursor = one.walk();
+            let head = one.children(&mut cursor);
+            for n in head.take_while(|n| n.kind() != ":") {
+                self.tokens(n, None, out)?;
+            }
+        }
+        Some(())
+    }
+
+    /// The leaves of `node` in front of `until`, without the blocks in it.
+    fn tokens(
+        &self,
+        node: Node<'a>,
+        until: Option<Node<'a>>,
+        out: &mut Vec<Token<'a>>,
+    ) -> Option<()> {
+        // `while` comes last there.
+        let until = until.filter(|_| node.kind() != "do_statement");
+        let mut stack = vec![node];
+        while let Some(n) = stack.pop() {
+            let past = until.is_some_and(|u| n.start_byte() >= u.start_byte());
+            if past || is_block(n) || is_case(n) || n.kind() == "comment" {
+                continue;
+            }
+            if n != node && loops_over(n) {
+                self.loops_over(n, out)?;
+            } else if n.child_count() == 0 {
+                self.leaf(n, out)?;
+            } else {
+                let mut cursor = n.walk();
+                let children: Vec<Node> = n.children(&mut cursor).collect();
+                stack.extend(children.into_iter().rev());
+            }
+        }
+        Some(())
+    }
+
+    /// What a loop goes over: `rows = load(a)` and `for row in rows` is the
+    /// same as `for row in load(b)`, for the arguments are the mover's to
+    /// change.
+    fn loops_over(&self, node: Node<'a>, out: &mut Vec<Token<'a>>) -> Option<()> {
+        let mut made = None;
+        if matches!(node.kind(), "call" | "call_expression") {
+            made = Some(self.v.str(node.child_by_field_name("function")?));
+        } else if node.kind() == "identifier" {
+            if let Some((caller, arg)) = self.argument(node) {
+                return caller.loops_over(arg?, out);
+            }
+            if let [one] = &self.set_by(node)[..] {
+                made = one.made.filter(|_| one.before);
+            }
+        }
+        let mut tokens = Vec::new();
+        self.tokens(node, None, &mut tokens)?;
+        out.push(Token::Over(made, tokens));
+        Some(())
+    }
+
+    /// If `name` is a parameter of the helper: where it is called, and the
+    /// argument it is given there, if that is plain to see.
+    fn argument(&self, name: Node<'a>) -> Option<(&Spot<'_, 'a>, Option<Node<'a>>)> {
+        let caller = self.caller?;
+        let text = self.v.str(name);
+        let set = bindings(self.v, self.function, text);
+        let param = |n: &Node<'a>| setter(*n).is_none() && self.header_binds(name, text).is_none();
+        if !set.iter().any(param) {
+            return None;
+        }
+        let found = self.params.get(text).filter(|_| set.len() == 1);
+        let arg = found.and_then(|at| match at {
+            Some(at) => argument(self.v, caller.code, text, *at),
+            None => called_on(caller.code),
+        });
+        Some((caller, arg))
+    }
+
+    /// The loop or closure around `leaf` whose head alone sets `name`.
+    fn header_binds(&self, leaf: Node<'a>, name: &str) -> Option<Node<'a>> {
+        let set = bindings(self.v, self.function, name);
+        self.above(leaf).find(|n| {
+            let mut inside = set.iter().filter(|b| contains(*n, **b)).peekable();
+            (is_loop(*n) || is_function(*n))
+                && inside.peek().is_some()
+                && inside.all(|b| header(*n).contains(b))
+        })
+    }
+
+    /// Where the variable at `leaf` is set.
+    fn set_by(&self, leaf: Node<'a>) -> Vec<SetBy<'a>> {
+        let set = bindings(self.v, self.function, self.v.str(leaf));
+        let seen = set.into_iter().filter(|n| {
+            let scope = scopes(*n).next();
+            scope.is_some_and(|s| contains(s, leaf))
+        });
+        seen.map(|n| SetBy {
+            how: binder(n).map_or_else(Vec::new, |b| untyped(self.v, b)),
+            made: made_by(self.v, n),
+            before: n.start_byte() < self.code.start_byte(),
+            param: setter(n).is_none(),
+        })
+        .collect()
+    }
+
+    fn leaf(&self, leaf: Node<'a>, out: &mut Vec<Token<'a>>) -> Option<()> {
+        let text = self.v.str(leaf);
+        match role(leaf) {
+            Some(false) if text != "self" => {}
+            // The head of a loop or closure is compared as a whole.
+            _ => {
+                out.push(Token::Text(text));
+                return Some(());
+            }
+        }
+        if self.header_binds(leaf, text).is_some() {
+            out.push(Token::Text(text));
+        } else if let Some((caller, arg)) = self.argument(leaf) {
+            let arg = arg?;
+            // `!all` for `all = a || b` is not `!a || b`.
+            let whole = arg.child_count() == 0
+                || ["member_expression", "attribute", "selector_expression"].contains(&arg.kind());
+            out.extend((!whole).then_some(Token::Text("(")));
+            caller.tokens(arg, None, out)?;
+            out.extend((!whole).then_some(Token::Text(")")));
+        } else {
+            out.push(Token::Name(text, self.set_by(leaf)));
+        }
+        Some(())
+    }
+
+    /// What the function takes from its variable `name`: properties, and
+    /// `for` where it loops over it. Nothing for a mere flag.
+    fn taken_from(&self, name: &str) -> HashSet<&'a str> {
+        let rows = self.function.start_position().row..self.function.end_position().row + 1;
+        let mut names = self.v.names(&rows);
+        names.retain(|n| contains(self.function, n.node));
+        let looped = names.iter().any(|n| n.text == name && loops_over(n.node));
+        let all = uses(self.v, &names, name).into_iter();
+        all.filter_map(|u| u.strip_prefix(name))
+            .filter(|p| !p.is_empty())
+            .chain(looped.then_some("for"))
+            .collect()
+    }
+
+    fn has(&self, name: &str) -> bool {
+        let mut found = false;
+        let rows = self.function.start_position().row..self.function.end_position().row + 1;
+        self.v.walk(&rows, |n| {
+            found |= contains(self.function, n) && role(n).is_some() && self.v.str(n) == name;
+        });
+        found
+    }
+}
+
+/// The leaves of what sets a variable, without its type and any blocks.
+fn untyped<'a>(v: &Version<'a>, node: Node<'a>) -> Vec<&'a str> {
+    let of_type = |leaf: &Node<'a>| {
+        std::iter::successors(Some(*leaf), |n| n.parent())
+            .take_while(|n| *n != node)
+            .any(|n| matches!(n.kind(), "type_annotation" | "type"))
+    };
+    let all = header(node).into_iter().filter(|l| !of_type(l));
+    all.map(|l| v.str(l)).collect()
+}
+
+/// Whether `node` is what a loop over elements goes over.
+fn loops_over(node: Node) -> bool {
+    node.parent().is_some_and(|p| {
+        let kinds = [
+            "for_statement",
+            "for_in_statement",
+            "range_clause",
+            "for_in_clause",
+        ];
+        kinds.contains(&p.kind()) && p.child_by_field_name("right") == Some(node)
+    })
+}
+
+/// The argument that `call` gives the parameter `name`, number `at`.
+fn argument<'a>(v: &Version<'a>, call: Node<'a>, name: &str, at: usize) -> Option<Node<'a>> {
+    let args = parts(call.child_by_field_name("arguments")?);
+    let keyword = args.iter().find(|n| {
+        let key = n.child_by_field_name("name");
+        n.kind() == "keyword_argument" && key.is_some_and(|k| v.str(k) == name)
+    });
+    if let Some(arg) = keyword {
+        return arg.child_by_field_name("value");
+    }
+    let before = args.get(..=at)?;
+    let unclear = [
+        "spread_element",
+        "list_splat",
+        "dictionary_splat",
+        "variadic_argument",
+        "keyword_argument",
+    ];
+    let plain = !before.iter().any(|n| unclear.contains(&n.kind()));
+    before.last().copied().filter(|_| plain)
+}
+
+/// Whether the moved code runs in the mover in the very cases it ran in base:
+/// the branches, loops and early exits around the only call, followed by those
+/// around the code in the helper, must be the ones there were. A call lifted
+/// out of an `else` would take the edit to a case that nobody edited.
+///
+/// Conditions are compared word for word, so one written another way counts
+/// as changed. Each variable in them must be set the same way or be the result
+/// of the same function. What those are given is the mover's to change.
+fn runs_as_before<'a>(base: &Spot<'_, 'a>, kept: &Spot<'_, 'a>, helper: &Spot<'_, 'a>) -> bool {
+    let (Some(was), Some(outer), Some(inner)) = (base.runs(), kept.runs(), helper.runs()) else {
+        return false;
+    };
+    // A `return` in the helper only ends this turn of a loop around the call.
+    let returns = |exits: &[Vec<Token>]| {
+        let last = |e: &Vec<Token>| e.last() == Some(&Token::Text("return_statement"));
+        exits.iter().any(last)
+    };
+    let in_loop = kept
+        .above(kept.code)
+        .take_while(|n| !is_function(*n))
+        .any(is_loop);
+    if in_loop && (returns(&inner.exits_before) || returns(&inner.exits_after)) {
+        return false;
+    }
+    let within = |exits: Vec<Vec<Token<'a>>>| -> Vec<Vec<Token<'a>>> {
+        let all = exits.into_iter();
+        all.map(|e| [outer.around.clone(), e].concat()).collect()
+    };
+    let around = [outer.around.clone(), inner.around].concat();
+    let before = [outer.exits_before, within(inner.exits_before)].concat();
+    let after = [within(inner.exits_after), outer.exits_after].concat();
+
+    let mut same = Same {
+        base,
+        kept,
+        helper,
+        renamed: HashMap::new(),
+    };
+    let mut all_same = |was: &[Vec<Token<'a>>], now: &[Vec<Token<'a>>]| {
+        was.len() == now.len() && was.iter().zip(now).all(|(a, b)| same.tokens(a, b))
+    };
+    let around = without_narrowing(&was.around, around);
+    all_same(&[was.around], &[around])
+        && all_same(&was.exits_before, &before)
+        && all_same(&was.exits_after, &after)
+}
+
+/// `now` without each `> 0` that it adds to the condition of an `if` around
+/// the code which was a plain variable or property: what is above zero is also
+/// true, so the code runs in no new case.
+fn without_narrowing<'a>(was: &[Token<'a>], now: Vec<Token<'a>>) -> Vec<Token<'a>> {
+    let is =
+        |t: Option<&Token>, text: &[&str]| matches!(t, Some(Token::Text(t)) if text.contains(t));
+    let mut out: Vec<Token> = Vec::new();
+    let mut rest = now.into_iter().peekable();
+    while let Some(token) = rest.next() {
+        let at = out.len();
+        let ends = is(was.get(at), &[")", ":"]) && is(Some(&token), &[">"]);
+        let plain = || {
+            let head = out.iter().rposition(|t| is(Some(t), &["if"]))?;
+            let (before, condition) = (out.get(..head)?, out.get(head + 1..)?);
+            let word = |t: &Token| match t {
+                Token::Text(t) => {
+                    let mut chars = t.chars();
+                    chars.all(|c| c.is_alphanumeric() || "_.(".contains(c))
+                }
+                Token::Name(..) => true,
+                Token::Over(..) => false,
+            };
+            let operator = ["not", "and", "or", "in", "is", "await", "typeof", "void"];
+            let simple = condition.iter().all(|t| word(t) && !is(Some(t), &operator));
+            (simple && is(before.last(), &["consequence"])).then_some(())
+        };
+        if ends && is(rest.peek(), &["0"]) && plain().is_some() {
+            rest.next();
+        } else {
+            out.push(token);
+        }
+    }
+    out
+}
+
+/// Compares conditions of base with those of the mover.
+struct Same<'s, 'a> {
+    base: &'s Spot<'s, 'a>,
+    kept: &'s Spot<'s, 'a>,
+    helper: &'s Spot<'s, 'a>,
+    /// Variables of base by their new names.
+    renamed: HashMap<&'a str, &'a str>,
+}
+
+impl<'a> Same<'_, 'a> {
+    fn tokens(&mut self, was: &[Token<'a>], now: &[Token<'a>]) -> bool {
+        was.len() == now.len() && was.iter().zip(now).all(|(a, b)| self.token(a, b))
+    }
+
+    fn token(&mut self, was: &Token<'a>, now: &Token<'a>) -> bool {
+        match (was, now) {
+            (Token::Over(f, a), Token::Over(g, b)) => f.is_some() && f == g || self.tokens(a, b),
+            (Token::Name(a, set_a), Token::Name(b, set_b)) => {
+                let result = matches!((&set_a[..], &set_b[..]), ([x], [y])
+                    if x.made.is_some() && x.made == y.made && x.before == y.before);
+                a == b && (set_a == set_b || result) || self.same_thing((a, set_a), (b, set_b))
+            }
+            _ => was == now,
+        }
+    }
+
+    /// Whether both are the thing the code works on, which the mover gets in
+    /// another way (`if not user: return` before `user.id`): a local set once
+    /// from which the same is taken. Under a new name, the old one must be gone
+    /// and the new one not have been there. A flag may now mean anything.
+    fn same_thing(
+        &mut self,
+        (a, set_a): (&'a str, &[SetBy<'a>]),
+        (b, set_b): (&'a str, &[SetBy<'a>]),
+    ) -> bool {
+        let local = |set: &[SetBy]| matches!(set, [x] if x.before && !x.param);
+        let taken = self.base.taken_from(a);
+        local(set_a)
+            && local(set_b)
+            && *self.renamed.entry(a).or_insert(b) == b
+            && (a == b || !self.kept.has(a) && !self.helper.has(a) && !self.base.has(b))
+            && !taken.is_empty()
+            && taken == self.helper.taken_from(b)
     }
 }
 

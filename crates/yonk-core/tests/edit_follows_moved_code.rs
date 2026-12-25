@@ -1884,3 +1884,203 @@ fn a_new_function_calls_the_helper_too() {
     ts_more_clean("", &new);
     ts_more_clean(RESEND, &format!("{RESEND}{new}"));
 }
+
+/// The review's example: the `else` loop goes into a helper.
+const PY_BRANCHES: &str = "\
+def total(rows, fast):
+    begin(rows)
+    if fast:
+        out = [r.price for r in rows]
+        for r in rows:
+            sink(r.price)
+    else:
+        for row in rows:
+            check(row)
+            sink(row.price)
+            note(row)
+    end(rows)
+";
+
+const PY_EACH: &str = "
+
+def each(rows):
+    for row in rows:
+        check(row)
+        sink(row.price)
+        note(row)
+";
+
+const TS_BRANCHES: &str = "\
+export function total(rows: Row[], fast: boolean) {
+  begin(rows);
+  if (fast) {
+    const out = rows.map(r => r.price);
+    for (const r of rows) {
+      push(out, r.price);
+    }
+  } else {
+    for (const row of rows) {
+      check(row);
+      sink(row.price);
+      note(row);
+    }
+  }
+  end(rows);
+}
+";
+
+const TS_EACH: &str = "
+function each(rows: Row[]) {
+  for (const row of rows) {
+    check(row);
+    sink(row.price);
+    note(row);
+  }
+}
+";
+
+fn total(path: &str, body: &str) -> String {
+    match path {
+        "a.py" => format!("def total(rows, fast):\n    begin(rows)\n{body}    end(rows)\n{PY_EACH}"),
+        _ => format!(
+            "export function total(rows: Row[], fast: boolean) {{\n  begin(rows);\n{body}  end(rows);\n}}\n{TS_EACH}"
+        ),
+    }
+}
+
+fn count_too(text: &str) -> String {
+    swap(text, "sink(row.price)", "sink(row.price * row.count)")
+}
+
+#[track_caller]
+fn branches_conflict(path: &str, body: &str) {
+    let base = if path == "a.py" { PY_BRANCHES } else { TS_BRANCHES };
+    conflicts(path, base, &total(path, body), &count_too(base));
+}
+
+const PY_FAST: &str = "    if fast:\n        out = [r.price for r in rows]\n        for r in rows:\n            sink(r.price)\n";
+const TS_FAST: &str = "  if (fast) {\n    const out = rows.map(r => r.price);\n    for (const r of rows) {\n      push(out, r.price);\n    }\n  }";
+
+#[test]
+fn a_call_in_the_branch_the_code_was_in() {
+    let moved = total("a.py", &format!("{PY_FAST}    else:\n        each(rows)\n"));
+    clean("a.py", PY_BRANCHES, &moved, &count_too(PY_BRANCHES), &count_too(&moved));
+    let moved = total("a.ts", &format!("{TS_FAST} else {{\n    each(rows);\n  }}\n"));
+    clean("a.ts", TS_BRANCHES, &moved, &count_too(TS_BRANCHES), &count_too(&moved));
+}
+
+#[test]
+fn a_second_call_that_replaces_another_loop() {
+    branches_conflict("a.py", "    if fast:\n        each(rows)\n    else:\n        each(rows)\n");
+    branches_conflict("a.ts", "  if (fast) {\n    each(rows);\n  } else {\n    each(rows);\n  }\n");
+    // By way of another new function.
+    let wrapper = "\n\ndef quick(rows):\n    each(rows)\n";
+    let body = "    if fast:\n        quick(rows)\n    else:\n        each(rows)\n";
+    let moved = format!("{}{wrapper}", total("a.py", body));
+    conflicts("a.py", PY_BRANCHES, &moved, &count_too(PY_BRANCHES));
+}
+
+#[test]
+fn one_call_lifted_out_of_a_branch() {
+    for body in [
+        "    each(rows)\n",
+        "    if fast:\n        each(rows)\n",
+        "    if rows:\n        log(rows)\n    else:\n        each(rows)\n",
+        "    fast = not fast\n    if fast:\n        log(rows)\n    else:\n        each(rows)\n",
+        "    while fast:\n        each(rows)\n",
+        "    fast or each(rows)\n",
+    ] {
+        branches_conflict("a.py", body);
+    }
+    for body in [
+        "  each(rows);\n",
+        "  if (fast) {\n    each(rows);\n  }\n",
+        "  if (rows.length) {\n    log(rows);\n  } else {\n    each(rows);\n  }\n",
+        "  fast ? log(rows) : each(rows);\n",
+        "  fast || each(rows);\n",
+        "  rows.forEach(() => each(rows));\n",
+    ] {
+        branches_conflict("a.ts", body);
+    }
+}
+
+/// Code behind an early return, moved with or without that.
+#[test]
+fn an_early_exit_before_the_code() {
+    let code = "    for row in rows:\n        check(row)\n        sink(row.price)\n        note(row)\n";
+    let deeper = |text: &str| -> String { text.lines().map(|l| format!("    {l}\n")).collect() };
+    let guard = "    if fast:\n        return\n";
+    let head = "def total(rows, fast):\n    begin(rows)\n    if rows:\n";
+    let base = format!("{head}{}{}    end(rows)\n", deeper(guard), deeper(code));
+    let moved = |kept: &str, call: &str, params: &str, own: &str| {
+        let kept = deeper(kept);
+        format!("{head}{kept}        {call}\n    end(rows)\n\n\ndef each({params}):\n{own}{code}")
+    };
+    let other = count_too(&base);
+    for good in [
+        moved(guard, "each(rows)", "rows", ""),
+        moved("", "each(rows, fast)", "rows, fast", guard),
+    ] {
+        clean("a.py", &base, &good, &other, &count_too(&good));
+    }
+    for bad in [
+        moved("", "each(rows)", "rows", ""),
+        moved("", "each(rows, not fast)", "rows, fast", guard),
+        moved("", "each(rows, rows)", "rows, fast", guard),
+        moved("    if not fast:\n        return\n", "each(rows)", "rows", ""),
+    ] {
+        conflicts("a.py", &base, &bad, &other);
+    }
+}
+
+#[test]
+fn an_early_exit_in_a_loop() {
+    let base = "\
+def total(groups):
+    begin(groups)
+    for rows in groups:
+        if rows.last:
+            return
+        for row in rows:
+            check(row)
+            sink(row.price)
+            note(row)
+";
+    let moved = |own: &str, kept: &str| {
+        format!("def total(groups):\n    begin(groups)\n    for rows in groups:\n{kept}        each(rows)\n\n\ndef each(rows):\n{own}    for row in rows:\n        check(row)\n        sink(row.price)\n        note(row)\n")
+    };
+    let other = count_too(base);
+    let good = moved("", "        if rows.last:\n            return\n");
+    clean("a.py", base, &good, &other, &count_too(&good));
+    // It only ends one turn of the loop there.
+    let bad = moved("    if rows.last:\n        return\n", "");
+    conflicts("a.py", base, &bad, &other);
+}
+
+#[test]
+fn a_condition_that_the_helper_loosens() {
+    for to in ["user.active >= 0", "!user.active", "user", "user.active || item"] {
+        let moved = swap(TS_MOVED, "if (user.active) {", &format!("if ({to}) {{"));
+        conflicts("a.ts", TS_BASE, &moved, &ts_edit("send(user.id);"));
+    }
+    // The other way round, `> 0` is dropped.
+    let base = swap(TS_BASE, "user.active", "user.active > 0");
+    conflicts("a.ts", &base, TS_MOVED, &swap_line(&base, SEND, "send(user.id);"));
+}
+
+#[test]
+fn a_case_that_falls_through() {
+    let code = "for (const row of rows) {\n  check(row);\n  sink(row.price);\n  note(row);\n}";
+    let file = |stop: &str, value: &str, code: &str, end: &str| {
+        format!("export function total(rows: Row[], kind: string) {{\n  switch (kind) {{\n    case 'a':\n      log(rows);\n{stop}    case '{value}':\n{code}\n      break;\n  }}\n}}\n{end}")
+    };
+    let stop = "      break;\n";
+    let inline: Vec<String> = code.lines().map(|l| format!("      {l}")).collect();
+    let base = file(stop, "b", &inline.join("\n"), "");
+    let call = "      each(rows);";
+    let good = file(stop, "b", call, TS_EACH);
+    clean("a.ts", &base, &good, &count_too(&base), &count_too(&good));
+    for bad in [file("", "b", call, TS_EACH), file(stop, "c", call, TS_EACH)] {
+        conflicts("a.ts", &base, &bad, &count_too(&base));
+    }
+}
