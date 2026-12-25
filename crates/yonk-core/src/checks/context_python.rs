@@ -1,7 +1,9 @@
 //! A `with` over a Python function that one side adds after the other side
 //! made the function return no context manager of that kind, so the `with`
-//! raises. The `with` is in the file that defines the function or in one that
-//! imports it with `from M import lock`. The other side either
+//! raises. The `with` is in the file that defines the function, in one that
+//! imports it with `from M import lock`, or in one that calls it through its
+//! module: `with M.lock():` after `import M`, or `with m.lock():` after
+//! `import M as m` (bead yonk-1lp83.280). The other side either
 //!
 //! - dropped `@contextmanager` (bead yonk-1lp83.103), or
 //! - changed `@contextmanager` to `@asynccontextmanager`, which `with lock():`
@@ -34,12 +36,19 @@
 //!   function at run time ([`REPLACES`], [`Target::may_be_replaced`]).
 //! - The import is a statement of the module, or of the body of the function
 //!   the call is in, and can only mean the defining file ([`Target::reaches`]).
+//! - The `a` of `a.lock()` is bound once in the whole file, by an `import` that
+//!   is a statement of the module and can only mean the defining file. Any
+//!   other use that may bind it, even as a parameter elsewhere, is a doubt
+//!   ([`Target::modules`]). A package that only imports `lock` in its
+//!   `__init__.py` is not the defining file.
 //! - The merge has more such `with`s than the side without the decorator
 //!   alone, in the file and over all files, and more calls of anything of that
 //!   name: a `with` that only moved, lost its `try` or took the place of
 //!   `cm = lock()` was broken before the merge ([`Uses::growth`]).
 //!
-//! Limits: not reported are `a.lock()` through a module, methods, aliases,
+//! Limits: not reported are `a.lock()` after `import pkg.a`, `from pkg import a`
+//! or an `import a` inside a function, an `if` or a `try`, or in a file that
+//! keeps `a.lock` in a variable. Neither are methods, aliases of the function,
 //! names imported from a file that only imports them itself, a manager held in
 //! a variable, functions with more decorators, `return`s of anything but a
 //! literal or container, and `with (lock(), other):`, which is parsed as a
@@ -486,6 +495,16 @@ impl Uses {
     }
 }
 
+/// Names of a file that mean the defining file as a module.
+#[derive(Default)]
+struct Modules<'s> {
+    /// Those that do all over the file: bound once, by an `import` that is a
+    /// statement of the module.
+    certain: Vec<&'s str>,
+    /// Those that an `import` anywhere may give that meaning.
+    possible: Vec<&'s str>,
+}
+
 /// The function `name` that `files[home]` defines.
 struct Target<'f, 'a> {
     files: &'f [FileAnalysis<'a>],
@@ -621,6 +640,9 @@ impl Target<'_, '_> {
         let mut defs = 0;
         let mut imports = Vec::new();
         let mut calls = Vec::new();
+        // Calls of an `x.lock`, and each `x.lock` that something may keep.
+        let mut members = Vec::new();
+        let mut loose = Vec::new();
         walk(tree, |node| {
             if node.kind() == "wildcard_import" {
                 unsure = true;
@@ -638,9 +660,15 @@ impl Target<'_, '_> {
             match parent.kind() {
                 "call" if is_field(parent, "function", node) => calls.push(parent),
                 "argument_list" | "keyword_argument" | "decorator" | "return_statement" => {}
-                "attribute" => {
-                    unsure = is_field(parent, "attribute", node) && replaces_member(parent, src);
+                "attribute" if is_field(parent, "attribute", node) => {
+                    unsure = replaces_member(parent, src);
+                    match parent.parent() {
+                        Some(call) if call.kind() == "call" => members.push((parent, call)),
+                        Some(p) if only_reads_function(p) => {}
+                        _ => loose.push(parent),
+                    }
                 }
+                "attribute" => {}
                 "function_definition" if top_level(parent) => defs += 1,
                 "dotted_name" if parent.named_child_count() == 1 => match imported_from(parent) {
                     Some(import) => imports.push(import),
@@ -667,7 +695,76 @@ impl Target<'_, '_> {
             }
             _ => return None,
         }
+        if i != self.home && !(members.is_empty() && loose.is_empty()) {
+            let attributes = members.iter().map(|(attribute, _)| attribute).chain(&loose);
+            let names = attributes.filter_map(|a| receiver(*a, src)).collect();
+            let modules = self.modules(f, v, tree, names);
+            let is_in = |names: &[&str], attribute| {
+                receiver(attribute, src).is_some_and(|name| names.contains(&name))
+            };
+            // `f = a.lock` and `with f():` may have been broken before.
+            if loose.iter().any(|a| is_in(&modules.possible, *a)) {
+                return None;
+            }
+            members.retain(|(attribute, _)| is_in(&modules.certain, *attribute));
+            calls.extend(members.into_iter().map(|(_, call)| call));
+            calls.sort_by_key(Node::start_byte);
+        }
         Some(calls)
+    }
+
+    /// Which of `names` mean the defining file as a module in version `v` of
+    /// `f`.
+    fn modules<'s>(
+        &self,
+        f: &FileAnalysis,
+        v: usize,
+        tree: &Tree,
+        mut names: Vec<&'s str>,
+    ) -> Modules<'s> {
+        let src = f.src[v];
+        names.sort_unstable();
+        names.dedup();
+        // The modules each name is imported as, and whether anything else may
+        // bind it.
+        let mut found: Vec<_> = names
+            .into_iter()
+            .map(|name| (name, Vec::new(), false))
+            .collect();
+        walk(tree, |n| {
+            if n.kind() != "identifier" {
+                return;
+            }
+            let text = src.get(n.byte_range());
+            let Some((_, imports, rebound)) = found.iter_mut().find(|(s, ..)| Some(*s) == text)
+            else {
+                return;
+            };
+            if !is_variable(n) || only_names_module(n) {
+                return;
+            }
+            match module_import(n) {
+                Some(import) => imports.push(import),
+                None => *rebound |= !is_read(n),
+            }
+        });
+        let mut modules = Modules::default();
+        for (name, imports, rebound) in found {
+            let reaches = |module| self.reaches(f, v, module);
+            if let ([(module, statement)], false) = (imports.as_slice(), rebound) {
+                // A package may bind the name of its module again.
+                if module.named_child_count() == 1
+                    && statement.parent().is_some_and(|p| p.kind() == "module")
+                    && reaches(*module) == Some(true)
+                {
+                    modules.certain.push(name);
+                }
+            }
+            if imports.iter().any(|(m, _)| reaches(*m) != Some(false)) {
+                modules.possible.push(name);
+            }
+        }
+        modules
     }
 
     /// Whether `module`, the name of a module that `f` imports, is the
@@ -835,6 +932,94 @@ fn imported_from(name: Node) -> Option<(Node, Node)> {
     (module.id() != name.id()).then_some((module, statement))
 }
 
+/// Whether a function whose name is directly in `parent` is only handed on or
+/// looked at there.
+fn only_reads_function(parent: Node) -> bool {
+    matches!(
+        parent.kind(),
+        "argument_list" | "keyword_argument" | "decorator" | "return_statement" | "attribute"
+    )
+}
+
+/// The name `x` in the attribute `x.lock`; `None` for anything longer.
+fn receiver<'s>(attribute: Node, src: &'s str) -> Option<&'s str> {
+    let object = attribute.child_by_field_name("object")?;
+    (object.kind() == "identifier").then(|| src.get(object.byte_range()))?
+}
+
+/// The module that an `import M` or `import M as m` binds to the identifier
+/// `node`, and that statement. `None` for the `a` of `import a.b`.
+fn module_import(node: Node) -> Option<(Node, Node)> {
+    let import = node.parent()?;
+    let module = match import.kind() {
+        "aliased_import" if is_field(import, "alias", node) => {
+            import.child_by_field_name("name")?
+        }
+        "dotted_name" if import.named_child_count() == 1 => import,
+        _ => return None,
+    };
+    let statement = import.parent().filter(|s| s.kind() == "import_statement")?;
+    Some((module, statement))
+}
+
+/// Whether the identifier `node` is part of the name of a module or member in
+/// an import that doesn't bind it: `from a import x`, `import a as m`.
+fn only_names_module(node: Node) -> bool {
+    let Some(name) = node.parent().filter(|p| p.kind() == "dotted_name") else {
+        return false;
+    };
+    name.parent().is_some_and(|p| match p.kind() {
+        "import_from_statement" => is_field(p, "module_name", name),
+        "aliased_import" => is_field(p, "name", name),
+        "relative_import" => true,
+        _ => false,
+    })
+}
+
+/// Whether the identifier `node` is a variable, not an attribute of something
+/// or the name of an argument.
+fn is_variable(node: Node) -> bool {
+    !node.parent().is_some_and(|p| match p.kind() {
+        "attribute" => is_field(p, "attribute", node),
+        "keyword_argument" => is_field(p, "name", node),
+        _ => false,
+    })
+}
+
+/// Whether the variable `node` is certainly only read there. A parameter,
+/// `global`, `:=`, `as`, an import, a `case` and anything unknown are not.
+fn is_read(node: Node) -> bool {
+    !is_target(node)
+        && node.parent().is_some_and(|p| {
+            matches!(
+                p.kind(),
+                "argument_list"
+                    | "assignment"
+                    | "attribute"
+                    | "augmented_assignment"
+                    | "await"
+                    | "binary_operator"
+                    | "boolean_operator"
+                    | "call"
+                    | "comparison_operator"
+                    | "conditional_expression"
+                    | "expression_list"
+                    | "expression_statement"
+                    | "if_statement"
+                    | "interpolation"
+                    | "keyword_argument"
+                    | "list"
+                    | "not_operator"
+                    | "pair"
+                    | "parenthesized_expression"
+                    | "return_statement"
+                    | "subscript"
+                    | "tuple"
+                    | "unary_operator"
+            )
+        })
+}
+
 /// The module or function body where the import `statement` certainly binds
 /// its names. `None` if it is in a class, or under an `if`, a `try` or the
 /// like.
@@ -892,6 +1077,19 @@ mod tests {
         assert_eq!(found, 1);
         // One tree at a time, and the count above does see a parse.
         assert_eq!(peak, MANAGER.len().max(PLAIN.len()).max(USE.len()));
+
+        const MODULE: &str = "import a\n\n\ndef use():\n    with a.lock():\n        pass\n";
+        let user = ("b.py", ["", "", MODULE, MODULE]);
+        for a in [
+            [MANAGER, MANAGER, MANAGER, MANAGER],
+            [MANAGER, EDITED, MANAGER, EDITED],
+        ] {
+            assert_eq!(run_without_trees([("a.py", a), user]), (0, 0), "{a:?}");
+        }
+        let (found, peak) = run_without_trees([dropped, user]);
+        assert_eq!(found, 1);
+        assert_eq!(peak, MANAGER.len().max(PLAIN.len()).max(MODULE.len()));
+        let user = ("b.py", ["", "", USE, USE]);
 
         const ASYNC: &str = "from contextlib import asynccontextmanager\n\n\
             # A lock.\n@asynccontextmanager\nasync def lock():\n    yield 1\n";
