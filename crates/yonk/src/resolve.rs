@@ -6,6 +6,7 @@
 //! yonk resolve src/geo.py::area --take theirs     # ours | theirs | union (imports only)
 //! yonk resolve src/geo.py --resolver 'my-agent'   # every function, unattended
 //! yonk resolve src/geo.py c1=union c2=@fix.py c3='return 0'  # by short id
+//! yonk resolve src/geo.py                         # no fix: from branch history
 //! ```
 //!
 //! # Short ids
@@ -29,6 +30,24 @@
 //! entity's whole new text, like the packet's `ours` and `theirs`: it
 //! replaces the entity's lines in the file, conflict blocks and the clean
 //! lines around them alike.
+//!
+//! # No fix: the later side
+//!
+//! `yonk resolve <path>` with no fix looks at the branches' history
+//! ([`later_side`], bead yonk-cw5k9.17). When one side's own commits since the
+//! merge base once held the other side's exact file, byte for byte, that side
+//! started from the other's work and changed it on purpose, so its whole
+//! file is kept. That can be chance (two branches bump one version file), so
+//! it counts only when the file is not in the merge base (`"guard":
+//! "new-file"`) or when every file git leaves in conflict in this merge, at
+//! least two, matches in the same direction (`"guard": "all-conflicts"`). The
+//! report names the side kept (`kept`), its commit that held the other
+//! side's file (`held_at`) and the `reason`. Anything else stays a conflict:
+//! no plain `git merge` in progress, a shallow clone, several merge bases, a
+//! side that went back to an older version, a file edited since the merge, or
+//! one the checks below refuse. The error says which, and nothing is written.
+//! It works on any text file, with or without a conflict packet. The merge
+//! driver never does this: it sees three files and no history.
 //!
 //! # Checks
 //!
@@ -92,6 +111,8 @@ use yonk_core::checks::{self, FindingKind};
 use yonk_core::packet::{self, EntityConflict, Packet};
 use yonk_core::parse::{parse_entities, parse_entities_many};
 use yonk_core::{Entity, EntityKind, Language};
+
+use crate::absorbed::{later_side, Guard, Kept};
 
 #[derive(Args, Debug)]
 #[command(group(ArgGroup::new("fix").args(["with", "take", "resolver"])))]
@@ -265,10 +286,7 @@ pub fn run(args: ResolveArgs) -> Result<ExitCode> {
         bail!("give either <path>::<entity> with one fix, or <path> with ID=FIX arguments");
     }
     if entity.is_none() && args.resolver.is_none() && args.fixes.is_empty() {
-        bail!(
-            "name the entity: yonk resolve <path>::<entity>, or give short ids: \
-             yonk resolve <path> c1=ours c2=@fix.py (only --resolver takes a whole file)"
-        );
+        return take_later_side(path_arg, args.dry_run);
     }
     let repo = Repo::open()?;
     let rel = repo.rel(path_arg)?;
@@ -411,6 +429,119 @@ pub fn run(args: ResolveArgs) -> Result<ExitCode> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+/// `yonk resolve <path>` with no fix: keep the side that branch history shows
+/// to be the later one, or say why the file stays a conflict.
+fn take_later_side(path_arg: &str, dry_run: bool) -> Result<ExitCode> {
+    let repo = Repo::open()?;
+    let rel = repo.rel(path_arg)?;
+    let packet_path = packet::packet_file(&repo.git_dir, &rel)
+        .with_context(|| format!("not a path in the repository: {path_arg}"))?;
+    let later = match later_side(&repo.top, &rel) {
+        Ok(Ok(later)) => check_later_side(&repo, &rel, &packet_path, later.kept).map(|()| later),
+        Ok(Err(why)) => Err(why),
+        Err(e) => Err(format!("{e:#}")),
+    };
+    let later = match later {
+        Ok(later) => later,
+        Err(why) => bail!(
+            "{rel} stays a conflict; branch history does not settle it: {why}\n\
+             name the entity: yonk resolve <path>::<entity>, or give short ids: \
+             yonk resolve <path> c1=ours c2=@fix.py (only --resolver takes a whole file)"
+        ),
+    };
+    let (kept, other) = (later.kept.label(), later.kept.other().label());
+    let mut stage_error = None;
+    if !dry_run {
+        repo.git(&["checkout", &format!("--{kept}"), "--", &rel])
+            .map_err(|e| anyhow::anyhow!("taking {kept} of {rel}: {e}"))?;
+        if let Err(e) = repo.stage(&rel) {
+            eprintln!(
+                "yonk: {rel} is resolved but `git add` failed: {e}\n\
+                 yonk: stage it yourself: git add -- {rel}"
+            );
+            stage_error = Some(e);
+        }
+        match packet::remove_packet(&repo.git_dir, &packet_path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("removing {}", packet_path.display()));
+            }
+            _ => {}
+        }
+    }
+    let (guard, proof) = match later.guard {
+        Guard::NewFile => ("new-file", "the file is not in the merge base"),
+        Guard::AllConflicts => (
+            "all-conflicts",
+            "every file git leaves in conflict in this merge matches the same way",
+        ),
+    };
+    let short = later.held_at.get(..12).unwrap_or(&later.held_at);
+    let mut report = json!({
+        "path": rel,
+        "status": if dry_run { "would-resolve" } else { "resolved" },
+        "kept": kept,
+        "held_at": later.held_at,
+        "guard": guard,
+        "remaining": [],
+        "clean": true,
+        "staged": !dry_run && stage_error.is_none(),
+        "reason": format!(
+            "kept {kept}: its commit {short} held {other}' exact file and later commits \
+             changed it; {proof}"
+        ),
+    });
+    let failed = stage_error.is_some();
+    if let Some(e) = stage_error {
+        report["stage_error"] = e.into();
+    }
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+/// Whether the whole file of `kept` may replace the conflicted file: nobody
+/// has worked on that since the merge, and `kept` passes the checks every
+/// other fix does.
+fn check_later_side(repo: &Repo, rel: &str, packet_path: &Path, kept: Kept) -> Result<(), String> {
+    let text = std::fs::read_to_string(repo.top.join(rel))
+        .map_err(|e| format!("the file cannot be read as text: {e}"))?;
+    let size = std::fs::read_to_string(packet_path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Packet>(&t).ok())
+        .map_or(0, |p| p.marker_size);
+    if packet::is_resolved(&text, size) {
+        return Err(format!(
+            "it holds no conflict markers any more; if it is resolved, stage it: git add -- {rel}"
+        ));
+    }
+    // Git keeps what the merge wrote, markers included, as `AUTO_MERGE`.
+    if let Ok(merged) = repo.git(&["rev-parse", "-q", "--verify", &format!("AUTO_MERGE:{rel}")]) {
+        if repo.git(&["hash-object", "--", rel])? != merged {
+            return Err("it was edited since the merge, and that work would be lost".into());
+        }
+    }
+    let Some([base, ours, theirs]) = repo.stages(rel) else {
+        return Err("a side of it is not UTF-8 text".into());
+    };
+    let side = match kept {
+        Kept::Ours => &ours,
+        Kept::Theirs => &theirs,
+    };
+    if let Some(lang) = Language::from_path(Path::new(rel)) {
+        validate(lang, &base, &ours, &theirs, side).map_err(|rej| {
+            format!(
+                "{} is the later side, but the checks refuse it ({})",
+                kept.label(),
+                rej.label()
+            )
+        })?;
+    }
+    Ok(())
 }
 
 /// Write an accepted fix: `new` to `file` and, while conflicts remain,
@@ -1656,20 +1787,25 @@ impl Repo {
 
     /// `git add` the resolved file; git's error when it fails.
     fn stage(&self, rel: &str) -> Result<(), String> {
+        self.git(&["add", "--", rel]).map(drop)
+    }
+
+    /// Runs git at the top of the work tree: its trimmed stdout, or its error.
+    /// A path is that one file, even when it looks like a glob (`[id].tsx`).
+    fn git(&self, args: &[&str]) -> Result<String, String> {
         let out = Command::new("git")
             .current_dir(&self.top)
-            .args(["add", "--", rel])
+            .arg("--literal-pathspecs")
+            .args(args)
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
             .output()
             .map_err(|e| format!("cannot run git: {e}"))?;
         if out.status.success() {
-            return Ok(());
+            return Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned());
         }
         let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         Err(if err.is_empty() {
-            format!("git add exited with {}", out.status)
+            format!("git {} exited with {}", args[0], out.status)
         } else {
             err
         })

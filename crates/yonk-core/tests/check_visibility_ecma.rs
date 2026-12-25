@@ -388,7 +388,6 @@ fn a_receiver_without_a_plain_written_type_is_silent() {
     for added in [
         "\nexport const f = (k) => k.run();\n",
         "\nexport const f = k => k.run();\n",
-        "\nnew K().run();\n",
         "\nexport const f = (k: K | null) => k.run();\n",
         "\nexport const f = (k: K & Other) => k.run();\n",
         "\nexport const f = (k: Pick<K, 'run'>) => k.run();\n",

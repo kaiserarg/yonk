@@ -1,5 +1,6 @@
-//! A Dockerfile `COPY` or `ADD`, or a workflow step, that one side added and
-//! that names a file the other side moved or deleted (bead yonk-1lp83.50).
+//! A Dockerfile `COPY` or `ADD`, a workflow step, or an entry point in a
+//! `package.json`, that one side added and that names a file the other side
+//! moved or deleted (beads yonk-1lp83.50 and yonk-1lp83.191).
 //!
 //! One side moves `scripts/run.sh`, the other adds `COPY scripts/run.sh /`
 //! to the Dockerfile. The two edits don't touch, so the merge is clean, but
@@ -23,6 +24,20 @@
 //! JavaScript file when the merge changed a TypeScript or JSX file of the
 //! same name, as a build may create it.
 //!
+//! In any `package.json`, the paths in `bin`, `main`, `module`, `types` and
+//! `exports` are uses too, relative to its directory: the merged package
+//! installs a command that isn't there, or can't be loaded. A `main` is
+//! reported only if nothing that Node would load for it is left, such as
+//! `path.js` or the `index.js` of the package. Still missed there:
+//! - a path in an array, with `..`, with `*` or another unusual character, or
+//!   that the JSON writes with an escape;
+//! - an `exports` target without `./`, which Node rejects anyway;
+//! - `module` and `types` without an extension;
+//! - `typings`, `browser`, `imports`, `files` and `directories`;
+//! - a file that is likely build output: one deleted from `dist/` or the like,
+//!   or one with a TypeScript or JSX file of the same name beside it or among
+//!   the files the merge changed.
+//!
 //! An empty text stands for a missing file here, so a file that was emptied,
 //! not deleted, looks deleted. Our own version is looked up in the
 //! repository before anything is reported; an emptied file of theirs can't
@@ -30,10 +45,12 @@
 
 use super::{
     is_yaml_block_header, yaml_quoted, yaml_split_key, yaml_uncommented, FileVersions, Finding,
-    FindingKind, MergeSide, RepoFiles, BASE, MAX_FILE_BYTES,
+    FindingKind, MergeSide, RepoFiles, BASE, MAX_FILE_BYTES, MERGED,
 };
 use crate::structured::{yaml, Structured};
+use serde_json::Value;
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
 /// The names of an action's metadata file.
@@ -43,6 +60,25 @@ const ACTION_FILES: [&str; 2] = ["action.yml", "action.yaml"];
 /// to one.
 const NODE_EXTENSIONS: [&str; 3] = ["js", "mjs", "cjs"];
 const COMPILED_EXTENSIONS: [&str; 5] = ["ts", "tsx", "mts", "cts", "jsx"];
+
+/// The extensions of TypeScript declarations, which a build may create.
+const DECLARATION_SUFFIXES: [&str; 3] = [".d.ts", ".d.mts", ".d.cts"];
+
+/// What Node adds to a `main` that is no file, in its order, and what it loads
+/// from the package's directory if none of those is there either.
+const MAIN_SUFFIXES: [&str; 7] = [
+    "",
+    ".js",
+    ".json",
+    ".node",
+    "/index.js",
+    "/index.json",
+    "/index.node",
+];
+const INDEX_FILES: [&str; 3] = ["index.js", "index.json", "index.node"];
+
+/// Directories that usually hold build output.
+const OUTPUT_DIRS: [&str; 7] = ["dist", "build", "out", "esm", "cjs", "umd", "es"];
 
 /// What a use names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -64,6 +100,32 @@ struct Use<'a> {
     certain: bool,
 }
 
+/// A `package.json` that the merge has, and its uses in each version, read
+/// when first needed.
+struct Package<'f, 'a> {
+    file: &'f FileVersions<'a>,
+    /// Its directory: empty, or with a `/` at the end.
+    dir: &'a str,
+    uses: [OnceCell<Option<Vec<PackageUse>>>; 4],
+}
+
+/// One path in a `package.json`.
+struct PackageUse {
+    /// The keys down to it, joined with `/`.
+    field: String,
+    /// The last of them.
+    key: String,
+    /// The path as written.
+    raw: String,
+    /// The path from the root of the repository.
+    path: String,
+    /// As in [`Use::certain`].
+    certain: bool,
+}
+
+/// The removed files by path, and the side that removed each.
+type Gone<'f, 'a> = HashMap<&'a str, (&'f FileVersions<'a>, MergeSide)>;
+
 /// A finding that only the repository's unchanged files can still refute.
 struct Pending {
     finding: Finding,
@@ -74,7 +136,7 @@ struct Pending {
 /// Push a finding onto `out` for each use one side added of a file the other
 /// side moved or deleted.
 pub(super) fn run(files: &[FileVersions], repo: Option<&dyn RepoFiles>, out: &mut Vec<Finding>) {
-    let gone: HashMap<&str, (&FileVersions, MergeSide)> = files
+    let gone: Gone = files
         .iter()
         .filter_map(|f| Some((f.path, (f, remover(f)?))))
         .collect();
@@ -92,6 +154,10 @@ pub(super) fn run(files: &[FileVersions], repo: Option<&dyn RepoFiles>, out: &mu
             check_file(f, &users, &gone, files, &mut pending);
         }
     }
+    let packages: Vec<Package> = files.iter().filter_map(Package::new).collect();
+    for p in packages.iter().filter(|p| p.may_break(&gone)) {
+        check_package(p, &packages, &gone, files, &mut pending);
+    }
     if let Some(repo) = repo.filter(|_| pending.iter().any(|p| !p.absent.is_empty())) {
         let wanted: Vec<String> = pending.iter().flat_map(|p| p.absent.clone()).collect();
         let mut read = repo.read(&wanted).into_iter();
@@ -106,7 +172,7 @@ pub(super) fn run(files: &[FileVersions], repo: Option<&dyn RepoFiles>, out: &mu
 fn check_file(
     f: &FileVersions,
     users: &[&FileVersions],
-    gone: &HashMap<&str, (&FileVersions, MergeSide)>,
+    gone: &Gone,
     files: &[FileVersions],
     pending: &mut Vec<Pending>,
 ) {
@@ -176,6 +242,331 @@ fn check_file(
             absent,
         });
     }
+}
+
+impl<'f, 'a> Package<'f, 'a> {
+    fn new(file: &'f FileVersions<'a>) -> Option<Self> {
+        let dir = file.path.strip_suffix("package.json")?;
+        let is_read = (dir.is_empty() || dir.ends_with('/'))
+            && !file.merged.is_empty()
+            && versions(file).iter().all(|t| t.len() <= MAX_FILE_BYTES);
+        is_read.then(|| Package {
+            file,
+            dir,
+            uses: Default::default(),
+        })
+    }
+
+    /// Whether one side changed it and the other removed a file below its
+    /// directory: without that nothing needs to be parsed.
+    fn may_break(&self, gone: &Gone) -> bool {
+        let texts = versions(self.file);
+        gone.iter().any(|(path, (_, side))| {
+            path.starts_with(self.dir)
+                && texts[side.other().version()] != self.file.base
+                && (self.file.base.is_empty() || !texts[side.version()].is_empty())
+        })
+    }
+
+    /// The uses in version `v`, or `None` if it is no JSON object.
+    fn uses(&self, v: usize) -> Option<&[PackageUse]> {
+        let texts = versions(self.file);
+        // Versions with one text share its uses.
+        let v = texts.iter().position(|t| *t == texts[v]).unwrap_or(v);
+        self.uses[v]
+            .get_or_init(|| package_uses(self.dir, texts[v]))
+            .as_deref()
+    }
+
+    /// The number of uses in version `v` that may mean the file `path`.
+    fn count(&self, v: usize, path: &str) -> Option<usize> {
+        let uses = self.uses(v)?.iter();
+        Some(uses.filter(|u| u.candidates().any(|c| c == path)).count())
+    }
+
+    /// Whether the other side than `remover` added the use `u` of `path`, and
+    /// the remover has no use of it left. Like [`is_new`], it keeps quiet
+    /// about a use that only moved. `None` if a version can't be read.
+    fn is_new(
+        &self,
+        packages: &[Package],
+        u: &PackageUse,
+        path: &str,
+        remover: MergeSide,
+    ) -> Option<bool> {
+        let added = remover.other().version();
+        let mut old = self.uses(BASE)?.iter();
+        if old.any(|o| (&o.field, &o.path) == (&u.field, &u.path))
+            || self.count(added, path)? <= self.count(BASE, path)?
+        {
+            return Some(false);
+        }
+        let (mut before, mut after) = (0, 0);
+        for p in packages {
+            if p.count(remover.version(), path)? > 0 {
+                return Some(false);
+            }
+            before += p.count(BASE, path)?;
+            after += p.count(added, path)?;
+        }
+        Some(after > before)
+    }
+}
+
+impl PackageUse {
+    /// The files it may mean, the first that exists being the one. A doubtful
+    /// use may mean as much as a `main`.
+    fn candidates(&self) -> impl Iterator<Item = String> + '_ {
+        let suffixes = match self.field == "main" || !self.certain {
+            true => &MAIN_SUFFIXES[..],
+            false => &[""],
+        };
+        suffixes.iter().map(|s| format!("{}{s}", self.path))
+    }
+}
+
+/// Push a finding for each file that the other side removed and that a new
+/// use in the `package.json` names.
+fn check_package(
+    p: &Package,
+    packages: &[Package],
+    gone: &Gone,
+    files: &[FileVersions],
+    pending: &mut Vec<Pending>,
+) {
+    let mut seen = HashSet::new();
+    for u in p.uses(MERGED).unwrap_or_default() {
+        if !u.certain {
+            continue;
+        }
+        let lost = u.candidates().find_map(|c| gone.get(c.as_str()));
+        let Some(&(lost, side)) = lost else { continue };
+        if seen.contains(lost.path)
+            || p.is_new(packages, u, lost.path, side) != Some(true)
+            || is_left(files, lost.path)
+        {
+            continue;
+        }
+        let new = moved_to(files, lost, side);
+        if may_be_compiled(files, lost.path)
+            || may_be_declared(files, lost.path, new.is_none())
+            || (new.is_none() && (is_ignored(files, lost.path, side) || is_output(lost.path)))
+        {
+            continue;
+        }
+        let Some(absent) = must_be_absent(p, u, lost.path, files) else {
+            continue;
+        };
+        let Some(line) = line_of(p.file, u) else {
+            continue;
+        };
+        seen.insert(lost.path);
+        let change = match new {
+            Some(new) => format!("moved `{}` to `{new}`", lost.path),
+            None => format!("deleted `{}`", lost.path),
+        };
+        pending.push(Pending {
+            finding: Finding {
+                path: Some(p.file.path.to_string()),
+                kind: FindingKind::BrokenReference,
+                symbol: lost.path.to_string(),
+                side: Some(side),
+                message: format!(
+                    "{} {change}, but {} added `{}: {}` (line {})",
+                    side.name(),
+                    side.other().name(),
+                    quoted(&u.key),
+                    quoted(&u.raw),
+                    line + 1
+                ),
+            },
+            absent,
+        });
+    }
+}
+
+/// `text` as a JSON string.
+fn quoted(text: &str) -> String {
+    Value::from(text).to_string()
+}
+
+/// The files that must not be in the repository for the use `u` of `lost` to
+/// be broken, or `None` if the merge has one of them.
+fn must_be_absent(
+    p: &Package,
+    u: &PackageUse,
+    lost: &str,
+    files: &[FileVersions],
+) -> Option<Vec<String>> {
+    let compiled = |stem: &str| COMPILED_EXTENSIONS.map(|e| format!("{stem}.{e}"));
+    let mut absent = vec![lost.to_string()];
+    // A source beside it, which a build may turn into it.
+    absent.extend(build_stem(lost).map(compiled).into_iter().flatten());
+    match u.field.as_str() {
+        "main" => {
+            absent.extend(u.candidates());
+            absent.extend(INDEX_FILES.map(|name| format!("{}{name}", p.dir)));
+            if build_stem(&u.path).is_none() {
+                absent.extend(compiled(&u.path));
+                absent.extend(["mjs", "cjs"].map(|e| format!("{}.{e}", u.path)));
+            }
+        }
+        "types" => absent.push(format!("{}index.d.ts", p.dir)),
+        _ => {}
+    }
+    absent.sort_unstable();
+    absent.dedup();
+    let changed = |path: &str| files.iter().find(|f| f.path == path);
+    if (absent.iter()).any(|c| changed(c).is_some_and(|f| !f.merged.is_empty())) {
+        return None;
+    }
+    // The repository is our tree, which still has what theirs deleted.
+    absent.retain(|c| !changed(c).is_some_and(|f| !f.ours.is_empty()));
+    Some(absent)
+}
+
+/// The number, from 0, of the line in the merge that has the use `u`: best one
+/// that is not in base.
+fn line_of(f: &FileVersions, u: &PackageUse) -> Option<usize> {
+    let (key, raw) = (quoted(&u.key), quoted(&u.raw));
+    let find = |wanted: &dyn Fn(&str) -> bool| {
+        f.merged.lines().position(|l| l.contains(&raw) && wanted(l))
+    };
+    find(&|l| l.contains(&key) && !f.base.lines().any(|old| old == l))
+        .or_else(|| find(&|l| l.contains(&key)))
+        .or_else(|| find(&|_| true))
+}
+
+/// The paths in the `package.json` in `dir`, or `None` if it is no JSON
+/// object. `main` and `types` come last: for them another file may do, so
+/// another use of the same file is the better one to report.
+fn package_uses(dir: &str, text: &str) -> Option<Vec<PackageUse>> {
+    if text.is_empty() {
+        return Some(Vec::new());
+    }
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let Ok(Value::Object(package)) = serde_json::from_str(text) else {
+        return None;
+    };
+    let mut uses = Vec::new();
+    for field in [
+        "bin", "exports", "module", "imports", "typings", "browser", "types", "main",
+    ] {
+        let Some(value) = package.get(field) else {
+            continue;
+        };
+        let certain = !matches!(field, "imports" | "typings" | "browser");
+        let nested = matches!(field, "bin" | "exports" | "imports");
+        if nested || value.is_string() {
+            collect_uses(dir, field, field, value, certain, &mut uses);
+        }
+    }
+    Some(uses)
+}
+
+/// Push the paths in `value`, the value of `key`, which is at `field`. The
+/// JSON parser limits the depth.
+fn collect_uses(
+    dir: &str,
+    field: &str,
+    key: &str,
+    value: &Value,
+    certain: bool,
+    uses: &mut Vec<PackageUse>,
+) {
+    match value {
+        Value::String(raw) => uses.extend(package_use(dir, field, key, raw, certain)),
+        Value::Array(items) => {
+            for item in items {
+                collect_uses(dir, field, key, item, false, uses);
+            }
+        }
+        Value::Object(items) => {
+            // `bin` has one level of names.
+            let certain = certain && !field.starts_with("bin/");
+            for (key, item) in items {
+                collect_uses(dir, &format!("{field}/{key}"), key, item, certain, uses);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The use `raw`, or `None` if it isn't a plain path inside the repository.
+fn package_use(
+    dir: &str,
+    field: &str,
+    key: &str,
+    raw: &str,
+    mut certain: bool,
+) -> Option<PackageUse> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._-/+@".contains(c);
+    if !raw.chars().all(plain) {
+        return None;
+    }
+    let mut parts: Vec<&str> = dir.split('/').filter(|part| !part.is_empty()).collect();
+    let above = parts.len();
+    for part in raw.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+                certain = false;
+            }
+            _ => parts.push(part),
+        }
+    }
+    if parts.len() <= above && certain {
+        return None; // the directory itself
+    }
+    let in_exports = field == "exports" || field.starts_with("exports/");
+    certain &= !raw.starts_with('/')
+        && !raw.ends_with('/')
+        && (!in_exports || raw.starts_with("./"))
+        && (!matches!(field, "module" | "types") || stem_and_extension(raw).is_some());
+    Some(PackageUse {
+        field: field.to_string(),
+        key: key.to_string(),
+        raw: raw.to_string(),
+        path: parts.join("/"),
+        certain,
+    })
+}
+
+/// `path` without its extension, if a build may create such a file.
+fn build_stem(path: &str) -> Option<&str> {
+    let declaration = DECLARATION_SUFFIXES
+        .iter()
+        .find_map(|s| path.strip_suffix(s));
+    declaration.or_else(|| {
+        let (stem, extension) = path.rsplit_once('.')?;
+        NODE_EXTENSIONS.contains(&extension).then_some(stem)
+    })
+}
+
+/// Whether `path` is a TypeScript declaration that a build may create from one
+/// of the merge's `files`: one with the same name, in any directory. Only one
+/// that was `deleted` may come from JavaScript.
+fn may_be_declared(files: &[FileVersions], path: &str, deleted: bool) -> bool {
+    let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
+    let Some(stem) = (DECLARATION_SUFFIXES.iter()).find_map(|s| name.strip_suffix(s)) else {
+        return false;
+    };
+    files.iter().any(|f| {
+        !f.merged.is_empty()
+            && stem_and_extension(f.path).is_some_and(|(s, e)| {
+                s == stem
+                    && (COMPILED_EXTENSIONS.contains(&e)
+                        || (deleted && NODE_EXTENSIONS.contains(&e)))
+            })
+    })
+}
+
+/// Whether `path` is below a directory that usually holds build output: a
+/// side that deleted it may have stopped tracking what a build creates.
+fn is_output(path: &str) -> bool {
+    let dirs = path.rsplit_once('/').map_or("", |(dirs, _)| dirs);
+    dirs.split('/').any(|dir| OUTPUT_DIRS.contains(&dir))
 }
 
 /// The side that deleted `f`, if exactly one did and the merge followed it.

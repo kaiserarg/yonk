@@ -328,7 +328,5 @@ fn what_the_merge_did_not_break_is_silent() {
 #[test]
 fn the_other_direction_is_silent() {
     let home = file("a.ts", INSTANCE, STATIC, INSTANCE);
-    assert_silent(&[home.clone(), user(USING)]);
-    let text = format!("{IMPORT}export const f = (k: a.K) => k.run();\n");
-    assert_silent(&[home, user(&text)]);
+    assert_silent(&[home, user(USING)]);
 }

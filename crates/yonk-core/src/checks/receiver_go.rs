@@ -1,8 +1,9 @@
 //! Part of check 5, [`FindingKind::MissingField`]: one side gives a Go method
 //! a pointer receiver (`func (c *C) Do()`), the other assigns a value of the
-//! type to an interface that lists the method (`var X I = C{}`), or returns
-//! one as that interface (`func New() I { return C{} }`). Git merges this
-//! cleanly, but only `*C` has the method now, so the result does not compile.
+//! type to an interface that lists the method (`var X I = C{}`), returns one as
+//! that interface (`func New() I { return C{} }`), or passes one to a function
+//! that takes the interface (`Use(C{})`). Git merges this cleanly, but only
+//! `*C` has the method now, so the result does not compile.
 //!
 //! # What counts
 //!
@@ -10,6 +11,14 @@
 //! its value, at the top level or in a function. Or a `return` of such a
 //! literal in a function or method whose only result has an interface's plain
 //! name as its type; `C` must then embed nothing.
+//!
+//! Or such a literal as an argument of a call `Use(C{})`, where `Use` is a
+//! function of the package and that parameter's type is an interface's plain
+//! name; `C` must then embed nothing. `Use` must be declared exactly once, by
+//! the merge's files of the package, without type parameters or a variadic
+//! parameter, in a file without a build constraint, and the call must have an
+//! argument for each parameter. No local, parameter or type parameter may hide
+//! the function's name.
 //!
 //! In another package, only a `var` whose type and literal both go through one
 //! import counts (`var X a.I = a.C{}`), with an empty literal or one that names
@@ -23,31 +32,36 @@
 //! The type, the method and the interface must each be declared exactly once,
 //! by the merge's files of one package (a directory and a package name), and
 //! every method the interface lists must have been a value method of `C` on the
-//! side that adds the assignment or the return.
+//! side that adds the assignment, the return or the argument.
 //!
 //! Anything unclear is left out: aliases, generic types, a name that the
 //! package also gives to a local type or a type parameter, build constraints
 //! (another file may declare the type again), files that can't be read, and a
 //! file without a path (its package is unknown). So is a side that changed the
-//! receiver and has such an assignment or return itself: it was broken before
-//! the merge.
+//! receiver and has such an assignment, return or argument itself: it was
+//! broken before the merge.
 //!
 //! Missed on purpose: a `return` in a function literal, from a function with
-//! several results, or of a type that embeds another; arguments, plain
-//! assignments, a variable as the value (`var X I = c`), and interfaces in
-//! files that the merge did not change. In another package also a `return`, a
-//! dot import, a literal without field names (`a.C{1}`), an interface and a
-//! type of two packages (`var X I = a.C{}`, `var X a.I = C{}`), and a
-//! `package a_test` in the same directory.
+//! several results, or of a type that embeds another; plain assignments,
+//! conversions (`I(C{})`), a variable as the value (`var X I = c`), and
+//! interfaces in files that the merge did not change. Of arguments: those of
+//! methods, function values, generic or variadic functions, and functions of
+//! another package or in a file that the merge did not change; a variable
+//! (`Use(c)`); and a type that embeds another. A parameter that became the
+//! interface is missed if the call's file is unchanged. In another package also
+//! a `return`, an argument, a dot import, a literal without field names
+//! (`a.C{1}`), an interface and a type of two packages (`var X I = a.C{}`,
+//! `var X a.I = C{}`), and a `package a_test` in the same directory.
 //!
 //! # Cost
 //!
 //! A look at the first line of the methods in changed Go files. Trees are read
 //! only when one side gave a value method of base a pointer receiver and the
-//! other side changed a file that has the type's name and `var` or `return`
-//! (in another directory: `var` and the package's import path); then only those
-//! of the files in the type's directory, and of the files elsewhere that have
-//! the import path and `var`, the merged ones first.
+//! other side changed a file that has the type's name and `var` or `return`, or
+//! the type's literal right after a `(` or a `,` (in another directory: the
+//! name, `var` and the package's import path); then only those of the files in
+//! the type's directory, and of the files elsewhere that have the import path
+//! and `var`, the merged ones first.
 
 use super::{
     arity::GoModules, go_dir, mentions, node_field, strip_dup_suffix, unwrapped, walk,
@@ -304,8 +318,9 @@ struct Changed<'a> {
 
 /// By directory, the methods that have a value receiver in base and a pointer
 /// receiver on one side, when the other side changed a file that has the
-/// type's name and `var` or `return`; in another directory, `var` and the
-/// import path of the method's package. Reads no tree.
+/// type's name and `var` or `return`, or [`passes`] a literal of it; in another
+/// directory, the name, `var` and the import path of the method's package.
+/// Reads no tree.
 fn candidates<'a>(
     files: &'a [FileAnalysis],
     modules: &GoModules,
@@ -322,7 +337,7 @@ fn candidates<'a>(
                         return false;
                     }
                     if d == dir {
-                        return src.contains("var") || src.contains("return");
+                        return src.contains("var") || src.contains("return") || passes(src, ty);
                     }
                     src.contains("var")
                         && import
@@ -346,6 +361,15 @@ fn candidates<'a>(
         !changed.is_empty()
     });
     found
+}
+
+/// Whether the text seems to pass a literal `ty{..}` to a call.
+fn passes(src: &str, ty: &str) -> bool {
+    src.match_indices(ty).any(|(at, _)| {
+        let after = src.get(at + ty.len()..);
+        let before = src.get(..at).map(str::trim_end);
+        after.is_some_and(|s| s.starts_with('{')) && before.is_some_and(|s| s.ends_with(['(', ',']))
+    })
 }
 
 /// The type and name of version `v`'s methods whose receiver seems to be a
@@ -387,8 +411,8 @@ struct Merge<'m, 'a> {
 
 impl Merge<'_, '_> {
     /// The finding for the assignment of a `changed.ty` literal to `iface`, or
-    /// its return as `iface`, if the merge broke it. `foreign`: in another
-    /// package.
+    /// its return or use as an argument as `iface`, if the merge broke it.
+    /// `foreign`: in another package.
     fn judge(&self, changed: &Changed, iface: &str, foreign: bool) -> Option<Finding> {
         let &Changed { ty, method, side } = changed;
         let [base, _, _, merged] = self.pkgs;
@@ -443,15 +467,26 @@ impl Merge<'_, '_> {
         {
             return None;
         }
-        let in_file = |p: &Pkg, file: usize| {
+        // Arguments are counted apart: one that became a `var` or a `return`
+        // must not hide it.
+        let in_file = |p: &Pkg, a: &Assign| {
             let same = p.uses(foreign).iter().filter(of);
-            same.filter(|a| a.file == file).count()
+            same.filter(|b| b.file == a.file && (b.kind == Kind::Arg) == (a.kind == Kind::Arg))
+                .count()
         };
         let same = |p: &Pkg, a: &Assign| p.uses(foreign).iter().filter(|b| *b == a).count();
+        let callable = |a: &Assign| {
+            let declared = |p: &Pkg| {
+                let file = p.only_func(a.name).and_then(|(i, _)| self.files.get(i));
+                file.is_some_and(|f| !constrained(f))
+            };
+            a.kind != Kind::Arg || (declared(user) && declared(merged))
+        };
         let added = merged.uses(foreign).iter().filter(of).find(|a| {
-            !(a.returned && embedding)
-                && in_file(user, a.file) > in_file(base, a.file)
+            !(a.kind != Kind::Var && embedding)
+                && in_file(user, a) > in_file(base, a)
                 && same(user, a) > same(base, a)
+                && callable(a)
                 && self.files.get(a.file).is_some_and(|f| !constrained(f))
         })?;
         if relied
@@ -469,9 +504,10 @@ impl Merge<'_, '_> {
             false => added.value.to_string(),
         };
         let name = added.name;
-        let added_as = match added.returned {
-            true => format!("made `{name}` return `{value}` as `{through}{iface}`"),
-            false => format!("added `var {name} {through}{iface} = {value}`"),
+        let added_as = match added.kind {
+            Kind::Var => format!("added `var {name} {through}{iface} = {value}`"),
+            Kind::Return => format!("made `{name}` return `{value}` as `{through}{iface}`"),
+            Kind::Arg => format!("passed `{value}` to `{name}` as `{through}{iface}`"),
         };
         Some(Finding {
             path: self.files.get(added.file)?.path.map(str::to_string),
@@ -534,9 +570,18 @@ enum Def<'a> {
     Unknown,
 }
 
-/// A variable declared with a type's plain name and a literal of another:
-/// `var name iface = ty{..}`. Or, if `returned`, a literal that the function or
-/// method `name` returns as its only result, of type `iface`.
+/// How a literal is used as an interface.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// `var name iface = ty{..}`.
+    Var,
+    /// The function or method `name` returns it as its only result.
+    Return,
+    /// An argument of a call of the function `name`.
+    Arg,
+}
+
+/// A literal of the type `ty` that is used as the type `iface`.
 #[derive(PartialEq, Eq)]
 struct Assign<'a> {
     file: usize,
@@ -547,7 +592,27 @@ struct Assign<'a> {
     iface: &'a str,
     name: &'a str,
     value: &'a str,
-    returned: bool,
+    kind: Kind,
+}
+
+/// A top-level function.
+struct Func<'a> {
+    file: usize,
+    /// The type of each parameter, empty if it is not a plain name; `None` for
+    /// a generic or variadic function.
+    params: Option<Vec<&'a str>>,
+}
+
+/// A literal `ty{..}` as argument `index` of `count` in the call `func(..)`.
+struct Call<'a> {
+    file: usize,
+    /// The offset of the call.
+    at: usize,
+    func: &'a str,
+    ty: &'a str,
+    value: &'a str,
+    index: usize,
+    count: usize,
 }
 
 /// What one version of the merge's files says in one package. Files are
@@ -559,6 +624,10 @@ struct Pkg<'a> {
     /// (type, method) -> the files that declare it, and whether the receiver
     /// is a pointer.
     methods: BTreeMap<(&'a str, &'a str), Vec<(usize, bool)>>,
+    /// The functions declared at the top level.
+    funcs: BTreeMap<&'a str, Vec<Func<'a>>>,
+    /// The calls that [`Pkg::resolve_calls`] has not looked at yet.
+    calls: Vec<Call<'a>>,
     assigns: Vec<Assign<'a>>,
     /// Those of other packages, all with a `qualifier`.
     foreign: Vec<Assign<'a>>,
@@ -589,6 +658,41 @@ impl<'a> Pkg<'a> {
         match self.methods.get(&(ty, name))?.as_slice() {
             [only] => Some(*only),
             _ => None,
+        }
+    }
+
+    /// The only declaration of a function with clear parameters: its file, and
+    /// the types of the parameters.
+    fn only_func(&self, name: &str) -> Option<(usize, &[&'a str])> {
+        match self.funcs.get(name)?.as_slice() {
+            [only] => Some((only.file, only.params.as_deref()?)),
+            _ => None,
+        }
+    }
+
+    /// Turn the calls of the package's own functions into assignments to the
+    /// parameters; call this once every file is added.
+    fn resolve_calls(&mut self) {
+        for call in std::mem::take(&mut self.calls) {
+            if self.rebound.contains(call.func) {
+                continue;
+            }
+            let param = self
+                .only_func(call.func)
+                .filter(|(_, params)| params.len() == call.count)
+                .and_then(|(_, params)| params.get(call.index).copied());
+            let Some(iface) = param.filter(|p| !p.is_empty() && *p != call.ty) else {
+                continue;
+            };
+            self.assigns.push(Assign {
+                file: call.file,
+                qualifier: "",
+                ty: call.ty,
+                iface,
+                name: call.func,
+                value: call.value,
+                kind: Kind::Arg,
+            });
         }
     }
 
@@ -626,6 +730,16 @@ impl<'a> Pkg<'a> {
                         todo.extend(children(n));
                     }
                 }
+            }
+            "function_declaration" => {
+                if let Some(name) = node_field(node, "name", src) {
+                    let params = params(node, src);
+                    let all = self.funcs.entry(name).or_default();
+                    all.push(Func { file, params });
+                }
+            }
+            "call_expression" => {
+                self.add_calls(node, src, file);
             }
             "var_spec" => {
                 self.add_assigns(node, src, file);
@@ -665,7 +779,7 @@ impl<'a> Pkg<'a> {
                     iface,
                     name: text(name, src)?,
                     value: text(value, src)?,
-                    returned: false,
+                    kind: Kind::Var,
                 });
             }
         }
@@ -715,8 +829,41 @@ impl<'a> Pkg<'a> {
             iface: text(iface, src)?,
             name: node_field(func, "name", src)?,
             value: text(value, src)?,
-            returned: true,
+            kind: Kind::Return,
         });
+        Some(())
+    }
+
+    /// Add the literals among the arguments of a call; `None` if it is not a
+    /// plain call of a plain name.
+    fn add_calls(&mut self, call: Node, src: &'a str, file: usize) -> Option<()> {
+        let func = call.child_by_field_name("function")?;
+        if func.kind() != "identifier" || call.child_by_field_name("type_arguments").is_some() {
+            return None;
+        }
+        let func = text(func, src)?;
+        let args = children(call.child_by_field_name("arguments")?);
+        if args.iter().any(|a| a.kind() == "variadic_argument") {
+            return None;
+        }
+        let count = args.len();
+        for (index, arg) in args.into_iter().enumerate() {
+            let value = unwrapped(arg);
+            let Some(ty) = value.child_by_field_name("type") else {
+                continue;
+            };
+            if value.kind() == "composite_literal" && ty.kind() == "type_identifier" {
+                self.calls.push(Call {
+                    file,
+                    at: call.start_byte(),
+                    func,
+                    ty: text(ty, src)?,
+                    value: text(value, src)?,
+                    index,
+                    count,
+                });
+            }
+        }
         Some(())
     }
 }
@@ -724,17 +871,30 @@ impl<'a> Pkg<'a> {
 /// The packages of one directory in version `v`, by name; `None` if a file
 /// can't be read.
 fn collect<'a>(files: &[&FileAnalysis<'a>], v: usize) -> Option<BTreeMap<&'a str, Pkg<'a>>> {
-    let mut pkgs = BTreeMap::new();
+    let mut pkgs: BTreeMap<&'a str, Pkg<'a>> = BTreeMap::new();
     for (i, f) in files.iter().enumerate() {
         let tree = f.tree(v)?;
         let src = f.src[v];
         let Some(name) = package_name(tree.root_node(), src) else {
             continue; // No such file in this version.
         };
-        let pkg: &mut Pkg = pkgs.entry(name).or_default();
+        let pkg = pkgs.entry(name).or_default();
         walk(&tree, |node| pkg.add(node, src, i));
+        if pkg.calls.iter().any(|c| c.file == i) {
+            let scan = GoUses::new(&tree, src, "");
+            pkg.calls
+                .retain(|c| c.file != i || !hidden(&scan, c.at, c.func));
+        }
     }
+    pkgs.values_mut().for_each(Pkg::resolve_calls);
     Some(pkgs)
+}
+
+/// Whether a declaration in the file hides the package's or the import's
+/// `name` at the offset `at`.
+fn hidden(scan: &GoUses, at: usize, name: &str) -> bool {
+    let bindings = scan.bindings.get(name);
+    bindings.is_some_and(|all| all.iter().any(|b| b.range.contains(&at)))
 }
 
 /// The name in the file's `package` clause.
@@ -791,11 +951,7 @@ fn foreign_assigns<'a>(
         return Some(Vec::new());
     }
     let scan = GoUses::new(&tree, src, "");
-    let hidden = |at: usize, name: &str| {
-        let bindings = scan.bindings.get(name);
-        bindings.is_some_and(|all| all.iter().any(|b| b.range.contains(&at)))
-    };
-    found.retain(|(at, a)| !hidden(*at, a.qualifier));
+    found.retain(|(at, a)| !hidden(&scan, *at, a.qualifier));
     Some(found.into_iter().map(|(_, a)| a).collect())
 }
 
@@ -825,7 +981,7 @@ fn qualified_assigns<'a>(spec: Node, src: &'a str, file: usize) -> Option<Vec<As
             iface,
             name: text(name, src)?,
             value: text(value, src)?,
-            returned: false,
+            kind: Kind::Var,
         })
     };
     Some(names.into_iter().zip(values).filter_map(assign).collect())
@@ -886,6 +1042,33 @@ fn def<'a>(spec: Node, src: &'a str) -> Def<'a> {
         }
         _ => Def::Unknown,
     }
+}
+
+/// The type of each parameter of a function, empty if it is not a plain name.
+/// `None` if the function is generic or variadic, or its parameters are unclear.
+fn params<'a>(func: Node, src: &'a str) -> Option<Vec<&'a str>> {
+    if func.child_by_field_name("type_parameters").is_some() {
+        return None;
+    }
+    let mut types = Vec::new();
+    let (mut named, mut unnamed) = (false, false);
+    for param in children(func.child_by_field_name("parameters")?) {
+        if param.kind() != "parameter_declaration" {
+            return None;
+        }
+        let ty = param.child_by_field_name("type")?;
+        let ty = match ty.kind() {
+            "type_identifier" => text(ty, src)?,
+            _ => "",
+        };
+        let mut c = param.walk();
+        let names = param.children_by_field_name("name", &mut c);
+        let names = names.filter(|n| n.is_named()).count();
+        named |= names > 0;
+        unnamed |= names == 0;
+        types.extend(std::iter::repeat(ty).take(names.max(1)));
+    }
+    (!(named && unnamed)).then_some(types)
 }
 
 /// The receiver's type, the name, and whether the receiver is a pointer;
@@ -990,24 +1173,35 @@ mod tests {
         let changed = [VALUE, &pointer, VALUE, &pointer];
         let returned = "package a\n\nfunc New() I { return C{} }\n";
         let returns = ["", "", returned, returned];
+        let passed = "package a\n\nfunc use(i I) {}\n\nfunc f() { use(C{}) }\n";
+        let passes = ["", "", passed, passed];
         let neither = "package a\n\nfunc f() { _ = C{} }\n";
         assert_eq!(cost(&[changed, used]), (1, true));
         assert_eq!(cost(&[changed, returns]), (1, true));
+        assert_eq!(cost(&[changed, passes]), (1, true));
         for (name, files) in [
             ("an edited body", [[VALUE, &edited, VALUE, &edited], used]),
             (
                 "an edited body and a return",
                 [[VALUE, &edited, VALUE, &edited], returns],
             ),
+            (
+                "an edited body and an argument",
+                [[VALUE, &edited, VALUE, &edited], passes],
+            ),
             ("a new pointer method", [[VALUE, &more, VALUE, &more], used]),
             (
-                "no `var` or `return` added",
+                "no `var`, `return` or argument added",
                 [changed, ["", "", neither, neither]],
             ),
             ("a use on the same side", [changed, ["", USE, "", USE]]),
             (
                 "a return on the same side",
                 [changed, ["", returned, "", returned]],
+            ),
+            (
+                "an argument on the same side",
+                [changed, ["", passed, "", passed]],
             ),
         ] {
             assert_eq!(cost(&files), (0, false), "{name}");
