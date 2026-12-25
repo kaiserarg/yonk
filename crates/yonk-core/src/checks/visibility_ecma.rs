@@ -29,10 +29,10 @@
 //! require()`, barrel files and path aliases, nor uses inside any decorator or
 //! in files the merge did not change. Neither is a use of a static member
 //! through a namespace (`a.K.member`), a subclass (`S.member`) or `this`, nor
-//! one of a `protected` static member in a file that passes `K` to a function,
-//! compares it or calls another method on it. The check only sees the files of
-//! the merge: it takes `./k` for a changed `k/index.ts` even when an unchanged
-//! `k.ts` beside it is what the import means.
+//! one of a `protected` member, on `K` or on `new K(..)`, in a file that passes
+//! `K` to a function, compares it or calls another method on it. The check
+//! only sees the files of the merge: it takes `./k` for a changed `k/index.ts`
+//! even when an unchanged `k.ts` beside it is what the import means.
 //!
 //! The kind is not `BrokenReference`: the merge acts on that one as if the
 //! name were gone.
@@ -319,10 +319,20 @@ fn is_class_declaration(node: Node) -> bool {
 fn type_declarations(tree: &Tree, src: &str, name: &str) -> usize {
     let mut count = 0;
     walk(tree, |node| {
-        if !matches!(node.kind(), "type_identifier" | "identifier")
-            || src.get(node.byte_range()) != Some(name)
+        if !matches!(
+            node.kind(),
+            "type_identifier" | "identifier" | "property_identifier"
+        ) || src.get(node.byte_range()) != Some(name)
         {
             return;
+        }
+        // `namespace N.a` declares `N` and, in it, `a`.
+        let mut node = node;
+        while let Some(dotted) = node
+            .parent()
+            .filter(|p| matches!(p.kind(), "nested_identifier" | "member_expression"))
+        {
+            node = dotted;
         }
         let declares = node.parent().is_some_and(|p| match p.kind() {
             "class_declaration"
@@ -602,13 +612,14 @@ impl<'s> Uses<'s> {
     }
 
     /// Whether every mention of the class's name in the file is its one
-    /// declaration or import, or only reads it, and for a static member, none
-    /// may narrow it to a subclass that makes a `protected` one public.
+    /// declaration or import, or only reads it, and none may narrow it to a
+    /// subclass that makes a `protected` member public: `new K()` is then one
+    /// of the subclass.
     fn class_is_certain(&self, tree: &Tree, is_home: bool) -> bool {
         let Some(class) = self.class else {
             return false;
         };
-        let narrows = self.is_static && self.access == Access::Protected;
+        let narrows = self.access == Access::Protected;
         let mut imported = false;
         all_nodes(tree.root_node(), |n| {
             // The caller has counted the declarations that are types.

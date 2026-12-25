@@ -198,8 +198,6 @@ fn a_constructed_receiver_is_reported() {
             (IMPORT, "\nconst k = new K();\nk.run();\n"),
             (IMPORT, "\nexport const k = new K(1, two);\nk.run();\n"),
             (IMPORT, "\nconst k = new K<string>();\nk.run();\n"),
-            // `K` in a call says nothing about the instance.
-            (IMPORT, "\nlog(K);\nconst k = new K();\nk.run();\n"),
             ("import { K as L } from './k';\n", "\nconst k = new L();\nk.run();\n"),
         ] {
             assert_reported(&with_head(modifier, head, added), "b.ts", "K.run", modifier, "call");
@@ -207,6 +205,10 @@ fn a_constructed_receiver_is_reported() {
         let file = declares("k.ts", PUBLIC, &narrowed(modifier), NEW_USE);
         assert_reported(&[file], "k.ts", "K.run", modifier, "call");
     }
+    // No subclass can make a private member public, so `K` may be narrowed.
+    let added = "\nlog(K);\nconst k = new K();\nk.run();\n";
+    let files = with_head("private", IMPORT, added);
+    assert_reported(&files, "b.ts", "K.run", "private", "call");
 }
 
 #[test]
@@ -286,6 +288,40 @@ fn a_use_inside_the_class_is_silent() {
         (SPACE, "\nclass S extends a.K {\n  go(k: a.K) {\n    return k.run();\n  }\n}\n"),
     ] {
         assert_silent(added, &with_head("protected", head, added));
+    }
+}
+
+/// In a type guard `new K()` may make a subclass, where the member is public.
+#[test]
+fn a_protected_member_of_a_class_that_may_be_narrowed_is_silent() {
+    let guard = "import { K, isS } from './k';\n";
+    for (head, added) in [
+        (guard, "\nexport function g() {\n  if (isS(K)) {\n    const k = new K();\n    return k.run();\n  }\n  return 0;\n}\n"),
+        (guard, "\nexport function g() {\n  if (K === S) {\n    const k = new K();\n    k.run();\n  }\n}\n"),
+        (guard, "\nexport function g() {\n  if (K.isS()) {\n    const k = new K();\n    k.run();\n  }\n}\n"),
+        (IMPORT, "\nlog(K);\nconst k = new K();\nk.run();\n"),
+    ] {
+        assert_silent(added, &with_head("protected", head, added));
+    }
+}
+
+/// `namespace N.a` puts an `a` in `N`, also for other declarations of `N`.
+#[test]
+fn a_dotted_namespace_that_may_shadow_is_silent() {
+    let body = "{\n  export class K {\n    run() {}\n  }\n}\n";
+    let using = "namespace N {\n  export function g(k: a.K) {\n    return k.run();\n  }\n}\n";
+    for modifier in ["private", "protected"] {
+        for name in ["N.a", "N.a.b", "M.N.a"] {
+            let added = format!("\nnamespace {name} {body}{using}");
+            assert_silent(&added, &with_head(modifier, SPACE, &added));
+        }
+        // It may shadow the class too.
+        let added = format!("\nnamespace N.K {{\n  export type J = 1;\n}}\n{NEW_USE}");
+        assert_silent(&added, &with_head(modifier, IMPORT, &added));
+        // A dotted name that is no declaration shadows nothing.
+        let added = format!("\nnamespace N.b {body}\nx.a.y();\n{SPACE_USE}");
+        let files = with_head(modifier, SPACE, &added);
+        assert_reported(&files, "b.ts", "K.run", modifier, "call");
     }
 }
 
