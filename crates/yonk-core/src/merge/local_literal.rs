@@ -4,7 +4,8 @@
 //! or to one Go map or struct literal (bead yonk-7c8so), or to the attributes
 //! of one JSX element (bead yonk-6eepw), or a field that both added to one Go
 //! struct type (bead yonk-6l8tz), which is read as a literal whose keys are
-//! its fields.
+//! its fields. The entries of a JavaScript `new Map([...])` are read the same
+//! way, also at the top level (bead yonk-8n4tp).
 //!
 //! ```ts
 //! export function f() {
@@ -43,6 +44,8 @@ use tree_sitter::Node;
 mod go;
 #[path = "local_literal_jsx.rs"]
 mod jsx;
+#[path = "local_literal_map.rs"]
+mod map;
 #[path = "local_literal_python.rs"]
 mod python;
 
@@ -76,12 +79,19 @@ struct Rules {
     entries: for<'a> fn(Node, &'a str) -> Option<Vec<Entry<'a>>>,
 }
 
+/// The rules of [`jsx`], which delegate to [`ecma`] for all but elements. A
+/// `new Map([...])` needs neither a brace nor an element.
+const JSX: Rules = Rules {
+    open: &['{', '<', '['],
+    ..jsx::RULES
+};
+
 /// The rules for `lang`, if its literals are checked.
 fn rules(lang: Language) -> Option<&'static Rules> {
     match lang {
         Language::TypeScript => Some(&ecma::RULES),
         // `.jsx` files are `JavaScript`; plain `.ts` has no JSX.
-        Language::Tsx | Language::JavaScript => Some(&jsx::RULES),
+        Language::Tsx | Language::JavaScript => Some(&JSX),
         Language::Python => Some(&python::RULES),
         Language::Go => Some(&go::RULES),
         _ => None,
@@ -148,14 +158,15 @@ fn repeated(entries: Vec<Entry<'_>>) -> Vec<Key<'_>> {
     by_key.into_keys().collect()
 }
 
-/// TypeScript and JavaScript object literals.
+/// TypeScript and JavaScript object literals, and the entries of a
+/// `new Map([...])` (bead yonk-8n4tp).
 mod ecma {
     use super::{Entry, Role, Rules};
     use crate::parse::named_children;
     use tree_sitter::Node;
 
     pub(super) const RULES: Rules = Rules {
-        open: &['{'],
+        open: &['{', '['],
         wraps: &[
             ("", ""),
             // A method or a field.
@@ -170,12 +181,15 @@ mod ecma {
 
     /// Not of an `object_pattern`, which binds and may read a key twice.
     pub(super) fn entries<'a>(node: Node, src: &'a str) -> Option<Vec<Entry<'a>>> {
-        (node.kind() == "object").then(|| {
+        if node.kind() != "object" {
+            return super::map::entries(node, src);
+        }
+        Some(
             named_children(node)
                 .into_iter()
                 .filter_map(|e| Some((("", key(e, src)?), role(e))))
-                .collect()
-        })
+                .collect(),
+        )
     }
 
     /// The key an entry sets, by the rules of `object_key` in
@@ -304,5 +318,51 @@ mod tests {
         assert!(!doubled(TS, [one, one, one], one));
         assert!(!doubled(TS, ["f({}); g({});", one, "f({}); g({});"], one));
         assert!(doubled(TS, [one, one, one], two));
+    }
+
+    const ECMA: [Language; 3] = [TS, Language::Tsx, Language::JavaScript];
+
+    /// No text here has a `{` or a `<`: a map must be read without them.
+    #[test]
+    fn map_keys() {
+        let cases = [
+            ("['n', 1], [\"n\", 2]", true),
+            ("['', 1], ['', 2]", true),
+            ("['__proto__', 1], ['__proto__', 2]", true),
+            ("[1, 1], [1, 2]", true),
+            ("[/* c */ 'n', 1], /* d */ ['n', 2]", true),
+            ("['n'], ['n', 2]", true),
+            ("[1, 1], ['1', 2]", false),
+            ("['n', 1], ['p', 1]", false),
+            ("[n, 1], [n, 2]", false),
+            ("[`n`, 1], [`n`, 2]", false),
+            ("[-1, 1], [-1, 2]", false),
+            ("[, 'n'], [, 'n']", false),
+            ("[], []", false),
+            ("...['n', 1], ...['n', 2]", false),
+        ];
+        for lang in ECMA {
+            for (entries, want) in cases {
+                let merged = format!("new Map([{entries}]);");
+                let got = doubled(lang, ["new Map([]);"; 3], &merged);
+                assert_eq!(got, want, "{lang:?}: {entries}");
+            }
+            for none in ["new Map();", "new Map;", "new Map(x);"] {
+                let merged = format!("{none} [];");
+                assert!(!doubled(lang, [""; 3], &merged), "{lang:?}: {none}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_map_and_an_object_do_not_explain_each_other() {
+        let none = "f({}); new Map([]);";
+        let object = "f({ n: 1, n: 2 }); new Map([]);";
+        let map = "f({}); new Map([['n', 1], ['n', 2]]);";
+        for lang in ECMA {
+            assert!(doubled(lang, [none, object, none], map), "{lang:?}");
+            assert!(doubled(lang, [none, map, none], object), "{lang:?}");
+            assert!(!doubled(lang, [none, map, none], map), "{lang:?}");
+        }
     }
 }
