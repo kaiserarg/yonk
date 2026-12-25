@@ -79,25 +79,29 @@
 //!
 //! Go has no way to take only some of a function's results, so the number of
 //! results is checked like the number of parameters, as a signature of its
-//! own ([`Callee::Results`]), against the number of variables a call is
-//! assigned to (`_` is one). Only a call that is the whole right side of
-//! `a, b := f()`, `a = f()` or `var a = f()` is judged. A call statement, a
-//! call passed on (`g(f())`, `return f()`), an operand (`f() + 1`), `a += f()`
-//! and `range f()` are not.
+//! own ([`Callee::Results`]), against the number of values that the use of a
+//! call takes. Two uses are judged: a call that is the whole right side of
+//! `a, b := f()`, `a = f()` or `var a = f()` takes one per variable (`_` is
+//! one), and an operand of a binary or unary expression (`f() + 1`, `!f()`,
+//! `<-f()`, also in parentheses) takes exactly one. A call statement, and a
+//! call that may pass every result on (`return f()`, `g(f())`), fit any number.
 //!
 //! The results of a method are checked the same way ([`Callee::MethodResults`]),
-//! for `x := k.Get()` where the type of `k` is certain, as other types may have
-//! a `Get` too. The function around the call must bind `k` once, by its
-//! receiver, a parameter or a `var` with the type `K`, `*K`, `a.K` or `*a.K`,
-//! or by a declaration with the value `K{..}` or `&K{..}`
+//! for `x := k.Get()` and `k.Get() + 1` where the type of `k` is certain, as
+//! other types may have a `Get` too. The function around the call must bind
+//! `k` once, by its receiver, a parameter or a `var` with the type `K`, `*K`,
+//! `a.K` or `*a.K`, or by a declaration with the value `K{..}` or `&K{..}`
 //! ([`go_receiver_type`]). `K` must be declared once in its package, in a file
 //! of the merge, and be neither an alias nor generic. The finding names the
 //! lines of the calls.
 //!
-//! Still missed: the methods of interfaces and generic types, promoted
-//! methods, package-level variables, fields (`s.k.Get()`), chained calls
-//! (`mk().Get()`), a variable bound twice in the function or from a call
-//! (`k := mk()`), and types whose declaration is outside the merge.
+//! Still missed: a call whose results no longer suit the `return` or the call
+//! that takes them all (`return f()`, `g(f())`), one value among several
+//! (`g(f(), 1)`, `a, b := f(), 1`), `a += f()`, `f()++`, `range f()`,
+//! `if f()`, `f().x` and `xs[f()]`; the methods of interfaces and generic
+//! types, promoted methods, package-level variables, fields (`s.k.Get()`),
+//! chained calls (`mk().Get()`), a variable bound twice in the function or
+//! from a call (`k := mk()`), and types whose declaration is outside the merge.
 //!
 //! # Java
 //!
@@ -231,8 +235,8 @@
 //! already hold, collecting definitions and calls. The merged tree is only
 //! walked when some signature changed on exactly one side, and a tree is
 //! walked again for locals and imports only when it calls a function or class
-//! whose signature did, or defines such a class, or assigns the results of a
-//! Go method of a name whose results did.
+//! whose signature did, or defines such a class, or assigns or uses as an
+//! operand the results of a Go method of a name whose results did.
 
 use super::{
     mentions, walk, FileAnalysis, Finding, FindingKind, LazyTree, MergeSide, BASE, MERGED, OURS,
@@ -272,7 +276,8 @@ enum Callee<'a> {
     Method,
     New,
     /// Go: the results a function returns, against the variables a call is
-    /// assigned to. Its [`Sig`] counts results, not arguments.
+    /// assigned to, or the one value an operand is. Its [`Sig`] counts
+    /// results, not arguments.
     Results,
     /// Go: [`Callee::Results`] for a method of the type of this name, which
     /// the package of the [`Key`] declares.
@@ -345,10 +350,13 @@ struct Collected<'a> {
     /// Go: how often the package level declares each type. An alias or a
     /// generic type counts twice, so 1 is one plain type.
     go_types: HashMap<(Package<'a>, &'a str), usize>,
-    /// Go: assignments of one call `x.f(..)`: the method's name, the number
-    /// of variables, and the start byte of the name. [`go_method_calls`]
-    /// turns those that matter into `calls`.
+    /// Go: calls `x.f(..)` that are assigned or an operand: the method's
+    /// name, the number of values taken, and the start byte of the name.
+    /// [`go_method_calls`] turns those that matter into `calls`.
     method_calls: Vec<(&'a str, usize, usize)>,
+    /// Go: the start bytes of the names in `calls` and `method_calls` whose
+    /// call is an operand, for the message.
+    operands: Vec<usize>,
 }
 
 /// Record `sig` for `key`; a second, different signature makes it unknown.
@@ -615,9 +623,22 @@ fn counted_mismatches(
                     let at = m.calls.iter().filter(is_stale).map(|&(.., at)| at);
                     line_list(f.src[MERGED], at)
                 };
+                let operands = m
+                    .calls
+                    .iter()
+                    .filter(is_stale)
+                    .filter(|(.., at)| m.operands.contains(at))
+                    .count();
+                let uses = if operands == 0 {
+                    format!("assignment{s}")
+                } else if operands == kept {
+                    format!("call{s} used as an operand")
+                } else {
+                    format!("use{s}")
+                };
                 format!(
                     "{changer} changed `{name}` to return {}, but {caller} added {extra} \
-                     assignment{s} for {} that the merge kept{lines}",
+                     {uses} for {} that the merge kept{lines}",
                     new.describe("result"),
                     old.describe("result"),
                 )
@@ -890,10 +911,13 @@ fn shadows<'a>(
     let mut cursor = tree.walk();
     loop {
         let node = cursor.node();
-        if matches!(
-            node.kind(),
-            "identifier" | "shorthand_property_identifier_pattern"
-        ) {
+        let binds = match node.kind() {
+            "identifier" | "shorthand_property_identifier_pattern" => true,
+            // A local type: `Load(1)` is then a conversion.
+            "type_identifier" => fam == Family::Go,
+            _ => false,
+        };
+        if binds {
             if let Some(name) = text(node, src).filter(|n| names.contains(n)) {
                 let ranges = match fam {
                     Family::Js => [js_shadow(node, src), None],
@@ -1145,6 +1169,7 @@ fn py_global(node: Node) -> Option<Range<usize>> {
 
 /// Where the Go binding at `node` hides its name. A local's scope starts
 /// after its declaration: the `f(1)` of `f := f(1)` calls the outer `f`.
+/// That of a local type starts at its name.
 fn go_shadow(node: Node) -> Option<Range<usize>> {
     let parent = node.parent()?;
     let from = match parent.kind() {
@@ -1156,6 +1181,12 @@ fn go_shadow(node: Node) -> Option<Range<usize>> {
             let func = parent.parent()?.parent()?;
             return Some(func.child_by_field_name("body")?.byte_range());
         }
+        "type_parameter_declaration" if is_field(parent, "name", node) => {
+            // A generic type has no body.
+            let func = parent.parent()?.parent()?;
+            return Some(func.child_by_field_name("body")?.byte_range());
+        }
+        "type_spec" | "type_alias" if is_field(parent, "name", node) => node.start_byte(),
         "var_spec" | "const_spec" if is_field(parent, "name", node) => parent.end_byte(),
         "expression_list" => {
             let statement = parent.parent()?;
@@ -3896,6 +3927,19 @@ fn go_node<'a>(node: Node, src: &'a str, defs: bool, go: &GoFile<'a>, out: &mut 
             let n = node.children_by_field_name("name", &mut c).count();
             go_assigned_call(node, "value", n, src, go, out);
         }
+        "binary_expression" => {
+            go_operand_call(node, "left", src, go, out);
+            go_operand_call(node, "right", src, go, out);
+        }
+        "unary_expression" => {
+            // `&f()` never compiles.
+            let takes_a_value = node
+                .child_by_field_name("operator")
+                .is_some_and(|o| o.kind() != "&");
+            if takes_a_value {
+                go_operand_call(node, "operand", src, go, out);
+            }
+        }
         "function_declaration" if defs => {
             go_define(node, (Callee::Function, go.package), src, out);
             if let Some(name) = node.child_by_field_name("name").and_then(|n| text(n, src)) {
@@ -3967,8 +4011,7 @@ fn go_operands<'t>(list: Node<'t>) -> Vec<Node<'t>> {
 }
 
 /// Record the call that is all of the `right` field of `statement`, which
-/// assigns to `n` variables: of a function in `calls`, and of a method of a
-/// variable, whose type is not looked up here, in `method_calls`.
+/// assigns to `n` variables.
 fn go_assigned_call<'a>(
     statement: Node,
     right: &str,
@@ -3980,21 +4023,51 @@ fn go_assigned_call<'a>(
     let Some(right) = statement.child_by_field_name(right) else {
         return;
     };
-    let &[call] = go_operands(right).as_slice() else {
-        return;
-    };
-    if call.kind() != "call_expression" {
-        return;
+    if let &[call] = go_operands(right).as_slice() {
+        go_used_call(call, n, src, go, out);
     }
-    let Some(func) = call.child_by_field_name("function") else {
+}
+
+/// Record the call that is all of the operand `field` of `expression`, maybe
+/// in parentheses: it must have one result.
+fn go_operand_call<'a>(
+    expression: Node,
+    field: &str,
+    src: &'a str,
+    go: &GoFile<'a>,
+    out: &mut Collected<'a>,
+) {
+    let Some(mut operand) = expression.child_by_field_name(field) else {
         return;
     };
-    let Some((callee, package, name_node)) = go_callee(func, src, go) else {
-        return;
-    };
-    let Some(name) = text(name_node, src) else {
-        return;
-    };
+    while operand.kind() == "parenthesized_expression" {
+        let &[inner] = go_operands(operand).as_slice() else {
+            return;
+        };
+        operand = inner;
+    }
+    if let Some(at) = go_used_call(operand, 1, src, go, out) {
+        out.operands.push(at);
+    }
+}
+
+/// Record `call`, if it is a call, as one whose use takes `n` results: of a
+/// function in `calls`, and of a method of a variable, whose type is not
+/// looked up here, in `method_calls`. Returns the start byte of the name it
+/// recorded.
+fn go_used_call<'a>(
+    call: Node,
+    n: usize,
+    src: &'a str,
+    go: &GoFile<'a>,
+    out: &mut Collected<'a>,
+) -> Option<usize> {
+    if call.kind() != "call_expression" {
+        return None;
+    }
+    let func = call.child_by_field_name("function")?;
+    let (callee, package, name_node) = go_callee(func, src, go)?;
+    let name = text(name_node, src)?;
     let at = name_node.start_byte();
     if callee == Callee::Function {
         out.calls.push(((Callee::Results, package, name), n, at));
@@ -4003,7 +4076,10 @@ fn go_assigned_call<'a>(
         .is_some_and(|o| o.kind() == "identifier")
     {
         out.method_calls.push((name, n, at));
+    } else {
+        return None;
     }
+    Some(at)
 }
 
 /// The type `T` of a Go `method_declaration` with the receiver `T` or `*T`;

@@ -1,15 +1,20 @@
-//! A `require` of a name the other side dropped from `module.exports` (bead
-//! yonk-k7p9r). Git merges this clean, and the name is `undefined` at run
-//! time.
+//! A `require` of a name the other side dropped from `module.exports` (beads
+//! yonk-k7p9r and yonk-1lp83.179). Git merges this clean, and the name is
+//! `undefined` at run time.
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
 //!
-//! - The module's only export is one top-level `module.exports = { .. }` with
-//!   plain keys, and nothing else in it mentions `exports` ([`exports`]).
+//! - The module exports with one top-level `module.exports = { .. }` with plain
+//!   keys, or with top-level `exports.h = ..` and `module.exports.h = ..` lines
+//!   only, and nothing else in it mentions `exports` ([`exports`]).
 //! - The other side added `const { h } = require("./a")` or `require("./a").h`
 //!   where a missing name matters: no default, no test of the name, no `try`
 //!   and no mock ([`Target::uses`]).
+//! - Or it added `a.h(..)`, `new a.h(..)` or `a.h.x` after
+//!   `const a = require("./a")`, and the file does nothing with `a` but read
+//!   its members, and nothing with `a.h` that a missing name would survive
+//!   ([`Binding::see`]). All reads through one `a` are one use.
 //! - The path is relative and names one file of the merge.
 //! - No merged file assigns to a member of that name.
 //!
@@ -22,8 +27,12 @@
 //! mention of the name in the file is of an unchanged `a.js`
 //! ([`Candidate::all_from`]).
 //!
-//! Limits: `const a = require("./a"); a.h` and a dropped `exports.h = ..` line
-//! are not seen. [`super::check_merge`] has no repository to ask and still takes
+//! Limits: not seen are a module that mixes `module.exports = { .. }` with
+//! `exports.h = ..` lines or writes `exports["h"] = ..`, and, after
+//! `const a = require("./a")`, a `const { h } = a`, an `a.h` that is only read as
+//! a value, an `a` that is passed on and an `a` that the file binds twice. An
+//! `exports.h = ..` in any other merged file counts as an assignment to the
+//! name. [`super::check_merge`] has no repository to ask and still takes
 //! the path for the index file. A `package.json` that the merge changed is not
 //! judged reliably: the repository leaves it out, so it counts as missing.
 //!
@@ -38,6 +47,7 @@ use super::{
 };
 use crate::Language;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 use tree_sitter::{Node, Tree};
 
 /// Names every object has without exporting them.
@@ -175,14 +185,20 @@ fn candidates<'a>(
     if f.lang != Language::JavaScript || f.src[x] == f.src[BASE] || !(0..4).all(|v| f.tree_ok(v)) {
         return none;
     }
-    let (Some(before), Some(after)) = (export_slice(f.src[BASE]), export_slice(f.src[x])) else {
-        return none;
-    };
-    if before == after {
-        return none;
+    let keys = |v: usize| export_slice(f.src[v]).unwrap_or_default();
+    let mut gone = member_names(f.src[BASE]);
+    if !gone.is_empty() {
+        let left = member_names(f.src[x]);
+        gone.retain(|name| !left.contains(name));
     }
-    // Counts, not sets: `{ h, g: h }` still says `h` as `{ g: h }`.
-    let (before, after) = (words(before), words(after));
+    if keys(BASE) != keys(x) {
+        // Counts, not sets: `{ h, g: h }` still says `h` as `{ g: h }`.
+        let after = words(keys(x));
+        let fewer = words(keys(BASE))
+            .into_iter()
+            .filter(|(name, count)| after.get(name).copied().unwrap_or(0) < *count);
+        gone.extend(fewer.map(|(name, _)| name));
+    }
     let may_use = |name: &str| {
         files.iter().enumerate().any(|(i, g)| {
             i != home
@@ -193,15 +209,26 @@ fn candidates<'a>(
                     .all(|&v| mentions(g.src[v], "require") && mentions(g.src[v], name))
         })
     };
-    before
-        .into_iter()
-        .filter(|(name, count)| {
-            after.get(name).copied().unwrap_or(0) < *count
-                && !INHERITED.contains(name)
+    gone.into_iter()
+        .filter(|name| {
+            !INHERITED.contains(name)
                 && may_use(name)
                 && !opaque.iter().any(|text| mentions(text, name))
         })
-        .map(|(name, _)| name)
+        .collect()
+}
+
+/// The names that `text` seems to assign as `exports.name = ..`. Like
+/// [`export_slice`], this only decides whether to look at the tree.
+fn member_names(text: &str) -> HashSet<&str> {
+    text.split("exports.")
+        .skip(1)
+        .filter_map(|rest| {
+            let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))?;
+            let (name, rest) = rest.split_at_checked(end)?;
+            let value = rest.trim_start().strip_prefix('=')?;
+            (!name.is_empty() && !value.starts_with(['=', '>'])).then_some(name)
+        })
         .collect()
 }
 
@@ -260,30 +287,70 @@ fn dropped<'a>(
     Some(names)
 }
 
-/// The names a CommonJS module exports; `None` unless its one mention of
-/// `exports` is a top-level `module.exports = { .. }` whose keys are all plain.
+/// The names a CommonJS module exports. `None` unless each mention of `exports`
+/// is in the one top-level `module.exports = { .. }`, with plain keys only, or
+/// each is in a top-level `exports.x = ..` or `module.exports.x = ..`.
 fn exports<'a>(tree: &Tree, src: &'a str) -> Option<HashSet<&'a str>> {
+    if src.trim().is_empty() {
+        return None; // The file is gone.
+    }
     let root = tree.root_node();
+    let mut object = None;
+    let mut members = HashSet::new();
+    // The `module` and `exports` of the assignments that are understood.
+    let mut own = HashSet::new();
     let mut c = root.walk();
-    let (left, object) = root.named_children(&mut c).find_map(|statement| {
+    for statement in root.named_children(&mut c) {
         let assignment = (statement.kind() == "expression_statement")
             .then(|| statement.named_child(0))
             .flatten()
-            .filter(|n| n.kind() == "assignment_expression")?;
+            .filter(|n| n.kind() == "assignment_expression");
+        let Some(assignment) = assignment else {
+            continue;
+        };
         let left = assignment.child_by_field_name("left")?;
         let right = assignment.child_by_field_name("right")?;
-        let matches = left.kind() == "member_expression"
-            && node_field(left, "object", src) == Some("module")
-            && node_field(left, "property", src) == Some("exports")
-            && right.kind() == "object";
-        matches.then_some((left, right))
-    })?;
+        if let Some(tokens) = module_exports(left, src) {
+            if right.kind() != "object" || object.replace(right).is_some() {
+                return None;
+            }
+            own.extend(tokens);
+        } else if left.kind() == "member_expression" {
+            let target = left.child_by_field_name("object")?;
+            let name = left
+                .child_by_field_name("property")
+                .filter(|n| n.kind() == "property_identifier")
+                .and_then(|n| src.get(n.byte_range()))
+                .filter(|n| !n.contains('\\') && *n != "__proto__");
+            let Some(name) = name else {
+                continue;
+            };
+            if let Some(tokens) = module_exports(target, src) {
+                own.extend(tokens);
+            } else if target.kind() == "identifier"
+                && src.get(target.byte_range()) == Some("exports")
+            {
+                own.insert(target.id());
+            } else {
+                continue;
+            }
+            members.insert(name);
+        }
+    }
+    if object.is_some() && !members.is_empty() {
+        return None;
+    }
 
     let mut known = true;
     walk(tree, |node| {
         let text = match node.kind() {
             "export_statement" => {
                 known = false;
+                return;
+            }
+            // `this` is `exports` too, until `module.exports` is replaced.
+            "this" => {
+                known &= object.is_some() || in_function(node);
                 return;
             }
             "identifier"
@@ -293,18 +360,23 @@ fn exports<'a>(tree: &Tree, src: &'a str) -> Option<HashSet<&'a str>> {
             _ => return,
         };
         known &= match text {
-            Some("exports") => is_field(left, "property", node),
+            Some("exports") => own.contains(&node.id()),
             Some("module") if node.kind() != "property_identifier" => {
-                is_field(left, "object", node)
+                own.contains(&node.id())
                     // `require.main === module`
                     || node.parent().is_some_and(|p| p.kind() == "binary_expression")
             }
+            // Node calls the module as a function with `exports` as the first.
+            Some("arguments") if is_name(node) => object.is_some() || in_function(node),
             _ => true,
         };
     });
     if !known {
         return None;
     }
+    let Some(object) = object else {
+        return Some(members);
+    };
 
     let mut keys = HashSet::new();
     let mut c = object.walk();
@@ -321,6 +393,31 @@ fn exports<'a>(tree: &Tree, src: &'a str) -> Option<HashSet<&'a str>> {
     Some(keys)
 }
 
+/// The ids of `module` and `exports` if `node` is `module.exports`.
+fn module_exports(node: Node, src: &str) -> Option<[usize; 2]> {
+    let object = node.child_by_field_name("object")?;
+    let property = node.child_by_field_name("property")?;
+    (node.kind() == "member_expression"
+        && src.get(object.byte_range()) == Some("module")
+        && src.get(property.byte_range()) == Some("exports"))
+    .then(|| [object.id(), property.id()])
+}
+
+/// Whether `node` is in something with a `this` of its own.
+fn in_function(node: Node) -> bool {
+    std::iter::successors(node.parent(), |n| n.parent()).any(|n| {
+        matches!(
+            n.kind(),
+            "function_declaration"
+                | "function_expression"
+                | "generator_function"
+                | "generator_function_declaration"
+                | "method_definition"
+                | "class_body"
+        )
+    })
+}
+
 /// The name of a key written as an identifier or a string without escapes.
 fn key_name<'a>(key: Node, src: &'a str) -> Option<&'a str> {
     match key.kind() {
@@ -329,16 +426,35 @@ fn key_name<'a>(key: Node, src: &'a str) -> Option<&'a str> {
     }
 }
 
+/// How a file takes the name from the module.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Form<'a> {
+    /// `const { h } = require("./a")`
+    Pattern,
+    /// `require("./a").h`
+    Member,
+    /// `const a = require("./a")` and then `a.h`, with the local name.
+    Namespace(&'a str),
+}
+
 /// One place that needs the name from the module.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Use<'a> {
-    /// `require("./a").h`, not `const { h } = require("./a")`.
-    member: bool,
+    form: Form<'a>,
     /// The path as written.
     source: &'a str,
+    /// Whether a missing name surely matters here. Other uses only count, so
+    /// that an old use that lost its guard is not a new one.
+    sure: bool,
 }
 
 impl Use<'_> {
+    /// Whether `other` is the same but for a local name and what is sure.
+    fn same(&self, other: &Use) -> bool {
+        self.source == other.source
+            && std::mem::discriminant(&self.form) == std::mem::discriminant(&other.form)
+    }
+
     /// The files that win over the module `home` for this path, written in the
     /// file at `user`.
     fn winners(&self, user: Option<&str>, home: &str) -> Vec<String> {
@@ -365,6 +481,49 @@ impl Use<'_> {
     }
 }
 
+/// A `const a = require("./a")`.
+struct Binding<'a> {
+    local: &'a str,
+    source: &'a str,
+    /// The id of the declared name.
+    declared: usize,
+    /// What the declaration is in.
+    scope: Range<usize>,
+    /// Whether `a.h` was seen.
+    used: bool,
+    /// Whether each mention of the local so far leaves no doubt.
+    sure: bool,
+}
+
+impl Binding<'_> {
+    /// Take in `node`, a mention of the local. Only reads of members in the
+    /// scope of the declaration are clear, and of those of `name` only ones
+    /// that throw if it is missing.
+    fn see(&mut self, node: Node, src: &str, name: &str) {
+        if node.id() == self.declared {
+            return;
+        }
+        let (object, parent) = outside(node);
+        let member = parent.filter(|p| {
+            p.kind() == "member_expression"
+                && is_field(*p, "object", object)
+                && self.scope.start <= node.start_byte()
+                && node.end_byte() <= self.scope.end
+        });
+        let Some(member) = member else {
+            self.sure = false;
+            return;
+        };
+        let property = node_field(member, "property", src);
+        if property == Some(name) {
+            self.used = true;
+            self.sure &= !is_optional(member) && is_needed(member) && !in_try(member);
+        }
+        // `a.hasOwnProperty("h")` may ask for the name.
+        self.sure &= property.is_some_and(|p| !INHERITED.contains(&p)) && !is_assigned(member);
+    }
+}
+
 /// A file with new uses of a name that the module `home` no longer exports.
 struct Candidate<'f, 'a> {
     user: &'f FileAnalysis<'a>,
@@ -372,7 +531,7 @@ struct Candidate<'f, 'a> {
     side: MergeSide,
     name: &'a str,
     home: &'a str,
-    /// The uses the dropping side has fewer of, in source order.
+    /// The sure uses the dropping side has fewer of.
     uses: Vec<Use<'a>>,
 }
 
@@ -399,12 +558,12 @@ impl<'a> Candidate<'_, 'a> {
 
     /// The finding for the first use.
     fn finding(&self) -> Option<Finding> {
-        let Use { member, source } = *self.uses.first()?;
+        let Use { form, source, .. } = *self.uses.first()?;
         let (name, home) = (self.name, self.home);
-        let added = if member {
-            format!("require(\"{source}\").{name}")
-        } else {
-            format!("const {{ {name} }} = require(\"{source}\")")
+        let added = match form {
+            Form::Pattern => format!("const {{ {name} }} = require(\"{source}\")"),
+            Form::Member => format!("require(\"{source}\").{name}"),
+            Form::Namespace(a) => format!("const {a} = require(\"{source}\"); {a}.{name}"),
         };
         Some(Finding {
             path: self.user.path.map(str::to_string),
@@ -546,14 +705,26 @@ impl<'f, 'a> Target<'f, 'a> {
             if using.len() <= base.len() {
                 continue;
             }
-            let count = |uses: &[Use], one: &Use| uses.iter().filter(|u| *u == one).count();
-            let new = |u: &&Use| count(&merged, u) > count(&dropping, u);
+            let grew = |matches: &dyn Fn(&Use) -> bool| {
+                let count = |uses: &[Use]| uses.iter().filter(|u| matches(u)).count();
+                count(&merged) > count(&dropping)
+            };
+            // Both counts: the new use may be one that is not sure.
+            let new = |u: &&Use| {
+                u.sure && grew(&|other| u.same(other)) && grew(&|other| other.sure && u.same(other))
+            };
+            let mut uses: Vec<Use> = merged.iter().filter(new).copied().collect();
+            if uses.is_empty() {
+                continue;
+            }
+            // Name the local that is new, not one that was there.
+            uses.sort_by_key(|u| !grew(&|other| u == other));
             found.push(Candidate {
                 user: f,
                 side,
                 name: self.name,
                 home,
-                uses: merged.iter().filter(new).copied().collect(),
+                uses,
             });
         }
         if after <= before || found.is_empty() || self.assigned()? {
@@ -606,6 +777,7 @@ impl<'f, 'a> Target<'f, 'a> {
         let mut known = true;
         // Each use with the local name it binds, if any.
         let mut found: Vec<(Use<'a>, Option<&'a str>)> = Vec::new();
+        let mut bindings: Vec<Binding<'a>> = Vec::new();
         walk(tree, |node| {
             if !is_name(node) || src.get(node.byte_range()) != Some("require") {
                 return;
@@ -618,6 +790,7 @@ impl<'f, 'a> Target<'f, 'a> {
                     let source = required(parent, src).filter(|s| self.is_home(f.path, s));
                     if let Some(source) = source {
                         self.uses_of(parent, src, source, &mut found);
+                        bindings.extend(binding(parent, src, source));
                     }
                 }
                 "member_expression" if is_field(parent, "object", node) => {}
@@ -630,13 +803,18 @@ impl<'f, 'a> Target<'f, 'a> {
         }
         let locals: HashSet<&str> = found.iter().filter_map(|(_, local)| *local).collect();
         let mut guarded = HashSet::new();
-        if !locals.is_empty() {
+        if !locals.is_empty() || !bindings.is_empty() {
             walk(tree, |node| {
                 if !is_name(node) {
                     return;
                 }
-                let name = src.get(node.byte_range()).and_then(|n| locals.get(n));
-                if let Some(name) = name {
+                let Some(text) = src.get(node.byte_range()) else {
+                    return;
+                };
+                for one in bindings.iter_mut().filter(|b| b.local == text) {
+                    one.see(node, src, self.name);
+                }
+                if let Some(name) = locals.get(text) {
                     if is_tested(node, src) || is_assigned(node) {
                         guarded.insert(*name);
                     }
@@ -644,7 +822,12 @@ impl<'f, 'a> Target<'f, 'a> {
             });
         }
         found.retain(|(_, local)| !local.is_some_and(|l| guarded.contains(l)));
-        Some(found.into_iter().map(|(u, _)| u).collect())
+        let through = bindings.iter().filter(|b| b.used).map(|b| Use {
+            form: Form::Namespace(b.local),
+            source: b.source,
+            sure: b.sure,
+        });
+        Some(found.into_iter().map(|(u, _)| u).chain(through).collect())
     }
 
     /// Add what `call`, a `require` of the module, takes the name for.
@@ -655,9 +838,10 @@ impl<'f, 'a> Target<'f, 'a> {
         source: &'a str,
         found: &mut Vec<(Use<'a>, Option<&'a str>)>,
     ) {
-        let in_try = || {
-            std::iter::successors(call.parent(), |n| n.parent())
-                .any(|n| n.kind() == "try_statement")
+        let of = |form| Use {
+            form,
+            source,
+            sure: true,
         };
         let (value, Some(parent)) = outside(call) else {
             return;
@@ -692,9 +876,8 @@ impl<'f, 'a> Target<'f, 'a> {
                     }
                     _ => continue,
                 };
-                if !in_try() {
-                    let member = false;
-                    found.push((Use { member, source }, local));
+                if !in_try(call) {
+                    found.push((of(Form::Pattern), local));
                 }
             }
             return;
@@ -730,9 +913,8 @@ impl<'f, 'a> Target<'f, 'a> {
             _ => return, // It may be a test of the name.
         };
         // `h = require("./a").h` assigns the local itself, so `uses` drops it.
-        if !in_try() {
-            let member = true;
-            found.push((Use { member, source }, local));
+        if !in_try(call) {
+            found.push((of(Form::Member), local));
         }
     }
 
@@ -777,6 +959,42 @@ fn required<'a>(call: Node, src: &'a str) -> Option<&'a str> {
         return None;
     }
     plain_string(source, src)
+}
+
+/// The binding if `call`, a `require` of `source`, is the value of a `const a`.
+fn binding<'a>(call: Node, src: &'a str, source: &'a str) -> Option<Binding<'a>> {
+    let (value, declarator) = outside(call);
+    let declarator =
+        declarator.filter(|p| p.kind() == "variable_declarator" && is_field(*p, "value", value))?;
+    let name = declarator
+        .child_by_field_name("name")
+        .filter(|n| n.kind() == "identifier")?;
+    Some(Binding {
+        local: src.get(name.byte_range())?,
+        source,
+        declared: name.id(),
+        scope: declarator.parent()?.parent()?.byte_range(),
+        used: false,
+        sure: !in_try(call),
+    })
+}
+
+fn in_try(node: Node) -> bool {
+    std::iter::successors(node.parent(), |n| n.parent()).any(|n| n.kind() == "try_statement")
+}
+
+/// Whether the code throws if `node` is `undefined`: it is called, created or
+/// has a member read.
+fn is_needed(node: Node) -> bool {
+    let (node, Some(parent)) = outside(node) else {
+        return false;
+    };
+    match parent.kind() {
+        "call_expression" => is_field(parent, "function", node) && !is_optional(parent),
+        "member_expression" => is_field(parent, "object", node) && !is_optional(parent),
+        "new_expression" => is_field(parent, "constructor", node),
+        _ => false,
+    }
 }
 
 /// Whether `node` is a plain name, not a member or a key.
@@ -907,6 +1125,25 @@ mod tests {
             assert_eq!(check(base, &theirs, user), (0, 0), "{name}");
         }
         let (found, parses) = check(base, &base.replace("{ h, g }", "{ g }"), user);
+        assert_eq!(found, 1);
+        assert!(parses > 0, "the counts above would miss a parse");
+    }
+
+    #[test]
+    fn it_parses_nothing_unless_a_required_export_line_was_dropped() {
+        let user = "const a = require(\"./a\");\n\nmodule.exports = a.h();\n";
+        let (h, g) = ("exports.h = () => 1;\n", "module.exports.g = () => 2;\n");
+        let base = format!("{h}{g}");
+        for (name, theirs) in [
+            ("a function body", base.replace('1', "3")),
+            ("an added export", format!("{base}exports.k = 1;\n")),
+            ("reordered lines", format!("{g}{h}")),
+            ("nobody requires it", h.to_string()),
+        ] {
+            assert_ne!(base, theirs, "{name}");
+            assert_eq!(check(&base, &theirs, user), (0, 0), "{name}");
+        }
+        let (found, parses) = check(&base, g, user);
         assert_eq!(found, 1);
         assert!(parses > 0, "the counts above would miss a parse");
     }

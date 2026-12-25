@@ -12,26 +12,39 @@
 //! - the value of a variable annotated with exactly that alias,
 //! - the default value of such a parameter,
 //! - an argument of a call of a top-level function with such a parameter,
+//! - an argument of a call `k.run("slow")` of a method with such a parameter,
+//!   where `k` is a parameter annotated with exactly the class of the method,
+//! - checked by `satisfies` against exactly that alias,
 //! - returned by a function whose written return type is exactly that alias,
 //! - a key's value in an object literal in one of those places, where the type
 //!   is an interface whose property has exactly that alias as its type, or
 //! - compared (`===`, `!==`, `==`, `!=`) with a parameter annotated with exactly
 //!   that alias.
 //!
-//! A comparison counts only when nothing between the parameter and it mentions
-//! the parameter's name: any mention may shadow, reassign or narrow it. With
-//! `"fast"` alone left in `Mode`, the second `m` of
+//! A comparison or a method call counts only when nothing between the parameter
+//! and it mentions the parameter's name: any mention may shadow, reassign or
+//! narrow it. With `"fast"` alone left in `Mode`, the second `m` of
 //! `m === "fast" || m === "slow"` is a `never`, which compares with anything.
+//!
+//! The class must be a top-level one without type parameters or a base class,
+//! and the method a public one with one declaration and no type parameters.
 //!
 //! Each name must be bound once in its file, at the top level or by a named
 //! import, through a relative path, of what exactly one other file of the merge
 //! exports where it declares it. Anything else is unknown, and unknown gives no
 //! finding: the merge driver rejects a clean merge that has one.
 //!
-//! Not looked at: class fields, `new`, methods, functions held in a variable,
-//! `as` and `satisfies`, assignments, `switch` cases, the value of an arrow
-//! function without a block, what async and generator functions return, and
-//! comparisons of anything but a parameter.
+//! Not looked at: class fields, `new`, functions held in a variable, `as` (also
+//! in `"slow" as const satisfies Mode`), assignments, `switch` cases, the value
+//! of an arrow function without a block, what async and generator functions
+//! return, and comparisons of anything but a parameter. Of methods, not looked
+//! at are calls on anything but a parameter (`const k: K`, `this`, `new K()`),
+//! abstract, generic and derived classes, and static, private, protected,
+//! optional and overloaded methods.
+//!
+//! A declaration in a file that is not among those given is unknown too. `yonk
+//! check` gives only the files a side changed, so it misses a call of a
+//! function or method whose own file neither side touched.
 //!
 //! No syntax tree is read before the entities show that one side took a string
 //! out of a type alias and the other side changed a file that has the string.
@@ -167,6 +180,9 @@ enum Shape<'s> {
     Interface(HashMap<&'s str, Option<&'s str>>),
     /// A function: the type name of each parameter. `None`: another type.
     Function(Vec<Option<&'s str>>),
+    /// A class: what [`parameters`] says of each method. `None`: a member that
+    /// can't be called, or not surely with those types.
+    Class(HashMap<&'s str, Option<Vec<Option<&'s str>>>>),
 }
 
 struct Decl<'s> {
@@ -182,6 +198,15 @@ enum Place<'s> {
     Type(&'s str),
     /// The argument at `index` of a call of `function`.
     Argument { function: &'s str, index: usize },
+    /// The argument at `index` of a call of `method` on a parameter annotated
+    /// with the type name `class`.
+    Method {
+        class: &'s str,
+        method: &'s str,
+        index: usize,
+    },
+    /// Checked by `satisfies` against this type name.
+    Satisfies(&'s str),
     /// Returned by a function with this return type.
     Returned(&'s str),
     /// Compared with a parameter annotated with this type name.
@@ -200,7 +225,7 @@ struct Site<'s> {
     /// How a message quotes it.
     shown: String,
     /// This use is no error, or may be none: a comment turns off type errors
-    /// here, or the compared parameter may be narrowed. Kept all the same, as
+    /// here, or the parameter it is about may be narrowed. Kept all the same, as
     /// [`Module::count`] must see the uses that were there before.
     silenced: bool,
 }
@@ -229,7 +254,7 @@ impl<'s> Module<'s> {
     fn new(tree: &Tree, src: &'s str) -> Self {
         let mut out = Module::default();
         // Where each name was last mentioned. The walk is in source order, and
-        // sees a comparison before its operands.
+        // sees a comparison or call before its operands.
         let mut seen: HashMap<&'s str, usize> = HashMap::new();
         walk(tree, |node| {
             for name in bound_names(node, src) {
@@ -245,12 +270,14 @@ impl<'s> Module<'s> {
                         seen.insert(name, node.start_byte());
                     }
                 }
-                "type_alias_declaration" | "interface_declaration" | "function_declaration" => {
-                    out.add_decl(node, src);
-                }
+                "type_alias_declaration"
+                | "interface_declaration"
+                | "function_declaration"
+                | "class_declaration" => out.add_decl(node, src),
                 "import_specifier" => out.add_import(node, src),
                 "variable_declarator" | "required_parameter" => out.add_annotated(node, src),
-                "call_expression" => out.add_call(node, src),
+                "call_expression" => out.add_call(node, &seen, src),
+                "satisfies_expression" => out.add_satisfies(node, src),
                 "return_statement" => out.add_return(node, src),
                 "binary_expression" => out.add_comparison(node, &seen, src),
                 _ => {}
@@ -278,7 +305,9 @@ impl<'s> Module<'s> {
         let shape = match node.kind() {
             "type_alias_declaration" => Shape::Alias(union_members(node, src)),
             "interface_declaration" => Shape::Interface(properties(node, src)),
-            _ => Shape::Function(parameters(node, src)),
+            "function_declaration" => Shape::Function(parameters(node, src)),
+            "class_declaration" => Shape::Class(methods(node, src)),
+            _ => return,
         };
         let mut cursor = parent.walk();
         let default = parent.children(&mut cursor).any(|c| c.kind() == "default");
@@ -326,31 +355,85 @@ impl<'s> Module<'s> {
         self.add_value(value, node, owner, Place::Type(ty), &shown, src);
     }
 
-    /// The uses in the arguments of a call of a plain name.
-    fn add_call(&mut self, call: Node, src: &'s str) {
+    /// The uses in the arguments of a call of a plain name, or of a method of a
+    /// parameter. `seen` has the start of the last mention of each name before
+    /// `call`.
+    fn add_call(&mut self, call: Node, seen: &HashMap<&'s str, usize>, src: &'s str) {
         let (Some(function), Some(arguments)) = (
             call.child_by_field_name("function"),
             call.child_by_field_name("arguments"),
         ) else {
             return;
         };
-        if function.kind() != "identifier"
-            || arguments.kind() != "arguments"
-            || call.child_by_field_name("type_arguments").is_some()
-        {
+        if arguments.kind() != "arguments" || call.child_by_field_name("type_arguments").is_some() {
             return;
         }
-        let Some(function) = src.get(function.byte_range()) else {
-            return;
-        };
+        let arguments = children(arguments);
+        match function.kind() {
+            "identifier" => {
+                let Some(function) = src.get(function.byte_range()) else {
+                    return;
+                };
+                let place = |index| Place::Argument { function, index };
+                self.add_arguments(call, &arguments, &place, src);
+            }
+            "member_expression" => {
+                // Most calls end here, before the walk up to the parameter.
+                if !arguments
+                    .iter()
+                    .any(|a| matches!(a.kind(), "string" | "object"))
+                {
+                    return;
+                }
+                let Some((class, method, narrowed)) = method_call(call, function, seen, src) else {
+                    return;
+                };
+                let first = self.sites.len();
+                let place = |index| Place::Method {
+                    class,
+                    method,
+                    index,
+                };
+                self.add_arguments(call, &arguments, &place, src);
+                for site in self.sites.iter_mut().skip(first) {
+                    site.silenced |= narrowed;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The uses in `arguments` of `call`, up to a spread one.
+    fn add_arguments(
+        &mut self,
+        call: Node,
+        arguments: &[Node],
+        place: &dyn Fn(usize) -> Place<'s>,
+        src: &'s str,
+    ) {
         let shown = || shorten(src.get(call.byte_range()).unwrap_or(""));
-        for (index, argument) in children(arguments).into_iter().enumerate() {
+        for (index, argument) in arguments.iter().enumerate() {
             if argument.kind() == "spread_element" {
                 return;
             }
-            let place = Place::Argument { function, index };
-            self.add_value(argument, call, "", place, &shown, src);
+            self.add_value(*argument, call, "", place(index), &shown, src);
         }
+    }
+
+    /// The uses in a value that `satisfies` checks against a plain type name.
+    fn add_satisfies(&mut self, node: Node, src: &'s str) {
+        let parts = children(node);
+        let [value, ty] = parts.as_slice() else {
+            return;
+        };
+        if ty.kind() != "type_identifier" {
+            return;
+        }
+        let Some(ty) = src.get(ty.byte_range()) else {
+            return;
+        };
+        let shown = || shorten(src.get(node.byte_range()).unwrap_or(""));
+        self.add_value(*value, node, "", Place::Satisfies(ty), &shown, src);
     }
 
     /// The uses in what a function with a return type returns.
@@ -391,16 +474,9 @@ impl<'s> Module<'s> {
         else {
             return;
         };
-        let Some((parameter, repeated)) = compared_parameter(node, name, src) else {
+        let Some((ty, narrowed)) = parameter_type(node, name, seen, src) else {
             return;
         };
-        let Some(ty) = annotated_type(parameter, src) else {
-            return;
-        };
-        let declared = parameter
-            .child_by_field_name("pattern")
-            .map(|p| p.start_byte());
-        let narrowed = repeated || seen.get(name).copied() != declared;
         self.sites.push(Site {
             owner: "",
             place: Place::Compared(ty),
@@ -546,9 +622,45 @@ fn return_type<'s>(statement: Node, src: &'s str) -> Option<&'s str> {
     (!wrapped).then_some(ty)
 }
 
+/// The type name of the parameter that `name` at `node` means, and whether the
+/// name may mean something else or be narrowed there: `seen`, the start of the
+/// last mention of each name before `node`, has one after the parameter.
+fn parameter_type<'s>(
+    node: Node,
+    name: &str,
+    seen: &HashMap<&'s str, usize>,
+    src: &'s str,
+) -> Option<(&'s str, bool)> {
+    let (parameter, repeated) = used_parameter(node, name, src)?;
+    let ty = annotated_type(parameter, src)?;
+    let declared = parameter
+        .child_by_field_name("pattern")
+        .map(|p| p.start_byte());
+    Some((ty, repeated || seen.get(name).copied() != declared))
+}
+
+/// The class and method names of a `call` of `function`, `parameter.method`,
+/// and whether the parameter may be narrowed (see [`parameter_type`]).
+fn method_call<'s>(
+    call: Node,
+    function: Node,
+    seen: &HashMap<&'s str, usize>,
+    src: &'s str,
+) -> Option<(&'s str, &'s str, bool)> {
+    let object = function.child_by_field_name("object")?;
+    let property = function.child_by_field_name("property")?;
+    if object.kind() != "identifier" || property.kind() != "property_identifier" {
+        return None;
+    }
+    let name = src.get(object.byte_range())?;
+    let method = src.get(property.byte_range())?;
+    let (class, narrowed) = parameter_type(call, name, seen, src)?;
+    Some((class, method, narrowed))
+}
+
 /// The parameter `name` of the nearest function with one whose body has `node`,
 /// and whether `node` is in the last part of a `for`, which runs after the body.
-fn compared_parameter<'t>(node: Node<'t>, name: &str, src: &str) -> Option<(Node<'t>, bool)> {
+fn used_parameter<'t>(node: Node<'t>, name: &str, src: &str) -> Option<(Node<'t>, bool)> {
     let mut repeated = false;
     let mut child = node;
     while let Some(parent) = child.parent() {
@@ -629,6 +741,46 @@ fn parameters<'s>(node: Node, src: &'s str) -> Vec<Option<&'s str>> {
         }
     }
     out
+}
+
+/// The parameters of each method of a class that a call on an instance surely
+/// means; `None` for any other member and for a name with two members. Empty for
+/// a class with type parameters or a base class.
+fn methods<'s>(node: Node, src: &'s str) -> HashMap<&'s str, Option<Vec<Option<&'s str>>>> {
+    let mut out = HashMap::new();
+    let derived = children(node)
+        .into_iter()
+        .filter(|c| c.kind() == "class_heritage")
+        .flat_map(children)
+        .any(|c| c.kind() == "extends_clause");
+    if derived || node.child_by_field_name("type_parameters").is_some() {
+        return out;
+    }
+    let body = node.child_by_field_name("body");
+    for member in body.map(children).unwrap_or_default() {
+        let name = member.child_by_field_name("name");
+        let Some(name) = name.and_then(|n| enum_member_name(n, src)) else {
+            continue;
+        };
+        let types = is_plain_method(member, name, src).then(|| parameters(member, src));
+        out.entry(name).and_modify(|t| *t = None).or_insert(types);
+    }
+    out
+}
+
+/// Whether the class member `name` is a public instance method without type
+/// parameters. An overload has no body, so it is none.
+fn is_plain_method(member: Node, name: &str, src: &str) -> bool {
+    let mut cursor = member.walk();
+    // `k.constructor` is a `Function`, which takes any argument.
+    member.kind() == "method_definition"
+        && name != "constructor"
+        && member.child_by_field_name("type_parameters").is_none()
+        && !member.children(&mut cursor).any(|c| match c.kind() {
+            "static" | "get" | "set" | "?" => true,
+            "accessibility_modifier" => src.get(c.byte_range()) != Some("public"),
+            _ => false,
+        })
 }
 
 /// The names `node` itself binds, as a value or a type. Too many only make a
@@ -773,12 +925,26 @@ impl<'s> World<'_, 's> {
     /// merged `file` must have.
     fn type_of(&self, file: usize, site: &Site<'s>) -> Option<(usize, &'s str)> {
         let (mut file, mut ty) = match site.place {
-            Place::Type(ty) | Place::Returned(ty) | Place::Compared(ty) => (file, ty),
+            Place::Type(ty) | Place::Satisfies(ty) | Place::Returned(ty) | Place::Compared(ty) => {
+                (file, ty)
+            }
             Place::Argument { function, index } => {
                 let (home, module, name) = self.resolve(file, function)?;
                 let Shape::Function(types) = &module.decl(name)?.shape else {
                     return None;
                 };
+                (home, (*types.get(index)?)?)
+            }
+            Place::Method {
+                class,
+                method,
+                index,
+            } => {
+                let (home, module, name) = self.resolve(file, class)?;
+                let Shape::Class(methods) = &module.decl(name)?.shape else {
+                    return None;
+                };
+                let types = methods.get(method)?.as_ref()?;
                 (home, (*types.get(index)?)?)
             }
         };
@@ -896,6 +1062,10 @@ mod tests {
         let both = "import { Mode } from './m';\nfunction g(m: Mode): Mode {\n  \
                     if (m === 'slow') return 'slow';\n  return m;\n}\n";
 
+        let checked = "import { Mode } from './m';\nclass K {\n  run(m: Mode) {}\n}\n\
+                       export const s = 'slow' satisfies Mode;\n\
+                       export const g = (k: K) => k.run('slow');\n";
+
         let bead = [("m.ts", [m, less, m, less]), ("b.ts", ["", "", user, user])];
         let (found, bytes) = run_dropped(&bead);
         assert_eq!(found, 1);
@@ -915,6 +1085,17 @@ mod tests {
             (
                 "only an added member, a return and a comparison",
                 [("m.ts", [m, more, m, more]), ("b.ts", ["", "", both, both])],
+            ),
+            (
+                "no alias change, a satisfies and a method call",
+                [("m.ts", [m; 4]), ("b.ts", ["", "", checked, checked])],
+            ),
+            (
+                "only an added member, a satisfies and a method call",
+                [
+                    ("m.ts", [m, more, m, more]),
+                    ("b.ts", ["", "", checked, checked]),
+                ],
             ),
             (
                 "only an added member",

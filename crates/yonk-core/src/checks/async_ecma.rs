@@ -3,8 +3,10 @@
 //! uses a promise as if it were the result. The call is in the file that
 //! declares the function or in one that imports it by name. The same goes for
 //! a call `s.load()` of a class method that became `async` (yonk-1lp83.57),
-//! for `a.run() + 1` after `import * as a from './a'` (yonk-1lp83.112), and for
-//! `run() + 1` after `import { run } from './a'` (yonk-1lp83.159).
+//! for `a.run() + 1` after `import * as a from './a'` (yonk-1lp83.112), for
+//! `run() + 1` after `import { run } from './a'` (yonk-1lp83.159), and for
+//! `this.run() + 1` and `k.run() + 1` after `const k = new K()`
+//! (yonk-1lp83.160).
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
@@ -23,8 +25,8 @@
 //!   unknown are not on it. The one call on it is
 //!   `r.searchParams.set('key', h)`, or `append`, on a `const r = new URL(..)`:
 //!   it turns `h` into a string, so nothing can await it later
-//!   ([`is_url_param`]). Or the call of an imported function is itself an
-//!   operand that must be plain, as in `run() + 1`, `run() > 1` or
+//!   ([`is_url_param`]). Or the call of an imported function or of a method is
+//!   itself an operand that must be plain, as in `run() + 1`, `s.run() > 1` or
 //!   `run() === 1` ([`Target::is_broken_operand`]).
 //! - The function's name has no other meaning in the calling file, and that
 //!   file mocks no module.
@@ -47,8 +49,16 @@
 //!   `abstract` or a decorator. It is known to have returned a plain value,
 //!   whatever the use.
 //! - The receiver is a parameter or a `const` or `let` variable annotated with
-//!   exactly the class, and nothing in its scope may rebind its name
-//!   ([`is_read`]) or replace the method.
+//!   exactly the class, or a `const` without a type whose value is exactly
+//!   `new K(..)`. Nothing in its scope may rebind its name ([`is_read`]) or
+//!   replace the method.
+//! - Or the receiver is `this` where it is certainly an instance of the class
+//!   ([`is_instance`]): in a method, accessor or field that isn't static, also
+//!   inside arrow functions. Nothing in the file may assign to a member of the
+//!   method's name.
+//! - `new K(..)` and `this` count only if the class has no base class in any
+//!   version, and no derived class in the merge, whatever its base, has a
+//!   member of the method's name ([`overridden`]).
 //! - The class's name means the class everywhere in the calling file
 //!   ([`is_class_use`]).
 //!
@@ -56,9 +66,11 @@
 //! a fix to one belongs in the other too.
 //!
 //! Limits: a member of a result used without a variable (`f().x`), a call
-//! inside `&&` or `||`, methods on `this` or on a receiver without a written
-//! type (so all plain JavaScript receivers), methods whose old return type
-//! isn't known to be plain, fields that hold a function, default imports,
+//! inside `&&` or `||`, methods whose old return type isn't known to be plain,
+//! methods on a receiver without a written type that is no such `const` or
+//! `this` (`let k = new K()`, `new K().run()`, `const self = this`, `this` in an
+//! object literal), those on `this` and `new K()` in a class with a base or
+//! with an override as above, fields that hold a function, default imports,
 //! `require`, barrel files, other package imports and path aliases are not
 //! reported. Nor is a direct operand (`f() + 1`) of a function that is declared
 //! in the same file. Through a namespace, `a.run().x`, `${a.run()}` and
@@ -66,7 +78,7 @@
 //! from another module to the declaring file, `const h = run()` and `if (run())`
 //! are reported, but `run() + 1` and every use through a namespace are not: the
 //! old module may be a barrel file that gave the same function. Files the merge
-//! did not change are not seen.
+//! did not change are not seen, so neither is a subclass in one of them.
 //!
 //! The kind is [`FindingKind::ArityMismatch`], the one for a call that no
 //! longer fits its function: the merge acts on a `BrokenReference` as if the
@@ -74,9 +86,11 @@
 //!
 //! Cost: changed methods are found from the entities alone. Only when a side
 //! did make one async, and the other side changed a file that names the class
-//! and the method, is a syntax tree read for them, one at a time. Files are
-//! searched for a namespace import only once a function was made async, and
-//! only if the calling side changed them and their merged text has a `* as`.
+//! and the method, is a syntax tree read for them, one at a time. The same goes
+//! for the search for overrides, which reads only files that have an `extends`
+//! and name the method. Files are searched for a namespace import only once a
+//! function was made async, and only if the calling side changed them and their
+//! merged text has a `* as`.
 
 use super::keys_ecma::resolves_to;
 use super::{
@@ -151,6 +165,7 @@ fn check_home(
             home,
             name,
             member: None,
+            own: false,
             known: returns == Returns::Value,
         };
         let exported = exports(&*d.tree(MERGED)?, d.src[MERGED], name);
@@ -198,9 +213,12 @@ fn check_methods(
                     && mentions(text, class)
             })
         };
-        if users.is_empty() || augmented() || !returned_value(d, class, member, x, y) {
+        if users.is_empty() || augmented() {
             continue;
         }
+        let Some(no_base) = returned_value(d, class, member, x, y) else {
+            continue;
+        };
         let exported = users.iter().any(|&i| i != home)
             && d.tree(MERGED)
                 .is_some_and(|t| exports(&t, d.src[MERGED], class));
@@ -209,6 +227,7 @@ fn check_methods(
             home,
             name: class,
             member: Some(member),
+            own: no_base && !overridden(files, member),
             known: true,
         };
         for i in users {
@@ -331,8 +350,9 @@ fn method_async(text: &str) -> Option<bool> {
 }
 
 /// Whether the trees of `d` confirm that `class.member` was made async, and
-/// that it returned a plain value before.
-fn returned_value(d: &FileAnalysis, class: &str, member: &str, x: usize, y: usize) -> bool {
+/// that it returned a plain value before; `None` if not. Otherwise whether the
+/// class has no base class in any version.
+fn returned_value(d: &FileAnalysis, class: &str, member: &str, x: usize, y: usize) -> Option<bool> {
     let version = |v: usize| {
         let tree = d.tree(v)?;
         let src = d.src[v];
@@ -341,20 +361,94 @@ fn returned_value(d: &FileAnalysis, class: &str, member: &str, x: usize, y: usiz
         let mut f = function(method, method, src)?;
         f.generic |= node.child_by_field_name("type_parameters").is_some();
         let plain = v == y && f.returns.is_none() && plain_body(method, src);
-        (f.is_async == (v == x || v == MERGED)).then_some((f, plain))
+        (f.is_async == (v == x || v == MERGED)).then_some((f, plain, !has_base(node)))
     };
-    let judge = || {
-        version(BASE)?;
-        version(MERGED)?;
-        let (was, plain) = version(y)?;
-        let (made, _) = version(x)?;
-        Some(match returns(&was, &made) {
-            Returns::Promise => false,
-            Returns::Value => true,
-            Returns::Unknown => plain,
+    let (_, _, base_alone) = version(BASE)?;
+    let (_, _, merged_alone) = version(MERGED)?;
+    let (was, plain, was_alone) = version(y)?;
+    let (made, _, made_alone) = version(x)?;
+    let is_value = match returns(&was, &made) {
+        Returns::Promise => false,
+        Returns::Value => true,
+        Returns::Unknown => plain,
+    };
+    is_value.then_some(base_alone && merged_alone && was_alone && made_alone)
+}
+
+/// Whether `class` extends something. JavaScript's grammar has the base class
+/// itself in the heritage, TypeScript's an `extends_clause`.
+fn has_base(class: Node) -> bool {
+    let mut c = class.walk();
+    let found = class
+        .named_children(&mut c)
+        .filter(|n| n.kind() == "class_heritage")
+        .any(|heritage| {
+            let mut c = heritage.walk();
+            let found = heritage
+                .named_children(&mut c)
+                .any(|n| !matches!(n.kind(), "implements_clause" | "comment"));
+            found
+        });
+    found
+}
+
+/// Whether a derived class in the merge may have its own `member`. What it
+/// extends isn't followed: it may do so through another class or an alias.
+fn overridden(files: &[FileAnalysis], member: &str) -> bool {
+    files.iter().any(|f| {
+        let src = f.src[MERGED];
+        if !uses_ts(f.lang) || !src.contains("extends") || !mentions(src, member) {
+            return false;
+        }
+        let tree = f.tree_ok(MERGED).then(|| f.tree(MERGED)).flatten();
+        let Some(tree) = tree else {
+            return true;
+        };
+        !all_nodes(tree.root_node(), |node| {
+            !((is_class(node) || node.kind() == "class")
+                && has_base(node)
+                && declares_member(node, src, member))
         })
+    })
+}
+
+/// Whether `class` has a member `name` of any kind, or sets one on `this`:
+/// `constructor(public name)` and `this.name = ..` do.
+fn declares_member(class: Node, src: &str, name: &str) -> bool {
+    let Some(body) = class.child_by_field_name("body") else {
+        return true;
     };
-    judge() == Some(true)
+    !all_nodes(body, |node| match node.kind() {
+        "required_parameter" | "optional_parameter" => {
+            node_field(node, "pattern", src) != Some(name)
+                || !["accessibility_modifier", "override_modifier", "readonly"]
+                    .iter()
+                    .any(|m| has_child(node, m))
+        }
+        "member_expression" => {
+            node_field(node, "property", src) != Some(name) || !is_written(node, src)
+        }
+        _ => {
+            !(node.parent().is_some_and(|p| p.id() == body.id())
+                && is_member_named(node, src, name))
+        }
+    })
+}
+
+/// Whether the class member `member` is called `name`, also as `'name'` or
+/// `['name']`.
+fn is_member_named(member: Node, src: &str, name: &str) -> bool {
+    let named = member
+        .child_by_field_name("name")
+        .or_else(|| member.child_by_field_name("property"))
+        .and_then(|n| match n.kind() {
+            "computed_property_name" => n.named_child(0),
+            _ => Some(n),
+        });
+    named.is_some_and(|n| match n.kind() {
+        "string" => plain_string(n, src) == Some(name),
+        _ => src.get(n.byte_range()) == Some(name),
+    })
 }
 
 /// The class declaration `name` at the top level of a file. `None` unless there
@@ -395,18 +489,7 @@ fn only_method<'t>(class: Node<'t>, src: &str, name: &str) -> Option<Node<'t>> {
             _ => {}
         }
         let decorated = std::mem::take(&mut decorated);
-        let named = member
-            .child_by_field_name("name")
-            .or_else(|| member.child_by_field_name("property"))
-            .and_then(|n| match n.kind() {
-                "computed_property_name" => n.named_child(0),
-                _ => Some(n),
-            });
-        let is_named = named.is_some_and(|n| match n.kind() {
-            "string" => plain_string(n, src) == Some(name),
-            _ => src.get(n.byte_range()) == Some(name),
-        });
-        if is_named && found.replace((member, decorated)).is_some() {
+        if is_member_named(member, src, name) && found.replace((member, decorated)).is_some() {
             return None;
         }
     }
@@ -669,6 +752,9 @@ struct Target<'f, 'a> {
     home: usize,
     name: &'f str,
     member: Option<&'f str>,
+    /// Calls of the method on `this` and on a `new K()` count: the class has no
+    /// base class, and nothing in the merge may override the method.
+    own: bool,
     /// The function is known to have returned a plain value.
     known: bool,
 }
@@ -770,8 +856,9 @@ impl Target<'_, '_> {
     }
 
     /// Whether the result of `call` is itself a condition or an operand that
-    /// has to be a plain value. For functions imported by name or through a
-    /// namespace; [`Self::is_broken`] has the uses that count for every call.
+    /// has to be a plain value. For methods, and for functions imported by name
+    /// or through a namespace; [`Self::is_broken`] has the uses that count for
+    /// every call.
     fn is_broken_operand(&self, call: Node, src: &str) -> bool {
         if is_optional(call) {
             return false;
@@ -917,26 +1004,40 @@ impl Target<'_, '_> {
                 _ => return None,
             }
         };
-        let mut any = 0;
+        let (mut any, mut on_this, mut replaced) = (0, 0, false);
         let mut receivers = Vec::new();
         let known = all_nodes(tree.root_node(), |node| {
             if node.kind() == "member_expression" {
-                any += usize::from(self.is_broken_access(node, src, member));
+                let used = self.is_broken_access(node, src, member);
+                any += usize::from(used);
+                if self.own && i == self.home && node_field(node, "property", src) == Some(member) {
+                    // On anything: `const self = this` may be the object.
+                    replaced |= is_written(node, src);
+                    let is_own = |object| {
+                        let object = unwrapped(object);
+                        object.kind() == "this" && is_instance(object, src, self.name)
+                    };
+                    let object = node.child_by_field_name("object");
+                    on_this += usize::from(used && object.is_some_and(is_own));
+                }
             }
             let Some((local, import)) = class else {
                 return true;
             };
-            receivers.extend(receiver(node, src, local));
+            receivers.extend(receiver(node, src, local, self.own));
             !is_mention(node, src, local) || is_class_use(node, import)
         });
         if !known {
             return None;
         }
-        let broken = receivers
+        let on_variables: usize = receivers
             .into_iter()
             .map(|(name, scope)| self.calls_on(name, scope, src, member))
             .sum();
-        Some(Calls { broken, any })
+        Some(Calls {
+            broken: on_variables + if replaced { 0 } else { on_this },
+            any,
+        })
     }
 
     /// Broken calls of `member` on the variable that `name` declares in
@@ -985,7 +1086,7 @@ impl Target<'_, '_> {
                 && call
                     .child_by_field_name("arguments")
                     .is_some_and(|a| a.kind() == "arguments")
-                && self.is_broken(call, src)
+                && (self.is_broken_operand(call, src) || self.is_broken(call, src))
         })
     }
 
@@ -1304,16 +1405,20 @@ fn annotated<'t>(node: Node<'t>, field: &str) -> Option<Node<'t>> {
 }
 
 /// The name that `node` declares and the node it is scoped to, if `node` is a
-/// parameter or declarator of a plain name annotated with exactly `class`.
-fn receiver<'t>(node: Node<'t>, src: &str, class: &str) -> Option<(Node<'t>, Node<'t>)> {
+/// parameter or declarator of a plain name annotated with exactly `class`. With
+/// `own`, also a `const` without a type that is set to exactly `new class(..)`.
+fn receiver<'t>(node: Node<'t>, src: &str, class: &str, own: bool) -> Option<(Node<'t>, Node<'t>)> {
     if !matches!(
         node.kind(),
         "required_parameter" | "optional_parameter" | "variable_declarator"
     ) {
         return None;
     }
-    annotated(node, "type")
-        .filter(|t| t.kind() == "type_identifier" && src.get(t.byte_range()) == Some(class))?;
+    let is_typed = annotated(node, "type")
+        .is_some_and(|t| t.kind() == "type_identifier" && src.get(t.byte_range()) == Some(class));
+    if !is_typed && !(own && is_new(node, src, class)) {
+        return None;
+    }
     let (name, scope) = if node.kind() == "variable_declarator" {
         // Not `var`, which outlives its block.
         let declaration = node
@@ -1342,6 +1447,59 @@ fn receiver<'t>(node: Node<'t>, src: &str, class: &str) -> Option<(Node<'t>, Nod
         (node.child_by_field_name("pattern")?, function)
     };
     (name.kind() == "identifier").then_some((name, scope))
+}
+
+/// Whether `node` is the `k = new class(..)` of a `const` without a type.
+fn is_new(node: Node, src: &str, class: &str) -> bool {
+    node.kind() == "variable_declarator"
+        && node.child_by_field_name("type").is_none()
+        && node.parent().is_some_and(|d| {
+            d.kind() == "lexical_declaration" && node_field(d, "kind", src) == Some("const")
+        })
+        && node
+            .child_by_field_name("value")
+            .filter(|v| v.kind() == "new_expression")
+            .and_then(|v| v.child_by_field_name("constructor"))
+            .is_some_and(|c| c.kind() == "identifier" && src.get(c.byte_range()) == Some(class))
+}
+
+/// Whether `this` at `node` is certainly an instance of `class`: it is in the
+/// body of a method or accessor, or the value of a field, that isn't static,
+/// with only arrow functions in between.
+fn is_instance(node: Node, src: &str, class: &str) -> bool {
+    let mut inner = node;
+    while let Some(outer) = inner.parent() {
+        let value = match outer.kind() {
+            "function_declaration"
+            | "function_expression"
+            | "generator_function_declaration"
+            | "generator_function"
+            | "class_static_block"
+            | "class_body"
+            | "object" => return false,
+            "method_definition" => "body",
+            "public_field_definition" | "field_definition" => "value",
+            _ => {
+                inner = outer;
+                continue;
+            }
+        };
+        // `m(this: T)` says what `this` is.
+        let typed = node_field(outer, "parameters", src).is_some_and(|p| mentions(p, "this"));
+        let mut c = outer.walk();
+        let is_static = outer
+            .children(&mut c)
+            .any(|n| matches!(n.kind(), "static" | "static get"));
+        return is_field(outer, value, inner)
+            && !typed
+            && !is_static
+            && outer
+                .parent()
+                .filter(|body| body.kind() == "class_body")
+                .and_then(|body| body.parent())
+                .is_some_and(|c| is_class(c) && node_field(c, "name", src) == Some(class));
+    }
+    false
 }
 
 /// Whether `node`, spelled like a receiver, certainly only reads a variable:
@@ -1867,6 +2025,13 @@ mod tests {
         // Nor when the other side adds nothing that names the method.
         let (peak, found) = cost(&[a(SYNC, ASYNC), u("export const g = 1;\n")]);
         assert_eq!((peak, found.len()), (0, 0), "no possible call");
+        // Nor for a call on `this` or a subclass when no method became async.
+        const ON_THIS: &str = "export class S {\n  load(): number {\n    return 1;\n  }\n  \
+                               use() {\n    return this.load() + 1;\n  }\n}\n";
+        const SUB: &str = "import { S } from './a';\n\
+                           export class T extends S {\n  load(): number {\n    return 2;\n  }\n}\n";
+        let (peak, found) = cost(&[a(SYNC, ON_THIS), u(SUB)]);
+        assert_eq!((peak, found.len()), (0, 0), "sync everywhere");
         // The counter does see this check's trees, one at a time.
         let (peak, found) = cost(&[a(SYNC, ASYNC), u(USER)]);
         assert_eq!(found.len(), 1);
