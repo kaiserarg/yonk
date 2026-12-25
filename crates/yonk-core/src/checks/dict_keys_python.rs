@@ -11,9 +11,10 @@
 //! the removing side nor in the merge. The read is in the home or in another
 //! Python file of the merge with one top-level `from M import CFG`, where only
 //! the home can be `M`. A read through the module, `m.CFG["port"]`, counts too
-//! when a top-level `import m` or `import M as m` is the file's only binding of
-//! `m`. It is reported when the removing side reads the key nowhere, and the
-//! reading side and the merge read it more often than base.
+//! when a top-level `import m`, `import M as m`, `from p import m` or
+//! `from p import M as m` is the file's only binding of `m`. It is reported when
+//! the removing side reads the key nowhere, and the reading side and the merge
+//! read it more often than base.
 //!
 //! The finding can reject a clean entity merge, so [`uses`] knows the few uses
 //! that leave a dict as it is, and any other use of the name, in any file of
@@ -27,6 +28,14 @@
 //!   file that names the dict and mentions `globals`, `setattr` or the like;
 //! - a file that names the dict and has a syntax error or a conflict.
 //!
+//! A package can hold something else than its module `m` under that name. So
+//! `from p import m` and `import p.m as n` count for nothing, and may be a read
+//! of the key, in a file that assigns to a `.m` (`from p import m` only), or
+//! when the merge has a `p.py`, or a `p/__init__.py` that names `m`, has a star
+//! import, a `__getattr__` or the like, or can't be read ([`package_keeps`]).
+//! A file that can't be read comes without its path, so any that may be Python
+//! is taken for that `__init__.py`.
+//!
 //! A read is left out if it may be there to fail or never run: in a `try`, a
 //! lambda or a `with` that expects an exception, or in a file that tests
 //! `in CFG` or calls `CFG.get` with this key or an unknown one.
@@ -37,9 +46,13 @@
 //! the dict again or through another variable, `import a` or `from a import CFG`
 //! in another directory than `a.py`, and a key whose text is still a key
 //! somewhere in the dict, as in a nested one. Nor is a read through a module
-//! that is imported as `import p.m` (`p.m.CFG["port"]`), by `from p import m`,
-//! or inside a function, an `if` or a `try`, or that the file also uses by
-//! itself (`f(m)`).
+//! that is imported as `import p.m` (`p.m.CFG["port"]`), or inside a function,
+//! an `if` or a `try`, or that the file also uses by itself (`f(m)`).
+//!
+//! A `p/__init__.py` that the merge did not change is not read: a read is
+//! reported even if that file binds `m` to something else, or if another file
+//! than the reader assigns to `p.m`. One in the merge that merely names `m`
+//! (`from . import m`, `__all__`) hides the read.
 //!
 //! # Cost
 //!
@@ -66,6 +79,9 @@ const DYNAMIC: &[&str] = &[
     "eval",
     "reload",
 ];
+
+/// Names besides [`DYNAMIC`] by which a package may give out another module.
+const LAZY: &[&str] = &["__getattr__", "__path__", "modules"];
 
 /// A dict's name and one of its keys.
 type Key<'a> = (&'a str, &'a str);
@@ -183,7 +199,7 @@ fn check_key<'a>(
     if lost.iter().any(|&(v, has)| has_key(v) != Some(has)) {
         return;
     }
-    let read = |v: usize| uses(files, home, v, key);
+    let read = |v: usize| uses(files, opaque, home, v, key);
     let Some(removed) = read(x) else {
         return;
     };
@@ -278,6 +294,7 @@ struct Uses {
 /// change the dict or bind its name in a way that can't be told.
 fn uses<'a>(
     files: &[FileAnalysis<'a>],
+    opaque: &[&str],
     home: &FileAnalysis<'a>,
     v: usize,
     key: Key,
@@ -288,7 +305,7 @@ fn uses<'a>(
     };
     for (f, reads) in files.iter().zip(&mut all.reads) {
         if f.lang == Language::Python && mentions(f.src[v], key.0) {
-            let (n, other) = uses_in(files, f, home, v, key)?;
+            let (n, other) = uses_in(files, opaque, f, home, v, key)?;
             *reads = n;
             all.other |= other;
         }
@@ -299,6 +316,7 @@ fn uses<'a>(
 /// [`uses`] of one file that mentions the dict's name.
 fn uses_in<'a>(
     files: &[FileAnalysis<'a>],
+    opaque: &[&str],
     f: &FileAnalysis<'a>,
     home: &FileAnalysis<'a>,
     v: usize,
@@ -349,8 +367,9 @@ fn uses_in<'a>(
             continue;
         };
         let sure = *is_home_module.entry(object).or_insert_with(|| {
-            module_of(&tree, object, src)
-                .is_some_and(|module| reaches(files, f, home, v, module) == Some(true))
+            module_of(&tree, object, src).is_some_and(|import| {
+                reaches_import(files, opaque, f, home, v, &import) == Some(true)
+            })
         });
         through += usize::from(sure);
     }
@@ -381,10 +400,19 @@ fn uses_in<'a>(
     Some((reads, other || bare.may_fail))
 }
 
-/// The module that `name` surely is everywhere in the file: the `dotted_name`
-/// of the one top-level `import name` or `import M as name`, when nothing else
-/// can bind `name`. Any use that is not known to be harmless gives `None`.
-fn module_of<'t>(tree: &'t Tree, name: &str, src: &str) -> Option<Node<'t>> {
+/// The module that a top-level import binds a name to.
+enum Import<'t> {
+    /// `import M` or `import M as name`: the `dotted_name` of `M`.
+    Module(Node<'t>),
+    /// `from package import name` or `from package import M as name`, which is
+    /// a module only if the package binds no such name itself.
+    Member { package: Node<'t>, name: Node<'t> },
+}
+
+/// The module that `name` surely is everywhere in the file: that of its one
+/// top-level import, when nothing else can bind `name`. Any use that is not
+/// known to be harmless gives `None`.
+fn module_of<'t>(tree: &'t Tree, name: &str, src: &str) -> Option<Import<'t>> {
     let mut module = None;
     let mut sure = true;
     walk(tree, |node| {
@@ -397,12 +425,26 @@ fn module_of<'t>(tree: &'t Tree, name: &str, src: &str) -> Option<Node<'t>> {
             sure = keeps_binding(node);
         }
     });
-    module.filter(|_| sure)
+    let module = module.filter(|_| sure)?;
+    if let Import::Member { name, .. } = &module {
+        // `p.m = x` may change what `from p import m` finds.
+        let member = src.get(name.byte_range())?;
+        let mut written = false;
+        walk(tree, |node| {
+            written |= node.kind() == "attribute"
+                && field(node, "attribute", src) == Some(member)
+                && is_written(node);
+        });
+        if written {
+            return None;
+        }
+    }
+    Some(module)
 }
 
-/// The module that a top-level `import` statement binds `name` to. `import p.m`
-/// binds `p`, but is not taken for one: it says nothing of what `p` holds.
-fn module_import(name: Node) -> Option<Node> {
+/// The module that a top-level import binds `name` to. `import p.m` binds `p`,
+/// but is not taken for one: it says nothing of what `p` holds.
+fn module_import(name: Node) -> Option<Import> {
     let item = name.parent()?;
     let module = match item.kind() {
         "dotted_name" if item.named_child_count() == 1 => item,
@@ -412,8 +454,21 @@ fn module_import(name: Node) -> Option<Node> {
         _ => return None,
     };
     let statement = item.parent()?;
-    let top = statement.kind() == "import_statement" && statement.parent()?.kind() == "module";
-    top.then_some(module)
+    if statement.parent()?.kind() != "module" {
+        return None;
+    }
+    match statement.kind() {
+        "import_statement" => Some(Import::Module(module)),
+        "import_from_statement" => {
+            let package = statement.child_by_field_name("module_name")?;
+            // The `m` of `from m import x` binds nothing.
+            (package != item && module.named_child_count() == 1).then_some(Import::Member {
+                package,
+                name: module,
+            })
+        }
+        _ => None,
+    }
 }
 
 /// Whether `name` surely binds nothing: `name.x`, `x.name`, `f(name=1)` and
@@ -693,21 +748,141 @@ fn reaches<'a>(
 ) -> Option<bool> {
     let path = f.path?;
     let paths = py_module_paths(module, path, f.src[v])?;
+    let only_home = only_home(files, home, v, &paths)?;
+    // `from a import CFG` in `p/b.py` may mean a `p/a.py` the merge left alone.
+    let dir = |path: &'_ str| path.rsplit_once('/').map_or(0, |(dir, _)| dir.len());
+    let beside = |other: &str| path.get(..dir(path)) == other.get(..dir(other));
+    let short = module.kind() == "dotted_name" && module.named_child_count() == 1;
+    Some(only_home && (!short || home.path.is_some_and(beside)))
+}
+
+/// Whether `home` is the one file of the merge at any of `paths` in version
+/// `v`. `None` if there are more.
+fn only_home<'a>(
+    files: &[FileAnalysis<'a>],
+    home: &FileAnalysis<'a>,
+    v: usize,
+    paths: &[String],
+) -> Option<bool> {
     let mut present = files.iter().filter(|m| {
         m.lang == Language::Python
             && !m.src[v].is_empty()
             && m.path.is_some_and(|p| paths.iter().any(|c| c == p))
     });
-    let only = match (present.next(), present.next()) {
-        (Some(only), None) => only,
-        (None, _) => return Some(false),
-        _ => return None,
+    match (present.next(), present.next()) {
+        (Some(only), None) => Some(std::ptr::eq(only, home)),
+        (None, _) => Some(false),
+        _ => None,
+    }
+}
+
+/// [`reaches`] for an import of a module itself, whose packages must also keep
+/// its name.
+fn reaches_import<'a>(
+    files: &[FileAnalysis<'a>],
+    opaque: &[&str],
+    f: &FileAnalysis<'a>,
+    home: &FileAnalysis<'a>,
+    v: usize,
+    import: &Import,
+) -> Option<bool> {
+    let (is_home, packages) = match *import {
+        Import::Module(module) => (
+            reaches(files, f, home, v, module)?,
+            module.named_child_count().saturating_sub(1),
+        ),
+        Import::Member { package, name } => {
+            let src = f.src[v];
+            let name = src.get(name.byte_range())?;
+            let paths: Vec<String> = py_module_paths(package, f.path?, src)?
+                .iter()
+                .filter_map(|path| path.strip_suffix("__init__.py"))
+                .filter(|dir| dir.is_empty() || dir.ends_with('/'))
+                .flat_map(|dir| {
+                    [
+                        format!("{dir}{name}.py"),
+                        format!("{dir}{name}/__init__.py"),
+                    ]
+                })
+                .collect();
+            (only_home(files, home, v, &paths)?, 1)
+        }
     };
-    // `from a import CFG` in `p/b.py` may mean a `p/a.py` the merge left alone.
-    let dir = |path: &'_ str| path.rsplit_once('/').map_or(0, |(dir, _)| dir.len());
-    let beside = |other: &str| path.get(..dir(path)) == other.get(..dir(other));
-    let short = module.kind() == "dotted_name" && module.named_child_count() == 1;
-    Some(std::ptr::eq(only, home) && (!short || home.path.is_some_and(beside)))
+    Some(is_home && package_keeps(files, opaque, home, v, packages))
+}
+
+/// Whether, in version `v`, none of the `depth` innermost packages around
+/// `home` seems to bind the name of the package or module below it, as far as
+/// the files of the merge tell.
+fn package_keeps(
+    files: &[FileAnalysis],
+    opaque: &[&str],
+    home: &FileAnalysis,
+    v: usize,
+    depth: usize,
+) -> bool {
+    let Some(path) = home.path.and_then(|p| p.strip_suffix(".py")) else {
+        return false;
+    };
+    let mut below = path.strip_suffix("/__init__").unwrap_or(path);
+    for _ in 0..depth {
+        let (dir, name) = below.rsplit_once('/').unwrap_or(("", below));
+        let (module, init) = if dir.is_empty() {
+            (None, "__init__.py".to_string())
+        } else {
+            (Some(format!("{dir}.py")), format!("{dir}/__init__.py"))
+        };
+        let doubt = files.iter().any(|f| {
+            !f.src[v].is_empty()
+                && f.path.is_some_and(|p| {
+                    Some(p) == module.as_deref() || (p == init && may_bind(f, v, name))
+                })
+        });
+        // An `__init__.py` that does not parse or is too large is one of these,
+        // without its path.
+        let unread = |text: &&str| {
+            mentions(text, name)
+                || mentions(text, "__getattr__")
+                || text.contains("import *")
+                || !is_not_python(text)
+        };
+        if doubt || opaque.iter().any(unread) {
+            return false;
+        }
+        below = dir;
+    }
+    true
+}
+
+/// Whether a text that could not be analyzed is surely no Python file: it is
+/// empty, the names of a YAML file (one on each line), a script with another
+/// `#!`, JSON, or has a table header of TOML or INI (`[tool.x]`).
+fn is_not_python(text: &str) -> bool {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let first = text.lines().next().unwrap_or_default();
+    text.lines().all(|line| line.chars().all(is_word))
+        || (first.starts_with("#!") && !first.contains("python"))
+        || text.starts_with('{')
+        || text
+            .lines()
+            .any(|line| line.starts_with('[') && line.trim_end().ends_with(']'))
+}
+
+/// Whether the package file `init` may bind `name` in version `v`.
+fn may_bind(init: &FileAnalysis, v: usize, name: &str) -> bool {
+    let src = init.src[v];
+    if !init.tree_ok(v)
+        || mentions(src, name)
+        || DYNAMIC.iter().chain(LAZY).any(|word| mentions(src, word))
+    {
+        return true;
+    }
+    let Some(tree) = init.tree(v) else {
+        return true;
+    };
+    let mut star = false;
+    walk(&tree, |node| star |= node.kind() == "wildcard_import");
+    star
 }
 
 /// The text of `node` if it is a plain string.
