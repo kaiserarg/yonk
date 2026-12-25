@@ -21,6 +21,9 @@
 //! - The class's name means the class everywhere in the using file
 //!   ([`is_class_use`]), which declares it or imports it by name through a
 //!   relative path that fits no other file of the merge.
+//! - A static call may also go through `import * as a` of such a path, as
+//!   `a.K.run()`, if every use of `a` in the file is `a.x`
+//!   ([`namespace_use`]): any other binding of that name silences the file.
 //! - The changing side has no such call left in any file the other side
 //!   changed, deleted ones too: that one would have been broken before the
 //!   merge.
@@ -30,9 +33,11 @@
 //!
 //! Limits: receivers without a written type (so all instance calls in plain
 //! JavaScript), generic classes, `this`, calls through a subclass, barrel
-//! files, namespace and default imports and path aliases are not reported, nor
-//! is anything in a file with a `@ts-ignore` or the like. Files the merge did
-//! not change are not seen.
+//! files, default imports and path aliases are not reported, nor is anything
+//! in a file with a `@ts-ignore` or the like. Through a namespace import,
+//! instance calls (`k.run()` on a `k: a.K`), `a` or `a.K` used as a value,
+//! `import a = require()` and two such imports of one file are still missed.
+//! Files the merge did not change are not seen.
 //!
 //! The kind is [`FindingKind::ArityMismatch`], the one for a call that no
 //! longer fits what it calls: the merge acts on a `BrokenReference` as if the
@@ -470,6 +475,19 @@ impl<'a> Target<'_, 'a> {
                 _ => return None,
             }
         };
+        // The one `import * as a` of the class's file. Only a static call can
+        // go through it, and a type-only one has no members to call.
+        let namespace = if now == Kind::Static || i == self.home {
+            None
+        } else {
+            let mut found = namespaces(tree, src)
+                .into_iter()
+                .filter(|n| !n.only_type && self.is_home(f.path, n.source));
+            match (found.next(), found.next()) {
+                (_, Some(_)) => return None,
+                (first, None) => first,
+            }
+        };
         let mut all = 0;
         let mut known = true;
         let mut receivers: Vec<Receiver<'a>> = Vec::new();
@@ -487,7 +505,9 @@ impl<'a> Target<'_, 'a> {
             | "type_identifier"
             | "shorthand_property_identifier"
             | "shorthand_property_identifier_pattern"
-                if known && src.get(node.byte_range()) == Some(local) =>
+                if known
+                    && src.get(node.byte_range()) == Some(local)
+                    && !(namespace.is_some() && is_qualified(node)) =>
             {
                 known = match import {
                     // Without an import any mention is of something unknown.
@@ -499,6 +519,29 @@ impl<'a> Target<'_, 'a> {
                         src.get(node.byte_range())
                             .filter(|_| self.is_call(node, src)),
                     );
+                }
+            }
+            "identifier"
+            | "type_identifier"
+            | "shorthand_property_identifier"
+            | "shorthand_property_identifier_pattern"
+                if known =>
+            {
+                let Some(namespace) = namespace
+                    .as_ref()
+                    .filter(|n| src.get(node.byte_range()) == Some(n.local))
+                else {
+                    return;
+                };
+                match namespace_use(node, src, namespace.id, class) {
+                    NamespaceUse::Unknown => known = false,
+                    NamespaceUse::Other => {}
+                    NamespaceUse::Class(access) => {
+                        known = is_plain_use(access, src) && !self.may_gain(access, src);
+                        if self.is_call(access, src) {
+                            broken.extend(shown(access, src));
+                        }
+                    }
                 }
             }
             _ => {}
@@ -911,6 +954,123 @@ fn imports<'a>(tree: &Tree, src: &'a str, class: &str) -> Vec<Import<'a>> {
     out
 }
 
+/// An `import * as local`.
+struct Namespace<'a> {
+    /// The id of the name it declares.
+    id: usize,
+    local: &'a str,
+    source: &'a str,
+    /// `import type * as a`.
+    only_type: bool,
+}
+
+/// Every namespace import.
+fn namespaces<'a>(tree: &Tree, src: &'a str) -> Vec<Namespace<'a>> {
+    let mut out = Vec::new();
+    let root = tree.root_node();
+    let mut c = root.walk();
+    for statement in root.named_children(&mut c) {
+        if statement.kind() != "import_statement" {
+            continue;
+        }
+        let Some(source) = statement
+            .child_by_field_name("source")
+            .and_then(|s| plain_string(s, src))
+        else {
+            continue;
+        };
+        let mut c = statement.walk();
+        for clause in statement.named_children(&mut c) {
+            let mut c = clause.walk();
+            for import in clause.named_children(&mut c) {
+                if import.kind() != "namespace_import" {
+                    continue;
+                }
+                let mut c = import.walk();
+                let name = import
+                    .named_children(&mut c)
+                    .find(|n| n.kind() == "identifier");
+                out.extend(name.and_then(|name| {
+                    Some(Namespace {
+                        id: name.id(),
+                        local: src.get(name.byte_range())?,
+                        source,
+                        only_type: has_child(statement, "type"),
+                    })
+                }));
+            }
+        }
+    }
+    out
+}
+
+/// What a mention of a namespace import's name is.
+enum NamespaceUse<'t> {
+    /// The member access `a.K` of the class.
+    Class(Node<'t>),
+    /// The import itself, a type `a.x`, or an access to something else.
+    Other,
+    /// Perhaps another binding of the name, or the namespace as a value.
+    Unknown,
+}
+
+/// What `node`, spelled like the namespace import whose name has the id
+/// `import`, is.
+fn namespace_use<'t>(node: Node<'t>, src: &str, import: usize, class: &str) -> NamespaceUse<'t> {
+    if node.id() == import {
+        return NamespaceUse::Other;
+    }
+    if node.kind() != "identifier" {
+        return NamespaceUse::Unknown;
+    }
+    let (object, Some(parent)) = outermost(node) else {
+        return NamespaceUse::Unknown;
+    };
+    match parent.kind() {
+        "nested_type_identifier" if is_field(parent, "module", node) => NamespaceUse::Other,
+        "member_expression" if is_field(parent, "object", object) => {
+            if node_field(parent, "property", src) == Some(class) {
+                NamespaceUse::Class(parent)
+            } else {
+                NamespaceUse::Other
+            }
+        }
+        _ => NamespaceUse::Unknown,
+    }
+}
+
+/// Whether the access `a.K` is where the class can only be used, not handed
+/// on, replaced or narrowed.
+fn is_plain_use(access: Node, src: &str) -> bool {
+    let (node, Some(parent)) = outermost(access) else {
+        return false;
+    };
+    match parent.kind() {
+        "member_expression" => is_field(parent, "object", node),
+        "new_expression" => is_field(parent, "constructor", node),
+        "binary_expression" => {
+            node_field(parent, "operator", src) == Some("instanceof")
+                && is_field(parent, "right", node)
+        }
+        "type_query" | "extends_clause" | "class_heritage" => true,
+        _ => false,
+    }
+}
+
+/// How a message names the class accessed by `access`: as written, or by its
+/// name alone if that is spread over lines or has a comment.
+fn shown<'a>(access: Node, src: &'a str) -> Option<&'a str> {
+    src.get(access.byte_range())
+        .filter(|text| !text.contains(char::is_whitespace) && !text.contains("/*"))
+        .or_else(|| node_field(access, "property", src))
+}
+
+/// Whether `node` is the `K` of a type `a.K`.
+fn is_qualified(node: Node) -> bool {
+    node.parent()
+        .is_some_and(|p| p.kind() == "nested_type_identifier" && is_field(p, "name", node))
+}
+
 /// The receiver that the parameter or declarator `node` declares, if it is a
 /// plain name annotated with exactly `class`.
 fn receiver<'a>(node: Node, src: &'a str, class: &str) -> Option<Receiver<'a>> {
@@ -1114,6 +1274,37 @@ mod tests {
         assert_eq!((peak, found.len()), (0, 0), "no possible use");
         // The counter does see this check's trees, one at a time.
         let (peak, found) = cost(&[k(fixed), b(user)]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(peak, fixed.len().max(user.len()));
+    }
+
+    #[test]
+    fn a_namespace_import_costs_no_extra_tree() {
+        let fixed = "export class K {\n  static run() {\n    return 1;\n  }\n}\n";
+        let body: &'static str = fixed.replace("return 1", "return 2").leak();
+        let method: &'static str = fixed.replace("static run()", "run()").leak();
+        let user = "import * as k from './k';\n\nexport const u = k.K.run();\n";
+        let files = |after: &'static str| {
+            [
+                FileVersions {
+                    path: "k.ts",
+                    base: fixed,
+                    ours: after,
+                    theirs: fixed,
+                    merged: after,
+                },
+                FileVersions {
+                    path: "u.ts",
+                    base: "",
+                    ours: "",
+                    theirs: user,
+                    merged: user,
+                },
+            ]
+        };
+        let (peak, found) = cost(&files(body));
+        assert_eq!((peak, found.len()), (0, 0), "a method body edit");
+        let (peak, found) = cost(&files(method));
         assert_eq!(found.len(), 1);
         assert_eq!(peak, fixed.len().max(user.len()));
     }
