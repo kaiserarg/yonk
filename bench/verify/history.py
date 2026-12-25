@@ -3,11 +3,11 @@
 
 For each repo in `repos-history.toml`, fetch the fixed commit and enough of its
 history, let yonk replay the last 50 first-parent commits, and save yonk's JSON
-document unedited in `history/<owner>__<repo>.json`. No test runs: the numbers
+document unedited in `history/<owner>__<repo>.json` (one per part with --parts). No test runs: the numbers
 are shares of test files selected, not minutes.
 
     python3 -I bench/verify/history.py [--only NAME,..] --yonk PATH --work DIR
-        [--timeout SECONDS] [--force] [--keep]
+        [--timeout SECONDS] [--parts N] [--force] [--keep]
     python3 -I bench/verify/history.py --render   # rewrite the table
     python3 -I bench/verify/history.py --check    # exit 1 if the table is stale
 
@@ -21,10 +21,12 @@ a usable result keeps a row, with the reason.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
 import re
+import resource
 import shutil
 import signal
 import statistics
@@ -117,7 +119,7 @@ def unusable(repo: dict, saved: dict | None, sha: str) -> str | None:
         return "the saved result is of another version of repos-history.toml"
     if saved.get("error"):
         return saved["error"]
-    commits = (saved.get("result") or {}).get("commits") or []
+    commits = all_commits(saved)
     if not commits:
         return "the saved result lists no commit"
     if commits[0]["commit"] != repo["head"]:
@@ -127,10 +129,21 @@ def unusable(repo: dict, saved: dict | None, sha: str) -> str | None:
     return None
 
 
-def stats(result: dict) -> dict:
-    """The numbers of one repo, from its commits. Raises BadData if yonk's own
-    summary says otherwise."""
-    commits = result["commits"]
+def documents(saved: dict) -> list[dict]:
+    """Yonk's documents: one, or one per part of a repo replayed in parts."""
+    return saved.get("parts") or [saved.get("result") or {}]
+
+
+def all_commits(saved: dict) -> list[dict]:
+    return [c for doc in documents(saved) for c in doc.get("commits") or []]
+
+
+def stats(commits: list[dict]) -> dict:
+    """The numbers of some commits. Raises BadData if a share does not follow
+    from its counts, or if a commit is missing or repeated."""
+    for newer, older in zip(commits, commits[1:]):
+        if newer["base"] != older["commit"]:
+            raise BadData(f"{newer['commit']}: followed by {older['commit']}, not by its parent")
     replayed = [c for c in commits if c["error"] is None]
     for c in replayed:
         want = c["selected"] / c["total_tests"] if c["total_tests"] else None
@@ -141,7 +154,7 @@ def stats(result: dict) -> dict:
     # A commit without a share is unknown, never 0%.
     shares = [c["share"] for c in commits if c["share"] is not None]
     modes = Counter(c["mode"] for c in replayed)
-    out = {
+    return {
         "found": len(commits),
         "replayed": len(replayed),
         "shares": len(shares),
@@ -151,7 +164,12 @@ def stats(result: dict) -> dict:
         "none": modes["none"],
         "selected": modes["selected"],
     }
-    for ours, theirs in {
+
+
+def check_summary(doc: dict) -> None:
+    """Raises BadData if yonk's own summary disagrees with its commits."""
+    ours = stats(doc["commits"])
+    for key, theirs in {
         "found": "found",
         "replayed": "replayed",
         "median": "median_share",
@@ -160,10 +178,9 @@ def stats(result: dict) -> dict:
         "none": "none_runs",
         "selected": "selected_runs",
     }.items():
-        a, b = out[ours], result["summary"][theirs]
+        a, b = ours[key], doc["summary"][theirs]
         if (a is None) != (b is None) or (a is not None and abs(a - b) > 1e-9):
             raise BadData(f"summary.{theirs} is {b}, but the commits give {a}")
-    return out
 
 
 def path_kind(path: str) -> str:
@@ -187,10 +204,10 @@ def reason_kinds(reason: str) -> set[str]:
     return {reason}
 
 
-def full_run_kinds(result: dict) -> Counter:
+def full_run_kinds(commits: list[dict]) -> Counter:
     """Commits per kind of reason."""
     kinds: Counter = Counter()
-    for c in result["commits"]:
+    for c in commits:
         if c["mode"] == "full":
             kinds.update(reason_kinds(c["reason"] or "no reason given"))
     return kinds
@@ -236,11 +253,13 @@ def render(config: Path = CONFIG, data: Path = DATA) -> str:
             missing.append((repo, why))
             continue
         try:
-            row = stats(saved["result"])
+            for doc in documents(saved):
+                check_summary(doc)
+            row = stats(all_commits(saved))
         except BadData as e:
             raise BadData(f"{file.name}: {e}") from None
         row |= {"name": repo["name"], "repo": repo, "variance": bool(saved.get("variance"))}
-        row["kinds"] = full_run_kinds(saved["result"])
+        row["kinds"] = full_run_kinds(all_commits(saved))
         for kind, n in row["kinds"].items():
             kinds.setdefault(kind, []).append(n)
         builds.add(saved["yonk_commit"])
@@ -274,6 +293,10 @@ def render(config: Path = CONFIG, data: Path = DATA) -> str:
     for repo, why in missing:
         why = " ".join(why.split()).replace("|", "\\|")
         out.append(f"| {cell(repo)} | {LANGS[repo['lang']]} | no result: {why} | | | | |")
+
+    if rows and missing:
+        out += ["", f"The median repo is the median of the {plural(len(rows), 'repo')} with a result, "
+                f"not of all {len(cfg['repo'])}."]
 
     out += ["", f"Reasons for full runs found in {SHARED_BY} or more repos:", ""]
     shared = [(k, len(v), sum(v)) for k, v in kinds.items() if len(v) >= SHARED_BY]
@@ -344,35 +367,74 @@ def variance_places(repo: dict, dest: Path) -> list[str]:
     return [":".join(line.split(":", 2)[:2]) for line in p.stdout.splitlines()]
 
 
-def replay(yonk: Path, dest: Path, commits: int, tmp: Path, timeout: float) -> dict:
-    tmp.mkdir(parents=True, exist_ok=True)
-    proc = subprocess.Popen(
-        [str(yonk), "verify", "--history", str(commits), "--json"],
-        cwd=dest,
-        env=clean_env(TMPDIR=str(tmp)),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        start_new_session=True,
-    )
+def child_peak() -> int:
+    """The most memory, in bytes, any finished child process has used."""
+    peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    return peak if sys.platform == "darwin" else peak * 1024
+
+
+def replay(yonk: Path, clone: Path, commits: int, parts: int, place: Path, timeout: float) -> list[dict]:
+    """Yonk's documents for the last `commits` commits, newest first, from
+    `parts` runs side by side. Yonk replays each commit on its own, so parts
+    change the time taken and nothing else."""
+    size = -(-commits // parts)
+    peak_before = child_peak()
+    procs: list[subprocess.Popen] = []
     try:
-        out, err = proc.communicate(timeout=timeout)
+        for start in range(0, commits, size):
+            run_dir = place / f"part-{start}"
+            tmp = run_dir / "tmp"
+            tmp.mkdir(parents=True)
+            cwd = clone
+            if start:
+                cwd = run_dir / "tree"
+                git(clone, "worktree", "add", "--quiet", "--detach", str(cwd), f"HEAD~{start}")
+            n = min(size, commits - start)
+            with (run_dir / "out").open("w") as out, (run_dir / "err").open("w") as err:
+                procs.append(
+                    subprocess.Popen(
+                        [str(yonk), "verify", "--history", str(n), "--json"],
+                        cwd=cwd,
+                        env=clean_env(TMPDIR=str(tmp)),
+                        stdin=subprocess.DEVNULL,
+                        stdout=out,
+                        stderr=err,
+                        start_new_session=True,
+                    )
+                )
+        deadline = time.monotonic() + timeout
+        docs = []
+        for start, proc in zip(range(0, commits, size), procs):
+            proc.wait(timeout=max(0, deadline - time.monotonic()))
+            run_dir = place / f"part-{start}"
+            err = (run_dir / "err").read_text(errors="replace").strip()[-500:]
+            if proc.returncode < 0:
+                # The signal alone says little: a SIGKILL nobody sent is
+                # usually the kernel's, for memory. The peak is known only if
+                # no earlier child of this process used more.
+                why = f"yonk was killed by {signal.Signals(-proc.returncode).name}"
+                peak = child_peak()
+                if peak > peak_before:
+                    why += f" after its memory grew to {peak / 2**30:.1f} GiB"
+                raise RuntimeError(f"{why} {err}".rstrip())
+            if proc.returncode != 0:
+                raise RuntimeError(f"yonk exited with {proc.returncode}: {err}")
+            docs.append(json.loads((run_dir / "out").read_text()))
+        return docs
     except subprocess.TimeoutExpired:
         # SIGINT lets yonk remove its worktree.
-        proc.send_signal(signal.SIGINT)
-        try:
-            proc.communicate(timeout=INTERRUPT_GRACE)
-        except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
-            proc.communicate()
+        for proc in procs:
+            proc.send_signal(signal.SIGINT)
+        grace = time.monotonic() + INTERRUPT_GRACE
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            for proc in procs:
+                proc.wait(timeout=max(0, grace - time.monotonic()))
         raise RuntimeError(f"timed out after {timeout / 60:g} minutes") from None
-    except BaseException:
-        os.killpg(proc.pid, signal.SIGKILL)
-        proc.communicate()
-        raise
-    if proc.returncode != 0:
-        raise RuntimeError(f"yonk exited with {proc.returncode}: {err.strip()[-500:]}")
-    return json.loads(out)
+    finally:
+        for proc in procs:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
 
 
 def save(path: Path, doc: dict) -> None:
@@ -404,8 +466,8 @@ def run_repo(repo: dict, commits: int, sha: str, args, yonk_commit: str, version
         clone(repo, commits, place / "clone")
         doc["variance"] = variance_places(repo, place / "clone")
         start = time.monotonic()
-        result = replay(args.yonk, place / "clone", commits, place / "tmp", args.timeout)
-        outcome = {"result": result}
+        docs = replay(args.yonk, place / "clone", commits, args.parts, place, args.timeout)
+        outcome = {"result": docs[0]} if args.parts == 1 else {"parts": docs}
     except Exception as e:  # one repo's failure must not lose the others
         outcome = {"error": error_line(e, args.work)}
     doc["seconds"] = round(time.monotonic() - start, 1) if start is not None else None
@@ -433,7 +495,7 @@ def run(args) -> int:
         if file.exists() and not args.force:
             saved = json.loads(file.read_text())
             fresh = saved.get("head") == repo["head"] and saved.get("config_sha256") == sha
-            if fresh and "result" in saved:
+            if fresh and "error" not in saved:
                 print(f"{repo['name']}: already saved", file=sys.stderr)
                 continue
         print(f"{repo['name']}: running", file=sys.stderr, flush=True)
@@ -453,6 +515,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--yonk", type=Path, default=ROOT / "target/release/yonk")
     ap.add_argument("--work", type=Path, help="folder for the clones, deleted after each repo")
     ap.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT, help="seconds per repo")
+    ap.add_argument("--parts", type=int, default=1, help="yonk runs side by side per repo")
     ap.add_argument("--force", action="store_true", help="run repos that have a saved result")
     ap.add_argument("--keep", action="store_true", help="keep the clones")
     mode = ap.add_mutually_exclusive_group()
@@ -462,6 +525,8 @@ def main(argv: list[str] | None = None) -> int:
     if not (args.render or args.check):
         if args.work is None:
             ap.error("--work is needed to run")
+        if args.parts < 1:
+            ap.error("--parts must be 1 or more")
         return run(args)
     page = args.page.read_text()
     new = replace_block(page, render(args.config, args.data))

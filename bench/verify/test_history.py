@@ -27,6 +27,7 @@ def commit(sha="c", share=(1, 2), mode="selected", reason=None, error=None):
     sel, total = share if share else (None, None)
     return {
         "commit": sha,
+        "base": sha,
         "mode": None if error else mode,
         "reason": reason,
         "selected": sel,
@@ -127,7 +128,8 @@ class Render(unittest.TestCase):
         return f"{i:040x}"
 
     def put(self, i, name, commits, **extra):
-        commits[0]["commit"] = self.head(i)
+        for k, c in enumerate(commits):
+            c.update(commit=f"{i:020x}{k:020x}" if k else self.head(i), base=f"{i:020x}{k + 1:020x}")
         doc = {
             "name": f"o/{name}",
             "head": self.head(i),
@@ -154,6 +156,8 @@ class Render(unittest.TestCase):
         self.put(7, "nulls", [commit(share=None, error="gone")])
         rows = self.rows()
         self.assertEqual(len(rows), len(names))
+        text = history.render(self.config, self.data)
+        self.assertIn("median of the 1 repo with a result, not of all 8.", text)
         for name, why in {
             "none": "no saved result",
             "failed": "timed \\| out",
@@ -178,6 +182,8 @@ class Render(unittest.TestCase):
                 self.assertIn(f"**Median repo:** o/r{first} ", rows[0])
                 rest = [int(re.search(r"o/r(\d+)", r)[1]) for r in rows[1:]]
                 self.assertEqual(rest, [i for i in range(n) if i != first])
+                text = history.render(self.config, self.data)
+                self.assertNotIn("with a result", text)
 
     def test_ties_go_by_mean_then_name(self):
         row = lambda name, mean: {"name": name, "median": 0.5, "mean": mean}  # noqa: E731
@@ -219,7 +225,7 @@ class Statistics(unittest.TestCase):
             ("zero replayed", [gone], None, 0),
         ):
             with self.subTest(name):
-                s = history.stats(document(commits))
+                s = history.stats(commits)
                 self.assertEqual(s["shares"], shares)
                 if median is None:
                     self.assertIsNone(s["median"])
@@ -231,11 +237,20 @@ class Statistics(unittest.TestCase):
             doc = document([commit(), commit(mode="full", share=(2, 2))])
             doc["summary"][key] += 1
             with self.subTest(key), self.assertRaises(history.BadData):
-                history.stats(doc)
+                history.check_summary(doc)
         doc = document([commit()])
         doc["commits"][0]["selected"] = 0
         with self.assertRaises(history.BadData):
-            history.stats(doc)
+            history.check_summary(doc)
+
+    def test_parts_are_one_chain_and_each_summary_is_checked(self):
+        new, old = commit("a"), commit("b", share=(2, 2), mode="full")
+        new["base"], old["base"] = "b", "c"
+        saved = {"parts": [document([new]), document([old])]}
+        self.assertEqual(history.stats(history.all_commits(saved))["median"], 0.75)
+        for commits in ([old, new], [new, new], [new, commit("z")]):
+            with self.assertRaises(history.BadData):
+                history.stats(commits)
 
     def test_reason_kinds(self):
         for reason, kinds in (
@@ -261,9 +276,15 @@ open({log!r}, "a").write("run\\n")
 marker = open("marker").read().strip()
 if marker == "bad":
     sys.exit("broken in " + os.getcwd())
+if marker == "killed":
+    block = b"x" * 300_000_000
+    os.kill(os.getpid(), 9)
 if marker == "slow":
     time.sleep(60)
-print(json.dumps({{"marker": marker, "tmp": os.environ["TMPDIR"], "git_dir": os.environ.get("GIT_DIR")}}))
+n = int(sys.argv[sys.argv.index("--history") + 1])
+import subprocess
+ids = subprocess.run(["git", "rev-list", "-n", str(n), "HEAD"], capture_output=True, text=True).stdout.split()
+print(json.dumps({{"ids": ids, "marker": marker, "tmp": os.environ["TMPDIR"], "git_dir": os.environ.get("GIT_DIR")}}))
 """
 
 
@@ -315,7 +336,7 @@ class Runner(unittest.TestCase):
         self.assertIn("broken in <work>", self.saved("bad")["error"])
         good = self.saved("good")
         self.assertEqual(good["result"]["marker"], "good")
-        self.assertEqual(good["result"]["tmp"], str(self.dir / "work/o__good/tmp"))
+        self.assertEqual(good["result"]["tmp"], str(self.dir / "work/o__good/part-0/tmp"))
         self.assertIsNone(good["result"]["git_dir"])
         self.assertEqual(good["variance"], ["a.ts:2"])
         self.assertEqual(list((self.dir / "work").iterdir()), [])
@@ -329,10 +350,34 @@ class Runner(unittest.TestCase):
         self.run_it("--only", "o/good", "--force")
         self.assertEqual(runs(), 4)
 
+    def test_parts_cover_every_commit_once(self):
+        self.config(["good"])
+        src = self.dir / "src-good"
+        for i in range(6):
+            self.git(src, "commit", "-q", "--allow-empty", "-m", str(i))
+        head = self.git(src, "rev-parse", "HEAD")
+        toml = self.dir / "c.toml"
+        text = re.sub('head = ".*"', f'head = "{head}"', toml.read_text())
+        toml.write_text(text.replace("commits = 1", "commits = 5"))
+        self.assertEqual(self.run_it("--parts", "2"), 0)
+        parts = self.saved("good")["parts"]
+        self.assertEqual([len(p["ids"]) for p in parts], [3, 2])
+        want = self.git(src, "rev-list", "-n", "5", "HEAD").split()
+        self.assertEqual([c for p in parts for c in p["ids"]], want)
+
     def test_a_timeout_is_saved(self):
         self.config(["slow"])
         self.assertEqual(self.run_it("--timeout", "1"), 1)
         self.assertRegex(self.saved("slow")["error"], "^timed out after")
+
+
+    def test_a_kill_names_the_signal_and_the_memory(self):
+        self.config(["killed"])
+        self.assertEqual(self.run_it(), 1)
+        self.assertRegex(
+            self.saved("killed")["error"],
+            r"^yonk was killed by SIGKILL after its memory grew to 0\.[3-9] GiB$",
+        )
 
 
 class Source(unittest.TestCase):
