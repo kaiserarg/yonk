@@ -8,10 +8,12 @@
 //! A struct, enum or union is followed when every version of the merge defines
 //! it once, in the same place, one side changed its parameters, and the merge
 //! kept that. A use is a path with written arguments (`S<i32>`, `S::<i32>`)
-//! that leads there. A file is reported when the merged text has a use that
-//! doesn't fit the new parameters, and the other side added it and it did fit
-//! there. The side that changed the type must have no such use at all:
-//! otherwise it was broken before the merge, or misread here.
+//! that leads there. It may start with a module that the file imports once, by a
+//! plain `use` in the same inline module (`use crate::a; a::S<i32>`). A file is
+//! reported when the merged text has a use that doesn't fit the new parameters,
+//! and the other side added it and it did fit there. The side that changed the
+//! type must have no such use at all: otherwise it was broken before the merge,
+//! or misread here.
 //!
 //! # What is left out
 //!
@@ -24,9 +26,11 @@
 //!
 //! Known misses: a bare `S` where a type is needed, `S::<i32>(..)` (it may be a
 //! function), a macro's arguments, a glob import other than `super::*`, a
-//! re-export, a path that starts with an imported name (`use crate::a;
-//! a::S<i32>`), an argument of the wrong kind (a type for a constant), and a
-//! type under `#[cfg]`.
+//! re-export, an argument of the wrong kind (a type for a constant), and a type
+//! under `#[cfg]`. So is `a::S<i32>` when the file binds `a` twice, or imports
+//! it with a glob, a `pub use`, a `use` in a function or under `#[cfg]`, or
+//! through a re-export or another import; and `self::a::S<i32>` for any
+//! imported `a`.
 //!
 //! # Cost
 //!
@@ -104,7 +108,7 @@ fn findings(files: &[RustFile], names: &BTreeSet<&str>) -> Option<Vec<Finding>> 
     }
     let merged = uses(files, &targets, MERGED)?;
     let misfits = |u: &Use| targets.get(u.name).is_some_and(|t| !u.fits(t.new));
-    if !merged.iter().any(misfits) {
+    if !merged.iter().any(|u| u.clear && misfits(u)) {
         return Some(out);
     }
     let base = uses(files, &targets, BASE)?;
@@ -127,7 +131,8 @@ fn findings(files: &[RustFile], names: &BTreeSet<&str>) -> Option<Vec<Finding>> 
             };
             let added = merged
                 .iter()
-                .filter(|u| u.file == file && u.name == name && misfits(u) && u.fits(t.old))
+                .filter(|u| u.file == file && u.name == name && u.clear)
+                .filter(|u| misfits(u) && u.fits(t.old))
                 .find(|u| {
                     let key = u.key();
                     count(other, &key) > count(&base, &key)
@@ -429,21 +434,162 @@ fn definition<'a>(item: Node, src: &'a str) -> Option<(Vec<&'a str>, Params)> {
 fn always_there(item: Node, src: &str) -> bool {
     let mut next = Some(item);
     while let Some(n) = next {
-        let mut above = n.prev_sibling();
-        while let Some(a) = above.filter(|a| a.is_extra() || a.kind() == "attribute_item") {
-            let harmless = || {
-                let path = a.named_child(0).and_then(|a| a.named_child(0));
-                path.and_then(|p| text(p, src))
-                    .is_some_and(|p| HARMLESS.contains(&p))
-            };
-            if a.kind() == "attribute_item" && !harmless() {
-                return false;
-            }
-            above = a.prev_sibling();
+        if !harmless_attributes(n, src) {
+            return false;
         }
         next = n.parent();
     }
     true
+}
+
+/// Whether the attributes just above `item` are all [`HARMLESS`].
+fn harmless_attributes(item: Node, src: &str) -> bool {
+    let mut above = item.prev_sibling();
+    while let Some(a) = above.filter(|a| a.is_extra() || a.kind() == "attribute_item") {
+        let harmless = || {
+            let path = a.named_child(0).and_then(|a| a.named_child(0));
+            path.and_then(|p| text(p, src))
+                .is_some_and(|p| HARMLESS.contains(&p))
+        };
+        if a.kind() == "attribute_item" && !harmless() {
+            return false;
+        }
+        above = a.prev_sibling();
+    }
+    true
+}
+
+// ---------------------------------------------------------------- Imports
+
+/// What one version of a file binds that a path may start with (`a` in
+/// `a::S<i32>`).
+#[derive(Default)]
+struct Imports<'a> {
+    uses: Vec<Import<'a>>,
+    /// The names of items and type parameters, wherever they are.
+    others: HashSet<&'a str>,
+    /// A `use ..::*` inside a function, which may shadow any name there.
+    local_glob: bool,
+}
+
+/// One name a `use` binds.
+struct Import<'a> {
+    alias: &'a str,
+    path: Vec<&'a str>,
+    /// The inline modules around it; `None` inside a function.
+    scope: Option<Vec<&'a str>>,
+    /// Neither a re-export nor under an attribute that may remove it.
+    plain: bool,
+}
+
+impl<'a> Imports<'a> {
+    fn add(&mut self, node: Node, src: &'a str) {
+        match node.kind() {
+            "struct_item" | "union_item" | "enum_item" | "type_item" | "trait_item"
+            | "mod_item" | "type_parameter" => self.others.extend(name(node, "name", src)),
+            "extern_crate_declaration" => {
+                self.others.extend(name(node, "name", src));
+                self.others.extend(name(node, "alias", src));
+            }
+            "use_declaration" => self.add_use(node, src),
+            _ => {}
+        }
+    }
+
+    fn add_use(&mut self, item: Node, src: &'a str) {
+        let Some(arg) = item.child_by_field_name("argument") else {
+            return;
+        };
+        let scope = scope(item, src).and_then(|(s, nested)| (!nested).then_some(s));
+        let exported = || {
+            children(item)
+                .iter()
+                .any(|c| c.kind() == "visibility_modifier")
+        };
+        let plain = harmless_attributes(item, src) && !exported();
+        let mut todo = vec![(arg, Vec::new())];
+        while let Some((node, prefix)) = todo.pop() {
+            let joined = |n: Option<Node>| {
+                let mut path: Vec<&'a str> = prefix.clone();
+                path.extend(n.and_then(|n| text(n, src)).into_iter().flat_map(segments));
+                path
+            };
+            match node.kind() {
+                "use_list" => {
+                    todo.extend(children(node).into_iter().map(|n| (n, prefix.clone())));
+                }
+                "scoped_use_list" => {
+                    let path = joined(node.child_by_field_name("path"));
+                    todo.extend(node.child_by_field_name("list").map(|l| (l, path)));
+                }
+                "use_wildcard" => self.local_glob |= scope.is_none(),
+                "identifier" | "scoped_identifier" | "self" | "use_as_clause" => {
+                    let alias = name(node, "alias", src);
+                    let mut path = joined(match node.kind() {
+                        "use_as_clause" => node.child_by_field_name("path"),
+                        _ => Some(node),
+                    });
+                    if path.last() == Some(&"self") {
+                        path.pop(); // `use a::{self}` binds `a`.
+                    }
+                    if let Some(alias) = alias.or(path.last().copied()) {
+                        self.uses.push(Import {
+                            alias,
+                            path,
+                            scope: scope.clone(),
+                            plain,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The target that `path` leads to, and whether that is clear: `false`
+    /// when it only may lead there.
+    fn resolve<'t>(
+        &self,
+        path: &[&'a str],
+        at: &At<'_, 'a>,
+        resolver: &Resolver<'_, 't, 'a, Target<'a>>,
+    ) -> Option<(&'a str, bool)> {
+        let direct = resolver.resolve(path, at).map(|name| (name, true));
+        let Some((first, rest @ [.., last])) = path.split_first() else {
+            return direct; // A bare name: `Names` knows its imports.
+        };
+        let named = || self.uses.iter().filter(|u| u.alias == *first);
+        let here = |u: &Import| match &u.scope {
+            Some(scope) => *scope == at.scope,
+            None => at.nested,
+        };
+        if named().next().is_none() || (direct.is_some() && !named().any(here)) {
+            return direct;
+        }
+        let unclear = || Some((*resolver.items.get_key_value(last)?.0, false));
+        let mut all = named();
+        let (Some(import), None) = (all.next(), all.next()) else {
+            return unclear();
+        };
+        let hidden = self.others.contains(first) || (at.nested && self.local_glob);
+        if hidden || !import.plain || import.scope.as_ref() != Some(&at.scope) {
+            return unclear();
+        }
+        let full = [import.path.as_slice(), rest].concat();
+        if let Some(name) = resolver.resolve(&full, at) {
+            return Some((name, true));
+        }
+        // Another crate's module, unless the import may lead to a re-export.
+        let foreign = import.path.first().is_some_and(|root| {
+            !matches!(*root, "crate" | "self" | "super")
+                && !self.others.contains(root)
+                && !self.uses.iter().any(|u| u.alias == *root)
+        });
+        if foreign {
+            return None;
+        }
+        unclear()
+    }
 }
 
 // ---------------------------------------------------------------- Uses
@@ -455,6 +601,9 @@ struct Use<'a> {
     file: usize,
     text: &'a str,
     args: Args,
+    /// Whether the path surely leads to the target. If not, the use is never
+    /// reported, but may show that a side was broken before the merge.
+    clear: bool,
 }
 
 impl Use<'_> {
@@ -502,14 +651,18 @@ fn uses<'a>(
         // `Names` leaves enums out, but one may hide an import's `as` name.
         let mut enums = HashSet::new();
         let mut generic = Vec::new();
+        let mut imports = Imports::default();
         let tree = f.trees[v].get()?;
-        walk(&tree, |node| match node.kind() {
-            // Every type with a target's name is the target ([`targets`]).
-            "struct_item" | "union_item" | "enum_item"
-                if name(node, "name", src).is_some_and(|n| targets.contains_key(n)) => {}
-            "enum_item" => enums.extend(name(node, "name", src)),
-            "generic_type" | "generic_type_with_turbofish" => generic.push(node),
-            _ => names.add(node, src),
+        walk(&tree, |node| {
+            imports.add(node, src);
+            match node.kind() {
+                // Every type with a target's name is the target ([`targets`]).
+                "struct_item" | "union_item" | "enum_item"
+                    if name(node, "name", src).is_some_and(|n| targets.contains_key(n)) => {}
+                "enum_item" => enums.extend(name(node, "name", src)),
+                "generic_type" | "generic_type_with_turbofish" => generic.push(node),
+                _ => names.add(node, src),
+            }
         });
         for node in generic {
             let Some(path) = field_text(node, "type", src).map(segments) else {
@@ -528,7 +681,7 @@ fn uses<'a>(
                 scope,
                 nested,
             };
-            let Some(name) = resolver.resolve(&path, &at) else {
+            let Some((name, clear)) = imports.resolve(&path, &at, &resolver) else {
                 continue;
             };
             if let (Some(args), Some(text)) = (arguments(node, src), text(node, src)) {
@@ -537,6 +690,7 @@ fn uses<'a>(
                     file,
                     text,
                     args,
+                    clear,
                 });
             }
         }
@@ -714,8 +868,12 @@ mod tests {
         let used = ["", "", USE, USE];
         let changed = [ONE, TWO, ONE, TWO];
         assert_eq!(cost(&[changed, used]), (1, true));
+        const PATH: &str = "use crate::a;\n\npub fn b(s: a::S<i32>) {}\n";
+        let path = ["", "", PATH, PATH];
+        assert_eq!(cost(&[changed, path]), (1, true));
         for (name, files) in [
             ("a body edit", [[ONE, FIELD, ONE, FIELD], used]),
+            ("a body edit, path", [[ONE, FIELD, ONE, FIELD], path]),
             ("a renamed parameter", [[ONE, RENAMED, ONE, RENAMED], used]),
             ("a new generic type", [["", ONE, "", ONE], used]),
             ("not generic before", [[PLAIN, ONE, PLAIN, ONE], used]),
