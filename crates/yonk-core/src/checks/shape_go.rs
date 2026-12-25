@@ -23,10 +23,13 @@
 //! - *Function to method, from another package*: a call `a.Load(..)` counts
 //!   if the file imports exactly the package's import path, which the nearest
 //!   `go.mod` decides, and no local has the name `a` there. The file must be
-//!   in the same module, and no file of the converted package may have a build
-//!   constraint. Only [`run_in_modules`] can report it: [`run`], which
-//!   [`super::run`] calls, knows no `go.mod`, so `yonk check` still misses
-//!   these calls (bead yonk-1lp83.77).
+//!   in the same module, and no file of the converted package that is in the
+//!   merge may have a build constraint. Only [`run_in_modules`] can report it:
+//!   [`run`], which [`super::run`] calls, knows no `go.mod`, so `yonk check`
+//!   still misses these calls (bead yonk-1lp83.77).
+//!
+//! Not seen: files of the package that the merge did not change. One that also
+//! declares `Load`, or that has a build constraint, does not silence a finding.
 //!
 //! Missed on purpose: method calls from other packages (`v.Load()` with
 //! `v a.C`), packages imported with a dot, importers in another module or with
