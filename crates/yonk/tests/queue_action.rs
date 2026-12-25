@@ -350,7 +350,13 @@ fn test_timeout_and_retries_reach_yonk_as_flags_of_run() {
             ("test-timeout", timeout),
             ("retries", retries),
         ];
-        let run = [&queue[..], &["run", "--max-batch", "8"], flags].concat();
+        let run = [
+            &queue[..],
+            &["run", "--max-batch", "8"],
+            flags,
+            &["--strict-check"],
+        ]
+        .concat();
         assert_eq!(yonk_args(&f, &inputs), run);
         // The other commands don't take them.
         inputs[0].1 = "status";
@@ -398,6 +404,14 @@ fn example() -> String {
         .collect()
 }
 
+/// Comments after a key would hide it from `block`.
+fn example_without_comments() -> String {
+    example()
+        .lines()
+        .map(|l| l.split("  #").next().unwrap().trim_end().to_string() + "\n")
+        .collect()
+}
+
 /// The value of `key: value` directly in `block`; a ` # comment` is cut off.
 fn value<'a>(block: &'a str, key: &str) -> &'a str {
     block
@@ -424,11 +438,7 @@ fn queue_steps(job: &str) -> Vec<(Option<String>, String, String)> {
 
 #[test]
 fn example_workflow_runs_the_right_command_for_each_event() {
-    // Comments after a key would hide it from `block`.
-    let wf: String = example()
-        .lines()
-        .map(|l| l.split("  #").next().unwrap().trim_end().to_string() + "\n")
-        .collect();
+    let wf = example_without_comments();
     let on = block(&wf, "on:");
     let pr = block(&on, "pull_request_target:");
     assert_eq!(value(&pr, "types"), "[labeled, unlabeled, closed]");
@@ -492,6 +502,69 @@ fn example_workflow_checks_out_the_whole_history() {
     let jobs = block(&wf, "jobs:");
     assert_eq!(jobs.matches("uses: actions/checkout@").count(), 2);
     assert_eq!(jobs.matches("fetch-depth: 0").count(), 2);
+}
+
+/// A fixture with two queued pull requests that merge cleanly and break each
+/// other: #1 renames `total`, #2 calls it from a new file.
+fn clashing_pair() -> Fixture {
+    let mut f = Fixture::new();
+    let write = |f: &Fixture, file: &str, text: &str| {
+        std::fs::write(f.clone_dir().join(file), text).unwrap();
+        f.git(&["add", "-A"]);
+        f.git(&["commit", "-q", "-m", file]);
+        f.git(&["rev-parse", "HEAD"]).trim().to_string()
+    };
+    let lib = "export function total(xs: number[]): number {\n  return xs.length;\n}\n";
+    let caller = "import { total } from \"./lib\";\n\n\
+                  export function report() {\n  return total([1]);\n}\n";
+    f.git(&["checkout", "-q", "main"]);
+    write(&f, "lib.ts", lib);
+    f.git(&["push", "-q", "origin", "main"]);
+    for (pr, file, text) in [
+        ("1", "lib.ts", lib.replace("total", "sum")),
+        ("2", "report.ts", caller.to_string()),
+    ] {
+        f.git(&["checkout", "-q", "-b", &format!("pr{pr}"), "main"]);
+        f.head = write(&f, file, &text);
+        f.enqueue(pr);
+    }
+    f
+}
+
+/// The test command passes on both, so only the check can tell. The example's
+/// value is read from the header of the Action's file.
+#[test]
+fn strict_check_is_on_by_default_and_in_the_example() {
+    let steps = queue_steps(&block(&example_without_comments(), "run:"));
+    let in_example = value(&steps[0].2, "strict-check");
+    assert_eq!(in_example, "true");
+    for (strict, lands) in [
+        (None, false),
+        (Some(in_example), false),
+        (Some("false"), true),
+    ] {
+        let f = clashing_pair();
+        let mut inputs = vec![
+            ("command", "run"),
+            ("pr", ""),
+            ("head", ""),
+            ("test-command", "true"),
+        ];
+        inputs.extend(strict.map(|v| ("strict-check", v)));
+        let out = ok(&f.action(&inputs));
+        // Without the check they land together, as one tested batch.
+        let landed = if lands { "landed #1 #2 as " } else { "landed #1 as " };
+        assert!(out.contains(landed), "{strict:?}: {out}");
+        let ejected = out.lines().find(|l| l.starts_with("ejected #2: yonk check"));
+        assert_eq!(ejected.is_none(), lands, "{strict:?}: {out}");
+        assert!(ejected.is_none_or(|l| l.contains("total")), "{out}");
+        assert!(f.queued().is_empty(), "{strict:?}: {out}");
+        // What is on main: the rename, and the call that it breaks or not.
+        f.git(&["fetch", "-q", "origin", "main"]);
+        let main = f.git(&["ls-tree", "--name-only", "FETCH_HEAD"]);
+        assert_eq!(main.contains("report.ts"), lands, "{strict:?}: {main}");
+        assert!(f.git(&["show", "FETCH_HEAD:lib.ts"]).contains("function sum("));
+    }
 }
 
 const TOKEN: &str = "ghs_secretToken123";
