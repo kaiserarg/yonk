@@ -38,9 +38,9 @@
 //! - a class known by `import p.*` only, or in another source tree (a test of a
 //!   main class);
 //! - what a file the merge did not change declares or writes;
-//! - a write `t = 1` of a field in a nested or anonymous class, which may inherit a
-//!   field of that name, or in a constructor or initializer, which may set a
-//!   blank `final`;
+//! - a write `t = 1` of a field in a nested or anonymous class, which may
+//!   inherit a field of that name, or in a constructor or initializer, which
+//!   may set a blank `final`;
 //! - a second write of a local declared without a value, as that takes flow
 //!   analysis;
 //! - a write in a lambda or class to a local around it, which never compiled;
@@ -672,9 +672,9 @@ impl<'a> Scan<'a> {
             && root == source_root(target.path, target.package)
     }
 
-    /// The writes `k.name = ..` and `this.k.name = ..` where `k` is declared as `class`, in order;
-    /// `None` if there is too much to look up. With `sure`, only those where
-    /// no supertype may give `k` or `class` another meaning.
+    /// The writes `k.name = ..` and `this.k.name = ..` where `k` is declared as
+    /// `class`, in order; `None` if there is too much to look up. With `sure`,
+    /// only those where no supertype may give `k` or `class` another meaning.
     fn writes_to(&self, class: &str, name: &str, sure: bool) -> Option<Vec<&FarWrite<'a>>> {
         let writes: Vec<&FarWrite> = self.far.iter().filter(|w| w.name == name).collect();
         let lookups = self.bindings.len().saturating_add(self.heirs.len());
