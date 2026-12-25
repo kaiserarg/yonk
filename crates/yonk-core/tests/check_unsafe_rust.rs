@@ -384,3 +384,280 @@ fn a_break_the_merge_did_not_make_is_left_out() {
         ),
     ]);
 }
+
+// ---------------------------------------------------------------- Methods, and paths through an imported module
+
+const CARGO: &str = "[package]\nname = \"m\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+const MODS: &str = "pub mod a;\npub mod u;\n";
+const BASE_USER: &str = "pub const U: i32 = 0;\n";
+const U: &str = "src/u.rs";
+const METHOD: &str = "pub struct K;
+impl K {
+    pub fn load(&self) -> i32 {
+        1
+    }
+}
+";
+const METHOD_CALL: &str = "use crate::a::K;\npub fn u(k: &K) -> i32 {\n    k.load()\n}\n";
+const PATH_CALL: &str = "use crate::a;\npub fn u() -> i32 {\n    a::load()\n}\n";
+
+/// `src/a.rs`, where one side makes the last `fn load` of `base` `unsafe`.
+fn lib(base: &str) -> File {
+    let at = base.rfind("fn load").unwrap();
+    let made = format!("{}unsafe {}", &base[..at], &base[at..]);
+    file(LIB, base, &made, base)
+}
+
+/// A crate with `lib` as `src/a.rs`, where the other side writes `user`.
+fn krate(lib: File, user: &str) -> Vec<File> {
+    vec![
+        same("Cargo.toml", CARGO),
+        same("src/lib.rs", MODS),
+        lib,
+        file(U, BASE_USER, BASE_USER, user),
+    ]
+}
+
+/// One finding, in `path`, that names `label`, in both side orders.
+fn assert_labelled(name: &str, files: &[File], path: &str, label: &str) {
+    let rust: Vec<File> = files.iter().filter(|f| f.path.ends_with(".rs")).cloned().collect();
+    assert_parses(name, &rust);
+    for side in SIDES {
+        let mut want = finding(Some(path), side);
+        want.message = want.message.replace("`load`", &format!("`{label}`"));
+        assert_eq!(findings(files, side), [want], "{name} ({side:?})");
+    }
+}
+
+fn no_finding_in_crates(cases: Vec<(&str, File, &str)>) {
+    for (name, lib, user) in cases {
+        nothing_found(name, &krate(lib, user));
+    }
+}
+
+fn nothing_found(name: &str, files: &[File]) {
+    let rust: Vec<File> = files.iter().filter(|f| f.path.ends_with(".rs")).cloned().collect();
+    assert_parses(name, &rust);
+    for side in SIDES {
+        assert_eq!(findings(files, side), [], "{name} ({side:?})");
+    }
+}
+
+#[test]
+fn a_new_call_of_a_method_is_reported() {
+    let files = krate(lib(METHOD), METHOD_CALL);
+    assert_labelled("bead", &files, U, "K::load");
+    let found = findings(&files, MergeSide::Ours);
+    assert_eq!(
+        found[0].message,
+        "ours made `K::load` unsafe, but theirs added a call outside an `unsafe` block"
+    );
+    assert_eq!(found[0].symbol, "load");
+}
+
+#[test]
+fn a_new_call_through_an_imported_module_is_reported() {
+    let files = krate(lib(SAFE), PATH_CALL);
+    assert_labelled("bead", &files, U, "load");
+    assert_eq!(
+        findings(&files, MergeSide::Ours)[0].message,
+        "ours made `load` unsafe, but theirs added a call outside an `unsafe` block"
+    );
+}
+
+#[test]
+fn every_import_of_the_module_is_reported() {
+    for (name, user) in [
+        ("list", "use crate::{a};\nfn u() { a::load(); }\n"),
+        ("self in a list", "use crate::a::{self};\nfn u() { a::load(); }\n"),
+        ("alias", "use crate::a as b;\nfn u() { b::load(); }\n"),
+        ("super", "use super::a;\nfn u() { a::load(); }\n"),
+        ("in a module", "mod t {\n    use crate::a;\n    fn u() { a::load(); }\n}\n"),
+        ("harmless attribute", "#[allow(unused)]\nuse crate::a;\nfn u() { a::load(); }\n"),
+    ] {
+        assert_labelled(name, &krate(lib(SAFE), user), U, "load");
+    }
+    let deep = File { path: "src/m/a.rs", ..lib(SAFE) };
+    let user = "use crate::m;\nfn u() { m::a::load(); }\n";
+    assert_labelled("module above it", &krate(deep, user), U, "load");
+}
+
+#[test]
+fn every_receiver_of_the_methods_own_type_is_reported() {
+    let of = |receiver: &str| lib(&METHOD.replace("&self", receiver));
+    for (name, lib, user) in [
+        ("&mut", of("&mut self"), "use crate::a::K;\nfn u(k: &mut K) { k.load(); }\n"),
+        ("value", of("self"), "use crate::a::K;\nfn u(k: K) { k.load(); }\n"),
+        ("mut value", of("mut self"), "use crate::a::K;\nfn u(mut k: K) { k.load(); }\n"),
+        ("lifetimes", of("&'a self"), "use crate::a::K;\nfn u<'b>(k: &'b K) { k.load(); }\n"),
+        ("written path", of("&self"), "fn u(k: &crate::a::K) { k.load(); }\n"),
+        ("path by an import", of("&self"), "use crate::a;\nfn u(k: &a::K) { k.load(); }\n"),
+        ("alias", of("&self"), "use crate::a::K as J;\nfn u(k: &J) { k.load(); }\n"),
+        ("raw name", of("&self"), "use crate::a::K;\nfn u(r#k: &K) { k.r#load(); }\n"),
+        ("closure", of("&self"), "use crate::a::K;\nfn u(k: &K) { let f = || k.load(); f(); }\n"),
+        ("in a method", of("&self"), "use crate::a::K;\nstruct S;\nimpl S { fn u(&self, k: &K) { k.load(); } }\n"),
+        ("k elsewhere", of("&self"), "use crate::a::K;\nfn u(k: &K) { k.load(); }\nfn v() { let k = 1; }\n"),
+    ] {
+        assert_labelled(name, &krate(lib, user), U, "K::load");
+    }
+}
+
+#[test]
+fn every_plain_type_is_reported() {
+    let ty = |t: &str| lib(&METHOD.replace("pub struct K;", t));
+    for (name, lib) in [
+        ("derive", ty("/// K.\n#[derive(Clone)]\n#[repr(C)]\npub struct K;")),
+        ("enum", ty("pub enum K { A }")),
+        ("harmless attribute", ty("pub struct K;\n#[allow(dead_code)]")),
+        ("same name on another type", ty("pub struct J;\nimpl J { fn load(&self) {} }\npub struct K;")),
+    ] {
+        let mut files = krate(lib, METHOD_CALL);
+        files.push(same("src/d.rs", "impl std::ops::Deref for D { type Target = E; }\n"));
+        assert_labelled(name, &files, U, "K::load");
+    }
+}
+
+#[test]
+fn a_method_call_in_the_same_file_is_reported() {
+    let pad = "\nfn pad() {}\n\nfn end() {}\n";
+    let base = format!("{METHOD}{pad}");
+    let made = base.replace("fn load", "unsafe fn load");
+    let calling = format!("{base}\nfn u(k: &K) -> i32 {{\n    k.load()\n}}\n");
+    assert_labelled("same file", &[file(LIB, &base, &made, &calling)], LIB, "K::load");
+}
+
+#[test]
+fn a_method_or_module_call_where_unsafe_is_allowed_is_left_out() {
+    no_finding_in_crates(vec![
+        ("method, block", lib(METHOD), "use crate::a::K;\nfn u(k: &K) { unsafe { k.load() }; }\n"),
+        ("method, fn", lib(METHOD), "use crate::a::K;\nunsafe fn u(k: &K) { k.load(); }\n"),
+        ("path, block", lib(SAFE), "use crate::a;\nfn u() { unsafe { a::load() }; }\n"),
+        ("path, fn", lib(SAFE), "use crate::a;\nunsafe fn u() { a::load(); }\n"),
+    ]);
+}
+
+#[test]
+fn an_unclear_receiver_is_left_out() {
+    for (name, user) in [
+        ("untyped let", "fn u() { let k = make(); k.load(); }"),
+        ("let over it", "fn u(k: &K) { let k = make(); k.load(); }"),
+        ("match over it", "fn u(k: &K) { match make() { Some(k) => { k.load(); } _ => {} } }"),
+        ("field pattern over it", "fn u(k: &K) { let S { k } = make(); k.load(); }"),
+        ("closure over it", "fn u(k: &K) { make(|k| k.load()); }"),
+        ("used in a macro", "fn u(k: &K) { bind!(k); k.load(); }"),
+        ("Box", "fn u(k: Box<K>) { k.load(); }"),
+        ("two references", "fn u(k: &&K) { k.load(); }"),
+        ("dyn", "fn u(k: &dyn L) { k.load(); }"),
+        ("impl", "fn u(k: &impl L) { k.load(); }"),
+        ("type parameter", "fn u<K: L>(k: &K) { k.load(); }"),
+        ("value for &self", "fn u(k: K) { k.load(); }"),
+        ("&mut for &self", "fn u(k: &mut K) { k.load(); }"),
+        ("field", "fn u(k: &K) { k.x.load(); }"),
+        ("local type", "fn u() { struct K; fn v(k: &K) { k.load(); } }"),
+        ("local glob", "fn u() { use crate::c::*; fn v(k: &K) { k.load(); } }"),
+        ("not called", "fn u(k: &K) { k.load; }"),
+    ] {
+        nothing_found(name, &krate(lib(METHOD), &format!("use crate::a::K;\n{user}\n")));
+    }
+    no_finding_in_crates(vec![
+        ("type of another module", lib(METHOD), "use crate::c::K;\nfn u(k: &K) { k.load(); }\n"),
+        ("type of its own", lib(METHOD), "struct K;\nfn u(k: &K) { k.load(); }\n"),
+        ("no import", lib(METHOD), "fn u(k: &K) { k.load(); }\n"),
+        (
+            "cfg on the import",
+            lib(METHOD),
+            "#[cfg(unix)]\nuse crate::a::K;\nfn u(k: &K) { k.load(); }\n",
+        ),
+        (
+            "a free function of that name",
+            lib(&format!("impl K {{ fn load(&self) {{}} }}\npub struct K;\n{SAFE}")),
+            METHOD_CALL,
+        ),
+    ]);
+}
+
+#[test]
+fn an_unclear_method_is_left_out() {
+    let with = |before: &str, after: &str| {
+        let base = format!("{before}{METHOD}{after}");
+        let made = base.replace("pub fn load", "pub unsafe fn load");
+        file(LIB, &base, &made, &base)
+    };
+    let own = |from: &str, to: &str| lib(&METHOD.replace(from, to));
+    no_finding_in_crates(vec![
+        (
+            "Deref",
+            with("", "impl std::ops::Deref for K { type Target = i32; }\n"),
+            METHOD_CALL,
+        ),
+        ("derived Deref", with("#[derive(Deref)]\n", ""), METHOD_CALL),
+        ("trait", with("trait L { fn load(&self) {} }\n", ""), METHOD_CALL),
+        (
+            "only the trait's method",
+            lib("pub struct K;\nimpl L for K { fn load(&self) {} }\n"),
+            METHOD_CALL,
+        ),
+        ("cfg on the method", own("    pub fn", "    #[cfg(unix)]\n    pub fn"), METHOD_CALL),
+        ("cfg on the impl", own("impl", "#[cfg(unix)]\nimpl"), METHOD_CALL),
+        ("cfg on the type", with("#[cfg(unix)]\n", ""), METHOD_CALL),
+        ("unknown attribute on the type", with("#[wrap::it]\n", ""), METHOD_CALL),
+        (
+            "generic type",
+            lib("pub struct K<T>(T);\nimpl<T> K<T> { pub fn load(&self) {} }\n"),
+            "use crate::a::K;\nfn u(k: &K<i32>) { k.load(); }\n",
+        ),
+        (
+            "impl for one type argument",
+            lib("pub struct K<T = i32>(T);\nimpl K { pub fn load(&self) {} }\n"),
+            METHOD_CALL,
+        ),
+        ("type alias", own("pub struct K;", "pub type K = J;"), METHOD_CALL),
+        ("two types", with("#[cfg(unix)]\npub struct K;\n#[cfg(windows)]\n", ""), METHOD_CALL),
+        ("type from elsewhere", own("pub struct K;", "use crate::c::K;"), METHOD_CALL),
+        ("self: T", own("&self", "self: &Self"), METHOD_CALL),
+        ("no self", own("&self", ""), METHOD_CALL),
+    ]);
+
+    let mut files = krate(lib(METHOD), METHOD_CALL);
+    files.push(same("src/t.rs", "trait L {\n    fn load(&self);\n}\n"));
+    nothing_found("trait in another file", &files);
+    files.pop();
+    files.push(same("src/t.rs", "impl Deref for crate::a::K { type Target = i32; }\n"));
+    nothing_found("Deref in another file", &files);
+}
+
+#[test]
+fn an_unclear_module_path_is_left_out() {
+    for (name, user) in [
+        ("other crate", "use other::a;\nfn u() { a::load(); }\n"),
+        ("root of other crates", "use ::{a};\nfn u() { a::load(); }\n"),
+        ("other module", "use crate::c as a;\nfn u() { a::load(); }\n"),
+        ("two imports", "use crate::a;\nuse crate::c as a;\nfn u() { a::load(); }\n"),
+        ("cfg", "#[cfg(unix)]\nuse crate::a;\nfn u() { a::load(); }\n"),
+        ("import in the function", "use crate::a;\nfn u() { use crate::c as a; a::load(); }\n"),
+        ("glob in the function", "use crate::a;\nfn u() { use crate::c::*; a::load(); }\n"),
+        ("module in the function", "use crate::a;\nfn u() { mod a { pub fn load() {} } a::load(); }\n"),
+        ("import of another scope", "use crate::a;\nmod t { fn u() { a::load(); } }\n"),
+        ("type of the module", "use crate::a;\nfn u() { a::K::load(); }\n"),
+    ] {
+        nothing_found(name, &krate(lib(SAFE), user));
+    }
+}
+
+#[test]
+fn a_method_or_module_call_the_merge_did_not_break_is_left_out() {
+    for (name, safe, call) in [("method", METHOD, METHOD_CALL), ("path", SAFE, PATH_CALL)] {
+        let made = lib(safe).marking;
+        let rest = || vec![same("src/lib.rs", MODS)];
+        for (case, files) in [
+            ("one side does both", vec![lib(safe), file(U, BASE_USER, call, BASE_USER)]),
+            ("the other does both", vec![file(LIB, safe, safe, &made), file(U, BASE_USER, BASE_USER, call)]),
+            ("call in base", vec![lib(safe), same(U, call)]),
+            ("marking side has one", vec![lib(safe), new(USER, call), same(U, call)]),
+            ("both sides mark it", vec![file(LIB, safe, &made, &made), new(U, call)]),
+            ("unsafe in base", vec![same(LIB, &made), new(U, call)]),
+        ] {
+            nothing_found(&format!("{name}: {case}"), &[rest(), files].concat());
+        }
+    }
+}
