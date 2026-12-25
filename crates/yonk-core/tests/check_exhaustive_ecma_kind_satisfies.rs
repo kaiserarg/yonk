@@ -387,6 +387,91 @@ fn already_broken_or_not_new() {
     assert_found("check added", &files, "b.ts", "S", &rest);
 }
 
+/// The type's file and a user of it that one side changes from `old` to `new`.
+fn edited<'a>(old: &'a str, new: &'a str) -> [File<'a>; 2] {
+    [("a.ts", [S, S_C, S]), ("b.ts", [old, old, new])]
+}
+
+/// The base already has a `never` check on the type, in a form that the check
+/// can't read, so the side that adds the member is broken alone.
+#[test]
+fn already_checked_in_another_form() {
+    let head = "import { S } from './a';\n";
+    let user = |code: &str| format!("{head}{code}");
+    let good = user(&on("s: S", "s.kind", OLD, SATISFIES));
+    let with = |default: &str| user(&on("s: S", "s.kind", OLD, default));
+    let imports = |names: &str, text: &str| format!("import {{ {names} }} from './n';\n{text}");
+    let ifs = |last: &str| {
+        user(&format!(
+            "function f(s: S) {{\nif (s.kind === 'a') return 1;\nelse if (s.kind === 'b') return \
+             2;\nelse {last}\n}}\n"
+        ))
+    };
+    let method = |default: &str| {
+        user(&format!(
+            "class K {{\nassertNever(x: never): never {{ throw x; }}\nf(s: S) {{\nswitch \
+             (s.kind) {{\n{OLD}\n{default}\n}}\n}}\n}}\n"
+        ))
+    };
+    let late = "default: g(); s satisfies never;";
+    let unchanged = with(late);
+    let beside = format!(
+        "{unchanged}{}",
+        on("s: S", "s.kind", OLD, SATISFIES).replace("function f", "function h")
+    );
+    #[rustfmt::skip]
+    let table = [
+        ("reordered", with(late), with("default: s satisfies never; g();")),
+        ("subscript", user(&on("s: S", "s['kind']", OLD, SATISFIES)), good.clone()),
+        ("local", good.replace("switch (s.kind)", "const k = s.kind;\nswitch (k)"), good.clone()),
+        ("if and satisfies", ifs("s satisfies never;"), good.clone()),
+        ("if and a call", imports("assertNever", &ifs("assertNever(s);")), good.clone()),
+        ("only a call", imports("assertNever", &ifs("assertNever(s);")),
+         imports("assertNever", &good)),
+        ("after the switch",
+         user(&format!("function f(s: S) {{\nswitch (s.kind) {{\n{OLD}\n}}\nconst x: never = s;\n}}\n")),
+         good.clone()),
+        ("method", method("default: return this.assertNever(s);"), method(SATISFIES)),
+        ("function not in the merge", imports("never", &with(CALL)), imports("never", &good)),
+        ("function of another name", imports("absurd", &with("default: return absurd(s);")),
+         imports("absurd", &good)),
+        ("class", imports("Unreachable", &with("default: throw new Unreachable(s);")),
+         imports("Unreachable", &good)),
+        ("barrel", good.replace("./a", "./index"), good.clone()),
+        ("beside an unchanged one", unchanged, beside),
+    ];
+    for (name, old, new) in &table {
+        assert_silent(name, &edited(old, new));
+    }
+}
+
+/// Code of the base that is no `never` check on the type hides nothing.
+#[test]
+fn still_reported_beside() {
+    let head = "import { S } from './a';\nimport { T } from './t';\n";
+    let new = on("s: S", "s.kind", OLD, SATISFIES);
+    let other = |ty: &str, default: &str| {
+        let switch = on(&format!("s: {ty}"), "s.kind", OLD, default);
+        format!("{head}{}", switch.replace("function f", "function h"))
+    };
+    let plain = other("S", "default: return String(s);");
+    let error = other("S", "default: throw new Error(s);");
+    let on_t = other("T", "default: g(); s satisfies never;");
+    let loose = |default: &str| format!("{head}{}", on("s: S", "s.kind", OLD, default));
+    #[rustfmt::skip]
+    let table = [
+        ("no check", loose("default: return 0;"), format!("{head}{new}"), 7),
+        ("a global", loose("default: return String(s);"), format!("{head}{new}"), 7),
+        ("a global beside", plain.clone(), format!("{plain}{new}"), 14),
+        ("an error beside", error.clone(), format!("{error}{new}"), 14),
+        ("another type", on_t.clone(), format!("{on_t}{new}"), 14),
+    ];
+    for (name, old, new, line) in &table {
+        let rest = format!("added {KIND_C}, {LACKS} (line {line})");
+        assert_found(name, &edited(old, new), "b.ts", "S", &rest);
+    }
+}
+
 #[test]
 fn no_panic() {
     let texts = [
@@ -397,6 +482,8 @@ fn no_panic() {
         "type S = | { kind } | { 'kind': '' };\nfunction f(s: S) { switch (.kind) { default: return satisfies } }\n",
         "type S = { é: 'é' } | { é: 'ü' };\nfunction f(é: S) { switch (é.é) { case 'é': return; case 'ü': return; default: é satisfies never } }\n",
         "type S = {} | {};\nfunction f(s: S) { switch (s.kind) { case 'a': [, s = ] = ; ++; default: throw s satisfies never } }\n",
+        "type S = { kind: 'a' } | { kind: 'b' };\nsatisfies never; const : never = ; assertNever(; é.assertNever(é); new Never(\n",
+        "s satisfies never;\nconst é: never = s;\nassertNever(s);\nnew Never;\nthis.never`${s}`;\nswitch (s) { default: g(s); new G(s) }\n",
     ];
     for base in texts {
         for ours in texts {
