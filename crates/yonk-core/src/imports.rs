@@ -27,6 +27,10 @@
 //! top of the block if nothing precedes them. Comments, Python `__future__`
 //! imports and Ecma side-effect imports disable sorted placement.
 //!
+//! For a Go block with a blank line between its imports, git's layout is used
+//! instead when git's line merge is clean and keeps the same imports (see
+//! `git_layout`): then the blank line does not depend on which side is ours.
+//!
 //! Anything that is not clearly safe returns `None`, so the caller keeps the
 //! line merge: a statement edited on both sides in more than its TS/JS or
 //! Python names, such an edit in a Python file with a star import, a name that
@@ -41,6 +45,7 @@
 //! see `still_used`). A false clean merge is the worst bug, so every doubt
 //! falls back.
 
+use crate::line::{merge_lines_with_options, DiffAlgorithm, Labels, MergeOptions};
 use crate::parse::parse_entities_many;
 use crate::{Entity, EntityKind, Language};
 use std::cell::OnceCell;
@@ -306,7 +311,38 @@ pub fn merge_imports(
             return None;
         }
     }
-    Some(out)
+    // Every check has passed: only the layout can still change.
+    let layout = match syn {
+        Syntax::Go => git_layout(&result, base, ours, theirs),
+        Syntax::Ecma | Syntax::Python => None,
+    };
+    Some(layout.unwrap_or(out))
+}
+
+/// The text `git merge` gives a Go block with blank lines between its
+/// imports, when that is clean and differs from the accepted `result` only in
+/// where its statements stand among the other lines. `None` keeps `result`.
+fn git_layout(result: &Block, base: &str, ours: &str, theirs: &str) -> Option<String> {
+    let others = result.others();
+    if !others.iter().any(|line| line.trim().is_empty()) {
+        return None;
+    }
+    let opts = MergeOptions {
+        diff_algorithm: DiffAlgorithm::Histogram,
+        ..MergeOptions::default()
+    };
+    let git = merge_lines_with_options(base, ours, theirs, &Labels::default(), &opts);
+    if !git.is_clean() {
+        return None;
+    }
+    let block = Block::split(Syntax::Go, &git.text)?;
+    let (want, got) = (result.keyed()?, block.keyed()?);
+    let same = block.prefix == result.prefix
+        && block.suffix == result.suffix
+        && block.others() == others
+        && got.len() == want.len()
+        && want.iter().all(|(k, s)| text(&got, k) == Some(s.text));
+    same.then_some(git.text)
 }
 
 /// Whether the statements with this key may list names that merge as a set.
