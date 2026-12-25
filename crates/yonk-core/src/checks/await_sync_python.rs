@@ -6,7 +6,8 @@
 //!
 //! The function is called in the file that defines it, or in one that imports
 //! it with `from M import load`, `from M import load as l`, `import M` or
-//! `import M as m`.
+//! `import M as m`. A method is called on an instance: `await k.load()` after
+//! `k = K()` in the same function (bead yonk-1lp83.278).
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
@@ -39,9 +40,29 @@
 //!   only moved, or `asyncio.run(load())` rewritten as `await load()`, was
 //!   broken before the merge ([`Uses::growth`]).
 //!
-//! Limits: not reported are methods (`self.load()`, `k.load()`); a result that
-//! is awaited later (`t = load()`, then `await t`) or handed to something that
-//! awaits it (`asyncio.run`, `gather`, `create_task`); `async with load()`;
+//! All of this holds for a method `K.load` too, except that:
+//!
+//! - It is an undecorated `def` directly in the class `K`, a statement of the
+//!   module without decorators and bases, whose name is bound once
+//!   ([`plain_class`]). It is no generator.
+//! - `K` is bound once in the calling file: by the class itself, or by a
+//!   `from M import K` as above ([`Target::class_scope`]).
+//! - `k` is bound once in the function the call is in, by a statement
+//!   `k = K(..)` above the call ([`is_on_instance`]).
+//! - No other class in the merge defines a `load`, and nothing assigns to a
+//!   `load`, a `K` or a `__class__` of anything ([`method_may_differ`]).
+//! - No file of the merge names `K` or `load` along with a way to replace it
+//!   or a mock ([`MOCKS`]), and the file of the class names none of
+//!   [`SPECIAL`].
+//!
+//! Limits: not reported are a method called in another way (`self.load()`,
+//! `K().load()`, `k = a.K()`, `k: K = K()`, a `K` imported under another name,
+//! a `k` of the module or of a function around this one, or one that is bound
+//! twice or used in a way [`is_read`] doesn't know); a method that is a
+//! generator, or of a class with bases or decorators, or whose name any other
+//! class in the merge defines too; a result that is awaited later
+//! (`t = load()`, then `await t`) or handed to something that awaits it
+//! (`asyncio.run`, `gather`, `create_task`); `async with load()`;
 //! `anext(rows())`; a function that stopped being a generator or became one;
 //! one with an `await` that the other side added to its body; one that returns
 //! a variable or a call that is in fact plain; a module in a package
@@ -61,6 +82,7 @@ use super::{
     MERGED,
 };
 use crate::{EntityKind, Language};
+use std::ops::Range;
 use tree_sitter::{Node, Tree};
 
 /// Words of a file that may bind a name to something else at run time.
@@ -84,6 +106,19 @@ const ASKS: [&str; 5] = [
     "isasyncgen",
 ];
 
+/// Parts of a word that tell of a test double, which may stand in for a class.
+const MOCKS: [&str; 4] = ["mock", "Mock", "monkeypatch", "create_autospec"];
+
+/// Words of the file of a class that may change what making an instance or
+/// looking up a method gives.
+const SPECIAL: [&str; 5] = [
+    "__new__",
+    "__getattr__",
+    "__getattribute__",
+    "__setattr__",
+    "locals",
+];
+
 /// Names of functions that usually never return.
 const EXITS: [&str; 6] = ["exit", "_exit", "quit", "abort", "fail", "skip"];
 
@@ -101,7 +136,8 @@ pub(super) fn run(
     }
 }
 
-/// Report new uses of the functions of `files[home]` that `side` made sync.
+/// Report new uses of the functions and methods of `files[home]` that `side`
+/// made sync.
 /// Reads no tree before the texts show both.
 fn check_home(
     files: &[FileAnalysis],
@@ -122,29 +158,56 @@ fn check_home(
         return;
     }
     for entity in f.entities[x].iter() {
-        let name = entity.name.as_str();
-        if entity.kind != EntityKind::Function
-            || name.contains(['.', '/', '#'])
-            || is_async(f, x, name) != Some(false)
-            || is_async(f, BASE, name) != Some(true)
-            || is_async(f, y, name) != Some(true)
-            || is_async(f, MERGED, name) != Some(false)
-            || !files.iter().any(|c| may_use(c, y, name))
-            || opaque.iter().any(|text| may_replace(text, name))
+        let full = entity.name.as_str();
+        let (class, name) = match (entity.kind, full.split_once('.')) {
+            (EntityKind::Function, None) => (None, full),
+            // Python calls `__call__` and the like itself, and renames others.
+            (EntityKind::Method, Some((class, name))) if !name.starts_with("__") => {
+                (Some(class), name)
+            }
+            _ => continue,
+        };
+        if full.contains(['/', '#'])
+            || name.contains('.')
+            || is_async(f, x, full) != Some(false)
+            || is_async(f, BASE, full) != Some(true)
+            || is_async(f, y, full) != Some(true)
+            || is_async(f, MERGED, full) != Some(false)
+            || !files.iter().any(|c| may_use(c, y, class, name))
+            || match class {
+                None => opaque.iter().any(|text| may_replace(text, name)),
+                Some(class) => {
+                    SPECIAL.iter().any(|word| mentions(f.src[MERGED], word))
+                        || files
+                            .iter()
+                            .filter(|c| c.lang == Language::Python)
+                            .map(|c| c.src[MERGED])
+                            .chain(opaque.iter().copied())
+                            .any(|text| may_stand_in(text, class, name))
+                }
+            }
         {
             continue;
         }
-        let Some(kind) = change(f, x, y, name) else {
+        let Some(kind) = change(f, x, y, full) else {
             continue;
         };
+        if class.is_some() && kind != Kind::Plain {
+            continue;
+        }
         let target = Target {
             files,
             home,
+            full,
+            class,
             name,
             kind,
         };
         let mut added = Vec::new();
         for (i, user) in files.iter().enumerate() {
+            if !may_use(user, y, class, name) {
+                continue;
+            }
             if let Some(lines) = target.added(i, x, y) {
                 added.push((user.path, lines));
             }
@@ -154,7 +217,10 @@ fn check_home(
             // The defining file may bind the name again, which the two above
             // skip when the call is in another file.
             || target.uses(home, MERGED).is_none()
-            || target.may_be_replaced()
+            || match class {
+                None => target.may_be_replaced(),
+                Some(class) => method_may_differ(files, home, class, name),
+            }
         {
             continue;
         }
@@ -164,15 +230,22 @@ fn check_home(
     }
 }
 
-/// Whether version `y` of `f` may add a use of the function `name`, as far as
-/// the merged text shows.
-fn may_use(f: &FileAnalysis, y: usize, name: &str) -> bool {
+/// Whether version `y` of `f` may add a use of the function `name`, or of the
+/// method `name` of `class`, as far as the merged text shows.
+fn may_use(f: &FileAnalysis, y: usize, class: Option<&str>, name: &str) -> bool {
     let merged = f.src[MERGED];
     f.lang == Language::Python
         && f.src[y] != f.src[BASE]
         && mentions(merged, name)
         && mentions(merged, "async")
-        && (mentions(merged, "await") || mentions(merged, "for"))
+        && match class {
+            None => mentions(merged, "await") || mentions(merged, "for"),
+            Some(class) => {
+                mentions(merged, "await")
+                    && merged.contains(&format!("{class}("))
+                    && merged.contains(&format!(".{name}"))
+            }
+        }
 }
 
 /// What the function gives, before and after it lost its `async`.
@@ -184,8 +257,9 @@ enum Kind {
     Generator,
 }
 
-/// What the function `name` of `f`, which version `x` made sync, gives. `None`
-/// if that is unclear, not the same kind in every version, or a syntax error.
+/// What the function or method (`Class.name`) `name` of `f`, which version `x`
+/// made sync, gives. `None` if that is unclear, not the same kind in every
+/// version, or a syntax error.
 /// Reads one tree at a time.
 fn change(f: &FileAnalysis, x: usize, y: usize, name: &str) -> Option<Kind> {
     let mut kind = None;
@@ -218,13 +292,61 @@ fn change(f: &FileAnalysis, x: usize, y: usize, name: &str) -> Option<Kind> {
     kind
 }
 
-/// The undecorated function `name` that is a statement of the module `root`.
+/// The undecorated function `name` that is a statement of the module `root`,
+/// or for `Class.name`, of the body of that [`plain_class`].
 fn definition<'t>(root: Node<'t>, src: &str, name: &str) -> Option<Node<'t>> {
-    let mut c = root.walk();
-    let def = root
+    let (body, name) = match name.split_once('.') {
+        None => (root, name),
+        Some((class, method)) => {
+            let class = plain_class(root, src, class)?;
+            (class.child_by_field_name("body")?, method)
+        }
+    };
+    child_named(body, "function_definition", src, name)
+}
+
+/// The first child of `body` of `kind` with that name.
+fn child_named<'t>(body: Node<'t>, kind: &str, src: &str, name: &str) -> Option<Node<'t>> {
+    let mut c = body.walk();
+    let child = body
         .named_children(&mut c)
-        .find(|n| n.kind() == "function_definition" && node_field(*n, "name", src) == Some(name));
-    def
+        .find(|n| n.kind() == kind && node_field(*n, "name", src) == Some(name));
+    child
+}
+
+/// The undecorated class `name` that is a statement of the module `root`. It
+/// has no base but `object`, and nothing else in the file binds its name.
+fn plain_class<'t>(root: Node<'t>, src: &str, name: &str) -> Option<Node<'t>> {
+    let class = child_named(root, "class_definition", src, name)?;
+    if let Some(bases) = class.child_by_field_name("superclasses") {
+        let mut c = bases.walk();
+        let other = bases.named_children(&mut c).any(|n| {
+            n.kind() != "comment"
+                && (n.kind() != "identifier" || src.get(n.byte_range()) != Some("object"))
+        });
+        if other {
+            return None;
+        }
+    }
+    let own = class.child_by_field_name("name")?;
+    let rebound = any_under(root, |n| match n.kind() {
+        "wildcard_import" => n.start_byte() > class.start_byte(),
+        _ => is_named(n, src, name) && n.id() != own.id() && binds(n),
+    });
+    (!rebound).then_some(class)
+}
+
+/// Whether the identifier `node` gets a value that a function, class, import
+/// or assignment gives it.
+fn binds(node: Node) -> bool {
+    is_target(node)
+        || node.parent().is_some_and(|p| match p.kind() {
+            "function_definition" | "class_definition" | "named_expression" => {
+                is_field(p, "name", node)
+            }
+            "dotted_name" | "aliased_import" | "global_statement" => true,
+            _ => false,
+        })
 }
 
 /// Whether calling the sync function `def`, which is no generator, certainly
@@ -313,12 +435,16 @@ fn finding(path: Option<&str>, target: &Target, side: MergeSide, lines: &[usize]
         }
         _ => format!("line {}", shown.concat()),
     };
-    let (made, added) = match target.kind {
-        Kind::Plain => (
+    let (made, added) = match (target.kind, target.class) {
+        (Kind::Plain, Some(class)) => (
+            format!("`{}` a plain method", target.full),
+            format!("`await` of `{name}()` on a `{class}`"),
+        ),
+        (Kind::Plain, None) => (
             format!("`{name}` a plain function"),
             format!("`await {name}()`"),
         ),
-        Kind::Generator => (
+        (Kind::Generator, _) => (
             format!("the generator `{name}` sync"),
             format!("`async for` over `{name}()`"),
         ),
@@ -410,10 +536,13 @@ impl Uses<'_> {
     }
 }
 
-/// The function `name` that `files[home]` defines.
+/// A function that `files[home]` defines, or a method of its class.
 struct Target<'f, 'a> {
     files: &'f [FileAnalysis<'a>],
     home: usize,
+    /// The name of the entity: `name`, or `class.name`.
+    full: &'f str,
+    class: Option<&'f str>,
     name: &'f str,
     kind: Kind,
 }
@@ -496,7 +625,10 @@ impl<'a> Target<'_, 'a> {
         let guards = mentions(src, "TypeError") || mentions(src, "AttributeError");
         let asks = ASKS.iter().any(|word| mentions(src, word));
         let tree = f.tree(v)?;
-        let calls = self.function_calls(f, i, v, &tree)?;
+        let calls = match self.class {
+            Some(class) => self.method_calls(f, i, v, &tree, class),
+            None => self.function_calls(f, i, v, &tree)?,
+        };
         let mut uses = Uses {
             calls: calls.len(),
             ..Uses::default()
@@ -507,6 +639,80 @@ impl<'a> Target<'_, 'a> {
             }
         }
         Some(uses)
+    }
+
+    /// Every `x.load` in version `v` of `f`, which is file `i`, in the order of
+    /// the text: the call if it is called, and whether it certainly reaches
+    /// the method of `class`. The uncertain ones show that a use was perhaps
+    /// broken before.
+    fn method_calls<'t>(
+        &self,
+        f: &FileAnalysis,
+        i: usize,
+        v: usize,
+        tree: &'t Tree,
+        class: &str,
+    ) -> Vec<(Node<'t>, bool)> {
+        let src = f.src[v];
+        let within = self.class_scope(f, i, v, tree.root_node(), class);
+        let mut known = Vec::new();
+        let mut calls = Vec::new();
+        walk(tree, |node| {
+            if node.kind() != "attribute" || node_field(node, "attribute", src) != Some(self.name) {
+                return;
+            }
+            let call = node
+                .parent()
+                .filter(|p| p.kind() == "call" && is_field(*p, "function", node));
+            calls.push(match (call, &within) {
+                (Some(call), Some(within)) => {
+                    let certain = is_on_instance(call, node, src, class, within, &mut known);
+                    (call, certain)
+                }
+                _ => (call.unwrap_or(node), false),
+            });
+        });
+        calls
+    }
+
+    /// The part of version `v` of `f`, which is file `i` and has the root
+    /// `root`, where the name `class` certainly means the class: the file binds
+    /// it once, by the class itself or an import of it. `None` if there is
+    /// none.
+    fn class_scope(
+        &self,
+        f: &FileAnalysis,
+        i: usize,
+        v: usize,
+        root: Node,
+        class: &str,
+    ) -> Option<Range<usize>> {
+        let src = f.src[v];
+        if !mentions(src, class) {
+            return None;
+        }
+        let mut bound = None;
+        let unsure = any_under(root, |n| {
+            n.kind() == "wildcard_import"
+                || (is_variable(n, src, class)
+                    && !is_read(n)
+                    && !is_annotation(n)
+                    && bound.replace(n).is_some())
+        });
+        let name = bound.filter(|_| !unsure)?;
+        let parent = name.parent()?;
+        if i == self.home {
+            // [`plain_class`] found the class, so this is its name.
+            return (parent.kind() == "class_definition").then(|| root.byte_range());
+        }
+        if parent.kind() != "dotted_name" || parent.named_child_count() != 1 {
+            return None;
+        }
+        let (module, statement) = imported_from(parent)?;
+        if self.reaches(f, v, module) != Some(true) {
+            return None;
+        }
+        Some(binding_scope(statement)?.byte_range())
     }
 
     /// The calls in version `v` of `f`, which is file `i`, that reach the
@@ -709,6 +915,134 @@ fn may_replace(text: &str, name: &str) -> bool {
     mentions(text, name) && REPLACES.iter().any(|word| mentions(text, word))
 }
 
+/// Whether `text` names the class or its method, and a way to replace it or a
+/// mock.
+fn may_stand_in(text: &str, class: &str, name: &str) -> bool {
+    (mentions(text, class) || mentions(text, name))
+        && (REPLACES.iter().any(|word| mentions(text, word))
+            || MOCKS.iter().any(|part| text.contains(part)))
+}
+
+/// Whether calling the method `name` of an instance of `class`, which
+/// `files[home]` defines, may reach something else after the merge: a method
+/// of that name in any other class, or one put in its place or in that of the
+/// class. [`may_stand_in`] has looked at the texts. Reads one tree at a time.
+fn method_may_differ(files: &[FileAnalysis], home: usize, class: &str, name: &str) -> bool {
+    files.iter().enumerate().any(|(i, f)| {
+        let src = f.src[MERGED];
+        let names = [name, class, "__class__"];
+        if f.lang != Language::Python || !names.iter().any(|word| mentions(src, word)) {
+            return false;
+        }
+        if !f.tree_ok(MERGED) || mentions(src, "__setattr__") {
+            return true;
+        }
+        let Some(tree) = f.tree(MERGED) else {
+            return true;
+        };
+        // The method itself is one name in a class body.
+        let mut own = usize::from(i == home);
+        any_under(tree.root_node(), |n| {
+            if n.kind() == "attribute" {
+                return node_field(n, "attribute", src).is_some_and(|a| names.contains(&a))
+                    && is_target(n);
+            }
+            if !is_named(n, src, name)
+                || scope_of(n).map_or(true, |scope| scope.kind() != "class_definition")
+            {
+                return false;
+            }
+            if own == 0 {
+                return true;
+            }
+            own -= 1;
+            false
+        })
+    })
+}
+
+/// What a function binds a variable to.
+#[derive(Debug, Clone, Copy)]
+enum Bound {
+    /// Only an instance of the class, by a statement that ends here.
+    Instance(usize),
+    /// Nothing, something else, or more than one thing.
+    Unsure,
+}
+
+/// Whether `call`, of the `attribute` `k.load`, is certainly on an instance of
+/// `class`: the function it is in binds `k` exactly once, above the call, by a
+/// statement `k = class(..)` that is `within` the part of the file where that
+/// name means the class. `known` keeps what the functions searched so far, by
+/// their ids, bind a name to, so that many calls don't search one again.
+fn is_on_instance<'s>(
+    call: Node,
+    attribute: Node,
+    src: &'s str,
+    class: &str,
+    within: &Range<usize>,
+    known: &mut Vec<(usize, &'s str, Bound)>,
+) -> bool {
+    let Some(name) = receiver(attribute, src) else {
+        return false;
+    };
+    let Some(scope) = scope_of(call).filter(|scope| scope.kind() == "function_definition") else {
+        return false;
+    };
+    let id = scope.id();
+    let bound = match known.iter().find(|k| k.0 == id && k.1 == name) {
+        Some((.., bound)) => *bound,
+        None => {
+            let bound = bound_in(scope, src, name, class, within);
+            known.push((id, name, bound));
+            bound
+        }
+    };
+    // The statement is in the body, so a call after it is too.
+    matches!(bound, Bound::Instance(end) if call.start_byte() >= end)
+}
+
+/// What the function `scope` binds the variable `name` to. A `global`,
+/// `nonlocal` or `:=` anywhere under it counts too.
+fn bound_in(scope: Node, src: &str, name: &str, class: &str, within: &Range<usize>) -> Bound {
+    let mut binding = None;
+    let twice = any_under(scope, |n| {
+        if !is_variable(n, src, name) || is_read(n) {
+            return false;
+        }
+        let reaches_out = n.parent().is_some_and(|p| {
+            matches!(
+                p.kind(),
+                "global_statement" | "nonlocal_statement" | "named_expression"
+            )
+        });
+        (is_own(n, scope) || reaches_out) && binding.replace(n).is_some()
+    });
+    binding
+        .filter(|_| !twice)
+        .and_then(|binding| instance_statement(binding, src, class))
+        .filter(|s| within.start <= s.start_byte() && s.end_byte() <= within.end)
+        .map_or(Bound::Unsure, |s| Bound::Instance(s.end_byte()))
+}
+
+/// The statement `k = class(..)` that binds the identifier `variable`.
+fn instance_statement<'t>(variable: Node<'t>, src: &str, class: &str) -> Option<Node<'t>> {
+    let assignment = variable.parent().filter(|p| p.kind() == "assignment")?;
+    let made = assignment
+        .child_by_field_name("right")
+        .filter(|right| right.kind() == "call")?
+        .child_by_field_name("function")?;
+    if !is_field(assignment, "left", variable)
+        || assignment.child_by_field_name("type").is_some()
+        || !is_named(made, src, class)
+    {
+        return None;
+    }
+    assignment
+        .parent()
+        .filter(|p| p.kind() == "expression_statement")
+}
+
 /// Whether the `return` `statement` has no value, or a literal (also a
 /// negative number), a comparison or a container.
 fn returns_plain_value(statement: Node) -> bool {
@@ -853,6 +1187,14 @@ fn is_read(node: Node) -> bool {
                         | "unary_operator"
                 )
         })
+}
+
+/// Whether `node` is the name of a type: `x: list`, `x: list[int]`.
+fn is_annotation(node: Node) -> bool {
+    !is_target(node)
+        && node
+            .parent()
+            .is_some_and(|p| matches!(p.kind(), "type" | "generic_type"))
 }
 
 /// The function, lambda or class that `node` is in. The name of a function or
@@ -1123,6 +1465,40 @@ mod tests {
             assert_eq!(run_without_trees([dropped, ("b.py", b)]), (0, 0), "{b:?}");
         }
         // One tree at a time, and the count above does see a parse.
+        assert_eq!(run_without_trees([dropped, user]), (1, USE.len()));
+    }
+
+    #[test]
+    fn no_tree_is_read_unless_a_method_lost_its_async() {
+        const ASYNC: &str = "class K:\n    async def load(self):\n        return 1\n";
+        const SYNC: &str = "class K:\n    def load(self):\n        return 1\n";
+        const EDITED: &str = "class K:\n    async def load(self):\n        return 2  # not sync\n";
+        const USE: &str =
+            "from a import K\n\n\nasync def use():\n    k = K()\n    return await k.load()\n";
+        // No `await`, no `K(`, no `.load`, and a mock.
+        const PLAIN: &str =
+            "from a import K\n\n\nasync def use():\n    k = K()\n    return k.load()\n";
+        const GIVEN: &str =
+            "from a import K\n\n\nasync def use(k: K):\n    return await k.load()\n";
+        const OTHER: &str =
+            "from a import K\n\n\nasync def use(load):\n    k = K()\n    return await k.x()\n";
+        const MOCK: &str =
+            "from a import K\n\n\nasync def use(mocker):\n    k = K()\n    await k.load()\n";
+        let user = ("b.py", ["", "", USE, USE]);
+        for a in [[ASYNC; 4], [ASYNC, EDITED, ASYNC, EDITED]] {
+            assert_eq!(run_without_trees([("a.py", a), user]), (0, 0), "{a:?}");
+        }
+        let dropped = ("a.py", [ASYNC, SYNC, ASYNC, SYNC]);
+        for b in [
+            ["", "", PLAIN, PLAIN],
+            ["", "", GIVEN, GIVEN],
+            ["", "", OTHER, OTHER],
+            ["", "", MOCK, MOCK],
+            [USE; 4],
+            ["", USE, "", USE],
+        ] {
+            assert_eq!(run_without_trees([dropped, ("b.py", b)]), (0, 0), "{b:?}");
+        }
         assert_eq!(run_without_trees([dropped, user]), (1, USE.len()));
     }
 

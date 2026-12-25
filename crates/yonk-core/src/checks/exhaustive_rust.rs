@@ -14,10 +14,13 @@
 //! text, for a variant exactly one side added.
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
-//! out: a match with a catch-all, a macro, a tuple or a `#[cfg]`; an enum name
-//! defined twice, or with `#[cfg]` variants; an added variant that looks
-//! uninhabited (a match may omit it); and an enum path that does not lead to
-//! the enum.
+//! out: a match with a catch-all, a macro or a `#[cfg]`; an enum name defined
+//! twice, or with `#[cfg]` variants; an added variant that looks uninhabited (a
+//! match may omit it); and an enum path that does not lead to the enum.
+//!
+//! The arms `(E::A, _)` are read as `E::A` when every arm has the enum in the
+//! same place of a tuple of the same length, and `_` in every other place. Any
+//! other tuple is left out.
 //!
 //! A `let`, or a parameter of a function or typed parameter of a closure, is
 //! read as a match with one arm, and only for an enum with one variant in base.
@@ -28,25 +31,33 @@
 //! # Wrapped variants
 //!
 //! The arms `Some(E::A)`, `Ok(E::A)` and `Err(E::A)` are read as a match on `E`
-//! of their own, one for each wrapper. A wrapper with an arm that takes any
-//! value (`Some(_)`) or can't be read is left out, and so is one whose
-//! counterpart (`None` for `Some`, `Err` for `Ok`) has no arm: that match was
-//! broken before the merge.
+//! of their own, one for each wrapper, and so are those in nested wrappers
+//! (`Ok(Some(E::A))`). A wrapper with an arm that takes any value (`Some(_)`)
+//! or can't be read is left out. The whole match is left out when the
+//! counterpart of a wrapper (`None` for `Some`, `Err` for `Ok`) has no arm at
+//! the same depth: that match was broken before the merge.
 //!
 //! # Bare variants
 //!
-//! `A` is a variant of `E` when the innermost block or module around the match
-//! that has a glob import has `use E::*`, and `E` has that variant. The match
-//! is left out when something else may bind the name: an item or import of that
-//! name anywhere in the file, a `#[cfg]` glob beside it, or a macro call as a
-//! statement or item at that level or nearer the match.
+//! `A`, also in a wrapper or a tuple, is a variant of `E` when the innermost
+//! block or module around the match that imports the name has `use E::A` or
+//! `use E::{A, B}`, and `E` has that variant. Without a wrapper, it also is one
+//! after `use E::*`, in the innermost block or module that has a glob import;
+//! an import of the name further out does not count then.
+//!
+//! The match is left out when something else may bind the name: an item or
+//! another import of that name anywhere in the file, a `#[cfg]` import or glob,
+//! or a macro call as a statement or item, at that level or nearer the match.
 //!
 //! # Still missed
 //!
-//! `Some(A)`, names from `use E::{A, B}`, `Option::Some(..)`, nested wrappers
-//! (`Some(Some(E::A))`, `Ok(Some(E::A))`), tuples, an enum or a variant with a
-//! lower-case name after a glob, a shadowed name, and a bare name with a macro
-//! call (even `println!(..);`) beside the glob or nearer the match.
+//! `Some(A)` after `use E::*`, `use E::A as X`, a name imported twice in the
+//! file (in two functions, say), `Option::Some(..)`, wrappers nested more than
+//! [`MAX_DEPTH`] deep, a tuple with a wrapper or with any other pattern beside
+//! the enum (`(Some(E::A), _)`, `(E::A, true)`, `(E::A, ..)`), a tuple in a
+//! wrapper, an enum or a variant with a lower-case name after a glob, a
+//! shadowed name, and a bare name with a macro call (even `println!(..);`)
+//! beside the import or nearer the match.
 //!
 //! Of the patterns that have to match: those of a `for` and of a closure
 //! parameter without a type, a variant in a tuple, an or-pattern or a wrapper
@@ -85,7 +96,7 @@ use super::paths_rust::{
 };
 use super::{walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::Node;
 
 /// Run this check over the analyzed files (see [`super::run`]).
@@ -792,14 +803,89 @@ struct Candidate<'a> {
     kind: Kind,
     /// The variants its arms name; those in `Ok(..)` and `Err(..)` apart, as
     /// each group has to cover its enum.
-    groups: Vec<Vec<Alternative<'a>>>,
-    /// The paths of the `use path::*` that may bind its bare names.
-    globs: Vec<Vec<&'a str>>,
+    groups: Vec<Group<'a>>,
     /// The inline modules around it, and whether it is in a function there.
     scope: Vec<&'a str>,
     nested: bool,
     /// What `Self` means there.
     self_type: Option<&'a str>,
+}
+
+/// Variants that have to cover their enum together.
+struct Group<'a> {
+    arms: Vec<Alternative<'a>>,
+    /// They are in a wrapper.
+    wrapped: bool,
+    /// What may bind the bare names among them.
+    bare: BareNames<'a>,
+}
+
+/// The imports that may bind some bare names.
+#[derive(Default)]
+struct BareNames<'a> {
+    /// Each name a `use path::name` binds, and that `path`.
+    named: Vec<(&'a str, Vec<&'a str>)>,
+    /// The paths of the `use path::*` that may bind the other names.
+    globs: Vec<Vec<&'a str>>,
+}
+
+impl<'a> BareNames<'a> {
+    /// The path of the `use` that binds `name`.
+    fn path_of(&self, name: &str) -> Option<&[&'a str]> {
+        let (_, path) = self.named.iter().find(|(n, _)| *n == name)?;
+        Some(path)
+    }
+}
+
+/// What a file binds that a bare variant in a pattern may mean instead.
+#[derive(Default)]
+struct Bound<'a> {
+    items: HashSet<&'a str>,
+    /// How many imports bind each name.
+    imports: HashMap<&'a str, usize>,
+}
+
+impl<'a> Bound<'a> {
+    /// Whether a bare name of `group` may be something else than a variant
+    /// from the imports the group goes by.
+    fn shadows(&self, group: &Group) -> bool {
+        group.arms.iter().filter(|a| a.bare()).any(|a| {
+            // Its own import counts once.
+            let own = usize::from(group.bare.path_of(a.variant).is_some());
+            self.items.contains(a.variant) || self.imports.get(a.variant).is_some_and(|n| *n > own)
+        })
+    }
+
+    /// Add the name of `node`, an item or import.
+    fn add(&mut self, node: Node, src: &'a str) {
+        match node.kind() {
+            "const_item"
+            | "static_item"
+            | "function_item"
+            | "function_signature_item"
+            | "struct_item"
+            | "union_item"
+            | "enum_item"
+            | "type_item"
+            | "trait_item"
+            | "mod_item"
+            | "const_parameter"
+            | "type_parameter" => self.items.extend(name(node, "name", src)),
+            "extern_crate_declaration" => {
+                self.items.extend(name(node, "name", src));
+                self.items.extend(name(node, "alias", src));
+            }
+            "use_declaration" => {
+                let arg = node.child_by_field_name("argument");
+                for leaf in arg.map(|arg| use_leaves(arg, src)).unwrap_or_default() {
+                    if let Leaf::Name { alias, .. } = leaf {
+                        *self.imports.entry(alias).or_default() += 1;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// What each file binds in one version, collected on first use; `None` when a
@@ -851,7 +937,7 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
             }
             let mut names = Names::new(Target::Enum);
             let mut matches = Vec::new();
-            let mut bound = HashSet::new();
+            let mut bound = Bound::default();
             {
                 // Dropped before `read`, which may parse other files again.
                 let tree = f.trees[v].get()?;
@@ -862,18 +948,17 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
                     }
                     _ => {
                         names.add(node, src);
-                        add_bound(node, src, &mut bound);
+                        bound.add(node, src);
                     }
                 });
             }
             for m in matches {
                 let mut on: Vec<(&'a str, HashSet<&'a str>)> = Vec::new();
-                for arms in &m.groups {
-                    // Something else may have the name of a bare variant.
-                    if arms.iter().any(|a| a.bare() && bound.contains(a.variant)) {
+                for group in &m.groups {
+                    if bound.shadows(group) {
                         continue;
                     }
-                    let read = self.read(&m, arms, v, file, &names, &imports);
+                    let read = self.read(&m, group, v, file, &names, &imports);
                     if matches!(imports.get(), Some(None)) {
                         return None;
                     }
@@ -919,12 +1004,12 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
             .collect()
     }
 
-    /// The enum that `arms`, a group of `m`, are on and the variants they
-    /// cover; `None` for a group to leave out.
+    /// The enum that `group`, one of `m`, is on and the variants it covers;
+    /// `None` for a group to leave out.
     fn read(
         &self,
         m: &Candidate<'a>,
-        arms: &[Alternative<'a>],
+        group: &Group<'a>,
         v: usize,
         file: usize,
         names: &Names<'a>,
@@ -933,7 +1018,7 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
         // Most matches are on other enums: don't follow their paths.
         let fits = self.resolver.items.values().any(|e| {
             let has = |a: &Alternative| e.defs[v].names().any(|n| n == a.variant);
-            arms.iter().all(has)
+            group.arms.iter().all(has)
         });
         if !fits {
             return None;
@@ -961,26 +1046,33 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
         };
         let lead = |path: &[&'a str]| self.resolver.resolve(path, &at).or_else(|| follow(path));
         let mut on = None;
-        let mut last = "";
+        let mut last = ("", None);
         let mut covered = HashSet::new();
-        for arm in arms {
-            if on.is_none() || arm.path != last {
-                let name = match arm.path {
-                    "" => {
+        for arm in &group.arms {
+            let import = match arm.bare() {
+                true => group.bare.path_of(arm.variant),
+                false => None,
+            };
+            // Two bare names may come from two enums.
+            let from = (arm.path, import);
+            if on.is_none() || from != last {
+                let name = match from {
+                    (_, Some(path)) => lead(path)?,
+                    ("", None) => {
                         // A name that two globs bind does not compile, so one
                         // that leads nowhere can be skipped.
-                        let mut enums = m.globs.iter().filter_map(|g| lead(g));
+                        let mut enums = group.bare.globs.iter().filter_map(|g| lead(g));
                         let name = enums.next()?;
                         enums.all(|n| n == name).then_some(name)?
                     }
-                    "Self" => lead(&segments(m.self_type?))?,
-                    path => lead(&segments(path))?,
+                    ("Self", None) => lead(&segments(m.self_type?))?,
+                    (path, None) => lead(&segments(path))?,
                 };
                 if on.is_some_and(|n| n != name) {
                     return None;
                 }
                 on = Some(name);
-                last = arm.path;
+                last = from;
             }
             let def = &self.resolver.items.get(on?)?.defs[v];
             if !def.names().any(|n| n == arm.variant) {
@@ -994,49 +1086,20 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
     }
 }
 
-/// Add the name of `node`, an item or import, that a bare variant in a pattern
-/// may mean instead.
-fn add_bound<'a>(node: Node, src: &'a str, out: &mut HashSet<&'a str>) {
-    match node.kind() {
-        "const_item"
-        | "static_item"
-        | "function_item"
-        | "function_signature_item"
-        | "struct_item"
-        | "union_item"
-        | "enum_item"
-        | "type_item"
-        | "trait_item"
-        | "mod_item"
-        | "const_parameter"
-        | "type_parameter" => out.extend(name(node, "name", src)),
-        "extern_crate_declaration" => {
-            out.extend(name(node, "name", src));
-            out.extend(name(node, "alias", src));
-        }
-        "use_declaration" => {
-            let arg = node.child_by_field_name("argument");
-            let leaves = arg.map(|arg| use_leaves(arg, src)).unwrap_or_default();
-            out.extend(leaves.into_iter().filter_map(|leaf| match leaf {
-                Leaf::Name { alias, .. } => Some(alias),
-                Leaf::Glob(_) => None,
-            }));
-        }
-        _ => {}
-    }
-}
-
 /// Read a `match_expression`; `None` for one to leave out.
 fn candidate<'a>(node: Node, src: &'a str) -> Option<Candidate<'a>> {
     let mut arms = Arms::default();
+    let mut position = None;
     for arm in children(node.child_by_field_name("body")?) {
         match arm.kind() {
             "{" | "}" => {}
-            "match_arm" => read_arm(arm, src, &mut arms)?,
+            "match_arm" => read_arm(arm, src, &mut position, &mut arms)?,
             _ => return None,
         }
     }
-    placed(node, src, Kind::Match, arms.groups()?)
+    let mut groups = Vec::new();
+    arms.groups(false, &mut groups)?;
+    placed(node, src, Kind::Match, groups)
 }
 
 /// Read a `let_declaration` or `parameter` whose pattern is one of the variants
@@ -1074,7 +1137,12 @@ fn binding<'a>(node: Node, src: &'a str, singles: &[&str]) -> Option<Candidate<'
     if !singles.contains(&variant.variant) || !takes_all(p, src) || has_cfg(node, src) {
         return None;
     }
-    placed(node, src, kind, vec![vec![variant]])
+    let group = Group {
+        arms: vec![variant],
+        wrapped: false,
+        bare: BareNames::default(),
+    };
+    placed(node, src, kind, vec![group])
 }
 
 /// Whether `variant`, the pattern of an enum variant, takes any value of its
@@ -1106,33 +1174,49 @@ fn takes_all(variant: Node, src: &str) -> bool {
 }
 
 /// The candidate `node` with these variants, and what their paths mean there.
+/// `None` when no group is left whose bare names are clear.
 fn placed<'a>(
     node: Node,
     src: &'a str,
     kind: Kind,
-    groups: Vec<Vec<Alternative<'a>>>,
+    mut groups: Vec<Group<'a>>,
 ) -> Option<Candidate<'a>> {
-    let has = |test: fn(&Alternative) -> bool| groups.iter().flatten().any(test);
-    let globs = match has(|a| a.bare()) {
-        true => globs_around(node, src)?,
-        false => Vec::new(),
-    };
-    let of_self = has(|a| a.path == "Self");
+    groups.retain_mut(|group| {
+        let bare = group.arms.iter().filter(|a| a.bare());
+        let names: HashSet<&str> = bare.map(|a| a.variant).collect();
+        if names.is_empty() {
+            return true;
+        }
+        let Some(bare) = bare_around(node, src, names) else {
+            return false;
+        };
+        group.bare = bare;
+        // `Some(A)` after a glob is left out.
+        !group.wrapped || group.bare.globs.is_empty()
+    });
+    if groups.is_empty() {
+        return None;
+    }
+    let of_self = groups
+        .iter()
+        .flat_map(|g| &g.arms)
+        .any(|a| a.path == "Self");
     let (scope, nested) = scope(node, src)?;
     Some(Candidate {
         kind,
         groups,
-        globs,
         scope,
         nested,
         self_type: of_self.then(|| self_type(node, src)).flatten(),
     })
 }
 
-/// The paths of the glob imports in the innermost block or module around
-/// `node` that has one. `None` without one, or when a `#[cfg]` or a macro call
-/// makes it unclear what a bare name means.
-fn globs_around<'a>(node: Node, src: &'a str) -> Option<Vec<Vec<&'a str>>> {
+/// The imports that bind the bare names `names` at `node`: for each name, from
+/// the innermost block or module around `node` that imports it or has a glob.
+/// `None` when a name has neither, or when a rename, a second import, a
+/// `#[cfg]` or a macro call makes it unclear what a name means.
+fn bare_around<'a>(node: Node, src: &'a str, mut names: HashSet<&'a str>) -> Option<BareNames<'a>> {
+    let mut out = BareNames::default();
     let mut parent = node.parent();
     while let Some(n) = parent {
         parent = n.parent();
@@ -1142,7 +1226,7 @@ fn globs_around<'a>(node: Node, src: &'a str) -> Option<Vec<Vec<&'a str>>> {
             "declaration_list" if parent.is_some_and(|p| p.kind() == "mod_item") => true,
             _ => continue,
         };
-        let mut globs = Vec::new();
+        let outer = out.named.len();
         for item in children(n) {
             match item.kind() {
                 "macro_invocation" => return None,
@@ -1154,22 +1238,41 @@ fn globs_around<'a>(node: Node, src: &'a str) -> Option<Vec<Vec<&'a str>>> {
                     return None;
                 }
                 "use_declaration" => {
-                    let before = globs.len();
                     let leaves = use_leaves(item.child_by_field_name("argument")?, src);
-                    globs.extend(leaves.into_iter().filter_map(|leaf| match leaf {
-                        Leaf::Glob(path) => Some(path),
-                        Leaf::Name { .. } => None,
-                    }));
-                    if globs.len() > before && has_cfg(item, src) {
+                    let mut used = false;
+                    for leaf in leaves {
+                        match leaf {
+                            Leaf::Glob(path) => out.globs.push(path),
+                            Leaf::Name { alias, mut path } if names.contains(alias) => {
+                                let twice = out.named[outer..].iter().any(|(n, _)| *n == alias);
+                                if twice || path.pop() != Some(alias) || path.is_empty() {
+                                    return None;
+                                }
+                                out.named.push((alias, path));
+                            }
+                            Leaf::Name { .. } => continue,
+                        }
+                        used = true;
+                    }
+                    if used && has_cfg(item, src) {
                         return None;
                     }
                 }
                 _ => {}
             }
         }
-        if !globs.is_empty() {
-            globs.retain(|path| of_variants(path));
-            return Some(globs);
+        for (name, _) in &out.named[outer..] {
+            names.remove(name);
+        }
+        if names.is_empty() {
+            out.globs.clear(); // An import by name shadows them.
+            return Some(out);
+        }
+        // They may bring in the other names, and shadow imports further out.
+        if !out.globs.is_empty() {
+            out.globs.retain(|path| of_variants(path));
+            // Without one of an enum, the names are something else.
+            return (!out.globs.is_empty()).then_some(out);
         }
         if module {
             return None;
@@ -1212,10 +1315,13 @@ impl Alternative<'_> {
     }
 }
 
-/// What the arms of a match name.
+/// How deep wrappers may be nested. It bounds the recursion.
+const MAX_DEPTH: usize = 8;
+
+/// What the arms of a match name, or the patterns in one wrapper.
 #[derive(Default)]
 struct Arms<'a> {
-    /// Outside a wrapper.
+    /// Outside a (further) wrapper.
     plain: Vec<Alternative<'a>>,
     some: Wrapped<'a>,
     ok: Wrapped<'a>,
@@ -1225,7 +1331,7 @@ struct Arms<'a> {
 /// The arms of a match in one wrapper, `Some(..)`, `Ok(..)` or `Err(..)`.
 #[derive(Default)]
 struct Wrapped<'a> {
-    arms: Vec<Alternative<'a>>,
+    inner: Option<Box<Arms<'a>>>,
     /// An arm takes any value or can't be read.
     closed: bool,
     seen: bool,
@@ -1249,68 +1355,167 @@ impl<'a> Arms<'a> {
         }
     }
 
-    /// The variants that have to cover their enum together; `None` when no
-    /// group is left.
-    fn groups(self) -> Option<Vec<Vec<Alternative<'a>>>> {
+    /// The patterns in these wrappers, outermost first.
+    fn within(&mut self, wrappers: &[Wrapper]) -> &mut Arms<'a> {
+        wrappers.iter().fold(self, |arms, w| {
+            arms.wrapped(*w).inner.get_or_insert_with(Box::default)
+        })
+    }
+
+    /// Leave out the innermost of these wrappers; `None` when there is none.
+    fn close(&mut self, wrappers: &[Wrapper]) -> Option<()> {
+        let (last, outer) = wrappers.split_last()?;
+        self.within(outer).wrapped(*last).closed = true;
+        Some(())
+    }
+
+    /// Add the groups of variants that have to cover their enum together.
+    /// `None` when the match is broken whatever the enum has. `wrapped` is
+    /// whether these are the patterns in a wrapper.
+    fn groups(self, wrapped: bool, out: &mut Vec<Group<'a>>) -> Option<()> {
         let Arms {
             plain,
             some,
             ok,
             err,
         } = self;
-        let groups: Vec<_> = if some.seen || ok.seen || err.seen {
-            if !plain.iter().all(|a| a.bare() && a.variant == "None") {
+        let only_none = plain.iter().all(|a| a.bare() && a.variant == "None");
+        if some.seen || ok.seen || err.seen {
+            if !only_none {
                 return None;
             }
             let none = plain.iter().any(|a| !a.guarded);
             let (has_ok, has_err) = (ok.present, err.present);
-            [(some, none), (ok, has_err), (err, has_ok)]
-                .into_iter()
-                .filter(|(w, counterpart)| *counterpart && !w.closed)
-                .map(|(w, _)| w.arms)
-                .filter(|arms| !arms.is_empty())
-                .collect()
-        } else if plain.is_empty() {
-            Vec::new()
-        } else {
-            vec![plain]
-        };
-        (!groups.is_empty()).then_some(groups)
+            for (w, counterpart) in [(some, none), (ok, has_err), (err, has_ok)] {
+                if !w.seen {
+                    continue;
+                }
+                if !counterpart {
+                    return None;
+                }
+                if let (false, Some(inner)) = (w.closed, w.inner) {
+                    inner.groups(true, out)?;
+                }
+            }
+        } else if !plain.is_empty() {
+            if wrapped && only_none {
+                return None; // `Some(None)` without a `Some(Some(..))`.
+            }
+            out.push(Group {
+                arms: plain,
+                wrapped,
+                bare: BareNames::default(),
+            });
+        }
+        Some(())
     }
 }
 
+/// Where the enum is in the arms of a match: its place in a tuple and the
+/// tuple's length, or `(0, 1)` without a tuple.
+type Position = (usize, usize);
+
 /// Add what an arm names to `out`. `None` when it is a catch-all or can't be
-/// read; in a wrapper, that only closes the wrapper.
-fn read_arm<'a>(arm: Node, src: &'a str, out: &mut Arms<'a>) -> Option<()> {
+/// read, or has the enum in another place than the arms before; in a wrapper,
+/// a pattern that can't be read only closes the wrapper.
+fn read_arm<'a>(
+    arm: Node,
+    src: &'a str,
+    position: &mut Option<Position>,
+    out: &mut Arms<'a>,
+) -> Option<()> {
     let first = children(arm).into_iter().next()?;
     if first.kind() != "match_pattern" {
         return None; // An attribute.
     }
     let guarded = first.child_by_field_name("condition").is_some();
-    let mut todo = vec![(children(first).into_iter().next()?, None)];
-    while let Some((p, within)) = todo.pop() {
-        if let (None, Some(wrapper)) = (within, wrapper(p, src)) {
-            let wrapped = out.wrapped(wrapper);
+    // Each pattern, the wrappers around it, and its place in a tuple.
+    let mut todo = vec![(children(first).into_iter().next()?, Vec::new(), None)];
+    while let Some((p, mut within, place)) = todo.pop() {
+        if within.is_empty() && place.is_none() {
+            match tuple(p) {
+                Tuple::Not => {}
+                Tuple::AllWild if guarded => continue,
+                Tuple::One(p, place) => {
+                    todo.push((p, within, Some(place)));
+                    continue;
+                }
+                Tuple::AllWild | Tuple::Other => return None,
+            }
+        }
+        let wrapper = wrapper(p, src);
+        let pattern = match wrapper {
+            Some(_) => None,
+            None => read_pattern(p, src, guarded),
+        };
+        if within.is_empty() && (wrapper.is_some() || matches!(pattern, Some(Pattern::Variant(_))))
+        {
+            let place = place.unwrap_or((0, 1));
+            if *position.get_or_insert(place) != place {
+                return None;
+            }
+        }
+        if let Some(wrapper) = wrapper {
+            if place.is_some() {
+                return None;
+            }
+            if within.len() == MAX_DEPTH {
+                out.close(&within)?;
+                continue;
+            }
+            let wrapped = out.within(&within).wrapped(wrapper);
             wrapped.seen = true;
             wrapped.present |= !guarded;
             match children(p)[..] {
-                [_, _, inner, _] => todo.push((inner, Some(wrapper))),
+                [_, _, inner, _] => {
+                    within.push(wrapper);
+                    todo.push((inner, within, None));
+                }
                 _ => wrapped.closed = true,
             }
             continue;
         }
-        match (read_pattern(p, src, guarded), within) {
-            (Some(Pattern::Of(inner)), _) => {
-                todo.extend(inner.into_iter().map(|p| (p, within)));
+        match pattern {
+            Some(Pattern::Of(inner)) => {
+                todo.extend(inner.into_iter().map(|p| (p, within.clone(), place)));
             }
-            (Some(Pattern::Nothing), _) => {}
-            (Some(Pattern::Variant(a)), None) => out.plain.push(a),
-            (Some(Pattern::Variant(a)), Some(w)) if !a.bare() => out.wrapped(w).arms.push(a),
-            (_, Some(w)) => out.wrapped(w).closed = true,
-            (None, None) => return None,
+            Some(Pattern::Nothing) => {}
+            Some(Pattern::Variant(a)) => out.within(&within).plain.push(a),
+            None => out.close(&within)?,
         }
     }
     Some(())
+}
+
+/// What a pattern is as a tuple of two or more.
+enum Tuple<'t> {
+    /// It is something else, or only parentheses.
+    Not,
+    /// `(_, _)`
+    AllWild,
+    /// All but this element are `_`.
+    One(Node<'t>, Position),
+    Other,
+}
+
+fn tuple(p: Node) -> Tuple {
+    if p.kind() != "tuple_pattern" {
+        return Tuple::Not;
+    }
+    let mut elements = children(p);
+    elements.retain(|n| !matches!(n.kind(), "(" | "," | ")"));
+    if elements.len() < 2 {
+        return Tuple::Not;
+    }
+    let mut others = elements.iter().enumerate().filter(|(_, n)| n.kind() != "_");
+    match (others.next(), others.next()) {
+        (None, _) => Tuple::AllWild,
+        // `(_, ..)` may be of any length.
+        (Some((i, n)), None) if n.kind() != "remaining_field_pattern" => {
+            Tuple::One(*n, (i, elements.len()))
+        }
+        _ => Tuple::Other,
+    }
 }
 
 /// The wrapper that `p` is a pattern of.

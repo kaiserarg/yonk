@@ -2,7 +2,8 @@
 //! a Java enum, the other adds a `switch` expression that lists the old
 //! constants and has no `default`. Git merges this cleanly, but the result does
 //! not compile (`the switch expression does not cover all possible input
-//! values`).
+//! values`). The same for a sealed interface that gains a type in `permits`, and
+//! a `switch` with a type pattern (`case A a`) for each old one.
 //!
 //! # What counts
 //!
@@ -16,13 +17,20 @@
 //! The selector is `k` or `this.k`: a parameter, local, `for` variable or own
 //! field written with the enum's name, in a method or constructor.
 //!
+//! For a sealed interface, the names in `permits` are the constants. Three things
+//! differ. A pattern `switch` must cover them all as a statement too. The old
+//! types need not be in the merge's files, if the pattern and `permits` surely
+//! name the same one. The new type must be, with all its supertypes: a case for
+//! one of those would cover it.
+//!
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out: a `switch` that may be a statement, which may leave constants out; one
-//! with a `default`, a pattern or a `null`; a selector whose type is not
-//! written (`var`, a call, a lambda parameter) or that is bound more than once
-//! in the method; an enum name that may mean another type (declared twice, a
-//! type parameter, imported from elsewhere, or in a type with a supertype not
-//! seen, whose member types are in scope); a file with a syntax error.
+//! with a `default`, a guard, a record pattern or a `null`; a selector whose
+//! type is not written (`var`, a call, a lambda parameter) or that is bound
+//! more than once in the method; an enum name that may mean another type
+//! (declared twice, a type parameter, imported from elsewhere, or in a type
+//! with a supertype not seen, whose member types are in scope); a file with a
+//! syntax error.
 //!
 //! A type in another file is found as in the `results_java` module.
 //!
@@ -37,14 +45,19 @@
 //! - An enum from `import q.*`, and a nested one used in another file, also
 //!   with `import p.Outer.K`.
 //! - A `switch` that also has a constant the first side removed or renamed.
-//! - A sealed interface that gains a type.
+//! - A sealed interface without `permits` or with type parameters, and a sealed
+//!   class.
+//! - A type written with a qualified name in `permits` or in a pattern.
+//! - A new permitted type that is sealed itself (cases for its own subtypes may
+//!   cover it), or has a supertype not seen.
 //!
 //! # Cost
 //!
 //! No tree is read unless the texts show that one side added a word to the
-//! constants of an enum, and that the other changed a `switch` in a Java file
-//! with that enum's name. Then one walk of each Java file of the merged text,
-//! and of the input versions only when a `switch` there is bad.
+//! constants of an enum or the `permits` of an interface, and that the other
+//! changed a `switch` in a Java file with that type's name. Then one walk of
+//! each Java file of the merged text, and of the input versions only when a
+//! `switch` there is bad.
 
 // Reading Java is a trimmed twin of `results_java`: `Version`, `Type`, `Place`,
 // `declared`, `binders` and the functions after it. Fix a bug in both.
@@ -68,7 +81,7 @@ const PLAIN: &[(&str, &str)] = &[
     ("java.util.concurrent", "Callable"),
 ];
 
-/// The file that declares an enum, and its name.
+/// The file that declares an enum or a sealed interface, and its name.
 type EnumId<'a> = (usize, &'a str);
 
 /// A `switch`: its file, its type with the types around it, its method, and
@@ -120,7 +133,10 @@ pub(super) fn run(
                     kind: FindingKind::MissingField,
                     symbol: id.1.to_string(),
                     side: Some(side),
-                    message: message(id.1, side, &constants, count),
+                    message: match merged.is_sealed(id) {
+                        true => sealed_message(id.1, side, &constants, count),
+                        false => message(id.1, side, &constants, count),
+                    },
                 });
             }
         }
@@ -147,6 +163,10 @@ fn stale<'a>(
     let (before, after) = (base.lacking(id, &none), other.lacking(id, &none));
     let mut counts = BTreeMap::new();
     for (key, count) in merged.lacking(id, &added) {
+        let uncovered = |name: &&'a str| merged.surely_uncovered(id, name, &key.3);
+        if merged.is_sealed(id) && !added.iter().all(uncovered) {
+            continue;
+        }
         let of = |found: &BTreeMap<Key, usize>| found.get(&key).copied().unwrap_or_default();
         let count = count.min(of(&after).saturating_sub(of(&before)));
         if count > 0 {
@@ -175,10 +195,30 @@ fn message(name: &str, side: MergeSide, added: &BTreeSet<&str>, count: usize) ->
     )
 }
 
+fn sealed_message(name: &str, side: MergeSide, added: &BTreeSet<&str>, count: usize) -> String {
+    let names: Vec<String> = added.iter().map(|n| format!("`{n}`")).collect();
+    let (subtypes, it) = match names.len() {
+        1 => ("subtype", "it"),
+        _ => ("subtypes", "every one of them"),
+    };
+    let (switches, cover) = match count {
+        1 => ("`switch`", "doesn't"),
+        _ => ("`switch`es", "don't"),
+    };
+    format!(
+        "`{name}` gained permitted {subtypes} {} in {}, but {count} {switches} from {} {cover} \
+         cover {it}",
+        names.join(", "),
+        side.name(),
+        side.other().name(),
+    )
+}
+
 // ---------------------------------------------------------------- Text
 
-/// The enums to which one side seems to have added a constant, when the other
-/// side changed a `switch` in a file with the enum's name. Reads no tree.
+/// The enums and sealed interfaces to which one side seems to have added a
+/// constant or a permitted type, when the other side changed a `switch` in a
+/// file with that name. Reads no tree.
 fn candidates<'a>(files: &[&FileAnalysis<'a>]) -> BTreeSet<EnumId<'a>> {
     let mut out = BTreeSet::new();
     for side in [MergeSide::Ours, MergeSide::Theirs] {
@@ -187,16 +227,17 @@ fn candidates<'a>(files: &[&FileAnalysis<'a>]) -> BTreeSet<EnumId<'a>> {
         let mut texts: Option<Vec<&str>> = None;
         for (file, f) in files.iter().enumerate() {
             let [base, new, other] = [BASE, s, o].map(|v| f.src[v]);
-            if new == base || ![base, new].iter().all(|src| src.contains("enum")) {
+            let both = |word: &str| base.contains(word) && new.contains(word);
+            if new == base || !(both("enum") || both("permits")) {
                 continue;
             }
             let (old, new) = (tokens(base), tokens(new));
-            let (old, new) = (enum_words(&old), enum_words(&new));
+            let (old, new) = (listed_words(&old), listed_words(&new));
             if old == new {
                 continue;
             }
             let other = tokens(other);
-            let other = enum_words(&other);
+            let other = listed_words(&other);
             for (name, words) in new {
                 let (Some(old), Some(other)) = (old.get(name), other.get(name)) else {
                     continue;
@@ -296,6 +337,37 @@ fn enum_words<'s>(tokens: &[&'s str]) -> BTreeMap<&'s str, BTreeSet<&'s str>> {
     out
 }
 
+/// The names in the `permits` clause of each interface, by its name. Only a
+/// first look, as [`enum_words`].
+fn permitted_words<'s>(tokens: &[&'s str]) -> BTreeMap<&'s str, BTreeSet<&'s str>> {
+    let mut out: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (i, _) in tokens
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| **t == "interface")
+    {
+        let mut rest = tokens.iter().skip(i + 1).copied();
+        let Some(name) = rest.next().filter(|t| t.starts_with(is_word)) else {
+            continue;
+        };
+        let mut head = rest.take_while(|t| *t != "{");
+        if head.any(|t| t == "permits") {
+            let words = head.filter(|t| t.starts_with(is_word));
+            out.entry(name).or_default().extend(words);
+        }
+    }
+    out
+}
+
+/// [`enum_words`] and [`permitted_words`].
+fn listed_words<'s>(tokens: &[&'s str]) -> BTreeMap<&'s str, BTreeSet<&'s str>> {
+    let mut out = enum_words(tokens);
+    for (name, words) in permitted_words(tokens) {
+        out.entry(name).or_default().extend(words);
+    }
+    out
+}
+
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '$')
 }
@@ -361,7 +433,10 @@ struct TypeRef<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Enum,
-    /// A class, interface, record or annotation type.
+    /// A sealed interface without type parameters whose `permits` has only
+    /// simple names.
+    Sealed,
+    /// Another class, interface, record or annotation type.
     Other,
     /// The body of an anonymous class or enum constant.
     Body,
@@ -384,18 +459,25 @@ struct Type<'a> {
     interfaces: Vec<Option<TypeRef<'a>>>,
     /// The type of each field it declares itself; `None` for a form not read.
     fields: HashMap<&'a str, Option<TypeRef<'a>>>,
-    /// Those of an enum.
+    /// Those of an enum, or the names a [`Kind::Sealed`] permits.
     constants: BTreeSet<&'a str>,
+    /// The types a [`Kind::Sealed`] permits.
+    permits: Vec<TypeRef<'a>>,
+    /// Whether it has the modifier `sealed`, of any kind.
+    sealed: bool,
 }
 
-/// A `switch` expression whose labels are all constants.
+/// A `switch` whose labels are all constants, and that is an expression, or
+/// whose labels are all type patterns.
 struct Switch<'a> {
     file: usize,
     /// The type it is in.
     ty: usize,
     /// The method or constructor it is in.
     method: &'a str,
+    /// The constants, or the names of the types in the patterns.
     covered: BTreeSet<&'a str>,
+    patterns: Vec<TypeRef<'a>>,
     /// The qualifiers of the constants (`K` in `case K.A`).
     qualifiers: Vec<&'a str>,
 }
@@ -411,6 +493,23 @@ struct Names<'a> {
     /// `p` of each `import p.*`.
     globs: Vec<&'a str>,
     type_params: HashSet<&'a str>,
+}
+
+impl<'a> Names<'a> {
+    /// The package a type `name` that the merge doesn't show is in, by the
+    /// file's single imports or else its own package (inside, `None` for the
+    /// unnamed one). `None` if that is unclear.
+    fn package_of(&self, name: &str) -> Option<Option<&'a str>> {
+        if self.type_params.contains(name) {
+            return None;
+        }
+        let mut paths = self.imports.iter().filter(|(n, _)| *n == name).map(|i| i.1);
+        let Some(path) = paths.next() else {
+            return Some(self.package);
+        };
+        let same = paths.all(|p| p == path);
+        same.then(|| path.rsplit_once('.').map(|(package, _)| package))
+    }
 }
 
 /// One version of all Java files of the merge.
@@ -450,30 +549,106 @@ impl<'a, 'o> Version<'a, 'o> {
         Some(out)
     }
 
-    /// The constants of the enum `id`, if no other type has its name.
-    fn constants(&self, (file, name): EnumId) -> Option<&BTreeSet<&'a str>> {
+    /// The constants of the enum `id`, or the names the sealed interface `id`
+    /// permits, if no other type has its name.
+    fn constants(&self, id: EnumId) -> Option<&BTreeSet<&'a str>> {
+        Some(&self.listing(id)?.constants)
+    }
+
+    fn is_sealed(&self, id: EnumId) -> bool {
+        self.listing(id).is_some_and(|ty| ty.kind == Kind::Sealed)
+    }
+
+    /// The enum or sealed interface `id`, if no other type has its name.
+    fn listing(&self, (file, name): EnumId) -> Option<&Type<'a>> {
         let &[t] = self.by_name.get(name)?.as_slice() else {
             return None;
         };
         let ty = self.types.get(t)?;
-        (ty.file == file && ty.kind == Kind::Enum && !self.may_be_opaque(name))
-            .then_some(&ty.constants)
+        let lists = matches!(ty.kind, Kind::Enum | Kind::Sealed);
+        (ty.file == file && lists && !self.may_be_opaque(name)).then_some(ty)
     }
 
-    /// The enum `switch` surely is on, and the constants it leaves out. `None`
-    /// also when it has a label that is not a constant.
+    /// The enum or sealed interface `switch` surely is on, and the constants or
+    /// permitted types it leaves out. `None` also when it has a label that is
+    /// not one of them.
     fn left_out(
         &self,
         (switch, on): &(Switch<'a>, TypeRef<'a>),
     ) -> Option<(EnumId<'a>, BTreeSet<&'a str>)> {
         let ty = self.types.get(self.resolve(on)?)?;
-        let sure = ty.kind == Kind::Enum
-            && switch.covered.is_subset(&ty.constants)
-            && switch.qualifiers.iter().all(|q| *q == ty.name);
+        let sure = match ty.kind {
+            Kind::Enum => {
+                switch.patterns.is_empty()
+                    && switch.covered.is_subset(&ty.constants)
+                    && switch.qualifiers.iter().all(|q| *q == ty.name)
+            }
+            Kind::Sealed => {
+                let permitted = |pattern: &TypeRef| {
+                    let mut permits = ty.permits.iter();
+                    permits
+                        .find(|p| p.text == pattern.text)
+                        .is_some_and(|p| self.same_type(pattern, p))
+                };
+                !switch.patterns.is_empty() && switch.patterns.iter().all(permitted)
+            }
+            Kind::Other | Kind::Body => false,
+        };
         sure.then(|| {
             let missing = ty.constants.difference(&switch.covered).copied();
             ((ty.file, ty.name), missing.collect())
         })
+    }
+
+    /// Whether the `pattern` and the `permit` of a sealed interface, with the
+    /// same simple name, surely mean the same type. The merge need not show it:
+    /// an unchanged file may not be among the merge's.
+    fn same_type(&self, pattern: &TypeRef, permit: &TypeRef) -> bool {
+        let name = permit.text;
+        if self.by_name.contains_key(name) {
+            let found = self.resolve(permit);
+            return found.is_some() && found == self.resolve(pattern);
+        }
+        if self.may_be_opaque(name)
+            || !self.shows_supertypes(permit.within)
+            || !self.shows_supertypes(pattern.within)
+        {
+            return false;
+        }
+        let (Some(here), Some(there)) = (self.files.get(pattern.file), self.files.get(permit.file))
+        else {
+            return false;
+        };
+        // Without an import, a package has the type before an `import q.*`. The
+        // interface's file must tell which of the two it is.
+        if !there.globs.is_empty() && !there.imports.iter().any(|(n, _)| *n == name) {
+            return false;
+        }
+        let from = there.package_of(name);
+        from.is_some() && from == here.package_of(name)
+    }
+
+    /// Whether the merge shows the type `name` that the sealed interface `id`
+    /// permits, and that no case for a type in `covered` covers it.
+    fn surely_uncovered(&self, id: EnumId<'a>, name: &str, covered: &BTreeSet<&'a str>) -> bool {
+        let uncovered = || {
+            let interface = self.listing(id)?;
+            let permit = interface.permits.iter().find(|p| p.text == name)?;
+            let b = self.resolve(permit)?;
+            let ty = self.types.get(b)?;
+            let implements = ty.interfaces.iter().flatten().any(|up| {
+                let up = self.resolve(up).and_then(|t| self.types.get(t));
+                up.is_some_and(|up| (up.file, up.name) == id)
+            });
+            let mut around = self.around(Some(b))?.into_iter();
+            let clear = around.all(|t| {
+                let up = self.types.get(t);
+                up.is_some_and(|up| !covered.contains(up.name))
+            });
+            // Cases for the subtypes of a sealed one may cover it.
+            Some(implements && !ty.sealed && clear)
+        };
+        uncovered() == Some(true)
     }
 
     /// The enums with a `switch` that leaves a constant out.
@@ -730,6 +905,11 @@ impl<'a> Place<'a> {
         })
     }
 
+    /// The type written at `node`, if that is only a simple name.
+    fn simple_type(&self, node: Node) -> Option<TypeRef<'a>> {
+        (node.kind() == "type_identifier").then(|| self.type_ref(node))?
+    }
+
     /// The type of the variable `declarator` of the declaration `node`.
     fn variable(&self, node: Node, declarator: Node) -> Option<TypeRef<'a>> {
         if declarator.child_by_field_name("dimensions").is_some() {
@@ -753,6 +933,7 @@ fn declared<'a>(node: Node, parent: Option<Node>, place: &Place<'a>) -> Option<T
     let parent = parent?;
     let kind = match node.kind() {
         "enum_declaration" => Kind::Enum,
+        // `Sealed` once its `permits` is read.
         "class_declaration"
         | "interface_declaration"
         | "record_declaration"
@@ -779,6 +960,8 @@ fn declared<'a>(node: Node, parent: Option<Node>, place: &Place<'a>) -> Option<T
         interfaces: Vec::new(),
         fields: HashMap::new(),
         constants: BTreeSet::new(),
+        permits: Vec::new(),
+        sealed: false,
     };
     if kind == Kind::Body {
         return Some(ty);
@@ -807,7 +990,35 @@ fn declared<'a>(node: Node, parent: Option<Node>, place: &Place<'a>) -> Option<T
             _ => {}
         }
     }
+    ty.sealed = has_modifier(node, "sealed");
+    if ty.sealed && node.kind() == "interface_declaration" {
+        if let Some(permits) = permitted(node, place) {
+            ty.kind = Kind::Sealed;
+            ty.constants = permits.iter().map(|p| p.text).collect();
+            ty.permits = permits;
+        }
+    }
     Some(ty)
+}
+
+/// The types the sealed interface at `node` permits. `None` if it has type
+/// parameters or no `permits`, or one of them is not a simple name.
+fn permitted<'a>(node: Node, place: &Place<'a>) -> Option<Vec<TypeRef<'a>>> {
+    if node.child_by_field_name("type_parameters").is_some() {
+        return None;
+    }
+    let clause = node.child_by_field_name("permits")?;
+    let mut lists = children(clause).into_iter();
+    let list = lists.find(|c| c.kind() == "type_list")?;
+    let types = children(list).into_iter().filter(|n| n.is_named());
+    types.map(|n| place.simple_type(n)).collect()
+}
+
+fn has_modifier(node: Node, modifier: &str) -> bool {
+    children(node)
+        .into_iter()
+        .filter(|c| c.kind() == "modifiers")
+        .any(|m| children(m).iter().any(|c| c.kind() == modifier))
 }
 
 fn is_type_body(kind: &str) -> bool {
@@ -825,8 +1036,8 @@ enum On<'a> {
     Field(&'a str),
 }
 
-/// The `switch` at `node` in the type `t`, if it is surely an expression in a
-/// method or constructor and all its labels can be read.
+/// The `switch` at `node` in the type `t`, if it is in a method or constructor,
+/// surely must cover every value, and all its labels can be read.
 fn switch<'t, 'a>(
     node: Node<'t>,
     parents: &[Node<'t>],
@@ -834,7 +1045,8 @@ fn switch<'t, 'a>(
     t: usize,
     callables: &mut Callables<'t, 'a>,
 ) -> Option<(Switch<'a>, On<'a>)> {
-    // The grammar has one node for statements and expressions.
+    // The grammar has one node for statements and expressions. As a statement,
+    // only one with patterns must cover every value.
     let is_value = matches!(
         parents.last()?.kind(),
         "return_statement"
@@ -851,11 +1063,13 @@ fn switch<'t, 'a>(
             | "lambda_expression"
             | "array_initializer"
     );
-    if !is_value {
-        return None;
-    }
     let src = place.src;
-    let (covered, qualifiers) = labels(node.child_by_field_name("body")?, src)?;
+    let body = node.child_by_field_name("body")?;
+    let Labels {
+        covered,
+        patterns,
+        qualifiers,
+    } = labels(body, place, is_value)?;
     let (name, is_field) = selector(node.child_by_field_name("condition")?, src)?;
 
     let mut callable = None;
@@ -892,6 +1106,7 @@ fn switch<'t, 'a>(
         ty: t,
         method: text(callable.child_by_field_name("name")?, src)?,
         covered,
+        patterns,
         qualifiers,
     };
     Some((switch, on))
@@ -915,11 +1130,24 @@ fn selector<'a>(condition: Node, src: &'a str) -> Option<(&'a str, bool)> {
     }
 }
 
-/// The constants the labels of a `switch` with this `body` name, and what they
-/// are qualified with. `None` when it has a label of another form, or none.
-fn labels<'a>(body: Node, src: &'a str) -> Option<(BTreeSet<&'a str>, Vec<&'a str>)> {
-    let mut covered = BTreeSet::new();
-    let mut qualifiers = Vec::new();
+/// What the labels of a `switch` name.
+#[derive(Default)]
+struct Labels<'a> {
+    /// The constants, or the names of the types in the patterns.
+    covered: BTreeSet<&'a str>,
+    /// The types in the patterns; empty if the labels are constants.
+    patterns: Vec<TypeRef<'a>>,
+    /// What the constants are qualified with.
+    qualifiers: Vec<&'a str>,
+}
+
+/// The labels of a `switch` with this `body`: all constants, only if
+/// `constants` are of interest, or all type patterns. `None` when it has a
+/// label of another form, or none.
+fn labels<'a>(body: Node, place: &Place<'a>, constants: bool) -> Option<Labels<'a>> {
+    let src = place.src;
+    let mut out = Labels::default();
+    let mut has_constant = false;
     let arms = children(body).into_iter().flat_map(children);
     for label in arms.filter(|n| n.kind() == "switch_label") {
         let parts = children(label);
@@ -928,18 +1156,31 @@ fn labels<'a>(body: Node, src: &'a str) -> Option<(BTreeSet<&'a str>, Vec<&'a st
         }
         for part in parts.iter().skip(1).filter(|p| p.kind() != ",") {
             let name = match part.kind() {
+                "pattern" => {
+                    // Not a record pattern.
+                    let mut forms = children(*part).into_iter();
+                    let pattern = forms.find(|c| c.kind() == "type_pattern")?;
+                    let ty = place.simple_type(children(pattern).into_iter().next()?)?;
+                    out.patterns.push(ty);
+                    out.covered.insert(ty.text);
+                    continue;
+                }
+                _ if !constants => return None,
                 "identifier" => *part,
                 "field_access" => {
                     let object = part.child_by_field_name("object")?;
-                    qualifiers.push(text(object, src)?);
+                    out.qualifiers.push(text(object, src)?);
                     part.child_by_field_name("field")?
                 }
+                // Also a guard.
                 _ => return None,
             };
-            covered.insert(text(name, src)?);
+            has_constant = true;
+            out.covered.insert(text(name, src)?);
         }
     }
-    (!covered.is_empty()).then_some((covered, qualifiers))
+    // Exactly one of the two.
+    (has_constant == out.patterns.is_empty() && !out.covered.is_empty()).then_some(out)
 }
 
 /// The names bound in methods, by the method's node: one with many
@@ -1183,6 +1424,41 @@ mod tests {
     }
 
     #[test]
+    fn permitted_words_are_the_names_in_permits() {
+        for (text, want) in [
+            ("sealed interface I permits A, B { C d(); }", "I: A B"),
+            (
+                "sealed interface I<T> extends J<T>, K permits p.A {}",
+                "I: A p",
+            ),
+            (
+                "sealed interface I /* x */ permits A, // B\n C {}",
+                "I: A C",
+            ),
+            (
+                "interface I permits A { interface J permits B {} }",
+                "I: A; J: B",
+            ),
+            ("interface I { int permits = A; }", ""),
+            ("sealed class C permits A {}", ""),
+            ("interface I permits A, B", "I: A B"),
+            ("interface I permits", "I: "),
+            ("interface I", ""),
+            ("@interface {", ""),
+            ("interface", ""),
+        ] {
+            let found: Vec<String> = permitted_words(&tokens(text))
+                .into_iter()
+                .map(|(name, words)| {
+                    let words: Vec<&str> = words.into_iter().collect();
+                    format!("{name}: {}", words.join(" "))
+                })
+                .collect();
+            assert_eq!(found.join("; "), want, "{text:?}");
+        }
+    }
+
+    #[test]
     fn a_new_switch_is_seen_in_the_text() {
         let old = "int f() { return switch (k) { case A -> { yield 1; } }; }";
         for (name, new, want) in [
@@ -1254,6 +1530,27 @@ mod tests {
             ("a new enum", [["", C, "", C], u]),
             ("another part of the file", [k, [S, S, S2, S2]]),
             ("a switch without the name", [k, [U, U, OTHER, OTHER]]),
+        ] {
+            assert_eq!(cost(&files), (0, false), "{name}");
+        }
+    }
+
+    #[test]
+    fn trees_are_read_only_after_a_permits_and_a_switch_changed() {
+        const I: &str =
+            "sealed interface I permits A {\n}\nfinal class A implements I {\n}\nfinal class B {\n}\n";
+        const BODY: &str = "sealed interface I permits A {\n    int B = 1;\n}\nfinal class A implements I {\n}\nfinal class B {\n}\n";
+        const GROWN: &str = "sealed interface I permits A, B {\n}\nfinal class A implements I {\n}\nfinal class B implements I {\n}\n";
+        const U: &str = "class U {\n}\n";
+        const S: &str =
+            "class U {\n    int g(I i) {\n        return switch (i) { case A a -> 1; };\n    }\n}\n";
+        let i = [I, GROWN, I, GROWN];
+        let u = [U, U, S, S];
+        assert_eq!(cost(&[i, u]), (1, true));
+        for (name, files) in [
+            ("only the permits", [i, [U; 4]]),
+            ("only the permits, by a switch", [i, [S; 4]]),
+            ("the interface's body", [[I, BODY, I, BODY], u]),
         ] {
             assert_eq!(cost(&files), (0, false), "{name}");
         }

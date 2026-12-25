@@ -15,8 +15,17 @@
 //! path is still there, with the same names and the old path, and when neither
 //! side's new code uses a name (or a quoted path) that the other side changed.
 //! Every doubt declines, and the conflict stays.
+//!
+//! The other shape, [`beside`], is an import one side added next to one that
+//! the other side removed, took names from or gave names to (bead
+//! yonk-cw5k9.25). The same checks follow.
+//!
+//! This is also the only place that is handed the whole files for every kind
+//! of unit, so it passes the units that are no imports on to the rules that
+//! need them.
 
-use super::{line, mentions};
+use super::beside_statement::{self, join_regions};
+use super::{line, list_removals, mentions};
 use crate::parse::{parse_entities_many, parse_with_tree};
 use crate::{EntityKind, Language};
 use std::collections::{HashMap, HashSet};
@@ -27,16 +36,18 @@ use tree_sitter::Node;
 pub(super) fn merge(
     texts: [&str; 3],
     kind: EntityKind,
-    _opts: &line::MergeOptions,
+    opts: &line::MergeOptions,
     lang: Language,
     files: [&str; 3],
 ) -> Option<String> {
-    if kind != EntityKind::Import
-        || !matches!(
-            lang,
-            Language::TypeScript | Language::Tsx | Language::JavaScript
-        )
-    {
+    if kind != EntityKind::Import {
+        return list_removals::with_files(texts, opts, lang, files)
+            .or_else(|| beside_statement::jsx(texts, opts, lang, files));
+    }
+    if !matches!(
+        lang,
+        Language::TypeScript | Language::Tsx | Language::JavaScript
+    ) {
         return None;
     }
     // A side that changed the line endings is `line_endings`' case.
@@ -53,7 +64,10 @@ pub(super) fn merge(
         repathed(&base, &theirs, &ours),
     ) {
         (Some(x), Some(y)) if x != y => return None,
-        (x, y) => x.or(y)?,
+        (x, y) => match x.or(y) {
+            Some(text) => text,
+            None => beside(lang, texts, [&base, &ours, &theirs], opts)?,
+        },
     };
     // Neither side's new code may use what the other side changed.
     let [fb, fo, ft] = files;
@@ -86,6 +100,163 @@ pub(super) fn merge(
         }
     }
     Some(text)
+}
+
+/// The line merge with every conflict joined by [`join`], when it imports what
+/// the two sides' changes add up to.
+fn beside(
+    lang: Language,
+    texts: [&str; 3],
+    [base, ours, theirs]: [&Block; 3],
+    opts: &line::MergeOptions,
+) -> Option<String> {
+    // A directive could end up on another statement.
+    let comment = |l: &str| l.contains("//") || l.contains("/*") || l.trim().starts_with('*');
+    let directive = |l: &str| comment(l) && DIRECTIVES.iter().any(|d| l.contains(d));
+    if texts.iter().any(|t| t.lines().any(directive)) {
+        return None;
+    }
+    let text = join_regions(texts, opts, |[b, o, t]| {
+        let [b, o, t] = [
+            Lines::read(lang, b)?,
+            Lines::read(lang, o)?,
+            Lines::read(lang, t)?,
+        ];
+        join(&b, &o, &t).or_else(|| join(&b, &t, &o))
+    })?;
+    let (b, o, t) = (base.meanings(), ours.meanings(), theirs.meanings());
+    let want: HashSet<Meaning> = b
+        .iter()
+        .filter(|m| o.contains(m) && t.contains(m))
+        .chain(o.difference(&b))
+        .chain(t.difference(&b))
+        .copied()
+        .collect();
+    (Block::read(lang, &text)?.meanings() == want).then_some(text)
+}
+
+/// Comments that say something about the next line or the whole file.
+const DIRECTIVES: &[&str] = &[
+    "@ts-",
+    "@jsx",
+    "@flow",
+    "@vite",
+    "eslint",
+    "tslint",
+    "oxlint",
+    "biome-",
+    "prettier-",
+    "deno-",
+    "istanbul",
+    "c8 ",
+    "v8 ",
+    "webpack",
+    "///",
+    "sourceMappingURL",
+];
+
+/// Some lines of an import block: whole statements and comments.
+struct Lines<'a> {
+    /// The text of each with the space before it and its line end, and the
+    /// statement; `None` for a comment.
+    items: Vec<(&'a str, Option<Stmt<'a>>)>,
+    /// The blank lines after the last one.
+    rest: &'a str,
+}
+
+impl<'a> Lines<'a> {
+    fn read(lang: Language, text: &'a str) -> Option<Self> {
+        let parsed = parse_with_tree(lang, text).ok()?;
+        if parsed.tree.root_node().has_error() {
+            return None;
+        }
+        let (mut items, mut done) = (Vec::new(), 0);
+        for node in children(parsed.tree.root_node()) {
+            let stmt = match node.kind() {
+                "import_statement" => Some(Stmt::read(node, text)?),
+                "comment" => None,
+                _ => return None,
+            };
+            // Up to the end of the line, which nothing else may be on.
+            let end = node.end_byte() + text.get(node.end_byte()..)?.find('\n')? + 1;
+            let item = text.get(done..end)?;
+            if item.trim() != text.get(node.byte_range())?.trim_end() {
+                return None;
+            }
+            items.push((item, stmt));
+            done = end;
+        }
+        let rest = text.get(done..)?;
+        rest.trim().is_empty().then_some(Self { items, rest })
+    }
+}
+
+/// `adder`'s lines, which are base's with new statements among them, with what
+/// `other` did to base's: statements removed, a comment put in the place of
+/// one, names in the braces changed.
+fn join(base: &Lines, adder: &Lines, other: &Lines) -> Option<String> {
+    // What becomes of each of base's statements.
+    let mut now = vec![String::new(); base.items.len()];
+    let mut kept = vec![false; base.items.len()];
+    let mut next = 0;
+    let mut comments = String::new();
+    for (text, stmt) in &other.items {
+        let Some(stmt) = stmt else {
+            comments.push_str(text);
+            continue;
+        };
+        let at = next
+            + base.items.get(next..)?.iter().position(|(_, was)| {
+                was.as_ref().is_some_and(|was| {
+                    (was.path, was.typed) == (stmt.path, stmt.typed)
+                        && unbraced(was) == unbraced(stmt)
+                })
+            })?;
+        *now.get_mut(at)? = (*text).to_owned();
+        *kept.get_mut(at)? = true;
+        put(&mut now, next..at, &mut comments)?;
+        next = at + 1;
+    }
+    put(&mut now, next..base.items.len(), &mut comments)?;
+    // Base's own statements, in order, among the new ones.
+    let mut now = now.into_iter().zip(kept);
+    let mut was = base.items.iter().peekable();
+    let mut out = String::new();
+    let mut new = 0;
+    for (text, stmt) in &adder.items {
+        stmt.as_ref()?;
+        let same = |b: &&(&str, Option<Stmt>)| b.1.is_some() && b.0.trim() == text.trim();
+        if was.next_if(same).is_none() {
+            new += 1;
+            out.push_str(text);
+            continue;
+        }
+        let (now, kept) = now.next()?;
+        // Keep the adder's blank lines above a statement that stays.
+        let blank = |s: &str| s.len() - s.trim_start().len();
+        if kept {
+            out.push_str(text.get(..blank(text))?);
+            out.push_str(now.get(blank(&now)..)?);
+        } else {
+            out.push_str(&now);
+        }
+    }
+    (new > 0 && was.next().is_none()).then(|| out + adder.rest)
+}
+
+/// Put `comments`, if any, in the place of the first of the removed statements
+/// `gap`. `None` when none was removed there.
+fn put(now: &mut [String], mut gap: Range<usize>, comments: &mut String) -> Option<()> {
+    if !comments.is_empty() {
+        *now.get_mut(gap.next()?)? = std::mem::take(comments);
+    }
+    Some(())
+}
+
+/// The names a statement binds outside its braces.
+fn unbraced<'a>(s: &Stmt<'a>) -> Vec<Binding<'a>> {
+    let outside = |b: &&Binding| matches!(b.imported, "default" | "*");
+    s.bindings.iter().filter(outside).copied().collect()
 }
 
 /// One name an import statement binds.
