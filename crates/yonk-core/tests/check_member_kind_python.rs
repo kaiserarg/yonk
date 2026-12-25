@@ -457,6 +457,27 @@ fn reports_a_call_on_the_class_in_its_own_file() {
 }
 
 #[test]
+fn reports_a_call_on_the_class_in_its_own_method() {
+    let pad = "\n    def pad(self):\n        one()\n        two()\n";
+    let (base, changed) = (format!("{STATIC_RUN}{pad}"), format!("{RUN}{pad}"));
+    let used = format!("{base}\n    def m(self):\n        return K.run(1)\n");
+    let what = "`K.run(..)` on the class (line 10), which lacks the argument `x`";
+    assert_lacks("own method", &[file("a.py", &base, &changed, &used)], "a.py", "run", what);
+
+    // A default value runs in the class body, where `K` isn't bound yet.
+    let used = format!("{base}\n    def m(self, y=K.run(1)):\n        return y\n");
+    assert_silent("default value", &[file("a.py", &base, &changed, &used)]);
+}
+
+#[test]
+fn reports_a_call_on_the_class_of_a_positional_only_parameter() {
+    let old = STATIC_RUN.replace("(x)", "(x, /)");
+    let new = RUN.replace("(self, x)", "(self, x, /)");
+    let what = "`K.run(..)` on the class (line 4), which lacks the argument `x`";
+    assert_lacks("positional only", &with_user(&old, &new, CALL_RUN), "u.py", "run", what);
+}
+
+#[test]
 fn names_the_line_of_the_new_call_on_the_class() {
     let old = "from a import K\n\ndef f():\n    K.run(1)\n    one()\n    two()\n";
     let new = format!("{old}    K.run(2)\n");

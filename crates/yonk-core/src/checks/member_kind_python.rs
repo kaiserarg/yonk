@@ -58,8 +58,11 @@
 //! - a class with any base but `object`, which may bring a metaclass, and a
 //!   member whose name starts with `__`;
 //! - a class reached another way: `cls.make()`, `type(k).make()`,
-//!   `k = K; k.make()` and `mod.K.make()`;
+//!   `k = K; k.make()` and `mod.K.make()`, or imported inside a function or an
+//!   `if`;
 //! - a call with `*args` or `**kwargs`;
+//! - a call that breaks the new signature in another way too, such as one
+//!   without a required keyword-only parameter;
 //! - a call `k.make()` on an instance that the other side rewrote to
 //!   `K.make()`: it counts as an old use;
 //! - the reverse, a method that became a class or static method.
