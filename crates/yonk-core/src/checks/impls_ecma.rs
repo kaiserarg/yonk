@@ -3,6 +3,20 @@
 //! `implements` clause) that lacks it. Git merges both clean, but the class no
 //! longer implements the interface (bead yonk-gnoo9).
 //!
+//! The same goes for a class that `extends` an abstract class, or one below
+//! it, to which the other side added an abstract method, property or accessor
+//! (bead yonk-1lp83.189). The finding is about the nearest class without
+//! `abstract` that lacks the member, not about its subclasses. Files are only
+//! parsed for this when a side added a line that may hold an abstract member,
+//! or an abstract class with an `extends` clause.
+//!
+//! Still missed for abstract classes: class expressions, `declare` classes, a
+//! base written `ns.K` or taken from a package, optional abstract members,
+//! `abstract accessor`, a subclass in a `.js` file, and an existing abstract
+//! class that gets a base when `extends` is on another line than `abstract
+//! class`. A gone class whose base is unknown hides every such finding, since
+//! it may be the old name of a subclass that was broken before the merge.
+//!
 //! The class, the interface and all their bases must be top-level declarations
 //! in files of the merge. An imported name is followed one step, through a
 //! relative import to the one file of the merge it names, when that file
@@ -71,13 +85,16 @@ pub(super) fn run(
     // The merge took one side whole. A single file often equals one side: the
     // interface's file when only the other side touched the class.
     let same = |v: usize| files.iter().all(|f| f.src[v] == f.src[MERGED]);
-    if !any("implements") || !any("interface") || [BASE, OURS, THEIRS].into_iter().any(same) {
+    let ifaces = any("implements") && any("interface");
+    let abstracts =
+        any("abstract") && any("extends") && files.iter().any(|f| adds_abstract(&f.src));
+    if !(ifaces || abstracts) || [BASE, OURS, THEIRS].into_iter().any(same) {
         return;
     }
     let Some(merged) = World::new(&files, MERGED) else {
         return;
     };
-    let mut candidates = candidates(&merged);
+    let mut candidates = candidates(&merged, abstracts);
     candidates.retain(|c| !opaque.iter().any(|text| may_declare(text, c)));
     if candidates.is_empty() {
         return;
@@ -90,19 +107,26 @@ pub(super) fn run(
     let inputs = [base, ours, theirs];
     let gone = inputs.each_ref().map(|v| v.gone_from(&merged));
     let mut found = Vec::new();
+    // The abstract members reported for a class, each at one ancestor only.
+    let mut reported: HashSet<(Id, &str)> = HashSet::new();
     for Candidate {
         class,
         iface,
+        extends,
         lacks,
     } in candidates
     {
         let mut versions = inputs.iter().zip(&gone);
-        if versions.any(|(v, gone)| v.broken_elsewhere(iface, gone)) {
+        if !extends && versions.any(|(v, gone)| v.broken_elsewhere(iface, gone)) {
             continue;
         }
-        let [Some(in_base), Some(in_ours), Some(in_theirs)] =
-            inputs.each_ref().map(|v| v.required(iface))
-        else {
+        let [Some(in_base), Some(in_ours), Some(in_theirs)] = inputs.each_ref().map(|v| {
+            if extends {
+                v.abstracts(iface)
+            } else {
+                v.required(iface)
+            }
+        }) else {
             continue;
         };
         let path = |id: Id| files.get(id.0).and_then(|f| f.path);
@@ -116,10 +140,15 @@ pub(super) fn run(
                 .copied()
                 .filter(|m| requires(added, m) && !requires(other, m) && !requires(&in_base, m))
                 .filter(|m| {
-                    inputs
-                        .iter()
-                        .all(|v| v.lacks(class, iface, m) == Some(false))
+                    inputs.iter().zip(&gone).all(|(v, gone)| {
+                        if extends {
+                            v.leaves_open(class, m) == Some(false) && !v.left_open(gone, m)
+                        } else {
+                            v.lacks(class, iface, m) == Some(false)
+                        }
+                    })
                 })
+                .filter(|m| !extends || reported.insert((class, *m)))
                 .collect();
             if members.is_empty() {
                 continue;
@@ -130,12 +159,43 @@ pub(super) fn run(
                 kind: FindingKind::MissingField,
                 symbol: iface.1.to_string(),
                 side: Some(side),
-                message: message(class.1, iface.1, elsewhere, side, &members),
+                message: message(class.1, iface.1, extends, elsewhere, side, &members),
             };
             found.push((finding, merged.winners(class, iface)));
         }
     }
     out.extend(not_shadowed(all, repo, found));
+}
+
+/// Whether a side has more copies than base of a line that may declare an
+/// abstract member, or an abstract class with a base. Copies count: the same
+/// `abstract run(): void;` may already be in another class.
+fn adds_abstract(src: &[&str; 4]) -> bool {
+    fn relevant(line: &&str) -> bool {
+        let mut after = line.split("abstract").skip(1).peekable();
+        after.peek().is_some()
+            && !line.starts_with("//")
+            && !line.starts_with('*')
+            && (line.contains("extends")
+                || after.any(|rest| !rest.trim_start().starts_with("class")))
+    }
+    let lines = |v: usize| src[v].lines().map(str::trim).filter(relevant);
+    [OURS, THEIRS].into_iter().any(|side| {
+        if src[side] == src[BASE] || !src[side].contains("abstract") {
+            return false;
+        }
+        let mut copies: HashMap<&str, usize> = HashMap::new();
+        for line in lines(BASE) {
+            *copies.entry(line).or_default() += 1;
+        }
+        lines(side).any(|line| match copies.get_mut(line) {
+            Some(left) if *left > 0 => {
+                *left -= 1;
+                false
+            }
+            _ => true,
+        })
+    })
 }
 
 /// Whether `text`, a file that could not be analyzed, may declare (or add to)
@@ -160,10 +220,12 @@ fn requires(of: &BTreeMap<&str, bool>, member: &str) -> bool {
     of.get(member) == Some(&true)
 }
 
-/// `file` is the interface's when it is not the class's own.
+/// `iface` is an abstract class if `extends`, and `file` is its file when that
+/// is not the class's own.
 fn message(
     class: &str,
     iface: &str,
+    extends: bool,
     file: Option<&str>,
     side: MergeSide,
     members: &[&str],
@@ -172,10 +234,15 @@ fn message(
         [_] => ("member", "it"),
         _ => ("members", "them"),
     };
+    let (what, how) = if extends {
+        ("abstract", "extends")
+    } else {
+        ("required", "implements")
+    };
     let names: Vec<String> = members.iter().map(|m| format!("`{m}`")).collect();
     let file = file.map(|f| format!(" ({f})")).unwrap_or_default();
     format!(
-        "{} added required {noun} {} to `{iface}`{file}, but class `{class}`, which implements \
+        "{} added {what} {noun} {} to `{iface}`{file}, but class `{class}`, which {how} \
          it, lacks {it} in the merge",
         side.name(),
         names.join(", ")
@@ -183,15 +250,18 @@ fn message(
 }
 
 /// A class of the merge that lacks required members of an interface it
-/// implements.
+/// implements, or abstract members of a class it extends.
 struct Candidate<'s> {
     class: Id<'s>,
+    /// The interface, or the abstract class if `extends`.
     iface: Id<'s>,
+    extends: bool,
     lacks: Vec<&'s str>,
 }
 
-/// The candidates among the classes of the merge, by file and in source order.
-fn candidates<'s>(merged: &World<'s>) -> Vec<Candidate<'s>> {
+/// The candidates among the classes of the merge, by file and in source order:
+/// those that extend an abstract class only if `abstracts`.
+fn candidates<'s>(merged: &World<'s>, abstracts: bool) -> Vec<Candidate<'s>> {
     let mut out = Vec::new();
     for (file, decls) in merged.files.iter().enumerate() {
         for name in &decls.classes {
@@ -200,6 +270,9 @@ fn candidates<'s>(merged: &World<'s>) -> Vec<Candidate<'s>> {
             let Some(decl) = merged.declaration(class).filter(|d| d.checked) else {
                 continue;
             };
+            if abstracts {
+                merged.open_ancestors(class, &mut out);
+            }
             let mut seen = HashSet::new();
             let ifaces: Vec<Id> = decl
                 .implements
@@ -228,6 +301,7 @@ fn candidates<'s>(merged: &World<'s>) -> Vec<Candidate<'s>> {
                     out.push(Candidate {
                         class,
                         iface,
+                        extends: false,
                         lacks,
                     });
                 }
@@ -295,8 +369,10 @@ fn bind<'s, V: PartialEq>(map: &mut HashMap<&'s str, Option<V>>, key: &'s str, v
 /// An interface or a class, read from its syntax tree.
 struct Decl<'s> {
     interface: bool,
-    /// Its own members, each with whether it is required: of a class the
-    /// instance members and parameter properties. `None`: one is unreadable.
+    is_abstract: bool,
+    /// Its own members: of an interface each with whether it is required, of a
+    /// class the instance members and parameter properties, each with whether
+    /// it is abstract (an optional one is not). `None`: one is unreadable.
     members: Option<Vec<(&'s str, bool)>>,
     /// The local names it extends. `None`: one is unreadable (`mixin(B)`).
     bases: Option<Vec<&'s str>>,
@@ -305,6 +381,17 @@ struct Decl<'s> {
     /// Whether it is a class that must have every member itself (not an
     /// abstract one) and whose type errors are not turned off.
     checked: bool,
+}
+
+impl Decl<'_> {
+    /// Whether it is a class that extends something, perhaps unreadable.
+    fn has_base(&self) -> bool {
+        !self.interface && self.bases.as_ref().map_or(true, |bases| !bases.is_empty())
+    }
+
+    fn has_heritage(&self) -> bool {
+        !self.implements.is_empty() || self.has_base()
+    }
 }
 
 /// A type a class lists after `implements`.
@@ -323,7 +410,7 @@ struct Decls<'s> {
     /// Its interfaces and classes. `None`: declared more than once, or not a
     /// plain top-level declaration.
     by_name: HashMap<&'s str, Option<Decl<'s>>>,
-    /// The classes that list a type after `implements`, in source order.
+    /// The classes with an `implements` or `extends` clause, in source order.
     classes: Vec<&'s str>,
     /// Its type aliases, which may name any interface.
     aliases: HashSet<&'s str>,
@@ -396,7 +483,7 @@ impl<'s> Decls<'s> {
                 return;
             }
             let decl = top.then(|| decls.read(statement, node));
-            if decl.as_ref().is_some_and(|d| !d.implements.is_empty()) {
+            if decl.as_ref().is_some_and(Decl::has_heritage) {
                 decls.classes.push(name);
             }
             decls.by_name.insert(name, decl);
@@ -508,6 +595,7 @@ impl<'s> Decls<'s> {
             let bases = child(node, "extends_type_clause").map_or_else(Vec::new, children);
             return Decl {
                 interface: true,
+                is_abstract: false,
                 members: self.interface_members(node),
                 bases: bases.into_iter().map(|b| self.type_name(b)).collect(),
                 implements: Vec::new(),
@@ -527,6 +615,7 @@ impl<'s> Decls<'s> {
         let listed = clause("implements_clause").map_or_else(Vec::new, children);
         Decl {
             interface: false,
+            is_abstract: node.kind() == "abstract_class_declaration",
             members: self.class_members(node),
             bases,
             implements: listed.into_iter().filter_map(|n| self.listed(n)).collect(),
@@ -575,7 +664,10 @@ impl<'s> Decls<'s> {
                 continue;
             }
             let key = self.key(member)?;
-            out.push((key, true));
+            let open = has_child(member, &["abstract"])
+                && !has_child(member, &["?"])
+                && !key.starts_with('#');
+            out.push((key, open));
             if key == "constructor" {
                 self.parameter_properties(member, &mut out)?;
             }
@@ -600,7 +692,7 @@ impl<'s> Decls<'s> {
                 if pattern.kind() != "identifier" {
                     return None;
                 }
-                out.push((self.text(pattern)?, true));
+                out.push((self.text(pattern)?, false));
             }
         }
         Some(())
@@ -613,6 +705,22 @@ fn type_head(node: Node) -> Option<Node> {
         "generic_type" => node.child_by_field_name("name"),
         _ => Some(node),
     }
+}
+
+/// Each member of the classes of `chain` with the index of the nearest class
+/// that declares it, and whether it is abstract there.
+fn nearest_members<'s>(chain: &[(Id<'s>, &Decl<'s>)]) -> BTreeMap<&'s str, (usize, bool)> {
+    let mut out: BTreeMap<&str, (usize, bool)> = BTreeMap::new();
+    for (at, (_, decl)) in chain.iter().enumerate() {
+        for (member, open) in decl.members.iter().flatten() {
+            let nearest = out.entry(*member).or_insert((at, *open));
+            // One class may declare it twice: a body beats `abstract`.
+            if nearest.0 == at {
+                nearest.1 &= *open;
+            }
+        }
+    }
+    out
 }
 
 /// One version of every TypeScript file of the merge.
@@ -765,14 +873,15 @@ impl<'s> World<'s> {
         Some(out)
     }
 
-    /// The instance members of class `id` and its bases. `None` when any of
-    /// them is unknown.
-    fn members(&self, mut id: Id<'s>) -> Option<HashSet<&'s str>> {
-        let mut out = HashSet::new();
+    /// The class `id` and each of its bases, nearest first. `None` when any of
+    /// them, or a member of one, is unknown.
+    fn chain(&self, mut id: Id<'s>) -> Option<Vec<(Id<'s>, &Decl<'s>)>> {
+        let mut out = Vec::new();
         let mut seen = HashSet::new();
         while seen.insert(id) {
             let decl = self.declaration(id).filter(|d| !d.interface)?;
-            out.extend(decl.members.as_ref()?.iter().map(|(member, _)| *member));
+            decl.members.as_ref()?;
+            out.push((id, decl));
             let Some(base) = decl.bases.as_ref()?.first() else {
                 return Some(out);
             };
@@ -780,6 +889,85 @@ impl<'s> World<'s> {
         }
         // The bases form a cycle.
         None
+    }
+
+    /// The instance members of class `id` and its bases. `None` when any of
+    /// them is unknown.
+    fn members(&self, id: Id<'s>) -> Option<HashSet<&'s str>> {
+        let chain = self.chain(id)?;
+        let members = chain
+            .iter()
+            .flat_map(|(_, decl)| decl.members.iter().flatten());
+        Some(members.map(|(member, _)| *member).collect())
+    }
+
+    /// The instance members of class `id` and its bases, each with whether it
+    /// is still abstract in `id`. `None` when any of them is unknown.
+    fn abstracts(&self, id: Id<'s>) -> Option<BTreeMap<&'s str, bool>> {
+        let nearest = nearest_members(&self.chain(id)?);
+        Some(
+            nearest
+                .into_iter()
+                .map(|(m, (_, open))| (m, open))
+                .collect(),
+        )
+    }
+
+    /// Add a candidate for each abstract class above `class` with the abstract
+    /// members that `class` lacks from there or farther up. The farthest comes
+    /// first, as it is the one that declares them. Classes above a base that is
+    /// not abstract are left to that base, which lacks the member as well.
+    fn open_ancestors(&self, class: Id<'s>, out: &mut Vec<Candidate<'s>>) {
+        // Most classes have no base: skip them cheaply.
+        if !self.declaration(class).is_some_and(Decl::has_base) {
+            return;
+        }
+        let Some(chain) = self.chain(class) else {
+            return;
+        };
+        let part = chain
+            .iter()
+            .skip(1)
+            .take_while(|(_, d)| d.is_abstract)
+            .count();
+        let open: Vec<(&str, usize)> = nearest_members(&chain)
+            .into_iter()
+            .filter(|(m, (at, open))| *open && *at <= part && !OBJECT_MEMBERS.contains(m))
+            .map(|(m, (at, _))| (m, at))
+            .collect();
+        for (at, (iface, _)) in chain.iter().enumerate().take(part + 1).skip(1).rev() {
+            let from_here = open.iter().filter(|(_, declared)| *declared >= at);
+            let lacks: Vec<&str> = from_here.map(|(m, _)| *m).collect();
+            if !lacks.is_empty() {
+                out.push(Candidate {
+                    class,
+                    iface: *iface,
+                    extends: true,
+                    lacks,
+                });
+            }
+        }
+    }
+
+    /// Whether `class` is here, not abstract, and lacks `member`, which is
+    /// abstract in one of its bases. `None` when that is unknown.
+    fn leaves_open(&self, class: Id<'s>, member: &str) -> Option<bool> {
+        if !self.files.get(class.0)?.by_name.contains_key(class.1) {
+            return Some(false);
+        }
+        if self.declaration(class)?.is_abstract {
+            return Some(false);
+        }
+        Some(requires(&self.abstracts(class)?, member))
+    }
+
+    /// Whether one of the `gone` classes extends something here and lacks the
+    /// abstract `member` or is unknown (see [`World::broken_elsewhere`]).
+    fn left_open(&self, gone: &[Id<'s>], member: &str) -> bool {
+        gone.iter().any(|&class| {
+            self.declaration(class).map_or(true, Decl::has_base)
+                && self.leaves_open(class, member) != Some(false)
+        })
     }
 
     /// Whether `class` implements `iface` here but lacks its required
@@ -795,7 +983,7 @@ impl<'s> World<'s> {
         Some(required && !self.members(class)?.contains(member))
     }
 
-    /// The classes here that implement something and whose name is gone from
+    /// The classes here that implement or extend something and whose name is gone from
     /// their file in `merged`.
     fn gone_from(&self, merged: &World) -> Vec<Id<'s>> {
         let files = self.files.iter().zip(&merged.files).enumerate();
@@ -830,5 +1018,75 @@ impl<'s> World<'s> {
                 .iter()
                 .any(|(m, required)| *required && !members.contains(m))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{analyze_file, FileVersions};
+    use super::run;
+
+    /// The findings of a merge in which theirs edits `a.ts` from `base` to
+    /// `theirs` and ours adds a subclass of `K`, and how many parses they took.
+    fn check(base: &str, theirs: &str) -> (usize, usize) {
+        let user = "import { K } from \"./a\";\n\nexport class S extends K {}\n";
+        let versions = [
+            FileVersions {
+                path: "a.ts",
+                base,
+                ours: base,
+                theirs,
+                merged: theirs,
+            },
+            FileVersions {
+                path: "b.ts",
+                base: "",
+                ours: user,
+                theirs: "",
+                merged: user,
+            },
+        ];
+        // Without kept trees, every tree the check asks for is a parse.
+        let files: Vec<_> = versions
+            .iter()
+            .map(|f| analyze_file(f, false).expect("parses"))
+            .collect();
+        let parses = || crate::parse::CACHED_PARSES.with(|n| n.get());
+        let before = parses();
+        let mut out = Vec::new();
+        run(&files, &[], None, &mut out);
+        (out.len(), parses() - before)
+    }
+
+    #[test]
+    fn it_parses_nothing_unless_an_abstract_member_was_added() {
+        let base = "export abstract class K {\n  a() {\n    return 1;\n  }\n}\n";
+        let member = "  abstract run(): void;\n";
+        let added = base.replace("  a()", &format!("{member}  a()"));
+        for (name, base, theirs) in [
+            ("a method body", base, base.replace('1', "2")),
+            ("abstract before", &added, added.replace('1', "2")),
+            ("one removed", &added, base.to_string()),
+            (
+                "a comment",
+                base,
+                base.replace("return", "// abstract\n    return"),
+            ),
+            (
+                "a doc comment",
+                base,
+                base.replace("  a()", "  /**\n   * abstract\n   */\n  a()"),
+            ),
+            (
+                "another abstract class",
+                base,
+                format!("{base}\nabstract class L {{}}\n"),
+            ),
+        ] {
+            assert_eq!(check(base, &theirs), (0, 0), "{name}");
+        }
+        let (found, parses) = check(base, &added);
+        assert_eq!(found, 1);
+        assert!(parses > 0, "the count above would miss a parse");
     }
 }
