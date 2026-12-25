@@ -1,0 +1,203 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "grafana/grafana",
+ "yonk": "c76e7e264e2fafde7a7ff71ef38db51110efe8dc",
+ "real": [
+  {
+   "start": "90bc574599113bf541a9a745eadb255ef832fa8e",
+   "heads": [
+    "53f2c48909730e42ce1b652a984e245bd6fab22f",
+    "6c330bbcb2d75b99787a282ba032c7899f0507cd"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "cdb8ddb7e042ab94bff472a3a4d58811a2d3a590"
+     },
+     "output": [
+      "landed #1 as 77fd6e6a06",
+      "ejected #2: yonk check: 1 finding(s), first: ours made `Store` an interface, but theirs added the method `(*Store).GetFolders`; Go allows no methods on an interface type (clashes with PR #1)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "77fd6e6a06d807dce4b756c497773814095249e0",
+       "base": "90bc574599113bf541a9a745eadb255ef832fa8e"
+      },
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "yonk check: 1 finding(s), first: ours made `Store` an interface, but theirs added the method `(*Store).GetFolders`; Go allows no methods on an interface type (clashes with PR #1)"
+      }
+     ],
+     "left": [],
+     "final": "77fd6e6a06d807dce4b756c497773814095249e0",
+     "final_tree": "db20d76e3a2c0f2f753a2c5875289e82eca1bbb9",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "77fd6e6a06d807dce4b756c497773814095249e0",
+        "status": "ok",
+        "exit": 2,
+        "files": 350,
+        "findings": [
+         {
+          "path": "pkg/services/authz/rbac/service.go",
+          "kind": "both-edited",
+          "symbol": "Service.checkPermission",
+          "side": null,
+          "message": "both sides edited `Service.checkPermission`; the combined change was never seen by either side, review it",
+          "line": 87
+         },
+         {
+          "path": "pkg/services/authz/rbac/store/store.go",
+          "kind": "missing-field",
+          "symbol": "Store.GetFolders",
+          "side": "ours",
+          "message": "ours made `Store` an interface, but theirs added the method `(*Store).GetFolders`; Go allows no methods on an interface type",
+          "line": 134
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "90bc574599113bf541a9a745eadb255ef832fa8e",
+        "status": "ok",
+        "exit": 0,
+        "files": 348,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 30
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "cdb8ddb7e042ab94bff472a3a4d58811a2d3a590"
+     },
+     "output": [
+      "landed #2 as 97425722ea",
+      "ejected #1: yonk check: 1 finding(s), first: theirs made `Store` an interface, but ours added the method `(*Store).GetFolders`; Go allows no methods on an interface type (clashes with PR #2)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "97425722ea12678c7f1a552f1629e529f7ceb630",
+       "base": "90bc574599113bf541a9a745eadb255ef832fa8e"
+      },
+      {
+       "event": "ejected",
+       "pr": 1,
+       "reason": "yonk check: 1 finding(s), first: theirs made `Store` an interface, but ours added the method `(*Store).GetFolders`; Go allows no methods on an interface type (clashes with PR #2)"
+      }
+     ],
+     "left": [],
+     "final": "97425722ea12678c7f1a552f1629e529f7ceb630",
+     "final_tree": "1b062ddee3dcad6ca6929e1201b4434d0aa93239",
+     "checks": [
+      {
+       "pr": 1,
+       "then": {
+        "base": "97425722ea12678c7f1a552f1629e529f7ceb630",
+        "status": "ok",
+        "exit": 2,
+        "files": 13,
+        "findings": [
+         {
+          "path": "pkg/services/authz/rbac/service.go",
+          "kind": "both-edited",
+          "symbol": "Service.checkPermission",
+          "side": null,
+          "message": "both sides edited `Service.checkPermission`; the combined change was never seen by either side, review it",
+          "line": 87
+         },
+         {
+          "path": "pkg/services/authz/rbac/store/store.go",
+          "kind": "missing-field",
+          "symbol": "Store.GetFolders",
+          "side": "theirs",
+          "message": "theirs made `Store` an interface, but ours added the method `(*Store).GetFolders`; Go allows no methods on an interface type",
+          "line": 134
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "90bc574599113bf541a9a745eadb255ef832fa8e",
+        "status": "ok",
+        "exit": 0,
+        "files": 5,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 6
+    }
+   ],
+   "check_now": {
+    "base": "a7273725730b2b3e8db14b4a54e11210118103e0",
+    "status": "ok",
+    "exit": 2,
+    "files": 353,
+    "findings": [
+     {
+      "path": "pkg/services/authz/rbac/service.go",
+      "kind": "both-edited",
+      "symbol": "Service.checkPermission",
+      "side": null,
+      "message": "both sides edited `Service.checkPermission`; the combined change was never seen by either side, review it",
+      "line": 87
+     },
+     {
+      "path": "pkg/services/authz/rbac/store/store.go",
+      "kind": "missing-field",
+      "symbol": "Store.GetFolders",
+      "side": "ours",
+      "message": "ours made `Store` an interface, but theirs added the method `(*Store).GetFolders`; Go allows no methods on an interface type",
+      "line": 134
+     }
+    ],
+    "conflicts": []
+   },
+   "id": "30321a59a99887b4d2a6cbf1abad58d238982d5f"
+  }
+ ],
+ "ordinary": []
+}
