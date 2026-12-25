@@ -35,7 +35,9 @@
 //! - a variant without its enum when anything else in the file may bind its name
 //!   (a parameter, a constant, a type, a macro), when a second import at the
 //!   same level may, when its `use` has an attribute like `#[cfg]`, or when it
-//!   is a plain `A` in an expression that only a module's glob import binds;
+//!   is a plain `A` in an expression that only a module's glob import binds. A
+//!   macro called as a statement (`konst!(A);`, but also `assert_eq!(e, A);`)
+//!   may bind the names in its arguments, in the block it stands in;
 //! - every `matches!` when a file in the merge defines or imports its own. One
 //!   from a file outside the merge can't be seen.
 //!
@@ -972,6 +974,9 @@ struct Bare<'a> {
     /// The wanted names that something other than an import may bind, wherever
     /// it is in the file.
     shadowed: BTreeSet<&'a str>,
+    /// The same for a macro called as a statement, with the bytes of its block:
+    /// an item it makes is seen in all of that block, and only there.
+    shadowed_in: Vec<(&'a str, Range<usize>)>,
     uses: Vec<BareUse<'a>>,
 }
 
@@ -1036,16 +1041,21 @@ impl<'a> Bare<'a> {
                 let name = name(node, "name", src).filter(|n| wanted.contains(n));
                 self.shadowed.extend(name);
             }
-            "macro_definition" => self.add_macro(node, src, wanted),
+            "macro_definition" => self.shadowed.extend(words(node, src, wanted)),
             "macro_invocation" => {
-                // In a function it can't bind a name for code outside it.
                 let item = node
                     .parent()
                     .filter(|p| p.kind() == "expression_statement")
                     .unwrap_or(node);
-                if !matches!(scope(item, src), Some((_, true))) {
-                    self.add_macro(node, src, wanted);
+                if let Some(block) = item.parent().filter(|p| p.kind() == "block") {
+                    let names = words(node, src, wanted);
+                    self.shadowed_in
+                        .extend(names.map(|n| (n, block.byte_range())));
+                } else if !matches!(scope(item, src), Some((_, true))) {
+                    self.shadowed.extend(words(node, src, wanted));
                 }
+                // Anywhere else in a function it makes no item that other code
+                // sees: it is part of an expression, a pattern or an `impl`.
             }
             "identifier" | "type_identifier" => {
                 let name = text(node, src).map(|t| t.strip_prefix("r#").unwrap_or(t));
@@ -1070,16 +1080,6 @@ impl<'a> Bare<'a> {
             }
             _ => {}
         }
-    }
-
-    /// A macro may define any name in its text.
-    fn add_macro(&mut self, node: Node, src: &'a str, wanted: &BTreeSet<&str>) {
-        let src = text(node, src).unwrap_or_default();
-        self.shadowed
-            .extend((Tokens { src, at: 0 }).filter_map(|t| match t {
-                Token::Word(word) if wanted.contains(word) => Some(word),
-                _ => None,
-            }));
     }
 
     /// Read a `use_declaration`; `None` for one that no path leads to.
@@ -1137,7 +1137,9 @@ impl<'a> Bare<'a> {
 
     /// The import that surely binds the name of `u`, and its path to the enum.
     fn binding(&self, u: &BareUse) -> Option<(&[&'a str], &Import<'a>)> {
-        if self.shadowed.contains(u.variant) {
+        let by_macro =
+            |(name, block): &(&str, Range<usize>)| *name == u.variant && block.contains(&u.at);
+        if self.shadowed.contains(u.variant) || self.shadowed_in.iter().any(by_macro) {
             return None;
         }
         let visible = || self.imports.iter().filter(|i| i.reaches(u));
@@ -1164,6 +1166,20 @@ impl<'a> Bare<'a> {
         };
         import.clear.then_some((path, import))
     }
+}
+
+/// The wanted names in the text of a macro or of a call of one: it may define
+/// any of them.
+fn words<'a, 'w>(
+    node: Node,
+    src: &'a str,
+    wanted: &'w BTreeSet<&str>,
+) -> impl Iterator<Item = &'a str> + use<'a, 'w> {
+    let src = text(node, src).unwrap_or_default();
+    (Tokens { src, at: 0 }).filter_map(|t| match t {
+        Token::Word(word) if wanted.contains(word) => Some(word),
+        _ => None,
+    })
 }
 
 /// Whether the name `node` is a new binding, or would be one if no import had

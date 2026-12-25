@@ -254,6 +254,43 @@ fn a_name_something_else_may_bind_is_left_alone() {
 }
 
 #[test]
+fn a_name_a_macro_in_the_same_block_may_bind_is_left_alone() {
+    for body in [
+        "use E::*; consts!(A); match 1 { A => {} _ => {} }",
+        "use E::*; consts! { A } match 1 { A => {} _ => {} }",
+        "use E::*; consts![r#A]; match 1 { A => {} _ => {} }",
+        "use E::*; m::consts!(u32, A = 1); match 1 { A => {} _ => {} }",
+        "use E::*; #[allow(dead_code)] consts!(A); match 1 { A => {} _ => {} }",
+        "use E::*; consts!(A); let x = A;",
+        "use E::*; consts! { A } let x = A;",
+        "use E::A; consts!(A); let x = A;",
+        // An item is seen before it, and in the blocks and functions inside.
+        "use E::*; let x = A; consts!(A);",
+        "use E::*; match 1 { A => {} _ => {} } consts! { A }",
+        "use E::*; consts!(A); if y { let x = A; }",
+        "use E::*; consts!(A); fn g() { let x = A; }",
+        "use E::*; unsafe { consts!(A); let x = A; }",
+    ] {
+        assert_left_alone(&user(body));
+        assert_left_alone(&format!("use crate::a::E::*;\n{}", user(body)));
+    }
+    // With the glob import only at module level.
+    let b = user("consts!(A); match 1 { A => {} _ => {} }");
+    assert_left_alone(&format!("use crate::a::E::*;\n{b}"));
+    // What the macro makes is not seen outside its block, and one inside an
+    // expression makes nothing that is seen beside it.
+    for body in [
+        "use E::*; { consts!(A); } match e { A => {} _ => {} }",
+        "use E::*; let y = value!(A); match e { A => {} _ => {} }",
+        "use E::*; consts!(B); match e { A => {} _ => {} }",
+    ] {
+        assert_holds(&user(body));
+    }
+    let other = "fn c() {\n    consts!(A);\n}\n";
+    assert_holds(&beside(other));
+}
+
+#[test]
 fn two_globs_that_offer_the_name_are_left_alone() {
     let b = "use crate::a::E;\nuse crate::c::F;\n\npub fn b(e: E) {\n    use E::*;\n    use F::*;\n    match e { A => {} _ => {} }\n}\n";
     let [e, u] = enum_and_use(UNIT, TUPLE, b);
