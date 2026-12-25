@@ -205,10 +205,91 @@ fn python_calls_that_must_stay_a_conflict() {
 
 #[test]
 fn a_function_that_may_leave_stays_a_conflict() {
-    for name in ["panicIf", "mustExit", "failWith", "logFatal"] {
+    for name in [
+        "panicIf", "failWith", "logFatal", "raise", "throw", "must", "bail", "crash", "assert",
+        "throwIf", "Must", "assertUnset",
+    ] {
         let all = [with(GO, ""), with(GO, GO_X), with(GO, GO_Y)]
             .map(|s| s.replace("removed(", &format!("{name}(")));
         stays_files(name, "a.go", all.each_ref().map(String::as_str));
+    }
+    for name in ["raise_for", "throw", "must_set", "bail", "crash", "assert_set"] {
+        let all = [with(PY, ""), with(PY, PY_X), with(PY, PY_Y)]
+            .map(|s| s.replace("register", name));
+        stays_files(name, "a.py", all.each_ref().map(String::as_str));
+    }
+}
+
+#[test]
+fn a_go_key_that_names_what_the_other_reads_stays_a_conflict() {
+    let set = |condition: &str, args: &str| go_if(condition, &format!("removed({args})"));
+    let verbose = set("options.Verbose", "\"trace\", \"1\"");
+    // The same pair without the shared name is clean.
+    let quiet = set("options.Debug", "\"quiet\", \"1\"");
+    keeps("no shared name", "a.go", GO, &quiet, &verbose);
+    // The last one passes the other side's key.
+    for args in [
+        "\"verbose\", \"1\"",
+        "\"VERBOSE\", \"1\"",
+        "\"options.verbose\", \"1\"",
+        "\"verbose.level\", \"1\"",
+        "\"level\", \"verbose\"",
+        "\"level\", `verbose`",
+        "\"level\", \"verb\\x6fse\"",
+        "\"trace.level\", \"trace\"",
+    ] {
+        let x = set("options.Debug", args);
+        stays(args, "a.go", GO, &x, &verbose);
+    }
+    for (condition, args) in [
+        ("options.IsVerbose()", "\"verbose\", \"1\""),
+        ("options.DailyLimit", "\"alerts.daily-limit\", \"1\""),
+        ("options.DailyLimit", "\"daily_limit\", \"1\""),
+        ("mode == \"verbose\"", "\"verbose\", \"1\""),
+    ] {
+        let [x, y] = [set("options.Debug", args), set(condition, "\"trace\", \"1\"")];
+        stays(condition, "a.go", GO, &x, &y);
+    }
+}
+
+#[test]
+fn a_python_key_that_names_what_the_other_reads_stays_a_conflict() {
+    let timeout = "\nregister(\"timeout\", default=5)\n";
+    keeps("no shared name", "a.py", PY, timeout, "\nregister(\"retry\", default=cfg.tries)\n");
+    for value in [
+        "cfg.timeout",
+        "timeout",
+        "TIMEOUT",
+        "FLAG_LIVE | cfg.Timeout",
+        "cfg.timeout.seconds",
+        "\"timeout\"",
+        "[\"timeout\"]",
+        "\"time\\x6fut\"",
+    ] {
+        let y = format!("\nregister(\"retry\", default={value})\n");
+        stays(value, "a.py", PY, timeout, &y);
+    }
+    let dotted = "\nregister(\"mail.timeout\", default=5)\n";
+    stays("dotted", "a.py", PY, dotted, "\nregister(\"retry\", default=cfg.timeout)\n");
+    let long = "\nregister(\"mail.daily-limit\", default=5)\n";
+    stays("dashed", "a.py", PY, long, "\nregister(\"retry\", default=DAILY_LIMIT)\n");
+}
+
+#[test]
+fn the_same_go_key_in_another_spelling_stays_a_conflict() {
+    for (x, y) in [
+        ("\"legacy\"", "`legacy`"),
+        ("\"legacy\"", "\"leg\\x61cy\""),
+        ("\"legacy\"", "\"LEGACY\""),
+        ("\"max-size\"", "\"max_size\""),
+        ("1", "0x1"),
+        ("1", "2"),
+        ("'a'", "'\\x61'"),
+        ("nil", "\"nil\""),
+    ] {
+        let [a, b] = [("options.Target", x), ("options.Base", y)]
+            .map(|(condition, key)| go_if(condition, &format!("removed({key}, \"\")")));
+        stays(&format!("{x} and {y}"), "a.go", GO, &a, &b);
     }
 }
 

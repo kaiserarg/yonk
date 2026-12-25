@@ -12,22 +12,29 @@
 //! ```
 //!
 //! Both are kept, ours first. In general the order of two new statements is a
-//! guess, so everything here is an allowlist, and what is not known to be safe
-//! stays a conflict:
+//! guess, so only these stay side by side, and the rest stays a conflict:
 //!
 //! - **Shape.** In Go an `if` without initializer or `else` around one call of
 //!   a plain function with literal arguments, whose condition only reads. In
-//!   Python a module-level `name("key", option=value)`. Neither can bind a
-//!   name or leave the function.
+//!   Python a module-level `name("key", option=value)`. The statement itself
+//!   binds no name and has no `return` or the like. This is an allowlist.
+//! - **The function called.** What it does is not looked up. One whose name
+//!   has a part in [`LEAVES`] (`must`, `throw`) is refused, as it may not
+//!   return. That is a list of what is forbidden: a function that leaves
+//!   under another name is not noticed.
 //! - **A run.** The statement just before the place, unchanged on both sides,
 //!   has the same shape and calls the same function: the code itself shows
 //!   that such statements stand side by side.
-//! - **Independent.** Other keys (Python), or other first arguments and
-//!   conditions that read nothing in common (Go).
+//! - **Independent.** Other keys (the first argument, a plain string), Go
+//!   conditions that read nothing in common, and no string passed by one that
+//!   names something the other uses: `set("verbose", "1")` may well write the
+//!   `cfg.Verbose` that the other reads.
 //! - **New.** Neither is anywhere else in the three versions, so it was not
 //!   moved.
-//! - **Other edits.** No line a side changed elsewhere binds, or may change, a
-//!   name the other side's statement uses, the function it calls included.
+//! - **Other edits.** No line a side changed elsewhere binds, assigns, takes
+//!   the address of or calls a method on a name the other side's statement
+//!   uses, the function it calls included. A new `load(options)` is not
+//!   noticed, though it may write through a pointer.
 //!
 //! Comments directly above a statement move with it.
 
@@ -47,7 +54,38 @@ const MARKER: usize = 32;
 /// Parts of names of functions that may end the program, leave the function,
 /// run other code or write output whose order shows.
 const LEAVES: &[&str] = &[
-    "panic", "exit", "abort", "fatal", "fail", "die", "eval", "exec", "quit", "print",
+    "abort",
+    "assert",
+    "bail",
+    "break",
+    "cancel",
+    "check",
+    "crash",
+    "die",
+    "ensure",
+    "error",
+    "eval",
+    "exec",
+    "exit",
+    "expect",
+    "fail",
+    "fatal",
+    "halt",
+    "interrupt",
+    "kill",
+    "leave",
+    "must",
+    "panic",
+    "print",
+    "quit",
+    "raise",
+    "reject",
+    "require",
+    "return",
+    "skip",
+    "stop",
+    "terminate",
+    "throw",
 ];
 
 /// Merge `texts` (base, ours, theirs), whole files with the trees `parses`,
@@ -187,7 +225,10 @@ impl Block {
         }
 
         let (a, b) = (&x.statement, &y.statement);
-        if a.callee != b.callee || a.callee != run.callee || a.key.eq_ignore_ascii_case(b.key) {
+        if a.callee != b.callee || a.callee != run.callee || squash(a.key) == squash(b.key) {
+            return None;
+        }
+        if a.names_part_of(b) || b.names_part_of(a) {
             return None;
         }
         // Neither reads what the other does, or a part of it.
@@ -445,8 +486,10 @@ fn items(block: Node) -> Vec<Node> {
 /// A statement of the one shape its language allows.
 struct Statement<'a> {
     callee: &'a str,
-    /// The first argument, without its quotes in Python.
+    /// The first argument, without its quotes.
     key: &'a str,
+    /// The other strings it passes, as written.
+    strings: Vec<&'a str>,
     /// The paths (`a.b.c`) that a Go condition reads.
     reads: Vec<Vec<&'a str>>,
     /// Every name and property it uses.
@@ -456,6 +499,25 @@ struct Statement<'a> {
 }
 
 impl<'a> Statement<'a> {
+    /// Whether a string that `self` passes, or a part of it, is a name that
+    /// `other` uses, or the key of `self` is in another string of `other`.
+    fn names_part_of(&self, other: &Self) -> bool {
+        let used: HashSet<String> = other
+            .words
+            .iter()
+            .flat_map(|w| [Some(*w), question(w)])
+            .flatten()
+            .map(squash)
+            .collect();
+        let passed: HashSet<String> = other.strings.iter().flat_map(|s| spellings(s)).collect();
+        let key = spellings(self.key);
+        key.iter().any(|k| used.contains(k) || passed.contains(k))
+            || self
+                .strings
+                .iter()
+                .any(|s| spellings(s).iter().any(|k| used.contains(k)))
+    }
+
     fn read(version: &Version<'a>, node: Node<'a>) -> Option<Self> {
         let found = match version.lang {
             Language::Go => Self::go(version, node),
@@ -501,10 +563,18 @@ impl<'a> Statement<'a> {
         if !arguments.iter().all(literal) || reads.is_empty() {
             return None;
         }
+        let (first, others) = arguments.split_first()?;
+        let mut strings = Vec::new();
+        for other in others {
+            if other.kind().ends_with("string_literal") {
+                strings.push(plain_string(version.src(*other)?)?);
+            }
+        }
         let used = words(version.src(condition)?).chain([callee]).collect();
         Some(Self {
             callee,
-            key: version.src(*arguments.first()?)?,
+            key: plain_key(version.src(*first)?)?,
+            strings,
             reads,
             words: used,
             marks: [condition, call]
@@ -524,15 +594,8 @@ impl<'a> Statement<'a> {
         }
         let (callee, arguments) = call_parts(version, call)?;
         let (first, options) = arguments.split_first()?;
-        let text = version.src(*first)?;
-        let key = ['"', '\'']
-            .iter()
-            .find_map(|q| text.strip_prefix(*q)?.strip_suffix(*q))?;
-        // Not a route or another pattern, which could match the other's key.
-        let plain = |c: char| c.is_ascii_alphanumeric() || "_.-".contains(c);
-        if first.kind() != "string" || key.is_empty() || !key.chars().all(plain) {
-            return None;
-        }
+        let key = plain_key(version.src(*first)?)?;
+        let mut strings = Vec::new();
         let mut used = HashSet::from([callee]);
         for option in options {
             let [_, value] = named_children(*option)[..] else {
@@ -541,11 +604,12 @@ impl<'a> Statement<'a> {
             if option.kind() != "keyword_argument" {
                 return None;
             }
-            python_value(version, value, &mut used)?;
+            python_value(version, value, &mut used, &mut strings)?;
         }
         (!options.is_empty()).then(|| Self {
             callee,
             key,
+            strings,
             reads: Vec::new(),
             words: used,
             marks: vec![vec![format!("\"{key}\""), format!("'{key}'")]],
@@ -567,12 +631,62 @@ fn call_parts<'a>(version: &Version<'a>, call: Node<'a>) -> Option<(&'a str, Vec
     Some((version.src(callee)?, named_children(arguments)))
 }
 
-/// Whether a method only asks something, by its name (`IsUnknown`).
-fn asks(method: &str) -> bool {
-    ["Is", "Has"].iter().any(|p| {
-        let rest = method.strip_prefix(p);
-        rest.is_some_and(|r| r.starts_with(|c: char| c.is_ascii_uppercase()))
+/// The value of a key that has one spelling only besides its quotes. Not a
+/// number (`1` is `0x1`), an escape, a route or another pattern, which could
+/// be or match the other's key.
+fn plain_key(literal: &str) -> Option<&str> {
+    let key = ['"', '\'', '`']
+        .iter()
+        .find_map(|q| literal.strip_prefix(*q)?.strip_suffix(*q))?;
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_.-".contains(c);
+    (key.chars().all(plain) && !squash(key).is_empty()).then_some(key)
+}
+
+/// A string literal without escapes, which could hide a name.
+fn plain_string(literal: &str) -> Option<&str> {
+    (!literal.contains('\\')).then_some(literal)
+}
+
+/// `text` as it is compared with other names: `daily-limit`, `DAILY_LIMIT`
+/// and `DailyLimit` are one.
+fn squash(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Every name that a string can stand for: each run of its parts, squashed
+/// (`log.max-size`: `log`, `logmax`, `logmaxsize`, `max`, …).
+fn spellings(text: &str) -> HashSet<String> {
+    let parts: Vec<String> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|p| !p.is_empty())
+        .map(squash)
+        .collect();
+    let mut out = HashSet::new();
+    for from in 0..parts.len() {
+        let mut name = String::new();
+        for part in parts.iter().skip(from) {
+            name.push_str(part);
+            out.insert(name.clone());
+        }
+    }
+    out
+}
+
+/// What a method that only asks something asks, by its name (`IsUnknown`).
+fn question(method: &str) -> Option<&str> {
+    ["Is", "Has"].iter().find_map(|p| {
+        let rest = method.strip_prefix(p)?;
+        rest.starts_with(|c: char| c.is_ascii_uppercase())
+            .then_some(rest)
     })
+}
+
+/// Whether a method only asks something.
+fn asks(method: &str) -> bool {
+    question(method).is_some()
 }
 
 /// Collect the paths a Go condition reads; `None` when it may do more.
@@ -625,41 +739,55 @@ fn path<'a>(version: &Version<'a>, mut node: Node<'a>) -> Option<Vec<&'a str>> {
     Some(out)
 }
 
-/// Collect the names a Python value uses; `None` unless it is a literal, a
+/// Collect the names and strings a Python value uses; `None` unless it is a literal, a
 /// path of names, some of these joined with `|`, or a list of literals.
 fn python_value<'a>(
     version: &Version<'a>,
     node: Node<'a>,
-    out: &mut HashSet<&'a str>,
+    names: &mut HashSet<&'a str>,
+    strings: &mut Vec<&'a str>,
 ) -> Option<()> {
-    let literal = |n: Node| match n.kind() {
-        "integer" | "float" | "true" | "false" | "none" => true,
-        // Without a prefix: an f-string runs code.
-        "string" => version.src(n).is_some_and(|s| s.starts_with(['"', '\''])),
-        _ => false,
-    };
     match node.kind() {
+        "integer" | "float" | "true" | "false" | "none" => {}
+        // Without a prefix: an f-string runs code.
+        "string" => {
+            let text = version.src(node)?;
+            if !text.starts_with(['"', '\'']) {
+                return None;
+            }
+            strings.push(plain_string(text)?);
+        }
         "identifier" => {
-            out.insert(version.src(node)?);
+            names.insert(version.src(node)?);
         }
         "attribute" => {
-            out.insert(version.src(node.child_by_field_name("attribute")?)?);
+            names.insert(version.src(node.child_by_field_name("attribute")?)?);
             let object = node.child_by_field_name("object")?;
             if !matches!(object.kind(), "identifier" | "attribute") {
                 return None;
             }
-            python_value(version, object, out)?;
+            python_value(version, object, names, strings)?;
         }
         "binary_operator" => {
             if node.child_by_field_name("operator")?.kind() != "|" {
                 return None;
             }
             for child in named_children(node) {
-                python_value(version, child, out)?;
+                python_value(version, child, names, strings)?;
             }
         }
-        "list" => return named_children(node).into_iter().all(literal).then_some(()),
-        _ => return literal(node).then_some(()),
+        "list" => {
+            for item in named_children(node) {
+                if matches!(
+                    item.kind(),
+                    "identifier" | "attribute" | "binary_operator" | "list"
+                ) {
+                    return None;
+                }
+                python_value(version, item, names, strings)?;
+            }
+        }
+        _ => return None,
     }
     Some(())
 }
