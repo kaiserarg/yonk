@@ -15,21 +15,27 @@
 //! otherwise it was broken before the merge, or misread here.
 //!
 //! Modules are placed by their files' paths, so the merge need not contain the
-//! `mod` items that lead to them.
+//! `mod` items that lead to them. A path that starts with an imported name
+//! (`use crate::a; a::convert::f()`) is followed through that one import.
 //!
 //! # What is left out
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out: a `mod` under `#[cfg]` or declared twice, `pub(in ..)`, any `#[path]`
-//! in the merge, a parent module that two files or an import may hold, and an
-//! import that may be of a function with the module's name. `crate::` leads
+//! in the merge, a parent module that two files or an import may hold, an
+//! import that may be of a function with the module's name, and an imported
+//! name that the file binds more than once, in any module. `crate::` leads
 //! nowhere in a file without a path or outside `src` (or under `src/bin`): the
 //! file may be any module of its crate. A path into `lib.rs` or `main.rs`,
 //! which are roots of two crates, only counts in that file itself.
 //!
-//! Known misses: a path in a macro's arguments or in `#[derive(..)]`, one that
-//! starts with an imported name (`use crate::a; a::convert::f()`), and one from
-//! another crate, such as a file in `tests/`.
+//! Known misses:
+//!
+//! - a path in a macro's arguments or in `#[derive(..)]`;
+//! - one from another crate, such as a file in `tests/`;
+//! - one that starts with a name imported inside a function or by a glob, or
+//!   whose import itself starts with an imported name;
+//! - one that reaches an imported name through `self::` or `super::`.
 //!
 //! # Cost
 //!
@@ -91,11 +97,17 @@ fn findings(files: &[RustFile], opaque: &[&str]) -> Option<Vec<Finding>> {
             .iter()
             .all(|v| v.only_a_module(t));
         let count = |v: &Version, file| v.out_of_reach(t, file, only_mod);
+        // With the paths that may have been such uses all along: moving an
+        // import can make one clear.
+        let possible = |v: &Version, file| count(v, file) + v.unsure(t, file, only_mod);
         if (0..files.len()).any(|file| count(side, file) > 0) {
             continue; // Broken before the merge.
         }
         for (file, f) in files.iter().enumerate() {
-            if count(&merged, file) > 0 && count(other, file) > count(&base, file) {
+            if count(&merged, file) > 0
+                && count(other, file) > count(&base, file)
+                && possible(other, file) > possible(&base, file)
+            {
                 out.push(Finding {
                     path: f.path.map(str::to_string),
                     kind: FindingKind::BrokenReference,
@@ -341,6 +353,15 @@ struct Written<'a> {
     nested: bool,
 }
 
+/// A name that an import outside of functions binds.
+struct Alias<'a> {
+    /// The inline modules around the import.
+    scope: Vec<&'a str>,
+    name: &'a str,
+    /// Where it leads, as written; `[""]` for another crate.
+    path: Vec<&'a str>,
+}
+
 /// What one version of a file declares, and its paths with a target's name.
 #[derive(Default)]
 struct Facts<'a> {
@@ -348,8 +369,7 @@ struct Facts<'a> {
     /// Each `mod`: the inline modules around it, its name, and whether it has
     /// a body.
     mods: Vec<(Vec<&'a str>, &'a str, bool)>,
-    /// Each name an import binds, and the inline modules around it.
-    aliases: Vec<(Vec<&'a str>, &'a str)>,
+    aliases: Vec<Alias<'a>>,
     /// The inline modules with a glob import or a macro call among their
     /// items: they may hold any name.
     open: Vec<Vec<&'a str>>,
@@ -424,7 +444,7 @@ impl<'a> Facts<'a> {
             | "type_parameter" => self.locals.extend(name(node, "name", src)),
             "extern_crate_declaration" => {
                 let bound = name(node, "alias", src).or_else(|| name(node, "name", src));
-                self.bind(bound, scope(node, src));
+                self.bind(bound, vec![""], scope(node, src));
             }
             "function_item"
             | "function_signature_item"
@@ -445,11 +465,16 @@ impl<'a> Facts<'a> {
         }
     }
 
-    /// An import binds `name` in `scope`, as [`scope`] gives it.
-    fn bind(&mut self, name: Option<&'a str>, scope: Option<(Vec<&'a str>, bool)>) {
+    /// An import of `path` binds `name` in `scope`, as [`scope`] gives it.
+    fn bind(
+        &mut self,
+        name: Option<&'a str>,
+        path: Vec<&'a str>,
+        scope: Option<(Vec<&'a str>, bool)>,
+    ) {
         let Some(name) = name else { return };
         match scope {
-            Some((scope, false)) => self.aliases.push((scope, name)),
+            Some((scope, false)) => self.aliases.push(Alias { scope, name, path }),
             _ => {
                 self.locals.insert(name);
             }
@@ -498,7 +523,7 @@ impl<'a> Facts<'a> {
                         end = End::Module;
                     }
                     let bound = name(node, "alias", src).or(path.last().copied());
-                    self.bind(bound, scope.clone());
+                    self.bind(bound, path.clone(), scope.clone());
                     self.add_path(path, end, item, src, names);
                 }
                 _ => {}
@@ -508,6 +533,28 @@ impl<'a> Facts<'a> {
 
     fn declares(&self, scope: &[&str], name: &str) -> bool {
         self.mods.iter().any(|(s, n, _)| s == scope && *n == name)
+    }
+
+    /// Whether something in a function may hide the module's `name` from `w`.
+    fn shadowed(&self, w: &Written<'a>, name: &str) -> bool {
+        w.nested && (self.local_glob || self.locals.contains(name))
+    }
+
+    /// The path of the import that binds the first name of `w`. `None` when the
+    /// file binds that name in any other place too, or a glob may.
+    fn import(&self, w: &Written<'a>) -> Option<&[&'a str]> {
+        let first = *w.path.first()?;
+        if (w.nested && self.local_glob)
+            || self.locals.contains(first)
+            || self.mods.iter().any(|(_, name, _)| *name == first)
+        {
+            return None;
+        }
+        let mut bound = self.aliases.iter().filter(|a| a.name == first);
+        match (bound.next(), bound.next()) {
+            (Some(only), None) if only.scope == w.scope => Some(&only.path),
+            _ => None,
+        }
     }
 
     /// The full path that `w`, written in module `at` of the file at `place`,
@@ -520,33 +567,77 @@ impl<'a> Facts<'a> {
         file: &RustFile<'_, 'a>,
     ) -> Option<Vec<&'a str>> {
         let (first, rest) = w.path.split_first()?;
-        let mut path = at.to_vec();
-        match *first {
+        let start = match *first {
+            "crate" | "self" | "super" => self.start(first, &w.scope, at, place, file)?,
+            child if self.declares(&w.scope, child) => {
+                if self.shadowed(w, child) {
+                    return None;
+                }
+                self.start(child, &w.scope, at, place, file)?
+            }
+            _ => {
+                // One import only: `use a::a;` would lead back to itself.
+                let (first, rest) = self.import(w)?.split_first()?;
+                append(self.start(first, &w.scope, at, place, file)?, rest)?
+            }
+        };
+        append(start, rest)
+    }
+
+    /// The module that `first` means at the start of a path in `scope`, which
+    /// is the module `at`. `None` for another crate or an import.
+    fn start(
+        &self,
+        first: &'a str,
+        scope: &[&'a str],
+        at: &[&'a str],
+        place: &Place<'a>,
+        file: &RustFile<'_, 'a>,
+    ) -> Option<Vec<&'a str>> {
+        match first {
             // The file may be any module of its crate, not the root.
-            "crate" if place.krate == file.path.unwrap_or_default() => return None,
-            "crate" => path.clear(),
-            "self" => {}
+            "crate" if place.krate == file.path.unwrap_or_default() => None,
+            "crate" => Some(Vec::new()),
+            "self" => Some(at.to_vec()),
+            "super" => append(at.to_vec(), &[first]),
+            child if self.declares(scope, child) => append(at.to_vec(), &[child]),
+            _ => None,
+        }
+    }
+
+    /// Whether `w`, which [`resolve`](Self::resolve) leads nowhere of interest,
+    /// starts with a name (or an import of one) that this file may bind to
+    /// something else than [`resolve`](Self::resolve) knows.
+    fn unsure(&self, w: &Written<'a>) -> bool {
+        let written = self.import(w).unwrap_or(&w.path);
+        let relative = |s: &&str| matches!(*s, "self" | "super");
+        let Some(name) = written.iter().copied().find(|s| !relative(s)) else {
+            return false;
+        };
+        let imported = self.aliases.iter().any(|a| a.name == name);
+        if written.first().is_some_and(relative) {
+            return imported;
+        }
+        if name == "crate" || name.is_empty() {
+            return false;
+        }
+        self.shadowed(w, name)
+            || (!self.declares(&w.scope, name)
+                && (imported || self.locals.contains(name) || self.open.contains(&w.scope)))
+    }
+}
+
+/// `path` with the segments of `rest` after it; `None` above the crate's root.
+fn append<'a>(mut path: Vec<&'a str>, rest: &[&'a str]) -> Option<Vec<&'a str>> {
+    for seg in rest {
+        match *seg {
             "super" => {
                 path.pop()?;
             }
-            child => {
-                let shadowed = w.nested && (self.local_glob || self.locals.contains(child));
-                if shadowed || !self.declares(&w.scope, child) {
-                    return None; // Another crate, an import or a local item.
-                }
-                path.push(child);
-            }
+            seg => path.push(seg),
         }
-        for seg in rest {
-            match *seg {
-                "super" => {
-                    path.pop()?;
-                }
-                seg => path.push(seg),
-            }
-        }
-        Some(path)
     }
+    Some(path)
 }
 
 /// Whether a scoped name is only the start of a longer path, also of one with
@@ -603,37 +694,54 @@ impl<'m, 't, 'a> Version<'m, 't, 'a> {
     /// How many paths in `file` lead through `t` from where it can't be seen.
     /// `only_mod`: nothing else has its name ([`only_a_module`](Self::only_a_module)).
     fn out_of_reach(&self, t: &Target<'a>, file: usize, only_mod: bool) -> usize {
+        self.facts.get(file).map_or(0, |facts| {
+            let through = |w: &&Written<'a>| self.leads_through(t, file, w, only_mod);
+            facts.paths.iter().filter(through).count()
+        })
+    }
+
+    /// How many more paths in `file` may do so, for all this check can tell.
+    fn unsure(&self, t: &Target<'a>, file: usize, only_mod: bool) -> usize {
+        self.facts.get(file).map_or(0, |facts| {
+            let may = |w: &&Written<'a>| {
+                w.path.iter().skip(1).any(|s| *s == t.name)
+                    && facts.unsure(w)
+                    && !self.leads_through(t, file, w, only_mod)
+            };
+            facts.paths.iter().filter(may).count()
+        })
+    }
+
+    /// Whether `w` in `file` leads through `t` from where it can't be seen.
+    fn leads_through(&self, t: &Target<'a>, file: usize, w: &Written<'a>, only_mod: bool) -> bool {
         let (Some(f), Some(place), Some(home), Some(facts)) = (
             self.files.get(file),
             self.places.get(file),
             self.places.get(t.file),
             self.facts.get(file),
         ) else {
-            return 0;
+            return false;
         };
         // `lib.rs` and `main.rs` are roots of two crates.
         if file != t.file && (place.krate != home.krate || home.module.is_empty()) {
-            return 0;
+            return false;
         }
-        let through = |w: &&Written<'a>| {
-            let at = [place.module.as_slice(), &w.scope].concat();
-            if at.starts_with(&t.reach) {
-                return false;
-            }
-            let Some(path) = facts.resolve(w, &at, place, f) else {
-                return false;
-            };
-            match path.strip_prefix(t.parent.as_slice()) {
-                Some([name]) if *name == t.name => match w.end {
-                    End::Module => true,
-                    End::Import => only_mod,
-                    End::Code => false,
-                },
-                Some([name, ..]) => *name == t.name,
-                _ => false,
-            }
+        let at = [place.module.as_slice(), &w.scope].concat();
+        if at.starts_with(&t.reach) {
+            return false;
+        }
+        let Some(path) = facts.resolve(w, &at, place, f) else {
+            return false;
         };
-        facts.paths.iter().filter(through).count()
+        match path.strip_prefix(t.parent.as_slice()) {
+            Some([name]) if *name == t.name => match w.end {
+                End::Module => true,
+                End::Import => only_mod,
+                End::Code => false,
+            },
+            Some([name, ..]) => *name == t.name,
+            _ => false,
+        }
     }
 
     /// Whether an import of `t`'s name from its parent can only mean `t`.
@@ -641,7 +749,10 @@ impl<'m, 't, 'a> Version<'m, 't, 'a> {
         self.facts.get(t.file).is_some_and(|f| {
             !f.values.contains(t.name)
                 && !f.open.contains(&t.scope)
-                && !f.aliases.iter().any(|(s, n)| *s == t.scope && *n == t.name)
+                && !f
+                    .aliases
+                    .iter()
+                    .any(|a| a.scope == t.scope && a.name == t.name)
         })
     }
 
@@ -667,8 +778,9 @@ impl<'m, 't, 'a> Version<'m, 't, 'a> {
                     || facts.mods.iter().any(|(scope, name, inline)| {
                         other && *inline && leads_to_parent(place, scope, name)
                     })
-                    || facts.aliases.iter().any(|(scope, name)| {
-                        leads_to_parent(place, scope, name) && !facts.declares(scope, name)
+                    || facts.aliases.iter().any(|a| {
+                        leads_to_parent(place, &a.scope, a.name)
+                            && !facts.declares(&a.scope, a.name)
                     })
             })
     }
