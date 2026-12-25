@@ -5,8 +5,8 @@ with `yonk verify --history 50` and counted the test files it would select.
 
 These are counts of test files, not minutes. No tests ran.
 
-The table starts with the median repo. In most of the repos with a result, the
-typical change selected nearly every test file.
+The table starts with the median repo. In 6 of the 8 repos with a result, the
+median change selected 97% or more of the test files. Two repos have no result.
 
 <!-- table:begin -->
 | Repo (commit) | Language | Replayed, of 50 | Median share selected | Mean share selected | Full runs | Top reason for a full run |
@@ -14,27 +14,28 @@ typical change selected nearly every test file.
 | **Median repo:** home-assistant/core (`405d451f6e`) | Python | 50 | 100.0% | 80.0% | 31 | `changed *.json` (25 commits) |
 | kubernetes/kubernetes (`f559784903`) | Go | 50 | 3.4% | 30.8% | 12 | `changed *.go` (4 commits) |
 | temporalio/temporal (`3d5633b060`) | Go | 50 | 83.4% | 72.6% | 17 | `changed go.mod` (8 commits) |
+| apache/airflow (`ec2430922c`) | Python | 50 | 97.5% | 81.2% | 23 | `changed *.json` (9 commits) |
 | backstage/backstage (`c084432725`) | TypeScript | 50 | 99.5% | 91.6% | 25 | `changed yarn.lock` (12 commits) |
 | open-telemetry/opentelemetry-collector-contrib (`f74d34fe30`) | Go | 50 | 100.0% | 88.0% | 44 | `changed go.mod` (21 commits) |
 | supabase/supabase (`2bf7139575`) | TypeScript | 50 | 100.0% | 95.2% | 33 | `changed *.mdx` (14 commits) |
 | mlflow/mlflow (`e47b8f21b7`) | Python | 50 | 100.0% | 99.5% | 34 | `changed *.json` (31 commits) |
-| microsoft/vscode (`6fe227983f`) | TypeScript | no result: no saved result | | | | |
+| microsoft/vscode (`6fe227983f`) | TypeScript | no result: timed out after 10 minutes, at commit 1 of 50 | | | | |
 | vercel/next.js (`f4e2a01463`) | TypeScript | no result: yonk was killed by SIGKILL after its memory grew to 11.3 GiB | | | | |
-| apache/airflow (`ec2430922c`) | Python | no result: no saved result | | | | |
 
-The median repo is the median of the 7 repos with a result, not of all 10.
+The median repo is the median of the 8 repos with a result, not of all 10.
 
 Reasons for full runs found in 3 or more repos:
 
 | Reason | Repos, at least | Commits, at least |
 |---|---:|---:|
+| `changed *.txt` | 6 | 13 |
+| `changed *.json` | 5 | 69 |
 | `changed *.yml` | 5 | 25 |
-| `changed *.txt` | 5 | 10 |
-| `changed *.json` | 4 | 60 |
-| `changed *.yaml` | 4 | 15 |
+| `changed *.yaml` | 5 | 22 |
+| `changed package.json` | 4 | 15 |
 | `changed go.mod` | 3 | 31 |
 | `changed go.sum` | 3 | 24 |
-| `changed package.json` | 3 | 13 |
+| `changed code reaches no test` | 3 | 7 |
 | `changed *.ts` | 3 | 4 |
 
 Yonk's source was last changed in `abb08b52ad`.
@@ -54,7 +55,7 @@ Yonk's source was last changed in `abb08b52ad`.
 **The poor results.** In supabase, opentelemetry-collector-contrib,
 home-assistant and mlflow the median change selected 100% of the test files, so
 for a typical change Yonk skips nothing. mlflow is the worst: 99.5% on average.
-backstage is close behind.
+backstage (99.5%) and airflow (97.5%) are close behind.
 
 **What causes the full runs**
 
@@ -67,6 +68,8 @@ backstage is close behind.
   named nothing else. Most of these files cannot change a test result.
 - Source files (`*.ts`, `*.go`): all of those named had been deleted in the
   commit. Yonk's test map covers the new version only, so it does not know them.
+- Changed code that reaches no test: Yonk cannot tell "untested" from "a link it
+  missed", so it runs everything.
 
 ### `vercel/next.js`: no result
 
