@@ -19,8 +19,10 @@
 //! The arguments of the standard macros that take plain values (`println!`,
 //! `assert!`, `vec!`, ..) are read too, from their tokens. There, `S<` only
 //! starts a type inside other generic arguments (`size_of::<S<i32>>()`) or a
-//! `<..>` that starts an expression (`<S<i32>>::new()`), and `S::<i32>` counts
-//! before another `::`. Any other `<` is a comparison.
+//! `<..>` that starts an expression (`<S<i32>>::new()`), or in the type after
+//! the `:` of a `let` or a closure parameter (`let s: S<i32> = ..`,
+//! `|s: S<i32>| ..`), and `S::<i32>` counts before another `::`. Any other `<`
+//! is a comparison.
 //!
 //! # What is left out
 //!
@@ -41,8 +43,11 @@
 //! With macros, the misses are: the arguments of any other macro, and
 //! `macro_rules!` bodies; a standard macro whose name the merge's files
 //! redefine, or the file imports from another crate (`pretty_assertions`); a
-//! type after `:` or `as`; `S::<i32> { .. }`; and arguments that hold an item,
-//! an attribute or a `$`. A standard name redefined by a glob import, by
+//! type after `as` or a closure's `->`; a type after the `:` of a `const` or
+//! `static`, of a pattern of several tokens (`let P(x): ..`), or in a closure
+//! whose first parameter has no type; what follows any other `:` (a field or a
+//! binding), as it may be a value or a pattern; `S::<i32> { .. }`; and arguments
+//! that hold an item, an attribute or a `$`. A standard name redefined by a glob import, by
 //! `#[macro_use]` or in a file no side changed is not noticed.
 //!
 //! # Cost
@@ -911,8 +916,10 @@ fn macro_uses<'a>(
         tokens.retain(|t| !matches!(t.kind(), "(" | ")" | "[" | "]" | "{" | "}"));
         let kind = |i: Option<usize>| i.and_then(|i| tokens.get(i)).map(Node::kind);
         let mut frames: Vec<Frame> = Vec::new();
+        // Inside the type after a `:`: the tokens that end it.
+        let mut until: Option<&[&str]> = None;
         for (i, &token) in tokens.iter().enumerate() {
-            let typed = is_type || !frames.is_empty();
+            let typed = is_type || until.is_some() || !frames.is_empty();
             let before = kind(i.checked_sub(1));
             // Whether a `<` here opens generic arguments; if not, it compares.
             let opens = typed || before == Some("::") || starts_expression(before);
@@ -953,7 +960,7 @@ fn macro_uses<'a>(
                             break;
                         };
                         // Outside a type, `S::<i32>(..)` may be a function.
-                        let in_type = is_type || !frames.is_empty();
+                        let in_type = is_type || until.is_some() || !frames.is_empty();
                         if in_type || kind(Some(i + 1)) == Some("::") {
                             out.extend(frame.close(token.start_byte() + n, clear, src));
                         }
@@ -967,8 +974,15 @@ fn macro_uses<'a>(
                 "identifier" if text(token, src) == Some("macro_rules") => doubt = true,
                 _ => {}
             }
+            if frames.is_empty() {
+                if until.is_some_and(|ends| ends.contains(&token.kind())) {
+                    until = None;
+                } else if until.is_none() && !is_type && token.kind() == ":" {
+                    until = annotation(&tokens, i);
+                }
+            }
         }
-        doubt |= !frames.is_empty();
+        doubt |= !frames.is_empty() || until.is_some();
     }
     if doubt {
         out.iter_mut().for_each(|u| u.clear = false);
@@ -984,6 +998,22 @@ fn starts_expression(before: Option<&str>) -> bool {
         before,
         None | Some("," | "=" | "==" | "!=" | "&" | "&&" | "||" | "!" | "*" | ";")
     )
+}
+
+/// The tokens that end the type which the `:` at `tokens[i]` starts. `None` when
+/// a value or a pattern may follow: only `let x:` and `|x:` are sure.
+fn annotation(tokens: &[Node], i: usize) -> Option<&'static [&'static str]> {
+    // The kind of the token `n` before the `:`.
+    let back = |n: usize| i.checked_sub(n).and_then(|i| tokens.get(i)).map(Node::kind);
+    if !matches!(back(1), Some("identifier" | "_" | "token_tree")) {
+        return None;
+    }
+    let mutable = back(2) == Some("mutable_specifier");
+    match back(2 + usize::from(mutable)) {
+        Some("let") => Some(&["=", ";"]),
+        Some("|") => Some(&["|"]),
+        _ => None,
+    }
 }
 
 /// Whether a token of this kind may be a segment of a path. Some keywords are
@@ -1177,10 +1207,15 @@ mod tests {
             "use crate::a::S;\n\npub fn b() {\n    println!(\"{}\", size_of::<S<i32>>());\n}\n";
         let printed = ["", "", MACRO, MACRO];
         assert_eq!(cost(&[changed, printed]), (1, true));
+        const LET: &str =
+            "use crate::a::S;\n\npub fn b() {\n    vec![{ let s: S<i32> = f(); s }];\n}\n";
+        let annotated = ["", "", LET, LET];
+        assert_eq!(cost(&[changed, annotated]), (1, true));
         for (name, files) in [
             ("a body edit", [[ONE, FIELD, ONE, FIELD], used]),
             ("a body edit, path", [[ONE, FIELD, ONE, FIELD], path]),
             ("a body edit, macro", [[ONE, FIELD, ONE, FIELD], printed]),
+            ("a body edit, let", [[ONE, FIELD, ONE, FIELD], annotated]),
             ("a renamed parameter", [[ONE, RENAMED, ONE, RENAMED], used]),
             ("a new generic type", [["", ONE, "", ONE], used]),
             ("not generic before", [[PLAIN, ONE, PLAIN, ONE], used]),
