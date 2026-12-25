@@ -1,9 +1,10 @@
 //! A call without `await` that one side adds to a Python function or method
 //! the other side makes `async def` (beads yonk-957t5, yonk-1lp83.58): the
 //! merge then uses a coroutine as if it were the result. A function is called
-//! in the file that defines it or in one that imports it with
-//! `from M import name`, a method as `self.name()` in the class that defines
-//! it.
+//! in the file that defines it, or in one that imports it with
+//! `from M import name` or `from M import name as n`, or its module with
+//! `import M` or `import M as m`, for `m.name()` (bead yonk-1lp83.161). A
+//! method is called as `self.name()` in the class that defines it.
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
@@ -30,6 +31,10 @@
 //!   the call is in, and can only mean the defining file ([`Target::reaches`]).
 //!   `from a import load` in `pkg/b.py` may also mean `pkg/a.py`, if `b.py`
 //!   is run as a script.
+//! - An alias, and the name of a module, is bound once in the file, by an
+//!   import that is a statement of the module, not in a function, a `try` or an
+//!   `if` ([`alias_calls`], [`Target::modules`]). The function itself is not
+//!   kept under another name either (`f = m.load`).
 //! - The merge has more such calls than the async side alone, over all files:
 //!   a call that only moved to another file was broken before the merge. So
 //!   was one that only lost what made this check doubt it ([`Count`]).
@@ -54,8 +59,14 @@
 //!
 //! Limits: not reported are a result used through a variable of a module or
 //! class, or one bound more than once; methods called other than through
-//! `self`, or of a class with other bases or decorators; aliases; and calls
-//! through a module (`a.load()`). Files the merge did not change are not seen.
+//! `self`, or of a class with other bases or decorators; calls through a
+//! module in a package (`import pkg.a`, `import pkg.a as m`,
+//! `from pkg import a`), as the package may bind that name to something else;
+//! an alias or a module imported inside a function; a file with two aliases of
+//! the function; `f = a.load`; and a file that uses the function's name for
+//! something else, such as a variable (`load = a.load()`), or that before the
+//! merge only had it as a member of something else (`json.load(f)`). Files the
+//! merge did not change are not seen.
 //!
 //! The kind is [`FindingKind::ArityMismatch`], as in
 //! [`async_ecma`](super::async_ecma).
@@ -788,28 +799,35 @@ impl<'a> Target<'_, 'a> {
                 }
             });
         } else {
-            for call in self.function_calls(f, i, v, &tree)? {
-                add(call, true);
+            for (call, certain) in self.function_calls(f, i, v, &tree)? {
+                add(call, certain);
             }
         }
         Some(calls)
     }
 
-    /// The calls in version `v` of `f`, which is file `i`, that certainly
-    /// reach the top-level function; `None` if its name may mean something
-    /// else there.
+    /// The calls in version `v` of `f`, which is file `i`, that reach the
+    /// top-level function, and whether they certainly do: by its name, by an
+    /// alias or through its module. Calls of a member with its name of
+    /// anything else are uncertain. `None` if its name or alias may mean
+    /// something else there.
     fn function_calls<'t>(
         &self,
         f: &FileAnalysis,
         i: usize,
         v: usize,
         tree: &'t Tree,
-    ) -> Option<Vec<Node<'t>>> {
+    ) -> Option<Vec<(Node<'t>, bool)>> {
         let src = f.src[v];
         let mut unsure = false;
         let mut defs = 0;
         let mut imports = Vec::new();
+        let mut aliases = Vec::new();
         let mut calls = Vec::new();
+        // Every `x.load`; calls of one; and those in a place that may keep it.
+        let mut attributes = Vec::new();
+        let mut members = Vec::new();
+        let mut loose = Vec::new();
         walk(tree, |node| {
             if node.kind() == "wildcard_import" {
                 unsure = true;
@@ -822,35 +840,132 @@ impl<'a> Target<'_, 'a> {
                 return;
             };
             match parent.kind() {
-                "call" => calls.push(parent),
+                "call" => calls.push((parent, true)),
                 "argument_list" | "keyword_argument" | "decorator" | "return_statement" => {}
-                // `m.load = ..` may replace the function.
-                "attribute" => unsure = is_field(parent, "attribute", node) && is_target(parent),
+                "attribute" if is_field(parent, "attribute", node) => {
+                    // `m.load = ..` may replace the function.
+                    unsure = is_target(parent);
+                    attributes.push(parent);
+                    match parent.parent() {
+                        Some(call) if call.kind() == "call" => members.push(call),
+                        Some(p) if only_reads_function(p) => {}
+                        _ => loose.push(parent),
+                    }
+                }
+                "attribute" => {}
                 "function_definition" if top_level(parent) => defs += 1,
-                "dotted_name" if parent.named_child_count() == 1 => match imported_from(parent) {
-                    Some(import) => imports.push(import),
-                    None => unsure = true,
-                },
+                "dotted_name" if parent.named_child_count() == 1 => {
+                    if let Some(alias) = aliased_from(parent) {
+                        aliases.push(alias);
+                    } else if let Some(import) = imported_from(parent) {
+                        imports.push(import);
+                    } else {
+                        unsure = true;
+                    }
+                }
                 _ => unsure = true,
             }
         });
         if unsure {
             return None;
         }
+        let mut found = true;
         match (defs, imports.as_slice()) {
             (1, []) if i == self.home => {}
-            (1, []) => return Some(Vec::new()), // Its own function of that name.
+            (1, []) => calls.clear(), // Its own function of that name.
             (0, [(module, statement)]) if i != self.home => {
-                if !self.reaches(f, v, *module)? {
-                    return Some(Vec::new());
+                if self.reaches(f, v, *module)? {
+                    // Elsewhere the name is a builtin, or not defined.
+                    let scope = binding_scope(*statement)?.byte_range();
+                    calls.retain(|(call, _)| scope.contains(&call.start_byte()));
+                } else {
+                    calls.clear();
                 }
-                // Elsewhere the name is a builtin, or not defined.
-                let scope = binding_scope(*statement)?.byte_range();
-                calls.retain(|call| scope.contains(&call.start_byte()));
+            }
+            (0, []) if i != self.home => {
+                found = false;
+                calls.iter_mut().for_each(|(_, certain)| *certain = false);
             }
             _ => return None,
         }
-        Some(calls)
+        let root = tree.root_node();
+        match aliases.as_slice() {
+            [] => {}
+            [alias] if i != self.home => {
+                if !is_top_level(alias.statement) || self.reaches(f, v, alias.module) != Some(true)
+                {
+                    return None;
+                }
+                let by_alias = alias_calls(root, src, alias.name)?;
+                calls.extend(by_alias.into_iter().map(|call| (call, true)));
+                found = true;
+            }
+            _ => return None,
+        }
+        // The defining file calls it by its name.
+        if i != self.home && !attributes.is_empty() {
+            let receivers = attributes.iter().filter_map(|a| receiver(*a, src));
+            let receivers = receivers.collect();
+            let modules = self.modules(f, v, root, receivers);
+            let on_module =
+                |attribute| receiver(attribute, src).is_some_and(|name| modules.contains(&name));
+            if loose.iter().any(|attribute| on_module(*attribute)) {
+                return None;
+            }
+            found |= !modules.is_empty();
+            // The uncertain ones show that a call was perhaps broken before.
+            calls.extend(members.into_iter().map(|call| {
+                let attribute = call.child_by_field_name("function");
+                (call, attribute.is_some_and(on_module))
+            }));
+            calls.sort_by_key(|(call, _)| call.start_byte());
+        }
+        found.then_some(calls)
+    }
+
+    /// Those of `names` that certainly mean the defining file as a module all
+    /// over version `v` of `f`, whose tree has the root `root`: each is bound
+    /// once, by an `import` that is a statement of the module.
+    fn modules<'s>(
+        &self,
+        f: &FileAnalysis,
+        v: usize,
+        root: Node,
+        mut names: Vec<&'s str>,
+    ) -> Vec<&'s str> {
+        let src = f.src[v];
+        names.sort_unstable();
+        names.dedup();
+        // What each name is bound to, and whether it may be anything else.
+        let mut found: Vec<_> = names.into_iter().map(|name| (name, None, false)).collect();
+        any_under(root, |n| {
+            if n.kind() != "identifier" {
+                return false;
+            }
+            let text = src.get(n.byte_range());
+            let state = found.iter_mut().find(|(name, ..)| Some(*name) == text);
+            let Some((name, import, rebound)) = state else {
+                return false;
+            };
+            if !is_variable(n, src, name) || only_names_module(n) {
+                return false;
+            }
+            match module_import(n) {
+                Some(bound) => *rebound |= import.replace(bound).is_some(),
+                None => *rebound |= !is_read(n, src),
+            }
+            false
+        });
+        found.retain(|(_, import, rebound)| {
+            !rebound
+                && import.is_some_and(|(module, statement): (Node, Node)| {
+                    // A package may bind the name of its module again.
+                    module.named_child_count() == 1
+                        && is_top_level(statement)
+                        && self.reaches(f, v, module) == Some(true)
+                })
+        });
+        found.into_iter().map(|(name, ..)| name).collect()
     }
 
     /// Whether `module`, the name of a module that `f` imports, is the
@@ -1293,6 +1408,100 @@ fn imported_from(name: Node) -> Option<(Node, Node)> {
     (module.id() != name.id()).then_some((module, statement))
 }
 
+/// A `from M import name as alias`.
+struct Alias<'t> {
+    /// The identifier after `as`.
+    name: Node<'t>,
+    module: Node<'t>,
+    statement: Node<'t>,
+}
+
+/// The import that gives `name`, a `dotted_name`, an alias.
+fn aliased_from(name: Node) -> Option<Alias> {
+    let import = name
+        .parent()
+        .filter(|p| p.kind() == "aliased_import" && is_field(*p, "name", name))?;
+    let statement = import
+        .parent()
+        .filter(|s| s.kind() == "import_from_statement")?;
+    Some(Alias {
+        name: import.child_by_field_name("alias")?,
+        module: statement.child_by_field_name("module_name")?,
+        statement,
+    })
+}
+
+/// The calls of the function by its alias, which the identifier `alias` binds.
+/// `None` if anything else in the file `root` may bind that name, or keep the
+/// function under another one.
+fn alias_calls<'t>(root: Node<'t>, src: &str, alias: Node) -> Option<Vec<Node<'t>>> {
+    let name = src.get(alias.byte_range())?;
+    let mut calls = Vec::new();
+    let unsure = any_under(root, |n| {
+        if !is_named(n, src, name) || n.id() == alias.id() {
+            return false;
+        }
+        match n.parent() {
+            Some(call) if call.kind() == "call" => {
+                calls.push(call);
+                false
+            }
+            Some(p) => !only_reads_function(p),
+            None => true,
+        }
+    });
+    (!unsure).then_some(calls)
+}
+
+/// Whether a function whose name is directly in `parent` is only handed on or
+/// looked at there.
+fn only_reads_function(parent: Node) -> bool {
+    matches!(
+        parent.kind(),
+        "argument_list" | "keyword_argument" | "decorator" | "return_statement" | "attribute"
+    )
+}
+
+/// The name `x` in the attribute `x.load`; `None` for anything longer.
+fn receiver<'s>(attribute: Node, src: &'s str) -> Option<&'s str> {
+    let object = attribute.child_by_field_name("object")?;
+    (object.kind() == "identifier").then(|| src.get(object.byte_range()))?
+}
+
+/// The module that an `import M` or `import M as m` binds to the identifier
+/// `node`, and that statement. `None` for the `a` of `import a.b`.
+fn module_import(node: Node) -> Option<(Node, Node)> {
+    let import = node.parent()?;
+    let module = match import.kind() {
+        "aliased_import" if is_field(import, "alias", node) => {
+            import.child_by_field_name("name")?
+        }
+        "dotted_name" if import.named_child_count() == 1 => import,
+        _ => return None,
+    };
+    let statement = import.parent().filter(|s| s.kind() == "import_statement")?;
+    Some((module, statement))
+}
+
+/// Whether the identifier `node` is part of the name of a module or member in
+/// an import that doesn't bind it: `from a import x`, `import a as m`.
+fn only_names_module(node: Node) -> bool {
+    let Some(name) = node.parent().filter(|p| p.kind() == "dotted_name") else {
+        return false;
+    };
+    name.parent().is_some_and(|p| match p.kind() {
+        "import_from_statement" => is_field(p, "module_name", name),
+        "aliased_import" => is_field(p, "name", name),
+        "relative_import" => true,
+        _ => false,
+    })
+}
+
+/// Whether `statement` is one of the module itself.
+fn is_top_level(statement: Node) -> bool {
+    statement.parent().is_some_and(|p| p.kind() == "module")
+}
+
 /// The module or function body where the import `statement` certainly binds
 /// its names. `None` if it is in a class, or under an `if`, a `try` or the
 /// like.
@@ -1340,7 +1549,11 @@ mod tests {
         const EDITED: &str = "def load():\n    return 2  # not async\n";
         const NEW: &str = "def load():\n    return 1\n\n\nasync def other():\n    return 1\n";
         const USE: &str = "from a import load\n\n\ndef use():\n    return load() + 1\n";
+        const BY_MODULE: &str = "import a\n\n\ndef use():\n    return a.load() + 1\n";
+        const BY_ALIAS: &str = "from a import load as l\n\n\ndef use():\n    return l() + 1\n";
         let caller = ("b.py", ["", "", USE, USE]);
+        let by_module = ("b.py", ["", "", BY_MODULE, BY_MODULE]);
+        let by_alias = ("b.py", ["", "", BY_ALIAS, BY_ALIAS]);
         for a in [
             [SYNC, SYNC, SYNC, SYNC],
             [SYNC, EDITED, SYNC, EDITED],
@@ -1348,7 +1561,9 @@ mod tests {
             [ASYNC, SYNC, ASYNC, SYNC],
             [SYNC, ASYNC, ASYNC, ASYNC],
         ] {
-            assert_eq!(run_without_trees([("a.py", a), caller]), (0, 0), "{a:?}");
+            for caller in [caller, by_module, by_alias] {
+                assert_eq!(run_without_trees([("a.py", a), caller]), (0, 0), "{a:?}");
+            }
         }
         // A method not made async, and one the other side can't have called.
         const K: &str = "class S:\n    def load(self):\n        return 1\n";
@@ -1358,10 +1573,12 @@ mod tests {
         for a in [[K, K_NEW, K, K_NEW], [K, K_ASYNC, K, K_ASYNC]] {
             assert_eq!(run_without_trees([("a.py", a), caller]), (0, 0), "{a:?}");
         }
-        let (found, peak) = run_without_trees([("a.py", [SYNC, ASYNC, SYNC, ASYNC]), caller]);
-        assert_eq!(found, 1);
-        // One tree at a time, and the count above does see a parse.
-        assert_eq!(peak, USE.len());
+        for caller in [caller, by_module, by_alias] {
+            let (found, peak) = run_without_trees([("a.py", [SYNC, ASYNC, SYNC, ASYNC]), caller]);
+            assert_eq!(found, 1);
+            // One tree at a time, and the count above does see a parse.
+            assert_eq!(peak, caller.1[MERGED].len());
+        }
     }
 
     #[test]
