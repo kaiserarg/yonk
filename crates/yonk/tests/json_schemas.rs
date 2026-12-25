@@ -619,6 +619,16 @@ fn json_outputs_match_schemas() {
     )
     .unwrap();
     let policy = policy.to_string_lossy().into_owned();
+    let ci_history = repo.0.join("m/ci-history.json");
+    std::fs::write(
+        &ci_history,
+        r#"{ "runs": [{ "id": 1, "workflow": ".github/workflows/ci.yml", "event": "push",
+             "commit": "a", "end": "passed", "started": 100, "ended": 200 }],
+             "jobs": [{ "run": 1, "workflow": ".github/workflows/ci.yml", "seconds": 90, "rate": 0.006 }],
+             "sampled": [[1, ".github/workflows/ci.yml"]] }"#,
+    )
+    .unwrap();
+    let ci_history = ci_history.to_string_lossy().into_owned();
     // `yonk env up` asks `docker compose config` for the compose model; a
     // stand-in `docker` (via `$YONK_DOCKER`) prints one, so no Docker needed.
     repo.write("compose.yaml", "services: {}\n");
@@ -830,6 +840,11 @@ fn json_outputs_match_schemas() {
             "ci-run",
             &["ci", "run", "--json", "--repo", "m/ci"],
             &[0, 1],
+        ),
+        case(
+            "ci-savings",
+            &["ci", "savings", "--json", "--from", &ci_history],
+            &[0],
         ),
         case("diff", &["diff", "--json", "HEAD~3..HEAD"], &[0]),
         case(

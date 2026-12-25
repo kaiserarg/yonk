@@ -13,6 +13,16 @@ Everything on `main` ahead of the first release (the workspace is at
 
 ### Added
 
+#### CI
+
+- `yonk ci savings` reads a repository's GitHub Actions history and says which
+  workflows cost a lot and catch almost nothing by themselves, and what running
+  them every few hours instead of on every push saves. See
+  [docs/guides/ci-savings.md](docs/guides/ci-savings.md).
+- `yonk reuse -- <command>` skips a CI command when nothing it reads has changed
+  since it last passed. It watches the command with `strace`, so there are no
+  inputs to list. See [docs/guides/reuse.md](docs/guides/reuse.md).
+
 #### Merge engine
 
 - Entity-level 3-way merge: TypeScript/JavaScript (including `.tsx` and

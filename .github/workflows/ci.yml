@@ -52,8 +52,11 @@ jobs:
           cache: false
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # crates/yonk/tests/reuse_cli.rs watches real commands with strace.
+      - run: command -v strace || sudo apt-get install -y strace
       - run: cargo test --workspace --locked
         env:
+          YONK_REQUIRE_STRACE: "1"
           YONK_REQUIRE_NODE_TESTS: "1"
       # The project site's tests (site/test_site.py: offline, standard
       # library), with the yonk binary cargo test just built for the hero's

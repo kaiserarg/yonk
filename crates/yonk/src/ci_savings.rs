@@ -1,0 +1,522 @@
+//! `yonk ci savings`: which GitHub Actions workflows cost a lot and catch
+//! almost nothing by themselves.
+//!
+//! Reads the repository's run history with the `gh` command line tool (or a
+//! file from `--save`), prices a sample of runs by their jobs, and leaves the
+//! judgement to [`yonk_core::ci::savings`]. It changes nothing: it prints what
+//! to run less often, what that saves, and what it would have found later.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::time::SystemTime;
+
+use anyhow::{bail, Context, Result};
+use clap::Args;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use yonk_core::ci::savings::{self, Advice, End, JobRow, Report, Row, RunRow};
+
+use crate::gitread::git;
+use crate::json_out;
+
+/// GitHub lists at most this many runs for one search.
+const LISTED: u64 = 1000;
+const PAGE: u64 = 100;
+/// Requests at a time.
+const PARALLEL: usize = 8;
+
+#[derive(Args, Debug)]
+pub struct SavingsArgs {
+    /// The repository on GitHub (default: the one `origin` points to).
+    #[arg(long, value_name = "OWNER/NAME")]
+    pub github: Option<String>,
+    /// How many days of runs to read.
+    #[arg(long, value_name = "N", default_value_t = 14, value_parser = clap::value_parser!(u64).range(1..=90))]
+    pub days: u64,
+    /// How often the workflows that catch almost nothing would run instead.
+    #[arg(long, value_name = "HOURS", default_value_t = 6, value_parser = clap::value_parser!(u64).range(1..=168))]
+    pub every: u64,
+    /// Runs per workflow whose jobs are read to work out its cost.
+    #[arg(long, value_name = "N", default_value_t = 15, value_parser = clap::value_parser!(u64).range(1..=100))]
+    pub sample: u64,
+    /// Read the history from a file written by --save instead of GitHub.
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["github", "save"])]
+    pub from: Option<PathBuf>,
+    /// Also write the history to a file.
+    #[arg(long, value_name = "FILE")]
+    pub save: Option<PathBuf>,
+    /// Print one `yonk/ci-savings` JSON document (see `schemas/ci-savings.schema.json`).
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// What `--save` writes.
+#[derive(Debug, Serialize, Deserialize)]
+struct History {
+    runs: Vec<RunRow>,
+    jobs: Vec<JobRow>,
+    /// The runs whose jobs were read.
+    sampled: Vec<(u64, String)>,
+}
+
+pub fn run(root: &Path, args: &SavingsArgs) -> Result<ExitCode> {
+    let history = match &args.from {
+        Some(file) => {
+            let text = fs::read(file).with_context(|| format!("reading {}", file.display()))?;
+            serde_json::from_slice(&text)
+                .with_context(|| format!("{} is not a history from --save", file.display()))?
+        }
+        None => fetch(root, args)?,
+    };
+    if let Some(file) = &args.save {
+        fs::write(file, serde_json::to_vec(&history)?)
+            .with_context(|| format!("writing {}", file.display()))?;
+    }
+    if history.runs.is_empty() {
+        bail!("no workflow runs in the last {} days", args.days);
+    }
+    let costs = savings::costs(&history.jobs, &history.sampled);
+    let (acts, unread) = acting(root, &history.runs);
+    let report = savings::analyze(&history.runs, &costs, &acts, args.every);
+    if args.json {
+        json_out::print(&json_out::stamp(
+            "ci-savings",
+            serde_json::to_value(&report)?,
+        ));
+    } else {
+        print!("{}", text(&report, &unread));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Workflows that do more than check, going by their files here; one whose file
+/// isn't here counts too, because nobody can tell. Also returns those.
+fn acting(root: &Path, runs: &[RunRow]) -> (BTreeSet<String>, BTreeSet<String>) {
+    let (mut acts, mut unread) = (BTreeSet::new(), BTreeSet::new());
+    for w in runs.iter().map(|r| &r.workflow).collect::<BTreeSet<_>>() {
+        match fs::read_to_string(root.join(w)) {
+            Ok(yaml) if savings::does_more_than_check(&yaml) => {
+                acts.insert(w.clone());
+            }
+            Ok(_) => {}
+            Err(_) => {
+                acts.insert(w.clone());
+                unread.insert(w.clone());
+            }
+        }
+    }
+    (acts, unread)
+}
+
+fn fetch(root: &Path, args: &SavingsArgs) -> Result<History> {
+    let repo = match &args.github {
+        Some(r) => r.clone(),
+        None => {
+            let url = git(root, &["remote", "get-url", "origin"])
+                .context("no `origin` remote: name the repository with --github owner/name")?;
+            slug(url.trim()).context(
+                "`origin` is not on GitHub: name the repository with --github owner/name",
+            )?
+        }
+    };
+    if !is_slug(&repo) {
+        bail!("`{repo}` is not a repository: expected owner/name");
+    }
+    let now = yonk_core::reuse::seconds(SystemTime::now());
+    eprintln!("reading {} days of workflow runs of {repo}", args.days);
+    // Days first; a day with too many runs is split until all are listed.
+    let mut spans: Vec<(u64, u64)> = (0..args.days)
+        .map(|d| (now - (d + 1) * 86_400 + 1, now - d * 86_400))
+        .collect();
+    let mut runs: BTreeMap<u64, RunRow> = BTreeMap::new();
+    while !spans.is_empty() {
+        let firsts = parallel(&spans, |s| page(&repo, *s, 1))?;
+        let mut rest = Vec::new();
+        let mut split = Vec::new();
+        for (span, (total, rows)) in spans.iter().zip(firsts) {
+            let (from, to) = *span;
+            if total > LISTED && to > from {
+                let mid = from + (to - from) / 2;
+                split.extend([(from, mid), (mid + 1, to)]);
+                continue;
+            }
+            runs.extend(rows.into_iter().map(|r| (r.id, r)));
+            rest.extend((2..=total.min(LISTED).div_ceil(PAGE)).map(|p| (*span, p)));
+        }
+        for (_, rows) in parallel(&rest, |(span, p)| page(&repo, *span, *p))? {
+            runs.extend(rows.into_iter().map(|r| (r.id, r)));
+        }
+        spans = split;
+    }
+    let runs: Vec<RunRow> = runs.into_values().collect();
+    let sampled = sample(&runs, args.sample as usize);
+    eprintln!("{} runs; reading the jobs of {}", runs.len(), sampled.len());
+    let jobs = parallel(&sampled, |(id, w)| jobs(&repo, *id, w))?.concat();
+    Ok(History {
+        runs,
+        jobs,
+        sampled,
+    })
+}
+
+/// Up to `n` billed runs of each workflow, spread evenly over its history.
+fn sample(runs: &[RunRow], n: usize) -> Vec<(u64, String)> {
+    let mut by: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
+    for r in runs {
+        if !matches!(r.end, End::Skipped | End::Other) {
+            by.entry(&r.workflow).or_default().push(r.id);
+        }
+    }
+    by.into_iter()
+        .flat_map(|(w, ids)| {
+            let take = n.min(ids.len());
+            (0..take)
+                .map(|i| (ids[i * ids.len() / take], w.to_string()))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// `f` of each item, several at a time, in order.
+fn parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> Result<R> + Sync) -> Result<Vec<R>> {
+    let next = AtomicUsize::new(0);
+    let done = Mutex::new(Vec::with_capacity(items.len()));
+    std::thread::scope(|s| {
+        for _ in 0..PARALLEL.min(items.len()) {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(item) = items.get(i) else { break };
+                let r = f(item);
+                if r.is_err() {
+                    next.store(items.len(), Ordering::Relaxed);
+                }
+                done.lock().unwrap_or_else(|e| e.into_inner()).push((i, r));
+            });
+        }
+    });
+    let mut done = done.into_inner().unwrap_or_else(|e| e.into_inner());
+    done.sort_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, r)| r).collect()
+}
+
+fn api(path: &str) -> Result<Value> {
+    let out = Command::new("gh")
+        .args(["api", path])
+        .stdin(Stdio::null())
+        .output()
+        .context("running `gh` (https://cli.github.com; sign in with `gh auth login`)")?;
+    if !out.status.success() {
+        bail!(
+            "gh api {path}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    serde_json::from_slice(&out.stdout).with_context(|| format!("gh api {path}: not JSON"))
+}
+
+/// One page of the runs created in a span: how many there are, and these.
+fn page(repo: &str, (from, to): (u64, u64), page: u64) -> Result<(u64, Vec<RunRow>)> {
+    let doc = api(&format!(
+        "repos/{repo}/actions/runs?per_page={PAGE}&page={page}&created={}..{}",
+        rfc3339(from),
+        rfc3339(to)
+    ))?;
+    let rows = doc["workflow_runs"].as_array().into_iter().flatten();
+    Ok((
+        doc["total_count"].as_u64().unwrap_or(0),
+        rows.filter_map(run_row).collect(),
+    ))
+}
+
+fn run_row(r: &Value) -> Option<RunRow> {
+    let text = |k: &str| r[k].as_str().map(str::to_string);
+    Some(RunRow {
+        id: r["id"].as_u64()?,
+        // `path@ref` for a workflow that another repository requires.
+        workflow: text("path")?.split('@').next()?.to_string(),
+        event: text("event")?,
+        commit: text("head_sha")?,
+        tree: r["head_commit"]["tree_id"].as_str().map(str::to_string),
+        end: match r["conclusion"].as_str() {
+            Some("success") => End::Passed,
+            Some("failure" | "timed_out") => End::Failed,
+            Some("cancelled") => End::Cancelled,
+            Some("skipped") => End::Skipped,
+            _ => End::Other,
+        },
+        started: from_rfc3339(r["run_started_at"].as_str()?)?,
+        ended: from_rfc3339(r["updated_at"].as_str()?)?,
+    })
+}
+
+fn jobs(repo: &str, run: u64, workflow: &str) -> Result<Vec<JobRow>> {
+    let doc = api(&format!(
+        "repos/{repo}/actions/runs/{run}/jobs?per_page=100"
+    ))?;
+    let jobs = doc["jobs"].as_array().into_iter().flatten();
+    Ok(jobs.filter_map(|j| job_row(j, run, workflow)).collect())
+}
+
+/// A job that a machine worked on; `None` for one that was skipped, or
+/// cancelled while it waited.
+fn job_row(j: &Value, run: u64, workflow: &str) -> Option<JobRow> {
+    let machine = j["runner_name"].as_str().filter(|n| !n.is_empty());
+    if machine.is_none() || j["conclusion"] == "skipped" {
+        return None;
+    }
+    let started = from_rfc3339(j["started_at"].as_str()?)?;
+    let ended = from_rfc3339(j["completed_at"].as_str()?)?;
+    let labels: Vec<&str> = j["labels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    Some(JobRow {
+        run,
+        workflow: workflow.to_string(),
+        seconds: ended.saturating_sub(started),
+        rate: savings::rate(&labels).unwrap_or(0.0),
+    })
+}
+
+/// `owner/name` of a GitHub remote.
+fn slug(url: &str) -> Option<String> {
+    let rest = [
+        "https://github.com/",
+        "ssh://git@github.com/",
+        "git@github.com:",
+    ]
+    .iter()
+    .find_map(|p| url.strip_prefix(p))?;
+    let rest = rest.trim_end_matches('/');
+    let slug = rest.strip_suffix(".git").unwrap_or(rest);
+    is_slug(slug).then(|| slug.to_string())
+}
+
+fn is_slug(s: &str) -> bool {
+    let ok = |p: &str| {
+        !p.is_empty()
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+            && !p.chars().all(|c| c == '.')
+    };
+    s.split_once('/').is_some_and(|(o, n)| ok(o) && ok(n))
+}
+
+/// `2026-12-25T06:00:00Z`.
+fn rfc3339(secs: u64) -> String {
+    let (days, s) = (secs / 86_400, secs % 86_400);
+    // Days since 0000-03-01, in 400-year eras (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let (era, doe) = (z / 146_097, z % 146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + u64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        s / 3600,
+        s / 60 % 60,
+        s % 60
+    )
+}
+
+fn from_rfc3339(text: &str) -> Option<u64> {
+    let (date, time) = text.strip_suffix('Z')?.split_once('T')?;
+    let nums = |s: &str, sep: char| -> Option<Vec<u64>> {
+        s.split(sep)
+            .map(|p| p.split('.').next().unwrap_or(p).parse().ok())
+            .collect()
+    };
+    let (date, time) = (nums(date, '-')?, nums(time, ':')?);
+    let (&[y, m, d], &[h, min, s]) = (date.as_slice(), time.as_slice()) else {
+        return None;
+    };
+    if y < 1970 || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let y = if m <= 2 { y - 1 } else { y };
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = y % 400 * 365 + y % 400 / 4 - y % 400 / 100 + doy;
+    let days = (y / 400 * 146_097 + doe).checked_sub(719_468)?;
+    Some(days * 86_400 + h * 3600 + min * 60 + s)
+}
+
+fn text(r: &Report, unread: &BTreeSet<String>) -> String {
+    let short = |w: &str| w.rsplit('/').next().unwrap_or(w).to_string();
+    let percent = |part: f64| 100.0 * part / r.minutes.max(f64::MIN_POSITIVE);
+    let month = |x: f64| x * 30.0 / r.days.max(1.0);
+    let mut out = format!(
+        "{:.0} billed minutes in {:.0} days, ${:.0} at GitHub's list price (${:.0} a month)\n\n",
+        r.minutes,
+        r.days,
+        r.dollars,
+        month(r.dollars)
+    );
+    out.push_str(&format!(
+        "{:<28}{:>7}{:>9}{:>7}{:>10}{:>7}  {}\n",
+        "workflow", "runs", "minutes", "share", "failures", "alone", "advice"
+    ));
+    for w in &r.workflows {
+        out.push_str(&format!(
+            "{:<28}{:>7}{:>9.0}{:>6.0}%{:>10}{:>7}  {}\n",
+            short(&w.workflow),
+            w.runs,
+            w.minutes,
+            percent(w.minutes),
+            w.failures,
+            w.alone,
+            advice(w, r.every_hours, unread)
+        ));
+    }
+    out.push_str("\nalone: failures on commits where no workflow that runs every time failed\n");
+    let less: Vec<&Row> = r
+        .workflows
+        .iter()
+        .filter(|w| w.advice == Advice::Less)
+        .collect();
+    if less.is_empty() {
+        out.push_str("\nEvery workflow with enough history earns its place.\n");
+    } else {
+        let late: usize = less.iter().map(|w| w.alone).sum();
+        out.push_str(&format!(
+            "\nRunning {} of them every {} hours instead of on every push saves {:.0} minutes ({:.0}%), \
+             ${:.0} a month.\nOf the failures in these {:.0} days, {late} would have been found up to {} \
+             hours later; the rest also failed a workflow that stays.\n\n",
+            less.len(),
+            r.every_hours,
+            r.minutes_saved,
+            percent(r.minutes_saved),
+            month(r.dollars_saved),
+            r.days,
+            r.every_hours
+        ));
+        out.push_str(&format!(
+            "In each of those files, replace the `push` and `pull_request` triggers:\n\n\
+             on:\n  schedule:\n    - cron: \"{}\"\n  workflow_dispatch:\n\n\
+             A workflow that is a required check must stop being one first, or pull requests wait\n\
+             for it forever. Keep a full run before each release.\n",
+            cron(r.every_hours)
+        ));
+    }
+    if percent(r.repeated_minutes) >= 1.0 {
+        out.push_str(&format!(
+            "\nOf the workflows that stay, {:.0} minutes ({:.0}%) went to files they had already passed on: \
+             see `yonk reuse`.\n",
+            r.repeated_minutes,
+            percent(r.repeated_minutes)
+        ));
+    }
+    if percent(r.rounding_minutes) >= 1.0 {
+        out.push_str(&format!(
+            "\n{:.0} minutes ({:.0}%) of those that stay are rounding: each job is billed a whole last minute. \
+             Joining short jobs saves most of it.\n",
+            r.rounding_minutes,
+            percent(r.rounding_minutes)
+        ));
+    }
+    out
+}
+
+fn advice(w: &Row, every: u64, unread: &BTreeSet<String>) -> String {
+    match w.advice {
+        Advice::Less => format!("every {every} h: saves {:.0} min", w.minutes_saved),
+        Advice::Keep => "keep".into(),
+        Advice::TooFew => "keep (few runs)".into(),
+        Advice::Acts if unread.contains(&w.workflow) => "keep (its file isn't here)".into(),
+        Advice::Acts => "keep (does more than check)".into(),
+        Advice::NotPerPush => "keep (not run by pushes)".into(),
+    }
+}
+
+/// About every `hours`, off the full hour, when GitHub is busiest.
+fn cron(hours: u64) -> String {
+    match hours {
+        1 => "17 * * * *".into(),
+        2..=23 => format!("17 */{hours} * * *"),
+        24..=47 => "17 3 * * *".into(),
+        48..=167 => format!("17 3 */{} * *", hours / 24),
+        _ => "17 3 * * 1".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn times_go_both_ways() {
+        for (secs, text) in [
+            (0, "1970-01-01T00:00:00Z"),
+            (951_782_400, "2000-02-29T00:00:00Z"),
+            (1_798_180_199, "2026-12-25T06:29:59Z"),
+            (4_107_542_400, "2100-03-01T00:00:00Z"),
+        ] {
+            assert_eq!(rfc3339(secs), text);
+            assert_eq!(from_rfc3339(text), Some(secs));
+        }
+        for bad in [
+            "",
+            "2026-12-25",
+            "2026-13-01T00:00:00Z",
+            "x-y-zT0:0:0Z",
+            "0001-01-01T00:00:00Z",
+        ] {
+            assert_eq!(from_rfc3339(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn remotes_name_their_repository() {
+        for url in [
+            "https://github.com/a/b.git",
+            "https://github.com/a/b/",
+            "git@github.com:a/b.git",
+            "ssh://git@github.com/a/b",
+        ] {
+            assert_eq!(slug(url).as_deref(), Some("a/b"), "{url}");
+        }
+        assert_eq!(slug("https://gitlab.com/a/b"), None);
+        assert!(!is_slug("a/../b") && !is_slug("a/b?x=1") && !is_slug("a/.."));
+    }
+
+    #[test]
+    fn jobs_without_a_machine_cost_nothing() {
+        let job = |runner: &str, conclusion: &str| {
+            json!({"runner_name": runner, "conclusion": conclusion, "labels": ["macos-latest"],
+                   "started_at": "2026-12-25T06:00:00Z", "completed_at": "2026-12-25T06:01:30Z"})
+        };
+        let j = job_row(&job("GitHub Actions 1", "success"), 1, "ci").unwrap();
+        assert_eq!((j.seconds, j.rate), (90, 0.062));
+        assert!(job_row(&job("", "cancelled"), 1, "ci").is_none());
+        assert!(job_row(&job("x", "skipped"), 1, "ci").is_none());
+    }
+
+    #[test]
+    fn samples_are_spread_over_the_history() {
+        let runs: Vec<RunRow> = (0..100)
+            .map(|id| RunRow {
+                id,
+                workflow: "ci".into(),
+                event: "push".into(),
+                commit: String::new(),
+                tree: None,
+                end: if id == 0 { End::Skipped } else { End::Passed },
+                started: 0,
+                ended: 0,
+            })
+            .collect();
+        let ids: Vec<u64> = sample(&runs, 3).into_iter().map(|s| s.0).collect();
+        assert_eq!(ids, [1, 34, 67]);
+        assert_eq!(sample(&runs[..3], 15).len(), 2);
+    }
+}

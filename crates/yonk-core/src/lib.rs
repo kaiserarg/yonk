@@ -38,6 +38,7 @@ pub mod provenance; // bead yonk-dff.11
 pub mod queue; // bead yonk-ajm0b.4
 pub mod radar; // bead yonk-dff.1
 pub mod refactor; // epic "yonk refactor" (recorded refactors, merge replay)
+pub mod reuse; // yonk reuse: skip a command whose inputs did not change
 pub mod stats; // bead yonk-ifd.6
 pub mod structured; // lockfiles, go.sum, changelogs (bench-lockfiles)
 pub mod test_output; // bead yonk-1lp83.10

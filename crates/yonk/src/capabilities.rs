@@ -474,6 +474,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         example: &["ci", "run"],
     },
     CommandSpec {
+        name: "ci savings",
+        writes: "",
+        dry_run: DryRun::NoOp,
+        dry_run_note: "read-only: runs as usual; refused with --save (which writes the history)",
+        exit_codes: &[OK, ERR],
+        example: &["ci", "savings"],
+    },
+    CommandSpec {
         name: "queue init",
         writes: ".github/workflows/yonk-queue.yml",
         dry_run: DryRun::Preview,
@@ -773,6 +781,23 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
         ],
         example: &["run", "--", "true"],
+    },
+    CommandSpec {
+        name: "reuse",
+        writes: "whatever the command it runs writes, and its passes \
+                 (<git-common-dir>/yonk/reuse/, or --store)",
+        dry_run: DryRun::Preview,
+        dry_run_note: "says whether the command would run, and why; runs and writes nothing",
+        exit_codes: &[
+            (0, "the command passed, now or when nothing it reads was different"),
+            (
+                1,
+                "the command failed: every non-zero code is the command's own, passed through \
+                 (with --each: 1 if any failed)",
+            ),
+            (2, "also: yonk could not start the command"),
+        ],
+        example: &["reuse", "--", "true"],
     },
     CommandSpec {
         name: "headsup",
@@ -1119,6 +1144,12 @@ pub fn apply_dry_run(cmd: Cmd, dry_run: bool) -> Result<Cmd> {
                 "writing .yonk/ci.toml is the whole effect",
             ))
         }
+        Cmd::Ci(a) if matches!(&a.cmd, crate::ci_cmd::CiCmd::Savings(s) if s.save.is_some()) => {
+            return Err(refuse(
+                "ci savings --save",
+                "`yonk ci savings` without --save writes nothing",
+            ))
+        }
         Cmd::Ci(a) if matches!(a.cmd, crate::ci_cmd::CiCmd::Run(_)) => {
             return Err(refuse(
                 "ci run",
@@ -1179,6 +1210,10 @@ pub fn apply_dry_run(cmd: Cmd, dry_run: bool) -> Result<Cmd> {
             Cmd::Headsup(a)
         }
         Cmd::Mcp(_) => return Err(refuse("mcp", "a server has nothing to preview")),
+        Cmd::Reuse(mut a) => {
+            a.dry_run = true;
+            Cmd::Reuse(a)
+        }
         Cmd::Run(_) => {
             return Err(refuse(
                 "run",
@@ -1430,6 +1465,7 @@ mod tests {
     fn previews(cmd: &Cmd) -> bool {
         match cmd {
             Cmd::Setup(a) => a.dry_run,
+            Cmd::Reuse(a) => a.dry_run,
             Cmd::Queue(a) => matches!(&a.cmd, crate::queue::QueueCmd::Init(i) if i.dry_run),
             Cmd::Init(a) => a.dry_run,
             Cmd::Merge(a) => a.dry_run,
