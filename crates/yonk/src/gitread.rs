@@ -247,20 +247,33 @@ pub struct TreeFiles<'a> {
     pub skip: &'a dyn Fn(&str) -> bool,
 }
 
+/// The `git` arguments that list every path of `rev`'s tree, NUL-terminated.
+fn list_tree_args(rev: &str) -> [&str; 7] {
+    [
+        "ls-tree",
+        "-r",
+        "-z",
+        "--full-tree",
+        "--name-only",
+        rev,
+        "--",
+    ]
+}
+
+/// The paths in the output of [`list_tree_args`] whose file name is in `names`.
+fn paths_named(tree: &str, names: &[String]) -> Vec<String> {
+    tree.split_terminator('\0')
+        .filter(|p| {
+            let file = p.rsplit('/').next().unwrap_or(p);
+            names.iter().any(|n| n == file)
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
 /// List tracked manifests without consulting the working tree.
 pub fn package_manifests(repo: &Path, rev: &str) -> Result<Vec<String>> {
-    let tree = git(
-        repo,
-        &[
-            "ls-tree",
-            "-r",
-            "-z",
-            "--full-tree",
-            "--name-only",
-            rev,
-            "--",
-        ],
-    )?;
+    let tree = git(repo, &list_tree_args(rev))?;
     Ok(tree
         .split_terminator('\0')
         .filter(|p| p.ends_with("/package.json") || *p == "package.json")
@@ -276,6 +289,11 @@ impl yonk_core::checks::RepoFiles for TreeFiles<'_> {
             .into_iter()
             .filter(|p| !(self.skip)(p))
             .collect()
+    }
+
+    fn files_named(&self, names: &[String]) -> Option<Vec<String>> {
+        let tree = git(self.repo, &list_tree_args(self.rev)).ok()?;
+        Some(paths_named(&tree, names))
     }
 
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {
@@ -391,6 +409,94 @@ mod tests {
         run(&["add", "-A"]);
         run(&["commit", "-q", "-m", "rename"]);
         (dir, base, "HEAD".to_string())
+    }
+
+    /// A repository with these files in its one commit.
+    fn repo_with(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("yonk-gitread-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (path, text) in files {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let user = ["-c", "user.name=T", "-c", "user.email=t@example.com"];
+        let commit = [&user[..], &["commit", "-q", "-m", "files"]].concat();
+        for args in [&["init", "-q"][..], &["add", "-A"], &commit] {
+            git(&dir, args).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn files_are_listed_by_name() {
+        use yonk_core::checks::RepoFiles;
+        let files = ["K.java", "a/b/K.java", "a/XK.java", "a/K.kt", "s/K.java"];
+        let dir = repo_with("named", &files.map(|p| (p, "class K {}\n")));
+        let tree = |rev| TreeFiles {
+            repo: &dir,
+            rev,
+            skip: &|p| p == "s/K.java",
+        };
+        let names = ["K.java".to_string()];
+        let listed = tree("HEAD").files_named(&names).unwrap();
+        // The skipped file is there, but reads as unknown.
+        assert_eq!(listed, ["K.java", "a/b/K.java", "s/K.java"]);
+        let read = tree("HEAD").read(&listed);
+        let known: Vec<bool> = read.iter().map(Option::is_some).collect();
+        assert_eq!(known, [true, true, false]);
+        assert_eq!(tree("HEAD").files_named(&["L.java".into()]), Some(vec![]));
+        assert_eq!(tree("no-such-rev").files_named(&names), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Bead yonk-g4j6f: one side moves `p.K` to `q.K`, the other imports it from
+    /// `p`. That is fine when an unchanged file still declares `p.K`.
+    #[test]
+    fn a_moved_java_class_is_looked_up_in_the_tree() {
+        use yonk_core::checks::{check_merge_in, FileVersions};
+        const OLD: &str = "package p;\n\npublic class K {\n}\n";
+        const NEW: &str = "package q;\n\npublic class K {\n}\n";
+        const USER: &str = "package r;\n\nimport p.K;\n\npublic class B {\n    K k;\n}\n";
+        for (name, twin) in [("alone", None), ("twin", Some("b/p/K.java"))] {
+            // The tree of the side that did not move the class still has it.
+            let files: Vec<_> = [Some("p/K.java"), twin].into_iter().flatten().collect();
+            let files: Vec<_> = files.into_iter().map(|p| (p, OLD)).collect();
+            let dir = repo_with(name, &files);
+            let tree = TreeFiles {
+                repo: &dir,
+                rev: "HEAD",
+                skip: &|_| false,
+            };
+            for mover_is_ours in [false, true] {
+                let version = |path, base, moved, used, merged| {
+                    let (ours, theirs) = if mover_is_ours {
+                        (moved, used)
+                    } else {
+                        (used, moved)
+                    };
+                    FileVersions {
+                        path,
+                        base,
+                        ours,
+                        theirs,
+                        merged,
+                    }
+                };
+                let found = check_merge_in(
+                    &[
+                        version("p/K.java", OLD, "", OLD, ""),
+                        version("q/K.java", "", NEW, "", NEW),
+                        version("r/B.java", "", "", USER, USER),
+                    ],
+                    &tree,
+                );
+                let want = usize::from(twin.is_none());
+                assert_eq!(found.len(), want, "{name}, {mover_is_ours}: {found:#?}");
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]
