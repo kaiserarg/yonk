@@ -13,12 +13,16 @@
 //! of a name that any of the four or a parameter already declares (bead
 //! yonk-1lp83.170). Only declarations in the same statement list and the
 //! function's own parameters count, so a name declared elsewhere (an `if`
-//! header, an outer block) is never a reason to report.
+//! header, an outer block) is never a reason to report. The one exception is
+//! the alias of a type switch, `switch h := v.(type)`: Go declares it in each
+//! case, so it counts for the statements directly in a case's body, as when
+//! the other side added `h := 2` there (bead yonk-1lp83.287).
 //!
-//! Still missed: a type parameter declared again in the body, the alias of a
-//! type switch or the variable of a `case v := <-ch` declared again in the
-//! case's body, `x, h := ...` where `h` is a constant or a type, and any
-//! declaration in a file with a syntax error in one of its versions.
+//! Still missed: a type parameter declared again in the body, the variable of
+//! a `case v := <-ch` declared again in the case's body, `x, h := ...` with a
+//! new `x` where `h` is a constant, a type or a variable (or alias) of another
+//! type, and any declaration in a file with a syntax error in one of its
+//! versions.
 
 use super::fields::go_struct_members;
 use super::{walk, FileAnalysis, Finding, FindingKind, BASE, MERGED, OURS, THEIRS};
@@ -44,6 +48,8 @@ struct Redeclared {
     earlier: usize,
     /// `:=`, `var`, `const` or `type`.
     word: &'static str,
+    /// `earlier` is the header of a type switch whose alias has the name.
+    by_alias: bool,
 }
 
 /// What one version of a file repeats.
@@ -53,7 +59,7 @@ struct Repeated<'a> {
     /// more than once, with their highest count.
     counted: BTreeMap<(What, &'a str), usize>,
     /// The names declared again in one scope, with the first place. A `:=`
-    /// goes by its first name.
+    /// goes by its first name, or by the alias of the type switch it repeats.
     locals: BTreeMap<&'a str, Redeclared>,
 }
 
@@ -100,8 +106,13 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
                 line,
                 earlier,
                 word,
+                by_alias,
             } = again;
-            let message = if word == ":=" {
+            let message = if by_alias {
+                format!(
+                    "line {line} of the merged file declares `{name}` with `{word}`, but the type switch on line {earlier} already declares `{name}` in each of its cases, which doesn't compile"
+                )
+            } else if word == ":=" {
                 format!(
                     "line {line} of the merged file declares `{name}` with `:=`, but nothing on its left is new in that scope, which doesn't compile"
                 )
@@ -162,7 +173,7 @@ fn repeated<'a>(tree: &Tree, src: &'a str) -> Repeated<'a> {
             }
         }
         // One list is one scope: a block or the body of a case.
-        "statement_list" => redeclared(node, HashMap::new(), src, &mut out.locals),
+        "statement_list" => redeclared(node, HashMap::new(), None, src, &mut out.locals),
         "function_declaration" | "method_declaration" | "func_literal" => {
             // Go declares the parameters in the scope of the body.
             let known = parameters(node, src);
@@ -175,7 +186,26 @@ fn repeated<'a>(tree: &Tree, src: &'a str) -> Repeated<'a> {
                     .named_children(&mut c)
                     .filter(|n| n.kind() == "statement_list")
                 {
-                    redeclared(list, known.clone(), src, &mut out.locals);
+                    redeclared(list, known.clone(), None, src, &mut out.locals);
+                }
+            }
+        }
+        "type_switch_statement" => {
+            let alias = type_switch_alias(node, src);
+            if alias.is_none() {
+                return;
+            }
+            let mut c = node.walk();
+            for case in node
+                .named_children(&mut c)
+                .filter(|n| matches!(n.kind(), "type_case" | "default_case"))
+            {
+                let mut c = case.walk();
+                for list in case
+                    .named_children(&mut c)
+                    .filter(|n| n.kind() == "statement_list")
+                {
+                    redeclared(list, HashMap::new(), alias, src, &mut out.locals);
                 }
             }
         }
@@ -198,13 +228,21 @@ fn keep_repeated<'a>(
 
 /// Add each declaration directly in `list` of a name the scope already has to
 /// `out`. A `:=` counts when it declares no new name, by its first one.
-/// `known` has the names the scope starts with and their lines.
+/// `known` has the names the scope starts with and their lines. `alias` is the
+/// name and line of the type switch `list` is a case of, if it names one.
 fn redeclared<'a>(
     list: Node,
     mut known: HashMap<&'a str, usize>,
+    alias: Option<(&'a str, usize)>,
     src: &'a str,
     out: &mut BTreeMap<&'a str, Redeclared>,
 ) {
+    known.extend(alias);
+    let is_alias = |name: &str| alias.is_some_and(|(a, _)| a == name);
+    // Whether an earlier `:=` in the list has the alias on its left. The list
+    // on its own, without the alias, then repeats what comes after it too, and
+    // both must go by the same name.
+    let mut alias_seen = false;
     let mut c = list.walk();
     for statement in list.named_children(&mut c) {
         let Some(statement) = unlabeled(statement) else {
@@ -219,13 +257,21 @@ fn redeclared<'a>(
                     continue;
                 };
                 let line = statement.start_position().row + 1;
-                if let Some(&first) = names.first() {
+                let aliased = names.iter().find(|n| is_alias(n));
+                if let Some(&name) = aliased.filter(|_| !alias_seen).or(names.first()) {
                     if names.iter().all(|n| known.contains_key(n)) {
-                        if let Some(&earlier) = known.get(first) {
-                            keep_first(first, line, earlier, ":=", out);
+                        if let Some(&earlier) = known.get(name) {
+                            let again = Redeclared {
+                                line,
+                                earlier,
+                                word: ":=",
+                                by_alias: is_alias(name),
+                            };
+                            keep_first(name, again, out);
                         }
                     }
                 }
+                alias_seen |= aliased.is_some();
                 for name in names {
                     known.entry(name).or_insert(line);
                 }
@@ -236,7 +282,15 @@ fn redeclared<'a>(
         let mut declare = |spec: Node| {
             for (name, line) in declared_names(spec, src) {
                 match known.get(name) {
-                    Some(&earlier) => keep_first(name, line, earlier, word, out),
+                    Some(&earlier) => {
+                        let again = Redeclared {
+                            line,
+                            earlier,
+                            word,
+                            by_alias: is_alias(name),
+                        };
+                        keep_first(name, again, out);
+                    }
                     None => {
                         known.insert(name, line);
                     }
@@ -257,24 +311,27 @@ fn redeclared<'a>(
 }
 
 /// Keep the first place in the file that declares `name` again: a function's
-/// body is looked at both with and without its parameters.
-fn keep_first<'a>(
-    name: &'a str,
-    line: usize,
-    earlier: usize,
-    word: &'static str,
-    out: &mut BTreeMap<&'a str, Redeclared>,
-) {
-    if !out.get(name).is_some_and(|old| old.line <= line) {
-        out.insert(
-            name,
-            Redeclared {
-                line,
-                earlier,
-                word,
-            },
-        );
+/// body is looked at both with and without its parameters, and a case's both
+/// with and without the alias of its type switch.
+fn keep_first<'a>(name: &'a str, again: Redeclared, out: &mut BTreeMap<&'a str, Redeclared>) {
+    if !out.get(name).is_some_and(|old| old.line <= again.line) {
+        out.insert(name, again);
     }
+}
+
+/// The name `switch h := v.(type)` declares in each of its cases, with its
+/// 1-based line. What an initializer declares (`switch h := f(); h.(type)`) is
+/// in a scope around the cases, so it doesn't count.
+fn type_switch_alias<'a>(switch: Node, src: &'a str) -> Option<(&'a str, usize)> {
+    let alias = switch.child_by_field_name("alias")?;
+    let mut c = alias.walk();
+    let mut names = alias.named_children(&mut c).filter(|n| !n.is_extra());
+    let name = names.next().filter(|n| n.kind() == "identifier")?;
+    if names.next().is_some() {
+        return None;
+    }
+    let text = src.get(name.byte_range()).filter(|&n| n != "_")?;
+    Some((text, name.start_position().row + 1))
 }
 
 /// The statement behind any labels, which open no scope. `None` for a label
