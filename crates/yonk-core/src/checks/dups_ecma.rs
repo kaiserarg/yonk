@@ -1,8 +1,8 @@
-//! A TypeScript enum member, a `let`, `const` or `class` of one block, or a
-//! key of one object literal, that the merged file has twice while base and
-//! both sides have it once at most: each side added it, or moved it, on
-//! different lines. The texts merge clean and the result doesn't compile, or
-//! doesn't load (beads yonk-wxhgh and yonk-z9wn5.21).
+//! A TypeScript enum member, a `let`, `const`, `class` or function of one
+//! block, or a key of one object literal, that the merged file has twice while
+//! base and both sides have it once at most: each side added it, or moved it,
+//! on different lines. The texts merge clean and the result doesn't compile,
+//! or doesn't load (beads yonk-wxhgh, yonk-z9wn5.21 and yonk-1lp83.171).
 //!
 //! Only the merged text says where the duplicate is; blocks, enums and
 //! literals are never matched between versions. A name that base or a side
@@ -13,13 +13,20 @@
 //! its setter is no repeat. Computed and escaped keys, `__proto__` and keys
 //! inside `{...spread}` don't count.
 //!
+//! A function counts only with a body: overload signatures and `declare`d
+//! functions repeat by design. Beside a `let`, `const` or `class` of its name
+//! it is an error in both languages. Two functions are one in TypeScript;
+//! plain JavaScript keeps the last, so there they are reported only when they
+//! differ in more than comments, layout and quotes.
+//!
 //! The merge driver counts a clash in a top-level literal by itself, so when
 //! it runs this check on git's result, a key it is certain to have counted is
 //! left to it (see [`merge_counts`]). Every other caller gets them reported here.
 //!
-//! Not reported: a clash with something that may itself repeat (`var`, a
-//! function, a parameter), and top-level definitions, which
-//! [`super::duplicate_definitions`] compares.
+//! Not reported: a clash with a `var` or a parameter; a function beside a
+//! `declare`d name, which may merge with it; equal functions in JavaScript,
+//! though an inner block of strict code rejects them; and top-level
+//! definitions, which [`super::duplicate_definitions`] compares.
 
 use super::{
     enum_member_name, node_field, plain_string, strip_dup_suffix, uses_ts, walk, FileAnalysis,
@@ -38,15 +45,43 @@ enum Key<'a> {
     Member(&'a str, &'a str),
     /// A name declared in a block.
     Local(&'a str),
+    /// A name of a block that a function has, and another function or one
+    /// `let`, `const` or `class`. Not a [`Key::Local`]: JavaScript may repeat
+    /// a function, which must not silence a clash of two `const`.
+    Function(&'a str),
     /// A key of an object literal.
     Property(&'a str),
 }
 
 /// How a [`Key`] is repeated in one container.
-struct Repeat {
+struct Repeat<'a> {
     count: usize,
-    /// Whether a value is lost; always true but for a [`Key::Property`].
+    /// Whether a value is lost; always true but for a [`Key::Property`] and
+    /// functions that repeat each other.
     values_differ: bool,
+    /// The `let`, `const` or `class` a [`Key::Function`] clashes with.
+    beside: Option<&'a str>,
+}
+
+/// How a statement declares a name in its block.
+#[derive(Clone, Copy)]
+enum Form<'t, 'a> {
+    /// With this keyword: `let`, `const` or `class`.
+    Lexical(&'a str),
+    /// The same, but `declare`d.
+    Ambient,
+    /// As a function with a body.
+    Function(Node<'t>),
+}
+
+/// The declarations of one name in one block.
+#[derive(Default)]
+struct Tally<'t, 'a> {
+    /// All but the functions.
+    lexical: usize,
+    /// The keyword of the first that is not `declare`d.
+    firm: Option<&'a str>,
+    functions: Vec<Node<'t>>,
 }
 
 /// What an entry of an object literal defines for its key.
@@ -79,11 +114,12 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
                 break;
             }
             match repeats(v) {
-                Some(before) => found.retain(|k, _| !before.contains_key(k)),
+                Some(before) => found.retain(|k, _| !already(&before, k)),
                 None => found.clear(),
             }
         }
-        for (key, Repeat { count: n, .. }) in found {
+        for (key, repeat) in found {
+            let n = repeat.count;
             // `duplicate_definitions` runs first and sees some of these.
             if out.iter().take(earlier).any(|o| {
                 o.kind == FindingKind::DuplicateDefinition
@@ -109,6 +145,10 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
                         "the merged file declares `{name}` {n} times in one block, which is a syntax error"
                     ),
                 ),
+                Key::Function(name) => (
+                    name.to_string(),
+                    function_message(f.lang, name, &repeat),
+                ),
             };
             out.push(Finding {
                 path: f.path.map(str::to_string),
@@ -122,9 +162,43 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
 }
 
 /// Whether repeating `key` breaks something: JavaScript accepts a key with
-/// equal values.
+/// equal values, and equal functions.
 fn loses(lang: Language, key: &Key, repeat: &Repeat) -> bool {
-    repeat.values_differ || lang != Language::JavaScript || !matches!(key, Key::Property(_))
+    repeat.values_differ
+        || lang != Language::JavaScript
+        || !matches!(key, Key::Property(_) | Key::Function(_))
+}
+
+/// Whether an input with the repeats `before` already has the one of `key`,
+/// maybe with another mix of functions and other declarations.
+fn already(before: &BTreeMap<Key, Repeat>, key: &Key) -> bool {
+    before.contains_key(key)
+        || match *key {
+            Key::Function(name) => before.contains_key(&Key::Local(name)),
+            // Functions alone may be legal there.
+            Key::Local(name) => before
+                .get(&Key::Function(name))
+                .is_some_and(|r| r.beside.is_some()),
+            _ => false,
+        }
+}
+
+/// The message for a [`Key::Function`].
+fn function_message(lang: Language, name: &str, repeat: &Repeat) -> String {
+    if let Some(keyword) = repeat.beside {
+        return format!(
+            "the merged file declares `{name}` in one block both as `{keyword} {name}` and as `function {name}`, which is a syntax error"
+        );
+    }
+    let effect = if lang == Language::JavaScript {
+        "only the last one is used"
+    } else {
+        "which doesn't compile"
+    };
+    format!(
+        "the merged file has `function {name}` {} times in one block, {effect}",
+        repeat.count
+    )
 }
 
 /// The finding for a key one object literal has `n` times.
@@ -362,7 +436,7 @@ fn plain_key<'a>(entry: Node, src: &'a str) -> Option<&'a str> {
 fn names(symbol: &str, key: Key) -> bool {
     let (owner, name) = match key {
         Key::Member(owner, name) => (owner, name),
-        Key::Local(name) => return symbol.rsplit('/').next() == Some(name),
+        Key::Local(name) | Key::Function(name) => return symbol.rsplit('/').next() == Some(name),
         Key::Property(_) => return false,
     };
     symbol
@@ -380,27 +454,12 @@ fn repeated<'a>(
     tree: &Tree,
     src: &'a str,
     skip: impl Fn(Node, &str) -> bool,
-) -> BTreeMap<Key<'a>, Repeat> {
+) -> BTreeMap<Key<'a>, Repeat<'a>> {
     let mut out = BTreeMap::new();
     walk(tree, |node| {
-        let mut owner = None;
         let mut found = Vec::new();
         match node.kind() {
-            "enum_declaration" => {
-                owner = node_field(node, "name", src);
-                let Some(body) = node.child_by_field_name("body").filter(|_| owner.is_some())
-                else {
-                    return;
-                };
-                let mut c = body.walk();
-                found.extend(body.named_children(&mut c).filter_map(|m| {
-                    let name = match m.kind() {
-                        "enum_assignment" => m.child_by_field_name("name")?,
-                        _ => m,
-                    };
-                    enum_member_name(name, src)
-                }));
-            }
+            "enum_declaration" => return enum_repeats(node, src, &mut out),
             "statement_block" => {
                 let mut c = node.walk();
                 for statement in node.named_children(&mut c) {
@@ -423,29 +482,114 @@ fn repeated<'a>(
             "object" => return object_repeats(node, src, &skip, &mut out),
             _ => return,
         }
-        if found.len() < 2 {
-            return;
-        }
-        let mut counts = HashMap::new();
-        for name in found {
-            *counts.entry(name).or_insert(0) += 1;
-        }
-        for (name, n) in counts.into_iter().filter(|&(_, n)| n > 1) {
-            let key = owner.map_or(Key::Local(name), |o| Key::Member(o, name));
-            add(&mut out, key, n, true);
+        if found.len() > 1 {
+            block_repeats(found, src, &mut out);
         }
     });
     out
 }
 
+/// Add the members the enum `node` has more than once.
+fn enum_repeats<'a>(node: Node, src: &'a str, out: &mut BTreeMap<Key<'a>, Repeat<'a>>) {
+    let Some(owner) = node_field(node, "name", src) else {
+        return;
+    };
+    let Some(body) = node.child_by_field_name("body") else {
+        return;
+    };
+    let mut counts = HashMap::new();
+    let mut c = body.walk();
+    for name in body.named_children(&mut c).filter_map(|m| {
+        let name = match m.kind() {
+            "enum_assignment" => m.child_by_field_name("name")?,
+            _ => m,
+        };
+        enum_member_name(name, src)
+    }) {
+        *counts.entry(name).or_insert(0) += 1;
+    }
+    for (name, n) in counts.into_iter().filter(|&(_, n)| n > 1) {
+        add(out, Key::Member(owner, name), n, true, None);
+    }
+}
+
+/// Add the names that clash among those `found` in one block.
+fn block_repeats<'a>(
+    found: Vec<(&'a str, Form<'_, 'a>)>,
+    src: &str,
+    out: &mut BTreeMap<Key<'a>, Repeat<'a>>,
+) {
+    let mut names: HashMap<&str, Tally> = HashMap::new();
+    for (name, form) in found {
+        let tally = names.entry(name).or_default();
+        match form {
+            Form::Lexical(keyword) => {
+                tally.lexical += 1;
+                tally.firm = tally.firm.or(Some(keyword));
+            }
+            Form::Ambient => tally.lexical += 1,
+            Form::Function(node) => tally.functions.push(node),
+        }
+    }
+    for (name, tally) in names {
+        let functions = tally.functions.len();
+        let count = tally.lexical + functions;
+        if tally.lexical > 1 {
+            add(out, Key::Local(name), count, true, None);
+        } else if functions > 0 && tally.firm.is_some() {
+            add(out, Key::Function(name), count, true, tally.firm);
+        } else if let [first, rest @ ..] = tally.functions.as_slice() {
+            if !rest.is_empty() {
+                let tokens = function_tokens(*first, src);
+                let differ = rest.iter().any(|&f| function_tokens(f, src) != tokens);
+                add(out, Key::Function(name), functions, differ, None);
+            }
+        }
+    }
+}
+
+/// The tokens of `function`, to compare with another: without comments,
+/// layout and quote style. Text inside a string counts as it is written.
+fn function_tokens<'a>(function: Node, src: &'a str) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut work = vec![function];
+    while let Some(node) = work.pop() {
+        if matches!(node.kind(), "comment" | "html_comment") {
+            continue;
+        }
+        if node.child_count() > 0 {
+            let mut c = node.walk();
+            let from = work.len();
+            work.extend(node.children(&mut c));
+            // The first child is next.
+            if let Some(children) = work.get_mut(from..) {
+                children.reverse();
+            }
+        } else if node.kind() == "'" {
+            out.push("\"");
+        } else {
+            out.extend(src.get(node.byte_range()).filter(|t| !t.is_empty()));
+        }
+    }
+    out
+}
+
 /// Record that one container has `key` `count` times.
-fn add<'a>(out: &mut BTreeMap<Key<'a>, Repeat>, key: Key<'a>, count: usize, values_differ: bool) {
+fn add<'a>(
+    out: &mut BTreeMap<Key<'a>, Repeat<'a>>,
+    key: Key<'a>,
+    count: usize,
+    values_differ: bool,
+    beside: Option<&'a str>,
+) {
     let repeat = out.entry(key).or_insert(Repeat {
         count,
         values_differ,
+        beside,
     });
     repeat.count = repeat.count.max(count);
     repeat.values_differ |= values_differ;
+    repeat.beside = repeat.beside.or(beside);
 }
 
 /// Add the keys the object literal `object` itself has more than once, not
@@ -454,7 +598,7 @@ fn object_repeats<'a>(
     object: Node,
     src: &'a str,
     skip: impl Fn(Node, &str) -> bool,
-    out: &mut BTreeMap<Key<'a>, Repeat>,
+    out: &mut BTreeMap<Key<'a>, Repeat<'a>>,
 ) {
     if object.named_child_count() < 2 {
         return;
@@ -500,7 +644,7 @@ fn object_repeats<'a>(
             _ => true,
         };
         if !skip(object, key) {
-            add(out, Key::Property(key), entries.len(), differ);
+            add(out, Key::Property(key), entries.len(), differ, None);
         }
     }
 }
@@ -573,9 +717,12 @@ fn entry_value(entry: Node, src: &str) -> Option<String> {
     )
 }
 
-/// Add the names `statement` itself binds in its block with `let`, `const`
-/// or `class`, not those of blocks inside it.
-fn declared<'a>(statement: Node, src: &'a str, out: &mut Vec<&'a str>) {
+/// Add the names `statement` itself binds in its block with `let`, `const`,
+/// `class` or as a function with a body, not those of blocks inside it.
+fn declared<'t, 'a>(statement: Node<'t>, src: &'a str, out: &mut Vec<(&'a str, Form<'t, 'a>)>) {
+    // How the names below are declared: a statement is one declaration.
+    let mut form = Form::Ambient;
+    let mut ambient = false;
     let mut work = vec![statement];
     while let Some(node) = work.pop() {
         let mut c = node.walk();
@@ -583,13 +730,31 @@ fn declared<'a>(statement: Node, src: &'a str, out: &mut Vec<&'a str>) {
             // In a namespace.
             "export_statement" => work.extend(node.child_by_field_name("declaration")),
             // A `declare global` block, a child too, is not followed.
-            "ambient_declaration" => work.extend(node.named_children(&mut c)),
-            "lexical_declaration" => work.extend(
-                node.named_children(&mut c)
-                    .filter(|d| d.kind() == "variable_declarator")
-                    .filter_map(|d| d.child_by_field_name("name")),
-            ),
+            "ambient_declaration" => {
+                ambient = true;
+                work.extend(node.named_children(&mut c));
+            }
+            "lexical_declaration" => {
+                if let Some(keyword) = node_field(node, "kind", src).filter(|_| !ambient) {
+                    form = Form::Lexical(keyword);
+                }
+                work.extend(
+                    node.named_children(&mut c)
+                        .filter(|d| d.kind() == "variable_declarator")
+                        .filter_map(|d| d.child_by_field_name("name")),
+                );
+            }
+            // An overload is a `function_signature`.
+            "function_declaration" | "generator_function_declaration" => {
+                if !ambient && node.child_by_field_name("body").is_some() {
+                    form = Form::Function(node);
+                    work.extend(node.child_by_field_name("name"));
+                }
+            }
             "class_declaration" | "abstract_class_declaration" => {
+                if !ambient {
+                    form = Form::Lexical("class");
+                }
                 work.extend(node.child_by_field_name("name"));
             }
             // Destructuring: never a key or a default value.
@@ -602,7 +767,8 @@ fn declared<'a>(statement: Node, src: &'a str, out: &mut Vec<&'a str>) {
             }
             "identifier" | "type_identifier" | "shorthand_property_identifier_pattern" => {
                 // An escape (`\u007a`) may spell another name.
-                out.extend(src.get(node.byte_range()).filter(|n| !n.contains('\\')));
+                let name = src.get(node.byte_range()).filter(|n| !n.contains('\\'));
+                out.extend(name.map(|n| (n, form)));
             }
             _ => {}
         }
