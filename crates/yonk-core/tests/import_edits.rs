@@ -298,6 +298,40 @@ fn a_name_added_from_the_old_path_conflicts() {
     assert_conflict([BASE, &ours, &own]);
 }
 
+/// The whole folder may have moved, not only the module with the new path.
+#[test]
+fn a_new_import_from_the_folder_the_other_side_left_conflicts() {
+    let ours = edit(BASE, &[PICKER]);
+    let old = "import { Picker } from \"@app/old/Picker\";\n";
+    let added = format!("{old}import {{ Row }} from \"@app/old/Row\";\n");
+    let theirs = edit(SORTED, &[(old, &added)]);
+    assert_conflict([BASE, &ours, &theirs]);
+}
+
+#[test]
+fn a_new_import_from_another_folder_merges() {
+    let ours = edit(BASE, &[PICKER]);
+    let old = "import { Picker } from \"@app/old/Picker\";\n";
+    let added = format!("{old}import {{ Row }} from \"@app/rows/Row\";\n");
+    let theirs = edit(SORTED, &[(old, &added)]);
+    assert_clean([BASE, &ours, &theirs], &edit(&theirs, &[PICKER]));
+}
+
+/// With new relative paths the file itself may have moved, and then every
+/// relative path the other side adds is wrong.
+#[test]
+fn a_new_relative_import_beside_changed_relative_paths_conflicts() {
+    let relative = |text: &str| text.replace("@app/old/", "./");
+    let (base, sorted) = (relative(BASE), relative(SORTED));
+    let moved = [("./Panel", "../ui/Panel"), ("./Picker", "../ui/Picker")];
+    let ours = edit(&base, &moved);
+    assert_clean([&base, &ours, &sorted], &edit(&sorted, &moved));
+    let old = "import { Picker } from \"./Picker\";\n";
+    let added = format!("{old}import {{ Row }} from \"./rows/Row\";\n");
+    let theirs = edit(&sorted, &[(old, &added)]);
+    assert_conflict([&base, &ours, &theirs]);
+}
+
 /// Both sides only changed paths, one of them to the path the other left. The
 /// two `import type` lines keep `merge_imports` out of it.
 #[test]

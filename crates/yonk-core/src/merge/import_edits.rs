@@ -221,6 +221,10 @@ impl<'a> Block<'a> {
     /// or binds one name twice.
     fn read(lang: Language, text: &'a str) -> Option<Self> {
         let parsed = parse_with_tree(lang, text).ok()?;
+        // Also an error or a missing token deep inside a statement.
+        if parsed.tree.root_node().has_error() {
+            return None;
+        }
         let mut stmts = Vec::new();
         for node in children(parsed.tree.root_node()) {
             match node.kind() {
@@ -322,6 +326,14 @@ fn repathed(base: &Block, paths: &Block, layout: &Block) -> Option<String> {
     {
         return None;
     }
+    let known: HashSet<&str> = base.stmts.iter().map(|s| s.path).collect();
+    if layout
+        .stmts
+        .iter()
+        .any(|s| !known.contains(s.path) && may_have_moved(s.path, &left))
+    {
+        return None;
+    }
     // Two statements from one module where neither side has two.
     let in_paths = counts(paths.stmts.iter().map(|s| (s.typed, s.path)));
     let in_layout = counts(layout.stmts.iter().map(|s| (s.typed, s.path)));
@@ -341,6 +353,21 @@ fn repathed(base: &Block, paths: &Block, layout: &Block) -> Option<String> {
         return None;
     }
     layout.with_paths(&new_paths)
+}
+
+/// `None` for a path without a `/`.
+fn folder(path: &str) -> Option<&str> {
+    path.rsplit_once('/').map(|(dir, _)| dir)
+}
+
+/// Whether the module at `new`, a path one side started to import from, may
+/// have moved with the paths the other side `left`: it is in the same folder,
+/// or both are relative and the importing file itself may have moved.
+fn may_have_moved(new: &str, left: &HashSet<&str>) -> bool {
+    let dir = folder(new);
+    left.iter().any(|old| {
+        (dir.is_some() && dir == folder(old)) || (new.starts_with('.') && old.starts_with('.'))
+    })
 }
 
 fn counts<'a>(list: impl Iterator<Item = (bool, &'a str)>) -> HashMap<(bool, &'a str), usize> {
