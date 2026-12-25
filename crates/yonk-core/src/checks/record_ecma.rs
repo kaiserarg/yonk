@@ -1,20 +1,28 @@
 //! Part of check 5, [`FindingKind::MissingField`]: one side adds a member to a
 //! TypeScript enum or a union of strings, the other adds an object literal
-//! typed `Record<E, ..>` (or `satisfies Record<E, ..>`) that lacks it. Git
-//! merges both clean, but the result no longer compiles (bead yonk-4bbnl).
+//! typed `Record<E, ..>` or `{ [k in E]: .. }` (in an annotation or after
+//! `satisfies`) that lacks it. Git merges both clean, but the result no longer
+//! compiles (beads yonk-4bbnl, yonk-1lp83.134).
 //!
 //! The key type must be a top-level enum or type alias of the literal's own
-//! file, or a named import, through a relative path, of one that another file
-//! of the merge exports where it declares it. Enum values must be plain
-//! strings or decimal integers, or implicit after one. Every key of the
-//! literal must be `[E.A]` or `[E["A"]]` for an enum, a plain name or string
-//! for a union. Anything else, a spread or a name bound twice in a file is
-//! unknown, and unknown gives no finding: the merge driver rejects a clean
-//! merge that has one.
+//! file, or one that another file of the merge exports where it declares it,
+//! imported through a relative path by name (`E`) or in a namespace import
+//! (`a.E`). Enum values must be plain strings or decimal integers, or implicit
+//! after one. Every key of the literal must be `[E.A]` or `[E["A"]]` for an
+//! enum, with `E` spelled as in the key type, and a plain name or string for a
+//! union. Anything else, a spread or a name bound twice in a file is unknown,
+//! and unknown gives no finding: the merge driver rejects a clean merge that
+//! has one.
+//!
+//! Still missed: a type in a nested namespace (`a.b.E`), one imported through
+//! a barrel, a default import or `import a = require(..)`, `[E.A]` in a
+//! literal keyed by `a.E`, `keyof`, `[k in E]-?:`, and a `Record` or mapped
+//! type behind an alias, in parentheses or in another type. An optional mapped
+//! type (`?:`) and one with `as` need not have every member.
 //!
 //! No syntax tree is read before the entities show that one side changed an
-//! enum or a union and the other side changed a file that names it beside a
-//! `Record`.
+//! enum or a union and the other side changed a file that names it and has a
+//! `Record` or a `[k in ..]`.
 
 use super::keys_ecma::resolves_to;
 use super::{
@@ -34,7 +42,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
         .iter()
         .filter(|f| matches!(f.lang, Language::TypeScript | Language::Tsx))
         .collect();
-    if !files.iter().any(|f| f.src[MERGED].contains("Record")) {
+    if !files.iter().any(|f| may_hold(f.src[MERGED])) {
         return;
     }
     let mut candidates = Vec::new();
@@ -128,8 +136,29 @@ fn changed_types<'s>(f: &'s FileAnalysis, x: usize) -> BTreeSet<&'s str> {
     out
 }
 
+/// Whether `text` may hold a literal this check reads: it has a `Record` or a
+/// mapped type (`[k in ..]`).
+fn may_hold(text: &str) -> bool {
+    text.contains("Record") || has_mapped(text)
+}
+
+/// Whether `text` seems to have a mapped type.
+fn has_mapped(text: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    text.split('[').skip(1).any(|rest| {
+        let rest = rest.trim_start();
+        let after = rest.trim_start_matches(word);
+        after.len() < rest.len()
+            && after.starts_with(char::is_whitespace)
+            && after
+                .trim_start()
+                .strip_prefix("in")
+                .is_some_and(|key| key.starts_with(char::is_whitespace))
+    })
+}
+
 /// The files that version `y` changed and whose merged text may hold a
-/// `Record` literal for the type `name`.
+/// literal for the type `name`.
 fn users(files: &[&FileAnalysis], name: &str, y: usize) -> Vec<usize> {
     files
         .iter()
@@ -137,7 +166,7 @@ fn users(files: &[&FileAnalysis], name: &str, y: usize) -> Vec<usize> {
         .filter(|(_, f)| {
             let merged = f.src[MERGED];
             f.src[y] != f.src[BASE]
-                && merged.contains("Record")
+                && may_hold(merged)
                 && !merged.contains("@ts-nocheck")
                 && mentions(merged, name)
         })
@@ -236,19 +265,29 @@ impl<'s> Members<'s> {
 /// A key of an object literal.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Key<'s> {
-    /// `[E.A]` or `[E["A"]]`, with `E` the key type.
+    /// `[E.A]` or `[E["A"]]`, with `E` the key type as written.
     Member(&'s str),
     /// `a`, `"a"` or `["a"]`.
     Name(&'s str),
 }
 
-/// An object literal typed `Record<key, ..>`, all of its keys readable.
+/// The key type of a literal.
+enum KeyType<'s> {
+    /// `E`.
+    Local(&'s str),
+    /// `a.E`: the local name `a` and the name in that module.
+    Space(&'s str, &'s str),
+}
+
+/// An object literal typed `Record<key, ..>` or `{ [k in key]: .. }`, all of
+/// its keys readable.
 struct Literal<'s> {
     /// The variable or field it initializes; empty for any other place.
     owner: &'s str,
-    /// The local name of the key type.
-    key: &'s str,
-    /// The `Record<..>` type as written.
+    key: KeyType<'s>,
+    /// Typed `Record<..>`, not a mapped type.
+    record: bool,
+    /// The literal's type as written.
     ty: &'s str,
     keys: BTreeSet<Key<'s>>,
     /// A comment turns off type errors here.
@@ -272,6 +311,8 @@ struct Module<'s> {
     types: HashMap<&'s str, TypeDecl<'s>>,
     /// The module and the name there of each named import, by local name.
     imports: HashMap<&'s str, (&'s str, &'s str)>,
+    /// The module of each namespace import, by local name.
+    spaces: HashMap<&'s str, &'s str>,
     literals: Vec<Literal<'s>>,
 }
 
@@ -285,6 +326,7 @@ impl<'s> Module<'s> {
             match node.kind() {
                 "enum_declaration" | "type_alias_declaration" => out.add_type(node, src),
                 "import_specifier" => out.add_import(node, src),
+                "namespace_import" => out.add_space(node, src),
                 "variable_declarator" | "public_field_definition" | "satisfies_expression" => {
                     out.literals.extend(literal(node, src));
                 }
@@ -314,25 +356,35 @@ impl<'s> Module<'s> {
     }
 
     fn add_import(&mut self, spec: Node, src: &'s str) {
-        let mut statement = spec;
-        while statement.kind() != "import_statement" {
-            let Some(parent) = statement.parent() else {
-                return;
-            };
-            statement = parent;
-        }
-        let source = statement
-            .child_by_field_name("source")
-            .and_then(|s| plain_string(s, src));
-        if let (Some(name), Some(source)) = (node_field(spec, "name", src), source) {
+        if let (Some(name), Some(source)) =
+            (node_field(spec, "name", src), import_source(spec, src))
+        {
             let local = node_field(spec, "alias", src).unwrap_or(name);
             self.imports.insert(local, (source, name));
+        }
+    }
+
+    fn add_space(&mut self, import: Node, src: &'s str) {
+        let local = children(import)
+            .first()
+            .and_then(|name| src.get(name.byte_range()));
+        if let (Some(local), Some(source)) = (local, import_source(import, src)) {
+            self.spaces.insert(local, source);
         }
     }
 
     fn times_bound(&self, name: &str) -> usize {
         self.bound.get(name).copied().unwrap_or(0)
     }
+}
+
+/// The module that the import statement around `node` names.
+fn import_source<'s>(node: Node, src: &'s str) -> Option<&'s str> {
+    let mut statement = node;
+    while statement.kind() != "import_statement" {
+        statement = statement.parent()?;
+    }
+    plain_string(statement.child_by_field_name("source")?, src)
 }
 
 /// The named children of `node` that are no comments.
@@ -461,7 +513,58 @@ fn union_members<'s>(node: Node, src: &'s str) -> Option<Members<'s>> {
     Some(Members::Union(out))
 }
 
-/// The `Record` literal at `site`: a variable or field with a type and a
+/// The key type of `ty`, and whether `ty` is a `Record`. `None`: neither
+/// `Record<key, ..>` nor a mapped type `{ [k in key]: .. }` that requires every
+/// member of its key type.
+fn keyed_type<'t>(ty: Node<'t>, src: &str) -> Option<(Node<'t>, bool)> {
+    match ty.kind() {
+        "generic_type" if node_field(ty, "name", src) == Some("Record") => {
+            let arguments = children(ty.child_by_field_name("type_arguments")?);
+            let [key, _] = arguments.as_slice() else {
+                return None;
+            };
+            Some((*key, true))
+        }
+        "object_type" => {
+            let members = children(ty);
+            let [signature] = members.as_slice() else {
+                return None;
+            };
+            // `?:`, `+?:` and `-?:` are other kinds of annotation.
+            if signature.kind() != "index_signature"
+                || signature.child_by_field_name("type")?.kind() != "type_annotation"
+            {
+                return None;
+            }
+            let clause = children(*signature)
+                .into_iter()
+                .find(|n| n.kind() == "mapped_type_clause")?;
+            if clause.child_by_field_name("alias").is_some() {
+                return None;
+            }
+            Some((clause.child_by_field_name("type")?, false))
+        }
+        _ => None,
+    }
+}
+
+/// The key type at `node`: `E` or `a.E`.
+fn key_type<'s>(node: Node, src: &'s str) -> Option<KeyType<'s>> {
+    match node.kind() {
+        "type_identifier" => src.get(node.byte_range()).map(KeyType::Local),
+        "nested_type_identifier" => {
+            let space = node.child_by_field_name("module")?;
+            if space.kind() != "identifier" {
+                return None;
+            }
+            let name = node_field(node, "name", src)?;
+            Some(KeyType::Space(src.get(space.byte_range())?, name))
+        }
+        _ => None,
+    }
+}
+
+/// The literal at `site`: a variable or field with a type and a
 /// value, or a `satisfies` expression.
 fn literal<'s>(site: Node, src: &'s str) -> Option<Literal<'s>> {
     let (value, ty, named) = if site.kind() == "satisfies_expression" {
@@ -475,17 +578,9 @@ fn literal<'s>(site: Node, src: &'s str) -> Option<Literal<'s>> {
         let ty = *children(annotation).first()?;
         (site.child_by_field_name("value")?, ty, site)
     };
-    if ty.kind() != "generic_type" || node_field(ty, "name", src) != Some("Record") {
-        return None;
-    }
-    let arguments = children(ty.child_by_field_name("type_arguments")?);
-    let [key, _] = arguments.as_slice() else {
-        return None;
-    };
-    if key.kind() != "type_identifier" {
-        return None;
-    }
-    let key = src.get(key.byte_range())?;
+    let (key_node, record) = keyed_type(ty, src)?;
+    let key = key_type(key_node, src)?;
+    let key_text = src.get(key_node.byte_range())?;
     let object = match value.kind() {
         // `{..} as const`; any other `as` hides the literal's own type.
         "as_expression" => {
@@ -499,7 +594,7 @@ fn literal<'s>(site: Node, src: &'s str) -> Option<Literal<'s>> {
     }
     let keys = children(object)
         .into_iter()
-        .map(|member| literal_key(member, key, src))
+        .map(|member| literal_key(member, key_text, src))
         .collect::<Option<_>>()?;
     let owner = match named.kind() {
         "variable_declarator" | "public_field_definition" => node_field(named, "name", src)?,
@@ -508,14 +603,15 @@ fn literal<'s>(site: Node, src: &'s str) -> Option<Literal<'s>> {
     Some(Literal {
         owner,
         key,
+        record,
         ty: src.get(ty.byte_range())?,
         keys,
         silenced: silenced(site, src),
     })
 }
 
-/// The key of `member` in a literal keyed by the type `ty`: `None` for a
-/// spread and for a key that can't be read.
+/// The key of `member` in a literal keyed by the type written `ty`: `None`
+/// for a spread and for a key that can't be read.
 fn literal_key<'s>(member: Node, ty: &str, src: &'s str) -> Option<Key<'s>> {
     let name = match member.kind() {
         "pair" => member.child_by_field_name("key")?,
@@ -536,7 +632,9 @@ fn literal_key<'s>(member: Node, ty: &str, src: &'s str) -> Option<Key<'s>> {
                 return plain_string(inner, src).map(Key::Name);
             }
             let object = inner.child_by_field_name("object")?;
-            if object.kind() != "identifier" || src.get(object.byte_range()) != Some(ty) {
+            if !matches!(object.kind(), "identifier" | "member_expression")
+                || src.get(object.byte_range()) != Some(ty)
+            {
                 return None;
             }
             match inner.kind() {
@@ -600,7 +698,7 @@ impl<'s> World<'_, 's> {
         let read = |f: &FileAnalysis<'s>, v: usize| {
             let src = f.src[v];
             // Also a version without the file.
-            if !home && !src.contains("Record") {
+            if !home && !may_hold(src) {
                 return Some(Module::default());
             }
             if !f.tree_ok(v) {
@@ -630,16 +728,20 @@ impl<'s> World<'_, 's> {
         (module.times_bound(c.name) == 1).then_some(decl.members.as_ref())?
     }
 
-    /// Whether `name` in version `v` of `file` is the type of `c`.
-    fn names(&self, file: usize, v: usize, name: &str, c: &Candidate) -> Option<bool> {
+    /// Whether `key` in version `v` of `file` is the type of `c`.
+    fn names(&self, file: usize, v: usize, key: &KeyType, c: &Candidate) -> Option<bool> {
         let module = self.module(file, v)?;
-        if module.times_bound(name) != 1 {
+        let (KeyType::Local(local) | KeyType::Space(local, _)) = *key;
+        if module.times_bound(local) != 1 {
             return None;
         }
-        if module.types.contains_key(name) {
-            return Some(file == c.home && name == c.name);
-        }
-        let (source, exported) = module.imports.get(name)?;
+        let (source, exported) = match *key {
+            KeyType::Local(name) if module.types.contains_key(name) => {
+                return Some(file == c.home && name == c.name);
+            }
+            KeyType::Local(name) => *module.imports.get(name)?,
+            KeyType::Space(space, name) => (*module.spaces.get(space)?, name),
+        };
         let importer = self.files.get(file)?.path;
         let mut homes = self.files.iter().enumerate().filter(|(_, f)| {
             !f.src[v].is_empty() && resolves_to(importer, source, f.path) == Some(true)
@@ -649,20 +751,24 @@ impl<'s> World<'_, 's> {
             return None;
         }
         let decl = self.module(home, v)?.types.get(exported)?;
-        Some(home == c.home && *exported == c.name && decl.exported)
+        Some(home == c.home && exported == c.name && decl.exported)
     }
 
     /// The readable literals in version `v` of `file` for the type of `c`.
     fn literals(&self, file: usize, v: usize, c: &Candidate) -> Option<Vec<Resolved<'_, 's>>> {
         let module = self.module(file, v)?;
-        if module.literals.is_empty() || module.times_bound("Record") > 0 {
+        if module.literals.is_empty() {
             return Some(Vec::new());
         }
+        let own_record = module.times_bound("Record") > 0;
         let Some(members) = self.members(c, v) else {
             return Some(Vec::new());
         };
         let found = module.literals.iter().filter_map(|literal| {
-            if self.names(file, v, literal.key, c) != Some(true) {
+            if literal.record && own_record {
+                return None;
+            }
+            if self.names(file, v, &literal.key, c) != Some(true) {
                 return None;
             }
             let missing = members.missing(&literal.keys)?;
@@ -783,6 +889,31 @@ mod tests {
     }
 
     #[test]
+    fn finds_mapped_types_in_text() {
+        for text in [
+            "{ [k in E]: 1 }",
+            "{[ K_1\n in\tE]: 1}",
+            "a[0]; [$ in é]",
+            "[[k in E]",
+        ] {
+            assert!(has_mapped(text), "{text}");
+        }
+        for text in [
+            "",
+            "[",
+            "[k",
+            "[k in",
+            "[ in E]",
+            "[k: string]",
+            "[kin E]",
+            "[k into E]",
+            "k in E",
+        ] {
+            assert!(!has_mapped(text), "{text}");
+        }
+    }
+
+    #[test]
     fn reads_no_tree_without_both_changes() {
         let e = "export enum E {\n  A = 'a',\n}\n";
         let e2 = "export enum E {\n  A = 'a',\n  B = 'b',\n}\n";
@@ -795,6 +926,32 @@ mod tests {
         let (found, bytes) = run_dropped(&[("e.ts", [e, e2, e, e2]), ("b.ts", ["", "", l, l])]);
         assert_eq!(found, 1);
         assert!(bytes > 0, "the counter must see a tree that is read");
+
+        for l in [
+            "import { E } from './e';\nexport const L: { [k in E]: string } = { [E.A]: 'x' };\n",
+            "import * as e from './e';\nexport const L: Record<e.E, string> = { [e.E.A]: 'x' };\n",
+        ] {
+            let edited = format!("{l}{other}");
+            let (found, bytes) = run_dropped(&[("e.ts", [e, e2, e, e2]), ("b.ts", ["", "", l, l])]);
+            assert_eq!(found, 1, "{l}");
+            assert!(bytes > 0, "{l}");
+            for (name, files) in [
+                (
+                    "no enum change",
+                    [("e.ts", [e; 4]), ("b.ts", ["", "", l, l])],
+                ),
+                (
+                    "literal unchanged",
+                    [("e.ts", [e, e2, e, e2]), ("b.ts", [l; 4])],
+                ),
+                (
+                    "one side changed both",
+                    [("e.ts", [e, e2, e, e2]), ("b.ts", [l, &edited, l, &edited])],
+                ),
+            ] {
+                assert_eq!(run_dropped(&files), (0, 0), "{name}\n{l}");
+            }
+        }
 
         for (name, files) in [
             (
