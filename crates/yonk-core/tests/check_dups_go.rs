@@ -323,8 +323,9 @@ fn a_short_var_can_repeat_a_parameter_of_its_own_function_only() {
     }
 }
 
-/// These names are declared outside the block that has the `:=`. Go does reject
-/// the type switch alias, but the check only looks at the block itself.
+/// These names are declared outside the block that has the `:=`, which may
+/// declare them again. The alias of a type switch is not one of them: see
+/// `check_dups_go_type_switch_alias.rs`.
 #[test]
 fn a_name_from_outside_the_block_is_not_reported() {
     let cases = [
@@ -337,11 +338,6 @@ fn a_name_from_outside_the_block_is_not_reported() {
             "outer parameter, if",
             ["func k() {", "\tif c {", "\t}"],
             "func k(err error) {",
-        ),
-        (
-            "type switch alias",
-            ["func k() {\n\tswitch v.(type) {", "\tcase int:", "\t}"],
-            "func k() {\n\tswitch err := v.(type) {",
         ),
         (
             "for header",
