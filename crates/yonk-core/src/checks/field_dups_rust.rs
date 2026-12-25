@@ -1,25 +1,106 @@
-//! A field that the merged Rust file sets twice in one struct literal: each
-//! side added it on a different line, so the texts merge clean, but Rust
-//! rejects the result (E0062), also when both values are equal
-//! (bead yonk-1lp83.42).
+//! A name that the merged Rust file has twice in one list, because each side
+//! added it on a different line: the texts merge clean, but Rust rejects the
+//! result (beads yonk-1lp83.42 and yonk-1lp83.168).
 //!
-//! Only the fields written in one literal are compared: a nested literal
-//! counts on its own, and `..base` sets no field by name. A field with an
-//! attribute may be compiled out (`cfg`), so it does not count. Code inside a
-//! macro call is only tokens and is not looked at. A field that base or a side
-//! already repeats in one literal anywhere in the file is left alone.
+//! # What counts
+//!
+//! - A field set twice in one struct literal (E0062), also when both values
+//!   are equal.
+//! - A field declared twice in one struct or struct variant (E0124), also with
+//!   two types.
+//! - A variant declared twice in one enum (E0428), also of two kinds.
+//!
+//! Only the names written in one list are compared: a nested literal and each
+//! struct variant count on their own, and `..base` sets no field by name.
+//!
+//! # What is left out
+//!
+//! The finding can reject a clean merge, so anything unclear is left out:
+//!
+//! - A name that base or a side already repeats in one list anywhere in the
+//!   file.
+//! - A field of a literal with any attribute, and a declared field or variant
+//!   under `cfg` or `cfg_attr`: it may be compiled out.
+//! - A declaration that has, or is inside something that has, an attribute not
+//!   known to leave it alone: `#[cfg]` (or `#![cfg]` inside what is around it),
+//!   or a macro that may rewrite it (a `#[bitfield]` struct may repeat `__`).
+//!   This also misses a struct in a `#[test]` function.
+//! - The fields of a union, and code inside a macro call, which is only tokens.
+//!
+//! # Cost
+//!
+//! Nothing if the merge took one side whole. Else one walk of the merged file,
+//! and then, only if it repeats a name, of the other versions.
 
+use super::paths_rust::{name, text};
 use super::{walk, FileAnalysis, Finding, FindingKind, BASE, MERGED, OURS, THEIRS};
 use std::collections::{HashMap, HashSet};
 use tree_sitter::{Node, Tree};
 
-/// A field set more than once in one struct literal.
+/// Attributes that neither remove an item nor change its fields or variants.
+const HARMLESS: &[&str] = &[
+    "allow",
+    "clap",
+    "deny",
+    "deprecated",
+    "derive",
+    "diesel",
+    "doc",
+    "expect",
+    "forbid",
+    "must_use",
+    "non_exhaustive",
+    "num_enum",
+    "repr",
+    "serde",
+    "sqlx",
+    "strum",
+    "warn",
+];
+
+/// A name written more than once in one list.
 struct Repeat<'a> {
     name: &'a str,
-    /// The literal's type as written, such as `T` or `E::V`.
-    ty: String,
-    /// The 1-based lines of its first two initializers.
+    place: Place,
+    /// The 1-based lines of its first two entries.
     lines: [usize; 2],
+}
+
+/// The list a name is repeated in, with the name of its type as written.
+enum Place {
+    /// The fields of a struct literal, such as `T` or `E::V`.
+    Literal(String),
+    /// The declared fields of a struct.
+    Struct(String),
+    /// The declared fields of a struct variant, `E::V`.
+    Variant(String),
+    /// The variants of an enum.
+    Enum(String),
+}
+
+impl Repeat<'_> {
+    fn message(&self) -> String {
+        let name = self.name;
+        let [first, second] = self.lines;
+        let lines = if first == second {
+            format!("on line {first}")
+        } else {
+            format!("on lines {first} and {second}")
+        };
+        let (what, code) = match &self.place {
+            Place::Literal(ty) => {
+                return format!(
+                    "the merged file sets the field `{name}` twice in one `{ty}` literal, {lines}, which does not compile (E0062)"
+                )
+            }
+            Place::Struct(ty) => (format!("field `{name}` twice in the struct `{ty}`"), "E0124"),
+            Place::Variant(ty) => (format!("field `{name}` twice in the variant `{ty}`"), "E0124"),
+            Place::Enum(ty) => (format!("variant `{name}` twice in the enum `{ty}`"), "E0428"),
+        };
+        format!(
+            "the merged file has the {what}, once from each side, {lines}, which does not compile ({code})"
+        )
+    }
 }
 
 /// Run this check over the analyzed files (see [`super::run`]).
@@ -41,66 +122,143 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
             .flatten()
             .map(|repeat| repeat.name)
             .collect();
-        for Repeat { name, ty, lines } in found {
-            if before.contains(name) {
-                continue;
-            }
-            let [first, second] = lines;
-            let place = if first == second {
-                format!("on line {first}")
-            } else {
-                format!("on lines {first} and {second}")
-            };
+        for repeat in found.iter().filter(|r| !before.contains(r.name)) {
             out.push(Finding {
                 path: f.path.map(str::to_string),
                 kind: FindingKind::DuplicateDefinition,
-                symbol: name.to_string(),
+                symbol: repeat.name.to_string(),
                 side: None,
-                message: format!(
-                    "the merged file sets the field `{name}` twice in one `{ty}` literal, {place}, which does not compile (E0062)"
-                ),
+                message: repeat.message(),
             });
         }
     }
 }
 
-/// The fields that one struct literal of `tree` sets more than once, each
-/// once per literal, in source order of the second initializer.
+/// The names that one list of `tree` has more than once, each once per list,
+/// in source order of the second entry.
 fn repeated<'a>(tree: &Tree, src: &'a str) -> Vec<Repeat<'a>> {
     let mut out = Vec::new();
     walk(tree, |node| {
-        // Error recovery could have joined two literals.
-        if node.kind() != "struct_expression" || node.has_error() {
-            return;
-        }
+        let list = match node.kind() {
+            "struct_expression" => "field_initializer_list",
+            "struct_item" | "enum_variant" => "field_declaration_list",
+            "enum_item" => "enum_variant_list",
+            _ => return,
+        };
         let Some(body) = node.child_by_field_name("body") else {
             return;
         };
-        // A literal with one field has no repeat.
-        if body.named_child_count() < 2 {
+        // A list with one entry has no repeat. Error recovery could have
+        // joined two lists.
+        if body.kind() != list || body.named_child_count() < 2 || node.has_error() {
             return;
         }
-        // The line of a field's first initializer, `None` once reported.
-        let mut seen: HashMap<&str, Option<usize>> = HashMap::new();
-        let mut c = body.walk();
-        for child in body.named_children(&mut c) {
-            let Some((name, line)) = field(child, src) else {
-                continue;
-            };
-            let Some(first) = seen.get_mut(name) else {
-                seen.insert(name, Some(line));
-                continue;
-            };
-            if let (Some(first), Some(ty)) = (first.take(), type_name(node, src)) {
-                out.push(Repeat {
-                    name,
-                    ty,
-                    lines: [first, line],
-                });
+        let twice = if node.kind() == "struct_expression" {
+            let mut c = body.walk();
+            let fields = body.named_children(&mut c);
+            twice(fields.filter_map(|child| field(child, src)))
+        } else {
+            twice(declared(body, src))
+        };
+        for (name, lines) in twice {
+            if let Some(place) = place(node, src) {
+                out.push(Repeat { name, place, lines });
             }
         }
     });
     out
+}
+
+/// Each name that `entries` has more than once, with its first two lines.
+fn twice<'a>(entries: impl IntoIterator<Item = (&'a str, usize)>) -> Vec<(&'a str, [usize; 2])> {
+    let mut out = Vec::new();
+    // The line of a name's first entry, `None` once reported.
+    let mut seen: HashMap<&str, Option<usize>> = HashMap::new();
+    for (name, line) in entries {
+        let Some(first) = seen.get_mut(name) else {
+            seen.insert(name, Some(line));
+            continue;
+        };
+        if let Some(first) = first.take() {
+            out.push((name, [first, line]));
+        }
+    }
+    out
+}
+
+/// Where the names of `node`'s list are; `None` if it is unclear whether Rust
+/// sees the list as written.
+fn place(node: Node, src: &str) -> Option<Place> {
+    let ty = |n: Node| name(n, "name", src).map(str::to_string);
+    match node.kind() {
+        "struct_expression" => type_name(node, src).map(Place::Literal),
+        "struct_item" => as_written(node, src).then(|| ty(node).map(Place::Struct))?,
+        "enum_item" => as_written(node, src).then(|| ty(node).map(Place::Enum))?,
+        "enum_variant" => {
+            let item = node.parent()?.parent()?;
+            // Any other attribute of a variant only helps a derive.
+            if attributes_above(node).any(|a| may_be_cfg(a, src)) || !as_written(item, src) {
+                return None;
+            }
+            Some(Place::Variant(format!("{}::{}", ty(item)?, ty(node)?)))
+        }
+        _ => None,
+    }
+}
+
+/// The declared fields or variants of `body` that are always there, each with
+/// its 1-based line.
+fn declared<'a>(body: Node, src: &'a str) -> Vec<(&'a str, usize)> {
+    let mut out = Vec::new();
+    // Here an attribute stands before its entry, not inside it.
+    let mut cfg = false;
+    let mut c = body.walk();
+    for entry in body.named_children(&mut c) {
+        match entry.kind() {
+            "attribute_item" => cfg |= may_be_cfg(entry, src),
+            "field_declaration" | "enum_variant" => {
+                let removable = std::mem::take(&mut cfg);
+                if let Some(name) = name(entry, "name", src).filter(|_| !removable) {
+                    // The entry starts at its `pub`, maybe on another line.
+                    let at = entry.child_by_field_name("name").unwrap_or(entry);
+                    out.push((name, at.start_position().row + 1));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The path of an attribute (`serde`, `cxx::bridge`).
+fn attribute<'a>(n: Node, src: &'a str) -> Option<&'a str> {
+    text(n.named_child(0)?.named_child(0)?, src)
+}
+
+/// Whether an attribute is `cfg` or `cfg_attr`, or can't be read.
+fn may_be_cfg(n: Node, src: &str) -> bool {
+    let path = attribute(n, src).map(|path| path.strip_prefix("r#").unwrap_or(path));
+    matches!(path, None | Some("cfg" | "cfg_attr"))
+}
+
+/// The outer attributes of `n`, which stand before it.
+fn attributes_above(n: Node) -> impl Iterator<Item = Node> {
+    std::iter::successors(n.prev_sibling(), |a| a.prev_sibling())
+        .take_while(|a| a.is_extra() || a.kind() == "attribute_item")
+        .filter(|a| a.kind() == "attribute_item")
+}
+
+/// Whether `item` and everything around it only have [`HARMLESS`] attributes,
+/// and no `#![cfg]` stands inside what is around it.
+fn as_written(item: Node, src: &str) -> bool {
+    let harmless = |a| attribute(a, src).is_some_and(|path| HARMLESS.contains(&path));
+    std::iter::successors(Some(item), |n| n.parent()).all(|n| {
+        let mut c = n.walk();
+        let inner_cfg = n
+            .named_children(&mut c)
+            .any(|a| a.kind() == "inner_attribute_item" && may_be_cfg(a, src));
+        !inner_cfg && attributes_above(n).all(harmless)
+    })
 }
 
 /// The field that `child` of a literal's body always sets and its 1-based
