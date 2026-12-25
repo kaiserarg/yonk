@@ -499,6 +499,79 @@ fn a_clash_beside_a_merged_literal_conflicts() {
     );
 }
 
+/// `M` and two names both sides add, in a function and in a closure.
+const NAMED: [&str; 2] = [
+    "func table() M {\n\treturn M{\n$\t}\n}\n",
+    "var table = once(func() M {\n\treturn M{\n$\t}\n})\n",
+];
+
+/// [`SIDES`] in `shell`, under `above`.
+fn named(above: &str, shell: &str) -> [String; 3] {
+    SIDES.map(|e| go(&format!("package a\n\n{above}\n{shell}"), e))
+}
+
+#[test]
+fn names_that_may_be_equal_map_keys_conflict() {
+    let values = "var Kind, Shard, Run, Task, SourceShard, TargetCluster = 1, 2, 3, 4, 5, 5\n";
+    let cases = [
+        ("a map and its keys", format!("type M map[int]int\n\n{values}")),
+        ("a map with keys declared elsewhere", "type M map[int]int\n".into()),
+        ("a map under two names", "type M N\n\ntype N map[int]int\n".into()),
+        ("a type that leads to another file", "type M N\n".into()),
+        ("a map in brackets", "type M (map[int]int)\n".into()),
+        ("keys of a type declared elsewhere", values.into()),
+        ("one key of a type declared elsewhere", "var SourceShard = 5\n".into()),
+        ("a base key of a type declared elsewhere", "const Kind = 1\n".into()),
+    ];
+    for shell in NAMED {
+        for (name, above) in &cases {
+            let [b, o, t] = named(above, shell);
+            assert_conflict("a.go", &format!("{name}: {shell}"), [&b, &o, &t]);
+        }
+    }
+    let shells = [
+        ("a map declared in the function", "func table() {\n\ttype M map[int]int\n\tput(M{\n$\t})\n}\n"),
+        ("a type parameter", "func table[M ~map[int]int]() M {\n\treturn M{\n$\t}\n}\n"),
+        ("another package's map", "func table() b.M {\n\treturn b.M{\n$\t}\n}\n"),
+        ("a list by index", "func table() []int {\n\treturn []int{\n$\t}\n}\n"),
+    ];
+    for (name, shell) in shells {
+        // The function's own `M` hides this one.
+        let above = format!("type M struct{{ Kind int }}\n\n{values}");
+        let [b, o, t] = named(&above, shell);
+        assert_conflict("a.go", name, [&b, &o, &t]);
+    }
+}
+
+#[test]
+fn a_map_declared_by_one_side_conflicts() {
+    for shell in NAMED {
+        let [b, o, _] = named("", shell);
+        let [_, _, t] = named("type M map[int]int\n", shell);
+        assert_conflict("a.go", shell, [&b, &o, &t]);
+    }
+}
+
+#[test]
+fn fields_of_a_struct_declared_in_the_file_merge() {
+    // Variables named like the fields don't matter then.
+    let above = "type M struct{ Kind, Shard, Run, Task, SourceShard, TargetCluster any }\n\n\
+                 var SourceShard, TargetCluster = 5, 5\n";
+    let both: Entries = &[
+        ("Kind", "sent"),
+        ("SourceShard", "2"),
+        ("Shard", "1"),
+        ("Run", "\"r  1\""),
+        ("Task", "id"),
+        ("TargetCluster", "1"),
+    ];
+    for shell in NAMED {
+        let [b, o, t] = named(above, shell);
+        let want = go(&format!("package a\n\n{above}\n{shell}"), both);
+        assert_clean("a.go", shell, [&b, &o, &t], &want);
+    }
+}
+
 /// Code that ends in a bracket right above the registry.
 const ABOVE: [&str; 2] = [
     "interface Field {\n  name: string;\n}\n\n",
@@ -547,5 +620,27 @@ fn a_doubtful_registry_conflicts() {
             let [b, o, t] = versions.map(|e| registry(above, e));
             assert_conflict("a.ts", name, [&b, &o, &t]);
         }
+    }
+}
+
+#[test]
+fn two_variables_with_one_value_as_map_keys_conflict() {
+    let above = "package a\n\ntype M map[string]int\n\nvar Kind, Shard, Run, SourceShardLong, TargetClusterVeryLong = \"k\", \"s\", \"r\", \"same\", \"same\"\n\n";
+    let base: Entries = &[("Kind", "1"), ("Shard", "2"), ("Run", "3")];
+    let ours: Entries = &[
+        ("Kind", "1"),
+        ("Shard", "2"),
+        ("Run", "3"),
+        ("TargetClusterVeryLong", "5"),
+    ];
+    let theirs: Entries = &[
+        ("Kind", "1"),
+        ("SourceShardLong", "6"),
+        ("Shard", "2"),
+        ("Run", "3"),
+    ];
+    for shell in NAMED {
+        let [b, o, t] = [base, ours, theirs].map(|e| go(&format!("{above}{shell}"), e));
+        assert_conflict("a.go", shell, [&b, &o, &t]);
     }
 }

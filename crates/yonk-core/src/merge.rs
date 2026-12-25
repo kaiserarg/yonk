@@ -4808,7 +4808,7 @@ fn unit_rules(
     let files = [src.base, src.ours, src.theirs];
     offered(
         "realigned_literal",
-        realigned_literal::merge(texts, kind, opts, lang),
+        realigned_literal::merge(texts, kind, opts, lang, files),
     )
     .or_else(|| {
         offered(

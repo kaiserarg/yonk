@@ -21,15 +21,17 @@
 //!   literals whose values call nothing. `T` in `T{A: 1, B: 2}` may be a map
 //!   type, whose keys `A` and `B` may hold one value, and calls run in the
 //!   order of the entries;
-//! - names added at different places if one is used as a variable in the unit.
+//! - names added at different places if one is used as a variable in the unit,
+//!   or if the file leaves in doubt that they are fields: `T` is declared there
+//!   as anything but a struct, or it isn't declared there and a key is a
+//!   package-level name (`go_map_keys::keys_are_fields`).
 //!
-//! Known limit: a unit doesn't show whether `T` is a named map type keyed by
-//! package-level names. If both sides add such names at different places and
-//! two hold one value, the later entry wins. Git merges that clean as well
-//! when no padding changes.
+//! Known limit: if `T` and all the literal's keys are declared in other files,
+//! nothing here shows that `T` is a map. Should two names then hold one value,
+//! the later entry wins.
 
-use super::line_merge;
 use super::object_keys::{self, Item, Literal, Shape};
+use super::{go_map_keys, line_merge};
 use crate::parse::{named_children, parse_with_tree, Parsed};
 use crate::{line, EntityKind, Language};
 use std::collections::{HashMap, HashSet};
@@ -44,6 +46,7 @@ pub(super) fn merge(
     kind: EntityKind,
     opts: &line::MergeOptions,
     lang: Language,
+    files: [&str; 3],
 ) -> Option<String> {
     let go = match (lang.name(), kind) {
         ("go", EntityKind::Function | EntityKind::Method | EntityKind::Constant) => true,
@@ -56,7 +59,7 @@ pub(super) fn merge(
     }
     let texts = [base, ours, theirs];
     let merged = if go {
-        go_unit(texts, kind, opts)?
+        go_unit(texts, kind, opts, files)?
     } else if prefix.contains(['}', ')', ']']) {
         clean_keys(lang, texts, opts)?
     } else {
@@ -85,7 +88,12 @@ fn clean_keys(lang: Language, texts: [&str; 3], opts: &line::MergeOptions) -> Op
 }
 
 /// Merges the literals of a Go unit by key and the code around them by line.
-fn go_unit(texts: [&str; 3], kind: EntityKind, opts: &line::MergeOptions) -> Option<String> {
+fn go_unit(
+    texts: [&str; 3],
+    kind: EntityKind,
+    opts: &line::MergeOptions,
+    files: [&str; 3],
+) -> Option<String> {
     let [b, o, t] = texts;
     let parsed = [parse(b)?, parse(o)?, parse(t)?];
     let [lb, lo, lt] = [0, 1, 2].map(|i| literals(&parsed[i], texts[i], kind));
@@ -105,7 +113,7 @@ fn go_unit(texts: [&str; 3], kind: EntityKind, opts: &line::MergeOptions) -> Opt
         if x == y || x == z || y == z {
             continue;
         }
-        let Some(text) = go_literal([x, y, z], &parsed, texts, opts) else {
+        let Some(text) = go_literal([x, y, z], &parsed, texts, files, opts) else {
             continue;
         };
         for (edits, range) in edits.iter_mut().zip(ranges) {
@@ -171,11 +179,13 @@ fn literals<'a>(
 }
 
 /// The merge of three versions of one Go literal, `None` if in any doubt.
-/// `units` are the units they are in, and `parsed` their trees.
+/// `units` are the units they are in, `parsed` their trees, and `files` the
+/// whole files.
 fn go_literal(
     versions: [&str; 3],
     parsed: &[Parsed; 3],
     units: [&str; 3],
+    files: [&str; 3],
     opts: &line::MergeOptions,
 ) -> Option<String> {
     let [b, o, t] = versions.map(|v| format!("{DECLARE}{v}"));
@@ -184,7 +194,8 @@ fn go_literal(
         object_keys::literal(Language::Go, &o, Shape::Object)?,
         object_keys::literal(Language::Go, &t, Shape::Object)?,
     ];
-    if !additions_safe([&lb, &lo, &lt], parsed, units) {
+    let sides = [&lb, &lo, &lt];
+    if !additions_safe(sides) || !names_safe(&b, sides, parsed, units, files) {
         return None;
     }
     let text = clean_keys(Language::Go, [&b, &o, &t], opts)?;
@@ -209,7 +220,7 @@ fn added<'l, 'a>(base: &HashSet<&str>, side: &'l Literal<'a>) -> Added<'l, 'a> {
 
 /// Whether the entries both sides added can stand in one literal, in the order
 /// `object_keys` gives them. See the module's documentation.
-fn additions_safe([b, o, t]: [&Literal; 3], parsed: &[Parsed; 3], units: [&str; 3]) -> bool {
+fn additions_safe([b, o, t]: [&Literal; 3]) -> bool {
     let base: HashSet<&str> = b.items.iter().map(|i| i.key.as_str()).collect();
     let [ours, theirs] = [o, t].map(|side| added(&base, side));
     for (anchor, mine) in &ours {
@@ -238,30 +249,50 @@ fn additions_safe([b, o, t]: [&Literal; 3], parsed: &[Parsed; 3], units: [&str; 
             .get(&i.key)
             .is_some_and(|at| in_ours.get(&i.key) != Some(at))
     };
-    if ours
+    !ours
         .values()
         .flatten()
         .any(|i| moved(i) && !calls_nothing(i))
-    {
-        return false;
-    }
-    let own_names = |side: &Added, other: &HashMap<String, Option<String>>| -> Vec<String> {
-        side.values()
-            .flatten()
-            .filter(|i| !is_basic(i) && !other.contains_key(&i.key))
-            .map(|i| i.key.clone())
-            .collect()
+}
+
+/// Whether no two names the merge brings together, or puts in a new order, can
+/// be one key of a map. `base` is the base version `object_keys` read.
+fn names_safe(
+    base: &str,
+    [b, o, t]: [&Literal; 3],
+    parsed: &[Parsed; 3],
+    units: [&str; 3],
+    files: [&str; 3],
+) -> bool {
+    let same_keys = |x: &Literal, y: &Literal| {
+        let [x, y] = [x, y].map(|l| l.items.iter().map(|i| &i.key));
+        x.eq(y)
     };
-    let mut names = own_names(&ours, &in_theirs);
-    let more = own_names(&theirs, &in_ours);
-    if names.is_empty() || more.is_empty() {
+    // The merge then has the keys of one side, in its order.
+    if same_keys(o, b) || same_keys(t, b) || same_keys(o, t) {
         return true;
     }
-    names.extend(more);
-    !parsed
+    let names = |l: &'_ Literal| -> Vec<String> {
+        let names = l.items.iter().filter(|i| !is_basic(i));
+        names.map(|i| i.key.clone()).collect()
+    };
+    let old = names(b);
+    let all = [old.clone(), names(o), names(t)].concat();
+    let all: HashSet<&str> = all.iter().map(String::as_str).collect();
+    if all.is_empty() {
+        return true;
+    }
+    let added: Vec<&str> = all
         .iter()
-        .zip(units)
-        .any(|(p, src)| uses_variable(p.tree.root_node(), src, &names))
+        .copied()
+        .filter(|name| !old.iter().any(|o| o == name))
+        .collect();
+    let [pb, po, pt] = parsed;
+    let units = [(pb, units[0]), (po, units[1]), (pt, units[2])];
+    !units
+        .iter()
+        .any(|(p, src)| uses_variable(p.tree.root_node(), src, &added))
+        && go_map_keys::keys_are_fields(base, &all, units, files) == Some(true)
 }
 
 /// Whether the entry's key is a string or an integer literal, of which two
@@ -287,12 +318,12 @@ fn calls_nothing(item: &Item) -> bool {
 
 /// Whether one of `names` is an identifier under `root` anywhere but as the
 /// key of a literal's entry.
-fn uses_variable(root: Node, src: &str, names: &[String]) -> bool {
+fn uses_variable(root: Node, src: &str, names: &[&str]) -> bool {
     any_node(root, |n| {
         n.kind() == "identifier"
             && src
                 .get(n.byte_range())
-                .is_some_and(|text| names.iter().any(|name| name == text))
+                .is_some_and(|text| names.contains(&text))
             && !is_key(n)
     })
 }
