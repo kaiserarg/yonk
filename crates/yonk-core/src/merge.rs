@@ -842,7 +842,8 @@ fn entity_merge(
         };
         // Both sides changed one definition's code: git may have applied one
         // side's edit to a near-copy of code the other side moved out of it
-        // (bead yonk-okhc1). Only then is git's text checked further.
+        // (bead yonk-okhc1). Only then is git's text checked further, except
+        // for a name doubled across two units (see `doubled_name`).
         let both_changed = changes
             .iter()
             .any(|c| c.ours.change == Change::Modified && c.theirs.change == Change::Modified);
@@ -851,8 +852,8 @@ fn entity_merge(
             && !(validate::may_lose_names(lang, src, parses, &changes)
                 && !unbound(&lm.text).is_empty())
             && literal_clashes(lang, &changes, [&b, &o, &t], src) == 0
-            && !(both_changed
-                && (doubles(&lm.text)
+            && !(if both_changed {
+                doubles(&lm.text)
                     || unit_doubles(&changes)
                     || entity_caught(
                         lang,
@@ -864,7 +865,10 @@ fn entity_merge(
                         &loose_kept,
                         &placed,
                         &lm.text,
-                    )))
+                    )
+            } else {
+                doubled_name(lang, [base, ours, theirs], &lm.text)
+            })
         {
             if let Some(tr) = trace.as_deref_mut() {
                 tr.record(lang, &changes, [&b, &o, &t], src, &[]);
@@ -1042,10 +1046,11 @@ fn entity_merge(
                 // path never did.
                 let r = line_report(base, ours, theirs, &opts.line, FallbackReason::Ambiguous);
                 // Both sides can add one method to an interface, or one field
-                // to a struct one side renamed.
+                // to a struct one side renamed (or see `doubled_name`).
                 let doubled = matches!(&r.outcome, MergeOutcome::Clean(text)
                     if go_interface_methods::doubled(lang, [base, ours, theirs], text)
-                        || go_struct_fields::doubled(lang, [base, ours, theirs], text));
+                        || go_struct_fields::doubled(lang, [base, ours, theirs], text)
+                        || doubled_name(lang, [base, ours, theirs], text));
                 return Ok(if doubled {
                     check_parents(r, &changes, true)
                 } else {
@@ -1160,7 +1165,12 @@ fn entity_merge(
         let both_changed = changes
             .iter()
             .any(|c| c.ours.change.is_changed() && c.theirs.change.is_changed());
-        if both_changed && doubles(&merged.text) {
+        let doubled = if both_changed {
+            doubles(&merged.text)
+        } else {
+            doubled_name(lang, [base, ours, theirs], &merged.text)
+        };
+        if doubled {
             let lm = git
                 .take()
                 .unwrap_or_else(|| line_merge(base, ours, theirs, &opts.line));
@@ -1429,6 +1439,51 @@ fn entity_caught(
 thread_local! {
     /// Whether [`entity_caught`] trusted a result for its `clip` reading.
     static TRUSTED_EMPTY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+
+    /// The module [`stand_in`] answers for and the name it looks for.
+    static STAND_IN: std::cell::Cell<Option<(&'static str, &'static str)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Stands in for the check of `module`, one that [`doubled_name`] asks: yes
+/// when a test chose that module and `merged` holds its name more than once.
+#[cfg(test)]
+fn stand_in(module: &str, merged: &str) -> bool {
+    STAND_IN
+        .get()
+        .is_some_and(|(m, name)| m == module && merged.matches(name).count() > 1)
+}
+
+/// Merges `[base, ours, theirs]` without and then with the [`stand_in`] for
+/// `module`, looking for `name`.
+#[cfg(test)]
+fn with_stand_in(
+    module: &'static str,
+    name: &'static str,
+    path: &str,
+    [b, o, t]: [&str; 3],
+) -> [MergeReport; 2] {
+    [None, Some((module, name))].map(|set| {
+        STAND_IN.set(set);
+        let r = merge_files_report(Path::new(path), b, o, t, &MergeOptions::default());
+        STAND_IN.set(None);
+        r.unwrap()
+    })
+}
+
+/// Asserts that the merge is clean with `name` in it twice, and that it asks
+/// `module` about that: with the [`stand_in`], it conflicts.
+#[cfg(test)]
+fn assert_asked(module: &'static str, name: &'static str, path: &str, texts: [&str; 3]) {
+    let [off, on] = with_stand_in(module, name, path, texts);
+    assert!(
+        matches!(&off.outcome, MergeOutcome::Clean(m) if m.matches(name).count() == 2),
+        "{off:?}"
+    );
+    assert!(
+        matches!(on.outcome, MergeOutcome::Conflict { .. }),
+        "{on:?}"
+    );
 }
 
 /// The containers a side renamed: their new name to their name in base. The
@@ -4665,13 +4720,29 @@ fn refuse_doubled(
 
 /// Whether the clean merge `merged` of `texts` has a key twice in one object
 /// literal (`local_literal`), a case twice in one `switch` (`local_cases`),
-/// a method twice in one Go interface (`go_interface_methods`) or a field
-/// twice in one Go struct (`go_struct_fields`) where no input does.
+/// a method twice in one Go interface (`go_interface_methods`), a field twice
+/// in one Go struct (`go_struct_fields`) or a name twice in another list
+/// ([`doubled_name`]) where no input does.
 fn doubled_entry(lang: Language, texts: [&str; 3], merged: &str) -> bool {
     local_literal::doubled(lang, texts, merged)
         || local_cases::doubled(lang, texts, merged)
         || go_interface_methods::doubled(lang, texts, merged)
         || go_struct_fields::doubled(lang, texts, merged)
+        || doubled_name(lang, texts, merged)
+}
+
+/// Whether the clean merge `merged` of `texts` declares a name twice in one
+/// list (the members of a type, the bindings of a pattern, a declaration
+/// group) where no input does. Unlike the rest of [`doubled_entry`], also
+/// asked of a whole file in which no unit changed on both sides: a type's
+/// first and last members can belong to different units.
+fn doubled_name(lang: Language, texts: [&str; 3], merged: &str) -> bool {
+    doubled_members_rust::doubled(lang, texts, merged)
+        || doubled_members_ecma::doubled(lang, texts, merged)
+        || doubled_bindings_ecma::doubled(lang, texts, merged)
+        || doubled_members_java::doubled(lang, texts, merged)
+        || doubled_members_python::doubled(lang, texts, merged)
+        || doubled_decls_go::doubled(lang, texts, merged)
 }
 
 /// [`doubled_entry`] for one unit of `kind`. Imports hold no literals and no
@@ -5375,6 +5446,12 @@ mod comments;
 pub(crate) use comments::COMMENT;
 mod decorators;
 mod deleted_parent; // bead yonk-89pk
+mod doubled_bindings_ecma; // bead yonk-t1d6n
+mod doubled_decls_go; // bead yonk-t1d6n
+mod doubled_members_ecma; // bead yonk-t1d6n
+mod doubled_members_java; // bead yonk-t1d6n
+mod doubled_members_python; // bead yonk-t1d6n
+mod doubled_members_rust; // bead yonk-t1d6n
 mod go_interface_methods; // bead yonk-iwa9h
 mod go_map_keys; // bead yonk-ww9aa
 mod go_struct_fields; // bead yonk-jdlih
@@ -12034,6 +12111,34 @@ function defineGetter(obj, name, getter) {
                 continue;
             };
             check(lang, &src, &path.display().to_string());
+        }
+    }
+
+    /// A name each side adds to one class, in different units: no unit
+    /// changed on both sides. Where ours adds a unit for it the entity merge
+    /// gives the clean result; where it edits one, git's line merge does.
+    #[test]
+    fn doubled_name_across_units() {
+        let base = "class C:\n    a = 1\n    b = 2\n    c = 3\n\n    def m(self):\n        \
+                    x = 1\n        y = 2\n        return x + y\n\n    d = 4\n    e = 5\n    f = 6\n";
+        let theirs = base.replace("f = 6\n", "f = twice = 6\n");
+        let module = "doubled_members_python";
+        for (added, strategy) in [
+            ("a = 1\n    twice = 1\n", MergeStrategy::Entity),
+            ("a = twice = 1\n", MergeStrategy::GitIdentical),
+        ] {
+            let ours = base.replace("a = 1\n", added);
+            let [off, on] = with_stand_in(module, "twice", "f.py", [base, &ours, &theirs]);
+            assert!(
+                matches!(&off.outcome, MergeOutcome::Clean(m) if m.matches("twice").count() == 2),
+                "{off:?}"
+            );
+            assert_eq!(off.strategy, strategy, "{off:?}");
+            assert!(on.outcome.conflicts() > 0, "{on:?}");
+
+            let renamed = ours.replace("class C:", "class Renamed:");
+            let [_, on] = with_stand_in(module, "twice", "f.py", [base, &renamed, &theirs]);
+            assert!(on.outcome.conflicts() > 0, "{on:?}");
         }
     }
 }
