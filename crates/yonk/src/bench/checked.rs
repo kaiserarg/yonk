@@ -438,6 +438,13 @@ impl RepoFiles for ViewTree<'_> {
         Some(paths_named(&tree, names))
     }
 
+    fn files_in(&self, dir: &str) -> Option<Vec<String>> {
+        crate::gitread::files_in(dir, self.rev, self.skip, |args| {
+            let out = self.view.git_stdout(args, "listing a directory").ok()?;
+            String::from_utf8(out).ok()
+        })
+    }
+
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {
         let specs = tree_specs(self.rev, paths, self.skip);
         let ids: Vec<&str> = specs.iter().flatten().map(String::as_str).collect();

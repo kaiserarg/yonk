@@ -119,6 +119,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tree_sitter::{Node, Tree};
 
+mod annotations_java;
 pub(crate) mod arity;
 mod async_ecma;
 mod async_python;
@@ -140,6 +141,7 @@ mod derives_rust;
 mod dict_dups_python;
 mod dict_keys_python;
 mod discriminants_rust;
+mod docker_stages;
 mod dups_ecma;
 mod dups_go;
 mod dups_jsx;
@@ -157,6 +159,7 @@ mod foreign_go;
 mod foreign_java;
 mod foreign_python;
 mod foreign_rust;
+mod frozen_python;
 mod generics_ecma;
 mod generics_go;
 mod generics_java;
@@ -176,6 +179,7 @@ mod locals_ecma;
 mod locals_go;
 mod locals_python;
 mod locals_rust;
+mod make_targets;
 mod member_kind_ecma;
 mod member_kind_go;
 mod member_kind_python;
@@ -198,6 +202,7 @@ mod override_java;
 mod package_clause_go;
 mod package_moved_go;
 mod paths_rust;
+mod pattern_rust;
 mod private_mod_rust;
 pub(crate) mod privates_ecma;
 mod props_jsx;
@@ -209,6 +214,7 @@ mod receiver_go;
 mod record_ecma;
 mod record_java;
 mod results_python;
+mod reusable_workflows;
 mod shape_go;
 mod shape_python;
 mod static_ecma;
@@ -441,6 +447,17 @@ pub trait RepoFiles {
         None
     }
 
+    /// The repository-relative paths of the files directly in `dir` (`""` is
+    /// the root; no trailing slash) in this revision, without subdirectories.
+    /// A directory that does not exist gives an empty list. Files the merge
+    /// changed are left out, unlike in [`files_named`](Self::files_named), so
+    /// a caller must add the merge's own files. `None` if the directory can't
+    /// be listed, which must never be read as "empty".
+    fn files_in(&self, dir: &str) -> Option<Vec<String>> {
+        let _ = dir;
+        None
+    }
+
     /// The text of each repository-relative path, in order: `None` for a
     /// path that does not exist or cannot be read as text.
     fn read(&self, paths: &[String]) -> Vec<Option<String>>;
@@ -598,6 +615,9 @@ fn check_merge_budget(
     deleted_file_import_ecma::run(files, &analyses, repo, &mut out);
     file_refs::run(files, repo, &mut out);
     migrations_sql::run(files, repo, &mut out);
+    docker_stages::run(files, &mut out);
+    make_targets::run(files, repo, &mut out);
+    reusable_workflows::run(files, &mut out);
     npm_scripts::run(files, repo, &mut out);
     embed_go::run(files, &analyses, repo, &mut out);
     out.sort();
@@ -1509,6 +1529,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     visibility_java::run(files, opaque, &mut out);
     impls_python::run(files, opaque, &mut out);
     shape_python::run(files, opaque, &mut out);
+    annotations_java::run(files, opaque, &mut out);
     async_rust::run(files, opaque, &mut out);
     commonjs::run(files, opaque, &mut out);
     compose_refs::run(files, opaque, &mut out);
@@ -1516,7 +1537,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     discriminants_rust::run(files, opaque, &mut out);
     dups_test_go::run(files, opaque, &mut out);
     final_java::run(files, opaque, &mut out);
-    generics_go::run(files, opaque, &mut out);
+    generics_go::run(files, opaque, &context.go_modules, &mut out);
     generics_java::run(files, opaque, &mut out);
     generics_rust::run(files, opaque, &mut out);
     member_kind_go::run(files, opaque, &mut out);
@@ -1574,6 +1595,7 @@ fn run_python(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     context_python::run(files, opaque, out);
     dict_dups_python::run(files, opaque, out);
     dups_python::run(files, opaque, out);
+    frozen_python::run(files, opaque, out);
     member_kind_python::run(files, opaque, out);
 }
 
@@ -1583,6 +1605,7 @@ fn run_rust(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     derives_rust::run(files, opaque, out);
     exhaustive_rust::run(files, opaque, out);
     field_dups_rust::run(files, opaque, out);
+    pattern_rust::run(files, opaque, out);
 }
 
 /// Check 1: uses of a symbol that one side renamed or deleted. For a name

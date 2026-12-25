@@ -38,6 +38,10 @@ mod attrs;
 #[allow(dead_code)]
 #[path = "../src/bench/checked.rs"]
 mod checked;
+/// `checked.rs` reaches it as `crate::gitread`.
+#[allow(dead_code)]
+#[path = "../src/gitread.rs"]
+mod gitread;
 #[allow(dead_code)]
 #[path = "../src/bench/kinds.rs"]
 mod kinds;

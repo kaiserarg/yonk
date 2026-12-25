@@ -27,6 +27,10 @@ mod merge_list;
 #[allow(dead_code)]
 #[path = "../src/bench/checked.rs"]
 mod checked;
+/// `checked.rs` reaches it as `crate::gitread`.
+#[allow(dead_code)]
+#[path = "../src/gitread.rs"]
+mod gitread;
 
 /// How the repo's own `merge` attributes and Yonk's lines combine
 /// (`replay.rs` reaches it as `super::attrs`).
