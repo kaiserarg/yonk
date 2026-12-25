@@ -2,7 +2,9 @@
 //! of a Go function's parameter and leaves the number of parameters alone
 //! (`func F(n int)` to `func F(n string)`, or `func F(t T)` to
 //! `func F(t *T)`), the other adds a call written for the old type (`a.F(1)`,
-//! `a.F(a.T{})`). Git merges this cleanly, but it does not compile.
+//! `a.F(a.T{})`). Git merges this cleanly, but it does not compile. The same
+//! goes for `func F(xs []int)` to `func F(xs ...int)` and `a.F([]int{1})`,
+//! which now needs `...` after the argument.
 //!
 //! # What counts
 //!
@@ -16,10 +18,17 @@
 //! package. A type is looked up in the merge's files of the package first, as
 //! Go lets a package declare its own `string`.
 //!
+//! If the last parameter went from `[]E` to `...E`, the argument is a slice
+//! literal `[]E{..}` without `...`, with `E` one of Go's own types, a type `T`
+//! of the function's package, or a pointer to one of these. `E` must surely
+//! not take a slice: `any`, an interface and `type T []T` do. This finding also
+//! names the line of the call.
+//!
 //! The function must be declared exactly once in each version, by the merge's
 //! files of one package (a directory and a package name), without type
-//! parameters or a variadic parameter. At the changed parameter the base has
-//! the type of the side that adds the call, and the merge that of the other.
+//! parameters, and be variadic only in the merge and on the side that changed
+//! it. At the changed parameter the base has the type of the side that adds the
+//! call, and the merge that of the other.
 //!
 //! An import must surely lead to the package: the innermost `go.mod` in or
 //! above both directories is the same one, and the import path is exactly the
@@ -38,16 +47,22 @@
 //! - A file with a build constraint (also by its name, or for using cgo), and a
 //!   package with a file that can't be read.
 //! - A call where a local, a parameter or a type parameter has the name of the
-//!   function, the import or the type.
+//!   function, the import or the type, and `[]int{..}` in another package if
+//!   either package declares its own `int`, as far as the call's file and the
+//!   merge's files of the function's package show it.
 //! - A function that the side that changed it still calls with such an
 //!   argument: that side was broken before the merge.
 //!
-//! Missed on purpose: methods, function values, generic and variadic functions,
-//! dot imports, variables, constants, `nil`, `[]int{}`, calls and conversions
-//! as arguments, `func F(n int)` whose `type ID` changed instead of its
-//! parameter, functions whose number of parameters changed too (see `arity`),
-//! and functions, types and calls in files that the merge did not change. Of
-//! several such calls to a function in one file, only the first is reported.
+//! Missed on purpose: methods, function values, generic functions, functions
+//! that were variadic before, dot imports, variables, constants, `nil`, calls
+//! and conversions as arguments, `[]int{}` for any other change than to
+//! `...int`, `func F(n int)` whose `type ID` changed instead of its parameter,
+//! functions whose number of parameters changed too (see `arity`), and
+//! functions, types and calls in files that the merge did not change. Of the
+//! change to a variadic parameter: the way back from `...T` to `[]T`, other
+//! elements (`[][]int`, `[]b.T`), an element written in two ways (`byte` and
+//! `uint8`), and `T{..}` for a `type T []int`. Of several such calls to a
+//! function in one file, only the first is reported.
 //!
 //! # Cost
 //!
@@ -504,10 +519,21 @@ enum Ty<'a> {
     Named(&'a str),
     /// A pointer, to a plain name or to something else.
     Pointer(Option<&'a str>),
-    /// An unnamed slice, map, array, function, channel or struct.
+    /// An unnamed map, array, function, channel or struct.
     Composite,
+    /// An unnamed slice, and its element if that is clear.
+    Slice(Option<Elem<'a>>),
+    /// The `...T` of a last parameter, and `T` if that is clear.
+    Variadic(Option<Elem<'a>>),
     /// Anything else: an interface, `b.T`, `T[int]`, an alias.
     Unclear,
+}
+
+/// The element of a slice: a type with a plain name, or a pointer to one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Elem<'a> {
+    pointer: bool,
+    name: &'a str,
 }
 
 /// The types that a package declares at the top level.
@@ -526,6 +552,7 @@ enum Under {
     Float,
     Complex,
     Pointer,
+    Slice,
     Composite,
 }
 
@@ -546,14 +573,46 @@ fn ty<'a>(mut node: Node, src: &'a str) -> Ty<'a> {
                 only(node)
             }
             _ if pointer => return Ty::Pointer(None),
-            "map_type" | "slice_type" | "array_type" | "function_type" | "channel_type"
-            | "struct_type" => return Ty::Composite,
+            "slice_type" => {
+                let of = node.child_by_field_name("element");
+                return Ty::Slice(of.and_then(|n| elem(n, src, None)));
+            }
+            "map_type" | "array_type" | "function_type" | "channel_type" | "struct_type" => {
+                return Ty::Composite
+            }
             _ => return Ty::Unclear,
         };
         let Some(inner) = inner else {
             return Ty::Unclear;
         };
         node = inner;
+    }
+}
+
+/// The element type of a slice, where the types of the function's package are
+/// written `T`, or `a.T` with `a` the `package`. In the latter case a plain name
+/// must be one of Go's own types. `None` for any other type.
+fn elem<'a>(mut node: Node, src: &'a str, package: Option<&str>) -> Option<Elem<'a>> {
+    let mut pointer = false;
+    loop {
+        node = match node.kind() {
+            "parenthesized_type" => only(node)?,
+            "pointer_type" if !pointer => {
+                pointer = true;
+                only(node)?
+            }
+            "type_identifier" => {
+                let name = text(node, src)?;
+                let known = package.is_none() || predeclared(name).is_some();
+                return known.then_some(Elem { pointer, name });
+            }
+            "qualified_type" if package.is_some() => {
+                let name = node_field(node, "name", src)?;
+                let own = node_field(node, "package", src) == package;
+                return own.then_some(Elem { pointer, name });
+            }
+            _ => return None,
+        };
     }
 }
 
@@ -564,7 +623,8 @@ fn under<'a>(mut ty: Ty<'a>, types: &Types<'a>) -> Option<Under> {
             Ty::Named(name) => name,
             Ty::Pointer(_) => return Some(Under::Pointer),
             Ty::Composite => return Some(Under::Composite),
-            Ty::Unclear => return None,
+            Ty::Slice(_) => return Some(Under::Slice),
+            Ty::Variadic(_) | Ty::Unclear => return None,
         };
         match types.get(name) {
             Some(next) => ty = *next,
@@ -611,6 +671,8 @@ enum Arg<'a> {
     Literal(&'a str),
     /// `&T{..}`.
     Address(&'a str),
+    /// `[]T{..}` or `[]*T{..}`, with `T` such a type or one of Go's own.
+    Slice(Elem<'a>),
     Unclear,
 }
 
@@ -627,17 +689,27 @@ fn fits<'a>(arg: Arg<'a>, param: Ty<'a>, types: &Types<'a>) -> Option<bool> {
             Ty::Named(u) => predeclared(u).map(|_| false),
             Ty::Pointer(_) => Some(false),
             // `type T []int` fits `[]int`.
-            Ty::Composite | Ty::Unclear => None,
+            Ty::Composite | Ty::Slice(_) | Ty::Variadic(_) | Ty::Unclear => None,
         },
         Arg::Address(t) => match param {
             Ty::Pointer(Some(u)) if u == t => Some(true),
             Ty::Pointer(Some(u)) => (shown(t) && shown(u)).then_some(false),
             // `type U *T` takes `&T{}`.
-            Ty::Named(_) | Ty::Composite => match under(param, types)? {
+            Ty::Named(_) | Ty::Composite | Ty::Slice(_) => match under(param, types)? {
                 Under::Pointer => None,
                 _ => Some(false),
             },
-            Ty::Pointer(None) | Ty::Unclear => None,
+            Ty::Pointer(None) | Ty::Variadic(_) | Ty::Unclear => None,
+        },
+        Arg::Slice(e) => match param {
+            Ty::Slice(Some(p)) if p == e => Some(true),
+            Ty::Variadic(Some(p)) if p == e && e.pointer => Some(false),
+            Ty::Variadic(Some(p)) if p == e => match under(Ty::Named(e.name), types)? {
+                // `type T []T` takes `[]T{}`.
+                Under::Slice => None,
+                _ => Some(false),
+            },
+            _ => None,
         },
         _ => constant_fits(arg, under(param, types)?),
     }
@@ -646,7 +718,7 @@ fn fits<'a>(arg: Arg<'a>, param: Ty<'a>, types: &Types<'a>) -> Option<bool> {
 /// [`fits`] for an untyped literal.
 fn constant_fits(arg: Arg, under: Under) -> Option<bool> {
     let (signed, bits) = match under {
-        Under::Pointer | Under::Composite => return Some(false),
+        Under::Pointer | Under::Slice | Under::Composite => return Some(false),
         Under::Bool => return Some(arg == Arg::Bool),
         Under::Str => return Some(arg == Arg::Str),
         _ if matches!(arg, Arg::Bool | Arg::Str) => return Some(false),
@@ -750,7 +822,16 @@ fn arg<'a>(node: Node, src: &'a str, package: Option<&str>) -> Arg<'a> {
                 _ => Arg::Unclear,
             }
         }
-        "composite_literal" => literal(node).map_or(Arg::Unclear, Arg::Literal),
+        "composite_literal" => {
+            let ty = node.child_by_field_name("type");
+            match ty.filter(|t| t.kind() == "slice_type") {
+                Some(ty) => ty
+                    .child_by_field_name("element")
+                    .and_then(|n| elem(n, src, package))
+                    .map_or(Arg::Unclear, Arg::Slice),
+                None => literal(node).map_or(Arg::Unclear, Arg::Literal),
+            }
+        }
         _ => number(node, false),
     }
 }
@@ -758,7 +839,7 @@ fn arg<'a>(node: Node, src: &'a str, package: Option<&str>) -> Arg<'a> {
 // -------------------------------------------------------------- Packages
 
 /// A top-level function: its file, an index, and the text and the type of each
-/// parameter; `None` if it is generic or variadic, or they are unclear.
+/// parameter; `None` if it is generic, or they are unclear.
 struct Func<'a> {
     file: usize,
     params: Option<Vec<(&'a str, Ty<'a>)>>,
@@ -817,8 +898,9 @@ fn packages<'a>(
     Some(pkgs)
 }
 
-/// The text and the type of each parameter of a function. `None` if it is
-/// generic or variadic, or its parameters are unclear.
+/// The text and the type of each parameter of a function; `...T` for a variadic
+/// one, which must be the last. `None` if the function is generic, or its
+/// parameters are unclear.
 fn params<'a>(func: Node, src: &'a str) -> Option<Vec<(&'a str, Ty<'a>)>> {
     if func.child_by_field_name("type_parameters").is_some() {
         return None;
@@ -826,11 +908,20 @@ fn params<'a>(func: Node, src: &'a str) -> Option<Vec<(&'a str, Ty<'a>)>> {
     let mut types = Vec::new();
     let (mut named, mut unnamed) = (false, false);
     for param in children(func.child_by_field_name("parameters")?) {
-        if param.kind() != "parameter_declaration" {
+        if matches!(types.last(), Some((_, Ty::Variadic(_)))) {
             return None;
         }
         let node = param.child_by_field_name("type")?;
-        let is = (text(node, src)?, ty(node, src));
+        let is = match param.kind() {
+            "parameter_declaration" => (text(node, src)?, ty(node, src)),
+            "variadic_parameter_declaration" => {
+                let mut c = param.walk();
+                let dots = param.children(&mut c).find(|n| n.kind() == "...")?;
+                let text = src.get(dots.start_byte()..node.end_byte())?;
+                (text, Ty::Variadic(elem(node, src, None)))
+            }
+            _ => return None,
+        };
         let mut c = param.walk();
         let names = param.children_by_field_name("name", &mut c);
         let names = names.filter(|n| n.is_named()).count();
@@ -874,6 +965,8 @@ fn text<'a>(node: Node, src: &'a str) -> Option<&'a str> {
 /// A call of a function.
 struct Call<'a> {
     text: &'a str,
+    /// Where it starts, in bytes.
+    at: usize,
     /// The name of the import it goes through, and the paths of the imports
     /// that may bind it: several without an alias, as the names of other
     /// packages are not known.
@@ -936,6 +1029,11 @@ impl<'p, 'r, 'f, 'a> Change<'p, 'r, 'f, 'a> {
         let merged = decl(pkgs[MERGED])?;
         let count = base.len();
         if [changer, user, merged].iter().any(|p| p.len() != count) {
+            return None;
+        }
+        // Only a function that this side made variadic is looked at.
+        let variadic = |p: &[(&str, Ty)]| matches!(p.last(), Some((_, Ty::Variadic(_))));
+        if variadic(base) || variadic(user) || variadic(changer) != variadic(merged) {
             return None;
         }
         let types = base.iter().zip(changer).zip(user.iter().zip(merged));
@@ -1001,6 +1099,13 @@ impl<'p, 'r, 'f, 'a> Change<'p, 'r, 'f, 'a> {
             (true, None) => format!("{name}(...)"),
             (true, Some((package, _))) => format!("{package}.{name}(...)"),
         };
+        let line = match param.new.1 {
+            Ty::Variadic(_) => {
+                let before = f.src[MERGED].get(..call.at)?;
+                format!(" (line {})", before.matches('\n').count() + 1)
+            }
+            _ => String::new(),
+        };
         Some(Finding {
             path: f.path.map(str::to_string),
             kind: FindingKind::ArityMismatch,
@@ -1008,7 +1113,7 @@ impl<'p, 'r, 'f, 'a> Change<'p, 'r, 'f, 'a> {
             side: Some(self.side),
             message: format!(
                 "{} changed parameter {} of `{name}` from `{}` to `{}`, but {} added the call \
-                 `{shown}`",
+                 `{shown}`{line}",
                 self.side.name(),
                 param.index + 1,
                 one_line(param.old.0),
@@ -1087,7 +1192,7 @@ impl<'p, 'r, 'f, 'a> Change<'p, 'r, 'f, 'a> {
         let mut imports: Vec<(Option<&str>, &str)> = Vec::new();
         // The names of type parameters, which `GoUses` leaves out.
         let mut type_params: BTreeSet<&str> = BTreeSet::new();
-        let mut found: Vec<(usize, Call)> = Vec::new();
+        let mut found: Vec<Call> = Vec::new();
         walk(&tree, |node| match node.kind() {
             "import_spec" if !own => {
                 if let Some(path) = node_field(node, "path", src) {
@@ -1112,7 +1217,7 @@ impl<'p, 'r, 'f, 'a> Change<'p, 'r, 'f, 'a> {
             }
             "call_expression" => {
                 let call = self.call(node, src, own);
-                found.extend(call.map(|c| (node.start_byte(), c)));
+                found.extend(call);
             }
             _ => {}
         });
@@ -1125,14 +1230,25 @@ impl<'p, 'r, 'f, 'a> Change<'p, 'r, 'f, 'a> {
             let mut local = bindings.filter(|b| b.range != (0..src.len()));
             type_params.contains(name) || local.any(|b| b.range.contains(&at))
         };
-        let clear = |(at, mut call): (usize, Call<'a>)| {
+        // Whether `int` may be another type than Go's, here or in the package.
+        let redeclared = |at: usize, name: &str| {
+            hidden(at, name)
+                || scan.bindings.contains_key(name)
+                || [self.user, self.changer, self.merged]
+                    .iter()
+                    .any(|types| types.contains_key(name))
+        };
+        let clear = |mut call: Call<'a>| {
+            let at = call.at;
             match &mut call.import {
                 None => {
                     if hidden(at, self.name) {
                         return None;
                     }
                     for arg in &mut call.args {
-                        if matches!(arg, Arg::Literal(t) | Arg::Address(t) if hidden(at, t)) {
+                        if matches!(arg, Arg::Literal(t) | Arg::Address(t)
+                            | Arg::Slice(Elem { name: t, .. }) if hidden(at, t))
+                        {
                             *arg = Arg::Unclear;
                         }
                     }
@@ -1145,6 +1261,14 @@ impl<'p, 'r, 'f, 'a> Change<'p, 'r, 'f, 'a> {
                     paths.extend(named(Some(*package)));
                     if paths.is_empty() && *package == self.package {
                         paths.extend(named(None));
+                    }
+                    for arg in &mut call.args {
+                        // An exported name is written `a.T`.
+                        if matches!(arg, Arg::Slice(e)
+                            if !exported(e.name) && redeclared(at, e.name))
+                        {
+                            *arg = Arg::Unclear;
+                        }
                     }
                 }
             }
@@ -1180,6 +1304,7 @@ impl<'p, 'r, 'f, 'a> Change<'p, 'r, 'f, 'a> {
         }
         Some(Call {
             text: text(node, src)?,
+            at: node.start_byte(),
             import: package.map(|p| (p, Vec::new())),
             args: args.into_iter().map(|a| arg(a, src, package)).collect(),
         })
@@ -1282,7 +1407,19 @@ mod tests {
     /// Go's compiler agrees with every `Some` here.
     #[test]
     fn an_argument_fits_a_type_or_not() {
-        use Ty::{Composite, Named, Pointer, Unclear};
+        use Ty::{Composite, Named, Pointer, Slice, Unclear, Variadic};
+        let of = |name| {
+            Some(Elem {
+                pointer: false,
+                name,
+            })
+        };
+        let to = |name| {
+            Some(Elem {
+                pointer: true,
+                name,
+            })
+        };
         let types: Types = [
             ("T", Composite),
             ("U", Composite),
@@ -1292,10 +1429,22 @@ mod tests {
             ("I", Unclear),
             ("Loop", Named("Loop")),
             ("Lost", Named("Elsewhere")),
+            ("Own", Slice(of("Own"))),
+            ("Ints", Slice(of("int"))),
         ]
         .into_iter()
         .collect();
         let int = |n| Arg::Int(Some(n));
+        let slice = |name| {
+            Arg::Slice(Elem {
+                pointer: false,
+                name,
+            })
+        };
+        let pointer = Elem {
+            pointer: true,
+            name: "T",
+        };
         const FITS: Option<bool> = Some(true);
         const NOT: Option<bool> = Some(false);
         let i32_max = i128::from(i32::MAX);
@@ -1367,6 +1516,36 @@ mod tests {
             (Arg::Address("T"), Named("I"), None),
             (Arg::Address("T"), Pointer(None), None),
             (Arg::Unclear, Named("int"), None),
+            (Arg::Str, Slice(of("byte")), NOT),
+            (Arg::Str, Named("Ints"), NOT),
+            (Arg::Str, Variadic(of("string")), None),
+            (Arg::Str, Variadic(of("int")), None),
+            (int(1), Variadic(of("int")), None),
+            (Arg::Literal("Ints"), Slice(of("int")), None),
+            (Arg::Literal("T"), Named("Ints"), NOT),
+            (Arg::Literal("T"), Variadic(of("T")), None),
+            (Arg::Address("T"), Slice(of("T")), NOT),
+            (Arg::Address("T"), Named("Ints"), NOT),
+            (Arg::Address("T"), Variadic(to("T")), None),
+            (slice("int"), Slice(of("int")), FITS),
+            (slice("int"), Slice(of("string")), None),
+            (slice("int"), Slice(to("int")), None),
+            (slice("int"), Slice(None), None),
+            (slice("int"), Named("Ints"), None),
+            (slice("int"), Named("string"), None),
+            (slice("int"), Composite, None),
+            (slice("int"), Variadic(of("int")), NOT),
+            (slice("int"), Variadic(of("string")), None),
+            (slice("int"), Variadic(None), None),
+            (slice("T"), Variadic(of("T")), NOT),
+            (slice("Ints"), Variadic(of("Ints")), None),
+            (slice("Own"), Variadic(of("Own")), None),
+            (slice("I"), Variadic(of("I")), None),
+            (slice("X"), Variadic(of("X")), None),
+            (slice("any"), Variadic(of("any")), None),
+            (Arg::Slice(pointer), Slice(to("T")), FITS),
+            (Arg::Slice(pointer), Variadic(to("T")), NOT),
+            (Arg::Slice(pointer), Variadic(of("T")), None),
         ] {
             assert_eq!(fits(arg, param, &types), want, "{arg:?} as {param:?}");
         }
