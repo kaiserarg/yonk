@@ -644,3 +644,85 @@ fn two_variables_with_one_value_as_map_keys_conflict() {
         assert_conflict("a.go", shell, [&b, &o, &t]);
     }
 }
+
+/// `names` as entries, each set to its place in `order`.
+fn numbered<'a>(names: &[&'a str], order: &[&str]) -> Vec<(&'a str, &'static str)> {
+    const VALUES: [&str; 6] = ["1", "2", "3", "4", "5", "6"];
+    let at = |name: &str| order.iter().position(|o| *o == name).expect("a known name");
+    names.iter().map(|name| (*name, VALUES[at(name)])).collect()
+}
+
+/// Base, ours, theirs and the merge of a literal in `shell`. `names` are three
+/// keys of the base, the key ours adds last and the one theirs adds second.
+fn apart(shell: &str, names: [&str; 5]) -> [String; 4] {
+    let [a, b, c, mine, other] = names;
+    [
+        &[a, b, c][..],
+        &[a, b, c, mine],
+        &[a, other, b, c],
+        &[a, other, b, c, mine],
+    ]
+    .map(|keys| go(shell, &numbered(keys, &names)))
+}
+
+/// `T{...}` of another package, in a function of a file that declares nothing.
+fn qualified(literal: &str) -> String {
+    format!("package a\n\nfunc table() any {{\n\treturn {literal}{{\n$\t}}\n}}\n")
+}
+
+#[test]
+fn unexported_keys_of_another_packages_type_conflict() {
+    // Go forbids setting another package's unexported fields: `M` is a map.
+    let cases = [
+        ("every key", ["kind", "shard", "run", "targetClusterLong", "sourceShard"]),
+        ("ours' key", ["Kind", "Shard", "Run", "targetClusterLong", "SourceShard"]),
+        ("theirs' key", ["Kind", "Shard", "Run", "TargetClusterLong", "sourceShard"]),
+        ("a base key", ["Kind", "shard", "Run", "TargetClusterLong", "SourceShard"]),
+        ("a key without case", ["Kind", "Shard", "Run", "_targetClusterLong", "SourceShard"]),
+    ];
+    for literal in ["b.M", "&b.M", "b.M[int]"] {
+        for (name, names) in cases {
+            let [b, o, t, _] = apart(&qualified(literal), names);
+            assert_conflict("a.go", &format!("{name} of {literal}"), [&b, &o, &t]);
+        }
+    }
+}
+
+#[test]
+fn exported_fields_of_another_packages_type_merge() {
+    let names = ["Kind", "Shard", "Run", "TargetClusterLong", "SourceShard"];
+    for literal in ["b.Event", "&b.Event", "b.Event[int]"] {
+        let [b, o, t, want] = apart(&qualified(literal), names);
+        assert_clean("a.go", literal, [&b, &o, &t], &want);
+    }
+    let [.., want] = apart(&qualified("b.Event"), names);
+    assert_eq!(
+        want,
+        "package a\n\nfunc table() any {\n\treturn b.Event{\n\
+         \t\tKind:              1,\n\
+         \t\tSourceShard:       5,\n\
+         \t\tShard:             2,\n\
+         \t\tRun:               3,\n\
+         \t\tTargetClusterLong: 4,\n\
+         \t}\n}\n"
+    );
+}
+
+#[test]
+fn a_receivers_type_parameter_hides_the_struct() {
+    let names = ["Kind", "Shard", "Run", "TargetClusterLong", "SourceShard"];
+    let shell = |receiver: &str| {
+        format!(
+            "package a\n\ntype M struct{{ Kind, Shard, Run, SourceShard, TargetClusterLong int }}\n\n\
+             func ({receiver}) F() M {{\n\treturn M{{\n$\t}}\n}}\n"
+        )
+    };
+    for receiver in ["s *S[M]", "s S[M]", "*S[M]", "s *S[K, M]"] {
+        let [b, o, t, _] = apart(&shell(receiver), names);
+        assert_conflict("a.go", receiver, [&b, &o, &t]);
+    }
+    for receiver in ["s *M", "M", "s *S[K]"] {
+        let [b, o, t, want] = apart(&shell(receiver), names);
+        assert_clean("a.go", receiver, [&b, &o, &t], &want);
+    }
+}

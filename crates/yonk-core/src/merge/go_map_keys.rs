@@ -25,7 +25,7 @@
 use super::{object_keys, slice};
 use crate::line;
 use crate::matching::{EntityChange, Sources};
-use crate::parse::{named_children, parse_with_tree, Parsed};
+use crate::parse::{named_children, Parsed};
 use crate::{Entity, EntityKind, Language};
 use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
@@ -124,82 +124,6 @@ fn unit_clashes(units: [&str; 3], files: &[File; 3], opts: &line::MergeOptions) 
                 Some((_, 0))
             ),
     )
-}
-
-/// Whether the names `keys` of `literal`, a `var x = T{...}`, are field names
-/// as far as the files show. It is not only when `T` is seen to be a map, but
-/// whenever that is in doubt:
-///
-/// - `T` is written out and no struct, or is declared as anything else than a
-///   struct, in a file or in one of `units`, the code around the literal;
-/// - `T` is declared in another file, and one of `keys` is a package-level
-///   variable or constant in this one.
-pub(super) fn keys_are_fields(
-    literal: &str,
-    keys: &HashSet<&str>,
-    units: [(&Parsed, &str); 3],
-    files: [&str; 3],
-) -> Option<bool> {
-    let (parsed, src, _) = object_keys::go_parse(literal)?;
-    let (body, _) = object_keys::go_value(parsed.tree.root_node())?;
-    let ty = body.parent()?.child_by_field_name("type")?;
-    let plain = match ty.kind() {
-        "generic_type" => ty.child_by_field_name("type").unwrap_or(ty),
-        _ => ty,
-    };
-    let ty = TypeRef::of(ty, &src);
-    match &ty {
-        TypeRef::Struct => return Some(true),
-        TypeRef::Map => return Some(false),
-        TypeRef::Other if plain.kind() != "qualified_type" => return Some(false),
-        TypeRef::Name(name) if units.iter().any(|(p, src)| hides(p, src, name)) => {
-            return Some(false)
-        }
-        TypeRef::Name(_) | TypeRef::Other => {}
-    }
-    let mut structs = 0;
-    let mut declared = false;
-    for text in files {
-        let parsed = parse_with_tree(Language::Go, text).ok()?;
-        let file = File::read(&parsed, text);
-        match &ty {
-            _ if file.resolve_type(&ty) == Type::Struct => structs += 1,
-            TypeRef::Name(name) if file.types.contains_key(name.as_str()) => return Some(false),
-            _ => {}
-        }
-        declared |= keys.iter().any(|k| file.names.contains_key(k));
-    }
-    Some(structs == files.len() || !declared)
-}
-
-/// Whether a unit has a type parameter `name`, or declares `name` inside it as
-/// anything but a struct.
-fn hides(unit: &Parsed, src: &str, name: &str) -> bool {
-    let mut todo = vec![unit.tree.root_node()];
-    while let Some(node) = todo.pop() {
-        let names_it = || {
-            let mut cursor = node.walk();
-            let found = node
-                .children_by_field_name("name", &mut cursor)
-                .any(|n| src.get(n.byte_range()) == Some(name));
-            found
-        };
-        let hidden = match node.kind() {
-            "type_parameter_declaration" => names_it(),
-            "type_spec" | "type_alias" => {
-                names_it()
-                    && node
-                        .child_by_field_name("type")
-                        .map_or(true, |ty| TypeRef::of(ty, src) != TypeRef::Struct)
-            }
-            _ => false,
-        };
-        if hidden {
-            return true;
-        }
-        todo.extend(named_children(node));
-    }
-    false
 }
 
 /// A key as written: its node kind and text.

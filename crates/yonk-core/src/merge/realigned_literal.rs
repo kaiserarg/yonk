@@ -24,14 +24,18 @@
 //! - names added at different places if one is used as a variable in the unit,
 //!   or if the file leaves in doubt that they are fields: `T` is declared there
 //!   as anything but a struct, or it isn't declared there and a key is a
-//!   package-level name (`go_map_keys::keys_are_fields`).
+//!   package-level name ([`keys_are_fields`]). A type parameter `T`, also one
+//!   named in a method's receiver, hides the file's `T`;
+//! - such names in another package's `b.T{...}` if any key is unexported. Go
+//!   forbids setting another package's unexported fields, so `b.T` is a map.
 //!
-//! Known limit: if `T` and all the literal's keys are declared in other files,
-//! nothing here shows that `T` is a map. Should two names then hold one value,
-//! the later entry wins.
+//! Known limit: if `T` and all the literal's keys are declared in other files
+//! and, for another package's type, all keys are exported, nothing here shows
+//! that `T` is a map. Should two names then hold one value, the later entry
+//! wins.
 
+use super::line_merge;
 use super::object_keys::{self, Item, Literal, Shape};
-use super::{go_map_keys, line_merge};
 use crate::parse::{named_children, parse_with_tree, Parsed};
 use crate::{line, EntityKind, Language};
 use std::collections::{HashMap, HashSet};
@@ -40,6 +44,9 @@ use tree_sitter::Node;
 
 /// Makes a Go literal a declaration `object_keys` can read.
 const DECLARE: &str = "var x = ";
+
+/// How many names a type is followed through.
+const MAX_HOPS: usize = 8;
 
 pub(super) fn merge(
     texts: [&str; 3],
@@ -292,7 +299,189 @@ fn names_safe(
     !units
         .iter()
         .any(|(p, src)| uses_variable(p.tree.root_node(), src, &added))
-        && go_map_keys::keys_are_fields(base, &all, units, files) == Some(true)
+        && keys_are_fields(base, &all, units, files) == Some(true)
+}
+
+/// Whether the names `keys` of `literal`, a `var x = T{...}`, are field names
+/// as far as the files show. It is not only when `T` is seen to be a map, but
+/// whenever that is in doubt:
+///
+/// - `T` is written out and no struct, or is declared as anything else than a
+///   struct, in a file or in one of `units`, the code around the literal;
+/// - `T` is another package's, and one of `keys` is unexported;
+/// - `T` is declared in another file, and one of `keys` is a package-level
+///   variable or constant in this one.
+fn keys_are_fields(
+    literal: &str,
+    keys: &HashSet<&str>,
+    units: [(&Parsed, &str); 3],
+    files: [&str; 3],
+) -> Option<bool> {
+    let (parsed, src, _) = object_keys::go_parse(literal)?;
+    let (body, _) = object_keys::go_value(parsed.tree.root_node())?;
+    let node = without_arguments(body.parent()?.child_by_field_name("type")?);
+    let ty = TypeRef::of(node, &src);
+    match &ty {
+        TypeRef::Struct => return Some(true),
+        TypeRef::Map => return Some(false),
+        TypeRef::Other if node.kind() != "qualified_type" || !keys.iter().all(|k| exported(k)) => {
+            return Some(false)
+        }
+        TypeRef::Name(name) if units.iter().any(|(p, src)| hides(p, src, name)) => {
+            return Some(false)
+        }
+        TypeRef::Name(_) | TypeRef::Other => {}
+    }
+    let mut structs = 0;
+    let mut declared = false;
+    for text in files {
+        let decls = Decls::read(text)?;
+        match &ty {
+            _ if decls.is_struct(&ty) => structs += 1,
+            TypeRef::Name(name) if decls.types.contains_key(name) => return Some(false),
+            _ => {}
+        }
+        declared |= keys.iter().any(|k| decls.names.contains(*k));
+    }
+    Some(structs == files.len() || !declared)
+}
+
+/// Whether other packages can use the Go name.
+fn exported(name: &str) -> bool {
+    name.chars().next().is_some_and(char::is_uppercase)
+}
+
+/// Whether a unit has a type parameter `name`, its own or its receiver's, or
+/// declares `name` inside it as anything but a struct.
+fn hides(unit: &Parsed, src: &str, name: &str) -> bool {
+    let is_name = |n: Node| src.get(n.byte_range()) == Some(name);
+    let names_it = |node: Node| {
+        let mut cursor = node.walk();
+        let found = node
+            .children_by_field_name("name", &mut cursor)
+            .any(is_name);
+        found
+    };
+    any_node(unit.tree.root_node(), |node| match node.kind() {
+        "type_parameter_declaration" => names_it(node),
+        "type_spec" | "type_alias" => {
+            names_it(node)
+                && node
+                    .child_by_field_name("type")
+                    .map_or(true, |ty| TypeRef::of(ty, src) != TypeRef::Struct)
+        }
+        // `func (s *S[M]) F()` declares `M`; `func (s *M) F()` uses it.
+        "method_declaration" => node
+            .child_by_field_name("receiver")
+            .is_some_and(|receiver| {
+                any_node(receiver, |n| {
+                    n.kind() == "type_arguments"
+                        && any_node(n, |n| n.kind() == "type_identifier" && is_name(n))
+                })
+            }),
+        _ => false,
+    })
+}
+
+/// `T` of a generic `T[int]`, any other type as it is.
+fn without_arguments(ty: Node) -> Node {
+    match ty.kind() {
+        "generic_type" => ty.child_by_field_name("type").unwrap_or(ty),
+        _ => ty,
+    }
+}
+
+/// What a type expression says on its own.
+#[derive(Debug, PartialEq, Eq)]
+enum TypeRef {
+    Map,
+    Struct,
+    Name(String),
+    Other,
+}
+
+impl TypeRef {
+    fn of(node: Node, src: &str) -> Self {
+        let node = without_arguments(node);
+        match node.kind() {
+            "map_type" => Self::Map,
+            "struct_type" => Self::Struct,
+            "type_identifier" => src
+                .get(node.byte_range())
+                .map_or(Self::Other, |s| Self::Name(s.to_owned())),
+            _ => Self::Other,
+        }
+    }
+}
+
+/// The package-level variables, constants and types one version of a file
+/// declares.
+#[derive(Default)]
+struct Decls {
+    names: HashSet<String>,
+    types: HashMap<String, TypeRef>,
+}
+
+impl Decls {
+    fn read(src: &str) -> Option<Self> {
+        let parsed = parse(src)?;
+        let mut decls = Self::default();
+        for decl in named_children(parsed.tree.root_node()) {
+            if !matches!(
+                decl.kind(),
+                "var_declaration" | "const_declaration" | "type_declaration"
+            ) {
+                continue;
+            }
+            for spec in named_children(decl) {
+                if spec.kind() == "var_spec_list" {
+                    for spec in named_children(spec) {
+                        decls.add(spec, src)?;
+                    }
+                } else {
+                    decls.add(spec, src)?;
+                }
+            }
+        }
+        Some(decls)
+    }
+
+    fn add(&mut self, spec: Node, src: &str) -> Option<()> {
+        match spec.kind() {
+            "type_spec" | "type_alias" => {
+                let name = src.get(spec.child_by_field_name("name")?.byte_range())?;
+                let ty = TypeRef::of(spec.child_by_field_name("type")?, src);
+                self.types.insert(name.to_owned(), ty);
+            }
+            "var_spec" | "const_spec" => {
+                let mut cursor = spec.walk();
+                for name in spec.children_by_field_name("name", &mut cursor) {
+                    // The field covers the commas between the names too.
+                    if name.kind() == "identifier" {
+                        self.names.insert(src.get(name.byte_range())?.to_owned());
+                    }
+                }
+            }
+            _ => {}
+        }
+        Some(())
+    }
+
+    /// Whether `ty` leads to a struct in this file.
+    fn is_struct(&self, ty: &TypeRef) -> bool {
+        let mut ty = ty;
+        for _ in 0..=MAX_HOPS {
+            match ty {
+                TypeRef::Struct => return true,
+                TypeRef::Name(name) => match self.types.get(name) {
+                    Some(next) => ty = next,
+                    None => return false,
+                },
+                TypeRef::Map | TypeRef::Other => return false,
+            }
+        }
+        false
+    }
 }
 
 /// Whether the entry's key is a string or an integer literal, of which two
