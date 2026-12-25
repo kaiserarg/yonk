@@ -187,6 +187,7 @@ fn opposite_options_stay_conflicts() {
         ("showTitleBar: true", "titleBarHidden: true"),
         ("allowHTMLPaste: true", "preventHtmlPaste: true"),
         ("enabled: true", "disabled: true"),
+        ("readOnly: true", "readonly: false"),
     ] {
         conflicts(&format!("{x}, {y}"), strs(&options(ABOVE, x, y, BELOW)));
     }
@@ -194,6 +195,85 @@ fn opposite_options_stay_conflicts() {
     let [b, x, y] = options(ABOVE, "enableZoom: true", "dockable: true", BELOW);
     let y = y.replace("'#000',\n", "'#000',\n      zoomDisabled: true,\n");
     conflicts("elsewhere in the object", [&b, &x, &y]);
+}
+
+/// Of two options that set one thing, the later one wins.
+#[test]
+fn options_that_override_each_other_stay_conflicts() {
+    for (x, y) in [
+        ("marginTop: 4", "margin: 0"),
+        ("borderTop: 'none'", "border: '1px solid'"),
+        ("fontSize: 12", "font: 'inherit'"),
+        ("overflowX: 'auto'", "overflow: 'hidden'"),
+        ("transitionDuration: '1s'", "transition: 'none'"),
+        ("backgroundImage: 'none'", "background: 'red'"),
+        // Under unlike names.
+        ("top: 4", "inset: 0"),
+        ("lineHeight: 2", "font: 'inherit'"),
+        ("borderTop: 'none'", "borderColor: 'red'"),
+        ("rowGap: 4", "gap: 0"),
+        ("alignItems: 'center'", "placeItems: 'start'"),
+        ("flexWrap: 'wrap'", "flexFlow: 'row'"),
+        ("width: 4", "inlineSize: 5"),
+        ("opacity: 1", "all: 'unset'"),
+        ("WebkitMaskSize: 'cover'", "mask: 'none'"),
+        ("mt: 4", "m: 0"),
+        ("paddingLeft: 4", "px: 0"),
+        ("innerHTML: 'a'", "textContent: 'b'"),
+        ("value: 50", "max: 10"),
+        // Not only in styles.
+        ("retry: false", "retryDelay: 3"),
+    ] {
+        conflicts(&format!("{x}, {y}"), strs(&options(ABOVE, x, y, BELOW)));
+    }
+    // Among others, and on a line that merges clean.
+    let more = options(ABOVE, "depth: 1,\n      marginTop: 4", "dockable: true,\n      margin: 0", BELOW);
+    conflicts("among others", strs(&more));
+    for (x, late) in [("marginTop: 4", "margin: 0"), ("inset: 0", "top: 4")] {
+        let [b, x, y] = options(ABOVE, x, "dockable: true", BELOW);
+        let y = y.replace("'#000',\n", &format!("'#000',\n      {late},\n"));
+        conflicts("elsewhere in the object", [&b, &x, &y]);
+    }
+}
+
+/// Any two options, given to a call that may go through them in order.
+#[test]
+fn calls_that_read_options_in_order_stay_conflicts() {
+    let texts = options(ABOVE, "resizable: false", "dockable: true", BELOW);
+    for callee in [
+        "Object.assign(this.box, {",
+        "Object.entries({",
+        "css({",
+        "styled.div({",
+        "styled(Box)({",
+        "$(this.box).attr({",
+        "this.box.setAttributes({",
+        "document.createElement('div', {",
+        "JSON.stringify({",
+        "this.items.find().sort({",
+        "this.items.createIndex({",
+    ] {
+        let texts = texts.each_ref().map(|s| {
+            assert!(s.contains("this.host.create({"));
+            s.replace("this.host.create({", callee)
+        });
+        conflicts(callee, strs(&texts));
+    }
+}
+
+/// The same in a component's file and in a plain function.
+#[test]
+fn styles_in_a_component_stay_a_conflict() {
+    let file = |new: &str| {
+        format!("export function Card() {{\n  const look = css({{\n    color: 'red',\n{new}    zIndex: 3,\n  }});\n  return <div className={{look}} />;\n}}\n")
+    };
+    for (x, y) in [("marginTop: 4", "margin: 0"), ("top: 4", "inset: 0")] {
+        let [b, x, y] = [String::new(), format!("    {x},\n"), format!("    {y},\n")].map(|n| file(&n));
+        for [o, t] in [[&x, &y], [&y, &x]] {
+            let got = merge_files(Path::new("card.tsx"), &b, o, t, &MergeOptions::default());
+            assert!(matches!(got, Ok(MergeOutcome::Conflict { .. })), "{got:?}");
+        }
+    }
 }
 
 // ---------------------------------------------------------------- listeners

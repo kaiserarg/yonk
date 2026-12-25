@@ -1479,7 +1479,8 @@ fn check(lang: Language, units: [&str; 3], depth: usize) -> bool {
 /// every conflict of the line merge must be one of these:
 ///
 /// - different options in one object that is an argument of a call, with
-///   literal values ([`Files::options`]): ours' come first;
+///   literal values and no way for their order to count ([`Files::options`]):
+///   ours' come first;
 /// - `this.a();` that one side renamed and beside which the other added
 ///   `this.b();`, where all the methods do is register listeners
 ///   ([`Files::listeners`]): the adding side's order is kept.
@@ -1631,13 +1632,18 @@ impl Files<'_> {
         if o.added.iter().any(|k| gone(k, 2)) || t.added.iter().any(|k| gone(k, 1)) {
             return None;
         }
-        // `enableZoom` beside `zoomDisabled`, wherever in the object they are.
+        // What reads the entries one after the other can tell their order.
+        if ordered(merged.call.0) {
+            return None;
+        }
+        // `enableZoom` beside `zoomDisabled`, or `margin` beside `marginTop`,
+        // wherever in the object they are.
         let (o, t) = (o.keys()?, t.keys()?);
-        let opposed = o.iter().filter(|k| !t.contains(k)).any(|a| {
+        let related = o.iter().filter(|k| !t.contains(k)).any(|a| {
             let mut theirs = t.iter().filter(|k| !o.contains(k));
-            theirs.any(|b| opposites(a, b))
+            theirs.any(|b| related(a, b))
         });
-        (!opposed).then_some(())
+        (!related).then_some(())
     }
 
     /// Whether `r` is a rename of a method that only registers listeners,
@@ -1828,42 +1834,106 @@ impl<'a> Options<'a> {
     }
 }
 
-/// Whether two option names may say the same thing or its opposite: they are
-/// made of the same words, apart from those that turn something on or off.
-fn opposites(a: &str, b: &str) -> bool {
+/// The words of a name or an expression in lower case: `use`, `html` and `view`
+/// for `useHTMLView`.
+fn name_words(name: &str) -> Vec<String> {
+    let mut out = vec![String::new()];
+    let chars: Vec<char> = name.chars().collect();
+    for (i, &c) in chars.iter().enumerate() {
+        let before = i.checked_sub(1).and_then(|i| chars.get(i));
+        let lower = |c: Option<&char>| c.is_some_and(|c| c.is_lowercase());
+        let starts = c.is_uppercase()
+            && (before.is_some_and(|c| !c.is_uppercase()) || lower(chars.get(i + 1)));
+        if starts || !c.is_alphanumeric() {
+            out.push(String::new());
+        }
+        if let Some(word) = out.last_mut().filter(|_| c.is_alphanumeric()) {
+            word.extend(c.to_lowercase());
+        }
+    }
+    out.retain(|w| !w.is_empty());
+    out
+}
+
+/// Whether what is called may go through its object entry by entry, so that
+/// their order counts: `Object.assign(el.style, ...)` runs setters, `css(...)`
+/// writes declarations, `sort(...)` sorts by the first key first.
+fn ordered(callee: &str) -> bool {
+    #[rustfmt::skip]
+    const WORDS: &[&str] = &[
+        // Copies, or sets one after the other.
+        "object", "reflect", "assign", "extend", "merge", "mixin", "defaults", "set", "attr",
+        "attrs", "attributes", "prop", "props", "apply", "patch",
+        // Styles and elements.
+        "css", "style", "styles", "styled", "sx", "keyframes", "animate", "animation", "anime",
+        "gsap", "tween", "element", "h", "jsx", "dom",
+        // Lists the entries, or ranks by them.
+        "entries", "keys", "values", "map", "each", "json", "stringify", "serialize", "sort",
+        "order", "index", "indexes",
+    ];
+    name_words(callee)
+        .iter()
+        .any(|w| WORDS.contains(&w.as_str()))
+}
+
+/// Whether two different options may set the same thing, so that the later one
+/// wins or they contradict each other. That is when
+///
+/// - all words of one are in the other, apart from those that turn something
+///   on or off: `margin` and `marginTop`, `enableZoom` and `zoomDisabled`;
+/// - one starts with the other, whatever the case: `readOnly` and `readonly`;
+/// - both are properties of a style or an element. Those override each other
+///   under unlike names (`inset` and `top`, `font` and `lineHeight`), so no two
+///   of them are told apart.
+fn related(a: &str, b: &str) -> bool {
     const SWITCHES: &[&str] = &[
         "enable", "enabled", "disable", "disabled", "not", "no", "non", "is", "allow", "allowed",
         "disallow", "prevent", "show", "shown", "hide", "hidden", "visible", "with", "without",
     ];
-    let split = |name: &str| {
-        let mut out = vec![String::new()];
-        let chars: Vec<char> = name.chars().collect();
-        for (i, &c) in chars.iter().enumerate() {
-            let before = i.checked_sub(1).and_then(|i| chars.get(i));
-            let lower = |c: Option<&char>| c.is_some_and(|c| c.is_lowercase());
-            // `useHTMLView` is `use`, `html` and `view`.
-            let starts = c.is_uppercase()
-                && (before.is_some_and(|c| !c.is_uppercase()) || lower(chars.get(i + 1)));
-            if starts || !c.is_alphanumeric() {
-                out.push(String::new());
-            }
-            if let Some(word) = out.last_mut().filter(|_| c.is_alphanumeric()) {
-                word.extend(c.to_lowercase());
-            }
-        }
-        out.retain(|w| !w.is_empty() && !SWITCHES.contains(&w.as_str()));
-        out
-    };
+    /// The first words of CSS properties, their short forms in style libraries
+    /// (`mt`, `px`), and element properties whose setters touch each other.
+    #[rustfmt::skip]
+    const STYLES: &[&str] = &[
+        "accent", "align", "all", "animation", "appearance", "aspect", "backdrop", "backface",
+        "background", "baseline", "block", "border", "bottom", "box", "break", "caption", "caret",
+        "clear", "clip", "color", "column", "columns", "contain", "container", "content",
+        "counter", "cursor", "direction", "display", "dominant", "empty", "fill", "filter",
+        "flex", "float", "flood", "font", "gap", "glyph", "grid", "hanging", "height", "hyphenate",
+        "hyphens", "image", "initial", "inline", "inset", "isolation", "justify", "left",
+        "letter", "lighting", "line", "list", "margin", "marker", "mask", "max", "min", "mix",
+        "object", "offset", "opacity", "order", "orphans", "outline", "overflow", "overlay",
+        "overscroll", "padding", "page", "paint", "perspective", "place", "pointer", "position",
+        "quotes", "resize", "right", "rotate", "row", "ruby", "scale", "scroll", "scrollbar",
+        "shape", "size", "stop", "stroke", "tab", "table", "text", "top", "touch", "transform",
+        "transition", "translate", "unicode", "user", "vector", "vertical", "view", "visibility",
+        "white", "widows", "width", "will", "word", "writing", "z",
+        "webkit", "moz", "ms", "o", "epub",
+        "m", "mt", "mr", "mb", "ml", "mx", "my", "me", "p", "pt", "pr", "pb", "pl", "px", "py",
+        "ps", "pe", "bg", "bgcolor", "w", "h", "minw", "maxw", "minh", "maxh", "rounded",
+        "shadow", "x", "y",
+        "checked", "class", "html", "inner", "outer", "selected", "selection", "step", "style",
+        "type", "value",
+    ];
     let negates = |a: &str, b: &str| {
         let prefixes = ["un", "non", "in", "dis"];
         prefixes.iter().any(|p| a.strip_prefix(p) == Some(b))
     };
-    let (a, mut b) = (split(a), split(b));
-    a.len() == b.len()
-        && a.iter().all(|x| {
+    let (mut a, mut b) = (name_words(a), name_words(b));
+    let style = |words: &[String]| words.first().is_some_and(|w| STYLES.contains(&w.as_str()));
+    let (one, other) = (a.concat(), b.concat());
+    if (style(&a) && style(&b)) || one.starts_with(&other) || other.starts_with(&one) {
+        return true;
+    }
+    for words in [&mut a, &mut b] {
+        words.retain(|w| !SWITCHES.contains(&w.as_str()));
+    }
+    let (short, mut long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    // `enabled` alone says nothing about `title`.
+    short.is_empty() == long.is_empty()
+        && short.iter().all(|x| {
             let same = |y: &String| x == y || negates(x, y) || negates(y, x);
-            let found = b.iter().position(same);
-            found.map(|i| b.swap_remove(i)).is_some()
+            let found = long.iter().position(same);
+            found.map(|i| long.swap_remove(i)).is_some()
         })
 }
 
