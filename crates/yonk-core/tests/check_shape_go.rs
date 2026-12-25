@@ -1,8 +1,10 @@
 //! A Go function one side turns into a method, or a method into a function,
-//! and a call written for the old form that the other side adds (bead
-//! yonk-phwxj).
+//! and a call written for the old form that the other side adds, in the same
+//! package (bead yonk-phwxj) or in another one (bead yonk-1lp83.77).
 use std::path::Path;
-use yonk_core::checks::{check, check_merge, FileVersions, Finding, FindingKind, MergeSide};
+use yonk_core::checks::{
+    check, check_merge, check_merge_in, FileVersions, Finding, FindingKind, MergeSide, RepoFiles,
+};
 use yonk_core::line::{merge_lines, Labels};
 use yonk_core::{parse::parse_entities, Language};
 
@@ -85,6 +87,16 @@ fn merged_all(name: &str, files: &[File]) -> Vec<String> {
 
 /// Every finding, of any kind, when `side` makes the conversion.
 fn findings(files: &[File], merged: &[String], side: MergeSide) -> Vec<Finding> {
+    findings_in(files, merged, side, None)
+}
+
+/// [`findings`], in a repository that has more files.
+fn findings_in(
+    files: &[File],
+    merged: &[String],
+    side: MergeSide,
+    repo: Option<&Repo>,
+) -> Vec<Finding> {
     let versions: Vec<FileVersions> = files
         .iter()
         .zip(merged)
@@ -102,7 +114,10 @@ fn findings(files: &[File], merged: &[String], side: MergeSide) -> Vec<Finding> 
             }
         })
         .collect();
-    check_merge(&versions)
+    match repo {
+        Some(repo) => check_merge_in(&versions, repo),
+        None => check_merge(&versions),
+    }
 }
 
 /// What one side did to `Load`.
@@ -112,6 +127,17 @@ const MADE_FUNC: &str = "made the method `C.Load` a function";
 /// Exactly these findings, a path and a call each, in both side orders.
 /// `yonk check` exits 2 for every kind but `BothEdited`.
 fn found(name: &str, files: &[File], did: &str, calls: &[(&str, &str)]) {
+    found_in(None, name, files, did, calls);
+}
+
+/// [`found`], in a repository that has more files.
+fn found_in(
+    repo: Option<&Repo>,
+    name: &str,
+    files: &[File],
+    did: &str,
+    calls: &[(&str, &str)],
+) {
     let merged = merged_all(name, files);
     for side in [MergeSide::Ours, MergeSide::Theirs] {
         let (shape, user) = match side {
@@ -128,7 +154,8 @@ fn found(name: &str, files: &[File], did: &str, calls: &[(&str, &str)]) {
                 message: format!("{shape} {did}, but {user} added a call `{call}`"),
             })
             .collect();
-        assert_eq!(findings(files, &merged, side), want, "{name} ({side:?})");
+        let got = findings_in(files, &merged, side, repo);
+        assert_eq!(got, want, "{name} ({side:?})");
     }
 }
 
@@ -497,5 +524,234 @@ fn anything_uncertain_is_quiet() {
         for side in [MergeSide::Ours, MergeSide::Theirs] {
             assert_eq!(findings(&files, &merged, side), [], "{side:?}");
         }
+    }
+}
+
+// ------------------------------------------------ Calls from other packages
+
+const GO_MOD: &str = "module ex.com/m\n\ngo 1.22\n";
+const OTHER_CALL: &str = "var B = a.Load(a.C{})";
+
+/// A file that neither side changes.
+fn unchanged(path: &'static str, text: &str) -> File {
+    file(path, text, text, text)
+}
+
+/// A file that only the side that adds the call has.
+fn added(path: &'static str, text: &str) -> File {
+    file(path, "", "", text)
+}
+
+fn go_mod() -> File {
+    unchanged("go.mod", GO_MOD)
+}
+
+/// A file where one side turns `Load` into a method, after `head`.
+fn converted(path: &'static str, head: &str) -> File {
+    let text = |decl: &str| format!("{head}\n\ntype C struct{{}}\n\n{decl}\n");
+    let func = text("func Load(c C) int { return 1 }");
+    let method = text("func (c C) Load() int { return 1 }");
+    file(path, &func, &method, &func)
+}
+
+fn a_go() -> File {
+    converted("a/a.go", "package a")
+}
+
+/// A `package b` that imports `spec` and has `body`.
+fn importer(spec: &str, body: &str) -> String {
+    format!("package b\n\nimport {spec}\n\n{body}\n")
+}
+
+/// `b/b.go`, which gains an import of `ex.com/m/a` and `body`.
+fn b_go(body: &str) -> File {
+    let text = importer("\"ex.com/m/a\"", body);
+    file("b/b.go", "package b\n", "package b\n", &text)
+}
+
+/// A conversion and a call from another package, and one more file.
+fn call_and(extra: File) -> Vec<File> {
+    vec![go_mod(), a_go(), b_go(OTHER_CALL), extra]
+}
+
+/// The bead's files, without `go.mod`.
+fn go_shape_other_pkg() -> [File; 2] {
+    let func = "package a\n\ntype C struct{}\n\nfunc Load(c C) int { return 1 }\n";
+    let method = "package a\n\ntype C struct{}\n\nfunc (c C) Load() int { return 1 }\n";
+    let before = "package b\n\nvar B = 0\n";
+    let after = "package b\n\nimport \"ex.com/m/a\"\n\nvar B = a.Load(a.C{})\n";
+    [
+        file("a/a.go", func, method, func),
+        file("b/b.go", before, before, after),
+    ]
+}
+
+/// The files of the repository that the merge did not change.
+struct Repo(&'static [(&'static str, &'static str)]);
+
+impl RepoFiles for Repo {
+    fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+        let text = |p: &String| self.0.iter().find(|(path, _)| path == p);
+        paths
+            .iter()
+            .map(|p| text(p).map(|(_, text)| text.to_string()))
+            .collect()
+    }
+}
+
+#[test]
+fn a_call_from_another_package_is_reported() {
+    let [a, b] = go_shape_other_pkg();
+    let want = [("b/b.go", "a.Load(a.C{})")];
+    found("go-shape-other-pkg", &[go_mod(), a, b], MADE_METHOD, &want);
+    for body in [
+        "func use() int { return a.Load(a.C{}) }",
+        "func use() {\n\ta := a.Load(a.C{})\n\t_ = a\n}",
+        "func use() {\n\t{\n\t\ta := 1\n\t\t_ = a\n\t}\n\ta.Load(a.C{})\n}",
+    ] {
+        found(body, &[go_mod(), a_go(), b_go(body)], MADE_METHOD, &want);
+    }
+    let alias = importer("x \"ex.com/m/a\"", "var B = x.Load(x.C{})");
+    let files = [go_mod(), a_go(), added("b/b.go", &alias)];
+    found("alias", &files, MADE_METHOD, &[("b/b.go", "x.Load(x.C{})")]);
+    let named = [
+        go_mod(),
+        converted("a/a.go", "package other"),
+        b_go("var B = other.Load(other.C{})"),
+    ];
+    let call = [("b/b.go", "other.Load(other.C{})")];
+    found("package name", &named, MADE_METHOD, &call);
+    let test = "package a_test\n\nimport \"ex.com/m/a\"\n\nvar B = a.Load(a.C{})\n";
+    let files = [go_mod(), a_go(), added("a/x_test.go", test)];
+    let call = [("a/x_test.go", "a.Load(a.C{})")];
+    found("external test", &files, MADE_METHOD, &call);
+    let nested = [
+        go_mod(),
+        unchanged("sub/go.mod", "module ex.com/sub\n"),
+        converted("sub/a/a.go", "package a"),
+        added("sub/b/b.go", &importer("\"ex.com/sub/a\"", OTHER_CALL)),
+    ];
+    let call = [("sub/b/b.go", "a.Load(a.C{})")];
+    found("nested module", &nested, MADE_METHOD, &call);
+    let root = [
+        go_mod(),
+        converted("a.go", "package a"),
+        added("b/b.go", &importer("\"ex.com/m\"", OTHER_CALL)),
+    ];
+    found("package at the root", &root, MADE_METHOD, &want);
+}
+
+/// `yonk check` reads an unchanged `go.mod` from the repository.
+#[test]
+fn a_go_mod_that_only_the_repository_has_is_enough() {
+    let files = go_shape_other_pkg();
+    let repo = Repo(&[("go.mod", GO_MOD)]);
+    let want = [("b/b.go", "a.Load(a.C{})")];
+    found_in(Some(&repo), "repository", &files, MADE_METHOD, &want);
+    quiet("no go.mod", &files);
+}
+
+#[test]
+fn a_name_the_imported_package_still_declares_is_quiet() {
+    for body in [
+        "func Load(c C) int { return 2 }",
+        "var Load = func(c C) int { return 2 }",
+        "type Load C",
+    ] {
+        let text = format!("package a\n\n{body}\n");
+        quiet(body, &call_and(file("a/c.go", "", &text, "")));
+        quiet(body, &call_and(added("a/c.go", &text)));
+        quiet(body, &call_and(unchanged("a/c.go", &text)));
+    }
+}
+
+#[test]
+fn a_shadowed_package_name_is_quiet() {
+    for body in [
+        "func use(a T) { a.Load(1) }",
+        "func (a T) use() { a.Load(1) }",
+        "func use() {\n\ta := T{}\n\ta.Load(1)\n}",
+        "func use() {\n\tvar a T\n\ta.Load(1)\n}",
+        "func use(all []T) {\n\tfor _, a := range all {\n\t\ta.Load(1)\n\t}\n}",
+        "func use(x any) {\n\tswitch a := x.(type) {\n\tcase T:\n\t\ta.Load(1)\n\t}\n}",
+        "func use() { _ = func(a T) { a.Load(1) } }",
+        "func use[a interface{ Load(int) }](x a) { a.Load(x, 1) }",
+    ] {
+        let body = format!("type T struct{{}}\n\nvar c a.C\n\n{body}");
+        quiet(&body, &[go_mod(), a_go(), b_go(&body)]);
+    }
+}
+
+#[test]
+fn build_constraints_keep_other_packages_quiet() {
+    let user = || b_go(OTHER_CALL);
+    for head in ["//go:build linux\n\npackage a", "package a\n\nimport \"C\""] {
+        quiet(head, &[go_mod(), converted("a/a.go", head), user()]);
+    }
+    for path in ["a/a_linux.go", "a/a_test.go"] {
+        quiet(path, &[go_mod(), converted(path, "package a"), user()]);
+    }
+    let main = converted("a/a.go", "package main");
+    let call = b_go("var B = main.Load(main.C{})");
+    quiet("main", &[go_mod(), main, call]);
+    let tagged = unchanged("a/c.go", "//go:build linux\n\npackage a\n");
+    quiet("tagged neighbour", &call_and(tagged));
+    let text = format!("//go:build linux\n\n{}", user().user);
+    quiet("tagged call", &[go_mod(), a_go(), added("b/b.go", &text)]);
+    for path in ["b/b_linux.go", "b/testdata/b.go", "vendor/b/b.go"] {
+        quiet(path, &[go_mod(), a_go(), added(path, &user().user)]);
+    }
+}
+
+#[test]
+fn an_import_that_may_lead_elsewhere_is_quiet() {
+    for spec in ["\"other.com/x/a\"", ". \"ex.com/m/a\"", "_ \"ex.com/m/a\""] {
+        let text = importer(spec, OTHER_CALL);
+        quiet(spec, &[go_mod(), a_go(), added("b/b.go", &text)]);
+    }
+    let own = unchanged("b/go.mod", "module ex.com/b\n");
+    quiet("importer in another module", &call_and(own));
+    let owner = unchanged("z/go.mod", "module ex.com/m/a\n");
+    quiet("another module with the path", &call_and(owner));
+    let renamed = file("go.mod", GO_MOD, "module ex.com/n\n\ngo 1.22\n", GO_MOD);
+    quiet("module renamed", &[renamed, a_go(), b_go(OTHER_CALL)]);
+}
+
+#[test]
+fn a_break_of_another_package_the_merge_did_not_make_is_quiet() {
+    let user = b_go(OTHER_CALL);
+    let one_side = file("b/b.go", &user.base, &user.user, &user.base);
+    quiet("one side did both", &[go_mod(), a_go(), one_side]);
+    let both = a_go();
+    let both = File {
+        user: both.shape.clone(),
+        ..both
+    };
+    quiet("both converted", &[go_mod(), both, user.clone()]);
+    let left = unchanged("d/d.go", &user.user);
+    quiet("already broken", &call_and(left));
+    // Base has the call, which the converting side left or removed.
+    let more = format!("{}\nfunc more() {{}}\n", user.user);
+    let in_base = file("b/b.go", &user.user, &user.user, &more);
+    quiet("in base", &[go_mod(), a_go(), in_base]);
+    let removed = file("b/b.go", &user.user, "package b\n", &user.user);
+    quiet("removed", &[go_mod(), a_go(), removed]);
+}
+
+#[test]
+fn an_importer_that_cannot_be_read_hides_only_the_other_packages() {
+    let far = added("d/d.go", &importer("\"ex.com/m/a\"", OTHER_CALL));
+    let near = new("a/b.go", "func use(c C) int { return Load(c) }");
+    let files = [go_mod(), a_go(), b_go(OTHER_CALL), near, far];
+    let readable = merged_all("unparsable importer", &files);
+    let mut broken = readable.clone();
+    broken[4].push_str("func (\n");
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        let paths = |merged: &[String]| -> Vec<String> {
+            let all = findings(&files, merged, side);
+            all.into_iter().filter_map(|f| f.path).collect()
+        };
+        assert_eq!(paths(&readable), ["a/b.go", "b/b.go", "d/d.go"], "{side:?}");
+        assert_eq!(paths(&broken), ["a/b.go"], "{side:?}");
     }
 }
