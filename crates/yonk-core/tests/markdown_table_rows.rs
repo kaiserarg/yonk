@@ -1,0 +1,573 @@
+//! Markdown tables merge row by row, and lists item by item, where the line
+//! merge conflicts (bead yonk-cw5k9.16). Whatever can't be told apart for
+//! sure stays a conflict.
+use proptest::{
+    prelude::*,
+    test_runner::{Config, RngSeed},
+};
+use std::collections::{BTreeMap, BTreeSet};
+use yonk_core::{
+    line::{merge_lines_with_options, DiffAlgorithm, Labels, MergeOptions},
+    structured::{markdown::merge_with, Structured},
+};
+
+/// The merge under both line diffs, which must agree; `None` is a conflict.
+/// Git must conflict too, or the case tests nothing.
+fn merge(what: &str, base: &str, ours: &str, theirs: &str) -> Option<String> {
+    let [a, b] = [DiffAlgorithm::Myers, DiffAlgorithm::Histogram].map(|diff_algorithm| {
+        let opts = MergeOptions {
+            diff_algorithm,
+            ..Default::default()
+        };
+        let git = merge_lines_with_options(base, ours, theirs, &Labels::default(), &opts);
+        assert!(!git.is_clean(), "{what}: git merges it already");
+        match merge_with(base, ours, theirs, diff_algorithm) {
+            Structured::Clean(text) => Some(text),
+            _ => None,
+        }
+    });
+    assert_eq!(a, b, "{what}: the line diffs disagree");
+    a
+}
+
+fn conflicts(what: &str, base: &str, ours: &str, theirs: &str) {
+    assert_eq!(merge(what, base, ours, theirs), None, "{what}");
+    assert_eq!(merge(what, base, theirs, ours), None, "{what}, swapped");
+}
+
+/// Clean in both side orders, with these results.
+fn clean(what: &str, [base, ours, theirs]: [&str; 3], want: &str, swapped: &str) {
+    let got = merge(what, base, ours, theirs);
+    assert_eq!(got.as_deref(), Some(want), "{what}");
+    let got = merge(what, base, theirs, ours);
+    assert_eq!(got.as_deref(), Some(swapped), "{what}, swapped");
+}
+
+/// A section with a table of `head` and `rows`.
+fn table(head: &str, rows: &[&str]) -> String {
+    let columns = head.matches('|').count() - 1;
+    let mut text = format!("# Tool\n\nIntro.\n\n{head}\n|{}\n", " --- |".repeat(columns));
+    for r in rows {
+        text += r;
+        text.push('\n');
+    }
+    text + "\nAfter.\n"
+}
+
+fn inputs(rows: &[&str]) -> String {
+    table("| Input | Meaning | Default |", rows)
+}
+
+fn releases(rows: &[&str]) -> String {
+    table("| Version | Date | Subject |", rows)
+}
+
+const COLOR: &str = "| `color` | Paint the output | `auto` |";
+const DEPTH: &str = "| `depth` | How deep to look | 3 |";
+const JOBS: &str = "| `jobs` | Threads | 1 |";
+const QUIET: &str = "| `quiet` | Print less | no |";
+
+const V1: &str = "| 1.4.0 | 2031-01-05 | Add a lid |";
+const V0: &str = "| 1.3.9 | 2030-12-01 | Fix the hinge |";
+
+#[test]
+fn rows_added_at_one_place_are_all_kept_ours_first() {
+    let base = inputs(&[COLOR, DEPTH]);
+    let ours = inputs(&[COLOR, DEPTH, JOBS]);
+    let theirs = inputs(&[COLOR, DEPTH, QUIET]);
+    clean(
+        "both append",
+        [&base, &ours, &theirs],
+        &inputs(&[COLOR, DEPTH, JOBS, QUIET]),
+        &inputs(&[COLOR, DEPTH, QUIET, JOBS]),
+    );
+}
+
+#[test]
+fn edits_of_different_rows_merge() {
+    let red = "| `color` | Paint the output | `red` |";
+    let deep = "| `depth` | How deep to look | 9 |";
+    let base = inputs(&[COLOR, DEPTH, JOBS]);
+    let cases: [(&str, &[&str], &[&str], &[&str]); 5] = [
+        (
+            "neighbours edited",
+            &[red, DEPTH, JOBS],
+            &[COLOR, deep, JOBS],
+            &[red, deep, JOBS],
+        ),
+        (
+            "one edited, one added below it",
+            &[COLOR, DEPTH, "| `jobs` | Threads | 8 |"],
+            &[COLOR, DEPTH, JOBS, QUIET],
+            &[COLOR, DEPTH, "| `jobs` | Threads | 8 |", QUIET],
+        ),
+        (
+            "one removed, its neighbour edited",
+            &[DEPTH, JOBS],
+            &[COLOR, deep, JOBS],
+            &[deep, JOBS],
+        ),
+        (
+            "the same row added twice, and a row each",
+            &[red, QUIET, DEPTH, JOBS],
+            &[COLOR, QUIET, deep, JOBS],
+            &[red, QUIET, deep, JOBS],
+        ),
+        (
+            "the same edit on both sides, and a row each",
+            &[red, deep, JOBS],
+            &[COLOR, deep, "| `jobs` | Threads | 8 |"],
+            &[red, deep, "| `jobs` | Threads | 8 |"],
+        ),
+    ];
+    for (what, ours, theirs, want) in cases {
+        let want = inputs(want);
+        clean(
+            what,
+            [&base, &inputs(ours), &inputs(theirs)],
+            &want,
+            &want,
+        );
+    }
+}
+
+#[test]
+fn padding_is_not_an_edit() {
+    let base = inputs(&[COLOR, DEPTH]);
+    let wide = "\
+# Tool
+
+Intro.
+
+| Input     | Meaning          | Default |
+| --------- | ---------------- | ------- |
+| `color`   | Paint the output | `auto`  |
+| `depth`   | How deep to look | 3       |
+";
+    let ours = format!("{wide}\nAfter.\n");
+    let theirs = inputs(&[COLOR, "| `depth` | How deep to look | 9 |", QUIET]);
+    // The new layout stays wherever the other side didn't edit the row.
+    let want = ours.replace(
+        "| `depth`   | How deep to look | 3       |\n",
+        &format!("| `depth` | How deep to look | 9 |\n{QUIET}\n"),
+    );
+    clean("re-aligned", [&base, &ours, &theirs], &want, &want);
+}
+
+#[test]
+fn a_higher_version_of_theirs_goes_on_top() {
+    let mine = "| 1.4.1 | 2031-02-01 | Oil the hinge |";
+    let major = "| 2.0.0 | 2031-02-03 | Drop the lid |";
+    let minor = "| v1.10.0 | 2031-02-02 | Add a lock |";
+    let base = releases(&[V1, V0]);
+    let ours = releases(&[mine, V1, V0]);
+    let theirs = releases(&[major, minor, V1, V0]);
+    assert_eq!(
+        merge("theirs higher", &base, &ours, &theirs),
+        Some(releases(&[major, minor, mine, V1, V0]))
+    );
+    // R3: the incoming row is for a lower version.
+    assert_eq!(merge("theirs lower", &base, &theirs, &ours), None);
+    // The first cells say it is a version table when the header doesn't.
+    let tags = |rows: &[&str]| table("| Tag | Date | Subject |", rows);
+    let (base, ours, theirs) = (tags(&[V1]), tags(&[mine, V1]), tags(&[major, V1]));
+    assert_eq!(
+        merge("tags", &base, &ours, &theirs),
+        Some(tags(&[major, mine, V1]))
+    );
+    assert_eq!(merge("tags, theirs lower", &base, &theirs, &ours), None);
+}
+
+#[test]
+fn a_version_added_on_one_side_only_merges_both_ways() {
+    let base = releases(&[V1, V0]);
+    let ours = releases(&["| 1.4.0 | 2031-01-09 | Add a lid |", V0]);
+    let new = "| 1.5.0 | 2031-02-02 | Add a lock |";
+    let theirs = releases(&[new, V1, V0]);
+    let want = releases(&[new, "| 1.4.0 | 2031-01-09 | Add a lid |", V0]);
+    clean("a date fixed", [&base, &ours, &theirs], &want, &want);
+}
+
+#[test]
+fn version_rows_that_need_a_person_conflict() {
+    let row = |v: &str, s: &str| format!("| {v} | 2031-02-01 | {s} |");
+    // (what, our new row, their new row), both on top of the table.
+    let cases = [
+        ("R2: one version twice", "1.4.1", "1.4.1"),
+        ("one version spelled twice", "1.5", "1.5.0"),
+        ("one version, with and without v", "1.5.0", "v1.5.0"),
+        ("a pre-release", "1.4.1", "1.5.0-rc.1"),
+        ("not a version", "1.4.1", "Unreleased"),
+    ];
+    let base = releases(&[V1, V0]);
+    for (what, o, t) in cases {
+        let ours = releases(&[&row(o, "Oil the hinge"), V1, V0]);
+        let theirs = releases(&[&row(t, "Add a lock"), V1, V0]);
+        conflicts(what, &base, &ours, &theirs);
+    }
+    // No higher than a row already there.
+    let ours = releases(&[&row("1.3.10", "a"), V1, V0]);
+    let theirs = releases(&[&row("1.3.11", "b"), V1, V0]);
+    conflicts("below the last release", &base, &ours, &theirs);
+    // One side's own rows are out of order.
+    let ours = releases(&[&row("1.4.1", "a"), &row("1.4.2", "b"), V1, V0]);
+    let theirs = releases(&[&row("1.5.0", "c"), V1, V0]);
+    conflicts("not highest first", &base, &ours, &theirs);
+    // Oldest first: neither order of the new rows is the documented one.
+    let base = releases(&[V0, V1]);
+    let ours = releases(&[V0, V1, &row("1.4.1", "a")]);
+    let theirs = releases(&[V0, V1, &row("1.5.0", "b")]);
+    conflicts("oldest first", &base, &ours, &theirs);
+    // Ours renumbers the row theirs adds one on top of.
+    let base = releases(&[V1, V0]);
+    let ours = releases(&[&row("1.4.1", "Add a lid"), V0]);
+    let theirs = releases(&[&row("1.5.0", "b"), V1, V0]);
+    conflicts("renumbered", &base, &ours, &theirs);
+}
+
+#[test]
+fn rows_both_sides_touch_conflict() {
+    let base = inputs(&[COLOR, DEPTH, JOBS]);
+    let cases: [(&str, &[&str], &[&str]); 9] = [
+        (
+            "the same cell",
+            &[COLOR, "| `depth` | How deep to look | 4 |", JOBS],
+            &[COLOR, "| `depth` | How deep to look | 5 |", JOBS],
+        ),
+        (
+            "two cells of one row",
+            &[COLOR, "| `depth` | How deep to look | 4 |", JOBS],
+            &[COLOR, "| `depth` | How far to look | 3 |", JOBS],
+        ),
+        (
+            "removed and edited",
+            &[COLOR, JOBS],
+            &[COLOR, "| `depth` | How deep to look | 5 |", JOBS],
+        ),
+        (
+            "renamed twice",
+            &[COLOR, "| `levels` | How deep to look | 3 |", JOBS],
+            &[COLOR, "| `max-depth` | How deep to look | 3 |", JOBS],
+        ),
+        (
+            "one new first cell, two texts",
+            &[COLOR, DEPTH, JOBS, QUIET],
+            &[COLOR, DEPTH, JOBS, "| `quiet` | Print nothing | no |"],
+        ),
+        (
+            "one new first cell, spelled twice",
+            &[COLOR, DEPTH, JOBS, QUIET],
+            &[COLOR, DEPTH, JOBS, "| **[Quiet](#quiet)** | Print nothing | no |"],
+        ),
+        (
+            "one new first cell in two places",
+            &[COLOR, DEPTH, JOBS, QUIET],
+            &[QUIET, COLOR, DEPTH, "| `jobs` | Threads | 2 |"],
+        ),
+        (
+            "a repeated first cell",
+            &[COLOR, DEPTH, JOBS, "| `color` | Again | no |"],
+            &[COLOR, DEPTH, JOBS, QUIET],
+        ),
+        (
+            "reordered",
+            &[DEPTH, COLOR, JOBS],
+            &[COLOR, "| `depth` | How deep to look | 5 |", JOBS],
+        ),
+    ];
+    for (what, ours, theirs) in cases {
+        conflicts(what, &base, &inputs(ours), &inputs(theirs));
+    }
+    // An old repeated first cell: which one an edit means can't be told.
+    let twice = "| `color` | Again | no |";
+    conflicts(
+        "repeated in the base",
+        &inputs(&[COLOR, twice, DEPTH]),
+        &inputs(&[COLOR, twice, DEPTH, JOBS]),
+        &inputs(&[COLOR, twice, DEPTH, QUIET]),
+    );
+}
+
+#[test]
+fn a_changed_header_conflicts() {
+    let base = inputs(&[COLOR, DEPTH]);
+    let ours = table(
+        "| Input | Meaning | Default | Since |",
+        &[
+            "| `color` | Paint the output | `auto` | 1 |",
+            "| `depth` | How deep to look | 3 | 1 |",
+        ],
+    );
+    let theirs = inputs(&[COLOR, DEPTH, QUIET]);
+    conflicts("a column added", &base, &ours, &theirs);
+    let ours = inputs(&[COLOR, DEPTH, JOBS]).replace("| Default |", "| Standard |");
+    conflicts("a column renamed", &base, &ours, &theirs);
+    let ours = inputs(&[COLOR, DEPTH, JOBS]).replacen("| --- |", "| :-: |", 1);
+    conflicts("a column aligned", &base, &ours, &theirs);
+}
+
+#[test]
+fn a_row_moved_to_another_table_and_deleted_is_not_restored() {
+    let two = |a: &[&str], b: &[&str]| {
+        let second = table("| Flag | Meaning | Default |", b);
+        inputs(a) + second.strip_prefix("# Tool\n").unwrap()
+    };
+    let base = two(&[COLOR, DEPTH], &[JOBS]);
+    let ours = two(&[DEPTH], &[JOBS, COLOR]);
+    let theirs = two(&[DEPTH], &[JOBS, QUIET]);
+    conflicts("moved and deleted", &base, &ours, &theirs);
+    // Without the move both tables merge.
+    let ours = two(&[COLOR, DEPTH], &["| `jobs` | Threads | 2 |"]);
+    let want = two(&[DEPTH], &["| `jobs` | Threads | 2 |", QUIET]);
+    clean("two tables", [&base, &ours, &theirs], &want, &want);
+    // Two tables with one header can't be told apart.
+    let same = |t: &str| t.replace("| Flag |", "| Input |");
+    let [base, ours, theirs] = [base, ours, theirs].map(|t| same(&t));
+    conflicts("one header twice", &base, &ours, &theirs);
+}
+
+#[test]
+fn tables_in_code_and_comments_are_text() {
+    for (open, close) in [("```", "```"), ("<!--", "-->")] {
+        let hide = |rows: &[&str]| {
+            inputs(rows)
+                .replace("| Input |", &format!("{open}\n| Input |"))
+                .replace("\n\nAfter", &format!("\n{close}\n\nAfter"))
+        };
+        conflicts(
+            open,
+            &hide(&[COLOR, DEPTH]),
+            &hide(&[COLOR, DEPTH, JOBS]),
+            &hide(&[COLOR, DEPTH, QUIET]),
+        );
+    }
+}
+
+#[test]
+fn line_endings() {
+    let crlf = |t: &str| t.replace('\n', "\r\n");
+    let base = inputs(&[COLOR]);
+    let ours = inputs(&[COLOR, JOBS]);
+    let theirs = inputs(&[COLOR, QUIET]);
+    clean(
+        "crlf",
+        [&crlf(&base), &crlf(&ours), &crlf(&theirs)],
+        &crlf(&inputs(&[COLOR, JOBS, QUIET])),
+        &crlf(&inputs(&[COLOR, QUIET, JOBS])),
+    );
+    conflicts("one side crlf", &base, &crlf(&ours), &theirs);
+    let half = ours.replacen('\n', "\r\n", 3);
+    conflicts("mixed", &base, &half, &theirs);
+    // The table ends the file, without a final newline.
+    let cut = |t: &str| t.strip_suffix("\n\nAfter.\n").unwrap().to_owned();
+    conflicts("no final newline", &cut(&base), &cut(&ours), &cut(&theirs));
+}
+
+#[test]
+fn odd_rows() {
+    let base = inputs(&[COLOR]);
+    let theirs = inputs(&[COLOR, QUIET]);
+    // An escaped pipe is part of its cell.
+    let row = r"| `sep` | Such as `a\|b` | none |";
+    clean(
+        "escaped pipe",
+        [&base, &inputs(&[COLOR, row]), &theirs],
+        &inputs(&[COLOR, row, QUIET]),
+        &inputs(&[COLOR, QUIET, row]),
+    );
+    for row in [
+        r"| `sep` | Such as `a\\|b` | none |",
+        "| `sep` | too few |",
+        "| `sep` | one | too | many |",
+        "| `sep` | no closing pipe | none",
+        "`sep` | no opening pipe | none |",
+        r"| `sep` | escaped end | none \|",
+        "| | no first cell | none |",
+        "|",
+        "||",
+        "text right below",
+        "</details>",
+        "    | `sep` | indented | none |",
+    ] {
+        conflicts(row, &base, &inputs(&[COLOR, row]), &theirs);
+    }
+}
+
+fn list(items: &[&str]) -> String {
+    format!("# Tool\n\nIt can:\n\n{}\n\nAfter.\n", items.join("\n"))
+}
+
+#[test]
+fn list_items_merge() {
+    let base = list(&["- cut", "- fold", "- glue"]);
+    let want = list(&["- cut twice", "- fold flat", "- glue"]);
+    clean(
+        "neighbours edited",
+        [
+            &base,
+            &list(&["- cut twice", "- fold", "- glue"]),
+            &list(&["- cut", "- fold flat", "- glue"]),
+        ],
+        &want,
+        &want,
+    );
+    clean(
+        "an item each, with a nested line",
+        [
+            &base,
+            &list(&["- cut", "- fold", "- glue", "- **Ink**: blue", "  - or red"]),
+            &list(&["- cut", "- fold", "- glue", "- **Tape**: clear"]),
+        ],
+        &list(&[
+            "- cut",
+            "- fold",
+            "- glue",
+            "- **Ink**: blue",
+            "  - or red",
+            "- **Tape**: clear",
+        ]),
+        &list(&[
+            "- cut",
+            "- fold",
+            "- glue",
+            "- **Tape**: clear",
+            "- **Ink**: blue",
+            "  - or red",
+        ]),
+    );
+}
+
+#[test]
+fn list_items_about_one_thing_conflict() {
+    let base = list(&["- cut", "- fold"]);
+    let cases: [(&str, &[&str], &[&str]); 10] = [
+        ("one item edited", &["- cut", "- fold up"], &["- cut", "- fold down"]),
+        ("removed and edited", &["- cut"], &["- cut", "- fold down"]),
+        (
+            "one bold lead",
+            &["- cut", "- fold", "- **Ink**: blue"],
+            &["- cut", "- fold", "- **ink** is red"],
+        ),
+        (
+            "one lead before a colon",
+            &["- cut", "- fold", "- Ink: blue"],
+            &["- cut", "- fold", "- Ink: red"],
+        ),
+        (
+            "one linked lead",
+            &["- cut", "- fold", "- [Ink](a.md) blue"],
+            &["- cut", "- fold", "- `ink` red"],
+        ),
+        (
+            "versions",
+            &["- cut", "- fold", "- 1.2.0: blue"],
+            &["- cut", "- fold", "- 1.3.0: red"],
+        ),
+        (
+            "versions without a colon",
+            &["- cut", "- fold", "- v1.2.0 blue"],
+            &["- cut", "- fold", "- v1.3.0 red"],
+        ),
+        (
+            "a repeated item",
+            &["- cut", "- fold", "- cut"],
+            &["- cut", "- fold", "- glue"],
+        ),
+        (
+            "text right below",
+            &["- cut", "- fold", "and more"],
+            &["- cut", "- fold", "- ink"],
+        ),
+        (
+            "code in an item",
+            &["- cut", "- fold", "- ```", "  x", "  ```"],
+            &["- cut", "- fold", "- ink"],
+        ),
+    ];
+    for (what, ours, theirs) in cases {
+        conflicts(what, &base, &list(ours), &list(theirs));
+    }
+    conflicts(
+        "blank lines between items",
+        &list(&["- cut", "", "- fold"]),
+        &list(&["- cut", "", "- fold", "", "- glue"]),
+        &list(&["- cut", "", "- fold", "", "- ink"]),
+    );
+    // Numbered steps have an order that a merge can't know.
+    conflicts(
+        "numbered",
+        &list(&["1. cut"]),
+        &list(&["1. cut", "2. fold"]),
+        &list(&["1. cut", "2. glue"]),
+    );
+}
+
+/// A row of the model below: its first cell and its second.
+type Row = (u8, u8);
+
+fn edit_rows(mut rows: Vec<Row>, ops: &[(u8, usize, u8)], new: u8) -> Vec<Row> {
+    for (n, &(op, at, value)) in ops.iter().enumerate() {
+        let i = at % rows.len().max(1);
+        match op {
+            // Half of the new first cells are ones the other side may add too.
+            0 | 1 => rows.insert(at % (rows.len() + 1), (new * op + n as u8, value)),
+            _ if rows.is_empty() => {}
+            2 => {
+                rows.remove(i);
+            }
+            3 => rows[i].1 = value,
+            _ => {
+                let row = rows.remove(i);
+                rows.insert(value as usize % (rows.len() + 1), row);
+            }
+        }
+    }
+    rows
+}
+
+proptest! {
+    #![proptest_config(Config {
+        cases: Config::default().cases.max(512),
+        rng_seed: RngSeed::Fixed(0x594f_4e4b),
+        failure_persistence: None,
+        ..Config::default()
+    })]
+
+    /// A clean merge has each row as a 3-way merge of its value says, and is
+    /// clean with the sides swapped too (these are no version tables).
+    #[test]
+    fn rows_merge_like_a_map(
+        len in 1..6u8,
+        a in prop::collection::vec((0..5u8, 0..9usize, 0..4u8), 1..4),
+        b in prop::collection::vec((0..5u8, 0..9usize, 0..4u8), 1..4),
+    ) {
+        let base: Vec<Row> = (0..len).map(|i| (200 + i, 9)).collect();
+        let (ours, theirs) = (edit_rows(base.clone(), &a, 50), edit_rows(base.clone(), &b, 100));
+        let text = |rows: &[Row]| {
+            let rows: Vec<_> = rows.iter().map(|(k, v)| format!("| k{k} | {v} |")).collect();
+            table("| Name | Value |", &rows.iter().map(String::as_str).collect::<Vec<_>>())
+        };
+        let map = |rows: &[Row]| rows.iter().copied().collect::<BTreeMap<_, _>>();
+        let (bm, om, tm) = (map(&base), map(&ours), map(&theirs));
+        for alg in [DiffAlgorithm::Myers, DiffAlgorithm::Histogram] {
+            let [x, y] = [(&ours, &theirs), (&theirs, &ours)]
+                .map(|(o, t)| merge_with(&text(&base), &text(o), &text(t), alg));
+            let (Structured::Clean(x), Structured::Clean(y)) = (&x, &y) else {
+                prop_assert!(!matches!(x, Structured::Clean(_)) && !matches!(y, Structured::Clean(_)));
+                continue;
+            };
+            let mut want = Vec::new();
+            for k in bm.keys().chain(om.keys()).chain(tm.keys()).collect::<BTreeSet<_>>() {
+                let (b, o, t) = (bm.get(k), om.get(k), tm.get(k));
+                prop_assert!(o == b || t == b || o == t, "both changed k{}", k);
+                want.extend((if o == b { t } else { o }).map(|v| format!("| k{k} | {v} |")));
+            }
+            want.sort();
+            for merged in [x, y] {
+                let mut rows: Vec<_> = merged.lines().filter(|l| l.starts_with("| k")).collect();
+                rows.sort_unstable();
+                prop_assert_eq!(&rows, &want);
+            }
+        }
+    }
+}

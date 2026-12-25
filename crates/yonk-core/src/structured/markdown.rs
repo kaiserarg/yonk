@@ -16,13 +16,23 @@
 //! front matter conflicts line by line and every line of it is a flat
 //! `key: value` pair, it is merged key by key.
 //!
+//! A section the line merge conflicts in is split once more: its tables merge
+//! row by row (a row is known by its first cell, and cells compare without
+//! their padding) and its lists item by item. Rows both sides add at one place
+//! are all kept, ours first. In a table of versions they are kept only when
+//! every new row of theirs is a higher version than every new row of ours, and
+//! then theirs go on top; otherwise the section stays a conflict, because a
+//! person usually has to renumber a row.
+//!
 //! Only a merge the line merge itself can't do cleanly is attempted: when
 //! git's merge is clean, the result is [`Structured::Unsupported`] and the
 //! caller's line merge writes git's answer. Otherwise the result is
 //! [`Structured::Conflict`] (and the caller writes the line merge's
 //! conflicts, exactly as git would) when:
 //!
-//! - a section merges with conflicts on its own;
+//! - a section merges with conflicts on its own, and its tables and lists
+//!   can't be merged by row and item either (a cell or item both sides
+//!   changed, the same first cell added twice, a repeated first cell, ...);
 //! - a section is removed (or replaced by one that doesn't keep its body) on
 //!   one side and edited on the other;
 //! - the front matter changes the same key differently on both sides (or
@@ -120,29 +130,12 @@ fn parse(text: &str) -> Result<Vec<Section<'_>>, Unsupported> {
     let mut start = pos;
     let mut key = PREAMBLE.to_owned();
     let mut path: Vec<(usize, &str)> = Vec::new();
-    let mut fence: Option<(u8, usize)> = None;
-    let mut in_comment = false;
+    let mut opaque = Opaque::default();
     for l in lines {
         let line_start = pos;
         pos += l.len();
         let t = l.trim_end_matches(['\n', '\r']);
-        if let Some((ch, len)) = fence {
-            if closes_fence(t, ch, len) {
-                fence = None;
-            }
-            continue;
-        }
-        if in_comment {
-            in_comment = !t.contains("-->");
-            continue;
-        }
-        if let Some(f) = opens_fence(t) {
-            fence = Some(f);
-            continue;
-        }
-        let s = t.trim_start_matches(' ');
-        if t.len() - s.len() <= 3 && s.starts_with("<!--") && !s[4..].contains("-->") {
-            in_comment = true;
+        if opaque.covers(t) {
             continue;
         }
         let Some((level, title)) = heading(t) else {
@@ -171,6 +164,37 @@ fn parse(text: &str) -> Result<Vec<Section<'_>>, Unsupported> {
         text: &text[start..],
     });
     Ok(sections)
+}
+
+/// Tracks the fenced code blocks and HTML comments of a text read line by
+/// line: nothing inside one is a heading, a table or a list.
+#[derive(Default)]
+struct Opaque {
+    fence: Option<(u8, usize)>,
+    in_comment: bool,
+}
+
+impl Opaque {
+    /// Is `line` (the next one, without its line ending) part of a fenced
+    /// block or a multi-line comment, its first and last lines included?
+    fn covers(&mut self, line: &str) -> bool {
+        if let Some((ch, len)) = self.fence {
+            if closes_fence(line, ch, len) {
+                self.fence = None;
+            }
+            return true;
+        }
+        if self.in_comment {
+            self.in_comment = !line.contains("-->");
+            return true;
+        }
+        self.fence = opens_fence(line);
+        let s = line.trim_start_matches(' ');
+        self.in_comment = self.fence.is_none()
+            && line.len() - s.len() <= 3
+            && s.strip_prefix("<!--").is_some_and(|c| !c.contains("-->"));
+        self.fence.is_some() || self.in_comment
+    }
 }
 
 /// An ATX heading: its level and title, without the closing `#`s.
@@ -536,7 +560,10 @@ fn merge_sections(
                         None => return Ok(clash(key)),
                     }
                 } else {
-                    return Ok(clash(key));
+                    match merge_blocks(bs.text, o[i].text, t[j].text, opts) {
+                        Some(text) => text,
+                        None => return Ok(clash(key)),
+                    }
                 };
                 // A heading changed on one side: the section's new path.
                 let (ok, tk) = (o[i].key.as_str(), t[j].key.as_str());
@@ -563,6 +590,595 @@ fn merge_sections(
         return Err(Unsupported);
     }
     Ok(Structured::Clean(out.text))
+}
+
+/// A table row or a list item.
+struct Item<'a> {
+    /// What it is matched by: a row's first cell, an item's whole text.
+    key: String,
+    /// What is compared: a row's cells without padding, an item's lines.
+    value: Vec<&'a str>,
+    /// Its lines as written.
+    raw: &'a str,
+}
+
+/// The rows of a table, or the items of a list.
+struct Items<'a> {
+    raw: &'a str,
+    items: Vec<Item<'a>>,
+}
+
+/// A table whose every line starts and ends with a `|`.
+struct Table<'a> {
+    header: Vec<&'a str>,
+    /// Per column: a colon on the left, on the right.
+    align: Vec<(bool, bool)>,
+    /// The header line and the delimiter line as written.
+    head: [&'a str; 2],
+    rows: Items<'a>,
+}
+
+/// The line ending all of `text` uses (is it CRLF?), if it uses just one.
+fn crlf(text: &str) -> Option<bool> {
+    let count = |p: &str| text.matches(p).count();
+    let (lf, crlf, cr) = (count("\n"), count("\r\n"), count("\r"));
+    (cr == crlf && (crlf == 0 || crlf == lf)).then_some(crlf > 0)
+}
+
+/// The trimmed cells of a table line. `None` when it doesn't start and end
+/// with a `|`, is indented like code, has no line ending, or has a `|` after
+/// two backslashes (renderers disagree on whether that one is escaped).
+fn cells(line: &str) -> Option<Vec<&str>> {
+    let t = line.strip_suffix('\n')?.trim_end_matches([' ', '\t', '\r']);
+    let s = t.trim_start_matches(' ');
+    let inner = s.strip_prefix('|')?.strip_suffix('|')?;
+    if t.len() - s.len() > 3 || inner.ends_with('\\') || inner.contains("\\\\|") {
+        return None;
+    }
+    let mut cells = Vec::new();
+    let mut start = 0;
+    for (i, _) in inner.match_indices('|') {
+        if !inner[..i].ends_with('\\') {
+            cells.push(inner[start..i].trim_matches([' ', '\t']));
+            start = i + 1;
+        }
+    }
+    cells.push(inner[start..].trim_matches([' ', '\t']));
+    Some(cells)
+}
+
+/// The alignment of each column, if `cells` are those of a delimiter row
+/// (`| --- | :-: |`).
+fn alignment(cells: &[&str]) -> Option<Vec<(bool, bool)>> {
+    cells
+        .iter()
+        .map(|c| {
+            let dashes = c.strip_prefix(':').unwrap_or(c);
+            let dashes = dashes.strip_suffix(':').unwrap_or(dashes);
+            (!dashes.is_empty() && dashes.bytes().all(|b| b == b'-'))
+                .then(|| (c.starts_with(':'), c.ends_with(':')))
+        })
+        .collect()
+}
+
+/// A first cell as a key: lowercase, without emphasis, code marks and link
+/// targets, so that two spellings of one name are one row.
+fn row_key(cell: &str) -> String {
+    let mut key = String::with_capacity(cell.len());
+    let mut rest = cell;
+    while let Some((text, link)) = rest.split_once("](") {
+        key.push_str(text);
+        rest = link.split_once(')').map_or("", |(_, after)| after);
+    }
+    key.push_str(rest);
+    key.retain(|c| !matches!(c, '*' | '`' | '[' | ']'));
+    key.trim().to_lowercase()
+}
+
+/// Split a section into its tables and the text around them: always one more
+/// text (maybe empty) than tables. `None` if a table has a line this merge
+/// can't read, or text right below it.
+fn split_tables(text: &str) -> Option<(Vec<&str>, Vec<Table<'_>>)> {
+    let (mut texts, mut tables) = (Vec::new(), Vec::new());
+    let mut opaque = Opaque::default();
+    let mut lines = text.split_inclusive('\n').peekable();
+    let (mut pos, mut text_start) = (0, 0);
+    while let Some(line) = lines.next() {
+        let start = pos;
+        pos += line.len();
+        if opaque.covers(line.trim_end_matches(['\n', '\r'])) {
+            continue;
+        }
+        let Some(header) = cells(line) else {
+            continue;
+        };
+        let Some((delimiter, align)) = lines
+            .peek()
+            .and_then(|l| Some((*l, alignment(&cells(l)?)?)))
+        else {
+            continue;
+        };
+        if align.len() != header.len() {
+            continue;
+        }
+        lines.next();
+        pos += delimiter.len();
+        let rows_start = pos;
+        let mut items = Vec::new();
+        while let Some(raw) = lines.next_if(|l| !l.trim().is_empty()) {
+            let value = cells(raw).filter(|c| c.len() == header.len())?;
+            pos += raw.len();
+            items.push(Item {
+                key: row_key(value.first()?),
+                value,
+                raw,
+            });
+        }
+        texts.push(&text[text_start..start]);
+        text_start = pos;
+        tables.push(Table {
+            header,
+            align,
+            head: [line, delimiter],
+            rows: Items {
+                raw: &text[rows_start..pos],
+                items,
+            },
+        });
+    }
+    texts.push(&text[text_start..]);
+    Some((texts, tables))
+}
+
+/// Merge a section the line merge conflicts in: its tables row by row, the
+/// text around them line by line or, failing that, its lists item by item.
+/// `None` (a conflict) whenever the versions don't line up.
+fn merge_blocks(base: &str, ours: &str, theirs: &str, opts: &line::MergeOptions) -> Option<String> {
+    let eol = crlf(base)?;
+    if crlf(ours)? != eol || crlf(theirs)? != eol {
+        return None;
+    }
+    let (bx, b) = split_tables(base)?;
+    let (ox, o) = split_tables(ours)?;
+    let (tx, t) = split_tables(theirs)?;
+    if o.len() != b.len() || t.len() != b.len() {
+        return None;
+    }
+    let mut out = String::with_capacity(ours.len().max(theirs.len()) + theirs.len() / 4);
+    out.push_str(&merge_text(bx[0], ox[0], tx[0], opts)?);
+    for (k, (bt, (ot, tt))) in b.iter().zip(o.iter().zip(&t)).enumerate() {
+        // Two tables with one header can't be told apart when one goes.
+        if [ot, tt]
+            .iter()
+            .any(|s| s.header != bt.header || s.align != bt.align)
+            || b[..k].iter().any(|other| other.header == bt.header)
+        {
+            return None;
+        }
+        for ((bl, ol), tl) in bt.head.iter().zip(ot.head).zip(tt.head) {
+            out.push_str(if ol == *bl { tl } else { ol });
+        }
+        out.push_str(&merge_rows(bt, ot, tt)?);
+        out.push_str(&merge_text(bx[k + 1], ox[k + 1], tx[k + 1], opts)?);
+    }
+    check_bullets(base, ours, theirs, &out).ok()?;
+    check_rows([&b, &o, &t], &split_tables(&out)?.1)?;
+    Some(out)
+}
+
+/// Every row must be in the merged section as often as a 3-way merge of its
+/// count says. Tables are merged one at a time, so this is what catches a row
+/// that one side moved to another table and the other side deleted.
+fn check_rows(versions: [&[Table<'_>]; 3], merged: &[Table<'_>]) -> Option<()> {
+    if merged.len() != versions[0].len() {
+        return None;
+    }
+    let mut counts = HashMap::<&[&str], [usize; 4]>::new();
+    for (i, tables) in versions.into_iter().chain([merged]).enumerate() {
+        for row in tables.iter().flat_map(|t| &t.rows.items) {
+            counts.entry(&row.value).or_default()[i] += 1;
+        }
+    }
+    counts
+        .into_values()
+        .all(|[b, o, t, m]| {
+            if o == b {
+                m == t
+            } else {
+                (t == b || t == o) && m == o
+            }
+        })
+        .then_some(())
+}
+
+/// The base items `s..e` that a side replaced with its items `new`; nothing
+/// is removed when `s == e`.
+#[derive(Clone)]
+struct Hunk {
+    s: usize,
+    e: usize,
+    new: std::ops::Range<usize>,
+}
+
+impl Hunk {
+    fn inserts(&self) -> bool {
+        self.s == self.e
+    }
+}
+
+/// How two sides changed the same rows or items. Neither overlaps the other.
+struct Changes<'i, 'a> {
+    b: &'i [Item<'a>],
+    o: &'i [Item<'a>],
+    t: &'i [Item<'a>],
+    /// For each base item, where each side has it.
+    kept: [Vec<Option<usize>>; 2],
+    /// What both sides did alike.
+    both: Vec<Hunk>,
+    /// What only ours, and only theirs, did.
+    ours: Vec<Hunk>,
+    theirs: Vec<Hunk>,
+}
+
+/// Where `side` has each base item, and its hunks. `None` for a repeated or
+/// empty key, or base items in another order.
+fn diff_items(b: &[Item<'_>], side: &[Item<'_>]) -> Option<(Vec<Option<usize>>, Vec<Hunk>)> {
+    let mut at = HashMap::with_capacity(side.len());
+    for (i, item) in side.iter().enumerate() {
+        if item.key.is_empty() || at.insert(item.key.as_str(), i).is_some() {
+            return None;
+        }
+    }
+    let kept: Vec<_> = b.iter().map(|i| at.get(i.key.as_str()).copied()).collect();
+    let mut hunks = Vec::new();
+    let (mut s, mut from) = (0, 0);
+    let ends = kept
+        .iter()
+        .enumerate()
+        .filter_map(|(g, i)| Some((g, (*i)?)));
+    for (e, to) in ends.chain([(b.len(), side.len())]) {
+        if to < from {
+            return None;
+        }
+        if s < e || from < to {
+            hunks.push(Hunk {
+                s,
+                e,
+                new: from..to,
+            });
+        }
+        (s, from) = (e + 1, to + 1);
+    }
+    Some((kept, hunks))
+}
+
+impl<'i, 'a> Changes<'i, 'a> {
+    /// `None` when the sides changed the same place, or added the same key,
+    /// in different ways.
+    fn new(b: &'i [Item<'a>], o: &'i [Item<'a>], t: &'i [Item<'a>]) -> Option<Self> {
+        diff_items(b, b)?;
+        let (okept, ohunks) = diff_items(b, o)?;
+        let (tkept, mut theirs) = diff_items(b, t)?;
+        let (mut both, mut ours) = (Vec::new(), Vec::new());
+        for h in ohunks {
+            let same = |x: &Hunk| {
+                (x.s, x.e, x.new.len()) == (h.s, h.e, h.new.len())
+                    && o[h.new.clone()]
+                        .iter()
+                        .zip(&t[x.new.clone()])
+                        .all(|(a, b)| a.value == b.value)
+            };
+            if let Some(k) = theirs.iter().position(same) {
+                theirs.remove(k);
+                both.push(h);
+                continue;
+            }
+            // Hunks may touch; an insertion inside a removed run overlaps it.
+            if theirs.iter().any(|x| x.s < h.e && h.s < x.e) {
+                return None;
+            }
+            ours.push(h);
+        }
+        let c = Changes {
+            b,
+            o,
+            t,
+            kept: [okept, tkept],
+            both,
+            ours,
+            theirs,
+        };
+        let new: std::collections::HashSet<_> = (c.both.iter().chain(&c.ours))
+            .flat_map(|h| &o[h.new.clone()])
+            .map(|i| i.key.as_str())
+            .collect();
+        let (_, theirs) = c.added();
+        (!theirs.iter().any(|i| new.contains(i.key.as_str()))).then_some(c)
+    }
+
+    /// The items only ours, and only theirs, added.
+    fn added(&self) -> (Vec<&'i Item<'a>>, Vec<&'i Item<'a>>) {
+        let of = |side: &'i [Item<'a>], hunks: &[Hunk]| {
+            hunks
+                .iter()
+                .flat_map(|h| &side[h.new.clone()])
+                .collect::<Vec<_>>()
+        };
+        (of(self.o, &self.ours), of(self.t, &self.theirs))
+    }
+
+    /// The merged lines. `None` when a side changed an item that the other
+    /// changed differently or removed.
+    fn write(&self, theirs_first: bool) -> Option<String> {
+        let mut out = String::new();
+        let ours = self.both.iter().chain(&self.ours).map(|h| (h, self.o));
+        let theirs = self.theirs.iter().map(|h| (h, self.t));
+        let mut hunks: Vec<_> = if theirs_first {
+            theirs.chain(ours).collect()
+        } else {
+            ours.chain(theirs).collect()
+        };
+        // Stable: at a shared point the side that goes first stays first.
+        hunks.sort_by_key(|(h, _)| (h.s, h.e));
+        let mut hunks = hunks.into_iter().peekable();
+        for g in 0..=self.b.len() {
+            while let Some((h, side)) = hunks.next_if(|(h, _)| h.s == g) {
+                out.extend(side[h.new.clone()].iter().map(|i| i.raw));
+            }
+            let Some(b) = self.b.get(g) else {
+                break;
+            };
+            let [o, t] = [(&self.kept[0], self.o), (&self.kept[1], self.t)]
+                .map(|(kept, side)| kept[g].map(|i| &side[i]));
+            match (o, t) {
+                (Some(o), Some(t)) => out.push_str(if o.value == t.value {
+                    // Perhaps only the padding differs.
+                    if o.raw == b.raw {
+                        t.raw
+                    } else {
+                        o.raw
+                    }
+                } else if o.value == b.value {
+                    t.raw
+                } else if t.value == b.value {
+                    o.raw
+                } else {
+                    return None;
+                }),
+                (Some(x), None) | (None, Some(x)) if x.value != b.value => return None,
+                _ => {}
+            }
+        }
+        Some(out)
+    }
+}
+
+/// A version number as its parts: an optional `v`, then two or more numbers.
+/// Trailing zeros are dropped, so `1.2` equals `1.2.0`. `None` for anything
+/// else, pre-releases included: their order is not worth guessing.
+fn version(key: &str) -> Option<Vec<u64>> {
+    let parts = key.strip_prefix(['v', 'V']).unwrap_or(key).split('.');
+    let mut parts = parts
+        .map(|p| {
+            let digits = p.bytes().all(|b| b.is_ascii_digit());
+            digits.then(|| p.parse().ok()).flatten()
+        })
+        .collect::<Option<Vec<u64>>>()?;
+    if parts.len() < 2 {
+        return None;
+    }
+    while parts.last() == Some(&0) {
+        parts.pop();
+    }
+    Some(parts)
+}
+
+/// Merge the rows of one table.
+fn merge_rows(b: &Table<'_>, o: &Table<'_>, t: &Table<'_>) -> Option<String> {
+    if o.rows.raw == b.rows.raw {
+        return Some(t.rows.raw.to_owned());
+    }
+    if t.rows.raw == b.rows.raw {
+        return Some(o.rows.raw.to_owned());
+    }
+    let c = Changes::new(&b.rows.items, &o.rows.items, &t.rows.items)?;
+    let (on, tn) = c.added();
+    if on.is_empty() || tn.is_empty() {
+        return c.write(false);
+    }
+    let name = row_key(b.header.first()?);
+    let versions = name.contains("version")
+        || name.contains("release")
+        || (c
+            .b
+            .iter()
+            .chain(on.iter().copied())
+            .chain(tn.iter().copied()))
+        .any(|i| version(&i.key).is_some());
+    if versions {
+        check_versions(&c, &on, &tn)?;
+    }
+    c.write(versions)
+}
+
+/// May the rows both sides added to a table of versions be kept as they are?
+/// Only when theirs are all higher than ours, and highest first is how the
+/// result reads where they meet. Otherwise a person has to renumber a row.
+fn check_versions(c: &Changes<'_, '_>, ours: &[&Item<'_>], theirs: &[&Item<'_>]) -> Option<()> {
+    let of =
+        |items: &[&Item<'_>]| -> Option<Vec<_>> { items.iter().map(|i| version(&i.key)).collect() };
+    // Highest first: theirs, then ours.
+    let mut new = of(theirs)?;
+    new.extend(of(ours)?);
+    if !new.windows(2).all(|w| w[0] > w[1]) {
+        return None;
+    }
+    let adds = |h: &&Hunk| !h.new.is_empty();
+    for oh in c.ours.iter().filter(adds) {
+        for th in c.theirs.iter().filter(adds) {
+            if oh.inserts() && th.inserts() && oh.s == th.s {
+                let above = oh.s.checked_sub(1).and_then(|i| c.b.get(i));
+                if above.is_some_and(|i| version(&i.key).as_ref() <= new.first()) {
+                    return None;
+                }
+                if let Some(below) = c.b.get(oh.s) {
+                    if version(&below.key)? >= *new.last()? {
+                        return None;
+                    }
+                }
+            } else if th.e >= oh.s {
+                // They only touch, or theirs is higher but further down.
+                return None;
+            }
+        }
+    }
+    Some(())
+}
+
+/// Merge the text around tables line by line, or list item by list item when
+/// that conflicts.
+fn merge_text(base: &str, ours: &str, theirs: &str, opts: &line::MergeOptions) -> Option<String> {
+    let lines = |b: &str, o: &str, t: &str| {
+        let m = line::merge_lines_with_options(b, o, t, &Labels::default(), opts);
+        m.is_clean().then_some(m.text)
+    };
+    if let Some(text) = lines(base, ours, theirs) {
+        return Some(text);
+    }
+    let (bx, b) = split_lists(base)?;
+    let (ox, o) = split_lists(ours)?;
+    let (tx, t) = split_lists(theirs)?;
+    if o.len() != b.len() || t.len() != b.len() {
+        return None;
+    }
+    let mut out = lines(bx[0], ox[0], tx[0])?;
+    for (k, (bl, (ol, tl))) in b.iter().zip(o.iter().zip(&t)).enumerate() {
+        out.push_str(&merge_list(bl, ol, tl)?);
+        out.push_str(&lines(bx[k + 1], ox[k + 1], tx[k + 1])?);
+    }
+    (split_lists(&out)?.1.len() == b.len()).then_some(out)
+}
+
+/// Merge the items of one list. An edited item is one removed and one added,
+/// so two sides that edit the same item conflict.
+fn merge_list(b: &Items<'_>, o: &Items<'_>, t: &Items<'_>) -> Option<String> {
+    if o.raw == b.raw {
+        return Some(t.raw.to_owned());
+    }
+    if t.raw == b.raw {
+        return Some(o.raw.to_owned());
+    }
+    let c = Changes::new(&b.items, &o.items, &t.items)?;
+    let (on, tn) = c.added();
+    if !on.is_empty() && !tn.is_empty() {
+        let leads = |items: &[&Item<'_>]| -> Option<Vec<String>> {
+            let leads: Vec<_> = items.iter().filter_map(|i| lead(i.value[0])).collect();
+            let released = |l: &String| l.split([' ', ':']).any(|w| version(w).is_some());
+            (!leads.iter().any(released)).then_some(leads)
+        };
+        let (ol, tl) = (leads(&on)?, leads(&tn)?);
+        if ol.iter().any(|l| tl.contains(l)) {
+            return None;
+        }
+    }
+    c.write(false)
+}
+
+/// What a list item is about: the bold, code or link text it starts with, or
+/// else the text before its first `: `, or the version it starts with.
+fn lead(item: &str) -> Option<String> {
+    let text = item.trim_start().get(1..)?.trim_start();
+    let text = ["[ ] ", "[x] ", "[X] "]
+        .iter()
+        .find_map(|p| text.strip_prefix(p))
+        .unwrap_or(text);
+    let marked = [("**", "**"), ("__", "__"), ("`", "`"), ("[", "](")]
+        .iter()
+        .find_map(|(open, close)| Some(text.strip_prefix(open)?.split_once(close)?.0));
+    let first = text.split_whitespace().next().unwrap_or(text);
+    let lead = marked
+        .or_else(|| Some(text.split_once(": ")?.0))
+        .or_else(|| version(&row_key(first)).map(|_| first))?;
+    Some(row_key(lead).trim_end_matches(':').to_owned())
+}
+
+/// The marker of a bullet list item (`-`, `*` or `+`), given its line without
+/// indentation. A thematic break (`* * *`) is no item.
+fn bullet(line: &str) -> Option<char> {
+    let marker = line.chars().next().filter(|c| "-*+".contains(*c))?;
+    let mut marks = line.chars().filter(|c| !c.is_whitespace());
+    (line[1..].starts_with([' ', '\t']) && marks.any(|c| c != marker)).then_some(marker)
+}
+
+/// Split a text without tables into its bullet lists and the text around
+/// them, as [`split_tables`] does. Only plain lists are read: `None` for one
+/// with blank lines between or inside its items, with other text right below
+/// it, or with a code block or comment in an item.
+fn split_lists(text: &str) -> Option<(Vec<&str>, Vec<Items<'_>>)> {
+    let indent = |l: &str| -> usize {
+        l.chars()
+            .take_while(|c| matches!(c, ' ' | '\t'))
+            .map(|c| if c == '\t' { 4 } else { 1 })
+            .sum()
+    };
+    let (mut texts, mut lists) = (Vec::new(), Vec::new());
+    let mut opaque = Opaque::default();
+    let mut lines = text.split_inclusive('\n').peekable();
+    let (mut pos, mut text_start) = (0, 0);
+    // Only blank lines since the last list.
+    let mut below_list = false;
+    while let Some(line) = lines.next() {
+        let start = pos;
+        pos += line.len();
+        let hidden = opaque.covers(line.trim_end_matches(['\n', '\r']));
+        if !hidden && line.trim().is_empty() {
+            continue;
+        }
+        let (at, marker) = (indent(line), bullet(line.trim_start()));
+        if below_list && (at > 0 || marker.is_some()) {
+            return None;
+        }
+        below_list = false;
+        if hidden || at > 3 || marker.is_none() {
+            continue;
+        }
+        let mut items = Vec::new();
+        let mut item = start;
+        loop {
+            let next = lines.next_if(|l| !l.trim().is_empty());
+            if let Some(l) = next.filter(|l| indent(l) > at) {
+                pos += l.len();
+                continue;
+            }
+            let raw = &text[item..pos];
+            if !raw.ends_with('\n') || ["```", "~~~", "<!--"].iter().any(|p| raw.contains(p)) {
+                return None;
+            }
+            let value: Vec<_> = raw.lines().collect();
+            items.push(Item {
+                key: value.join("\n"),
+                value,
+                raw,
+            });
+            let Some(l) = next else {
+                break;
+            };
+            if indent(l) != at || bullet(l.trim_start()) != marker {
+                return None;
+            }
+            item = pos;
+            pos += l.len();
+        }
+        texts.push(&text[text_start..start]);
+        text_start = pos;
+        below_list = true;
+        lists.push(Items {
+            raw: &text[start..pos],
+            items,
+        });
+    }
+    texts.push(&text[text_start..]);
+    Some((texts, lists))
 }
 
 /// One `key: value` line of a front matter block.
