@@ -1,7 +1,8 @@
 //! Every file in `src/checks/` is declared in `checks/mod.rs`, and every one
 //! with a `run(files, opaque, out)` function is called in `run` there, or in a
-//! `run_*` helper that `run` calls: a check that isn't would never report
-//! anything, and nothing else would say so.
+//! `run_*` helper that `run` calls. One with a `run(files, .., out)` function
+//! that takes the raw files is called in `check_merge_budget` instead. A check
+//! that isn't called would never report anything, and nothing else would say so.
 
 /// What is missing in `mod_rs` for `files`, given as (module name, source).
 fn problems(mod_rs: &str, files: &[(String, String)]) -> Vec<String> {
@@ -28,6 +29,13 @@ fn problems(mod_rs: &str, files: &[(String, String)]) -> Vec<String> {
         if is_check(source) && !called(&call) {
             out.push(format!("`{call}files, opaque, &mut out)` is not in `run`"));
         }
+        let called_with_files = || {
+            fn_body(mod_rs, "check_merge_budget")
+                .is_some_and(|b| b.lines().any(|l| l.trim().starts_with(&call)))
+        };
+        if is_file_check(source) && !called_with_files() {
+            out.push(format!("`{call}` is not in `check_merge_budget`"));
+        }
     }
     out
 }
@@ -49,15 +57,29 @@ fn without_pub(line: &str) -> &str {
 /// Whether `source` has a `run` that takes `opaque` and `out`, on one line or
 /// several. Modules with another signature are called in their own way.
 fn is_check(source: &str) -> bool {
+    run_signature(source)
+        .is_some_and(|s| s.contains("opaque: &[&str]") && s.contains("out: &mut Vec<Finding>"))
+}
+
+/// Whether `source` has a `run` that takes the raw files and `out`, but not
+/// `opaque`: a check of files that need not be source code.
+fn is_file_check(source: &str) -> bool {
+    run_signature(source).is_some_and(|s| {
+        s.contains("&[FileVersions]")
+            && s.contains("out: &mut Vec<Finding>")
+            && !s.contains("opaque: &[&str]")
+    })
+}
+
+/// The signature of the module's `run`, up to its opening brace.
+fn run_signature(source: &str) -> Option<&str> {
     let start = "pub(super) fn run(";
     let at = if source.starts_with(start) {
         Some(0)
     } else {
         source.find(&format!("\n{start}"))
     };
-    let signature = at.and_then(|at| source[at..].split('{').next());
-    signature
-        .is_some_and(|s| s.contains("opaque: &[&str]") && s.contains("out: &mut Vec<Finding>"))
+    at.and_then(|at| source[at..].split('{').next())
 }
 
 #[test]
@@ -147,7 +169,55 @@ fn a_missing_line_is_a_problem() {
         ("no run", "pub mod a;", EMPTY, NO_RUN, None),
         ("no run in mod.rs", "mod a;", "", CHECK, Some("no `fn run(`")),
     ];
-    for (case, declarations, rest, source, expected) in cases {
+    assert_problems(&cases);
+}
+
+#[test]
+fn a_missing_line_of_a_file_check_is_a_problem() {
+    const CHECK: &str = "//! A check.\n\npub(super) fn run(files: &[FileVersions], _repo: Option<&dyn RepoFiles>, out: &mut Vec<Finding>) {}\n";
+    const LONG: &str = "pub(super) fn run(\n    _files: &[FileVersions],\n    _analyses: &[FileAnalysis],\n    _repo: Option<&dyn RepoFiles>,\n    _out: &mut Vec<Finding>,\n) {\n}\n";
+    const CALLED: &str = "\nfn check_merge_budget(\n    files: F,\n) {\n    a::run(files, repo, &mut out);\n}\n\nfn run(files: F) {\n}\n";
+    const EMPTY: &str =
+        "\nfn check_merge_budget(\n    files: F,\n) {\n    out.sort();\n}\n\nfn run(files: F) {\n}\n";
+    let undeclared = "a.rs is not declared";
+    let uncalled = "`a::run(` is not in `check_merge_budget`";
+    // (case, declarations, the rest of mod.rs, source of `a.rs`, problem)
+    let cases = [
+        ("all correct", "mod a;", CALLED, CHECK, None),
+        ("long signature, called", "mod a;", CALLED, LONG, None),
+        ("not declared", "mod b;", CALLED, CHECK, Some(undeclared)),
+        ("not called", "mod a;", EMPTY, CHECK, Some(uncalled)),
+        ("long signature", "mod a;", EMPTY, LONG, Some(uncalled)),
+        (
+            "call commented out",
+            "mod a;",
+            "\nfn check_merge_budget(files: F) {\n    // a::run(files, repo, &mut out);\n}\n\nfn run(files: F) {\n}\n",
+            CHECK,
+            Some(uncalled),
+        ),
+        (
+            "called only in run",
+            "mod a;",
+            "\nfn check_merge_budget(files: F) {\n}\n\nfn run(files: F) {\n    a::run(files, repo, &mut out);\n}\n",
+            CHECK,
+            Some(uncalled),
+        ),
+        (
+            "no check_merge_budget",
+            "mod a;",
+            "\nfn run(files: F) {\n}\n",
+            CHECK,
+            Some(uncalled),
+        ),
+    ];
+    assert_problems(&cases);
+}
+
+/// (case, declarations, the rest of mod.rs, source of `a.rs`, problem)
+type Case<'a> = (&'a str, &'a str, &'a str, &'a str, Option<&'a str>);
+
+fn assert_problems(cases: &[Case]) {
+    for &(case, declarations, rest, source, expected) in cases {
         let mod_rs = format!("{declarations}\n{rest}");
         let found = problems(&mod_rs, &[("a".to_string(), source.to_string())]);
         match expected {
