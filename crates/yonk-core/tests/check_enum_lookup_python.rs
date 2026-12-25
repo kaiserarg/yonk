@@ -315,6 +315,10 @@ fn silent_for_code_that_is_no_sure_lookup() {
         "X = E[\"B\"], E(\"b\"), E(\"A\"), E[\"a\"], E(f\"a\")\n",
         "X = E[\"A\"] if \"A\" in E.__members__ else None\n",
         "X = E(\"a\") if \"a\" in E else None\n",
+        "X = E[\"A\"] if \"A\" in [m.name for m in E] else None\n",
+        "X = E(\"a\") if \"a\" in {m.value for m in E} else None\n",
+        "X = E(\"a\") if \"a\" not in set(m.value for m in E) else None\n",
+        "X = E(\"a\") if \"a\" in list(E) else None\n",
         "E = make()\nX = E[\"A\"]\n",
         "def f(E):\n    return E[\"A\"]\n",
         "from c import *\n\nX = E[\"A\"]\n",
@@ -368,4 +372,16 @@ fn silent_when_the_merge_did_not_break_it() {
         let both = ("a.py", TEXTS, removed.as_str(), removed.as_str());
         assert_silent("both", &[both, ("b.py", NO_USE, NO_USE, &text)]);
     }
+}
+
+/// A stack overflow can't be caught, so a long chain must not recurse.
+#[test]
+fn silent_for_deeply_nested_signs() {
+    let deep = format!("{}1", "-".repeat(200_000));
+    let home = TEXTS.replace("\"b\"", &deep);
+    assert_enum(&home, "E[\"A\"]", false);
+    assert_enum(NUMBERS, &format!("E({deep})"), false);
+    // Two signs are no plain literal either.
+    assert_enum(&TEXTS.replace("\"b\"", "--1"), "E[\"A\"]", false);
+    assert_enum(NUMBERS, "E(--1)", false);
 }

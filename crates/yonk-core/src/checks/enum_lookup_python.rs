@@ -31,8 +31,9 @@
 //! - a value lookup if the enum's type may convert its values (`"1"` in an
 //!   `IntEnum`), and any in an enum of `float` or `bytes`;
 //! - a file that may bind the enum's name in another way, has a star import, an
-//!   alias or a test `in E`, names the enum in a string (`patch("b.E")`), or
-//!   passes it to a function that is not known to only read it;
+//!   alias or a test `in E` or `in [m.name for m in E]`, names the enum in a
+//!   string (`patch("b.E")`), or passes it to a function that is not known to
+//!   only read it;
 //! - a lookup in a `try`, a lambda, an annotation, a `with` that expects an
 //!   exception, or a test that is skipped or expected to fail;
 //! - a merge that mentions `setattr`, `__members__` or the like, or that has a
@@ -44,7 +45,9 @@
 //! alias or inside a function, or through a file that exports the enum again;
 //! `from a import E` in another directory than `a.py`; a member that only got
 //! another value; and files the merge did not change. A lookup is reported even
-//! if a caller of its function catches the error.
+//! if a caller of its function catches the error, or if the code first looks for
+//! the key in a variable that holds the names or values. If two enums lose
+//! members of one name, a file that looks up both gets one finding.
 //!
 //! # Cost
 //!
@@ -548,11 +551,11 @@ fn literal<'a>(node: Node, src: &'a str) -> Option<Value<'a>> {
         "string" => plain_text(node, src).map(Value::Text),
         "integer" | "float" => number(src.get(node.byte_range())?).map(Value::Number),
         "unary_operator" if field(node, "operator", src) == Some("-") => {
+            // Only a number, so that a long `---1` can't fill the stack.
             let argument = node.child_by_field_name("argument")?;
-            match (argument.kind(), literal(argument, src)?) {
-                ("integer" | "float", Value::Number(n)) => Some(Value::Number(-n)),
-                _ => None,
-            }
+            matches!(argument.kind(), "integer" | "float")
+                .then(|| number(src.get(argument.byte_range())?))?
+                .map(|n| Value::Number(-n))
         }
         "true" => Some(Value::Number(1.0)),
         "false" => Some(Value::Number(0.0)),
@@ -732,20 +735,16 @@ fn role<'t>(node: Node<'t>, src: &str) -> Role<'t> {
         "keyword_argument" => is("name"),
         "subscript" | "return_statement" | "binary_operator" => true,
         // `"a" in E` tests for a member.
-        "comparison_operator" => {
-            let mut cursor = parent.walk();
-            let tests = parent
-                .children(&mut cursor)
-                .any(|c| matches!(c.kind(), "in" | "not in"));
-            !tests
-        }
-        "for_statement" | "for_in_clause" => is("right"),
+        "comparison_operator" => !tests_membership(parent),
+        "for_statement" => is("right"),
+        "for_in_clause" => is("right") && !is_searched(parent),
         "argument_list" => above.is_some_and(|call| {
             call.kind() == "call"
                 && matches!(
                     field(call, "function", src),
                     Some("isinstance" | "issubclass" | "len" | "list" | "set" | "sorted" | "tuple")
                 )
+                && !is_searched(call)
         }),
         "type" => !binds(node),
         "class_definition" if is("name") && above.is_some_and(|a| a.kind() == "module") => {
@@ -773,6 +772,27 @@ fn role<'t>(node: Node<'t>, src: &str) -> Role<'t> {
         true => Role::Read,
         false => Role::Unsure,
     }
+}
+
+/// Whether a comparison has an `in` or `not in`.
+fn tests_membership(comparison: Node) -> bool {
+    let mut cursor = comparison.walk();
+    let mut parts = comparison.children(&mut cursor);
+    parts.any(|c| matches!(c.kind(), "in" | "not in"))
+}
+
+/// Whether `node`, which goes over the members, is in an operand of `in`:
+/// `"A" in [m.name for m in E]` tests for a member like `"A" in E`.
+fn is_searched(node: Node) -> bool {
+    let mut above = node.parent();
+    while let Some(n) = above {
+        match n.kind() {
+            "comparison_operator" if tests_membership(n) => return true,
+            "block" | "module" => return false,
+            _ => above = n.parent(),
+        }
+    }
+    false
 }
 
 /// The module of the top-level `from M import name` that `name`, a
