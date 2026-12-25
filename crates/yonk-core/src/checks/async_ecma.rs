@@ -2,7 +2,8 @@
 //! function the other side makes `async` (bead yonk-z9wn5.19): the merge then
 //! uses a promise as if it were the result. The call is in the file that
 //! declares the function or in one that imports it by name. The same goes for
-//! a call `s.load()` of a class method that became `async` (yonk-1lp83.57).
+//! a call `s.load()` of a class method that became `async` (yonk-1lp83.57),
+//! and for `a.run() + 1` after `import * as a from './a'` (yonk-1lp83.112).
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
@@ -28,6 +29,14 @@
 //!   `<pkg>/dist/<rest>` when that file is `packages/<pkg>/src/<rest>`
 //!   ([`is_built_from`]), and no other file of the merge fits it.
 //!
+//! Through a namespace import only a direct use counts
+//! ([`Target::is_broken_operand`]): the call is a condition, as above, or an
+//! operand that must be plain (`a.run() + 1`, `a.run() > 1`,
+//! `a.run() === 1`). Every mention of the namespace's name in the file is its
+//! import, the object of a member access that is only read (`a.run`), or the
+//! module of a type (`a.T`). So a shadowed, reassigned or handed on `a`, or
+//! an `a[k]`, silences the file ([`Target::namespace_calls`]).
+//!
 //! For a method, also:
 //!
 //! - Its class is the only thing of its name in its file, and the method is
@@ -46,9 +55,12 @@
 //! Limits: a member of a result used without a variable (`f().x`), a call
 //! inside `&&` or `||`, methods on `this` or on a receiver without a written
 //! type (so all plain JavaScript receivers), methods whose old return type
-//! isn't known to be plain, fields that hold a function, default and namespace
-//! imports, `require`, barrel files, other package imports and path aliases
-//! are not reported. Files the merge did not change are not seen.
+//! isn't known to be plain, fields that hold a function, default imports,
+//! `require`, barrel files, other package imports and path aliases are not
+//! reported. Nor is a direct operand (`f() + 1`) of a function that is declared
+//! in the file or imported by name. Through a namespace, these are missed:
+//! a result in a variable (`const h = a.run()`), `a.run().x`,
+//! `${a.run()}` and `a['run']()`. Files the merge did not change are not seen.
 //!
 //! The kind is [`FindingKind::ArityMismatch`], the one for a call that no
 //! longer fits its function: the merge acts on a `BrokenReference` as if the
@@ -56,7 +68,9 @@
 //!
 //! Cost: changed methods are found from the entities alone. Only when a side
 //! did make one async, and the other side changed a file that names the class
-//! and the method, is a syntax tree read for them, one at a time.
+//! and the method, is a syntax tree read for them, one at a time. Files are
+//! searched for a namespace import only once a function was made async, and
+//! only if the calling side changed them and their merged text has a `* as`.
 
 use super::keys_ecma::resolves_to;
 use super::{
@@ -138,7 +152,11 @@ fn check_home(
             if i != home && !exported {
                 continue;
             }
-            if let Some(count) = target.added(i, x, y) {
+            // Either may be unknown without casting doubt on the other.
+            let by_name = target.added(i, x, y);
+            let by_namespace = target.added_by_namespace(i, x, y);
+            if by_name.is_some() || by_namespace.is_some() {
+                let count = by_name.unwrap_or(0) + by_namespace.unwrap_or(0);
                 out.push(finding(f.path, name, side, count));
             }
         }
@@ -659,6 +677,100 @@ impl Target<'_, '_> {
         Some(count)
     }
 
+    /// Like [`Self::added`], for the calls through a namespace import.
+    fn added_by_namespace(&self, i: usize, x: usize, y: usize) -> Option<usize> {
+        let f = self.files.get(i)?;
+        if i == self.home
+            || f.src[y] == f.src[BASE]
+            || f.src[MERGED] == f.src[x]
+            || !may_import_namespace(f.src[MERGED])
+        {
+            return None;
+        }
+        let calls = |v| self.namespace_calls(i, v);
+        let merged = calls(MERGED).filter(|c| c.broken > 0)?;
+        let count = merged.more_than(&calls(x)?)?;
+        calls(y)?.more_than(&calls(BASE)?)?;
+        Some(count)
+    }
+
+    /// The calls `a.name()` in version `v` of file `i`, with `a` a namespace
+    /// import of the declaring file; `None` if the file can't be judged.
+    fn namespace_calls(&self, i: usize, v: usize) -> Option<Calls> {
+        let f = self.files.get(i)?;
+        let src = f.src[v];
+        if !uses_ts(f.lang) || !mentions(src, self.name) {
+            return Some(Calls { broken: 0, any: 0 });
+        }
+        if !f.tree_ok(v) {
+            return None;
+        }
+        let tree = &*f.tree(v)?;
+        let mut spaces = namespaces(tree, src);
+        spaces.retain(|(_, _, source)| self.is_home(f.path, source));
+        if !spaces.is_empty() && (has_mock(src) || src.contains("mock.module")) {
+            return None;
+        }
+        // Rewriting a broken `run()` as `a.run()` doesn't make the call new, so
+        // `any` counts every call that may be of the function.
+        let named = imports(tree, src, self.name);
+        let is_named = |callee: Node| match callee.kind() {
+            "identifier" => src.get(callee.byte_range()).is_some_and(|text| {
+                text == self.name || named.iter().any(|(_, local, _)| *local == text)
+            }),
+            "member_expression" => node_field(callee, "property", src) == Some(self.name),
+            _ => false,
+        };
+        let is_space = |node: Node| spaces.iter().any(|(_, a, _)| is_mention(node, src, a));
+        let (mut broken, mut any) = (0, 0);
+        let known = all_nodes(tree.root_node(), |node| {
+            if is_space(node) {
+                return spaces.iter().any(|(id, _, _)| *id == node.id())
+                    || is_namespace_use(node, src);
+            }
+            if node.kind() != "call_expression" {
+                return true;
+            }
+            let Some(callee) = node.child_by_field_name("function") else {
+                return true;
+            };
+            if !is_named(unwrapped(callee)) {
+                return true;
+            }
+            let direct = self.is_broken_operand(node, src);
+            any += usize::from(direct || self.is_broken(node, src));
+            let through_space = callee.kind() == "member_expression"
+                && !is_optional(callee)
+                && callee.child_by_field_name("object").is_some_and(is_space)
+                && node
+                    .child_by_field_name("arguments")
+                    .is_some_and(|a| a.kind() == "arguments");
+            broken += usize::from(direct && through_space);
+            true
+        });
+        known.then_some(Calls { broken, any })
+    }
+
+    /// Whether the result of `call` is itself a condition or an operand that
+    /// has to be a plain value.
+    fn is_broken_operand(&self, call: Node, src: &str) -> bool {
+        if is_optional(call) {
+            return false;
+        }
+        if is_condition(call, src) {
+            return self.known;
+        }
+        let (value, parent) = outermost(call, false);
+        let needs = parent
+            .filter(|p| p.kind() == "binary_expression")
+            .and_then(|p| operand_needs(p, value, src));
+        match needs {
+            Some(Needs::Always) => true,
+            Some(Needs::IfValue) => self.known,
+            None => false,
+        }
+    }
+
     fn calls_in(&self, i: usize, v: usize) -> Option<Calls> {
         match self.member {
             Some(member) => self.method_calls(i, v, member),
@@ -913,8 +1025,9 @@ impl Target<'_, '_> {
 struct Calls {
     /// Those that use the promise as a plain value.
     broken: usize,
-    /// For a method, such calls of anything with a method of that name:
-    /// annotating the receiver of an old call doesn't make the call new.
+    /// For a method or a namespace import, such calls of anything of that
+    /// name: annotating the receiver of an old call, or calling through the
+    /// namespace instead, doesn't make the call new.
     any: usize,
 }
 
@@ -1249,22 +1362,7 @@ fn needs_value(node: Node, src: &str) -> Option<Needs> {
             (is_field(parent, "object", node) && reads && !is_written(parent, src))
                 .then_some(Needs::Always)
         }
-        "binary_expression" => match node_field(parent, "operator", src)? {
-            "+" | "-" | "*" | "/" | "%" | "**" | "<" | ">" | "<=" | ">=" => Some(Needs::Always),
-            "===" | "!==" | "==" | "!=" => {
-                let left = parent.child_by_field_name("left")?;
-                let other = if left.id() == node.id() {
-                    parent.child_by_field_name("right")?
-                } else {
-                    left
-                };
-                Some(match unwrapped(other).kind() {
-                    "string" | "number" | "template_string" => Needs::Always,
-                    _ => Needs::IfValue,
-                })
-            }
-            _ => None,
-        },
+        "binary_expression" => operand_needs(parent, node, src),
         // A tag gets the value itself.
         "template_substitution" => {
             let tagged = parent
@@ -1280,6 +1378,27 @@ fn needs_value(node: Node, src: &str) -> Option<Needs> {
             is_field(parent, "condition", node).then_some(Needs::IfValue)
         }
         "arguments" => is_url_param(parent, node, src).then_some(Needs::Always),
+        _ => None,
+    }
+}
+
+/// How the binary expression `parent` needs its operand `node` to be plain;
+/// `None` if the operand may be a promise.
+fn operand_needs(parent: Node, node: Node, src: &str) -> Option<Needs> {
+    match node_field(parent, "operator", src)? {
+        "+" | "-" | "*" | "/" | "%" | "**" | "<" | ">" | "<=" | ">=" => Some(Needs::Always),
+        "===" | "!==" | "==" | "!=" => {
+            let left = parent.child_by_field_name("left")?;
+            let other = if left.id() == node.id() {
+                parent.child_by_field_name("right")?
+            } else {
+                left
+            };
+            Some(match unwrapped(other).kind() {
+                "string" | "number" | "template_string" => Needs::Always,
+                _ => Needs::IfValue,
+            })
+        }
         _ => None,
     }
 }
@@ -1480,6 +1599,65 @@ fn imports<'a>(tree: &Tree, src: &'a str, name: &str) -> Vec<(usize, &'a str, &'
     out
 }
 
+/// Whether `src` may have an `import * as a`, judged by the text only.
+fn may_import_namespace(src: &str) -> bool {
+    src.match_indices('*').any(|(i, star)| {
+        src.get(i + star.len()..)
+            .and_then(skip_comments)
+            .is_some_and(|rest| rest.starts_with("as"))
+    })
+}
+
+/// The local names a file's `import * as local` bind, each with the id of its
+/// identifier before and its module after it. Not those of types only.
+fn namespaces<'a>(tree: &Tree, src: &'a str) -> Vec<(usize, &'a str, &'a str)> {
+    let mut out = Vec::new();
+    let root = tree.root_node();
+    let mut c = root.walk();
+    for statement in root.named_children(&mut c) {
+        if statement.kind() != "import_statement"
+            || has_child(statement, "type")
+            || has_child(statement, "typeof")
+        {
+            continue;
+        }
+        let Some(source) = statement
+            .child_by_field_name("source")
+            .and_then(|s| plain_string(s, src))
+        else {
+            continue;
+        };
+        let mut c = statement.walk();
+        for clause in statement.named_children(&mut c) {
+            let mut c = clause.walk();
+            for space in clause.named_children(&mut c) {
+                if space.kind() != "namespace_import" {
+                    continue;
+                }
+                let mut c = space.walk();
+                let local = space
+                    .named_children(&mut c)
+                    .find(|n| n.kind() == "identifier");
+                out.extend(local.and_then(|n| Some((n.id(), src.get(n.byte_range())?, source))));
+            }
+        }
+    }
+    out
+}
+
+/// Whether `node`, spelled like a namespace import, certainly only reads a
+/// member of it: `a.run` or the type `a.T`.
+fn is_namespace_use(node: Node, src: &str) -> bool {
+    let Some(parent) = node.parent().filter(|_| node.kind() == "identifier") else {
+        return false;
+    };
+    match parent.kind() {
+        "member_expression" => is_field(parent, "object", node) && !is_written(parent, src),
+        "nested_type_identifier" => is_field(parent, "module", node),
+        _ => false,
+    }
+}
+
 /// Whether `source` is `<pkg>/dist/<rest>`, the built form of the file `home`
 /// at `packages/<pkg>/src/<rest>`: the usual monorepo layout, from the
 /// repository root.
@@ -1542,9 +1720,16 @@ mod tests {
         }
     }
 
+    type Check = fn(&[FileAnalysis], usize, MergeSide, &mut Vec<Finding>) -> Option<()>;
+
     /// The most source bytes parsed again at once while methods are checked,
     /// and the findings.
     fn cost(files: &[FileVersions]) -> (usize, Vec<Finding>) {
+        cost_of(check_methods, files)
+    }
+
+    /// The same for `check`.
+    fn cost_of(check: Check, files: &[FileVersions]) -> (usize, Vec<Finding>) {
         let files: Vec<_> = files
             .iter()
             .map(|f| analyze_file(f, false).unwrap())
@@ -1553,7 +1738,7 @@ mod tests {
         let peak = reparsed::peak_of(|| {
             for home in 0..files.len() {
                 for side in [MergeSide::Ours, MergeSide::Theirs] {
-                    check_methods(&files, home, side, &mut out);
+                    check(&files, home, side, &mut out);
                 }
             }
         });
@@ -1592,5 +1777,57 @@ mod tests {
         let (peak, found) = cost(&[a(SYNC, ASYNC), u(USER)]);
         assert_eq!(found.len(), 1);
         assert_eq!(peak, ASYNC.len().max(USER.len()));
+    }
+
+    #[test]
+    fn no_file_is_searched_for_namespaces_unless_a_function_was_made_async() {
+        const SYNC: &str = "export function run() {\n  return 1;\n}\n";
+        const EDITED: &str = "export function run() {\n  return 2;\n}\n";
+        const ASYNC: &str = "export async function run() {\n  return 1;\n}\n";
+        const ASYNC_EDITED: &str = "export async function run() {\n  return 2;\n}\n";
+        let user = format!(
+            "import * as a from './a';\nexport function g() {{\n  return a.run() + 1;\n}}\n{}",
+            "// A line that makes this file larger than the others.\n".repeat(20)
+        );
+        assert!(user.len() > 4 * ASYNC.len());
+        let a = |base: &'static str, ours: &'static str| FileVersions {
+            path: "a.ts",
+            base,
+            ours,
+            theirs: base,
+            merged: ours,
+        };
+        let u = |added| FileVersions {
+            path: "u.ts",
+            base: "",
+            ours: "",
+            theirs: added,
+            merged: added,
+        };
+        let (peak, found) = cost_of(check_home, &[a(SYNC, EDITED), u(&user)]);
+        assert_eq!((peak, found.len()), (0, 0), "sync everywhere");
+        let (alone, _) = cost_of(check_home, &[a(ASYNC, ASYNC_EDITED)]);
+        let (peak, found) = cost_of(check_home, &[a(ASYNC, ASYNC_EDITED), u(&user)]);
+        assert_eq!((peak, found.len()), (alone, 0), "async before");
+        // The counter does see the user's tree when there is something to find.
+        let (peak, found) = cost_of(check_home, &[a(SYNC, ASYNC), u(&user)]);
+        assert_eq!(found.len(), 1);
+        assert!(peak >= user.len());
+    }
+
+    #[test]
+    fn a_namespace_import_is_seen_in_the_text() {
+        for (text, want) in [
+            ("import * as a from './a';", true),
+            ("import d, *as a from './a';", true),
+            ("import * /* x */ as a from './a';", true),
+            ("import *\n// x\nas a from './a';", true),
+            ("/** a * b */ export * from './a';", false),
+            ("import { a } from './a';", false),
+            ("a */*", false),
+            ("", false),
+        ] {
+            assert_eq!(may_import_namespace(text), want, "{text}");
+        }
     }
 }
