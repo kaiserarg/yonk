@@ -520,7 +520,7 @@ impl Binding<'_> {
             self.sure &= !is_optional(member) && is_needed(member) && !in_try(member);
         }
         // `a.hasOwnProperty("h")` may ask for the name.
-        self.sure &= !property.is_none_or(|p| INHERITED.contains(&p)) && !is_assigned(member);
+        self.sure &= property.is_some_and(|p| !INHERITED.contains(&p)) && !is_assigned(member);
     }
 }
 
