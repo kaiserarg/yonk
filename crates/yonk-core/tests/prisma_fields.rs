@@ -1,0 +1,383 @@
+//! Each side adds different fields at one place of a model in a `.prisma`
+//! file, where git's line merge conflicts: Yonk keeps both, ours first.
+//! Everything uncertain stays exactly git's conflict.
+
+use std::path::Path;
+
+use yonk_core::line::{self, merge_lines_with_options, DiffAlgorithm, Labels};
+use yonk_core::merge::{merge_files_report, MergeReport};
+use yonk_core::{MergeOptions, MergeOutcome};
+
+const PATH: &str = "prisma/schema.prisma";
+const DIFFS: [DiffAlgorithm; 2] = [DiffAlgorithm::Myers, DiffAlgorithm::Histogram];
+
+/// The fields of `model Boat` in base.
+const BOAT: &str = "  id Int @id\n  hull String\n";
+/// One new field each, which git can't merge.
+const MAST: &str = "  mast Int\n";
+const SAIL: &str = "  sail String?\n";
+
+fn options(diff_algorithm: DiffAlgorithm) -> MergeOptions {
+    MergeOptions {
+        line: line::MergeOptions {
+            diff_algorithm,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+fn report([b, o, t]: [&str; 3], diff: DiffAlgorithm) -> MergeReport {
+    merge_files_report(Path::new(PATH), b, o, t, &options(diff)).expect("merges")
+}
+
+fn git([b, o, t]: [&str; 3], diff: DiffAlgorithm) -> line::LineMerge {
+    merge_lines_with_options(b, o, t, &Labels::default(), &options(diff).line)
+}
+
+/// A schema whose `model Boat` holds `fields`, between other blocks.
+fn schema(fields: &str) -> String {
+    format!(
+        "// Boats }} \" {{\n\
+         datasource db {{\n  provider = \"postgresql\"\n  url      = env(\"DATABASE_URL\")\n}}\n\n\
+         enum Colour {{\n  RED\n  BLUE @map(\"blue\") // }} \"\n}}\n\n\
+         model Boat {{\n{fields}}}\n\n\
+         model Crew {{\n  id   Int    @id\n  name String\n\n  @@map(\"crew\")\n}}\n"
+    )
+}
+
+/// Git conflicts on `sides`, and Yonk merges them to `want`; with the sides
+/// swapped, to `swapped`.
+#[track_caller]
+fn assert_clean([b, o, t]: [&str; 3], want: &str, swapped: &str) {
+    for diff in DIFFS {
+        for (sides, want) in [([b, o, t], want), ([b, t, o], swapped)] {
+            assert!(!git(sides, diff).is_clean(), "git conflicts: {sides:?}");
+            let r = report(sides, diff);
+            assert_eq!(r.outcome, MergeOutcome::Clean(want.to_owned()), "{diff:?}");
+        }
+    }
+}
+
+/// Git conflicts on `sides` in both orders, and Yonk keeps that byte for byte.
+#[track_caller]
+fn assert_conflict([b, o, t]: [&str; 3]) {
+    for diff in DIFFS {
+        for sides in [[b, o, t], [b, t, o]] {
+            let lm = git(sides, diff);
+            assert!(!lm.is_clean(), "git conflicts: {sides:?}");
+            let want = MergeOutcome::Conflict {
+                merged: lm.text,
+                conflicts: lm.conflicts,
+            };
+            assert_eq!(report(sides, diff).outcome, want, "{diff:?}: {sides:?}");
+        }
+    }
+}
+
+/// [`assert_clean`] for fields added below [`BOAT`].
+#[track_caller]
+fn fields_clean(ours: &str, theirs: &str) {
+    assert_clean(
+        [
+            &schema(BOAT),
+            &schema(&format!("{BOAT}{ours}")),
+            &schema(&format!("{BOAT}{theirs}")),
+        ],
+        &schema(&format!("{BOAT}{ours}{theirs}")),
+        &schema(&format!("{BOAT}{theirs}{ours}")),
+    );
+}
+
+/// [`assert_conflict`] for lines added below [`BOAT`].
+#[track_caller]
+fn fields_conflict(ours: &str, theirs: &str) {
+    assert_conflict([
+        &schema(BOAT),
+        &schema(&format!("{BOAT}{ours}")),
+        &schema(&format!("{BOAT}{theirs}")),
+    ]);
+}
+
+/// [`assert_conflict`] for a pair of fields that would merge, and `ours` and
+/// `theirs` as the whole rest of the file.
+#[track_caller]
+fn rest_conflicts(base: &str, ours: &str, theirs: &str) {
+    assert_conflict([
+        &format!("{}{base}", schema(BOAT)),
+        &format!("{}{ours}", schema(&format!("{BOAT}{MAST}"))),
+        &format!("{}{theirs}", schema(&format!("{BOAT}{SAIL}"))),
+    ]);
+}
+
+// ------------------------------------------------------------ keeps both
+
+#[test]
+fn different_fields_at_one_place_are_both_kept() {
+    fields_clean(MAST, SAIL);
+    fields_clean(
+        "  mast Int @default(1) // tall { \"\n",
+        "  sails Crew[] @relation(\"a {( b\")\n",
+    );
+    // Several fields a side, scalar types and enums of the file repeated.
+    fields_clean(
+        "  mast Int\n  hue Colour\n  code String @unique @map(\"mast_code\")\n",
+        "  keel Int\n  trim Colour @default(BLUE)\n  size Unsupported(\"circle\")?\n",
+    );
+}
+
+#[test]
+fn fields_between_others_are_both_kept() {
+    let at = |new: &str| schema(&format!("  id Int @id\n{new}  hull String\n\n  @@index([hull])\n"));
+    assert_clean(
+        [&at(""), &at(MAST), &at(SAIL)],
+        &at(&format!("{MAST}{SAIL}")),
+        &at(&format!("{SAIL}{MAST}")),
+    );
+}
+
+#[test]
+fn aligned_columns_are_not_an_edit() {
+    let base = schema(BOAT);
+    let aligned = "  id       Int     @id\n  hull     String\n";
+    let ours = schema(&format!("{aligned}  mastSize Int\n"));
+    let theirs = schema(&format!("{BOAT}{SAIL}"));
+    assert_clean(
+        [&base, &ours, &theirs],
+        &schema(&format!("{aligned}  mastSize Int\n{SAIL}")),
+        &schema(&format!("{aligned}{SAIL}  mastSize Int\n")),
+    );
+    // Both sides aligned them: ours stays.
+    let other = "\tid\tInt\t@id\n\thull\tString\n";
+    let theirs = schema(&format!("{other}{SAIL}"));
+    assert_clean(
+        [&base, &ours, &theirs],
+        &schema(&format!("{aligned}  mastSize Int\n{SAIL}")),
+        &schema(&format!("{other}{SAIL}  mastSize Int\n")),
+    );
+}
+
+/// The shape of the real file: one side also adds models, and fields to other
+/// models.
+#[test]
+fn additions_elsewhere_are_kept() {
+    let new = "\nmodel Dock {\n  id Int @id\n  boats Berth[]\n\n  @@index([id])\n}\n";
+    let with = |fields: &str, rest: &str| format!("{}{rest}", schema(&format!("{BOAT}{fields}")));
+    assert_clean(
+        [&with("", ""), &with(MAST, new), &with(SAIL, "")],
+        &with(&format!("{MAST}{SAIL}"), new),
+        &with(&format!("{SAIL}{MAST}"), new),
+    );
+}
+
+#[test]
+fn lines_both_sides_added_are_kept_once() {
+    let pair = |crew: &str, boat: &str| format!("{}model Pay {{\n  id Int @id\n{crew}}}\n", schema(&format!("{BOAT}{boat}")));
+    let (wide, tight) = ("  sum   Int\n  @@index([sum])\n", "  sum Int\n  @@index([sum])\n");
+    let both = |a: &str, b: &str| format!("{a}{b}");
+    assert_clean(
+        [&pair("", ""), &pair(wide, MAST), &pair(tight, SAIL)],
+        &pair(wide, &both(MAST, SAIL)),
+        &pair(tight, &both(SAIL, MAST)),
+    );
+}
+
+// ------------------------------------------------------ stays a conflict
+
+#[test]
+fn the_same_field_name_conflicts() {
+    for (ours, theirs) in [
+        ("  mast Int\n", "  mast String\n"),
+        ("  mast Int\n", "  mast Int?\n"),
+        ("  mast Int\n", "  mast Int @default(1)\n"),
+        ("  mast Int\n", "  mast Int // tall\n"),
+        ("  mast Int\n  keel Int\n", "  sail Int\n  mast Int\n"),
+        // Padding in a string is content.
+        ("  mast String @default(\"a  b\")\n", "  mast String @default(\"a b\")\n"),
+    ] {
+        fields_conflict(ours, theirs);
+    }
+}
+
+#[test]
+fn the_same_name_at_two_places_conflicts() {
+    let sides = |top: &str, end: &str| schema(&format!("{top}  id Int @id\n  a Int\n  b Int\n  c Int\n{end}"));
+    assert_conflict([
+        &sides("", ""),
+        &sides("  keel Int\n", MAST),
+        &sides("", &format!("{SAIL}  keel Int\n")),
+    ]);
+}
+
+#[test]
+fn two_block_attributes_of_one_kind_conflict() {
+    fields_conflict("\n  @@index([id])\n", "\n  @@index([hull])\n");
+    fields_conflict("  @@index([id])\n", "  @@index([hull])\n");
+    fields_conflict("  @@map(\"a\")\n", "  @@map(\"b\")\n");
+    // At two places, beside fields that would merge.
+    let sides = |top: &str, mid: &str, end: &str| {
+        schema(&format!("{top}  id Int @id\n  a Int\n  b Int\n{mid}  c Int\n  d Int\n  e Int\n{end}"))
+    };
+    assert_conflict([
+        &sides("", "", ""),
+        &sides("  @@index([a])\n", MAST, ""),
+        &sides("", SAIL, "  @@index([b])\n"),
+    ]);
+}
+
+#[test]
+fn a_removed_or_renamed_model_conflicts() {
+    let base = schema(BOAT);
+    let ours = schema(&format!("{BOAT}{MAST}"));
+    let model = format!("model Boat {{\n{BOAT}}}\n\n");
+    assert_conflict([&base, &ours, &base.replace(&model, "")]);
+    let renamed = schema(&format!("{BOAT}{SAIL}")).replace("model Boat", "model Ship");
+    assert_conflict([&base, &ours, &renamed]);
+    let kind = schema(&format!("{BOAT}{SAIL}")).replace("model Boat", "view Boat");
+    assert_conflict([&base, &ours, &kind]);
+}
+
+#[test]
+fn an_edit_elsewhere_conflicts() {
+    let base = schema(BOAT);
+    let ours = schema(&format!("{BOAT}{MAST}"));
+    let theirs = schema(&format!("{BOAT}{SAIL}"));
+    for (from, to) in [
+        ("  name String\n", "  name String?\n"),
+        ("  name String\n", ""),
+        ("  RED\n", "  GREEN\n"),
+        ("// Boats", "// Ships"),
+        ("  hull String\n", "  hull Int\n"),
+    ] {
+        assert!(theirs.contains(from), "{from:?}");
+        assert_conflict([&base, &ours, &theirs.replace(from, to)]);
+    }
+}
+
+#[test]
+fn other_lines_at_one_place_conflict() {
+    fields_conflict("  // tall\n  mast Int\n", SAIL);
+    fields_conflict("\n  mast Int\n", SAIL);
+    fields_conflict("  mast Int\n  @@index([id])\n", SAIL);
+    // Enum values, whole models, fields of a composite type and settings.
+    let block = |head: &str, line: &str, new: &str| format!("{}{head} {{\n{line}{new}}}\n", schema(BOAT));
+    for (head, line, ours, theirs) in [
+        ("enum Size", "  S\n", "  M\n", "  L\n"),
+        ("type Spot", "  x Int\n", "  y Int\n", "  z Int\n"),
+        ("generator js", "  a = \"b\"\n", "  c = \"d\"\n", "  e = \"f\"\n"),
+    ] {
+        assert_conflict([
+            &block(head, line, ""),
+            &block(head, line, ours),
+            &block(head, line, theirs),
+        ]);
+    }
+    let base = schema(BOAT);
+    assert_conflict([
+        &base,
+        &format!("{base}model A {{\n  id Int @id\n}}\n"),
+        &format!("{base}model B {{\n  id Int @id\n}}\n"),
+    ]);
+}
+
+#[test]
+fn fields_that_clash_by_more_than_their_name_conflict() {
+    for (ours, theirs) in [
+        // One column.
+        ("  mast Int @map(\"m\")\n", "  sail Int @map(\"m\")\n"),
+        ("  mast Int\n", "  sail Int @map(name: \"mast\")\n"),
+        ("  mast Int\n", "  Mast Int\n"),
+        // Two relations to one model.
+        (
+            "  mast Crew @relation(fields: [id], references: [id])\n",
+            "  sail Crew[]\n",
+        ),
+        // One constraint name.
+        ("  mast Int @unique(map: \"u\")\n", "  sail Int @unique(map: \"u\")\n"),
+        (
+            "  mast Int @default(autoincrement())\n",
+            "  sail Int @default(autoincrement())\n",
+        ),
+    ] {
+        fields_conflict(ours, theirs);
+    }
+}
+
+#[test]
+fn two_ids_conflict() {
+    let sides = |new: &str| schema(&format!("  hull String\n{new}"));
+    assert_conflict([&sides(""), &sides("  a Int @id\n"), &sides("  b Int @id\n")]);
+    // `@@id` and `@id`, beside fields that would merge.
+    let sides = |top: &str, end: &str| schema(&format!("{top}  a Int\n  b Int\n  c Int\n  d Int\n{end}"));
+    assert_conflict([
+        &sides("", ""),
+        &sides("  @@id([a, b])\n", MAST),
+        &sides("", "  sail Int @id\n"),
+    ]);
+}
+
+#[test]
+fn clashes_in_new_blocks_conflict() {
+    let old = "\nmodel P {\n  id Int @id\n}\n\nmodel Q {\n  id Int @id\n}\n";
+    let model = |name: &str, end: &str| format!("\nmodel {name} {{\n  id Int @id\n{end}}}\n");
+    let map = "  @@map(\"t\")\n";
+    for (above, below) in [
+        (model("New", ""), model("New", "")),
+        (model("A", map), model("B", map)),
+        (model("A", ""), model("B", "  @@map(\"a\")\n")),
+        (model("New", ""), "\nenum New {\n  X\n}\n".to_owned()),
+    ] {
+        rest_conflicts(old, &format!("{above}{old}"), &format!("{old}{below}"));
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_read_conflicts() {
+    for rest in [
+        "/* x */\n",
+        "// no final newline",
+        "model T {\n",
+        "}\n",
+        "table T {\n}\n",
+        "model T { }\n",
+        "type A = Int\n",
+        "model T {\n  id Int @id\n}\nmodel T {\n  id Int @id\n}\n",
+        "enum T {\n  A\n}\nenum T {\n  B\n}\n",
+        "model T {\n  a Int\n  a Int\n}\n",
+        "model T {\n  a: Int\n}\n",
+        "model T {\n  a\n}\n",
+        "model T {\n  a Int x\n}\n",
+        "model T {\n  a Int @map(x)\n}\n",
+        "model T {\n  a String @default(\"x)\n}\n",
+        "model T {\n  a String @default(\"x\"))\n}\n",
+        "model T {\n  @@index([\n    a\n  ])\n}\n",
+        "model T {\n  @@index([a)]\n}\n",
+        "generator g {\n  a = {\n}\n",
+    ] {
+        rest_conflicts(rest, rest, rest);
+    }
+    let crlf = |fields: &str| schema(fields).replace('\n', "\r\n");
+    assert_conflict([
+        &crlf(BOAT),
+        &crlf(&format!("{BOAT}{MAST}")),
+        &crlf(&format!("{BOAT}{SAIL}")),
+    ]);
+}
+
+#[test]
+fn odd_input_never_panics() {
+    let odd = [
+        "", "\"", "\\", "\"\\", "/*", "/", "//", "@@", "@", "(", "]", "{", "}", "é", "é É",
+        "é É @é(\"é\")", "\r", "a\r\n", "\u{feff}", "model", "model T {", ":", "=", "a =", "@map(",
+    ];
+    for x in odd {
+        for y in odd {
+            report([x, y, "model T {\n}\n"], DiffAlgorithm::Myers);
+            let base = schema(BOAT);
+            let ours = schema(&format!("{BOAT}{x}\n{MAST}"));
+            let theirs = schema(&format!("{BOAT}{SAIL}{y}\n"));
+            report([&base, &ours, &theirs], DiffAlgorithm::Myers);
+            report([&base, &theirs, &ours], DiffAlgorithm::Myers);
+        }
+    }
+}
