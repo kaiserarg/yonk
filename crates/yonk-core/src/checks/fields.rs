@@ -118,8 +118,8 @@
 //! `T` (bead yonk-1lp83.126). They follow the rules above, and the message
 //! names `Ts`. `Ts` is only followed to `T` when all of these hold:
 //!
-//! - `Ts`, `T` and the literal are in one package: the same directory and the
-//!   same `package` clause;
+//! - `Ts` and `T` are in one package: the same directory and the same `package`
+//!   clause. The literal is in it too, or writes `pkg.Ts` (see below);
 //! - `T` is declared exactly once in that package in every version, and `Ts`
 //!   exactly once in the version of the literal's side and in the merged
 //!   result, with the same element type wherever else it is declared. A
@@ -127,11 +127,24 @@
 //! - both are declared at the top level, and neither is generic or an alias;
 //! - no build constraint applies to the files of `Ts`, `T` and the literal.
 //!
-//! These are still missed: `pkg.Ts{..}`; map keys without their type
-//! (`type M map[T]K`); a container of containers (`type Tss [][]T`, or
-//! `type Tss []Ts`); `type U Ts`; aliases and generic types; a `Ts` whose
-//! element type one side changed; and a `Ts` or `T` declared in a file that is
-//! not part of the merge.
+//! In another package, the literal is `pkg.Ts{{1, 2}}` (bead yonk-1lp83.250),
+//! and these must hold too:
+//!
+//! - the file imports `pkg`, under an alias or the name in the `package` clause,
+//!   from a path that is a module's path and then the directory of `Ts`;
+//! - that path could lead to no other package of the merge: neither its end nor
+//!   the end of a longer directory (`vendor/t/a` for `t/a`) names one;
+//! - `Ts` is exported, and so is each field the literal sets.
+//!
+//! `go.mod` is not read, so the module's path is taken on trust, as it is for
+//! `pkg.T{..}`.
+//!
+//! These are still missed: map keys without their type (`type M map[T]K`); a
+//! container of containers (`type Tss [][]T`, or `type Tss []Ts`); an element
+//! type of another package (`type Ts []b.T`); `type U Ts`; aliases and generic
+//! types; a `Ts` whose element type one side changed; a `Ts` or `T` declared in
+//! a file that is not part of the merge; and a `Ts` that is dot-imported, in the
+//! root directory of the repository, or behind an ambiguous import path.
 //!
 //! # A lost embedded lock (Go)
 //!
@@ -322,9 +335,23 @@ struct Collected<'a> {
     package: Option<&'a str>,
     /// Go: every declaration of a type name, at any depth.
     go_types: Vec<(&'a str, GoDecl<'a>)>,
-    /// Go: the elements without a type in a literal of a plain type name, by
-    /// that name (see [`go_follow_containers`]).
-    elided: Vec<(&'a str, Literal<'a>)>,
+    /// Go: what the file imports.
+    go_imports: Vec<GoImport<'a>>,
+    /// Go: the elements without a type in the literals of a named type (see
+    /// [`go_follow_containers`]).
+    elided: Vec<GoElided<'a>>,
+}
+
+/// Go: an element without a type, in a literal of a type `Ts` or `pkg.Ts`.
+#[derive(Debug)]
+struct GoElided<'a> {
+    /// The name before the dot, if any.
+    qualifier: Option<&'a str>,
+    /// The type's own name.
+    name: &'a str,
+    /// The type as written.
+    written: &'a str,
+    literal: Literal<'a>,
 }
 
 /// One Rust name a `use` declaration binds: `alias` in inline scope
@@ -1871,6 +1898,7 @@ impl Resolver<'_> {
 fn go_node<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
     match node.kind() {
         "package_clause" => out.package = go_inner(node).and_then(|n| text(n, src)),
+        "import_declaration" => out.go_imports.extend(go_imports(&[node], src)),
         "type_alias" => {
             if let Some(name) = node.child_by_field_name("name").and_then(|n| text(n, src)) {
                 out.go_types.push((name, GoDecl::Other));
@@ -1944,9 +1972,7 @@ fn go_literals<'t, 'a>(ty: Node<'t>, body: Node<'t>, src: &'a str, out: &mut Col
     while let Some((ty, body)) = work.pop() {
         if let Some(name) = go_type_name(ty, src) {
             out.literals.push(go_literal(name, body, src));
-            if ty.kind() == "type_identifier" {
-                go_elided(name, body, src, out);
-            }
+            go_elided(ty, name, body, src, out);
             continue;
         }
         let (key_ty, elem_ty) = match ty.kind() {
@@ -1988,8 +2014,18 @@ fn go_literals<'t, 'a>(ty: Node<'t>, body: Node<'t>, src: &'a str, out: &mut Col
 }
 
 /// Record the elements and map values without a type in `body`, a literal of
-/// the type `name`: literals of a type only its declaration tells.
-fn go_elided<'a>(name: &'a str, body: Node, src: &'a str, out: &mut Collected<'a>) {
+/// the type `ty` (`name` or `pkg.name`, not a generic one): literals of a type
+/// only its declaration tells.
+fn go_elided<'a>(ty: Node, name: &'a str, body: Node, src: &'a str, out: &mut Collected<'a>) {
+    let qualifier = match ty.kind() {
+        "type_identifier" => None,
+        "qualified_type" => match ty.child_by_field_name("package") {
+            Some(package) => text(package, src),
+            None => return,
+        },
+        _ => return,
+    };
+    let Some(written) = text(ty, src) else { return };
     let mut c = body.walk();
     for e in body.named_children(&mut c) {
         let element = match e.kind() {
@@ -2003,7 +2039,12 @@ fn go_elided<'a>(name: &'a str, body: Node, src: &'a str, out: &mut Collected<'a
             .named_children(&mut c)
             .find(|n| n.kind() == "literal_value");
         if let Some(inner) = inner {
-            out.elided.push((name, go_literal("", inner, src)));
+            out.elided.push(GoElided {
+                qualifier,
+                name,
+                written,
+                literal: go_literal("", inner, src),
+            });
         }
     }
 }
@@ -2172,9 +2213,10 @@ fn go_receiver_params<'a>(receiver: Node, src: &'a str) -> Vec<&'a str> {
 }
 
 /// Turn the elements that a literal of a named container type (`type Ts []T`,
-/// then `Ts{{1, 2}}`) writes without their type into literals of `T`, in every
-/// version, for each `T` in `changed`. The module docs list the conditions;
-/// where one fails, the elements stay unread.
+/// then `Ts{{1, 2}}` or, in another package, `pkg.Ts{{1, 2}}`) writes without
+/// their type into literals of `T`, in every version, for each `T` in
+/// `changed`. The module docs list the conditions; where one fails, the
+/// elements stay unread.
 fn go_follow_containers<'a>(
     scanned: &mut [(&FileAnalysis<'a>, Family, [Collected<'a>; 3])],
     merged: &mut [Collected<'a>],
@@ -2187,6 +2229,8 @@ fn go_follow_containers<'a>(
     }
     // Every declaration of each type, with its file, per version.
     let mut decls: [HashMap<GoType, Vec<(usize, GoDecl)>>; 4] = Default::default();
+    // Every package that can be imported, in any version.
+    let mut packages: BTreeSet<GoPackage<'a>> = BTreeSet::new();
     for (i, ((f, fam, row), m)) in scanned.iter().zip(&*merged).enumerate() {
         if *fam != Family::Go {
             continue;
@@ -2199,6 +2243,9 @@ fn go_follow_containers<'a>(
                 }
                 return;
             };
+            if !package.ends_with("_test") {
+                packages.insert((go_dir(path), package));
+            }
             for (name, decl) in &c.go_types {
                 let ty = ((go_dir(path), package), *name);
                 decls.entry(ty).or_default().push((i, *decl));
@@ -2254,21 +2301,83 @@ fn go_follow_containers<'a>(
         let mut skip = None;
         for c in row.iter_mut().chain([m]) {
             let Some(package) = c.package else { continue };
-            for (name, literal) in std::mem::take(&mut c.elided) {
-                let Some(element) = follow.get(&((go_dir(path), package), name)) else {
+            let own = (go_dir(path), package);
+            // What each qualifier of this version of the file stands for.
+            let mut targets: HashMap<&str, Option<GoPackage>> = HashMap::new();
+            for elided in std::mem::take(&mut c.elided) {
+                let GoElided { name, literal, .. } = elided;
+                let target = match elided.qualifier {
+                    None => Some(own),
+                    Some(q) => targets
+                        .entry(q)
+                        .or_insert_with(|| go_import_target(&packages, &c.go_imports, q))
+                        .filter(|target| *target != own && go_exported(name)),
+                };
+                let Some(element) = target.and_then(|package| follow.get(&(package, name))) else {
                     continue;
                 };
+                if elided.qualifier.is_some() && !go_may_set(&literal, element, changed) {
+                    continue;
+                }
                 if *skip.get_or_insert_with(|| go_constrained(f)) {
                     continue;
                 }
                 c.literals.push(Literal {
                     name: element,
                     module: Some(String::new()),
-                    container: Some(name),
+                    container: Some(elided.written),
                     ..literal
                 });
             }
         }
+    }
+}
+
+/// The package of the merge that `qualifier` stands for in a file with these
+/// `imports`: the import path is a module's path and then the package's
+/// directory, and could lead to no other package of `packages`.
+fn go_import_target<'a>(
+    packages: &BTreeSet<GoPackage<'a>>,
+    imports: &[GoImport<'a>],
+    qualifier: &str,
+) -> Option<GoPackage<'a>> {
+    // What is left of `path` before its last whole elements `end`.
+    fn before<'p>(path: &'p str, end: &str) -> Option<&'p str> {
+        let rest = path.strip_suffix(end)?;
+        (rest.is_empty() || rest.ends_with('/')).then_some(rest)
+    }
+    imports.iter().find_map(|(alias, path)| {
+        // `vendor/t/a` may be what `t/a` means.
+        let mut found = packages.iter().filter(|(dir, _)| {
+            !dir.is_empty() && (before(path, dir).is_some() || before(dir, path).is_some())
+        });
+        let target = *found.next()?;
+        // A path that is only the directory may be one of Go's own packages.
+        let in_module = before(path, target.0).is_some_and(|module| !module.is_empty());
+        (found.next().is_none() && in_module && alias.unwrap_or(target.1) == qualifier)
+            .then_some(target)
+    })
+}
+
+/// Whether another package can use the Go name.
+fn go_exported(name: &str) -> bool {
+    name.starts_with(char::is_uppercase)
+}
+
+/// Whether another package than that of the struct `name` could write
+/// `literal` for its old fields: it can't set an unexported field.
+fn go_may_set(
+    literal: &Literal,
+    name: &str,
+    changed: &BTreeMap<Key, (MergeSide, Shape, Shape)>,
+) -> bool {
+    let key = (Family::Go, String::new(), name);
+    let Some((_, Shape::Known { fields, .. }, _)) = changed.get(&key) else {
+        return false;
+    };
+    match literal.positional {
+        Some(_) => fields.iter().all(|f| go_exported(f)),
+        None => literal.keys.iter().all(|k| go_exported(k)),
     }
 }
 
