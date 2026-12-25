@@ -390,3 +390,228 @@ fn odd_input_never_panics() {
         merge(path, &all[0], &all[1], "");
     }
 }
+
+const GO_CLOSURE: &str = "package check
+
+import \"app/core\"
+
+type Checker struct{}
+
+func (c *Checker) options(options *Options) {
+	removed := func(name, value string) {
+		BODY
+	}
+	if options.Strict.IsFalse() {
+		removed(\"strict\", \"false\")
+	}
+
+ADDED	c.finish(options)
+}
+";
+
+/// `level` is a variable of the package that one condition reads.
+const GO_PACKAGE: &str = "package check
+
+import \"app/core\"
+
+var level int
+
+func removed(name, value string) {
+	BODY
+}
+
+func check(options *Options) {
+	if options.Strict.IsFalse() {
+		removed(\"strict\", \"false\")
+	}
+
+ADDED	finish(options)
+}
+";
+
+const PY_DEF: &str = "from app.options import FLAG_LIVE
+
+REGISTRY = {}
+LEVEL = 1
+
+
+def register(key, **options):
+    BODY
+
+
+register(\"mail.host\", default=\"localhost\")
+ADDED
+load()
+";
+
+const GO_LEVEL: &str = "	if level != 0 {
+		removed(\"depth\", \"some\")
+	}
+
+";
+const PY_A: &str = "\nregister(\"alerts.sources\", default=5)\n";
+const PY_LEVEL: &str = "\nregister(\"alerts.limit\", default=LEVEL)\n";
+
+/// `file` with its parts filled in, each of which it must have.
+fn fill(file: &str, parts: &[(&str, &str)]) -> String {
+    parts.iter().fold(file.to_owned(), |s, (from, to)| {
+        assert!(s.contains(from), "no {from:?} in {s}");
+        s.replace(from, to)
+    })
+}
+
+/// A file with this body of the called function and `more` at its end.
+fn defined(file: &str, body: &str, more: &str) -> String {
+    fill(file, &[("BODY", body)]) + more
+}
+
+fn both_defined(file: &str, x: &str, y: &str) -> [String; 3] {
+    ["", x, y].map(|added| fill(file, &[("ADDED", added)]))
+}
+
+fn keeps_defined(why: &str, path: &str, file: &str, x: &str, y: &str) {
+    let [base, ours, theirs] = both_defined(file, x, y);
+    line_conflicts(why, &base, &ours, &theirs);
+    for (o, t, a, b) in [(&ours, &theirs, x, y), (&theirs, &ours, y, x)] {
+        let want = fill(file, &[("ADDED", &[a, b].concat())]);
+        assert_eq!(merge(path, &base, o, t), MergeOutcome::Clean(want), "{why}");
+    }
+}
+
+fn stays_defined(why: &str, path: &str, file: &str, x: &str, y: &str) {
+    let all = both_defined(file, x, y);
+    stays_files(why, path, all.each_ref().map(String::as_str));
+}
+
+#[test]
+fn a_harmless_function_of_the_file_is_clean() {
+    let report = "report(name, value)";
+    let helper = "\nfunc note(name string) {\n\tseen[name] = true\n}\n";
+    // `core` is the package, which the condition reads a constant of too.
+    let max = "\nfunc note(name string) {\n\twidth = core.Max(width, len(name))\n}\n";
+    let around = "\nfunc note(name string) {\n\tagain(name)\n}\n\nfunc again(name string) {\n\tnote(name)\n}\n";
+    for (why, body, more) in [
+        ("plain", report, ""),
+        ("helper", "note(name)", helper),
+        ("helper that uses the package", "note(name)", max),
+        ("helper that mentions a name in a comment", "note(name)", "\nfunc note(name string) {\n\t// Not options.\n}\n"),
+        ("helpers that call each other", "note(name)", around),
+    ] {
+        keeps_defined(why, "a.go", &defined(GO_CLOSURE, body, more), GO_X, GO_Y);
+        keeps_defined(why, "a.go", &defined(GO_PACKAGE, body, more), GO_X, GO_LEVEL);
+    }
+    let var = fill(GO_CLOSURE, &[("removed := func", "var removed = func")]);
+    keeps_defined("var", "a.go", &defined(&var, report, ""), GO_X, GO_Y);
+    let python = defined(PY_DEF, "REGISTRY[key] = options", "");
+    keeps_defined("def", "a.py", &python, PY_A, PY_LEVEL);
+}
+
+#[test]
+fn a_go_closure_that_writes_what_the_other_reads_stays_a_conflict() {
+    for body in [
+        "options.Legacy = nil",
+        "options.Legacy.Reset()",
+        "fill(&options.Legacy)",
+        "fill(options)",
+        "c.options.Legacy = nil",
+        "func() { options.Legacy = nil }()",
+    ] {
+        stays_defined(body, "a.go", &defined(GO_CLOSURE, body, ""), GO_X, GO_Y);
+    }
+}
+
+#[test]
+fn a_go_function_that_writes_what_the_other_reads_stays_a_conflict() {
+    for body in ["level++", "level = 2", "level += 1", "fill(&level)"] {
+        stays_defined(body, "a.go", &defined(GO_PACKAGE, body, ""), GO_X, GO_LEVEL);
+    }
+    for (why, body, more) in [
+        ("helper", "note()", "\nfunc note() {\n\tlevel++\n}\n"),
+        ("method", "c.note()", "\nfunc (c *Checker) note() {\n\tlevel++\n}\n"),
+        ("deferred", "defer note()", "\nfunc note() {\n\tlevel++\n}\n"),
+        ("passed on", "each(note)", "\nfunc note() {\n\tlevel++\n}\n"),
+        ("closure", "note()", "\nvar note = func() {\n\tlevel++\n}\n"),
+        ("two away", "a()", "\nfunc a() {\n\tb()\n}\n\nfunc b() {\n\tlevel++\n}\n"),
+    ] {
+        stays_defined(why, "a.go", &defined(GO_PACKAGE, body, more), GO_X, GO_LEVEL);
+    }
+}
+
+#[test]
+fn a_go_function_whose_body_may_leave_stays_a_conflict() {
+    for (body, more) in [
+        ("panic(name)", ""),
+        ("os.Exit(1)", ""),
+        ("if name == value {\n\t\tpanic(name)\n\t}", ""),
+        ("handlers[name](value)", ""),
+        ("handlers[name](name, value)", ""),
+        ("(panic)(name)", ""),
+        ("note(name)", "\nfunc note(name string) {\n\tpanic(name)\n}\n"),
+        ("c.note(name)", "\nfunc (c *Checker) note(name string) {\n\tpanic(name)\n}\n"),
+    ] {
+        for file in [GO_CLOSURE, GO_PACKAGE] {
+            stays_defined(body, "a.go", &defined(file, body, more), GO_X, GO_Y);
+        }
+    }
+}
+
+#[test]
+fn a_go_function_that_is_not_found_once_stays_a_conflict() {
+    let report = "report(name, value)";
+    let package = defined(GO_PACKAGE, report, "");
+    let closure = defined(GO_CLOSURE, report, "");
+    let head = "func check(options *Options) {\n";
+    let definition = "func removed(name, value string) {\n\treport(name, value)\n}\n\n";
+    let shadow = [head, "\tremoved := func(name, value string) {}\n"].concat();
+    let elsewhere = "func other() {\n\tremoved := func(name, value string) {}\n\tremoved(\"\", \"\")\n}\n\n";
+    for (why, file, from, to) in [
+        ("another file", &package, definition, ""),
+        ("shadowed", &package, head, shadow.as_str()),
+        ("closure of another function", &package, definition, elsewhere),
+        ("package variable", &package, "func removed(", "var removed = func("),
+        ("parameter", &package, "check(options *Options)", "check(options *Options, removed func(a, b string))"),
+        ("wrapped", &closure, "removed := func(name, value string) {\n\t\treport(name, value)\n\t}", "removed := wrap(func(name, value string) {})"),
+        ("written again", &closure, "\tif options.Strict", "\tremoved = other\n\tif options.Strict"),
+    ] {
+        stays_defined(why, "a.go", &fill(file, &[(from, to)]), GO_X, GO_Y);
+    }
+}
+
+#[test]
+fn a_python_function_that_may_leave_or_write_stays_a_conflict() {
+    for (body, more) in [
+        ("global LEVEL\n    LEVEL += 1", ""),
+        ("globals()[\"LEVEL\"] = 2", ""),
+        ("raise ValueError(key)", ""),
+        ("if key in REGISTRY:\n        raise ValueError(key)", ""),
+        ("assert key", ""),
+        ("sys.exit(1)", ""),
+        ("note(key)", "\n\ndef note(key):\n    raise ValueError(key)\n"),
+        ("note(key)", "\n\ndef note(key):\n    global LEVEL\n    LEVEL += 1\n"),
+        ("Note(key)", "\n\nclass Note:\n    def __init__(self, key):\n        raise ValueError(key)\n"),
+    ] {
+        stays_defined(body, "a.py", &defined(PY_DEF, body, more), PY_A, PY_LEVEL);
+    }
+}
+
+#[test]
+fn a_python_function_that_is_not_found_once_stays_a_conflict() {
+    let file = defined(PY_DEF, "REGISTRY[key] = options", "");
+    let definition = "def register(key, **options):\n    REGISTRY[key] = options\n";
+    let twice = [definition, "\n\n", definition].concat();
+    for (why, to) in [
+        ("nowhere", ""),
+        ("decorated", "@wrap\ndef register(key, **options):\n    pass\n"),
+        ("two defs", &twice),
+        ("two imports", "try:\n    from a import register\nexcept ImportError:\n    from b import register\n"),
+        ("import in try", "try:\n    from a import register\nfinally:\n    pass\n"),
+        ("import of everything", "from a import *\nfrom b import register\n"),
+        ("variable", "register = wrap(load)\n"),
+        ("module", "import register\n"),
+        ("import under another name", "from a import register as other\n"),
+    ] {
+        stays_defined(why, "a.py", &fill(&file, &[(definition, to)]), PY_A, PY_LEVEL);
+    }
+    let alias = fill(&file, &[(definition, "from a import add as register\n")]);
+    keeps_defined("alias", "a.py", &alias, PY_A, PY_LEVEL);
+}

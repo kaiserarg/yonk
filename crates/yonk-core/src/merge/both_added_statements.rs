@@ -18,10 +18,15 @@
 //!   a plain function with literal arguments, whose condition only reads. In
 //!   Python a module-level `name("key", option=value)`. The statement itself
 //!   binds no name and has no `return` or the like. This is an allowlist.
-//! - **The function called.** What it does is not looked up. One whose name
-//!   has a part in [`LEAVES`] (`must`, `throw`) is refused, as it may not
-//!   return. That is a list of what is forbidden: a function that leaves
-//!   under another name is not noticed.
+//! - **The function called.** It is defined exactly once, in this file: a Go
+//!   function or local closure, or a Python module-level `def`. Its body, and
+//!   every function of this file that the body names, must not raise, call
+//!   anything with a part in [`LEAVES`] (`must`, `throw`) or so much as
+//!   mention a name that one of the statements uses, as it may write to it.
+//!   A Python function may also come from one module-level `from … import`,
+//!   whose body is out of sight. Not noticed: what such an import does, what
+//!   a helper defined in another file does, and a write through an alias
+//!   that has another name.
 //! - **A run.** The statement just before the place, unchanged on both sides,
 //!   has the same shape and calls the same function: the code itself shows
 //!   that such statements stand side by side.
@@ -38,7 +43,7 @@
 //!
 //! Comments directly above a statement move with it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use tree_sitter::{Node, Tree};
@@ -231,6 +236,8 @@ impl Block {
         if a.names_part_of(b) || b.names_part_of(a) {
             return None;
         }
+        let used = a.words.union(&b.words).copied().collect();
+        result.callee_is_harmless(a.callee, self.at, &used)?;
         // Neither reads what the other does, or a part of it.
         let shared = |p: &Vec<&str>, q: &Vec<&str>| p.iter().zip(q).all(|(p, q)| p == q);
         if a.reads.iter().any(|p| b.reads.iter().any(|q| shared(p, q))) {
@@ -415,6 +422,278 @@ impl<'a> Version<'a> {
         }
         Some(false)
     }
+}
+
+impl<'a> Version<'a> {
+    /// `Some` when the function that a statement at `at` calls as `name` comes
+    /// back and changes nothing in `used`, as far as this file shows.
+    fn callee_is_harmless(&self, name: &str, at: usize, used: &HashSet<&str>) -> Option<()> {
+        if self.tree.root_node().has_error() {
+            return None;
+        }
+        // An imported function has no body here.
+        let Some(body) = self.definition(name, at)? else {
+            return Some(());
+        };
+        let functions = Functions::of(self)?;
+        let mut seen = HashSet::new();
+        let mut work = Vec::new();
+        self.scan(body, true, used, &functions, &mut work)?;
+        while let Some(called) = work.pop() {
+            if seen.insert(called) {
+                for code in functions.code.get(called).into_iter().flatten() {
+                    self.scan(*code, false, used, &functions, &mut work)?;
+                }
+            }
+        }
+        Some(())
+    }
+
+    /// The body of the one function `name` can be at `at`; `Some(None)` when
+    /// it is imported (Python). Every mention of the name besides a call of it
+    /// counts as a definition, so a name bound or written twice has none.
+    fn definition(&self, name: &str, at: usize) -> Option<Option<Node<'a>>> {
+        let mut found = None;
+        let mut work = vec![self.tree.root_node()];
+        while let Some(node) = work.pop() {
+            match node.kind() {
+                "wildcard_import" => return None,
+                "identifier" if self.src(node)? == name => {
+                    let parent = node.parent()?;
+                    let is = |field| parent.child_by_field_name(field) == Some(node);
+                    let other = match parent.kind() {
+                        "call_expression" | "call" => is("function"),
+                        "attribute" => is("attribute"),
+                        _ => false,
+                    };
+                    if !other && found.replace(node).is_some() {
+                        return None;
+                    }
+                }
+                _ => work.extend(named_children(node)),
+            }
+        }
+        let found = found?;
+        match self.lang {
+            Language::Go => go_body(found, at).map(Some),
+            _ => python_body(found),
+        }
+    }
+
+    /// `None` when `code` may leave or mentions a name in `used`. Adds the
+    /// functions of this file that it names to `work`. `direct`: it is the
+    /// function the statements call, not a helper of it.
+    fn scan(
+        &self,
+        code: Node<'a>,
+        direct: bool,
+        used: &HashSet<&str>,
+        functions: &Functions<'a>,
+        work: &mut Vec<&'a str>,
+    ) -> Option<()> {
+        let mentions = |n| Some(words(self.src(n)?).any(|w| used.contains(w)));
+        // `core` in `core.Max(a, b)` is no variable that a helper can change.
+        let package = |n: Node| {
+            !direct
+                && matches!(n.kind(), "identifier" | "package_identifier")
+                && self.src(n).is_some_and(|s| functions.packages.contains(s))
+        };
+        let mut nodes = vec![code];
+        while let Some(node) = nodes.pop() {
+            match node.kind() {
+                "raise_statement" | "assert_statement" => return None,
+                "comment" | "nil" | "none" | "true" | "false" | "int_literal" | "float_literal"
+                | "integer" | "float" => continue,
+                "call_expression" | "call" => {
+                    let called = node.child_by_field_name("function")?;
+                    let text = self.src(called)?.to_lowercase();
+                    // `handlers[name](value)` can be any function.
+                    let known = matches!(
+                        called.kind(),
+                        "identifier"
+                            | "selector_expression"
+                            | "attribute"
+                            | "func_literal"
+                            | "parenthesized_expression"
+                    );
+                    if !known || LEAVES.iter().any(|l| text.contains(l)) {
+                        return None;
+                    }
+                }
+                // `handlers[name](value)` with one argument is read as a
+                // conversion to the generic type `handlers[name]`.
+                "type_conversion_expression"
+                    if node.child_by_field_name("type").is_some_and(|t| {
+                        matches!(t.kind(), "generic_type" | "parenthesized_type")
+                    }) =>
+                {
+                    return None;
+                }
+                "selector_expression" if package(node.child_by_field_name("operand")?) => {
+                    if mentions(node.child_by_field_name("field")?)? {
+                        return None;
+                    }
+                    continue;
+                }
+                "package_identifier" if package(node) => continue,
+                _ => {}
+            }
+            let children = named_children(node);
+            if (children.is_empty() || node.kind() == "string_content") && mentions(node)? {
+                return None;
+            }
+            if children.is_empty() {
+                if let Some((name, _)) = functions.code.get_key_value(self.src(node)?) {
+                    work.push(name);
+                }
+            }
+            nodes.extend(children);
+        }
+        Some(())
+    }
+}
+
+/// The body of the Go function or local closure whose name is `name`, when a
+/// statement at `at` can call it.
+fn go_body(name: Node, at: usize) -> Option<Node> {
+    let parent = name.parent()?;
+    if parent.kind() == "function_declaration" {
+        return parent.child_by_field_name("body");
+    }
+    // `name := func() {…}` or `var name = func() {…}`
+    let (declaration, value, block) = match parent.kind() {
+        "expression_list" => {
+            let whole = parent.parent()?;
+            let left = whole.child_by_field_name("left") == Some(parent);
+            if whole.kind() != "short_var_declaration" || !left || named_children(parent).len() != 1
+            {
+                return None;
+            }
+            (whole, whole.child_by_field_name("right")?, whole.parent()?)
+        }
+        "var_spec" => {
+            let mut cursor = parent.walk();
+            if parent.children_by_field_name("name", &mut cursor).count() != 1 {
+                return None;
+            }
+            let mut whole = parent.parent()?;
+            if whole.kind() == "var_spec_list" {
+                whole = whole.parent()?;
+            }
+            (whole, parent.child_by_field_name("value")?, whole.parent()?)
+        }
+        _ => return None,
+    };
+    // Another file can assign to a variable of the package.
+    let local = matches!(block.kind(), "block" | "statement_list");
+    if !local || at < declaration.end_byte() || block.end_byte() < at {
+        return None;
+    }
+    let [function] = named_children(value)[..] else {
+        return None;
+    };
+    (function.kind() == "func_literal")
+        .then(|| function.child_by_field_name("body"))
+        .flatten()
+}
+
+/// The body of the module-level Python function whose name is `name`;
+/// `Some(None)` when a module-level `from … import` binds it.
+fn python_body(name: Node) -> Option<Option<Node>> {
+    let parent = name.parent()?;
+    let top = |n: Node| n.parent().is_some_and(|p| p.kind() == "module");
+    if parent.kind() == "function_definition" {
+        // A decorated one is not directly in the module.
+        return top(parent).then(|| parent.child_by_field_name("body").map(Some))?;
+    }
+    let import = match parent.kind() {
+        "aliased_import" if parent.child_by_field_name("alias") == Some(name) => parent,
+        "dotted_name" if parent.named_child_count() == 1 => parent,
+        _ => return None,
+    };
+    let statement = import.parent()?;
+    let mut cursor = statement.walk();
+    let bound = statement
+        .children_by_field_name("name", &mut cursor)
+        .any(|n| n == import);
+    (statement.kind() == "import_from_statement" && bound && top(statement)).then_some(None)
+}
+
+/// What a file defines that its functions may call.
+struct Functions<'a> {
+    /// The code of every function, method, class and closure, by name.
+    code: HashMap<&'a str, Vec<Node<'a>>>,
+    /// The imported Go packages whose name stands for nothing else here.
+    packages: HashSet<&'a str>,
+}
+
+impl<'a> Functions<'a> {
+    fn of(version: &Version<'a>) -> Option<Self> {
+        let mut code: HashMap<&str, Vec<Node>> = HashMap::new();
+        let mut packages = HashSet::new();
+        let mut variables = HashSet::new();
+        let mut work = vec![version.tree.root_node()];
+        while let Some(node) = work.pop() {
+            let field = |name| node.child_by_field_name(name);
+            let (names, value) = match node.kind() {
+                "function_declaration" | "method_declaration" | "function_definition" => {
+                    (field("name"), field("body"))
+                }
+                "class_definition" => (field("name"), Some(node)),
+                "short_var_declaration" | "assignment_statement" | "assignment" => {
+                    (field("left"), field("right"))
+                }
+                "var_spec" => (field("name"), field("value")),
+                "keyed_element" => (node.named_child(0), node.named_child(1)),
+                "import_spec" => {
+                    let path = version.src(field("path")?)?;
+                    let last = path.trim_matches(['"', '`']).rsplit('/').next()?;
+                    packages.insert(match field("name") {
+                        Some(alias) => version.src(alias)?,
+                        None => last,
+                    });
+                    continue;
+                }
+                // The operand of `core.Max` is the package, unless `core` is
+                // bound somewhere, which is an identifier outside of one.
+                "selector_expression" => {
+                    let operand = field("operand")?;
+                    if operand.kind() != "identifier" {
+                        work.push(operand);
+                    }
+                    continue;
+                }
+                "identifier" => {
+                    variables.insert(version.src(node)?);
+                    continue;
+                }
+                _ => (None, None),
+            };
+            if let (Some(names), Some(value)) = (names, value) {
+                let function = matches!(value.kind(), "block" | "class_definition");
+                if function || has_closure(value) {
+                    for name in words(version.src(names)?) {
+                        code.entry(name).or_default().push(value);
+                    }
+                }
+            }
+            work.extend(named_children(node));
+        }
+        packages.retain(|p| !variables.contains(p));
+        Some(Self { code, packages })
+    }
+}
+
+/// Whether there is a closure in `code`.
+fn has_closure(code: Node) -> bool {
+    let mut work = vec![code];
+    while let Some(node) = work.pop() {
+        if matches!(node.kind(), "func_literal" | "lambda") {
+            return true;
+        }
+        work.extend(named_children(node));
+    }
+    false
 }
 
 /// The parts of `node` with the names it binds, writes or may change.
