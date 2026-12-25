@@ -6,7 +6,7 @@
 //! judgement to [`yonk_core::ci::savings`]. It changes nothing: it prints what
 //! to run less often, what that saves, and what it would have found later.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -18,7 +18,7 @@ use anyhow::{bail, Context, Result};
 use clap::Args;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use yonk_core::ci::savings::{self, Advice, End, JobRow, Report, Row, RunRow};
+use yonk_core::ci::savings::{self, Advice, End, Files, JobRow, Report, Row, RunRow};
 
 use crate::gitread::git;
 use crate::json_out;
@@ -26,6 +26,8 @@ use crate::json_out;
 /// GitHub lists at most this many runs for one search.
 const LISTED: u64 = 1000;
 const PAGE: u64 = 100;
+/// The days of history it can read: GitHub keeps no more by default.
+const DAYS: std::ops::RangeInclusive<u64> = 1..=90;
 /// Requests at a time.
 const PARALLEL: usize = 8;
 
@@ -35,7 +37,7 @@ pub struct SavingsArgs {
     #[arg(long, value_name = "OWNER/NAME")]
     pub github: Option<String>,
     /// How many days of runs to read.
-    #[arg(long, value_name = "N", default_value_t = 14, value_parser = clap::value_parser!(u64).range(1..=90))]
+    #[arg(long, value_name = "N", default_value_t = 14, value_parser = clap::value_parser!(u64).range(DAYS))]
     pub days: u64,
     /// Hours between runs of the workflows that catch almost nothing: 1, 2, 3, 4, 6, 8, 12 or 24.
     #[arg(long, value_name = "HOURS", default_value = "6", value_parser = every)]
@@ -68,7 +70,7 @@ struct History {
     /// The days asked for.
     days: u64,
     /// Each workflow file's text on the default branch; none for one that is
-    /// gone or can't be read.
+    /// gone, disabled or can't be read.
     files: BTreeMap<String, Option<String>>,
     runs: Vec<RunRow>,
     jobs: Vec<JobRow>,
@@ -76,63 +78,47 @@ struct History {
     sampled: Vec<(u64, String)>,
 }
 
-pub fn run(root: &Path, args: &SavingsArgs) -> Result<ExitCode> {
-    let history = match &args.from {
+pub fn run(dir: &Path, args: &SavingsArgs) -> Result<ExitCode> {
+    let mut history: History = match &args.from {
         Some(file) => {
             let text = fs::read(file).with_context(|| format!("reading {}", file.display()))?;
             serde_json::from_slice(&text)
                 .with_context(|| format!("{} is not a history from --save", file.display()))?
         }
-        None => fetch(root, args)?,
+        None => fetch(dir, args)?,
     };
     if let Some(file) = &args.save {
         fs::write(file, serde_json::to_vec(&history)?)
             .with_context(|| format!("writing {}", file.display()))?;
     }
+    if !DAYS.contains(&history.days) {
+        bail!("{} days of history: expected 1 to 90", history.days);
+    }
     if history.runs.is_empty() {
         bail!("no workflow runs in the last {} days", history.days);
     }
-    let costs = savings::costs(&history.jobs, &history.sampled);
-    let (acts, unread) = acting(&history.files, &history.runs);
-    let report = savings::analyze(&history.runs, &costs, &acts, history.days, args.every);
+    for r in &history.runs {
+        history.files.entry(r.workflow.clone()).or_default();
+    }
+    let costs = savings::costs(&history.jobs, &history.sampled, &history.runs);
+    let files = Files::read(&history.files);
+    let report = savings::analyze(&history.runs, &costs, &files, history.days, args.every);
     if args.json {
         json_out::print(&json_out::stamp(
             "ci-savings",
             serde_json::to_value(&report)?,
         ));
     } else {
-        print!("{}", text(&report, &unread));
+        print!("{}", text(&report));
     }
     Ok(ExitCode::SUCCESS)
 }
 
-/// Workflows that do more than check, going by their files; one whose file is
-/// unknown counts too, because nobody can tell. Also returns those.
-fn acting(
-    files: &BTreeMap<String, Option<String>>,
-    runs: &[RunRow],
-) -> (BTreeSet<String>, BTreeSet<String>) {
-    let (mut acts, mut unread) = (BTreeSet::new(), BTreeSet::new());
-    for w in runs.iter().map(|r| &r.workflow).collect::<BTreeSet<_>>() {
-        match files.get(w) {
-            Some(Some(yaml)) if savings::does_more_than_check(yaml) => {
-                acts.insert(w.clone());
-            }
-            Some(Some(_)) => {}
-            _ => {
-                acts.insert(w.clone());
-                unread.insert(w.clone());
-            }
-        }
-    }
-    (acts, unread)
-}
-
-fn fetch(root: &Path, args: &SavingsArgs) -> Result<History> {
+fn fetch(dir: &Path, args: &SavingsArgs) -> Result<History> {
     let repo = match &args.github {
         Some(r) => r.clone(),
         None => {
-            let url = git(root, &["remote", "get-url", "origin"])
+            let url = git(dir, &["remote", "get-url", "origin"])
                 .context("no `origin` remote: name the repository with --github owner/name")?;
             slug(url.trim()).context(
                 "`origin` is not on GitHub: name the repository with --github owner/name",
@@ -177,7 +163,10 @@ fn fetch(root: &Path, args: &SavingsArgs) -> Result<History> {
     let jobs = parallel(&sampled, |(id, w)| jobs(&repo, *id, w))?.concat();
     let names: BTreeSet<String> = runs.iter().map(|r| r.workflow.clone()).collect();
     let names: Vec<String> = names.into_iter().collect();
-    let texts = parallel(&names, |w| Ok(file(&repo, w)))?;
+    let off = disabled(&repo)?;
+    let texts = parallel(&names, |w| {
+        Ok((!off.contains(w)).then(|| file(&repo, w)).flatten())
+    })?;
     Ok(History {
         days: args.days,
         files: names.into_iter().zip(texts).collect(),
@@ -229,6 +218,25 @@ fn parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> Result<R> + Sync) -
 
 fn api(path: &str) -> Result<Value> {
     serde_json::from_slice(&gh(&[path])?).with_context(|| format!("gh api {path}: not JSON"))
+}
+
+/// The workflows that are turned off on GitHub.
+fn disabled(repo: &str) -> Result<HashSet<String>> {
+    let mut out = HashSet::new();
+    for page in 1.. {
+        let doc = api(&format!(
+            "repos/{repo}/actions/workflows?per_page={PAGE}&page={page}"
+        ))?;
+        let rows = doc["workflows"].as_array().into_iter().flatten();
+        out.extend(
+            rows.filter(|w| w["state"] != "active")
+                .filter_map(|w| w["path"].as_str().map(str::to_string)),
+        );
+        if doc["total_count"].as_u64().unwrap_or(0) <= page * PAGE {
+            break;
+        }
+    }
+    Ok(out)
 }
 
 /// A file on the repository's default branch.
@@ -389,7 +397,13 @@ fn from_rfc3339(text: &str) -> Option<u64> {
     let (&[y, m, d], &[h, min, s]) = (date.as_slice(), time.as_slice()) else {
         return None;
     };
-    if y < 1970 || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+    if !(1970..=9999).contains(&y)
+        || !(1..=12).contains(&m)
+        || !(1..=31).contains(&d)
+        || h > 24
+        || min > 59
+        || s > 60
+    {
         return None;
     }
     let y = if m <= 2 { y - 1 } else { y };
@@ -400,7 +414,7 @@ fn from_rfc3339(text: &str) -> Option<u64> {
     Some(days * 86_400 + h * 3600 + min * 60 + s)
 }
 
-fn text(r: &Report, unread: &BTreeSet<String>) -> String {
+fn text(r: &Report) -> String {
     let short = |w: &str| w.rsplit('/').next().unwrap_or(w).to_string();
     let percent = |part: f64| 100.0 * part / r.minutes.max(f64::MIN_POSITIVE);
     let month = |x: f64| x * 30.0 / r.days.max(1) as f64;
@@ -424,7 +438,7 @@ fn text(r: &Report, unread: &BTreeSet<String>) -> String {
             percent(w.minutes),
             w.failures,
             w.alone,
-            advice(w, r.every_hours, unread)
+            advice(w, r.every_hours)
         ));
     }
     out.push_str("\nalone: failures on commits where no workflow that runs every time failed\n");
@@ -434,7 +448,7 @@ fn text(r: &Report, unread: &BTreeSet<String>) -> String {
         .filter(|w| w.advice == Advice::Less)
         .collect();
     if less.is_empty() {
-        out.push_str("\nEvery workflow with enough history earns its place.\n");
+        out.push_str("\nNo workflow is worth running less often, going by this history.\n");
     } else {
         let late: usize = less.iter().map(|w| w.alone).sum();
         out.push_str(&format!(
@@ -452,6 +466,8 @@ fn text(r: &Report, unread: &BTreeSet<String>) -> String {
         out.push_str(&format!(
             "In each of those files, replace the `push` and `pull_request` triggers:\n\n\
              on:\n  schedule:\n    - cron: \"{}\"\n  workflow_dispatch:\n\n\
+             First look at what each one checks. One that compares a pull request with its base\n\
+             finds nothing on a schedule: leave it.\n\
              A workflow that is a required check must stop being one first, or pull requests wait\n\
              for it forever. Keep a full run before each release.\n",
             cron(r.every_hours)
@@ -475,14 +491,16 @@ fn text(r: &Report, unread: &BTreeSet<String>) -> String {
     out
 }
 
-fn advice(w: &Row, every: u64, unread: &BTreeSet<String>) -> String {
+fn advice(w: &Row, every: u64) -> String {
     match w.advice {
         Advice::Less => format!("every {every} h: saves {:.0} min", w.minutes_saved),
         Advice::Keep => "keep".into(),
         Advice::TooFew => "keep (few runs)".into(),
-        Advice::Acts if unread.contains(&w.workflow) => "keep (its file can't be read)".into(),
+        Advice::Unread => "keep (gone, off or can't be read)".into(),
+        Advice::Event => "keep (reads its pull request)".into(),
+        Advice::Free => "keep (GitHub bills nothing)".into(),
         Advice::Acts => "keep (may do more than check)".into(),
-        Advice::Rare => "keep (runs rarely)".into(),
+        Advice::Rare => "keep (a schedule saves little)".into(),
         Advice::NotPerPush => "keep (not run by pushes)".into(),
     }
 }
@@ -518,6 +536,8 @@ mod tests {
             "2026-13-01T00:00:00Z",
             "x-y-zT0:0:0Z",
             "0001-01-01T00:00:00Z",
+            "99999999999999999-01-01T00:00:00Z",
+            "2026-01-01T9999999999999999999:00:00Z",
         ] {
             assert_eq!(from_rfc3339(bad), None, "{bad}");
         }

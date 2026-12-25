@@ -168,6 +168,10 @@ pub fn run(args: CiArgs) -> Result<ExitCode> {
         Some(dir) => dir.clone(),
         None => std::env::current_dir().context("reading the current directory")?,
     };
+    if let CiCmd::Savings(a) = &args.cmd {
+        // Its history can come from a file or a named repository, so it needs none here.
+        return crate::ci_savings::run(&start, a);
+    }
     let root = PathBuf::from(
         git(&start, &["rev-parse", "--show-toplevel"])
             .context("not inside a git repository")?

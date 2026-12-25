@@ -8,8 +8,9 @@
 //! finds is found a few hours later.
 //!
 //! The advice is careful in one direction: a workflow stays as it is when the
-//! history is short, when it caught something by itself more than rarely, or
-//! when it does more than check (it deploys, publishes or writes).
+//! history is short, when it caught something by itself more than rarely, when
+//! it does more than check (it deploys, publishes or writes), or when it reads
+//! the pull request it runs for.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -21,6 +22,10 @@ pub const MIN_RUNS: usize = 30;
 /// A workflow is worth running every time if it alone caught a failure in more
 /// than one of this many runs.
 pub const RARELY: usize = 100;
+
+/// How many finished runs before and after a failure tell whether the workflow
+/// worked at the time.
+const NEAR: usize = 5;
 
 /// How a run ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,12 +75,24 @@ pub struct Cost {
     /// Minutes used.
     pub used: f64,
     pub dollars: f64,
+    /// Minutes billed for a run that wasn't cancelled, as scheduled ones are.
+    pub full_billed: f64,
+    pub full_dollars: f64,
 }
 
 /// The average cost per run of each workflow, from a sample of runs with
 /// their jobs. `sampled` holds the runs that were looked at, with or without
-/// jobs.
-pub fn costs(jobs: &[JobRow], sampled: &[(u64, String)]) -> BTreeMap<String, Cost> {
+/// jobs, and `runs` says which of them were cancelled.
+pub fn costs(
+    jobs: &[JobRow],
+    sampled: &[(u64, String)],
+    runs: &[RunRow],
+) -> BTreeMap<String, Cost> {
+    let cancelled: HashSet<u64> = runs
+        .iter()
+        .filter(|r| r.end == End::Cancelled)
+        .map(|r| r.id)
+        .collect();
     let mut runs: BTreeMap<&str, HashSet<u64>> = BTreeMap::new();
     for (id, workflow) in sampled {
         runs.entry(workflow).or_default().insert(*id);
@@ -90,12 +107,25 @@ pub fn costs(jobs: &[JobRow], sampled: &[(u64, String)]) -> BTreeMap<String, Cos
         c.billed += billed;
         c.used += j.seconds as f64 / 60.0;
         c.dollars += billed * j.rate;
+        if !cancelled.contains(&j.run) {
+            c.full_billed += billed;
+            c.full_dollars += billed * j.rate;
+        }
     }
     for (workflow, c) in &mut out {
-        let n = runs.get(workflow.as_str()).map_or(1, HashSet::len).max(1) as f64;
+        let ids = runs.get(workflow.as_str());
+        let n = ids.map_or(1, HashSet::len).max(1) as f64;
         c.billed /= n;
         c.used /= n;
         c.dollars /= n;
+        let full = ids.map_or(0, |ids| ids.difference(&cancelled).count());
+        if full == 0 {
+            // Only cancelled ones were seen: a full run costs no less.
+            (c.full_billed, c.full_dollars) = (c.billed, c.dollars);
+        } else {
+            c.full_billed /= full as f64;
+            c.full_dollars /= full as f64;
+        }
     }
     out
 }
@@ -112,7 +142,14 @@ pub enum Advice {
     TooFew,
     /// It does something besides checking, or might.
     Acts,
-    /// It runs so rarely that a schedule would hardly save, or cost more.
+    /// It reads the push or pull request that started it, which a scheduled run
+    /// doesn't have.
+    Event,
+    /// Its file is gone, disabled or can't be read.
+    Unread,
+    /// GitHub bills nothing for it.
+    Free,
+    /// A schedule would hardly save, or cost more.
     Rare,
     /// It isn't started by pushes or pull requests.
     NotPerPush,
@@ -161,17 +198,69 @@ pub struct Report {
     pub rounding_minutes: f64,
 }
 
-/// Analyze a history of the last `days`. `acts` names workflows that do more
-/// than check, or might.
+/// What the workflow files say. A workflow in none of the sets only checks and
+/// runs on pushes or pull requests.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Files {
+    /// Does more than check, or might.
+    pub acts: BTreeSet<String>,
+    /// Reads the push or pull request that started it.
+    pub event: BTreeSet<String>,
+    /// Its file is gone, disabled or can't be read.
+    pub unread: BTreeSet<String>,
+    /// Its file no longer runs it on pushes or pull requests.
+    pub moved: BTreeSet<String>,
+}
+
+impl Files {
+    /// Read each workflow's file; `None` for one without a readable file.
+    pub fn read(files: &BTreeMap<String, Option<String>>) -> Files {
+        // The triggers of workflows that start when another one finishes.
+        let followers: Vec<String> = files
+            .values()
+            .flatten()
+            .map(|yaml| triggers(yaml))
+            .filter(|on| on.contains("workflow_run"))
+            .collect();
+        let mut out = Files::default();
+        for (path, yaml) in files {
+            let Some(yaml) = yaml else {
+                out.unread.insert(path.clone());
+                continue;
+            };
+            let name = yaml.lines().find_map(|l| l.strip_prefix("name:"));
+            let name = name.map_or("", |n| n.split(" #").next().unwrap_or(n).trim());
+            let name = name.trim_matches(['"', '\'']);
+            let name = if name.is_empty() { path } else { name };
+            let stem = path.rsplit('/').next().unwrap_or(path);
+            let stem = stem.split('.').next().unwrap_or(stem);
+            let followed = followers
+                .iter()
+                .any(|on| on.contains(name) || on.contains(stem));
+            if does_more_than_check(yaml) || followed {
+                out.acts.insert(path.clone());
+            }
+            if reads_event(yaml) {
+                out.event.insert(path.clone());
+            }
+            if !words(&triggers(yaml)).any(on_push) {
+                out.moved.insert(path.clone());
+            }
+        }
+        out
+    }
+}
+
+/// Analyze a history of the last `days`.
 pub fn analyze(
     runs: &[RunRow],
     costs: &BTreeMap<String, Cost>,
-    acts: &BTreeSet<String>,
+    files: &Files,
     days: u64,
     every_hours: u64,
 ) -> Report {
     // A schedule fires whether or not anybody pushed.
-    let scheduled = (days * 24).div_ceil(every_hours.max(1)) as usize;
+    let scheduled = days.saturating_mul(24).div_ceil(every_hours.max(1)) as usize;
     let mut by: BTreeMap<&str, Vec<&RunRow>> = BTreeMap::new();
     for r in runs {
         if !matches!(r.end, End::Skipped | End::Other) {
@@ -201,39 +290,45 @@ pub fn analyze(
         })
         .collect();
 
+    let cost = |w: &str| costs.get(w).copied().unwrap_or_default();
     let mut advice: BTreeMap<&str, Advice> = by
         .iter()
-        .map(|(w, rs)| (*w, first_advice(w, rs, acts, scheduled)))
+        .map(|(w, rs)| (*w, first_advice(w, rs, files, &cost(w), scheduled)))
         .collect();
     // Who catches what depends on which others still run every time, so go
     // on until nobody else has to stay. Each round only adds to `Keep`.
-    // Only one that runs on every push finds a failure as early.
-    let prompt: HashSet<&str> = by
+    // Only one that still runs on every push finds a failure as early, and only
+    // if it worked at the time: one that is red anyway tells nobody anything.
+    let covers: BTreeMap<&str, HashSet<&str>> = by
         .iter()
-        .filter(|(_, rs)| per_push(rs))
-        .map(|(w, _)| *w)
+        .filter(|(w, rs)| per_push(rs) && !files.unread.contains(**w) && !files.moved.contains(**w))
+        .map(|(w, rs)| {
+            let working = failed_while_working(rs);
+            let commits = failed[w].iter().copied().filter(|c| working.contains(c));
+            (*w, commits.collect())
+        })
         .collect();
     let alone = loop {
         let caught: HashSet<&str> = advice
             .iter()
-            .filter(|(w, a)| **a != Advice::Less && prompt.contains(*w))
-            .flat_map(|(w, _)| failed[w].iter().copied())
+            .filter(|(_, a)| **a != Advice::Less)
+            .filter_map(|(w, _)| covers.get(w))
+            .flatten()
+            .copied()
             .collect();
         let alone: BTreeMap<&str, usize> = failed
             .iter()
             .map(|(w, commits)| {
                 let mine = commits.iter().filter(|c| match advice[w] {
                     Advice::Less => !caught.contains(*c),
-                    _ => !failed
-                        .iter()
-                        .any(|(o, cs)| o != w && prompt.contains(o) && cs.contains(c)),
+                    _ => !covers.iter().any(|(o, cs)| o != w && cs.contains(*c)),
                 });
                 (*w, mine.collect::<HashSet<_>>().len())
             })
             .collect();
         // One at a time: of two that catch the same, only one has to stay, the
         // one that catches more or else costs less.
-        let price = |w: &str| costs.get(w).map_or(0.0, |c| c.billed) * by[w].len() as f64;
+        let price = |w: &str| cost(w).billed * by[w].len() as f64;
         let back = advice
             .iter()
             .filter(|(w, a)| **a == Advice::Less && alone[*w] * RARELY > finished(&by[*w]))
@@ -252,7 +347,7 @@ pub fn analyze(
     let mut rows = Vec::new();
     let (mut repeated, mut rounding) = (0.0, 0.0);
     for (w, rs) in &by {
-        let cost = costs.get(*w).copied().unwrap_or_default();
+        let cost = cost(w);
         let n = rs.len();
         let advice = advice[w];
         let runs_after = if advice == Advice::Less {
@@ -262,7 +357,10 @@ pub fn analyze(
             rounding += n as f64 * (cost.billed - cost.used);
             n
         };
-        let fewer = (n - runs_after) as f64;
+        let saved = |all: f64, full: f64| match advice {
+            Advice::Less => n as f64 * all - scheduled as f64 * full,
+            _ => 0.0,
+        };
         rows.push(Row {
             workflow: w.to_string(),
             runs: n,
@@ -274,8 +372,8 @@ pub fn analyze(
             dollars: n as f64 * cost.dollars,
             advice,
             runs_after,
-            minutes_saved: fewer * cost.billed,
-            dollars_saved: fewer * cost.dollars,
+            minutes_saved: saved(cost.billed, cost.full_billed),
+            dollars_saved: saved(cost.dollars, cost.full_dollars),
         });
     }
     rows.sort_by(|a, b| {
@@ -301,16 +399,24 @@ pub fn analyze(
 fn first_advice(
     workflow: &str,
     runs: &[&RunRow],
-    acts: &BTreeSet<String>,
+    files: &Files,
+    cost: &Cost,
     scheduled: usize,
 ) -> Advice {
-    if acts.contains(workflow) {
+    let after = scheduled as f64 * cost.full_billed;
+    if files.unread.contains(workflow) {
+        Advice::Unread
+    } else if files.acts.contains(workflow) {
         Advice::Acts
-    } else if !per_push(runs) {
+    } else if !per_push(runs) || files.moved.contains(workflow) {
         Advice::NotPerPush
+    } else if files.event.contains(workflow) {
+        Advice::Event
+    } else if cost.billed <= 0.0 {
+        Advice::Free
     } else if finished(runs) < MIN_RUNS {
         Advice::TooFew
-    } else if scheduled * 4 > runs.len() * 3 {
+    } else if after > runs.len() as f64 * cost.billed * 0.75 {
         Advice::Rare
     } else {
         Advice::Less
@@ -324,13 +430,34 @@ fn finished(runs: &[&RunRow]) -> usize {
 
 /// Whether pushes and pull requests start most of its runs.
 fn per_push(runs: &[&RunRow]) -> bool {
-    let pushed = runs.iter().filter(|r| {
-        matches!(
-            r.event.as_str(),
-            "push" | "pull_request" | "pull_request_target" | "merge_group"
-        )
-    });
-    pushed.count() * 2 >= runs.len()
+    runs.iter().filter(|r| on_push(&r.event)).count() * 2 >= runs.len()
+}
+
+fn on_push(event: &str) -> bool {
+    matches!(
+        event,
+        "push" | "pull_request" | "pull_request_target" | "merge_group"
+    )
+}
+
+/// Commits a workflow failed on while it worked: at least half of the runs just
+/// before and after that one passed.
+fn failed_while_working<'a>(runs: &[&'a RunRow]) -> HashSet<&'a str> {
+    let mut runs: Vec<&RunRow> = runs
+        .iter()
+        .copied()
+        .filter(|r| r.end != End::Cancelled)
+        .collect();
+    runs.sort_by_key(|r| (r.started, r.id));
+    let mut out = HashSet::new();
+    for (i, r) in runs.iter().enumerate() {
+        let near = &runs[i.saturating_sub(NEAR)..runs.len().min(i + NEAR + 1)];
+        let passed = near.iter().filter(|r| r.end == End::Passed).count();
+        if r.end == End::Failed && passed * 2 >= near.len() - 1 && passed > 0 {
+            out.insert(r.commit.as_str());
+        }
+    }
+    out
 }
 
 /// Runs on files the workflow had already passed on when they started.
@@ -361,40 +488,89 @@ pub fn does_more_than_check(yaml: &str) -> bool {
     for line in yaml.lines() {
         // For the whole file: a block in one job leaves the others open.
         limited |= line.starts_with("permissions:");
-        let line = line.split(" #").next().unwrap_or(line).trim();
-        if line.starts_with('#') {
+        // Not a comment after something else: in a script, `#` may be in quotes.
+        if line.trim_start().starts_with('#') {
             continue;
         }
-        let words = line.replace("secrets.GITHUB_TOKEN", "");
-        let mut words = words.split(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)));
-        if words.any(|w| matches!(w, "write" | "write-all" | "secrets" | "environment")) {
+        let line = line.replace("secrets.GITHUB_TOKEN", "");
+        if words(&line).any(|w| matches!(w, "write" | "write-all" | "secrets" | "environment")) {
             return true;
         }
     }
     !limited
 }
 
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)))
+}
+
+/// The `on:` block of a workflow file, without comments.
+fn triggers(yaml: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for line in yaml.lines() {
+        let line = line.split(" #").next().unwrap_or(line);
+        if line.trim().is_empty() || line.trim_start().starts_with('#') {
+            continue;
+        }
+        // A list may stand as far left as its key.
+        if !line.starts_with([' ', '\t', '-', ']', '}']) {
+            inside = ["on:", "\"on\":", "'on':"]
+                .iter()
+                .any(|k| line.starts_with(k));
+        }
+        if inside {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// Whether a workflow uses the push or pull request that started it, other than
+/// to name its `concurrency` group: a scheduled run has none to compare with.
+fn reads_event(yaml: &str) -> bool {
+    yaml.lines().any(|line| {
+        let line = line.trim_start();
+        let group = ["#", "group:", "cancel-in-progress:", "concurrency:"];
+        !group.iter().any(|k| line.starts_with(k))
+            && [
+                "github.event.",
+                "github.event[",
+                "github.base_ref",
+                "github.head_ref",
+                "GITHUB_BASE_REF",
+                "GITHUB_HEAD_REF",
+                "GITHUB_EVENT_PATH",
+                "dependency-review-action",
+            ]
+            .iter()
+            .any(|k| line.contains(k))
+    })
+}
+
 /// List price of a runner's minute, in dollars, from the job's labels: GitHub's
 /// prices for its hosted runners as of December 2026
 /// (<https://docs.github.com/en/billing/reference/actions-runner-pricing>).
 /// Larger machines count as the standard one. `None` for self-hosted runners and
-/// for labels that name none of GitHub's systems, which are mostly self-hosted
-/// too: a total can be too low but not too high.
+/// for labels that don't begin like GitHub's own, which are another company's or
+/// self-hosted: a total can be too low but not too high.
 pub fn rate(labels: &[&str]) -> Option<f64> {
     let labels: Vec<String> = labels.iter().map(|l| l.to_lowercase()).collect();
     let has = |s: &str| labels.iter().any(|l| l.contains(s));
+    let is = |s: &str| labels.iter().any(|l| l.starts_with(s));
     if has("self-hosted") {
         return None;
     }
-    Some(if has("macos") {
+    Some(if is("macos-") {
         0.062
-    } else if has("windows") {
+    } else if is("windows-") {
         0.010
-    } else if has("ubuntu-slim") {
+    } else if is("ubuntu-slim") {
         0.002
-    } else if has("-arm") {
+    } else if is("ubuntu-") && has("-arm") {
         0.005
-    } else if has("ubuntu") {
+    } else if is("ubuntu-") {
         0.006
     } else {
         return None;
@@ -434,6 +610,8 @@ mod tests {
             billed: 10.0,
             used: 9.0,
             dollars: 0.06,
+            full_billed: 10.0,
+            full_dollars: 0.06,
         };
         names.iter().map(|n| (n.to_string(), c)).collect()
     }
@@ -449,7 +627,7 @@ mod tests {
         let mut slow = hourly("slow", 240);
         fail(&mut slow, &[50, 200]);
         let runs = [ci, slow].concat();
-        let r = analyze(&runs, &cost(&["ci", "slow"]), &BTreeSet::new(), 10, 6);
+        let r = analyze(&runs, &cost(&["ci", "slow"]), &Files::default(), 10, 6);
         let ci = row(&r, "ci");
         assert_eq!((ci.advice, ci.failures, ci.alone), (Advice::Keep, 4, 3));
         assert_eq!(ci.minutes_saved, 0.0);
@@ -469,11 +647,12 @@ mod tests {
         // Each fails only where the other does, so each alone looks useless.
         let mut a = hourly("a", 200);
         let mut b = hourly("b", 200);
-        fail(&mut a, &[1, 2, 3, 4, 5]);
-        fail(&mut b, &[1, 2, 3, 4, 5]);
+        fail(&mut a, &[1, 20, 40, 60, 80]);
+        fail(&mut b, &[1, 20, 40, 60, 80]);
         let mut costs = cost(&["a", "b"]);
-        costs.get_mut("b").unwrap().billed = 2.0;
-        let r = analyze(&[a, b].concat(), &costs, &BTreeSet::new(), 10, 6);
+        let c = costs.get_mut("b").unwrap();
+        (c.billed, c.full_billed) = (2.0, 2.0);
+        let r = analyze(&[a, b].concat(), &costs, &Files::default(), 10, 6);
         assert_eq!(row(&r, "a").advice, Advice::Less);
         assert_eq!(row(&r, "a").alone, 0, "b stays and catches them all");
         assert_eq!(row(&r, "b").advice, Advice::Keep, "the cheaper one");
@@ -484,8 +663,11 @@ mod tests {
         let mut nightly = hourly("nightly", 100);
         nightly.iter_mut().for_each(|r| r.event = "schedule".into());
         let runs = [hourly("new", 10), hourly("deploy", 100), nightly].concat();
-        let acts = BTreeSet::from(["deploy".to_string()]);
-        let r = analyze(&runs, &cost(&["new", "deploy", "nightly"]), &acts, 10, 6);
+        let files = Files {
+            acts: BTreeSet::from(["deploy".to_string()]),
+            ..Files::default()
+        };
+        let r = analyze(&runs, &cost(&["new", "deploy", "nightly"]), &files, 10, 6);
         assert_eq!(row(&r, "new").advice, Advice::TooFew);
         assert_eq!(row(&r, "deploy").advice, Advice::Acts);
         assert_eq!(row(&r, "nightly").advice, Advice::NotPerPush);
@@ -496,7 +678,7 @@ mod tests {
     fn a_schedule_has_a_price_too() {
         // 40 runs in 10 days are as many as a run every 6 hours.
         let runs = hourly("ci", 40);
-        let at = |every| analyze(&runs, &cost(&["ci"]), &BTreeSet::new(), 10, every);
+        let at = |every| analyze(&runs, &cost(&["ci"]), &Files::default(), 10, every);
         assert_eq!(row(&at(6), "ci").advice, Advice::Rare);
         assert_eq!(at(6).minutes_saved, 0.0);
         let daily = at(24);
@@ -512,7 +694,7 @@ mod tests {
         fail(&mut nightly, &[1, 2, 3, 4, 5]);
         nightly.iter_mut().for_each(|r| r.event = "schedule".into());
         let runs = [ci, nightly].concat();
-        let r = analyze(&runs, &cost(&["ci", "nightly"]), &BTreeSet::new(), 10, 6);
+        let r = analyze(&runs, &cost(&["ci", "nightly"]), &Files::default(), 10, 6);
         assert_eq!(row(&r, "ci").advice, Advice::Keep);
         assert_eq!(row(&r, "ci").alone, 5);
     }
@@ -522,7 +704,7 @@ mod tests {
         let mut runs = hourly("ci", 500);
         fail(&mut runs, &[1, 2, 3, 4, 5]);
         runs[100..].iter_mut().for_each(|r| r.end = End::Cancelled);
-        let r = analyze(&runs, &cost(&["ci"]), &BTreeSet::new(), 10, 6);
+        let r = analyze(&runs, &cost(&["ci"]), &Files::default(), 10, 6);
         assert_eq!(row(&r, "ci").advice, Advice::Keep, "5 of 100 finished runs");
     }
 
@@ -535,7 +717,7 @@ mod tests {
         let r = analyze(
             &[push, pr].concat(),
             &cost(&["ci"]),
-            &BTreeSet::new(),
+            &Files::default(),
             10,
             6,
         );
@@ -555,7 +737,7 @@ mod tests {
         runs[13].tree = Some("t12".into());
         runs[30].end = End::Cancelled;
         runs[31].end = End::Skipped;
-        let r = analyze(&runs, &cost(&["ci"]), &BTreeSet::new(), 10, 6);
+        let r = analyze(&runs, &cost(&["ci"]), &Files::default(), 10, 6);
         let ci = row(&r, "ci");
         assert_eq!((ci.runs, ci.cancelled), (99, 1));
         assert_eq!((ci.failures, ci.flaky), (4, 1));
@@ -571,13 +753,17 @@ mod tests {
             rate,
         };
         let sampled = [(1, "ci".to_string()), (2, "ci".to_string())];
+        let mut runs = hourly("ci", 3);
+        runs[2].end = End::Cancelled;
         let c = costs(
             &[job(1, 61, 0.006), job(1, 0, 0.0), job(2, 60, 0.01)],
             &sampled,
+            &runs,
         )["ci"];
         assert_eq!(c.billed, 1.5, "the job at no price isn't billed");
         assert!((c.used - 121.0 / 120.0).abs() < 1e-9);
         assert!((c.dollars - 0.011).abs() < 1e-9);
+        assert_eq!(c.full_billed, 2.0, "run 2 was cancelled");
     }
 
     #[test]
@@ -602,6 +788,7 @@ mod tests {
             ("    secrets: inherit\n", true),
             ("  T: ${{ secrets.GITHUB_TOKEN }}\n", false),
             ("  # uses secrets.NPM_TOKEN\n", false),
+            ("  post \"build #1\" ${{ secrets.KEY }}\n", true),
         ] {
             let yaml = &format!("{read}{more}");
             assert_eq!(does_more_than_check(yaml), acts, "{yaml}");
@@ -615,6 +802,111 @@ mod tests {
         assert_eq!(rate(&["windows-latest"]), Some(0.010));
         assert_eq!(rate(&["ubuntu-24.04-arm"]), Some(0.005));
         assert_eq!(rate(&["self-hosted", "Linux"]), None);
-        assert_eq!(rate(&["arc-runner-set"]), None);
+        for other in [
+            "arc-runner-set",
+            "blacksmith-4vcpu-ubuntu-2204",
+            "depot-ubuntu-22.04",
+        ] {
+            assert_eq!(rate(&[other]), None, "{other}");
+        }
+    }
+
+    /// `ci` fails on every tenth commit, and so does what covers for it.
+    fn covered_by(other: &str, fails: impl Fn(usize) -> bool) -> Vec<RunRow> {
+        let mut ci = hourly("ci", 300);
+        let tenth: Vec<usize> = (0..300).step_by(10).collect();
+        fail(&mut ci, &tenth);
+        let mut cover = hourly(other, 300);
+        let at: Vec<usize> = (0..300).filter(|i| fails(*i)).collect();
+        fail(&mut cover, &at);
+        [ci, cover].concat()
+    }
+
+    #[test]
+    fn a_workflow_that_is_red_anyway_covers_for_nobody() {
+        let costs = cost(&["ci", "x"]);
+        let files = |set: &[&str]| Files {
+            acts: set.iter().map(|s| s.to_string()).collect(),
+            ..Files::default()
+        };
+        let ci = |fails: fn(usize) -> bool| {
+            let r = analyze(&covered_by("x", fails), &costs, &files(&["x"]), 14, 6);
+            (row(&r, "ci").advice, row(&r, "ci").alone)
+        };
+        assert_eq!(ci(|i| i % 10 == 0), (Advice::Less, 0), "a working one does");
+        assert_eq!(ci(|_| true), (Advice::Keep, 30), "always red");
+        // Red for the first half: it covers only the failures after that.
+        assert_eq!(ci(|i| i < 150 || i % 10 == 0), (Advice::Keep, 15));
+    }
+
+    #[test]
+    fn a_workflow_that_left_covers_for_nobody() {
+        let runs = covered_by("old", |i| i % 10 == 0);
+        let old = BTreeSet::from(["old".to_string()]);
+        let unread = Files {
+            unread: old.clone(),
+            ..Files::default()
+        };
+        let moved = Files {
+            moved: old,
+            ..Files::default()
+        };
+        for (files, advice) in [(unread, Advice::Unread), (moved, Advice::NotPerPush)] {
+            let r = analyze(&runs, &cost(&["ci", "old"]), &files, 14, 6);
+            assert_eq!(row(&r, "old").advice, advice);
+            assert_eq!(row(&r, "ci").advice, Advice::Keep, "{advice:?}");
+        }
+    }
+
+    #[test]
+    fn a_scheduled_run_costs_as_much_as_a_finished_one() {
+        let mut runs = hourly("ci", 80);
+        runs[40..].iter_mut().for_each(|r| r.end = End::Cancelled);
+        let mut costs = cost(&["ci"]);
+        let c = costs.get_mut("ci").unwrap();
+        (c.billed, c.full_billed) = (15.5, 30.0);
+        // 56 runs of 30 minutes would cost more than these 80 did.
+        let r = analyze(&runs, &costs, &Files::default(), 14, 6);
+        assert_eq!(row(&r, "ci").advice, Advice::Rare);
+        let r = analyze(&runs, &costs, &Files::default(), 14, 24);
+        assert_eq!(r.minutes_saved, 80.0 * 15.5 - 14.0 * 30.0);
+    }
+
+    #[test]
+    fn what_costs_nothing_stays() {
+        let r = analyze(
+            &hourly("ci", 300),
+            &BTreeMap::new(),
+            &Files::default(),
+            10,
+            6,
+        );
+        assert_eq!(row(&r, "ci").advice, Advice::Free);
+    }
+
+    #[test]
+    fn files_say_what_a_schedule_would_break() {
+        let read = "permissions:\n  contents: read\n";
+        let file = |rest: &str| Some(format!("{read}{rest}"));
+        let on = "on: [push, pull_request]\n";
+        let files = BTreeMap::from([
+            ("gone".to_string(), None),
+            ("plain".into(), file("on:\n- push\njobs: {}\n")),
+            ("group".into(), file(&format!("{on}concurrency:\n  group: ${{{{ github.event.pull_request.number }}}}\n"))),
+            ("review".into(), file(&format!("{on}jobs:\n  a: git diff ${{{{ github.base_ref }}}}\n"))),
+            ("build".into(), file(&format!("name: \"Build it\" # all\n{on}"))),
+            ("ship".into(), file("on:\n  workflow_run:\n    workflows: [Build it, other]\n")),
+            ("nightly".into(), file("\"on\":\n  schedule: # not on push\n    - cron: x\n  # push:\njobs:\n  push: {}\n")),
+        ]);
+        let set = |names: &[&str]| names.iter().map(|s| s.to_string()).collect();
+        assert_eq!(
+            Files::read(&files),
+            Files {
+                acts: set(&["build"]),
+                event: set(&["review"]),
+                unread: set(&["gone"]),
+                moved: set(&["nightly", "ship"]),
+            }
+        );
     }
 }

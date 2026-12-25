@@ -131,6 +131,9 @@
             "keep",
             "too-few",
             "acts",
+            "event",
+            "unread",
+            "free",
             "rare",
             "not-per-push"
           ]

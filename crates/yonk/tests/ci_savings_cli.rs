@@ -21,9 +21,9 @@ fn repo(tag: &str) -> TempDir {
     for (w, name) in ["ci", "slow", "deploy"].iter().enumerate() {
         let file = format!(".github/workflows/{name}.yml");
         let body = if *name == "deploy" {
-            "permissions: {}\njobs:\n  a:\n    environment: production\n"
+            "on: push\npermissions: {}\njobs:\n  a:\n    environment: production\n"
         } else {
-            "permissions: {}\njobs: {}\n"
+            "on: [push, pull_request]\npermissions: {}\njobs: {}\n"
         };
         files.insert(file.clone(), json!(body));
         for i in 0..100u64 {
@@ -47,12 +47,6 @@ fn repo(tag: &str) -> TempDir {
     }
     let history = json!({"days": 5, "files": files, "runs": runs, "jobs": jobs, "sampled": sampled});
     fs::write(dir.path().join("history.json"), history.to_string()).unwrap();
-    assert!(Command::new("git")
-        .args(["init", "-q"])
-        .current_dir(dir.path())
-        .status()
-        .unwrap()
-        .success());
     dir
 }
 
@@ -106,6 +100,13 @@ fn json_and_errors() {
     assert_eq!(o.status.code(), Some(2));
     let o = savings(dir.path(), &["--from", "history.json", "--every", "5"]);
     assert_eq!(o.status.code(), Some(2));
+    for days in ["0", "91", "9223372036854775808"] {
+        let text = fs::read_to_string(dir.path().join("history.json")).unwrap();
+        let text = text.replace("\"days\":5", &format!("\"days\":{days}"));
+        fs::write(dir.path().join("days.json"), text).unwrap();
+        let o = savings(dir.path(), &["--from", "days.json"]);
+        assert_eq!(o.status.code(), Some(2), "{days} days");
+    }
     let o = savings(dir.path(), &["--github", "a/b?c"]);
     assert_eq!(o.status.code(), Some(2));
 }
