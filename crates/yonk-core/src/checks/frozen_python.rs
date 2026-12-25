@@ -18,13 +18,14 @@
 //! A write is an assignment, an augmented assignment or a `del` of a field, or
 //! a field as the target of a `for` or `with`. It counts if its receiver is
 //! surely a `P`: a name with one binding in its function, which is a parameter
-//! `p: P` or an assignment `p: P = ..`. At module level it is a name with one
-//! binding in the whole file, an earlier `p = P(..)` or `p: P = P(..)`, and both
-//! statements stand directly in the module.
+//! `p: P`, an assignment `p: P = ..`, or an earlier `p = P(..)` whose block
+//! contains the write. At module level it is a name with one binding in the
+//! whole file, an earlier `p = P(..)` or `p: P = P(..)`, and both statements
+//! stand directly in the module.
 //!
 //! A write must also be new. Writes on any receiver are counted in all four
-//! versions, because a new annotation can make the receiver of an old write
-//! readable without adding one. The merge must have more of them than the side
+//! versions, because a new annotation or `P(..)` call can make the receiver of
+//! an old write readable without adding one. The merge must have more of them than the side
 //! that froze the class, and the other side more than base, by more than the
 //! new ones with an unsure receiver explain: per file, and over all files, so
 //! that moved code stays quiet. Each file and class gets one finding.
@@ -61,8 +62,10 @@
 //!
 //! Also missed:
 //!
-//! - a receiver without an annotation in a function, such as `p = P(1)`, and
-//!   `self.x = 2` in a method of the class;
+//! - in a function, a parameter without an annotation, `p = make()`,
+//!   `p = q = P(1)`, `p, q = P(1), 2`, and a `p = P(1)` in a block that doesn't
+//!   contain the write, such as an `if` before it;
+//! - `self.x = 2` in a method of the class;
 //! - a module-level write inside a block (`if`, `for`, `with`, ...);
 //! - an heir with several bases or the base `a.P`, one inside a block, a
 //!   function or a class, and an old subclass with bases and another decorator
@@ -710,7 +713,8 @@ fn shown<'a>(attribute: Node, src: &'a str) -> Option<&'a str> {
 
 /// Whether the expression `object` surely is an instance of the class that the
 /// file calls `local`: a name whose one binding in its function is annotated
-/// with exactly that, or at module level as [`is_module_instance`] says.
+/// with exactly that or is a call of it (see [`constructed`]), or at module
+/// level as [`is_module_instance`] says.
 fn is_instance(object: Node, local: &str, src: &str) -> bool {
     if object.kind() != "identifier" {
         return false;
@@ -732,6 +736,11 @@ fn is_instance(object: Node, local: &str, src: &str) -> bool {
     let (false, Some(parent)) = (several, binding.and_then(|b| b.parent())) else {
         return false;
     };
+    if parent.child_by_field_name("type").is_none()
+        && constructed(parent, object, function, local, src)
+    {
+        return true;
+    }
     let annotated = parent.child_by_field_name("type").is_some_and(|t| {
         matches!(children(t).as_slice(), [only] if only.kind() == "identifier")
             && text(t, src) == Some(local)
@@ -753,6 +762,43 @@ fn is_instance(object: Node, local: &str, src: &str) -> bool {
             }
             _ => false,
         }
+}
+
+/// Whether `assignment`, the parent of the one binding in `function` of the name
+/// `object`, is a plain `p = P(..)` of the class that the file calls `local`,
+/// and surely ran before `object` is read: it is an earlier statement of a block
+/// around `object`.
+fn constructed(assignment: Node, object: Node, function: Node, local: &str, src: &str) -> bool {
+    if assignment.kind() != "assignment" {
+        return false;
+    }
+    // A chained `q = p = P(..)` has another assignment as its parent.
+    let Some(statement) = assignment
+        .parent()
+        .filter(|n| n.kind() == "expression_statement")
+    else {
+        return false;
+    };
+    let (Some(left), Some(right), Some(block)) = (
+        assignment.child_by_field_name("left"),
+        assignment.child_by_field_name("right"),
+        statement.parent(),
+    ) else {
+        return false;
+    };
+    let Some(callee) = right.child_by_field_name("function") else {
+        return false;
+    };
+    left.kind() == "identifier"
+        && right.kind() == "call"
+        && callee.kind() == "identifier"
+        && text(callee, src) == Some(local)
+        // Not in the body of a class inside the function.
+        && ancestors(assignment)
+            .find(|n| matches!(n.kind(), "function_definition" | "class_definition"))
+            .is_some_and(|n| n.id() == function.id())
+        && statement.end_byte() <= object.start_byte()
+        && ancestors(object).any(|n| n.id() == block.id())
 }
 
 /// Whether the name `object`, in a statement directly in the module, surely is
@@ -1070,6 +1116,7 @@ mod tests {
 
     const PLAIN: &str = "from dataclasses import dataclass\n\n\n@dataclass\nclass P:\n    x: int\n";
     const WRITER: &str = "from a import P\n\n\ndef f(p: P):\n    p.x = 2\n";
+    const LOCAL: &str = "from a import P\n\n\ndef f():\n    p = P(1)\n    p.x = 2\n";
 
     /// The most source bytes re-parsed at once by [`run`] when `a.py` went
     /// from [`PLAIN`] to `new`, `b.py` from `before` to `after` on the other
@@ -1098,13 +1145,15 @@ mod tests {
     #[test]
     fn reads_no_tree_without_a_newly_frozen_class() {
         let frozen = PLAIN.replace("@dataclass", "@dataclass(frozen=True)");
-        // An edit of the class that doesn't freeze it.
-        assert_eq!(cost(&PLAIN.replace("int", "str"), "", WRITER), (0, 0));
-        // The other side changed no file with the class.
-        assert_eq!(cost(&frozen, WRITER, WRITER), (0, 0));
+        for writer in [WRITER, LOCAL] {
+            // An edit of the class that doesn't freeze it.
+            assert_eq!(cost(&PLAIN.replace("int", "str"), "", writer), (0, 0));
+            // The other side changed no file with the class.
+            assert_eq!(cost(&frozen, writer, writer), (0, 0));
+            // One tree at a time when there is one.
+            assert_eq!(cost(&frozen, "", writer), (frozen.len(), 1));
+        }
         assert_eq!(cost(&frozen, "", "def g(q):\n    q.x = 2\n"), (0, 0));
-        // One tree at a time when there is one.
-        assert_eq!(cost(&frozen, "", WRITER), (frozen.len(), 1));
     }
 
     #[test]
