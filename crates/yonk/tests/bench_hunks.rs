@@ -216,8 +216,8 @@ fn bench_hunks_counts_markers() {
     );
     // one.txt: 1 hunk, 2 lines; three.txt: 3 hunks, 6 lines; big.txt (marker
     // size 10; with the default size 7 it would count 0): 1 hunk over lines 10
-    // and 11, 4 lines; gone.txt: 0. Text files go through git's
-    // merge in both runs, so Yonk's counts are the same.
+    // and 11, 4 lines; gone.txt: 0. Yonk merges text files as
+    // git does, with git's marker size, so its counts are the same.
     assert_eq!(counts(m), [5, 5, 12, 12], "{m:#}");
     assert_eq!(counts(&v["summary"]), [5, 5, 12, 12]);
 

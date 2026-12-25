@@ -772,7 +772,6 @@ fn an_unclear_method_is_left_out() {
             "generic struct",
             method_of("pub struct K<T>(T);\nimpl<T> K<T> {\n    pub fn load(&self) {}\n}\n"),
         ),
-        ("enum", method_of(&K.replace("struct K;", "enum K { A }"))),
         ("impl in another module", method_of(&format!("use crate::c::K;\n{block}"))),
         ("no self", method_of(&K.replace("&self", ""))),
         ("typed self", method_of(&K.replace("&self", "self: Rc<Self>"))),

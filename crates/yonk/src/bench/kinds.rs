@@ -144,6 +144,7 @@ const CONFIG_NAMES: &[&str] = &[
     "BUILD.bazel",
     "WORKSPACE",
     "go.work",
+    ".env.example",
 ];
 
 /// Documentation extensions.
@@ -257,7 +258,10 @@ pub fn classify(path: &str) -> Kind {
             | Format::TomlLock(_)
             | Format::YarnLock,
         ) => return Kind::Lockfile,
-        None => {}
+        // `*.prisma`: schemas.
+        Some(Format::PrismaFields) => return Kind::Config,
+        // Any `*.txt` or YAML file: its name decides below.
+        Some(Format::HeadedList | Format::YamlSideBySide) | None => {}
     }
     if EXTRA_LOCKFILES.contains(&name) {
         return Kind::Lockfile;

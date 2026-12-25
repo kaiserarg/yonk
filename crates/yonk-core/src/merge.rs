@@ -683,10 +683,15 @@ fn entity_merge(
             ..r
         }
     };
-    // Whether git's line merge is clean, for the rare rule that asks.
+    // Whether `git merge-file` or `git merge` is clean, for the rare rule
+    // that asks.
     let line_clean = std::cell::OnceCell::new();
-    let line_clean =
-        || *line_clean.get_or_init(|| line_merge(base, ours, theirs, &opts.line).is_clean());
+    let line_clean = || {
+        *line_clean.get_or_init(|| {
+            let lm = line_merge(base, ours, theirs, &opts.line);
+            git_clean(lm, base, ours, theirs, &opts.line).is_some()
+        })
+    };
     // The units git must not merge clean: versions both sides bumped in part,
     // Go maps both sides added one key to under two names, and members of a
     // container the other side replaced.
@@ -1594,10 +1599,11 @@ fn renamed_containers<'a>(
 ///
 /// A container shares member names with unrelated ones (every mocha suite may
 /// have an `it('works')`), so a name alone doesn't make a lost container the
-/// origin of a new one where git's line merge is clean (`git_clean`): there one
-/// of the members must be a possible copy ([`may_be_copy`]). Where git
-/// conflicts, the name is enough: a short member with every line edited shares
-/// none with its original, and a clean result would drop the deletion.
+/// origin of a new one where `git merge-file` or `git merge` is clean
+/// (`git_clean`): there one of the members must be a possible copy
+/// ([`may_be_copy`]). Where both conflict, the name is enough: a short member
+/// with every line edited shares none with its original, and a clean result
+/// would drop the deletion.
 fn replaced_members(
     changes: &[EntityChange],
     units: [&[Entity]; 3],
@@ -1621,7 +1627,7 @@ fn replaced_members(
     // of base that side no longer has and the renamed one may hold copies of
     // members of (what it really was, if the matcher paired it wrong). One
     // copy is enough: the container's rewritten members then count too. So
-    // does any member of the same name when git conflicts.
+    // does any member of the same name when both git merges conflict.
     let mut renamed = Vec::new();
     for c in changes.iter().filter(|c| is_container(c.kind)) {
         let [Some(b), Some(o), Some(t)] = [0, 1, 2].map(|side| entity(c, side)) else {
@@ -11576,6 +11582,60 @@ function defineGetter(obj, name, getter) {
                     vec![K, K, K, K, DEL],
                     vec![(8, 109), DEL, K, K, DEL],
                 ),
+                // Theirs adds a suite right before the one it renames and both
+                // delete the last: `git merge-file` conflicts, `git merge` is
+                // clean and right. Then two more shapes of the same runs
+                // (yonk-yctu9).
+                (Js, vec![f; 3], vec![K, K, DEL], vec![(8, 47), (7, 0), DEL]),
+                (Js, vec![f; 3], vec![(8, 47), (7, 0), DEL], vec![K, K, DEL]),
+                (
+                    Js,
+                    vec![f; 4],
+                    vec![K, K, K, DEL],
+                    vec![K, (8, 1), (7, 0), DEL],
+                ),
+                (
+                    Js,
+                    vec![f; 4],
+                    vec![K, (8, 1), (7, 0), DEL],
+                    vec![K, K, K, DEL],
+                ),
+                (
+                    Js,
+                    vec![f; 5],
+                    vec![K, K, K, K, DEL],
+                    vec![K, K, (8, 31), (7, 0), DEL],
+                ),
+                (
+                    Js,
+                    vec![f; 5],
+                    vec![K, K, (8, 31), (7, 0), DEL],
+                    vec![K, K, K, K, DEL],
+                ),
+                (
+                    Js,
+                    vec![f; 5],
+                    vec![DEL, K, K, (8, 73), DEL],
+                    vec![DEL, K, K, K, (8, 0)],
+                ),
+                (
+                    Js,
+                    vec![f; 5],
+                    vec![DEL, K, K, K, (8, 0)],
+                    vec![DEL, K, K, (8, 73), DEL],
+                ),
+                (
+                    Js,
+                    vec![f, f, f, t],
+                    vec![K, K, DEL],
+                    vec![DEL, K, DEL, (8, 1)],
+                ),
+                (
+                    Js,
+                    vec![f, f, f, t],
+                    vec![DEL, K, DEL, (8, 1)],
+                    vec![K, K, DEL],
+                ),
             ];
             // Each shape in every language, not only the one it failed in.
             for (_, kinds, o, t) in table {
@@ -11583,6 +11643,56 @@ function defineGetter(obj, name, getter) {
                     let r = check(lang, &kinds, &o, &t);
                     assert!(r.is_ok(), "{lang:?} {kinds:?} {o:?} {t:?}: {r:?}");
                 }
+            }
+        }
+
+        /// `describe` suites `u0`, `u1`, ... of three lines each.
+        fn suites(n: usize) -> Vec<Unit> {
+            (0..n)
+                .map(|i| Unit {
+                    func: false,
+                    name: format!("u{i}"),
+                    body: (0..3).map(|j| format!("v{i}x{j}")).collect(),
+                })
+                .collect()
+        }
+
+        /// Bead yonk-yctu9: both sides delete the last suite, one also adds a
+        /// suite right before the one it renames. `git merge-file` conflicts,
+        /// but `git merge` gives the adding side's file, and so does Yonk.
+        #[test]
+        fn new_suite_before_a_renamed_one_merges_like_git_merge() {
+            let units = suites(3);
+            let base = render(Lang::Js, &units);
+            let deleted = render(Lang::Js, &units[..2]);
+            let added = render(Lang::Js, &edit(&units, &[(8, 47), (7, 0), (6, 0)], "t"));
+            for (o, t) in [(&deleted, &added), (&added, &deleted)] {
+                assert!(!line_only(&base, o, t).is_clean());
+                let git = line_merge(&base, o, t, &histogram(&Default::default()));
+                assert!(git.is_clean(), "{}", git.text);
+                let r = run("m.js", &base, o, t);
+                assert_eq!(r.outcome, MergeOutcome::Clean(added.clone()), "{r:?}");
+            }
+        }
+
+        /// A deleted suite the other side renamed and rewrote shares only its
+        /// `it('t')` with the original. Both git merges conflict, so the name
+        /// is enough: a clean result would drop the deletion.
+        #[test]
+        fn deleted_suite_renamed_with_every_line_rewritten_conflicts() {
+            let units = suites(3);
+            let base = render(Lang::Js, &units);
+            let deleted = render(Lang::Js, &units[..2]);
+            let mut renamed = units.clone();
+            renamed[2].name = "u2_t".into();
+            renamed[2].body = (0..3).map(|j| format!("w{j}")).collect();
+            let renamed = render(Lang::Js, &renamed);
+            for (o, t) in [(&deleted, &renamed), (&renamed, &deleted)] {
+                assert!(!line_only(&base, o, t).is_clean());
+                let git = line_merge(&base, o, t, &histogram(&Default::default()));
+                assert!(!git.is_clean(), "{}", git.text);
+                let r = run("m.js", &base, o, t);
+                assert!(r.outcome.conflicts() > 0, "{r:?}");
             }
         }
 
