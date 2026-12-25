@@ -415,7 +415,10 @@ fn from_rfc3339(text: &str) -> Option<u64> {
 }
 
 fn text(r: &Report) -> String {
-    let short = |w: &str| w.rsplit('/').next().unwrap_or(w).to_string();
+    let short = |w: &str| {
+        let name = w.rsplit('/').next().unwrap_or(w);
+        name.replace(char::is_control, "?")
+    };
     let percent = |part: f64| 100.0 * part / r.minutes.max(f64::MIN_POSITIVE);
     let month = |x: f64| x * 30.0 / r.days.max(1) as f64;
     let mut out = format!(
@@ -442,6 +445,7 @@ fn text(r: &Report) -> String {
         ));
     }
     out.push_str("\nalone: failures on commits where no workflow that runs every time failed\n");
+    out.push_str("a public repository pays nothing for GitHub's standard runners\n");
     let less: Vec<&Row> = r
         .workflows
         .iter()
@@ -454,7 +458,7 @@ fn text(r: &Report) -> String {
         out.push_str(&format!(
             "\nRunning {} of them every {} hours instead of on every push saves {:.0} minutes ({:.0}%), \
              ${:.0} a month.\nOf the failures in these {} days, {late} would have been found up to {} \
-             hours later; the rest also failed a workflow that stays.\n\n",
+             hours later; for the rest, a workflow that stays failed on the same commit.\n\n",
             less.len(),
             r.every_hours,
             r.minutes_saved,
@@ -466,8 +470,8 @@ fn text(r: &Report) -> String {
         out.push_str(&format!(
             "In each of those files, replace the `push` and `pull_request` triggers:\n\n\
              on:\n  schedule:\n    - cron: \"{}\"\n  workflow_dispatch:\n\n\
-             First look at what each one checks. One that compares a pull request with its base\n\
-             finds nothing on a schedule: leave it.\n\
+             First look at what each one checks. One that looks at the pull request (its title,\n\
+             its changes) finds nothing on a schedule: leave it.\n\
              A workflow that is a required check must stop being one first, or pull requests wait\n\
              for it forever. Keep a full run before each release.\n",
             cron(r.every_hours)

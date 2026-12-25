@@ -16,11 +16,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-/// Fewest finished runs before a workflow's record says anything.
-pub const MIN_RUNS: usize = 30;
+/// Fewest commits with a finished run before a workflow's record says anything:
+/// with fewer, "at most one in a hundred" can't be told.
+pub const MIN_COMMITS: usize = 100;
 
 /// A workflow is worth running every time if it alone caught a failure in more
-/// than one of this many runs.
+/// than one of this many commits.
 pub const RARELY: usize = 100;
 
 /// How many finished runs before and after a failure tell whether the workflow
@@ -309,19 +310,13 @@ pub fn analyze(
         })
         .collect();
     let alone = loop {
-        let caught: HashSet<&str> = advice
-            .iter()
-            .filter(|(_, a)| **a != Advice::Less)
-            .filter_map(|(w, _)| covers.get(w))
-            .flatten()
-            .copied()
-            .collect();
         let alone: BTreeMap<&str, usize> = failed
             .iter()
             .map(|(w, commits)| {
-                let mine = commits.iter().filter(|c| match advice[w] {
-                    Advice::Less => !caught.contains(*c),
-                    _ => !covers.iter().any(|(o, cs)| o != w && cs.contains(*c)),
+                let mine = commits.iter().filter(|c| {
+                    !covers
+                        .iter()
+                        .any(|(o, cs)| o != w && advice[o] != Advice::Less && cs.contains(*c))
                 });
                 (*w, mine.collect::<HashSet<_>>().len())
             })
@@ -350,15 +345,16 @@ pub fn analyze(
         let cost = cost(w);
         let n = rs.len();
         let advice = advice[w];
+        let pushed = rs.iter().filter(|r| on_push(&r.event)).count();
         let runs_after = if advice == Advice::Less {
-            scheduled
+            scheduled + n - pushed // Those started by hand go on.
         } else {
             repeated += repeats(rs) as f64 * cost.billed;
             rounding += n as f64 * (cost.billed - cost.used);
             n
         };
         let saved = |all: f64, full: f64| match advice {
-            Advice::Less => n as f64 * all - scheduled as f64 * full,
+            Advice::Less => pushed as f64 * all - scheduled as f64 * full,
             _ => 0.0,
         };
         rows.push(Row {
@@ -403,7 +399,9 @@ fn first_advice(
     cost: &Cost,
     scheduled: usize,
 ) -> Advice {
-    let after = scheduled as f64 * cost.full_billed;
+    let pushed = runs.iter().filter(|r| on_push(&r.event)).count() as f64;
+    // In minutes and in dollars: a cancelled run may never reach its macOS jobs.
+    let hardly = |all: f64, full: f64| scheduled as f64 * full > pushed * all * 0.75;
     if files.unread.contains(workflow) {
         Advice::Unread
     } else if files.acts.contains(workflow) {
@@ -414,18 +412,22 @@ fn first_advice(
         Advice::Event
     } else if cost.billed <= 0.0 {
         Advice::Free
-    } else if finished(runs) < MIN_RUNS {
+    } else if finished(runs) < MIN_COMMITS {
         Advice::TooFew
-    } else if after > runs.len() as f64 * cost.billed * 0.75 {
+    } else if hardly(cost.billed, cost.full_billed) || hardly(cost.dollars, cost.full_dollars) {
         Advice::Rare
     } else {
         Advice::Less
     }
 }
 
-/// Runs that could find something: a cancelled one could not.
+/// Commits with a run that could find something: a cancelled one could not.
 fn finished(runs: &[&RunRow]) -> usize {
-    runs.iter().filter(|r| r.end != End::Cancelled).count()
+    let finished = runs.iter().filter(|r| r.end != End::Cancelled);
+    finished
+        .map(|r| r.commit.as_str())
+        .collect::<HashSet<_>>()
+        .len()
 }
 
 /// Whether pushes and pull requests start most of its runs.
@@ -460,10 +462,14 @@ fn failed_while_working<'a>(runs: &[&'a RunRow]) -> HashSet<&'a str> {
     out
 }
 
-/// Runs on files the workflow had already passed on when they started.
+/// Runs on files the workflow had already passed on when they started. Pushes
+/// only: a pull request's run tests the merge with a base that may have moved.
 fn repeats(runs: &[&RunRow]) -> usize {
     let mut passed: HashMap<&str, u64> = HashMap::new();
-    for r in runs.iter().filter(|r| r.end == End::Passed) {
+    for r in runs
+        .iter()
+        .filter(|r| r.end == End::Passed && r.event == "push")
+    {
         if let Some(t) = &r.tree {
             let at = passed.entry(t).or_insert(r.ended);
             *at = r.ended.min(*at);
@@ -471,7 +477,7 @@ fn repeats(runs: &[&RunRow]) -> usize {
     }
     runs.iter()
         .filter(|r| {
-            let tree = r.tree.as_deref();
+            let tree = r.tree.as_deref().filter(|_| r.event == "push");
             tree.and_then(|t| passed.get(t))
                 .is_some_and(|at| *at <= r.started)
         })
@@ -479,8 +485,8 @@ fn repeats(runs: &[&RunRow]) -> usize {
 }
 
 /// Whether a workflow file does more than check, or might: it can write
-/// somewhere, sign in elsewhere, use a secret, or name a deployment
-/// environment. One without a `permissions` block has whatever the repository
+/// somewhere, sign in elsewhere, use a secret, name a deployment environment,
+/// keep what it built, or call another workflow file. One without a `permissions` block has whatever the repository
 /// gives, so it might. Reads words, not YAML: a mention too many only keeps a
 /// workflow as it is.
 pub fn does_more_than_check(yaml: &str) -> bool {
@@ -491,6 +497,10 @@ pub fn does_more_than_check(yaml: &str) -> bool {
         // Not a comment after something else: in a script, `#` may be in quotes.
         if line.trim_start().starts_with('#') {
             continue;
+        }
+        let calls = line.contains("uses:") && line.contains(".github/workflows/");
+        if calls || line.contains("upload-artifact") {
+            return true;
         }
         let line = line.replace("secrets.GITHUB_TOKEN", "");
         if words(&line).any(|w| matches!(w, "write" | "write-all" | "secrets" | "environment")) {
@@ -528,21 +538,36 @@ fn triggers(yaml: &str) -> String {
 }
 
 /// Whether a workflow uses the push or pull request that started it, other than
-/// to name its `concurrency` group: a scheduled run has none to compare with.
+/// to name its `concurrency` group: a scheduled run has none, so it would skip
+/// jobs or find nothing. Also one that starts when a title or label changes:
+/// it looks at those, and passes on the same commit once they are right.
 fn reads_event(yaml: &str) -> bool {
+    let on = triggers(yaml);
+    let about = ["pull_request_target", "edited", "labeled", "unlabeled"];
+    if words(&on).any(|w| about.contains(&w)) {
+        return true;
+    }
     yaml.lines().any(|line| {
         let line = line.trim_start();
         let group = ["#", "group:", "cancel-in-progress:", "concurrency:"];
         !group.iter().any(|k| line.starts_with(k))
             && [
-                "github.event.",
-                "github.event[",
+                "github.event", // and `github.event_name`
                 "github.base_ref",
                 "github.head_ref",
                 "GITHUB_BASE_REF",
                 "GITHUB_HEAD_REF",
-                "GITHUB_EVENT_PATH",
-                "dependency-review-action",
+                "GITHUB_EVENT_",
+                "context.payload",
+                "context.issue",
+                "context.eventName",
+                "...HEAD",
+                // Actions and permissions that are about the pull request.
+                "pull-request",
+                "dependency-review",
+                "paths-filter",
+                "changed-files",
+                "commitlint",
             ]
             .iter()
             .any(|k| line.contains(k))
@@ -629,7 +654,7 @@ mod tests {
         let runs = [ci, slow].concat();
         let r = analyze(&runs, &cost(&["ci", "slow"]), &Files::default(), 10, 6);
         let ci = row(&r, "ci");
-        assert_eq!((ci.advice, ci.failures, ci.alone), (Advice::Keep, 4, 3));
+        assert_eq!((ci.advice, ci.failures, ci.alone), (Advice::Keep, 4, 4));
         assert_eq!(ci.minutes_saved, 0.0);
         let slow = row(&r, "slow");
         assert_eq!(
@@ -676,14 +701,14 @@ mod tests {
 
     #[test]
     fn a_schedule_has_a_price_too() {
-        // 40 runs in 10 days are as many as a run every 6 hours.
-        let runs = hourly("ci", 40);
-        let at = |every| analyze(&runs, &cost(&["ci"]), &Files::default(), 10, every);
+        // 120 runs in 30 days are as many as a run every 6 hours.
+        let runs = hourly("ci", 120);
+        let at = |every| analyze(&runs, &cost(&["ci"]), &Files::default(), 30, every);
         assert_eq!(row(&at(6), "ci").advice, Advice::Rare);
         assert_eq!(at(6).minutes_saved, 0.0);
         let daily = at(24);
-        assert_eq!(row(&daily, "ci").runs_after, 10);
-        assert_eq!(daily.minutes_saved, 300.0);
+        assert_eq!(row(&daily, "ci").runs_after, 30);
+        assert_eq!(daily.minutes_saved, 900.0);
     }
 
     #[test]
@@ -788,6 +813,9 @@ mod tests {
             ("    secrets: inherit\n", true),
             ("  T: ${{ secrets.GITHUB_TOKEN }}\n", false),
             ("  # uses secrets.NPM_TOKEN\n", false),
+            ("  - uses: actions/upload-artifact@v4\n", true),
+            ("    uses: ./.github/workflows/deploy.yml\n", true),
+            ("    paths: [.github/workflows/ci.yml]\n", false),
             ("  post \"build #1\" ${{ secrets.KEY }}\n", true),
         ] {
             let yaml = &format!("{read}{more}");
@@ -860,16 +888,71 @@ mod tests {
 
     #[test]
     fn a_scheduled_run_costs_as_much_as_a_finished_one() {
-        let mut runs = hourly("ci", 80);
-        runs[40..].iter_mut().for_each(|r| r.end = End::Cancelled);
+        let mut runs = hourly("ci", 200);
+        runs[100..].iter_mut().for_each(|r| r.end = End::Cancelled);
         let mut costs = cost(&["ci"]);
         let c = costs.get_mut("ci").unwrap();
         (c.billed, c.full_billed) = (15.5, 30.0);
-        // 56 runs of 30 minutes would cost more than these 80 did.
-        let r = analyze(&runs, &costs, &Files::default(), 14, 6);
+        // 120 runs of 30 minutes would cost more than these 200 did.
+        let r = analyze(&runs, &costs, &Files::default(), 30, 6);
         assert_eq!(row(&r, "ci").advice, Advice::Rare);
-        let r = analyze(&runs, &costs, &Files::default(), 14, 24);
-        assert_eq!(r.minutes_saved, 80.0 * 15.5 - 14.0 * 30.0);
+        let r = analyze(&runs, &costs, &Files::default(), 30, 24);
+        assert_eq!(r.minutes_saved, 200.0 * 15.5 - 30.0 * 30.0);
+        // Fewer minutes, but dearer ones.
+        costs.get_mut("ci").unwrap().full_dollars = 1.0;
+        let r = analyze(&runs, &costs, &Files::default(), 30, 24);
+        assert_eq!(row(&r, "ci").advice, Advice::Rare);
+    }
+
+    #[test]
+    fn a_push_and_a_pull_request_on_one_commit_count_once() {
+        let mut push = hourly("ci", 200);
+        fail(&mut push, &[20, 60, 100, 140]);
+        let mut pr = push.clone();
+        pr.iter_mut().for_each(|r| r.event = "pull_request".into());
+        let runs = [push, pr].concat();
+        let r = analyze(&runs, &cost(&["ci"]), &Files::default(), 10, 6);
+        let ci = row(&r, "ci");
+        assert_eq!((ci.alone, ci.advice), (4, Advice::Keep), "2 in 100 commits");
+    }
+
+    #[test]
+    fn runs_started_by_hand_go_on() {
+        let mut runs = hourly("ci", 200);
+        runs[150..]
+            .iter_mut()
+            .for_each(|r| r.event = "workflow_dispatch".into());
+        let r = analyze(&runs, &cost(&["ci"]), &Files::default(), 10, 6);
+        assert_eq!(row(&r, "ci").runs_after, 40 + 50);
+        assert_eq!(r.minutes_saved, 1100.0);
+    }
+
+    #[test]
+    fn checks_about_the_pull_request_are_recognized() {
+        let on = "on: [push, pull_request]\n";
+        for line in [
+            "    if: github.event_name == 'pull_request'",
+            "  - uses: dorny/paths-filter@v3",
+            "  - uses: tj-actions/changed-files@v45",
+            "  - uses: amannn/action-semantic-pull-request@v5",
+            "  - run: echo ${{ toJSON(github.event) }}",
+            "  - run: git diff origin/main...HEAD",
+            "      script: core.info(context.payload.pull_request.title)",
+        ] {
+            assert!(reads_event(&format!("{on}{line}\n")), "{line}");
+        }
+        for on in [
+            "on: pull_request_target\n",
+            "on:\n  pull_request:\n    types: [opened, edited]\n",
+        ] {
+            assert!(reads_event(on), "{on}");
+        }
+        for line in [
+            "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+            "  - run: cargo test # edited",
+        ] {
+            assert!(!reads_event(&format!("{on}{line}\n")), "{line}");
+        }
     }
 
     #[test]

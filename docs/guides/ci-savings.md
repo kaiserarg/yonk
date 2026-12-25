@@ -17,38 +17,40 @@ changes nothing. This is Yonk's own repository over 10 days in December 2026
 67002 billed minutes in 10 days, $406 at GitHub's list price ($1217 a month)
 
 workflow                       runs  minutes  share  failures  alone  advice
-ci.yml                         1506    29329    44%        89     84  keep
+ci.yml                         1506    29329    44%        89     84  keep (may do more than check)
 python.yml                     1289     6348     9%         2      0  every 6 h: saves 6110 min
 runner-image.yml                940     5687     8%         2      0  every 6 h: saves 5280 min
 perf.yml                        734     4991     7%         0      0  keep (reads its pull request)
 yonk-check.yml                  833     4165     6%         2      0  keep (may do more than check)
 
-Running 7 of them every 6 hours instead of on every push saves 23681 minutes (35%), $426 a month.
-Of the failures in these 10 days, 1 would have been found up to 6 hours later; the rest also failed a workflow that stays.
+Running 7 of them every 6 hours instead of on every push saves 23650 minutes (35%), $426 a month.
+Of the failures in these 10 days, 1 would have been found up to 6 hours later; for the rest, a workflow that stays failed on the same commit.
 ```
 
 ## How it decides
 
 `alone` counts the commits where this workflow failed and no workflow that keeps
 running on every push did. The advice is to run a workflow less when that
-happened in at most 1 of 100 runs. A workflow stays as it is when
+happened on at most 1 of 100 commits. A workflow stays as it is when
 
 - it caught more than that by itself;
-- it has fewer than 30 finished runs, or isn't started by pushes and pull
+- it finished on fewer than 100 commits, or isn't started by pushes and pull
   requests;
 - the schedule would cost almost as much as it costs now, or GitHub bills
   nothing for it;
 - it reads the push or pull request that started it, which a scheduled run
-  doesn't have;
+  doesn't have, or starts when a title or label changes;
 - its file is gone from the default branch, or it is turned off;
 - it may do more than check: its file on the default branch grants a `write`
-  permission, uses a secret, names a deployment environment, has no
+  permission, uses a secret, names a deployment environment, uploads an
+  artifact, calls another workflow file, has no
   `permissions` block for the whole file, or another workflow starts when it
   finishes.
 
 When two workflows catch the same failures, one of them stays. A workflow that
 was red anyway covers for no other: around the time of the failure, at least half
-of its runs must have passed.
+of its runs must have passed. Two that failed on the same commit may still have found
+different things: the history can't tell.
 
 A failure doesn't count when another run of the workflow passed on the same
 commit for the same kind of event. That is a flaky test, not a find.
