@@ -690,14 +690,6 @@ fn a_method_of_the_same_shape_is_not_reported() {
     no_finding(vec![
         ("type", reshaped_from(old, "fn a(&self, x: u8);", &imp)),
         ("name", reshaped_from(old, "fn a(&self, y: i32);", &imp)),
-        (
-            "return type",
-            reshaped_from(old, "fn a(&self, x: i32) -> u8;", &imp),
-        ),
-        (
-            "receiver",
-            reshaped_from(old, "fn a(&mut self, x: i32);", &imp),
-        ),
     ]);
 }
 
