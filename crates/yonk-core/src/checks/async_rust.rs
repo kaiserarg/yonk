@@ -16,6 +16,13 @@
 //! here. A path may start with a module the file imports
 //! (`use crate::a; a::load()`).
 //!
+//! A call that is a whole argument of `println!`, `format!` or `assert_eq!`
+//! after the format string or as one of the two compared values is a misuse
+//! too: a future is neither `Display` nor `Debug`. So is a whole element of a
+//! `vec![..]` whose written type is `Vec<T>` with a `T` known not to be a
+//! future: the value of a `let` with that type, or what a function with that
+//! return type returns.
+//!
 //! A method is followed the same way when it is in a plain `impl K` next to a
 //! `K` without type parameters. Its calls are those on a parameter, or on a
 //! `let` before the call, whose written type is exactly what the method takes:
@@ -28,19 +35,25 @@
 //! out: a future that is passed on, stored, returned or spawned, a function
 //! that may have returned a future already, a function (or a module around it)
 //! under `#[cfg]` or an attribute not known to leave it alone (`tokio::main`
-//! makes it sync again), any `#[path]` in the merge, a function whose file may
-//! not be its module (`a.rs` beside `a/mod.rs`, or an inline `mod a { .. }` in
-//! another file), and a call in a file or item that gives a name in it another
-//! meaning. So is a method when a file names both its type and `Deref`, or
+//! makes it sync again), a macro that may not be the standard one (an import of
+//! its name or a glob import in the file, a `macro_rules!` of its name or a
+//! `macro_use` anywhere in the merge), any `#[path]` in the merge, a function
+//! whose file may not be its module (`a.rs` beside `a/mod.rs`, or an inline
+//! `mod a { .. }` in another file), and a call in a file or item that gives a
+//! name in it another meaning. So is a method when a file names both its type and `Deref`, or
 //! when a trait or a trait's `impl` has a method of that name. A statement
 //! `load();` counts only when the return type is known not to be a future:
 //! `Job` may be an alias of one.
 //!
 //! Known misses:
 //!
-//! - a call in a macro's arguments, a condition, an index, `*`, `as` or `+=`, a
-//!   method not in [`METHODS`], a `let` with any other type, and a result used
-//!   through a variable;
+//! - a call in a condition, an index, `*`, `as` or `+=`, a method not in
+//!   [`METHODS`], a `let` with any other type, and a result used through a
+//!   variable;
+//! - a call in the arguments of any other macro, or of a macro in a macro; and
+//!   in the four above a method call, a turbofish, a named argument (`n =
+//!   load()`), a call in a larger expression (`load() + 1`), and a `vec![..]`
+//!   anywhere else (`f(vec![load()])`);
 //! - an import of the function itself with `as`, any import inside a function,
 //!   a glob import other than `super::*`, a module or a receiver's type reached
 //!   by `super::*`, and a re-export;
@@ -48,6 +61,8 @@
 //!   `let` without a type;
 //! - a receiver that is not exactly what the method takes (`k: K` for
 //!   `&self`), or that a macro in the function also uses;
+//! - a macro redefined in a file that is not part of the merge is not seen, so
+//!   its arguments are read as the standard one's;
 //! - a method of a generic type, or of an `impl` in another file or module
 //!   than its type;
 //! - a function under `#[cfg]`.
@@ -141,18 +156,19 @@ fn findings(files: &[RustFile], names: &[HashSet<&str>], opaque: &[&str]) -> Opt
     if targets.is_empty() {
         return Some(Vec::new());
     }
+    let macros = redefined_macros(files, opaque);
     // The targets' names that are also a trait's method in some version.
     let mut in_traits = HashSet::new();
-    let merged = misuses(files, &targets, MERGED, &mut in_traits)?;
+    let merged = misuses(files, &targets, &macros, MERGED, &mut in_traits)?;
     let mut called = merged.iter().map(|c| c.iter().any(|&n| n > 0));
     targets.retain(|_| called.next().unwrap_or(false));
     if targets.is_empty() {
         return Some(Vec::new());
     }
     let merged = merged.iter().filter(|c| c.iter().any(|&n| n > 0));
-    let base = misuses(files, &targets, BASE, &mut in_traits)?;
-    let ours = misuses(files, &targets, OURS, &mut in_traits)?;
-    let theirs = misuses(files, &targets, THEIRS, &mut in_traits)?;
+    let base = misuses(files, &targets, &macros, BASE, &mut in_traits)?;
+    let ours = misuses(files, &targets, &macros, OURS, &mut in_traits)?;
+    let theirs = misuses(files, &targets, &macros, THEIRS, &mut in_traits)?;
 
     let mut out = Vec::new();
     let counts = merged.zip(&base).zip(ours.iter().zip(&theirs));
@@ -552,6 +568,11 @@ fn returns(item: Node, src: &str) -> Returns {
     let Some(declared) = item.child_by_field_name("return_type") else {
         return Returns::Plain;
     };
+    result(declared, src)
+}
+
+/// What a result of the written type `declared` is.
+fn result(declared: Node, src: &str) -> Returns {
     let Some(written) = text(declared, src) else {
         return Returns::Future;
     };
@@ -609,6 +630,9 @@ enum Misuse {
     Value,
 }
 
+/// The standard macros whose arguments are read.
+const MACROS: &[&str] = &["assert_eq", "format", "println", "vec"];
+
 /// A misused call of something with a target's name.
 struct Call<'a> {
     name: &'a str,
@@ -617,6 +641,8 @@ struct Call<'a> {
     /// How the receiver of a method call has that type.
     via: Option<Via>,
     misuse: Misuse,
+    /// The one of [`MACROS`] it is an argument of.
+    in_macro: Option<&'a str>,
     /// The inline modules around it.
     scope: Vec<&'a str>,
     /// Inside another item of that module (a function, an `impl`).
@@ -647,6 +673,9 @@ struct Facts<'a> {
     imports: Vec<Import<'a>>,
     /// A glob import inside a function.
     local_glob: bool,
+    /// A glob import that may bring in a macro: any but a `use super::*` in an
+    /// inline module, whose parent's imports are in this file.
+    other_glob: bool,
     /// Modules and types: the name, and the inline modules around it (`None`
     /// inside a function, and for a type parameter).
     types: Vec<(&'a str, Option<Vec<&'a str>>)>,
@@ -664,6 +693,7 @@ impl<'a> Facts<'a> {
             bound: HashSet::new(),
             imports: Vec::new(),
             local_glob: false,
+            other_glob: false,
             types: Vec::new(),
             in_traits: HashSet::new(),
         }
@@ -673,6 +703,7 @@ impl<'a> Facts<'a> {
         self.names.add(node, src);
         match node.kind() {
             "call_expression" => self.add_call(node, src, targets),
+            "macro_invocation" => self.add_macro(node, src, targets),
             "function_item" | "function_signature_item" | "const_item" | "static_item" => {
                 let Some(name) = name(node, "name", src).filter(|n| targets.contains(n)) else {
                     return;
@@ -741,7 +772,12 @@ impl<'a> Facts<'a> {
                     };
                     todo.extend(node.child_by_field_name("list").map(|l| (l, path)));
                 }
-                "use_wildcard" => self.local_glob |= scope.is_none(),
+                "use_wildcard" => {
+                    self.local_glob |= scope.is_none();
+                    let inline = scope.as_ref().is_some_and(|s| !s.is_empty());
+                    let of_super = joined(node.named_child(0)) == ["super"];
+                    self.other_glob |= !(inline && of_super);
+                }
                 "identifier" | "scoped_identifier" | "self" | "use_as_clause" => {
                     let mut path = joined(match node.kind() {
                         "use_as_clause" => node.child_by_field_name("path"),
@@ -799,10 +835,66 @@ impl<'a> Facts<'a> {
                 path,
                 via,
                 misuse,
+                in_macro: None,
                 scope,
                 nested,
                 item: outermost(node),
             });
+        }
+    }
+
+    /// Add the calls that are whole arguments of one of [`MACROS`]. Its
+    /// arguments are only tokens, so anything but `path(..)` is left out.
+    fn add_macro(&mut self, node: Node, src: &'a str, targets: &HashSet<&str>) {
+        let Some(path) = node.child_by_field_name("macro") else {
+            return;
+        };
+        let path = text(path, src).map(segments).unwrap_or_default();
+        let in_macro = match path.as_slice() {
+            [m] | ["std" | "core" | "alloc", m] | ["", "std" | "core" | "alloc", m] => *m,
+            _ => return,
+        };
+        if !MACROS.contains(&in_macro) {
+            return;
+        }
+        let parts = children(node);
+        let Some(tree) = parts.iter().find(|n| n.kind() == "token_tree") else {
+            return;
+        };
+        if !text(*tree, src).is_some_and(|t| targets.iter().any(|n| mentions(t, n))) {
+            return;
+        }
+        let format_string = match in_macro {
+            "vec" if needs_values(node, src) => None,
+            "vec" => return,
+            "assert_eq" => Some(2),
+            _ => Some(0),
+        };
+        let Some((scope, nested)) = scope(node, src) else {
+            return;
+        };
+        let tokens = children(*tree);
+        let [_, tokens @ .., _] = tokens.as_slice() else {
+            return;
+        };
+        let arguments = tokens.split(|t| matches!(t.kind(), "," | ";"));
+        for (i, argument) in arguments.enumerate() {
+            let path = called_path(argument, src).filter(|_| Some(i) != format_string);
+            let Some(path) = path else {
+                continue;
+            };
+            if let Some(name) = path.last().copied().filter(|n| targets.contains(n)) {
+                self.calls.push(Call {
+                    name,
+                    path,
+                    via: None,
+                    misuse: Misuse::Value,
+                    in_macro: Some(in_macro),
+                    scope: scope.clone(),
+                    nested,
+                    item: outermost(node),
+                });
+            }
         }
     }
 
@@ -852,6 +944,7 @@ impl<'a> Facts<'a> {
 fn misuses<'a>(
     files: &[RustFile<'_, 'a>],
     targets: &[Target<'a>],
+    redefined: &[&str],
     v: usize,
     in_traits: &mut HashSet<&'a str>,
 ) -> Option<Vec<Vec<usize>>> {
@@ -877,6 +970,13 @@ fn misuses<'a>(
         walk(&*f.trees[v].get()?, |node| facts.add(node, src, &names));
         in_traits.extend(&facts.in_traits);
         for call in &facts.calls {
+            if call.in_macro.is_some_and(|m| {
+                facts.other_glob
+                    || redefined.contains(&m)
+                    || facts.imports.iter().any(|i| i.alias == m)
+            }) {
+                continue; // The macro may be another one.
+            }
             let at = At {
                 v,
                 file,
@@ -969,14 +1069,117 @@ fn receiver<'a>(callee: Node, src: &'a str) -> Option<(Via, Vec<&'a str>)> {
         .then(|| text(ty, src).map(|t| (via, segments(t))))?
 }
 
-/// How `call` misuses its result if that is a future; `None` when it may not.
-fn misuse(call: Node, src: &str) -> Option<Misuse> {
-    let mut node = call;
+/// Those of [`MACROS`] that some text of the merge may define itself.
+fn redefined_macros(files: &[RustFile], opaque: &[&str]) -> Vec<&'static str> {
+    let texts = || {
+        let parsed = files.iter().flat_map(|f| f.src);
+        parsed.chain(opaque.iter().copied())
+    };
+    let any = texts().any(|t| t.contains("macro_use"));
+    let defined = |m: &str| texts().any(|t| defines_macro(t, m));
+    let macros = MACROS.iter().copied();
+    macros.filter(|m| any || defined(m)).collect()
+}
+
+/// Whether `src` has the text `macro_rules! NAME`.
+fn defines_macro(src: &str, name: &str) -> bool {
+    src.split("macro_rules").skip(1).any(|rest| {
+        let rest = rest.trim_start().strip_prefix('!').map(str::trim_start);
+        rest.map(|r| r.strip_prefix("r#").unwrap_or(r))
+            .is_some_and(|r| keyword(r, name).is_some())
+    })
+}
+
+/// The path that is called if `tokens` are exactly `path(..)`.
+fn called_path<'a>(tokens: &[Node], src: &'a str) -> Option<Vec<&'a str>> {
+    let (arguments, path) = tokens.split_last()?;
+    let is_call = arguments.kind() == "token_tree"
+        && arguments.child(0).is_some_and(|open| open.kind() == "(");
+    let is_path = path.len() % 2 == 1
+        && path.iter().enumerate().all(|(i, n)| match n.kind() {
+            "identifier" | "self" | "super" | "crate" => i % 2 == 0,
+            "::" => i % 2 == 1,
+            _ => false,
+        });
+    let range = path.first()?.start_byte()..path.last()?.end_byte();
+    let written = src.get(range).filter(|_| is_call && is_path)?;
+    Some(segments(written))
+}
+
+/// Whether the `vec![..]` at `invocation` must be a `Vec` of something that is
+/// not a future, by the type written for it.
+fn needs_values(invocation: Node, src: &str) -> bool {
+    written_type(invocation).is_some_and(|ty| is_vec_of_values(ty, src))
+}
+
+/// The type written for the value `node`: its `let`'s, or the return type of
+/// the function that returns it.
+fn written_type(node: Node) -> Option<Node> {
+    let (node, parent) = unwrapped(node)?;
+    let function = match parent.kind() {
+        "let_declaration" => {
+            let is_value = parent.child_by_field_name("value") == Some(node);
+            return parent.child_by_field_name("type").filter(|_| is_value);
+        }
+        "block" => {
+            let mut next = node.next_sibling();
+            while let Some(extra) = next.filter(Node::is_extra) {
+                next = extra.next_sibling();
+            }
+            let function = parent
+                .parent()
+                .filter(|_| next.is_some_and(|n| n.kind() == "}"))?;
+            function
+                .child_by_field_name("body")
+                .filter(|body| *body == parent && function.kind() == "function_item")?;
+            function
+        }
+        "return_expression" => {
+            let mut around = parent.parent()?;
+            while around.kind() != "function_item" {
+                if matches!(
+                    around.kind(),
+                    "closure_expression" | "async_block" | "gen_block"
+                ) {
+                    return None;
+                }
+                around = around.parent()?;
+            }
+            around
+        }
+        _ => return None,
+    };
+    function.child_by_field_name("return_type")
+}
+
+/// Whether `ty` is `Vec<T>` with a `T` that is known not to be a future.
+fn is_vec_of_values(ty: Node, src: &str) -> bool {
+    let is_vec = ty.kind() == "generic_type"
+        && ty
+            .child_by_field_name("type")
+            .and_then(|n| text(n, src))
+            .is_some_and(|path| segments(path).last() == Some(&"Vec"));
+    let Some(arguments) = ty.child_by_field_name("type_arguments").filter(|_| is_vec) else {
+        return false;
+    };
+    let mut arguments = children(arguments);
+    arguments.retain(Node::is_named);
+    matches!(arguments.as_slice(), [of] if result(*of, src) == Returns::Plain)
+}
+
+/// `node` with the parentheses around it, and the parent of that.
+fn unwrapped(mut node: Node) -> Option<(Node, Node)> {
     let mut parent = node.parent()?;
     while parent.kind() == "parenthesized_expression" {
         node = parent;
         parent = node.parent()?;
     }
+    Some((node, parent))
+}
+
+/// How `call` misuses its result if that is a future; `None` when it may not.
+fn misuse(call: Node, src: &str) -> Option<Misuse> {
+    let (node, parent) = unwrapped(call)?;
     let is_misuse = match parent.kind() {
         "expression_statement" => return Some(Misuse::Bare),
         "try_expression" => true,
