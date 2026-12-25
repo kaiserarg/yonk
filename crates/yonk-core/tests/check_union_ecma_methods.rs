@@ -1,6 +1,8 @@
 //! A string one side removes from a TypeScript union that the other side starts
 //! to use with `satisfies` or as a method's argument (bead yonk-1lp83.133).
-use yonk_core::checks::{check, check_merge, FileVersions, Finding, FindingKind, MergeSide};
+use yonk_core::checks::{
+    check, check_merge, check_merge_in, FileVersions, Finding, FindingKind, MergeSide, RepoFiles,
+};
 use yonk_core::line::{merge_lines, Labels};
 use yonk_core::parse::parse_entities;
 use yonk_core::Language;
@@ -93,6 +95,8 @@ fn with_class(added: &str) -> String {
     importing(&format!("class K {{\n  run(m: Mode) {{}}\n}}\n{added}"))
 }
 
+/// `ts-union-method-arg` gets `k.ts` as a file of the merge here. `yonk check`
+/// doesn't give it: see [`method_of_a_class_in_an_unchanged_file`].
 #[test]
 fn bead_cases() {
     let m = "export type M = 'fast' | 'slow';\n";
@@ -127,6 +131,63 @@ fn bead_cases() {
             };
             assert_eq!(findings(name, &files, side), [want], "{name}");
         }
+    }
+}
+
+/// A repository with one file that the merge did not change.
+struct Unchanged(&'static str, &'static str);
+
+impl RepoFiles for Unchanged {
+    fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+        let text = |p: &String| (p == self.0).then(|| self.1.to_string());
+        paths.iter().map(text).collect()
+    }
+}
+
+/// `ts-union-method-arg` as `yonk check` runs it: `k.ts`, which neither side
+/// changed, is only in the repository.
+#[test]
+#[ignore = "known miss: checks/mod.rs does not pass the repository to union_ecma"]
+fn method_of_a_class_in_an_unchanged_file() {
+    let m = "export type M = 'fast' | 'slow';\n";
+    let less = "export type M = 'fast';\n";
+    let k = "import { M } from './a';\nexport class K {\n  run(m: M) {\n    return m;\n  }\n}\n";
+    let base = "export const u = 0;\n";
+    let user = "import { K } from './k';\nexport function g(k: K) {\n  return k.run('slow');\n}\n";
+    let repo = Unchanged("k.ts", k);
+    let file = |path, base, ours, theirs, merged| FileVersions {
+        path,
+        base,
+        ours,
+        theirs,
+        merged,
+    };
+    for (side, files, message) in [
+        (
+            MergeSide::Ours,
+            [
+                file("a.ts", m, less, m, less),
+                file("u.ts", base, base, user, user),
+            ],
+            "ours removed `\"slow\"` from `M`, but theirs added `k.run('slow')`",
+        ),
+        (
+            MergeSide::Theirs,
+            [
+                file("a.ts", m, m, less, less),
+                file("u.ts", base, user, base, user),
+            ],
+            "theirs removed `\"slow\"` from `M`, but ours added `k.run('slow')`",
+        ),
+    ] {
+        let want = Finding {
+            path: Some("u.ts".to_string()),
+            kind: FindingKind::MissingField,
+            symbol: "M".to_string(),
+            side: Some(side),
+            message: message.to_string(),
+        };
+        assert_eq!(check_merge_in(&files, &repo), [want]);
     }
 }
 
