@@ -11,10 +11,36 @@
 //! Known limits: unary expressions other than `typeof K` (such as `!K`), a
 //! computed key `[K.x]` of a class member or a destructuring pattern, and a use
 //! in an enum's body are not reported.
+//!
+//! # A declaration that became a type
+//!
+//! The same error follows when the import stays as it is and the declaration
+//! stops being a value: one side turns `enum E` into `type E = ..`, or
+//! `class K` into `interface K`, and the other side adds `E.A` or `new K()` in
+//! a file that imports the name (bead yonk-1lp83.303). It is reported when
+//!
+//! - the declaring file exports the name as an enum or a class in the base and
+//!   on the other side, and only as a type or an interface on the first side
+//!   and in the merge, with nothing else in the file spelled like it that could
+//!   be a value (`const E = {..}` beside `type E`);
+//! - the using file imports it once, by name, through a relative path that can
+//!   only mean the declaring file, and its uses pass the rules above.
+//!
+//! Still missed: default and namespace imports, `export { E as F }`, barrels,
+//! path aliases, directory index files, JavaScript users, a `const` or a
+//! function that became a type, a class replaced by a re-export of a type,
+//! `declare` enums and classes, and uses inside the declaring file. Files
+//! outside the merge are not seen: with an unchanged `a.ts` beside a changed
+//! `a.tsx`, `./a` is taken to be the changed one.
 
-use super::{mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED};
+use super::keys_ecma::resolves_to;
+use super::{
+    is_definition, mentions, plain_string, strip_dup_suffix, uses_ts, walk, FileAnalysis, Finding,
+    FindingKind, MergeSide, BASE, MERGED,
+};
+use crate::entity_diff::line_of;
 use crate::Language;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use tree_sitter::{Node, Tree};
 
 /// The longest use a message quotes.
@@ -30,6 +56,28 @@ pub(super) fn run(files: &[FileAnalysis], out: &mut Vec<Finding>) {
             }
         }
     }
+    for home in files {
+        for side in [MergeSide::Ours, MergeSide::Theirs] {
+            declarations_became_types(files, home, side, out);
+        }
+    }
+}
+
+fn is_typescript(f: &FileAnalysis) -> bool {
+    matches!(f.lang, Language::TypeScript | Language::Tsx)
+}
+
+fn is_declaration_file(path: &str) -> bool {
+    [".d.ts", ".d.mts", ".d.cts"]
+        .iter()
+        .any(|d| path.ends_with(d))
+}
+
+/// Whether a comment in `src` may turn type errors off.
+fn silenced(src: &str) -> bool {
+    ["@ts-ignore", "@ts-expect-error", "@ts-nocheck"]
+        .iter()
+        .any(|off| src.contains(off))
 }
 
 /// Whether `side` may have made an import of `f` type-only, and the other side
@@ -37,7 +85,7 @@ pub(super) fn run(files: &[FileAnalysis], out: &mut Vec<Finding>) {
 fn may_apply(f: &FileAnalysis, side: MergeSide) -> bool {
     let (x, y) = (side.version(), side.other().version());
     let src = &f.src;
-    if !matches!(f.lang, Language::TypeScript | Language::Tsx)
+    if !is_typescript(f)
         || src[x] == src[BASE]
         || src[y] == src[BASE]
         || src[MERGED] == src[x]
@@ -45,10 +93,7 @@ fn may_apply(f: &FileAnalysis, side: MergeSide) -> bool {
     {
         return false;
     }
-    let declarations = [".d.ts", ".d.mts", ".d.cts"];
-    if f.path
-        .is_some_and(|p| declarations.iter().any(|d| p.ends_with(d)))
-    {
+    if f.path.is_some_and(is_declaration_file) {
         return false;
     }
     // An import that became type-only is gone from the base's, and new in `x`.
@@ -58,9 +103,7 @@ fn may_apply(f: &FileAnalysis, side: MergeSide) -> bool {
             .iter()
             .any(|text| !base.contains(text) && mentions(text, "type"))
         && (BASE..=MERGED).all(|v| f.tree_ok(v))
-        && !["@ts-ignore", "@ts-expect-error", "@ts-nocheck"]
-            .iter()
-            .any(|off| src[MERGED].contains(off))
+        && !silenced(src[MERGED])
 }
 
 /// Version `v`'s import statements. An import entity holds a whole block of
@@ -117,23 +160,13 @@ fn check(f: &FileAnalysis, side: MergeSide, out: &mut Vec<Finding>) -> Option<()
         ) else {
             continue;
         };
-        let count = |uses: &[&str], use_: &str| uses.iter().filter(|u| **u == use_).count();
-        let Some(added) = merged.iter().find(|u| count(&after, u) > count(&before, u)) else {
+        let Some(added) = first_added(&merged, &before, &after) else {
             continue;
         };
-        let reported = out.iter().any(|o| {
-            o.kind == FindingKind::BrokenReference
-                && o.path.as_deref() == f.path
-                && o.symbol == name
-        });
-        if reported {
+        if is_reported(out, f, name) {
             continue;
         }
-        let what = if added.contains('\n') || added.len() > MAX_SNIPPET_BYTES {
-            format!("a value use of `{name}`")
-        } else {
-            format!("`{added}`")
-        };
+        let what = quote(added.code, name);
         out.push(Finding {
             path: f.path.map(str::to_string),
             kind: FindingKind::BrokenReference,
@@ -147,6 +180,353 @@ fn check(f: &FileAnalysis, side: MergeSide, out: &mut Vec<Finding>) -> Option<()
         });
     }
     Some(())
+}
+
+/// The first use of the merge that a side has more often than the base.
+fn first_added<'u, 's>(
+    merged: &'u [ValueUse<'s>],
+    before: &[ValueUse],
+    after: &[ValueUse],
+) -> Option<&'u ValueUse<'s>> {
+    let count = |uses: &[ValueUse], code: &str| uses.iter().filter(|u| u.code == code).count();
+    merged
+        .iter()
+        .find(|u| count(after, u.code) > count(before, u.code))
+}
+
+/// Whether a broken use of `name` in `f` is reported already.
+fn is_reported(out: &[Finding], f: &FileAnalysis, name: &str) -> bool {
+    out.iter().any(|o| {
+        o.kind == FindingKind::BrokenReference && o.path.as_deref() == f.path && o.symbol == name
+    })
+}
+
+/// `code` in quotes, or words for it when it is long.
+fn quote(code: &str, name: &str) -> String {
+    if code.contains('\n') || code.len() > MAX_SNIPPET_BYTES {
+        format!("a value use of `{name}`")
+    } else {
+        format!("`{code}`")
+    }
+}
+
+/// Report the value uses the other side added of the enums and classes of
+/// `home` that `side` turned into types.
+fn declarations_became_types<'a>(
+    files: &[FileAnalysis<'a>],
+    home: &FileAnalysis<'a>,
+    side: MergeSide,
+    out: &mut Vec<Finding>,
+) {
+    for name in retyped_names(home, side) {
+        let users: Vec<_> = files
+            .iter()
+            .filter(|f| !std::ptr::eq(*f, home) && may_use(f, side.other(), name))
+            .collect();
+        if users.is_empty() || !became_type(home, side, name) {
+            continue;
+        }
+        for f in users {
+            // `None`: unclear, so there is nothing to say.
+            let _ = check_user(files, home, f, side, name, out);
+        }
+    }
+}
+
+/// The names of `home` that `side` may have turned from an enum or a class
+/// into a type. Reads no syntax tree.
+fn retyped_names<'a>(home: &'a FileAnalysis, side: MergeSide) -> BTreeSet<&'a str> {
+    let x = side.version();
+    if !is_typescript(home)
+        || home.path.map_or(true, is_declaration_file)
+        || home.src[x] == home.src[BASE]
+        || !(BASE..=MERGED).all(|v| home.tree_ok(v))
+    {
+        return BTreeSet::new();
+    }
+    // The top-level definitions of version `v` that mention one of `words`.
+    let defined = |v: usize, words: [&str; 2]| -> BTreeSet<&'a str> {
+        home.entities[v]
+            .iter()
+            .filter(|e| is_definition(e) && !e.name.contains(['.', '/']))
+            .filter(|e| {
+                let text = home.src[v].get(e.span.clone());
+                text.is_some_and(|t| words.iter().any(|w| mentions(t, w)))
+            })
+            .map(|e| strip_dup_suffix(&e.name))
+            .collect()
+    };
+    let types = defined(x, ["type", "interface"]);
+    if types.is_empty() {
+        return types;
+    }
+    let values = defined(BASE, ["enum", "class"]);
+    types.intersection(&values).copied().collect()
+}
+
+/// Whether `adder` may have added a use of the import `name` to `f`. Reads no
+/// syntax tree.
+fn may_use(f: &FileAnalysis, adder: MergeSide, name: &str) -> bool {
+    let y = adder.version();
+    is_typescript(f)
+        && f.path.is_some_and(|p| !is_declaration_file(p))
+        && f.src[y] != f.src[BASE]
+        && mentions(f.src[y], name)
+        && mentions(f.src[MERGED], name)
+        && (BASE..=MERGED).all(|v| f.tree_ok(v))
+        && !silenced(f.src[MERGED])
+}
+
+/// Whether `home` exports `name` as a value in the base and on the other side,
+/// and as nothing but a type on `side` and in the merge.
+fn became_type(home: &FileAnalysis, side: MergeSide, name: &str) -> bool {
+    // `side` first: most often it settles the matter. One tree at a time.
+    [
+        (side.version(), Declared::Type),
+        (MERGED, Declared::Type),
+        (BASE, Declared::Value),
+        (side.other().version(), Declared::Value),
+    ]
+    .into_iter()
+    .all(|(v, want)| {
+        home.tree(v)
+            .is_some_and(|tree| declared(&tree, home.src[v], name) == want)
+    })
+}
+
+/// What a module exports under a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Declared {
+    /// An enum or a class.
+    Value,
+    /// Types and interfaces only.
+    Type,
+    /// Nothing, something else, or something that may be a value too.
+    Unknown,
+}
+
+fn declared(tree: &Tree, src: &str, name: &str) -> Declared {
+    let named = |node: Node, field: &str| {
+        let found = node.child_by_field_name(field);
+        found.is_some_and(|n| src.get(n.byte_range()) == Some(name))
+    };
+    let root = tree.root_node();
+    let (mut exports_value, mut exports_type, mut stars) = (false, false, false);
+    let (mut values, mut types, mut others) = (0, 0, 0);
+    let mut cursor = root.walk();
+    for statement in root.named_children(&mut cursor) {
+        let exports = statement.kind() == "export_statement";
+        let declaration = if exports {
+            statement.child_by_field_name("declaration")
+        } else {
+            Some(statement)
+        };
+        if let Some(node) = declaration.filter(|d| named(*d, "name")) {
+            match node.kind() {
+                "enum_declaration" | "class_declaration" | "abstract_class_declaration" => {
+                    values += 1;
+                }
+                "interface_declaration" | "type_alias_declaration" => types += 1,
+                _ => others += 1,
+            }
+            if exports && !has(statement, "default") {
+                exports_value = true;
+                exports_type = true;
+            }
+        }
+        if !exports {
+            continue;
+        }
+        stars |= has(statement, "*");
+        let Some(clause) = child(statement, "export_clause") else {
+            continue;
+        };
+        if statement.child_by_field_name("source").is_some() {
+            continue;
+        }
+        let mut specs = clause.walk();
+        for spec in clause.named_children(&mut specs) {
+            if spec.kind() == "export_specifier"
+                && named(spec, "name")
+                && spec.child_by_field_name("alias").is_none()
+            {
+                exports_type = true;
+                exports_value |= !has(statement, "type") && !has(spec, "type");
+            }
+        }
+    }
+    if values > 0 && exports_value {
+        return Declared::Value;
+    }
+    if values > 0 || others > 0 || types == 0 || !exports_type || stars {
+        return Declared::Unknown;
+    }
+    // Any other identifier of that name may declare a value or export one.
+    let mut clear = true;
+    walk(tree, |node| {
+        let suspect = match node.kind() {
+            "identifier" => !is_plain_export(node),
+            "shorthand_property_identifier_pattern" => true,
+            "type_identifier" => node.parent().is_some_and(|p| {
+                matches!(
+                    p.kind(),
+                    "class" | "class_declaration" | "abstract_class_declaration"
+                ) && p.child_by_field_name("name") == Some(node)
+            }),
+            _ => false,
+        };
+        if suspect && src.get(node.byte_range()) == Some(name) {
+            clear = false;
+        }
+    });
+    if clear {
+        Declared::Type
+    } else {
+        Declared::Unknown
+    }
+}
+
+/// Whether `node` is the `E` of `export { E }`, not of `export { E as F }` or
+/// `export { E } from './e'`.
+fn is_plain_export(node: Node) -> bool {
+    let Some(spec) = node.parent().filter(|p| p.kind() == "export_specifier") else {
+        return false;
+    };
+    let statement = spec.parent().and_then(|clause| clause.parent());
+    spec.child_by_field_name("alias").is_none()
+        && statement.is_some_and(|s| s.child_by_field_name("source").is_none())
+}
+
+/// Report the first value use the other side added to `f` of `name`, which
+/// `side` turned into a type in `home`.
+fn check_user<'a>(
+    files: &[FileAnalysis<'a>],
+    home: &FileAnalysis<'a>,
+    f: &FileAnalysis,
+    side: MergeSide,
+    name: &str,
+    out: &mut Vec<Finding>,
+) -> Option<()> {
+    let (x, y) = (side.version(), side.other().version());
+    // Version `v`'s local name for the import, and its uses.
+    let read = |v: usize| {
+        let tree = f.tree(v)?;
+        let local = imported_as(&tree, f.src[v], files, home, f.path, name)?;
+        Some((local, uses(&tree, f.src[v], local)?))
+    };
+    let (local, merged) = read(MERGED)?;
+    if merged.is_empty() {
+        return None;
+    }
+    let (other_local, after) = read(y)?;
+    if other_local != local {
+        return None;
+    }
+    let uses_in = |v: usize| uses(&*f.tree(v)?, f.src[v], local);
+    // A use the side itself has was broken before the merge.
+    if !uses_in(x)?.is_empty() {
+        return None;
+    }
+    let added = first_added(&merged, &uses_in(BASE)?, &after)?;
+    if is_reported(out, f, local) {
+        return None;
+    }
+    out.push(Finding {
+        path: f.path.map(str::to_string),
+        kind: FindingKind::BrokenReference,
+        symbol: local.to_string(),
+        side: Some(side),
+        message: format!(
+            "{} turned `{name}` of `{}` into a type, but {} added {} (line {} of `{}`)",
+            side.name(),
+            home.path?,
+            side.other().name(),
+            quote(added.code, local),
+            line_of(f.src[MERGED], added.at),
+            f.path?,
+        ),
+    });
+    Some(())
+}
+
+/// The local name of the one import of `name` from `home` in the file at
+/// `path`. `None` when there is none or more than one, when it is type-only or
+/// bound twice, or when it may lead to another file.
+fn imported_as<'s, 'a>(
+    tree: &Tree,
+    src: &'s str,
+    files: &[FileAnalysis<'a>],
+    home: &FileAnalysis<'a>,
+    path: Option<&str>,
+    name: &str,
+) -> Option<&'s str> {
+    let leads_to = |source: &str, f: &FileAnalysis| resolves_to(path, source, f.path) == Some(true);
+    let mut found = named_imports(tree, src, name)?
+        .into_iter()
+        .filter(|(_, source)| leads_to(source, home));
+    let (local, source) = found.next()?;
+    let unclear = found.next().is_some()
+        || !names_file(source, home.path?)
+        || files
+            .iter()
+            .any(|f| !std::ptr::eq(f, home) && uses_ts(f.lang) && leads_to(source, f));
+    let is_value = imports(tree, src)?
+        .get(local)
+        .is_some_and(|b| *b == [false]);
+    (!unclear && is_value).then_some(local)
+}
+
+/// Whether the last part of the import path `source`, which leads to the file
+/// at `home`, names that file and not a directory with an index file in it.
+fn names_file(source: &str, home: &str) -> bool {
+    let (directory, file) = home.rsplit_once('/').unwrap_or(("", home));
+    let Some((stem, extension)) = file.rsplit_once('.') else {
+        return false;
+    };
+    // `./index` may be `index/index.ts`.
+    if stem == "index" && directory.rsplit('/').next() == Some("index") {
+        return false;
+    }
+    let last = source.rsplit('/').next().unwrap_or(source);
+    let Some(written) = last.strip_prefix(stem) else {
+        return false;
+    };
+    match extension {
+        "ts" => matches!(written, "" | ".js" | ".ts"),
+        "tsx" => matches!(written, "" | ".js" | ".jsx" | ".tsx"),
+        _ => false,
+    }
+}
+
+/// The local name and the source of each import of `name` by name. `None` when
+/// one can't be read.
+fn named_imports<'s>(tree: &Tree, src: &'s str, name: &str) -> Option<Vec<(&'s str, &'s str)>> {
+    let mut out = Vec::new();
+    let root = tree.root_node();
+    let mut cursor = root.walk();
+    for statement in root.named_children(&mut cursor) {
+        if statement.kind() != "import_statement" {
+            continue;
+        }
+        let named = child(statement, "import_clause").and_then(|c| child(c, "named_imports"));
+        let Some(named) = named else {
+            continue;
+        };
+        let mut specs = named.walk();
+        for spec in named.named_children(&mut specs) {
+            if spec.kind() != "import_specifier" {
+                continue; // A comment.
+            }
+            let imported = spec.child_by_field_name("name")?;
+            if src.get(imported.byte_range()) != Some(name) {
+                continue;
+            }
+            let local = spec.child_by_field_name("alias").unwrap_or(imported);
+            let source = plain_string(statement.child_by_field_name("source")?, src)?;
+            out.push((src.get(local.byte_range())?, source));
+        }
+    }
+    Some(out)
 }
 
 /// The names the top-level imports bind, each with whether it is type-only,
@@ -232,9 +612,17 @@ enum Use<'t> {
     Unknown,
 }
 
-/// The code of each use of `name` as a value, in order. `None` when any
-/// identifier of that name can't be judged.
-fn uses<'s>(tree: &Tree, src: &'s str, name: &str) -> Option<Vec<&'s str>> {
+/// A use of a name as a value.
+struct ValueUse<'s> {
+    /// The code to quote.
+    code: &'s str,
+    /// The byte offset of the name.
+    at: usize,
+}
+
+/// Each use of `name` as a value, in order. `None` when any identifier of that
+/// name can't be judged.
+fn uses<'s>(tree: &Tree, src: &'s str, name: &str) -> Option<Vec<ValueUse<'s>>> {
     let mut out = Some(Vec::new());
     walk(tree, |node| {
         let identifier = matches!(
@@ -250,7 +638,10 @@ fn uses<'s>(tree: &Tree, src: &'s str, name: &str) -> Option<Vec<&'s str>> {
         match classify(node, name) {
             Use::Harmless => {}
             Use::Value(code) => match (src.get(code.byte_range()), &mut out) {
-                (Some(text), Some(uses)) => uses.push(text),
+                (Some(code), Some(uses)) => uses.push(ValueUse {
+                    code,
+                    at: node.start_byte(),
+                }),
                 _ => out = None,
             },
             Use::Unknown => out = None,
@@ -434,6 +825,44 @@ mod tests {
         ] {
             let versions = versions.map(|s| s.as_str());
             assert_eq!(run_dropped(versions), (0, 0), "{name}");
+        }
+    }
+
+    /// Like [`run_dropped`], for an `a.ts` and the `u.ts` that imports it.
+    fn run_two_dropped(a: [&str; 4], u: [&str; 4]) -> (usize, usize) {
+        let versions =
+            [("a.ts", a), ("u.ts", u)].map(|(path, [base, ours, theirs, merged])| FileVersions {
+                path,
+                base,
+                ours,
+                theirs,
+                merged,
+            });
+        let files = versions.map(|v| analyze_file(&v, false).expect("parses"));
+        let mut out = Vec::new();
+        let bytes = reparsed::peak_of(|| run(&files, &mut out));
+        (out.len(), bytes)
+    }
+
+    #[test]
+    fn reads_no_tree_unless_a_declaration_became_a_type() {
+        let enum_ = "export enum E { A = 'a' }\nexport const n = 1;\n";
+        let typed = "export type E = 'a';\nexport const n = 1;\n";
+        let body = "export enum E { A = 'a', B = 'b' }\nexport const n = 1;\n";
+        let old = "export const u = 0;\n";
+        let using = "import { E } from './a';\nexport const u = E.A;\n";
+        let user = [old, old, using, using];
+
+        let (found, bytes) = run_two_dropped([enum_, typed, enum_, typed], user);
+        assert_eq!(found, 1);
+        // One tree at a time.
+        assert_eq!(bytes, enum_.len().max(using.len()));
+
+        for (name, a, u) in [
+            ("a body edit only", [enum_, body, enum_, body], user),
+            ("no use", [enum_, typed, enum_, typed], [old; 4]),
+        ] {
+            assert_eq!(run_two_dropped(a, u), (0, 0), "{name}");
         }
     }
 }
