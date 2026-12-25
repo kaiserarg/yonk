@@ -20,21 +20,25 @@
 //! parse may add to any declaration once it seems to hold a `declare module`
 //! or `declare global` with an interface.
 //!
-//! Known limit: only files of the merge are seen, so `./i` is taken for
-//! `i/index.ts` there even when an unchanged `i.ts` outside it is what the
-//! import really names.
+//! `./i` names `i.ts` before `i/index.ts`. When a finding rests on an import of
+//! an index file, the repository is asked once whether an unchanged file wins
+//! over it ([`before_index`]); if one does, or that can't be told, there is no
+//! finding (bead yonk-1lp83.65). [`super::check_merge`] has no repository to
+//! ask and still takes the import for the index file.
 //!
 //! What a version declares is read into [`Decls`], which borrow only the
 //! source text: a wide merge drops its syntax trees, and this check parses
 //! them again one at a time.
 
 use super::keys_ecma::resolves_to;
+use super::moved_import_ecma::{before_index, not_shadowed};
 use super::{
-    plain_string, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
+    plain_string, walk, FileAnalysis, Finding, FindingKind, MergeSide, RepoFiles, BASE, MERGED,
+    OURS, THEIRS,
 };
 use crate::Language;
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use tree_sitter::{Node, Tree};
 
 /// Members every object has, so no class lacks them.
@@ -53,8 +57,13 @@ const OBJECT_MEMBERS: [&str; 7] = [
 type Id<'s> = (usize, &'s str);
 
 /// Run this check over the analyzed files (see [`super::run`]).
-pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
-    let files: Vec<&FileAnalysis> = files
+pub(super) fn run(
+    all: &[FileAnalysis],
+    opaque: &[&str],
+    repo: Option<&dyn RepoFiles>,
+    out: &mut Vec<Finding>,
+) {
+    let files: Vec<&FileAnalysis> = all
         .iter()
         .filter(|f| matches!(f.lang, Language::TypeScript | Language::Tsx))
         .collect();
@@ -80,6 +89,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     };
     let inputs = [base, ours, theirs];
     let gone = inputs.each_ref().map(|v| v.gone_from(&merged));
+    let mut found = Vec::new();
     for Candidate {
         class,
         iface,
@@ -115,15 +125,17 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
                 continue;
             }
             let elsewhere = path(iface).filter(|_| iface.0 != class.0);
-            out.push(Finding {
+            let finding = Finding {
                 path: path(class).map(str::to_string),
                 kind: FindingKind::MissingField,
                 symbol: iface.1.to_string(),
                 side: Some(side),
                 message: message(class.1, iface.1, elsewhere, side, &members),
-            });
+            };
+            found.push((finding, merged.winners(class, iface)));
         }
     }
+    out.extend(not_shadowed(all, repo, found));
 }
 
 /// Whether `text`, a file that could not be analyzed, may declare (or add to)
@@ -668,6 +680,39 @@ impl<'s> World<'s> {
         }
         let local = (*decls.exports.get(exported)?)?;
         decls.declares(local).then_some((home, local))
+    }
+
+    /// The files that would win over an index file which the imports behind
+    /// "`class` implements `iface`" lead to: those of the interface, and of the
+    /// bases of both.
+    fn winners(&self, class: Id<'s>, iface: Id<'s>) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        let mut seen = HashSet::from([class, iface]);
+        let mut queue = VecDeque::from([class, iface]);
+        while let Some(id) = queue.pop_front() {
+            let (Some(file), Some(decl)) = (self.files.get(id.0), self.declaration(id)) else {
+                continue;
+            };
+            let bases = decl.bases.iter().flatten().map(|name| (*name, false));
+            let listed = decl.implements.iter().filter(|_| id == class);
+            let listed = listed.filter_map(|l| Some((l.name?, true)));
+            for (name, implements) in bases.chain(listed) {
+                let Some(to) = self.resolve(id.0, name) else {
+                    continue;
+                };
+                if implements && to != iface {
+                    continue; // Another interface of the class.
+                }
+                if let Some(Some((source, _))) = file.imports.get(name) {
+                    let home = self.files.get(to.0).and_then(|f| f.path);
+                    out.extend(before_index(file.path, source, home));
+                }
+                if seen.insert(to) {
+                    queue.push_back(to);
+                }
+            }
+        }
+        out
     }
 
     /// The declaration of `id`: `None` when it is unknown.
