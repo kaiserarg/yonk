@@ -10,25 +10,29 @@
 //!   member, static or not, is one it declares itself, public in base and on
 //!   the using side.
 //! - The use is `k.member`, where the nearest `k` is a parameter or a `const`
-//!   or `let` whose written type is exactly the class ([`Uses::binding`]), and
-//!   every other mention of `k` in its scope only reads it ([`is_read`]).
+//!   or `let` whose written type is exactly the class, or a `const` that is
+//!   exactly `new K(..)` ([`Uses::binding`]), and every other mention of `k` in
+//!   its scope only reads it ([`is_read`]). For `new K(..)`, every mention of
+//!   `K` in the file must be the class too ([`Uses::class_is_certain`]).
 //! - The use of a static member is `K.member`, where every mention of `K` in
 //!   the file is the class or a read of it ([`Uses::class_is_certain`]).
-//! - The using file declares the class, or imports it by name through a
-//!   relative path that fits no other file of the merge.
+//! - The using file declares the class, or imports it by name, or for a written
+//!   type `a.K` with `import * as a`, through a relative path that fits no other
+//!   file of the merge.
 //! - A `protected` member may be public in a subclass, so there a receiver
 //!   that may have been narrowed to one is no use either
 //!   ([`Uses::may_narrow`]). Nor is a use in a function whose `this` may be
 //!   the class, which TypeScript lets in ([`may_bind_this`]).
 //!
-//! Limits: receivers without a written type, default and namespace imports,
-//! barrel files and path aliases are not reported, nor are uses inside any
-//! decorator or in files the merge did not change. Neither is a use of a static
-//! member through a subclass (`S.member`) or through `this`, nor one of a
-//! `protected` static member in a file that passes `K` to a function, compares
-//! it or calls another method on it. The check only sees the files of the
-//! merge: it takes `./k` for a changed `k/index.ts` even when an unchanged
-//! `k.ts` beside it is what the import means.
+//! Limits: other receivers without a written type are not reported (`let k =
+//! new K()`, `new K().run()`, `new a.K()`), nor are default imports, `import a =
+//! require()`, barrel files and path aliases, nor uses inside any decorator or
+//! in files the merge did not change. Neither is a use of a static member
+//! through a namespace (`a.K.member`), a subclass (`S.member`) or `this`, nor
+//! one of a `protected` member, on `K` or on `new K(..)`, in a file that passes
+//! `K` to a function, compares it or calls another method on it. The check
+//! only sees the files of the merge: it takes `./k` for a changed `k/index.ts`
+//! even when an unchanged `k.ts` beside it is what the import means.
 //!
 //! The kind is not `BrokenReference`: the merge acts on that one as if the
 //! name were gone.
@@ -315,10 +319,20 @@ fn is_class_declaration(node: Node) -> bool {
 fn type_declarations(tree: &Tree, src: &str, name: &str) -> usize {
     let mut count = 0;
     walk(tree, |node| {
-        if !matches!(node.kind(), "type_identifier" | "identifier")
-            || src.get(node.byte_range()) != Some(name)
+        if !matches!(
+            node.kind(),
+            "type_identifier" | "identifier" | "property_identifier"
+        ) || src.get(node.byte_range()) != Some(name)
         {
             return;
+        }
+        // `namespace N.a` declares `N` and, in it, `a`.
+        let mut node = node;
+        while let Some(dotted) = node
+            .parent()
+            .filter(|p| matches!(p.kind(), "nested_identifier" | "member_expression"))
+        {
+            node = dotted;
         }
         let declares = node.parent().is_some_and(|p| match p.kind() {
             "class_declaration"
@@ -398,31 +412,49 @@ impl<'a> Target<'_, 'a> {
         }
         let is_home = std::ptr::eq(f, self.home);
         // Read before `f`'s tree, so that only one is held at a time.
-        let reachable = is_home
-            || exports(
-                &*self.home.tree(v)?,
-                self.home.src[v],
-                self.class,
-                self.is_static,
-            );
+        let (reachable, exports_value) = if is_home {
+            (true, true)
+        } else {
+            let (tree, src) = (&*self.home.tree(v)?, self.home.src[v]);
+            let value = exports(tree, src, self.class, true);
+            let reachable = value || (!self.is_static && exports(tree, src, self.class, false));
+            (reachable, value)
+        };
         let tree = &*f.tree(v)?;
-        let (class, declared) = if is_home {
-            (self.class, 1)
+        let (class, namespace, as_value) = if is_home {
+            (Some(self.class), None, true)
         } else {
             let mut locals = imports(tree, src, self.class);
             locals.retain(|(_, source, _)| self.is_home(f.path, source));
-            match locals.as_slice() {
-                [] => return Some(Used::default()),
+            let (class, type_only) = match locals.as_slice() {
+                [] => (None, false),
                 // `K.member` on a name that is only a type was broken before.
                 [(_, _, true)] if self.is_static => return None,
-                [(local, ..)] => (*local, 0),
+                [(local, _, type_only)] => (Some(*local), *type_only),
                 _ => return None,
+            };
+            let mut spaces = Vec::new();
+            if !self.is_static {
+                spaces = namespaces(tree, src);
+                spaces.retain(|(_, source)| self.is_home(f.path, source));
             }
+            let namespace = match spaces.as_slice() {
+                [] => None,
+                [(local, _)] => Some(*local),
+                _ => return None,
+            };
+            if class.is_none() && namespace.is_none() {
+                return Some(Used::default());
+            }
+            (class, namespace, exports_value && !type_only)
         };
+        let declared = usize::from(is_home);
         if ["@ts-ignore", "@ts-expect-error", "@ts-nocheck"]
             .iter()
             .any(|silencer| src.contains(silencer))
-            || type_declarations(tree, src, class) != declared
+            || class.is_some_and(|class| type_declarations(tree, src, class) != declared)
+            // Something nested may shadow the namespace.
+            || namespace.is_some_and(|a| type_declarations(tree, src, a) != 0)
             || !reachable
         {
             return None;
@@ -430,10 +462,13 @@ impl<'a> Target<'_, 'a> {
         let mut uses = Uses {
             src,
             class,
+            namespace,
+            exported: self.class,
             member: self.member,
             is_static: self.is_static,
             access: self.access,
             bindings: HashMap::new(),
+            constructed: false,
         };
         let mut used = Used::default();
         walk(tree, |node| {
@@ -446,6 +481,10 @@ impl<'a> Target<'_, 'a> {
             }
         });
         if self.is_static && used.all > 0 && !uses.class_is_certain(tree, is_home) {
+            return None;
+        }
+        // Not zero uses: in base, that would make an old use look added.
+        if uses.constructed && !(as_value && uses.class_is_certain(tree, is_home)) {
             return None;
         }
         Some(used)
@@ -461,22 +500,40 @@ impl<'a> Target<'_, 'a> {
     }
 }
 
+/// What a scope's binding of a name holds.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Receiver {
+    /// Perhaps not the class.
+    Doubt,
+    /// The class, by its written type.
+    Written,
+    /// What `new K(..)` made, if [`Uses::class_is_certain`] confirms `K`.
+    Constructed,
+}
+
 /// Finds the uses in one version of a file.
 struct Uses<'s> {
     src: &'s str,
-    /// The class's name in this file.
-    class: &'s str,
+    /// The class's name in this file, unless only a namespace has it.
+    class: Option<&'s str>,
+    /// The name of the `import * as a` of the declaring file.
+    namespace: Option<&'s str>,
+    /// The class's name in the declaring file.
+    exported: &'s str,
     member: &'s str,
     is_static: bool,
     access: Access,
     /// [`Uses::binding`] by scope and name.
-    bindings: HashMap<(usize, &'s str), Option<bool>>,
+    bindings: HashMap<(usize, &'s str), Option<Receiver>>,
+    /// Whether a use found so far is on a [`Receiver::Constructed`].
+    constructed: bool,
 }
 
 impl<'s> Uses<'s> {
     /// Whether the member access `node` is on a variable that certainly holds
     /// the class, from where the member can't be used. For a static member, it
-    /// is on the class's name, which [`Uses::class_is_certain`] has to confirm.
+    /// is on the class's name. [`Uses::class_is_certain`] has to confirm that
+    /// name, and the one in `new K(..)`.
     fn is_outside_use(&mut self, node: Node) -> bool {
         let Some(name) = node
             .child_by_field_name("object")
@@ -487,7 +544,7 @@ impl<'s> Uses<'s> {
             return false;
         };
         if self.is_static {
-            return name == self.class && self.is_outside_class(node);
+            return Some(name) == self.class && self.is_outside_class(node);
         }
         let mut certain = None;
         let mut at = node;
@@ -498,8 +555,7 @@ impl<'s> Uses<'s> {
                 // but TypeScript counts it as inside the class.
                 "type_query" | "decorator" => return false,
                 "class_declaration" | "abstract_class_declaration" | "class"
-                    if self.access == Access::Protected
-                        || node_field(scope, "name", self.src) == Some(self.class) =>
+                    if self.access == Access::Protected || self.is_named_as_class(scope) =>
                 {
                     return false;
                 }
@@ -515,12 +571,25 @@ impl<'s> Uses<'s> {
                         found
                     }
                 };
-                if certain == Some(false) {
+                if certain == Some(Receiver::Doubt) {
                     return false;
                 }
             }
         }
-        certain == Some(true)
+        match certain {
+            Some(Receiver::Written) => true,
+            Some(Receiver::Constructed) => {
+                self.constructed = true;
+                true
+            }
+            Some(Receiver::Doubt) | None => false,
+        }
+    }
+
+    /// Whether the class `node` has the name of the class in this file.
+    fn is_named_as_class(&self, node: Node) -> bool {
+        self.class
+            .is_some_and(|class| node_field(node, "name", self.src) == Some(class))
     }
 
     /// Whether a static member can't be used at `node`. Unlike for an instance
@@ -532,8 +601,7 @@ impl<'s> Uses<'s> {
             match scope.kind() {
                 "type_query" | "decorator" => return false,
                 "class_declaration" | "abstract_class_declaration" | "class"
-                    if self.access == Access::Protected
-                        || node_field(scope, "name", self.src) == Some(self.class) =>
+                    if self.access == Access::Protected || self.is_named_as_class(scope) =>
                 {
                     return false;
                 }
@@ -545,26 +613,31 @@ impl<'s> Uses<'s> {
 
     /// Whether every mention of the class's name in the file is its one
     /// declaration or import, or only reads it, and none may narrow it to a
-    /// subclass that makes a `protected` member public.
+    /// subclass that makes a `protected` member public: `new K()` is then one
+    /// of the subclass.
     fn class_is_certain(&self, tree: &Tree, is_home: bool) -> bool {
+        let Some(class) = self.class else {
+            return false;
+        };
+        let narrows = self.access == Access::Protected;
         let mut imported = false;
         all_nodes(tree.root_node(), |n| {
             // The caller has counted the declarations that are types.
-            if !is_name(n, self.src, self.class) || n.kind() == "type_identifier" {
+            if !is_name(n, self.src, class) || n.kind() == "type_identifier" {
                 return true;
             }
             if n.parent().is_some_and(|p| p.kind() == "import_specifier") {
                 return !is_home && !std::mem::replace(&mut imported, true);
             }
-            (is_read(n) || is_class_read(n))
-                && !(self.access == Access::Protected && self.may_narrow(n))
+            (is_read(n) || is_class_read(n)) && !(narrows && self.may_narrow(n))
         })
     }
 
     /// `None` if `scope` itself has no parameter, `const` or `let` called
     /// `name`; otherwise whether that certainly holds the class all through
-    /// the scope. A binding of another form counts as another mention there.
-    fn binding(&self, scope: Node, name: &str) -> Option<bool> {
+    /// the scope, and how we know. A binding of another form counts as another
+    /// mention there.
+    fn binding(&self, scope: Node, name: &str) -> Option<Receiver> {
         let named = |n: Node, field: &str| {
             n.child_by_field_name(field).is_some_and(|id| {
                 id.kind() == "identifier" && self.src.get(id.byte_range()) == Some(name)
@@ -588,32 +661,70 @@ impl<'s> Uses<'s> {
         };
         let id = binding.child_by_field_name(field)?.id();
         let protected = self.access == Access::Protected;
-        let certain = self.is_class(binding)
-            && !(protected
-                && self
-                    .src
-                    .get(scope.byte_range())
-                    .map_or(true, |text| words(text, "instanceof") > 0))
+        let receiver = if self.is_class(binding) {
+            Receiver::Written
+        } else if self.is_constructed(binding) {
+            Receiver::Constructed
+        } else {
+            return Some(Receiver::Doubt);
+        };
+        let certain = !(protected
+            && self
+                .src
+                .get(scope.byte_range())
+                .map_or(true, |text| words(text, "instanceof") > 0))
             && all_nodes(scope, |n| {
                 n.id() == id
                     || !is_name(n, self.src, name)
                     || (is_read(n) && !(protected && self.may_narrow(n)))
             });
-        Some(certain)
+        Some(if certain { receiver } else { Receiver::Doubt })
     }
 
-    /// Whether the written type of `binding` is exactly the class.
+    /// Whether `binding` is a `const` without a written type that is exactly
+    /// `new K(..)`, with `K` the class's name.
+    fn is_constructed(&self, binding: Node) -> bool {
+        let is_const = binding.kind() == "variable_declarator"
+            && binding.child_by_field_name("type").is_none()
+            && binding
+                .parent()
+                .is_some_and(|p| node_field(p, "kind", self.src) == Some("const"));
+        is_const
+            && binding.child_by_field_name("value").is_some_and(|value| {
+                value.kind() == "new_expression"
+                    && value.child_by_field_name("arguments").is_some()
+                    && value
+                        .child_by_field_name("constructor")
+                        .is_some_and(|c| c.kind() == "identifier" && self.is_local_class(c))
+            })
+    }
+
+    /// Whether the text of `node` is the class's name in this file.
+    fn is_local_class(&self, node: Node) -> bool {
+        self.class
+            .is_some_and(|class| self.src.get(node.byte_range()) == Some(class))
+    }
+
+    /// Whether the written type of `binding` is exactly the class: `K`, or
+    /// `a.K` with `a` the namespace.
     fn is_class(&self, binding: Node) -> bool {
         let written = binding
             .child_by_field_name("type")
             .and_then(|annotation| children(annotation).into_iter().next());
-        let name = match written.map(|t| (t, t.kind())) {
-            Some((t, "type_identifier")) => Some(t),
-            Some((t, "generic_type")) => t.child_by_field_name("name"),
-            _ => None,
-        };
-        name.is_some_and(|n| {
-            n.kind() == "type_identifier" && self.src.get(n.byte_range()) == Some(self.class)
+        let name = written.and_then(|t| match t.kind() {
+            "generic_type" => t.child_by_field_name("name"),
+            _ => Some(t),
+        });
+        name.is_some_and(|n| match n.kind() {
+            "type_identifier" => self.is_local_class(n),
+            "nested_type_identifier" => {
+                self.namespace.is_some_and(|namespace| {
+                    n.child_by_field_name("module").is_some_and(|m| {
+                        m.kind() == "identifier" && self.src.get(m.byte_range()) == Some(namespace)
+                    })
+                }) && node_field(n, "name", self.src) == Some(self.exported)
+            }
+            _ => false,
         })
     }
 
@@ -834,6 +945,28 @@ fn imports<'s>(tree: &Tree, src: &'s str, name: &str) -> Vec<(&'s str, &'s str, 
     out
 }
 
+/// The local names the file's top-level `import * as local` bind, each with the
+/// module it stands for.
+fn namespaces<'s>(tree: &Tree, src: &'s str) -> Vec<(&'s str, &'s str)> {
+    let mut out = Vec::new();
+    for statement in children(tree.root_node()) {
+        if statement.kind() != "import_statement" {
+            continue;
+        }
+        let source = statement
+            .child_by_field_name("source")
+            .and_then(|s| plain_string(s, src));
+        let local = child(statement, "import_clause")
+            .and_then(|clause| child(clause, "namespace_import"))
+            .and_then(|namespace| child(namespace, "identifier"))
+            .and_then(|id| src.get(id.byte_range()));
+        if let (Some(source), Some(local)) = (source, local) {
+            out.push((local, source));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -873,6 +1006,13 @@ mod tests {
         assert_eq!(gate(&unrelated, USE), none, "another member");
         assert_eq!(gate(PRIVATE_K, "export const running = 1;\n"), none);
         assert_eq!(gate(PRIVATE_K, ""), none, "no use");
+        for using in [
+            "import { K } from './k';\nconst k = new K();\nk.run();\n",
+            "import * as a from './k';\nexport const f = (k: a.K) => k.run();\n",
+        ] {
+            assert_eq!(gate(PRIVATE_K, using), ["run"], "{using}");
+            assert_eq!(gate(&edited, using), none, "{using}");
+        }
 
         let base = BASE_K.replace("run", "static run");
         let private = base.replace("static", "private static");

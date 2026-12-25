@@ -203,6 +203,7 @@ fn every_direct_use_of_the_value_is_reported() {
         "while (a.run()) one();",
         "return a.run() ? 1 : 2;",
         "return !a.run();",
+        "const h = a.run();\n  return h + 1;",
         // Other members and types of the module may be read.
         "const t: a.T = a.other;\n  return a.run() + a.size;",
     ] {
@@ -283,7 +284,6 @@ fn a_use_that_may_be_of_a_promise_is_silent() {
         "return new a.run() + 1;",
         "return a.run`x` + 1;",
         // Not followed.
-        "const h = a.run();\n  return h + 1;",
         "return a.run().x;",
         "return `${a.run()}`;",
         "return a['run']() + 1;",

@@ -7,30 +7,40 @@
 //! allow the write there. A name is reported when the merged file has a bad
 //! write and base and both sides have none. Every doubt means no finding.
 //!
-//! In another file ([`other_files`], bead yonk-1lp83.111) a write `k.n = 2` is
-//! reported when `k` is a parameter, a local or a `for` variable declared with
-//! exactly the top-level class `K` whose field `n` became `final`. One name can
-//! mean many classes, so `K` must be declared once in the merge's Java files, no
-//! file that can't be analyzed (Kotlin, a syntax error) may mention it, and the
-//! writing file must be in its package and directory, or import it by name
-//! within the same source tree. There is one finding for each writing file and
-//! field, and none if the side that made the field `final` still writes it.
+//! A write through a variable, `k.n = 2`, `k.n++` or `this.k.n = 2`, is
+//! reported in any file of the merge, the class's own too ([`other_files`],
+//! beads yonk-1lp83.111 and yonk-1lp83.169), when the type of `k` is exactly
+//! the top-level class `K` whose field `n` became `final`:
+//!
+//! - `k` is a parameter, a local, a `for` variable or a field of the class
+//!   around the write, declared as `K k`, or a local `var k = new K(..)`
+//!   without a class body;
+//! - one name can mean many classes, so `K` must be declared once in the
+//!   merge's Java files, no file that can't be analyzed (Kotlin, a syntax error)
+//!   may mention it, and the writing file must be in its package and directory,
+//!   or import it by name within the same source tree;
+//! - a `private` field counts only for writes inside its own class.
+//!
+//! There is one finding for each writing file and field, and none if the side
+//! that made the field `final` still writes it.
 //!
 //! Not seen, on purpose:
 //!
-//! - a write in the same file through anything but `t` and `this.t`;
-//! - a write in another file through a field, `K.n`, a call, or a variable of
-//!   type `var`, `K[]`, `K<..>` or `p.K`;
-//! - such a write inside a class with a supertype, which may bring its own `K`,
-//!   or in a class nested in the scope of `k`, which may inherit a field `k`;
+//! - a write through `K.n`, a call, `(k).n`, a longer chain (`this.a.k.n`,
+//!   `U.this.k.n`) or a record component;
+//! - a write through a variable of type `K[]`, `K<..>` or `p.K`, a `var` with any
+//!   other value, or Lombok's `val`;
+//! - a write through a variable inside a class with a supertype, which may
+//!   bring its own `K`, or in a class nested in the scope of `k` (so also when
+//!   `k` is a field of an outer class), which may inherit a field `k`;
 //! - a field of a nested class or an interface, or of a class with Lombok's
 //!   `@Value` or `@FieldDefaults`;
 //! - a class known by `import p.*` only, or in another source tree (a test of a
 //!   main class);
 //! - what a file the merge did not change declares or writes;
-//! - a write of a field in a nested or anonymous class, which may inherit a
-//!   field of that name, or in a constructor or initializer, which may set a
-//!   blank `final`;
+//! - a write `t = 1` of a field in a nested or anonymous class, which may
+//!   inherit a field of that name, or in a constructor or initializer, which
+//!   may set a blank `final`;
 //! - a second write of a local declared without a value, as that takes flow
 //!   analysis;
 //! - a write in a lambda or class to a local around it, which never compiled;
@@ -45,9 +55,9 @@
 //! # Cost
 //!
 //! Without a new `final` on one side and a new write of that name on the other,
-//! only changed lines are compared: nothing is parsed or walked. With both in
-//! different files, the versions of those files are walked once each, and other
-//! files only if they mention the class.
+//! only changed lines are compared: nothing is parsed or walked. With both, the
+//! versions of those files are walked once each, whichever rule asks for them,
+//! and other files only if they mention the class.
 
 use super::{
     mentions, node_field, unwrapped, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE,
@@ -66,41 +76,50 @@ const MAX_SNIPPET: usize = 60;
 
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
-    for f in files {
+    let files: Vec<&FileAnalysis> = files.iter().filter(|f| f.lang.name() == "java").collect();
+    let scans: Vec<Scans> = files.iter().map(|_| Scans::default()).collect();
+    let start = out.len();
+    for (&f, scans) in files.iter().zip(&scans) {
         // A merge that took one side whole added nothing of its own.
-        if f.lang.name() != "java"
-            || f.src[MERGED] == f.src[OURS]
+        if f.src[MERGED] == f.src[OURS]
             || f.src[MERGED] == f.src[THEIRS]
             || !(0..4).all(|v| f.tree_ok(v))
         {
             continue;
         }
-        let scans: [OnceCell<Option<Scan>>; 4] = Default::default();
         for side in [MergeSide::Ours, MergeSide::Theirs] {
             let other = side.other().version();
             let names = candidates(f.src[BASE], f.src[side.version()], f.src[other]);
             if !names.is_empty() {
-                check_side(f, side, &names, &scans, out);
+                check_side(f, side, &names, scans, out);
             }
         }
     }
-    other_files(files, opaque, out);
+    let reported = start..out.len();
+    other_files(&files, &scans, opaque, reported, out);
+}
+
+/// The versions of one file scanned so far; `None` inside for one that can't
+/// be read.
+type Scans<'a> = [OnceCell<Option<Scan<'a>>>; 4];
+
+/// What version `v` of `f` binds and writes; `None` if it can't be read.
+fn scanned<'s, 'a>(f: &FileAnalysis<'a>, scans: &'s Scans<'a>, v: usize) -> Option<&'s Scan<'a>> {
+    // An equal text is walked once.
+    let v = (0..v).find(|&u| f.src[u] == f.src[v]).unwrap_or(v);
+    let read = || f.tree_ok(v).then(|| Some(scan(&*f.tree(v)?, f.src[v])))?;
+    scans.get(v)?.get_or_init(read).as_ref()
 }
 
 /// Report the writes to those of `names` that `side` made `final` in `f`.
-/// `scans` holds the versions scanned so far.
 fn check_side<'a>(
     f: &FileAnalysis<'a>,
     side: MergeSide,
     names: &BTreeSet<&str>,
-    scans: &[OnceCell<Option<Scan<'a>>>; 4],
+    scans: &Scans<'a>,
     out: &mut Vec<Finding>,
 ) -> Option<()> {
-    let get = |v: usize| {
-        scans[v]
-            .get_or_init(|| Some(scan(&*f.tree(v)?, f.src[v])))
-            .as_ref()
-    };
+    let get = |v: usize| scanned(f, scans, v);
     let (base, x) = (get(BASE)?, get(side.version())?);
     for &name in names {
         let (in_base, in_x) = (base.counts(name), x.counts(name));
@@ -145,15 +164,15 @@ fn check_side<'a>(
 }
 
 /// Report the writes `k.n = ..` one side adds in a file when the other made the
-/// field `n` of `k`'s class `final` in another file.
-fn other_files(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
-    let files: Vec<&FileAnalysis> = files
-        .iter()
-        .filter(|f| f.lang.name() == "java" && f.path.is_some())
-        .collect();
-    if files.len() < 2 {
-        return;
-    }
+/// field `n` of `k`'s class `final`, in another file or the same one.
+/// `reported` are the findings in `out` about writes `n = ..`.
+fn other_files<'a>(
+    files: &[&FileAnalysis<'a>],
+    scans: &[Scans<'a>],
+    opaque: &[&str],
+    reported: Range<usize>,
+    out: &mut Vec<Finding>,
+) {
     let readable = || {
         let each = files.iter().enumerate();
         each.filter(|(_, f)| (0..4).all(|v| f.tree_ok(v)))
@@ -176,16 +195,17 @@ fn other_files(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) 
             continue;
         }
         let merge = Merge {
-            files: &files,
+            files,
+            scans,
             opaque,
             side,
-            scans: files.iter().map(|_| Default::default()).collect(),
+            reported: reported.clone(),
         };
         for (home, names) in &made {
             for &name in names {
                 let users: Vec<usize> = wrote
                     .iter()
-                    .filter(|(i, names)| i != home && names.contains(name))
+                    .filter(|(_, names)| names.contains(name))
                     .map(|(i, _)| *i)
                     .collect();
                 if !users.is_empty() {
@@ -199,10 +219,12 @@ fn other_files(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) 
 /// The Java files of a merge in which `side` may have made a field `final`.
 struct Merge<'m, 'a> {
     files: &'m [&'m FileAnalysis<'a>],
+    /// Those of each of `files`.
+    scans: &'m [Scans<'a>],
     opaque: &'m [&'m str],
     side: MergeSide,
-    /// The versions of each file scanned so far.
-    scans: Vec<[OnceCell<Option<Scan<'a>>>; 4]>,
+    /// The findings about writes `n = ..` in the file of the field.
+    reported: Range<usize>,
 }
 
 /// A field `side` made `final`, of a top-level class.
@@ -215,17 +237,14 @@ struct Target<'t> {
     name: &'t str,
     /// Code in other packages may use it.
     public: bool,
+    /// Only code in its own class may use it.
+    private: bool,
 }
 
 impl<'a> Merge<'_, 'a> {
     /// What version `v` of a file binds and writes; `None` if it can't be read.
     fn scan(&self, file: usize, v: usize) -> Option<&Scan<'a>> {
-        let f = self.files.get(file)?;
-        // An equal text is walked once.
-        let v = (0..v).find(|&u| f.src[u] == f.src[v]).unwrap_or(v);
-        let cell = self.scans.get(file)?.get(v)?;
-        cell.get_or_init(|| f.tree_ok(v).then(|| Some(scan(&*f.tree(v)?, f.src[v])))?)
-            .as_ref()
+        scanned(self.files.get(file)?, self.scans.get(file)?, v)
     }
 
     /// Report the new writes in `users` to a field `name` that `side` made
@@ -238,12 +257,21 @@ impl<'a> Merge<'_, 'a> {
         out: &mut Vec<Finding>,
     ) -> Option<()> {
         let x = self.scan(home, self.side.version())?;
+        // One finding for each file and field: `n = 2` may have one already.
+        let path = self.files.get(home)?.path;
+        let done = out.get(self.reported.clone()).is_some_and(|found| {
+            let same = |f: &Finding| {
+                f.symbol == name && f.side == Some(self.side) && f.path.as_deref() == path
+            };
+            found.iter().any(same)
+        });
         for field in x.fields.iter().filter(|f| f.name == name && f.constant) {
             let Some(target) = self.target(home, field.class, name) else {
                 continue;
             };
             let writes: Vec<(usize, &str)> = users
                 .iter()
+                .filter(|&&user| !(done && user == home))
                 .filter_map(|&user| Some((user, self.added_write(user, &target)?)))
                 .collect();
             if writes.is_empty() || !self.is_certain(&target) {
@@ -280,13 +308,14 @@ impl<'a> Merge<'_, 'a> {
             }
         }
         let field = self.scan(home, y)?.field(class, name)?;
-        (!field.private).then_some(Target {
+        Some(Target {
             home,
-            path: self.files.get(home)?.path?,
+            path: self.files.get(home)?.path.unwrap_or_default(),
             package,
             class,
             name,
             public: field.public,
+            private: field.private,
         })
     }
 
@@ -295,12 +324,14 @@ impl<'a> Merge<'_, 'a> {
     fn added_write(&self, user: usize, target: &Target) -> Option<&'a str> {
         let y = self.side.other().version();
         let f = self.files.get(user)?;
-        if !mentions(f.src[y], target.class) {
+        let at_home = user == target.home;
+        if !mentions(f.src[y], target.class) || (target.private && !at_home) {
             return None;
         }
-        let path = f.path?;
+        let path = f.path.unwrap_or_default();
         for v in 0..4 {
-            if self.scan(user, v)?.types.contains(&target.class) {
+            // At home, `target` found the class to be the only type of its name.
+            if !at_home && self.scan(user, v)?.types.contains(&target.class) {
                 return None;
             }
         }
@@ -316,10 +347,18 @@ impl<'a> Merge<'_, 'a> {
             let same = |w: &&FarWrite| w.name == target.name && w.text == text;
             base.far.iter().filter(same).count()
         };
-        let new = y.writes_to(target.class, target.name, true)?;
-        let added = |text: &str| new.iter().filter(|w| w.text == text).count() > old(text);
-        let bad = merged.writes_to(target.class, target.name, true)?;
-        bad.iter().map(|w| w.text).find(|text| added(text))
+        let writes = |scan: &Scan<'a>| -> Option<Vec<&'a str>> {
+            let mut writes = scan.writes_to(target.class, target.name, true)?;
+            if target.private {
+                // Elsewhere in the file it never compiled.
+                let class = &scan.field(target.class, target.name)?.range;
+                writes.retain(|w| class.contains(&w.at));
+            }
+            Some(writes.iter().map(|w| w.text).collect())
+        };
+        let new = writes(y)?;
+        let added = |text: &str| new.iter().filter(|w| **w == text).count() > old(text);
+        writes(merged)?.into_iter().find(|text| added(text))
     }
 
     /// Whether no other class may be meant, and `side` alone compiles: it has
@@ -481,8 +520,8 @@ struct Binding<'a> {
     range: Range<usize>,
     field: bool,
     kind: Kind,
-    /// The type of a parameter, local or `for` variable, if it is written as
-    /// one plain name.
+    /// The type of a parameter, local, `for` variable or field, if it is
+    /// written as one plain name, or is `var` with a value `new K(..)`.
     ty: Option<&'a str>,
 }
 
@@ -508,10 +547,11 @@ struct Write<'a> {
     barrier: usize,
 }
 
-/// An assignment to `k.n`.
+/// An assignment to `k.n` or `this.k.n`.
 struct FarWrite<'a> {
     /// `k`.
     receiver: &'a str,
+    via_this: bool,
     /// `n`.
     name: &'a str,
     at: usize,
@@ -524,6 +564,8 @@ struct FarWrite<'a> {
 /// A field of a top-level class.
 struct ClassField<'a> {
     class: &'a str,
+    /// The whole declaration of the class.
+    range: Range<usize>,
     name: &'a str,
     /// It is `final`.
     constant: bool,
@@ -610,8 +652,8 @@ impl<'a> Scan<'a> {
     }
 
     /// Whether the name of `target`'s class surely means it in this file, at
-    /// `path`, and the field may be used here. The file declares no type of
-    /// that name itself.
+    /// `path`, and the field may be used here. The file declares no other
+    /// type of that name.
     fn knows(&self, path: &str, target: &Target) -> bool {
         let near = self.package == target.package;
         if !near && !target.public {
@@ -630,9 +672,9 @@ impl<'a> Scan<'a> {
             && root == source_root(target.path, target.package)
     }
 
-    /// The writes `k.name = ..` where `k` is declared as `class`, in order;
-    /// `None` if there is too much to look up. With `sure`, only those where
-    /// no supertype may give `k` or `class` another meaning.
+    /// The writes `k.name = ..` and `this.k.name = ..` where `k` is declared as
+    /// `class`, in order; `None` if there is too much to look up. With `sure`,
+    /// only those where no supertype may give `k` or `class` another meaning.
     fn writes_to(&self, class: &str, name: &str, sure: bool) -> Option<Vec<&FarWrite<'a>>> {
         let writes: Vec<&FarWrite> = self.far.iter().filter(|w| w.name == name).collect();
         let lookups = self.bindings.len().saturating_add(self.heirs.len());
@@ -641,7 +683,10 @@ impl<'a> Scan<'a> {
         }
         let hits = |w: &&FarWrite| {
             let around = || {
-                let same = |b: &&Binding| b.name == w.receiver && b.range.contains(&w.at);
+                let own_field = |b: &Binding| b.field && w.class.as_ref() == Some(&b.range);
+                let same = move |b: &&Binding| {
+                    b.name == w.receiver && b.range.contains(&w.at) && (!w.via_this || own_field(b))
+                };
                 self.bindings.iter().filter(same)
             };
             // Scopes nest, so the smallest one around the write is innermost.
@@ -674,17 +719,25 @@ impl<'a> Scan<'a> {
         src: &'a str,
         range: &Range<usize>,
         kind: Kind,
+        field: bool,
     ) {
         let before = self.bindings.len();
-        self.bind(declarator.child_by_field_name("name"), src, range, kind);
+        let name = declarator.child_by_field_name("name");
+        self.bind_as(name, src, range, kind, field);
         let ty = declaration.child_by_field_name("type");
         let ty = ty.filter(|t| {
             t.kind() == "type_identifier" && declarator.child_by_field_name("dimensions").is_none()
         });
-        let ty = ty.and_then(|t| src.get(t.byte_range()));
-        for b in self.bindings.iter_mut().skip(before) {
+        let ty = match ty.and_then(|t| src.get(t.byte_range())) {
+            // The `value` of a `for (var k : ks)` is what it loops over.
+            Some("var") if declaration.kind() == "local_variable_declaration" => {
+                created(declarator, src)
+            }
             // Lombok's `val` infers the type, as `var` does.
-            b.ty = ty.filter(|t| !matches!(*t, "var" | "val"));
+            ty => ty.filter(|t| !matches!(*t, "var" | "val")),
+        };
+        for b in self.bindings.iter_mut().skip(before) {
+            b.ty = ty;
         }
     }
 
@@ -751,6 +804,7 @@ impl<'a> Scan<'a> {
                 self.fields
                     .extend(node_field(d, "name", src).map(|n| ClassField {
                         class: name,
+                        range: class.byte_range(),
                         name: n,
                         constant: has_modifier(field, "final"),
                         private: has_modifier(field, "private"),
@@ -775,7 +829,7 @@ impl<'a> Scan<'a> {
                     if owner.kind() == "record_declaration" {
                         self.bind(p.child_by_field_name("name"), src, &range, Kind::Other);
                     } else {
-                        self.bind_typed(p, p, src, &range, declared(p));
+                        self.bind_typed(p, p, src, &range, declared(p), false);
                     }
                 }
                 "spread_parameter" => {
@@ -921,7 +975,7 @@ fn scan<'a>(tree: &Tree, src: &'a str) -> Scan<'a> {
                         kind => kind,
                     };
                     let range = d.start_byte()..scope.end;
-                    out.bind_typed(node, d, src, &range, kind);
+                    out.bind_typed(node, d, src, &range, kind, false);
                 }
             }
             "field_declaration" | "constant_declaration" => {
@@ -933,7 +987,7 @@ fn scan<'a>(tree: &Tree, src: &'a str) -> Scan<'a> {
                     _ => Kind::Other,
                 };
                 for d in node.children_by_field_name("declarator", &mut c) {
-                    out.bind_as(d.child_by_field_name("name"), src, &class, kind, true);
+                    out.bind_typed(node, d, src, &class, kind, true);
                 }
             }
             "enum_constant" => {
@@ -942,7 +996,7 @@ fn scan<'a>(tree: &Tree, src: &'a str) -> Scan<'a> {
                 }
             }
             "enhanced_for_statement" => {
-                out.bind_typed(node, node, src, &node.byte_range(), declared(node));
+                out.bind_typed(node, node, src, &node.byte_range(), declared(node), false);
             }
             "catch_formal_parameter" | "resource" => {
                 if let Some(scope) = frames.innermost(|_| true) {
@@ -995,17 +1049,46 @@ fn scan<'a>(tree: &Tree, src: &'a str) -> Scan<'a> {
     out
 }
 
-/// The assignment `node` to `target`, if that is `k.n`.
-fn far_write<'a>(node: Node, target: Node, src: &'a str, frames: &Frames) -> Option<FarWrite<'a>> {
-    let object = target.child_by_field_name("object")?;
-    let mut c = target.walk();
-    // `K.super.n`.
-    let above = target.children(&mut c).any(|n| n.kind() == "super");
-    if above || object.kind() != "identifier" {
+/// The class `K` of a `declarator` whose value is `new K(..)`; `None` for an
+/// anonymous class, `o.new K()` and any other type or value.
+fn created<'a>(declarator: Node, src: &'a str) -> Option<&'a str> {
+    let value = declarator.child_by_field_name("value")?;
+    if value.kind() != "object_creation_expression" || value.child(0)?.kind() != "new" {
         return None;
     }
+    let mut c = value.walk();
+    if value.children(&mut c).any(|n| n.kind() == "class_body") {
+        return None;
+    }
+    let ty = value.child_by_field_name("type")?;
+    let plain = ty.kind() == "type_identifier";
+    plain.then(|| src.get(ty.byte_range()))?
+}
+
+/// The assignment `node` to `target`, if that is `k.n` or `this.k.n`.
+fn far_write<'a>(node: Node, target: Node, src: &'a str, frames: &Frames) -> Option<FarWrite<'a>> {
+    // `K.super.n`.
+    let above = |access: Node| {
+        let mut c = access.walk();
+        let found = access.children(&mut c).any(|n| n.kind() == "super");
+        found
+    };
+    let object = target.child_by_field_name("object")?;
+    if above(target) {
+        return None;
+    }
+    let (receiver, via_this) = match object.kind() {
+        "identifier" => (src.get(object.byte_range())?, false),
+        "field_access"
+            if !above(object) && object.child_by_field_name("object")?.kind() == "this" =>
+        {
+            (node_field(object, "field", src)?, true)
+        }
+        _ => return None,
+    };
     Some(FarWrite {
-        receiver: src.get(object.byte_range())?,
+        receiver,
+        via_this,
         name: node_field(target, "field", src)?,
         at: target.start_byte(),
         text: src.get(node.byte_range())?,
@@ -1161,24 +1244,32 @@ mod tests {
         assert!(wrote_member(&words, "", "c = K.class;\n").is_empty());
     }
 
-    /// The findings and parses for `p/K.java` changed to `made` by one side and
-    /// `p/U.java` changed to `wrote` by the other.
-    fn check(made: &str, wrote: &str) -> (usize, usize) {
-        let file = |path, base, ours, theirs, merged| FileVersions {
+    fn file<'a>(path: &'a str, [base, ours, theirs, merged]: [&'a str; 4]) -> FileVersions<'a> {
+        FileVersions {
             path,
             base,
             ours,
             theirs,
             merged,
-        };
+        }
+    }
+
+    /// The findings and parses for `p/K.java` changed to `made` by one side and
+    /// `p/U.java` changed to `wrote` by the other.
+    fn check(made: &str, wrote: &str) -> (usize, usize) {
+        count(&[
+            file("p/K.java", [K, made, K, made]),
+            file("p/U.java", [U, U, wrote, wrote]),
+        ])
+    }
+
+    /// The findings and parses for `files`.
+    fn count(files: &[FileVersions]) -> (usize, usize) {
         // Without kept trees, every tree the check asks for is a parse.
-        let files: Vec<_> = [
-            file("p/K.java", K, made, K, made),
-            file("p/U.java", U, U, wrote, wrote),
-        ]
-        .iter()
-        .map(|f| analyze_file(f, false).expect("parses"))
-        .collect();
+        let files: Vec<_> = files
+            .iter()
+            .map(|f| analyze_file(f, false).expect("parses"))
+            .collect();
         let parses = || crate::parse::CACHED_PARSES.with(|n| n.get());
         let before = parses();
         let mut out = Vec::new();
@@ -1203,6 +1294,29 @@ mod tests {
         }
         // Two texts of each file, however often they are asked for.
         assert_eq!(check(&made, &wrote), (1, 4));
+    }
+
+    #[test]
+    fn one_file_is_parsed_only_with_both_changes_and_once_a_version() {
+        let own = |field: &str, body: &str| {
+            format!("class K {{\n  {field} n = 1;\n  void a() {{ }}\n  void f(K o) {{\n    {body}\n  }}\n}}\n")
+        };
+        let base = own("int", "");
+        let made = own("final int", "");
+        for (body, want) in [
+            ("o.n = 2;", (1, 4)),
+            // Both rules look at the file.
+            ("o.n = 2; n = 2;", (1, 4)),
+            ("g(o.n);", (0, 0)),
+        ] {
+            let (wrote, merged) = (own("int", body), own("final int", body));
+            let texts = [&*base, &*made, &*wrote, &*merged];
+            assert_eq!(count(&[file("K.java", texts)]), want, "{body}");
+            let only_write = [&*base, &*base, &*wrote, &*wrote];
+            assert_eq!(count(&[file("K.java", only_write)]), (0, 0), "{body}");
+        }
+        let only_final = [&*base, &*made, &*base, &*made];
+        assert_eq!(count(&[file("K.java", only_final)]), (0, 0));
     }
 
     #[test]

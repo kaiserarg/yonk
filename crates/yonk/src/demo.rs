@@ -539,6 +539,17 @@ struct RepoTree<'a> {
     skip: &'a BTreeSet<String>,
 }
 
+impl RepoTree<'_> {
+    /// Git's output, `None` if it failed or is not UTF-8.
+    fn ls(&self, args: &[&str]) -> Option<String> {
+        let out = self.repo.git(args).ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        String::from_utf8(out.stdout).ok()
+    }
+}
+
 impl RepoFiles for RepoTree<'_> {
     fn files_named(&self, names: &[String]) -> Option<Vec<String>> {
         let args = [
@@ -560,13 +571,13 @@ impl RepoFiles for RepoTree<'_> {
     }
 
     fn files_in(&self, dir: &str) -> Option<Vec<String>> {
-        crate::gitread::files_in(dir, self.rev, &|p| self.skip.contains(p), |args| {
-            let out = self.repo.git(args).ok()?;
-            if !out.status.success() {
-                return None;
-            }
-            String::from_utf8(out.stdout).ok()
-        })
+        let skip = |p: &str| self.skip.contains(p);
+        crate::gitread::files_in(dir, self.rev, &skip, |args| self.ls(args))
+    }
+
+    fn files_under(&self, dir: &str) -> Option<Vec<String>> {
+        let skip = |p: &str| self.skip.contains(p);
+        crate::gitread::files_under(dir, self.rev, &skip, |args| self.ls(args))
     }
 
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {
@@ -856,12 +867,22 @@ mod tests {
             ] {
                 assert_eq!(tree.files_in(dir), Some(want), "{dir:?}");
             }
+            for (dir, want) in [
+                ("", &["cmd/main.go", "go.mod"][..]),
+                ("util", &[]),
+                ("cmd", &["cmd/main.go"]),
+            ] {
+                let mut files = tree.files_under(dir).unwrap();
+                files.sort();
+                assert_eq!(files, want, "{dir:?}");
+            }
             let unknown = RepoTree {
                 rev: "no-such-rev",
                 ..tree
             };
             assert_eq!(unknown.files_named(&names), None);
             assert_eq!(unknown.files_in(""), None);
+            assert_eq!(unknown.files_under(""), None);
         }
     }
 

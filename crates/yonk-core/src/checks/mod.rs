@@ -451,9 +451,26 @@ pub trait RepoFiles {
     /// the root; no trailing slash) in this revision, without subdirectories.
     /// A directory that does not exist gives an empty list. Files the merge
     /// changed are left out, unlike in [`files_named`](Self::files_named), so
-    /// a caller must add the merge's own files. `None` if the directory can't
-    /// be listed, which must never be read as "empty".
+    /// a caller must add the merge's own files. `None`, which must never be
+    /// read as "empty", if the directory can't be listed: an error, `dir` is a
+    /// submodule or lies in one (in this revision, or in a submodule either side
+    /// of the merge added, changed or removed), or a changed file directly in it
+    /// was left out of the merge's files (in conflict, or not UTF-8), so that
+    /// the caller can't add it.
     fn files_in(&self, dir: &str) -> Option<Vec<String>> {
+        let _ = dir;
+        None
+    }
+
+    /// The repository-relative paths of the files at any depth below `dir`
+    /// (`""` is the root; no trailing slash) in this revision, by the rules of
+    /// [`files_in`](Self::files_in): files the merge changed are left out, and
+    /// a directory that does not exist gives an empty list. `None`, which must
+    /// never be read as "empty", if they are not all known: an error, a
+    /// submodule at, above or below `dir` (here too, also one only the merge
+    /// touched), or a changed file below it that was left out of the merge's
+    /// files.
+    fn files_under(&self, dir: &str) -> Option<Vec<String>> {
         let _ = dir;
         None
     }
@@ -461,6 +478,27 @@ pub trait RepoFiles {
     /// The text of each repository-relative path, in order: `None` for a
     /// path that does not exist or cannot be read as text.
     fn read(&self, paths: &[String]) -> Vec<Option<String>>;
+}
+
+/// Whether the file `path` is directly in `dir`, as [`RepoFiles::files_in`]
+/// means it (`""` is the root).
+pub fn is_in_dir(path: &str, dir: &str) -> bool {
+    path.rsplit_once('/').map_or("", |(parent, _)| parent) == dir
+}
+
+/// Whether the file `path` is at any depth below `dir`, as
+/// [`RepoFiles::files_under`] means it (`""` is the root).
+pub fn is_under_dir(path: &str, dir: &str) -> bool {
+    dir.is_empty()
+        || path
+            .strip_prefix(dir)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Whether a submodule at `submodule` makes the files of `dir` unknown: it is
+/// at or above `dir`, or, for [`RepoFiles::files_under`] (`deep`), below it.
+pub fn submodule_hides(submodule: &str, dir: &str, deep: bool) -> bool {
+    submodule == dir || is_under_dir(dir, submodule) || (deep && is_under_dir(submodule, dir))
 }
 
 /// [`check_merge`], with `repo` for the unchanged files the checks need:
@@ -476,11 +514,15 @@ pub trait RepoFiles {
 /// object lost, the modules that may declare the object it reads it off, and
 /// those of the objects that one spreads (bead yonk-z9wn5.20), and, when a side
 /// moved a Java class that the other imports from its old package, the files
-/// named like the class (bead yonk-g4j6f). At most six
+/// named like the class (bead yonk-g4j6f), and, when a finding rests on an
+/// import of a directory's index file (`./b` for `b/index.ts`), the files that
+/// would win over it (`b.ts`, or for a `require` also `b.json` and the
+/// `package.json` in the directory; bead yonk-1lp83.65). At most nine
 /// calls to [`RepoFiles::read`] (one for Go, Python and npm-dependency context,
 /// two for such modules, one for workspace members after listing paths, one
-/// for the lockfile check, one for such Java files), and none when no such file
-/// is wanted.
+/// for the lockfile check, one for such Java files, and one each for the moved
+/// imports, the interface members and the CommonJS exports that rest on an
+/// index file), and none when no such file is wanted.
 pub fn check_merge_in(files: &[FileVersions], repo: &dyn RepoFiles) -> Vec<Finding> {
     check_merge_with(files, Some(repo))
 }
@@ -592,6 +634,7 @@ fn check_merge_budget(
         go_modules: modules,
         py_modules: &py_repo,
         rebound_imports: false,
+        repo,
     };
     let mut out = run(&analyses, &opaque, &context);
     moved_import_java::moved_classes(files, &analyses, &opaque, repo, &mut out);
@@ -963,6 +1006,8 @@ struct Context<'a> {
     py_modules: &'a [(&'a str, &'a str)],
     /// Report a name rebound to a global ([`broken_imports`]).
     rebound_imports: bool,
+    /// The files the merge did not change, if there is a repository.
+    repo: Option<&'a dyn RepoFiles>,
 }
 
 /// The `go.mod` paths that could hold the module of a Go file of the merge
@@ -1517,7 +1562,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     async_ecma::run(files, &mut out);
     async_python::run(files, &mut out);
     member_kind_ecma::run(files, opaque, &mut out);
-    impls_ecma::run(files, opaque, &mut out);
+    impls_ecma::run(files, opaque, context.repo, &mut out);
     record_ecma::run(files, opaque, &mut out);
     impls_go::run(files, opaque, &context.go_modules, &mut out);
     interface_method_go::run(files, opaque, &mut out);
@@ -1532,7 +1577,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     shape_python::run(files, opaque, &mut out);
     annotations_java::run(files, opaque, &mut out);
     async_rust::run(files, opaque, &mut out);
-    commonjs::run(files, opaque, &mut out);
+    commonjs::run(files, opaque, context.repo, &mut out);
     dict_keys_python::run(files, opaque, &mut out);
     discriminants_rust::run(files, opaque, &mut out);
     dups_test_go::run(files, opaque, &mut out);
@@ -1540,7 +1585,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     generics_go::run(files, opaque, &context.go_modules, &mut out);
     generics_java::run(files, opaque, &mut out);
     generics_rust::run(files, opaque, &mut out);
-    member_kind_go::run(files, opaque, &mut out);
+    member_kind_go::run(files, opaque, &context.go_modules, &mut out);
     migrations_alembic::run(files, opaque, &mut out);
     migrations_django::run(files, opaque, &mut out);
     modifiers_java::run(files, opaque, &mut out);
@@ -1548,15 +1593,15 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     object_args_ecma::run(files, opaque, &mut out);
     package_clause_go::run(files, opaque, &mut out);
     readonly_ecma::run(files, opaque, &mut out);
-    receiver_go::run(files, opaque, &mut out);
+    receiver_go::run(files, opaque, &context.go_modules, &mut out);
     record_java::run(files, opaque, &mut out);
     results_python::run(files, opaque, &mut out);
-    shape_go::run(files, opaque, &mut out);
+    shape_go::run(files, opaque, &context.go_modules, &mut out);
     static_ecma::run(files, opaque, &mut out);
     throws_java::run(files, opaque, &mut out);
     union_ecma::run(files, opaque, &mut out);
     variant_kind_rust::run(files, opaque, &mut out);
-    moved_import_ecma::run(files, opaque, &mut out);
+    moved_import_ecma::run(files, opaque, context.repo, &mut out);
     moved_import_go::run(files, opaque, &context.go_modules, &mut out);
     // Last: it skips an import that another check reported.
     moved_import_python::run(files, opaque, &mut out);
@@ -3900,5 +3945,62 @@ mod go_type_use_tests {
         let merged = file(false, &with, &format!("{W}type S int\n"), ADDITIONS[0]);
         assert_eq!(broken(&base, &ours, &theirs, &merged), []);
         assert_eq!(broken(&base, &theirs, &ours, &merged), []);
+    }
+}
+
+#[cfg(test)]
+mod repo_files_tests {
+    use super::*;
+
+    #[test]
+    fn listings_are_unknown_by_default() {
+        struct ReadOnly;
+        impl RepoFiles for ReadOnly {
+            fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+                vec![None; paths.len()]
+            }
+        }
+        for dir in ["", "a"] {
+            assert_eq!(ReadOnly.files_in(dir), None, "{dir:?}");
+            assert_eq!(ReadOnly.files_under(dir), None, "{dir:?}");
+        }
+    }
+
+    #[test]
+    fn a_path_is_in_or_under_a_directory() {
+        for (path, dir, is_in, is_under) in [
+            ("x", "", true, true),
+            ("a/x", "", false, true),
+            ("a/x", "a", true, true),
+            ("a/b/x", "a", false, true),
+            ("a/b/x", "a/b", true, true),
+            ("a/b/x", "b", false, false),
+            ("ab/x", "a", false, false),
+            ("a/x", "ab", false, false),
+            ("a", "a", false, false),
+            ("x", "a", false, false),
+        ] {
+            assert_eq!(is_in_dir(path, dir), is_in, "{path:?} in {dir:?}");
+            assert_eq!(is_under_dir(path, dir), is_under, "{path:?} under {dir:?}");
+        }
+    }
+
+    #[test]
+    fn a_submodule_hides_what_is_in_it_and_makes_deep_listings_above_it_unknown() {
+        for (submodule, dir, shallow, deep) in [
+            ("d/sub", "", false, true),
+            ("d/sub", "d", false, true),
+            ("d/sub", "d/sub", true, true),
+            ("d/sub", "d/sub/x/y", true, true),
+            ("d/sub", "d/subs", false, false),
+            ("d/sub", "d/other", false, false),
+            ("d/sub", "e", false, false),
+            ("sub", "", false, true),
+        ] {
+            for (is_deep, want) in [(false, shallow), (true, deep)] {
+                let got = submodule_hides(submodule, dir, is_deep);
+                assert_eq!(got, want, "{submodule:?}, {dir:?}, deep: {is_deep}");
+            }
+        }
     }
 }
