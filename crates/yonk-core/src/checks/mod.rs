@@ -460,7 +460,9 @@ pub fn check_merge(files: &[FileVersions]) -> Vec<Finding> {
 /// the `package.json` or npm lockfile beside a changed one (bead yonk-g848),
 /// and modules with a constant object that spreads a changed one, or is spread
 /// beside it (bead yonk-z9wn5.20), and the Java files that may declare a class
-/// a side moved to another package (bead yonk-g4j6f).
+/// a side moved to another package (bead yonk-g4j6f), and the TypeScript files
+/// that may declare the function or class of a new call with a string that a
+/// union lost (bead yonk-1lp83.239).
 /// Such files are only consulted, never checked, and never count as a
 /// place a symbol is still used.
 pub trait RepoFiles {
@@ -547,12 +549,15 @@ pub fn submodule_hides(submodule: &str, dir: &str, deep: bool) -> bool {
 /// named like the class (bead yonk-g4j6f), and, when a finding rests on an
 /// import of a directory's index file (`./b` for `b/index.ts`), the files that
 /// would win over it (`b.ts`, or for a `require` also `b.json` and the
-/// `package.json` in the directory; bead yonk-1lp83.65). At most nine
-/// calls to [`RepoFiles::read`] (one for Go, Python and npm-dependency context,
+/// `package.json` in the directory; bead yonk-1lp83.65), and, when a side added
+/// a call with a string that the other removed from a TypeScript union, the
+/// files its function or class may be imported from, and those that would make
+/// an import on the way to the union ambiguous (bead yonk-1lp83.239). At most
+/// eleven calls to [`RepoFiles::read`] (one for Go, Python and npm-dependency context,
 /// two for such modules, one for workspace members after listing paths, one
 /// for the lockfile check, one for such Java files, and one each for the moved
 /// imports, the interface members and the CommonJS exports that rest on an
-/// index file), and none when no such file is wanted.
+/// index file, and two for such calls), and none when no such file is wanted.
 pub fn check_merge_in(files: &[FileVersions], repo: &dyn RepoFiles) -> Vec<Finding> {
     check_merge_with(files, Some(repo))
 }
@@ -606,10 +611,10 @@ fn check_merge_budget(
     opaque.extend(yaml.iter().map(String::as_str));
     // Only when a merged package.json lost a declaration (bead yonk-o8vv).
     let manifests = npm_deps::Manifests::of(files);
+    let in_merge: HashSet<&str> = files.iter().map(|f| f.path).collect();
     let (wanted, go_mods, py_end, read) = match repo {
         None => (Vec::new(), 0, 0, Vec::new()),
         Some(repo) => {
-            let in_merge: HashSet<&str> = files.iter().map(|f| f.path).collect();
             let mut wanted = unchanged_go_mods(files);
             let go_mods = wanted.len();
             wanted.extend(
@@ -665,6 +670,7 @@ fn check_merge_budget(
         py_modules: &py_repo,
         rebound_imports: false,
         repo,
+        changed: in_merge,
     };
     let mut out = run(&analyses, &opaque, &context);
     moved_import_java::moved_classes(files, &analyses, &opaque, repo, &mut out);
@@ -1045,6 +1051,8 @@ struct Context<'a> {
     rebound_imports: bool,
     /// The files the merge did not change, if there is a repository.
     repo: Option<&'a dyn RepoFiles>,
+    /// The path of every file of the merge, also of those not analyzed.
+    changed: HashSet<&'a str>,
 }
 
 /// The `go.mod` paths that could hold the module of a Go file of the merge
@@ -1602,7 +1610,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     impls_ecma::run(files, opaque, context.repo, &mut out);
     record_ecma::run(files, opaque, &mut out);
     impls_go::run(files, opaque, &context.go_modules, &mut out);
-    interface_method_go::run(files, opaque, &mut out);
+    interface_method_go::run(files, opaque, &context.go_modules, &mut out);
     impls_rust::run(files, opaque, &mut out);
     private_mod_rust::run(files, opaque, &mut out);
     visibility_rust::run(files, opaque, &mut out);
@@ -1659,7 +1667,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     super_ecma::run(files, opaque, context.repo, &mut out);
     super_java::run(files, opaque, context.repo, &mut out);
     throws_java::run(files, opaque, &mut out);
-    union_ecma::run(files, opaque, &mut out);
+    union_ecma::run(files, opaque, context.repo, &context.changed, &mut out);
     variant_kind_rust::run(files, opaque, &mut out);
     moved_import_ecma::run(files, opaque, context.repo, &mut out);
     moved_import_go::run(files, opaque, &context.go_modules, &mut out);

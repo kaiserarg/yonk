@@ -325,9 +325,8 @@ impl Case {
 
     /// Shapes the module doc says the check never judges.
     fn skipped(&self, m: &Match) -> bool {
-        m.style.kind == Kind::Tuple
-            // A path into another crate leads nowhere.
-            || m.style.place == Place::External
+        // A path into another crate leads nowhere.
+        m.style.place == Place::External
             // An enum name defined twice in the merge's files.
             || (self.has_twin && self.twin == Twin::Inside)
     }

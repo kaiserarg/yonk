@@ -27,7 +27,9 @@
 //!   of that class, or as `x.m(..)` on a parameter `x: K` of a function or
 //!   method, where `K` is that class in one of the same places by its bare
 //!   name. The method then has no decorator, and the class only bases its file
-//!   shows (see [`param_calls`]).
+//!   shows (see [`param_calls`]). Under the same conditions, a call on a new
+//!   instance, `K(..).m(..)`, anywhere in one of those places, if the class
+//!   has no decorator either (see [`new_calls`]).
 //!
 //! A `functools.partial(f, k=..)` of such a function or class counts as a call
 //! of `f` with those arguments, where `f` is its bare name or `x.f` through its
@@ -68,6 +70,8 @@
 //!   side that changed the parameters has a call in that file, on any object,
 //!   that passes the lost keyword to a method of the same name: it may be the
 //!   same call, already broken;
+//! - a `K(..).m(..)` in a `try` or `with` statement, or when the side that
+//!   changed the parameters passes the lost keyword in that file, as above;
 //! - an `x: K` in a function that is decorated, defined twice or mentions
 //!   `isinstance`, and any in a file that also uses `K` within another type;
 //! - a `partial(..)` where `partial` (or the `functools` it is read from) isn't
@@ -85,8 +89,10 @@
 //! the base is written `x.B` or gets its `__init__` from a class further up,
 //! `cls(..)`, `x.m(..)` on a local or an attribute (`self.x.m(..)`), on a
 //! parameter annotated `Optional[K]`, `K | None`, `"K"` or `mod.K`, or where a
-//! base of `K` is in another file, the constructor a dataclass generates,
-//! calls through a module imported with `from pkg import mod`
+//! base of `K` is in another file, `mod.K().m(..)`, `(K()).m(..)`,
+//! `K[T]().m(..)`, `x.m(..)` or `K(..).m(..)` for a method with any decorator
+//! (`@staticmethod` too) or one that a subclass may override, the constructor
+//! a dataclass generates, calls through a module imported with `from pkg import mod`
 //! (`pkg/__init__.py` may bind `mod` to something else), `partial` or
 //! `functools` under an alias, a partial of a method (`self.m`, `x.m`) or with
 //! positional arguments only, `partialmethod`, and the arguments passed later
@@ -95,17 +101,16 @@
 //! # Cost
 //!
 //! Only the top-level statements and those of top-level classes are read
-//! unless one side changed some parameters. Then the merged trees that
-//! mention the name are walked (again for calls through a module, if they
-//! mention the module too, for a constructor if they mention `super` or
-//! `__init__`, for a method if they mention its class, and for a function or
-//! constructor if they mention `partial`), and the other
-//! versions only if a call there no longer fits. The classes of all merged
-//! files are read once, if a subclass passes a keyword to a changed
-//! constructor, and those that mention a changed method are walked for an
-//! assignment to it, if a call on a parameter passes a keyword. Only when a
-//! call no longer fits are the unchanged decorator modules of the repository
-//! parsed, once each.
+//! unless one side changed some parameters. Then the merged trees that mention
+//! the name are walked (again for calls through a module, if they mention the
+//! module too, for a constructor if they mention `super` or `__init__`, for a
+//! method twice if they mention its class, and for a function or constructor
+//! if they mention `partial`), and the other versions only if a call there no
+//! longer fits. The classes of all merged files are read once, if a subclass
+//! passes a keyword to a changed constructor, and those that mention a changed
+//! method are walked for an assignment to it, if a call on a parameter or a
+//! new instance passes a keyword. Only when a call no longer fits are the
+//! unchanged decorator modules of the repository parsed, once each.
 
 use super::arity::{
     py_keeps_signature, py_module_paths, py_param_list, ParamRole, PyModules, PyScope,
@@ -145,7 +150,8 @@ enum Callee<'a> {
     Function(&'a str),
     /// The `__init__` of the top-level class of this name.
     Constructor(&'a str),
-    /// A method of a top-level class, called on `self` or a parameter.
+    /// A method of a top-level class, called on `self`, a parameter or a
+    /// new instance.
     Method { class: &'a str, name: &'a str },
 }
 
@@ -174,6 +180,8 @@ enum Via {
     Base,
     /// For a method, on a parameter annotated with the class.
     Param,
+    /// For a method, on a new instance: `K(..).m(..)`.
+    New,
     /// By its bare name, as the first argument of `functools.partial`.
     Partial,
     /// As an attribute of its module, there too: `partial(x.k, ..)`.
@@ -181,12 +189,13 @@ enum Via {
 }
 
 impl Via {
-    const ALL: [Via; 7] = [
+    const ALL: [Via; 8] = [
         Via::Name,
         Via::Module,
         Via::Super,
         Via::Base,
         Via::Param,
+        Via::New,
         Via::Partial,
         Via::ModulePartial,
     ];
@@ -327,6 +336,15 @@ pub(super) fn run(
                             })
                     })
             };
+            // `@dataclass` is the only one `functions` lets through.
+            let decorated_class = || {
+                [b, o, t, m].into_iter().any(|function| {
+                    function
+                        .class
+                        .and_then(|class| class.parent())
+                        .is_some_and(|p| p.kind() == "decorated_definition")
+                })
+            };
             let changed = if side == MergeSide::Ours {
                 OURS
             } else {
@@ -344,6 +362,11 @@ pub(super) fn run(
                     Via::Param => {
                         passes(entry.file, changed, callee.name(), &entry.rejected)
                             || !plain_method()
+                    }
+                    Via::New => {
+                        passes(entry.file, changed, callee.name(), &entry.rejected)
+                            || !plain_method()
+                            || decorated_class()
                     }
                     Via::Partial | Via::ModulePartial => {
                         hands_over(entry.file, changed, callee.name(), &entry.rejected)
@@ -1028,8 +1051,8 @@ fn hands_over(f: &FileAnalysis, v: usize, name: &str, keywords: &BTreeSet<&str>)
 }
 
 /// The calls in version `v` of `f` to the `callee` of `home` made `via` its
-/// name, its module, `super()`, its class, a parameter or `functools.partial`, without those whose
-/// arguments are unknown.
+/// name, its module, `super()`, its class, a parameter, a new instance or
+/// `functools.partial`, without those whose arguments are unknown.
 /// `None` when the name may mean something else there.
 fn calls<'a>(
     files: &[FileAnalysis<'a>],
@@ -1059,7 +1082,7 @@ fn calls<'a>(
         return Some(Vec::new());
     }
     let name = match callee {
-        Callee::Method { class, name } if via == Via::Param => {
+        Callee::Method { class, name } if matches!(via, Via::Param | Via::New) => {
             let src = f.src[v];
             // `x.__m` means another name in a class.
             if !mentions(src, name) || !mentions(src, class) || name.starts_with("__") {
@@ -1073,7 +1096,7 @@ fn calls<'a>(
             }
             class
         }
-        _ if via == Via::Param => return Some(Vec::new()),
+        _ if matches!(via, Via::Param | Via::New) => return Some(Vec::new()),
         Callee::Function(name) | Callee::Constructor(name)
             if matches!(via, Via::Module | Via::ModulePartial) =>
         {
@@ -1204,8 +1227,12 @@ fn calls<'a>(
         }
         return Some(calls);
     }
-    if let (Via::Param, Callee::Method { name: method, .. }) = (via, callee) {
-        let calls = param_calls(&params, method, src);
+    if let (Via::Param | Via::New, Callee::Method { name: method, .. }) = (via, callee) {
+        let calls = if via == Via::New {
+            new_calls(&found, method, src)
+        } else {
+            param_calls(&params, method, src)
+        };
         if with_keyword(&calls) {
             // The class may be bound to something else at home.
             if !std::ptr::eq(f, home) {
@@ -1429,6 +1456,29 @@ fn param_calls<'a>(params: &[Node], method: &str, src: &'a str) -> Vec<Call<'a>>
         .filter_map(calls_on)
         .flatten()
         .collect()
+}
+
+/// The `K(..).method(..)` calls on each `K(..)` of `made`, calls of the class
+/// of `method`, without those whose arguments are unknown and those in a `try`
+/// or `with` statement, which may handle the error.
+fn new_calls<'a>(made: &[Node], method: &str, src: &'a str) -> Vec<Call<'a>> {
+    let call_on = |new: Node<'_>| {
+        let function = new.parent().filter(|p| {
+            p.kind() == "attribute"
+                && p.child_by_field_name("object")
+                    .is_some_and(|object| object.id() == new.id())
+                && field_is(*p, "attribute", method, src)
+        })?;
+        let call = function.parent().filter(|p| {
+            p.kind() == "call"
+                && p.child_by_field_name("function")
+                    .is_some_and(|f| f.id() == function.id())
+        })?;
+        let handled = std::iter::successors(call.parent(), |n| n.parent())
+            .any(|n| matches!(n.kind(), "try_statement" | "with_statement"));
+        (!handled).then(|| read_call(call, src)).flatten()
+    };
+    made.iter().copied().filter_map(call_on).collect()
 }
 
 /// The innermost `function_definition` around `node`.

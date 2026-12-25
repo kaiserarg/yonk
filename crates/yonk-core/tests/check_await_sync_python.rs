@@ -529,11 +529,14 @@ fn a_file_that_cannot_be_read_may_replace_the_function() {
 }
 
 #[test]
-fn a_method_is_silent() {
+fn a_method_on_a_new_instance_is_reported() {
     let class = |def: &str| format!("class K:\n    {def}(self):\n        return 1\n");
     let a = declares("a.py", &class("async def load"), &class("def load"), "");
     let used = caller("k = K()\n    return await k.load()");
-    assert_silent("a method", &[a, user("b.py", "from a import K\n", &used)]);
+    let files = [a, user("b.py", "from a import K\n", &used)];
+    let made = "`K.load` a plain method";
+    let added = "`await` of `load()` on a `K` on line 15";
+    assert_message("a method", &files, "b.py", "load", made, added);
 }
 
 #[test]

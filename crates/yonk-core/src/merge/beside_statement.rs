@@ -29,13 +29,15 @@
 //!
 //! The order of the two never changes, so what is left is what git accepts
 //! when an unchanged line stands between them.
+//!
+//! [`jsx`] is the same idea for JSX, where the lines are elements.
 
 use std::collections::HashSet;
 use std::ops::Range;
 
 use tree_sitter::{Node, Tree};
 
-use super::line;
+use super::{line, list_removals};
 use crate::parse::{named_children, parse_with_tree};
 use crate::{EntityKind, Language};
 
@@ -173,9 +175,15 @@ struct Block {
     at: Range<usize>,
 }
 
-/// The line merge of `texts` with every conflict joined, and the conflicts.
-/// `None` when one of them has another shape.
-fn blocks(texts: [&str; 3], opts: &line::MergeOptions) -> Option<(String, Vec<Block>)> {
+/// A part of a line merge: merged text, or a conflict as `[base, ours, theirs]`.
+pub(super) enum Region {
+    Merged(String),
+    Conflict([String; 3]),
+}
+
+/// The line merge of `texts`, conflicts and all. A part of a conflict can be
+/// empty. `None` without a conflict, or when a line looks like a marker.
+pub(super) fn regions(texts: [&str; 3], opts: &line::MergeOptions) -> Option<Vec<Region>> {
     let markers = ['<', '|', '=', '>'].map(|c| c.to_string().repeat(MARKER));
     let marker = |l: &str| markers.iter().position(|m| l.starts_with(m.as_str()));
     if texts.iter().any(|s| s.lines().any(|l| marker(l).is_some())) {
@@ -188,13 +196,12 @@ fn blocks(texts: [&str; 3], opts: &line::MergeOptions) -> Option<(String, Vec<Bl
     };
     let [b, o, t] = texts;
     let m = line::merge_lines_with_options(b, o, t, &line::Labels::default(), &diff3);
-    let mut out = String::with_capacity(m.text.len());
-    let mut found = Vec::new();
+    let (mut out, mut text, mut conflicts) = (Vec::new(), String::new(), 0);
     let mut lines = m.text.split_inclusive('\n');
     while let Some(l) = lines.next() {
         match marker(l) {
             None => {
-                out.push_str(l);
+                text.push_str(l);
                 continue;
             }
             Some(0) => {}
@@ -212,28 +219,79 @@ fn blocks(texts: [&str; 3], opts: &line::MergeOptions) -> Option<(String, Vec<Bl
             }
         }
         let [po, pb, pt] = parts;
+        out.push(Region::Merged(std::mem::take(&mut text)));
+        out.push(Region::Conflict([pb, po, pt]));
+        conflicts += 1;
+    }
+    out.push(Region::Merged(text));
+    (conflicts > 0 && conflicts == m.conflicts).then_some(out)
+}
+
+/// The line merge of `texts` with `join`'s text for every conflict. `None`
+/// when it has none for one of them, or when the three disagree on the final
+/// newline (the diff3 text always ends with one).
+pub(super) fn join_regions(
+    texts: [&str; 3],
+    opts: &line::MergeOptions,
+    mut join: impl FnMut([&str; 3]) -> Option<String>,
+) -> Option<String> {
+    let ends = texts.map(|s| s.is_empty() || s.ends_with('\n'));
+    if ends != [ends[0]; 3] {
+        return None;
+    }
+    let texts = texts.map(|s| [s, if ends[0] { "" } else { "\n" }].concat());
+    let mut out = String::with_capacity(texts[0].len());
+    for region in regions(texts.each_ref().map(String::as_str), opts)? {
+        match region {
+            Region::Merged(text) => out.push_str(&text),
+            Region::Conflict(parts) => {
+                out.push_str(&join(parts.each_ref().map(String::as_str))?);
+            }
+        }
+    }
+    if !ends[0] {
+        out.pop()?;
+    }
+    Some(out)
+}
+
+/// What `side` has besides `base`'s lines, all before or all after them, and
+/// whether it comes first.
+fn extra<'a>(base: &str, side: &'a str) -> Option<(&'a str, bool)> {
+    let (added, first) = match (side.strip_suffix(base), side.strip_prefix(base)) {
+        (Some(n), None) => (n, true),
+        (None, Some(n)) => (n, false),
+        _ => return None,
+    };
+    // `base` must start at the start of a line.
+    ((!first || added.ends_with('\n')) && !added.trim().is_empty()).then_some((added, first))
+}
+
+/// The line merge of `texts` with every conflict joined, and the conflicts.
+/// `None` when one of them has another shape.
+fn blocks(texts: [&str; 3], opts: &line::MergeOptions) -> Option<(String, Vec<Block>)> {
+    let mut out = String::with_capacity(texts[0].len());
+    let mut found = Vec::new();
+    for region in regions(texts, opts)? {
+        let [pb, po, pt] = match region {
+            Region::Merged(text) => {
+                out.push_str(&text);
+                continue;
+            }
+            Region::Conflict(parts) => parts,
+        };
         // Without base lines both sides added something here.
         if [&po, &pb, &pt].iter().any(|p| p.trim().is_empty()) {
             return None;
         }
-        // The added lines, and whether they come first.
-        let extra = |side: &str| -> Option<(String, bool)> {
-            let (added, first) = match (side.strip_suffix(&*pb), side.strip_prefix(&*pb)) {
-                (Some(n), None) => (n, true),
-                (None, Some(n)) => (n, false),
-                _ => return None,
-            };
-            // `pb` must start at the start of a line.
-            ((!first || added.ends_with('\n')) && !added.trim().is_empty())
-                .then(|| (added.to_owned(), first))
-        };
-        let (adder, (added, first), rewrite) = match (extra(&po), extra(&pt)) {
+        let own = |side: &str| extra(&pb, side).map(|(added, first)| (added.to_owned(), first));
+        let (adder, (added, first), rewrite) = match (own(&po), own(&pt)) {
             (Some(n), None) => (1, n, pt),
             (None, Some(n)) => (2, n, po),
             _ => return None,
         };
         // Lines the other versions have too may be moved, not new.
-        let others = [b, texts[3 - adder]];
+        let others = [texts[0], texts[3 - adder]];
         let known: HashSet<&str> = others
             .iter()
             .flat_map(|s| s.lines())
@@ -263,7 +321,234 @@ fn blocks(texts: [&str; 3], opts: &line::MergeOptions) -> Option<(String, Vec<Bl
             at: start..out.len(),
         });
     }
-    (!found.is_empty() && found.len() == m.conflicts).then_some((out, found))
+    Some((out, found))
+}
+
+/// JSX lines that touch, in a unit of `files` (bead yonk-cw5k9.25): one side
+/// changed the tags around an element and the other that element, or one
+/// removed an element beside which the other added one.
+///
+/// ```tsx
+/// <Panel>            // ours: `<Grid rows="auto">`
+///   <List all />     // theirs: `<List />`
+/// </Panel>           // ours: `</Grid>`
+/// ```
+///
+/// [`list_removals::independent`] asks the whole files whether the two edits
+/// have a name in common; then the conflict stays.
+pub(super) fn jsx(
+    texts: [&str; 3],
+    opts: &line::MergeOptions,
+    lang: Language,
+    files: [&str; 3],
+) -> Option<String> {
+    if !matches!(lang, Language::Tsx | Language::JavaScript) || !files[0].contains("</") {
+        return None;
+    }
+    let mut trees = None;
+    let merged = join_regions(texts, opts, |parts| {
+        let trees = match &mut trees {
+            Some(trees) => trees,
+            none => none.insert(Trees::read(lang, files)?),
+        };
+        new_tags(lang, trees, parts).or_else(|| removed_sibling(trees, parts))
+    })?;
+    (list_removals::fits(lang, files[0], texts[0], &merged)
+        && list_removals::independent(lang, files, None, opts)?)
+    .then_some(merged)
+}
+
+/// The whole files, parsed without an error.
+struct Trees<'a> {
+    files: [&'a str; 3],
+    trees: [Tree; 3],
+}
+
+impl<'a> Trees<'a> {
+    fn read(lang: Language, files: [&'a str; 3]) -> Option<Self> {
+        let [b, o, t] = files.map(|f| list_removals::parse(lang, f));
+        Some(Self {
+            files,
+            trees: [b?, o?, t?],
+        })
+    }
+
+    /// The children of one JSX element or fragment that make up `part`, whole
+    /// lines of version `side`.
+    fn siblings(&self, side: usize, part: &str) -> Option<Vec<Node<'_>>> {
+        let at = only(self.files[side], part)?;
+        let start = at.start + (part.len() - part.trim_start().len());
+        let end = at.start + part.trim_end().len();
+        let mut node = self.trees[side]
+            .root_node()
+            .descendant_for_byte_range(start, end)?;
+        while start <= node.start_byte() || node.end_byte() <= end {
+            node = node.parent()?;
+        }
+        if node.kind() != "jsx_element" {
+            return None;
+        }
+        // Text between them is a child too, except line breaks.
+        let found: Vec<Node> = named_children(node)
+            .into_iter()
+            .filter(|n| n.start_byte() < end && start < n.end_byte())
+            .filter(|n| {
+                n.kind() != "jsx_text"
+                    || !self.files[side]
+                        .get(n.byte_range())
+                        .is_some_and(|t| t.trim().is_empty())
+            })
+            .collect();
+        (found.first()?.start_byte() == start && found.last()?.end_byte() == end).then_some(found)
+    }
+}
+
+/// The name of an element's tag; `None` for a fragment or another node.
+fn tag<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+    let tag = match node.kind() {
+        "jsx_element" => node.child_by_field_name("open_tag")?,
+        "jsx_self_closing_element" => node,
+        _ => return None,
+    };
+    src.get(tag.child_by_field_name("name")?.byte_range())
+}
+
+/// One side changed only the tags around an element, the other only that
+/// element.
+fn new_tags(lang: Language, trees: &Trees, parts: [&str; 3]) -> Option<String> {
+    if parts.iter().any(|p| p.trim().is_empty()) {
+        return None;
+    }
+    let [_] = trees.siblings(0, parts[0])?[..] else {
+        return None;
+    };
+    // Each part as the opening tag, what is in it, the closing tag, and the
+    // name of the only element in it.
+    let split = |part: &str| -> Option<([String; 3], Option<String>)> {
+        let src = ["(", part, ")"].concat();
+        let tree = list_removals::parse(lang, &src)?;
+        let start = src.len() - src.get(1..)?.trim_start().len();
+        let end = 1 + part.trim_end().len();
+        let mut node = tree.root_node().descendant_for_byte_range(start, end)?;
+        while node.kind() != "jsx_element" {
+            node = node.parent()?;
+        }
+        if node.byte_range() != (start..end) {
+            return None;
+        }
+        let opened = node.child_by_field_name("open_tag")?.end_byte();
+        let closed = node.child_by_field_name("close_tag")?.start_byte();
+        let cut = |r: Range<usize>| src.get(r).map(str::to_owned);
+        let inner = cut(opened..closed)?;
+        let inside: Vec<Node> = named_children(node)
+            .into_iter()
+            .filter(|n| opened <= n.start_byte() && n.end_byte() <= closed)
+            .filter(|n| {
+                src.get(n.byte_range())
+                    .is_some_and(|t| !t.trim().is_empty())
+            })
+            .collect();
+        let name = match inside[..] {
+            [only] => tag(only, &src).map(str::to_owned),
+            _ => None,
+        };
+        Some(([cut(1..opened)?, inner, cut(closed..src.len() - 1)?], name))
+    };
+    let [(base, name), (ours, our_name), (theirs, their_name)] =
+        [split(parts[0])?, split(parts[1])?, split(parts[2])?];
+    // The same element, with the same line breaks and indentation around it.
+    let around = |s: &str| {
+        let head = s.len() - s.trim_start().len();
+        (s[..head].to_owned(), s[s.trim_end().len()..].to_owned())
+    };
+    let tags = |x: &[String; 3]| (x[0].clone(), x[2].clone());
+    if name.is_none()
+        || name != our_name
+        || name != their_name
+        || around(&base[1]) != around(&ours[1])
+        || around(&base[1]) != around(&theirs[1])
+    {
+        return None;
+    }
+    let (tagger, child) = if ours[1] == base[1] && tags(&theirs) == tags(&base) {
+        (ours, theirs)
+    } else if theirs[1] == base[1] && tags(&ours) == tags(&base) {
+        (theirs, ours)
+    } else {
+        return None;
+    };
+    Some([&*tagger[0], &child[1], &tagger[2]].concat())
+}
+
+/// One side removed whole elements, the other added some right before or after
+/// them: only the new ones stay.
+fn removed_sibling(trees: &Trees, parts: [&str; 3]) -> Option<String> {
+    let [base, ours, theirs] = parts;
+    let (adder, side) = match (ours.is_empty(), theirs.is_empty()) {
+        (true, false) => (2, theirs),
+        (false, true) => (1, ours),
+        _ => return None,
+    };
+    if base.trim().is_empty() {
+        return None;
+    }
+    let (added, first) = extra(base, side)?;
+    let mut tags = HashSet::new();
+    for node in trees.siblings(0, base)? {
+        tags.insert(tag(node, trees.files[0])?);
+    }
+    // Where the added lines are in the adding side; they may repeat others.
+    let mut nodes = trees.siblings(adder, side)?;
+    let whole = only(trees.files[adder], side)?;
+    let edge = if first {
+        whole.start + added.len()
+    } else {
+        whole.start + base.len()
+    };
+    nodes.retain(|n| (n.start_byte() < edge) == first);
+    let src = trees.files[adder];
+    for node in &nodes {
+        if tag(*node, src).is_none() && !shown_or_null(*node) {
+            return None;
+        }
+    }
+    // The removed tag may live on in the new lines, or elsewhere in the side
+    // that removed it: then it was moved.
+    let remover = trees.files[3 - adder];
+    let count = |text: &str, tag: &str| {
+        text.match_indices(tag)
+            .filter(|(at, _)| text[..*at].ends_with('<'))
+            .filter(|(at, _)| !text[at + tag.len()..].starts_with(is_word))
+            .count()
+    };
+    let kept = tags.iter().any(|t| {
+        super::mentions(added, t) || count(remover, t) + count(base, t) > count(trees.files[0], t)
+    });
+    (!nodes.is_empty() && !kept).then(|| added.to_owned())
+}
+
+/// Whether `node` is `{cond ? <A /> : null}`.
+fn shown_or_null(node: Node) -> bool {
+    let [inner] = named_children(node)[..] else {
+        return false;
+    };
+    let field = |name| {
+        let mut node: Node = inner.child_by_field_name(name)?;
+        while node.kind() == "parenthesized_expression" {
+            let [only] = named_children(node)[..] else {
+                return None;
+            };
+            node = only;
+        }
+        Some(node.kind())
+    };
+    node.kind() == "jsx_expression"
+        && inner.kind() == "ternary_expression"
+        && matches!(
+            field("consequence"),
+            Some("jsx_element" | "jsx_self_closing_element")
+        )
+        && field("alternative") == Some("null")
 }
 
 impl Block {
@@ -870,7 +1155,7 @@ fn line_ranges(text: &str) -> Vec<Range<usize>> {
 }
 
 /// Where `part`, whole lines, is in `text`; `None` if it isn't there once.
-fn only(text: &str, part: &str) -> Option<Range<usize>> {
+pub(super) fn only(text: &str, part: &str) -> Option<Range<usize>> {
     let mut found = text
         .match_indices(part)
         .filter(|(at, _)| *at == 0 || text.as_bytes().get(at - 1) == Some(&b'\n'));

@@ -811,8 +811,6 @@ fn a_receiver_that_may_be_something_else_is_silent() {
         "def g():\n        x, y = k.f()",
         "class C:\n        x, y = k.f()",
         "x, y = k.k.f()",
-        "x, y = K().f()",
-        "d = K()\n    x, y = d.f()",
     ] {
         let files = [k_home(), user("b.py", K_IMPORT, &takes("k: K, d", text))];
         assert_silent(text, &files);

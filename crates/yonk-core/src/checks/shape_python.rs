@@ -14,7 +14,10 @@
 //!
 //! A call on a variable counts when the variable is a local of the function the
 //! call is in, assigned once, before the call, from `K(..)`, and is otherwise
-//! used only as `k.name`.
+//! used only as `k.name`. Such a call is also reported when it is an old one and
+//! only the assignment is new: base and the side that moved the method have the
+//! same call in the same function, which does not name the class there. The
+//! message then says that the assignment was added.
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out:
@@ -35,7 +38,8 @@
 //! Not seen: a method moved to another file, a class imported with an alias or
 //! through its module (`a.K`), and files the merge did not change. Nor a call on
 //! a variable of the module, on one that a nested function uses, or on one that
-//! is passed on, returned or given another name.
+//! is passed on, returned or given another name. Nor an old call whose variable
+//! became an instance in a function that was renamed or named the class before.
 //!
 //! # Cost
 //!
@@ -70,11 +74,21 @@ const MAX_QUOTE: usize = 60;
 type Method<'e> = (&'e str, &'e str);
 
 /// A call of the method.
+#[derive(PartialEq)]
 struct Call {
     /// The call, with single spaces.
     text: String,
-    /// Whether it is on a variable, not on the class or on `K(..)`.
-    on_variable: bool,
+    /// The variable it is on, if it is not on the class or on `K(..)`.
+    variable: Option<Variable>,
+}
+
+/// A local variable that surely is an instance of the class.
+#[derive(PartialEq)]
+struct Variable {
+    /// Its one assignment, with single spaces.
+    assignment: String,
+    /// The [`path`] of the function it is a local of.
+    function: Vec<String>,
 }
 
 /// Run this check over the analyzed files (see [`super::run`]).
@@ -168,8 +182,13 @@ fn check_method<'a>(
         if known {
             continue;
         }
-        let Some(call) = added_call(files, f, home, (x, y), method) else {
+        let Some((call, only_variable)) = added_call(files, f, home, (x, y), method) else {
             continue;
+        };
+        let quoted = shortened(&call.text);
+        let added = match call.variable.filter(|_| only_variable) {
+            Some(v) => format!("`{}` before `{quoted}`", shortened(&v.assignment)),
+            None => format!("`{quoted}`"),
         };
         found.push(Finding {
             path: f.path.map(str::to_string),
@@ -178,10 +197,9 @@ fn check_method<'a>(
             side: Some(side),
             message: format!(
                 "{} moved `{name}` out of class `{class}` to a module function, \
-                 but {} added `{}`.",
+                 but {} added {added}.",
                 side.name(),
                 side.other().name(),
-                shortened(&call),
             ),
         });
     }
@@ -191,14 +209,15 @@ fn check_method<'a>(
 }
 
 /// A call of `method` in `f` that version `y` added, `x` doesn't have and the
-/// merge kept. `None` if there is none, or a version is unclear.
+/// merge kept, and whether it is an old call where only the assignment of its
+/// variable is new. `None` if there is none, or a version is unclear.
 fn added_call<'a>(
     files: &[FileAnalysis<'a>],
     f: &FileAnalysis<'a>,
     home: &FileAnalysis<'a>,
     (x, y): (usize, usize),
     method: Method,
-) -> Option<String> {
+) -> Option<(Call, bool)> {
     let read = |v: usize| calls(files, f, home, v, method);
     let merged = read(MERGED).filter(|m| !m.is_empty())?;
     let (base, new) = (read(BASE)?, read(y)?);
@@ -206,19 +225,90 @@ fn added_call<'a>(
         return None;
     }
     let times = |calls: &[Call], call: &Call| calls.iter().filter(|c| c.text == call.text).count();
-    // A call on a variable may be an old one, where only the variable is new.
+    // An old call on what was something else before `y` assigned `K(..)`.
+    let only_variable = |call: &Call| {
+        call.variable.as_ref().is_some_and(|variable| {
+            new.contains(call)
+                && [BASE, x]
+                    .iter()
+                    .all(|&v| had_other(f, v, method, &call.text, &variable.function))
+        })
+    };
+    // The text of a call on a variable may be an old one. If the above does not
+    // hold either, it is unclear what `y` added.
     let is_new = |call: &Call| {
         let count = |v: usize| written(f, v, method.1, &call.text);
         let more = || {
             let base = count(BASE)?;
             Some(count(y)? > base && count(x)? <= base)
         };
-        !call.on_variable || more().unwrap_or(false)
+        call.variable.is_none() || more().unwrap_or(false)
     };
     merged
         .into_iter()
-        .find(|call| times(&new, call) > times(&base, call) && is_new(call))
-        .map(|call| call.text)
+        .filter(|call| times(&new, call) > times(&base, call))
+        .find_map(|call| {
+            let only_variable = only_variable(&call);
+            (only_variable || is_new(&call)).then_some((call, only_variable))
+        })
+}
+
+/// Whether version `v` of `f` surely has the call `text` in the one function
+/// with the path `function`, and that function does not name the class.
+fn had_other(
+    f: &FileAnalysis,
+    v: usize,
+    (class, method): Method,
+    text: &str,
+    function: &[String],
+) -> bool {
+    let src = f.src[v];
+    let read = || {
+        let tree = f.tree(v)?;
+        let name = function.last()?;
+        let mut same = Vec::new();
+        walk(&tree, |node| {
+            if node.kind() == "function_definition" && field(node, "name", src) == Some(name) {
+                same.push((node, path(node, src)));
+            }
+        });
+        let mut only = None;
+        for (node, path) in same {
+            if path? == function && only.replace(node).is_some() {
+                return None;
+            }
+        }
+        let only = only?;
+        if mentions(src.get(only.byte_range())?, class) {
+            return None;
+        }
+        let mut found = false;
+        visit(only, |node| {
+            found = found
+                || (node.kind() == "call"
+                    && called_on(node, method, src).is_some()
+                    && spaced(node, src).as_deref() == Some(text)
+                    && scope(node) == Some(only));
+            !found
+        });
+        Some(found)
+    };
+    read().unwrap_or(false)
+}
+
+/// The names of the functions and classes around `function` and its own,
+/// outermost first. `None` if one can't be read.
+fn path(function: Node, src: &str) -> Option<Vec<String>> {
+    let mut names = Vec::new();
+    let mut next = Some(function);
+    while let Some(node) = next {
+        if matches!(node.kind(), "function_definition" | "class_definition") {
+            names.push(field(node, "name", src)?.to_string());
+        }
+        next = node.parent();
+    }
+    names.reverse();
+    Some(names)
 }
 
 /// How many calls of an attribute `method` in version `v` of `f` read `text`,
@@ -333,8 +423,8 @@ fn function(statement: Node) -> Option<Node> {
 
 /// The calls of `method`, of a class of `home`, in version `v` of `f`, on the
 /// class itself, on a new instance, or on a variable that surely is one.
-/// Without those that may be there to fail. `None` when the class's name may mean something else
-/// in `f`, or the class may be changed there.
+/// Without those that may be there to fail. `None` when the class's name may
+/// mean something else in `f`, or the class may be changed there.
 fn calls<'a>(
     files: &[FileAnalysis<'a>],
     f: &FileAnalysis<'a>,
@@ -381,14 +471,23 @@ fn calls<'a>(
         }
         _ => return None,
     }
-    found
-        .into_iter()
-        .filter(|&(call, on_variable)| !on_variable || is_new_instance(call, class, src))
-        .map(|(call, on_variable)| {
-            let text = spaced(call, src)?;
-            Some(Call { text, on_variable })
-        })
-        .collect()
+    let mut out = Vec::with_capacity(found.len());
+    for (call, on_variable) in found {
+        let variable = if on_variable {
+            let Some(assignment) = new_instance(call, class, src) else {
+                continue;
+            };
+            Some(Variable {
+                assignment: spaced(assignment, src)?,
+                function: path(scope(call)?, src)?,
+            })
+        } else {
+            None
+        };
+        let text = spaced(call, src)?;
+        out.push(Call { text, variable });
+    }
+    Some(out)
 }
 
 /// The text of `node` with single spaces.
@@ -423,50 +522,50 @@ fn is_instance(node: Node, class: &str, src: &str) -> bool {
             .is_some_and(|f| f.kind() == "identifier" && src.get(f.byte_range()) == Some(class))
 }
 
-/// Whether `call`, on a variable, is surely on an instance of the class: the
-/// variable is a local of the function around the call, assigned once, before
-/// it, from `K(..)`, and is otherwise used only as `k.name`. Any other use of
-/// the name in the function, also in a nested one, makes it unsure.
-fn is_new_instance(call: Node, class: &str, src: &str) -> bool {
-    let read = || {
-        let object = call
-            .child_by_field_name("function")?
-            .child_by_field_name("object")?;
-        let name = src.get(object.byte_range())?;
-        let function = scope(call)?;
-        let mut sure = true;
-        let mut assigned = 0;
-        visit(function, |node| {
-            if node.kind() != "identifier" || src.get(node.byte_range()) != Some(name) {
-                return sure;
+/// The assignment of the variable that `call` is on, if that is surely an
+/// instance of the class: the variable is a local of the function around the
+/// call, assigned once, before it, from `K(..)`, and is otherwise used only as
+/// `k.name`. Any other use of the name in the function, also in a nested one,
+/// makes it unsure.
+fn new_instance<'t>(call: Node<'t>, class: &str, src: &str) -> Option<Node<'t>> {
+    let object = call
+        .child_by_field_name("function")?
+        .child_by_field_name("object")?;
+    let name = src.get(object.byte_range())?;
+    let function = scope(call)?;
+    let mut sure = true;
+    let mut assigned = 0;
+    let mut assignment = None;
+    visit(function, |node| {
+        if node.kind() != "identifier" || src.get(node.byte_range()) != Some(name) {
+            return sure;
+        }
+        let Some(parent) = node.parent() else {
+            sure = false;
+            return false;
+        };
+        let is = |field: &str| parent.child_by_field_name(field) == Some(node);
+        match parent.kind() {
+            // `k.name`, or the other name in `x.k`
+            "attribute" => {}
+            "keyword_argument" if is("name") => {}
+            "assignment" if is("left") => {
+                assigned += 1;
+                assignment = Some(parent);
+                sure &= parent
+                    .parent()
+                    .is_some_and(|p| p.kind() == "expression_statement")
+                    && parent
+                        .child_by_field_name("right")
+                        .is_some_and(|r| is_instance(r, class, src))
+                    && scope(parent) == Some(function)
+                    && parent.end_byte() <= call.start_byte();
             }
-            let Some(parent) = node.parent() else {
-                sure = false;
-                return false;
-            };
-            let is = |field: &str| parent.child_by_field_name(field) == Some(node);
-            match parent.kind() {
-                // `k.name`, or the other name in `x.k`
-                "attribute" => {}
-                "keyword_argument" if is("name") => {}
-                "assignment" if is("left") => {
-                    assigned += 1;
-                    sure &= parent
-                        .parent()
-                        .is_some_and(|p| p.kind() == "expression_statement")
-                        && parent
-                            .child_by_field_name("right")
-                            .is_some_and(|r| is_instance(r, class, src))
-                        && scope(parent) == Some(function)
-                        && parent.end_byte() <= call.start_byte();
-                }
-                _ => sure = false,
-            }
-            sure
-        });
-        Some(sure && assigned == 1)
-    };
-    read().unwrap_or(false)
+            _ => sure = false,
+        }
+        sure
+    });
+    assignment.filter(|_| sure && assigned == 1)
 }
 
 /// The function whose body `node` runs in. `None` in a class body, a lambda or

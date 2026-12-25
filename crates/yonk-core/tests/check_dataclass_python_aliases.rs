@@ -310,7 +310,6 @@ fn quiet_when_two_files_may_be_the_module() {
 #[test]
 fn quiet_for_what_is_not_followed() {
     for (name, home, caller) in [
-        ("import p.a", "p/a.py", "import p.a\n\nx = p.a.P(1)\n"),
         ("import p.a as m", "p/a.py", "import p.a as m\n\nx = m.P(1)\n"),
         ("from p import a as m", "p/a.py", "from p import a as m\n\nx = m.P(1)\n"),
         ("from . import a", "a.py", "from . import a\n\nx = a.P(1)\n"),

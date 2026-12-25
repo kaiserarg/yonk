@@ -1161,6 +1161,12 @@
      "verdict": "right",
      "sha256": "db4a20b043b949e402ec62835e49d7ce01fe3e5994f528fca75189afa2c0f10b",
      "tokens": "5e2daa77859da11db54f41e518e2336dc00ecd0c7f78b9be13602090682d07d1"
+    },
+    {
+     "tool": "yonk",
+     "verdict": "right",
+     "sha256": "dcc5bc56f5610359b7f0b0fdeaf7078b149a0766a2b5425a8cac87c55670edae",
+     "same_code_sha256": "96c6ac1c177d58f7d9f399a35b0b59d0c79350814dcf1741cec8a208eb90df2e"
     }
    ]
   },
@@ -1176,6 +1182,12 @@
      "verdict": "right",
      "sha256": "114fa52b92992fd4138c303832773b5df028dc0f54c6639afd32eb2ea15fed28",
      "tokens": "045f83e4e40c39ddfbf7823488ed88623fc1cd91ecc62326eb611618da79ef15"
+    },
+    {
+     "tool": "yonk",
+     "verdict": "right",
+     "sha256": "b04e68ea365ac991baeaa1445848fac1794156a7526826192328f5f7ba0578cf",
+     "same_code_sha256": "9dc55d2aa42f65de30cc9f98a4c0569a9caa76fe303fe22b13fe94b521f1b69c"
     }
    ]
   },
@@ -1254,6 +1266,12 @@
      "verdict": "right",
      "sha256": "413e85606434e98ea2367231d16cc15ddcb0e8ef7c9e7be14f29a5f63f1a10d4",
      "tokens": "791ca7d544ca03c13f2d1fd2064cbe975de77a9010b920e76dea98e1aa1e25c3"
+    },
+    {
+     "tool": "yonk",
+     "verdict": "right",
+     "sha256": "27eab7976b92254ba1d7d0feb9a335207e8bb4fa705cb18fa7977af9a49a2c50",
+     "same_code_sha256": "791ca7d544ca03c13f2d1fd2064cbe975de77a9010b920e76dea98e1aa1e25c3"
     }
    ]
   },
@@ -1941,6 +1959,12 @@
      "verdict": "right",
      "sha256": "e99aea149a04ff0ada24f54ae8baa9efbb6968f6bc95f94a68cc53c5efbf085a",
      "tokens": "f8fb418078ed023c3b6d4cddd095972374b7829f7d81bfb49ba8f011f2b5d653"
+    },
+    {
+     "tool": "yonk",
+     "verdict": "right",
+     "sha256": "97ad6081d467d58393d3a704d33faa27b6928a82971730e415ade6d543416d34",
+     "same_code_sha256": "f8fb418078ed023c3b6d4cddd095972374b7829f7d81bfb49ba8f011f2b5d653"
     }
    ]
   },
@@ -2097,6 +2121,12 @@
      "verdict": "right",
      "sha256": "38b73e512b9183757072d22cfa4100b3ca5d24bffd0baa6afde92eaf327ad989",
      "tokens": "173e551aad72b69b290200cc2d429154d2218a8e3c4c0f3e3165a0f93dc5fd70"
+    },
+    {
+     "tool": "yonk",
+     "verdict": "right",
+     "sha256": "fe31a9dc8309953820ac8df4ecd41ef351386dfdd154888372018873a2e29fa9",
+     "same_code_sha256": "469d625526febea49944b8c97ba6b8174eec84c4a750be57cfdc47c2ed8241a2"
     }
    ]
   },

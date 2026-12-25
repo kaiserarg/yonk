@@ -36,6 +36,15 @@
 //! `# via` lines travel with it, and packages both sides inserted at the
 //! same place (such as both appended at the end) are kept from each side.
 //!
+//! Where neither applies and git's line merge conflicts, one side may have
+//! only added packages while the other only removed or reordered some: then
+//! the result is the second side's file with the new packages put in, by the
+//! section's order if it is sorted, else after the line they followed. It
+//! stays git's conflict when a comment, blank line or option changed, a kept
+//! package moved to another section, a changed line is a bare URL, path or
+//! file name, or a new package would come to stand right under a comment it
+//! was not added under.
+//!
 //! Any other `*.txt` file may be a sorted list with no repeats (skipped
 //! tests, known failures), one entry a line. It has no [`Flavor`], since only
 //! its content tells: at least 20 lines in base, and all three versions
@@ -103,7 +112,12 @@ pub fn flavor_for_path(path: &Path) -> Option<Flavor> {
 /// Merge three versions of a line-set file. See the module docs.
 pub fn merge(flavor: Flavor, base: &str, ours: &str, theirs: &str) -> Structured {
     match merge_insertions(flavor, base, ours, theirs) {
-        Structured::Unsupported if flavor == Flavor::Requirements => merge_pins(base, ours, theirs),
+        Structured::Unsupported if flavor == Flavor::Requirements => {
+            match merge_pins(base, ours, theirs) {
+                Structured::Unsupported => merge_removals(base, ours, theirs),
+                r => r,
+            }
+        }
         r => r,
     }
 }
@@ -511,6 +525,176 @@ fn merge_pins(base: &str, ours: &str, theirs: &str) -> Structured {
     Structured::Clean(out)
 }
 
+/// A requirements file cut at the lines that are no requirement (comments,
+/// blank lines, options): `sections[i]` comes before `others[i]`, and the last
+/// section after all of them.
+#[derive(Clone)]
+struct Sections<'a> {
+    sections: Vec<Vec<&'a str>>,
+    others: Vec<&'a str>,
+    /// Each package's section, by normalized name.
+    places: HashMap<String, usize>,
+}
+
+impl<'a> Sections<'a> {
+    /// `None` without a final newline, with a `\r` or a line continuation, or
+    /// when a package is listed twice.
+    fn new(text: &'a str) -> Option<Self> {
+        if !text.ends_with('\n') || text.contains('\r') {
+            return None;
+        }
+        let mut sections = vec![Vec::new()];
+        let mut others = Vec::new();
+        let mut places = HashMap::new();
+        for l in text.split_inclusive('\n') {
+            if l.trim_end().ends_with('\\') {
+                return None;
+            }
+            let Some((name, _)) = requirement(l) else {
+                others.push(l);
+                sections.push(Vec::new());
+                continue;
+            };
+            if places.insert(name, others.len()).is_some() {
+                return None;
+            }
+            sections.last_mut()?.push(l);
+        }
+        Some(Self {
+            sections,
+            others,
+            places,
+        })
+    }
+
+    fn text(&self) -> String {
+        let mut out = String::new();
+        for (i, section) in self.sections.iter().enumerate() {
+            out.extend(section.iter().chain(self.others.get(i)).copied());
+        }
+        out
+    }
+
+    /// Whether `line` stands right under a comment.
+    fn under_comment(&self, section: usize, line: &str) -> bool {
+        let first = self.sections.get(section).and_then(|s| s.first());
+        let above = section.checked_sub(1).and_then(|i| self.others.get(i));
+        first == Some(&line) && above.is_some_and(|l| l.trim_start().starts_with('#'))
+    }
+}
+
+/// Fewest packages a section must have for [`merge_removals`] to call it
+/// sorted.
+const SORTED_SECTION_MIN: usize = 5;
+
+/// The merge for requirement files where one side only added packages and the
+/// other only removed or reordered some (see the module docs). Clean only
+/// where git's line merge conflicts, else [`Structured::Unsupported`].
+fn merge_removals(base: &str, ours: &str, theirs: &str) -> Structured {
+    let merged = add_beside_removals(base, ours, theirs)
+        .or_else(|| add_beside_removals(base, theirs, ours))
+        .filter(|_| !line::merge_lines(base, ours, theirs, &line::Labels::default()).is_clean());
+    merged.map_or(Structured::Unsupported, Structured::Clean)
+}
+
+fn add_beside_removals(base: &str, adder: &str, remover: &str) -> Option<String> {
+    let base_lines: Vec<&str> = base.split_inclusive('\n').collect();
+    let adder_lines: Vec<&str> = adder.split_inclusive('\n').collect();
+    insertions(&base_lines, &adder_lines)?;
+    let [b, a, r] = [
+        Sections::new(base)?,
+        Sections::new(adder)?,
+        Sections::new(remover)?,
+    ];
+    if a.others != b.others || r.others != b.others {
+        return None;
+    }
+    // Package names are unique, so a line is one package.
+    let known: HashSet<&str> = b.sections.iter().flatten().copied().collect();
+    let left: HashSet<&str> = r.sections.iter().flatten().copied().collect();
+    let moved = |s: &Sections| {
+        let mut places = s.places.iter();
+        places.any(|(name, at)| b.places.get(name).is_some_and(|was| was != at))
+    };
+    if !left.is_subset(&known) || moved(&a) || moved(&r) {
+        return None;
+    }
+
+    let mut out = r.clone();
+    let mut added = 0;
+    for (i, section) in a.sections.iter().enumerate() {
+        let target = out.sections.get_mut(i)?;
+        let order = [Order::Bytes, Order::Caseless]
+            .into_iter()
+            .find(|o| target.len() >= SORTED_SECTION_MIN && o.holds(target));
+        for (j, line) in section.iter().enumerate() {
+            if known.contains(line) {
+                continue;
+            }
+            let (name, _) = requirement(line)?;
+            if b.places.contains_key(&name) || is_bare_file(line) {
+                return None;
+            }
+            let at = match order {
+                Some(o) => target.partition_point(|l| o.cmp(l, line) == Ordering::Less),
+                None => {
+                    let before = section.iter().take(j).rev();
+                    before
+                        .filter_map(|l| target.iter().position(|k| k == l))
+                        .next()
+                        .map_or(0, |p| p + 1)
+                }
+            };
+            target.insert(at, line);
+            added += 1;
+        }
+    }
+    let gone = known.difference(&left);
+    if added == 0 || gone.into_iter().any(|l| is_bare_file(l)) {
+        return None;
+    }
+    // A comment above a removed package must not come to describe a new one.
+    for (i, section) in out.sections.iter().enumerate() {
+        let first = section.first().filter(|l| !known.contains(*l));
+        if first.is_some_and(|l| out.under_comment(i, l) && !a.under_comment(i, l)) {
+            return None;
+        }
+    }
+
+    // The result lists what the remover kept and the new packages, once each.
+    let text = out.text();
+    let check = Sections::new(&text)?;
+    let kept = r.places.keys().all(|n| check.places.contains_key(n));
+    let new = a.places.keys().filter(|n| !b.places.contains_key(*n));
+    let all_new = new.into_iter().all(|n| check.places.contains_key(n));
+    (kept && all_new && check.places.len() == r.places.len() + added).then_some(text)
+}
+
+/// Whether a requirement line is a URL, a path or a file without a package
+/// name (`name @ url` has one), so that [`requirement`]'s name for it is not
+/// one.
+fn is_bare_file(line: &str) -> bool {
+    let Some((name, spec)) = requirement(line) else {
+        return false;
+    };
+    let archives = ["whl", "zip", "gz", "tar", "bz2", "xz", "tbz", "tlz", "lzma"];
+    if archives.iter().any(|end| name.ends_with(end)) {
+        return true;
+    }
+    let after_extras = match spec.strip_prefix('[') {
+        Some(extras) => match extras.split_once(']') {
+            Some((_, rest)) => rest,
+            None => return true,
+        },
+        None => &spec,
+    };
+    match after_extras.strip_prefix('@') {
+        // `git@host:some/path` is no `name @ url`.
+        Some(url) => !url.contains("://"),
+        None => spec.contains(['/', '\\']),
+    }
+}
+
 /// One side's insertions relative to the base.
 struct Inserted<'a> {
     /// `gaps[g]`: the lines inserted before base line `g` (`g == base.len()`:
@@ -699,7 +883,7 @@ fn text_list_lines(text: &str) -> Option<Vec<&str>> {
 /// What a list entry is about: the line, lowercased, up to the first
 /// character after its first that may start a value or a note (`foo` for
 /// `foo=1` and `Foo # flaky`).
-fn text_list_key(line: &str) -> String {
+pub(super) fn text_list_key(line: &str) -> String {
     let end = line
         .char_indices()
         .skip(1)

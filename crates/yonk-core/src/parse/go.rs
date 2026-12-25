@@ -541,6 +541,9 @@ fn moves_member(base: &[Entity], side: &[Entity]) -> bool {
 /// - the result orders two members of a type differently from every side
 ///   that has both: struct field order is layout and positional literals'
 ///   meaning, so a merge keeps each side's order and never invents one.
+///   An interface that embeds a package's interface (`A.io.Reader`) is
+///   exempt: its order means nothing, and an embed both sides added in
+///   different places, kept once, can only follow one of them.
 fn members_changed(versions: &[&[Entity]]) -> bool {
     let is_member = |e: &Entity| {
         e.kind == EntityKind::Type && (e.name.contains('.') || e.name.ends_with(CLOSER))
@@ -618,7 +621,16 @@ fn members_changed(versions: &[&[Entity]]) -> bool {
             by_owner.entry(owner).or_default().push(n);
         }
     }
+    // Only an embedded interface's key has a package: an embedded struct
+    // field `io.Reader` is `A.Reader`.
+    let is_qualified_embed = |n: &&str| {
+        n.split_once('.')
+            .is_some_and(|(_, member)| member.contains('.'))
+    };
     for names in by_owner.values() {
+        if names.iter().any(is_qualified_embed) {
+            continue;
+        }
         for (i, a) in names.iter().enumerate() {
             for b in &names[i + 1..] {
                 // Per side that has both: whether it puts `a` before `b`.
@@ -1606,6 +1618,30 @@ mod tests {
         // No struct members anywhere: nothing to check.
         let flat = parse("package p\n\nfunc f() {}\n");
         assert!(!v(&[flat.clone(), flat.clone(), flat.clone(), flat]));
+    }
+
+    #[test]
+    fn members_changed_allows_any_order_beside_a_qualified_embed() {
+        let parse = |body: &str| {
+            crate::parse::parse_entities(GO, &format!("package p\n\ntype A {body}\n")).unwrap()
+        };
+        // Whether a result is refused when both sides are `side`.
+        let refused = |side: &str, result: &str| {
+            let (side, result) = (parse(side), parse(result));
+            super::members_changed(&[&side, &side, &side, &result])
+        };
+        let interface = "interface {\n\ta.Reader\n\tB() int\n\tC() int\n}";
+        assert!(!refused(interface, "interface {\n\tC() int\n\tB() int\n\ta.Reader\n}"));
+        // A member neither side has.
+        assert!(refused(
+            interface,
+            "interface {\n\ta.Reader\n\tB() int\n\tC() int\n\tD() int\n}"
+        ));
+        // Struct field order is layout.
+        assert!(refused(
+            "struct {\n\ta.Reader\n\tB int\n}",
+            "struct {\n\tB int\n\ta.Reader\n}"
+        ));
     }
 
     #[test]

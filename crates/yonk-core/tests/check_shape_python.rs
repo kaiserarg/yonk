@@ -60,23 +60,33 @@ fn findings(name: &str, files: &[File]) -> Vec<(MergeSide, Vec<Finding>)> {
         .collect()
 }
 
-fn message(mover: MergeSide, call: &str) -> String {
+/// The message when the other side added what `added` says, quotes included.
+fn message(mover: MergeSide, added: &str) -> String {
     let (x, y) = match mover {
         MergeSide::Ours => ("ours", "theirs"),
         MergeSide::Theirs => ("theirs", "ours"),
     };
-    format!("{x} moved `run` out of class `K` to a module function, but {y} added `{call}`.")
+    format!("{x} moved `run` out of class `K` to a module function, but {y} added {added}.")
 }
 
 /// One finding, in the file `path`, that quotes `call`.
 fn assert_finds(name: &str, files: &[File], path: &str, call: &str) {
+    assert_finds_added(name, files, path, &format!("`{call}`"));
+}
+
+/// One finding, in the file `path`, that says only `assignment` is new.
+fn assert_finds_set(name: &str, files: &[File], path: &str, assignment: &str, call: &str) {
+    assert_finds_added(name, files, path, &format!("`{assignment}` before `{call}`"));
+}
+
+fn assert_finds_added(name: &str, files: &[File], path: &str, added: &str) {
     for (mover, found) in findings(name, files) {
         let want = Finding {
             path: Some(path.to_string()),
             kind: FindingKind::BrokenReference,
             symbol: "run".to_string(),
             side: Some(mover),
-            message: message(mover, call),
+            message: message(mover, added),
         };
         assert_eq!(found, [want], "{name}, moved by {mover:?}");
     }
@@ -170,7 +180,7 @@ fn reports_a_call_in_the_file_of_the_class() {
     let mut found = check(Language::Python, &base, &moved, &called, &merged);
     found.retain(|f| f.kind != FindingKind::BothEdited);
     let messages: Vec<_> = found.iter().map(|f| f.message.as_str()).collect();
-    assert_eq!(messages, [message(MergeSide::Ours, "K().run(1)")]);
+    assert_eq!(messages, [message(MergeSide::Ours, "`K().run(1)`")]);
 }
 
 #[test]
@@ -427,14 +437,119 @@ fn silent_when_the_merge_did_not_break_the_call_on_a_variable() {
     assert_silent("a call nobody added", &[HOME, same("b.py", VARIABLE)]);
     let both = [HOME, ("b.py", "", VARIABLE, VARIABLE)];
     assert_silent("both sides added the call", &both);
+}
 
-    // The call is in base, and only what the variable is changes.
+/// `b.py` with a function of the lines `before`, which the calling side
+/// changes to `after`.
+fn assert_change_silent(name: &str, before: &str, after: &str) {
+    let [before, after] = [before, after].map(in_function);
+    assert_silent(name, &[HOME, ("b.py", &before, &before, &after)]);
+}
+
+#[test]
+fn reports_a_call_whose_variable_became_an_instance() {
     let other = VARIABLE.replace("k = K()", "k = Other()");
-    let became = [HOME, ("b.py", other.as_str(), other.as_str(), VARIABLE)];
-    assert_silent("the variable became a K", &became);
     let unnamed = other.replace("from a import K", "from c import Other");
-    let became = [HOME, ("b.py", unnamed.as_str(), unnamed.as_str(), VARIABLE)];
-    assert_silent("base does not name K", &became);
+    for (name, before) in [
+        ("the variable became a K", &other),
+        ("base does not name K", &unnamed),
+    ] {
+        let became = [HOME, ("b.py", before.as_str(), before.as_str(), VARIABLE)];
+        assert_finds_set(name, &became, "b.py", "k = K()", "k.run(1)");
+    }
+
+    let long = format!("k = K(\n    \"{}\",\n)", "é".repeat(80));
+    let quoted = format!("k = K( \"{}...", "é".repeat(52));
+    for (name, lines, assignment, quoted) in [
+        ("annotated", "k = Other()\nreturn k.run(1)", "k: K = K()", "k: K = K()"),
+        (
+            "a method",
+            "class T:\n    def f(self):\n        k = Other()\n        k.run(1)",
+            "k = K()",
+            "k = K()",
+        ),
+        ("in an if", "k = Other()\nif x:\n    k.run(1)", "k = K()", "k = K()"),
+        ("long", "k = Other()\nk.run(1)", &long, &quoted),
+    ] {
+        let before = in_function(lines);
+        let after = in_function(&lines.replace("k = Other()", assignment));
+        let files = [HOME, ("b.py", before.as_str(), before.as_str(), after.as_str())];
+        assert_finds_set(name, &files, "b.py", quoted, "k.run(1)");
+    }
+}
+
+#[test]
+fn reports_a_variable_that_became_an_instance_in_the_file_of_the_class() {
+    let g = "\n\ndef g():\n    k = Other()\n    return k.run(1)\n";
+    let [base, moved, _] = in_one_file().map(|text| text + g);
+    let called = base.replace("k = Other()", "k = K()");
+    let file = ("a.py", base.as_str(), moved.as_str(), called.as_str());
+    assert_finds_set("same file", &[file], "a.py", "k = K()", "k.run(1)");
+}
+
+#[test]
+fn a_changed_call_is_reported_as_the_call() {
+    let before = in_function("k = Other()\nk.run(1)");
+    let after = in_function("k = K()\nk.run(2)");
+    let files = [HOME, ("b.py", before.as_str(), before.as_str(), after.as_str())];
+    assert_finds("both changed", &files, "b.py", "k.run(2)");
+}
+
+#[test]
+fn silent_when_the_assignment_is_not_what_was_added() {
+    for (name, before, after) in [
+        (
+            "no longer passed on",
+            "k = K()\nhelper(k)\nk.run(1)",
+            "k = K()\nk.run(1)",
+        ),
+        (
+            "no longer in a try",
+            "k = K()\ntry:\n    k.run(1)\nexcept E:\n    pass",
+            "k = K()\nk.run(1)",
+        ),
+        (
+            "no longer one of two",
+            "k = K() if x else Other()\nk.run(1)",
+            "k = K()\nk.run(1)",
+        ),
+        ("another argument", "k = K(1)\nk.run(1)", "k = K(2)\nk.run(1)"),
+        (
+            "passed on",
+            "k = Other()\nk.run(1)",
+            "k = K()\nhelper(k)\nk.run(1)",
+        ),
+        ("a third class", "k = Other()\nk.run(1)", "k = Third()\nk.run(1)"),
+    ] {
+        assert_change_silent(name, before, after);
+    }
+}
+
+#[test]
+fn silent_when_the_function_is_unclear() {
+    let before = in_function("k = Other()\nk.run(1)");
+    let after = in_function("k = K()\nk.run(1)");
+
+    let twice = "\n\ndef g(y):\n    return y\n";
+    let [two_before, two_after] = [&before, &after].map(|text| format!("{text}{twice}"));
+    let two = [HOME, ("b.py", two_before.as_str(), two_before.as_str(), two_after.as_str())];
+    assert_silent("two functions of the name", &two);
+
+    let renamed = after.replace("def g", "def h");
+    let files = [HOME, ("b.py", before.as_str(), before.as_str(), renamed.as_str())];
+    assert_silent("renamed", &files);
+
+    let both = [HOME, ("b.py", before.as_str(), after.as_str(), after.as_str())];
+    assert_silent("both sides changed the assignment", &both);
+}
+
+#[test]
+fn an_assignment_in_another_function_is_not_blamed() {
+    let before = in_function("k = K()\nhelper(k)\nk.run(1)");
+    let after = in_function("k = K()\nk.run(1)");
+    let after = format!("{after}\n\ndef h():\n    k = K()\n    k.stop()\n");
+    let files = [HOME, ("b.py", before.as_str(), before.as_str(), after.as_str())];
+    assert_silent("another function", &files);
 }
 
 #[test]

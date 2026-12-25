@@ -58,6 +58,24 @@ class PairsTest(unittest.TestCase):
                          [("o/r", "o-r", "https://github.com/o/r", 1),
                           ("o/r+pairs", "o-r-pairs", "https://github.com/o/r", 4)])
 
+    def test_corpus_only_keeps_the_merges_and_pairs_of_the_named_repos(self):
+        both, got = os.path.join(self.tmp.name, "both.toml"), os.path.join(self.tmp.name, "only.toml")
+        with open(self.src) as f:
+            text = f.read()
+        with open(both, "w") as f:
+            f.write(text + "\n" + text.replace('"o/r"', '"o/other"'))
+        self.assertEqual(pairs.main(["corpus", "--corpus", both, "--out", got, "--only", "o/r"]), 0)
+        with open(got) as a, open(self.config) as b:
+            self.assertEqual(a.read(), b.read())
+        # Naming every repo is the same as no --only.
+        pairs.write_corpus(both, self.config)
+        pairs.write_corpus(both, got, ["o/other", "o/r"])
+        with open(got) as a, open(self.config) as b:
+            self.assertEqual(a.read(), b.read())
+        for only in (["o/r", "o/typo"], ["o/r+pairs"], []):
+            with self.assertRaises(SystemExit):
+                pairs.write_corpus(both, got, only)
+
     def test_prepare_makes_the_listed_commits_and_reports_what_is_missing(self):
         entries = pairs.load(self.config, "o/r+pairs")
         for work in ("w1", "w2"):  # the same shas in two clones

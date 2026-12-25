@@ -320,3 +320,155 @@ fn ctrl_c_mid_run_removes_the_temp_worktree() {
     assert!(left.is_empty(), "scratch left in TMPDIR: {left:?}");
     assert_eq!(git(&dir, &["status", "--porcelain"]), before);
 }
+
+fn repo_file(rel: &str) -> String {
+    let path = test_support::manifest_dir().join("../..").join(rel);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// The body rows of the first table in the README's "Token savings" section.
+fn readme_token_rows(readme: &str) -> Vec<&str> {
+    let (_, rest) = readme
+        .split_once("\n## Token savings")
+        .expect("README has a \"Token savings\" section");
+    let section = rest.split("\n## ").next().unwrap();
+    section
+        .lines()
+        .skip_while(|l| !l.starts_with('|'))
+        .take_while(|l| l.starts_with('|'))
+        .skip(2) // the header and its rule
+        .collect()
+}
+
+/// `1234567` as `1,234,567`.
+fn commas(n: f64) -> String {
+    let digits = format!("{n:.0}");
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The README's token table as `bench/tokens/results.json` has it: medians
+/// and totals of the first tokenizer (`o200k_base`), as in docs/bench/TOKENS.md.
+/// The "4 edits" of the rename row is the one number results.json lacks.
+fn token_rows(results: &Value) -> Vec<String> {
+    let first = |pointer: &str| {
+        results
+            .pointer(&format!("{pointer}/0"))
+            .and_then(Value::as_f64)
+            .unwrap_or_else(|| panic!("results.json has no number at {pointer}/0"))
+    };
+    // Halves round up, as the README has them (126.5 is 127).
+    let median = |group: &str, name: &str| first(&format!("/{group}/medians/{name}")).round();
+    let fewer = |without: f64, with: f64| format!("{:.0}% fewer", (1.0 - with / without) * 100.0);
+    let times = |without: f64, with: f64| format!("{:.0}x fewer", without / with);
+
+    let merges: u64 = results["repos"]
+        .as_array()
+        .expect("results.json has repos")
+        .iter()
+        .map(|r| r["merges"].as_u64().expect("a repo has merges"))
+        .sum();
+    let git = first("/conflicts/all_conflicted_files/git_low");
+    let yonk = first("/conflicts/all_conflicted_files/yonk_low");
+    let (file, show) = (median("reads", "read_file"), median("reads", "yonk_show"));
+    let (sites, rename) = (
+        median("refactor", "sr_total"),
+        median("refactor", "yonk_refactor"),
+    );
+    let (whole, replace) = (median("edits", "sr_whole"), median("edits", "yonk_edit"));
+    let (small, patch) = (median("edits", "sr_small"), median("edits", "yonk_patch"));
+    // "About even" is within 5% either way.
+    let small_result = if (patch / small - 1.0).abs() <= 0.05 {
+        "about even".to_string()
+    } else {
+        format!("**{}**", fewer(small, patch))
+    };
+    vec![
+        format!(
+            "| Resolve the conflicts in {} merges (hunks only) | {:.2}M | {:.2}M | **{}** |",
+            commas(merges as f64),
+            git / 1e6,
+            yonk / 1e6,
+            fewer(git, yonk)
+        ),
+        format!(
+            "| Read one function (median) | {} (whole file) | {} (`yonk show`) | **{}** |",
+            commas(file),
+            commas(show),
+            times(file, show)
+        ),
+        format!(
+            "| Rename a function (median, 4 edits) | {} (grep + an edit per site) | {} (`yonk refactor`) | **{}** |",
+            commas(sites),
+            commas(rename),
+            times(sites, rename)
+        ),
+        format!(
+            "| Rewrite a whole function (median) | {} (search-and-replace) | {} (`yonk edit replace`) | **{}** |",
+            commas(whole),
+            commas(replace),
+            fewer(whole, replace)
+        ),
+        format!(
+            "| Change one line inside a function (median) | {} (search-and-replace) | {} (`yonk edit patch`) | {small_result} |",
+            commas(small),
+            commas(patch)
+        ),
+        format!(
+            "| Warn about a duplicate helper (median) | 0 | {} (radar hook) | costs tokens |",
+            commas(median("dupes", "warning"))
+        ),
+    ]
+}
+
+/// Bead yonk-4uej6: a new token run must update the README's table too.
+#[test]
+fn readme_token_table_matches_results_json() {
+    let results: Value = serde_json::from_str(&repo_file("bench/tokens/results.json")).unwrap();
+    let readme = repo_file("README.md");
+    let want = token_rows(&results);
+    assert_eq!(
+        readme_token_rows(&readme),
+        want,
+        "the README's \"Token savings\" table drifted from bench/tokens/results.json; \
+         it should have these rows (and check the text under it):\n{}\n",
+        want.join("\n")
+    );
+}
+
+/// The check above has teeth: changing any result a row quotes changes that
+/// row and no other.
+#[test]
+fn every_readme_token_row_follows_its_results() {
+    let results: Value = serde_json::from_str(&repo_file("bench/tokens/results.json")).unwrap();
+    let before = token_rows(&results);
+    for (pointer, row) in [
+        ("/repos/0/merges", 0),
+        ("/conflicts/all_conflicted_files/git_low/0", 0),
+        ("/conflicts/all_conflicted_files/yonk_low/0", 0),
+        ("/reads/medians/read_file/0", 1),
+        ("/reads/medians/yonk_show/0", 1),
+        ("/refactor/medians/sr_total/0", 2),
+        ("/refactor/medians/yonk_refactor/0", 2),
+        ("/edits/medians/sr_whole/0", 3),
+        ("/edits/medians/yonk_edit/0", 3),
+        ("/edits/medians/sr_small/0", 4),
+        ("/edits/medians/yonk_patch/0", 4),
+        ("/dupes/medians/warning/0", 5),
+    ] {
+        let mut changed = results.clone();
+        let n = changed.pointer_mut(pointer).expect(pointer);
+        *n = Value::from(n.as_f64().unwrap() as u64 * 2);
+        let after = token_rows(&changed);
+        let differ: Vec<usize> = (0..before.len())
+            .filter(|&i| before[i] != after[i])
+            .collect();
+        assert_eq!(differ, [row], "{pointer}");
+    }
+}
