@@ -275,6 +275,42 @@ fn another_visible_member_of_the_name_is_quiet() {
     ]);
 }
 
+/// The import still brings the `values()` or `valueOf(String)` of the enum.
+#[test]
+fn a_field_named_like_an_implicit_enum_method_is_quiet() {
+    let k = |head: &str, member: &str, to: &str| {
+        let text = format!("package p;\n\npublic {head}\n    public static final {member};\n}}\n");
+        narrowed("p/K.java", &text, "public static final", to)
+    };
+    let values = "K[] values = values()";
+    let value_of = "K valueOf = valueOf(\"A\")";
+    let calls_values = || user("q/U.java", "q", "static p.K.values", "    int u = values().length;\n");
+    let calls_value_of =
+        || user("q/U.java", "q", "static p.K.valueOf", "    Object u = valueOf(\"A\");\n");
+    let head = "enum K {\n    A, B;\n";
+    for to in ["private static final", "static final"] {
+        no_finding(vec![
+            ("values", vec![k(head, values, to), calls_values()]),
+            ("valueOf", vec![k(head, value_of, to), calls_value_of()]),
+        ]);
+    }
+    // Any other name, and any other type, has no such method.
+    let private = "private static final";
+    let message = |name: &str| {
+        MESSAGE.replace("K.run", &format!("K.{name}")).replace("package-private", "private")
+    };
+    for (head, name) in [
+        (head, "all"),
+        ("class K {", "values"),
+        ("class K {", "valueOf"),
+        ("record K(int a) {", "values"),
+    ] {
+        let user = u(&format!("static p.K.{name}"));
+        let files = [k(head, &format!("int {name} = 1"), private), user];
+        assert_found(head, &files, &[("q/U.java", name, &message(name))]);
+    }
+}
+
 #[test]
 fn a_static_import_of_everything_is_quiet() {
     let call = user("q/U.java", "q", "static p.K.*", "    int u = run();\n");

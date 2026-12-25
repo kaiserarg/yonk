@@ -19,7 +19,8 @@
 //! A single static import, `import static p.K.run`, is a use too, called or not.
 //! It brings every static member of that name, so it is out of reach only when
 //! no method, field, enum constant or type `run` of `K` is left that its file
-//! may see. An instance member or a `protected` one counts as seen.
+//! may see. An instance member or a `protected` one counts as seen, and so do
+//! the `values()` and `valueOf(String)` that every enum has.
 //!
 //! The narrowing side must have none at all: otherwise it was broken before the
 //! merge, or misread here.
@@ -92,7 +93,10 @@ const OBJECT_METHODS: &[&str] = &[
     "finalize",
 ];
 
-/// Methods every enum has besides those.
+/// The public static methods every enum has.
+const ENUM_STATIC_METHODS: &[&str] = &["valueOf", "values"];
+
+/// Methods every enum has besides those of `Object`.
 const ENUM_METHODS: &[&str] = &[
     "name",
     "ordinal",
@@ -495,6 +499,8 @@ struct Type<'a> {
     is_interface: bool,
     /// An enum or record, whose constructors are not followed.
     is_special: bool,
+    /// An enum, which has `values()` and `valueOf(String)` without writing them.
+    is_enum: bool,
     top_level: bool,
     outer: Option<usize>,
     /// The top-level type around it, or itself.
@@ -835,12 +841,16 @@ impl<'a> JavaFile<'a> {
     }
 
     /// Who can see each member of `ty`, one of its types, that is called
-    /// `name`, member types included.
+    /// `name`, member types and an enum's implicit methods included.
     fn named<'s>(&'s self, ty: &'s Type, name: &'s str) -> impl Iterator<Item = Vis> + 's {
         let path = format!("{}.{name}", ty.path);
         let members = ty.members.iter().filter(move |m| m.name == name);
         let types = self.types.iter().filter(move |t| t.path == path);
-        members.map(|m| m.vis).chain(types.map(|t| t.vis))
+        let implicit = ty.is_enum && ENUM_STATIC_METHODS.contains(&name);
+        members
+            .map(|m| m.vis)
+            .chain(types.map(|t| t.vis))
+            .chain(implicit.then_some(Vis::Public))
     }
 
     /// The path of the innermost type with a name that type `t` is in.
@@ -902,6 +912,7 @@ fn declared<'a>(
             "interface_declaration" | "annotation_type_declaration"
         ),
         is_special: matches!(node.kind(), "enum_declaration" | "record_declaration"),
+        is_enum: node.kind() == "enum_declaration",
         top_level: parent.kind() == "program",
         outer,
         top: around.map_or(types.len(), |o| o.top),
