@@ -138,8 +138,7 @@ fn silent(name: &str, changes: &[Change]) {
 #[derive(Default)]
 struct Repo {
     files: Vec<(&'static str, String)>,
-    /// `files_named` or `files_in` can't list.
-    unnamed: bool,
+    /// `files_under` can't list.
     unlisted: bool,
     calls: RefCell<usize>,
 }
@@ -151,23 +150,13 @@ impl Repo {
             ..Repo::default()
         }
     }
-
-    fn paths(&self, keep: impl Fn(&str) -> bool) -> Vec<String> {
-        *self.calls.borrow_mut() += 1;
-        let paths = self.files.iter().map(|(p, _)| p.to_string());
-        paths.filter(|p| keep(p)).collect()
-    }
 }
 
 impl RepoFiles for Repo {
-    fn files_named(&self, names: &[String]) -> Option<Vec<String>> {
-        let named = |p: &str| names.iter().any(|n| p.rsplit('/').next() == Some(n));
-        let paths = self.paths(named);
-        (!self.unnamed).then_some(paths)
-    }
-
-    fn files_in(&self, dir: &str) -> Option<Vec<String>> {
-        let paths = self.paths(|p| p.rsplit_once('/').map_or("", |(d, _)| d) == dir);
+    fn files_under(&self, dir: &str) -> Option<Vec<String>> {
+        assert_eq!(dir, "");
+        *self.calls.borrow_mut() += 1;
+        let paths = self.files.iter().map(|(p, _)| p.to_string()).collect();
         (!self.unlisted).then_some(paths)
     }
 
@@ -315,7 +304,18 @@ fn a_service_of_another_compose_file_is_silent() {
         "docker-compose.dev.yml",
         "infra/compose.yaml",
         "a/b/docker-compose.ci.yaml",
-        "compose.odd-name.yml", // only `files_in` lists it
+        "compose.odd-name.yml",
+        "compose-dev.yml",
+        "docker-compose_ci.yaml",
+        "my.compose.yml",
+        "infra/compose.staging.yml",
+        "infra/docker-compose.production.yaml",
+        "infra/compose.development.yml",
+        "infra/compose.e2e.yml",
+        "infra/docker-compose-dev.yml",
+        "infra/compose_test.yaml",
+        "compose/db.yml",
+        "infra/stack.yml", // known by its `services` key
     ] {
         assert_eq!(count_in(&bead, &Repo::with(path, defines)), [0, 0], "{path}");
         assert_eq!(count_in(&bead, &Repo::with(path, REMOVED)), [1, 1], "{path}");
@@ -344,32 +344,51 @@ fn a_service_of_another_compose_file_is_silent() {
 }
 
 #[test]
-fn an_unusual_compose_file_name_is_silent_where_it_can_be_listed() {
+fn an_unusual_compose_file_name_is_silent() {
     let bead = steps(UP);
-    // At the root, whether or not the reader can list directories.
-    for unlisted in [false, true] {
-        for path in ["compose.odd-name.yml", "docker-compose.x.y.yaml"] {
-            let repo = Repo {
-                unlisted,
-                ..Repo::with(path, BASE)
-            };
-            let got = count_in(&bead, &repo);
-            assert_eq!(got, [0, 0], "{path}, unlisted: {unlisted}");
-        }
-    }
-    // Below the root only a changed one is seen, or one with a usual name.
     let path = "infra/compose.odd-name.yml";
     let mut changed = bead.clone();
     changed.push(change(path, [REMOVED, BASE, REMOVED]));
     silent(path, &changed);
-    let unlisted = Repo {
-        unlisted: true,
-        ..Repo::with(path, BASE)
-    };
-    assert_eq!(count_in(&bead, &unlisted), [0, 0]);
-    // A known gap: `RepoFiles` has no way to find this file. Compose itself
-    // doesn't read it for a command at the root, so the step is broken.
-    assert_eq!(count_in(&bead, &Repo::with(path, BASE)), [1, 1]);
+    for text in [BASE, REMOVED] {
+        let mut repo = Repo::with(path, text);
+        let want = if text == BASE { [0, 0] } else { [1, 1] };
+        assert_eq!(count_in(&bead, &repo), want);
+        // An unknown tree is not an empty one.
+        repo.unlisted = true;
+        assert_eq!(count_in(&bead, &repo), [0, 0]);
+    }
+    // Known by the `services` key alone, however it is written.
+    for text in [
+        "\u{feff}services:\n  db:\n    image: x\n",
+        "\"services\":\n  db:\n    image: x\n",
+        "'services':\n  db:\n    image: x\n",
+        "{services: {db: {image: x}}}\n",
+    ] {
+        assert_eq!(count_in(&bead, &Repo::with("infra/stack.yml", text)), [0, 0], "{text}");
+    }
+    // Any other YAML file may say `db`.
+    for (path, text) in [
+        ("config/app.yml", "db:\n  host: x\n"),
+        ("k8s/db.yaml", "kind: Service\nspec:\n  services: db\n"),
+    ] {
+        assert_eq!(count_in(&bead, &Repo::with(path, text)), [1, 1], "{path}");
+    }
+}
+
+#[test]
+fn an_unchanged_workflow_that_uses_the_service_is_silent() {
+    let path = ".github/workflows/o.yml";
+    let service = "    services:\n      db:\n        image: x\n    steps:\n";
+    for (text, want) in [
+        (flow("      - run: docker compose logs db\n"), [0, 0]),
+        (flow("      - {run: docker compose logs db}\n"), [0, 0]), // not readable
+        (flow("      - run: echo db\n"), [1, 1]),
+        (flow("      - run: docker compose logs z\n"), [1, 1]),
+        (flow(HI).replace("    steps:\n", service), [1, 1]),
+    ] {
+        assert_eq!(count_in(&steps(UP), &Repo::with(path, &text)), want, "{text}");
+    }
 }
 
 #[test]
@@ -390,8 +409,12 @@ fn include_and_extends_are_silent() {
         let compose = change(COMPOSE, [&base, &removing, &base]);
         silent(name, &[compose, step.clone()]);
     }
-    let repo = Repo::with("compose.override.yaml", include);
-    assert_eq!(count_in(&steps(UP), &repo), [0, 0]);
+    for path in ["compose.override.yaml", "compose-dev.yml", "infra/docker-compose-x.yml"] {
+        assert_eq!(count_in(&steps(UP), &Repo::with(path, include)), [0, 0], "{path}");
+    }
+    let mut changed = steps(UP);
+    changed.push(change("compose-dev.yml", [REMOVED, &with_include(REMOVED), REMOVED]));
+    silent("changed variant", &changed);
 }
 
 #[test]
@@ -438,6 +461,9 @@ fn a_command_that_may_not_run_or_fail_the_job_is_silent() {
         "if true; then\n  docker compose up db\nfi",
         "[ -f x ] && docker compose up db",
         "test -f x && docker compose up db",
+        "command -v foo && docker compose up db",
+        "which x && docker compose up db",
+        "grep -q x f && docker compose up db",
         "exit 0\ndocker compose up db",
         "exec true\ndocker compose up db",
         "f() {\n  docker compose up db\n}",
@@ -535,11 +561,6 @@ fn the_repository_is_asked_only_when_something_is_wrong() {
         ..Repo::default()
     };
     assert_eq!(count_in(&steps(UP), &unlisted), [0, 0]);
-    let unnamed = Repo {
-        unnamed: true,
-        ..Repo::default()
-    };
-    assert_eq!(count_in(&steps(UP), &unnamed), [0, 0]);
 
     let mut nothing_lost = steps(UP);
     nothing_lost[0] = change(COMPOSE, [BASE, &BASE.replace("image: x", "image: x2"), BASE]);

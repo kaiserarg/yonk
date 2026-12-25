@@ -22,21 +22,26 @@
 //!
 //! One side renames the service `db` of the Compose file at the root, the
 //! other adds the step `docker compose up -d db`. The merge is clean, but the
-//! step stops with "no such service: db" (`exec`: not running). Reported, in the workflow, for `up`,
-//! `run`, `exec`, `build`, `logs` and `restart` of `docker compose` and
-//! `docker-compose`, when all of this holds:
+//! step stops with "no such service: db" (`exec`: not running). Reported, in
+//! the workflow, for `up`, `run`, `exec`, `build`, `logs` and `restart` of
+//! `docker compose` and `docker-compose`, when all of this holds:
 //!
 //! - The adding side and the merge have a command that certainly names the
 //!   service and certainly runs at the root ([`steps_of`], [`commands`]), and
 //!   that side has more of them than base.
-//! - No workflow of the merge names the service near `compose` on the removing
-//!   side: that side was broken already.
+//! - No workflow names the service in a script with `compose` on the removing
+//!   side, be it one the merge changed or an unchanged one: that side was
+//!   broken already.
 //! - No other YAML file of the merge but a workflow mentions the name.
-//! - No unchanged Compose file that can be looked up mentions it: one at the
-//!   root under any Compose name (`compose.odd.yml`, [`RepoFiles::files_in`]),
-//!   or one in any directory under a usual name ([`NAMES`], [`VARIANTS`],
-//!   [`RepoFiles::files_named`]). If either can't be listed, nothing is
-//!   reported. Without a repository only the merge's own files are known.
+//! - No unchanged Compose file, in any directory, mentions it or has the word
+//!   `include`. A YAML file counts as one if its path contains `compose`
+//!   (`infra/compose-dev.yml`, `compose/db.yml`) or it has a top-level
+//!   `services` key (`infra/stack.yml`).
+//! - The root has no second main Compose file, and no `.env` with `COMPOSE_`.
+//!
+//! The unchanged files come from [`RepoFiles::files_under`], asked only once
+//! there is something to report. Without a repository only the merge's own files
+//! are known.
 //!
 //! Still missed, always on the side of silence:
 //!
@@ -46,17 +51,17 @@
 //! - Pipes, background commands, `>` blocks, plain scalars over several lines,
 //!   and every script with control flow, `cd`, `||`, a heredoc or a word such
 //!   as `test` ([`GIVE_UP`]), even as an argument (`npm test`).
-//! - Everything, for a caller whose [`RepoFiles`] doesn't list directories. The
-//!   one behind `yonk check --base/--head` doesn't yet; the check of a merge
-//!   commit does.
+//! - Everything, when the tree can't be fully listed (it has a submodule, or a
+//!   changed file is in conflict or not UTF-8, such as an image), or when an
+//!   unchanged YAML file can't be read (such as one with a space in its path).
 //! - Compose projects in a subdirectory, and scripts and Makefiles that a step
 //!   calls.
 //!
-//! Not known here, so a finding ignores it: an unchanged Compose file with an
-//! unusual name in a subdirectory (`infra/compose.odd.yml`), because
-//! [`RepoFiles`] can't list a whole tree. Compose doesn't read it for a command
-//! at the root unless `COMPOSE_FILE` names it outside the workflow and the root
-//! `.env`. Nor is it known what an earlier step's script or action writes.
+//! Not seen, so a finding ignores it: an unchanged Compose file without a YAML
+//! extension, or one with neither `compose` in its path nor a top-level
+//! `services` key. Compose doesn't read either for a command at the root unless
+//! `COMPOSE_FILE` names it outside the workflow and the root `.env`. Nor is it
+//! known what an earlier step's script or action writes.
 
 use super::{
     is_yaml_block_header, is_yaml_path, yaml_quoted, yaml_split_key, yaml_uncommented,
@@ -175,7 +180,8 @@ fn uses_in_compose(files: &[FileVersions], repo: Option<&dyn RepoFiles>, out: &m
         let mut names = findings.iter().map(|x| x.symbol.clone()).collect();
         for other in files {
             if other.path != f.path && is_yaml_path(other.path) {
-                drop_defined(other.path, other.merged, &mut names);
+                let compose = yaml::is_compose_name(split_path(other.path).1);
+                drop_defined(other.merged, compose, &mut names);
             }
         }
         if !names.is_empty() {
@@ -229,11 +235,10 @@ fn is_readable(text: &str) -> bool {
 }
 
 /// Remove from `names` each one that is a word of `text` outside a comment,
-/// and all of them if it is a Compose file with the word `include`. A word is
+/// and all of them if it is a `compose` file with the word `include`. A word is
 /// enough: a definition may be in flow style (`services: {db: {image: pg}}`)
 /// or span lines, and a mere mention only costs a finding.
-fn drop_defined(path: &str, text: &str, names: &mut HashSet<String>) {
-    let compose = yaml::is_compose_name(split_path(path).1);
+fn drop_defined(text: &str, compose: bool, names: &mut HashSet<String>) {
     for line in text.lines() {
         let code = yaml_uncommented(line);
         // After a quote, the `#` may be part of a string.
@@ -274,7 +279,8 @@ fn drop_overridden(files: &[FileVersions], repo: &dyn RepoFiles, pending: &mut [
     }
     for ((path, owner), text) in wanted.iter().zip(owners).zip(repo.read(&wanted)) {
         if let (Some(text), Some(p)) = (text, pending.get_mut(owner)) {
-            drop_defined(path, &text, &mut p.names);
+            let compose = yaml::is_compose_name(split_path(path).1);
+            drop_defined(&text, compose, &mut p.names);
         }
     }
 }
@@ -649,20 +655,6 @@ fn long_volume<'a>(item: &[Line<'a>]) -> Option<Option<&'a str>> {
     }
 }
 
-/// The parts of a variant's name (`compose.dev.yaml`) looked for in every
-/// directory; at the root any variant is found.
-const VARIANTS: [&str; 9] = [
-    "",
-    ".override",
-    ".dev",
-    ".test",
-    ".ci",
-    ".prod",
-    ".local",
-    ".base",
-    ".common",
-];
-
 /// A service that `remover` renamed or removed.
 struct Lost<'a> {
     name: &'a str,
@@ -720,8 +712,7 @@ fn uses_in_workflows(files: &[FileVersions], repo: Option<&dyn RepoFiles>, out: 
     found.retain(|(_, x)| {
         workflows.iter().all(|w| {
             let text = x.side.map_or("", |side| versions(w)[side.version()]);
-            !text.contains(&x.symbol)
-                || steps_of(text).is_some_and(|s| mentions(&s, &x.symbol) == 0)
+            !still_named(text, &x.symbol)
         })
     });
     // The strict reader costs a parse, so it comes late.
@@ -812,8 +803,30 @@ fn lost_services<'a>(f: &FileVersions<'a>) -> Option<Vec<Lost<'a>>> {
     Some(lost)
 }
 
+/// Whether a file may be read by Compose, going by its path alone:
+/// `infra/compose-dev.yml`, `my.compose.yml`, `compose/db.yml`.
+fn may_be_compose(path: &str) -> bool {
+    is_yaml_path(path) && path.to_ascii_lowercase().contains("compose")
+}
+
+/// Whether a YAML text may have the top-level key `services`. A quoted key or
+/// a flow map counts, whatever it says.
+fn may_have_services(text: &str) -> bool {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    text.lines()
+        .any(|l| l.starts_with("services") || l.starts_with(['"', '\'', '{']))
+}
+
+/// Whether a workflow may already use the service `name` with Compose.
+fn still_named(text: &str, name: &str) -> bool {
+    text.contains("compose")
+        && text.contains(name)
+        && steps_of(text).map_or(true, |s| mentions(&s, name) > 0)
+}
+
 /// Remove from `names` each one that something other than the root Compose
-/// file `main` may define. `None` if that can't be told.
+/// file `main` may define, or that an unchanged workflow already uses. `None`
+/// if that can't be told.
 fn drop_elsewhere(
     main: &str,
     files: &[FileVersions],
@@ -827,34 +840,22 @@ fn drop_elsewhere(
         }
         // The new step itself names the service.
         if f.path != main && is_yaml_path(f.path) && !is_workflow(f.path) {
-            drop_defined(f.path, f.merged, names);
+            drop_defined(f.merged, may_be_compose(f.path), names);
         }
     }
     let Some(repo) = repo.filter(|_| !names.is_empty()) else {
         return Some(());
     };
-    let mut wanted = vec![".env".to_string()];
-    for stem in ["compose", "docker-compose"] {
-        for variant in VARIANTS {
-            wanted.extend(["yml", "yaml"].map(|ext| format!("{stem}{variant}.{ext}")));
-        }
-    }
-    let mut paths = repo.files_named(&wanted)?;
-    // Any other variant at the root. An unknown listing is not an empty one.
-    let root = repo.files_in("")?;
-    paths.extend(root.into_iter().filter(|p| yaml::is_compose_name(p)));
+    // An unknown listing is not an empty one.
+    let mut paths = repo.files_under("")?;
     // The repository may hold an older version of the merge's own files.
-    paths.retain(|p| {
-        (p == ".env" || split_path(p).1 != ".env") && !files.iter().any(|f| f.path == p)
-    });
+    paths.retain(|p| (p == ".env" || is_yaml_path(p)) && !files.iter().any(|f| f.path == p));
     if paths.iter().any(|p| NAMES.contains(&p.as_str())) {
         return None; // Compose may read that one instead
     }
     if paths.is_empty() {
         return Some(());
     }
-    paths.sort();
-    paths.dedup();
     let texts = repo.read(&paths);
     if texts.len() != paths.len() {
         return None;
@@ -864,8 +865,10 @@ fn drop_elsewhere(
         if sets_compose(path, &text) {
             return None;
         }
-        if path != ".env" {
-            drop_defined(path, &text, names);
+        if is_workflow(path) {
+            names.retain(|name| !still_named(&text, name));
+        } else if path != ".env" && (may_be_compose(path) || may_have_services(&text)) {
+            drop_defined(&text, may_be_compose(path), names);
         }
     }
     Some(())
@@ -935,6 +938,9 @@ fn steps_of(text: &str) -> Option<Vec<Script<'_>>> {
         let items = block_items(steps.body)?;
         let steps: Option<Vec<_>> = items.iter().map(|item| entries(item)).collect();
         let steps = steps?;
+        if steps.iter().flatten().any(|e| e.key.starts_with('{')) {
+            return None; // a step in flow style
+        }
         let replaced = |(_, l): &Line| REPLACES_FILES.iter().any(|r| l.contains(r));
         let windows = field(&fields, "runs-on").is_some_and(|e| e.inline().contains("windows"));
         let plain = plain
@@ -1065,10 +1071,10 @@ fn certain_uses<'s>(scripts: &'s [Script]) -> Vec<Use<'s>> {
 }
 
 /// Words that may change the directory, skip commands or ignore a failure.
-const GIVE_UP: [&str; 26] = [
+const GIVE_UP: [&str; 35] = [
     "cd", "pushd", "popd", "chdir", "if", "for", "while", "until", "case", "select", "function",
     "test", "[", "[[", "{", "!", "exit", "return", "trap", "eval", "source", ".", "alias", "then",
-    "do", "else",
+    "do", "else", "command", "which", "type", "hash", "grep", "pgrep", "diff", "cmp", "false",
 ];
 
 /// The simple commands of a script, as far as their words are certain: a line
