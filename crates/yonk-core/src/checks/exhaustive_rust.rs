@@ -1,7 +1,9 @@
 //! Part of check 5, [`FindingKind::MissingField`]: one side adds a variant to
 //! a Rust enum, the other adds a `match` that lists the old variants and has
 //! no catch-all arm. Git merges this cleanly, but the result does not compile
-//! (`E0004`, non-exhaustive patterns).
+//! (`E0004`, non-exhaustive patterns). The same for a `let` or a parameter
+//! with the pattern `E::A(x)`, which Rust allows only while `A` is the one
+//! variant of `E` (`E0005`, refutable pattern).
 //!
 //! # What counts
 //!
@@ -16,6 +18,12 @@
 //! defined twice, or with `#[cfg]` variants; an added variant that looks
 //! uninhabited (a match may omit it); and an enum path that does not lead to
 //! the enum.
+//!
+//! A `let`, or a parameter of a function or typed parameter of a closure, is
+//! read as a match with one arm, and only for an enum with one variant in base.
+//! `let .. else`, `if let` and `while let` may fail to match, so they are left
+//! out. So is a pattern under `#[cfg]`, and one whose fields are not all plain
+//! bindings, `_` or `..`: `let E::A(0) = e` did not compile before either.
 //!
 //! # Wrapped variants
 //!
@@ -40,6 +48,11 @@
 //! lower-case name after a glob, a shadowed name, and a bare name with a macro
 //! call (even `println!(..);`) beside the glob or nearer the match.
 //!
+//! Of the patterns that have to match: those of a `for` and of a closure
+//! parameter without a type, a variant in a tuple, an or-pattern or a wrapper
+//! (`let (E::A(x), y) = ..`, `let Ok(E::A(x)) = ..`), a variant with a nested
+//! struct or enum pattern in it, and a `let` without a value.
+//!
 //! # Paths
 //!
 //! A path is first tried with [`Resolver`], which goes through a file's own
@@ -60,8 +73,9 @@
 //! # Cost
 //!
 //! One walk of each version whose text has the word `enum`. Only when one side
-//! added a variant: one walk of each file with the word `match`, in the merged
-//! text first and in the other versions only if a match there is bad. A version
+//! added a variant: one walk of each file with the word `match`, or with the
+//! name of the one variant such an enum had in base, in the merged text first
+//! and in the other versions only if a match there is bad. A version
 //! with a match that [`Resolver`] can't place, on variants such an enum has,
 //! takes one more walk of every file to collect its imports.
 
@@ -93,8 +107,8 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     let merge = Merge::new(&files, &enums);
 
     // By enum and file: how many matches miss a variant ours or theirs added.
-    let mut broken: BTreeMap<(&str, usize), [usize; 2]> = BTreeMap::new();
-    let read = merge.bad_matches(MERGED, |file, name, covered| {
+    let mut broken: BTreeMap<(&str, usize), [Counts; 2]> = BTreeMap::new();
+    let read = merge.bad_matches(MERGED, |file, name, covered, kind| {
         let Some(e) = enums.get(name) else { return };
         let mut missing = e.defs[MERGED].names().filter(|n| !covered.contains(n));
         let Some(first) = missing.next() else { return };
@@ -104,7 +118,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
         if missing.all(|n| e.added[side].contains(n))
             && e.defs[BASE].names().all(|n| covered.contains(n))
         {
-            broken.entry((name, file)).or_default()[side] += 1;
+            broken.entry((name, file)).or_default()[side][kind as usize] += 1;
         }
     });
     if read.is_none() {
@@ -115,7 +129,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
             return;
         }
         // Broken before the merge.
-        let read = merge.bad_matches(v, |_, name, _| broken.retain(|(n, _), _| *n != name));
+        let read = merge.bad_matches(v, |_, name, _, _| broken.retain(|(n, _), _| *n != name));
         if read.is_none() {
             return;
         }
@@ -127,8 +141,8 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
             .into_iter()
             .zip(counts)
             .zip(&e.added)
-            .filter(|((_, count), _)| *count > 0)
-            .map(|((side, count), added)| (side, message(name, side, added, count)))
+            .filter(|((_, counts), _)| counts.iter().any(|n| *n > 0))
+            .map(|((side, counts), added)| (side, message(name, side, added, counts)))
             .collect();
         let Some(&(side, _)) = sides.first() else {
             continue;
@@ -144,20 +158,43 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     }
 }
 
-fn message(name: &str, side: MergeSide, added: &BTreeSet<&str>, count: usize) -> String {
+/// What has to cover an enum.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Match,
+    Let,
+    Param,
+}
+
+/// How many of each [`Kind`], in its order.
+type Counts = [usize; 3];
+
+fn message(name: &str, side: MergeSide, added: &BTreeSet<&str>, counts: Counts) -> String {
     let names: Vec<String> = added.iter().map(|n| format!("`{n}`")).collect();
     let (variants, it) = match names.len() {
         1 => ("variant", "it"),
         _ => ("variants", "every one of them"),
     };
-    let (matches, cover) = match count {
-        1 => ("match", "doesn't"),
-        _ => ("matches", "don't"),
+    let words = [
+        ("match", "matches"),
+        ("`let` pattern", "`let` patterns"),
+        ("parameter pattern", "parameter patterns"),
+    ];
+    let uses: Vec<String> = counts
+        .into_iter()
+        .zip(words)
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, (one, many))| format!("{count} {}", if count == 1 { one } else { many }))
+        .collect();
+    let cover = match counts.iter().sum() {
+        1 => "doesn't",
+        _ => "don't",
     };
     format!(
-        "`{name}` gained {variants} {} in {}, but {count} {matches} from {} {cover} cover {it}",
+        "`{name}` gained {variants} {} in {}, but {} from {} {cover} cover {it}",
         names.join(", "),
         side.name(),
+        uses.join(" and "),
         side.other().name(),
     )
 }
@@ -745,10 +782,14 @@ struct Merge<'m, 't, 'a> {
     places: Vec<Place<'a>>,
     /// Whether some file may be a module its path does not show.
     moved: bool,
+    /// The variant of each enum that has only one in base: a `let` may name it.
+    singles: Vec<&'a str>,
 }
 
-/// A match whose arms can all be read, without its syntax tree.
+/// A match whose arms can all be read, or a `let` or parameter as a match with
+/// one arm, without its syntax tree.
 struct Candidate<'a> {
+    kind: Kind,
     /// The variants its arms name; those in `Ok(..)` and `Err(..)` apart, as
     /// each group has to cover its enum.
     groups: Vec<Vec<Alternative<'a>>>,
@@ -777,6 +818,13 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
             moved: files
                 .iter()
                 .any(|f| f.src.iter().any(|s| s.contains("#[path"))),
+            singles: enums
+                .values()
+                .filter_map(|e| match e.defs[BASE].variants[..] {
+                    [(name, _)] => Some(name),
+                    _ => None,
+                })
+                .collect(),
         }
     }
 
@@ -788,17 +836,17 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
 
     /// Call `bad` with the file, the enum and the covered variants of each
     /// match in version `v` that misses a variant the enum has there, once for
-    /// each match and enum. `None`
+    /// each match and enum, and the same for each `let` and parameter. `None`
     /// when a file can't be parsed again: some match may be missed.
     fn bad_matches(
         &self,
         v: usize,
-        mut bad: impl FnMut(usize, &'a str, &HashSet<&'a str>),
+        mut bad: impl FnMut(usize, &'a str, &HashSet<&'a str>, Kind),
     ) -> Option<()> {
         let imports = AllImports::new();
         for (file, f) in self.resolver.files.iter().enumerate() {
             let src = f.src[v];
-            if !src.contains("match") {
+            if !src.contains("match") && !self.singles.iter().any(|n| src.contains(n)) {
                 continue;
             }
             let mut names = Names::new(Target::Enum);
@@ -809,6 +857,9 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
                 let tree = f.trees[v].get()?;
                 walk(&tree, |node| match node.kind() {
                     "match_expression" => matches.extend(candidate(node, src)),
+                    "let_declaration" | "parameter" if !self.singles.is_empty() => {
+                        matches.extend(binding(node, src, &self.singles));
+                    }
                     _ => {
                         names.add(node, src);
                         add_bound(node, src, &mut bound);
@@ -837,9 +888,15 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
                     }
                 }
                 for (name, covered) in on {
-                    let all = self.resolver.items.get(name).map(|e| &e.defs[v]);
-                    if all.is_some_and(|d| d.names().any(|n| !covered.contains(n))) {
-                        bad(file, name, &covered);
+                    let Some(e) = self.resolver.items.get(name) else {
+                        continue;
+                    };
+                    // With more variants the `let` never compiled.
+                    if m.kind != Kind::Match && e.defs[BASE].variants.len() != 1 {
+                        continue;
+                    }
+                    if e.defs[v].names().any(|n| !covered.contains(n)) {
+                        bad(file, name, &covered, m.kind);
                     }
                 }
             }
@@ -979,7 +1036,82 @@ fn candidate<'a>(node: Node, src: &'a str) -> Option<Candidate<'a>> {
             _ => return None,
         }
     }
-    let groups = arms.groups()?;
+    placed(node, src, Kind::Match, arms.groups()?)
+}
+
+/// Read a `let_declaration` or `parameter` whose pattern is one of the variants
+/// `singles` with any fields; `None` for one to leave out.
+fn binding<'a>(node: Node, src: &'a str, singles: &[&str]) -> Option<Candidate<'a>> {
+    let kind = if node.kind() == "let_declaration" {
+        // `let .. else` may fail to match.
+        if node.child_by_field_name("alternative").is_some() {
+            return None;
+        }
+        node.child_by_field_name("value")?;
+        Kind::Let
+    } else {
+        let list = node.parent()?;
+        let of_function = || {
+            list.kind() == "parameters"
+                && list.parent().is_some_and(|p| p.kind() == "function_item")
+        };
+        if list.kind() != "closure_parameters" && !of_function() {
+            return None;
+        }
+        Kind::Param
+    };
+    let mut p = node.child_by_field_name("pattern")?;
+    let variant = loop {
+        if p.kind() == "or_pattern" {
+            return None;
+        }
+        match read_pattern(p, src, false)? {
+            Pattern::Of(inner) => p = inner.into_iter().next()?,
+            Pattern::Variant(a) => break a,
+            Pattern::Nothing => return None,
+        }
+    };
+    if !singles.contains(&variant.variant) || !takes_all(p, src) || has_cfg(node, src) {
+        return None;
+    }
+    placed(node, src, kind, vec![vec![variant]])
+}
+
+/// Whether `variant`, the pattern of an enum variant, takes any value of its
+/// fields: they are bindings, `_` or `..`.
+fn takes_all(variant: Node, src: &str) -> bool {
+    if variant.kind() == "scoped_identifier" || variant.kind() == "identifier" {
+        return true;
+    }
+    // The first child is the variant's path.
+    let mut todo: Vec<Node> = children(variant).into_iter().skip(1).collect();
+    while let Some(n) = todo.pop() {
+        match n.kind() {
+            "mutable_specifier"
+            | "remaining_field_pattern"
+            | "field_identifier"
+            | "shorthand_field_identifier" => {}
+            // Any other name is a constant or a variant.
+            "identifier"
+                if text(n, src).is_some_and(|t| {
+                    !t.trim_start_matches("r#").starts_with(char::is_uppercase)
+                }) => {}
+            "mut_pattern" | "ref_pattern" | "reference_pattern" | "captured_pattern"
+            | "tuple_pattern" | "field_pattern" => todo.extend(children(n)),
+            _ if !n.is_named() => {} // Punctuation and `_`.
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// The candidate `node` with these variants, and what their paths mean there.
+fn placed<'a>(
+    node: Node,
+    src: &'a str,
+    kind: Kind,
+    groups: Vec<Vec<Alternative<'a>>>,
+) -> Option<Candidate<'a>> {
     let has = |test: fn(&Alternative) -> bool| groups.iter().flatten().any(test);
     let globs = match has(|a| a.bare()) {
         true => globs_around(node, src)?,
@@ -988,6 +1120,7 @@ fn candidate<'a>(node: Node, src: &'a str) -> Option<Candidate<'a>> {
     let of_self = has(|a| a.path == "Self");
     let (scope, nested) = scope(node, src)?;
     Some(Candidate {
+        kind,
         groups,
         globs,
         scope,
