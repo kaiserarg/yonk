@@ -1,5 +1,7 @@
 //! A Java class or method one side makes `final` or `abstract`, and an
 //! `extends`, `new` or override that the other side adds (bead yonk-osr0e).
+//! Also a method whose `static` one side drops, and a call `K.run()` that the
+//! other side adds (bead yonk-1lp83.92).
 use std::path::Path;
 use yonk_core::checks::{check, check_merge, FileVersions, Finding, FindingKind, MergeSide};
 use yonk_core::line::{merge_lines, Labels};
@@ -47,6 +49,11 @@ fn uses(path: &'static str, base: &str, text: &str) -> File {
         restricts: base.into(),
         uses: text.into(),
     }
+}
+
+/// A file only the side that adds the use changes.
+fn edits_use(path: &'static str, base: &str, from: &str, to: &str) -> File {
+    uses(path, base, &replaced(base, from, to))
 }
 
 /// A file that side adds.
@@ -601,4 +608,296 @@ fn a_resolved_merge_is_not_reported() {
             assert_eq!(findings(&files, &texts, side), []);
         }
     }
+}
+
+const STATIC: &str = "package p;\n\nclass K {\n    static int run() { return 1; }\n}\n";
+const CALL: &str = "package p;\n\nclass U {\n    int f() { return K.run(); }\n}\n";
+const U: Option<&str> = Some("p/U.java");
+const CALLS: Want = (
+    U,
+    "run",
+    "`K.run` an instance method",
+    "`K.run()` in `U` (line 4)",
+);
+
+/// The side that adds the modifier drops the first `static` of `k`.
+fn drops_static(k: &str) -> File {
+    edits("p/K.java", k, "static ", "")
+}
+
+/// `STATIC` with `member` as another line of `K`.
+fn static_and(member: &str) -> String {
+    replaced(STATIC, "return 1; }\n", &format!("return 1; }}\n    {member}\n"))
+}
+
+/// `CALL` with `f` as the only member of `U`.
+fn user(f: &str) -> String {
+    replaced(CALL, "int f() { return K.run(); }", f)
+}
+
+/// `K`, which loses a `static`, and a new `U` that has the member `f`.
+fn call_case(k: &str, f: &str) -> Vec<File> {
+    vec![drops_static(k), new("p/U.java", &user(f))]
+}
+
+#[test]
+fn a_call_of_a_method_no_longer_static_is_reported() {
+    let empty = "package p;\n\nclass U {\n}\n";
+    let files = [
+        edits("src/main/java/p/K.java", STATIC, "static ", ""),
+        uses("src/main/java/p/U.java", empty, CALL),
+    ];
+    let merged: Vec<String> = files.iter().map(|f| merged("bead", f)).collect();
+    for (side, message) in [
+        (
+            MergeSide::Ours,
+            "ours made `K.run` an instance method, but theirs added `K.run()` in `U` (line 4)",
+        ),
+        (
+            MergeSide::Theirs,
+            "theirs made `K.run` an instance method, but ours added `K.run()` in `U` (line 4)",
+        ),
+    ] {
+        let want = Finding {
+            path: Some("src/main/java/p/U.java".into()),
+            kind: FindingKind::BrokenReference,
+            symbol: "run".into(),
+            side: Some(side),
+            message: message.into(),
+        };
+        assert_eq!(findings(&files, &merged, side), [want]);
+    }
+}
+
+#[test]
+fn other_uses_of_a_method_no_longer_static_are_reported() {
+    let public = replaced(STATIC, "class K {\n    static", "public class K {\n    public static");
+    let abroad = replaced(CALL, "package p;", "package q;\n\nimport p.K;");
+    let with_args = replaced(STATIC, "run()", "run(int a, String b)");
+    let varargs = replaced(STATIC, "run()", "run(int... a)");
+    let overload = static_and("static int run(int a) { return a; }");
+    let now_final = replaced(&replaced(STATIC, "static ", ""), "class K", "final class K");
+    let two = "int f() { return K.run(); }\n\n    int g() { return 1 + K.run(); }";
+    let made = CALLS.2;
+    let reference = (U, "run", made, "`K::run` in `U` (line 4)");
+    for (name, files, want) in [
+        ("reference", call_case(STATIC, "Supplier<Integer> s = K::run;"), reference),
+        ("cast", call_case(STATIC, "Object s = (Supplier<Integer>) K::run;"), reference),
+        (
+            "assigned reference",
+            call_case(STATIC, "void f(Supplier<Integer> s) { s = K::run; }"),
+            reference,
+        ),
+        (
+            "other package",
+            vec![drops_static(&public), new("q/U.java", &abroad)],
+            (Some("q/U.java"), "run", made, "`K.run()` in `U` (line 6)"),
+        ),
+        ("arguments", call_case(&with_args, "int f() { return K.run(1, \"\"); }"), CALLS),
+        ("varargs", call_case(&varargs, "int f() { return K.run(1, 2); }"), CALLS),
+        ("no varargs", call_case(&varargs, "int f() { return K.run(); }"), CALLS),
+        ("static overload of other arity", vec![drops_static(&overload), new("p/U.java", CALL)], CALLS),
+        (
+            "two calls",
+            call_case(STATIC, two),
+            (U, "run", made, "`K.run()` in `U` (lines 4, 6)"),
+        ),
+        (
+            "K also final",
+            vec![
+                File { restricts: now_final, ..drops_static(STATIC) },
+                new("p/U.java", CALL),
+            ],
+            CALLS,
+        ),
+        (
+            "K has an interface",
+            vec![
+                drops_static(&replaced(STATIC, "class K", "class K implements Runnable")),
+                new("p/U.java", CALL),
+            ],
+            CALLS,
+        ),
+    ] {
+        assert_found(name, &files, &[want]);
+    }
+}
+
+/// Two overloads that fit the same call lose their `static`: one finding.
+#[test]
+fn two_overloads_no_longer_static_are_reported_once() {
+    let k = "package p;\n\nclass K {\n    static int run(int a) { return 1; }\n    static int run(String a) { return 1; }\n}\n";
+    let files = [
+        File { restricts: k.replace("static ", ""), ..same("p/K.java", k) },
+        new("p/U.java", &user("int f() { return K.run(1); }")),
+    ];
+    assert_found("two overloads", &files, &[CALLS]);
+}
+
+#[test]
+fn a_call_in_one_file_without_a_path_is_reported() {
+    let one = "class K {\n    static int run() { return 1; }\n}\n\nclass P {\n}\n";
+    let f = File {
+        uses: format!("{one}\nclass U {{\n    int f() {{ return K.run(); }}\n}}\n"),
+        ..edits("X.java", one, "static ", "")
+    };
+    let text = merged("one file", &f);
+    for (side, ..) in SIDES {
+        let (ours, theirs) = sides(&f, side);
+        let want = finding((None, "run", CALLS.2, "`K.run()` in `U` (line 9)"), side);
+        assert_eq!(check(java(), &f.base, ours, theirs, &text), [want]);
+    }
+}
+
+#[test]
+fn a_call_that_is_still_allowed_is_not_reported() {
+    // `K` with room for the member the other side adds far from `run`.
+    let k = "package p;\n\nclass K {\n    static int run() { return 1; }\n\n    int a;\n\n    int b;\n}\n";
+    let inside = |member: &str| {
+        let member = format!("    int b;\n\n    {member}\n");
+        vec![File {
+            uses: replaced(k, "    int b;\n", &member),
+            ..drops_static(k)
+        }]
+    };
+    let on_k = |f: &str| call_case(STATIC, f);
+    let inherits = replaced(CALL, "class U", "class U extends M");
+    let one = replaced(STATIC, "run()", "run(int a)");
+    let overload = |other: &str| {
+        let k = replaced(&one, "return 1; }\n", &format!("return 1; }}\n    {other}\n"));
+        call_case(&k, "int f() { return K.run(1); }")
+    };
+    no_finding(vec![
+        ("instance", on_k("int f(K k) { return k.run(); }")),
+        ("new", on_k("int f() { return new K().run(); }")),
+        ("in K", inside("int f() { return K.run(); }")),
+        ("in an inner class", inside("class I { int f() { return K.run(); } }")),
+        (
+            "in an anonymous class",
+            inside("Object o = new Object() { int f() { return K.run(); } };"),
+        ),
+        ("local", on_k("int f() { K K = new K(); return K.run(); }")),
+        ("field", on_k("K K = new K();\n    int f() { return K.run(); }")),
+        ("parameter", on_k("int f(K K) { return K.run(); }")),
+        ("lambda", on_k("Function<K, Integer> f = K -> K.run();")),
+        ("lambda in parentheses", on_k("Function<K, Integer> f = (K) -> K.run();")),
+        ("loop", on_k("void f(List<K> l) { for (K K : l) K.run(); }")),
+        ("pattern", on_k("int f(Object o) { return o instanceof K K ? K.run() : 0; }")),
+        (
+            "inherited field",
+            vec![
+                drops_static(STATIC),
+                new("p/U.java", &inherits),
+                same("p/M.java", "package p;\n\nclass M {\n    K K = new K();\n}\n"),
+            ],
+        ),
+        ("static overload", overload("static int run(long a) { return 1; }")),
+        ("static varargs overload", overload("static int run(int... a) { return 1; }")),
+        ("overload not read", overload("static int run(java.util.List a) { return 1; }")),
+        ("instance overload", overload("int run(long a) { return 1; }")),
+        ("other arity", on_k("int f() { return K.run(1); }")),
+    ]);
+}
+
+#[test]
+fn an_unclear_call_is_not_reported() {
+    let class = |to: &str| replaced(STATIC, "class K", to);
+    let with = |k: &str| vec![drops_static(k), new("p/U.java", CALL)];
+    let calls = |u: &str| vec![drops_static(STATIC), new("p/U.java", u)];
+    let import = |import: &str| replaced(CALL, "package p;", &format!("package p;\n\n{import}"));
+    let varargs = replaced(STATIC, "run()", "run(int... a)");
+    let supplier = "Supplier<Integer> s = K::run;";
+    let other = replaced(STATIC, "package p;", "package q;");
+    no_finding(vec![
+        ("@UtilityClass", with(&class("@UtilityClass\nclass K"))),
+        ("qualified @UtilityClass", with(&class("@lombok.experimental.UtilityClass\nclass K"))),
+        ("static import of all", calls(&import("import static a.B.*;"))),
+        ("static import of a field", calls(&import("import static a.B.K;"))),
+        ("K extends an unseen class", with(&class("class K extends Unseen"))),
+        ("K extends a qualified class", with(&class("class K extends a.Unseen"))),
+        ("U extends an unseen class", calls(&replaced(CALL, "class U", "class U extends Unseen"))),
+        ("type parameter", calls(&replaced(CALL, "class U", "class U<K>"))),
+        ("reference as an argument", call_case(STATIC, "void f() { g(K::run); }")),
+        ("reference with varargs", call_case(&varargs, supplier)),
+        ("reference with an overload", call_case(&static_and("int run(int a) { return a; }"), supplier)),
+        ("reference with a supertype", call_case(&class("class K implements Runnable"), supplier)),
+        ("constructor reference", call_case(STATIC, "Supplier<K> s = K::new;")),
+        (
+            "K of another package",
+            vec![
+                drops_static(STATIC),
+                new("p/U.java", &import("import q.K;")),
+                same("q/K.java", &other),
+            ],
+        ),
+        (
+            "K of another source tree",
+            vec![
+                edits("a/src/p/K.java", STATIC, "static ", ""),
+                new("b/src/p/U.java", CALL),
+            ],
+        ),
+    ]);
+}
+
+#[test]
+fn a_call_the_merge_did_not_break_is_not_reported() {
+    let empty = "package p;\n\nclass P {\n}\n";
+    let k = drops_static(STATIC);
+    let other = replaced(CALL, "class U", "class V");
+    let private = replaced(STATIC, "static", "private static");
+    let abroad = replaced(CALL, "package p;", "package q;\n\nimport p.K;");
+    let public_class = replaced(STATIC, "class K", "public class K");
+    let public_method = replaced(STATIC, "static", "public static");
+    // `K` was a variable in base, so this call was no use of the class there.
+    let shadowed = replaced(CALL, "    int f", "    K K;\n\n    int e;\n\n    int f");
+    no_finding(vec![
+        ("no call", vec![k.clone(), new("p/P.java", empty)]),
+        ("still static", vec![same("p/K.java", STATIC), new("p/U.java", CALL)]),
+        (
+            "restricting side has a call elsewhere",
+            vec![k.clone(), same("p/V.java", &other), new("p/U.java", CALL)],
+        ),
+        (
+            "call in base",
+            vec![k.clone(), same("p/U.java", CALL), new("p/P.java", empty)],
+        ),
+        (
+            "call in base, of a variable",
+            vec![k.clone(), edits_use("p/U.java", &shadowed, "    K K;\n", "")],
+        ),
+        (
+            "one side did both",
+            vec![
+                k.clone(),
+                File { restricts: CALL.into(), ..same("p/U.java", "") },
+                new("p/P.java", empty),
+            ],
+        ),
+        (
+            "both sides dropped static",
+            vec![File { uses: k.restricts.clone(), ..k.clone() }, new("p/U.java", CALL)],
+        ),
+        (
+            "static added",
+            vec![
+                File {
+                    base: k.restricts.clone(),
+                    restricts: STATIC.into(),
+                    uses: k.restricts.clone(),
+                    ..k.clone()
+                },
+                new("p/U.java", CALL),
+            ],
+        ),
+        ("private", vec![drops_static(&private), new("p/U.java", CALL)]),
+        (
+            "package-private method in another package",
+            vec![drops_static(&public_class), new("q/U.java", &abroad)],
+        ),
+        (
+            "package-private class in another package",
+            vec![drops_static(&public_method), new("q/U.java", &abroad)],
+        ),
+    ]);
 }
