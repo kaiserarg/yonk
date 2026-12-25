@@ -40,6 +40,9 @@
 //! When every version of an object has its keys in sorted (byte) order, as
 //! npm keeps `dependencies`, the merged keys are sorted too.
 //!
+//! The final newline merges the same way as a value: a side that adds or
+//! removes it wins, and otherwise the file keeps its ending.
+//!
 //! In `package.json` ([`merge`]) one kind of value changed on both sides is
 //! not a conflict: a dependency (under `dependencies`, `devDependencies`,
 //! `peerDependencies` or `optionalDependencies`) or the top-level `version`
@@ -611,7 +614,14 @@ fn merge_docs(
             }
             let mut out = String::with_capacity(cap);
             write_value(&mut out, &root, 0, o.indent);
-            out.push_str(o.trailer);
+            // The final newline merges like a value: the side that changed it
+            // wins. It is there or not, so two sides that both changed it agree.
+            let trailer = if o.trailer == b.trailer {
+                t.trailer
+            } else {
+                o.trailer
+            };
+            out.push_str(trailer);
             Structured::Clean(out)
         }
         Ok(None) => Structured::Unsupported,
