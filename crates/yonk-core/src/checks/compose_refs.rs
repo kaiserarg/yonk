@@ -1,5 +1,8 @@
 //! A Docker Compose `depends_on`, network or volume the other side removed
-//! (bead yonk-qwbww).
+//! (bead yonk-qwbww), and a workflow step that names a service the other side
+//! renamed or removed (bead yonk-1lp83.201).
+//!
+//! # Inside a Compose file
 //!
 //! One side deletes the service `db`, the other adds `depends_on: [db]` to a
 //! service. The two edits don't touch, so the merge is clean, but Compose
@@ -14,10 +17,43 @@
 //! that the structural reader (`structured/yaml.rs`) accepts, and neither
 //! another YAML file of the merge nor an unchanged override file may mention
 //! the name outside a comment.
+//!
+//! # In a workflow
+//!
+//! One side renames the service `db` of the Compose file at the root, the
+//! other adds the step `docker compose up -d db`. The merge is clean, but the
+//! step stops with "no such service: db" (`exec`: not running). Reported, in the workflow, for `up`,
+//! `run`, `exec`, `build`, `logs` and `restart` of `docker compose` and
+//! `docker-compose`, when all of this holds:
+//!
+//! - The adding side and the merge have a command that certainly names the
+//!   service and certainly runs at the root ([`steps_of`], [`commands`]), and
+//!   that side has more of them than base.
+//! - No workflow of the merge names the service near `compose` on the removing
+//!   side: that side was broken already.
+//! - No other YAML file of the merge but a workflow mentions the name, nor
+//!   does an unchanged Compose file anywhere in the tree. If the tree can't be
+//!   listed, nothing is reported. Without a repository only the merge's own
+//!   files are known.
+//!
+//! Still missed, always on the side of silence:
+//!
+//! - Commands with an option before the subcommand (`-f`, `-p`,
+//!   `--profile`), or with one after it that takes its value as the next word
+//!   (`up -t 5 db`) or isn't in [`flags`]; also `logs -f`.
+//! - Pipes, background commands, `>` blocks, plain scalars over several lines,
+//!   and every script with control flow, `cd`, `||`, a heredoc or a word such
+//!   as `test` ([`GIVE_UP`]), even as an argument (`npm test`).
+//! - Compose projects in a subdirectory, and scripts and Makefiles that a step
+//!   calls.
+//!
+//! Not known here: an unchanged Compose file with an unusual name
+//! (`infra/db.yml`) that `COMPOSE_FILE` names outside the workflow and the
+//! root `.env`, and what an earlier step's script or action writes.
 
 use super::{
-    is_yaml_path, yaml_quoted, yaml_split_key, yaml_uncommented, FileVersions, Finding,
-    FindingKind, MergeSide, RepoFiles, BASE, MAX_FILE_BYTES,
+    is_yaml_block_header, is_yaml_path, yaml_quoted, yaml_split_key, yaml_uncommented,
+    FileVersions, Finding, FindingKind, MergeSide, RepoFiles, BASE, MAX_FILE_BYTES,
 };
 use crate::structured::{yaml, Structured};
 use std::borrow::Cow;
@@ -109,8 +145,14 @@ struct Pending<'f> {
 }
 
 /// Push a finding onto `out` for each service, network or volume that one
-/// side removed from a Compose file while the other side added a use of it.
+/// side removed from a Compose file while the other side added a use of it,
+/// there or in a workflow.
 pub(super) fn run(files: &[FileVersions], repo: Option<&dyn RepoFiles>, out: &mut Vec<Finding>) {
+    uses_in_compose(files, repo, out);
+    uses_in_workflows(files, repo, out);
+}
+
+fn uses_in_compose(files: &[FileVersions], repo: Option<&dyn RepoFiles>, out: &mut Vec<Finding>) {
     let mut pending: Vec<Pending> = Vec::new();
     for f in files {
         if !NAMES.contains(&split_path(f.path).1) || !both_changed(f) {
@@ -598,4 +640,611 @@ fn long_volume<'a>(item: &[Line<'a>]) -> Option<Option<&'a str>> {
         "bind" | "tmpfs" | "npipe" | "cluster" | "image" => Some(None),
         _ => None,
     }
+}
+
+/// The parts of a variant's name (`compose.dev.yaml`) looked for in the tree.
+const VARIANTS: [&str; 9] = [
+    "",
+    ".override",
+    ".dev",
+    ".test",
+    ".ci",
+    ".prod",
+    ".local",
+    ".base",
+    ".common",
+];
+
+/// A service that `remover` renamed or removed.
+struct Lost<'a> {
+    name: &'a str,
+    remover: MergeSide,
+    renamed_to: Option<&'a str>,
+}
+
+/// Push a finding for each service of the root Compose file that one side
+/// lost while the other added a workflow step that names it.
+fn uses_in_workflows(files: &[FileVersions], repo: Option<&dyn RepoFiles>, out: &mut Vec<Finding>) {
+    let workflows: Vec<&FileVersions> = files.iter().filter(|f| is_workflow(f.path)).collect();
+    if workflows.is_empty() {
+        return;
+    }
+    let mut roots = files
+        .iter()
+        .filter(|f| NAMES.contains(&f.path) && !f.merged.is_empty());
+    // With two of them, Compose picks one.
+    let (Some(compose), None) = (roots.next(), roots.next()) else {
+        return;
+    };
+    let lost = lost_services(compose).unwrap_or_default();
+
+    let mut found: Vec<(&FileVersions, Finding)> = Vec::new();
+    for w in &workflows {
+        for side in [MergeSide::Ours, MergeSide::Theirs] {
+            let adder = versions(w)[side.other().version()];
+            let named = |l: &&Lost| {
+                l.remover == side && adder.contains(l.name) && w.merged.contains(l.name)
+            };
+            let named: Vec<&Lost> = lost.iter().filter(named).collect();
+            if named.is_empty() || adder == w.base {
+                continue;
+            }
+            let [Some(before), Some(added), Some(now)] = [w.base, adder, w.merged].map(steps_of)
+            else {
+                continue;
+            };
+            let [old, new, merged] = [&before, &added, &now].map(|s| certain_uses(s));
+            for l in named {
+                if mentions(&added, l.name) <= mentions(&before, l.name) {
+                    continue;
+                }
+                let count = |uses: &[Use], u: &Use| uses.iter().filter(|x| *x == u).count();
+                let user = merged
+                    .iter()
+                    .find(|u| u.service == l.name && count(&new, u) > count(&old, u));
+                if let Some(user) = user {
+                    found.push((w, broken_step(w.path, compose.path, l, user)));
+                }
+            }
+        }
+    }
+    // A mention the removing side left behind: that side was broken already.
+    found.retain(|(_, x)| {
+        workflows.iter().all(|w| {
+            let text = x.side.map_or("", |side| versions(w)[side.version()]);
+            !text.contains(&x.symbol)
+                || steps_of(text).is_some_and(|s| mentions(&s, &x.symbol) == 0)
+        })
+    });
+    // The strict reader costs a parse, so it comes late.
+    if found.is_empty() || !versions(compose).into_iter().all(is_readable) {
+        return;
+    }
+    let readable = |t: &str| t.is_empty() || is_readable(t);
+    found.retain(|(w, _)| versions(w).into_iter().all(readable));
+    let mut names = found.iter().map(|(_, x)| x.symbol.clone()).collect();
+    if drop_elsewhere(compose.path, files, repo, &mut names).is_some() {
+        let kept = found.into_iter().map(|(_, x)| x);
+        out.extend(kept.filter(|x| names.contains(&x.symbol)));
+    }
+}
+
+fn broken_step(path: &str, compose: &str, lost: &Lost, user: &Use) -> Finding {
+    let (name, side) = (lost.name, lost.remover);
+    let change = match lost.renamed_to {
+        Some(new) => format!("renamed the service `{name}` to `{new}` in {compose}"),
+        None => format!("removed the service `{name}` from {compose}"),
+    };
+    Finding {
+        path: Some(path.to_string()),
+        kind: FindingKind::BrokenReference,
+        symbol: name.to_string(),
+        side: Some(side),
+        message: format!(
+            "{} {change}, but {} added `{} {} {name}` to the job `{}`",
+            side.name(),
+            side.other().name(),
+            user.program,
+            user.subcommand,
+            user.job,
+        ),
+    }
+}
+
+fn is_workflow(path: &str) -> bool {
+    path.strip_prefix(".github/workflows/")
+        .is_some_and(|name| !name.contains('/') && is_yaml_path(name))
+}
+
+/// The services that exactly one side removed from the file and that the
+/// merge lacks. `None` if a version can't be read with certainty.
+fn lost_services<'a>(f: &FileVersions<'a>) -> Option<Vec<Lost<'a>>> {
+    let texts = versions(f);
+    let usable = |t: &&str| !t.is_empty() && t.len() <= MAX_FILE_BYTES;
+    if f.ours == f.theirs || !texts.iter().all(usable) {
+        return None;
+    }
+    let [base, ours, theirs, merged] = texts.map(lines);
+    let (base, ours, theirs, merged) = (base?, ours?, theirs?, merged?);
+    let services = |lines| section(&document(lines)?, Section::Services);
+    let (base, merged) = (services(&base)?, services(&merged)?);
+    let (ours, theirs) = (services(&ours)?, services(&theirs)?);
+    let extends = |s: &[Entry]| s.iter().any(|e| e.has("extends") != Some(false));
+
+    let (old, now) = (by_name(&base), by_name(&merged));
+    let mut lost = Vec::new();
+    for (remover, removing, adding) in [
+        (MergeSide::Ours, &ours, &theirs),
+        (MergeSide::Theirs, &theirs, &ours),
+    ] {
+        let (left, kept) = (by_name(removing), by_name(adding));
+        let gone: Vec<&Entry> = base.iter().filter(|e| !left.contains_key(e.key)).collect();
+        if gone.is_empty() || extends(removing) || extends(&merged) {
+            continue;
+        }
+        let new: Vec<&Entry> = removing
+            .iter()
+            .filter(|e| !old.contains_key(e.key))
+            .collect();
+        let renamed_to = match (gone.as_slice(), new.as_slice()) {
+            ([a], [b]) if a.inline() == b.inline() && a.body == b.body => Some(b.key),
+            _ => None,
+        };
+        let here = |e: &Entry| defined_here(Section::Services, e);
+        for e in gone {
+            if here(e) && kept.get(e.key).is_some_and(|k| here(k)) && !now.contains_key(e.key) {
+                lost.push(Lost {
+                    name: e.key,
+                    remover,
+                    renamed_to,
+                });
+            }
+        }
+    }
+    Some(lost)
+}
+
+/// Remove from `names` each one that something other than the root Compose
+/// file `main` may define. `None` if that can't be told.
+fn drop_elsewhere(
+    main: &str,
+    files: &[FileVersions],
+    repo: Option<&dyn RepoFiles>,
+    names: &mut HashSet<String>,
+) -> Option<()> {
+    let sets_compose = |path: &str, text: &str| path == ".env" && text.contains("COMPOSE_");
+    for f in files {
+        if sets_compose(f.path, f.merged) {
+            return None;
+        }
+        // The new step itself names the service.
+        if f.path != main && is_yaml_path(f.path) && !is_workflow(f.path) {
+            drop_defined(f.path, f.merged, names);
+        }
+    }
+    let Some(repo) = repo.filter(|_| !names.is_empty()) else {
+        return Some(());
+    };
+    let mut wanted = vec![".env".to_string()];
+    for stem in ["compose", "docker-compose"] {
+        for variant in VARIANTS {
+            wanted.extend(["yml", "yaml"].map(|ext| format!("{stem}{variant}.{ext}")));
+        }
+    }
+    let mut paths = repo.files_named(&wanted)?;
+    // Finds other variants at the root, where the reader can list them.
+    let root = repo.files_in("").unwrap_or_default().into_iter();
+    paths.extend(root.filter(|p| yaml::is_compose_name(p)));
+    // The repository may hold an older version of the merge's own files.
+    paths.retain(|p| {
+        (p == ".env" || split_path(p).1 != ".env") && !files.iter().any(|f| f.path == p)
+    });
+    if paths.iter().any(|p| NAMES.contains(&p.as_str())) {
+        return None; // Compose may read that one instead
+    }
+    if paths.is_empty() {
+        return Some(());
+    }
+    paths.sort();
+    paths.dedup();
+    let texts = repo.read(&paths);
+    if texts.len() != paths.len() {
+        return None;
+    }
+    for (path, text) in paths.iter().zip(texts) {
+        let text = text?;
+        if sets_compose(path, &text) {
+            return None;
+        }
+        if path != ".env" {
+            drop_defined(path, &text, names);
+        }
+    }
+    Some(())
+}
+
+/// One `run:` of a workflow.
+struct Script<'a> {
+    job: &'a str,
+    /// The value on the key's own line, then the lines below it.
+    text: Vec<&'a str>,
+    /// The shell lines, if they certainly run at the root of the repository
+    /// and their failure fails the job.
+    shell: Option<Vec<&'a str>>,
+}
+
+/// A command that certainly names a service.
+#[derive(PartialEq)]
+struct Use<'s> {
+    program: &'static str,
+    subcommand: String,
+    service: String,
+    job: &'s str,
+}
+
+/// Text in a job that may give it another Compose file or commit.
+const REPLACES_FILES: [&str; 14] = [
+    "compose.y",
+    ".env",
+    "git checkout",
+    "git switch",
+    "git clone",
+    "git pull",
+    "git reset",
+    "git apply",
+    "git merge",
+    "git restore",
+    "git -C",
+    "gh pr checkout",
+    "gh repo clone",
+    "download-artifact",
+];
+
+/// Every `run:` of a workflow; `None` if it can't be read with certainty.
+fn steps_of(text: &str) -> Option<Vec<Script<'_>>> {
+    let mut scripts = Vec::new();
+    if text.is_empty() {
+        return Some(scripts);
+    }
+    if text.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    let lines = lines(text)?;
+    let doc = entries(&lines)?;
+    let plain = !text.contains("COMPOSE_") && !text.contains("workflow_call") && runs_at_root(&doc);
+    let jobs = field(&doc, "jobs").filter(|e| e.inline().is_empty())?;
+    for job in entries(jobs.body)? {
+        if !job.inline().is_empty() {
+            return None;
+        }
+        let fields = entries(job.body)?;
+        let Some(steps) = field(&fields, "steps") else {
+            continue; // calls a workflow
+        };
+        if !steps.inline().is_empty() {
+            return None;
+        }
+        let items = block_items(steps.body)?;
+        let steps: Option<Vec<_>> = items.iter().map(|item| entries(item)).collect();
+        let steps = steps?;
+        let replaced = |(_, l): &Line| REPLACES_FILES.iter().any(|r| l.contains(r));
+        let windows = field(&fields, "runs-on").is_some_and(|e| e.inline().contains("windows"));
+        let plain = plain
+            && !windows
+            && must_pass(&fields)
+            && runs_at_root(&fields)
+            && !job.body.iter().any(replaced)
+            && !steps.iter().any(|s| checks_out_other(s));
+        for step in &steps {
+            let Some(run) = field(step, "run") else {
+                continue;
+            };
+            let below = || run.body.iter().map(|&(_, text)| text);
+            let shell = if !plain || !must_pass(step) || !is_plain_shell(step) {
+                None
+            } else if is_yaml_block_header(run.value) {
+                run.value.starts_with('|').then(|| below().collect())
+            } else {
+                scalar(run.value)
+                    .filter(|_| run.body.is_empty())
+                    .map(|line| vec![line])
+            };
+            scripts.push(Script {
+                job: job.key,
+                text: std::iter::once(run.value).chain(below()).collect(),
+                shell,
+            });
+        }
+    }
+    Some(scripts)
+}
+
+fn field<'e, 'l, 'a>(entries: &'e [Entry<'l, 'a>], key: &str) -> Option<&'e Entry<'l, 'a>> {
+    entries.iter().find(|e| e.key == key)
+}
+
+/// Whether a job or step certainly runs in some build, and fails it.
+fn must_pass(fields: &[Entry]) -> bool {
+    let ignored = field(fields, "continue-on-error")
+        .is_some_and(|e| e.inline() != "false" || !e.body.is_empty());
+    let skipped = field(fields, "if").is_some_and(|e| {
+        let text = e.inline().trim_matches(['"', '\'']);
+        let text = text.strip_prefix("${{").unwrap_or(text).trim_start();
+        !e.body.is_empty()
+            || text.is_empty()
+            || text.starts_with("false")
+            || text.contains("failure()")
+            || text.contains("cancelled()")
+    });
+    !ignored && !skipped
+}
+
+/// Whether a step, or a `defaults.run`, keeps the root as the directory and
+/// a POSIX shell.
+fn is_plain_shell(fields: &[Entry]) -> bool {
+    let is_in = |key: &str, allowed: [&str; 2]| {
+        field(fields, key).map_or(true, |e| {
+            e.body.is_empty() && scalar(e.value).is_some_and(|v| allowed.contains(&v))
+        })
+    };
+    is_in("working-directory", [".", "./"]) && is_in("shell", ["bash", "sh"])
+}
+
+/// [`is_plain_shell`] for the `defaults` of a workflow or job.
+fn runs_at_root(fields: &[Entry]) -> bool {
+    let Some(defaults) = field(fields, "defaults") else {
+        return true;
+    };
+    let below = |e: &Entry| e.inline().is_empty();
+    let read = || {
+        let defaults = entries(Some(defaults).filter(|e| below(e))?.body)?;
+        let Some(run) = field(&defaults, "run") else {
+            return Some(true);
+        };
+        Some(is_plain_shell(&entries(
+            Some(run).filter(|e| below(e))?.body,
+        )?))
+    };
+    read().unwrap_or(false)
+}
+
+/// Whether a step checks out another repository, commit or directory.
+fn checks_out_other(step: &[Entry]) -> bool {
+    let checkout = field(step, "uses").is_some_and(|e| e.value.contains("checkout"));
+    let Some(with) = field(step, "with").filter(|_| checkout) else {
+        return false;
+    };
+    let plain = entries(with.body).filter(|_| with.inline().is_empty());
+    plain.map_or(true, |inputs| {
+        ["path", "repository", "ref"]
+            .iter()
+            .any(|key| field(&inputs, key).is_some())
+    })
+}
+
+/// How often `name` is a word of a script that mentions `compose`, whatever
+/// it means there.
+fn mentions(scripts: &[Script], name: &str) -> usize {
+    scripts
+        .iter()
+        .filter(|s| s.text.iter().any(|l| l.contains("compose")))
+        .flat_map(|s| &s.text)
+        .flat_map(|l| l.split(|c| !is_name_char(c)))
+        .filter(|word| *word == name)
+        .count()
+}
+
+fn certain_uses<'s>(scripts: &'s [Script]) -> Vec<Use<'s>> {
+    let mut uses = Vec::new();
+    for script in scripts {
+        let shell = script.shell.as_deref().unwrap_or_default();
+        if !shell.iter().any(|l| l.contains("compose")) {
+            continue;
+        }
+        for command in commands(shell).unwrap_or_default() {
+            let Some((program, subcommand, services)) = compose_command(&command) else {
+                continue;
+            };
+            uses.extend(services.into_iter().map(|service| Use {
+                program,
+                subcommand: subcommand.to_string(),
+                service: service.to_string(),
+                job: script.job,
+            }));
+        }
+    }
+    uses
+}
+
+/// Words that may change the directory, skip commands or ignore a failure.
+const GIVE_UP: [&str; 26] = [
+    "cd", "pushd", "popd", "chdir", "if", "for", "while", "until", "case", "select", "function",
+    "test", "[", "[[", "{", "!", "exit", "return", "trap", "eval", "source", ".", "alias", "then",
+    "do", "else",
+];
+
+/// The simple commands of a script, as far as their words are certain: a line
+/// ends at the first quote, expansion or redirection. `None` if it isn't
+/// certain that each command runs, at the root, and fails the script.
+fn commands(lines: &[&str]) -> Option<Vec<String>> {
+    let mut found = Vec::new();
+    let mut lines = lines.iter();
+    while let Some(first) = lines.next() {
+        // The backslash stays, so that the line is cut there.
+        let mut line = first.to_string();
+        while line.ends_with('\\') {
+            let Some(next) = lines.next() else { break };
+            line.push(' ');
+            line.push_str(next);
+        }
+        let count = |c: char| line.matches(c).count();
+        if ["||", "<<", "$'"].iter().any(|s| line.contains(s))
+            || line.trim_start().starts_with("${{") // any text at all
+            || count('(') != count(')')
+            || count('`') % 2 == 1
+            || ends_in_quote(&line)
+        {
+            return None;
+        }
+        let mut words = line.split(|c: char| c.is_whitespace() || ";&|()".contains(c));
+        if words.any(|w| GIVE_UP.contains(&w) || w.starts_with('+')) {
+            return None;
+        }
+        if line.replace("&&", "").contains(['|', '&']) {
+            continue;
+        }
+        let code = yaml_uncommented(&line);
+        let code = match code.split_once(|c| "\"'`$(){}<>\\*?[]~!".contains(c)) {
+            // A word that touches the cut goes on after it.
+            Some((code, _)) => {
+                code.trim_end_matches(|c: char| !c.is_whitespace() && !";&".contains(c))
+            }
+            None => code,
+        };
+        for command in code.split("&&").flat_map(|c| c.split(';')) {
+            if command.split_whitespace().next() == Some("exec") {
+                return None; // nothing after it runs
+            }
+            found.push(command.trim().to_string());
+        }
+    }
+    Some(found)
+}
+
+/// Whether a shell quote that opens on `line` is still open at its end.
+fn ends_in_quote(line: &str) -> bool {
+    let mut open = None;
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match open {
+            _ if c == '\\' && open != Some('\'') => {
+                chars.next();
+            }
+            Some(quote) if c == quote => open = None,
+            None if matches!(c, '"' | '\'') => open = Some(c),
+            _ => {}
+        }
+    }
+    open.is_some()
+}
+
+/// The program, subcommand and services of a Compose command. `None` for any
+/// other command, or if a word may be an option's value.
+fn compose_command(command: &str) -> Option<(&'static str, &str, Vec<&str>)> {
+    let mut words = command.split_whitespace();
+    let program = match words.next()? {
+        "docker-compose" => "docker-compose",
+        "docker" if words.next()? == "compose" => "docker compose",
+        _ => return None,
+    };
+    let subcommand = words.next()?;
+    let (short, long) = flags(subcommand)?;
+    let mut services = Vec::new();
+    for word in words {
+        if let Some(name) = word.strip_prefix("--") {
+            let known = match name.split_once('=') {
+                // These exit before or without looking for the service.
+                Some((name, _)) => !matches!(name, "" | "help" | "dry-run" | "file"),
+                None => long.contains(&name),
+            };
+            if !known {
+                return None;
+            }
+        } else if let Some(letters) = word.strip_prefix('-') {
+            if letters.is_empty() || !letters.chars().all(|c| short.contains(c)) {
+                return None;
+            }
+        } else if !is_name(word) {
+            return None;
+        } else {
+            services.push(word);
+            if matches!(subcommand, "run" | "exec") {
+                break; // the rest is the command to run
+            }
+        }
+    }
+    Some((program, subcommand, services))
+}
+
+/// The options of a subcommand that take no value: the letters of the short
+/// ones, and the long ones. `None` for a subcommand that isn't read.
+fn flags(subcommand: &str) -> Option<(&'static str, &'static [&'static str])> {
+    Some(match subcommand {
+        "up" => (
+            "dVwy",
+            &[
+                "abort-on-container-exit",
+                "abort-on-container-failure",
+                "always-recreate-deps",
+                "attach-dependencies",
+                "build",
+                "detach",
+                "force-recreate",
+                "menu",
+                "no-build",
+                "no-color",
+                "no-deps",
+                "no-log-prefix",
+                "no-recreate",
+                "no-start",
+                "quiet-build",
+                "quiet-pull",
+                "remove-orphans",
+                "renew-anon-volumes",
+                "timestamps",
+                "wait",
+                "watch",
+                "yes",
+            ],
+        ),
+        "run" => (
+            "diqtTP",
+            &[
+                "build",
+                "detach",
+                "interactive",
+                "no-deps",
+                "no-recreate",
+                "no-tty",
+                "no-TTY",
+                "quiet",
+                "quiet-build",
+                "quiet-pull",
+                "remove-orphans",
+                "rm",
+                "service-ports",
+                "tty",
+                "use-aliases",
+            ],
+        ),
+        "exec" => (
+            "ditT",
+            &[
+                "detach",
+                "interactive",
+                "no-tty",
+                "no-TTY",
+                "privileged",
+                "tty",
+            ],
+        ),
+        "build" => (
+            "q",
+            &[
+                "check",
+                "compress",
+                "force-rm",
+                "no-cache",
+                "no-rm",
+                "parallel",
+                "pull",
+                "push",
+                "quiet",
+                "with-dependencies",
+            ],
+        ),
+        "logs" => ("t", &["follow", "no-color", "no-log-prefix", "timestamps"]),
+        "restart" => ("", &["no-deps"]),
+        _ => return None,
+    })
 }
