@@ -1,16 +1,20 @@
 //! Part of check 1, [`FindingKind::BrokenReference`]: one side removes a
-//! standard trait from the `#[derive(..)]` of a Rust struct, the other adds
-//! code that needs it. Git merges this cleanly, but the result does not
-//! compile (`E0599` or `E0277`).
+//! standard trait from the `#[derive(..)]` of a Rust struct or enum, the other
+//! adds code that needs it. Git merges this cleanly, but the result does not
+//! compile (`E0599`, `E0277` or `E0308`).
 //!
 //! # What counts
 //!
-//! A struct `P` *lost* a trait when base and the other side derive it, and one
-//! side and the merged text don't. Only the traits of the standard library
-//! that can be derived count ([`TRAITS`]). A use of it is
+//! A struct or enum `P` *lost* a trait when base and the other side derive it,
+//! and one side and the merged text don't. Only the traits of the standard
+//! library that can be derived count ([`TRAITS`]). A use of it is
 //!
 //! - `P::default()`;
 //! - `..Default::default()` in a `P { .. }` literal;
+//! - `p.clone()` on a parameter written as `p: P`, `p: &P` or `p: &mut P`, when
+//!   the result is written as a `P` too: `let r: P = p.clone();`, or the last
+//!   expression of a function that returns `P`. Without a written result it may
+//!   still compile, as a copy of the reference;
 //! - `#[derive(..)]` of the same trait on a new struct with a field of type
 //!   `P`.
 //!
@@ -23,22 +27,31 @@
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out:
 //!
-//! - a struct defined twice in the merge's files, or whose merged attributes
-//!   are not all from base (`SmartDefault`, a derive moved to `cfg_attr`);
-//! - a trait that another attribute of the merged struct names, such as a
+//! - a struct or enum defined twice in the merge's files, or whose merged
+//!   attributes are not all from base (`SmartDefault`, a derive moved to
+//!   `cfg_attr`);
+//! - an enum under a `#[cfg]`, its own or that of a module around it;
+//! - a trait that another attribute of the merged item names, such as a
 //!   `cfg_attr` that derives it too;
 //! - a trait that the merge implements by hand for `P`, or may: in a macro
 //!   that names `P` (but for a [value macro](VALUE_MACROS) in a function), or
-//!   through an alias of `P`. For `Default`, also any other
-//!   `default` function that `P::default()` may call;
+//!   through an alias of `P`. For `Default`, also any other `default` function
+//!   that `P::default()` may call, and for `Clone` any other `clone`;
 //! - a trait name that the merge defines, or imports from outside `std`
 //!   (`use derive_more::Debug`);
-//! - a path that does not surely lead to `P` (see [`super::paths_rust`]).
+//! - a path that does not surely lead to `P` (see [`super::paths_rust`]);
+//! - `p.clone()` in a function that may bind `p` again.
 //!
-//! Known misses: enums, `Self::default()`, `P::default` as a value, a new
-//! field in an old struct, uses in a macro's arguments, and a file that imports
-//! `P` twice. An inherent `default` (or a trait's) in a file outside the merge
-//! can't be seen, so a call of that one is reported wrongly.
+//! Known misses: `Self::default()`, `P::default` as a value, a new field in an
+//! old struct, a derive on a new enum that holds a `P`, uses in a macro's
+//! arguments, and a file that imports `P` twice. Of `.clone()`: a call on
+//! anything but a parameter (`self`, a field, a typed local), one without a
+//! written result type, one in `return p.clone()` or in an argument, and
+//! generic types.
+//!
+//! An inherent `default` or `clone` (or a trait's) in a file outside the merge
+//! can't be seen, so a call of that one is reported wrongly. A `#[cfg]` on the
+//! `mod x;` line of an enum's file is not looked at either.
 //!
 //! # Cost
 //!
@@ -58,7 +71,7 @@ use crate::EntityKind;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tree_sitter::Node;
 
-/// The traits of the standard library that a struct can derive.
+/// The traits of the standard library that a struct or enum can derive.
 const TRAITS: [&str; 9] = [
     "Clone",
     "Copy",
@@ -70,7 +83,10 @@ const TRAITS: [&str; 9] = [
     "PartialEq",
     "PartialOrd",
 ];
+const CLONE: &str = "Clone";
 const DEFAULT: &str = "Default";
+/// The functions whose calls count as uses, and their traits.
+const FUNCTIONS: [(&str, &str); 2] = [("default", DEFAULT), ("clone", CLONE)];
 /// Macros of the standard library that can't implement a trait. Any other
 /// macro may, even when it is called in a function.
 const VALUE_MACROS: [&str; 20] = [
@@ -298,9 +314,9 @@ fn last(path: &str) -> &str {
     segments(path).pop().unwrap_or_default()
 }
 
-// ---------------------------------------------------------------- Structs
+// ---------------------------------------------------------------- Definitions
 
-/// A struct that lost a derived trait on one side.
+/// A struct or enum that lost a derived trait on one side.
 struct Dropped<'a> {
     homes: [Home<'a>; 4],
     /// The traits ours, and theirs, removed.
@@ -329,17 +345,17 @@ impl<'a> Versions<'a> for Dropped<'a> {
     }
 }
 
-/// A struct in one version.
+/// A struct or enum in one version.
 struct Def<'a> {
     home: Home<'a>,
     attrs: Attrs,
 }
 
-type Structs<'a> = BTreeMap<&'a str, Dropped<'a>>;
+type Items<'a> = BTreeMap<&'a str, Dropped<'a>>;
 
-/// The structs that every version defines once, in the same place, and that
-/// lost a trait; and the name of every type in base.
-fn dropped<'a>(files: &[RustFile<'_, 'a>]) -> Option<(Structs<'a>, BTreeSet<&'a str>)> {
+/// The structs and enums that every version defines once, in the same place, and
+/// that lost a trait; and the name of every type in base.
+fn dropped<'a>(files: &[RustFile<'_, 'a>]) -> Option<(Items<'a>, BTreeSet<&'a str>)> {
     // Every definition by name and version; `None` for one we can't use.
     let mut found: BTreeMap<&str, [Vec<Option<Def>>; 4]> = BTreeMap::new();
     for (file, f) in files.iter().enumerate() {
@@ -352,7 +368,9 @@ fn dropped<'a>(files: &[RustFile<'_, 'a>]) -> Option<(Structs<'a>, BTreeSet<&'a 
             walk(&*f.trees[v].get()?, |node| {
                 let def = match node.kind() {
                     "struct_item" => definition(node, src, file),
-                    "enum_item" | "union_item" | "type_item" | "trait_item" => None,
+                    "enum_item" if under_cfg(node, src) => None,
+                    "enum_item" => definition(node, src, file),
+                    "union_item" | "type_item" | "trait_item" => None,
                     _ => return,
                 };
                 if let Some(name) = name(node, "name", src) {
@@ -405,7 +423,7 @@ fn only<T>(mut found: Vec<Option<T>>) -> Option<T> {
     }
 }
 
-/// Read a `struct_item`; `None` when it is inside a function.
+/// Read a struct or enum; `None` when it is inside a function.
 fn definition<'a>(node: Node, src: &'a str, file: usize) -> Option<Def<'a>> {
     let (scope, nested) = scope(node, src)?;
     if nested {
@@ -417,10 +435,31 @@ fn definition<'a>(node: Node, src: &'a str, file: usize) -> Option<Def<'a>> {
     })
 }
 
-/// Take out each trait that the merge may still implement for its struct, or
+/// Whether a `#[cfg(..)]` on `item`, on a module around it or on the whole file
+/// may take it out.
+fn under_cfg(item: Node, src: &str) -> bool {
+    std::iter::successors(Some(item), Node::parent).any(|n| {
+        let (attrs, cfg) = match n.kind() {
+            "enum_item" | "mod_item" => (attributes(n, src), "#[cfg("),
+            // The file, or the body of a module.
+            "source_file" | "declaration_list" => {
+                let inner = children(n).into_iter();
+                let inner = inner.filter(|a| a.kind() == "inner_attribute_item");
+                (inner.filter_map(|a| text(a, src)).collect(), "#![cfg(")
+            }
+            _ => return false,
+        };
+        attrs.iter().any(|a| {
+            let a: String = a.split_whitespace().collect();
+            a.starts_with(cfg)
+        })
+    })
+}
+
+/// Take out each trait that the merge may still implement for its type, or
 /// whose name may mean another trait.
-fn block(files: &[RustFile], opaque: &[&str], dropped: &mut Structs) -> Option<()> {
-    let keep_named = |dropped: &mut Structs, text: &str| {
+fn block(files: &[RustFile], opaque: &[&str], dropped: &mut Items) -> Option<()> {
+    let keep_named = |dropped: &mut Items, text: &str| {
         for (_, d) in dropped.iter_mut().filter(|(p, _)| mentions(text, p)) {
             d.keep_all();
         }
@@ -439,17 +478,18 @@ fn block(files: &[RustFile], opaque: &[&str], dropped: &mut Structs) -> Option<(
                 if let Some(t) = named(node, "trait") {
                     d.keep(t);
                 }
-                if defines_default(node, src) {
-                    d.keep(DEFAULT);
+                for (function, t) in FUNCTIONS {
+                    if defines(node, src, function) {
+                        d.keep(t);
+                    }
                 }
             }
             "trait_item" => {
                 let own = name(node, "name", src).unwrap_or_default();
-                let default = defines_default(node, src);
-                for d in dropped.values_mut() {
-                    d.keep(own);
-                    if default {
-                        d.keep(DEFAULT);
+                dropped.values_mut().for_each(|d| d.keep(own));
+                for (function, t) in FUNCTIONS {
+                    if defines(node, src, function) {
+                        dropped.values_mut().for_each(|d| d.keep(t));
                     }
                 }
             }
@@ -484,14 +524,14 @@ fn block(files: &[RustFile], opaque: &[&str], dropped: &mut Structs) -> Option<(
     Some(())
 }
 
-/// Whether the body of an impl or trait has a function `default`, or may get
-/// one from a macro.
-fn defines_default(item: Node, src: &str) -> bool {
+/// Whether the body of an impl or trait has a function named `function`, or may
+/// get one from a macro.
+fn defines(item: Node, src: &str, function: &str) -> bool {
     let Some(body) = item.child_by_field_name("body") else {
         return false;
     };
     children(body).into_iter().any(|n| match n.kind() {
-        "function_item" | "function_signature_item" => name(n, "name", src) == Some("default"),
+        "function_item" | "function_signature_item" => name(n, "name", src) == Some(function),
         "{" | "}" | "attribute_item" | "const_item" | "type_item" | "associated_type" => false,
         _ => true,
     })
@@ -503,7 +543,7 @@ fn in_block(node: Node) -> bool {
 
 // ---------------------------------------------------------------- Uses
 
-/// A struct and a trait it lost.
+/// A struct or enum and a trait it lost.
 type Lost<'a> = (&'a str, &'static str);
 
 /// How often a file uses each lost trait, by the use's description.
@@ -522,7 +562,7 @@ impl<'a> Merge<'_, '_, 'a> {
         let mut out = Uses::new();
         let f = &self.paths.files[file];
         let src = f.src[v];
-        if !self.names_a_struct(src) {
+        if !self.names_an_item(src) {
             return Some(out);
         }
         let mut names = Names::new(Target::Enum);
@@ -533,7 +573,7 @@ impl<'a> Merge<'_, '_, 'a> {
                 "call_expression" | "struct_expression" => nodes.push(node),
                 "struct_item" => {
                     nodes.push(node);
-                    // The struct itself: nothing would resolve to it.
+                    // The type itself: nothing would resolve to it.
                     if name(node, "name", src).is_some_and(|n| self.lost(n).is_some()) {
                         return;
                     }
@@ -560,11 +600,17 @@ impl<'a> Merge<'_, '_, 'a> {
                 *out.entry(((p, t), what)).or_insert(0) += 1;
             }
         };
+        let clone_lost = self.paths.items.values().any(|d| has(d, CLONE));
         for node in nodes {
             match node.kind() {
                 "call_expression" => {
                     if let Some(p) = default_call(node, src).and_then(resolve) {
                         add(p, DEFAULT, format!("`{p}::default()`"));
+                    } else if clone_lost {
+                        if let Some(p) = clone_call(node, src, resolve) {
+                            let what = format!("a call of `.clone()` on a value of type `{p}`");
+                            add(p, CLONE, what);
+                        }
                     }
                 }
                 "struct_expression" => {
@@ -606,15 +652,24 @@ impl<'a> Merge<'_, '_, 'a> {
         let mut out = BTreeSet::new();
         for f in self.paths.files {
             let src = f.src[v];
-            if !self.names_a_struct(src) {
+            if !self.names_an_item(src) {
                 continue;
             }
             for p in self.paths.items.keys() {
                 if mentions(src, &format!("{p}::default")) {
                     out.insert((*p, DEFAULT));
                 }
+                if mentions(src, &format!("{p}::clone")) {
+                    out.insert((*p, CLONE));
+                }
             }
             walk(&*f.trees[v].get()?, |node| match node.kind() {
+                "call_expression" => {
+                    let ty = clone_receiver(node, src).and_then(|(_, ty)| text(ty, src));
+                    if let Some((p, _)) = ty.and_then(|t| self.paths.items.get_key_value(last(t))) {
+                        out.insert((*p, CLONE));
+                    }
+                }
                 "struct_expression" => {
                     let path = default_rest(node, src).and_then(|n| text(n, src));
                     if let Some((p, _)) = path.and_then(|p| self.paths.items.get_key_value(last(p)))
@@ -654,7 +709,7 @@ impl<'a> Merge<'_, '_, 'a> {
         self.paths.items.get(name)
     }
 
-    fn names_a_struct(&self, src: &str) -> bool {
+    fn names_an_item(&self, src: &str) -> bool {
         self.paths.items.keys().any(|p| src.contains(p))
     }
 }
@@ -671,6 +726,109 @@ fn default_call<'t>(call: Node<'t>, src: &str) -> Option<Node<'t>> {
         && function.kind() == "scoped_identifier"
         && name(function, "name", src) == Some("default"))
     .then(|| function.child_by_field_name("path"))?
+}
+
+/// The type of `p` in a `p.clone()` that must give a value of that type.
+fn clone_call<'t, 'a>(
+    call: Node<'t>,
+    src: &str,
+    resolve: impl Fn(Node<'t>) -> Option<&'a str>,
+) -> Option<&'a str> {
+    let (func, ty) = clone_receiver(call, src)?;
+    let result = clone_result(call, func)?;
+    let p = resolve(ty)?;
+    let receiver = receiver(call, src)?;
+    (resolve(result)? == p && !rebound(func.child_by_field_name("body")?, receiver, src))
+        .then_some(p)
+}
+
+/// The name `p` in `p.clone()`.
+fn receiver<'a>(call: Node, src: &'a str) -> Option<&'a str> {
+    let function = call.child_by_field_name("function")?;
+    let is_clone = function.kind() == "field_expression"
+        && field_text(function, "field", src) == Some("clone")
+        && function.child_by_field_name("value")?.kind() == "identifier"
+        && call.child_by_field_name("arguments")?.named_child_count() == 0;
+    is_clone.then(|| name(function, "value", src))?
+}
+
+/// For `p.clone()`, the function around it with a parameter `p`, and the type
+/// `P` in `p: P`, `p: &P` or `p: &mut P`.
+fn clone_receiver<'t>(call: Node<'t>, src: &str) -> Option<(Node<'t>, Node<'t>)> {
+    let receiver = receiver(call, src)?;
+    let func =
+        std::iter::successors(call.parent(), Node::parent).find(|n| n.kind() == "function_item")?;
+    let parameters = children(func.child_by_field_name("parameters")?);
+    if parameters.iter().any(|n| n.kind() == "attribute_item") {
+        return None;
+    }
+    let mut same = parameters.into_iter().filter(|n| {
+        n.kind() == "parameter"
+            && n.child_by_field_name("pattern")
+                .is_some_and(|p| p.kind() == "identifier")
+            && name(*n, "pattern", src) == Some(receiver)
+    });
+    let parameter = same.next().filter(|_| same.next().is_none())?;
+    let mut ty = parameter.child_by_field_name("type")?;
+    if ty.kind() == "reference_type" {
+        ty = ty.child_by_field_name("type")?;
+    }
+    is_path(ty).then_some((func, ty))
+}
+
+/// The type written for the result of a call in `func`: that of the `let` it
+/// initializes, or what `func` returns when the call is its last expression.
+fn clone_result<'t>(call: Node<'t>, func: Node<'t>) -> Option<Node<'t>> {
+    let parent = call.parent()?;
+    let ty = if parent.kind() == "let_declaration" {
+        parent.child_by_field_name("type")
+    } else if func.child_by_field_name("body") == Some(parent) {
+        let last = children(parent).into_iter().rfind(Node::is_named);
+        (last == Some(call)).then(|| func.child_by_field_name("return_type"))?
+    } else {
+        None
+    };
+    ty.filter(|ty| is_path(*ty))
+}
+
+/// Whether something in `body` may bind `name` again: it is anywhere but where
+/// only a value can be.
+fn rebound(body: Node, name: &str, src: &str) -> bool {
+    let mut todo = vec![body];
+    while let Some(n) = todo.pop() {
+        let named = || text(n, src).is_some_and(|t| t.strip_prefix("r#").unwrap_or(t) == name);
+        match n.kind() {
+            "identifier" if named() && !is_value(n, src) => return true,
+            "shorthand_field_identifier" if named() => return true,
+            _ => todo.extend(children(n)),
+        }
+    }
+    false
+}
+
+/// Whether an identifier is surely an expression, not a pattern.
+fn is_value(identifier: Node, src: &str) -> bool {
+    let Some(parent) = identifier.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        "field_expression"
+        | "arguments"
+        | "reference_expression"
+        | "unary_expression"
+        | "binary_expression"
+        | "match_expression" => true,
+        "token_tree" => std::iter::successors(Some(parent), Node::parent)
+            .find(|n| n.kind() == "macro_invocation")
+            .and_then(|m| field_text(m, "macro", src))
+            .is_some_and(|m| VALUE_MACROS.contains(&last(m))),
+        _ => false,
+    }
+}
+
+/// Whether a type is only a path, without generic arguments.
+fn is_path(ty: Node) -> bool {
+    matches!(ty.kind(), "type_identifier" | "scoped_type_identifier")
 }
 
 /// `P` in `P { .., ..Default::default() }`.
@@ -710,7 +868,7 @@ fn plain_fields(item: Node) -> Vec<Node> {
             plain = n.kind() != "attribute_item";
         }
     }
-    out.retain(|n| matches!(n.kind(), "type_identifier" | "scoped_type_identifier"));
+    out.retain(|n| is_path(*n));
     out
 }
 
@@ -780,6 +938,21 @@ mod tests {
         let (gate, peak, found) = cost(P, &P.replace(", Default", ""));
         assert!(gate && peak > 0, "{gate} {peak}");
         assert_eq!(found, 1);
+    }
+
+    const E: &str = "#[derive(Clone, Debug)]\npub enum E {\n    A,\n    B,\n}\n";
+
+    #[test]
+    fn nothing_is_parsed_unless_an_enum_lost_a_trait() {
+        for (name, ours) in [
+            ("unchanged", E.to_string()),
+            ("reordered", E.replace("Clone, Debug", "Debug, Clone")),
+            ("added", E.replace("Clone,", "Clone, Copy,")),
+            ("new variant", E.replace("    B,\n", "    B,\n    C,\n")),
+        ] {
+            assert_eq!(cost(E, &ours), (false, 0, 0), "{name}");
+        }
+        assert!(cost(E, &E.replace("Clone, ", "")).0);
     }
 
     #[test]
