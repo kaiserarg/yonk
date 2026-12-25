@@ -64,6 +64,13 @@ its hashes: set the verdict (`right`, `false_clean` or `unsure`) and add the lin
 file's `results` in `cases.json`. Keep `"tool": "yonk"`: `--make-cases`, which rebuilds
 the list from the benchmark run, keeps only those lines.
 
+`sha256` is the hash of the file's bytes. `same_code_sha256` is the hash of its code
+without the layout, or `null` where that cannot be told. Older lines call it `tokens`,
+which GitGuardian reads as a leaked secret, so a pull request that adds one fails.
+`replay.py` reads both names, but write only the new one. The old lines stay as they are:
+a diff that renames them still shows them to the scanner, and whether it passes could not
+be tried.
+
 Never commit source from these repos: some are not under an open-source license. Only
 hashes, paths and commit ids belong here.
 

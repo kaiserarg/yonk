@@ -370,7 +370,6 @@ fn a_variable_that_is_not_bound_once_to_an_instance_is_silent() {
         "k = K()\n    return d.k.load()['k']".to_string(),
         "k = K()\n    return k.k.load()['k']".to_string(),
         "k = K()\n    return j.load()['k']".to_string(),
-        "return K().load()['k']".to_string(),
         call.to_string(),
     ] {
         assert_silent(&body, &with(IMPORT, &caller(&body)));

@@ -5,7 +5,8 @@
 //! `from M import name` or `from M import name as n`, or its module with
 //! `import M` or `import M as m`, for `m.name()` (bead yonk-1lp83.161). A
 //! method is called as `self.name()` in the class that defines it, or as
-//! `k.name()` after `k = K()` (bead yonk-1lp83.162).
+//! `k.name()` after `k = K()` (bead yonk-1lp83.162), or on a new instance, as
+//! `K().name()` or `a.K().name()` (bead yonk-1lp83.251).
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
@@ -14,14 +15,19 @@
 //!   and on the calling side.
 //! - A method is such a `def` directly in a top-level class without
 //!   decorators and bases ([`plain_class`]), called in another plain method of
-//!   the class ([`is_on_self`]), or on an instance ([`is_on_instance`]). No
-//!   other class in the merge defines a method of that name, and nothing
+//!   the class ([`is_on_self`]), or on an instance: in a variable
+//!   ([`is_on_instance`]) or right where it is made ([`is_on_new_instance`]).
+//!   No other class in the merge defines a method of that name, and nothing
 //!   assigns to it ([`method_may_differ`]).
 //! - An instance is a variable that its scope, a function or the module, binds
 //!   exactly once, by the statement `k = K(..)`, before the call if that is in
 //!   the same scope. `K` is bound once in the file: by the class itself, or by
 //!   a `from M import K` as above ([`Target::class_scope`]). The file of the
 //!   class has no `__new__` and no `__getattr__`.
+//! - A new instance is `K()`, for such a `K`, or `a.K()`, where `a` is bound
+//!   once in the file, by an `import a` or `import M as a` that is a statement
+//!   of the module and can only mean the defining file, and where nothing
+//!   seems to assign to `a.K` ([`Target::class_modules`]).
 //! - Its sync version doesn't seem to return an awaitable, which a call
 //!   without `await` misused before the merge ([`may_return_awaitable`]). So
 //!   it doesn't return the result of anything named like a function that a
@@ -66,18 +72,20 @@
 //!
 //! Limits: not reported are a result used through a variable of a module or
 //! class, or one bound more than once; methods of a class with other bases or
-//! decorators, or called on anything but `self` and such a `k`: `K().load()`,
-//! `self.k.load()`, `k = m.K()`, `k: K = K()`, or a `K` that is imported under
-//! another name, twice in the file or from a file that only imports it itself;
-//! a call on `k` directly in a class body or in a default argument, or where
-//! the file of the class names `__new__` or `__getattr__`; calls through a
-//! module in a package (`import pkg.a`, `import pkg.a as m`,
-//! `from pkg import a`), as the package may bind that name to something else;
-//! an alias or a module imported inside a function; a file with two aliases of
-//! the function; `f = a.load`; and a file that uses the function's name for
-//! something else, such as a variable (`load = a.load()`), or that before the
-//! merge only had it as a member of something else (`json.load(f)`). Files the
-//! merge did not change are not seen.
+//! decorators, or called on anything but `self`, such a `k` and a new
+//! instance: `self.k.load()`, `(K()).load()`, `k = m.K()`, `k: K = K()`, or a
+//! `K` that is imported under another name (`Q().load()` after
+//! `from a import K as Q`), twice in the file or from a file that only imports
+//! it itself; a call on `k` directly in a class body or in a default argument,
+//! or where the file of the class names `__new__` or `__getattr__`; calls
+//! through a module in a package (`import pkg.a`, `import pkg.a as m`,
+//! `from pkg import a`), of the function or as `a.K().load()`, as the package
+//! may bind that name to something else; an alias or a module imported inside a
+//! function; a file with two aliases of the function; `f = a.load`; and a file
+//! that uses the function's name for something else, such as a variable
+//! (`load = a.load()`), or that before the merge only had it as a member of
+//! something else (`json.load(f)`). Files the merge did not change are not
+//! seen.
 //!
 //! The kind is [`FindingKind::ArityMismatch`], as in
 //! [`async_ecma`](super::async_ecma).
@@ -814,6 +822,7 @@ impl<'a> Target<'_, 'a> {
                 None
             };
             let instances = self.class_scope(f, i, v, root, class);
+            let modules = self.class_modules(f, i, v, root, class);
             let mut rebinds = None;
             let mut variables = Vec::new();
             walk(&tree, |node| {
@@ -821,7 +830,8 @@ impl<'a> Target<'_, 'a> {
                     let certain = own.is_some_and(|own| is_on_self(node, own, src, &mut rebinds))
                         || instances.as_ref().is_some_and(|within| {
                             is_on_instance(node, src, class, root, within, &mut variables)
-                        });
+                        })
+                        || is_on_new_instance(node, src, class, instances.as_ref(), &modules);
                     add(node, certain);
                 }
             });
@@ -877,6 +887,55 @@ impl<'a> Target<'_, 'a> {
             return None;
         }
         Some(binding_scope(statement)?.byte_range())
+    }
+
+    /// The names that certainly mean the defining file as a module in calls
+    /// `a.K()` of `class` in version `v` of `f`, which is file `i` and has the
+    /// root `root`. None if `a.K` may be something else, or if making an
+    /// instance or looking up a method may do something else. Walks the tree
+    /// only if the text has such a call.
+    fn class_modules(
+        &self,
+        f: &FileAnalysis<'a>,
+        i: usize,
+        v: usize,
+        root: Node,
+        class: &str,
+    ) -> Vec<&'a str> {
+        let src = f.src[v];
+        if i == self.home || !src.contains(&format!(".{class}(")) {
+            return Vec::new();
+        }
+        let special = self.files.get(self.home).map_or(true, |home| {
+            let home = home.src[MERGED];
+            mentions(home, "__new__") || mentions(home, "__getattr__")
+        });
+        // Any file may do `a.K = Fake`.
+        let assigned = [format!(".{class} ="), format!(".{class}=")];
+        let replaced = self.files.iter().any(|f| {
+            f.lang == Language::Python && assigned.iter().any(|text| f.src[MERGED].contains(text))
+        });
+        if special || replaced {
+            return Vec::new();
+        }
+        let mut names = Vec::new();
+        let unsure = any_under(root, |n| match n.kind() {
+            "wildcard_import" => true,
+            "attribute" if node_field(n, "attribute", src) == Some(class) => {
+                let called = n
+                    .parent()
+                    .is_some_and(|p| p.kind() == "call" && is_field(p, "function", n));
+                if called {
+                    names.extend(receiver(n, src));
+                }
+                is_target(n)
+            }
+            _ => false,
+        });
+        if unsure || names.is_empty() {
+            return Vec::new();
+        }
+        self.modules(f, v, root, names)
     }
 
     /// The calls in version `v` of `f`, which is file `i`, that reach the
@@ -1189,6 +1248,37 @@ fn is_on_instance<'s>(
                 return own.map(|own| own.id()) != at.map(|at| at.id()) || call.start_byte() >= end
             }
         }
+    }
+}
+
+/// Whether the method call `call` is certainly on a new instance of `class`:
+/// `class(..).load()`, `within` the part of the file where that name means the
+/// class, or `a.class(..).load()` for an `a` in `modules`.
+fn is_on_new_instance(
+    call: Node,
+    src: &str,
+    class: &str,
+    within: Option<&Range<usize>>,
+    modules: &[&str],
+) -> bool {
+    let made = call
+        .child_by_field_name("function")
+        .and_then(|callee| callee.child_by_field_name("object"))
+        .filter(|object| object.kind() == "call")
+        .and_then(|object| object.child_by_field_name("function"));
+    let Some(made) = made else {
+        return false;
+    };
+    match made.kind() {
+        "identifier" => {
+            is_named(made, src, class)
+                && within.is_some_and(|within| within.contains(&call.start_byte()))
+        }
+        "attribute" => {
+            node_field(made, "attribute", src) == Some(class)
+                && receiver(made, src).is_some_and(|name| modules.contains(&name))
+        }
+        _ => false,
     }
 }
 
@@ -1772,16 +1862,21 @@ mod tests {
         // An instance: the method not made async, or no edit by the other side.
         const MAKES: &str =
             "from a import S\n\n\ndef use():\n    s = S()\n    return s.load()[0]\n";
-        for (a, b) in [
-            ([K, K_NEW, K, K_NEW], ["", "", MAKES, MAKES]),
-            ([K, K_ASYNC, K, K_ASYNC], [MAKES; 4]),
-            ([K, K_ASYNC, K, K_ASYNC], ["", MAKES, "", MAKES]),
-        ] {
-            assert_eq!(run_without_trees([("a.py", a), ("b.py", b)]), (0, 0));
+        const NEW_S: &str = "from a import S\n\n\ndef use():\n    return S().load()[0]\n";
+        const NEW_A_S: &str = "import a\n\n\ndef use():\n    return a.S().load()[0]\n";
+        for makes in [MAKES, NEW_S, NEW_A_S] {
+            for (a, b) in [
+                ([K, K_NEW, K, K_NEW], ["", "", makes, makes]),
+                ([K, K_ASYNC, K, K_ASYNC], [makes; 4]),
+                ([K, K_ASYNC, K, K_ASYNC], ["", makes, "", makes]),
+            ] {
+                assert_eq!(run_without_trees([("a.py", a), ("b.py", b)]), (0, 0));
+            }
+            let by_instance = ("b.py", ["", "", makes, makes]);
+            let made_async = ("a.py", [K, K_ASYNC, K, K_ASYNC]);
+            let peak = makes.len().max(K_ASYNC.len());
+            assert_eq!(run_without_trees([made_async, by_instance]), (1, peak));
         }
-        let by_instance = ("b.py", ["", "", MAKES, MAKES]);
-        let (found, peak) = run_without_trees([("a.py", [K, K_ASYNC, K, K_ASYNC]), by_instance]);
-        assert_eq!((found, peak), (1, MAKES.len()));
         for caller in [caller, by_module, by_alias] {
             let (found, peak) = run_without_trees([("a.py", [SYNC, ASYNC, SYNC, ASYNC]), caller]);
             assert_eq!(found, 1);

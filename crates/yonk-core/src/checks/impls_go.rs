@@ -45,34 +45,55 @@
 //!
 //! # An interface of another package
 //!
-//! The first two uses are judged for an imported interface too: `var _ a.I =
-//! C{}`, and a `return C{}` where the only result is `a.I`. The type and the use
-//! are in one package, the interface in another one of the same module, and
-//! both keep the rules above. A changed signature counts only if the old one
-//! names no type of the interface's package, which the two packages write
-//! differently.
+//! These uses are judged for an imported interface too:
+//!
+//! - a package-level variable, `var _ a.I = C{}` or `var X a.I = C{}`;
+//! - a `return` where the result is `a.I`, also as one of several, if it lists a
+//!   value for each (`return C{}, nil`);
+//! - an argument of a method, `s.Use(C{})`, where `s` is a parameter `a.S` or
+//!   `*a.S` of the function around the call, and package `a` declares the
+//!   method with a parameter `I`.
+//!
+//! The type and the use are in one package, the interface in another one of the
+//! same module, and both keep the rules above. A changed signature counts only
+//! if the old one names no type of the interface's package, which the two
+//! packages write differently.
+//!
+//! The argument is left out unless it is certain which method is called: the
+//! function declares `s` once and `C` never, and the merge's files declare `S`,
+//! without type parameters or embedded fields, and exactly one such method, in
+//! files that are in every build and are not tests.
 //!
 //! The nearest `go.mod` decides which directory an import path names, so
-//! without a known one nothing is reported here. Nor is it when the import has
-//! an alias, when the package's name is not the one used, when a module or the
-//! import path differs between versions, or when a directory is one that the
-//! `go` command ignores or `vendor`. [`super::check_merge`] sees only the
-//! `go.mod` files of the merge; [`super::check_merge_in`], which the CLI uses,
-//! reads the others from the repository.
+//! without a known one nothing is reported here. The import may have an alias
+//! (`q.I`); without one, the package's name must be the one used. Nothing is
+//! reported either when a module or the import path differs between versions,
+//! or when a directory is one that the `go` command ignores or `vendor`.
+//! [`super::check_merge`] sees only the `go.mod` files of the merge;
+//! [`super::check_merge_in`], which the CLI uses, reads the others from the
+//! repository.
 //!
 //! # Still missed
 //!
-//! In either package: a result in parentheses or one of several, a return
-//! inside a closure, generic functions and methods of generic types, a variable
-//! with a name (`var x I = C{}`, and `return x`) and assignments. Also aliased
-//! and dot imports, and a use as an interface of the same package when a
-//! `type (...)` group that shares lines between its types declares the
-//! interface or the type.
+//! In either package: a return inside a closure, generic functions and methods
+//! of generic types, a variable in a function (`var x a.I = C{}`), several names
+//! in one `var`, `return x` and assignments. Also dot imports.
 //!
-//! Of the arguments and literals: calls of methods (`s.Use(C{})`), functions,
-//! structs and interfaces of other packages, the arguments for `...I`,
-//! conversions (`I(C{})`), map keys, literals of a named map or slice type, and
-//! nested literals that leave out their type (`map[string][]I{"c": {C{}}}`).
+//! For an interface of the same package: a result in parentheses or one of
+//! several, a variable with a name (`var x I = C{}`), and calls of methods.
+//!
+//! When a `type (...)` group that shares lines between its types declares the
+//! interface or the type: every use as an interface of the same package but an
+//! assertion, and as one of another package a variable with a name, a result in
+//! parentheses or one of several, and an argument.
+//!
+//! Of the arguments and literals: a method of anything but a parameter `a.S` or
+//! `*a.S` (a local variable, a field, the result of a call), a method whose
+//! parameter is an interface of a third package, functions and structs of other
+//! packages, literals with interfaces of other packages, the arguments for
+//! `...I`, conversions (`I(C{})`), map keys, literals of a named map or slice
+//! type, and nested literals that leave out their type
+//! (`map[string][]I{"c": {C{}}}`).
 //!
 //! Of the signatures: a change between two named types or in a function,
 //! channel, array, struct or generic type, and a gained method that the type
@@ -90,6 +111,12 @@
 //! and the other added a type in its directory and something that may use it
 //! ([`grown_interfaces`]). Only then are the declarations of the directory read
 //! for it, with the bodies of its functions.
+//!
+//! In the same way, a variable with a name, one of several results and an
+//! argument of a method are read only if one side changed the methods of an
+//! exported interface, and the other added a type and a value of it in a file
+//! with an import ([`grown_abroad`]). The bodies read for the arguments are
+//! those of the functions with a parameter `a.S` or `*a.S`.
 
 use super::arity::{go_param_list, GoModules, ParamRole};
 use super::fields::go_struct_members;
@@ -191,7 +218,12 @@ pub(super) fn run(
         return;
     }
     let grown = grown_interfaces(&files);
-    if grown.is_empty() && !(any_has("var") || resolves && any_has("return")) {
+    let abroad = match resolves {
+        true => grown_abroad(&files),
+        false => BTreeSet::new(),
+    };
+    let may_use = any_has("var") || resolves && any_has("return");
+    if grown.is_empty() && abroad.is_empty() && !may_use {
         return;
     }
     // A file that can't be read may define anything.
@@ -199,22 +231,35 @@ pub(super) fn run(
     if !files.iter().all(readable) {
         return;
     }
-    let Some(merged) = collect(&files, MERGED, &grown) else {
+    let Some(merged) = collect(&files, MERGED, &grown, &abroad) else {
         return;
     };
-    let used =
-        |p: &Pkg| !p.asserts.is_empty() || !p.uses.is_empty() || resolves && !p.foreign.is_empty();
+    let used = |p: &Pkg| {
+        let abroad = !p.foreign.is_empty() || !p.calls.is_empty();
+        !p.asserts.is_empty() || !p.uses.is_empty() || resolves && abroad
+    };
     if !merged.values().any(used) {
         return;
     }
     let (Some(base), Some(ours), Some(theirs)) = (
-        collect(&files, BASE, &grown),
-        collect(&files, OURS, &grown),
-        collect(&files, THEIRS, &grown),
+        collect(&files, BASE, &grown, &abroad),
+        collect(&files, OURS, &grown, &abroad),
+        collect(&files, THEIRS, &grown, &abroad),
     ) else {
         return;
     };
-    let versions = [base, ours, theirs, merged];
+    let mut versions = [base, ours, theirs, merged];
+    let called = Merge {
+        files: &files,
+        versions: &versions,
+        modules,
+    }
+    .called();
+    for (v, key, used) in called {
+        if let Some(pkg) = versions[v].get_mut(&key) {
+            pkg.foreign.push(used);
+        }
+    }
     let merge = Merge {
         files: &files,
         versions: &versions,
@@ -276,67 +321,138 @@ type Names<'f> = BTreeSet<(&'f str, &'f str)>;
 /// that has a `return` or a value of the type. Reads no tree, so what it finds
 /// is only worth a closer look.
 fn grown_interfaces<'f>(files: &[&'f FileAnalysis]) -> Names<'f> {
-    let changed = |v: usize| {
-        let files = files
-            .iter()
-            .copied()
-            .filter(move |f| f.src[v] != f.src[BASE]);
-        files.filter_map(|f| Some((go_dir(f.path?), f)))
+    let dirs = |v: usize| {
+        let dirs = changed(files, v).map(|(dir, _)| dir);
+        dirs.collect::<HashSet<_>>()
     };
-    let dirs = |v: usize| changed(v).map(|(dir, _)| dir).collect::<HashSet<_>>();
     let (ours, theirs) = (dirs(OURS), dirs(THEIRS));
     let mut grown = Names::new();
     if ours.is_disjoint(&theirs) {
         return grown;
     }
-    let base: HashMap<(&str, &str), &str> = files
-        .iter()
-        .filter_map(|f| Some((go_dir(f.path?), *f)))
-        .flat_map(|(dir, f)| types(f, BASE).map(move |(name, text)| ((dir, name), text)))
-        .collect();
-    // Not a member (`I.Run`), a closing brace (`I }`) or a group (`type (`).
-    let plain = |name: &str| !name.contains(['.', ' ', '(']);
+    let base = base_types(files);
     for (v, user) in [(OURS, THEIRS), (THEIRS, OURS)] {
-        let returning: HashSet<&str> = changed(user)
+        let returning: HashSet<&str> = changed(files, user)
             .filter(|(_, f)| f.src[user].contains("return"))
             .map(|(dir, _)| dir)
             .collect();
-        let typed: HashSet<&str> = changed(user)
-            .filter(|(dir, f)| {
-                let is_new = |name| plain(name) && !base.contains_key(&(*dir, name));
-                let has_value = |name: &str| {
-                    let forms = [format!("{name}{{"), format!("*{name})(")];
-                    changed(user)
-                        .filter(|(d, _)| d == dir)
-                        .any(|(_, f)| forms.iter().any(|form| f.src[user].contains(form)))
-                };
-                types(f, user)
-                    .any(|(name, _)| is_new(name) && (returning.contains(dir) || has_value(name)))
+        let typed: HashSet<&str> = changed(files, user)
+            .filter(|&(dir, f)| {
+                let is_new = |name| is_plain(name) && !base.contains_key(&(dir, name));
+                types(f, user).any(|(name, _)| {
+                    let has_value = || has_value(files, user, (dir, name), "");
+                    is_new(name) && (returning.contains(dir) || has_value())
+                })
             })
             .map(|(dir, _)| dir)
             .collect();
-        for (dir, f) in changed(v).filter(|(dir, _)| typed.contains(dir)) {
-            let edited = |name, text| {
-                let before = base.get(&(dir, name));
-                !before.is_some_and(|old| same_code(old, text))
-            };
-            // An interface on several lines has an entity for each method.
-            let members: HashSet<&str> = types(f, v)
-                .filter(|&(name, text)| edited(name, text))
-                .filter_map(|(name, _)| Some(name.split_once('.')?.0))
-                .collect();
-            for (name, text) in types(f, v) {
-                if plain(name)
-                    && text.contains("interface")
-                    && base.contains_key(&(dir, name))
-                    && (edited(name, text) || members.contains(name))
-                {
-                    grown.insert((dir, name));
-                }
-            }
+        grown.extend(edited_interfaces(files, &base, v, |dir| {
+            typed.contains(dir)
+        }));
+    }
+    grown
+}
+
+/// The names of the exported interfaces of base, in any directory, whose
+/// methods one side may have added to or changed while the other side added a
+/// type and a value of it in a file with an import. Reads no tree either.
+fn grown_abroad<'f>(files: &[&'f FileAnalysis]) -> BTreeSet<&'f str> {
+    let mut grown = BTreeSet::new();
+    if [OURS, THEIRS]
+        .iter()
+        .any(|&v| changed(files, v).next().is_none())
+    {
+        return grown;
+    }
+    let base = base_types(files);
+    for (v, user) in [(OURS, THEIRS), (THEIRS, OURS)] {
+        let mut names = edited_interfaces(files, &base, v, |_| true);
+        names.retain(|(_, name)| is_exported(name));
+        let adds_type = || {
+            changed(files, user).any(|(dir, f)| {
+                types(f, user).any(|(name, _)| {
+                    is_plain(name)
+                        && !base.contains_key(&(dir, name))
+                        && has_value(files, user, (dir, name), "import")
+                })
+            })
+        };
+        if !names.is_empty() && adds_type() {
+            grown.extend(names.into_iter().map(|(_, name)| name));
         }
     }
     grown
+}
+
+/// The files that version `v` changed, each after its directory.
+fn changed<'s, 'f, 'a>(
+    files: &'s [&'f FileAnalysis<'a>],
+    v: usize,
+) -> impl Iterator<Item = (&'f str, &'f FileAnalysis<'a>)> + 's {
+    let files = files.iter().copied();
+    files
+        .filter(move |f| f.src[v] != f.src[BASE])
+        .filter_map(|f| Some((go_dir(f.path?), f)))
+}
+
+/// The texts of the types of base, by directory and name.
+fn base_types<'f>(files: &[&'f FileAnalysis]) -> HashMap<(&'f str, &'f str), &'f str> {
+    files
+        .iter()
+        .filter_map(|f| Some((go_dir(f.path?), *f)))
+        .flat_map(|(dir, f)| types(f, BASE).map(move |(name, text)| ((dir, name), text)))
+        .collect()
+}
+
+/// Not a member (`I.Run`), a closing brace (`I }`) or a group (`type (`).
+fn is_plain(name: &str) -> bool {
+    !name.contains(['.', ' ', '('])
+}
+
+/// Whether a file that version `v` changed in `dir` has `word` and may have a
+/// value of type `name`.
+fn has_value(files: &[&FileAnalysis], v: usize, (dir, name): (&str, &str), word: &str) -> bool {
+    let forms = [format!("{name}{{"), format!("*{name})(")];
+    changed(files, v)
+        .filter(|(d, f)| *d == dir && f.src[v].contains(word))
+        .any(|(_, f)| forms.iter().any(|form| f.src[v].contains(form)))
+}
+
+/// The interfaces in the directories `within` that base has and version `v`
+/// may have given other methods.
+fn edited_interfaces<'f>(
+    files: &[&'f FileAnalysis],
+    base: &HashMap<(&str, &str), &str>,
+    v: usize,
+    within: impl Fn(&str) -> bool,
+) -> Names<'f> {
+    let mut found = Names::new();
+    for (dir, f) in changed(files, v).filter(|(dir, _)| within(dir)) {
+        let edited = |name, text| {
+            let before = base.get(&(dir, name));
+            !before.is_some_and(|old| same_code(old, text))
+        };
+        // An interface on several lines has an entity for each method.
+        let members: HashSet<&str> = types(f, v)
+            .filter(|&(name, text)| edited(name, text))
+            .filter_map(|(name, _)| Some(name.split_once('.')?.0))
+            .collect();
+        for (name, text) in types(f, v) {
+            if is_plain(name)
+                && text.contains("interface")
+                && base.contains_key(&(dir, name))
+                && (edited(name, text) || members.contains(name))
+            {
+                found.insert((dir, name));
+            }
+        }
+    }
+    found
+}
+
+/// Whether other packages can use `name`.
+fn is_exported(name: &str) -> bool {
+    name.starts_with(char::is_uppercase)
 }
 
 /// Whether two texts are equal apart from indentation, empty lines and lines
@@ -454,8 +570,7 @@ impl<'m, 'a> Merge<'m, 'a> {
         let author = types[v];
         // Another package can't implement a method that is not exported.
         let (_, kept) = ifaces[v].interface(iface)?;
-        let exported = |name: &str| name.starts_with(char::is_uppercase);
-        if !exported(iface) || !kept.keys().all(|m| exported(m)) {
+        if !is_exported(iface) || !kept.keys().all(|m| is_exported(m)) {
             return None;
         }
         let in_test = |p: &Pkg| p.interface(iface).map_or(true, |(i, _)| self.is_test(i));
@@ -542,20 +657,90 @@ impl<'m, 'a> Merge<'m, 'a> {
         })
     }
 
+    /// The uses that the [`Pkg::calls`] of each version make, with the version
+    /// and the package they are in.
+    fn called(&self) -> Vec<(usize, PkgKey<'a>, Foreign<'a>)> {
+        let mut found = Vec::new();
+        for (v, pkgs) in self.versions.iter().enumerate() {
+            for (&key, pkg) in pkgs {
+                let uses = pkg.calls.iter();
+                let uses = uses.filter_map(|(call, u)| self.argument(key, call, u, v));
+                found.extend(uses.map(|used| (v, key, used)));
+            }
+        }
+        found
+    }
+
+    /// The use that the argument `u` of `call`, in version `v` of package
+    /// `key`, makes, if it is certain which method is called and that it takes
+    /// an interface of its own package.
+    fn argument(
+        &self,
+        key: PkgKey<'a>,
+        call: &Call<'a>,
+        u: &Foreign<'a>,
+        v: usize,
+    ) -> Option<Foreign<'a>> {
+        let from = self.versions[v].get(&self.imported(key, u, v)?)?;
+        let declared = from.concrete(call.receiver)?;
+        let mut methods = from
+            .methods
+            .iter()
+            .filter(|m| m.name == call.method && mentions(m.receiver, call.receiver));
+        let method = methods.next()?;
+        // In `(S T)`, `S` is only the receiver's name.
+        let on = method.receiver.trim_matches(['(', ')', ' ']);
+        let on = on.split_whitespace().last()?.trim_start_matches('*');
+        if methods.next().is_some()
+            || on != call.receiver
+            || !is_exported(call.receiver)
+            || !is_exported(call.method)
+        {
+            return None;
+        }
+        let sig = method.sig.as_ref()?;
+        let fits = match sig.variadic {
+            true => call.count + 1 >= sig.params.len() && call.index + 1 < sig.params.len(),
+            false => call.count == sig.params.len(),
+        };
+        let Ty::Name(iface) = *sig.params.get(call.index)? else {
+            return None;
+        };
+        let everywhere = |i| !self.is_test(i) && !self.in_some_builds(i);
+        (fits && everywhere(declared) && everywhere(method.file)).then_some(Foreign {
+            iface,
+            via: Some(method.file),
+            ..*u
+        })
+    }
+
     /// The package that `u`, in version `v` of package `key`, takes its
     /// interface from: one of the merge's, in the same module.
     fn imported(&self, key: PkgKey<'a>, u: &Foreign<'a>, v: usize) -> Option<PkgKey<'a>> {
         let imports = self.versions[v].get(&key)?.imports.get(&u.file)?;
-        if imports.iter().any(|i| i.alias == Some(u.qualifier)) {
-            return None;
-        }
         let (module, _) = self.import_path(key.0)?;
-        let dirs = self.versions[MERGED].keys().filter(|k| k.1 == u.qualifier);
-        let from = dirs.copied().find(|k| {
-            self.import_path(k.0).is_some_and(|(at, path)| {
-                at == module && imports.iter().any(|i| i.alias.is_none() && i.path == path)
-            })
-        })?;
+        let mut aliased = imports.iter().filter(|i| i.alias == Some(u.qualifier));
+        let from = if let Some(import) = aliased.next() {
+            // The package may have any name, but tests can't be imported.
+            let mut keys = self.versions[MERGED].iter().filter(|(k, p)| {
+                !p.files.iter().all(|&i| self.is_test(i))
+                    && self
+                        .import_path(k.0)
+                        .is_some_and(|(at, path)| at == module && import.path == path)
+            });
+            let (&from, _) = keys.next()?;
+            if aliased.next().is_some() || keys.next().is_some() {
+                return None;
+            }
+            from
+        } else {
+            let dirs = self.versions[MERGED].keys().filter(|k| k.1 == u.qualifier);
+            dirs.copied().find(|k| {
+                self.import_path(k.0).is_some_and(|(at, path)| {
+                    at == module && imports.iter().any(|i| i.alias.is_none() && i.path == path)
+                })
+            })?
+        };
         // The other files of the directory must agree on the package's name.
         let named = self.versions.iter().flatten().all(|(k, p)| {
             k.0 != from.0 || k.1 == from.1 || p.files.iter().all(|&i| self.is_test(i))
@@ -923,12 +1108,14 @@ struct Pkg<'a> {
     types: BTreeMap<&'a str, Vec<(usize, TypeDef<'a>)>>,
     /// The types that aliases stand for, as written.
     aliases: Vec<&'a str>,
-    /// Receiver, as written, name and signature.
-    methods: Vec<(&'a str, &'a str, Option<Sig<'a>>)>,
+    methods: Vec<Method<'a>>,
     /// By type and interface.
     asserts: BTreeMap<(&'a str, &'a str), Vec<Assert>>,
     /// The uses of a type as an interface of another package.
     foreign: Vec<Foreign<'a>>,
+    /// The arguments of methods that may be such uses. The interface is not
+    /// known yet, and the qualifier is that of the receiver's type.
+    calls: Vec<(Call<'a>, Foreign<'a>)>,
     /// The uses, other than assertions, of a type as one of the
     /// [`grown_interfaces`] of this package.
     uses: Vec<Foreign<'a>>,
@@ -938,6 +1125,27 @@ struct Pkg<'a> {
     structs: BTreeMap<&'a str, Vec<Struct<'a>>>,
     /// By file.
     imports: BTreeMap<usize, Vec<Import<'a>>>,
+}
+
+/// A method declaration.
+struct Method<'a> {
+    file: usize,
+    /// As written: `(s *S)`.
+    receiver: &'a str,
+    name: &'a str,
+    /// `None` if it is unclear.
+    sig: Option<Sig<'a>>,
+}
+
+/// One argument of `s.Use(x, y)`, where `s` is a parameter `a.S` or `*a.S`.
+struct Call<'a> {
+    /// `S`.
+    receiver: &'a str,
+    /// `Use`.
+    method: &'a str,
+    /// Which argument, and how many there are.
+    index: usize,
+    count: usize,
 }
 
 /// A package-level `var _ I = C{}`.
@@ -978,8 +1186,8 @@ enum Slot<'a> {
     Position(&'a str, usize, usize),
 }
 
-/// `var _ a.I = C{}`, or `return C{}` where the result is an `a.I`; in
-/// [`Pkg::uses`], a value where an `I` is needed.
+/// `var _ a.I = C{}`, `return C{}` where the result is an `a.I`, or `s.Use(C{})`
+/// where the parameter is one; in [`Pkg::uses`], a value where an `I` is needed.
 struct Foreign<'a> {
     file: usize,
     /// From 1.
@@ -992,7 +1200,7 @@ struct Foreign<'a> {
     qualifier: &'a str,
     /// `I`.
     iface: &'a str,
-    /// The file of the function or struct that says that an `I` is needed, if
+    /// The file of the function, method or struct that says that an `I` is needed, if
     /// that is not the use itself.
     via: Option<usize>,
 }
@@ -1009,9 +1217,15 @@ type PkgKey<'a> = (&'a str, &'a str);
 /// The packages of one version.
 type Pkgs<'a> = BTreeMap<PkgKey<'a>, Pkg<'a>>;
 
-/// The packages of version `v`, with the uses as an interface of `grown`;
-/// `None` if a file can't be read.
-fn collect<'a>(files: &[&FileAnalysis<'a>], v: usize, grown: &Names) -> Option<Pkgs<'a>> {
+/// The packages of version `v`, with the uses as an interface of `grown` and
+/// those that only an interface of `abroad` ([`grown_abroad`]) makes worth
+/// reading; `None` if a file can't be read.
+fn collect<'a>(
+    files: &[&FileAnalysis<'a>],
+    v: usize,
+    grown: &Names,
+    abroad: &BTreeSet<&str>,
+) -> Option<Pkgs<'a>> {
     let mut pkgs = Pkgs::new();
     let grown_dirs: HashSet<&str> = grown.iter().map(|&(dir, _)| dir).collect();
     // `Use` in `Use(C{})` may be in a file that is read later.
@@ -1038,6 +1252,10 @@ fn collect<'a>(files: &[&FileAnalysis<'a>], v: usize, grown: &Names) -> Option<P
                 let found = values(i, decl, src).into_iter();
                 sites.extend(found.map(|(slot, value)| (key, slot, value)));
             }
+            if !abroad.is_empty() {
+                let found = method_arguments(i, decl, src);
+                pkg.calls.extend(found.unwrap_or_default());
+            }
             match decl.kind() {
                 "type_declaration" => {
                     for spec in children(decl) {
@@ -1053,7 +1271,7 @@ fn collect<'a>(files: &[&FileAnalysis<'a>], v: usize, grown: &Names) -> Option<P
                     pkg.imports.entry(i).or_default().extend(imports);
                 }
                 "function_declaration" => {
-                    returns(i, decl, src, grew, pkg);
+                    returns(i, decl, src, grew, abroad, pkg);
                     if in_grown {
                         pkg.add_func(i, decl, src);
                     }
@@ -1061,9 +1279,14 @@ fn collect<'a>(files: &[&FileAnalysis<'a>], v: usize, grown: &Names) -> Option<P
                 "method_declaration" => {
                     let field = |name| text(decl.child_by_field_name(name)?, src);
                     if let Some((receiver, name)) = field("receiver").zip(field("name")) {
-                        pkg.methods.push((receiver, name, Sig::of(decl, src)));
+                        pkg.methods.push(Method {
+                            file: i,
+                            receiver,
+                            name,
+                            sig: Sig::of(decl, src),
+                        });
                     }
-                    returns(i, decl, src, grew, pkg);
+                    returns(i, decl, src, grew, abroad, pkg);
                 }
                 "var_declaration" => {
                     for spec in decl_specs(decl, "var_spec_list") {
@@ -1071,7 +1294,7 @@ fn collect<'a>(files: &[&FileAnalysis<'a>], v: usize, grown: &Names) -> Option<P
                             let assert = Assert { file: i, pointer };
                             pkg.asserts.entry(pair).or_default().push(assert);
                         }
-                        pkg.foreign.extend(foreign_assertion(i, spec, src));
+                        pkg.foreign.extend(foreign_variable(i, spec, src, abroad));
                     }
                 }
                 _ => {}
@@ -1228,15 +1451,15 @@ impl<'a> Pkg<'a> {
     ) -> impl Iterator<Item = &'p Option<Sig<'a>>> {
         self.methods
             .iter()
-            .filter(move |(receiver, name, _)| *name == method && mentions(receiver, ty))
-            .map(|(.., sig)| sig)
+            .filter(move |m| m.name == method && mentions(m.receiver, ty))
+            .map(|m| &m.sig)
     }
 
     /// Whether a value of type `ty`, not only a pointer to one, has the method.
     fn value_has(&self, ty: &str, method: &str) -> bool {
-        self.methods.iter().any(|(receiver, name, _)| {
-            *name == method && mentions(receiver, ty) && !receiver.contains('*')
-        })
+        self.methods
+            .iter()
+            .any(|m| m.name == method && mentions(m.receiver, ty) && !m.receiver.contains('*'))
     }
 }
 
@@ -1290,16 +1513,26 @@ fn type_def<'a>(ty: Node, src: &'a str) -> TypeDef<'a> {
 /// The type and the interface of a `var_spec` like `_ I = T{}`, and whether the
 /// value is a pointer.
 fn assertion<'a>(spec: Node, src: &'a str) -> Option<((&'a str, &'a str), bool)> {
-    let (ty, value) = blank_var(spec, src)?;
+    let (name, ty, value) = single_var(spec, src)?;
+    if name != "_" {
+        return None;
+    }
     let iface = of_kind(ty, "type_identifier")?;
     let pair = (asserted(value, src)?, text(iface, src)?);
     Some((pair, is_pointer(value)))
 }
 
-/// The use that a `var_spec` like `_ a.I = C{}` of file `file` makes.
-fn foreign_assertion<'a>(file: usize, spec: Node, src: &'a str) -> Option<Foreign<'a>> {
-    let (ty, value) = blank_var(spec, src)?;
-    foreign(file, value, qualified(ty, src)?, src)
+/// The use that a `var_spec` like `_ a.I = C{}` of file `file` makes, or one
+/// like `X a.I = C{}` if `I` is in `abroad`.
+fn foreign_variable<'a>(
+    file: usize,
+    spec: Node,
+    src: &'a str,
+    abroad: &BTreeSet<&str>,
+) -> Option<Foreign<'a>> {
+    let (name, ty, value) = single_var(spec, src)?;
+    let of = qualified(ty, src).filter(|(_, iface)| name == "_" || abroad.contains(iface))?;
+    foreign(file, value, of, src)
 }
 
 /// The use of `value`, in file `file`, as the interface `iface` of the package
@@ -1334,12 +1567,14 @@ fn qualified<'a>(ty: Node, src: &'a str) -> Option<(&'a str, &'a str)> {
 }
 
 /// Add each `return C{}` of a function or method whose result is an `a.I`, or
-/// an `I` that `grew`. The body of any other function is not read.
+/// an `I` that `grew`, and each `return C{}, nil` where one of the results is an
+/// `a.I` of `abroad`. The body of any other function is not read.
 fn returns<'a>(
     file: usize,
     decl: Node,
     src: &'a str,
     grew: impl Fn(&str) -> bool,
+    abroad: &BTreeSet<&str>,
     pkg: &mut Pkg<'a>,
 ) {
     let field = |name| decl.child_by_field_name(name);
@@ -1347,13 +1582,19 @@ fn returns<'a>(
         return;
     };
     let plain = || text(of_kind(result, "type_identifier")?, src).filter(|name| grew(name));
-    let (result, out) = if let Some(foreign) = qualified(result, src) {
-        (foreign, &mut pkg.foreign)
+    // The interface that each result is, if it is one to look at.
+    let (results, out) = if let Some(foreign) = qualified(result, src) {
+        (vec![Some(foreign)], &mut pkg.foreign)
     } else if let Some(iface) = plain() {
-        (("", iface), &mut pkg.uses)
+        (vec![Some(("", iface))], &mut pkg.uses)
+    } else if result.kind() == "parameter_list" && !abroad.is_empty() {
+        (listed_results(result, src, abroad), &mut pkg.foreign)
     } else {
         return;
     };
+    if results.iter().all(Option::is_none) {
+        return;
+    }
     // `C` may be a type parameter.
     let receiver = field("receiver").and_then(|r| text(r, src));
     if field("type_parameters").is_some() || receiver.is_some_and(|r| r.contains('[')) {
@@ -1367,23 +1608,139 @@ fn returns<'a>(
         match node.kind() {
             "func_literal" => continue,
             "return_statement" => {
-                let value = only(node).and_then(|list| only(of_kind(list, "expression_list")?));
-                found.extend(value.and_then(|v| foreign(file, v, result, src)));
+                let list = only(node).and_then(|list| of_kind(list, "expression_list"));
+                let values = list.map_or(vec![], children);
+                // `return f()` may give all the results.
+                if values.len() == results.len() {
+                    let pairs = results.iter().zip(values);
+                    found.extend(pairs.filter_map(|(of, v)| foreign(file, v, (*of)?, src)));
+                }
             }
-            "type_spec" | "type_alias" | "var_spec" | "const_spec" | "parameter_declaration" => {
-                let mut c = node.walk();
-                let names = node.children_by_field_name("name", &mut c);
-                locals.extend(names.filter_map(|n| text(n, src)));
-            }
-            "short_var_declaration" | "range_clause" => {
-                let left = node.child_by_field_name("left").map_or(vec![], children);
-                locals.extend(left.into_iter().filter_map(|n| text(n, src)));
-            }
-            _ => {}
+            _ => locals.extend(declared_names(node, src)),
         }
         stack.extend(children(node));
     }
     out.extend(found.into_iter().filter(|u| !locals.contains(u.ty)));
+}
+
+/// For each result of a `parameter_list`, `a` and `I` if it is an `a.I` of
+/// `abroad`; nothing if the list is unclear.
+fn listed_results<'a>(
+    list: Node,
+    src: &'a str,
+    abroad: &BTreeSet<&str>,
+) -> Vec<Option<(&'a str, &'a str)>> {
+    let results = go_param_list(list);
+    if results.iter().any(|p| p.role != ParamRole::Required) {
+        return Vec::new();
+    }
+    let of = |p: Node| qualified(p.child_by_field_name("type")?, src);
+    let results = results.iter().map(|p| of(p.node));
+    results
+        .map(|r| r.filter(|(_, iface)| abroad.contains(iface)))
+        .collect()
+}
+
+/// The names that `node` itself, not a node in it, declares in a function.
+fn declared_names<'a>(node: Node, src: &'a str) -> Vec<&'a str> {
+    let names: Vec<Node> = match node.kind() {
+        "type_spec"
+        | "type_alias"
+        | "var_spec"
+        | "const_spec"
+        | "parameter_declaration"
+        | "variadic_parameter_declaration" => {
+            let mut c = node.walk();
+            node.children_by_field_name("name", &mut c).collect()
+        }
+        "short_var_declaration"
+        | "range_clause"
+        | "receive_statement"
+        | "type_switch_statement" => {
+            let names = ["left", "alias"].map(|f| node.child_by_field_name(f));
+            names.into_iter().flatten().flat_map(children).collect()
+        }
+        _ => return Vec::new(),
+    };
+    names.into_iter().filter_map(|n| text(n, src)).collect()
+}
+
+/// Each argument like `C{}` of a method of a parameter `s a.S` or `s *a.S` in
+/// the function or method `decl`. The body of one without such a parameter is
+/// not read.
+fn method_arguments<'a>(
+    file: usize,
+    decl: Node,
+    src: &'a str,
+) -> Option<Vec<(Call<'a>, Foreign<'a>)>> {
+    if !matches!(decl.kind(), "function_declaration" | "method_declaration") {
+        return None;
+    }
+    let field = |name| decl.child_by_field_name(name);
+    let receiver = field("receiver").and_then(|r| text(r, src));
+    // `C` may be a type parameter.
+    if field("type_parameters").is_some() || receiver.is_some_and(|r| r.contains('[')) {
+        return None;
+    }
+    // By name: `a` and `S`.
+    let params: BTreeMap<&str, (&str, &str)> = go_param_list(field("parameters")?)
+        .iter()
+        .filter(|p| p.role == ParamRole::Required)
+        .filter_map(|p| {
+            let ty = p.node.child_by_field_name("type")?;
+            let ty = of_kind(ty, "pointer_type").map_or(Some(ty), only)?;
+            Some((text(p.name?, src)?, qualified(ty, src)?))
+        })
+        .collect();
+    if params.is_empty() {
+        return None;
+    }
+    let mut found = Vec::new();
+    let mut locals = Vec::new();
+    let mut stack = vec![decl];
+    while let Some(node) = stack.pop() {
+        if node.kind() == "call_expression" {
+            found.extend(method_call(file, node, &params, src).unwrap_or_default());
+        }
+        locals.extend(declared_names(node, src));
+        stack.extend(children(node));
+    }
+    let times = |name: &str| locals.iter().filter(|l| **l == name).count();
+    let known = found
+        .into_iter()
+        .filter(|(on, _, used)| times(on) == 1 && times(used.ty) == 0);
+    Some(known.map(|(_, call, used)| (call, used)).collect())
+}
+
+/// The arguments like `C{}` of the call `s.Use(C{})`, each after `s`, if that
+/// is one of `params`.
+fn method_call<'a>(
+    file: usize,
+    call: Node,
+    params: &BTreeMap<&str, (&'a str, &'a str)>,
+    src: &'a str,
+) -> Option<Vec<(&'a str, Call<'a>, Foreign<'a>)>> {
+    if call.child_by_field_name("type_arguments").is_some() {
+        return None;
+    }
+    let function = of_kind(call.child_by_field_name("function")?, "selector_expression")?;
+    let on = of_kind(function.child_by_field_name("operand")?, "identifier")?;
+    let on = text(on, src)?;
+    let &(qualifier, receiver) = params.get(on)?;
+    let method = text(function.child_by_field_name("field")?, src)?;
+    let args = children(call.child_by_field_name("arguments")?);
+    let count = args.len();
+    let args = args.into_iter().enumerate().filter_map(|(index, arg)| {
+        let used = foreign(file, arg, (qualifier, ""), src)?;
+        let call = Call {
+            receiver,
+            method,
+            index,
+            count,
+        };
+        Some((on, call, used))
+    });
+    Some(args.collect())
 }
 
 /// Each argument and each value in a literal like `C{}` in a function, method
@@ -1408,25 +1765,7 @@ fn values<'a>(file: usize, decl: Node, src: &'a str) -> Vec<(Slot<'a>, Foreign<'
         match node.kind() {
             "call_expression" => found.extend(arguments(node, src).unwrap_or_default()),
             "composite_literal" => found.extend(elements(node, src).unwrap_or_default()),
-            "type_spec"
-            | "type_alias"
-            | "var_spec"
-            | "const_spec"
-            | "parameter_declaration"
-            | "variadic_parameter_declaration" => {
-                let mut c = node.walk();
-                let names = node.children_by_field_name("name", &mut c);
-                locals.extend(names.filter_map(|n| text(n, src)));
-            }
-            "short_var_declaration"
-            | "range_clause"
-            | "receive_statement"
-            | "type_switch_statement" => {
-                let names = ["left", "alias"].map(|f| node.child_by_field_name(f));
-                let names = names.into_iter().flatten().flat_map(children);
-                locals.extend(names.filter_map(|n| text(n, src)));
-            }
-            _ => {}
+            _ => locals.extend(declared_names(node, src)),
         }
         stack.extend(children(node));
     }
@@ -1498,16 +1837,16 @@ fn plain_type<'a>(declaration: Node, src: &'a str) -> Option<&'a str> {
     text(of_kind(ty, "type_identifier")?, src)
 }
 
-/// The type and the value of a `var_spec` like `_ I = T{}`.
-fn blank_var<'t>(spec: Node<'t>, src: &str) -> Option<(Node<'t>, Node<'t>)> {
+/// The name, the type and the value of a `var_spec` like `x I = T{}`.
+fn single_var<'t, 'a>(spec: Node<'t>, src: &'a str) -> Option<(&'a str, Node<'t>, Node<'t>)> {
     let mut c = spec.walk();
     let mut names = spec.children_by_field_name("name", &mut c);
     let name = names.next()?;
-    if names.next().is_some() || text(name, src)? != "_" {
+    if names.next().is_some() {
         return None;
     }
     let value = only(spec.child_by_field_name("value")?)?;
-    Some((spec.child_by_field_name("type")?, value))
+    Some((text(name, src)?, spec.child_by_field_name("type")?, value))
 }
 
 /// `T` in `T{}`, `&T{}` or `(*T)(nil)`.
@@ -1578,9 +1917,15 @@ mod tests {
 
     /// The findings, and whether a dropped tree was parsed again.
     fn cost(files: &[[&str; 4]]) -> (usize, bool) {
+        let (found, peak) = cost_in(["a/i.go", "a/u.go"], &Default::default(), files);
+        (found, peak > 0)
+    }
+
+    /// The findings, and the length of the longest text that was parsed again.
+    fn cost_in(paths: [&str; 2], modules: &GoModules, files: &[[&str; 4]]) -> (usize, usize) {
         let files: Vec<FileAnalysis> = files
             .iter()
-            .zip(["a/i.go", "a/u.go"])
+            .zip(paths)
             .map(|(&[base, ours, theirs, merged], path)| {
                 let f = FileVersions {
                     path,
@@ -1593,8 +1938,8 @@ mod tests {
             })
             .collect();
         let mut out = Vec::new();
-        let peak = reparsed::peak_of(|| run(&files, &[], &Default::default(), &mut out));
-        (out.len(), peak > 0)
+        let peak = reparsed::peak_of(|| run(&files, &[], modules, &mut out));
+        (out.len(), peak)
     }
 
     #[test]
@@ -1644,6 +1989,59 @@ mod tests {
             ("one side does both", [grows, [USER, &used, USER, &used]]),
         ] {
             assert_eq!(cost(&files), (0, false), "{name}");
+        }
+    }
+
+    #[test]
+    fn uses_of_another_package_are_read_only_after_both_changes() {
+        const IFACE: &str = "package a\n\ntype I interface {\n\tRun()\n}\n\n\
+                             type S struct{}\n\nfunc (S) Use(i I) {}\n";
+        const USER: &str = "package b\n\nimport \"m/a\"\n";
+        const TYPE: &str = "\ntype C struct{}\n\nfunc (C) Run() {}\n";
+        let modules: GoModules = std::array::from_fn(|_| vec![("", "m")]);
+        // The merged files are read for any `var` or `return`. Only base has
+        // the padding, so a longer text means that the others were read too.
+        let padding = format!("\n// {}\n", "x".repeat(1000));
+        let cost = |files: [[&str; 4]; 2]| {
+            let base = files.map(|f| format!("{}{padding}", f[0]));
+            let mut files = files;
+            for (f, base) in files.iter_mut().zip(&base) {
+                f[0] = base;
+            }
+            let (found, longest) = cost_in(["a/a.go", "b/b.go"], &modules, &files);
+            (found, longest > padding.len(), longest > 0)
+        };
+        let grown = IFACE.replace("Run()\n", "Run()\n\tStop()\n");
+        let grows = [IFACE, &grown, IFACE, &grown];
+        for (name, user, using, reads_merged) in [
+            ("a variable", "var N a.I\n", "var X a.I = C{}\n", true),
+            (
+                "several results",
+                "func F() (a.I, error) { return nil, nil }\n",
+                "func G() (a.I, error) { return C{}, nil }\n",
+                true,
+            ),
+            (
+                "a method call",
+                "func F(s a.S) { s.Use(nil) }\n",
+                "func G(s a.S) { s.Use(C{}) }\n",
+                false,
+            ),
+        ] {
+            let user = format!("{USER}\n{user}");
+            let used = format!("{user}{TYPE}\n{using}");
+            let adds = [&*user, &*user, &*used, &*used];
+            assert_eq!(cost([grows, adds]), (1, true, true), "{name}");
+            for (case, files) in [
+                ("only the interface grows", [grows, [&*user; 4]]),
+                ("only the type is added", [[IFACE; 4], adds]),
+                (
+                    "one side does both",
+                    [grows, [&*user, &*used, &*user, &*used]],
+                ),
+            ] {
+                assert_eq!(cost(files), (0, false, reads_merged), "{name}: {case}");
+            }
         }
     }
 }
