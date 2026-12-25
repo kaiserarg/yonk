@@ -476,11 +476,15 @@ pub trait RepoFiles {
 /// object lost, the modules that may declare the object it reads it off, and
 /// those of the objects that one spreads (bead yonk-z9wn5.20), and, when a side
 /// moved a Java class that the other imports from its old package, the files
-/// named like the class (bead yonk-g4j6f). At most six
+/// named like the class (bead yonk-g4j6f), and, when a finding rests on an
+/// import of a directory's index file (`./b` for `b/index.ts`), the files that
+/// would win over it (`b.ts`, or for a `require` also `b.json` and the
+/// `package.json` in the directory; bead yonk-1lp83.65). At most nine
 /// calls to [`RepoFiles::read`] (one for Go, Python and npm-dependency context,
 /// two for such modules, one for workspace members after listing paths, one
-/// for the lockfile check, one for such Java files), and none when no such file
-/// is wanted.
+/// for the lockfile check, one for such Java files, and one each for the moved
+/// imports, the interface members and the CommonJS exports that rest on an
+/// index file), and none when no such file is wanted.
 pub fn check_merge_in(files: &[FileVersions], repo: &dyn RepoFiles) -> Vec<Finding> {
     check_merge_with(files, Some(repo))
 }
@@ -592,6 +596,7 @@ fn check_merge_budget(
         go_modules: modules,
         py_modules: &py_repo,
         rebound_imports: false,
+        repo,
     };
     let mut out = run(&analyses, &opaque, &context);
     moved_import_java::moved_classes(files, &analyses, &opaque, repo, &mut out);
@@ -963,6 +968,8 @@ struct Context<'a> {
     py_modules: &'a [(&'a str, &'a str)],
     /// Report a name rebound to a global ([`broken_imports`]).
     rebound_imports: bool,
+    /// The files the merge did not change, if there is a repository.
+    repo: Option<&'a dyn RepoFiles>,
 }
 
 /// The `go.mod` paths that could hold the module of a Go file of the merge
@@ -1517,7 +1524,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     async_ecma::run(files, &mut out);
     async_python::run(files, &mut out);
     member_kind_ecma::run(files, opaque, &mut out);
-    impls_ecma::run(files, opaque, &mut out);
+    impls_ecma::run(files, opaque, context.repo, &mut out);
     record_ecma::run(files, opaque, &mut out);
     impls_go::run(files, opaque, &context.go_modules, &mut out);
     interface_method_go::run(files, opaque, &mut out);
@@ -1532,7 +1539,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     shape_python::run(files, opaque, &mut out);
     annotations_java::run(files, opaque, &mut out);
     async_rust::run(files, opaque, &mut out);
-    commonjs::run(files, opaque, &mut out);
+    commonjs::run(files, opaque, context.repo, &mut out);
     dict_keys_python::run(files, opaque, &mut out);
     discriminants_rust::run(files, opaque, &mut out);
     dups_test_go::run(files, opaque, &mut out);
@@ -1540,7 +1547,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     generics_go::run(files, opaque, &context.go_modules, &mut out);
     generics_java::run(files, opaque, &mut out);
     generics_rust::run(files, opaque, &mut out);
-    member_kind_go::run(files, opaque, &mut out);
+    member_kind_go::run(files, opaque, &context.go_modules, &mut out);
     migrations_alembic::run(files, opaque, &mut out);
     migrations_django::run(files, opaque, &mut out);
     modifiers_java::run(files, opaque, &mut out);
@@ -1548,15 +1555,15 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     object_args_ecma::run(files, opaque, &mut out);
     package_clause_go::run(files, opaque, &mut out);
     readonly_ecma::run(files, opaque, &mut out);
-    receiver_go::run(files, opaque, &mut out);
+    receiver_go::run(files, opaque, &context.go_modules, &mut out);
     record_java::run(files, opaque, &mut out);
     results_python::run(files, opaque, &mut out);
-    shape_go::run(files, opaque, &mut out);
+    shape_go::run(files, opaque, &context.go_modules, &mut out);
     static_ecma::run(files, opaque, &mut out);
     throws_java::run(files, opaque, &mut out);
     union_ecma::run(files, opaque, &mut out);
     variant_kind_rust::run(files, opaque, &mut out);
-    moved_import_ecma::run(files, opaque, &mut out);
+    moved_import_ecma::run(files, opaque, context.repo, &mut out);
     moved_import_go::run(files, opaque, &context.go_modules, &mut out);
     // Last: it skips an import that another check reported.
     moved_import_python::run(files, opaque, &mut out);

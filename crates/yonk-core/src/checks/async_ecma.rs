@@ -3,7 +3,8 @@
 //! uses a promise as if it were the result. The call is in the file that
 //! declares the function or in one that imports it by name. The same goes for
 //! a call `s.load()` of a class method that became `async` (yonk-1lp83.57),
-//! and for `a.run() + 1` after `import * as a from './a'` (yonk-1lp83.112).
+//! for `a.run() + 1` after `import * as a from './a'` (yonk-1lp83.112), and for
+//! `run() + 1` after `import { run } from './a'` (yonk-1lp83.159).
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
@@ -22,20 +23,22 @@
 //!   unknown are not on it. The one call on it is
 //!   `r.searchParams.set('key', h)`, or `append`, on a `const r = new URL(..)`:
 //!   it turns `h` into a string, so nothing can await it later
-//!   ([`is_url_param`]).
+//!   ([`is_url_param`]). Or the call of an imported function is itself an
+//!   operand that must be plain, as in `run() + 1`, `run() > 1` or
+//!   `run() === 1` ([`Target::is_broken_operand`]).
 //! - The function's name has no other meaning in the calling file, and that
 //!   file mocks no module.
 //! - An import names the declaring file by a relative path, or as
 //!   `<pkg>/dist/<rest>` when that file is `packages/<pkg>/src/<rest>`
 //!   ([`is_built_from`]), and no other file of the merge fits it.
 //!
-//! Through a namespace import only a direct use counts
-//! ([`Target::is_broken_operand`]): the call is a condition, as above, or an
-//! operand that must be plain (`a.run() + 1`, `a.run() > 1`,
-//! `a.run() === 1`). Every mention of the namespace's name in the file is its
-//! import, the object of a member access that is only read (`a.run`), or the
-//! module of a type (`a.T`). So a shadowed, reassigned or handed on `a`, or
-//! an `a[k]`, silences the file ([`Target::namespace_calls`]).
+//! Through a namespace import the same uses count: a condition, an operand
+//! (`a.run() + 1`), or a variable that is only used as a plain value
+//! (`const h = a.run()`, by the same [`needs_value`]). Every mention of the
+//! namespace's name in the file is its import, the object of a member access
+//! that is only read (`a.run`), or the module of a type (`a.T`). So a
+//! shadowed, reassigned or handed on `a`, or an `a[k]`, silences the file
+//! ([`Target::namespace_calls`]).
 //!
 //! For a method, also:
 //!
@@ -58,9 +61,12 @@
 //! isn't known to be plain, fields that hold a function, default imports,
 //! `require`, barrel files, other package imports and path aliases are not
 //! reported. Nor is a direct operand (`f() + 1`) of a function that is declared
-//! in the file or imported by name. Through a namespace, these are missed:
-//! a result in a variable (`const h = a.run()`), `a.run().x`,
-//! `${a.run()}` and `a['run']()`. Files the merge did not change are not seen.
+//! in the same file. Through a namespace, `a.run().x`, `${a.run()}` and
+//! `a['run']()` are missed. When a side only moves the import of an old call
+//! from another module to the declaring file, `const h = run()` and `if (run())`
+//! are reported, but `run() + 1` and every use through a namespace are not: the
+//! old module may be a barrel file that gave the same function. Files the merge
+//! did not change are not seen.
 //!
 //! The kind is [`FindingKind::ArityMismatch`], the one for a call that no
 //! longer fits its function: the merge acts on a `BrokenReference` as if the
@@ -671,10 +677,22 @@ impl Target<'_, '_> {
     /// How many broken calls version `y` added to file `i` that version `x`,
     /// with the async function, does not have. `None` if none or unknown.
     fn added(&self, i: usize, x: usize, y: usize) -> Option<usize> {
-        let merged = self.calls_in(i, MERGED).filter(|c| c.broken > 0)?;
-        let count = merged.more_than(&self.calls_in(i, x)?)?;
-        self.calls_in(i, y)?.more_than(&self.calls_in(i, BASE)?)?;
-        Some(count)
+        let f = self.files.get(i)?;
+        if f.src[y] == f.src[BASE] || f.src[MERGED] == f.src[x] {
+            return None; // Nothing was added, so no tree is needed.
+        }
+        let merged = self.calls_in(i, MERGED).filter(|c| c[0].broken > 0)?;
+        let more = |new: [Calls; 2], old: [Calls; 2]| {
+            [new[0].more_than(&old[0]), new[1].more_than(&old[1])]
+        };
+        let counts = more(merged, self.calls_in(i, x)?);
+        if counts == [None, None] {
+            return None;
+        }
+        // Each way of counting has to hold for both comparisons by itself.
+        let added = more(self.calls_in(i, y)?, self.calls_in(i, BASE)?);
+        let both = |k: usize| counts[k].filter(|_| added[k].is_some());
+        both(0).max(both(1))
     }
 
     /// Like [`Self::added`], for the calls through a namespace import.
@@ -708,7 +726,7 @@ impl Target<'_, '_> {
         let tree = &*f.tree(v)?;
         let mut spaces = namespaces(tree, src);
         spaces.retain(|(_, _, source)| self.is_home(f.path, source));
-        if !spaces.is_empty() && (has_mock(src) || src.contains("mock.module")) {
+        if !spaces.is_empty() && has_mock(src) {
             return None;
         }
         // Rewriting a broken `run()` as `a.run()` doesn't make the call new, so
@@ -737,22 +755,23 @@ impl Target<'_, '_> {
             if !is_named(unwrapped(callee)) {
                 return true;
             }
-            let direct = self.is_broken_operand(node, src);
-            any += usize::from(direct || self.is_broken(node, src));
+            let used = self.is_broken_operand(node, src) || self.is_broken(node, src);
+            any += usize::from(used);
             let through_space = callee.kind() == "member_expression"
                 && !is_optional(callee)
                 && callee.child_by_field_name("object").is_some_and(is_space)
                 && node
                     .child_by_field_name("arguments")
                     .is_some_and(|a| a.kind() == "arguments");
-            broken += usize::from(direct && through_space);
+            broken += usize::from(used && through_space);
             true
         });
         known.then_some(Calls { broken, any })
     }
 
     /// Whether the result of `call` is itself a condition or an operand that
-    /// has to be a plain value.
+    /// has to be a plain value. For functions imported by name or through a
+    /// namespace; [`Self::is_broken`] has the uses that count for every call.
     fn is_broken_operand(&self, call: Node, src: &str) -> bool {
         if is_optional(call) {
             return false;
@@ -771,41 +790,105 @@ impl Target<'_, '_> {
         }
     }
 
-    fn calls_in(&self, i: usize, v: usize) -> Option<Calls> {
+    /// The calls in version `v` of file `i`, counted in two ways; new ones by
+    /// either way are a break. Only [`Self::broken_calls`] tells them apart.
+    fn calls_in(&self, i: usize, v: usize) -> Option<[Calls; 2]> {
         match self.member {
-            Some(member) => self.method_calls(i, v, member),
-            None => self.broken_calls(i, v).map(|broken| Calls {
-                broken,
-                any: broken,
-            }),
+            Some(member) => self.method_calls(i, v, member).map(|calls| [calls; 2]),
+            None => self.broken_calls(i, v),
         }
     }
 
     /// Calls in version `v` of file `i` whose result is used as a plain value
     /// and never as a promise; `None` if the file can't be judged.
-    fn broken_calls(&self, i: usize, v: usize) -> Option<usize> {
+    ///
+    /// The first count has every such use, and its `any` has the calls of
+    /// imports from every module: an old import may be of a barrel file. The
+    /// second has only the uses of [`Self::is_broken`], and its `any` only the
+    /// imports of the declaring file. So `const h = run()` is new when its
+    /// import moves here from another module.
+    fn broken_calls(&self, i: usize, v: usize) -> Option<[Calls; 2]> {
         let f = self.files.get(i)?;
         let src = f.src[v];
         if !uses_ts(f.lang) || !mentions(src, self.name) {
-            return Some(0);
+            return Some([Calls { broken: 0, any: 0 }; 2]);
         }
         if !f.tree_ok(v) {
             return None;
         }
         let tree = &*f.tree(v)?;
         if i == self.home {
-            return self.calls(tree, src, self.name, true);
+            let broken = self.calls(tree, src, self.name, true)?;
+            return Some(broken.map(|n| Calls { broken: n, any: n }));
         }
-        let mut count = 0;
-        for (_, local, source) in imports(tree, src, self.name) {
+        let named = imports(tree, src, self.name);
+        let mut broken = [0, 0];
+        for (_, local, source) in &named {
             if self.is_home(f.path, source) {
                 if has_mock(src) {
                     return None;
                 }
-                count += self.calls(tree, src, local, false)?;
+                let [all, kept] = self.calls(tree, src, local, false)?;
+                broken = [broken[0] + all, broken[1] + kept];
             }
         }
-        Some(count)
+        let any = self.imported_calls(f.path, tree, src, &named);
+        Some([0, 1].map(|k| Calls {
+            broken: broken[k],
+            any: any[k],
+        }))
+    }
+
+    /// Broken calls of anything imported as the function's name, by name (the
+    /// `named` imports) or through a namespace: those from any module, and
+    /// those from the declaring file. Other calls `x.name()` are not counted,
+    /// since calling the function in their place is a new break.
+    fn imported_calls(
+        &self,
+        path: Option<&str>,
+        tree: &Tree,
+        src: &str,
+        named: &[(usize, &str, &str)],
+    ) -> [usize; 2] {
+        let spaces = namespaces(tree, src);
+        let mut counts = [0, 0];
+        if named.is_empty() && spaces.is_empty() {
+            return counts;
+        }
+        // Whether `node` is one of `locals`, and one from the declaring file.
+        let is_one_of = |node: Node, locals: &[(usize, &str, &str)]| {
+            let text = src
+                .get(node.byte_range())
+                .filter(|_| node.kind() == "identifier")?;
+            let mut same = locals.iter().filter(|(_, l, _)| *l == text).peekable();
+            same.peek()?;
+            Some(same.any(|(_, _, source)| self.is_home(path, source)))
+        };
+        let imported = |callee: Node| match callee.kind() {
+            "member_expression" => {
+                if node_field(callee, "property", src) != Some(self.name) {
+                    return None;
+                }
+                is_one_of(callee.child_by_field_name("object")?, &spaces)
+            }
+            _ => is_one_of(callee, named),
+        };
+        all_nodes(tree.root_node(), |node| {
+            if node.kind() != "call_expression" {
+                return true;
+            }
+            let from_home = node
+                .child_by_field_name("function")
+                .and_then(|callee| imported(unwrapped(callee)));
+            if let Some(from_home) = from_home {
+                if self.is_broken_operand(node, src) || self.is_broken(node, src) {
+                    counts[0] += 1;
+                    counts[1] += usize::from(from_home);
+                }
+            }
+            true
+        });
+        counts
     }
 
     /// The calls of method `member` in version `v` of file `i`; `None` if the
@@ -919,9 +1002,11 @@ impl Target<'_, '_> {
     }
 
     /// Broken calls of `local` in one file; `None` if the name may mean
-    /// something else somewhere in it.
-    fn calls(&self, tree: &Tree, src: &str, local: &str, home: bool) -> Option<usize> {
-        let mut count = 0;
+    /// something else somewhere in it. The first count includes the direct
+    /// operands (`local() + 1`) of an import, but not those in the declaring
+    /// file (`home`); the second has only the uses of [`Self::is_broken`].
+    fn calls(&self, tree: &Tree, src: &str, local: &str, home: bool) -> Option<[usize; 2]> {
+        let mut counts = [0, 0];
         let mut declared = 0;
         let known = all_nodes(tree.root_node(), |node| {
             if !is_name(node, src, local) {
@@ -935,9 +1020,16 @@ impl Target<'_, '_> {
             };
             match parent.kind() {
                 "call_expression" => {
-                    if self.is_broken(parent, src) {
-                        count += 1;
-                    }
+                    let is_operand = || {
+                        !home
+                            && parent
+                                .child_by_field_name("arguments")
+                                .is_some_and(|a| a.kind() == "arguments")
+                            && self.is_broken_operand(parent, src)
+                    };
+                    let kept = self.is_broken(parent, src);
+                    counts[0] += usize::from(kept || is_operand());
+                    counts[1] += usize::from(kept);
                     true
                 }
                 "function_declaration" | "variable_declarator"
@@ -962,7 +1054,7 @@ impl Target<'_, '_> {
                 _ => false,
             }
         });
-        known.then_some(count)
+        known.then_some(counts)
     }
 
     /// Whether the result of `call` is a condition, or goes into a variable
@@ -1022,12 +1114,14 @@ impl Target<'_, '_> {
 }
 
 /// The calls in one version of a file.
+#[derive(Clone, Copy)]
 struct Calls {
     /// Those that use the promise as a plain value.
     broken: usize,
-    /// For a method or a namespace import, such calls of anything of that
-    /// name: annotating the receiver of an old call, or calling through the
-    /// namespace instead, doesn't make the call new.
+    /// For a method or an import, such calls of anything that may be the same
+    /// function: annotating the receiver of an old call, or changing between
+    /// `run()` and `a.run()`, doesn't make the call new. In the declaring file
+    /// the same as `broken`.
     any: usize,
 }
 
@@ -1042,7 +1136,7 @@ impl Calls {
 
 /// Whether a file mocks modules, so that an import may be a stand-in.
 fn has_mock(src: &str) -> bool {
-    [".mock", ".doMock", "mockModule"]
+    [".mock", ".doMock", "mockModule", "mock.module"]
         .iter()
         .any(|m| src.contains(m))
 }

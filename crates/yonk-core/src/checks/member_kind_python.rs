@@ -20,12 +20,28 @@
 //!
 //! A use counts if its receiver surely is a `K`: a name with one binding in
 //! its function, which is a parameter annotated `K`, an assignment `k = K(..)`
-//! or the first parameter of a method of `K`.
+//! or the first parameter of a method of `K`. Outside functions and classes it
+//! is a name whose only binding in the file is a statement `k = K(..)` at the
+//! top level.
+//!
+//! The value of the property must surely not be callable: its return
+//! annotation is made of builtin value types, or it has none and returns only
+//! literals, containers, comparisons and arithmetic on them. In a class without
+//! a base but `object`, two more values count:
+//!
+//! - `len(..)`, if nothing binds or stores a `len`;
+//! - `self._size`, if the class assigns it only in its `__init__`, each time a
+//!   number, string, bool or container literal, and nothing else in the merge
+//!   stores an attribute of that name.
 //!
 //! For a dropped `@classmethod` or `@staticmethod` the receiver must be the
-//! class: `K` itself, or the name it is imported as. The arguments must fit the
-//! old signature and leave a required parameter of the merged one unfilled, so
-//! `K.run(k)` is fine where the instance is all that `run` needs.
+//! class: `K` itself, the name it is imported as, or `a.K` where a top-level
+//! `import a` or `import a as m` is the only binding of the module's name in
+//! the file, unless something in the merge may replace `K` in its module
+//! (`a.K = ..`, `setattr`, `patch`, or a file that can't be read and mentions
+//! `K`). The arguments must fit the old signature and leave a required
+//! parameter of the merged one unfilled, so `K.run(k)` is fine where the
+//! instance is all that `run` needs.
 //!
 //! It must also be new. Misuses of `.size` on any receiver are counted in all
 //! four versions, because a type hint, a removed guard or another import can
@@ -36,11 +52,15 @@
 //!
 //! The rest is unknown, and reports nothing:
 //!
-//! - a property that may return something callable: only a return annotation
-//!   made of builtin value types, or without one only literals, containers,
-//!   comparisons and arithmetic on them, prove that it doesn't. So
-//!   `return self._size` and `return len(self.x)` without an annotation are
-//!   missed;
+//! - a property that may return something callable. Without an annotation that
+//!   includes `return self._size` if `__init__` assigns it `None`, a name, a
+//!   call or a parameter; if anything else stores a `_size`, even an unrelated
+//!   class; if the class body or its `__slots__` names it; or if it is called
+//!   `__size`. It also includes `self._size` and `len(..)` in a class with a
+//!   base;
+//! - a module-level `k` that is bound twice, bound inside a block such as an
+//!   `if`, or used inside a function, or in a file that tests what it got
+//!   (`callable`, `isinstance`, ...);
 //! - an abstract member or one that only raises: a subclass outside the merge
 //!   may still define the old kind;
 //! - a class with a metaclass or an unknown decorator, a `Protocol`, and a
@@ -57,9 +77,12 @@
 //!
 //! - a class with any base but `object`, which may bring a metaclass, and a
 //!   member whose name starts with `__`;
-//! - a class reached another way: `cls.make()`, `type(k).make()`,
-//!   `k = K; k.make()` and `mod.K.make()`, or imported inside a function or an
-//!   `if`;
+//! - a class reached another way: `cls.make()`, `type(k).make()` and
+//!   `k = K; k.make()`, or imported inside a function or an `if`;
+//! - a class reached through a package, `import p.a; p.a.K.make()`, or through
+//!   a module that `from p import a` imports;
+//! - `a.K.make()` in a file that names `a` in a second import, such as
+//!   `from a import X` beside `import a`;
 //! - a call with `*args` or `**kwargs`;
 //! - a call that breaks the new signature in another way too, such as one
 //!   without a required keyword-only parameter;
@@ -98,8 +121,9 @@ struct Member<'a> {
     kind: Kind,
     /// Its parameters, `self` or `cls` too; `None` when one is unclear.
     params: Option<Params<'a>>,
-    /// A property whose value surely can't be called.
-    plain: bool,
+    /// For a property whose value surely can't be called, the names that this
+    /// rests on: `len`, or attributes that nothing else may store.
+    plain: Option<Vec<&'a str>>,
     /// `K(..)` surely makes a `K`: it has no base that may decide otherwise.
     constructs: bool,
     /// Where the class is.
@@ -158,6 +182,9 @@ struct Changed<'f, 'a> {
     became: Became<'a>,
     /// [`Member::constructs`], per version.
     constructs: [bool; 4],
+    /// `mod.K` surely is the class: nothing in the merge may replace `K` in
+    /// its module.
+    through_module: bool,
 }
 
 /// A misuse of the member's name on some receiver.
@@ -292,6 +319,7 @@ fn check_member<'a>(
     for (v, m) in [(BASE, &base), (x, &new), (y, &other), (MERGED, &merged)] {
         constructs[v] = m.constructs;
     }
+    let mut trusted = Vec::new();
     let became = if instance {
         // `__init_subclass__` is a class method without the decorator, and
         // `__x` has another name outside the class. A base may bring a
@@ -308,22 +336,34 @@ fn check_member<'a>(
             new,
         }
     } else if new.kind == Kind::Property {
-        if !(new.plain && merged.plain) {
+        let (Some(new), Some(merged)) = (new.plain, merged.plain) else {
             return;
-        }
+        };
+        trusted.extend(new.into_iter().chain(merged));
         Became::Property
     } else {
-        if !(base.plain && other.plain) {
+        let (Some(base), Some(other)) = (base.plain, other.plain) else {
             return;
-        }
+        };
+        trusted.extend(base.into_iter().chain(other));
         Became::Method
     };
+    trusted.sort_unstable();
+    trusted.dedup();
+    let attribute = format!(".{class}");
+    let through_module = instance
+        && files
+            .iter()
+            .any(|f| readable(f) && f.src[MERGED].contains(&attribute))
+        && !opaque.iter().any(|t| mentions(t, class))
+        && !files.iter().any(|f| may_store(f, class));
     let changed = Changed {
         home,
         class,
         name,
         became,
         constructs,
+        through_module,
     };
 
     // The merged uses first: mostly there are none.
@@ -374,6 +414,14 @@ fn check_member<'a>(
             .any(|t| mentions(t, class) && mentions(t, name))
         || files.iter().any(|f| may_store(f, name))
         || overridden(files, home, &merged.class, class, name)
+        || trusted.iter().any(|trusted| {
+            opaque.iter().any(|t| mentions(t, trusted))
+                || files
+                    .iter()
+                    // `literal_attribute` has checked the stores in `home`.
+                    .any(|f| !std::ptr::eq(f, home) && may_store_unseen(f, trusted))
+                || overridden(files, home, &merged.class, class, trusted)
+        })
     {
         return;
     }
@@ -574,13 +622,24 @@ fn member<'a>(tree: &Tree, src: &'a str, class: &str, name: &str) -> Option<Memb
         }
         kind = is;
     }
+    let constructs = bases.iter().all(|b| text(*b, src) == Some("object"));
+    let plain = || {
+        let body = PropertyBody {
+            root,
+            class: def,
+            function,
+            constructs,
+            src,
+        };
+        body.returns_plain()
+    };
     Some(Member {
         kind,
         params: function
             .child_by_field_name("parameters")
             .and_then(|p| read_params(p, src)),
-        plain: kind == Kind::Property && returns_plain(root, function, src),
-        constructs: bases.iter().all(|b| text(*b, src) == Some("object")),
+        plain: (kind == Kind::Property).then(plain).flatten(),
+        constructs,
         class: def.byte_range(),
     })
 }
@@ -716,33 +775,224 @@ fn imports_functools(root: Node, src: &str) -> bool {
     })
 }
 
-/// Whether what `function` returns surely can't be called.
-fn returns_plain(root: Node, function: Node, src: &str) -> bool {
-    // `async def`: the property gives a coroutine.
-    if function.child(0).is_some_and(|c| c.kind() == "async") {
-        return false;
-    }
-    if let Some(annotation) = function.child_by_field_name("return_type") {
-        return plain_type(root, annotation, src);
-    }
-    let Some(body) = function.child_by_field_name("body") else {
-        return false;
-    };
-    let mut returns = 0;
-    let mut todo = vec![body];
-    while let Some(n) = todo.pop() {
-        match n.kind() {
-            "function_definition" | "class_definition" | "lambda" => {}
-            "return_statement" => {
-                returns += 1;
-                if !children(n).into_iter().all(plain_value) {
-                    return false;
-                }
-            }
-            _ => todo.extend(children(n)),
+/// The function of a property, and what its value may depend on.
+struct PropertyBody<'t, 'a> {
+    root: Node<'t>,
+    /// The definition of its class.
+    class: Node<'t>,
+    function: Node<'t>,
+    /// [`Member::constructs`].
+    constructs: bool,
+    src: &'a str,
+}
+
+impl<'a> PropertyBody<'_, 'a> {
+    /// The names that [`Member::plain`] rests on if what the function returns
+    /// surely can't be called.
+    fn returns_plain(&self) -> Option<Vec<&'a str>> {
+        let function = self.function;
+        // `async def`: the property gives a coroutine.
+        if function.child(0).is_some_and(|c| c.kind() == "async") {
+            return None;
         }
+        let mut names = Vec::new();
+        if let Some(annotation) = function.child_by_field_name("return_type") {
+            return plain_type(self.root, annotation, self.src).then_some(names);
+        }
+        let mut returns = 0;
+        let mut todo = vec![function.child_by_field_name("body")?];
+        while let Some(n) = todo.pop() {
+            match n.kind() {
+                "function_definition" | "class_definition" | "lambda" => {}
+                "return_statement" => {
+                    returns += 1;
+                    if !children(n)
+                        .into_iter()
+                        .all(|value| self.plain_value(value, &mut names))
+                    {
+                        return None;
+                    }
+                }
+                _ => todo.extend(children(n)),
+            }
+        }
+        (returns > 0).then_some(names)
     }
-    returns > 0
+
+    /// Whether the expression `node` surely gives a value that can't be
+    /// called. Adds the names that this rests on to `names`.
+    fn plain_value(&self, node: Node, names: &mut Vec<&'a str>) -> bool {
+        let mut todo = vec![node];
+        while let Some(n) = todo.pop() {
+            match n.kind() {
+                "integer"
+                | "float"
+                | "string"
+                | "concatenated_string"
+                | "true"
+                | "false"
+                | "none"
+                | "list"
+                | "dictionary"
+                | "set"
+                | "tuple"
+                | "expression_list"
+                | "list_comprehension"
+                | "dictionary_comprehension"
+                | "set_comprehension"
+                | "generator_expression"
+                | "comparison_operator"
+                | "not_operator" => {}
+                "parenthesized_expression"
+                | "binary_operator"
+                | "unary_operator"
+                | "boolean_operator" => todo.extend(children(n)),
+                "conditional_expression" => match children(n).as_slice() {
+                    [then, _, other] => todo.extend([*then, *other]),
+                    _ => return false,
+                },
+                "call" if self.constructs && self.is_len(n) => names.push("len"),
+                "attribute" if self.constructs => match self.literal_attribute(n) {
+                    Some(name) => names.push(name),
+                    None => return false,
+                },
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// Whether `call` is a call of the builtin `len`, which gives an `int`.
+    fn is_len(&self, call: Node) -> bool {
+        let one_argument = call
+            .child_by_field_name("arguments")
+            .filter(|a| a.kind() == "argument_list")
+            .is_some_and(|a| {
+                matches!(children(a).as_slice(), [only] if !matches!(
+                    only.kind(),
+                    "list_splat" | "dictionary_splat" | "keyword_argument"
+                ))
+            });
+        one_argument
+            && call
+                .child_by_field_name("function")
+                .is_some_and(|f| f.kind() == "identifier" && text(f, self.src) == Some("len"))
+            && !["builtins", "globals", "exec"]
+                .iter()
+                .any(|word| mentions(self.src, word))
+            && bindings(self.root, "len", self.src) == 0
+    }
+
+    /// The name of the `attribute` node if it is one of `self` that the file
+    /// surely only ever sets to literals, in the `__init__` of the class.
+    fn literal_attribute(&self, attribute: Node) -> Option<&'a str> {
+        let src = self.src;
+        let name = text(attribute.child_by_field_name("attribute")?, src)?;
+        let object = attribute.child_by_field_name("object")?;
+        if object.kind() != "identifier" || text(object, src)? != instance_name(self.function, src)?
+        {
+            return None;
+        }
+        // `__x` has another name outside the class.
+        if name.starts_with("__")
+            || [
+                "__setattr__",
+                "__getattr__",
+                "__dict__",
+                "vars",
+                "globals",
+                "exec",
+            ]
+            .iter()
+            .any(|word| mentions(src, word))
+        {
+            return None;
+        }
+        let mut init = None;
+        for stmt in children(self.class.child_by_field_name("body")?) {
+            let inner = undecorated(stmt);
+            if inner.kind() != "function_definition" {
+                let t = text(stmt, src)?;
+                if !is_string(stmt) && (mentions(t, name) || mentions(t, "__init__")) {
+                    return None;
+                }
+                continue;
+            }
+            let method = def_name(inner, src)?;
+            if method == name || decorators(stmt, src).iter().any(|d| mentions(d, name)) {
+                return None;
+            }
+            if method == "__init__" && (inner.id() != stmt.id() || init.replace(inner).is_some()) {
+                return None;
+            }
+        }
+        let init = init?;
+        let instance = instance_name(init, src)?;
+        let sets_literal = |target: Node| {
+            let own = target
+                .child_by_field_name("object")
+                .is_some_and(|o| o.kind() == "identifier" && text(o, src) == Some(instance));
+            own && nearest_function(target).is_some_and(|f| f.id() == init.id())
+                && target.parent().is_some_and(|p| {
+                    p.kind() == "assignment"
+                        && p.child_by_field_name("left")
+                            .is_some_and(|l| l.id() == target.id())
+                        && p.child_by_field_name("right").is_some_and(is_literal)
+                })
+        };
+        let mut stores = 0;
+        let unsure = any_under(self.root, |n| {
+            if n.kind() != "attribute" || !is_target(n) {
+                return false;
+            }
+            match n
+                .child_by_field_name("attribute")
+                .and_then(|a| text(a, src))
+            {
+                Some(stored) if stored == name => {
+                    stores += 1;
+                    !sets_literal(n)
+                }
+                // Another class or constructor may store anything.
+                Some(stored) => matches!(stored, "__class__" | "__init__"),
+                None => true,
+            }
+        });
+        (!unsure && stores > 0).then_some(name)
+    }
+}
+
+/// The first parameter of the method `function`, if it has no other binding
+/// there.
+fn instance_name<'a>(function: Node, src: &'a str) -> Option<&'a str> {
+    let parameters = function.child_by_field_name("parameters")?;
+    let first = children(parameters)
+        .into_iter()
+        .next()
+        .filter(|p| p.kind() == "identifier")?;
+    let name = text(first, src)?;
+    (bindings(function, name, src) == 1).then_some(name)
+}
+
+/// Whether `node` is a number, string, bool or container literal. Not `None`,
+/// which mostly says that the real value comes from elsewhere.
+fn is_literal(node: Node) -> bool {
+    match node.kind() {
+        "integer"
+        | "float"
+        | "string"
+        | "concatenated_string"
+        | "true"
+        | "false"
+        | "list"
+        | "dictionary"
+        | "set"
+        | "tuple" => true,
+        "unary_operator" => node
+            .child_by_field_name("argument")
+            .is_some_and(|a| matches!(a.kind(), "integer" | "float")),
+        _ => false,
+    }
 }
 
 /// Whether the annotation `node` only names builtin types whose values can't
@@ -783,43 +1033,6 @@ fn plain_type(root: Node, node: Node, src: &str) -> bool {
 
 fn operator(node: Node<'_>) -> Option<&'static str> {
     node.child_by_field_name("operator").map(|o| o.kind())
-}
-
-/// Whether the expression `node` surely gives a value that can't be called.
-fn plain_value(node: Node) -> bool {
-    let mut todo = vec![node];
-    while let Some(n) = todo.pop() {
-        match n.kind() {
-            "integer"
-            | "float"
-            | "string"
-            | "concatenated_string"
-            | "true"
-            | "false"
-            | "none"
-            | "list"
-            | "dictionary"
-            | "set"
-            | "tuple"
-            | "expression_list"
-            | "list_comprehension"
-            | "dictionary_comprehension"
-            | "set_comprehension"
-            | "generator_expression"
-            | "comparison_operator"
-            | "not_operator" => {}
-            "parenthesized_expression"
-            | "binary_operator"
-            | "unary_operator"
-            | "boolean_operator" => todo.extend(children(n)),
-            "conditional_expression" => match children(n).as_slice() {
-                [then, _, other] => todo.extend([*then, *other]),
-                _ => return false,
-            },
-            _ => return false,
-        }
-    }
-    true
 }
 
 /// The uses in version `v` of `f` that don't fit what the member became, on
@@ -974,6 +1187,46 @@ fn imported_as<'a>(
     }
 }
 
+/// How `f` reaches the class of `changed` through its module, such as `a.K`:
+/// `None` if no top-level `import` names the module, or when its name or the
+/// class may mean something else.
+fn module_class<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    v: usize,
+    root: Node,
+    changed: &Changed<'_, 'a>,
+) -> Option<String> {
+    let src = f.src[v];
+    if !changed.through_module || !mentions(src, changed.class) {
+        return None;
+    }
+    let mut locals = Vec::new();
+    for stmt in children(root) {
+        if stmt.kind() != "import_statement" {
+            continue;
+        }
+        for name in stmt.children_by_field_name("name", &mut stmt.walk()) {
+            let (module, local) = match name.kind() {
+                "aliased_import" => (
+                    name.child_by_field_name("name")?,
+                    name.child_by_field_name("alias")?,
+                ),
+                // `import p.a` binds `p`.
+                _ if name.named_child_count() != 1 => continue,
+                _ => (name, name),
+            };
+            if reaches(files, f, changed.home, v, module) {
+                locals.push(text(local, src)?);
+            }
+        }
+    }
+    match locals.as_slice() {
+        [local] if bindings(root, local, src) == 1 => Some(format!("{local}.{}", changed.class)),
+        _ => None,
+    }
+}
+
 /// Whether `module`, the name of a module that `f` imports, is `home` in
 /// version `v` and no other file of the merge.
 fn reaches<'a>(
@@ -999,13 +1252,18 @@ fn reaches<'a>(
 /// What the names in one version of a file mean.
 struct Scope<'t, 'a> {
     src: &'a str,
-    /// What the file calls the class.
-    local: &'a str,
+    root: Node<'t>,
+    /// What the file calls the class, if it has a name for it.
+    local: Option<&'a str>,
+    /// The class through its module, such as `a.K` (see [`module_class`]).
+    module_class: Option<String>,
     /// The class itself, in its own file.
     class: Option<Node<'t>>,
     constructs: bool,
     /// [`holds_instance`](Self::holds_instance) by function and name.
     known: HashMap<(usize, &'a str), bool>,
+    /// [`module_instance`](Self::module_instance) by name.
+    known_in_module: HashMap<&'a str, Option<usize>>,
 }
 
 impl<'t, 'a> Scope<'t, 'a> {
@@ -1018,18 +1276,26 @@ impl<'t, 'a> Scope<'t, 'a> {
         changed: &Changed<'_, 'a>,
     ) -> Option<Self> {
         let src = f.src[v];
-        let (local, class) = if std::ptr::eq(f, changed.home) {
+        let (local, module_class, class) = if std::ptr::eq(f, changed.home) {
             let (_, class) = find_class(root, src, changed.class)?;
-            (changed.class, Some(class))
+            (Some(changed.class), None, Some(class))
         } else {
-            (imported_as(files, f, v, root, changed)?, None)
+            let local = imported_as(files, f, v, root, changed);
+            let module_class = module_class(files, f, v, root, changed);
+            if local.is_none() && module_class.is_none() {
+                return None;
+            }
+            (local, module_class, None)
         };
         Some(Scope {
             src,
+            root,
             local,
+            module_class,
             class,
             constructs: changed.constructs[v],
             known: HashMap::new(),
+            known_in_module: HashMap::new(),
         })
     }
 
@@ -1042,7 +1308,25 @@ impl<'t, 'a> Scope<'t, 'a> {
             return false;
         };
         let Some(function) = running_function(object) else {
-            return false;
+            // Default values, class bodies and annotations are unsure.
+            let outside = |n: Node| {
+                matches!(
+                    n.kind(),
+                    "function_definition" | "class_definition" | "type"
+                )
+            };
+            if ancestors(object).any(outside) {
+                return false;
+            }
+            let bound = match self.known_in_module.get(name) {
+                Some(&bound) => bound,
+                None => {
+                    let bound = self.module_instance(name);
+                    self.known_in_module.insert(name, bound);
+                    bound
+                }
+            };
+            return bound.is_some_and(|end| end <= object.start_byte());
         };
         if let Some(&known) = self.known.get(&(function.id(), name)) {
             return known;
@@ -1052,11 +1336,68 @@ impl<'t, 'a> Scope<'t, 'a> {
         holds
     }
 
-    /// Whether the expression `object` surely is the class itself. Its name
-    /// has no other binding in the file.
+    /// Where the only binding of `name` in the file ends, if it is a statement
+    /// `name = K(..)` at the top level and nothing in the file tests what a
+    /// value is.
+    fn module_instance(&self, name: &str) -> Option<usize> {
+        let src = self.src;
+        let tests = [
+            "callable",
+            "hasattr",
+            "getattr",
+            "isinstance",
+            "issubclass",
+            "globals",
+            "exec",
+        ];
+        if !self.constructs
+            || src.contains("type(")
+            || tests.iter().any(|word| mentions(src, word))
+            || bindings(self.root, name, src) != 1
+        {
+            return None;
+        }
+        children(self.root)
+            .into_iter()
+            .filter(|s| s.kind() == "expression_statement")
+            .find(|s| {
+                s.named_child(0).is_some_and(|a| {
+                    a.kind() == "assignment"
+                        && a.child_by_field_name("left")
+                            .is_some_and(|l| text(l, src) == Some(name))
+                        && a.child_by_field_name("right")
+                            .is_some_and(|r| self.is_construction(r))
+                })
+            })
+            .map(|s| s.end_byte())
+    }
+
+    /// Whether `node` is a call `K(..)`.
+    fn is_construction(&self, node: Node) -> bool {
+        node.kind() == "call"
+            && node
+                .child_by_field_name("function")
+                .is_some_and(|c| self.is_local(c))
+    }
+
+    /// Whether `node` is the name that the file has for the class.
+    fn is_local(&self, node: Node) -> bool {
+        self.local
+            .is_some_and(|local| text(node, self.src) == Some(local))
+    }
+
+    /// Whether the expression `object` surely is the class itself. Its name,
+    /// or that of its module, has no other binding in the file.
     fn is_class(&self, object: Node) -> bool {
-        object.kind() == "identifier"
-            && text(object, self.src) == Some(self.local)
+        let named = match object.kind() {
+            "identifier" => self.is_local(object),
+            "attribute" => self
+                .module_class
+                .as_deref()
+                .is_some_and(|class| text(object, self.src) == Some(class)),
+            _ => false,
+        };
+        named
             // An annotation may never run.
             && !ancestors(object).any(|n| n.kind() == "type")
             // The name is bound once the class statement is done.
@@ -1088,7 +1429,7 @@ impl<'t, 'a> Scope<'t, 'a> {
             "typed_parameter" | "typed_default_parameter" if own_parameter(parent) => {
                 parent.child_by_field_name("type").is_some_and(|t| {
                     matches!(children(t).as_slice(), [only] if only.kind() == "identifier")
-                        && text(t, src) == Some(self.local)
+                        && self.is_local(t)
                 })
             }
             "parameters" if own_parameter(binding) => {
@@ -1103,11 +1444,9 @@ impl<'t, 'a> Scope<'t, 'a> {
                     && ancestors(parent)
                         .find(|n| matches!(n.kind(), "function_definition" | "class_definition"))
                         .is_some_and(|n| n.id() == function.id())
-                    && parent.child_by_field_name("right").is_some_and(|r| {
-                        r.kind() == "call"
-                            && r.child_by_field_name("function")
-                                .is_some_and(|c| text(c, src) == Some(self.local))
-                    })
+                    && parent
+                        .child_by_field_name("right")
+                        .is_some_and(|r| self.is_construction(r))
             }
             _ => false,
         }
@@ -1217,6 +1556,18 @@ fn may_store(f: &FileAnalysis, name: &str) -> bool {
                 == Some(name)
             && is_target(n)
     })
+}
+
+/// Whether the merged text of `f` may set an attribute called `name`, also on
+/// one instance through `object.__setattr__(k, ..)` or `vars(k)`.
+fn may_store_unseen(f: &FileAnalysis, name: &str) -> bool {
+    let src = f.src[MERGED];
+    may_store(f, name)
+        || f.lang == Language::Python
+            && mentions(src, name)
+            && ["__setattr__", "vars"]
+                .iter()
+                .any(|word| mentions(src, word))
 }
 
 /// Whether a subclass of `owner` (the class at `class` of `home`) in the
@@ -1373,11 +1724,11 @@ mod tests {
     const USER: &str = "from a import K\n\n\ndef use(k: K):\n    return k.size()\n";
 
     /// The most source bytes re-parsed at once by [`run`] when `a.py` went
-    /// from `old` to `new`, `b.py` from `before` to [`USER`] on the other side
+    /// from `old` to `new`, `b.py` from `before` to `user` on the other side
     /// and every tree was dropped, and its findings.
-    fn cost(old: &str, new: &str, before: &str) -> (usize, usize) {
+    fn cost_of(old: &str, new: &str, before: &str, user: &str) -> (usize, usize) {
         let a = ("a.py", old, new, old, new);
-        let b = ("b.py", before, before, USER, USER);
+        let b = ("b.py", before, before, user, user);
         let files: Vec<_> = [a, b]
             .into_iter()
             .map(|(path, base, ours, theirs, merged)| {
@@ -1396,6 +1747,11 @@ mod tests {
         (peak, out.len())
     }
 
+    /// [`cost_of`] with [`USER`].
+    fn cost(old: &str, new: &str, before: &str) -> (usize, usize) {
+        cost_of(old, new, before, USER)
+    }
+
     #[test]
     fn reads_no_tree_without_a_change_of_kind() {
         let method = "class K:\n    def size(self):\n        return 1\n";
@@ -1410,5 +1766,32 @@ mod tests {
         assert_eq!(cost(method, property, USER), (0, 0));
         // One tree at a time when there is one.
         assert_eq!(cost(method, property, ""), (property.len(), 1));
+        // Nor do the proofs for `len(..)` and `self._size` read more.
+        let init = "class K:\n    def __init__(self):\n        self._size = 1\n\n";
+        for body in ["len(self.x)", "self._size"] {
+            let member = |of: &str| {
+                of.replace("class K:\n", init)
+                    .replace("return 1", &format!("return {body}"))
+            };
+            let (method, property) = (member(method), member(property));
+            for text in [&method, &property] {
+                let edited = text.replace("= 1", "= 2");
+                assert_eq!(cost(text, &edited, ""), (0, 0), "{body}");
+            }
+            let found = (property.len(), 1);
+            assert_eq!(cost(&method, &property, ""), found, "{body}");
+        }
+    }
+
+    #[test]
+    fn reads_one_tree_at_a_time_for_a_call_through_the_module() {
+        let user = "import a\n\nx = a.K.make(1)\n";
+        let old = "class K:\n    @classmethod\n    def make(cls, n):\n        return n\n";
+        let new = "class K:\n    def make(self, n):\n        return n\n";
+        let body = old.replace("return n", "return 2");
+        assert_eq!(cost_of(old, &body, "", user), (0, 0));
+        // The other side changed no file with a use.
+        assert_eq!(cost_of(old, new, user, user), (0, 0));
+        assert_eq!(cost_of(old, new, "", user), (old.len(), 1));
     }
 }

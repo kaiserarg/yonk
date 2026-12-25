@@ -1,7 +1,10 @@
 //! An import one side adds of a name the other side moved out of that module,
 //! or whose default export it made a named one: git merges it clean and it no
 //! longer resolves (bead yonk-1lp83.24.1).
-use yonk_core::checks::{check_merge, FileVersions, Finding, FindingKind, MergeSide};
+use std::cell::Cell;
+use yonk_core::checks::{
+    check_merge, check_merge_in, FileVersions, Finding, FindingKind, MergeSide, RepoFiles,
+};
 
 /// A file as `[path, base, removing, using, merged]`.
 type File<'a> = [&'a str; 5];
@@ -29,9 +32,8 @@ const fn same<'a>(path: &'a str, text: &'a str) -> File<'a> {
     [path, text, text, text, text]
 }
 
-/// The broken references of the merge, `removing` being the side given.
-fn broken(files: &[File], removing: MergeSide) -> Vec<Finding> {
-    let versions: Vec<FileVersions> = files
+fn versions<'a>(files: &[File<'a>], removing: MergeSide) -> Vec<FileVersions<'a>> {
+    files
         .iter()
         .map(|&[path, base, removing_text, using, merged]| {
             let (ours, theirs) = match removing {
@@ -46,10 +48,41 @@ fn broken(files: &[File], removing: MergeSide) -> Vec<Finding> {
                 merged,
             }
         })
-        .collect();
-    let mut found = check_merge(&versions);
+        .collect()
+}
+
+/// The broken references of the merge, `removing` being the side given.
+fn broken(files: &[File], removing: MergeSide) -> Vec<Finding> {
+    let mut found = check_merge(&versions(files, removing));
     found.retain(|f| f.kind == FindingKind::BrokenReference);
     found
+}
+
+/// The merge's tree beyond its own files, counting the reads.
+struct Repo<'a> {
+    files: &'a [(&'a str, &'a str)],
+    reads: Cell<usize>,
+}
+
+impl RepoFiles for Repo<'_> {
+    fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+        self.reads.set(self.reads.get() + 1);
+        let text = |p: &String| self.files.iter().find(|(path, _)| path == p);
+        paths
+            .iter()
+            .map(|p| text(p).map(|(_, text)| text.to_string()))
+            .collect()
+    }
+}
+
+/// Every finding with the unchanged files `repo`, and how often they were read.
+fn check_in(files: &[File], repo: &[(&str, &str)], removing: MergeSide) -> (Vec<Finding>, usize) {
+    let repo = Repo {
+        files: repo,
+        reads: Cell::new(0),
+    };
+    let found = check_merge_in(&versions(files, removing), &repo);
+    (found, repo.reads.get())
 }
 
 const SIDES: [(MergeSide, &str, &str); 2] = [
@@ -425,5 +458,96 @@ fn a_deleted_name_is_reported_once() {
         let found = broken(&files, side);
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].message.contains("renamed or deleted"), "{found:?}");
+    }
+}
+
+const INDEX: &str = "export function f() { return 2; }\nexport const z = 1;\n";
+const INDEX_LEFT: &str = "export const z = 1;\n";
+const OLD_C: &str = "export const q = 1;\n";
+const NEW_C: &str = "export const q = 1;\nexport function f() { return 2; }\n";
+const FILE_B: &str = "export function f() { return 1; }\n";
+
+const ENDINGS: [&str; 7] = ["ts", "tsx", "d.ts", "js", "jsx", "mjs", "cjs"];
+
+/// `f` moves from the index file `home` to `src/c.ts`; `src/u.ts` gets `user`.
+fn index_moved<'a>(home: &'a str, user: &'a str) -> [File<'a>; 3] {
+    [
+        removed(home, INDEX, INDEX_LEFT),
+        removed("src/c.ts", OLD_C, NEW_C),
+        added("src/u.ts", "export const u = 0;\n", user),
+    ]
+}
+
+fn user_of(source: &str) -> String {
+    format!("import {{ f }} from '{source}';\nexport const u = f();\n")
+}
+
+/// `./b` is `b.ts` before `b/index.ts` (bead yonk-1lp83.65).
+#[test]
+fn an_unchanged_file_wins_over_the_index() {
+    let user = user_of("./b");
+    let files = index_moved("src/b/index.ts", &user);
+    for (side, _, _) in SIDES {
+        for ending in ENDINGS {
+            let path = format!("src/b.{ending}");
+            let got = check_in(&files, &[(&path, FILE_B)], side);
+            assert_eq!(got, (vec![], 1), "{path}, {side:?}");
+        }
+        let (found, reads) = check_in(&files, &[], side);
+        assert_eq!((found.len(), reads), (1, 1), "{side:?}: {found:?}");
+        assert_eq!(found[0].kind, FindingKind::BrokenReference);
+        assert_eq!(check_merge(&versions(&files, side)), found, "{side:?}");
+        // Files that `./b` does not name.
+        let others = [("src/b.json", "{}"), ("b.ts", FILE_B), ("src/b/b.ts", FILE_B)];
+        assert_eq!(check_in(&files, &others, side), (found, 1), "{side:?}");
+    }
+
+    let user = user_of("./b.js");
+    let files = index_moved("src/b.js/index.ts", &user);
+    for (side, _, _) in SIDES {
+        let got = check_in(&files, &[("src/b.ts", FILE_B)], side);
+        assert_eq!(got, (vec![], 1), "directory with an extension, {side:?}");
+        assert_eq!(check_in(&files, &[], side).0.len(), 1, "{side:?}");
+    }
+}
+
+/// The repository never reads a path with a space, so nothing is known.
+#[test]
+fn a_path_that_cannot_be_read_is_silent() {
+    let user = user_of("./b c");
+    let files = index_moved("src/b c/index.ts", &user);
+    for (side, _, _) in SIDES {
+        assert_eq!(check_in(&files, &[], side), (vec![], 0), "{side:?}");
+        assert_eq!(broken(&files, side).len(), 1, "{side:?}");
+    }
+}
+
+#[test]
+fn an_import_that_only_names_the_index_reads_nothing() {
+    let unchanged = [("src/b.ts", FILE_B)];
+    for (home, source, want) in [
+        ("src/b/index.ts", "./b/index", 1),
+        ("src/b/index.ts", "./b/", 1),
+        ("src/b.ts", "./b", 1),
+        ("src/b/index.ts", "./other", 0),
+    ] {
+        let user = user_of(source);
+        for (side, _, _) in SIDES {
+            let (found, reads) = check_in(&index_moved(home, &user), &unchanged, side);
+            assert_eq!((found.len(), reads), (want, 0), "{source}, {side:?}");
+        }
+    }
+}
+
+/// Dropping the finding of `./b` must not drop the one of `./b/index`.
+#[test]
+fn a_shadowed_import_does_not_hide_a_broken_one() {
+    let user = "import { f } from './b';\nimport { f as g } from './b/index';\nexport const u = f() + g();\n";
+    let files = index_moved("src/b/index.ts", user);
+    for (side, _, _) in SIDES {
+        for unchanged in [&[("src/b.ts", FILE_B)][..], &[]] {
+            let (found, reads) = check_in(&files, unchanged, side);
+            assert_eq!((found.len(), reads), (1, 1), "{side:?}: {found:?}");
+        }
     }
 }
