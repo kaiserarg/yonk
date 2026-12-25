@@ -16,9 +16,11 @@
 //!   missing. A stub, or a body that ends in a `raise`, doesn't count.
 //! - The call is an item of a `with` that is not `async` ([`is_with_item`]),
 //!   and no `try` or `with` around it may expect the error ([`guarded`]).
-//! - The name has no other meaning in the file of the `with` or the defining
-//!   one, and no file of the merge may replace the function at run time
-//!   ([`REPLACES`], [`Target::may_be_replaced`]).
+//! - The name has no other meaning in the file of the `with` or, once merged,
+//!   in the defining one, wherever the `with` is: no second `def`, import,
+//!   assignment, `global` or `del`, not even under an `if` or a `try`
+//!   ([`Target::function_calls`]). No file of the merge may replace the
+//!   function at run time ([`REPLACES`], [`Target::may_be_replaced`]).
 //! - The import is a statement of the module, or of the body of the function
 //!   the call is in, and can only mean the defining file ([`Target::reaches`]).
 //! - The merge has more such `with`s than the side without the decorator
@@ -119,7 +121,14 @@ fn check_home(
                 added.push((user.path, lines));
             }
         }
-        if added.is_empty() || target.adds_overall(x) != Some(true) || target.may_be_replaced() {
+        if added.is_empty()
+            || target.adds_overall(x) != Some(true)
+            // The defining file may bind the name again, as in
+            // `if FAST: lock = contextmanager(lock)`. The two above skip it
+            // when the `with` is in another file.
+            || target.uses(home, MERGED).is_none()
+            || target.may_be_replaced()
+        {
             continue;
         }
         for (path, lines) in added {

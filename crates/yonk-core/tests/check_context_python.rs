@@ -369,6 +369,57 @@ fn a_name_that_may_mean_something_else_is_silent() {
     assert_silent("wrapped by hand", &files);
 }
 
+/// The `with` is in `b.py`; `a.py` may bind `lock` to something else.
+#[test]
+fn a_second_binding_in_the_defining_file_is_silent() {
+    for binding in [
+        "if FAST:\n    lock = contextmanager(lock)\n",
+        "try:\n    from fast import lock\nexcept ImportError:\n    pass\n",
+        "from fast import lock\n",
+        "import fast as lock\n",
+        "from fast import *\n",
+        "if FAST:\n    def lock():\n        return open(p)\n",
+        "if FAST:\n    class lock:\n        pass\n",
+        "def setup():\n    global lock\n    lock = make()\n",
+        "lock, other = make()\n",
+        "for lock in make():\n    pass\n",
+        "with make() as lock:\n    pass\n",
+        "print(lock := make())\n",
+        "del lock\n",
+    ] {
+        let old = format!("{HEAD}{MANAGER}{PADS}");
+        let new = format!("{HEAD}{PLAIN}{PADS}");
+        let bound = |text: &str| format!("{text}\n\n{binding}");
+        for (who, a) in [
+            ("base", file("a.py", &bound(&old), &bound(&new), &bound(&old))),
+            ("dropping side", file("a.py", &old, &bound(&new), &old)),
+            ("using side", file("a.py", &old, &new, &bound(&old))),
+        ] {
+            let what = format!("{who}: {binding}");
+            assert_silent(&what, &[a, user("b.py", IMPORT, WITH)]);
+        }
+    }
+}
+
+#[test]
+fn other_mentions_in_the_defining_file_are_still_reported() {
+    for mention in [
+        "__all__ = ['lock']\n",
+        "register(lock)\n",
+        "def g():\n    return lock()\n",
+        "# if FAST: lock = contextmanager(lock)\n",
+    ] {
+        let a = file(
+            "a.py",
+            &format!("{HEAD}{MANAGER}{PADS}\n\n{mention}"),
+            &format!("{HEAD}{PLAIN}{PADS}\n\n{mention}"),
+            &format!("{HEAD}{MANAGER}{PADS}\n\n{mention}"),
+        );
+        let files = [a, user("b.py", IMPORT, WITH)];
+        assert_broken(mention, &files, "b.py", "line 5");
+    }
+}
+
 #[test]
 fn a_use_that_was_already_broken_is_silent() {
     let with_use = format!("{IMPORT}{WITH}");
