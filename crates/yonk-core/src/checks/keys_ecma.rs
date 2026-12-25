@@ -1,6 +1,10 @@
 //! A key one side removes from a TypeScript or JavaScript constant object while
 //! the other side adds a use of it (bead yonk-99f0u): `K.b` or `K['b']`, in the
-//! file that declares `K` or in one that imports it by name.
+//! file that declares `K`, in one that imports it by name, or as `m.K.b` in one
+//! with `import * as m`. The import may lead to `K` through barrel files that
+//! re-export it under its own name (`export { K } from`, `export * from`, or an
+//! import and `export { K }`): any barrels of the merge, or one that the merge
+//! did not change, which [`spread_from_repo`] reads (bead yonk-g9pbc).
 //!
 //! `K` is a top-level `const` without a type annotation whose value is an
 //! object literal, also `{..} as const`, `{..} satisfies T` or
@@ -29,13 +33,20 @@
 //! - in any file of the merge, `export { K as Z }`, a destructured `K`, or an
 //!   `m.K` that is more than read.
 //!
-//! Limits: uses through a namespace import (`m.K.b`), a barrel file, a package
-//! or path alias, destructuring (`const { b } = K`, which drops the key) or the
-//! type `(typeof K)['b']` are not reported, and neither is a use that copes
-//! with a missing key (`K?.b`, `K.b ?? x`, `K.b || x`, `K.b?.x`,
-//! `typeof K.b === ..`). Neither is a key lost through a spread of a spread.
-//! Unchanged files are only read to find `Outer` and what it spreads, so a
-//! write to one of these objects in any other unchanged file is not seen.
+//! In a file that does more with the namespace `m` than read a named member (an
+//! alias, an argument, a shadow, `m[x]`), only that file's `m.K.b` are not
+//! reported: other uses of the key still are.
+//!
+//! Limits: uses through a package or path alias, destructuring
+//! (`const { b } = K`, which drops the key) or the type `(typeof K)['b']` are
+//! not reported, and neither is a use that copes with a missing key (`K?.b`,
+//! `K.b ?? x`, `K.b || x`, `K.b?.x`, `typeof K.b === ..`). Neither is a key
+//! lost through a spread of a spread. Nor are uses through a barrel that
+//! renames the object, `export * as ns`, `m = require(..)`, or an unchanged
+//! barrel behind another barrel; nor uses of an `Outer` that is reached through
+//! a namespace or a barrel. Unchanged files are only read to find such a
+//! barrel, `Outer` and what it spreads, so a write to one of these objects in
+//! any other unchanged file is not seen.
 //!
 //! The same for a member of a TypeScript `interface T {..}` or `type T = {..}`
 //! that the other side adds an indexed access type of, `T['b']` or
@@ -211,13 +222,15 @@ fn const_keys(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
 
 /// The part of this check that needs `repo`: uses of a lost key through an
 /// object that spreads the one that lost it, where that object or another one
-/// it spreads is in a file the merge did not change. `versions` are all files
-/// of the merge, `files` the analyzed ones.
+/// it spreads is in a file the merge did not change; and uses through a barrel
+/// file the merge did not change. `versions` are all files of the merge,
+/// `files` the analyzed ones.
 ///
 /// At most two calls to [`RepoFiles::read`]: the files that may declare the
-/// spreading objects, then those that may declare what these spread. None
-/// unless a file of the merge reads a lost key off an imported object, or off
-/// one that spreads an imported object.
+/// spreading objects or be such a barrel, then those that may declare what
+/// these objects spread. None unless a file of the merge reads a lost key off
+/// an imported object, off one that spreads an imported object, or off the
+/// object that lost it in an imported namespace.
 pub(super) fn spread_from_repo(
     versions: &[FileVersions],
     files: &[FileAnalysis],
@@ -246,6 +259,18 @@ pub(super) fn spread_from_repo(
     outer_files = read_files(repo, wanted.iter().cloned().collect());
     if !add_files(&mut known, &outer_files) {
         return;
+    }
+    if !outer_files.is_empty() {
+        // One of them may be a barrel. `report` skips what `run` reported.
+        for l in &lost {
+            let target = Target {
+                files: &known,
+                home: l.home,
+                name: l.name,
+                key: l.key,
+            };
+            target.report_uses(l.side, None, out);
+        }
     }
 
     let outers = spreading_reads(&known, &lost).outers;
@@ -370,13 +395,13 @@ fn lost<'a>(files: &[FileAnalysis<'a>], opaque: &[&str]) -> Vec<Lost<'a>> {
 struct SpreadingReads<'f> {
     /// The file that declares the object, its name there, the key.
     outers: BTreeSet<(usize, &'f str, &'f str)>,
-    /// The [`stems`] of each import of such an object that [`resolve`] can't
-    /// place.
+    /// The [`stems`] of each import that [`resolve`] can't place, of such an
+    /// object or of a namespace (`m` in `m.K.b`, where `K` lost `b`).
     unplaced: BTreeSet<Vec<String>>,
 }
 
 /// Reads in the merge's files of lost keys off objects that may get them from
-/// a spread.
+/// a spread, or that an unknown file may re-export.
 fn spreading_reads<'f>(files: &[File<'f, '_>], lost: &[Lost]) -> SpreadingReads<'f> {
     let mut out = SpreadingReads::default();
     let keys: HashSet<&str> = lost.iter().map(|l| l.key).collect();
@@ -395,16 +420,31 @@ fn spreading_reads<'f>(files: &[File<'f, '_>], lost: &[Lost]) -> SpreadingReads<
             continue;
         };
         let mut reads: BTreeSet<(&str, &str)> = BTreeSet::new();
+        let mut spaces: HashSet<&str> = HashSet::new();
         walk(&tree, |node| {
             let Some(key) = member(node, src).filter(|k| keys.contains(k)) else {
                 return;
             };
-            let object = node.child_by_field_name("object").map(unwrapped);
-            let object = object.filter(|o| o.kind() == "identifier");
-            if let Some(name) = object.and_then(|o| src.get(o.byte_range())) {
+            if let Some(name) = object_name(node, src) {
                 reads.insert((name, key));
+                return;
+            }
+            let Some(object) = node.child_by_field_name("object").map(unwrapped) else {
+                return;
+            };
+            if let (Some(space), Some(name)) = (object_name(object, src), member(object, src)) {
+                if lost.iter().any(|l| (l.name, l.key) == (name, key)) {
+                    spaces.insert(space);
+                }
             }
         });
+        if !spaces.is_empty() {
+            for (local, source) in namespaces(&tree, src) {
+                if spaces.contains(local) && resolve(files, f.path(), source).is_none() {
+                    out.unplaced.extend(f.path().and_then(|p| stems(p, source)));
+                }
+            }
+        }
         if reads.is_empty() {
             continue;
         }
@@ -771,8 +811,8 @@ impl Target<'_, '_> {
     /// How often version `v` of each file uses the key; `None` if some file
     /// may do more with the object than read it.
     fn uses(&self, v: usize) -> Option<Vec<usize>> {
-        let home = self.files.get(self.home)?;
-        let exported = exports(&*home.tree(MERGED)?, home.src(MERGED), self.name);
+        // Whether each file an import names leads to the object.
+        let mut leading: HashMap<usize, bool> = HashMap::new();
         let mut out = Vec::with_capacity(self.files.len());
         for (i, f) in self.files.iter().enumerate() {
             if !uses_ts(f.lang()) || !f.src(v).contains(self.name) {
@@ -780,32 +820,100 @@ impl Target<'_, '_> {
                 continue;
             }
             let (tree, src) = (&*f.tree(v)?, f.src(v));
-            let is_home = |source: &str| resolve(self.files, f.path(), source) == Some(self.home);
+            let mut leads_home = |source: &str| {
+                resolve(self.files, f.path(), source).is_some_and(|at| {
+                    *leading
+                        .entry(at)
+                        .or_insert_with(|| self.leads(at, 0, &mut HashSet::new()) == Leads::Home)
+                })
+            };
             let locals = if i == self.home {
                 HashMap::from([(self.name, true)])
             } else {
                 specifiers(tree, src)
                     .into_iter()
                     .filter(|s| s.name == self.name)
-                    .map(|s| (s.local, exported && is_home(s.source)))
+                    .map(|s| (s.local, leads_home(s.source)))
                     .collect()
             };
-            out.push(self.scan(tree, src, &locals, i == self.home)?);
+            let spaces = namespaces(tree, src)
+                .into_iter()
+                .filter(|&(_, source)| leads_home(source))
+                .map(|(local, _)| local)
+                .collect();
+            out.push(self.scan(tree, src, &locals, &spaces, i == self.home, v)?);
         }
         Some(out)
     }
 
-    /// Uses of the key in one file, where `locals` names the object, each with
-    /// whether its uses count. `None` to give up.
+    /// Whether what the merge's `files[at]` exports under the object's name is
+    /// the object, `depth` barrels behind an import. `seen` are the barrels
+    /// already looked at.
+    fn leads(&self, at: usize, depth: usize, seen: &mut HashSet<usize>) -> Leads {
+        if at == self.home {
+            let exported = self.files.get(at).is_some_and(|f| {
+                f.tree(MERGED)
+                    .is_some_and(|tree| exports(&tree, f.src(MERGED), self.name))
+            });
+            return if exported {
+                Leads::Home
+            } else {
+                Leads::Elsewhere
+            };
+        }
+        if depth >= MAX_BARRELS || !seen.insert(at) {
+            return Leads::Unknown;
+        }
+        let from = |tree: &Tree, src| origin(tree, src, self.name);
+        let Some(origin) = read(self.files, at, MERGED, from) else {
+            return Leads::Elsewhere; // It has a syntax error.
+        };
+        let importer = self.files.get(at).and_then(File::path);
+        let mut follow = |source: &str| {
+            resolve(self.files, importer, source).map(|next| self.leads(next, depth + 1, seen))
+        };
+        match origin {
+            Origin::Elsewhere => Leads::Elsewhere,
+            Origin::From(source) => match follow(source) {
+                Some(Leads::Home) => Leads::Home,
+                _ => Leads::Elsewhere,
+            },
+            Origin::Stars(sources) => {
+                let mut found = Leads::Unknown;
+                for source in sources {
+                    // A `*` of an unknown file can't export another object of
+                    // this name: two of them are a compile error already.
+                    match follow(source) {
+                        Some(Leads::Elsewhere) => return Leads::Elsewhere,
+                        Some(Leads::Home) => found = Leads::Home,
+                        Some(Leads::Unknown) | None => {}
+                    }
+                }
+                found
+            }
+        }
+    }
+
+    /// Uses of the key in version `v` of one file, where `locals` names the
+    /// object, each with whether its uses count, and `spaces` the namespaces
+    /// that have it. In the merge, uses through a namespace that may be another
+    /// one are left out; in a side they count, as they may have been broken
+    /// before. `None` to give up on the key.
     fn scan(
         &self,
         tree: &Tree,
         src: &str,
         locals: &HashMap<&str, bool>,
+        spaces: &HashSet<&str>,
         home: bool,
+        v: usize,
     ) -> Option<usize> {
-        let mut uses = 0;
+        // Uses of a local name, and `m.K.b`.
+        let (mut uses, mut space_uses) = (0, 0);
         let mut known = true;
+        // Whether some `m` may be another one or is more than read, which makes
+        // `space_uses` uncertain and nothing else.
+        let mut loose = false;
         let mut own: Range<usize> = 0..0;
         walk(tree, |node| {
             if !known {
@@ -819,6 +927,7 @@ impl Target<'_, '_> {
                     let Some(name) = text() else {
                         return;
                     };
+                    loose |= spaces.contains(name) && !only_names_member(node, src);
                     let Some(&counts) = locals.get(name) else {
                         // `const { K } = require(..)`: the object, unfollowed.
                         known = node.kind() != "shorthand_property_identifier_pattern"
@@ -850,7 +959,10 @@ impl Target<'_, '_> {
                             "class_declaration" | "abstract_class_declaration" | "class"
                         )
                     });
-                    known = !(class && text().is_some_and(|t| locals.contains_key(t)));
+                    if let Some(name) = text().filter(|_| class) {
+                        known = !locals.contains_key(name);
+                        loose |= spaces.contains(name);
+                    }
                 }
                 "export_specifier" => {
                     known = node.child_by_field_name("alias").is_none()
@@ -858,16 +970,29 @@ impl Target<'_, '_> {
                 }
                 "pair_pattern" => known = node_field(node, "key", src) != Some(self.name),
                 "member_expression" | "subscript_expression" => {
-                    known = member(node, src) != Some(self.name) || only_read(node, src);
+                    if member(node, src) != Some(self.name) {
+                        return;
+                    }
+                    known = only_read(node, src);
+                    if known
+                        && object_name(node, src).is_some_and(|m| spaces.contains(m))
+                        && !is_optional(node)
+                        && self.is_use(node, src)
+                    {
+                        space_uses += 1;
+                    }
                 }
                 _ => {}
             }
         });
-        known.then_some(uses)
+        if loose && v == MERGED {
+            space_uses = 0;
+        }
+        known.then_some(uses + space_uses)
     }
 
-    /// Whether `object`, an identifier of the object, has the key read off it
-    /// in a way that needs the key.
+    /// Whether `object`, an identifier of the object or an `m.K`, has the key
+    /// read off it in a way that needs the key.
     fn is_use(&self, object: Node, src: &str) -> bool {
         outermost(object, false).1.is_some_and(|access| {
             member(access, src) == Some(self.key)
@@ -881,9 +1006,43 @@ impl Target<'_, '_> {
 /// `o.b` and `o['b']`.
 fn member<'a>(node: Node, src: &'a str) -> Option<&'a str> {
     match node.kind() {
-        "member_expression" => node_field(node, "property", src),
+        // Not by its field: in `typeof m.K.b` the grammar also gives the outer
+        // node the `property` of the inner one, first.
+        "member_expression" => {
+            let last = u32::try_from(node.child_count().checked_sub(1)?).ok()?;
+            let property = node.child(last).filter(|n| {
+                matches!(
+                    n.kind(),
+                    "property_identifier" | "private_property_identifier"
+                )
+            })?;
+            src.get(property.byte_range())
+        }
         "subscript_expression" => plain_string(node.child_by_field_name("index")?, src),
         _ => None,
+    }
+}
+
+/// The identifier a member access reads from: `o` in `o.b` and `(o)['b']`.
+fn object_name<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+    let object = unwrapped(node.child_by_field_name("object")?);
+    (object.kind() == "identifier")
+        .then(|| src.get(object.byte_range()))
+        .flatten()
+}
+
+/// Whether identifier `node`, spelled like a namespace import, is that import
+/// or has a member read off it by name, also in a type (`m.T`).
+fn only_names_member(node: Node, src: &str) -> bool {
+    let (node, Some(parent)) = outermost(node, false) else {
+        return false;
+    };
+    match parent.kind() {
+        "namespace_import" | "nested_type_identifier" => true,
+        "member_expression" | "subscript_expression" => {
+            is_field(parent, "object", node) && member(parent, src).is_some()
+        }
+        _ => false,
     }
 }
 
@@ -1087,6 +1246,110 @@ fn specifiers<'a>(tree: &Tree, src: &'a str) -> Vec<Specifier<'a>> {
         }
     }
     out
+}
+
+/// The local name and the source of each `import * as local from 'source'`.
+fn namespaces<'a>(tree: &Tree, src: &'a str) -> Vec<(&'a str, &'a str)> {
+    let mut out = Vec::new();
+    let root = tree.root_node();
+    let mut c = root.walk();
+    for statement in root.named_children(&mut c) {
+        if statement.kind() != "import_statement" {
+            continue;
+        }
+        let Some(source) = statement
+            .child_by_field_name("source")
+            .and_then(|s| plain_string(s, src))
+        else {
+            continue;
+        };
+        let mut c = statement.walk();
+        for clause in statement.named_children(&mut c) {
+            let mut c = clause.walk();
+            for space in clause.named_children(&mut c) {
+                if space.kind() != "namespace_import" {
+                    continue;
+                }
+                let mut c = space.walk();
+                let local = space
+                    .named_children(&mut c)
+                    .find(|n| n.kind() == "identifier")
+                    .and_then(|n| src.get(n.byte_range()));
+                out.extend(local.map(|local| (local, source)));
+            }
+        }
+    }
+    out
+}
+
+/// The most barrel files between an import and the object.
+const MAX_BARRELS: usize = 8;
+
+/// Where a file gets what it exports under some name.
+enum Origin<'a> {
+    /// From itself, under another name, or it is not clear.
+    Elsewhere,
+    /// Another file's export of the same name.
+    From(&'a str),
+    /// Not said: from one of these `export * from`, if at all.
+    Stars(Vec<&'a str>),
+}
+
+/// The [`Origin`] of the export `name` of a file.
+fn origin<'a>(tree: &Tree, src: &'a str, name: &str) -> Origin<'a> {
+    // `export { "a" as "b" }` is allowed.
+    let unquoted = |text: &'a str| text.trim_matches(['"', '\'']);
+    let mut from = None;
+    let mut stars = Vec::new();
+    let root = tree.root_node();
+    let mut c = root.walk();
+    for statement in root.named_children(&mut c) {
+        if statement.kind() != "export_statement" {
+            continue;
+        }
+        let source = statement
+            .child_by_field_name("source")
+            .map(|s| plain_string(s, src).unwrap_or_default());
+        let mut c = statement.walk();
+        for part in statement.children(&mut c) {
+            match part.kind() {
+                "*" => stars.extend(source),
+                "namespace_export" => {
+                    let space = part.named_child(0).and_then(|n| src.get(n.byte_range()));
+                    if space.map(unquoted) == Some(name) {
+                        return Origin::Elsewhere;
+                    }
+                }
+                "export_clause" => {
+                    let mut c = part.walk();
+                    for spec in part.named_children(&mut c) {
+                        let original = node_field(spec, "name", src).map(unquoted);
+                        let exported = node_field(spec, "alias", src).map(unquoted);
+                        if exported.or(original) != Some(name) {
+                            continue;
+                        }
+                        if original != Some(name) {
+                            return Origin::Elsewhere;
+                        }
+                        from = source.or_else(|| {
+                            let imported = specifiers(tree, src);
+                            let mut specs = imported.iter().filter(|s| s.local == name);
+                            match (specs.next(), specs.next()) {
+                                (Some(s), None) if s.name == name => Some(s.source),
+                                _ => None,
+                            }
+                        });
+                        if from.is_none() {
+                            return Origin::Elsewhere;
+                        }
+                    }
+                }
+                _ if declares(part, src, name) => return Origin::Elsewhere,
+                _ => {}
+            }
+        }
+    }
+    from.map_or(Origin::Stars(stars), Origin::From)
 }
 
 /// Whether the relative import `source` in the file at `importer` names the
@@ -1948,14 +2211,15 @@ fn barrels_lead(
             .all(|f| barrel_leads(files, f, imported, lost) != Leads::Elsewhere)
 }
 
-/// Where a name that a barrel file exports comes from.
+/// Where a name that a file exports, maybe a barrel, comes from.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Leads {
-    /// The type that lost the member.
+    /// The type or object that lost the member.
     Home,
     /// Something else, or it can't be read.
     Elsewhere,
-    /// The file doesn't export the name itself; a `*` of it may.
+    /// The file doesn't export the name itself; a `*` of it may. Also a file
+    /// that is part of a cycle or behind too many others.
     Unknown,
 }
 
