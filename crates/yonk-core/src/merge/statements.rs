@@ -21,7 +21,10 @@
 //!    lines base and the side share appear in the same order and number in
 //!    both, and every minimal diff has these hunks. With repeated lines
 //!    (`x = x + 1`, `}`) the diff could put a hunk elsewhere, and the two
-//!    sides may have changed one and the same line.
+//!    sides may have changed one and the same line. One exception (Go): the
+//!    blank lines above a rewritten `if` header may repeat a blank line of
+//!    base, as nothing hangs on which blank line is which. Such a hunk merges
+//!    only as the condition of check 3.
 //!
 //!    **No slide.** The diff could not have placed either hunk one line
 //!    over, across the boundary (an inserted line equal to its neighbour):
@@ -48,9 +51,11 @@
 //!    all three versions.
 //!
 //!    **Or a condition and its body** ([`condition_and_body`], bead
-//!    yonk-ccmsd.7): one side rewrites the one-line header of an `if`, the
-//!    other only changes literal values in the lines after it. The proof
-//!    rests on what the body edit can't do. Every hunk of the other side,
+//!    yonk-ccmsd.7): one side rewrites the header of an `if`, the other only
+//!    changes literal values in the lines after it. The header is on one
+//!    line; in Go it may span several ([`Version::go_if_header`]) and have
+//!    comments and blank lines above it that change with it. The proof rests
+//!    on what the body edit can't do. Every hunk of the other side,
 //!    touching or not, must
 //!    - replace each line with one line that differs only in its literals
 //!      (numbers, strings, `true`, `nil` and the like, and how many there
@@ -75,8 +80,8 @@
 //!    common, and not the old condition negated or compared the other way,
 //!    nor any term of it (`p.x` and `!p.x && p.y`). There is no list of ways
 //!    to negate: where an old and a new term read the same value, both must
-//!    be in both conditions as they are, bar two proven equivalents
-//!    ([`flips_a_term`]). A conditional expression, or a TS/JS header with a
+//!    be in both conditions as they are, bar two proven equivalents and
+//!    calls of different functions ([`flips_a_term`]). A conditional expression, or a TS/JS header with a
 //!    `/` (a regex, whose text is a literal the lexer can't tell from code),
 //!    is refused.
 //!    Its side must keep the `else` chain as it was, and edit nothing else
@@ -302,9 +307,61 @@ fn lex(text: &str, fam: Family) -> Option<Vec<Line>> {
 struct Version<'a> {
     lines: Vec<&'a str>,
     lexed: Vec<Line>,
+    /// Go: the lines of each `if` header, in order, and their code joined
+    /// into one line.
+    headers: Vec<(Range<usize>, String)>,
 }
 
-impl Version<'_> {
+impl<'a> Version<'a> {
+    fn new(text: &'a str, fam: Family) -> Option<Self> {
+        let mut v = Version {
+            lines: text.split_inclusive('\n').collect(),
+            lexed: lex(text, fam)?,
+            headers: Vec::new(),
+        };
+        let mut at = 0;
+        while fam == Family::Go && at < v.lexed.len() {
+            let header = v.go_if_header(at);
+            at = header.as_ref().map_or(at + 1, |(lines, _)| lines.end);
+            v.headers.extend(header);
+        }
+        Some(v)
+    }
+
+    /// The whole header of the Go `if` statement (not an `else if`) that
+    /// starts on line `at`, through the line that opens its block. `None`
+    /// when any of it is in doubt.
+    fn go_if_header(&self, at: usize) -> Option<(Range<usize>, String)> {
+        let before = self.stack_at(at)?;
+        let rest = self.lexed.get(at)?.code.strip_prefix("if")?;
+        if !rest.starts_with([' ', '\t', '(']) || !matches!(before.last(), None | Some(b'{')) {
+            return None;
+        }
+        let mut code = String::new();
+        for (i, l) in self.lexed.iter().enumerate().skip(at) {
+            // A function literal holds statements of its own.
+            let nests = |w: &str| w == "func" || (w == "if" && i > at);
+            if l.open || l.min_depth < before.len() || tokens(&l.code).any(nests) {
+                return None;
+            }
+            if !code.is_empty() && !l.code.is_empty() {
+                code.push(' ');
+            }
+            code.push_str(&l.code);
+            if l.stack.split_last() == Some((&b'{', before)) {
+                // gofmt's space tells a block from a literal (`[]int{`).
+                let head = code.strip_suffix('{')?;
+                let whole = head.ends_with(' ') && !opens_a_block(head);
+                return whole.then_some((at..i + 1, code));
+            }
+            // The line ends a statement, but no block is open yet.
+            if l.stack.len() == before.len() && ends_statement(&l.code, Family::Go).is_some() {
+                return None;
+            }
+        }
+        None
+    }
+
     /// Open brackets right before line `at`, or `None` inside a string or
     /// comment.
     fn stack_at(&self, at: usize) -> Option<&[u8]> {
@@ -381,6 +438,14 @@ impl Version<'_> {
         let Some(l) = self.lexed.get(i) else {
             return false;
         };
+        // The last line of an `if` header: a block follows, not more of it.
+        if self
+            .headers
+            .binary_search_by_key(&(i + 1), |(lines, _)| lines.end)
+            .is_ok()
+        {
+            return false;
+        }
         let inside = match fam {
             Family::Python => !l.stack.is_empty(),
             _ => matches!(l.stack.last(), Some(b'(' | b'[')),
@@ -1018,10 +1083,7 @@ fn merge_checked(
     }
     let mut versions = Vec::with_capacity(3);
     for t in texts {
-        versions.push(Version {
-            lines: t.split_inclusive('\n').collect(),
-            lexed: lex(t, fam)?,
-        });
+        versions.push(Version::new(t, fam)?);
     }
     let [b, o, t] = texts;
     let alg = opts.diff_algorithm;
@@ -1083,18 +1145,28 @@ fn merge_checked(
     // every minimal diff matches them alike, and the hunks are the only
     // ones. Otherwise repeated lines (`x = x + 1`, `}`) may align either
     // way, a hunk may sit somewhere else, and the two sides may have
-    // changed one and the same line.
-    for h in &all {
+    // changed one and the same line. Blank lines at the top of a Go hunk are
+    // let through here, but then only as part of an `if` header's rewrite.
+    let mut blank_led: Vec<usize> = Vec::new();
+    for (i, h) in all.iter().enumerate() {
         // An identical hunk (3) has ours' lines; theirs holds the same.
         let side = &versions[if h.side == 2 { 2 } else { 1 }];
+        let added = &side.lines[h.new.clone()];
+        let blank = match fam {
+            Family::Go => added.iter().take_while(|l| l.trim().is_empty()).count(),
+            _ => 0,
+        };
+        let (blank, added) = added.split_at(blank);
+        let in_base = |l: &&str| versions[0].lines.contains(l);
         if versions[0].lines[h.base.clone()]
             .iter()
             .any(|l| side.lines.contains(l))
-            || side.lines[h.new.clone()]
-                .iter()
-                .any(|l| versions[0].lines.contains(l))
+            || added.iter().any(in_base)
         {
             return None;
+        }
+        if blank.iter().any(in_base) {
+            blank_led.push(i);
         }
     }
     let changed = presence_changed(&versions);
@@ -1116,10 +1188,18 @@ fn merge_checked(
         if p.side == q.side || p.side == 3 || q.side == 3 {
             return None;
         }
-        if apart(p, q, &versions, fam).is_none() {
+        if blank_led.contains(&qi) {
+            return None;
+        }
+        let blank = blank_led.contains(&pi);
+        if blank || apart(p, q, &versions, fam).is_none() {
             condition_and_body(p, q, &all, &versions, fam)?;
             condition = true;
+            blank_led.retain(|&i| i != pi);
         }
+    }
+    if !blank_led.is_empty() {
+        return None;
     }
     if need_condition && !condition {
         return None;
@@ -1245,7 +1325,7 @@ fn apart(p: &Hunk, q: &Hunk, versions: &[Version], fam: Family) -> Option<()> {
 }
 
 /// The other way check 3 of the module doc accepts a touching pair: hunk `p`
-/// rewrites the one-line header of an `if` and hunk `q`, of the other side,
+/// rewrites the header of an `if` and hunk `q`, of the other side,
 /// edits literals in the lines right after it, inside its block. Every hunk of
 /// `q`'s side in `all` is checked: one further down the block, or after it (a
 /// guard that returns early), depends on the condition just the same.
@@ -1257,16 +1337,16 @@ fn condition_and_body(
     fam: Family,
 ) -> Option<()> {
     let (base, pv, qv) = (&versions[0], &versions[p.side], &versions[q.side]);
-    if p.base.len() != 1 || p.new.len() != 1 || q.base.is_empty() || q.new.is_empty() {
+    if q.base.is_empty() || q.new.is_empty() {
         return None;
     }
-    let (h0, h1) = (p.base.start, p.new.start);
-    let h2 = q.new.start.checked_sub(1)?;
+    let [(r0, old), (r1, new)] = rewritten_header(p, base, pv, fam)?;
+    let (h0, h1) = (r0.start, r1.start);
     // The header is unchanged in q's side.
-    if qv.lines.get(h2) != base.lines.get(h0) {
+    let kept = q.new.start.checked_sub(r0.len())?..q.new.start;
+    if qv.lines.get(kept)? != base.lines.get(r0.clone())? {
         return None;
     }
-    let (old, new) = (if_header(base, h0, fam)?, if_header(pv, h1, fam)?);
     if indent_of(base.lines[h0]) != indent_of(pv.lines[h1])
         || base.stack_at(h0)? != pv.stack_at(h1)?
     {
@@ -1275,12 +1355,12 @@ fn condition_and_body(
 
     // The same `if` with another condition, not another `if` in its place,
     // and not the same test the other way round (the branches were swapped).
-    let names = |v: &Version, i: usize| -> HashSet<String> {
-        let l = &v.lexed[i];
-        let all = idents(&l.code).chain(idents(&l.interp));
+    let names = |v: &Version, r: Range<usize>| -> HashSet<String> {
+        let lines = v.lexed[r].iter();
+        let all = lines.flat_map(|l| idents(&l.code).chain(idents(&l.interp)));
         all.map(str::to_owned).collect()
     };
-    let (old_names, new_names) = (names(base, h0), names(pv, h1));
+    let (old_names, new_names) = (names(base, r0.clone()), names(pv, r1.clone()));
     if old_names.is_disjoint(&new_names) {
         return None;
     }
@@ -1312,18 +1392,23 @@ fn condition_and_body(
         return None;
     }
 
-    let raw_headers = [literals(base.lines[h0]), literals(pv.lines[h1])];
+    let raw_headers = [(base, &r0), (pv, &r1)].map(|(v, r)| {
+        let lines = v.lines[r.clone()].iter();
+        let mut all: Vec<String> = lines.flat_map(|l| literals(l)).collect();
+        all.sort_unstable();
+        all
+    });
     // A regex is a literal that `literals` doesn't see: `/\.js$/.test(x)`.
     if fam == Family::Ecma && (old.contains('/') || new.contains('/')) {
         return None;
     }
     // Nor one term of it turned round next to new ones. What a template
     // string or f-string reads is in no term.
-    let reads = |l: &Line| !l.interp.trim().is_empty();
+    let reads = |lines: &[Line]| lines.iter().any(|l| !l.interp.trim().is_empty());
     if old != new
-        && (reads(&base.lexed[h0])
-            || reads(&pv.lexed[h1])
-            || flips_a_term(old, new, raw_headers[0] == raw_headers[1]))
+        && (reads(&base.lexed[r0.clone()])
+            || reads(&pv.lexed[r1.clone()])
+            || flips_a_term(old, new, raw_headers[0] == raw_headers[1], fam))
     {
         return None;
     }
@@ -1341,8 +1426,8 @@ fn condition_and_body(
             || old_bound.contains(w.as_str())
             || new_bound.contains(w.as_str())
     };
-    let mut tested = paths(base, h0..h0 + 1);
-    tested.extend(paths(pv, h1..h1 + 1));
+    let mut tested = paths(base, r0.clone());
+    tested.extend(paths(pv, r1.clone()));
     // An empty string is false in TS/JS and Python, but `code` hides which
     // strings are empty: `p.x == ""` may be `p.x` turned round.
     if old != new && raw_headers.iter().flatten().any(|l| l == "\"") {
@@ -1367,9 +1452,7 @@ fn condition_and_body(
                 let kin = |t: &String| owner(p).is_some() && owner(p) == owner(t);
                 tested.iter().any(|t| same_value(p, t) || kin(t))
             };
-            if r.clone().any(|i| names(v, i).iter().any(depends))
-                || paths(v, r.clone()).iter().any(guarded)
-            {
+            if names(v, r.clone()).iter().any(depends) || paths(v, r.clone()).iter().any(guarded) {
                 return None;
             }
         }
@@ -1377,7 +1460,7 @@ fn condition_and_body(
 
     // p's side added, removed or changed no `else` of this `if`, and edits
     // nothing else in it. (q's side can't: its lines hold no block.)
-    let (chain, end) = else_chain(base, h0, fam)?;
+    let (chain, end) = else_chain(base, &r0, fam)?;
     let inside = |h: &Hunk| h.base.end > h0 && h.base.start <= end + 1;
     if all
         .iter()
@@ -1385,7 +1468,38 @@ fn condition_and_body(
     {
         return None;
     }
-    (else_chain(pv, h1, fam)?.0 == chain).then_some(())
+    (else_chain(pv, &r1, fam)?.0 == chain).then_some(())
+}
+
+/// The `if` header that hunk `p` rewrites, in base and in p's side: its lines
+/// and its code on one line. The hunk ends with the header. In Go it may start
+/// with comments and blank lines above the header, or inside the header.
+fn rewritten_header<'v>(
+    p: &Hunk,
+    base: &'v Version,
+    pv: &'v Version,
+    fam: Family,
+) -> Option<[(Range<usize>, &'v str); 2]> {
+    if fam != Family::Go {
+        let one = |v: &'v Version, r: &Range<usize>| {
+            (r.len() == 1).then_some((r.clone(), if_header(v, r.start, fam)?))
+        };
+        return Some([one(base, &p.base)?, one(pv, &p.new)?]);
+    }
+    if p.base.is_empty() || p.new.is_empty() {
+        return None;
+    }
+    let ending = |v: &'v Version, r: &Range<usize>| {
+        let at = v.headers.binary_search_by_key(&r.end, |(h, _)| h.end);
+        let (h, code) = v.headers.get(at.ok()?)?;
+        let above = v.lexed.get(r.start..h.start.max(r.start))?;
+        let no_code = above.iter().all(|l| l.code.is_empty() && !l.open);
+        no_code.then_some((h.clone(), code.as_str()))
+    };
+    let (old, new) = (ending(base, &p.base)?, ending(pv, &p.new)?);
+    // The header's lines above the hunk are the same ones in both.
+    let above = |h: &Range<usize>, r: &Range<usize>| r.start.saturating_sub(h.start);
+    (above(&old.0, &p.base) == above(&new.0, &p.new)).then_some([old, new])
 }
 
 /// The owner of the member path `path` (`c.log` of `c.log.Info`).
@@ -1463,10 +1577,13 @@ fn flips_a_flag(old: &str, new: &str) -> bool {
 ///   (`off(id)` and `trip(k, id)`): two tests, not one turned round. A call
 ///   may set the names the header tests (`v, err := get(id); err != nil`);
 ///   each of those tests must then be a bare call or value, or in both
-///   headers.
+///   headers, or in Go the `n != nil` of an `n := c.reg` that reads nothing
+///   the other header does. A Go call may have calls and literals of names as
+///   arguments, but none that names the other function: `not(off(id))` is
+///   `off(id)` turned round.
 ///
 /// `same_literals`: the headers hold the same strings, which terms hide.
-fn flips_a_term(old: &str, new: &str, same_literals: bool) -> bool {
+fn flips_a_term(old: &str, new: &str, same_literals: bool, fam: Family) -> bool {
     let (Some(old), Some(new)) = (terms(old), terms(new)) else {
         return true;
     };
@@ -1474,16 +1591,41 @@ fn flips_a_term(old: &str, new: &str, same_literals: bool) -> bool {
         a.init == b.init && a.words == b.words && (same_literals || !a.words.contains(&"\""))
     };
     let within = |a: &Term, list: &[Term]| list.iter().any(|b| same(a, b));
+    let apart = |t: &Term, other: &[Term]| !other.iter().any(|o| t.shares_value(o));
+    // `n != nil` after `n := c.reg`.
+    let found = |t: &Term, list: &[Term], other: &[Term]| {
+        let [n, "!", "=", "nil"] = t.words.as_slice() else {
+            return false;
+        };
+        let binds = |i: &Term| {
+            matches!(i.words.as_slice(), [m, ":", "=", path @ ..]
+                if m == n && is_path(path) && !LITERAL_NAMES.contains(&path[0]))
+        };
+        fam == Family::Go
+            && apart(t, other)
+            && list.iter().any(|i| i.init && binds(i) && apart(i, other))
+    };
     let settled = |list: &[Term], other: &[Term]| {
         let mut tests = list.iter().filter(|t| !t.init);
-        tests.all(|t| within(t, other) || is_path(&t.words) || callee(&t.words).is_some())
+        tests.all(|t| {
+            within(t, other)
+                || is_path(&t.words)
+                || callee(&t.words, fam).is_some()
+                || found(t, list, other)
+        })
     };
     let inits_settled = settled(&old, &new) && settled(&new, &old);
     let two_tests = |a: &Term, b: &Term| {
-        let (Some(f), Some(g)) = (a.call(), b.call()) else {
+        let (Some(f), Some(g)) = (a.call(fam), b.call(fam)) else {
             return false;
         };
-        f != g && (inits_settled || !(a.init || b.init))
+        let wraps = |t: &Term, outer: &Call, inner: &Call| {
+            outer.nested && inner.path.last().is_some_and(|f| t.words.contains(f))
+        };
+        f.path != g.path
+            && !wraps(a, &f, &g)
+            && !wraps(b, &g, &f)
+            && (inits_settled || !(a.init || b.init))
     };
     old.iter().any(|a| {
         new.iter().any(|b| {
@@ -1527,12 +1669,12 @@ impl<'a> Term<'a> {
 
     /// The function a bare call calls; for an `init`, the one whose results
     /// it assigns.
-    fn call(&self) -> Option<&[&'a str]> {
+    fn call(&self, fam: Family) -> Option<Call<'_, 'a>> {
         let mut words = self.words.as_slice();
         if self.init {
             words = &words[words.iter().position(|w| *w == "=")? + 1..];
         }
-        callee(words)
+        callee(words, fam)
     }
 }
 
@@ -1648,24 +1790,67 @@ fn is_path(words: &[&str]) -> bool {
         && matches!(last, Some([w]) if is_name(w))
 }
 
-/// The path that `words` call when they are one bare call, of names only
-/// (`c.trip(k, id)`): a literal argument may turn the result round.
-fn callee<'w, 'a>(words: &'w [&'a str]) -> Option<&'w [&'a str]> {
-    const LITERAL: &[&str] = &[
-        "true",
-        "false",
-        "nil",
-        "null",
-        "undefined",
-        "None",
-        "True",
-        "False",
-    ];
+/// Names that are literals, in any of the languages.
+const LITERAL_NAMES: &[&str] = &[
+    "true",
+    "false",
+    "nil",
+    "null",
+    "undefined",
+    "None",
+    "True",
+    "False",
+];
+
+/// A bare call (see [`callee`]).
+struct Call<'w, 'a> {
+    /// The function it calls.
+    path: &'w [&'a str],
+    /// Its arguments are more than names and member paths.
+    nested: bool,
+}
+
+/// `words` as one bare call, of names only (`c.trip(k, id)`): a literal
+/// argument may turn the result round. In Go the arguments may hold calls and
+/// composite literals of names, too (`trip(k, Scope{is(c.id())}...)`).
+fn callee<'w, 'a>(words: &'w [&'a str], fam: Family) -> Option<Call<'w, 'a>> {
     let open = words.iter().position(|w| *w == "(")?;
     let (path, args) = (&words[..open], words[open + 1..].strip_suffix(&[")"])?);
     let mut each = args.split(|w| *w == ",");
-    let plain = |a: &[&str]| is_path(a) && !LITERAL.contains(&a[0]);
-    (is_path(path) && (args.is_empty() || each.all(plain))).then_some(path)
+    let plain = |a: &[&str]| is_path(a) && !LITERAL_NAMES.contains(&a[0]);
+    let nested = !args.is_empty() && !each.all(plain);
+    (is_path(path) && (!nested || (fam == Family::Go && names_only(args))))
+        .then_some(Call { path, nested })
+}
+
+/// Whether the Go call arguments `args` are made of names alone, in member
+/// paths, calls and composite literals. `T{}` is a literal: a zero value.
+fn names_only(args: &[&str]) -> bool {
+    let mut depth = 0usize;
+    let mut prev = "";
+    for &w in args {
+        let ok = match w {
+            "(" | "{" => {
+                depth += 1;
+                is_name(prev)
+            }
+            ")" | "}" => {
+                // `f(a).g(b)`: the first call closes before the end.
+                let Some(less) = depth.checked_sub(1) else {
+                    return false;
+                };
+                depth = less;
+                w == ")" || prev != "{"
+            }
+            "." | "," => true,
+            _ => is_name(w) && !is_name(prev) && !LITERAL_NAMES.contains(&w),
+        };
+        if !ok {
+            return false;
+        }
+        prev = w;
+    }
+    depth == 0
 }
 
 /// Whether hunk `h`, from `base` to its side `v`, only changes literal
@@ -1789,7 +1974,8 @@ fn indent_of(line: &str) -> &str {
 }
 
 /// The code of line `i` when it is the whole header of an `if` statement
-/// that opens a block, on one line; not an `else if`.
+/// that opens a block, on one line; not an `else if`. TS/JS and Python; for
+/// Go see [`Version::go_if_header`].
 fn if_header<'v>(v: &'v Version, i: usize, fam: Family) -> Option<&'v str> {
     let before = v.stack_at(i)?;
     let l = v.lexed.get(i)?;
@@ -1809,26 +1995,39 @@ fn if_header<'v>(v: &'v Version, i: usize, fam: Family) -> Option<&'v str> {
     if !opens || !matches!(before.last(), None | Some(b'{')) {
         return None;
     }
+    // `if (a) for (..) {` has a `(` that closes before the last `)`.
     let head = l.code.strip_suffix('{')?;
-    let whole = match fam {
-        // `if (a) for (..) {` has a `(` that closes before the last `)`.
-        Family::Ecma => {
-            let open = l.code.len() - rest.trim_start().len();
-            l.code[open..].starts_with('(')
-                && group_end(&l.code, open) == Some(head.trim_end().len())
-        }
-        // gofmt's space tells a block from a literal (`[]int{`).
-        // Any other `{` may be a whole block before this one.
-        _ => head.ends_with(' ') && !head.contains('{'),
-    };
+    let open = l.code.len() - rest.trim_start().len();
+    let whole =
+        l.code[open..].starts_with('(') && group_end(&l.code, open) == Some(head.trim_end().len());
     whole.then_some(l.code.as_str())
 }
 
+/// Whether the code `head` of an `if` header, without its last `{`, holds a
+/// `{` outside all brackets: that may be a whole block before this one.
+fn opens_a_block(head: &str) -> bool {
+    let mut depth = 0usize;
+    head.bytes().any(|c| {
+        match c {
+            b'{' if depth == 0 => return true,
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        false
+    })
+}
+
 /// The source lines (strings differ there, not in `code`) with the `elif`,
-/// `else if` and `else` clauses of the `if` whose header is line `at`, and the
+/// `else if` and `else` clauses of the `if` whose header is lines `header`, and the
 /// last line of the whole `if` (in Python its last code line), or `None` when
 /// its end is not plain to see.
-fn else_chain<'v>(v: &Version<'v>, at: usize, fam: Family) -> Option<(Vec<&'v str>, usize)> {
+fn else_chain<'v>(
+    v: &Version<'v>,
+    header: &Range<usize>,
+    fam: Family,
+) -> Option<(Vec<&'v str>, usize)> {
+    let at = header.start;
     let mut out = Vec::new();
     if fam == Family::Python {
         let indent = indent_of(v.lines.get(at)?);
@@ -1863,7 +2062,7 @@ fn else_chain<'v>(v: &Version<'v>, at: usize, fam: Family) -> Option<(Vec<&'v st
         return v.stack_at(v.lexed.len()).map(|_| (out, last));
     }
     let depth = v.stack_at(at)?.len();
-    let mut from = at + 1;
+    let mut from = header.end;
     loop {
         let end = (from..v.lexed.len()).find(|&i| v.lexed[i].min_depth <= depth)?;
         let l = &v.lexed[end];
