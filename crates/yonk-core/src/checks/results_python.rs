@@ -1,13 +1,20 @@
 //! A Python unpacking with the old number of values that one side adds after
 //! the other side changed how many values the function returns (bead
 //! yonk-rgukv): `x, y = f()` with an `f` that now returns three. The call is
-//! in the file that defines the function or in one that imports it with
-//! `from M import name`.
+//! one of these (the last two are bead yonk-1lp83.69):
+//!
+//! - `f()` in the file that defines the function or in one that imports it
+//!   with `from M import f`;
+//! - `a.f()` after a top-level `import a`, `m.f()` after `import a as m`, or
+//!   `p.a.f()` after `import p.a` ([`Target::modules`]);
+//! - `k.f()` for a method, where `k` is a parameter of the function around it,
+//!   annotated with exactly the class: `k: K` ([`is_instance`]).
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
 //!
-//! - The function is top-level, undecorated, defined once, not `async` and no
+//! - The function is top-level, or directly in a top-level class without bases
+//!   ([`method_def`]). It is undecorated, defined once, not `async` and no
 //!   generator. In every version all its `return`s are plain tuples of one
 //!   length, without `*` ([`tuple_size`]).
 //! - The call is the whole right side of an assignment to exactly the old
@@ -17,12 +24,20 @@
 //!   and neither may replace it at run time ([`REPLACES`]).
 //! - The import is a statement of the module, or of the body of the function
 //!   the call is in, and can only mean the defining file ([`Target::reaches`]).
+//! - The first name of the module and the parameter have no other meaning
+//!   where they are used.
+//! - No file of the merge may subclass the class, give it another name or
+//!   replace the method ([`Target::class_is_kept`]).
 //! - The merge has more such unpackings than the side with the new length
 //!   alone, over all files: one that only moved was broken before the merge.
+//!   So was one through a receiver that only now is certain ([`gained`]).
 //!
-//! Limits: methods, aliases, calls through a module (`a.f()`), `await f()`
-//! and results used through a variable are not reported. Files the merge did
-//! not change are not seen.
+//! Limits: aliases of the function or class, a module from `from pkg import a`
+//! or imported twice (`import p.a` beside `import p.b`), a method on any other
+//! receiver (`self.f()`, `K().f()`, `k = K()`, `k: "K"`, `k: a.K`, a `K`
+//! imported under `TYPE_CHECKING`), inherited methods and classes with bases,
+//! `await f()` and results used through a variable are not reported. Files the
+//! merge did not change are not seen.
 //!
 //! The kind is [`FindingKind::ArityMismatch`], as for the number of results of
 //! a Go function.
@@ -44,6 +59,9 @@ const REPLACES: [&str; 7] = [
     "vars",
     "exec",
 ];
+
+/// More such words, for a method of an instance.
+const REPLACES_METHOD: [&str; 3] = ["__getattribute__", "__new__", "__class__"];
 
 /// Errors whose name around an unpacking means it may be expected to fail.
 const CATCHES: [&str; 3] = ["ValueError", "Exception", "BaseException"];
@@ -85,32 +103,42 @@ fn check_home(
         return;
     }
     for entity in f.entities[x].iter() {
-        let name = entity.name.as_str();
-        if entity.kind != EntityKind::Function
-            || name.contains(['.', '/', '#'])
-            || !f.defs.iter().all(|defs| defs.get(name) == Some(&1))
-            || !may_change_size(f, x, name)
+        let shown = entity.name.as_str();
+        let (class, name) = match (entity.kind, shown.split_once('.')) {
+            (EntityKind::Function, None) => (None, shown),
+            (EntityKind::Method, Some((class, name))) => (Some(class), name),
+            _ => continue,
+        };
+        let once = |name: &str| f.defs.iter().all(|defs| defs.get(name) == Some(&1));
+        let names_class = |text: &str| class.map_or(true, |class| mentions(text, class));
+        if name.contains(['.', '/', '#'])
+            || !once(shown)
+            || !class.map_or(true, once)
+            || !may_change_size(f, x, entity.kind, shown)
             || !files.iter().any(|c| {
                 c.lang == Language::Python
                     && c.src[y] != c.src[BASE]
                     && mentions(c.src[MERGED], name)
+                    && names_class(c.src[MERGED])
             })
-            || opaque
-                .iter()
-                .any(|t| mentions(t, name) && REPLACES.iter().any(|word| mentions(t, word)))
+            || opaque.iter().any(|t| {
+                (class.is_some() && names_class(t))
+                    || (mentions(t, name) && REPLACES.iter().any(|word| mentions(t, word)))
+            })
         {
             continue;
         }
-        let Some((old, new)) = size_change(f, x, y, name) else {
+        let Some((old, new)) = size_change(f, x, y, class, name) else {
             continue;
         };
         let target = Target {
             files,
             home,
+            class,
             name,
             size: old,
         };
-        if target.stale(home, MERGED).is_none() {
+        if class.is_none() && target.stale(home, MERGED).is_none() {
             continue;
         }
         let mut added = Vec::new();
@@ -119,22 +147,22 @@ fn check_home(
                 added.push((caller.path, found));
             }
         }
-        if added.is_empty() || target.adds_overall(x) != Some(true) {
+        if added.is_empty() || target.adds_overall(x) != Some(true) || !target.class_is_kept() {
             continue;
         }
         for (path, found) in added {
-            out.push(finding(path, name, side, (old, new), found));
+            out.push(finding(path, (shown, name), side, (old, new), found));
         }
     }
 }
 
-/// Whether the text of the function `name` differs between base and version
+/// Whether the text of the function or method `name` differs between base and version
 /// `x` in how many values its `return`s seem to have.
-fn may_change_size(f: &FileAnalysis, x: usize, name: &str) -> bool {
+fn may_change_size(f: &FileAnalysis, x: usize, kind: EntityKind, name: &str) -> bool {
     let text = |v: usize| {
         let entity = f.entities[v]
             .iter()
-            .find(|e| e.kind == EntityKind::Function && e.name == name)?;
+            .find(|e| e.kind == kind && e.name == name)?;
         f.src[v].get(entity.span.clone())
     };
     match (text(BASE), text(x)) {
@@ -260,24 +288,36 @@ fn skip_string(text: &str) -> Option<&str> {
     Some(rest)
 }
 
-/// How many values the function `name` returned in base and on side `y`, and
+/// How many values the function `name`, or that method of `class`, returned in base and on side `y`, and
 /// how many it returns on side `x` and in the merge. `None` unless both are
 /// certain and differ.
-fn size_change(f: &FileAnalysis, x: usize, y: usize, name: &str) -> Option<(usize, usize)> {
-    let new = tuple_size(f, x, name)?;
-    let old = tuple_size(f, BASE, name)?;
+fn size_change(
+    f: &FileAnalysis,
+    x: usize,
+    y: usize,
+    class: Option<&str>,
+    name: &str,
+) -> Option<(usize, usize)> {
+    let size = |v: usize| {
+        let tree = f.tree(v)?;
+        let root = tree.root_node();
+        tuple_size(match class {
+            Some(class) => method_def(root, f.src[v], class, name)?,
+            None => top_level_def(root, f.src[v], name)?,
+        })
+    };
+    let new = size(x)?;
+    let old = size(BASE)?;
     let kept = new != old
-        && (f.src[y] == f.src[BASE] || tuple_size(f, y, name) == Some(old))
-        && (f.src[MERGED] == f.src[x] || tuple_size(f, MERGED, name) == Some(new));
+        && (f.src[y] == f.src[BASE] || size(y) == Some(old))
+        && (f.src[MERGED] == f.src[x] || size(MERGED) == Some(new));
     kept.then_some((old, new))
 }
 
-/// The length of the tuple that every `return` of the function `name` has in
-/// version `v`. `None` if they differ, one is not a plain tuple, or calling
-/// the function gives something else.
-fn tuple_size(f: &FileAnalysis, v: usize, name: &str) -> Option<usize> {
-    let tree = f.tree(v)?;
-    let def = top_level_def(tree.root_node(), f.src[v], name)?;
+/// The length of the tuple that every `return` of the function `def` has.
+/// `None` if they differ, one is not a plain tuple, or calling the function
+/// gives something else.
+fn tuple_size(def: Node) -> Option<usize> {
     let mut c = def.walk();
     if def.children(&mut c).any(|n| n.kind() == "async") {
         return None;
@@ -357,9 +397,71 @@ fn top_level_def<'t>(root: Node<'t>, src: &str, name: &str) -> Option<Node<'t>> 
     def
 }
 
+/// The method `name` of the top-level class `class` of the module `root`.
+/// `None` if a call on an instance of exactly that class may run something
+/// else, as far as this file shows.
+fn method_def<'t>(root: Node<'t>, src: &str, class: &str, name: &str) -> Option<Node<'t>> {
+    if REPLACES
+        .iter()
+        .chain(&REPLACES_METHOD)
+        .any(|word| mentions(src, word))
+        || any_under(root, |n| n.kind() == "wildcard_import")
+    {
+        return None;
+    }
+    let mut c = root.walk();
+    // A decorated one is in a `decorated_definition`.
+    let owner = root
+        .named_children(&mut c)
+        .find(|n| n.kind() == "class_definition" && node_field(*n, "name", src) == Some(class))?;
+    if let Some(bases) = owner.child_by_field_name("superclasses") {
+        let mut c = bases.walk();
+        let plain = bases
+            .named_children(&mut c)
+            .filter(|n| !n.is_extra())
+            .all(|n| n.kind() == "identifier" && src.get(n.byte_range()) == Some("object"));
+        if !plain {
+            return None;
+        }
+    }
+    let body = owner.child_by_field_name("body")?;
+    let mut c = body.walk();
+    let mut found = None;
+    for statement in body.named_children(&mut c).filter(|n| !n.is_extra()) {
+        if is_string(statement) {
+            continue;
+        }
+        if statement.kind() == "function_definition" {
+            if node_field(statement, "name", src) == Some(name)
+                && found.replace(statement).is_some()
+            {
+                return None;
+            }
+            continue;
+        }
+        // The body of another method may use this one, but not its decorators.
+        let method = statement
+            .child_by_field_name("definition")
+            .filter(|def| def.kind() == "function_definition")
+            .and_then(|def| def.child_by_field_name("parameters"));
+        let end = method.map_or(statement.end_byte(), |n| n.start_byte());
+        if mentions(src.get(statement.start_byte()..end)?, name) {
+            return None;
+        }
+    }
+    found
+}
+
+/// Whether `statement` is only a string, like a docstring.
+fn is_string(statement: Node) -> bool {
+    statement.kind() == "expression_statement"
+        && statement.named_child_count() == 1
+        && only_child(statement).is_some_and(|value| value.kind() == "string")
+}
+
 fn finding(
     path: Option<&str>,
-    name: &str,
+    (shown, name): (&str, &str),
     side: MergeSide,
     (old, new): (usize, usize),
     (count, quote): Added,
@@ -376,7 +478,7 @@ fn finding(
         symbol: name.to_string(),
         side: Some(side),
         message: format!(
-            "{} made `{name}` return {new} {}, but {} added {added}",
+            "{} made `{shown}` return {new} {}, but {} added {added}",
             side.name(),
             values(new),
             side.other().name(),
@@ -389,11 +491,52 @@ fn is_quotable(text: &str) -> bool {
     !text.contains(['\n', '\r', '`']) && text.chars().count() <= MAX_QUOTE
 }
 
-/// Function `name`, which `files[home]` defines and which returned `size`
-/// values before the merge.
+/// The unpackings of a call into the old number of values in some text.
+#[derive(Default)]
+struct Uses<'a> {
+    /// They run the function and break with the new number.
+    sure: Vec<&'a str>,
+    /// `<expr>.f()` where that is not certain.
+    other: Vec<&'a str>,
+}
+
+/// The `sure` unpackings that `new` has more than `old`: how many, and the
+/// text of a single one. `None` if it has no more. Every unpacking of `old`
+/// counts against them, as it may only have become certain, but not one that
+/// is still as uncertain in `new`.
+fn gained<'a>(old: &Uses<'a>, new: &Uses<'a>) -> Option<Added<'a>> {
+    let mut unsure = new.other.clone();
+    let mut before = old.sure.clone();
+    for &text in &old.other {
+        match unsure.iter().position(|&n| n == text) {
+            Some(at) if !new.sure.contains(&text) => {
+                unsure.swap_remove(at);
+            }
+            _ => before.push(text),
+        }
+    }
+    let count = new.sure.len().checked_sub(before.len());
+    let count = count.filter(|&n| n > 0)?;
+    let mut left = new.sure.clone();
+    for text in before {
+        if let Some(at) = left.iter().position(|&n| n == text) {
+            left.swap_remove(at);
+        }
+    }
+    // More are left if the other side also reworded an old one.
+    let quote = match left.as_slice() {
+        [one] if is_quotable(one) => Some(*one),
+        _ => None,
+    };
+    Some((count, quote))
+}
+
+/// Function `name`, or that method of `class`, which `files[home]` defines and
+/// which returned `size` values before the merge.
 struct Target<'f, 'a> {
     files: &'f [FileAnalysis<'a>],
     home: usize,
+    class: Option<&'f str>,
     name: &'f str,
     size: usize,
 }
@@ -407,51 +550,44 @@ impl<'a> Target<'_, 'a> {
         if f.src[y] == f.src[BASE] {
             return None;
         }
-        let merged = self.stale(i, MERGED).filter(|found| !found.is_empty())?;
-        let old = self.stale(i, x)?;
-        let count = merged.len().checked_sub(old.len()).filter(|&n| n > 0)?;
-        if self.stale(i, y)?.len() <= self.stale(i, BASE)?.len() {
-            return None;
-        }
-        let mut new = merged;
-        for text in old {
-            if let Some(at) = new.iter().position(|&n| n == text) {
-                new.swap_remove(at);
-            }
-        }
-        // More are left if side `y` also reworded an old one.
-        let quote = match new.as_slice() {
-            [one] if is_quotable(one) => Some(*one),
-            _ => None,
-        };
-        Some((count, quote))
+        let merged = self.stale(i, MERGED).filter(|uses| !uses.sure.is_empty())?;
+        let added = gained(&self.stale(i, x)?, &merged)?;
+        gained(&self.stale(i, BASE)?, &self.stale(i, y)?)?;
+        Some(added)
     }
 
     /// Whether the merged files together have more stale unpackings than version
     /// `x`: one that only moved to another file was already stale there.
     /// `None` if version `x` of a file can't be read with certainty.
     fn adds_overall(&self, x: usize) -> Option<bool> {
-        let (mut before, mut after) = (0, 0);
+        let (mut before, mut after) = (Uses::default(), Uses::default());
         for (i, f) in self.files.iter().enumerate() {
             if f.src[MERGED] == f.src[x] {
-                continue; // The same count in both.
+                continue; // The same ones in both.
             }
-            before += self.stale(i, x)?.len();
+            let old = self.stale(i, x)?;
+            before.sure.extend(old.sure);
+            before.other.extend(old.other);
             // Unpackings that may be stale don't count as new ones.
-            after += self.stale(i, MERGED).map_or(0, |found| found.len());
+            if let Some(new) = self.stale(i, MERGED) {
+                after.sure.extend(new.sure);
+                after.other.extend(new.other);
+            }
         }
-        Some(after > before)
+        Some(gained(&before, &after).is_some())
     }
 
     /// The unpackings of a call into `self.size` values in version `v` of file
-    /// `i`; `None` if the name may mean something else there.
-    fn stale(&self, i: usize, v: usize) -> Option<Vec<&'a str>> {
+    /// `i`; `None` if the bare name may mean something else there.
+    fn stale(&self, i: usize, v: usize) -> Option<Uses<'a>> {
         let f = self.files.get(i)?;
         let src = f.src[v];
         if f.lang != Language::Python || !mentions(src, self.name) {
-            return Some(Vec::new());
+            return Some(Uses::default());
         }
-        if !f.tree_ok(v) || REPLACES.iter().any(|word| mentions(src, word)) {
+        let is_function = self.class.is_none();
+        let mut replaces = REPLACES.iter().any(|word| mentions(src, word));
+        if !f.tree_ok(v) || (replaces && is_function) {
             return None;
         }
         let tree = f.tree(v)?;
@@ -459,9 +595,11 @@ impl<'a> Target<'_, 'a> {
         let mut defs = 0;
         let mut imports = Vec::new();
         let mut calls = Vec::new();
+        let mut qualified = Vec::new();
         walk(&tree, |node| {
             if node.kind() == "wildcard_import" {
-                unsure = true;
+                unsure |= is_function;
+                replaces = true;
             }
             if unsure
                 || node.kind() != "identifier"
@@ -473,11 +611,24 @@ impl<'a> Target<'_, 'a> {
                 unsure = true;
                 return;
             };
+            if parent.kind() == "attribute" && is_field(parent, "attribute", node) {
+                // `m.load = ..` may replace the function.
+                unsure = is_function && is_target(parent);
+                qualified.extend(
+                    parent
+                        .parent()
+                        .filter(|call| call.kind() == "call" && is_field(*call, "function", parent))
+                        .and_then(|call| Some((call, unpacking(call, self.size)?))),
+                );
+                return;
+            }
+            if !is_function {
+                return;
+            }
             match parent.kind() {
                 "call" => calls.push(parent),
-                "argument_list" | "keyword_argument" | "decorator" | "return_statement" => {}
-                // `m.load = ..` may replace the function.
-                "attribute" => unsure = is_field(parent, "attribute", node) && is_target(parent),
+                "argument_list" | "keyword_argument" | "decorator" | "return_statement"
+                | "attribute" => {}
                 "function_definition" if top_level(parent) => defs += 1,
                 "dotted_name" if parent.named_child_count() == 1 => match imported_from(parent) {
                     Some(import) => imports.push(import),
@@ -491,22 +642,185 @@ impl<'a> Target<'_, 'a> {
         }
         match (defs, imports.as_slice()) {
             (1, []) if i == self.home => {}
-            (1, []) => return Some(Vec::new()), // Its own function of that name.
+            (1, []) => calls.clear(), // Its own function of that name.
+            (0, []) if calls.is_empty() => {}
             (0, [(module, statement)]) if i != self.home => {
-                if !self.reaches(f, v, *module)? {
-                    return Some(Vec::new());
+                if self.reaches(f, v, *module)? {
+                    // Elsewhere the name is a builtin, or not defined.
+                    let scope = binding_scope(*statement)?.byte_range();
+                    calls.retain(|call| scope.contains(&call.start_byte()));
+                } else {
+                    calls.clear();
                 }
-                // Elsewhere the name is a builtin, or not defined.
-                let scope = binding_scope(*statement)?.byte_range();
-                calls.retain(|call| scope.contains(&call.start_byte()));
             }
             _ => return None,
         }
-        let stale = calls
-            .into_iter()
-            .filter_map(|call| unpacking(call, self.size))
-            .filter(|&statement| !guarded(statement, src));
-        stale.map(|n| src.get(n.byte_range())).collect()
+        let mut uses = Uses::default();
+        for call in calls {
+            if let Some(n) = unpacking(call, self.size).filter(|&n| !guarded(n, src)) {
+                uses.sure.push(src.get(n.byte_range())?);
+            }
+        }
+        if qualified.is_empty() {
+            return Some(uses);
+        }
+        let root = tree.root_node();
+        let modules = match self.class {
+            None => self.modules(i, v, root),
+            Some(_) => Vec::new(),
+        };
+        let class = self
+            .class
+            .filter(|class| !replaces && self.class_is_known(i, v, root, class));
+        for (call, statement) in qualified {
+            let object = call
+                .child_by_field_name("function")
+                .and_then(|function| function.child_by_field_name("object"));
+            let proven = object.is_some_and(|object| match class {
+                Some(class) => is_instance(object, src, class),
+                None => dotted(object, src).is_some_and(|names| modules.contains(&names)),
+            });
+            let text = src.get(statement.byte_range())?;
+            if proven && !guarded(statement, src) {
+                uses.sure.push(text);
+            } else {
+                uses.other.push(text);
+            }
+        }
+        Some(uses)
+    }
+
+    /// The names (`["p", "a"]` for `p.a`) that certainly mean the defining
+    /// module in all of file `i`, whose version `v` has the tree `root`.
+    fn modules(&self, i: usize, v: usize, root: Node) -> Vec<Vec<&'a str>> {
+        let Some(f) = self.files.get(i).filter(|_| i != self.home) else {
+            return Vec::new();
+        };
+        let src = f.src[v];
+        // Each with the identifier that the import binds.
+        let mut found = Vec::new();
+        let mut c = root.walk();
+        for statement in root.named_children(&mut c) {
+            if statement.kind() != "import_statement" {
+                continue;
+            }
+            let mut c = statement.walk();
+            for name in statement.children_by_field_name("name", &mut c) {
+                let alias = name.child_by_field_name("alias");
+                let module = name.child_by_field_name("name").unwrap_or(name);
+                let mut c = module.walk();
+                let parts: Vec<Node> = module
+                    .named_children(&mut c)
+                    .filter(|n| !n.is_extra())
+                    .collect();
+                let read = |nodes: &[Node]| -> Option<Vec<&'a str>> {
+                    nodes.iter().map(|n| src.get(n.byte_range())).collect()
+                };
+                let (Some(path), Some(names), Some(binds)) = (
+                    read(&parts),
+                    alias.map_or_else(|| read(&parts), |alias| read(&[alias])),
+                    alias.or(parts.first().copied()),
+                ) else {
+                    continue;
+                };
+                // `p/__init__.py` may bind the `a` of `import p.a` to
+                // something else.
+                let hidden = self.files.iter().enumerate().any(|(j, m)| {
+                    j != self.home
+                        && m.path.and_then(|p| p.rsplit('/').next()) == Some("__init__.py")
+                        && path.iter().skip(1).any(|part| mentions(m.src[v], part))
+                });
+                if !hidden && self.reaches(f, v, module) == Some(true) {
+                    found.push((names, binds.id()));
+                }
+            }
+        }
+        if !found.is_empty() {
+            any_under(root, |n| {
+                if n.kind() == "identifier" {
+                    let text = src.get(n.byte_range());
+                    found.retain(|(names, binds)| {
+                        names.first().copied() != text || *binds == n.id() || keeps_module(n)
+                    });
+                }
+                found.is_empty()
+            });
+        }
+        found.into_iter().map(|(names, _)| names).collect()
+    }
+
+    /// Whether the name `class` certainly means the class in all of file `i`,
+    /// whose version `v` has the tree `root`.
+    fn class_is_known(&self, i: usize, v: usize, root: Node, class: &str) -> bool {
+        let Some(f) = self.files.get(i) else {
+            return false;
+        };
+        let src = f.src[v];
+        if REPLACES_METHOD.iter().any(|word| mentions(src, word)) {
+            return false;
+        }
+        let mut defs = 0;
+        let mut imports = Vec::new();
+        let unsure = any_under(root, |n| {
+            if n.kind() != "identifier" || src.get(n.byte_range()) != Some(class) {
+                return false;
+            }
+            match class_use(n) {
+                ClassUse::Definition => defs += 1,
+                ClassUse::Import(module, statement) => imports.push((module, statement)),
+                ClassUse::Harmless => {}
+                ClassUse::Other => return true,
+            }
+            false
+        });
+        !unsure
+            && match (defs, imports.as_slice()) {
+                (1, []) => i == self.home,
+                (0, [(module, statement)]) => {
+                    i != self.home
+                        && statement.parent().is_some_and(|p| p.kind() == "module")
+                        && self.reaches(f, v, *module) == Some(true)
+                }
+                _ => false,
+            }
+    }
+
+    /// Whether no merged file may subclass the class, give it another name or
+    /// replace the method. Always for a function.
+    fn class_is_kept(&self) -> bool {
+        let Some(class) = self.class else {
+            return true;
+        };
+        self.files.iter().all(|f| {
+            let src = f.src[MERGED];
+            let (names_class, names_method) = (mentions(src, class), mentions(src, self.name));
+            if f.lang != Language::Python || !(names_class || names_method) {
+                return true;
+            }
+            let replaces = names_class
+                && names_method
+                && REPLACES
+                    .iter()
+                    .chain(&REPLACES_METHOD)
+                    .any(|word| mentions(src, word));
+            if replaces || !f.tree_ok(MERGED) {
+                return false;
+            }
+            let Some(tree) = f.tree(MERGED) else {
+                return false;
+            };
+            !any_under(tree.root_node(), |n| {
+                if n.kind() != "identifier" {
+                    return false;
+                }
+                let text = src.get(n.byte_range());
+                let replaced = text == Some(self.name)
+                    && n.parent().is_some_and(|p| {
+                        p.kind() == "attribute" && is_field(p, "attribute", n) && is_target(p)
+                    });
+                replaced || (text == Some(class) && matches!(class_use(n), ClassUse::Other))
+            })
+        })
     }
 
     /// Whether `module`, the name of a module that `f` imports, is the
@@ -538,6 +852,183 @@ impl<'a> Target<'_, 'a> {
         match found {
             Some((i, exact)) if i == self.home => exact.then_some(true),
             _ => Some(false),
+        }
+    }
+}
+
+/// What an identifier spelled like a class does with it.
+enum ClassUse<'t> {
+    /// The name of a top-level class.
+    Definition,
+    /// `from M import K`: the module and the statement.
+    Import(Node<'t>, Node<'t>),
+    /// An annotation, or the callee of a call.
+    Harmless,
+    /// May subclass it, give it another name or be another binding.
+    Other,
+}
+
+/// What `name`, an `identifier` spelled like a class, does, also in `a.K`.
+fn class_use(name: Node) -> ClassUse {
+    let Some(parent) = name.parent() else {
+        return ClassUse::Other;
+    };
+    let mut at = name;
+    match parent.kind() {
+        "class_definition" if is_field(parent, "name", name) && top_level(parent) => {
+            return ClassUse::Definition;
+        }
+        "dotted_name" if parent.named_child_count() == 1 => {
+            return match imported_from(parent) {
+                Some((module, statement)) => ClassUse::Import(module, statement),
+                None => ClassUse::Other,
+            };
+        }
+        "attribute" if is_field(parent, "attribute", name) => at = parent,
+        _ => {}
+    }
+    let called = at
+        .parent()
+        .is_some_and(|p| p.kind() == "call" && is_field(p, "function", at));
+    if called || is_annotation(at) {
+        ClassUse::Harmless
+    } else {
+        ClassUse::Other
+    }
+}
+
+/// Whether `node` is an annotation or a part of one: `K`, `K | None`,
+/// `list[K]`.
+fn is_annotation(node: Node) -> bool {
+    let mut at = node;
+    while let Some(parent) = at.parent() {
+        match parent.kind() {
+            "type" | "union_type" | "generic_type" | "type_parameter" | "subscript"
+            | "binary_operator" | "list" | "tuple" => at = parent,
+            "typed_parameter" | "typed_default_parameter" | "assignment" => {
+                return is_field(parent, "type", at);
+            }
+            // Not `def g[K]`, which binds the name.
+            "function_definition" => return is_field(parent, "return_type", at),
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Whether `object`, the receiver of a call, is a parameter of the function
+/// around it that is annotated with exactly `class` and keeps its value.
+fn is_instance(object: Node, src: &str, class: &str) -> bool {
+    if object.kind() != "identifier" {
+        return false;
+    }
+    let name = src.get(object.byte_range());
+    let mut at = object;
+    let function = loop {
+        let Some(parent) = at.parent() else {
+            return false;
+        };
+        match parent.kind() {
+            "lambda" | "class_definition" => return false,
+            "function_definition" if is_field(parent, "body", at) => break parent,
+            "function_definition" => return false,
+            _ => at = parent,
+        }
+    };
+    let Some(parameters) = function.child_by_field_name("parameters") else {
+        return false;
+    };
+    let mut c = parameters.walk();
+    let parameter = parameters.named_children(&mut c).find_map(|p| {
+        let binds = match p.kind() {
+            "typed_parameter" => only_child(p)?,
+            "typed_default_parameter" => p.child_by_field_name("name")?,
+            _ => return None,
+        };
+        let annotation = only_child(p.child_by_field_name("type")?)?;
+        let exact = binds.kind() == "identifier"
+            && src.get(binds.byte_range()) == name
+            && annotation.kind() == "identifier"
+            && src.get(annotation.byte_range()) == Some(class);
+        exact.then_some(binds)
+    });
+    parameter.is_some_and(|parameter| {
+        !any_under(function, |n| {
+            n.kind() == "identifier"
+                && src.get(n.byte_range()) == name
+                && n.id() != parameter.id()
+                && !keeps_value(n)
+        })
+    })
+}
+
+/// Whether `name`, an `identifier` spelled like a parameter, is the object or
+/// name of an attribute, an argument of a call or the name of one.
+fn keeps_value(name: Node) -> bool {
+    let is_call = |arguments: Option<Node>| {
+        arguments
+            .and_then(|a| a.parent())
+            .is_some_and(|p| p.kind() == "call")
+    };
+    name.parent().is_some_and(|p| match p.kind() {
+        "attribute" => true,
+        "argument_list" => is_call(Some(p)),
+        "keyword_argument" => is_call(p.parent()),
+        _ => false,
+    })
+}
+
+/// Whether `name`, an `identifier` spelled like an imported module, neither
+/// binds that name nor passes the module on.
+fn keeps_module(name: Node) -> bool {
+    let Some(parent) = name.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        "attribute" => is_field(parent, "attribute", name) || !is_target(parent),
+        "keyword_argument" => is_field(parent, "name", name),
+        "dotted_name" => parent.parent().is_some_and(|p| match p.kind() {
+            // `from .a import j`, `from z import a as j`, `import a as j`.
+            "relative_import" | "aliased_import" => true,
+            "import_from_statement" => is_field(p, "module_name", parent),
+            // `import z.a` binds `z`.
+            "import_statement" => only_child(parent).is_some_and(|first| first.id() != name.id()),
+            _ => false,
+        }),
+        _ => false,
+    }
+}
+
+/// The names of `a.b.c`; `None` for any other expression.
+fn dotted<'a>(node: Node, src: &'a str) -> Option<Vec<&'a str>> {
+    let mut names = Vec::new();
+    let mut at = node;
+    while at.kind() == "attribute" {
+        names.push(node_field(at, "attribute", src)?);
+        at = at.child_by_field_name("object")?;
+    }
+    if at.kind() != "identifier" {
+        return None;
+    }
+    names.push(src.get(at.byte_range())?);
+    names.reverse();
+    Some(names)
+}
+
+/// Whether `found` holds for `node` or a node under it.
+fn any_under<'t>(node: Node<'t>, mut found: impl FnMut(Node<'t>) -> bool) -> bool {
+    let mut c = node.walk();
+    loop {
+        if found(c.node()) {
+            return true;
+        }
+        if c.goto_first_child() {
+            continue;
+        }
+        while !c.goto_next_sibling() {
+            if !c.goto_parent() {
+                return false;
+            }
         }
     }
 }
@@ -592,7 +1083,7 @@ fn is_target(node: Node) -> bool {
     false
 }
 
-/// Whether a `function_definition` is a statement of the module itself.
+/// Whether a `function_definition` or `class_definition` is a statement of the module itself.
 fn top_level(def: Node) -> bool {
     let parent = match def.parent() {
         Some(p) if p.kind() == "decorated_definition" => p.parent(),
@@ -664,6 +1155,7 @@ mod tests {
         const EDITED: &str = "def f():\n    g()  # return 1, 2, 3\n    return 1, 2\n";
         const OTHER: &str = "def f():\n    return 3, 4\n";
         const NEW: &str = "def f():\n    return 1, 2\n\n\ndef g():\n    return 1, 2, 3\n";
+        const UNTYPED: &str = "def g(k):\n    x, y = k.f()\n";
         const USE: &str = "from a import f\n\nx, y = f()\n";
         let caller = ("b.py", ["", "", USE, USE]);
         for a in [
@@ -674,6 +1166,23 @@ mod tests {
         ] {
             assert_eq!(run_without_trees([("a.py", a), caller]), (0, 0), "{a:?}");
         }
+        const K_TWO: &str = "class K:\n    def f(self):\n        return 1, 2\n";
+        const K_THREE: &str = "class K:\n    def f(self):\n        return 1, 2, 3\n";
+        const K_OTHER: &str = "class K:\n    def f(self):\n        return 3, 4\n";
+        const K_USE: &str = "from a import K\n\ndef g(k: K):\n    x, y = k.f()\n";
+        let same_size = ("a.py", [K_TWO, K_OTHER, K_TWO, K_OTHER]);
+        let k_changed = ("a.py", [K_TWO, K_THREE, K_TWO, K_THREE]);
+        let k_caller = ("b.py", ["", "", K_USE, K_USE]);
+        for files in [
+            [same_size, k_caller],
+            [k_changed, ("b.py", [K_USE; 4])],
+            // The class is not named beside the method.
+            [k_changed, ("b.py", ["", "", UNTYPED, UNTYPED])],
+        ] {
+            assert_eq!(run_without_trees(files), (0, 0), "{files:?}");
+        }
+        let (found, peak) = run_without_trees([k_changed, k_caller]);
+        assert_eq!((found, peak), (1, K_USE.len().max(K_THREE.len())));
         // Nobody added a use.
         let changed = ("a.py", [TWO, THREE, TWO, THREE]);
         let old = ("b.py", [USE, USE, USE, USE]);
