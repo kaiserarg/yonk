@@ -199,6 +199,9 @@ fn a_shared_heading_line_conflicts() {
     let ours = new("## Added by A\n## see tracker/40", "new/a.case");
     let theirs = new("## Added by B\n## See tracker/40", "new/b.case");
     assert_conflict("both added", LIST, [BASE, &ours, &theirs]);
+    let ours = new("## Added", "new/a.case");
+    let theirs = new("## Added:", "new/b.case");
+    assert_conflict("closing colon", LIST, [BASE, &ours, &theirs]);
     let ours = with(DRIFT, "") + NEW_A;
     let theirs = new("## known drift", "new/b.case");
     assert_conflict("removed and added", LIST, [BASE, &ours, &theirs]);
@@ -259,6 +262,38 @@ fn added_blocks_that_may_nest_conflict() {
 fn an_added_block_without_a_heading_conflicts() {
     let ours = format!("new/a.case\n\n{BASE}{NEW_A}");
     assert_conflict("no heading", LIST, [BASE, &ours, &plus(NEW_B)]);
+}
+
+/// A section line reaches past blank lines and headings, so the other side's
+/// block could land in the wrong section.
+#[test]
+fn section_lines_conflict() {
+    let plain = "# libs\nanvil/1.3\n\n# build\nbellows/3.2\n\n# more libs\ncrucible/1.4\n";
+    let sections = "# libs\n[needs]\nanvil/1.3\n\n# build\n[tools]\nbellows/3.2\n\n\
+                    # more libs\n[tests]\ncrucible/1.4\n";
+    let mocks = "\n# mocks\ndynamo/47\n";
+    for section in ["[options]", "options:"] {
+        for (what, base, new) in [
+            ("in a new block", sections, format!("\n# linking\n{section}\nanvil/*:shared=True\n")),
+            ("inside the last block", sections, format!("\n{section}\nanvil/*:shared=True\n")),
+            ("only in the new block", plain, format!("\n# linking\n{section}\nanvil/*:shared=True\n")),
+            ("only in the last block", plain, format!("\n{section}\nanvil/*:shared=True\n")),
+        ] {
+            let sides = [format!("{base}{new}"), format!("{base}{mocks}")];
+            for path in ["conanfile.txt", LIST] {
+                assert_conflict(&format!("{section} {what}"), path, [base, &sides[0], &sides[1]]);
+            }
+        }
+    }
+    // Without a section line the same append merges.
+    let link = "\n# linking\nforge/2\n";
+    assert_clean(
+        "no section",
+        "conanfile.txt",
+        [plain, &format!("{plain}{link}"), &format!("{plain}{mocks}")],
+        &format!("{plain}{link}{mocks}"),
+        &format!("{plain}{mocks}{link}"),
+    );
 }
 
 #[test]

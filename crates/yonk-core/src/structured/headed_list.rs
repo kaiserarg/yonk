@@ -15,6 +15,9 @@
 //!   indented line, a control character (CRLF too), no final newline, a blank
 //!   first or last line, a heading used twice, or fewer than two blocks in
 //!   base that have both a heading and entries;
+//! - a section line (`[options]`, `options:`): it decides what every later
+//!   line means, across blank lines and headings, so a block put after it
+//!   could change its meaning;
 //! - base blocks in another order, or one both sides changed differently (one
 //!   may have removed it);
 //! - an added block without a heading, or one heading added by both sides with
@@ -83,6 +86,9 @@ fn parse(text: &str) -> Option<Vec<Block<'_>>> {
             || line.starts_with("//")
             || marker.iter().any(|m| line.starts_with(m))
             || (!comment && line.contains(char::is_whitespace))
+            // A section line, whose reach blocks don't show.
+            || line.starts_with('[')
+            || (!comment && line.ends_with(':'))
         {
             return None;
         }
@@ -291,10 +297,12 @@ fn lines_clash(versions: [&[Block]; 3]) -> bool {
     clash(&ours, &theirs) || clash(&theirs, &ours)
 }
 
-/// What a line is about: an entry's [`text_list_key`], or a comment's text.
+/// What a line is about: an entry's [`text_list_key`], or a comment's text
+/// without its case and closing punctuation.
 fn line_key(line: &str) -> String {
     if line.starts_with('#') {
-        line.trim_start_matches('#').trim().to_lowercase()
+        let text = line.trim_start_matches('#').trim();
+        text.trim_end_matches([':', '.', ' ']).to_lowercase()
     } else {
         text_list_key(line)
     }
