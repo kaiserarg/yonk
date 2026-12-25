@@ -22,7 +22,9 @@
 //! are all kept, ours first. In a table of versions they are kept only when
 //! every new row of theirs is a higher version than every new row of ours, and
 //! then theirs go on top; otherwise the section stays a conflict, because a
-//! person usually has to renumber a row.
+//! person usually has to renumber a row. Lists are paired by position, so it is
+//! a conflict when a side keeps no item of a list that both sides changed, or
+//! has an item of another list in it.
 //!
 //! Only a merge the line merge itself can't do cleanly is attempted: when
 //! git's merge is clean, the result is [`Structured::Unsupported`] and the
@@ -48,7 +50,7 @@
 
 use super::Structured;
 use crate::line::{self, Labels};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Does a file name look like a Markdown file this merge handles?
 /// Changelogs (`CHANGELOG.md`, `HISTORY.md`, ...) belong to the changelog
@@ -804,7 +806,7 @@ fn merge_blocks(base: &str, ours: &str, theirs: &str, opts: &line::MergeOptions)
         return None;
     }
     let mut out = String::with_capacity(ours.len().max(theirs.len()) + theirs.len() / 4);
-    out.push_str(&merge_text(bx[0], ox[0], tx[0], opts)?);
+    out.push_str(&merge_text(base, bx[0], ox[0], tx[0], opts)?);
     for (k, (bt, (ot, tt))) in b.iter().zip(o.iter().zip(&t)).enumerate() {
         // Two tables with one header can't be told apart when one goes.
         if [ot, tt]
@@ -818,7 +820,7 @@ fn merge_blocks(base: &str, ours: &str, theirs: &str, opts: &line::MergeOptions)
             out.push_str(if ol == *bl { tl } else { ol });
         }
         out.push_str(&merge_rows(bt, ot, tt)?);
-        out.push_str(&merge_text(bx[k + 1], ox[k + 1], tx[k + 1], opts)?);
+        out.push_str(&merge_text(base, bx[k + 1], ox[k + 1], tx[k + 1], opts)?);
     }
     check_bullets(base, ours, theirs, &out).ok()?;
     check_rows([&b, &o, &t], &split_tables(&out)?.1)?;
@@ -913,11 +915,16 @@ fn diff_items(b: &[Item<'_>], side: &[Item<'_>]) -> Option<(Vec<Option<usize>>, 
 
 impl<'i, 'a> Changes<'i, 'a> {
     /// `None` when the sides changed the same place, or added the same key,
-    /// in different ways.
+    /// in different ways, or when a side kept none of the base items.
     fn new(b: &'i [Item<'a>], o: &'i [Item<'a>], t: &'i [Item<'a>]) -> Option<Self> {
         diff_items(b, b)?;
         let (okept, ohunks) = diff_items(b, o)?;
         let (tkept, mut theirs) = diff_items(b, t)?;
+        // A side that kept nothing may have another list or table here.
+        let gone = |kept: &[Option<usize>]| kept.iter().all(Option::is_none);
+        if !b.is_empty() && (gone(&okept) || gone(&tkept)) {
+            return None;
+        }
         let (mut both, mut ours) = (Vec::new(), Vec::new());
         for h in ohunks {
             let same = |x: &Hunk| {
@@ -947,7 +954,7 @@ impl<'i, 'a> Changes<'i, 'a> {
             ours,
             theirs,
         };
-        let new: std::collections::HashSet<_> = (c.both.iter().chain(&c.ours))
+        let new: HashSet<_> = (c.both.iter().chain(&c.ours))
             .flat_map(|h| &o[h.new.clone()])
             .map(|i| i.key.as_str())
             .collect();
@@ -1135,8 +1142,14 @@ fn check_versions(c: &Changes<'_, '_>, ours: &[&Item<'_>], theirs: &[&Item<'_>])
 }
 
 /// Merge the text around tables line by line, or list item by list item when
-/// that conflicts.
-fn merge_text(base: &str, ours: &str, theirs: &str, opts: &line::MergeOptions) -> Option<String> {
+/// that conflicts. `section` is the whole base section the text is from.
+fn merge_text(
+    section: &str,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    opts: &line::MergeOptions,
+) -> Option<String> {
     let lines = |b: &str, o: &str, t: &str| {
         let m = line::merge_lines_with_options(b, o, t, &Labels::default(), opts);
         m.is_clean().then_some(m.text)
@@ -1150,12 +1163,41 @@ fn merge_text(base: &str, ours: &str, theirs: &str, opts: &line::MergeOptions) -
     if o.len() != b.len() || t.len() != b.len() {
         return None;
     }
+    same_lists(section, &b, [&o, &t])?;
     let mut out = lines(bx[0], ox[0], tx[0])?;
     for (k, (bl, (ol, tl))) in b.iter().zip(o.iter().zip(&t)).enumerate() {
         out.push_str(&merge_list(bl, ol, tl)?);
         out.push_str(&lines(bx[k + 1], ox[k + 1], tx[k + 1])?);
     }
     (split_lists(&out)?.1.len() == b.len()).then_some(out)
+}
+
+/// Lists are paired by position, so a list one side removed can leave its place
+/// to the next one. `None` when a side has an item in a list that `section` (the
+/// base) has elsewhere, or when a base item is there twice and can't tell.
+fn same_lists(section: &str, b: &[Items<'_>], sides: [&[Items<'_>]; 2]) -> Option<()> {
+    let mut counts = HashMap::<&str, usize>::new();
+    for line in section.lines().map(str::trim) {
+        if bullet(line).is_some() {
+            *counts.entry(line).or_default() += 1;
+        }
+    }
+    fn first<'a>(i: &Item<'a>) -> &'a str {
+        i.value.first().map_or("", |l| l.trim())
+    }
+    for (k, list) in b.iter().enumerate() {
+        let own: HashSet<_> = list.items.iter().map(first).collect();
+        if own.iter().any(|l| counts.get(l) != Some(&1)) {
+            return None;
+        }
+        let foreign = |l: &str| !own.contains(l) && counts.contains_key(l);
+        for side in sides {
+            if side.get(k)?.items.iter().map(first).any(foreign) {
+                return None;
+            }
+        }
+    }
+    Some(())
 }
 
 /// Merge the items of one list. An edited item is one removed and one added,

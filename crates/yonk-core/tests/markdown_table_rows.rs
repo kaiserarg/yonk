@@ -627,6 +627,96 @@ fn list_items_about_one_thing_conflict() {
     );
 }
 
+/// A section of lists, each under its intro line.
+fn lists(of: &[(&str, Rows)]) -> String {
+    let lists = of
+        .iter()
+        .map(|(intro, items)| format!("{intro}:\n\n{}\n", items.join("\n")))
+        .collect::<Vec<_>>();
+    format!("# Tool\n\n{}\nAfter.\n", lists.join("\n"))
+}
+
+#[test]
+fn a_list_that_took_another_ones_place_conflicts() {
+    // (what, the base's two lists, ours, the first list of theirs)
+    type Lists<'a> = [(&'a str, Rows<'a>); 2];
+    let glue: Rows = &["- glue", "- ink"];
+    let cases: [(&str, Lists, Lists, Rows); 3] = [
+        (
+            "shifted",
+            [("Fixes", &["- cut", "- fold"]), ("Chores", glue)],
+            [("Chores", glue), ("Docs", &["- nails", "- oil"])],
+            &["- cut", "- fold", "- tape"],
+        ),
+        (
+            "shifted, with an item in both lists",
+            [
+                ("Fixes", &["- cut", "- tidy"]),
+                ("Chores", &["- tidy", "- glue"]),
+            ],
+            [("Chores", &["- tidy", "- glue"]), ("Docs", &["- nails"])],
+            &["- cut", "- tidy", "- tape"],
+        ),
+        (
+            "joined",
+            [("Fixes", &["- cut", "- fold"]), ("Chores", glue)],
+            [
+                ("Fixes", &["- cut", "- fold", "- glue", "- ink"]),
+                ("Docs", &["- nails"]),
+            ],
+            &["- cut", "- fold", "- tape"],
+        ),
+    ];
+    for (what, base, ours, fixes) in cases {
+        let theirs = [("Fixes", fixes), base[1]];
+        conflicts(what, &lists(&base), &lists(&ours), &lists(&theirs));
+        // The same with a table between the two lists.
+        let apart = |of: &Lists| {
+            let second = format!("\n{}:", of[1].0);
+            let table = format!("\n| Input | Meaning |\n| --- | --- |\n| a | b |\n{second}");
+            lists(of).replacen(&second, &table, 1)
+        };
+        conflicts(
+            &format!("{what}, around a table"),
+            &apart(&base),
+            &apart(&ours),
+            &apart(&theirs),
+        );
+    }
+}
+
+#[test]
+fn replaced_on_one_side_and_extended_on_the_other_conflicts() {
+    conflicts(
+        "a list",
+        &list(&["- cut", "- fold"]),
+        &list(&["- ink", "- tape"]),
+        &list(&["- cut", "- fold", "- glue"]),
+    );
+    conflicts(
+        "a table",
+        &inputs(&[COLOR, DEPTH]),
+        &inputs(&[JOBS]),
+        &inputs(&[COLOR, DEPTH, QUIET]),
+    );
+}
+
+#[test]
+fn one_of_two_lists_merges() {
+    let chores = ("Chores", &["- glue", "- ink"] as Rows);
+    let with = |fixes: Rows| lists(&[("Fixes", fixes), chores]);
+    clean(
+        "both append to the first",
+        [
+            &with(&["- cut", "- fold"]),
+            &with(&["- cut", "- fold", "- nails"]),
+            &with(&["- cut", "- fold", "- tape"]),
+        ],
+        &with(&["- cut", "- fold", "- nails", "- tape"]),
+        &with(&["- cut", "- fold", "- tape", "- nails"]),
+    );
+}
+
 /// A row of the model below: its first cell and its second.
 type Row = (u8, u8);
 
