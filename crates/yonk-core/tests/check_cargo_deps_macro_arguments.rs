@@ -140,16 +140,16 @@ fn assert_found(name: &str, files: &[File], used: &str) {
         asked: Cell::new(false),
     };
     for (remover, x, y) in ORDERS {
-        let want = Finding {
+        let want = [Finding {
             path: Some("app/src/v.rs".to_string()),
             kind: FindingKind::BrokenReference,
             symbol: "dep".to_string(),
             side: Some(remover),
             message: format!("{x} removed `dep` from Cargo.toml, but {y} added `{used}`."),
-        };
+        }];
         for repo in [None, Some(&repo)] {
             let found = check(name, files, remover, repo);
-            assert_eq!(found, [want.clone()], "{name}, {x} removes");
+            assert_eq!(found, want, "{name}, {x} removes");
         }
     }
 }
