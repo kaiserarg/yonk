@@ -1,20 +1,24 @@
 //! Part of check 1, [`FindingKind::BrokenReference`]: one side makes a Java
-//! method throw a checked exception, the other adds a call that neither
-//! catches nor declares it. Git merges this cleanly, but the result does not
-//! compile (`unreported exception X; must be caught or declared to be thrown`).
+//! method or constructor throw a checked exception, the other adds a call that
+//! neither catches nor declares it. Git merges this cleanly, but the result
+//! does not compile (`unreported exception X; must be caught or declared to be
+//! thrown`).
 //!
 //! # What counts
 //!
 //! A method `m` of a top-level class or interface `K`, the only `m` there in
-//! every version, whose `throws` one side changed and the merge kept. An
-//! exception is new when it is checked and no exception the method threw
-//! before is one of its parents. A call counts when it has as many arguments
-//! and is one of:
+//! every version, or the only constructor of such a class, whose `throws` one
+//! side changed and the merge kept. An exception is new when it is checked and
+//! no exception thrown before is one of its parents. A call counts when it has
+//! as many arguments and is one of:
 //!
 //! - `k.m(..)` or `this.k.m(..)`, where `k` is a parameter, local, `for`
 //!   variable or own field written with the type `K`;
 //! - `K.m(..)`, where `m` is static and no variable `K` may be in scope;
-//! - `new K(..).m(..)`, where `K` is a class that is not abstract.
+//! - `new K(..).m(..)`, where `K` is a class that is not abstract;
+//! - a bare `m(..)` right in a method or constructor of `K`, not in a type
+//!   inside it, and for an instance method not from a static context;
+//! - `new K(..)` itself, for the constructor of a class that is not abstract.
 //!
 //! A finding needs such a call that the other side added to a method or
 //! constructor, and that nothing around it handles in the merged text.
@@ -24,15 +28,18 @@
 //! that may mean another type (declared twice, a type parameter, imported from
 //! elsewhere, or in a type with a supertype not seen, whose member types are
 //! in scope); overloads, also those a supertype or Lombok may add; a call in a
-//! lambda, initializer or anonymous or local class; a `finally` that may drop
+//! lambda, initializer or anonymous or local class; the constructor of a class
+//! with a Lombok annotation that may add others; a `finally` that may drop
 //! the exception; an annotation such as `@SneakyThrows` on the caller. Nothing
 //! is reported when the side that changed `throws` already has a call that
 //! ignores the exception: it was broken before the merge.
 //!
 //! A type in another file is found as in the `override_java` module.
 //!
-//! Known misses: bare and inherited calls, `var`, lambdas, `(new K()).m()`,
-//! `p.K.m()`, `new p.K().m()`, and `K.m()` in a file with an
+//! Known misses: inherited calls, a bare call in a nested class of a method of
+//! the class around it, `this.m()`, `this(..)`, `super(..)` and the `super()`
+//! Java adds itself, `new K() { .. }`, `new p.K()`, `var`, lambdas,
+//! `(new K()).m()`, `p.K.m()`, `new p.K().m()`, and `K.m()` in a file with an
 //! `import static a.B.*`, which may bring a variable `K`. A class of the
 //! package that the merge does not show and that has the name of a JDK
 //! exception is taken for the JDK's.
@@ -40,9 +47,9 @@
 //! # Cost
 //!
 //! Nothing but a look at the entities' headers unless a side added to the
-//! `throws` of a Java method and the other changed a Java file that has the
-//! method's name. Then one walk of each Java file of the merged text, and of
-//! the input versions only when the merged text has a call that ignores the
+//! `throws` of a Java method or constructor and the other changed a Java file
+//! that has its name. Then one walk of each Java file of the merged text, and
+//! of the input versions only when the merged text has a call that ignores the
 //! exception.
 
 use super::{FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
@@ -156,11 +163,24 @@ const HARMLESS: &[&str] = &[
     "Test",
 ];
 
-/// A method whose `throws` one side changed.
+/// Lombok annotations that generate constructors, as in `visibility_java`.
+const LOMBOK_CONSTRUCTORS: &[&str] = &[
+    "Data",
+    "Value",
+    "Builder",
+    "SuperBuilder",
+    "AllArgsConstructor",
+    "RequiredArgsConstructor",
+    "NoArgsConstructor",
+    "StandardException",
+];
+
+/// A method or constructor whose `throws` one side changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Candidate<'f> {
     file: usize,
     class: &'f str,
+    /// The name of the class for a constructor.
     method: &'f str,
     /// The side that changed it.
     side: MergeSide,
@@ -171,6 +191,10 @@ type Chain = Vec<String>;
 
 /// A caller: the file, its type with the types around it, its name.
 type Caller = (usize, String, String);
+
+/// What of a candidate the merged text ignores: whether it is a constructor,
+/// and each checked exception with the calls that ignore it.
+type Ignored = (bool, Vec<(Chain, Calls)>);
 
 /// How many calls a caller has, and how many of them surely ignore an
 /// exception.
@@ -188,8 +212,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     let Some(merged) = version(MERGED) else {
         return;
     };
-    // The checked exceptions of each candidate that a merged call ignores.
-    let mut ignored: Vec<(Candidate, Vec<(Chain, Calls)>)> = Vec::new();
+    let mut ignored: Vec<(Candidate, Ignored)> = Vec::new();
     for c in candidates {
         let Some(target) = merged.target(&c) else {
             continue;
@@ -207,7 +230,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
             .filter(|(_, calls)| calls.values().any(|n| n.1 > 0))
             .collect();
         if !bad.is_empty() {
-            ignored.push((c, bad));
+            ignored.push((c, (target.method.is_constructor, bad)));
         }
     }
     if ignored.is_empty() {
@@ -217,7 +240,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     else {
         return;
     };
-    for (c, bad) in ignored {
+    for (c, (is_constructor, bad)) in ignored {
         let (thrower, caller) = match c.side {
             MergeSide::Ours => (&ours, &theirs),
             MergeSide::Theirs => (&theirs, &ours),
@@ -225,17 +248,23 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
         let found = broken(&c, bad, [&base, thrower, caller, &merged]);
         for (file, exceptions) in found.unwrap_or_default() {
             let names: Vec<String> = exceptions.iter().map(|e| format!("`{e}`")).collect();
+            let (what, call) = if is_constructor {
+                (
+                    format!("the constructor of `{}`", c.class),
+                    format!("`new {}(..)`", c.class),
+                )
+            } else {
+                (format!("`{}.{}`", c.class, c.method), "call".to_string())
+            };
             out.push(Finding {
                 path: files.get(file).and_then(|f| f.path).map(str::to_string),
                 kind: FindingKind::BrokenReference,
                 symbol: c.method.to_string(),
                 side: Some(c.side),
                 message: format!(
-                    "{} made `{}.{}` throw {}, but {} added a call that neither catches nor \
+                    "{} made {what} throw {}, but {} added a {call} that neither catches nor \
                      declares {}",
                     c.side.name(),
-                    c.class,
-                    c.method,
                     names.join(", "),
                     c.side.other().name(),
                     if names.len() == 1 {
@@ -264,7 +293,10 @@ fn broken(
         merged.target(c)?,
     ];
     let [in_base, in_thrower, in_caller, in_merged] = &targets;
-    if targets.iter().any(|t| t.method.argc != in_base.method.argc)
+    let is_other = |m: &Method| {
+        m.argc != in_base.method.argc || m.is_constructor != in_base.method.is_constructor
+    };
+    if targets.iter().any(|t| is_other(t.method))
         || !in_caller.method.same_throws(in_base.method)
         || !in_merged.method.same_throws(in_thrower.method)
     {
@@ -320,8 +352,8 @@ fn is_checked(chain: &[String]) -> bool {
         .any(|e| e == "java.lang.RuntimeException" || e == "java.lang.Error")
 }
 
-/// The methods whose `throws` one side changed, when the other side left it
-/// alone and changed a file that has the method's name. Reads no tree.
+/// The methods and constructors whose `throws` one side changed, when the other
+/// side left it alone and changed a file that has the name. Reads no tree.
 fn candidates<'f>(files: &[&'f FileAnalysis]) -> Vec<Candidate<'f>> {
     let mut out = Vec::new();
     for side in [MergeSide::Ours, MergeSide::Theirs] {
@@ -457,11 +489,14 @@ struct TypeRef<'a> {
     within: Option<usize>,
 }
 
+/// A method or constructor.
 struct Method<'a> {
     name: &'a str,
+    is_constructor: bool,
     argc: usize,
     varargs: bool,
     is_static: bool,
+    is_private: bool,
     /// `None` for a form not read.
     throws: Vec<Option<TypeRef<'a>>>,
 }
@@ -478,7 +513,7 @@ impl Method<'_> {
     }
 }
 
-/// A method that throws, and its type's index.
+/// A method or constructor that throws, and its type's index.
 struct Target<'v, 'a> {
     ty: usize,
     method: &'v Method<'a>,
@@ -516,6 +551,8 @@ struct Type<'a> {
     fields: HashMap<&'a str, Option<TypeRef<'a>>>,
     /// Lombok may give it methods of a field's type.
     delegates: bool,
+    /// Lombok may give it constructors.
+    generates_constructors: bool,
 }
 
 /// What a method is called on.
@@ -528,9 +565,13 @@ enum On {
     Type,
     /// `new K(..)`.
     New,
+    /// Nothing: a method of the caller's own type.
+    Bare,
+    /// Nothing: it is the `new K(..)` itself.
+    Constructor,
 }
 
-/// A call of a method with a candidate's name.
+/// A call of a method or constructor with a candidate's name.
 struct Call<'a> {
     file: usize,
     /// The type of the caller.
@@ -539,7 +580,10 @@ struct Call<'a> {
     name: &'a str,
     argc: usize,
     on: On,
-    /// The type it is called on.
+    /// It has no `this`: in a static method, or in the arguments of
+    /// `this(..)` or `super(..)`.
+    static_context: bool,
+    /// The type it is called on, or that a constructor makes.
     receiver: TypeRef<'a>,
     /// Every type caught around it or declared by the caller.
     handled: Vec<TypeRef<'a>>,
@@ -576,8 +620,8 @@ struct Version<'a, 'o> {
 }
 
 impl<'a, 'o> Version<'a, 'o> {
-    /// Reads the calls of methods called one of `names`. `None` if a file has
-    /// no tree or a syntax error.
+    /// Reads the calls of methods and constructors called one of `names`.
+    /// `None` if a file has no tree or a syntax error.
     fn new(
         files: &[&FileAnalysis<'a>],
         opaque: &'o [&'o str],
@@ -605,7 +649,7 @@ impl<'a, 'o> Version<'a, 'o> {
         Some(out)
     }
 
-    /// The candidate's method, if no call can mean another one.
+    /// The candidate's method or constructor, if no call can mean another one.
     fn target(&self, c: &Candidate) -> Option<Target<'_, 'a>> {
         let &[t] = self.by_name.get(c.class)?.as_slice() else {
             return None;
@@ -622,11 +666,17 @@ impl<'a, 'o> Version<'a, 'o> {
         let method = methods.next().filter(|m| !m.varargs)?;
         let alone = methods.next().is_none();
         // An inherited or generated overload with as many parameters.
-        let hidden = ty.superclass.is_some()
-            || !ty.interfaces.is_empty()
-            || ty.delegates
-            || matches!(c.method, "equals" | "wait");
-        (alone && (method.argc == 0 || !hidden)).then_some(Target { ty: t, method })
+        // Constructors are not inherited.
+        let hidden = if method.is_constructor {
+            ty.generates_constructors
+        } else {
+            method.argc > 0
+                && (ty.superclass.is_some()
+                    || !ty.interfaces.is_empty()
+                    || ty.delegates
+                    || matches!(c.method, "equals" | "wait"))
+        };
+        (alone && !hidden).then_some(Target { ty: t, method })
     }
 
     /// The calls of `target` by caller, and how many of them surely ignore
@@ -658,13 +708,21 @@ impl<'a, 'o> Version<'a, 'o> {
     /// Whether `call` surely means `target`, whose type its receiver names,
     /// and was no error before the exception.
     fn compiles(&self, call: &Call, target: &Target) -> bool {
+        let method = target.method;
+        // A method may have the name of a class.
+        if method.is_constructor != (call.on == On::Constructor) {
+            return false;
+        }
+        let Some(ty) = self.types.get(target.ty) else {
+            return false;
+        };
+        let creates = ty.kind == Kind::Class && !ty.is_abstract;
         match call.on {
             On::Variable => true,
-            On::Type => target.method.is_static && !self.may_be_variable(&call.receiver),
-            On::New => self
-                .types
-                .get(target.ty)
-                .is_some_and(|ty| ty.kind == Kind::Class && !ty.is_abstract),
+            On::Type => method.is_static && !self.may_be_variable(&call.receiver),
+            On::New => creates,
+            On::Bare => call.ty == target.ty && (method.is_static || !call.static_context),
+            On::Constructor => creates && (!method.is_private || call.file == ty.file),
         }
     }
 
@@ -886,7 +944,7 @@ impl<'a, 'o> Version<'a, 'o> {
                         .find(|c| c.kind() == "type_identifier")
                         .and_then(|n| text(n, src)),
                 ),
-                "method_declaration" => {
+                "method_declaration" | "constructor_declaration" => {
                     if let Some(ty) = within.and_then(|t| self.types.get_mut(t)) {
                         ty.methods.extend(method(node, &place));
                     }
@@ -927,7 +985,7 @@ impl<'a, 'o> Version<'a, 'o> {
                         }
                     }
                 }
-                "method_invocation" => {
+                "method_invocation" | "object_creation_expression" => {
                     let owner = within.and_then(|t| Some((t, self.types.get(t)?)));
                     if let Some((t, ty)) = owner.filter(|(_, ty)| ty.named) {
                         let call = call(node, parents, names, &place, (t, ty), &mut callables);
@@ -1061,6 +1119,7 @@ fn declared<'a>(node: Node, parent: Option<Node>, place: &Place<'a>) -> Option<T
         methods: Vec::new(),
         fields: HashMap::new(),
         delegates: false,
+        generates_constructors: false,
     };
     if kind == Kind::Body {
         return Some(ty);
@@ -1085,6 +1144,18 @@ fn declared<'a>(node: Node, parent: Option<Node>, place: &Place<'a>) -> Option<T
                         ty.interfaces.extend(place.types(list, true));
                     }
                 }
+            }
+            "modifiers" => {
+                ty.generates_constructors = children(child)
+                    .into_iter()
+                    .filter(|a| is_annotation(a.kind()))
+                    .any(|a| {
+                        let name = a.child_by_field_name("name");
+                        name.and_then(|n| text(n, place.src)).map_or(true, |n| {
+                            let simple = n.rsplit('.').next().unwrap_or(n).trim();
+                            LOMBOK_CONSTRUCTORS.contains(&simple)
+                        })
+                    });
             }
             // The components of a record.
             "formal_parameters" => {
@@ -1126,8 +1197,10 @@ fn method<'a>(node: Node, place: &Place<'a>) -> Option<Method<'a>> {
         .collect();
     Some(Method {
         name: text(node.child_by_field_name("name")?, place.src)?,
+        is_constructor: node.kind() == "constructor_declaration",
         argc: params.len(),
         is_static: has_modifier(node, "static"),
+        is_private: has_modifier(node, "private"),
         varargs: params.iter().any(|p| p.kind() != "formal_parameter"),
         throws: children(node)
             .into_iter()
@@ -1162,9 +1235,10 @@ fn created(node: Node) -> Option<Node> {
     node.child_by_field_name("type").filter(|_| plain)
 }
 
-/// The call `node` of a method called one of `names`, on a variable, a type or
-/// a new object. A receiver that is a field or a type has no `within`: which
-/// of them it is, and the field's type, are not known yet.
+/// The call `node` of a method called one of `names`, on a variable, a type, a
+/// new object or nothing, or of the constructor of a class called one of them.
+/// A receiver that is a field or a type has no `within`: which of them it is,
+/// and the field's type, are not known yet.
 fn call<'t, 'a>(
     node: Node<'t>,
     parents: &[Node<'t>],
@@ -1174,26 +1248,50 @@ fn call<'t, 'a>(
     callables: &mut Callables<'t, 'a>,
 ) -> Option<Call<'a>> {
     let src = place.src;
-    let name = text(node.child_by_field_name("name")?, src)?;
+    let unknown = |name| TypeRef {
+        text: name,
+        file: place.file,
+        at: node.start_byte(),
+        within: None,
+    };
+    let (name, receiver, on) = if node.kind() == "object_creation_expression" {
+        let class = place.type_ref(created(node)?, true)?;
+        (class.text, class, On::Constructor)
+    } else {
+        let name = text(node.child_by_field_name("name")?, src)?;
+        if !names.contains(name) {
+            return None;
+        }
+        // `k.super.m()` and the like have more parts.
+        if children(node).iter().any(|c| c.kind() == "super") {
+            return None;
+        }
+        let (receiver, on) = match node.child_by_field_name("object") {
+            None => {
+                let own = TypeRef {
+                    within: Some(t),
+                    ..unknown(ty.name)
+                };
+                (own, On::Bare)
+            }
+            Some(object) => match object.kind() {
+                // Unless a variable of the name is found.
+                "identifier" => (unknown(text(object, src)?), On::Type),
+                "field_access" if object.child_by_field_name("object")?.kind() == "this" => {
+                    let parts = children(object);
+                    (parts.len() == 3).then_some(())?;
+                    let field = object.child_by_field_name("field")?;
+                    (unknown(text(field, src)?), On::Variable)
+                }
+                "object_creation_expression" => (place.type_ref(created(object)?, true)?, On::New),
+                _ => return None,
+            },
+        };
+        (name, receiver, on)
+    };
     if !names.contains(name) {
         return None;
     }
-    // `k.super.m()` and the like have more parts.
-    if children(node).iter().any(|c| c.kind() == "super") {
-        return None;
-    }
-    let object = node.child_by_field_name("object")?;
-    let (receiver, on) = match object.kind() {
-        // Unless a variable of the name is found.
-        "identifier" => (object, On::Type),
-        "field_access" if object.child_by_field_name("object")?.kind() == "this" => {
-            let parts = children(object);
-            (parts.len() == 3).then_some(())?;
-            (object.child_by_field_name("field")?, On::Variable)
-        }
-        "object_creation_expression" => (created(object)?, On::New),
-        _ => return None,
-    };
     let argc = children(node.child_by_field_name("arguments")?)
         .iter()
         .filter(|n| n.is_named())
@@ -1205,6 +1303,7 @@ fn call<'t, 'a>(
         *unclear |= types.iter().any(Option::is_none);
         handled.extend(types.into_iter().flatten());
     };
+    let mut static_context = false;
     let mut callable = None;
     let mut below = node;
     for &up in parents.iter().rev() {
@@ -1213,6 +1312,7 @@ fn call<'t, 'a>(
                 callable = Some(up);
                 break;
             }
+            "explicit_constructor_invocation" => static_context = true,
             "lambda_expression" => unclear = true,
             "try_statement" | "try_with_resources_statement" => {
                 let is = |field: &str| up.child_by_field_name(field) == Some(below);
@@ -1242,6 +1342,7 @@ fn call<'t, 'a>(
         below = up;
     }
     let callable = callable?;
+    static_context |= has_modifier(callable, "static");
     for part in children(callable) {
         match part.kind() {
             "throws" => take(place.types(part, false), &mut unclear),
@@ -1255,30 +1356,21 @@ fn call<'t, 'a>(
         }
     }
 
-    let unknown = |name| TypeRef {
-        text: name,
-        file: place.file,
-        at: object.start_byte(),
-        within: None,
-    };
-    let (receiver, on) = match on {
-        On::New => (place.type_ref(receiver, true)?, on),
-        On::Variable => (unknown(text(receiver, src)?), on),
-        On::Type => {
-            let name = text(receiver, src)?;
-            let binders = callables
-                .binders
-                .entry(callable.id())
-                .or_insert_with(|| binders(callable, src));
-            match binders.get(name).map(Vec::as_slice) {
-                None => (unknown(name), on),
-                Some([one]) if one.scope.contains(&node.start_byte()) => {
-                    let (declaration, declarator) = one.typed?;
-                    (place.variable(declaration, declarator)?, On::Variable)
-                }
-                Some(_) => return None,
+    let (receiver, on) = if on == On::Type {
+        let binders = callables
+            .binders
+            .entry(callable.id())
+            .or_insert_with(|| binders(callable, src));
+        match binders.get(receiver.text).map(Vec::as_slice) {
+            None => (receiver, on),
+            Some([one]) if one.scope.contains(&node.start_byte()) => {
+                let (declaration, declarator) = one.typed?;
+                (place.variable(declaration, declarator)?, On::Variable)
             }
+            Some(_) => return None,
         }
+    } else {
+        (receiver, on)
     };
     // The body of an interface has constants, which are not followed.
     (ty.kind != Kind::Body).then_some(())?;
@@ -1289,6 +1381,7 @@ fn call<'t, 'a>(
         name,
         argc,
         on,
+        static_context,
         receiver,
         handled,
         unclear,
@@ -1545,7 +1638,18 @@ mod tests {
         let [fixed, fixed_throws] = [K, THROWS].map(|k| k.replace("void", "static void"));
         let static_call = B.replace("k.run()", "K.run()");
         assert_eq!(names(&fixed, &fixed_throws, &static_call), ["K.run"]);
+        let [made, made_throws] = [K, THROWS].map(|k| k.replace("void run", "K"));
+        let new = "class B {\n    Object b() {\n        return new K();\n    }\n}\n";
+        assert_eq!(names(&made, &made_throws, new), ["K.K"]);
         for (what, old, k, b) in [
+            ("a constructor throws alone", &*made, &*made_throws, ""),
+            ("a new alone", &made, &made, new),
+            (
+                "a constructor throws and a file without the name",
+                &made,
+                &made_throws,
+                "class B {\n}\n",
+            ),
             ("a static throws alone", &*fixed, &*fixed_throws, ""),
             ("a static call alone", &fixed, &fixed, &static_call),
             ("a body edit and a call", K, edited.as_str(), B),
