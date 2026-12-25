@@ -668,6 +668,7 @@ struct ScriptEdit<'a> {
 /// - the sides changed different words, with an unchanged word between them.
 ///   At one same place, only whole `&&` commands or file paths of a list are
 ///   both kept, ours first;
+/// - each changed command is surely one of base's, edited (`surely_paired`);
 /// - neither changed an option in front of words the other changed, which may
 ///   be the option's values;
 /// - no command either side touched changes the shell the others run in (`cd`);
@@ -731,11 +732,15 @@ fn merge_script(base: &str, ours: &str, theirs: &str) -> Option<String> {
 }
 
 /// What turns base into `side`, in order. `None` when that is ambiguous: a
-/// command or word repeated or moved, or a run of commands replaced by another
-/// number of them.
+/// command or word repeated or moved, or an edited command that could be another
+/// one of base's (see [`surely_paired`]).
 fn script_edits<'a>(b: &Script<'a>, side: &Script<'a>) -> Option<Vec<ScriptEdit<'a>>> {
     let mut edits = Vec::new();
-    for (bg, sg) in align(&b.all(), &side.all())? {
+    let gaps = align(&b.all(), &side.all())?;
+    if !surely_paired(b, side, &gaps) {
+        return None;
+    }
+    for (bg, sg) in gaps {
         // Where base's command before the gap ends and the one after starts.
         let before = bg.start.checked_sub(1).map(|n| b.commands[n].end);
         let after = b.commands.get(bg.end).map(|c| c.start);
@@ -765,24 +770,50 @@ fn script_edits<'a>(b: &Script<'a>, side: &Script<'a>) -> Option<Vec<ScriptEdit<
                 new: Vec::new(),
                 within: None,
             });
-        } else if bg.len() == sg.len() {
-            for (bc, sc) in bg.zip(sg) {
-                let start = b.commands[bc].start;
-                for (bw, sw) in align(b.command(bc), side.command(sc))? {
-                    let at = start + bw.start..start + bw.end;
-                    edits.push(ScriptEdit {
-                        span: (at.start, at.end),
-                        at,
-                        new: side.command(sc)[sw].to_vec(),
-                        within: Some((bc, sc)),
-                    });
-                }
-            }
         } else {
-            return None;
+            // `surely_paired`: one command, edited.
+            let (bc, sc) = (bg.start, sg.start);
+            let start = b.commands[bc].start;
+            for (bw, sw) in align(b.command(bc), side.command(sc))? {
+                let at = start + bw.start..start + bw.end;
+                edits.push(ScriptEdit {
+                    span: (at.start, at.end),
+                    at,
+                    new: side.command(sc)[sw].to_vec(),
+                    within: Some((bc, sc)),
+                });
+            }
         }
     }
     (apply_edits(b, edits.iter().collect())? == side.words).then_some(edits)
+}
+
+/// Whether every command the side put in place of one of base's is surely an
+/// edit of that command. The other side's edit of it lands there, so a side that
+/// moved and edited commands, or dropped one and added another, must not pass:
+///
+/// - one command took the place of one, not a run of several;
+/// - neither shares a word with any other command the side changed, added or
+///   removed. A moved command keeps a word, its program if nothing else.
+fn surely_paired(
+    b: &Script<'_>,
+    side: &Script<'_>,
+    gaps: &[(std::ops::Range<usize>, std::ops::Range<usize>)],
+) -> bool {
+    let words = |n: usize| {
+        let (bg, sg) = &gaps[n];
+        let of_base = bg.clone().flat_map(|c| b.command(c));
+        of_base.chain(sg.clone().flat_map(|c| side.command(c)))
+    };
+    (0..gaps.len()).all(|n| {
+        let (bg, sg) = &gaps[n];
+        if bg.is_empty() || sg.is_empty() {
+            return true;
+        }
+        let own: HashSet<_> = words(n).collect();
+        let mut others = (0..gaps.len()).filter(|&m| m != n).flat_map(words);
+        bg.len() == 1 && sg.len() == 1 && !others.any(|w| own.contains(w))
+    })
 }
 
 /// The gaps between the items `base` and `side` share, as a range of each.
@@ -882,11 +913,41 @@ fn reaches_values(b: &Script<'_>, command: usize, x: &ScriptEdit<'_>, y: &Script
     touched().any(|w| *w == "--") || y.at.start <= next.unwrap_or(end)
 }
 
-/// Programs whose first arguments pick what really runs, so two edits merge
-/// only when both just add words.
-const RUNNERS: [&str; 15] = [
-    "npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "node", "deno", "tsx", "ts-node", "sh",
-    "bash", "python", "python3",
+/// Programs whose arguments pick what really runs, so two edits merge only when
+/// both just add words.
+const RUNNERS: [&str; 32] = [
+    "npm",
+    "npx",
+    "pnpm",
+    "pnpx",
+    "yarn",
+    "bun",
+    "bunx",
+    "node",
+    "deno",
+    "tsx",
+    "ts-node",
+    "sh",
+    "bash",
+    "python",
+    "python3",
+    "dotenv",
+    "dotenvx",
+    "env-cmd",
+    "cross-env-shell",
+    "nodemon",
+    "concurrently",
+    "npm-run-all",
+    "run-s",
+    "run-p",
+    "turbo",
+    "nx",
+    "lerna",
+    "nyc",
+    "c8",
+    "time",
+    "uv",
+    "poetry",
 ];
 
 /// Whether `word` is a shell assignment, `NAME=value`.

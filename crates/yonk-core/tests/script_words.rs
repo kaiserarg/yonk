@@ -248,6 +248,7 @@ fn the_program_changed() {
     conflict("jest src lib", "vitest src lib", "jest src lib --ci");
     conflict("A=1 jest src lib", "A=1 vitest src lib", "A=1 jest src lib --ci");
     conflict("npx jest src lib", "npx vitest src lib", "npx jest src lib --ci");
+    conflict("dotenv jest src lib", "dotenv vitest src lib", "dotenv jest src lib --ci");
 }
 
 #[test]
@@ -255,6 +256,50 @@ fn moved_or_repeated_words() {
     conflict("lint a b c d", "lint b a c d", "lint a b c e");
     conflict("lint a x a d", "lint b x a d", "lint a x a e");
     conflict("a && b && c", "b && a && c", "a && b && c && d");
+}
+
+/// The other side's edit must never land on another command than its own.
+#[test]
+fn a_command_both_moved_and_edited() {
+    for (base, ours, theirs) in [
+        // Swapped, and both edited.
+        (
+            "tsc --project a --noEmit && tsc --project b --noEmit",
+            "tsc --project b --noEmit --strict && tsc --project a --strict --noEmit",
+            "tsc --project a --noEmit && tsc --project b --noEmit --pretty",
+        ),
+        // The first dropped, the second edited, a third added.
+        (
+            "tsc -p a --noEmit && tsc -p b --noEmit",
+            "tsc -p b --noEmit --strict && tsc -p c --noEmit",
+            "tsc -p a --noEmit && tsc -p b --noEmit --declaration",
+        ),
+        // Swapped around a command that stays.
+        (
+            "tsc -p a --noEmit && clean && tsc -p b --noEmit",
+            "tsc -p b --noEmit --strict && clean && tsc -p a --strict --noEmit",
+            "tsc -p a --noEmit && clean && tsc -p b --noEmit --pretty",
+        ),
+        (
+            "lint a x && clean && check b y",
+            "check c y && clean && lint d x",
+            "lint a x && clean && check b y --all",
+        ),
+        // Moved behind it, with a new command in its old place.
+        (
+            "tsc -p a --noEmit && clean",
+            "tsc -p c --noEmit && clean && tsc -p a --noEmit --strict",
+            "tsc -p a --noEmit --pretty && clean",
+        ),
+        // Moved in front of it, over a command that went.
+        (
+            "tsc -p a --noEmit && clean && tsc -p b --noEmit",
+            "tsc -p b --noEmit --strict && clean",
+            "tsc -p a --noEmit --pretty && clean && tsc -p b --noEmit",
+        ),
+    ] {
+        conflict(base, ours, theirs);
+    }
 }
 
 #[test]
