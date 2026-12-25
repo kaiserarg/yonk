@@ -711,6 +711,43 @@ fn a_trait_written_by_hand_is_not_reported() {
             ),
         ]);
     }
+    // Under another name, in one file or re-exported from another.
+    let renamed = [
+        (DEBUG_USE, "Debug", imps[0], "std::fmt::Debug"),
+        (EQ_USE, "PartialEq", imps[1], "std::cmp::PartialEq"),
+        (COPY_USE, "Copy", imps[2], "std::marker::Copy"),
+    ];
+    for (user, t, imp, path) in renamed {
+        let (module, _) = path.rsplit_once("::").unwrap();
+        let imp = imp.replace(&format!("{path} for"), &format!("{t} for"));
+        let imp = imp.replace(&format!("impl {t} for"), "impl D for");
+        assert!(imp.contains("impl D for P"), "{imp}");
+        let own = |import: &str| {
+            let own = format!("{import}\n\n{}\n{imp}", dropping(DERIVES, t));
+            let a = file("src/a.rs", DERIVES, &own, DERIVES);
+            vec![a, new("src/u.rs", user)]
+        };
+        let third = |import: &str| {
+            let third = format!("use crate::a::P;\n{import}\n\n{imp}");
+            [with(user, t), vec![file("src/c.rs", "", &third, "")]].concat()
+        };
+        let alias = format!("use {path} as D;");
+        let list = format!("use {module}::{{{t} as D}};");
+        let exported = file("src/d.rs", "", &format!("pub {alias}\n"), "");
+        no_finding(vec![
+            (user, own(&alias)),
+            (user, own(&list)),
+            (user, third(&alias)),
+            (user, third(&list)),
+            (user, [third("use crate::d::D;"), vec![exported]].concat()),
+        ]);
+        // Without a name there is nothing to implement it by.
+        let unnamed = file("src/c.rs", "", &format!("use {path} as _;\n"), "");
+        let files = [with(user, t), vec![unnamed]].concat();
+        for side in SIDES {
+            assert_eq!(findings(&files, side).len(), 1, "{user} ({side:?})");
+        }
+    }
     let of_ref = format!("use crate::a::P;\n\n{}", imps[0].replace("for P", "for &P"));
     let derives_eq = DERIVES.replace("PartialEq", "PartialEq, Eq");
     no_finding(vec![

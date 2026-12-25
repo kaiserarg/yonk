@@ -51,7 +51,8 @@
 //!   through an alias of `P`. For `Default`, also any other `default` function
 //!   that `P::default()` may call, and for `Clone` any other `clone`;
 //! - a trait name that the merge defines, or imports from outside `std`
-//!   (`use derive_more::Debug`);
+//!   (`use derive_more::Debug`), or under another name (`use std::fmt::Debug as
+//!   D`): an `impl D for P` may be of it;
 //! - `PartialEq`, when `P` still derives `Eq` or `PartialOrd`: they need it, so
 //!   it is written by hand somewhere;
 //! - `Debug`, when the merge may have a formatting macro of its own: a
@@ -89,7 +90,8 @@
 //!
 //! An inherent `default` or `clone` (or a trait's) in a file outside the merge
 //! can't be seen, so a call of that one is reported wrongly. So is a second use
-//! by value after a call of a function from another file that never returns. A
+//! by value after a call of a function from another file that never returns, and
+//! a trait written by hand under a name that such a file gives it. A
 //! `#[cfg]` on the `mod x;` line of an enum's file is not looked at either.
 //!
 //! # Cost
@@ -597,8 +599,14 @@ fn block(files: &[RustFile], opaque: &[&str], dropped: &mut Items) -> Option<()>
                 } else {
                     "path"
                 };
-                if let Some(d) = named(node, field).and_then(|p| dropped.get_mut(p)) {
+                let of = named(node, field).unwrap_or_default();
+                if let Some(d) = dropped.get_mut(of) {
                     d.keep_all();
+                }
+                // `use std::fmt::Debug as D`: any `impl D for P` may be of it.
+                // Nothing can name a trait imported as `_`.
+                if TRAITS.contains(&of) && field_text(node, "alias", src) != Some("_") {
+                    keep_in_all(dropped, of);
                 }
             }
             "macro_definition" => {
