@@ -424,6 +424,20 @@ struct ViewTree<'a> {
 }
 
 impl RepoFiles for ViewTree<'_> {
+    fn files_named(&self, names: &[String]) -> Option<Vec<String>> {
+        let args = [
+            "ls-tree",
+            "-r",
+            "-z",
+            "--full-tree",
+            "--name-only",
+            self.rev,
+        ];
+        let tree = self.view.git_stdout(&args, "listing a tree").ok()?;
+        let tree = String::from_utf8(tree).ok()?;
+        Some(paths_named(&tree, names))
+    }
+
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {
         let specs = tree_specs(self.rev, paths, self.skip);
         let ids: Vec<&str> = specs.iter().flatten().map(String::as_str).collect();
@@ -435,6 +449,13 @@ impl RepoFiles for ViewTree<'_> {
             .map(|s| s.as_deref().and_then(|s| blobs.remove(s).flatten()))
             .collect()
     }
+}
+
+/// The paths of a NUL-terminated listing whose file name is one of `names`.
+fn paths_named(tree: &str, names: &[String]) -> Vec<String> {
+    let named = |p: &&str| names.iter().any(|n| p.rsplit('/').next() == Some(n));
+    let paths = tree.split_terminator('\0').filter(named);
+    paths.map(str::to_owned).collect()
 }
 
 /// The `rev:path` object name of each path, `None` for one that must not
@@ -604,6 +625,21 @@ mod tests {
                 Some("abc:app/deco.py".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn paths_are_listed_by_exact_file_name() {
+        let tree = "K.java\0a b/K.java\0a/XK.java\0K.java/x\0a/K.kt\0k.java\0";
+        for (names, want) in [
+            (&["K.java"][..], &["K.java", "a b/K.java"][..]),
+            (&["K.java", "K.kt"], &["K.java", "a b/K.java", "a/K.kt"]),
+            (&["L.java"], &[]),
+            (&[], &[]),
+        ] {
+            let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            assert_eq!(paths_named(tree, &names), want, "{names:?}");
+        }
+        assert!(paths_named("", &["K.java".to_owned()]).is_empty());
     }
 
     #[test]

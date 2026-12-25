@@ -10,8 +10,10 @@
 //! string that is in the dict in base and on the reading side, and neither on
 //! the removing side nor in the merge. The read is in the home or in another
 //! Python file of the merge with one top-level `from M import CFG`, where only
-//! the home can be `M`. It is reported when the removing side reads the key
-//! nowhere, and the reading side and the merge read it more often than base.
+//! the home can be `M`. A read through the module, `m.CFG["port"]`, counts too
+//! when a top-level `import m` or `import M as m` is the file's only binding of
+//! `m`. It is reported when the removing side reads the key nowhere, and the
+//! reading side and the merge read it more often than base.
 //!
 //! The finding can reject a clean entity merge, so [`uses`] knows the few uses
 //! that leave a dict as it is, and any other use of the name, in any file of
@@ -31,10 +33,13 @@
 //!
 //! # Limits
 //!
-//! Not seen: files the merge did not change, a read through the module
-//! (`m.CFG["port"]`), through a file that exports the dict again or through
-//! another variable, `from a import CFG` in another directory than `a.py`, and
-//! a key whose text is still a key somewhere in the dict, as in a nested one.
+//! Not seen: files the merge did not change, a read through a file that exports
+//! the dict again or through another variable, `import a` or `from a import CFG`
+//! in another directory than `a.py`, and a key whose text is still a key
+//! somewhere in the dict, as in a nested one. Nor is a read through a module
+//! that is imported as `import p.m` (`p.m.CFG["port"]`), by `from p import m`,
+//! or inside a function, an `if` or a `try`, or that the file also uses by
+//! itself (`f(m)`).
 //!
 //! # Cost
 //!
@@ -47,7 +52,7 @@ use super::{count, mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide
 use crate::{Entity, EntityKind, Language};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use tree_sitter::Node;
+use tree_sitter::{Node, Tree};
 
 /// Names that may bind or change a variable of a module unseen.
 const DYNAMIC: &[&str] = &[
@@ -261,7 +266,8 @@ fn is_plain_value(node: Node) -> bool {
 
 /// What the files do with a key in one version.
 struct Uses {
-    /// The reads of the key in each file that surely are of the dict.
+    /// The reads of the key in each file that surely are of the dict, by its
+    /// name or through its module.
     reads: Vec<usize>,
     /// There is a use of the key that may be of the dict, or that expects it
     /// to be missing.
@@ -307,13 +313,20 @@ fn uses_in<'a>(
     let (mut bare, mut member) = (Seen::default(), Seen::default());
     let (mut defs, mut binds) = (0, 0);
     let mut imports = Vec::new();
+    let mut member_reads = Vec::new();
     let mut unsure = false;
     walk(&tree, |node| match node.kind() {
         "wildcard_import" => unsure = true,
         "string_content" => unsure |= names_dict(node, name, src),
         "identifier" if src.get(node.byte_range()) == Some(name) => match role(node) {
             Role::Use => bare.add(use_of(node, key, src)),
-            Role::Member(node) => member.add(use_of(node, key, src)),
+            Role::Member(node) => {
+                let found = use_of(node, key, src);
+                if matches!(found, Use::Read) {
+                    member_reads.push(node);
+                }
+                member.add(found);
+            }
             Role::Define => defs += 1,
             Role::Bind => binds += 1,
             Role::Import(module) => imports.push(module),
@@ -324,27 +337,100 @@ fn uses_in<'a>(
     if unsure || member.unsure {
         return None;
     }
-    let mut other = member.guarded || member.reads > 0;
+    // The reads through a name that surely is the home module.
+    let mut through = 0;
+    let mut is_home_module: HashMap<&str, bool> = HashMap::new();
+    for read in &member_reads {
+        let object = read.child_by_field_name("object");
+        let Some(object) = object.filter(|o| o.kind() == "identifier") else {
+            continue;
+        };
+        let Some(object) = src.get(object.byte_range()) else {
+            continue;
+        };
+        let sure = *is_home_module.entry(object).or_insert_with(|| {
+            module_of(&tree, object, src)
+                .is_some_and(|module| reaches(files, f, home, v, module) == Some(true))
+        });
+        through += usize::from(sure);
+    }
+    let mut other = member.guarded || member.may_fail || through < member.reads;
+    if member.guarded {
+        through = 0;
+    }
     let is_home = std::ptr::eq(f, home);
     let ours = match (defs, binds, imports.as_slice()) {
         (1, 0, []) if is_home => true,
         (0, 0, [module]) if !is_home => reaches(files, f, home, v, *module)?,
-        // Only `m.CFG`, or a comment.
-        (0, 0, []) if !is_home && !bare.any => return Some((0, other)),
+        // Only `m.CFG`, a comment or a string.
+        (0, 0, []) if !is_home && !bare.any => return Some((through, other)),
         // A name of its own.
-        (_, _, []) if !is_home && defs + binds > 0 => return Some((0, other)),
+        (_, _, []) if !is_home && defs + binds > 0 => return Some((through, other)),
         _ => return None,
     };
     if bare.unsure {
         return None;
     }
     other |= bare.guarded || (!ours && bare.reads > 0);
-    let sure = ours && !bare.guarded && !member.guarded;
+    let reads = match ours {
+        true if bare.guarded || member.guarded => 0,
+        true => bare.reads + through,
+        false => through,
+    };
     // A read that may fail makes `other` true, but hides no other read.
-    Some((
-        if sure { bare.reads } else { 0 },
-        other || bare.may_fail || member.may_fail,
-    ))
+    Some((reads, other || bare.may_fail))
+}
+
+/// The module that `name` surely is everywhere in the file: the `dotted_name`
+/// of the one top-level `import name` or `import M as name`, when nothing else
+/// can bind `name`. Any use that is not known to be harmless gives `None`.
+fn module_of<'t>(tree: &'t Tree, name: &str, src: &str) -> Option<Node<'t>> {
+    let mut module = None;
+    let mut sure = true;
+    walk(tree, |node| {
+        if !sure || node.kind() != "identifier" || src.get(node.byte_range()) != Some(name) {
+            return;
+        }
+        if let Some(found) = module_import(node) {
+            sure = module.replace(found).is_none();
+        } else {
+            sure = keeps_binding(node);
+        }
+    });
+    module.filter(|_| sure)
+}
+
+/// The module that a top-level `import` statement binds `name` to. `import p.m`
+/// binds `p`, but is not taken for one: it says nothing of what `p` holds.
+fn module_import(name: Node) -> Option<Node> {
+    let item = name.parent()?;
+    let module = match item.kind() {
+        "dotted_name" if item.named_child_count() == 1 => item,
+        "aliased_import" if item.child_by_field_name("alias") == Some(name) => {
+            item.child_by_field_name("name")?
+        }
+        _ => return None,
+    };
+    let statement = item.parent()?;
+    let top = statement.kind() == "import_statement" && statement.parent()?.kind() == "module";
+    top.then_some(module)
+}
+
+/// Whether `name` surely binds nothing: `name.x`, `x.name`, `f(name=1)` and
+/// `from name import x`.
+fn keeps_binding(name: Node) -> bool {
+    let Some(parent) = name.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        "attribute" => true,
+        "keyword_argument" => parent.child_by_field_name("name") == Some(name),
+        "dotted_name" if parent.named_child_count() == 1 => parent.parent().is_some_and(|s| {
+            s.kind() == "import_from_statement"
+                && s.child_by_field_name("module_name") == Some(parent)
+        }),
+        _ => false,
+    }
 }
 
 /// The uses of one spelling of the dict in a file.

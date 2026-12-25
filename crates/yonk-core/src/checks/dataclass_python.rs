@@ -10,8 +10,9 @@
 //! exactly one side, and merged as that side wrote them. A finding needs a
 //! merged call `P(..)` that fits the old fields and leaves a required one of
 //! the new fields unset, that the other side added, in the file of the class
-//! or in one that has a top-level `from M import P`. Every call in base, ours
-//! and theirs must fit the fields of its own version.
+//! or in one that has a top-level `from M import P`. The call may also be
+//! `a.P(..)` in a file whose only binding of `a` is a top-level `import a`.
+//! Every call in base, ours and theirs must fit the fields of its own version.
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out:
@@ -25,19 +26,24 @@
 //!   else, has a star import, or mentions `setattr`, `patch` or `globals`;
 //! - a class `P` when any file of the merge but prose, even an unreadable one,
 //!   names `P.__init__` or `P.__new__`, which may patch the constructor;
+//! - a call `a.P(..)` where `a` is bound twice or in another way, where a
+//!   second file of the merge may be the module `a`, or in a file that
+//!   mentions `sys.modules`;
 //! - a call with `*args`, `**kwargs` or a generator argument, or one that may
 //!   be there to fail: in a `try`, a lambda, a `with` that expects an
 //!   exception, a test marked `xfail` or `expectedFailure`, or a file whose
 //!   `pytestmark` may mark every test `xfail`.
 //!
-//! Not followed: a call through a module (`a.P(1)`) or an aliased import, a
-//! class with any base class, a subclass, and `namedtuple(..)`.
+//! Not followed: an aliased import (`import a as m`, `from a import P as Q`),
+//! a module in a package (`import p.a`, `from p import a`), a class with any
+//! base class, a subclass, and `namedtuple(..)`.
 //!
 //! # Cost
 //!
 //! Nothing is walked, and no version parsed again, unless the entities show
 //! that one side changed an annotated member of a class and the other side
-//! changed a file that mentions the class ([`candidates`]).
+//! changed a file that mentions the class ([`candidates`]). A calling file is
+//! walked a second time only if it has a call `a.P(..)`.
 
 use super::arity::py_module_paths;
 use super::{
@@ -334,18 +340,70 @@ fn calls<'a>(
     let reached = match uses.binding {
         Some(Binding::Class(_)) => std::ptr::eq(f, home),
         Some(Binding::From(module)) => reaches(files, f, home, v, module),
-        Some(Binding::Module) | None => false,
+        Some(Binding::Module(_)) | None => false,
     };
-    if !reached {
-        return Some(Vec::new());
-    }
+    let mut found = if reached { uses.calls } else { Vec::new() };
+    found.extend(module_calls(files, f, home, v, &tree, uses.members)?);
     Some(
-        uses.calls
+        found
             .into_iter()
             .filter(|&call| !may_fail(call, src))
             .filter_map(|call| read_call(call, src))
             .collect(),
     )
+}
+
+/// Those of `members`, the calls `x.P(..)` in version `v` of `f`, where `x` is
+/// the module `home`, imported with a top-level `import x`. `None` when `x`
+/// may mean something else there.
+fn module_calls<'t, 'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    home: &FileAnalysis<'a>,
+    v: usize,
+    tree: &Tree,
+    mut members: Vec<Node<'t>>,
+) -> Option<Vec<Node<'t>>> {
+    let src = f.src[v];
+    let Some(module) = home.path.and_then(top_module) else {
+        return Some(Vec::new());
+    };
+    if std::ptr::eq(f, home) {
+        return Some(Vec::new());
+    }
+    members.retain(|call| {
+        call.child_by_field_name("function")
+            .and_then(|function| function.child_by_field_name("object"))
+            .is_some_and(|x| x.kind() == "identifier" && text(x, src) == Some(module))
+    });
+    if members.is_empty() {
+        return Some(members);
+    }
+    // `sys.modules["a"] = ..` replaces the module.
+    if src.contains("sys.modules") {
+        return None;
+    }
+    let Some(Binding::Module(imported)) = uses(tree, src, module)?.binding else {
+        return Some(Vec::new());
+    };
+    // A script's own directory comes first on the path, which `reaches` doesn't
+    // know: `tools/u.py` may import `tools/a.py`. An empty file counts too.
+    let shadowed = files
+        .iter()
+        .filter(|m| m.lang == Language::Python && !std::ptr::eq(*m, home))
+        .filter_map(|m| m.path.and_then(|p| p.strip_suffix(".py")))
+        .map(|p| p.strip_suffix("/__init__").unwrap_or(p))
+        .any(|p| p.rsplit('/').next() == Some(module));
+    (!shadowed && reaches(files, f, home, v, imported)).then_some(members)
+}
+
+/// The name that `import` uses for the file at `path`; `None` for a module in
+/// a package.
+fn top_module(path: &str) -> Option<&str> {
+    let path = path.strip_suffix(".py")?;
+    let path = path.strip_suffix("/__init__").unwrap_or(path);
+    let name = path.strip_prefix("src/").unwrap_or(path);
+    (!name.contains('/')).then_some(name)
 }
 
 /// Whether `module`, the name of a module that `f` imports, is `home` in
@@ -415,8 +473,8 @@ enum Binding<'t> {
     Class(Node<'t>),
     /// A top-level `from M import name`, with the node of `M`.
     From(Node<'t>),
-    /// A top-level `import name`.
-    Module,
+    /// A top-level `import name`, with the node of `name`.
+    Module(Node<'t>),
 }
 
 enum Role<'t> {
@@ -424,6 +482,8 @@ enum Role<'t> {
     Read,
     /// It is the function of this call.
     Call(Node<'t>),
+    /// It is the attribute in this call `x.name(..)`.
+    Member(Node<'t>),
     Binds(Binding<'t>),
     /// It binds the name some other way, or may.
     Unsure,
@@ -432,6 +492,8 @@ enum Role<'t> {
 struct Uses<'t> {
     binding: Option<Binding<'t>>,
     calls: Vec<Node<'t>>,
+    /// The calls `x.name(..)`, whatever `x` is.
+    members: Vec<Node<'t>>,
 }
 
 /// What binds `name` in a file, and the calls of it. `None` when that is
@@ -441,6 +503,7 @@ fn uses<'t>(tree: &'t Tree, src: &str, name: &str) -> Option<Uses<'t>> {
     let mut out = Uses {
         binding: None,
         calls: Vec::new(),
+        members: Vec::new(),
     };
     walk(tree, |node| {
         if node.kind() == "wildcard_import" {
@@ -452,6 +515,7 @@ fn uses<'t>(tree: &'t Tree, src: &str, name: &str) -> Option<Uses<'t>> {
         match role(node) {
             Role::Read => {}
             Role::Call(call) => out.calls.push(call),
+            Role::Member(call) => out.members.push(call),
             Role::Binds(binding) => unsure = out.binding.replace(binding).is_some(),
             Role::Unsure => unsure = true,
         }
@@ -464,6 +528,14 @@ fn role(node: Node) -> Role {
         return Role::Unsure;
     };
     let is = |field: &str| parent.child_by_field_name(field) == Some(node);
+    if parent.kind() == "attribute" && is("attribute") {
+        let call = parent.parent().filter(|call| {
+            call.kind() == "call" && call.child_by_field_name("function") == Some(parent)
+        });
+        if let Some(call) = call {
+            return Role::Member(call);
+        }
+    }
     let read = match parent.kind() {
         "call" if is("function") => return Role::Call(parent),
         "argument_list"
@@ -530,7 +602,7 @@ fn dotted_role(dotted: Node) -> Role {
             Some(module) if single && at_top(parent) => Role::Binds(Binding::From(module)),
             _ => Role::Unsure,
         },
-        "import_statement" if single && at_top(parent) => Role::Binds(Binding::Module),
+        "import_statement" if single && at_top(parent) => Role::Binds(Binding::Module(dotted)),
         // `case P.x:`, but `case P:` binds it.
         "case_pattern" if !single => Role::Read,
         // Also an aliased import, whose other name is not followed.
@@ -631,7 +703,7 @@ impl<'a> File<'_, 'a> {
             == Some(name)
             && matches!(
                 uses(self.tree, self.src, module).and_then(|u| u.binding),
-                Some(Binding::Module)
+                Some(Binding::Module(_))
             )
     }
 
@@ -847,6 +919,10 @@ mod tests {
         assert_eq!(found(&field, CALLER), ["P"]);
         let method = HOME.replace("return 1", "return 2");
         assert!(found(&method, CALLER).is_empty(), "method edit");
+        let module = "import a\n\nO = a.P(1)\n";
+        assert_eq!(found(&field, module), ["P"]);
+        assert!(found(&method, module).is_empty(), "method edit, a.P");
+        assert!(found(HOME, module).is_empty(), "class unchanged, a.P");
         assert!(found(&field, "").is_empty(), "one side only");
         assert!(found(&field, "O = 1\n").is_empty(), "no mention of P");
         assert!(found(HOME, CALLER).is_empty(), "class unchanged");

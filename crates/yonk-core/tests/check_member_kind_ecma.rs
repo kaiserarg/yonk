@@ -1,6 +1,6 @@
-//! Bead yonk-dxf04: one side turns a TypeScript class property into a method,
-//! or a method into a getter, and the other adds a use that fits only the old
-//! kind. Git merges both cleanly. Every case checks git's own merged text, with
+//! Beads yonk-dxf04 and yonk-1lp83.60: one side turns a TypeScript class
+//! property or getter into a method, or a method into a getter, and the other
+//! adds a use that fits only the old kind. Git merges both cleanly. Every case checks git's own merged text, with
 //! the changing side on either side.
 
 use std::fs;
@@ -28,6 +28,7 @@ function pad2() {
 const FIELD: &str = "  size = 1;\n";
 const METHOD: &str = "  size(): number {\n    return 1;\n  }\n";
 const GETTER: &str = "  get size(): number {\n    return 1;\n  }\n";
+const SETTER: &str = "  set size(v: number) {\n    log(v);\n  }\n";
 const IMPORT: &str = "import { U } from \"./u\";\n";
 const CALL: &str = "\nexport const f = (u: U) => u.size() + 1;\n";
 const READ: &str = "\nexport const f = (u: U) => u.size + 1;\n";
@@ -99,6 +100,10 @@ fn to_getter(added: &str) -> Vec<File> {
 
 fn to_method(added: &str) -> Vec<File> {
     vec![home(FIELD, METHOD), user(&format!("{IMPORT}{added}"))]
+}
+
+fn getter_to_method(added: &str) -> Vec<File> {
+    vec![home(GETTER, METHOD), user(&format!("{IMPORT}{added}"))]
 }
 
 fn check_files(files: &[File], side: MergeSide) -> Vec<Finding> {
@@ -247,7 +252,7 @@ fn other_forms_of_the_member_are_reported() {
     ] {
         assert_read(&[home(before, after), user(&format!("{IMPORT}{READ}"))]);
     }
-    let setter = format!("{GETTER}  set size(v: number) {{\n    log(v);\n  }}\n");
+    let setter = format!("{GETTER}{SETTER}");
     for (before, after) in [
         (METHOD, setter.as_str()),
         ("  size() {\n    return 1;\n  }\n", GETTER),
@@ -456,7 +461,8 @@ fn a_member_that_cannot_be_judged_is_silent() {
         (METHOD.replace("size", "#size"), GETTER.replace("size", "#size")),
         (overloads, GETTER.into()),
         (twin(METHOD), twin(GETTER)),
-        // A getter that became a method, and one that became a field.
+        // The call fits the method the getter became. A getter that became a
+        // field is never judged.
         (GETTER.into(), METHOD.into()),
         (GETTER.into(), FIELD.into()),
     ] {
@@ -589,4 +595,184 @@ fn what_the_merge_did_not_break_is_silent() {
     ]);
     // The new use already fits the new kind.
     assert_silent(&[home(METHOD, GETTER), user(&fits)]);
+}
+
+/// The case of bead yonk-1lp83.60, as it is written there.
+#[test]
+fn a_getter_that_became_a_method_is_reported() {
+    let getter = "export class S {\n  get size(): number {\n    return 1;\n  }\n}\n";
+    let method = "export class S {\n  size(): number {\n    return 1;\n  }\n}\n";
+    let old = "export const u = 0;\n";
+    let new =
+        "import { S } from './a';\nexport function g(s: S): number {\n  return s.size + 1;\n}\n";
+    let files = [
+        file("a.ts", getter, method, getter),
+        file("u.ts", old, old, new),
+    ];
+    for (side, x, y) in [
+        (MergeSide::Ours, "ours", "theirs"),
+        (MergeSide::Theirs, "theirs", "ours"),
+    ] {
+        let found = check_files(&files, side);
+        assert_eq!(found.len(), 1, "({side:?}) {found:?}");
+        let f = &found[0];
+        assert_eq!(f.kind, FindingKind::ArityMismatch);
+        assert_eq!(f.symbol, "S.size");
+        assert_eq!(f.path.as_deref(), Some("u.ts"));
+        assert_eq!(f.side, Some(side));
+        assert_eq!(
+            f.message,
+            format!(
+                "{x} made `S.size` a method, but {y} added a use of it as a property, `s.size`"
+            )
+        );
+    }
+}
+
+#[test]
+fn other_forms_of_a_getter_that_became_a_method_are_reported() {
+    for used in ["u.size + 1", "1 - u.size", "u.size === 1", "`a ${u.size}`"] {
+        assert_read(&getter_to_method(&format!(
+            "\nexport const f = (u: U) => {used};\n"
+        )));
+    }
+    let read = user(&format!("{IMPORT}{READ}"));
+    let nullable = GETTER
+        .replace("get", "public get")
+        .replace("number", "string | null");
+    // The setter goes with the getter.
+    let pair = format!("{GETTER}{SETTER}");
+    for before in [nullable, pair] {
+        assert_read(&[home(&before, METHOD), read.clone()]);
+    }
+    let files = [home_adds(GETTER, METHOD, READ)];
+    let added = "a use of it as a property, `u.size`";
+    assert_broken(&files, "u.ts", "method", added);
+}
+
+#[test]
+fn an_old_getter_that_may_return_a_function_is_silent() {
+    let read = user(&format!("{IMPORT}{READ}"));
+    let untyped = GETTER.replace(": number", "");
+    assert_silent(&[home(&untyped, METHOD), read.clone()]);
+    for ty in ["any", "() => number", "Size", "number | Size"] {
+        let before = GETTER.replace("number", ty);
+        assert_silent(&[home(&before, METHOD), read.clone()]);
+    }
+}
+
+#[test]
+fn a_getter_whose_type_the_using_side_changed_is_silent() {
+    // Git would conflict here, so the merged text is written out: the method
+    // won. That both sides edited the member is another check's finding.
+    let (getter, method) = (class(GETTER), class(METHOD));
+    let any = getter.replace("number", "any");
+    let used = format!("{IMPORT}{READ}");
+    let check = |using: &str, side| {
+        let (ours, theirs, b_ours, b_theirs) = match side {
+            MergeSide::Ours => (method.as_str(), using, "", used.as_str()),
+            MergeSide::Theirs => (using, method.as_str(), used.as_str(), ""),
+        };
+        let mut found = check_merge(&[
+            FileVersions {
+                path: "u.ts",
+                base: &getter,
+                ours,
+                theirs,
+                merged: &method,
+            },
+            FileVersions {
+                path: "b.ts",
+                base: "",
+                ours: b_ours,
+                theirs: b_theirs,
+                merged: &used,
+            },
+        ]);
+        found.retain(|f| f.kind == FindingKind::ArityMismatch);
+        found
+    };
+    for side in SIDES {
+        // Any other edit of the getter leaves it a number.
+        let found = check(&getter.replace("return 1", "return 2"), side);
+        assert_eq!(found.len(), 1, "({side:?}) {found:?}");
+        let found = check(&any, side);
+        assert!(found.is_empty(), "({side:?}) {found:?}");
+    }
+}
+
+#[test]
+fn a_getter_used_where_a_function_may_be_wanted_is_silent() {
+    for used in [
+        "run(u.size);",
+        "return u.size;",
+        "const h = u.size;",
+        "return u.size === g;",
+        "if (u.size) g();",
+        // This fits the method.
+        "return u.size();",
+    ] {
+        let added = format!("\nexport function f(u: U, g: any) {{\n  {used}\n}}\n");
+        assert_silent(&getter_to_method(&added));
+    }
+}
+
+#[test]
+fn a_getter_that_cannot_be_judged_is_silent() {
+    let read = user(&format!("{IMPORT}{READ}"));
+    let twin = |member: &str| format!("  static size = 'a';\n{member}");
+    let marked = |mark: &str| {
+        (
+            GETTER.replace("get", &format!("{mark} get")),
+            METHOD.replace("size", &format!("{mark} size")),
+        )
+    };
+    for (before, after) in [
+        // The setter stays.
+        (format!("{GETTER}{SETTER}"), format!("{METHOD}{SETTER}")),
+        (twin(GETTER), twin(METHOD)),
+        (
+            format!("{GETTER}{}", GETTER.replace("get", "static get")),
+            format!("{METHOD}{}", GETTER.replace("get", "static get")),
+        ),
+        marked("static"),
+        marked("private"),
+        marked("protected"),
+        marked("@dec"),
+    ] {
+        assert_silent(&[home(&before, &after), read.clone()]);
+    }
+    // The class is declared twice.
+    for text in [
+        "\nexport class U {\n  other = 1;\n}\n",
+        "\nexport interface U {\n  other: string;\n}\n",
+    ] {
+        assert_silent(&with(getter_to_method(READ), text));
+    }
+}
+
+#[test]
+fn a_getter_use_the_merge_did_not_break_is_silent() {
+    let using = format!("{IMPORT}{READ}");
+    let fits = format!("{IMPORT}{CALL}");
+    let (getter, method) = (class(GETTER), class(METHOD));
+    // One side makes both changes.
+    assert_silent(&[
+        file("u.ts", &getter, &method, &getter),
+        file("b.ts", "", &using, ""),
+    ]);
+    assert_silent(&[file("u.ts", &getter, &getter, &method), user(&using)]);
+    // The use is in base already, or both sides add it.
+    assert_silent(&[home(GETTER, METHOD), file("b.ts", &using, &using, &using)]);
+    assert_silent(&[home(GETTER, METHOD), file("b.ts", "", &using, &using)]);
+    // Both sides make the method.
+    assert_silent(&[file("u.ts", &getter, &method, &method), user(&using)]);
+    // The changing side fixed the only use, the other side added none.
+    assert_silent(&[home(GETTER, METHOD), file("b.ts", &using, &fits, &using)]);
+    // The other side only adds a type to an old use.
+    let untyped = using.replace("(u: U)", "(u)");
+    assert_silent(&[
+        home(GETTER, METHOD),
+        file("b.ts", &untyped, &untyped, &using),
+    ]);
 }

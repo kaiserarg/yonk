@@ -1,7 +1,7 @@
 {
  "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
  "repo": "temporalio/temporal",
- "yonk": "a9f541fac005ec13c4e8b835b82f7ba577b3d161",
+ "yonk": "68584aedd0eb967742a37945dc1634ffeed89b63",
  "breaks": [
   {
    "candidate": "a1d8c7249e8d4097d8903129fbb1f7432eb6773e",
@@ -52,9 +52,17 @@
    "merge_base": "d9d2f62bed13f61c421168c9967b222244e29f46",
    "same_tree": true,
    "status": "ok",
-   "exit": 0,
+   "exit": 2,
    "files": 659,
    "findings": [
+    {
+     "path": "chasm/lib/callback/executors_test.go",
+     "kind": "duplicate-definition",
+     "symbol": "err",
+     "side": null,
+     "message": "line 187 of the merged file declares `err` with `:=`, but nothing on its left is new in that scope, which doesn't compile",
+     "line": 45
+    },
     {
      "path": "chasm/lib/callback/executors_test.go",
      "kind": "both-edited",

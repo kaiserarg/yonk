@@ -1,21 +1,26 @@
 //! A call without `await` that one side adds to a TypeScript or JavaScript
 //! function the other side makes `async` (bead yonk-z9wn5.19): the merge then
 //! uses a promise as if it were the result. The call is in the file that
-//! declares the function or in one that imports it by name.
+//! declares the function or in one that imports it by name. The same goes for
+//! a call `s.load()` of a class method that became `async` (yonk-1lp83.57).
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
 //!
 //! - The function is top-level, declared once, and sync in base and on the
 //!   calling side. It must not have returned a promise already; when its
-//!   return type doesn't settle that, only a use that makes no sense on a
-//!   promise counts (see [`Returns`]).
-//! - The call is the whole value of a `const` or `let` variable, and every
-//!   mention of that variable is on a short list of uses that need the plain
-//!   value ([`needs_value`]). `await h`, `return h`, `g(h)`, `[h]`, `{ h }`,
-//!   `h.then(..)`, `x = h` and anything unknown are not on it. The one call
-//!   on it is `r.searchParams.set('key', h)`, or `append`, on a `const r = new
-//!   URL(..)`: it turns `h` into a string, so nothing can await it later
+//!   return type doesn't settle that, nor a body that returns only plain
+//!   values ([`plain_body`]), only a use that makes no sense on a promise
+//!   counts (see [`Returns`]).
+//! - The call is a condition itself, as in `if (f())`, `f() ? a : b` or `!f()`
+//!   ([`is_condition`]), and the function is known to have returned a plain
+//!   value: a promise is always truthy. Or the call is the whole value of a
+//!   `const` or `let` variable, and every mention of that variable is on a
+//!   short list of uses that need the plain value ([`needs_value`]). `await h`,
+//!   `return h`, `g(h)`, `[h]`, `{ h }`, `h.then(..)`, `x = h` and anything
+//!   unknown are not on it. The one call on it is
+//!   `r.searchParams.set('key', h)`, or `append`, on a `const r = new URL(..)`:
+//!   it turns `h` into a string, so nothing can await it later
 //!   ([`is_url_param`]).
 //! - The function's name has no other meaning in the calling file, and that
 //!   file mocks no module.
@@ -23,19 +28,44 @@
 //!   `<pkg>/dist/<rest>` when that file is `packages/<pkg>/src/<rest>`
 //!   ([`is_built_from`]), and no other file of the merge fits it.
 //!
-//! Limits: a result used without a variable (`f().x`, `if (f())`), methods,
-//! default and namespace imports, `require`, barrel files, other package
-//! imports and path aliases are not reported. Files the merge did not change are not seen.
+//! For a method, also:
+//!
+//! - Its class is the only thing of its name in its file, and the method is
+//!   declared once per version, without `static`, `private`, `protected`,
+//!   `abstract` or a decorator. It is known to have returned a plain value,
+//!   whatever the use.
+//! - The receiver is a parameter or a `const` or `let` variable annotated with
+//!   exactly the class, and nothing in its scope may rebind its name
+//!   ([`is_read`]) or replace the method.
+//! - The class's name means the class everywhere in the calling file
+//!   ([`is_class_use`]).
+//!
+//! The helpers for classes and receivers mirror those of `member_kind_ecma.rs`;
+//! a fix to one belongs in the other too.
+//!
+//! Limits: a member of a result used without a variable (`f().x`), a call
+//! inside `&&` or `||`, methods on `this` or on a receiver without a written
+//! type (so all plain JavaScript receivers), methods whose old return type
+//! isn't known to be plain, fields that hold a function, default and namespace
+//! imports, `require`, barrel files, other package imports and path aliases
+//! are not reported. Files the merge did not change are not seen.
 //!
 //! The kind is [`FindingKind::ArityMismatch`], the one for a call that no
 //! longer fits its function: the merge acts on a `BrokenReference` as if the
 //! name were gone.
+//!
+//! Cost: changed methods are found from the entities alone. Only when a side
+//! did make one async, and the other side changed a file that names the class
+//! and the method, is a syntax tree read for them, one at a time.
 
 use super::keys_ecma::resolves_to;
 use super::{
-    mentions, node_field, plain_string, unwrapped, uses_ts, FileAnalysis, Finding, FindingKind,
-    MergeSide, BASE, MERGED,
+    count, mentions, node_field, plain_string, unwrapped, uses_ts, FileAnalysis, Finding,
+    FindingKind, MergeSide, BASE, MERGED,
 };
+use crate::{Entity, EntityKind};
+use std::collections::HashMap;
+use std::ops::Range;
 use tree_sitter::{Node, Tree};
 
 /// Run this check over the analyzed files (see [`super::run`]).
@@ -43,6 +73,7 @@ pub(super) fn run(files: &[FileAnalysis], out: &mut Vec<Finding>) {
     for home in 0..files.len() {
         for side in [MergeSide::Ours, MergeSide::Theirs] {
             check_home(files, home, side, out);
+            check_methods(files, home, side, out);
         }
     }
 }
@@ -82,14 +113,24 @@ fn check_home(
         let Some(was) = only(&calling, name).filter(|f| !f.is_async) else {
             continue;
         };
-        let returns = returns(was, made);
+        let mut returns = returns(was, made);
         if returns == Returns::Promise {
             continue;
+        }
+        if returns == Returns::Unknown && was.returns.is_none() {
+            let tree = d.tree(y)?;
+            let node = tree
+                .root_node()
+                .named_descendant_for_byte_range(was.range.start, was.range.end);
+            if node.is_some_and(|n| plain_body(n, d.src[y])) {
+                returns = Returns::Value;
+            }
         }
         let target = Target {
             files,
             home,
             name,
+            member: None,
             known: returns == Returns::Value,
         };
         let exported = exports(&*d.tree(MERGED)?, d.src[MERGED], name);
@@ -103,6 +144,256 @@ fn check_home(
         }
     }
     Some(())
+}
+
+/// Report calls to the class methods of `files[home]` that `side` made async.
+fn check_methods(
+    files: &[FileAnalysis],
+    home: usize,
+    side: MergeSide,
+    out: &mut Vec<Finding>,
+) -> Option<()> {
+    let d = files.get(home)?;
+    let (x, y) = (side.version(), side.other().version());
+    for (class, member) in methods_made_async(d, x, y) {
+        let users: Vec<usize> = (0..files.len())
+            .filter(|&i| {
+                let f = &files[i];
+                uses_ts(f.lang)
+                    && f.src[y] != f.src[BASE]
+                    && f.src[MERGED] != f.src[x]
+                    && mentions(f.src[MERGED], member)
+                    && mentions(f.src[MERGED], class)
+            })
+            .collect();
+        // Another file may add to the class.
+        let augmented = || {
+            files.iter().any(|f| {
+                let text = f.src[MERGED];
+                (text.contains("declare module") || text.contains("declare global"))
+                    && mentions(text, class)
+            })
+        };
+        if users.is_empty() || augmented() || !returned_value(d, class, member, x, y) {
+            continue;
+        }
+        let exported = users.iter().any(|&i| i != home)
+            && d.tree(MERGED)
+                .is_some_and(|t| exports(&t, d.src[MERGED], class));
+        let target = Target {
+            files,
+            home,
+            name: class,
+            member: Some(member),
+            known: true,
+        };
+        for i in users {
+            if i != home && !exported {
+                continue;
+            }
+            if let Some(count) = target.added(i, x, y) {
+                let name = format!("{class}.{member}");
+                out.push(finding(files[i].path, &name, side, count));
+            }
+        }
+    }
+    Some(())
+}
+
+/// The class and name of each method of `d` that is async in version `x` and
+/// the merge and sync in base and version `y`, judged by the entities only.
+fn methods_made_async<'f>(d: &'f FileAnalysis, x: usize, y: usize) -> Vec<(&'f str, &'f str)> {
+    let mut out = Vec::new();
+    if !uses_ts(d.lang)
+        || d.src[x] == d.src[BASE]
+        || !d.src[x].contains("async")
+        || !d.src[MERGED].contains("async")
+        || !(0..4).all(|v| d.tree_ok(v))
+    {
+        return out;
+    }
+    // Of a repeated name any one does: exactly one is wanted below.
+    let members = |v: usize| -> HashMap<&'f str, &'f Entity> {
+        d.entities[v]
+            .iter()
+            .filter(|e| e.kind == EntityKind::Method)
+            .map(|e| (e.name.as_str(), e))
+            .collect()
+    };
+    let is_async = |v: usize, e: &Entity| d.src[v].get(e.span.clone()).and_then(method_async);
+    // Each version is only listed once it is needed.
+    let (mut base, mut others) = (None, None);
+    for e in d.entities[x].iter() {
+        if e.kind != EntityKind::Method || is_async(x, e) != Some(true) {
+            continue;
+        }
+        let name = e.name.as_str();
+        let was_sync = |v: usize, all: &HashMap<&str, &Entity>| {
+            all.get(name).and_then(|e| is_async(v, e)) == Some(false)
+        };
+        if !was_sync(BASE, base.get_or_insert_with(|| members(BASE))) {
+            continue;
+        }
+        let Some((class, member)) = name
+            .split_once('.')
+            .filter(|(c, m)| is_identifier(c) && is_identifier(m))
+        else {
+            continue;
+        };
+        let (calling, merged) = others.get_or_insert_with(|| (members(y), members(MERGED)));
+        if was_sync(y, calling)
+            && merged.get(name).and_then(|e| is_async(MERGED, e)) == Some(true)
+            && d.defs
+                .iter()
+                .all(|defs| count(defs, class) == 1 && count(defs, name) == 1)
+        {
+            out.push((class, member));
+        }
+    }
+    out
+}
+
+fn is_ident_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+fn is_identifier(name: &str) -> bool {
+    !name.starts_with(|c: char| c.is_ascii_digit())
+        && !name.is_empty()
+        && name.chars().all(is_ident_char)
+}
+
+/// `text` without the whitespace and comments it starts with; `None` if one
+/// doesn't end.
+fn skip_comments(text: &str) -> Option<&str> {
+    let mut rest = text.trim_start();
+    loop {
+        rest = if let Some(line) = rest.strip_prefix("//") {
+            line.split_once('\n').map_or("", |(_, r)| r)
+        } else if let Some(block) = rest.strip_prefix("/*") {
+            block.split_once("*/")?.1
+        } else {
+            return Some(rest);
+        }
+        .trim_start();
+    }
+}
+
+/// Whether the method whose source is `text` is async. `None` for a member that
+/// is no method, one this check leaves alone (`static`, not public, a getter or
+/// generator, decorated, ..), and anything that can't be read.
+fn method_async(text: &str) -> Option<bool> {
+    let mut rest = skip_comments(text)?;
+    let mut is_async = false;
+    loop {
+        let end = rest.find(|c| !is_ident_char(c)).unwrap_or(rest.len());
+        let (word, after) = rest.split_at(end);
+        if word.is_empty() {
+            return None;
+        }
+        let after = skip_comments(after)?;
+        // A modifier only if a name follows: `async()` is a name.
+        if after.starts_with(|c| is_ident_char(c) || matches!(c, '*' | '[' | '\'' | '"' | '#')) {
+            match word {
+                "public" | "override" => {}
+                "async" => is_async = true,
+                _ => return None,
+            }
+            rest = after;
+            continue;
+        }
+        return after.starts_with(['(', '<']).then_some(is_async);
+    }
+}
+
+/// Whether the trees of `d` confirm that `class.member` was made async, and
+/// that it returned a plain value before.
+fn returned_value(d: &FileAnalysis, class: &str, member: &str, x: usize, y: usize) -> bool {
+    let version = |v: usize| {
+        let tree = d.tree(v)?;
+        let src = d.src[v];
+        let node = top_level_class(&tree, src, class)?;
+        let method = only_method(node, src, member)?;
+        let mut f = function(method, method, src)?;
+        f.generic |= node.child_by_field_name("type_parameters").is_some();
+        let plain = v == y && f.returns.is_none() && plain_body(method, src);
+        (f.is_async == (v == x || v == MERGED)).then_some((f, plain))
+    };
+    let judge = || {
+        version(BASE)?;
+        version(MERGED)?;
+        let (was, plain) = version(y)?;
+        let (made, _) = version(x)?;
+        Some(match returns(&was, &made) {
+            Returns::Promise => false,
+            Returns::Value => true,
+            Returns::Unknown => plain,
+        })
+    };
+    judge() == Some(true)
+}
+
+/// The class declaration `name` at the top level of a file. `None` unless there
+/// is one and every mention of the name in the file is of that class.
+fn top_level_class<'t>(tree: &'t Tree, src: &str, name: &str) -> Option<Node<'t>> {
+    let root = tree.root_node();
+    let mut found = None;
+    let mut c = root.walk();
+    for statement in root.named_children(&mut c) {
+        let declaration = match statement.kind() {
+            "export_statement" => statement.child_by_field_name("declaration"),
+            _ => Some(statement),
+        };
+        let class =
+            declaration.filter(|d| is_class(*d) && node_field(*d, "name", src) == Some(name));
+        if class.is_some() && std::mem::replace(&mut found, class).is_some() {
+            return None;
+        }
+    }
+    let found = found?;
+    all_nodes(root, |n| !is_mention(n, src, name) || is_class_use(n, None)).then_some(found)
+}
+
+/// The method `name` of `class`, if it is the only member of that name and has
+/// no modifier but `public`, `override` and `async`.
+fn only_method<'t>(class: Node<'t>, src: &str, name: &str) -> Option<Node<'t>> {
+    let body = class.child_by_field_name("body")?;
+    let mut found = None;
+    let mut decorated = false;
+    let mut c = body.walk();
+    for member in body.named_children(&mut c) {
+        match member.kind() {
+            "comment" => continue,
+            "decorator" => {
+                decorated = true;
+                continue;
+            }
+            _ => {}
+        }
+        let decorated = std::mem::take(&mut decorated);
+        let named = member
+            .child_by_field_name("name")
+            .or_else(|| member.child_by_field_name("property"))
+            .and_then(|n| match n.kind() {
+                "computed_property_name" => n.named_child(0),
+                _ => Some(n),
+            });
+        let is_named = named.is_some_and(|n| match n.kind() {
+            "string" => plain_string(n, src) == Some(name),
+            _ => src.get(n.byte_range()) == Some(name),
+        });
+        if is_named && found.replace((member, decorated)).is_some() {
+            return None;
+        }
+    }
+    let (method, decorated) = found?;
+    let mut c = method.walk();
+    let plain = method.children(&mut c).all(|part| match part.kind() {
+        "accessibility_modifier" => src.get(part.byte_range()) == Some("public"),
+        "static" | "abstract" | "readonly" | "get" | "set" | "*" | "?" | "decorator" => false,
+        _ => true,
+    });
+    (method.kind() == "method_definition" && !decorated && plain).then_some(method)
 }
 
 fn finding(path: Option<&str>, name: &str, side: MergeSide, count: usize) -> Finding {
@@ -125,7 +416,7 @@ fn finding(path: Option<&str>, name: &str, side: MergeSide, count: usize) -> Fin
     }
 }
 
-/// A top-level function of one version of a file.
+/// A top-level function, or a class method, of one version of a file.
 struct Function<'a> {
     name: &'a str,
     is_async: bool,
@@ -137,6 +428,8 @@ struct Function<'a> {
     /// The `T` of a `Promise<T>` return type.
     promised: Option<&'a str>,
     text: &'a str,
+    /// Where `text` is.
+    range: Range<usize>,
 }
 
 /// The function called `name`, if there is exactly one.
@@ -182,11 +475,11 @@ fn functions<'a>(tree: &Tree, src: &'a str) -> Vec<Function<'a>> {
     out
 }
 
-/// The function `node`, named by `named`.
+/// The function or method `node`, named by `named`.
 fn function<'a>(named: Node, node: Node, src: &'a str) -> Option<Function<'a>> {
     let name = named
         .child_by_field_name("name")
-        .filter(|n| n.kind() == "identifier")?;
+        .filter(|n| matches!(n.kind(), "identifier" | "property_identifier"))?;
     let returns = node
         .child_by_field_name("return_type")
         .filter(|r| r.kind() == "type_annotation")
@@ -205,6 +498,7 @@ fn function<'a>(named: Node, node: Node, src: &'a str) -> Option<Function<'a>> {
         plain: returns.is_some_and(|r| is_plain(r, src)),
         promised: promised.and_then(text),
         text: text(node)?,
+        range: node.byte_range(),
     })
 }
 
@@ -272,6 +566,71 @@ fn returns(was: &Function, made: &Function) -> Returns {
     }
 }
 
+/// Whether every `return` of function `node` itself gives a value that can't be
+/// a promise, and at least one gives a value at all.
+fn plain_body(node: Node, src: &str) -> bool {
+    let Some(body) = node.child_by_field_name("body") else {
+        return false;
+    };
+    if body.kind() != "statement_block" {
+        return is_plain_value(body, src);
+    }
+    let mut any = false;
+    let mut left = vec![body];
+    while let Some(node) = left.pop() {
+        let mut c = node.walk();
+        match node.kind() {
+            "return_statement" => {
+                let value = node.named_children(&mut c).find(|n| n.kind() != "comment");
+                if let Some(value) = value {
+                    if !is_plain_value(value, src) {
+                        return false;
+                    }
+                    any = true;
+                }
+            }
+            // Their returns are their own.
+            "function_declaration"
+            | "function_expression"
+            | "generator_function_declaration"
+            | "generator_function"
+            | "arrow_function"
+            | "method_definition"
+            | "class_declaration"
+            | "abstract_class_declaration"
+            | "class" => {}
+            _ => left.extend(node.named_children(&mut c)),
+        }
+    }
+    any
+}
+
+/// Whether expression `node` gives a primitive, whatever its names mean.
+fn is_plain_value(node: Node, src: &str) -> bool {
+    let mut left = vec![node];
+    while let Some(node) = left.pop() {
+        let node = unwrapped(node);
+        let results = match node.kind() {
+            "number" | "string" | "template_string" | "true" | "false" | "null" | "undefined"
+            | "unary_expression" => continue,
+            "binary_expression" => match node_field(node, "operator", src) {
+                Some("&&" | "||" | "??") => ["left", "right"],
+                Some(_) => continue,
+                None => return false,
+            },
+            "ternary_expression" => ["consequence", "alternative"],
+            _ => return false,
+        };
+        for field in results {
+            let Some(result) = node.child_by_field_name(field) else {
+                return false;
+            };
+            left.push(result);
+        }
+    }
+    true
+}
+
 /// Whether `text` names a promise type or class.
 fn may_be_promise(text: &str) -> bool {
     ["Promise", "Thenable", "Awaitable"]
@@ -279,11 +638,13 @@ fn may_be_promise(text: &str) -> bool {
         .any(|t| text.contains(t))
 }
 
-/// Function `name`, which `files[home]` declares.
+/// Function `name`, or method `member` of class `name`, which `files[home]`
+/// declares.
 struct Target<'f, 'a> {
     files: &'f [FileAnalysis<'a>],
     home: usize,
     name: &'f str,
+    member: Option<&'f str>,
     /// The function is known to have returned a plain value.
     known: bool,
 }
@@ -292,9 +653,20 @@ impl Target<'_, '_> {
     /// How many broken calls version `y` added to file `i` that version `x`,
     /// with the async function, does not have. `None` if none or unknown.
     fn added(&self, i: usize, x: usize, y: usize) -> Option<usize> {
-        let merged = self.broken_calls(i, MERGED).filter(|&n| n > 0)?;
-        let count = merged.checked_sub(self.broken_calls(i, x)?)?;
-        (count > 0 && self.broken_calls(i, y)? > self.broken_calls(i, BASE)?).then_some(count)
+        let merged = self.calls_in(i, MERGED).filter(|c| c.broken > 0)?;
+        let count = merged.more_than(&self.calls_in(i, x)?)?;
+        self.calls_in(i, y)?.more_than(&self.calls_in(i, BASE)?)?;
+        Some(count)
+    }
+
+    fn calls_in(&self, i: usize, v: usize) -> Option<Calls> {
+        match self.member {
+            Some(member) => self.method_calls(i, v, member),
+            None => self.broken_calls(i, v).map(|broken| Calls {
+                broken,
+                any: broken,
+            }),
+        }
     }
 
     /// Calls in version `v` of file `i` whose result is used as a plain value
@@ -313,19 +685,113 @@ impl Target<'_, '_> {
             return self.calls(tree, src, self.name, true);
         }
         let mut count = 0;
-        for (local, source) in imports(tree, src, self.name) {
+        for (_, local, source) in imports(tree, src, self.name) {
             if self.is_home(f.path, source) {
-                // The import may be a mock's stand-in.
-                if [".mock", ".doMock", "mockModule"]
-                    .iter()
-                    .any(|m| src.contains(m))
-                {
+                if has_mock(src) {
                     return None;
                 }
                 count += self.calls(tree, src, local, false)?;
             }
         }
         Some(count)
+    }
+
+    /// The calls of method `member` in version `v` of file `i`; `None` if the
+    /// file can't be judged.
+    fn method_calls(&self, i: usize, v: usize, member: &str) -> Option<Calls> {
+        let f = self.files.get(i)?;
+        let src = f.src[v];
+        if !uses_ts(f.lang) || !mentions(src, member) {
+            return Some(Calls { broken: 0, any: 0 });
+        }
+        if !f.tree_ok(v) {
+            return None;
+        }
+        let tree = &*f.tree(v)?;
+        // What the class is called here, and the id of the import that says so.
+        let class = if i == self.home {
+            Some((self.name, None))
+        } else {
+            let mut imports = imports(tree, src, self.name)
+                .into_iter()
+                .filter(|(_, _, source)| self.is_home(f.path, source));
+            match (imports.next(), imports.next()) {
+                (Some(_), None) if has_mock(src) => return None,
+                (Some((id, local, _)), None) => Some((local, Some(id))),
+                (None, _) => None,
+                _ => return None,
+            }
+        };
+        let mut any = 0;
+        let mut receivers = Vec::new();
+        let known = all_nodes(tree.root_node(), |node| {
+            if node.kind() == "member_expression" {
+                any += usize::from(self.is_broken_access(node, src, member));
+            }
+            let Some((local, import)) = class else {
+                return true;
+            };
+            receivers.extend(receiver(node, src, local));
+            !is_mention(node, src, local) || is_class_use(node, import)
+        });
+        if !known {
+            return None;
+        }
+        let broken = receivers
+            .into_iter()
+            .map(|(name, scope)| self.calls_on(name, scope, src, member))
+            .sum();
+        Some(Calls { broken, any })
+    }
+
+    /// Broken calls of `member` on the variable that `name` declares in
+    /// `scope`; 0 if its name may mean something else somewhere in it.
+    fn calls_on(&self, name: Node, scope: Node, src: &str, member: &str) -> usize {
+        let Some(local) = src.get(name.byte_range()) else {
+            return 0;
+        };
+        let mut count = 0;
+        let known = all_nodes(scope, |node| {
+            if node.id() == name.id() || !is_mention(node, src, local) {
+                return true;
+            }
+            if !is_read(node, src) {
+                return false;
+            }
+            let access = outermost(node, false)
+                .1
+                .filter(|p| node_field(*p, "property", src) == Some(member));
+            let Some(access) = access else {
+                return true;
+            };
+            count += usize::from(self.is_broken_access(access, src, member));
+            // `s.load = ..` replaces the method.
+            !is_written(access, src)
+        });
+        if known {
+            count
+        } else {
+            0
+        }
+    }
+
+    /// Whether the member access `node` is the `s.member` of a broken call.
+    fn is_broken_access(&self, node: Node, src: &str, member: &str) -> bool {
+        if node.kind() != "member_expression"
+            || node_field(node, "property", src) != Some(member)
+            || is_optional(node)
+        {
+            return false;
+        }
+        let (value, parent) = outermost(node, false);
+        parent.is_some_and(|call| {
+            call.kind() == "call_expression"
+                && is_field(call, "function", value)
+                && call
+                    .child_by_field_name("arguments")
+                    .is_some_and(|a| a.kind() == "arguments")
+                && self.is_broken(call, src)
+        })
     }
 
     /// Whether `source`, imported in the file at `importer`, is the declaring
@@ -387,9 +853,12 @@ impl Target<'_, '_> {
         known.then_some(count)
     }
 
-    /// Whether the result of `call` goes into a variable that is only used as
-    /// a plain value.
+    /// Whether the result of `call` is a condition, or goes into a variable
+    /// that is only used as a plain value.
     fn is_broken(&self, call: Node, src: &str) -> bool {
+        if is_condition(call, src) {
+            return self.known && !is_optional(call);
+        }
         self.broken_scope(call, src).is_some_and(|(name, scope)| {
             let (mut any, mut strong) = (false, false);
             let Some(local) = src.get(name.byte_range()) else {
@@ -414,7 +883,7 @@ impl Target<'_, '_> {
     /// The variable `call` is the whole value of, and the node it is scoped
     /// to.
     fn broken_scope<'t>(&self, call: Node<'t>, src: &str) -> Option<(Node<'t>, Node<'t>)> {
-        if has_child(call, "?.") || has_child(call, "optional_chain") {
+        if is_optional(call) {
             return None;
         }
         let (value, declarator) = outermost(call, false);
@@ -438,6 +907,47 @@ impl Target<'_, '_> {
         };
         Some((name, scope))
     }
+}
+
+/// The calls in one version of a file.
+struct Calls {
+    /// Those that use the promise as a plain value.
+    broken: usize,
+    /// For a method, such calls of anything with a method of that name:
+    /// annotating the receiver of an old call doesn't make the call new.
+    any: usize,
+}
+
+impl Calls {
+    /// How many broken calls there are here and not in `old`; `None` if none.
+    fn more_than(&self, old: &Calls) -> Option<usize> {
+        let broken = self.broken.checked_sub(old.broken)?;
+        let any = self.any.checked_sub(old.any)?;
+        Some(broken.min(any)).filter(|&n| n > 0)
+    }
+}
+
+/// Whether a file mocks modules, so that an import may be a stand-in.
+fn has_mock(src: &str) -> bool {
+    [".mock", ".doMock", "mockModule"]
+        .iter()
+        .any(|m| src.contains(m))
+}
+
+fn is_optional(node: Node) -> bool {
+    has_child(node, "?.") || has_child(node, "optional_chain")
+}
+
+/// Whether the result of `call` itself is only tested for being truthy.
+fn is_condition(call: Node, src: &str) -> bool {
+    let (value, parent) = outermost(call, false);
+    parent.is_some_and(|p| match p.kind() {
+        "if_statement" | "while_statement" | "do_statement" | "ternary_expression" => {
+            is_field(p, "condition", value)
+        }
+        "unary_expression" => node_field(p, "operator", src) == Some("!"),
+        _ => false,
+    })
 }
 
 /// Whether `test` holds for `root` and every node under it; stops at the first
@@ -479,6 +989,194 @@ fn is_class_name(node: Node) -> bool {
             "class_declaration" | "abstract_class_declaration" | "class"
         ) && is_field(p, "name", node)
     })
+}
+
+/// Whether `node` is `name` as a value or a type.
+fn is_mention(node: Node, src: &str, name: &str) -> bool {
+    matches!(
+        node.kind(),
+        "identifier"
+            | "type_identifier"
+            | "shorthand_property_identifier"
+            | "shorthand_property_identifier_pattern"
+    ) && src.get(node.byte_range()) == Some(name)
+}
+
+fn is_class(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "class_declaration" | "abstract_class_declaration"
+    )
+}
+
+/// Whether `node`, spelled like the class, is the class: its import (the
+/// specifier with id `import`), its declaration at the top level when it is not
+/// imported, or a place that can only use the name. Anything else, such as a
+/// type parameter, may give the name another meaning.
+fn is_class_use(node: Node, import: Option<usize>) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    match node.kind() {
+        "shorthand_property_identifier" => true,
+        "type_identifier" => match parent.kind() {
+            "class_declaration" | "abstract_class_declaration" => {
+                let around = match parent.parent() {
+                    Some(e) if e.kind() == "export_statement" => e.parent(),
+                    around => around,
+                };
+                import.is_none() && around.is_some_and(|p| p.kind() == "program")
+            }
+            "type_alias_declaration" => is_field(parent, "value", node),
+            "type_annotation"
+            | "type_arguments"
+            | "array_type"
+            | "union_type"
+            | "intersection_type"
+            | "parenthesized_type"
+            | "readonly_type"
+            | "optional_type"
+            | "rest_type"
+            | "tuple_type"
+            | "generic_type"
+            | "lookup_type"
+            | "index_type_query"
+            | "conditional_type"
+            | "function_type"
+            | "constraint"
+            | "default_type"
+            | "as_expression"
+            | "satisfies_expression"
+            | "implements_clause"
+            | "extends_type_clause" => true,
+            "type_predicate" => is_field(parent, "type", node),
+            _ => false,
+        },
+        "identifier" => match parent.kind() {
+            "import_specifier" => {
+                import == Some(parent.id())
+                    // `{ U as V }` of another module binds only `V`.
+                    || (is_field(parent, "name", node)
+                        && parent.child_by_field_name("alias").is_some())
+            }
+            // JavaScript's grammar names a class with an identifier.
+            "class_declaration" => {
+                let around = match parent.parent() {
+                    Some(e) if e.kind() == "export_statement" => e.parent(),
+                    around => around,
+                };
+                import.is_none()
+                    && is_field(parent, "name", node)
+                    && around.is_some_and(|p| p.kind() == "program")
+            }
+            "new_expression" => is_field(parent, "constructor", node),
+            "member_expression" => is_field(parent, "object", node),
+            "variable_declarator" | "pair" => is_field(parent, "value", node),
+            "extends_clause"
+            | "class_heritage"
+            | "binary_expression"
+            | "arguments"
+            | "array"
+            | "return_statement"
+            | "ternary_expression"
+            | "parenthesized_expression"
+            | "export_specifier"
+            | "export_statement"
+            | "type_query" => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// The type in the annotation that is `node`'s field `field`.
+fn annotated<'t>(node: Node<'t>, field: &str) -> Option<Node<'t>> {
+    node.child_by_field_name(field)
+        .filter(|a| a.kind() == "type_annotation" && a.named_child_count() == 1)
+        .and_then(|a| a.named_child(0))
+}
+
+/// The name that `node` declares and the node it is scoped to, if `node` is a
+/// parameter or declarator of a plain name annotated with exactly `class`.
+fn receiver<'t>(node: Node<'t>, src: &str, class: &str) -> Option<(Node<'t>, Node<'t>)> {
+    if !matches!(
+        node.kind(),
+        "required_parameter" | "optional_parameter" | "variable_declarator"
+    ) {
+        return None;
+    }
+    annotated(node, "type")
+        .filter(|t| t.kind() == "type_identifier" && src.get(t.byte_range()) == Some(class))?;
+    let (name, scope) = if node.kind() == "variable_declarator" {
+        // Not `var`, which outlives its block.
+        let declaration = node
+            .parent()
+            .filter(|d| d.kind() == "lexical_declaration")?;
+        let around = match declaration.parent()? {
+            e if e.kind() == "export_statement" => e.parent()?,
+            around => around,
+        };
+        (
+            node.child_by_field_name("name")?,
+            Some(around).filter(|a| matches!(a.kind(), "statement_block" | "program"))?,
+        )
+    } else {
+        let function = node.parent()?.parent().filter(|f| {
+            matches!(
+                f.kind(),
+                "function_declaration"
+                    | "function_expression"
+                    | "generator_function_declaration"
+                    | "generator_function"
+                    | "arrow_function"
+                    | "method_definition"
+            )
+        })?;
+        (node.child_by_field_name("pattern")?, function)
+    };
+    (name.kind() == "identifier").then_some((name, scope))
+}
+
+/// Whether `node`, spelled like a receiver, certainly only reads a variable:
+/// it neither declares another one of that name nor assigns to it.
+fn is_read(node: Node, src: &str) -> bool {
+    match node.kind() {
+        "shorthand_property_identifier" => return true,
+        // A type of that name is no variable, a class is.
+        "type_identifier" => {
+            return node
+                .parent()
+                .is_some_and(|p| !is_class(p) && p.kind() != "class");
+        }
+        "identifier" => {}
+        _ => return false,
+    }
+    let (node, Some(parent)) = outermost(node, false) else {
+        return false;
+    };
+    match parent.kind() {
+        "member_expression" | "subscript_expression" => true,
+        "variable_declarator" | "pair" => is_field(parent, "value", node),
+        "assignment_expression" | "for_in_statement" => is_field(parent, "right", node),
+        "arrow_function" => is_field(parent, "body", node),
+        "unary_expression" => node_field(parent, "operator", src) != Some("delete"),
+        "arguments"
+        | "array"
+        | "as_expression"
+        | "await_expression"
+        | "binary_expression"
+        | "expression_statement"
+        | "if_statement"
+        | "jsx_expression"
+        | "return_statement"
+        | "satisfies_expression"
+        | "spread_element"
+        | "template_substitution"
+        | "ternary_expression"
+        | "type_query"
+        | "while_statement" => true,
+        _ => false,
+    }
 }
 
 fn is_field(parent: Node, field: &str, node: Node) -> bool {
@@ -600,15 +1298,14 @@ fn url_receiver<'t, 'a>(
     node: Node,
     src: &'a str,
 ) -> Option<(Node<'t>, &'a str)> {
-    let optional = |n: Node| has_child(n, "?.") || has_child(n, "optional_chain");
     let is_value = arguments.named_child_count() == 2
         && arguments.named_child(0)?.kind() == "string"
         && arguments.named_child(1)?.id() == node.id();
     let call = arguments
         .parent()
-        .filter(|c| is_value && c.kind() == "call_expression" && !optional(*c))?;
+        .filter(|c| is_value && c.kind() == "call_expression" && !is_optional(*c))?;
     let member = |n: Node<'t>| {
-        (n.kind() == "member_expression" && !optional(n))
+        (n.kind() == "member_expression" && !is_optional(n))
             .then(|| {
                 Some((
                     n.child_by_field_name("object")?,
@@ -729,7 +1426,9 @@ fn exports(tree: &Tree, src: &str, name: &str) -> bool {
             let mut c = statement.walk();
             let found = statement.named_children(&mut c).any(|part| {
                 let item = match part.kind() {
-                    "function_declaration" => return node_field(part, "name", src) == Some(name),
+                    "function_declaration" | "class_declaration" | "abstract_class_declaration" => {
+                        return node_field(part, "name", src) == Some(name)
+                    }
                     "lexical_declaration" => "variable_declarator",
                     "export_clause" => "export_specifier",
                     _ => return false,
@@ -748,8 +1447,8 @@ fn exports(tree: &Tree, src: &str, name: &str) -> bool {
 }
 
 /// The local names a file's `import { name }` and `import { name as local }`
-/// bind, each with the module it comes from.
-fn imports<'a>(tree: &Tree, src: &'a str, name: &str) -> Vec<(&'a str, &'a str)> {
+/// bind, each with the id of its specifier before and its module after it.
+fn imports<'a>(tree: &Tree, src: &'a str, name: &str) -> Vec<(usize, &'a str, &'a str)> {
     let mut out = Vec::new();
     let root = tree.root_node();
     let mut c = root.walk();
@@ -772,7 +1471,7 @@ fn imports<'a>(tree: &Tree, src: &'a str, name: &str) -> Vec<(&'a str, &'a str)>
                     {
                         let local = node_field(spec, "alias", src)
                             .or_else(|| node_field(spec, "name", src));
-                        out.extend(local.map(|l| (l, source)));
+                        out.extend(local.map(|l| (spec.id(), l, source)));
                     }
                 }
             }
@@ -804,5 +1503,94 @@ fn stem(path: &str) -> &str {
     match path.rsplit_once('.') {
         Some((stem, "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs")) => stem,
         _ => path,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{analyze_file, reparsed, FileVersions};
+    use super::*;
+
+    #[test]
+    fn methods_are_read_from_the_text() {
+        for (text, want) in [
+            ("load() {}", Some(false)),
+            ("load<T>(a: T) {}", Some(false)),
+            ("async load() {}", Some(true)),
+            ("public override async load() {}", Some(true)),
+            ("  // async\n  /* async */ load /* a */ () {}", Some(false)),
+            ("async() {}", Some(false)),
+            ("async async() {}", Some(true)),
+            ("static load() {}", None),
+            ("private async load() {}", None),
+            ("protected load() {}", None),
+            ("abstract load(): void;", None),
+            ("get load() {}", None),
+            ("set load(v) {}", None),
+            ("*load() {}", None),
+            ("async *load() {}", None),
+            ("#load() {}", None),
+            ("async #load() {}", None),
+            ("@dec load() {}", None),
+            ("'load'() {}", None),
+            ("load = async () => 1;", None),
+            ("load?(): void;", None),
+            ("/* open", None),
+            ("", None),
+        ] {
+            assert_eq!(method_async(text), want, "{text}");
+        }
+    }
+
+    /// The most source bytes parsed again at once while methods are checked,
+    /// and the findings.
+    fn cost(files: &[FileVersions]) -> (usize, Vec<Finding>) {
+        let files: Vec<_> = files
+            .iter()
+            .map(|f| analyze_file(f, false).unwrap())
+            .collect();
+        let mut out = Vec::new();
+        let peak = reparsed::peak_of(|| {
+            for home in 0..files.len() {
+                for side in [MergeSide::Ours, MergeSide::Theirs] {
+                    check_methods(&files, home, side, &mut out);
+                }
+            }
+        });
+        (peak, out)
+    }
+
+    #[test]
+    fn no_tree_is_read_unless_a_method_was_made_async() {
+        const SYNC: &str = "export class S {\n  load(): number {\n    return 1;\n  }\n}\n";
+        const ASYNC: &str =
+            "export class S {\n  async load(): Promise<number> {\n    return 1;\n  }\n}\n";
+        const EDITED: &str =
+            "export class S {\n  async load(): Promise<number> {\n    return 2;\n  }\n}\n";
+        const USER: &str = "import { S } from './a';\n\n\
+                            export function g(s: S) {\n  return s.load() ? 1 : 2;\n}\n";
+        let a = |base: &'static str, ours: &'static str| FileVersions {
+            path: "a.ts",
+            base,
+            ours,
+            theirs: base,
+            merged: ours,
+        };
+        let u = |added: &'static str| FileVersions {
+            path: "u.ts",
+            base: "",
+            ours: "",
+            theirs: added,
+            merged: added,
+        };
+        let (peak, found) = cost(&[a(ASYNC, EDITED), u(USER)]);
+        assert_eq!((peak, found.len()), (0, 0), "async before");
+        // Nor when the other side adds nothing that names the method.
+        let (peak, found) = cost(&[a(SYNC, ASYNC), u("export const g = 1;\n")]);
+        assert_eq!((peak, found.len()), (0, 0), "no possible call");
+        // The counter does see this check's trees, one at a time.
+        let (peak, found) = cost(&[a(SYNC, ASYNC), u(USER)]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(peak, ASYNC.len().max(USER.len()));
     }
 }

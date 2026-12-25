@@ -329,7 +329,13 @@ fn guide_workflow_matches_the_action() {
         .collect();
     let rest = workflow.replacen(FORK_STEP, "", 1);
     let rest = rest.strip_prefix("name: Yonk queue\n").expect("a name");
-    assert_eq!(yaml_lines(rest), yaml_lines(&example));
+    // The example spells out an input that is on by default; the guide need not.
+    assert!(read(ACTION).contains("`false` turns it off.\n    required: false\n    default: \"true\"\n"));
+    let lines = |yaml: &str| -> Vec<String> {
+        let lines = yaml_lines(yaml).into_iter();
+        lines.filter(|l| l.trim() != "strict-check: true").collect()
+    };
+    assert_eq!(lines(rest), lines(&example));
 }
 
 #[test]

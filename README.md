@@ -202,19 +202,20 @@ number, the method and the misses are in
 
 | Task | Without Yonk | With Yonk | Result |
 | --- | ---: | ---: | --- |
-| Resolve the conflicts in 1,500 merges (hunks only) | 4.20M | 2.84M | **33% fewer** |
-| Read one function (median) | 5,548 (whole file) | 112 (`yonk show`) | **50x fewer** |
+| Resolve the conflicts in 1,500 merges (hunks only) | 4.20M | 2.73M | **35% fewer** |
+| Read one function (median) | 5,793 (whole file) | 162 (`yonk show`) | **36x fewer** |
 | Rename a function (median, 4 edits) | 497 (grep + an edit per site) | 99 (`yonk refactor`) | **5x fewer** |
-| Rewrite a whole function (median) | 190 (search-and-replace) | 116 (`yonk edit`) | **39% fewer** |
-| Change one line inside a function (median) | 54 (search-and-replace) | 116 (`yonk edit`) | 2.1x **more** |
-| Warn about a duplicate helper (median) | 0 | 124 (radar hook) | costs tokens |
+| Rewrite a whole function (median) | 254 (search-and-replace) | 161 (`yonk edit replace`) | **37% fewer** |
+| Change one line inside a function (median) | 62 (search-and-replace) | 62 (`yonk edit patch`) | about even |
+| Warn about a duplicate helper (median) | 0 | 127 (radar hook) | costs tokens |
 
-The honest part: most of the merge saving is changelogs, not code (the 28
-source files Yonk merged cleanly would have cost an agent only 15k tokens to
-resolve). `yonk show` saves nothing against an agent that already reads just
-the right line range. For a small edit inside a function, plain
-search-and-replace is cheaper. The drift radar buys less duplicated code,
-not cheaper sessions.
+The honest part: most of the merge saving is changelogs, not code (the 34
+source files Yonk merged cleanly would have cost an agent only 27k tokens to
+resolve, reading just the hunks). `yonk show` saves nothing against an agent
+that already reads just the right line range. For a small edit inside a
+function, `yonk edit patch` only matches search-and-replace, and `yonk edit
+replace` costs 2.6x as much (161 tokens). The drift radar buys less
+duplicated code, not cheaper sessions.
 Reproduce it with `bench/tokens/run.sh`.
 
 [Session overhead](docs/AGENT_TOKENS.md#per-session-cost) fell from about 2,600 tokens for Codex instructions alone on Dec 14 to 974 including MCP, and from about 3,100 for Claude Code MCP to 796 including skill metadata. The on-demand skill grew from about 2,900 to 3,374 tokens.

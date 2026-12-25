@@ -4,8 +4,20 @@
 # that main changed or removed. The `agent_docs` unit test in
 # crates/yonk/src/init.rs ignores row order; on a wrong row it rewrites the
 # table from the CLI and fails once, so the fix gets committed (in CI it only
-# fails). Text outside the table is not repaired: union can keep both versions
-# of an edited line there, so read the diff after a merge.
+# fails).
+#
+# The two skill reference.md files are generated whole. Their prose lives in
+# crates/yonk/assets/reference.md: edit it there. That file must never be on
+# union, so two edits of a sentence conflict instead of both being kept.
+#
+# These three hold prose next to the table and can't be split, because their
+# reader loads only that one file and must still get the commands:
+#   integrations/grok-build/yonk.md (copied alone into a repo's .grok/rules/)
+#   llms.txt (fetched as one URL)
+#   llms-full.txt (fetched as one URL)
+# Their prose is not repaired: union can keep both versions of an edited line
+# there, so read the diff after a merge.
+#
 # Only files that still carry a table belong here: union silently
 # concatenates two edits of any other file, a false clean merge.
 integrations/claude-code/skills/yonk/reference.md merge=union

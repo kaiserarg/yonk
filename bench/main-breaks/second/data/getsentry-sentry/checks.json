@@ -1,7 +1,7 @@
 {
  "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
  "repo": "getsentry/sentry",
- "yonk": "16146b979c3784091983b00239d431c72ec84347",
+ "yonk": "68584aedd0eb967742a37945dc1634ffeed89b63",
  "breaks": [
   {
    "candidate": "3bc522ec5fdc0a23e548ea760656920e0e893396",
@@ -478,18 +478,9 @@
   {
    "merge": "611e810134a09a1d367a945b65df8a7077f72492",
    "status": "ok",
-   "exit": 2,
+   "exit": 0,
    "files": 22,
-   "findings": [
-    {
-     "path": "static/app/views/onboarding/components/scmPlatformFeaturesCore.spec.tsx",
-     "kind": "broken-reference",
-     "symbol": "render",
-     "side": "ours",
-     "message": "`render` was renamed or deleted by ours, but theirs added 2 uses of it that the merge kept",
-     "line": 5
-    }
-   ],
+   "findings": [],
    "conflicts": []
   },
   {
