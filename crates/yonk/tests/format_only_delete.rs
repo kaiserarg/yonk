@@ -284,18 +284,20 @@ fn any_other_change_stays() {
 /// A fence line that is only text must not hide where the real fence is.
 #[test]
 fn a_blank_line_in_an_unclear_fence_stays() {
-    for (name, base) in [
+    for (name, path, base) in [
         (
             "nested-fence",
+            "a.md",
             "- ```md\n  1. item\n      ```js\n      code\n      ```\n  x\n  y\n  ```\n",
         ),
-        ("pre-fence", "<pre>\n```\n</pre>\n\n```\nx\ny\n```\n"),
-        ("comment-fence", "<!--\n```\n-->\n\n```\nx\ny\n```\n"),
+        ("pre-fence", "a.md", "<pre>\n```\n</pre>\n\n```\nx\ny\n```\n"),
+        ("comment-fence", "a.md", "<!--\n```\n-->\n\n```\nx\ny\n```\n"),
+        ("mdx-comment-fence", "a.mdx", "{/*\n```\n*/}\n\n```\nx\ny\n```\n\n{/*\n```\n*/}\n"),
     ] {
         let side = base.replacen("x\n", "x\n\n", 1);
         assert_ne!(side, base, "{name}");
-        let r = deleted(name, "a.md", base, &side);
-        stays_both_ways(&r, "a.md", MORE);
+        let r = deleted(name, path, base, &side);
+        stays_both_ways(&r, path, MORE);
     }
 }
 

@@ -7,14 +7,15 @@
 //! and the tokens must be equal. Every other line counts byte for byte:
 //! indentation, trailing spaces (a hard line break) and `\r` included. Where
 //! a blank can carry meaning it counts too: in front matter, code fences,
-//! indented code, `<pre>` and the like, and comments.
+//! indented code, `<pre>` and the like, and comments (HTML, and JS in MDX).
 //!
 //! The scan is no Markdown parser and does not guess. A file with anything in
 //! it that could hide where code starts or ends ([`protected`]) counts byte for
 //! byte as a whole: a fence behind a list marker or a quote mark, a closing
-//! fence at another indentation, a fence in raw HTML, a line with an odd number
-//! of backticks (a template string or code span over several lines). A wrong
-//! "only reformatted" loses somebody's work; a refusal only leaves a conflict.
+//! fence at another indentation, a fence in raw HTML or in a comment, a line
+//! with an odd number of backticks (a template string or code span over several
+//! lines). A wrong "only reformatted" loses somebody's work; a refusal only
+//! leaves a conflict.
 
 use std::path::Path;
 
@@ -112,13 +113,16 @@ fn front_matter(lines: &[&str]) -> Option<usize> {
 }
 
 /// Text that keeps its blanks: what opens it and what closes it, lower case.
-/// Of two that start at the same place the first counts.
-const RAW: [(&str, &str); 9] = [
+/// Of two that start at the same place the first counts. `/*` is a JS comment,
+/// as in MDX (`{/* ... */}`, or in an `export`). It counts in every Markdown
+/// file: a glob like `src/*` in prose can then only leave a conflict.
+const RAW: [(&str, &str); 10] = [
     ("<pre", "</pre"),
     ("<script", "</script"),
     ("<style", "</style"),
     ("<textarea", "</textarea"),
     ("<!--", "-->"),
+    ("/*", "*/"),
     ("<![cdata[", "]]>"),
     ("<!", ">"),
     ("<?", "?>"),
@@ -383,6 +387,16 @@ mod tests {
                 "````\n```js\n- ````\n```\n````\nb\n",
                 "````\n```js\n- ````\n```\n````\n\nb\n",
             ),
+            (
+                "after an MDX comment",
+                "{/*\nx\n*/}\nb\n",
+                "{/*\nx\n*/}\n\nb\n",
+            ),
+            (
+                "MDX comment on one line",
+                "{/* c */}\nb\n",
+                "{/* c */}\n\nb\n",
+            ),
             ("multibyte", "é\nü | ñ\n", "é\n\nü | ñ\n"),
         ] {
             assert!(only_reformatted(base, side), "{name}");
@@ -587,6 +601,26 @@ mod tests {
                 "export const a = `\nx\ny\n`;\n",
                 "export const a = `\nx\n\ny\n`;\n",
             ),
+            (
+                "fence line in an MDX comment",
+                "{/*\n```\n*/}\n\n```\nx\ny\n```\n\n{/*\n```\n*/}\n",
+                "{/*\n```\n*/}\n\n```\nx\n\ny\n```\n\n{/*\n```\n*/}\n",
+            ),
+            (
+                "fence line in a comment in braces",
+                "{\n  /*\n```\n  */\n}\n\n```\nx\ny\n```\n\n{/*\n```\n*/}\n",
+                "{\n  /*\n```\n  */\n}\n\n```\nx\n\ny\n```\n\n{/*\n```\n*/}\n",
+            ),
+            (
+                "fence line in a comment after an export",
+                "export const a = 1; /*\n```\n*/\n\n```\nx\ny\n```\n\n{/*\n```\n*/}\n",
+                "export const a = 1; /*\n```\n*/\n\n```\nx\n\ny\n```\n\n{/*\n```\n*/}\n",
+            ),
+            (
+                "blank in an MDX comment",
+                "{/*\nx\ny\n*/}\n",
+                "{/*\nx\n\ny\n*/}\n",
+            ),
         ] {
             assert!(!only_reformatted(base, side), "{name}");
             assert!(!only_reformatted(side, base), "{name}, the other way");
@@ -618,6 +652,8 @@ mod tests {
             "</pre>",
             "<!--",
             "-->",
+            "{/*",
+            "*/}",
             "{`",
             "`}",
             "- a",
