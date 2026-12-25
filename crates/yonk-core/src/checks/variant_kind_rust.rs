@@ -19,6 +19,10 @@
 //! it. Only the places where such a name is surely a value or a pattern are
 //! read ([`bare_kind`]).
 //!
+//! A macro's arguments are only tokens in the tree. They are read for the
+//! standard macros that take a pattern (`matches!`) or plain expressions
+//! ([`VALUE_MACROS`]), also for one of the latter inside another.
+//!
 //! # What is left out
 //!
 //! The finding can reject a clean merge, so anything unclear is left out:
@@ -40,15 +44,23 @@
 //!   may bind the names in its arguments, in the block it stands in. One from
 //!   another file that makes an item called `A` without the name in its
 //!   arguments can't be seen;
-//! - every `matches!` when a file in the merge defines or imports its own. One
-//!   from a file outside the merge can't be seen.
+//! - every `matches!`, or `vec!` and so on, when a file in the merge defines or
+//!   imports its own macro of that name. One from outside the merge that comes
+//!   in without its name (`#[macro_use]`, a glob import) can't be seen.
 //!
 //! These breaks are missed: a renamed variant (`use E::A as X`), an enum
 //! reached through a type alias, a re-export, a glob import or generics
-//! (`E::<u8>::A`), and one in a macro's arguments. Only the pattern of the
-//! standard `matches!` is read: not its value or guard, not a `matches!`
-//! inside another macro (`assert!(matches!(e, E::A))`), and not a variant
-//! without its enum (`matches!(e, A)`).
+//! (`E::<u8>::A`), and most of what is in a macro's arguments:
+//!
+//! - all of any other macro (`dbg!(E::A)`), and a variant without its enum
+//!   (`vec![A]`, `matches!(e, A)`);
+//! - of a `matches!`, its value and guard, and all of it inside another macro
+//!   (`assert!(matches!(e, E::A))`);
+//! - of the macros with plain expressions, anything in braces (a block, a
+//!   closure's body, a `match`), a list with a `;` (`vec![E::A; n]`), all of a
+//!   macro with an attribute in it, and a variant that is not surely a whole
+//!   value there: a plain one next to most operators (`e == E::A && x`,
+//!   `E::A..E::B`), or one right after a closure's `|x|`.
 //!
 //! # Cost
 //!
@@ -87,6 +99,9 @@ const HARMLESS: &[&str] = &[
     "warn",
 ];
 
+/// The standard macros whose arguments are read as plain expressions.
+const VALUE_MACROS: &[&str] = &["assert", "assert_eq", "format", "println", "vec"];
+
 /// What a variant is, or what a use of one is written for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
@@ -122,9 +137,14 @@ fn findings(
     if enums.is_empty() {
         return Some(out);
     }
-    // Whether `matches!` is the standard one.
-    let standard = !files.iter().any(|f| f.src.iter().any(|s| own_matches(s)))
-        && !may_define(opaque, "macro_rules!", "matches");
+    // The macros we read that are surely the standard ones.
+    let own: BTreeSet<&str> = files
+        .iter()
+        .flat_map(|f| f.src.iter().flat_map(|s| own_macros(s)))
+        .collect();
+    let standard: BTreeSet<&str> = read_macros()
+        .filter(|m| !own.contains(m) && !may_define(opaque, "macro_rules!", m))
+        .collect();
     for side in [MergeSide::Ours, MergeSide::Theirs] {
         let (s, o) = (side.version(), side.other().version());
         // By name, the variants whose kind `side` changed.
@@ -138,7 +158,7 @@ fn findings(
             continue;
         }
         let resolver = Resolver::new(files, &enums);
-        let read = |v: usize, file: usize| old_uses(&resolver, side, &wanted, standard, v, file);
+        let read = |v: usize, file: usize| old_uses(&resolver, side, &wanted, &standard, v, file);
 
         // By variant and file: how many old uses the other side has more than
         // base has there.
@@ -281,32 +301,44 @@ fn written_kinds(src: &str) -> BTreeMap<(&str, &str), BTreeSet<Kind>> {
     out
 }
 
-/// Whether `src` defines or imports something called `matches`, which may hide
-/// the standard macro.
-fn own_matches(src: &str) -> bool {
-    if !src.contains("matches") {
-        return false;
+/// The names of the macros whose arguments are read.
+fn read_macros() -> impl Iterator<Item = &'static str> {
+    VALUE_MACROS.iter().copied().chain(["matches"])
+}
+
+/// The names of [`read_macros`] that `src` defines or imports something under,
+/// which may hide the standard macro.
+fn own_macros(src: &str) -> BTreeSet<&str> {
+    let mut own = BTreeSet::new();
+    if !read_macros().any(|m| src.contains(m)) {
+        return own;
     }
+    let read = |name: &str| read_macros().any(|m| m == name);
     let mut before = [None; 2];
     let mut in_use = false;
     for token in (Tokens { src, at: 0 }) {
         match (before, token) {
-            ([_, Some(Token::Word("macro" | "crate" | "as"))], Token::Word("matches"))
+            ([_, Some(Token::Word("macro" | "crate" | "as"))], Token::Word(name))
             | (
                 [Some(Token::Word("macro_rules")), Some(Token::Mark(b'!'))],
-                Token::Word("matches"),
-            ) => return true,
+                Token::Word(name),
+            )
             // The last name of a path in a `use`.
-            ([_, Some(Token::Word("matches"))], Token::Mark(b',' | b';' | b'}')) if in_use => {
-                return true;
+            | ([_, Some(Token::Word(name))], Token::Mark(b',' | b';' | b'}'))
+                if read(name) && (in_use || matches!(token, Token::Word(_))) =>
+            {
+                own.insert(name);
             }
-            (_, Token::Word("use")) => in_use = true,
-            (_, Token::Mark(b';')) => in_use = false,
+            _ => {}
+        }
+        match token {
+            Token::Word("use") => in_use = true,
+            Token::Mark(b';') => in_use = false,
             _ => {}
         }
         before = [before[1], Some(token)];
     }
-    false
+    own
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -652,13 +684,13 @@ struct Use<'a> {
 }
 
 /// The uses in version `v` of `file` of the variants `side` changed, in the
-/// form they had before; those in a `matches!` only if it is the `standard`
-/// one. `None` when the file can't be parsed again.
+/// form they had before; those in a macro only if its name is in `standard`.
+/// `None` when the file can't be parsed again.
 fn old_uses<'a>(
     resolver: &Resolver<'_, '_, 'a, Enum<'a>>,
     side: MergeSide,
     wanted: &BTreeSet<&str>,
-    standard: bool,
+    standard: &BTreeSet<&str>,
     v: usize,
     file: usize,
 ) -> Option<Uses<'a>> {
@@ -675,8 +707,15 @@ fn old_uses<'a>(
         names.add(node, src);
         uses.extend(read_use(node, src, wanted));
         bare.add(node, src, wanted);
-        if standard {
-            uses.extend(matches_uses(node, src, wanted).into_iter().flatten());
+        if node.kind() == "macro_invocation" {
+            if standard.contains("matches") {
+                uses.extend(matches_uses(node, src, wanted).into_iter().flatten());
+            }
+            uses.extend(
+                argument_uses(node, src, wanted, standard)
+                    .into_iter()
+                    .flatten(),
+            );
         }
     });
     let mut count = |name: &'a str, variant: &'a str, kind: Kind, argument: bool| {
@@ -744,17 +783,15 @@ fn read_use<'a>(node: Node, src: &'a str, wanted: &BTreeSet<&str>) -> Option<Use
 }
 
 /// The uses of a variant in `wanted` in the pattern of `node`, a `matches!`.
-/// `None` if it is something else or its pattern is unclear.
+/// `None` if it is another macro or its pattern is unclear.
 ///
 /// A macro's arguments are only tokens in the tree, so what is no plain
 /// pattern is left out.
 fn matches_uses<'a>(node: Node, src: &'a str, wanted: &BTreeSet<&str>) -> Option<Vec<Use<'a>>> {
-    if node.kind() != "macro_invocation"
-        || !matches!(
-            segments(field_text(node, "macro", src)?).as_slice(),
-            ["matches"] | ["std" | "core", "matches"] | ["", "std" | "core", "matches"]
-        )
-    {
+    if !matches!(
+        segments(field_text(node, "macro", src)?).as_slice(),
+        ["matches"] | ["std" | "core", "matches"] | ["", "std" | "core", "matches"]
+    ) {
         return None;
     }
     let args = children(node)
@@ -775,23 +812,144 @@ fn matches_uses<'a>(node: Node, src: &'a str, wanted: &BTreeSet<&str>) -> Option
                 _ => {}
             }
         }
-        let mut at = 0;
-        while let Some(rest) = tokens.get(at..).filter(|rest| !rest.is_empty()) {
-            let len = path_len(rest);
-            let before = at.checked_sub(1).and_then(|i| tokens.get(i));
-            at += len.max(1);
-            let starts = matches!(
+        for (before, path, after) in enum_paths(&tokens) {
+            if matches!(
                 before.map(Node::kind),
                 None | Some("|" | "," | "&" | "&&" | "@" | ":")
-            );
-            let (path, after) = rest.split_at(len);
-            if let ([.., last, _, variant], Some(first), true) = (path, path.first(), starts) {
-                let path = [first, last, variant];
+            ) {
                 uses.extend(pattern_use(node, src, wanted, path, after));
             }
         }
     }
     Some(uses)
+}
+
+/// The uses of a variant in `wanted` in the arguments of `node`, a macro of
+/// [`VALUE_MACROS`] that is in `standard`. `None` if it is another macro or its
+/// arguments are unclear.
+///
+/// Only tokens that surely stand around a whole value are accepted; anything
+/// else is left out.
+fn argument_uses<'a>(
+    node: Node,
+    src: &'a str,
+    wanted: &BTreeSet<&str>,
+    standard: &BTreeSet<&str>,
+) -> Option<Vec<Use<'a>>> {
+    let readable = |name: &str| VALUE_MACROS.contains(&name) && standard.contains(name);
+    match segments(field_text(node, "macro", src)?).as_slice() {
+        [name] | ["std" | "core" | "alloc", name] | ["", "std" | "core" | "alloc", name]
+            if readable(name) => {}
+        _ => return None,
+    }
+    let args = children(node)
+        .into_iter()
+        .find(|n| n.kind() == "token_tree")?;
+    if !names_any(text(args, src)?, wanted) {
+        return None;
+    }
+    let mut uses = Vec::new();
+    // Each group with whether a plain variant in it may be meant as a function.
+    // Not recursive: deep nesting would overflow the stack.
+    let mut todo = vec![(inside(args), false)];
+    while let Some((tokens, argument)) = todo.pop() {
+        // An attribute may remove what follows it.
+        if tokens.iter().any(|n| matches!(n.kind(), "#" | "$")) {
+            return None;
+        }
+        // `[E::A; n]`
+        if tokens.iter().any(|n| n.kind() == ";") {
+            continue;
+        }
+        for (i, n) in tokens.iter().enumerate() {
+            if n.kind() == "token_tree" {
+                let before = tokens.get(..i).unwrap_or_default();
+                let flag = group_argument(*n, before, argument, src, readable);
+                todo.extend(flag.map(|flag| (inside(*n), flag)));
+            }
+        }
+        for (before, [first, last, variant], after) in enum_paths(&tokens) {
+            let before = before.map(Node::kind);
+            if !matches!(before, None | Some("," | "&" | "&&" | "==" | "!=" | "=")) {
+                continue;
+            }
+            let Some(variant) = text(*variant, src).and_then(|v| segments(v).pop()) else {
+                continue;
+            };
+            if !wanted.contains(variant) {
+                continue;
+            }
+            let (kind, argument) = match after.first().map(|n| (n.kind(), n)) {
+                Some(("token_tree", group)) => match kind_of_group(*group) {
+                    Some(kind) => (kind, false),
+                    None => continue,
+                },
+                // Used as a value here, not passed on as a function.
+                Some(("==" | "!=" | "." | "as", _)) => (Kind::Unit, false),
+                None | Some((",", _)) => {
+                    let compared = matches!(before, Some("==" | "!="));
+                    (Kind::Unit, argument && !compared)
+                }
+                Some(_) => continue,
+            };
+            uses.extend(token_use(node, src, [first, last], variant, kind, argument));
+        }
+    }
+    Some(uses)
+}
+
+/// Whether a plain variant in `group`, which stands after the tokens `before`
+/// in a macro's arguments, may be meant as a function. `outer` says so for the
+/// tokens around it. `None` when `group` must not be read.
+fn group_argument(
+    group: Node,
+    before: &[Node],
+    outer: bool,
+    src: &str,
+    readable: impl Fn(&str) -> bool,
+) -> Option<bool> {
+    let open = group.child(0)?.kind();
+    if open == "{" {
+        return None;
+    }
+    let kind = |n: &Node| n.kind();
+    if let [path @ .., name, bang] = before {
+        if (name.kind(), bang.kind()) == ("identifier", "!") {
+            let name = segments(text(*name, src)?).pop()?;
+            let alone = path.last().map(kind) != Some("::");
+            return (alone && readable(name)).then_some(false);
+        }
+    }
+    let Some((last, path)) = before.split_last() else {
+        return Some(outer);
+    };
+    Some(match last.kind() {
+        "," | "&" | "&&" | "==" | "!=" | "=" => outer,
+        "identifier" if open == "(" && matches!(text(*last, src), Some("Some" | "Ok" | "Err")) => {
+            matches!(path.last().map(kind), Some("." | "::"))
+        }
+        // A call, or an index.
+        _ => true,
+    })
+}
+
+/// A path in a macro's arguments: the token before it, the first and the last
+/// token of its enum and its variant, and the tokens after it.
+type EnumPath<'n, 't> = (Option<&'n Node<'t>>, [&'n Node<'t>; 3], &'n [Node<'t>]);
+
+/// The paths of two or more names directly in `tokens`.
+fn enum_paths<'n, 't>(tokens: &'n [Node<'t>]) -> impl Iterator<Item = EnumPath<'n, 't>> {
+    let mut at = 0;
+    std::iter::from_fn(move || loop {
+        let rest = tokens.get(at..).filter(|rest| !rest.is_empty())?;
+        let len = path_len(rest);
+        let before = at.checked_sub(1).and_then(|i| tokens.get(i));
+        at += len.max(1);
+        let (path, after) = rest.split_at(len);
+        if let ([.., last, _, variant], Some(first)) = (path, path.first()) {
+            return Some((before, [first, last, variant], after));
+        }
+    })
 }
 
 /// The tokens between the delimiters of a `token_tree`.
@@ -852,6 +1010,20 @@ fn pattern_use<'a>(
     {
         return None;
     }
+    // A pattern is no function.
+    token_use(node, src, [first, last], variant, kind, false)
+}
+
+/// The use of `variant` in the arguments of the macro at `node`, given the
+/// `first` and `last` token of its enum.
+fn token_use<'a>(
+    node: Node,
+    src: &'a str,
+    [first, last]: [&Node; 2],
+    variant: &'a str,
+    kind: Kind,
+    argument: bool,
+) -> Option<Use<'a>> {
     let path = match src.get(first.start_byte()..last.end_byte())? {
         "Self" => self_type(node, src)?,
         path => path,
@@ -861,14 +1033,13 @@ fn pattern_use<'a>(
         path,
         variant,
         kind,
-        // A pattern is no function.
-        argument: false,
+        argument,
         scope,
         nested,
     })
 }
 
-/// The kind of variant that a pattern with `group` after its path is for.
+/// The kind of variant that a path with `group` after it is written for.
 fn kind_of_group(group: Node) -> Option<Kind> {
     let tokens = inside(group);
     let rest = |n: &Node| n.kind() == "..";
@@ -1316,35 +1487,42 @@ mod tests {
     }
 
     #[test]
-    fn a_macro_of_its_own_called_matches_is_seen() {
-        for (src, want) in [
-            ("macro_rules! matches { () => {} }", true),
+    fn a_macro_of_its_own_with_a_standard_name_is_seen() {
+        let cases: &[(&str, &[&str])] = &[
+            ("macro_rules! matches { () => {} }", &["matches"]),
             (
                 "#[macro_export]\nmacro_rules ! r#matches { () => {} }",
-                true,
+                &["matches"],
             ),
-            ("pub macro matches($e:expr) {}", true),
-            ("#[macro_use]\nextern crate matches;", true),
-            ("extern crate other as matches;", true),
-            ("use other::matches;", true),
-            ("pub(crate) use matches;", true),
-            ("use other::{matches, y};", true),
-            ("use other::{y, matches};", true),
-            ("use other::y as matches;", true),
-            ("", false),
-            ("fn f() { matches!(e, E::A); }", false),
+            ("pub macro matches($e:expr) {}", &["matches"]),
+            ("#[macro_use]\nextern crate matches;", &["matches"]),
+            ("extern crate other as matches;", &["matches"]),
+            ("use other::matches;", &["matches"]),
+            ("pub(crate) use matches;", &["matches"]),
+            ("use other::{matches, y};", &["matches"]),
+            ("use other::{y, matches};", &["matches"]),
+            ("use other::y as matches;", &["matches"]),
+            ("", &[]),
+            ("fn f() { matches!(e, E::A); }", &[]),
+            ("use a::b; fn f() { let matches = 1; g(matches, 2); }", &[]),
+            ("fn f() { s.matches(\"x\"); }", &[]),
+            ("use a::matches::B;", &[]),
+            ("macro_rules! my_matches { () => {} }", &[]),
+            ("macro_rules! m { () => { matches!(e, E::A) } }", &[]),
+            ("// macro_rules! matches { () => {} }", &[]),
+            ("/* use other::matches; */", &[]),
+            ("use pretty_assertions::assert_eq;", &["assert_eq"]),
+            ("use std::vec::Vec;", &[]),
+            ("fn f() { vec![println!(\"\"), format!(\"\")]; }", &[]),
             (
-                "use a::b; fn f() { let matches = 1; g(matches, 2); }",
-                false,
+                "macro_rules! vec { () => {} }\nuse a::{format, b};",
+                &["format", "vec"],
             ),
-            ("fn f() { s.matches(\"x\"); }", false),
-            ("use a::matches::B;", false),
-            ("macro_rules! my_matches { () => {} }", false),
-            ("macro_rules! m { () => { matches!(e, E::A) } }", false),
-            ("// macro_rules! matches { () => {} }", false),
-            ("/* use other::matches; */", false),
-        ] {
-            assert_eq!(own_matches(src), want, "{src}");
+            // The `;` ends the first `use`.
+            ("use a::vec; fn f() { g(format, 2); }", &["vec"]),
+        ];
+        for (src, want) in cases {
+            assert_eq!(own_macros(src), want.iter().copied().collect(), "{src}");
         }
     }
 
