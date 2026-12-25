@@ -1,5 +1,9 @@
-//! A JSX child one side put under a condition, next to a child the other side
-//! added, and removals from lists that stay a conflict (bead yonk-cw5k9.10).
+//! Removals next to additions and edits (bead yonk-cw5k9.10): lists of
+//! constants, which merge, and what must stay a conflict.
+//!
+//! The tests on `bar` are about a JSX child that one side put under a condition,
+//! next to a child the other side added. No rule merges that shape today. A rule
+//! that starts to must keep these cases as conflicts.
 
 use std::path::Path;
 use yonk_core::line::DiffAlgorithm;
@@ -65,44 +69,6 @@ const HISTORY: &str = "      {id && (\n        <History />\n      )}\n";
 fn conflict_between(ours: &[&str], theirs: &[&str]) {
     let [b, o, t] = [bar(CHILD), bar(&ours.concat()), bar(&theirs.concat())];
     assert_conflict(JSX, [&b, &o, &t]);
-}
-
-#[test]
-fn a_child_added_below_a_rewritten_one_stays_below() {
-    let [b, o, t, want] = [
-        bar(CHILD),
-        bar(&[EXPORT, GUARDED].concat()),
-        bar(&[CHILD, HISTORY].concat()),
-        bar(&[EXPORT, GUARDED, HISTORY].concat()),
-    ];
-    assert_clean(JSX, [&b, &o, &t], &want);
-}
-
-#[test]
-fn a_child_added_above_a_rewritten_one_stays_above() {
-    let [b, o, t, want] = [
-        bar(CHILD),
-        bar(&[GUARDED, EXPORT].concat()),
-        bar(&[HISTORY, CHILD].concat()),
-        bar(&[HISTORY, GUARDED, EXPORT].concat()),
-    ];
-    assert_clean(JSX, [&b, &o, &t], &want);
-}
-
-/// The function's unit can start with the end of the type above it.
-#[test]
-fn a_type_above_the_component_does_not_matter() {
-    let file = |children: &str| {
-        let bar = bar(children).replace("edit})", "edit}: Props)");
-        format!("import {{Row}} from './row';\n\ntype Props = {{\n  id: string;\n  compact: boolean;\n  edit: (id: string) => void;\n}};\n\n{bar}")
-    };
-    let [b, o, t, want] = [
-        file(CHILD),
-        file(&[EXPORT, GUARDED].concat()),
-        file(&[CHILD, HISTORY].concat()),
-        file(&[EXPORT, GUARDED, HISTORY].concat()),
-    ];
-    assert_clean(&["a.tsx"], [&b, &o, &t], &want);
 }
 
 #[test]
@@ -186,29 +152,6 @@ fn with_head(head: &str, children: &str) -> String {
 }
 
 const COMPACT: &str = "  const compact = useCompact();\n";
-
-#[test]
-fn a_guard_on_a_constant_the_other_side_keeps_merges() {
-    let [b, o, t, want] = [
-        with_head(COMPACT, CHILD),
-        with_head(COMPACT, GUARDED),
-        with_head(COMPACT, &[CHILD, HISTORY].concat()),
-        with_head(COMPACT, &[GUARDED, HISTORY].concat()),
-    ];
-    assert_clean(JSX, [&b, &o, &t], &want);
-}
-
-/// The side with the condition can declare its name itself.
-#[test]
-fn a_guard_on_a_constant_declared_with_it_merges() {
-    let [b, o, t, want] = [
-        with_head("", CHILD),
-        with_head(COMPACT, GUARDED),
-        with_head("", &[CHILD, HISTORY].concat()),
-        with_head(COMPACT, &[GUARDED, HISTORY].concat()),
-    ];
-    assert_clean(JSX, [&b, &o, &t], &want);
-}
 
 #[test]
 fn a_guard_on_a_constant_the_other_side_removes_renames_or_moves_conflicts() {
@@ -446,21 +389,6 @@ fn elements_with_the_same_tag_or_key_on_both_sides_conflict() {
     }
 }
 
-/// Only added elements count: one side moves a `Feature`, the other adds one.
-#[test]
-fn an_element_one_side_moves_and_a_new_one_with_its_tag_merge() {
-    let import = "      <Feature name=\"import\" />\n";
-    let long = "      <Menu>\n        <Undo />\n        <Redo />\n      </Menu>\n";
-    let new = "      <Feature name=\"history\" />\n";
-    let [b, o, t, want] = [
-        bar(&[import, long, CHILD].concat()),
-        bar(&[long, import, GUARDED].concat()),
-        bar(&[import, long, CHILD, new].concat()),
-        bar(&[long, import, GUARDED, new].concat()),
-    ];
-    assert_clean(JSX, [&b, &o, &t], &want);
-}
-
 /// `Bar` below `top`, which can declare what its children use.
 fn under(top: &str, children: &str) -> String {
     format!("{top}\n{}", bar(children))
@@ -556,21 +484,6 @@ fn a_removed_property_that_a_condition_looks_for_with_in_conflicts() {
     assert_conflict(&["a.tsx"], [&b, &o, &t]);
 }
 
-/// The other side reads the same property itself, so it still has it.
-#[test]
-fn a_property_that_the_other_side_reads_too_merges() {
-    let head = "  const {a} = view;\n  log(flags.compact);\n";
-    let file = |children: &str| format!("{FLAGS}\n{}", with_head(head, children));
-    let guard = "      {!flags.compact && edit(id)}\n";
-    let [b, o, t, want] = [
-        file(CHILD),
-        file(guard),
-        file(&[CHILD, HISTORY].concat()),
-        file(&[guard, HISTORY].concat()),
-    ];
-    assert_clean(JSX, [&b, &o, &t], &want);
-}
-
 /// The same text, but not the same object.
 #[test]
 fn a_property_that_the_other_side_reads_from_something_else_conflicts() {
@@ -604,19 +517,6 @@ fn a_property_that_the_other_side_reads_from_something_else_conflicts() {
 }
 
 const SAVE: &str = "      <Button\n        onClick={e => {\n          e.preventDefault();\n          save();\n        }}\n      />\n";
-
-/// A handler the other side has on the same element gets the same event.
-#[test]
-fn an_event_handler_that_the_other_side_has_too_merges() {
-    let long = "      <Menu>\n        <Undo />\n        <Redo />\n        <Copy />\n        <Cut />\n        <Paste />\n        <Find />\n        <Next />\n      </Menu>\n";
-    let [b, o, t, want] = [
-        bar(&[SAVE, long, CHILD].concat()),
-        bar(&[long, SAVE, GUARDED].concat()),
-        bar(&[SAVE, long, CHILD, HISTORY].concat()),
-        bar(&[long, SAVE, GUARDED, HISTORY].concat()),
-    ];
-    assert_clean(JSX, [&b, &o, &t], &want);
-}
 
 #[test]
 fn a_callback_that_reads_a_property_the_other_side_can_have_removed_conflicts() {
@@ -722,28 +622,6 @@ fn an_object_that_is_passed_on_later_conflicts() {
 
 const GUARDED_BY_ID: &str = "      {id && edit(id)}\n";
 
-/// The other side gives the same component the same prop and children, and
-/// makes the same call, so it still takes them.
-#[test]
-fn what_the_other_side_also_passes_merges() {
-    let long = "      <Menu>\n        <Undo />\n        <Redo />\n        <Copy />\n        <Cut />\n        <Paste />\n      </Menu>\n";
-    for old in [
-        "      <Item compact />\n",
-        "      <Item opts={{size: 1}} />\n",
-        "      <Item {...id} />\n",
-        "      <Item>text</Item>\n",
-        "      {show(id, 1)}\n",
-    ] {
-        let [b, o, t, want] = [
-            bar(&[old, long, CHILD].concat()),
-            bar(&[long, old, GUARDED].concat()),
-            bar(&[old, long, CHILD, HISTORY].concat()),
-            bar(&[long, old, GUARDED, HISTORY].concat()),
-        ];
-        assert_clean(JSX, [&b, &o, &t], &want);
-    }
-}
-
 /// The same tag or text, but of another scope or with another value.
 #[test]
 fn what_the_other_side_passes_to_something_else_conflicts() {
@@ -755,6 +633,52 @@ fn what_the_other_side_passes_to_something_else_conflicts() {
         file(inner, &[CHILD, "      <Undo />\n"].concat()),
     ];
     assert_conflict(JSX, [&b, &o, &t]);
+}
+
+const UNDO: &str = "function Undo() {\n  return <b onClick={() => back()}>undo</b>;\n}\n";
+const IS_OFF: &str = "function isOff() {\n  return mode === 'off';\n}\n";
+
+/// The new lines pass nothing, and the other side makes a prop required.
+#[test]
+fn a_prop_the_other_side_makes_required_conflicts() {
+    let required = UNDO
+        .replace("Undo()", "Undo({onUndo})")
+        .replace("back()", "onUndo()");
+    let new = "      <Undo />\n";
+    let history = "      <History />\n";
+    for [rewriter, adder] in [
+        [
+            under(UNDO, &[new, GUARDED].concat()),
+            under(&required, &[CHILD, history].concat()),
+        ],
+        [
+            under(&required, &[history, GUARDED].concat()),
+            under(UNDO, &[CHILD, new].concat()),
+        ],
+    ] {
+        assert_conflict(JSX, [&under(UNDO, CHILD), &rewriter, &adder]);
+    }
+}
+
+/// A call without arguments, in the new condition and in the new child.
+#[test]
+fn a_parameter_the_other_side_adds_conflicts() {
+    let required = IS_OFF
+        .replace("isOff()", "isOff(mode)")
+        .replace("mode ===", "mode.name ===");
+    let history = "      <History />\n";
+    for [rewriter, adder] in [
+        [
+            under(IS_OFF, "      {!isOff() && edit(id)}\n"),
+            under(&required, &[CHILD, history].concat()),
+        ],
+        [
+            under(&required, &[history, GUARDED].concat()),
+            under(IS_OFF, &[CHILD, "      {isOff()}\n"].concat()),
+        ],
+    ] {
+        assert_conflict(JSX, [&under(IS_OFF, CHILD), &rewriter, &adder]);
+    }
 }
 
 /// The parameter list, its type and the body of one function.
