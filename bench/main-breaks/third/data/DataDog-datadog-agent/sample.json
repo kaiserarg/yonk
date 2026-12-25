@@ -1,0 +1,208 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "DataDog/datadog-agent",
+ "pool": 17975,
+ "merges": [
+  {
+   "merge": "350038eda272012da77904f83a921b99be87ae69",
+   "pr": 40095,
+   "kind": "squash",
+   "base": "7fe98db875b74ed820d129080e36da0bbe798888",
+   "head": "d5e12bee4d8ce443b72a592721893ec68703d5b7",
+   "merge_base": "65cb012aec3af2489efdd426c1e5f2fdcdecc7d5",
+   "title": "[ABLD-144] Build openssl via bazel (#40095)",
+   "same_tree": true
+  },
+  {
+   "merge": "98d11270ed1f615c52a829a736c4acb6832c7514",
+   "pr": 47516,
+   "kind": "squash",
+   "base": "3449a2c3d768832d7b1389071f8ef68a52fb96ab",
+   "head": "2d91a95ed5f69e430700e7429bf01328cf610641",
+   "merge_base": "079fe8894b9ff0bca810413cc82fa27020677e64",
+   "title": "refactor(licenses): Move Rust license files to top-level rust/ directory (#47516)",
+   "same_tree": true
+  },
+  {
+   "merge": "3162fc669d03dd8c02560cf4f90f7c8f5b56e0d8",
+   "pr": 55067,
+   "kind": "squash",
+   "base": "4f4a8aa4463ea44f2e2890b62bbae40c54bba78c",
+   "head": "c3c3771bd26e9a98b29bb6589b5e85a9514b88d7",
+   "merge_base": "3067dd1c8ca23310f789b4a14b3453084861454e",
+   "title": "fix(logonduration): make the boot_timeline offset axis monotone (#55067)",
+   "same_tree": true
+  },
+  {
+   "merge": "88d160a57faf8b2e7a48611477faed3918c2b274",
+   "pr": 36969,
+   "kind": "squash",
+   "base": "34b3974eddc225a4b8b6a1fab03b75deb9b43711",
+   "head": "8fb5e335749155394c8c54ad17e3978bb2cacaf1",
+   "merge_base": "29f6a2ebbc4a896ca02783863ccf7fac6d867391",
+   "title": "Use single include for child pipeline trigger (#36969)",
+   "same_tree": true
+  },
+  {
+   "merge": "50c27c67014d906b1ffd9a5a815133d47248c624",
+   "pr": 37148,
+   "kind": "squash",
+   "base": "209369384e2e2ebd34988afe77d53b2a9ee1ef6e",
+   "head": "0050a2f74e0a97f090777a4027dd000f644910a3",
+   "merge_base": "3a52e73fe5c740df75ce43e90e3a0b6c244728ab",
+   "title": "Update developer docs dependencies (#37148)",
+   "same_tree": true
+  },
+  {
+   "merge": "fe3c26796a14c128991120820abef34bf3f62f71",
+   "pr": 40036,
+   "kind": "squash",
+   "base": "a598502b50525056483797c762d4a9af45cac2bf",
+   "head": "c463a01fbc92fd472a095f95dff85d02c1bba122",
+   "merge_base": "77e92dc172be2f34dc81e77487a1ddd8e08d8909",
+   "title": "[CWS] cleanup bare returns (#40036)",
+   "same_tree": true
+  },
+  {
+   "merge": "edef109f14dbee395e884c05682d4238b3f2b887",
+   "pr": 43398,
+   "kind": "squash",
+   "base": "063f65353487b7b8747353c6b6aadc8505fd7a47",
+   "head": "ef2ad9dc51faf34ccc135552a70fb1a91d901c44",
+   "merge_base": "b8b6d7e00b98cbeb354c8e32c2a66c29e32a0ec3",
+   "title": "[CWS] Revert \"Re-apply \"[CWS] SECL variables refactoring\"\" (#43398)",
+   "same_tree": true
+  },
+  {
+   "merge": "556de4cc2713fa756d732994124a6a45bd7a8eac",
+   "pr": 56651,
+   "kind": "squash",
+   "base": "d3a1a7a9ba4c9a74d05f0a4c2e94c156e75b1ba5",
+   "head": "7b327d762b8e55cf558477453c057eb15d645444",
+   "merge_base": "9e4cdd1daacfda74f71c2e5579c7e9fb8cf4bc7f",
+   "title": "[SNMP] Fall back to the `.1` root for device scans (#56651)",
+   "same_tree": true
+  },
+  {
+   "merge": "b433d18499758d9504aefdc29b3c99048105f107",
+   "pr": 56198,
+   "kind": "squash",
+   "base": "5d6d7981f486242565bda70b60f541dfa5f23b7c",
+   "head": "70ae8c5f3bea458abd5d758b86c24693a09fb97d",
+   "merge_base": "61f87aaace79fe85b125836128e29c798ac98528",
+   "title": "Update moby/moby (#56198)",
+   "same_tree": true
+  },
+  {
+   "merge": "c438fc8d03e0e38b81f0d182f1ba467f34aa376c",
+   "pr": 34847,
+   "kind": "squash",
+   "base": "5f5095a0c776234729049f40a20e6bcf9f9355af",
+   "head": "0ac9168b23ad87f7c757071386021ca40ace90c9",
+   "merge_base": "303a8c1da15e0e791c6d72ab9c1b7b9dcde42e06",
+   "title": "reduce false negatives in TLS classification (#34847)",
+   "same_tree": true
+  },
+  {
+   "merge": "0bf3ea97fdfcfa5ba85952687d0c66803fd3caa8",
+   "pr": 34340,
+   "kind": "squash",
+   "base": "8298b0d4c7b2952057b2da26c27744c39081182a",
+   "head": "0fff21842f4d765b75e3f6a8efca1d5477964f3b",
+   "merge_base": "2fbfd73482bc3e5704a041a6bfe5c18c0da29b5a",
+   "title": "[Dynamic Instrumentation] Fix stability issues (#34340)",
+   "same_tree": true
+  },
+  {
+   "merge": "483ca20a30976bbdfe3207f08e463382c20570cf",
+   "pr": 36197,
+   "kind": "squash",
+   "base": "65ccb09971b9d98a4dc27578ed54e4f8d6a04ef7",
+   "head": "57afa768eab6038034244038b2f2637e3aeaf479",
+   "merge_base": "a9f4d784c7c560a5445f5c57baafd7e636dee3f6",
+   "title": "Remove uses of ddtrace in remote-config package (#36197)",
+   "same_tree": true
+  },
+  {
+   "merge": "583e2b966cac22426131008f509bc7a1e7c3b676",
+   "pr": 42478,
+   "kind": "squash",
+   "base": "4f19ec981c1998ad8eb360d4b124b699feae82e0",
+   "head": "a54244a984f72171b0f04c7e7bd74015cbdf84cd",
+   "merge_base": "c61d7c88da840aa1acfe4f353c312d0622ce9d9c",
+   "title": "[USMON-1496] Fix PerCPU eBPF map dumping in system-probe (#42478)",
+   "same_tree": true
+  },
+  {
+   "merge": "704371e41db7fbd3e09b3a0d14ea80f2d3386852",
+   "pr": 37074,
+   "kind": "squash",
+   "base": "8b57729c02e722b68d20fdbf512a21a9db42d12e",
+   "head": "68c74227811881ee2372fe1bba0097ce97300c0f",
+   "merge_base": "98436fb7d7f283f8c31d343fc990c003a0990d07",
+   "title": "[BARX-950] Fix internal image naming (#37074)",
+   "same_tree": true
+  },
+  {
+   "merge": "cf633cec60c45b550050955deb49191e4630b47a",
+   "pr": 39638,
+   "kind": "squash",
+   "base": "d991e3446a5d124b3c090e626f2f33083e9056bc",
+   "head": "2983e303360c21ff35e426b0f9a9958b17199793",
+   "merge_base": "3368711a6c65eafad56b54401c206031c9806cb0",
+   "title": "Fix stabilization window implementation (#39638)",
+   "same_tree": true
+  },
+  {
+   "merge": "71b4cd5f5c0b41353b62e9956f75d38b73a32915",
+   "pr": 61128,
+   "kind": "squash",
+   "base": "1e404b692696118cca621b51ca3838043b81324f",
+   "head": "d026396f2ed86ee75c8502302ad868ff141568bf",
+   "merge_base": "e2a49a182cd8320a7069cad0ff0d0373260294ae",
+   "title": "chore(static-quality-gates): Bump cluster-agent on-disk size gates by 2 MiB (#61128)",
+   "same_tree": true
+  },
+  {
+   "merge": "4b725e9a2d3d8529041f00e7e044b899eec2e134",
+   "pr": 49372,
+   "kind": "squash",
+   "base": "a07ab5237357e43858d2ac429da3bf86bd82fd90",
+   "head": "686ef32096aeef23dd1d9bead48dff738b38376a",
+   "merge_base": "3fe56f3ac0df90bdc5912c6c1a0ce62d721b11c3",
+   "title": "Patch rules_go to fix Access is Denied on Windows (#49372)",
+   "same_tree": true
+  },
+  {
+   "merge": "e8aa670415867b47f4394b482522da406ad58ec0",
+   "pr": 59026,
+   "kind": "squash",
+   "base": "c6b75971c1842c9507e7d6f482448dbdc5d56951",
+   "head": "7d73c57394d2d0f41fb1b06353da029e59c56f66",
+   "merge_base": "cb244c31f477910d04f16664848c574e7d3207ca",
+   "title": "pkg/compliance/cli: lock oscap-exec to its thread until the exec (#59026)",
+   "same_tree": true
+  },
+  {
+   "merge": "2790e7068c59cbc09379de0f101ac65da9c9cdaa",
+   "pr": 41213,
+   "kind": "squash",
+   "base": "bb95fcb5f7a9997f2cfd4994aead1d69094233c0",
+   "head": "9d45db3fe2240901036be95f15e2a6a6f5f1a5d1",
+   "merge_base": "3d175eea8f79839b3855a74fb65e936af0ac68d2",
+   "title": "[ABLD-174] Make `buildifier` work on Windows (#41213)",
+   "same_tree": true
+  },
+  {
+   "merge": "8a94c11842a9618eb9992ec5028353ce0a73f69f",
+   "pr": 61219,
+   "kind": "squash",
+   "base": "8d9246f9c3f79b8ea685dc5259a5992ba88eed03",
+   "head": "2539e8af8ebdb216e32b453270ad7b21dcae3d50",
+   "merge_base": "399eef11c0d35281b822eeed9546c6ea9f7cbc05",
+   "title": "[AXT-164] Fix NVML segfault in TestSpecMIG after TestSpec (#61219)",
+   "same_tree": true
+  }
+ ],
+ "skipped": []
+}

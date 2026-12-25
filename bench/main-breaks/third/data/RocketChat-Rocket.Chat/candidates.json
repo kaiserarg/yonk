@@ -1,0 +1,426 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "RocketChat/Rocket.Chat",
+ "head": "689be010c1b48ee619b48c0ffc466905ad17959d",
+ "first_parent_commits": 3597,
+ "matched": {
+  "repair": 8,
+  "revert": 12
+ },
+ "dropped": {
+  "old_target": 2,
+  "nothing_in_window": 4
+ },
+ "repair": [
+  {
+   "sha": "ef47698212ced07de246a5f0a88a0016f9f3298e",
+   "group": "repair",
+   "pr": null,
+   "time": 1762878922,
+   "title": "chore(ci): fix image build for tests on forks",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cbd8995c1da5b70251a57910c5398bbbff0f3ae7",
+     "pr": 37467,
+     "hours_before": 2.4,
+     "title": "chore(ci): report coverage after tests only (#37467)"
+    },
+    {
+     "sha": "991d9f605994026d7c76a185d940f3721ea4c365",
+     "pr": 37457,
+     "hours_before": 4.1,
+     "title": "chore(deps): bump actions/upload-artifact from 4 to 5 (#37457)"
+    },
+    {
+     "sha": "4085cf7e7f5218c6b8d35af5d6e71ffd932aed66",
+     "pr": 37466,
+     "hours_before": 4.3,
+     "title": "chore(ci): reduce number of parallel jobs and improve container builds (#37466)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "66c2134eaab75c6a33caadbb4c967754aecd8225",
+   "group": "repair",
+   "pr": 35694,
+   "time": 1743701403,
+   "title": "ci: fix matrix sdk native build  (#35694)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "183c43c92def58b21e55bcbda81bedd768c772a9",
+     "pr": 35676,
+     "hours_before": 44.5,
+     "title": "chore: bump ubuntu (#35676)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4432e5193701476a85fe056a9acd5b637de1755a",
+   "group": "repair",
+   "pr": null,
+   "time": 1762969300,
+   "title": "chore(ci): fix wrong architecture when build image for tests on forks",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "93f46117343612fe2624aa968fb20e21bde09784",
+     "pr": 37488,
+     "hours_before": 0.4,
+     "title": "chore(deps): bump actions/upload-artifact from 4 to 5 (#37488)"
+    },
+    {
+     "sha": "ef47698212ced07de246a5f0a88a0016f9f3298e",
+     "pr": null,
+     "hours_before": 25.1,
+     "title": "chore(ci): fix image build for tests on forks"
+    },
+    {
+     "sha": "cbd8995c1da5b70251a57910c5398bbbff0f3ae7",
+     "pr": 37467,
+     "hours_before": 27.5,
+     "title": "chore(ci): report coverage after tests only (#37467)"
+    },
+    {
+     "sha": "991d9f605994026d7c76a185d940f3721ea4c365",
+     "pr": 37457,
+     "hours_before": 29.2,
+     "title": "chore(deps): bump actions/upload-artifact from 4 to 5 (#37457)"
+    },
+    {
+     "sha": "4085cf7e7f5218c6b8d35af5d6e71ffd932aed66",
+     "pr": 37466,
+     "hours_before": 29.4,
+     "title": "chore(ci): reduce number of parallel jobs and improve container builds (#37466)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "2f28c1c2683f43ddd5d609d5a8cb0bd1ed274365",
+   "group": "repair",
+   "pr": 41146,
+   "time": 1783013250,
+   "title": "fix: grant actions:read at ci.yml top level to fix CI startup_failure (#41146)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5e5990a1bba2911a2d7528c129642745e8403277",
+     "pr": 40687,
+     "hours_before": 2.5,
+     "title": "chore: apply least privilege permissions to github actions (#40687)"
+    },
+    {
+     "sha": "b6e0d3b30d86a01764df2dd652f989c20a51a11f",
+     "pr": 41130,
+     "hours_before": 36.8,
+     "title": "chore: bump license (#41130)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "e64e2bbb45675836edbe2fc5dd94dd56d8ee05cd",
+   "group": "repair",
+   "pr": 41674,
+   "time": 1785811807,
+   "title": "chore: fix formatting lint error in `SidebarFooterDefault` (#41674)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "dd60cf8aefe6722da933e844bd7b7a28bc4719e5",
+     "pr": null,
+     "hours_before": 4.8,
+     "title": "Merge remote-tracking branch 'origin/release-8.7.0' into develop"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "fef3aef806aa3b220247048b61df2f815ecc685c",
+   "group": "revert",
+   "pr": 35142,
+   "time": 1738863539,
+   "title": "Revert \"chore: remove `node-gcm` and related features due to deprecation\" (#35142)",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d777e4611b7867847b1647740a55d69b5d03fbc3",
+     "pr": 35139,
+     "hours_before": 0.1,
+     "title": "chore: remove `node-gcm` and related features due to deprecation (#35139)"
+    },
+    {
+     "sha": "0d9ff0348000a42a2540744c839f8964aacc8ea7",
+     "pr": 35135,
+     "hours_before": 5.4,
+     "title": "chore(deps): bump slack/bolt dependency (#35135)"
+    },
+    {
+     "sha": "6d78d7013a407968c6200bb05395c92224f54f25",
+     "pr": 35047,
+     "hours_before": 47.6,
+     "title": "refactor: Reduce `VideoConfContext` exhausting types (#35047)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "8c2bdb8980e5888d7e5ab1f08111f4036ce50dd4",
+   "group": "revert",
+   "pr": 36434,
+   "time": 1752624165,
+   "title": "Revert \"chore: `Rooms` store\" (#36434)",
+   "files": 63,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "adfc1acc06a693b9a1c09bcc660d3909da56b477",
+     "pr": 36406,
+     "hours_before": 1.7,
+     "title": "chore: Add missing Font and Sound translation keys (#36406)"
+    },
+    {
+     "sha": "484d36dc26877b0b0ffa9242e99ef63cdff4cd77",
+     "pr": 36288,
+     "hours_before": 12.7,
+     "title": "feat: [FE] New App Logs Filters (#36288)"
+    },
+    {
+     "sha": "a00729f1142ff66f8279a00dceb4dabd10eacaf9",
+     "pr": 36324,
+     "hours_before": 17.9,
+     "title": "chore: `Rooms` store (#36324)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "dfab37f845019aef10363fa42651408857ec09eb",
+   "group": "revert",
+   "pr": null,
+   "time": 1771596339,
+   "title": "Revert \"fix: Enforce read-only channel restrictions for video conference calls (#38796)\"",
+   "files": 3,
+   "target": "180d0fbc0288b3e15762c9f96a4ba692eb591015",
+   "same_files": [
+    {
+     "sha": "180d0fbc0288b3e15762c9f96a4ba692eb591015",
+     "pr": 38796,
+     "hours_before": 0.9,
+     "title": "fix: Enforce read-only channel restrictions for video conference calls (#38796)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "741b87fb95e4f8159c62e5599a403bda1c9bbb8f",
+   "group": "revert",
+   "pr": 40679,
+   "time": 1779910224,
+   "title": "revert: Phishing resistant multi factor authentication (#40679)",
+   "files": 74,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "10266c1ea1b82f54140f1d84d543debe9aa752e8",
+     "pr": 40683,
+     "hours_before": 47.9,
+     "title": "chore: Add missing abac error translations (#40683)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "281c22ad77f17dddd00f116e38f775eb2570a4a2",
+   "group": "revert",
+   "pr": null,
+   "time": 1778101534,
+   "title": "Revert \"chore(rocket.chat/ddp-client): introduce experimental Meteor independent DDP client (#40301)\"",
+   "files": 27,
+   "target": "fa4b2b4d17503dafa92d4cf4497446c267552950",
+   "same_files": [
+    {
+     "sha": "fa4b2b4d17503dafa92d4cf4497446c267552950",
+     "pr": 40301,
+     "hours_before": 0.8,
+     "title": "chore(rocket.chat/ddp-client): introduce experimental Meteor independent DDP client (#40301)"
+    },
+    {
+     "sha": "8a23778cc792652edfc24eefe9078dd71d9e7a9c",
+     "pr": 40256,
+     "hours_before": 6.1,
+     "title": "fix(a11y): ensure accessibility compliance in non-admin forms (#40256)"
+    },
+    {
+     "sha": "22c8d3283f0ea3004fe94c51f8bb32dfb40a0f4f",
+     "pr": 40197,
+     "hours_before": 17.5,
+     "title": "fix: server crashes if drachtio connection is lost mid-call (#40197)"
+    },
+    {
+     "sha": "9d56c4398412615b016ac920aa7fa22824848dd2",
+     "pr": 40404,
+     "hours_before": 24.5,
+     "title": "chore: Upgrade fuselage packages (#40404)"
+    },
+    {
+     "sha": "f41233d9560b5636a754b52cf95bb8d81d51ba6e",
+     "pr": 40409,
+     "hours_before": 24.5,
+     "title": "chore(deps): bump i18next-http-backend and postcss (#40409)"
+    },
+    {
+     "sha": "12897e25d0dc25b7373f5264d38f38a5a7444257",
+     "pr": 40405,
+     "hours_before": 26.7,
+     "title": "fix: imported fixes 04-04-26 (#40405)"
+    },
+    {
+     "sha": "fb02dd524d69f71c77ec2df56e3e471c35c9056e",
+     "pr": 40362,
+     "hours_before": 32.7,
+     "title": "chore(deps): update several dependencies to solve CVEs (#40362)"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "0cf41cf69e7f8f7d34d0979099ade02734580b7d",
+   "group": "revert",
+   "pr": 38798,
+   "time": 1771479401,
+   "title": "Revert \"fix: Regular members listed as owners in channel members list\" (#38798)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1f81108cf6842cadac3c4ad9f9e4632759ecaa7d",
+     "pr": 37373,
+     "hours_before": 0.4,
+     "title": "fix: Regular members listed as owners in channel members list (#37373)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "83f1191d3988beb7646b0c5fa5dbe5f8f5fc1bca",
+   "group": "revert",
+   "pr": null,
+   "time": 1778699736,
+   "title": "Revert \"chore!: remove insertOrUpdateSound and uploadCustomSound Meteor methods (#40476)\"",
+   "files": 6,
+   "target": "e7f857efed34e06bb67231f2116417466a2d22ec",
+   "same_files": [
+    {
+     "sha": "e7f857efed34e06bb67231f2116417466a2d22ec",
+     "pr": 40476,
+     "hours_before": 0.3,
+     "title": "chore!: remove insertOrUpdateSound and uploadCustomSound Meteor methods (#40476)"
+    },
+    {
+     "sha": "de5f57a32cfdc59ee33d8c8a7aa539637b6992df",
+     "pr": 39725,
+     "hours_before": 25.4,
+     "title": "chore: deprecate insertOrUpdateSound and uploadCustomSound meteor methods (#39725)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "ef4af4c8ceb82336ab9e2323b7889586a8c3b535",
+   "group": "revert",
+   "pr": 42304,
+   "time": 1790111410,
+   "title": "Revert \"feat(sidebar): reduce room list view modes to Detailed and Compact\" (#42304)",
+   "files": 18,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0e133bcc0c8a9f3804b7b9cd67bc43f339ab18a6",
+     "pr": 42247,
+     "hours_before": 7.3,
+     "title": "refactor: return callback refs from sidebar DOM hooks and modal backdrop (#42247)"
+    },
+    {
+     "sha": "356203b9ef1fe1dec13096d0f012e7a72770be0a",
+     "pr": 42229,
+     "hours_before": 7.9,
+     "title": "feat(apps-engine): media call history bridge (#42229)"
+    },
+    {
+     "sha": "37faaa89ad1b4b721d6054e40a91327bd8140525",
+     "pr": 41657,
+     "hours_before": 18.1,
+     "title": "feat(video-conf): persistent-chat call flow, behind a new setting (3/4) (#41657)"
+    },
+    {
+     "sha": "828fa06f72d5765e402a1a0bf1d7ce6d4d3340ca",
+     "pr": 41712,
+     "hours_before": 23.6,
+     "title": "feat: add SidebarRail collapsed icon navigation rail (#41712)"
+    },
+    {
+     "sha": "bf2a113079eb6a3ec7411dea4286b37a2dc737d2",
+     "pr": 42281,
+     "hours_before": 24.2,
+     "title": "chore: Upgrade fuselage packages (#42281)"
+    },
+    {
+     "sha": "e6d38ba1bc737f028e6eecf8eb018d8db39930ae",
+     "pr": 41479,
+     "hours_before": 24.4,
+     "title": "feat(sidebar): reduce room list view modes to Detailed and Compact (#41479)"
+    },
+    {
+     "sha": "38ea6ba80fd0e8d7c41a44278d54703b5d70da56",
+     "pr": 42102,
+     "hours_before": 26.1,
+     "title": "feat: Introduce Hybrid Search  (#42102)"
+    },
+    {
+     "sha": "3831eb2c4ea81b29f2c0df70c18077d487d2adc2",
+     "pr": 42238,
+     "hours_before": 28.6,
+     "title": "chore: add tooltip for disabled options in category menu (#42238)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "8dffc8d8d180fb8ee21d487e287bd7185d4aa656",
+   "group": "revert",
+   "pr": null,
+   "time": 1771531342,
+   "title": "Revert \"Update URL parsing logic to detect IP addresses and modify tests to use the new link function for URL formatting.\"",
+   "files": 2,
+   "target": "2f8d686a8d5141ec55ce58616c0e4bb1fbd44c30",
+   "same_files": [
+    {
+     "sha": "2f8d686a8d5141ec55ce58616c0e4bb1fbd44c30",
+     "pr": null,
+     "hours_before": 0.9,
+     "title": "Update URL parsing logic to detect IP addresses and modify tests to use the new link function for URL formatting."
+    },
+    {
+     "sha": "93ef8adc7f10022e642afc58ace48118732bb853",
+     "pr": 38343,
+     "hours_before": 3.4,
+     "title": "feat: Add support for SPOILER elements in message parsing and rendering (#38343)"
+    }
+   ],
+   "same_files_total": 2
+  }
+ ]
+}
