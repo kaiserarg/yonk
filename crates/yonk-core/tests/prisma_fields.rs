@@ -287,6 +287,8 @@ fn fields_that_clash_by_more_than_their_name_conflict() {
         ("  mast Int @map(\"m\")\n", "  sail Int @map(\"m\")\n"),
         ("  mast Int\n", "  sail Int @map(name: \"mast\")\n"),
         ("  mast Int\n", "  Mast Int\n"),
+        // The name of a field that has another column.
+        ("  mast Int @map(\"m\")\n", "  m Int @map(\"x\")\n"),
         // Two relations to one model.
         (
             "  mast Crew @relation(fields: [id], references: [id])\n",
@@ -301,6 +303,136 @@ fn fields_that_clash_by_more_than_their_name_conflict() {
     ] {
         fields_conflict(ours, theirs);
     }
+}
+
+/// Models `P` and `Q` with the lines `p` and `q` at their ends.
+fn two_models(p: &str, q: &str) -> String {
+    format!(
+        "model P {{\n  id Int @id\n  a Int\n  b Int\n{p}}}\n\n\
+         model Q {{\n  id Int @id\n  a Int\n  b Int\n{q}}}\n"
+    )
+}
+
+/// [`rest_conflicts`] for lines added to `P` by ours and to `Q` by theirs.
+#[track_caller]
+fn models_conflict(p: &str, q: &str) {
+    rest_conflicts(&two_models("", ""), &two_models(p, ""), &two_models("", q));
+}
+
+#[test]
+fn one_explicit_constraint_name_conflicts() {
+    // `name` on an index is an old way to write `map`.
+    models_conflict("  @@index([a], name: \"i\")\n", "  @@index([b], name: \"i\")\n");
+    models_conflict("  @@index([a], name: \"i\")\n", "  @@index([b], map: \"i\")\n");
+    // A blank before the colon.
+    fields_conflict("  mast Int @unique(map : \"u\")\n", "  sail Int @unique(map : \"u\")\n");
+    fields_conflict("  mast Int @unique(map: \"u\")\n", "  sail Int @unique(map\t:\"u\")\n");
+    let relation = |line: &str| format!("  pId Int\n  {line} @relation(fields: [pId], references: [id], map : \"f\")\n");
+    models_conflict(&relation("c Crew"), &relation("c Crew"));
+    // An escape can spell any name.
+    fields_conflict("  mast Int @unique(map: \"u\")\n", "  sail Int @unique(map: \"\\u0075\")\n");
+}
+
+#[test]
+fn a_name_equal_to_a_default_name_conflicts() {
+    fields_conflict("  mast Int @unique\n", "  sail Int @unique(map: \"Boat_mast_key\")\n");
+    fields_conflict(
+        "  mast Int @unique @map(\"m\")\n",
+        "  sail Int @unique(map: \"Boat_m_key\")\n",
+    );
+    for (p, name) in [
+        ("  @@index([a])\n", "P_a_idx"),
+        ("  @@index(fields: [a(sort: Desc), b])\n", "P_a_b_idx"),
+        ("  @@unique([a, b])\n", "P_a_b_key"),
+        ("  @@unique([a, b], name: \"zed\")\n", "P_a_b_key"),
+        ("  c Crew @relation(fields: [a], references: [id])\n", "P_a_fkey"),
+        ("  c Int @default(1)\n", "P_c_df"),
+        // It moves the default names of old lines.
+        ("  @@map(\"t\")\n", "t_pkey"),
+    ] {
+        models_conflict(p, &format!("  @@index([b], map: \"{name}\")\n"));
+    }
+    // Two default names, the second pair equal only once cut to 63 bytes.
+    fields_conflict("  a_b Int @unique\n", "  a Int\n  b Int\n  @@unique([a, b])\n");
+    let long = "x".repeat(60);
+    fields_conflict(&format!("  {long}1 Int @unique\n"), &format!("  {long}2 Int @unique\n"));
+}
+
+#[test]
+fn a_default_name_of_the_primary_key_conflicts() {
+    let new = "\nmodel N {\n  id Int @id\n}\n";
+    let old = two_models("", "");
+    let theirs = two_models("", "  @@index([b], map: \"N_pkey\")\n");
+    rest_conflicts(&old, &format!("{new}{old}"), &theirs);
+}
+
+#[test]
+fn a_custom_key_name_equal_to_a_field_conflicts() {
+    let sides = |top: &str, end: &str| two_models("", "").replacen("  a Int\n  b Int\n", &format!("{top}  a Int\n  b Int\n{end}"), 1);
+    let base = sides("", "");
+    for (key, field) in [
+        ("  @@unique([a, b], name: \"zed\")\n", "  zed Int\n"),
+        ("  @@unique([a, b], name : \"zed\")\n", "  zed Int\n"),
+        // The client calls this key `a_b`.
+        ("  @@unique([a, b])\n", "  a_b Int\n"),
+    ] {
+        rest_conflicts(&base, &sides("", key), &sides(field, ""));
+    }
+    let no_id = |text: String| text.replacen("  id Int @id\n", "  id Int\n", 1);
+    rest_conflicts(
+        &no_id(base),
+        &no_id(sides("", "  @@id([a, b], name: \"zed\")\n")),
+        &no_id(sides("  zed Int\n", "")),
+    );
+}
+
+#[test]
+fn one_join_table_conflicts() {
+    // Implicit many-to-many relations of one name between different models.
+    let sides = |boat: &str, p: &str, q: &str| format!("{}{}", schema(&format!("{BOAT}{boat}")), two_models(p, q));
+    assert_conflict([
+        &sides("", "", ""),
+        &sides("  ps P[] @relation(\"T\")\n", "  boats Boat[] @relation(\"T\")\n", ""),
+        &sides("  qs Q[] @relation(name: \"T\")\n", "", "  boats Boat[] @relation(name: \"T\")\n"),
+    ]);
+}
+
+#[test]
+fn different_constraint_names_are_both_kept() {
+    fields_clean("  mast Int @unique\n", "  sail Int @unique\n");
+    fields_clean("  mast Int @unique(map: \"u\")\n", "  sail Int @unique(map: \"v\")\n");
+    fields_clean("  mast Int @unique\n", "  sail Int @unique(map: \"v\")\n");
+    let with = |boat: &str, rest: &str| format!("{}{rest}", schema(&format!("{BOAT}{boat}")));
+    // Names the base repeats are no clash; one side's key beside other fields.
+    let twice = |p: &str, q: &str| {
+        two_models(
+            &format!("  @@index([a], map: \"i\")\n{p}"),
+            &format!("  @@index([a], map: \"i\")\n{q}"),
+        )
+    };
+    let (p, q) = ("  @@unique([a, b], name: \"zed\")\n", "  zed Int\n");
+    assert_clean(
+        [
+            &with("", &twice("", "")),
+            &with(MAST, &twice(p, "")),
+            &with(SAIL, &twice("", q)),
+        ],
+        &with(&format!("{MAST}{SAIL}"), &twice(p, q)),
+        &with(&format!("{SAIL}{MAST}"), &twice(p, q)),
+    );
+}
+
+#[test]
+fn two_datasources_conflict() {
+    let block = |name: &str| format!("datasource {name} {{\n  provider = \"sqlite\"\n}}\n");
+    let plain = |fields: &str, top: &str, end: &str| {
+        format!("{top}model Boat {{\n{BOAT}{fields}}}\n\nmodel C {{\n  id Int @id\n}}\n{end}")
+    };
+    assert_conflict([
+        &plain("", "", ""),
+        &plain(MAST, &block("a"), ""),
+        &plain(SAIL, "", &block("b")),
+    ]);
 }
 
 #[test]

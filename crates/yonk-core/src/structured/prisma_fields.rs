@@ -13,11 +13,13 @@
 //! not aligned again.
 //!
 //! Two additions may also clash across the file: [`claims`] lists what one
-//! added line claims, and both sides may not claim the same thing.
+//! added line claims, and both sides may not claim the same thing. [`Names`]
+//! counts the names a whole version gives to tables, constraints and unique
+//! keys, also those Prisma makes up, as `@@map` renames these far away.
 //!
 //! [`scan`] reads one statement per line, and gives up on anything else.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::Structured;
 
@@ -44,9 +46,9 @@ pub(super) fn merge(base: &str, ours: &str, theirs: &str) -> Structured {
 }
 
 fn merged(base: &str, ours: &str, theirs: &str) -> Option<String> {
-    let (base, ours, theirs) = (scan(base)?, scan(ours)?, scan(theirs)?);
-    let ours = Side::new(&base, &ours)?;
-    let theirs = Side::new(&base, &theirs)?;
+    let (base, our_scan, their_scan) = (scan(base)?, scan(ours)?, scan(theirs)?);
+    let ours = Side::new(&base, &our_scan)?;
+    let theirs = Side::new(&base, &their_scan)?;
 
     let mut text = String::new();
     // What only one side added.
@@ -81,6 +83,15 @@ fn merged(base: &str, ours: &str, theirs: &str) -> Option<String> {
         .iter()
         .flat_map(|l| claims(l, &enums))
         .any(|claim| claimed.contains(&claim))
+    {
+        return None;
+    }
+    let (our_names, their_names) = (names(&our_scan, &enums)?, names(&their_scan, &enums)?);
+    let count = |names: &Names<'_>, name| names.get(name).copied().unwrap_or(0);
+    // More often than on either side: each side added one.
+    if names(&result, &enums)?
+        .iter()
+        .any(|(name, &n)| n > 1 && n > count(&our_names, name).max(count(&their_names, name)))
     {
         return None;
     }
@@ -149,20 +160,18 @@ type Claim<'a> = (Option<Block<'a>>, &'static str, String);
 /// What the added `line` claims.
 fn claims<'a>(line: &Line<'a>, enums: &HashSet<&str>) -> Vec<Claim<'a>> {
     let mut claims = Vec::new();
-    // Databases differ on whether case counts.
-    let table = |name: &str| (None, "table or constraint", name.to_lowercase());
     match &line.role {
         // Else the merge would hold it twice.
         Role::Comment => claims.push((line.block, "comment", line.norm.clone())),
-        Role::Open => claims.extend(line.block.map(|(_, name)| table(name))),
-        Role::BlockAttr(attr) => {
-            claims.push((line.block, "@@", attr.name.to_owned()));
-            if attr.name == "map" {
-                claims.extend(string(attr.args).map(table));
-            }
+        // Prisma allows one.
+        Role::Open if matches!(line.block, Some(("datasource", _))) => {
+            claims.push((None, "datasource", String::new()));
         }
-        Role::Field { name, ty, attrs } => {
-            claims.push((line.block, "column", column(name, attrs)));
+        Role::BlockAttr(attr) => claims.push((line.block, "@@", attr.name.to_owned())),
+        Role::Field {
+            name, ty, attrs, ..
+        } => {
+            claims.extend(columns(name, attrs).map(|c| (line.block, "column", c)));
             // Two relations to one model need names that tell them apart.
             if !SCALARS.contains(ty) && !enums.contains(ty) {
                 claims.push((line.block, "relation", (*ty).to_owned()));
@@ -173,29 +182,242 @@ fn claims<'a>(line: &Line<'a>, enums: &HashSet<&str>) -> Vec<Claim<'a>> {
             }
         }
         Role::Value { name, attrs } => {
-            claims.push((line.block, "column", column(name, attrs)));
+            claims.extend(columns(name, attrs).map(|c| (line.block, "column", c)));
         }
-        Role::Blank | Role::Close | Role::Setting(_) => {}
-    }
-    for attr in line.attrs() {
-        let mapped = attr.args.split_once("map:").map(|(_, rest)| rest);
-        claims.extend(mapped.and_then(string).map(table));
+        Role::Blank | Role::Open | Role::Close | Role::Setting(_) => {}
     }
     claims
 }
 
-/// The database name of a field or enum value.
-fn column(name: &str, attrs: &[Attr<'_>]) -> String {
-    let map = attrs.iter().find(|a| a.name == "map");
-    map.and_then(|a| string(a.args))
-        .unwrap_or(name)
-        .to_lowercase()
+/// How many lines of one version give each name: with a block, a name the
+/// Prisma client uses in that model; without one, a name in the database.
+type Names<'a> = HashMap<(Option<Block<'a>>, String), usize>;
+
+/// The longest identifiers of the databases that cut a made-up name: Postgres
+/// and CockroachDB, MySQL, SQL Server. The last one stands for no limit.
+const LIMITS: [usize; 4] = [63, 64, 128, usize::MAX];
+
+/// `None` when a name can't be read with certainty.
+fn names<'a>(lines: &[Line<'a>], enums: &HashSet<&str>) -> Option<Names<'a>> {
+    let mut tables = HashMap::new();
+    let mut columns = HashMap::new();
+    for line in lines {
+        match &line.role {
+            Role::BlockAttr(attr) if attr.name == "map" => {
+                tables.insert(line.block, string(attr.args)?);
+            }
+            Role::Field { name, attrs, .. } => {
+                columns.insert((line.block, *name), mapped(name, attrs));
+            }
+            _ => {}
+        }
+    }
+
+    let mut names = Names::new();
+    for line in lines {
+        let mut database = HashSet::new();
+        let mut client = HashSet::new();
+        let model = line.block.map_or("", |(_, name)| name);
+        let table = tables.get(&line.block).copied().unwrap_or(model);
+        // The name Prisma makes up for a constraint on `fields`.
+        let default = |fields: &[&str], suffix: &str| {
+            let mut stem = table.to_owned();
+            for field in fields {
+                stem.push('_');
+                stem.push_str(columns.get(&(line.block, *field))?);
+            }
+            Some(LIMITS.map(|limit| {
+                let mut end = stem.len().min(limit - suffix.len());
+                while !stem.is_char_boundary(end) {
+                    end -= 1;
+                }
+                format!("{}{suffix}", stem.get(..end).unwrap_or(&stem))
+            }))
+        };
+        match &line.role {
+            Role::Open => {
+                database.insert(model.to_owned());
+            }
+            Role::BlockAttr(attr) => {
+                let map = named_string(attr.args, "map")?;
+                let name = named_string(attr.args, "name")?;
+                database.extend(map.map(str::to_owned));
+                if attr.name == "map" {
+                    database.insert(table.to_owned());
+                }
+                let suffix = match attr.name {
+                    "id" => "_pkey",
+                    "unique" => "_key",
+                    "index" | "fulltext" => "_idx",
+                    _ => "",
+                };
+                if !suffix.is_empty() {
+                    let fields = field_list(attr.args)?;
+                    let key = matches!(attr.name, "id" | "unique");
+                    // The name of an index is an old way to write `map`.
+                    database.extend(name.map(str::to_owned));
+                    if key {
+                        client.insert(name.map_or_else(|| fields.join("_"), str::to_owned));
+                    }
+                    if map.is_none() && (key || name.is_none()) {
+                        let columns = if attr.name == "id" { &[] } else { &fields[..] };
+                        database.extend(default(columns, suffix)?);
+                    }
+                }
+            }
+            Role::Field {
+                name,
+                ty,
+                list,
+                attrs,
+            } => {
+                client.insert((*name).to_owned());
+                let relation = attrs.iter().find(|a| a.name == "relation");
+                if *list && !SCALARS.contains(ty) && !enums.contains(ty) {
+                    // Two lists share a join table with the relation's name.
+                    let given = match relation {
+                        Some(attr) => match named_string(attr.args, "name")? {
+                            None => match positional(attr.args) {
+                                Some(value) => Some(string(value)?),
+                                None => None,
+                            },
+                            given => given,
+                        },
+                        None => None,
+                    };
+                    let (a, b) = (model.min(ty), model.max(ty));
+                    database
+                        .insert(given.map_or_else(|| format!("_{a}To{b}"), |g| format!("_{g}")));
+                }
+                for attr in attrs {
+                    if let Some(map) = named_string(attr.args, "map")? {
+                        database.insert(map.to_owned());
+                        continue;
+                    }
+                    database.extend(match attr.name {
+                        "id" => default(&[], "_pkey")?,
+                        "unique" => default(&[*name], "_key")?,
+                        "default" => default(&[*name], "_df")?,
+                        "relation" if argument(attr.args, "fields").is_some() => {
+                            default(&field_list(attr.args)?, "_fkey")?
+                        }
+                        _ => continue,
+                    });
+                }
+            }
+            _ => {}
+        }
+        // Databases differ on whether case counts.
+        let database: HashSet<_> = database.iter().map(|name| name.to_lowercase()).collect();
+        let database = database.into_iter().map(|name| (None, name));
+        let client = client.into_iter().map(|name| (line.block, name));
+        for name in database.chain(client) {
+            *names.entry(name).or_default() += 1;
+        }
+    }
+    Some(names)
 }
 
-/// The first string in `args`, without its quotes.
+/// The arguments in the brackets `args`, each with its name if it has one.
+fn split_arguments(args: &str) -> Vec<(Option<&str>, &str)> {
+    let args = args.strip_prefix('(').and_then(|a| a.strip_suffix(')'));
+    split(args.unwrap_or(""))
+        .into_iter()
+        .map(|part| {
+            let named = identifier(part)
+                .and_then(|(name, rest)| Some((name, rest.trim_matches(BLANK).strip_prefix(':')?)));
+            match named {
+                Some((name, value)) => (Some(name), value.trim_matches(BLANK)),
+                None => (None, part),
+            }
+        })
+        .collect()
+}
+
+/// The parts of `text` between commas outside strings and brackets, without
+/// padding or empty parts.
+fn split(text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let (mut start, mut depth, mut in_string) = (0, 0_usize, false);
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '\\' if in_string => {
+                chars.next();
+            }
+            '"' => in_string = !in_string,
+            _ if in_string => {}
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.extend(text.get(start..at));
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.extend(text.get(start..));
+    parts
+        .into_iter()
+        .map(|part| part.trim_matches(BLANK))
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+/// The value of the argument called `name`.
+fn argument<'a>(args: &'a str, name: &str) -> Option<&'a str> {
+    split_arguments(args)
+        .into_iter()
+        .find_map(|(n, value)| (n == Some(name)).then_some(value))
+}
+
+/// The first argument without a name.
+fn positional(args: &str) -> Option<&str> {
+    split_arguments(args)
+        .into_iter()
+        .find_map(|(name, value)| name.is_none().then_some(value))
+}
+
+/// The string given as the argument `name`, if any; `None` when it is not a
+/// plain string.
+fn named_string<'a>(args: &'a str, name: &str) -> Option<Option<&'a str>> {
+    match argument(args, name) {
+        Some(value) => string(value).map(Some),
+        None => Some(None),
+    }
+}
+
+/// The fields in `[a, b(sort: Desc)]`, given as `fields` or without a name.
+/// `None` for anything else, such as a path into a composite type.
+fn field_list(args: &str) -> Option<Vec<&str>> {
+    let list = argument(args, "fields").or_else(|| positional(args))?;
+    split(list.strip_prefix('[')?.strip_suffix(']')?)
+        .into_iter()
+        .map(|field| {
+            let (name, rest) = identifier(field)?;
+            (rest.is_empty() || rest.starts_with('(')).then_some(name)
+        })
+        .collect()
+}
+
+/// The database name of a field or enum value.
+fn mapped<'a>(name: &'a str, attrs: &[Attr<'a>]) -> &'a str {
+    let map = attrs.iter().find(|a| a.name == "map");
+    map.and_then(|a| string(a.args)).unwrap_or(name)
+}
+
+/// The names of a field or enum value, as they are compared: Prisma refuses a
+/// `@map` to the name of another field, even if that one is mapped too.
+fn columns(name: &str, attrs: &[Attr<'_>]) -> [String; 2] {
+    [name, mapped(name, attrs)].map(str::to_lowercase)
+}
+
+/// The first string in `args`, without its quotes; `None` if it has an escape,
+/// which could spell a name in another way.
 fn string(args: &str) -> Option<&str> {
     let (_, rest) = args.split_once('"')?;
-    rest.split_once('"').map(|(text, _)| text)
+    let (text, _) = rest.split_once('"')?;
+    (!text.contains('\\')).then_some(text)
 }
 
 /// The keyword and name of a block.
@@ -235,6 +457,8 @@ enum Role<'a> {
     Field {
         name: &'a str,
         ty: &'a str,
+        /// Whether it is `ty[]`.
+        list: bool,
         attrs: Vec<Attr<'a>>,
     },
     /// `A @map("a")`, in an `enum`.
@@ -388,12 +612,18 @@ fn statement<'a>(keyword: &str, code: &'a str) -> Option<Role<'a>> {
     if ty == "Unsupported" {
         rest = arguments(rest)?.1;
     }
+    let list = rest.starts_with("[]");
     let rest = ["[]", "?"]
         .iter()
         .find_map(|suffix| rest.strip_prefix(suffix))
         .unwrap_or(rest);
     let attrs = attributes(rest)?;
-    Some(Role::Field { name, ty, attrs })
+    Some(Role::Field {
+        name,
+        ty,
+        list,
+        attrs,
+    })
 }
 
 /// The attributes that make up `text`, each after a blank.
