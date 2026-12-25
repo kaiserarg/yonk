@@ -4,9 +4,9 @@
 //! (`E0046`, not all trait items implemented). The same goes for a trait method
 //! whose number of parameters one side changes (`E0050`), or whose `self` it
 //! removes (`E0185`) or adds (`E0186`), and an `impl` written for the old form;
-//! and for a method whose `&self` one side turns into `&mut self`, or whose
-//! return type or a parameter's type it changes (all `E0053`), and an `impl`
-//! with the old one.
+//! and for a method whose `&self` one side turns into `&mut self` or
+//! `self: Box<Self>`, or whose return type or a parameter's type it changes (all
+//! `E0053`), and an `impl` with the old one.
 //!
 //! # What counts
 //!
@@ -24,15 +24,15 @@
 //! have neither a bad impl of the trait nor a misshapen method in one.
 //!
 //! A method of the trait's shape is *mistyped* when it takes `self` another way
-//! (`self`, `&self`, `&mut self`), or when its return type or the type of a
-//! parameter is certain to be another one. Only the first such difference
-//! counts, in that order. One of the merged text is reported when one side alone
-//! made that change to the trait's method, the impl's method is written as the
-//! trait's was in base, and base, ours and theirs have no impl of the trait
-//! with any of these faults. Types are compared as written, lifetimes aside,
-//! and only `()`, primitive types, `String`, `Vec`, `Option`, `Result`, `Box`
-//! and references to these are known; any other type may be the same as any
-//! type.
+//! (`self`, `&self`, `&mut self`, `self: Box<Self>`), or when its return type
+//! or the type of a parameter is certain to be another one. Only the first such
+//! difference counts, in that order. One of the merged text is reported when
+//! one side alone made that change to the trait's method, the impl's method is
+//! written as the trait's was in base, and base, ours and theirs have no impl
+//! of the trait with any of these faults. Types are compared as written,
+//! lifetimes aside, and only `()`, primitive types, `String`, `Vec`, `Option`,
+//! `Result`, `Box` and references to these are known; any other type may be the
+//! same as any type.
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out:
@@ -50,19 +50,19 @@
 //! - a return or parameter type with a name that its file may bind to something
 //!   else: an item or type parameter of that name, a `use` with that word, or
 //!   for a name that is no primitive type any glob but `use super::*` in an
-//!   inline module;
+//!   inline module; the same for the `Box` of a `self: Box<Self>`;
 //! - a trait name defined twice in the merge's files, or a path that does not
 //!   lead to the trait through the file's own modules or one `use`. Re-exports
 //!   and globs other than `use super::*` are not followed;
 //! - negative impls, and every file of a merge that uses specialization.
 //!
-//! Still missed: a method with other generics; a typed `self`
-//! (`self: Box<Self>`) against another form; the return type of an `async fn`;
-//! parameter types in a generic trait or without a name; a return or parameter
-//! type not listed above or with a name bound again; methods under
-//! attributes this module doesn't know (`#[instrument]`); a `crate::` path in a
-//! file outside a `src` directory, whose crate root is unknown; and impls in
-//! files outside the merge.
+//! Still missed: a method with other generics; any other typed `self`
+//! (`self: Rc<Self>`, `self: Arc<Self>`, `self: Pin<&mut Self>`, `self: &Self`)
+//! against another form; the return type of an `async fn`; parameter types in a generic
+//! trait or without a name; a return or parameter type not listed above or with
+//! a name bound again; methods under attributes this module doesn't know
+//! (`#[instrument]`); a `crate::` path in a file outside a `src` directory,
+//! whose crate root is unknown; and impls in files outside the merge.
 //!
 //! # Cost
 //!
@@ -70,8 +70,8 @@
 //! looked for when a trait requires more, or has a method of another shape,
 //! `self`, return type or parameter type, on one side, and in the merged text
 //! first. The merged files of the trait and the impl are walked once more, for
-//! names bound again, only when a return or parameter type is about to be
-//! reported.
+//! names bound again, only when a return or parameter type or a
+//! `self: Box<Self>` is about to be reported.
 
 use super::paths_rust::{
     children, field_text, may_define, name, scope, segments, text, At, Home, Names, Resolver,
@@ -150,13 +150,18 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
                 continue;
             }
             // Walks the files again, so only now.
-            let clear = m.sig == Sig::Receiver
-                || [(t.defs[MERGED].home.file, new), (file, &m.found)]
-                    .iter()
-                    .all(|(file, method)| {
+            let clear = [(t.defs[MERGED].home.file, new), (file, &m.found)]
+                .iter()
+                .all(|(file, method)| match m.sig {
+                    Sig::Receiver => {
+                        method.receiver != Some(Receiver::Boxed)
+                            || !rebound(&files[*file], &Ty::Named("Box", Vec::new()))
+                    }
+                    Sig::Returns | Sig::Param(_) => {
                         let ty = method.written(m.sig);
                         ty.is_some_and(|(_, ty)| !rebound(&files[*file], ty))
-                    });
+                    }
+                });
             if let Some(message) = sig_message(name, side, m, new, &header).filter(|_| clear) {
                 report(Part::Signature, side, message);
             }
@@ -351,6 +356,8 @@ enum Receiver {
     Value,
     Ref,
     RefMut,
+    /// `self: Box<Self>`.
+    Boxed,
 }
 
 impl fmt::Display for Receiver {
@@ -359,13 +366,20 @@ impl fmt::Display for Receiver {
             Receiver::Value => "self",
             Receiver::Ref => "&self",
             Receiver::RefMut => "&mut self",
+            Receiver::Boxed => "self: Box<Self>",
         })
     }
 }
 
-/// The receiver of a function; `None` without one or for a typed one.
-fn receiver(function: Node) -> Option<Receiver> {
+/// The receiver of a function; `None` without one or for a typed one other than
+/// `self: Box<Self>`.
+fn receiver(function: Node, src: &str) -> Option<Receiver> {
     let parameters = children(function.child_by_field_name("parameters")?);
+    if let Some(&typed) = parameters.iter().find(|&&n| is_typed_self(n)) {
+        let ty = field_text(typed, "type", src)?;
+        let ty = ty.chars().filter(|c| !c.is_whitespace());
+        return ty.eq("Box<Self>".chars()).then_some(Receiver::Boxed);
+    }
     let parts = children(*parameters.iter().find(|n| n.kind() == "self_parameter")?);
     let has = |kind| parts.iter().any(|n| n.kind() == kind);
     Some(match (has("&"), has("mutable_specifier")) {
@@ -509,7 +523,7 @@ enum Sig {
 #[derive(Debug, Clone)]
 struct Method<'a> {
     shape: Shape,
-    /// `None` without `self` or for a typed one.
+    /// `None` without `self` or for a typed one other than `self: Box<Self>`.
     receiver: Option<Receiver>,
     /// The return type and its text; `None` for an `async fn`.
     returns: Option<(&'a str, Ty<'a>)>,
@@ -574,7 +588,7 @@ fn method<'a>(function: Node, src: &'a str) -> Option<Method<'a>> {
     };
     Some(Method {
         shape,
-        receiver: receiver(function),
+        receiver: receiver(function, src),
         returns,
         params: params(function, src),
     })
