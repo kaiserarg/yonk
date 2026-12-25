@@ -1,8 +1,9 @@
 //! Part of check 5, [`FindingKind::MissingField`]: one side adds a member to a
-//! TypeScript enum or a union of literals, the other adds a `switch` that lists
-//! the old members and ends in a `never` check: `default: const x: never = s`,
-//! or `default: return assertNever(s)`. Git merges both clean, but the result no
-//! longer compiles (beads yonk-1lp83.100 and yonk-1lp83.232).
+//! TypeScript enum, a union of literals or a union of object types, the other
+//! adds a `switch` that lists the old members and ends in a `never` check:
+//! `default: const x: never = s`, `default: s satisfies never`, or
+//! `default: return assertNever(s)`. Git merges both clean, but the result no
+//! longer compiles (beads yonk-1lp83.100, yonk-1lp83.232 and yonk-1lp83.297).
 //!
 //! The type must be a top-level enum or type alias of the switch's own file, or
 //! a named import, through a relative path, of one that another file of the
@@ -10,17 +11,25 @@
 //! decimal integers only, and so must the values of an enum, or be implicit
 //! after an integer.
 //!
+//! In a union of object types, as in `switch (s.kind)`, every arm must be
+//! written out in the union, with nothing but properties. In each arm the
+//! property that the switch reads must be required and a plain string or decimal
+//! integer, and the arms must have at least two different ones: TypeScript
+//! doesn't narrow by it otherwise.
+//!
 //! A switch counts only when
 //!
-//! - its subject is a parameter annotated with exactly that type, bound once in
-//!   its function, and not mentioned before the switch, since any mention may
-//!   narrow it,
+//! - its subject is a parameter annotated with exactly that type, or for object
+//!   types a property of one, `s.kind`. The parameter is bound once in its
+//!   function, not mentioned before the switch, since any mention may narrow it,
+//!   and neither it nor a part of it is assigned in the switch,
 //! - no `return`, `throw`, `break` or `continue` stands before it in its block
 //!   or one around it,
 //! - every case is a plain string or integer, or `E.A` or `E["A"]` for an enum,
-//! - its `default` starts with a variable of type `never` set to the subject, or
-//!   holds nothing but a call, alone or in a `return` or a `throw`, that passes
-//!   the subject to a function whose parameter there is written `never`,
+//! - its `default` starts with a variable of type `never` set to the parameter,
+//!   or with `s satisfies never`, alone or in a `return` or a `throw`, or holds
+//!   nothing but a call, alone or in a `return` or a `throw`, that passes the
+//!   parameter to a function whose parameter there is written `never`,
 //! - the clause before `default` can't fall through into it.
 //!
 //! That function may have any name. It must be a top-level `function` of the
@@ -32,12 +41,17 @@
 //! Anything else, or a name bound twice in a file, is unknown, and unknown gives
 //! no finding: the merge driver rejects a clean merge that has one.
 //!
-//! Still missed: `s satisfies never`, and a `const x: never = s` after another
-//! statement of `default`; a call beside any other statement, such as a `break`;
+//! Still missed: a `const x: never = s` or `s satisfies never` after another
+//! statement of `default`, and a `satisfies` inside a larger expression; a call
+//! beside any other statement, such as a `break`;
 //! a function that is an arrow function or another `const`, a method, a default
 //! export, a `declare function`, exported by `export { f }` or through a barrel,
-//! or in a file outside the merge; subjects that are no parameter (`x.kind`, a
-//! local), and optional and defaulted parameters; a switch after any other
+//! or in a file outside the merge, such as one that neither side changed when
+//! only the changed files are checked; `s["kind"]`, `s?.kind`, `s.a.kind` and
+//! `never(s.kind)`; arms that are named, imported, generic or an intersection,
+//! or that have a method or an index signature; a property that is an enum
+//! member, a boolean or itself a union; subjects that are no parameter, such as
+//! a local, and optional and defaulted parameters; a switch after any other
 //! mention of the parameter; a clause before `default` that ends in anything but
 //! a jump, such as an `if` and `else` that both return; types that come through a
 //! barrel, a namespace import or a path alias; a call that replaces another call
@@ -55,6 +69,7 @@ use super::{
     MergeSide, BASE, MERGED, OURS, THEIRS,
 };
 use crate::{EntityKind, Language};
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use tree_sitter::{Node, Tree};
 
@@ -147,7 +162,7 @@ struct Candidate<'s> {
     users: Vec<usize>,
 }
 
-/// The enums and unions of literals of `f` that version `x` may have added a
+/// The enums and unions of `f` that version `x` may have added a
 /// member to, by their entities alone.
 fn changed_types<'s>(f: &'s FileAnalysis, x: usize) -> BTreeSet<&'s str> {
     let mut out = BTreeSet::new();
@@ -271,7 +286,8 @@ enum Key<'s> {
     Num(i64),
 }
 
-/// The members of a type.
+/// The members of a type, or the values of one property of its arms.
+#[derive(Clone)]
 struct Members<'s> {
     is_enum: bool,
     /// Each member as a `case` names it, with its value. For a union they are
@@ -301,10 +317,17 @@ impl<'s> Members<'s> {
 /// The function a call names, and the index of the argument in question.
 type Helper<'s> = (&'s str, usize);
 
-/// A `switch` on a parameter with a `never` check, all of its cases readable.
+/// The properties of one arm of a union of object types, each with its value if
+/// it is required and a plain literal.
+type Arm<'s> = Vec<(&'s str, Option<Key<'s>>)>;
+
+/// A `switch` on a parameter, or on a property of one, with a `never` check, all
+/// of its cases readable.
 struct Site<'s> {
     /// The local name of the parameter's type.
     ty: &'s str,
+    /// The property of the parameter that it switches on.
+    property: Option<&'s str>,
     cases: BTreeSet<Key<'s>>,
     /// The function that `default` passes the subject to: it is a `never` check
     /// only if the parameter there is a `never`. `None` for a variable.
@@ -321,6 +344,8 @@ struct TypeDecl<'s> {
     exported: bool,
     /// `None`: not a type this check can read.
     members: Option<Members<'s>>,
+    /// The arms of a union of object types. `None`: not one this check can read.
+    objects: Option<Vec<Arm<'s>>>,
 }
 
 /// A top-level function with only plain names as parameters.
@@ -378,11 +403,16 @@ impl<'s> Module<'s> {
         let Some((name, exported)) = top_level(node, src) else {
             return;
         };
-        let members = match node.kind() {
-            "enum_declaration" => enum_members(node, src),
-            _ => union_members(node, src),
+        let (members, objects) = match node.kind() {
+            "enum_declaration" => (enum_members(node, src), None),
+            _ => (union_members(node, src), object_union(node, src)),
         };
-        self.types.insert(name, TypeDecl { exported, members });
+        let decl = TypeDecl {
+            exported,
+            members,
+            objects,
+        };
+        self.types.insert(name, decl);
     }
 
     fn add_function(&mut self, node: Node, src: &'s str) {
@@ -590,6 +620,62 @@ fn union_members<'s>(node: Node, src: &'s str) -> Option<Members<'s>> {
     })
 }
 
+/// The arms of a type alias for a union of object types that are written out in
+/// it and have only properties.
+fn object_union<'s>(node: Node, src: &'s str) -> Option<Vec<Arm<'s>>> {
+    if node.child_by_field_name("type_parameters").is_some() {
+        return None;
+    }
+    let mut arms = Vec::new();
+    let mut stack = vec![node.child_by_field_name("value")?];
+    while let Some(node) = stack.pop() {
+        match node.kind() {
+            "union_type" => stack.extend(children(node).into_iter().rev()),
+            "object_type" => arms.push(object_arm(node, src)?),
+            _ => return None,
+        }
+    }
+    Some(arms)
+}
+
+fn object_arm<'s>(object: Node, src: &'s str) -> Option<Arm<'s>> {
+    let mut arm: Arm = Vec::new();
+    for property in children(object) {
+        if property.kind() != "property_signature" {
+            return None;
+        }
+        let name = enum_member_name(property.child_by_field_name("name")?, src)
+            .filter(|n| !n.contains('\\'))?;
+        if arm.iter().any(|(known, _)| *known == name) {
+            return None;
+        }
+        let mut cursor = property.walk();
+        let optional = property.children(&mut cursor).any(|n| n.kind() == "?");
+        let value = annotated_type(property)
+            .filter(|ty| !optional && ty.kind() == "literal_type")
+            .and_then(|ty| plain_literal(*children(ty).first()?, src));
+        arm.push((name, value));
+    }
+    Some(arm)
+}
+
+/// The values of `property` in `arms`: `None` when one is unknown, or when all
+/// are the same, since TypeScript doesn't narrow by it then.
+fn property_members<'s>(arms: &[Arm<'s>], property: &str) -> Option<Members<'s>> {
+    let mut list = Vec::new();
+    for arm in arms {
+        let (_, value) = arm.iter().find(|(name, _)| *name == property)?;
+        let member = ((*value)?, (*value)?);
+        if !list.contains(&member) {
+            list.push(member);
+        }
+    }
+    (list.len() > 1).then_some(Members {
+        is_enum: false,
+        list,
+    })
+}
+
 /// What this check needs of the `switch` statement `node`, when it is one that
 /// the module docs describe. `seen` has the start of the last mention of each
 /// name before `node`.
@@ -601,6 +687,18 @@ fn site<'s>(node: Node, seen: &HashMap<&'s str, usize>, src: &'s str) -> Option<
             return None;
         };
         subject = *only;
+    }
+    let mut property = None;
+    if subject.kind() == "member_expression" {
+        let read = subject
+            .child_by_field_name("property")
+            .filter(|p| p.kind() == "property_identifier")?;
+        let text = src.get(read.byte_range())?;
+        if text.contains('\\') || subject.child_by_field_name("optional_chain").is_some() {
+            return None;
+        }
+        property = Some(text);
+        subject = subject.child_by_field_name("object")?;
     }
     let name = identifier(subject, src)?;
     let (function, parameter) = parameter_of(node, name, src)?;
@@ -637,11 +735,15 @@ fn site<'s>(node: Node, seen: &HashMap<&'s str, usize>, src: &'s str) -> Option<
     }
     let (check, helper) = check?;
     // Last: these read the most.
-    if after_jump(node, function) || !bound_once(function, name, src) {
+    if after_jump(node, function)
+        || !bound_once(function, name, src)
+        || assigned_in(node, name, src)
+    {
         return None;
     }
     Some(Site {
         ty,
+        property,
         cases,
         helper,
         line: check.start_position().row.checked_add(1)?,
@@ -700,8 +802,8 @@ fn case_key<'s>(value: Node, ty: &str, src: &'s str) -> Option<Key<'s>> {
 }
 
 /// The statement of `default`, in a block or not, that checks that `name` is a
-/// `never`: a `const x: never = name` that it starts with, or a call that it
-/// holds alone, with what that calls.
+/// `never`: a `const x: never = name` or `name satisfies never` that it starts
+/// with, or a call that it holds alone, with what that calls.
 fn never_check<'t, 's>(
     default: Node<'t>,
     name: &str,
@@ -714,6 +816,9 @@ fn never_check<'t, 's>(
         statements = children(first);
         first = *statements.first()?;
         alone &= statements.len() == 1;
+    }
+    if satisfies_never(first, name, src) {
+        return Some((first, None));
     }
     if first.kind() != "lexical_declaration" {
         let helper = passed_to(first, name, src).filter(|_| alone)?;
@@ -728,14 +833,35 @@ fn never_check<'t, 's>(
     (src.get(ty.byte_range()) == Some("never") && value == name).then_some((first, None))
 }
 
+fn is_value_statement(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "expression_statement" | "return_statement" | "throw_statement"
+    )
+}
+
+/// Whether `statement` is `name satisfies never`, or the `return` or `throw` of
+/// it.
+fn satisfies_never(statement: Node, name: &str, src: &str) -> bool {
+    let inner = children(statement);
+    let [check] = inner.as_slice() else {
+        return false;
+    };
+    if !is_value_statement(statement) || check.kind() != "satisfies_expression" {
+        return false;
+    }
+    let parts = children(*check);
+    let [value, ty] = parts.as_slice() else {
+        return false;
+    };
+    identifier(*value, src) == Some(name) && src.get(ty.byte_range()) == Some("never")
+}
+
 /// The function that `statement`, a call or the `return` or `throw` of one,
 /// passes `name` to, once and as it is. `None` when an argument before it may
 /// do more than read a value, or the index is unsure.
 fn passed_to<'s>(statement: Node, name: &str, src: &'s str) -> Option<Helper<'s>> {
-    if !matches!(
-        statement.kind(),
-        "expression_statement" | "return_statement" | "throw_statement"
-    ) {
+    if !is_value_statement(statement) {
         return None;
     }
     let inner = children(statement);
@@ -817,6 +943,45 @@ fn bound_once(function: Node, name: &str, src: &str) -> bool {
         stack.extend(children(node));
     }
     times == 1
+}
+
+/// Whether an assignment, a `++` or `--`, or a loop in `switch` writes to `name`
+/// or to a part of it. An index that only reads it, as in `n[name] = 1`, doesn't.
+fn assigned_in(switch: Node, name: &str, src: &str) -> bool {
+    let mut stack = vec![switch];
+    while let Some(node) = stack.pop() {
+        let target = match node.kind() {
+            "assignment_expression" | "augmented_assignment_expression" | "for_in_statement" => {
+                node.child_by_field_name("left")
+            }
+            "update_expression" => node.child_by_field_name("argument"),
+            _ => None,
+        };
+        if target.is_some_and(|target| writes_to(target, name, src)) {
+            return true;
+        }
+        stack.extend(children(node));
+    }
+    false
+}
+
+/// Whether an assignment to `target` may write to `name` or to a part of it.
+fn writes_to(target: Node, name: &str, src: &str) -> bool {
+    let mut stack = vec![target];
+    while let Some(node) = stack.pop() {
+        match node.kind() {
+            "identifier" | "shorthand_property_identifier_pattern" => {
+                if src.get(node.byte_range()) == Some(name) {
+                    return true;
+                }
+            }
+            "member_expression" | "subscript_expression" => {
+                stack.extend(node.child_by_field_name("object"));
+            }
+            _ => stack.extend(children(node)),
+        }
+    }
+    false
 }
 
 /// Whether a comment on the lines right above `site` turns off type errors on
@@ -913,11 +1078,23 @@ impl<'s> World<'_, 's> {
         self.modules.get(&file)?.as_ref()?.get(v)
     }
 
-    /// The members of the type of `c` in version `v`.
-    fn members(&self, c: &Candidate, v: usize) -> Option<&Members<'s>> {
+    /// The members of the type of `c` in version `v`, or the values of
+    /// `property` in its arms.
+    fn members(
+        &self,
+        c: &Candidate,
+        v: usize,
+        property: Option<&str>,
+    ) -> Option<Cow<'_, Members<'s>>> {
         let module = self.module(c.home, v)?;
         let decl = module.types.get(c.name)?;
-        (module.times_bound(c.name) == 1).then_some(decl.members.as_ref())?
+        if module.times_bound(c.name) != 1 {
+            return None;
+        }
+        match property {
+            None => decl.members.as_ref().map(Cow::Borrowed),
+            Some(p) => property_members(decl.objects.as_ref()?, p).map(Cow::Owned),
+        }
     }
 
     /// The only file of the merge that the import `source` in version `v` of
@@ -1005,14 +1182,11 @@ impl<'s> World<'_, 's> {
     /// The readable switches in version `v` of `file` on the type of `c`.
     fn sites(&self, file: usize, v: usize, c: &Candidate) -> Option<Vec<Resolved<'_, 's>>> {
         let module = self.module(file, v)?;
-        let Some(members) = self.members(c, v) else {
-            return Some(Vec::new());
-        };
         let found = module.sites.iter().filter_map(|site| {
             if self.names(file, v, site.ty, c) != Some(true) {
                 return None;
             }
-            let missing = members.missing(&site.cases)?;
+            let missing = self.members(c, v, site.property)?.missing(&site.cases)?;
             let checked = site.helper.map_or(true, |h| self.takes_never(file, v, h));
             Some(Resolved {
                 site,
@@ -1023,23 +1197,24 @@ impl<'s> World<'_, 's> {
         Some(found.collect())
     }
 
-    fn report(&self, c: &Candidate, out: &mut Vec<Finding>) {
+    /// Whether the side of `c` alone added every one of `missing`, members that a
+    /// switch on `property` lacks.
+    fn added(&self, c: &Candidate, property: Option<&str>, missing: &[Key]) -> bool {
         let (x, y) = (c.side.version(), c.side.other().version());
         let [Some(base), Some(with), Some(without), Some(merged)] =
-            [BASE, x, y, MERGED].map(|v| self.members(c, v))
+            [BASE, x, y, MERGED].map(|v| self.members(c, v, property))
         else {
-            return;
+            return false;
         };
-        if [base, with, without]
+        [&base, &with, &without]
             .iter()
-            .any(|m| m.is_enum != merged.is_enum)
-        {
-            return;
-        }
-        let added = |m: &Key| merged.has(m) && with.has(m) && !base.has(m) && !without.has(m);
-        if !merged.list.iter().any(|(name, _)| added(name)) {
-            return;
-        }
+            .all(|m| m.is_enum == merged.is_enum)
+            && missing
+                .iter()
+                .all(|m| merged.has(m) && with.has(m) && !base.has(m) && !without.has(m))
+    }
+
+    fn report(&self, c: &Candidate, out: &mut Vec<Finding>) {
         for &file in &c.users {
             let [Some(base), Some(ours), Some(theirs), Some(merged)] =
                 [BASE, OURS, THEIRS, MERGED].map(|v| self.sites(file, v, c))
@@ -1051,20 +1226,26 @@ impl<'s> World<'_, 's> {
             if inputs.any(|s| s.checked && !s.missing.is_empty()) {
                 continue;
             }
-            let other = if y == OURS { &ours } else { &theirs };
+            let other = match c.side.other() {
+                MergeSide::Ours => &ours,
+                MergeSide::Theirs => &theirs,
+            };
             for Resolved { site, missing, .. } in merged.iter().filter(|s| s.checked) {
                 // An old switch may call a function that this check can't read,
                 // and that takes a `never` all the same: with a call, count it
                 // too, so that a side that only moves the function adds nothing.
                 let count = |all: &[Resolved], unsure: bool| {
                     let same = |s: &&Resolved| {
-                        (s.checked || unsure) && s.site.ty == site.ty && s.site.cases == site.cases
+                        (s.checked || unsure)
+                            && s.site.ty == site.ty
+                            && s.site.property == site.property
+                            && s.site.cases == site.cases
                     };
                     all.iter().filter(same).count()
                 };
                 if missing.is_empty()
                     || site.silenced
-                    || !missing.iter().all(added)
+                    || !self.added(c, site.property, missing)
                     || count(other, false) <= count(&base, site.helper.is_some())
                     || site
                         .helper
@@ -1081,15 +1262,16 @@ impl<'s> World<'_, 's> {
                     kind: FindingKind::MissingField,
                     symbol: c.name.to_string(),
                     side: Some(c.side),
-                    message: message(c, missing, site.line),
+                    message: message(c, missing, site),
                 });
             }
         }
     }
 }
 
-fn message(c: &Candidate, missing: &[Key], line: usize) -> String {
+fn message(c: &Candidate, missing: &[Key], site: &Site) -> String {
     let mut to = format!(" to `{}`", c.name);
+    let property = site.property.map(|p| format!("{p}: ")).unwrap_or_default();
     let mut names = Vec::new();
     for key in missing {
         names.push(match key {
@@ -1097,16 +1279,17 @@ fn message(c: &Candidate, missing: &[Key], line: usize) -> String {
                 to.clear();
                 format!("`{}.{m}`", c.name)
             }
-            Key::Str(text) => format!("`\"{text}\"`"),
-            Key::Num(number) => format!("`{number}`"),
+            Key::Str(text) => format!("`{property}\"{text}\"`"),
+            Key::Num(number) => format!("`{property}{number}`"),
         });
     }
     format!(
-        "{} added {}{to}, but {} added a `switch` with a `never` check that lacks {} (line {line})",
+        "{} added {}{to}, but {} added a `switch` with a `never` check that lacks {} (line {})",
         c.side.name(),
         names.join(", "),
         c.side.other().name(),
-        if missing.len() == 1 { "it" } else { "them" }
+        if missing.len() == 1 { "it" } else { "them" },
+        site.line
     )
 }
 
@@ -1170,6 +1353,25 @@ mod tests {
                     ("e.ts", [iface, iface2, iface, iface2]),
                     ("b.ts", ["", "", l, l]),
                 ],
+            ),
+        ] {
+            assert_eq!(run_dropped(&files), (0, 0), "{name}");
+        }
+
+        // The same for a union of object types and a `satisfies`.
+        let o = "export type O = { k: 'a' } | { k: 'b' };\n";
+        let o2 = "export type O = { k: 'a' } | { k: 'b' } | { k: 'c' };\n";
+        let l = "import { O } from './o';\nexport function g(o: O) {\n  switch (o.k) {\n    \
+                 case 'a':\n      return 1;\n    case 'b':\n      return 2;\n    default:\n      \
+                 o satisfies never;\n  }\n}\n";
+        let (found, bytes) = run_dropped(&[("o.ts", [o, o2, o, o2]), ("b.ts", ["", "", l, l])]);
+        assert_eq!(found, 1);
+        assert!(bytes > 0, "the counter must see a tree that is read");
+        for (name, files) in [
+            ("no arm added", [("o.ts", [o; 4]), ("b.ts", ["", "", l, l])]),
+            (
+                "an old satisfies",
+                [("o.ts", [o, o2, o, o2]), ("b.ts", [l; 4])],
             ),
         ] {
             assert_eq!(run_dropped(&files), (0, 0), "{name}");
