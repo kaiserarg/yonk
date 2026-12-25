@@ -740,3 +740,329 @@ fn an_import_cycle_ends() {
     ];
     assert_all_silent("cycle above", &files);
 }
+
+// A new `K()` in another file, after the other side made `K` abstract.
+
+const PLAIN_K: &str =
+    "from abc import ABC, abstractmethod\n\nclass K:\n    def run(self):\n        return 1\n";
+const ABSTRACT_K: &str =
+    "from abc import ABC, abstractmethod\n\nclass K(ABC):\n    @abstractmethod\n    def run(self):\n        ...\n";
+const USE_K: &str = "from a import K\n\ndef f():\n    return K()\n";
+
+/// `a.py`, where one side makes `K` abstract.
+fn made_abstract() -> File {
+    by_a("a.py", PLAIN_K, ABSTRACT_K)
+}
+
+/// `u.py`, which the other side changes to `new`.
+fn uses(new: &str) -> File {
+    by_b("u.py", "U = 0\n", new)
+}
+
+/// The one finding is about `K`, in the file `path`. `at` is how the message
+/// gives the lines.
+fn assert_creation(name: &str, path: &str, methods: &str, at: &str, files: &[File]) {
+    for (side, found) in merge_all(name, files) {
+        let (a, b) = match side {
+            MergeSide::Ours => ("ours", "theirs"),
+            MergeSide::Theirs => ("theirs", "ours"),
+        };
+        let message =
+            format!("{a} made {methods} abstract, but {b} added `K()` at {at}, which raises a TypeError");
+        let want = Finding {
+            path: Some(path.to_string()),
+            kind: FindingKind::MissingField,
+            symbol: "K".to_string(),
+            side: Some(side),
+            message,
+        };
+        assert_eq!(found, [want], "{name}, {side:?}");
+    }
+}
+
+#[test]
+fn reports_a_new_call_of_a_class_made_abstract() {
+    let run = "`K.run` (in a.py)";
+    assert_creation(
+        "py-made-abstract",
+        "u.py",
+        run,
+        "line 4",
+        &[made_abstract(), uses(USE_K)],
+    );
+    assert_creation(
+        "py-new-abstract-method",
+        "u.py",
+        run,
+        "line 4",
+        &[
+            by_a(
+                "a.py",
+                "from abc import ABC\n\nclass K(ABC):\n    pass\n",
+                "from abc import ABC, abstractmethod\n\nclass K(ABC):\n    @abstractmethod\n    def run(self): ...\n",
+            ),
+            uses(USE_K),
+        ],
+    );
+    assert_creation(
+        "an alias",
+        "u.py",
+        run,
+        "line 4",
+        &[
+            made_abstract(),
+            uses("from a import K as L\n\ndef f():\n    return L()\n"),
+        ],
+    );
+    assert_creation(
+        "a relative import",
+        "pkg/u.py",
+        "`K.run` (in pkg/a.py)",
+        "line 4",
+        &[
+            by_a("pkg/a.py", PLAIN_K, ABSTRACT_K),
+            by_b("pkg/u.py", "U = 0\n", &USE_K.replace("from a", "from .a")),
+        ],
+    );
+    assert_creation(
+        "only the ABC base is new",
+        "u.py",
+        run,
+        "line 4",
+        &[
+            by_a("a.py", &ABSTRACT_K.replace("(ABC)", ""), ABSTRACT_K),
+            uses(USE_K),
+        ],
+    );
+    assert_creation(
+        "two methods and two calls",
+        "u.py",
+        "`K.run` (in a.py), `K.stop` (in a.py)",
+        "lines 4, 7",
+        &[
+            by_a(
+                "a.py",
+                PLAIN_K,
+                &format!("{ABSTRACT_K}\n    @abstractmethod\n    def stop(self): ...\n"),
+            ),
+            uses(&format!("{USE_K}\ndef g():\n    return [K(), K()]\n")),
+        ],
+    );
+    assert_creation(
+        "the abstract side tests that it fails",
+        "u.py",
+        run,
+        "line 4",
+        &[
+            made_abstract(),
+            uses(USE_K),
+            by_a(
+                "test_a.py",
+                "",
+                "import pytest\nfrom a import K\n\ndef test_k():\n    with pytest.raises(TypeError):\n        K()\n",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn silent_when_the_new_call_may_be_fine() {
+    let cases = [
+        (
+            "in a try",
+            "from a import K\n\ntry:\n    k = K()\nexcept TypeError:\n    k = None\n",
+        ),
+        (
+            "expected to fail",
+            "from a import K\n\ndef test_k():\n    with pytest.raises(TypeError):\n        K()\n",
+        ),
+        ("in a lambda", "from a import K\n\nf = lambda: K()\n"),
+        ("rebound", "from a import K\n\nK = fill(K)\nk = K()\n"),
+        ("a parameter", "from a import K\n\ndef f(K):\n    return K()\n"),
+        ("star import", "from a import K\nfrom m import *\n\nk = K()\n"),
+        (
+            "TYPE_CHECKING",
+            "if TYPE_CHECKING:\n    from a import K\n\ndef f():\n    return K()\n",
+        ),
+        ("another module", "from b import K\n\nk = K()\n"),
+        ("never called", "from a import K\n\nk = [K]\n"),
+        (
+            "xfail",
+            "from a import K\n\n@pytest.mark.xfail\ndef test_k():\n    K()\n",
+        ),
+        (
+            "patched",
+            "from a import K\n\n@patch.multiple(K, run=1)\ndef test_k():\n    K()\n",
+        ),
+        ("does not parse", "from a import K\n\nk = K()\ndef broken(:\n"),
+    ];
+    for (name, new) in cases {
+        assert_all_silent(name, &[made_abstract(), uses(new)]);
+    }
+    assert_all_silent(
+        "two files may be the module",
+        &[
+            made_abstract(),
+            by_a("a/__init__.py", "x = 1\n", "x = 2\n"),
+            uses(USE_K),
+        ],
+    );
+    assert_all_silent(
+        "__abstractmethods__",
+        &[
+            made_abstract(),
+            uses(USE_K),
+            by_b("z.py", "x = 1\n", "x = 1\nT.__abstractmethods__ = ()\n"),
+        ],
+    );
+}
+
+#[test]
+fn silent_when_the_class_made_abstract_may_be_created() {
+    let new = "\n    def __new__(cls):\n        return object()\n";
+    let cases = [
+        ("__new__", format!("{PLAIN_K}{new}"), format!("{ABSTRACT_K}{new}")),
+        (
+            "another metaclass",
+            PLAIN_K.replace("K:", "K(metaclass=Other):"),
+            ABSTRACT_K.replace("(ABC)", "(metaclass=Other)"),
+        ),
+        (
+            "no ABC",
+            PLAIN_K.to_string(),
+            ABSTRACT_K.replace("(ABC)", ""),
+        ),
+        (
+            "abstract in base already",
+            ABSTRACT_K.to_string(),
+            format!("{ABSTRACT_K}\nx = 1\n"),
+        ),
+        (
+            "another abstract method in base",
+            ABSTRACT_K.to_string(),
+            format!("{ABSTRACT_K}\n    @abstractmethod\n    def stop(self): ...\n"),
+        ),
+    ];
+    for (name, base, a) in &cases {
+        assert_all_silent(name, &[by_a("a.py", base, a), uses(USE_K)]);
+    }
+}
+
+/// `a.py` as both sides change it: the head of the class, and its end.
+fn both(base: [&str; 2], a: [&str; 2], b: [&str; 2]) -> File {
+    let text = |[class, end]: [&str; 2]| {
+        format!(
+            "from abc import ABC, abstractmethod\n\n{class}\n    x = 1\n    y = 2\n    z = 3\n\n{end}"
+        )
+    };
+    File {
+        path: "a.py",
+        base: text(base),
+        a: text(a),
+        b: text(b),
+    }
+}
+
+#[test]
+fn silent_when_no_side_alone_made_the_class_abstract() {
+    let run = "    def run(self): ...\n";
+    let marked = "    @abstractmethod\n    def run(self): ...\n";
+    assert_all_silent(
+        "half the change each",
+        &[
+            both(["class K:", run], ["class K(ABC):", run], ["class K:", marked]),
+            uses(USE_K),
+        ],
+    );
+    // The merged class binds `run` twice, which is a finding of its own, so only
+    // this check's kind is looked at.
+    let files = [
+        both(
+            ["class K(ABC):", ""],
+            ["class K(ABC):", marked],
+            ["class K(ABC):\n    run = helper\n", ""],
+        ),
+        uses(USE_K),
+    ];
+    for (side, found) in merge_all("the other side defines the method", &files) {
+        assert!(
+            found.iter().all(|f| f.kind != FindingKind::MissingField),
+            "{side:?}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn silent_when_the_abstract_side_has_the_call() {
+    assert_all_silent(
+        "it keeps the call",
+        &[
+            made_abstract(),
+            by_b("u.py", USE_K, &format!("{USE_K}\n\nx = 1\n")),
+        ],
+    );
+    assert_all_silent(
+        "it adds a call too",
+        &[
+            made_abstract(),
+            uses(USE_K),
+            by_a("v.py", "V = 0\n", "from a import K\n\nk = K()\n"),
+        ],
+    );
+    assert_all_silent(
+        "it adds a call under an alias",
+        &[
+            made_abstract(),
+            uses(USE_K),
+            by_a("v.py", "V = 0\n", "from a import K as M\n\nk = M()\n"),
+        ],
+    );
+    assert_all_silent(
+        "it has a call in the file of the class",
+        &[
+            by_a(
+                "a.py",
+                &format!("{PLAIN_K}\ndef make():\n    return K()\n"),
+                &format!("{ABSTRACT_K}\ndef make():\n    return K()\n"),
+            ),
+            uses(USE_K),
+        ],
+    );
+    assert_all_silent(
+        "it has a call in a file that does not parse",
+        &[
+            made_abstract(),
+            uses(USE_K),
+            by_a("v.py", "V = 0\n", "from a import K\nk = K()\ndef broken(:\n"),
+        ],
+    );
+    assert_all_silent(
+        "the call moved to a new file",
+        &[
+            made_abstract(),
+            by_b("u.py", USE_K, "U = 0\n"),
+            by_b("v.py", "", USE_K),
+        ],
+    );
+    // What `u.py` had in base, and still has on the abstract side.
+    let old = [
+        (
+            "an import in a function",
+            "def f():\n    from a import K\n    return K()\n",
+        ),
+        ("a call through the module", "import a\n\ndef f():\n    return a.K()\n"),
+        ("a star import", "from a import *\n\ndef f():\n    return K()\n"),
+        (
+            "another alias",
+            "from a import K as L\n\ndef f():\n    return L()\n",
+        ),
+        (
+            "a try",
+            "from a import K\n\ndef f():\n    try:\n        return K()\n    finally:\n        pass\n",
+        ),
+        ("a lambda", "from a import K\n\nf = lambda: K()\n"),
+    ];
+    for (name, base) in old {
+        assert_all_silent(name, &[made_abstract(), by_b("u.py", base, USE_K)]);
+    }
+}
