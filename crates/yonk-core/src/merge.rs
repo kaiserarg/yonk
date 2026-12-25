@@ -586,6 +586,12 @@ fn entity_merge(
     // in one object literal, `switch` or Go interface, wherever that is (see
     // `doubled_entry`).
     let doubles = |text: &str| doubled_entry(lang, [base, ours, theirs], text);
+    // Whether a conflicted result has a member twice in a Go type that a side
+    // renamed, outside the markers (see `go_renamed_members`).
+    let renamed_doubles = |text: &str| {
+        let size = opts.line.marker_size;
+        go_renamed_members::doubled(lang, [base, ours, theirs], [&b, &o, &t], text, size)
+    };
     // Whether a definition both sides changed gets such a key or case when
     // merged by itself. Git's line merge of the file can hide that: it may put
     // one of the entries in similar code that a side added elsewhere.
@@ -630,6 +636,7 @@ fn entity_merge(
             // or case outside the markers.
             MergeOutcome::Conflict { merged, .. } => {
                 unit_doubles(changes)
+                    || renamed_doubles(merged)
                     || safe_parent_conflict(
                         lang,
                         src,
@@ -652,6 +659,7 @@ fn entity_merge(
             localized::localized(src, units, changes, &opts.line, whole_units).filter(|m| {
                 let size = opts.line.marker_size;
                 !unit_doubles(changes)
+                    && !renamed_doubles(&m.text)
                     && safe_parent_conflict(lang, src, units, changes, &m.text, size).is_some()
             })
         };
@@ -1001,13 +1009,13 @@ fn entity_merge(
         let lm = git
             .take()
             .unwrap_or_else(|| line_merge(base, ours, theirs, &opts.line));
-        if !lm.is_clean() {
+        if !lm.is_clean() && !renamed_doubles(&lm.text) {
             return Ok(report(
                 line_outcome(lm),
                 MergeStrategy::Line(FallbackReason::Ambiguous),
             ));
         }
-        line_conflicts = Some(0);
+        line_conflicts = Some(lm.conflicts);
     }
     counts.conflicted = merged.conflicted;
     let entity_report = |outcome| MergeReport {
@@ -1047,10 +1055,14 @@ fn entity_merge(
                 let r = line_report(base, ours, theirs, &opts.line, FallbackReason::Ambiguous);
                 // Both sides can add one method to an interface, or one field
                 // to a struct one side renamed (or see `doubled_name`).
-                let doubled = matches!(&r.outcome, MergeOutcome::Clean(text)
-                    if go_interface_methods::doubled(lang, [base, ours, theirs], text)
-                        || go_struct_fields::doubled(lang, [base, ours, theirs], text)
-                        || doubled_name(lang, [base, ours, theirs], text));
+                let doubled = match &r.outcome {
+                    MergeOutcome::Clean(text) => {
+                        go_interface_methods::doubled(lang, [base, ours, theirs], text)
+                            || go_struct_fields::doubled(lang, [base, ours, theirs], text)
+                            || doubled_name(lang, [base, ours, theirs], text)
+                    }
+                    MergeOutcome::Conflict { merged, .. } => renamed_doubles(merged),
+                };
                 return Ok(if doubled {
                     check_parents(r, &changes, true)
                 } else {
@@ -1210,7 +1222,7 @@ fn entity_merge(
     // `entity_caught` case, or a move against a delete, relocated or
     // rescoped, where git is clean) is a clean merge refused.
     let mut caught = 0;
-    let mut refused = merged.relocated;
+    let mut refused = merged.relocated && line_conflicts == Some(0);
     if !merged.relocated && !merged.rescoped {
         let lm = git.unwrap_or_else(|| line_merge(base, ours, theirs, &opts.line));
         line_conflicts = Some(lm.conflicts);
@@ -1260,7 +1272,22 @@ fn entity_merge(
             }
         }
     }
-    if let Some(tr) = trace {
+    // A Go type one side renamed, with a member both sides added: the units
+    // have two keys, so both are in the result, outside its conflicts.
+    let mut whole_file = false;
+    if renamed_doubles(&merged.text) {
+        merged = go_renamed_members::forced(&changes, [&b, &o, &t], src)
+            .into_iter()
+            .filter_map(|set| merge(&(&split_version | &set), false))
+            .find(|m| m.conflicts > 0 && !m.misplaced && !renamed_doubles(&m.text))
+            .unwrap_or_else(|| {
+                whole_file = true;
+                whole_file_conflict(base, ours, theirs, &opts.line)
+            });
+        counts.conflicted = merged.conflicted;
+    }
+    // The whole file conflicts: no per-entity provenance.
+    if let Some(tr) = trace.filter(|_| !whole_file) {
         tr.record(lang, &changes, [&b, &o, &t], src, &merged.conflicted_at);
     }
     Ok(MergeReport {
@@ -5454,6 +5481,7 @@ mod doubled_members_python; // bead yonk-t1d6n
 mod doubled_members_rust; // bead yonk-t1d6n
 mod go_interface_methods; // bead yonk-iwa9h
 mod go_map_keys; // bead yonk-ww9aa
+mod go_renamed_members; // bead yonk-9wcb3
 mod go_struct_fields; // bead yonk-jdlih
 mod groups;
 mod list_append; // bead yonk-slg.24

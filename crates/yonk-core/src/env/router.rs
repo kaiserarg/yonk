@@ -888,11 +888,10 @@ mod tests {
 
     #[test]
     fn unknown_host_is_404_and_dead_backend_is_502() {
-        // A port nothing listens on: bind, read the port, close.
-        let dead = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap();
+        // Port 0 can never have a listener: binding it means "any free port".
+        // So no test running beside this one can be reached here, unlike a
+        // port that was bound, read and closed, which the OS may hand out again.
+        let dead = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         let mut table = RouteTable::new();
         table.insert("gone", dead).unwrap();
         let router = Router::bind("127.0.0.1:0".parse().unwrap(), table)

@@ -2,8 +2,10 @@
 //! `case X ->`.
 //!
 //! Java rejects a `switch` with the same label twice. Labels are constants,
-//! so equal tokens are equal values. Not seen as equal: `RED` and `Color.RED`,
-//! a constant and its value, `'a'` and `97`, a text block and a string.
+//! so equal tokens are equal values. `RED` and `Color.RED` are equal only when
+//! the selector is a parameter or a local variable declared as `Color`: then
+//! Java takes a bare `RED` only as a constant of the enum `Color`. Not seen as
+//! equal: a constant and its value, `'a'` and `97`, a text block and a string.
 //!
 //! One pattern may stand under several guards, so a guarded label is the same
 //! only with the same guard. Guards are compared as tokens, once as written and
@@ -39,8 +41,142 @@ fn cases(node: Node, src: &str) -> Option<Vec<String>> {
         return None;
     }
     let arms = named_children(node).into_iter().flat_map(named_children);
-    let labels = arms.filter(|n| n.kind() == "switch_label");
-    Some(labels.flat_map(|label| keys(label, src)).collect())
+    let labels: Vec<_> = arms.filter(|n| n.kind() == "switch_label").collect();
+    let mut found: Vec<_> = labels.iter().flat_map(|label| keys(*label, src)).collect();
+    // Beside the keys above, not instead of them: this can only refuse more.
+    found.extend(enum_keys(node, &labels, src));
+    Some(found)
+}
+
+/// A key for each constant in `labels` that is certainly one of the selector's
+/// enum, the same for `RED` and `Color.RED`. No other key starts with `enum`,
+/// which is a keyword.
+fn enum_keys(switch_block: Node, labels: &[Node], src: &str) -> Vec<String> {
+    let values: Vec<_> = labels
+        .iter()
+        .map(|label| parts(*label))
+        .filter(|parts| parts.iter().all(|n| n.kind() != "guard"))
+        .flatten()
+        .collect();
+    // Bare names alone are compared as tokens already.
+    if values.iter().all(|n| n.kind() != "field_access") {
+        return Vec::new();
+    }
+    let Some(ty) = selector_type(switch_block, src) else {
+        return Vec::new();
+    };
+    let names = values.into_iter().filter_map(|n| enum_name(n, ty, src));
+    names.map(|name| format!("enum {name}")).collect()
+}
+
+/// `RED` for the label `RED`, and for `Color.RED` or `Outer.Color.RED` if `ty`
+/// is `Color`.
+fn enum_name(value: Node, ty: &str, src: &str) -> Option<String> {
+    match value.kind() {
+        "identifier" => Some(src.get(value.byte_range())?.to_owned()),
+        "field_access" => {
+            let text = tokens(value, src, &[])?;
+            let is_name = |s: &str| {
+                s.chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
+            };
+            if !text.split(" . ").all(is_name) {
+                return None;
+            }
+            let mut names = text.rsplit(" . ");
+            let name = names.next()?;
+            (names.next()? == ty).then(|| name.to_owned())
+        }
+        _ => None,
+    }
+}
+
+/// The last name of the type that the selector of a `switch` is declared with.
+/// `None` unless the selector is a parameter or a local variable of the same
+/// method, and for a type that is no enum although it can have constants.
+fn selector_type<'s>(switch_block: Node, src: &'s str) -> Option<&'s str> {
+    let switch = switch_block.parent()?;
+    let mut selector = switch.child_by_field_name("condition")?;
+    while selector.kind() == "parenthesized_expression" {
+        selector = parts(selector).into_iter().next()?;
+    }
+    if selector.kind() != "identifier" {
+        return None;
+    }
+    let (typed, named) = declaration(switch, src.get(selector.byte_range())?, src)?;
+    // `Color c[]` is an array.
+    if named.child_by_field_name("dimensions").is_some() {
+        return None;
+    }
+    let mut ty = typed.child_by_field_name("type")?;
+    if ty.kind() == "scoped_type_identifier" {
+        ty = parts(ty).into_iter().next_back()?;
+    }
+    // Not `int`, an array or a generic type.
+    if ty.kind() != "type_identifier" {
+        return None;
+    }
+    let ty = src.get(ty.byte_range())?;
+    let known = matches!(
+        ty,
+        "String"
+            | "Character"
+            | "Byte"
+            | "Short"
+            | "Integer"
+            | "Long"
+            | "Float"
+            | "Double"
+            | "Boolean"
+            | "var"
+    );
+    (!known).then_some(ty)
+}
+
+/// The declaration of the variable `name` that `from` sees: the node with its
+/// type and the node with its name. Java lets no local variable hide another
+/// one, but a member of a class can, so this never looks out of a class body.
+fn declaration<'t>(from: Node<'t>, name: &str, src: &str) -> Option<(Node<'t>, Node<'t>)> {
+    let declares = |node: Node| {
+        let declared = node.child_by_field_name("name");
+        declared.and_then(|n| src.get(n.byte_range())) == Some(name)
+    };
+    let mut child = from;
+    loop {
+        let node = child.parent()?;
+        let mut last = false;
+        let found = match node.kind() {
+            "block" | "constructor_body" => named_children(node)
+                .into_iter()
+                .take_while(|n| n.end_byte() <= child.start_byte())
+                .filter(|n| n.kind() == "local_variable_declaration")
+                .find_map(|local| {
+                    let mut cursor = local.walk();
+                    let named = local
+                        .children_by_field_name("declarator", &mut cursor)
+                        .find(|n| declares(*n))?;
+                    Some((local, named))
+                }),
+            "enhanced_for_statement" => (node.child_by_field_name("body") == Some(child)
+                && declares(node))
+            .then_some((node, node)),
+            "lambda_expression" | "method_declaration" | "constructor_declaration" => {
+                last = node.kind() != "lambda_expression";
+                named_children(node.child_by_field_name("parameters")?)
+                    .into_iter()
+                    .find(|n| n.kind() == "formal_parameter" && declares(*n))
+                    .map(|n| (n, n))
+            }
+            "class_body" | "interface_body" | "enum_body" | "enum_body_declarations" => {
+                return None;
+            }
+            _ => None,
+        };
+        if found.is_some() || last {
+            return found;
+        }
+        child = node;
+    }
 }
 
 /// The named children of `node` but for comments.
@@ -467,6 +603,142 @@ mod tests {
                 assert!(parsed.is_ok(), "{merged}");
                 let got = doubled(java(), [&base; 3], &merged);
                 assert_eq!(got, want, "{one} and {two} with {arrow}");
+            }
+        }
+    }
+
+    /// `shell` with `$` replaced by `arms`, which must parse.
+    fn shelled(shell: &str, arms: &str) -> String {
+        let text = shell.replace('$', arms);
+        // Constructors only parse in a class.
+        let parsed = [text.clone(), format!("class Y {{ {text} }}")]
+            .iter()
+            .any(|t| crate::parse::parse_with_tree(java(), t).is_ok());
+        assert!(parsed, "{text}");
+        text
+    }
+
+    #[test]
+    fn enum_constants_with_and_without_their_type() {
+        const COLOR: &str = "void m(Color c) { switch (c) { $ } }";
+        let red = ("RED", "Color.RED");
+        let max = ("MAX_VALUE", "Integer.MAX_VALUE");
+        let cases = [
+            (COLOR, red, true),
+            (COLOR, ("RED", "Outer.Color.RED"), true),
+            (COLOR, ("Color.RED", "a.b.Color.RED"), true),
+            (COLOR, ("RED, BLUE", "Color.BLUE"), true),
+            (COLOR, ("RED", "Color . /* x */ RED"), true),
+            ("void m(Outer.Color c) { switch (c) { $ } }", red, true),
+            ("void m(final Color c) { switch (c) { $ } }", red, true),
+            ("void m(int a, Color c) { switch ((c)) { $ } }", red, true),
+            (
+                "void m() { int a; Color b, c = f(); if (a) { switch (c) { $ } } }",
+                red,
+                true,
+            ),
+            (
+                "void m() { for (Color c : cs) { switch (c) { $ } } }",
+                red,
+                true,
+            ),
+            (
+                "void m() { f((Color c) -> { switch (c) { $ } }); }",
+                red,
+                true,
+            ),
+            (
+                "void m(Color c) { f(() -> { switch (c) { $ } }); }",
+                red,
+                true,
+            ),
+            ("Y(Color c) { switch (c) { $ } }", red, true),
+            (
+                "Y() { this(1); Color c = f(); switch (c) { $ } }",
+                red,
+                true,
+            ),
+            // Other labels.
+            (COLOR, ("RED", "Color.BLUE"), false),
+            (COLOR, ("RED", "Shade.RED"), false),
+            (COLOR, ("RED", "Color.Shade.RED"), false),
+            (COLOR, ("RED", "f().Color.RED"), false),
+            (COLOR, ("RED", "\"RED\""), false),
+            // Types that are no enum, or not certain.
+            ("void m(int c) { switch (c) { $ } }", red, false),
+            (
+                "void m(String c) { switch (c) { $ } }",
+                ("RED", "String.RED"),
+                false,
+            ),
+            ("void m(Integer c) { switch (c) { $ } }", max, false),
+            (
+                "void m(java.lang.Integer c) { switch (c) { $ } }",
+                max,
+                false,
+            ),
+            ("void m() { var c = f(); switch (c) { $ } }", red, false),
+            (
+                "void m() { var c = f(); switch (c) { $ } }",
+                ("RED", "var.RED"),
+                false,
+            ),
+            ("void m(Color[] c) { switch (c) { $ } }", red, false),
+            ("void m(Color c[]) { switch (c) { $ } }", red, false),
+            ("void m() { Color c[] = f(); switch (c) { $ } }", red, false),
+            ("void m(Color<A> c) { switch (c) { $ } }", red, false),
+            // Selectors that are not certain.
+            ("void m(Color d) { switch (c) { $ } }", red, false),
+            ("void m(Color c) { switch (this.c) { $ } }", red, false),
+            ("void m(Color c) { switch (c.get()) { $ } }", red, false),
+            ("void m() { f(c -> { switch (c) { $ } }); }", red, false),
+            (
+                "void m() { f((c, d) -> { switch (c) { $ } }); }",
+                red,
+                false,
+            ),
+            ("void m() { switch (c) { $ } Color c = f(); }", red, false),
+            (
+                "void m() { { Color c = f(); } switch (c) { $ } }",
+                red,
+                false,
+            ),
+            (
+                "void m() { for (Color c : cs) { } switch (c) { $ } }",
+                red,
+                false,
+            ),
+            (
+                "void m(Color c) { f(new F() { int c; void g() { switch (c) { $ } } }); }",
+                red,
+                false,
+            ),
+            (
+                "void m(Color c) { f(new F() { int c; { switch (c) { $ } } }); }",
+                red,
+                false,
+            ),
+            (
+                "class A { Color c; void m() { switch (c) { $ } } }",
+                red,
+                false,
+            ),
+        ];
+        for (shell, (one, two), want) in cases {
+            for arrow in [":", " ->"] {
+                let arm = |label: &str| format!("case {label}{arrow} a(); ");
+                let base = shelled(shell, "");
+                let (ours, theirs) = (shelled(shell, &arm(one)), shelled(shell, &arm(two)));
+                for arms in [[one, two], [two, one]] {
+                    let merged = shelled(shell, &arms.map(arm).concat());
+                    let how = format!("{one} and {two} in {merged}");
+                    let got = doubled(java(), [&base, &ours, &theirs], &merged);
+                    assert_eq!(got, want, "{how}");
+                    let got = doubled(java(), [&base, &theirs, &ours], &merged);
+                    assert_eq!(got, want, "swapped, {how}");
+                    // An input that has both already explains them.
+                    assert!(!doubled(java(), [&merged; 3], &merged), "{how}");
+                }
             }
         }
     }

@@ -27,6 +27,14 @@
 //! top of the block if nothing precedes them. Comments, Python `__future__`
 //! imports and Ecma side-effect imports disable sorted placement.
 //!
+//! For a Go block with a blank line between its imports, git's layout is used
+//! instead when git's line merge is clean and keeps the same imports (see
+//! `git_layout`). Otherwise, such as where git conflicts, every import is
+//! placed by its group, the lines between two blank lines or comments (see
+//! `group_layout`): one that a side added or moved goes to the group that side
+//! gave it. Either way the groups do not depend on which side is ours; only the
+//! order within a group that is not sorted still follows ours.
+//!
 //! Anything that is not clearly safe returns `None`, so the caller keeps the
 //! line merge: a statement edited on both sides in more than its TS/JS or
 //! Python names, such an edit in a Python file with a star import, a name that
@@ -41,6 +49,7 @@
 //! see `still_used`). A false clean merge is the worst bug, so every doubt
 //! falls back.
 
+use crate::line::{merge_lines_with_options, DiffAlgorithm, Labels, MergeOptions};
 use crate::parse::parse_entities_many;
 use crate::{Entity, EntityKind, Language};
 use std::cell::OnceCell;
@@ -219,7 +228,8 @@ pub fn merge_imports(
         return None;
     }
 
-    if let Some(cmp) = sorted_mode(syn, &b, &o, &t) {
+    let cmp = sorted_mode(syn, &b, &o, &t);
+    if let Some(cmp) = cmp {
         let unsorted = emitted.clone();
         // `sort_by` is stable. `Other` lines bound runs, so an import never
         // crosses a blank line, a comment or a Go group delimiter.
@@ -306,7 +316,167 @@ pub fn merge_imports(
             return None;
         }
     }
-    Some(out)
+    // Every check has passed: only the layout can still change.
+    let layout = match syn {
+        Syntax::Go => git_layout(&result, base, ours, theirs)
+            .or_else(|| group_layout(&result, [&b, &o, &t], [prefix, suffix], cmp)),
+        Syntax::Ecma | Syntax::Python => None,
+    };
+    Some(layout.unwrap_or(out))
+}
+
+/// The text `git merge` gives a Go block with blank lines between its
+/// imports, when that is clean and differs from the accepted `result` only in
+/// where its statements stand among the other lines. `None` keeps `result`.
+fn git_layout(result: &Block, base: &str, ours: &str, theirs: &str) -> Option<String> {
+    let others = result.others();
+    if !others.iter().any(|line| line.trim().is_empty()) {
+        return None;
+    }
+    let opts = MergeOptions {
+        diff_algorithm: DiffAlgorithm::Histogram,
+        ..MergeOptions::default()
+    };
+    let git = merge_lines_with_options(base, ours, theirs, &Labels::default(), &opts);
+    if !git.is_clean() {
+        return None;
+    }
+    let block = Block::split(Syntax::Go, &git.text)?;
+    let (want, got) = (result.keyed()?, block.keyed()?);
+    let same = block.prefix == result.prefix
+        && block.suffix == result.suffix
+        && block.others() == others
+        && got.len() == want.len()
+        && want.iter().all(|(k, s)| text(&got, k) == Some(s.text));
+    same.then_some(git.text)
+}
+
+/// The accepted `result` of a Go block with blank lines between its imports,
+/// with every import in the group its side gave it: the group of the side that
+/// added or moved it, or the first of the two when both sides did, differently.
+/// `sides` are base, ours and theirs, `frame` the merged prefix and suffix.
+/// Only places statements, never adds, drops or edits one; `None` keeps
+/// `result`.
+fn group_layout(
+    result: &Block,
+    sides: [&Block; 3],
+    frame: [&str; 2],
+    cmp: Option<Order>,
+) -> Option<String> {
+    // Ours' lines, not the result's: those lack the ones after a first group
+    // that lost all its imports. Theirs' are the same.
+    let others = sides[1].others();
+    if !others.iter().any(|line| line.trim().is_empty()) {
+        return None;
+    }
+    let want = result.keyed()?;
+    let [_, ours, theirs] = sides.map(groups);
+    let [in_base, in_ours, in_theirs] = sides.map(group_numbers);
+    let chosen = |key: &str| match (in_ours.get(key), in_theirs.get(key)) {
+        (Some(&o), Some(&t)) => match in_base.get(key) {
+            Some(&b) if b == o => Some(t),
+            Some(&b) if b == t => Some(o),
+            _ => Some(o.min(t)),
+        },
+        (o, t) => o.or(t).copied(),
+    };
+
+    // Ours' statements that stay in their group. One the merge drops still
+    // marks its position for theirs' additions.
+    let mut placed: Vec<Vec<&str>> = ours
+        .iter()
+        .enumerate()
+        .map(|(n, group)| {
+            let stays = |key: &&str| chosen(key) == Some(n);
+            group.iter().copied().filter(stays).collect()
+        })
+        .collect();
+    // Theirs' statements go after the one they follow in their own group, and
+    // after ours' additions there.
+    let ours_only = |key: &str| !in_base.contains_key(key) && !in_theirs.contains_key(key);
+    for (n, group) in theirs.iter().enumerate() {
+        let bucket = placed.get_mut(n)?;
+        let mut next = 0;
+        for &key in group {
+            if !want.contains_key(key) || chosen(key) != Some(n) {
+                continue;
+            }
+            if let Some(at) = bucket.iter().position(|k| *k == key) {
+                next = at + 1;
+                continue;
+            }
+            let added = bucket.iter().skip(next).take_while(|k| ours_only(k));
+            next += added.count();
+            bucket.insert(next, key);
+            next += 1;
+        }
+    }
+
+    let [prefix, suffix] = frame;
+    let mut out = String::from(prefix);
+    let mut heading = prefix.lines().last();
+    for (n, bucket) in placed.iter_mut().enumerate() {
+        bucket.retain(|key| want.contains_key(key));
+        if let Some(cmp) = cmp {
+            // Paths that differ only in case must not follow the side order.
+            let path = |key| sort_key(Syntax::Go, key);
+            bucket.sort_by(|a, b| cmp(path(a), path(b)).then_with(|| a.cmp(b)));
+        }
+        // A comment may belong to the import below it (cgo's does): only one
+        // that a side has there may follow it.
+        let first = bucket.first();
+        if first.is_some()
+            && heading.is_some_and(|line| line.trim_start().starts_with("//"))
+            && ![&ours, &theirs]
+                .iter()
+                .any(|side| side.get(n).and_then(|group| group.first()) == first)
+        {
+            return None;
+        }
+        for key in bucket.iter() {
+            out.push_str(text(&want, key)?);
+        }
+        heading = others.get(n).copied();
+        out.push_str(heading.unwrap_or_default());
+    }
+    out.push_str(suffix);
+
+    // The same statements, and nothing else moved: this also refuses a bare
+    // path placed outside a group, or an `import` line placed inside one.
+    let block = Block::split(Syntax::Go, &out)?;
+    let got = block.keyed()?;
+    let rest =
+        |prefix: &str, others: &[&str], suffix: &str| [prefix, &others.concat(), suffix].concat();
+    let same = got.len() == want.len()
+        && want.iter().all(|(k, s)| text(&got, k) == Some(s.text))
+        && rest(block.prefix, &block.others(), block.suffix) == rest(prefix, &others, suffix);
+    same.then_some(out)
+}
+
+/// The keys of the block's statements, split at every line between them that is
+/// not a statement: always one group more than [`Block::others`] has lines.
+fn groups<'s>(block: &'s Block) -> Vec<Vec<&'s str>> {
+    block
+        .items
+        .split(|item| matches!(item, Item::Other(_)))
+        .map(|run| {
+            run.iter()
+                .filter_map(|item| match *item {
+                    Item::Stmt(i) => block.stmts.get(i).map(|s| s.key.as_str()),
+                    Item::Other(_) => None,
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The index in [`groups`] of every statement's group.
+fn group_numbers<'s>(block: &'s Block) -> HashMap<&'s str, usize> {
+    groups(block)
+        .into_iter()
+        .enumerate()
+        .flat_map(|(n, group)| group.into_iter().map(move |key| (key, n)))
+        .collect()
 }
 
 /// Whether the statements with this key may list names that merge as a set.
@@ -885,6 +1055,9 @@ fn sort_key(_syn: Syntax, key: &str) -> &str {
     key.trim_matches(['\'', '"'])
 }
 
+/// How a sorted block orders its module paths.
+type Order = fn(&str, &str) -> Ordering;
+
 fn byte_order(a: &str, b: &str) -> Ordering {
     a.cmp(b)
 }
@@ -897,12 +1070,7 @@ fn ascii_lowercase_order(a: &str, b: &str) -> Ordering {
 
 /// The comparator shared by every statement run in all three versions, or
 /// `None` when sorting could change the meaning or layout of the block.
-fn sorted_mode(
-    syn: Syntax,
-    b: &Block<'_>,
-    o: &Block<'_>,
-    t: &Block<'_>,
-) -> Option<fn(&str, &str) -> Ordering> {
+fn sorted_mode(syn: Syntax, b: &Block<'_>, o: &Block<'_>, t: &Block<'_>) -> Option<Order> {
     if b.stmts.len() < 2 {
         return None;
     }
@@ -919,16 +1087,13 @@ fn sorted_mode(
             return None;
         }
     }
-    [
-        byte_order as fn(&str, &str) -> Ordering,
-        ascii_lowercase_order,
-    ]
-    .into_iter()
-    .find(|&cmp| {
-        [b, o, t]
-            .into_iter()
-            .all(|block| runs_sorted(syn, block, cmp))
-    })
+    [byte_order as Order, ascii_lowercase_order]
+        .into_iter()
+        .find(|&cmp| {
+            [b, o, t]
+                .into_iter()
+                .all(|block| runs_sorted(syn, block, cmp))
+        })
 }
 
 /// Whether every maximal run of statements strictly increases under `cmp`.
