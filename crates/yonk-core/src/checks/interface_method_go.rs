@@ -16,8 +16,11 @@
 //! - *Literal*: `K{..}` or `&K{..}`, if the type had literals (no function or
 //!   channel has).
 //! - *Call*: `k.Run(..)`, where the file declares `k` with the written type
-//!   `*K`, as a parameter, named result or variable, and `Run` was a method
-//!   of the type itself. On a `k` of type `K` the call still compiles.
+//!   `*K`, as a parameter, named result or variable, or as `k := new(K)`, and
+//!   `Run` was a method of the type itself. On a `k` of type `K` the call
+//!   still compiles. A `k := new(K)` counts only if nothing assigns to `k`
+//!   again, no other `k` of the file is visible in a part of its scope, and
+//!   the file does not declare a `new` of its own.
 //!
 //! A literal or call is reported once per file and type, and not next to an
 //! added method. The side with the interface must have none left, or it was
@@ -30,8 +33,9 @@
 //! path (its package is unknown).
 //!
 //! Missed on purpose: literals and calls in other packages (`a.K{}`); calls on
-//! `k := new(K)` or any other `:=` variable, on a package-level variable of
-//! another file, on a field or a call's result, and on `(k)`; method values
+//! any other `:=` variable (`k := &K{}` too, though its literal is reported),
+//! on `var k = new(K)`, on a package-level variable of another file, on a
+//! field or a call's result (`new(K).Run()`), and on `(k)`; method values
 //! (`k.Run` without a call); promoted methods; literals without their type
 //! (`[]K{{}}`); and types in a `type (...)` group that the parser keeps whole.
 //!
@@ -280,7 +284,8 @@ impl Merge<'_, '_> {
                     .any(|o| o.path.as_deref() == f.path && o.symbol == symbol)
             };
             let new = merged.iter().find(|u| {
-                times(&added, u) > times(&base, u)
+                !u.unsure
+                    && times(&added, u) > times(&base, u)
                     && match u.method {
                         None => literal && !reported(ty),
                         // Otherwise it was broken before, or is promoted.
@@ -341,6 +346,9 @@ struct Use<'a> {
     text: String,
     /// The expression as a message shows it.
     shown: String,
+    /// The variable is assigned again or shares its name: counted, not
+    /// reported.
+    unsure: bool,
 }
 
 impl<'a> Use<'a> {
@@ -362,14 +370,15 @@ impl<'a> Use<'a> {
             method,
             text: whole.split_whitespace().collect::<Vec<_>>().join(" "),
             shown,
+            unsure: false,
         })
     }
 }
 
 /// The literals of the package's type `ty` in version `v` of the file, and the
-/// calls on variables written as `*ty`, in source order; none if the file is
-/// not in `package`. `None` if the version can't be read or may give `ty`
-/// another meaning.
+/// calls on variables written as `*ty` or `k := new(ty)`, in source order; none
+/// if the file is not in `package`. `None` if the version can't be read or may
+/// give `ty` another meaning.
 fn read_uses<'a>(f: &FileAnalysis<'a>, v: usize, package: &str, ty: &str) -> Option<Vec<Use<'a>>> {
     let src = f.src[v];
     if !mentions(src, ty) {
@@ -398,11 +407,18 @@ fn read_uses<'a>(f: &FileAnalysis<'a>, v: usize, package: &str, ty: &str) -> Opt
             pointers.extend(names.filter_map(|n| Some((text(n, src)?, start))));
         }
     };
+    // The variables of `k := new(ty)`, in the same way.
+    let mut made: HashSet<(&str, usize)> = HashSet::new();
+    // The variables that are assigned to, and where.
+    let mut assigned: Vec<(&str, usize)> = Vec::new();
+    let mut own_new = scan.imports.contains_key("new") || scan.bindings.contains_key("new");
     // The calls in `found`: their index, variable and offset. Judged after the
     // walk, as a package-level variable may be declared below its use.
     let mut calls: Vec<(usize, &str, usize)> = Vec::new();
     walk(&tree, |node| match node.kind() {
         "function_declaration" | "method_declaration" | "func_literal" => {
+            own_new |= node.kind() == "function_declaration"
+                && node.child_by_field_name("name").and_then(|n| text(n, src)) == Some("new");
             // `[K, V]` of `func (m *Map[K, V])` binds names too.
             let receiver = node.child_by_field_name("receiver");
             let args = receiver
@@ -430,9 +446,28 @@ fn read_uses<'a>(f: &FileAnalysis<'a>, v: usize, package: &str, ty: &str) -> Opt
         }
         "type_parameter_declaration" => {
             let mut c = node.walk();
-            other_meaning |= node
-                .children_by_field_name("name", &mut c)
-                .any(|n| text(n, src) == Some(ty));
+            for name in node.children_by_field_name("name", &mut c) {
+                let name = text(name, src);
+                other_meaning |= name == Some(ty);
+                own_new |= name == Some("new");
+            }
+        }
+        "short_var_declaration" => {
+            let list = |field| node.child_by_field_name(field).map(children);
+            let (left, right) = (list("left"), list("right"));
+            let (left, right) = (left.unwrap_or_default(), right.unwrap_or_default());
+            if left.len() == right.len() {
+                let pairs = left.into_iter().zip(right);
+                let new = pairs.filter(|(_, value)| is_new_of(*value, ty, src));
+                made.extend(new.filter_map(|(k, _)| Some((text(k, src)?, node.end_byte()))));
+            }
+        }
+        // With `:=` the last two declare; that is a second binding anyway.
+        "assignment_statement" | "range_clause" | "receive_statement" => {
+            let left = node.child_by_field_name("left").map(children);
+            let names = left.unwrap_or_default().into_iter();
+            let names = names.filter(|n| n.kind() == "identifier");
+            assigned.extend(names.filter_map(|n| Some((text(n, src)?, n.start_byte()))));
         }
         "composite_literal" => {
             let literal = node
@@ -456,22 +491,41 @@ fn read_uses<'a>(f: &FileAnalysis<'a>, v: usize, package: &str, ty: &str) -> Opt
     if other_meaning {
         return None;
     }
-    let mut dropped = calls.iter().filter(|(_, on, at)| {
-        let innermost = scan.bindings.get(on).and_then(|all| {
-            let around = all.iter().filter(|b| b.range.contains(at));
-            around.map(|b| b.range.start).max()
+    let mut dropped: HashSet<usize> = HashSet::new();
+    for (i, on, at) in calls {
+        let all = scan.bindings.get(on).map_or(&[][..], Vec::as_slice);
+        let around = || all.iter().filter(|b| b.range.contains(&at));
+        let innermost = around().max_by_key(|b| b.range.start);
+        if innermost.is_some_and(|b| pointers.contains(&(on, b.range.start))) {
+            continue;
+        }
+        // `k, err := f()` in the same scope assigns to the `k` before it.
+        let variable = innermost.and_then(|inner| {
+            around().find(|b| b.range.end == inner.range.end && made.contains(&(on, b.range.start)))
         });
-        !innermost.is_some_and(|start| pointers.contains(&(*on, start)))
-    });
-    let mut next = dropped.next();
+        let Some(variable) = variable else {
+            dropped.insert(i);
+            continue;
+        };
+        let scope = &variable.range;
+        let shared = all
+            .iter()
+            .filter(|b| b.range.start < scope.end && scope.start < b.range.end)
+            .count()
+            > 1;
+        let again = || {
+            assigned
+                .iter()
+                .any(|(k, at)| *k == on && scope.contains(at))
+        };
+        if let Some(call) = found.get_mut(i) {
+            call.unsure = own_new || shared || again();
+        }
+    }
     let mut i = 0;
     found.retain(|_| {
-        let drop = next.is_some_and(|(at, ..)| *at == i);
-        if drop {
-            next = dropped.next();
-        }
         i += 1;
-        !drop
+        !dropped.contains(&(i - 1))
     });
     Some(found)
 }
@@ -494,6 +548,17 @@ fn called<'a>(call: Node, src: &'a str) -> Option<(&'a str, &'a str)> {
 fn is_pointer_to(ty: Node, name: &str, src: &str) -> bool {
     ty.kind() == "pointer_type"
         && only(ty).is_some_and(|t| t.kind() == "type_identifier" && text(t, src) == Some(name))
+}
+
+/// Whether the expression is `new(name)`.
+fn is_new_of(value: Node, name: &str, src: &str) -> bool {
+    let field = |field| value.child_by_field_name(field);
+    value.kind() == "call_expression"
+        && field("function")
+            .is_some_and(|f| f.kind() == "identifier" && text(f, src) == Some("new"))
+        && field("arguments")
+            .and_then(only)
+            .is_some_and(|t| t.kind() == "type_identifier" && text(t, src) == Some(name))
 }
 
 /// Whether a `var_spec` stands outside any function.
@@ -685,6 +750,7 @@ mod tests {
     const K: &str = "package a\n\ntype K struct{}\n";
     const INTERFACE: &str = "package a\n\ntype K interface{ Run() }\n";
     const USE: &str = "package a\n\nfunc G() { _ = K{} }\n";
+    const NEW: &str = "package a\n\nfunc G() {\n\tk := new(K)\n\tk.Run()\n}\n";
     const OTHER: &str = "package a\n\nfunc G() {}\n";
 
     /// The files as `[base, ours, theirs, merged]`, without their trees.
@@ -751,8 +817,10 @@ mod tests {
     #[test]
     fn no_tree_is_read_without_an_interface() {
         let edited = K.replace("{}", "{ n int }");
-        let files = [[K, &edited, K, &edited], ["", "", USE, USE]];
-        assert_eq!(cost(&files), (0, 0));
+        for used in [USE, NEW] {
+            let files = [[K, &edited, K, &edited], ["", "", used, used]];
+            assert_eq!(cost(&files), (0, 0));
+        }
     }
 
     #[test]
@@ -766,9 +834,13 @@ mod tests {
 
     #[test]
     fn a_conversion_with_a_use_reads_one_tree_at_a_time() {
-        let files = [[K, INTERFACE, K, INTERFACE], ["", "", USE, USE]];
-        let (found, peak) = cost(&files);
-        assert_eq!(found, 1);
-        assert!(peak <= INTERFACE.len().max(USE.len()), "{peak}");
+        let method = format!("{K}\nfunc (K) Run() {{}}\n");
+        for (k, used) in [(K, USE), (method.as_str(), NEW)] {
+            let files = [[k, INTERFACE, k, INTERFACE], ["", "", used, used]];
+            let (found, peak) = cost(&files);
+            assert_eq!(found, 1, "{used}");
+            let longest = k.len().max(INTERFACE.len()).max(used.len());
+            assert!(peak <= longest, "{peak}");
+        }
     }
 }
