@@ -1220,7 +1220,6 @@ def run(self):
     return None
 ";
     let moved = "\
-@everywhere
 def first_state(item):
     owner = item.owner
     found = lookup(owner) if owner else None
@@ -1243,6 +1242,9 @@ def run(self):
     let (base, moved) = (format!("import Old\n\n\n{base}"), format!("import Old\n\n\n{moved}"));
     let edit = |text: &str| text.replace("Old", "New");
     clean("a.py", &base, &moved, &edit(&base), &edit(&moved));
+    // Any decorator may cache the result or put the call off.
+    let decorated = swap(&moved, "def first_state", "@everywhere\ndef first_state");
+    conflicts("a.py", &base, &decorated, &edit(&base));
     // Here `run` loads one more for itself.
     let twice = swap(&moved, "    return first_state(self.item)\n", "    first_state(self.item)\n    return load(self.item)\n");
     conflicts("a.py", &base, &twice, &edit(&base));
@@ -2083,4 +2085,400 @@ fn a_case_that_falls_through() {
     for bad in [file("", "b", call, TS_EACH), file(stop, "c", call, TS_EACH)] {
         conflicts("a.ts", &base, &bad, &count_too(&base));
     }
+}
+
+/// `text` with what follows the line `begin(..)` in its function put into an
+/// `if`. The helper has the code less indented then, so git can't line it up.
+fn nested(path: &str, text: &str) -> String {
+    let (unit, open, close) = match path {
+        "a.py" => ("    ", "if order.id:", ""),
+        "a.go" => ("\t", "if order.ID > 0 {", "}"),
+        _ => ("  ", "if (order.id) {", "}"),
+    };
+    let mut out = String::new();
+    let mut inside = None;
+    for line in text.lines() {
+        if let Some(indent) = inside {
+            let deep = line.strip_prefix(indent).is_some_and(|l| !l.is_empty());
+            if deep {
+                out.push_str(unit);
+            } else {
+                if !close.is_empty() {
+                    out.push_str(&format!("{indent}{close}\n"));
+                }
+                inside = None;
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+        if let Some((indent, _)) = line.split_once("begin(") {
+            let indent = indent.trim_end_matches("this.");
+            out.push_str(&format!("{indent}{open}\n"));
+            inside = Some(indent);
+        }
+    }
+    out
+}
+
+/// `base` with the line `from` replaced by `to` against each of `moved`.
+#[track_caller]
+fn all_conflict(path: &str, base: &str, moved: &[String], from: &str, to: &str) {
+    let base = nested(path, base);
+    for moved in moved {
+        let moved = nested(path, moved);
+        conflicts(path, &base, &moved, &swap_line(&base, from, to));
+    }
+}
+
+/// The same edit follows the code into `moved`.
+#[track_caller]
+fn follows(path: &str, base: &str, moved: &str, from: &str, to: &str) {
+    let (base, moved) = (nested(path, base), nested(path, moved));
+    let want = swap_line(&moved, from, to);
+    clean(path, &base, &moved, &swap_line(&base, from, to), &want);
+}
+
+const PY_SHIP: &str = "\
+def ship(order):
+    begin(order)
+    check(order)
+    if order.cancelled:
+        note(order)
+        return
+    pack(order)
+    tag(order)
+    post(order)
+    bill(order)
+";
+
+/// The guard is in `process` now. `rest`: what follows its call.
+fn py_ship(call: &str, rest: &str) -> String {
+    format!(
+        "def ship(order):\n    begin(order)\n    {call}\n{rest}\n\ndef process(order):\n    check(order)\n    if order.cancelled:\n        note(order)\n        return\n    pack(order)\n    tag(order)\n"
+    )
+}
+
+const PY_CANCELLED: &str = "if order.cancelled:";
+const PY_ON_HOLD: &str = "if order.cancelled or order.on_hold:";
+const PY_REST: &str = "    if order.cancelled: return\n    post(order)\n    bill(order)\n";
+
+#[test]
+fn python_a_condition_above_a_return_that_the_caller_repeats() {
+    let moved = py_ship("process(order)", PY_REST);
+    all_conflict(
+        "a.py",
+        PY_SHIP,
+        std::slice::from_ref(&moved),
+        PY_CANCELLED,
+        PY_ON_HOLD,
+    );
+    // Behind the guard, an edit has no say in it.
+    follows("a.py", PY_SHIP, &moved, "pack(order)", "pack(order.id)");
+    // Handed on, the guard ends both functions.
+    let base = swap(PY_SHIP, "    post(order)\n    bill(order)\n", "");
+    let moved = py_ship("return process(order)", "");
+    follows("a.py", &base, &moved, PY_CANCELLED, PY_ON_HOLD);
+}
+
+#[test]
+fn ts_a_condition_above_a_return_that_the_caller_repeats() {
+    let code = "  check(order);\n  if (order.cancelled) {\n    note(order);\n    return;\n  }\n  pack(order);\n  tag(order);\n";
+    let file = |body: &str| {
+        format!("export function ship(order: Order) {{\n  begin(order);\n{body}}}\n")
+    };
+    let helper = format!("\nfunction process(order: Order) {{\n{code}}}\n");
+    let rest = "  post(order);\n  bill(order);\n";
+    let (from, to) = (
+        "if (order.cancelled) {",
+        "if (order.cancelled || order.onHold) {",
+    );
+    let base = file(&format!("{code}{rest}"));
+    let body = format!("  process(order);\n  if (order.cancelled) return;\n{rest}");
+    let moved = format!("{}{helper}", file(&body));
+    all_conflict("a.ts", &base, std::slice::from_ref(&moved), from, to);
+    follows("a.ts", &base, &moved, "pack(order);", "pack(order.id);");
+    let moved = format!("{}{helper}", file("  return process(order);\n"));
+    follows("a.ts", &file(code), &moved, from, to);
+}
+
+#[test]
+fn go_a_condition_above_a_return_that_the_caller_repeats() {
+    let code = "\tcheck(order)\n\tif order.Cancelled {\n\t\tnote(order)\n\t\treturn nil\n\t}\n\tpack(order)\n\ttag(order)\n";
+    let file = |body: &str| {
+        format!("package a\n\nfunc Ship(order *Order) error {{\n\tbegin(order)\n{body}}}\n")
+    };
+    let helper = format!("\nfunc process(order *Order) error {{\n{code}\treturn nil\n}}\n");
+    let rest = "\tpost(order)\n\treturn bill(order)\n";
+    let (from, to) = (
+        "if order.Cancelled {",
+        "if order.Cancelled || order.OnHold {",
+    );
+    let base = file(&format!("{code}{rest}"));
+    let body = format!("\tprocess(order)\n\tif done := order.Cancelled; done {{\n\t\treturn nil\n\t}}\n{rest}");
+    let moved = format!("{}{helper}", file(&body));
+    all_conflict("a.go", &base, std::slice::from_ref(&moved), from, to);
+    follows("a.go", &base, &moved, "pack(order)", "pack(order, 1)");
+    let base = file(&format!("{code}\treturn nil\n"));
+    let moved = format!("{}{helper}", file("\treturn process(order)\n"));
+    follows("a.go", &base, &moved, from, to);
+}
+
+#[test]
+fn a_variable_that_decides_whether_the_helper_returns() {
+    let guard = "    stop = order.cancelled\n    if stop:\n";
+    let edit = |text: &str| swap(text, "    if order.cancelled:\n", guard);
+    let moved = edit(&py_ship("process(order)", PY_REST));
+    let (from, to) = (
+        "stop = order.cancelled",
+        "stop = order.cancelled or order.on_hold",
+    );
+    all_conflict("a.py", &edit(PY_SHIP), &[moved], from, to);
+}
+
+/// The helper has a loop that the edited line can leave.
+#[test]
+fn a_loop_that_decides_whether_the_helper_returns() {
+    let file = |loop_: &str| {
+        let head = "def ship(order):\n    begin(order)\n";
+        let base = format!("{head}{loop_}    post(order)\n    bill(order)\n");
+        let caller = "    process(order)\n    if order.bad: return\n    post(order)\n    bill(order)\n";
+        let moved = format!("{head}{caller}\n\ndef process(order):\n{loop_}");
+        (base, moved)
+    };
+    let ends = |last: &str| {
+        format!("    for row in order.rows:\n        check(row)\n        if row.bad:\n            {last}\n        pack(row)\n        log(row)\n")
+    };
+    let (base, moved) = file(&ends("return"));
+    for (from, to) in [
+        ("if row.bad:", "if row.bad or row.late:"),
+        // These may decide what the next turn finds.
+        ("check(row)", "check(row, 1)"),
+        ("pack(row)", "pack(row, 1)"),
+    ] {
+        all_conflict("a.py", &base, std::slice::from_ref(&moved), from, to);
+    }
+    // Only the loop ends, which is all in the helper.
+    for last in ["break", "continue"] {
+        let (base, moved) = file(&ends(last));
+        follows("a.py", &base, &moved, "if row.bad:", "if row.bad or row.late:");
+        // But here it skips a `return` further down.
+        let more = format!("{}        if row.last:\n            return\n", ends(last));
+        let (base, moved) = file(&more);
+        all_conflict("a.py", &base, &[moved], "if row.bad:", "if row.bad or row.late:");
+    }
+}
+
+#[test]
+fn a_condition_whose_exit_stayed_in_the_caller() {
+    let code = "    check(order)\n    if order.cancelled:\n        note(order)\n        refund(order)\n";
+    let head = "def ship(order):\n    begin(order)\n";
+    let rest = "    post(order)\n    bill(order)\n";
+    let helper = format!("\n\ndef drop(order):\n{code}");
+    for exit in ["return", "raise Stop"] {
+        let base = format!("{head}{code}        {exit}\n{rest}");
+        let kept = format!("    drop(order)\n    if order.cancelled: {exit}\n");
+        let moved = format!("{head}{kept}{rest}{helper}");
+        all_conflict("a.py", &base, &[moved], PY_CANCELLED, PY_ON_HOLD);
+    }
+    // A branch that stayed, with a condition of its own now.
+    let base = format!("{head}{code}    else:\n        pack(order)\n{rest}");
+    let kept = "    drop(order)\n    if not order.cancelled: pack(order)\n";
+    let moved = format!("{head}{kept}{rest}{helper}");
+    all_conflict("a.py", &base, &[moved], PY_CANCELLED, PY_ON_HOLD);
+    // The whole statement moved.
+    let base = format!("{head}{code}    pack(order)\n{rest}");
+    let moved = format!("{head}    drop(order)\n{rest}{helper}    pack(order)\n");
+    follows("a.py", &base, &moved, PY_CANCELLED, PY_ON_HOLD);
+}
+
+#[test]
+fn a_return_over_several_lines() {
+    let code = "    check(order)\n    return build(\n        order.id,\n        order.name,\n        order.size,\n    )\n";
+    let head = "def ship(order):\n    begin(order)\n";
+    let base = format!("{head}{code}");
+    let moved = |call: &str| format!("{head}{call}\n\ndef make(order):\n{code}");
+    let (from, to) = ("order.name,", "order.name.upper(),");
+    follows("a.py", &base, &moved("    return make(order)\n"), from, to);
+    let looks = moved("    made = make(order)\n    return made if made.ok else None\n");
+    let twice = moved("    return make(order)\n\n\ndef peek(order):\n    return make(order).ok\n");
+    all_conflict("a.py", &base, &[looks, twice], from, to);
+}
+
+#[test]
+fn an_async_helper_that_the_caller_does_not_await() {
+    let code = "    check(order)\n    pack(order)\n    log(order)\n";
+    let head = "async def ship(order):\n    begin(order)\n";
+    let rest = "    post(order)\n    bill(order)\n";
+    let file = |call: &str, rest: &str| {
+        format!("{head}    {call}\n{rest}\n\nasync def process(order):\n{code}")
+    };
+    let (from, to) = ("pack(order)", "pack(order.id)");
+    let base = format!("{head}{code}{rest}");
+    follows("a.py", &base, &file("await process(order)", rest), from, to);
+    let loose = [
+        "process(order)",
+        "asyncio.create_task(process(order))",
+        "await asyncio.gather(process(order), ping(order))",
+    ];
+    all_conflict("a.py", &base, &loose.map(|c| file(c, rest)), from, to);
+    let base = format!("{head}{code}");
+    all_conflict("a.py", &base, &[file("return process(order)", "")], from, to);
+
+    let code = "  check(order);\n  pack(order);\n  log(order);\n";
+    let rest = "  post(order);\n  bill(order);\n";
+    let file = |kind: &str, call: &str| {
+        let head = format!("export {kind}function ship(order: Order) {{\n  begin(order);\n");
+        let helper = format!("\nasync function process(order: Order) {{\n{code}}}\n");
+        match call {
+            "" => format!("{head}{code}{rest}}}\n"),
+            _ => format!("{head}  {call}\n{rest}}}\n{helper}"),
+        }
+    };
+    let (from, to) = ("pack(order);", "pack(order.id);");
+    let base = file("async ", "");
+    follows("a.ts", &base, &file("async ", "await process(order);"), from, to);
+    let loose = [
+        "process(order);",
+        "void process(order);",
+        "await Promise.all([process(order), ping(order)]);",
+        "const job = process(order);",
+    ];
+    all_conflict("a.ts", &base, &loose.map(|c| file("async ", c)), from, to);
+    let moved = file("", "void process(order);");
+    all_conflict("a.ts", &file("", ""), &[moved], from, to);
+}
+
+#[test]
+fn a_decorated_helper() {
+    let code = "    check(order)\n    pack(order)\n    log(order)\n";
+    let head = "def ship(order):\n    begin(order)\n";
+    let base = format!("{head}{code}    post(order)\n");
+    let file = |decorator: &str| {
+        format!("{head}    process(order)\n    post(order)\n\n\n{decorator}def process(order):\n{code}")
+    };
+    // The value `None` says nothing about a name: no argument is asked for.
+    let (from, to) = ("pack(order)", "pack(None)");
+    follows("a.py", &base, &file(""), from, to);
+    let decorators = ["@functools.cache\n", "@lru_cache(maxsize=None)\n# Slow.\n"];
+    all_conflict("a.py", &base, &decorators.map(file), from, to);
+
+    let code = "    this.check();\n    this.pack();\n    this.log();\n";
+    let head = "class Order {\n  ship() {\n    this.begin();\n";
+    let base = format!("{head}{code}    this.post();\n  }}\n}}\n");
+    let file = |decorator: &str| {
+        format!("{head}    this.process();\n    this.post();\n  }}\n\n{decorator}  process() {{\n{code}  }}\n}}\n")
+    };
+    let (from, to) = ("this.pack();", "this.pack(1);");
+    follows("a.ts", &base, &file(""), from, to);
+    let decorators = ["  @memoize()\n", "  @memo\n  // Slow.\n", "  @memo "];
+    all_conflict("a.ts", &base, &decorators.map(file), from, to);
+}
+
+#[test]
+fn a_generator_that_the_caller_does_not_hand_on() {
+    let code = "    check(order)\n    pack(order)\n    yield order\n    log(order)\n";
+    let head = "def ship(order):\n    begin(order)\n";
+    let base = format!("{head}{code}    post(order)\n    bill(order)\n");
+    let moved = format!("{head}    process(order)\n    post(order)\n    bill(order)\n\n\ndef process(order):\n{code}");
+    all_conflict("a.py", &base, &[moved], "pack(order)", "pack(order.id)");
+}
+
+#[test]
+fn go_a_defer_in_the_moved_code() {
+    let file = |code: &str| {
+        let head = "package a\n\nfunc Ship(order *Order) {\n\tbegin(order)\n";
+        let rest = "\tpost(order)\n\tbill(order)\n}\n";
+        let base = format!("{head}{code}{rest}");
+        let moved = format!("{head}\tprocess(order)\n{rest}\nfunc process(order *Order) {{\n{code}}}\n");
+        (base, moved)
+    };
+    let (base, moved) = file("\tcheck(order)\n\tdefer unlock(order)\n\tpack(order)\n\tlog(order)\n");
+    for (from, to) in [
+        ("defer unlock(order)", "defer unlock(order.ID)"),
+        ("pack(order)", "pack(order.ID)"),
+    ] {
+        all_conflict("a.go", &base, std::slice::from_ref(&moved), from, to);
+    }
+    let (base, moved) = file("\tcheck(order)\n\tdefer func() {\n\t\topen(order)\n\t\tunlock(order)\n\t}()\n\tpack(order)\n");
+    all_conflict("a.go", &base, &[moved], "unlock(order)", "unlock(order.ID)");
+    // It runs when the closure returns, wherever that is.
+    let (base, moved) = file("\tcheck(order)\n\teach(func() {\n\t\tdefer unlock(order)\n\t\topen(order)\n\t})\n\tpack(order)\n");
+    follows("a.go", &base, &moved, "open(order)", "open(order.ID)");
+}
+
+#[test]
+fn a_call_on_the_other_side_of_a_statement() {
+    let code = "    check(order)\n    pack(order)\n    log(order)\n";
+    let head = "def ship(order):\n    begin(order)\n    open(order)\n";
+    let base = format!("{head}{code}    order.total = 0\n    post(order)\n    bill(order)\n");
+    let file = |body: &str, own: &str| {
+        format!("def ship(order):\n{body}\n\ndef process(order):\n{own}{code}")
+    };
+    let (from, to) = ("pack(order)", "pack(order.id)");
+    let rest = "    order.total = 0\n    post(order)\n    bill(order)\n";
+    let good = file(&format!("    begin(order)\n    open(order)\n    process(order)\n{rest}"), "");
+    follows("a.py", &base, &good, from, to);
+    let bad = [
+        // Behind one, two or all of what it came before.
+        file("    begin(order)\n    open(order)\n    order.total = 0\n    process(order)\n    post(order)\n    bill(order)\n", ""),
+        file("    begin(order)\n    open(order)\n    order.total = 0\n    post(order)\n    process(order)\n    bill(order)\n", ""),
+        file(&format!("    begin(order)\n    open(order)\n{rest}    process(order)\n"), ""),
+        // The same call, written another way.
+        file("    begin(order)\n    open(order)\n    done = post(order)\n    process(order)\n    order.total = 0\n    bill(order)\n", ""),
+        file("    begin(order)\n    open(order)\n    order.total = zero()\n    process(order)\n    post(order)\n    bill(order)\n", ""),
+        file("    begin(order)\n    open(order)\n    self.post(order)\n    process(order)\n    order.total = 0\n    bill(order)\n", ""),
+        // In the helper, above the code.
+        file("    begin(order)\n    open(order)\n    process(order)\n    order.total = 0\n    bill(order)\n", "    post(order)\n"),
+        // Before what it came after.
+        file(&format!("    begin(order)\n    process(order)\n    open(order)\n{rest}"), ""),
+    ];
+    all_conflict("a.py", &base, &bad, from, to);
+
+    let code = "  check(order);\n  pack(order);\n  log(order);\n";
+    let base = format!("export function ship(order: Order) {{\n  begin(order);\n{code}  post(order);\n  bill(order);\n}}\n");
+    let moved = format!("export function ship(order: Order) {{\n  begin(order);\n  post(order);\n  process(order);\n  bill(order);\n}}\n\nfunction process(order: Order) {{\n{code}}}\n");
+    all_conflict("a.ts", &base, &[moved], "pack(order);", "pack(order.id);");
+
+    let code = "\tcheck(order)\n\tpack(order)\n\tlog(order)\n";
+    let base = format!("package a\n\nfunc Ship(order *Order) {{\n\tbegin(order)\n{code}\tpost(order)\n\tbill(order)\n}}\n");
+    let moved = format!("package a\n\nfunc Ship(order *Order) {{\n\tbegin(order)\n\tpost(order)\n\tprocess(order)\n\tbill(order)\n}}\n\nfunc process(order *Order) {{\n{code}}}\n");
+    all_conflict("a.go", &base, &[moved], "pack(order)", "pack(order.ID)");
+}
+
+#[test]
+fn a_variable_whose_condition_stayed_in_the_caller() {
+    let code = "    check(order)\n    stop = order.cancelled\n    note(order)\n";
+    let head = "def ship(order):\n    begin(order)\n";
+    let rest = "        return\n    post(order)\n    bill(order)\n";
+    let base = format!("{head}{code}    if stop:\n{rest}");
+    let moved = |kept: &str, end: &str| {
+        format!("{head}{kept}{rest}\n\ndef process(order):\n{code}{end}")
+    };
+    let (from, to) = (
+        "stop = order.cancelled",
+        "stop = order.cancelled or order.on_hold",
+    );
+    let own = "    process(order)\n    if order.cancelled:\n";
+    let bad = [moved(own, ""), moved(own, "    return stop\n"), moved(own, "    log(stop)\n")];
+    all_conflict("a.py", &base, &bad, from, to);
+}
+
+#[test]
+fn a_variable_that_the_caller_still_counts_up() {
+    let code = "    check(order)\n    size = order.size\n    note(order)\n";
+    let head = "def ship(order):\n    begin(order)\n";
+    let base = format!("{head}{code}    size += 1\n    post(order)\n");
+    let kept = "    process(order)\n    left = order.size + 1\n    post(order)\n";
+    let moved = format!("{head}{kept}\n\ndef process(order):\n{code}");
+    let (from, to) = ("size = order.size", "size = order.size * 2");
+    all_conflict("a.py", &base, &[moved], from, to);
+}
+
+#[test]
+fn ts_a_generator_without_a_yield() {
+    let code = "  check(order);\n  pack(order);\n  log(order);\n";
+    let head = "export function ship(order: Order) {\n  begin(order);\n";
+    let base = format!("{head}{code}  post(order);\n}}\n");
+    let moved = format!("{head}  process(order);\n  post(order);\n}}\n\nfunction* process(order: Order) {{\n{code}}}\n");
+    all_conflict("a.ts", &base, &[moved], "pack(order);", "pack(order.id);");
 }

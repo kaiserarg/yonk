@@ -19,7 +19,14 @@
 //! hold the same values ([`Values`]) and not be copies that it could change,
 //! and `self` or `this` be the same object. A name that is private to a class (`__key` in Python,
 //! `#key` or a `private` member in TypeScript) must stay in that class
-//! ([`private_names_hold`]). In doubt it declines and the conflict stays.
+//! ([`private_names_hold`]). The helper must do its work at the call, whole and
+//! each time: no decorator, no `defer`, and an async one is awaited
+//! ([`runs_at_the_call`]). The call must stand between the same statements as
+//! the code did ([`in_order`]). An edited condition must have moved with all of
+//! its branches ([`whole_statement_moved`]), and where the edit may decide
+//! whether the helper returns early, the old place must return what it returns
+//! ([`may_leave_early`]). Nor may the edit set a variable that the old place
+//! read outside the moved code. In doubt it declines and the conflict stays.
 
 use super::{line, MergeOptions, MergeOutcome, MergeStrategy, Parsed, Sources};
 use crate::parse::parse_for_merge_many;
@@ -935,7 +942,17 @@ fn moved_hunk(
         ..spot(mover, helper, mover.first(at.start)?)
     };
     let in_base = spot(base, function, base.first(old.start)?);
-    if !runs_as_before(&in_base, &in_kept, &in_helper) {
+    let run_rows = rows(base, &run_in_base)?;
+    if !runs_as_before(&in_base, &in_kept, &in_helper)
+        || !runs_at_the_call(mover, helper, call, function, kept)
+        || !whole_statement_moved(base, &old, &run_rows, function)
+        || !in_order(
+            (base, function, &run_rows),
+            (mover, kept, call),
+            (helper, &rows(mover, &run)?),
+        )
+        || may_leave_early(mover, helper, &at) && !is_returned(call)
+    {
         return None;
     }
 
@@ -945,6 +962,17 @@ fn moved_hunk(
     if frame(mover, &at, &mover.names(&at))? != frame_of_old
         || frame(other, &new, &new_names)? != frame_of_old
     {
+        return None;
+    }
+    // What stayed in the old function and uses a variable that the edit sets
+    // must get that in another way by now, which misses the edit.
+    let read_outside = base.names(&body_rows(function)?).into_iter().any(|n| {
+        let row = n.node.start_position().row;
+        // `n += 1` further down reads it as well.
+        (row >= run_rows.end || !n.binds && row < run_rows.start)
+            && old_names.iter().any(|o| o.binds && o.text == n.text)
+    });
+    if read_outside {
         return None;
     }
     if !private_names_hold([base, mover, other], [function, kept, helper, edited], &new) {
@@ -970,14 +998,19 @@ fn moved_hunk(
     let gives_back = frame_of_old
         .flow
         .iter()
-        .any(|f| ["return", "yield"].contains(f));
+        .any(|f| ["return", "yield"].contains(f))
+        || own_nodes(mover, helper).iter().any(|n| {
+            n.kind() == "return_statement"
+                && n.start_position().row < at.end
+                && n.end_position().row >= at.start
+        });
     let everywhere = every_call(mover, helper, helper_name);
     let only_caller = everywhere.as_ref().is_some_and(|c| c.len() == calls.len());
     if gives_back && !(only_caller && is_returned(call)) {
         return None;
     }
     let values = Values {
-        base: Place::new(base, function, rows(base, &run_in_base)?, &old),
+        base: Place::new(base, function, run_rows, &old),
         mover: Place::new(mover, helper, rows(mover, &run)?, &at),
         other: Place::new(other, edited, new.clone(), &new),
         kept,
@@ -1706,6 +1739,177 @@ impl<'a> Same<'_, 'a> {
     }
 }
 
+/// The nodes of `function` that belong to no function inside it.
+fn own_nodes<'a>(v: &Version<'a>, function: Node<'a>) -> Vec<Node<'a>> {
+    let mut found = Vec::new();
+    let rows = function.start_position().row..function.end_position().row + 1;
+    v.walk(&rows, |n| {
+        let mut around = std::iter::successors(n.parent(), |n| n.parent());
+        if contains(function, n) && around.find(|n| is_function(*n)) == Some(function) {
+            found.push(n);
+        }
+    });
+    found
+}
+
+/// Whether `function` has the keyword or sign `kind` in its head.
+fn is_marked(function: Node, kind: &str) -> bool {
+    let mut cursor = function.walk();
+    let found = function.children(&mut cursor).any(|c| c.kind() == kind);
+    found
+}
+
+/// Whether all that `helper` does is done, each time, when `call` is over.
+/// Not so for a decorated one, which may be cached or put off, for a generator
+/// that isn't handed on, or for an async one that isn't awaited. What Go
+/// defers to the end of the helper ran at the end of the old function.
+fn runs_at_the_call<'a>(
+    mover: &Version<'a>,
+    helper: Node<'a>,
+    call: Node<'a>,
+    function: Node<'a>,
+    kept: Node<'a>,
+) -> bool {
+    let awaited = || {
+        let mut around = std::iter::successors(call.parent(), |n| n.parent());
+        let holder = around.find(|n| n.kind() != "parenthesized_expression");
+        holder.is_some_and(|n| ["await", "await_expression"].contains(&n.kind()))
+    };
+    if is_decorated(helper)
+        || is_marked(helper, "async")
+            && !(is_marked(function, "async") && is_marked(kept, "async") && awaited())
+        || is_marked(helper, "*") && !is_returned(call)
+    {
+        return false;
+    }
+    own_nodes(mover, helper).iter().all(|n| match n.kind() {
+        "yield" | "yield_expression" => is_returned(call),
+        "defer_statement" | "using" => false,
+        _ => true,
+    })
+}
+
+/// Whether each statement that the rows `old` of base are part of moved whole:
+/// it is within `run`, the unbroken moved code. An `if` that left a branch or
+/// its `return` behind has a condition of its own there, which misses the edit.
+fn whole_statement_moved<'a>(
+    base: &Version<'a>,
+    old: &Range<usize>,
+    run: &Range<usize>,
+    function: Node<'a>,
+) -> bool {
+    let mut whole = true;
+    base.walk(old, |leaf| {
+        if leaf.child_count() > 0 || !old.contains(&leaf.start_position().row) {
+            return;
+        }
+        whole &= std::iter::successors(Some(leaf), |n| n.parent())
+            .take_while(|n| *n != function && !is_block(*n) && n.kind() != "statement_list")
+            .all(|n| run.start <= n.start_position().row && n.end_position().row < run.end);
+    });
+    whole
+}
+
+/// Whether the code in the rows `at` of `helper` may decide if a `return` of
+/// it is reached: any but one that always is, or that is over by then.
+fn may_leave_early<'a>(mover: &Version<'a>, helper: Node<'a>, at: &Range<usize>) -> bool {
+    let plain = ["block", "statement_block", "statement_list"];
+    own_nodes(mover, helper).into_iter().any(|n| {
+        if n.kind() != "return_statement" {
+            return false;
+        }
+        let around =
+            || std::iter::successors(n.parent(), |n| n.parent()).take_while(|n| *n != helper);
+        let again = || {
+            around().any(|n| {
+                is_loop(n) && n.start_position().row < at.end && n.end_position().row >= at.start
+            })
+        };
+        let over = n.end_position().row < at.start && !again();
+        !over && !around().all(|n| plain.contains(&n.kind()))
+    })
+}
+
+/// Whether the moved code still runs behind what it came after and ahead of
+/// what it came before. `base`: the old function and the rows of the code in
+/// it; `kept`: the same function now and its call of the helper; `helper`: that
+/// with the rows of the code.
+///
+/// Statements are known by their first lines, by the functions they call and by
+/// what they set, so that `done = post(order)` is found for `post(order)`.
+fn in_order<'a>(
+    (base, function, run): (&Version<'a>, Node<'a>, &Range<usize>),
+    (mover, kept, call): (&Version<'a>, Node<'a>, Node<'a>),
+    (helper, at): (Node<'a>, &Range<usize>),
+) -> bool {
+    type Marks<'a> = HashMap<&'a str, usize>;
+    // Adds what `f` has in front of the bytes `code` and behind them.
+    fn add<'a>(
+        v: &Version<'a>,
+        f: Node<'a>,
+        code: &Range<usize>,
+        [before, after]: &mut [Marks<'a>; 2],
+    ) {
+        let mut mark = |text: &'a str, bytes: Range<usize>| {
+            if bytes.end <= code.start {
+                *before.entry(text).or_insert(0) += 1;
+            } else if bytes.start >= code.end {
+                *after.entry(text).or_insert(0) += 1;
+            }
+        };
+        let Some(rows) = body_rows(f) else { return };
+        v.walk(&rows, |n| {
+            if !contains(f, n) {
+                return;
+            }
+            if let Some(called) = n
+                .child_by_field_name("function")
+                .filter(|_| matches!(n.kind(), "call" | "call_expression"))
+            {
+                // `post` for `self.post(order)`.
+                let name = leaves(called, true).last().map_or("", |l| v.str(*l));
+                mark(name, n.byte_range());
+            } else if is_statement(n) || n.kind().contains("assignment") {
+                if let Some(set) = n.child_by_field_name("left") {
+                    mark(v.str(set), n.byte_range());
+                }
+                let first = v.str(n).lines().next().and_then(super::code_line);
+                if let Some(line) = first {
+                    mark(line, n.byte_range());
+                }
+            }
+        });
+    }
+    let bytes = |v: &Version, rows: &Range<usize>| {
+        let start = v.first(rows.start)?.start_byte();
+        let last = rows.end.checked_sub(1)?;
+        let line = v.lines.get(last)?;
+        let offset = |l: &str| l.as_ptr() as usize - v.text.as_ptr() as usize;
+        Some(start..offset(line) + line.trim_end().len())
+    };
+    let (Some(run), Some(at)) = (bytes(base, run), bytes(mover, at)) else {
+        return false;
+    };
+    let (mut was, mut now) = <([Marks; 2], [Marks; 2])>::default();
+    add(base, function, &run, &mut was);
+    add(mover, kept, &call.byte_range(), &mut now);
+    add(mover, helper, &at, &mut now);
+    // More of it on one side than there was, and less on the other.
+    let crossed = |to: usize, from: usize| {
+        let count = |marks: &[Marks; 2], side: usize, text: &str| {
+            marks
+                .get(side)
+                .and_then(|m| m.get(text))
+                .copied()
+                .unwrap_or(0)
+        };
+        now.get(to).into_iter().flatten().any(|(text, n)| {
+            *n > count(&was, to, text) && count(&now, from, text) < count(&was, from, text)
+        })
+    };
+    !crossed(0, 1) && !crossed(1, 0)
+}
+
 /// The name of `function`, unless it is computed or in quotes.
 fn plain_name<'a>(v: &Version<'a>, function: Node<'a>) -> Option<&'a str> {
     let name = function.child_by_field_name("name")?;
@@ -1863,10 +2067,14 @@ fn private_members<'a>(v: &Version<'a>) -> HashSet<&'a str> {
 
 fn is_decorated(function: Node) -> bool {
     let decorator = |n: Option<Node>| n.is_some_and(|n| n.kind() == "decorator");
+    let mut before = function.prev_named_sibling();
+    while let Some(comment) = before.filter(|n| n.kind() == "comment") {
+        before = comment.prev_named_sibling();
+    }
     function
         .parent()
         .is_some_and(|p| p.kind() == "decorated_definition")
-        || decorator(function.prev_named_sibling())
+        || decorator(before)
         || decorator(function.named_child(0))
 }
 
