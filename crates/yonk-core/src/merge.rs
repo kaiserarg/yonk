@@ -4851,6 +4851,12 @@ fn unit_rules(
             comments::insert_before_reworded(texts, kind, opts, lang),
         )
     })
+    .or_else(|| {
+        offered(
+            "object_keys",
+            object_keys::named_additions(texts, kind, opts, lang, files),
+        )
+    })
 }
 
 /// A clean [`unit_merge`] result that holds a definition both sides added
@@ -12514,6 +12520,7 @@ function defineGetter(obj, name, getter) {
             ("beside_statement", false),
             ("list_removals", false),
             ("insert_before_reworded", false),
+            ("object_keys", false),
             ("line_endings", true),
             ("same_edit", true),
         ] {
