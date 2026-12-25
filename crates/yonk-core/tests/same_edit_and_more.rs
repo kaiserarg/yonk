@@ -345,6 +345,54 @@ fn an_operator_with_another_operand_stays_a_conflict() {
     }
 }
 
+/// What base has below or above the change would go with the larger side's
+/// extra code: `a()` returns `None`, `c()` runs when `r()` is false, and the
+/// file is embedded in `y`.
+#[test]
+fn base_code_that_goes_with_other_code_stays_a_conflict() {
+    for (name, path, base, small, large) in [
+        (
+            "a lost `return`",
+            "a.py",
+            "def q():\n    x = 1\n    return x\n",
+            "def a():\n    x = 2\n    return x\n",
+            "def a():\n    x = 2\n\n\ndef b():\n    x = 3\n    return x\n",
+        ),
+        (
+            "a lost `return`, other parameters",
+            "a.py",
+            "def q(n):\n    x = 1\n    return x\n",
+            "def q(n, m):\n    x = 2\n    return x\n",
+            "def q(n, m):\n    x = 2\n\n\ndef b():\n    x = 3\n    return x\n",
+        ),
+        (
+            "a moved `else`",
+            "a.py",
+            "if q():\n    z()\nelse:\n    c()\n",
+            "if a():\n    b()\nelse:\n    c()\n",
+            "if a():\n    b()\nif r():\n    d()\nelse:\n    c()\n",
+        ),
+        (
+            "a moved `finally`",
+            "a.py",
+            "try:\n    q()\nfinally:\n    c()\n",
+            "try:\n    a()\n    b()\nfinally:\n    c()\n",
+            "try:\n    a()\n    b()\nexcept E:\n    e()\ntry:\n    d()\nfinally:\n    c()\n",
+        ),
+        (
+            "a Go directive",
+            "a.go",
+            "package p\n\nimport _ \"embed\"\n\n//go:embed a.txt\nvar q string\n",
+            "package p\n\nimport _ \"embed\"\n\n//go:embed a.txt\nvar x string\n",
+            "package p\n\nimport _ \"embed\"\n\n//go:embed a.txt\nvar y string\nvar x string\n",
+        ),
+    ] {
+        for (how, got) in each_way(path, base, small, large) {
+            assert!(got.conflicts() > 0, "{name} ({how}): {got:?}");
+        }
+    }
+}
+
 /// The same lines, but now part of other code: in another class, or a
 /// decorator above another function. The larger side is not the result.
 /// Merging by function keeps both edits.

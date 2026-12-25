@@ -169,24 +169,22 @@ fn contains([above, below]: [&[&str]; 2], s: &[&str], l: &[&str], lang: Language
     if ![pre, s, post].into_iter().all(balanced) {
         return false;
     }
-    let filled = |x: &&&str| !x.trim().is_empty();
-    let first = s.iter().find(filled).copied().unwrap_or_default();
     let has_text = |lines: &[&str]| lines.iter().any(|x| !x.trim().is_empty());
     if has_text(pre) {
-        // Python has no brackets to count: `class B:` before the same method
-        // is only seen by its smaller indentation.
-        let outdented = |x: &&str| !x.trim().is_empty() && indent(x) < indent(first);
         if ends_open(pre)
             || binds_previous(first_code(s, lang).unwrap_or_default(), lang)
             || starts_a_call(pre, s, lang)
-            || pre.iter().any(outdented)
+            || takes_over(pre, s, lang)
         {
             return false;
         }
         // A decorator or `if (x)` of base right above the change now belongs
         // to the larger side's extra lines. So does the rest of an expression
         // that base leaves open there.
-        if waits_for_code(above) || last_code(above, lang).is_some_and(ends_in_operator) {
+        if waits_for_code(above)
+            || in_go_directive(above)
+            || last_code(above, lang).is_some_and(ends_in_operator)
+        {
             return false;
         }
     }
@@ -199,8 +197,25 @@ fn contains([above, below]: [&[&str]; 2], s: &[&str], l: &[&str], lang: Language
         && (ends_open(s)
             || continued(post)
             || continued(below)
+            || takes_over(post, below, lang)
             || starts_a_call(s, post, lang)
             || starts_a_call(post, below, lang)))
+}
+
+/// Whether the first code in `after` may be in a block of `extra`, the larger
+/// side's extra lines before it, or be a further branch of a statement there.
+/// Python has no brackets to count, so indentation tells: `return x` below a
+/// new `def b():` is no longer in the function above that. Code after the first
+/// one can only belong to `extra` if that does.
+fn takes_over(extra: &[&str], after: &[&str], lang: Language) -> bool {
+    let Some((line, code)) = first_code_line(after, lang) else {
+        return false;
+    };
+    let branch = is_branch(code);
+    extra.iter().filter(|x| !x.trim().is_empty()).any(|x| {
+        let (x, limit) = (indent(x), indent(line));
+        x < limit || (branch && x == limit)
+    })
 }
 
 /// Whether a line is a comment from its start. `//` divides in Python.
@@ -211,6 +226,11 @@ fn line_comment(line: &str, lang: Language) -> bool {
 /// The first code in `lines`, from there to the end of its line: after blank
 /// lines and comments.
 fn first_code<'a>(lines: &[&'a str], lang: Language) -> Option<&'a str> {
+    first_code_line(lines, lang).map(|(_, code)| code)
+}
+
+/// The whole line that holds the [`first_code`], and that code.
+fn first_code_line<'a>(lines: &[&'a str], lang: Language) -> Option<(&'a str, &'a str)> {
     let mut in_comment = false;
     for line in lines {
         let mut rest = line.trim();
@@ -226,7 +246,7 @@ fn first_code<'a>(lines: &[&'a str], lang: Language) -> Option<&'a str> {
                 break;
             }
             let Some(comment) = rest.strip_prefix("/*") else {
-                return Some(rest);
+                return Some((line, rest));
             };
             rest = comment;
             in_comment = true;
@@ -326,6 +346,17 @@ fn waits_for_code(lines: &[&str]) -> bool {
         || head.starts_with("#[")
         || in_decorator(lines)
         || ((header(head) || header(last)) && !last.ends_with(['{', '}', ':', ';', '(', ',']))
+}
+
+/// Whether only blank lines and `//` comments follow a `//go:` directive at the
+/// end of `lines`: it applies to the declaration after it, like a decorator.
+fn in_go_directive(lines: &[&str]) -> bool {
+    lines
+        .iter()
+        .rev()
+        .map(|l| l.trim())
+        .take_while(|l| l.is_empty() || l.starts_with("//"))
+        .any(|l| l.starts_with("//go:"))
 }
 
 /// The first and last line, trimmed, of the last piece of code in `lines`: it
@@ -462,11 +493,17 @@ fn continues_expression(line: &str, lang: Language) -> bool {
 /// or a further branch of a statement, which an `if` or `try` put before it
 /// would take over.
 fn binds_previous(line: &str, lang: Language) -> bool {
-    continues_expression(line, lang)
-        || matches!(
-            first_word(line),
-            "else" | "elif" | "except" | "catch" | "finally"
-        )
+    continues_expression(line, lang) || is_branch(line)
+}
+
+/// Whether a line is a further branch of the statement before it, or the end of
+/// a `do` loop: `while (x);`.
+fn is_branch(line: &str) -> bool {
+    match first_word(line) {
+        "else" | "elif" | "except" | "catch" | "finally" => true,
+        "while" => line.contains(';'),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -853,6 +890,128 @@ mod tests {
         }
     }
 
+    /// What base has below the change (or the shared lines themselves) would be
+    /// in another block, function or statement of the larger side.
+    #[test]
+    fn declines_code_that_moves_to_another_block() {
+        use Language as L;
+        for (name, lang, base, small, large) in [
+            (
+                "a lost `return`",
+                L::Python,
+                "def q():\n    x = 1\n    return x\n",
+                "def a():\n    x = 2\n    return x\n",
+                "def a():\n    x = 2\n\ndef b():\n    x = 3\n    return x\n",
+            ),
+            (
+                "a lost `return`, other parameters",
+                L::Python,
+                "def q(n):\n    x = 1\n    return x\n",
+                "def q(n, m):\n    x = 2\n    return x\n",
+                "def q(n, m):\n    x = 2\n\ndef b():\n    x = 3\n    return x\n",
+            ),
+            (
+                "a lost `return` below a comment",
+                L::Python,
+                "def q():\n    x = 1\n# why\n    return x\n",
+                "def a():\n    x = 2\n# why\n    return x\n",
+                "def a():\n    x = 2\ndef b():\n    x = 3\n# why\n    return x\n",
+            ),
+            (
+                "the rest of a `with`",
+                L::Python,
+                "with q:\n    x()\n    z()\n",
+                "with a:\n    y()\n    z()\n",
+                "with a:\n    y()\nwith b:\n    y2()\n    z()\n",
+            ),
+            (
+                "a moved `else`",
+                L::Python,
+                "if q():\n    z()\nelse:\n    c()\n",
+                "if a():\n    b()\nelse:\n    c()\n",
+                "if a():\n    b()\nif r():\n    d()\nelse:\n    c()\n",
+            ),
+            (
+                "a moved `else` in a function",
+                L::Python,
+                "def f():\n    if q():\n        z()\n    else:\n        c()\n",
+                "def f():\n    if a():\n        b()\n    else:\n        c()\n",
+                "def f():\n    if a():\n        b()\n    if r():\n        d()\n    else:\n        c()\n",
+            ),
+            (
+                "a moved `elif`",
+                L::Python,
+                "if q():\n    z()\nelif e:\n    c()\n",
+                "if a():\n    b()\nelif e:\n    c()\n",
+                "if a():\n    b()\nif r():\n    d()\nelif e:\n    c()\n",
+            ),
+            (
+                "a moved `except`",
+                L::Python,
+                "try:\n    z()\nexcept E:\n    c()\n",
+                "with a:\n    b()\nexcept E:\n    c()\n",
+                "with a:\n    b()\ntry:\n    d()\nexcept E:\n    c()\n",
+            ),
+            (
+                "a moved `finally`",
+                L::Python,
+                "q()\nz()\nfinally:\n    c()\n",
+                "a()\nb()\nfinally:\n    c()\n",
+                "a()\nb()\ntry:\n    d()\nfinally:\n    c()\n",
+            ),
+            (
+                "the `else` of a `for`",
+                L::Python,
+                "for x in q:\n    z()\nelse:\n    c()\n",
+                "for x in a:\n    b()\nelse:\n    c()\n",
+                "for x in a:\n    b()\nfor x in r:\n    d()\nelse:\n    c()\n",
+            ),
+            (
+                "a moved `else` after a `}`",
+                L::TypeScript,
+                "if (q) {\n  z\n}\nelse {\n  c\n}\n",
+                "if (a) {\n  b\n}\nelse {\n  c\n}\n",
+                "if (a) {\n  b\n}\nif (r) {\n  d\n}\nelse {\n  c\n}\n",
+            ),
+            (
+                "a moved end of a `do` loop",
+                L::TypeScript,
+                "do {\n  q\n}\nwhile (x);\n",
+                "do {\n  a;\n  b\n}\nwhile (x);\n",
+                "do {\n  a;\n  b\n}\ndo {\n  d\n}\nwhile (x);\n",
+            ),
+            (
+                "shared lines below a comment, in another function",
+                L::Python,
+                "def q():\n    a\n",
+                "def q():\n    a\n# why\n    b\n",
+                "def q():\n    a\ndef r():\n    c\n# why\n    b\n",
+            ),
+        ] {
+            assert_eq!(ask_in(lang, base, small, large), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn declines_code_under_a_go_directive() {
+        for (between, want) in [
+            ("//go:embed a.txt\n", false),
+            ("//go:embed a.txt\n// Text.\n\n", false),
+            ("//go:embed a.txt\nvar p string\n\n", true),
+            ("// Text.\n", true),
+        ] {
+            let file = |vars: &str| format!("package p\n\n{between}{vars}");
+            let large = file("var y string\nvar x string\n");
+            let got = ask_in(
+                Language::Go,
+                &file("var q string\n"),
+                &file("var x string\n"),
+                &large,
+            );
+            assert_eq!(got, want.then_some(large), "{between}");
+        }
+    }
+
     #[test]
     fn no_operator_is_no_doubt() {
         for (name, lang, base, small, large) in [
@@ -883,6 +1042,20 @@ mod tests {
                 "if a:\n    b\nelse:\n    c\n",
                 "if a:\n    x\nelse:\n    c\n",
                 "if a:\n    x\n    y\nelse:\n    c\n",
+            ),
+            (
+                "a function after the last line of another",
+                Language::Python,
+                "def q():\n    x = 1\n\n\nz()\n",
+                "def a():\n    x = 2\n\n\nz()\n",
+                "def a():\n    x = 2\n\n\ndef b():\n    x = 3\n\n\nz()\n",
+            ),
+            (
+                "a line in the same block",
+                Language::Python,
+                "def q():\n    x = 1\n    return x\n",
+                "def a():\n    x = 2\n    return x\n",
+                "def a():\n    x = 2\n    y = 3\n    return x\n",
             ),
             (
                 "rows below",
