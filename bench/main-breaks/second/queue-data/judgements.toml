@@ -121,6 +121,48 @@ pr = 2
 names_break = false
 why = "nothing had landed yet. The only finding, expectedError, is wrong: the test has a field of that name in its own table, and an older change on main deleted another one"
 
+[[real]]
+candidate = "5e276392bf87dca499b815990f006e8c9901ec9d"
+order = "1-2"
+pr = 2
+names_break = true
+why = "yonk leaves the file that breaks in conflict where git merges it cleanly; each side added the same key to one object literal"
+
+[[real]]
+candidate = "5e276392bf87dca499b815990f006e8c9901ec9d"
+order = "2-1"
+pr = 1
+names_break = true
+why = "yonk leaves the file that breaks in conflict where git merges it cleanly; each side added the same key to one object literal"
+
+[[real]]
+candidate = "47382c246d631e89b8526fb94439772d9d43a74b"
+order = "1-2"
+pr = 2
+names_break = true
+why = "yonk leaves the file that breaks in conflict where git merges it cleanly"
+
+[[real]]
+candidate = "47382c246d631e89b8526fb94439772d9d43a74b"
+order = "2-1"
+pr = 1
+names_break = true
+why = "yonk leaves the file that breaks in conflict where git merges it cleanly"
+
+[[real]]
+candidate = "30ae70ae9be41b2a9f8961edf12f40cc0f520956"
+order = "1-2"
+pr = 2
+names_break = true
+why = "names the replaced helper at the added call"
+
+[[real]]
+candidate = "30ae70ae9be41b2a9f8961edf12f40cc0f520956"
+order = "2-1"
+pr = 1
+names_break = true
+why = "names the replaced helper at the added call"
+
 [[ordinary]]
 merge = "c0574832126357dd554b14f1d0120b717edaec2e"
 pr = 2
