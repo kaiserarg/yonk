@@ -617,11 +617,16 @@ fn follow(
     if !hunks.iter().filter(replaces).any(|(old, _)| once(old)) {
         return None;
     }
-    let mut moved = Vec::new();
+    let (mut left, mut stay) = (Vec::new(), Vec::new());
     for (old, new) in hunks {
-        if let Some(function) = left_function(base, mover, &old) {
-            moved.push(moved_hunk(versions, function, old, new)?);
+        match left_function(base, mover, &old) {
+            Some(function) => left.push((function, old, new)),
+            None => stay.push((old, new)),
         }
+    }
+    let mut moved = Vec::new();
+    for (function, old, new) in left {
+        moved.push(moved_hunk(versions, function, old, new, &stay)?);
     }
     if moved.is_empty() {
         return None;
@@ -771,6 +776,8 @@ const FLOW: &[&str] = &[
     "raise",
     "return",
     "super",
+    // Of `new.target`.
+    "target",
     "this",
     "throw",
     "yield",
@@ -829,11 +836,13 @@ fn frame<'a>(v: &Version<'a>, rows: &Range<usize>, names: &[Name<'a>]) -> Option
 /// The edit `old` -> `new` to code that left `function`, if it can be made
 /// where the code went: a new function that the old one calls, which holds
 /// the edited lines and their neighbours unchanged but for the indentation.
+/// `stay`: the edits of `other` that merge where they were made.
 fn moved_hunk(
     [base, mover, other]: [&Version; 3],
     function: Node,
     old: Range<usize>,
     new: Range<usize>,
+    stay: &[(Range<usize>, Range<usize>)],
 ) -> Option<Moved> {
     // The same lines, once in base and once in the mover.
     let was = base.trimmed(&old);
@@ -931,12 +940,15 @@ fn moved_hunk(
         return None;
     }
     // What the helper returns is what the old function returned only if that
-    // one hands it on.
+    // one hands it on. Another caller would get the new value too, and nobody
+    // edited that one.
     let gives_back = frame_of_old
         .flow
         .iter()
         .any(|f| ["return", "yield"].contains(f));
-    if gives_back && !calls.iter().all(|c| is_returned(*c)) {
+    let everywhere = every_call(mover, helper, helper_name);
+    let only_caller = everywhere.as_ref().is_some_and(|c| c.len() == calls.len());
+    if gives_back && !(only_caller && calls.iter().all(|c| is_returned(*c))) {
         return None;
     }
     let values = Values {
@@ -944,10 +956,10 @@ fn moved_hunk(
         mover: Place::new(mover, helper, rows(mover, &run)?, &at),
         other: Place::new(other, edited, new.clone(), &new),
         kept,
-        calls: every_call(mover, helper, helper_name),
+        calls: everywhere,
         params: params(mover, helper),
     };
-    if !values.hold(&old_names, &new_names) {
+    if !values.hold(&old_names, &new_names) || !stay.iter().all(|(o, n)| values.stays(o, n)) {
         return None;
     }
 
@@ -1653,6 +1665,37 @@ impl<'a> Values<'_, 'a> {
                 self.same_value(name, &mut HashSet::new())
             }
         })
+    }
+
+    /// Whether the edit `old` -> `new`, if it is one to what stayed in the old
+    /// function, misses nothing that the mover copied out of it: a line that is
+    /// now elsewhere as well, or a local that the helper also sets for itself.
+    /// The copy would keep what `other` changed.
+    fn stays(&self, old: &Range<usize>, new: &Range<usize>) -> bool {
+        let rows = |f: Node| f.start_position().row..f.end_position().row + 1;
+        let meets = |a: &Range<usize>, f: Node| a.start <= rows(f).end && rows(f).start <= a.end;
+        if !meets(old, self.base.function) && !meets(new, self.other.function) {
+            return true;
+        }
+        let outside = |v: &Version, function: Node, line: &str| {
+            let own = rows(function);
+            let same = v.full.iter().filter(|(_, l)| *l == line);
+            same.filter(|(row, _)| !own.contains(row)).count()
+        };
+        let (base, mover) = (&self.base, &self.mover);
+        let mut lines = base.v.trimmed(old).into_iter();
+        let copied = lines.any(|l| {
+            super::code_line(l).is_some()
+                && outside(mover.v, self.kept, l) > outside(base.v, base.function, l)
+        });
+        let mut names = base.v.names(old);
+        names.extend(self.other.v.names(new));
+        !copied
+            && names.iter().all(|n| {
+                mover.bindings(n.text).is_empty()
+                    || base.bindings(n.text).is_empty()
+                    || self.handed_over(n.text)
+            })
     }
 
     /// Whether the edit surely changes no Go parameter or receiver that the

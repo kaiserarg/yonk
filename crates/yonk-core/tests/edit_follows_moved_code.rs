@@ -1498,3 +1498,207 @@ fn ts_private_members_only_in_the_same_class() {
     let edit = |text: &str| swap_line(text, SEND, "send(user.open);");
     clean("a.ts", &base, &function, &edit(&base), &edit(&function));
 }
+
+const FIRST_BASE: &str = "\
+class Request:
+    def resolve(self, user):
+        found = lookup(user)
+        for org in found:
+            ctx = load(org)
+            if ctx.ok:
+                note(ctx)
+                return STOPPED
+            log(ctx)
+
+
+STOPPED = 1
+FAILED = 2
+";
+
+const FIRST_MOVED: &str = "\
+class Request:
+    def resolve(self, user):
+        found = lookup(user)
+        return first(found)
+
+
+def first(found):
+    for org in found:
+        ctx = load(org)
+        if ctx.ok:
+            note(ctx)
+            return STOPPED
+        log(ctx)
+
+
+STOPPED = 1
+FAILED = 2
+";
+
+#[test]
+fn a_changed_return_value_that_another_caller_sees() {
+    let edit = |text: &str| swap(text, "return STOPPED", "return FAILED");
+    clean(
+        "a.py",
+        FIRST_BASE,
+        FIRST_MOVED,
+        &edit(FIRST_BASE),
+        &edit(FIRST_MOVED),
+    );
+
+    // A new caller that looks at the result, or hands it on to one that may.
+    for caller in [
+        "return first(team.orgs) == STOPPED",
+        "return first(team.orgs)",
+    ] {
+        let moved = format!("{FIRST_MOVED}\n\ndef is_stopped(team):\n    {caller}\n");
+        conflicts("a.py", FIRST_BASE, &moved, &edit(FIRST_BASE));
+    }
+
+    // A function that was there, with a loop of its own until now.
+    let own = "\n\ndef is_stopped(team):\n    for org in team.orgs:\n        \
+               if load(org).ok:\n            return True\n    return False\n";
+    let switched = "\n\ndef is_stopped(team):\n    return first(team.orgs) == STOPPED\n";
+    let base = format!("{FIRST_BASE}{own}");
+    let moved = format!("{FIRST_MOVED}{switched}");
+    conflicts("a.py", &base, &moved, &edit(&base));
+
+    // Handed on as a value, anyone may call it.
+    let moved = format!("{FIRST_MOVED}\n\nHANDLERS = [first]\n");
+    conflicts("a.py", FIRST_BASE, &moved, &edit(FIRST_BASE));
+}
+
+/// The end is longer than the loop: git keeps that in place, not the loop.
+const LIMIT_BASE: &str = "\
+package a
+
+func Run(jobs []*Job, base int) {
+\tlimit := base * 2
+\topen(base)
+\tcheck(base)
+\tfor _, j := range jobs {
+\t\tprepare(j, limit)
+\t\tstart(j)
+\t\tlog(j)
+\t}
+\tdone(limit)
+\tflush()
+\treport()
+\tnotify()
+\tstop()
+\tleave()
+}
+";
+
+const LIMIT_MOVED: &str = "\
+package a
+
+func Run(jobs []*Job, base int) {
+\tlimit := base * 2
+\topen(base)
+\tcheck(base)
+\tstartAll(jobs, base)
+\tdone(limit)
+\tflush()
+\treport()
+\tnotify()
+\tstop()
+\tleave()
+}
+
+func startAll(jobs []*Job, base int) {
+\tlimit := base * 2
+\tfor _, j := range jobs {
+\t\tprepare(j, limit)
+\t\tstart(j)
+\t\tlog(j)
+\t}
+}
+";
+
+#[test]
+fn an_edited_line_that_both_functions_have_now() {
+    let start = |text: &str| swap(text, "start(j)", "start(j, 1)");
+    let other = start(LIMIT_BASE);
+    clean("a.go", LIMIT_BASE, LIMIT_MOVED, &other, &start(LIMIT_MOVED));
+    // An edit of a line that only the old function has is no matter.
+    let flush = |text: &str| swap(text, "flush()", "flush(base)");
+    let want = flush(&start(LIMIT_MOVED));
+    clean("a.go", LIMIT_BASE, LIMIT_MOVED, &flush(&other), &want);
+
+    for (from, to) in [
+        ("limit := base * 2", "limit := base * 3"),
+        // The copy in the helper misses these as well.
+        ("limit := base * 2\n", "limit := base * 2\n\tlimit++\n"),
+        ("\topen(base)\n", "\topen(base)\n\tlimit++\n"),
+        ("\topen(base)\n", "\tlimit = open(base)\n"),
+    ] {
+        conflicts("a.go", LIMIT_BASE, LIMIT_MOVED, &swap(&other, from, to));
+    }
+    // The copied line right above the loop, which the edit there relies on.
+    let near = |text: &str| swap(text, "\topen(base)\n\tcheck(base)\n", "");
+    let near_edit = swap(&near(LIMIT_BASE), "start(j)", "start(j, base)");
+    let want = swap(&near(LIMIT_MOVED), "start(j)", "start(j, base)");
+    clean("a.go", &near(LIMIT_BASE), &near(LIMIT_MOVED), &near_edit, &want);
+    let both = swap(&near_edit, "base * 2", "base * 3");
+    conflicts("a.go", &near(LIMIT_BASE), &near(LIMIT_MOVED), &both);
+    // Neither does it matter to whom the copy went: here a second new function.
+    let line = "\tlimit := base * 2\n\tfor";
+    let moved = swap(LIMIT_MOVED, line, "\tlimit := half(base)\n\tfor");
+    let moved = swap(&moved, "\tdone(limit)\n", "\tfinish(base)\n\tdone(limit)\n");
+    let moved = format!("{moved}\nfunc finish(base int) {{\n\tlimit := base * 2\n\tlog(limit)\n}}\n");
+    let both = swap(&other, "limit := base * 2", "limit := base * 3");
+    conflicts("a.go", LIMIT_BASE, &moved, &both);
+}
+
+#[test]
+fn ts_an_edited_line_that_both_functions_have_now() {
+    let base = "\
+export function publish(item: Item, users: User[]) {
+  const state = create(item);
+  open(item);
+  for (const user of users) {
+    prepare(user, state);
+    send(user);
+    log(user, item);
+  }
+  finish(state);
+  flush();
+  report();
+  notify();
+  stop();
+  leave();
+}
+";
+    let moved = "\
+export function publish(item: Item, users: User[]) {
+  const state = create(item);
+  open(item);
+  deliver(item, users);
+  finish(state);
+  flush();
+  report();
+  notify();
+  stop();
+  leave();
+}
+
+function deliver(item: Item, users: User[]) {
+  const state = create(item);
+  for (const user of users) {
+    prepare(user, state);
+    send(user);
+    log(user, item);
+  }
+}
+";
+    let send = |text: &str| swap(text, SEND, WITH_ITEM);
+    clean("a.ts", base, moved, &send(base), &send(moved));
+    let other = swap(&send(base), "create(item)", "create(item, 1)");
+    conflicts("a.ts", base, moved, &other);
+}
+
+#[test]
+fn ts_new_target_in_the_edit() {
+    conflicts("a.ts", TS_BASE, TS_MOVED, &ts_edit("send(user, new.target);"));
+}
