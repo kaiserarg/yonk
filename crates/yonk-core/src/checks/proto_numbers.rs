@@ -1,6 +1,7 @@
 //! Two breaks of Protocol Buffers files: one field number given to two fields,
-//! one by each side (bead yonk-ef9ju), and a field whose message type the other
-//! side renamed or removed (bead yonk-1lp83.95).
+//! one by each side (bead yonk-ef9ju), and a field or an `rpc` whose message
+//! type the other side renamed or removed (beads yonk-1lp83.95 and
+//! yonk-1lp83.233).
 //!
 //! # One number for two fields
 //!
@@ -26,7 +27,7 @@
 //! `extend` block, a number inside an `extensions` range, and a message that
 //! one side renamed.
 //!
-//! # A field of a lost type
+//! # A field or an `rpc` of a lost type
 //!
 //! One side renames or deletes a message or enum, the other adds a field of
 //! that type (or gives a field that type), often in another file. Each is one
@@ -40,15 +41,22 @@
 //! `google/api/` ones. A type that a side could not resolve on its own, or
 //! still uses after it removed the declaration, was broken before the merge.
 //!
+//! The same goes for a message that is the request or response type of an
+//! `rpc`, with or without `stream`: one finding per type of an `rpc`, so one
+//! when both are the same. A service that can't be read hides its own `rpc`s
+//! only, not the numbers and fields of its file.
+//!
 //! Not reported: a type when an import is not in the merge or lies under
 //! another top directory, a type whose file was deleted, one that moved to a
-//! file the field's file doesn't import, the types of `extend` fields and of
-//! an `rpc`, and a type removed from under a field both sides already had.
+//! file the field's file doesn't import, the types of `extend` fields, an
+//! `rpc` of a service that is defined twice or can't be read, and a type
+//! removed from under a field or an `rpc` both sides already had.
 
 use super::{
     has_extension, FileVersions, Finding, FindingKind, MergeSide, BASE, MAX_FILE_BYTES, MERGED,
     OURS, THEIRS,
 };
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Deepest nesting of blocks read; a deeper file is not checked.
@@ -67,11 +75,12 @@ const MAX_TOTAL_PATH_BYTES: usize = 1_000_000;
 /// checked, as each costs a pass over the fields of its scope.
 const MAX_CLASHES: usize = 100;
 
-/// Most fields of a possibly lost type looked into in one merge.
+/// Most fields and `rpc`s of a possibly lost type looked into in one merge.
 const MAX_USES: usize = 1_000;
 
 /// Report each number that only the merged version of a `.proto` file gives
-/// out twice, and each field whose type the merge lost ([`lost_types`]).
+/// out twice, and each field or `rpc` whose type the merge lost
+/// ([`lost_types`]).
 pub(super) fn reused_numbers(files: &[FileVersions], out: &mut Vec<Finding>) {
     for f in files {
         if has_extension(f.path, &["proto"]) {
@@ -174,8 +183,8 @@ fn clash(
 // ---------------------------------------------------------------------------
 // Lost types
 
-/// Report each field one side added of a type the other side renamed or
-/// removed.
+/// Report each field or `rpc` one side added of a type the other side renamed
+/// or removed.
 fn lost_types(files: &[FileVersions], out: &mut Vec<Finding>) {
     fn read(text: &str) -> Option<ProtoFile<'_>> {
         (text.len() <= MAX_FILE_BYTES)
@@ -205,12 +214,14 @@ fn lost_types(files: &[FileVersions], out: &mut Vec<Finding>) {
         closures: HashMap::new(),
     };
     let uses = protos.iter().enumerate().flat_map(|(at, f)| {
-        let scopes = f.clear(MERGED).map(|m| &m.scopes);
-        scopes
-            .into_iter()
-            .flatten()
-            .filter(|(_, s)| !s.ambiguous)
-            .flat_map(move |(scope, s)| s.types.iter().map(move |u| (at, scope.as_str(), u)))
+        f.clear(MERGED).into_iter().flat_map(move |m| {
+            let scopes = m.scopes.iter().filter(|(_, s)| !s.ambiguous);
+            let services = m.services.iter().filter(|(_, s)| !s.unclear);
+            scopes
+                .map(|(path, s)| (path.as_str(), &s.types))
+                .chain(services.map(|(name, s)| (*name, &s.types)))
+                .flat_map(move |(scope, types)| types.iter().map(move |u| (at, scope, u)))
+        })
     });
     for (at, scope, u) in uses
         .filter(|(_, _, u)| lost.contains(last_part(u.ty)))
@@ -267,7 +278,7 @@ impl<'a> Proto<'a> {
         let named = |p: &ProtoFile| {
             let in_package = p.package.strip_prefix(full);
             in_package.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
-                || p.local(full).is_some_and(|n| p.services.contains(&n))
+                || p.local(full).is_some_and(|n| p.services.contains_key(n))
         };
         self.may_declare(v, full) || self.clear(v).is_some_and(named)
     }
@@ -287,8 +298,9 @@ struct Merge<'m, 'a> {
 }
 
 impl Merge<'_, '_> {
-    /// The finding for the use `u` in `scope` of the merged file `at`, when
-    /// `side` lost its type and the other side added it.
+    /// The finding for the use `u` in `scope` (for an `rpc`, its service) of
+    /// the merged file `at`, when `side` lost its type and the other side
+    /// added it.
     fn lost_type(
         &mut self,
         at: usize,
@@ -304,9 +316,19 @@ impl Merge<'_, '_> {
         if !added.uses(scope, u)
             || base.uses(scope, u)
             || removed.uses(scope, u)
-            || added.scopes.get(scope)?.ambiguous
             || added.package != merged.package
         {
+            return None;
+        }
+        if u.is_rpc {
+            let service = |p: &ProtoFile| p.services.get(scope).is_some_and(|s| s.unclear);
+            // protoc finds the method `Req` of the service before the message.
+            if [base, removed, added, merged].into_iter().any(service)
+                || added.services.get(scope)?.methods.contains(&u.ty)
+            {
+                return None;
+            }
+        } else if added.scopes.get(scope)?.ambiguous {
             return None;
         }
         let names = candidates(merged.package, scope, u.ty);
@@ -339,9 +361,18 @@ impl Merge<'_, '_> {
         if declared.ambiguous || home.clear(BASE)?.declared(name)?.ambiguous {
             return None;
         }
+        // protoc rejects an `rpc` of an enum: broken before the merge.
+        if u.is_rpc && declared.is_enum {
+            return None;
+        }
         // protoc looks up the first part of `a.B` alone and stops at the
-        // innermost one, whether or not that has a `B`.
-        if let Some((first, _)) = u.ty.split_once('.').filter(|(first, _)| !first.is_empty()) {
+        // innermost one, whether or not that has a `B`. For an `rpc` it also
+        // stops at an innermost `B` that is no type.
+        let first = match u.ty.split_once('.') {
+            Some((first, _)) => Some(first).filter(|first| !first.is_empty()),
+            None => u.is_rpc.then_some(u.ty),
+        };
+        if let Some(first) = first {
             let shadowed = candidates(merged.package, scope, first)
                 .iter()
                 .take(depth)
@@ -356,36 +387,48 @@ impl Merge<'_, '_> {
         let before = file.texts[MERGED].as_bytes().get(..u.offset)?;
         let line = before.iter().filter(|c| **c == b'\n').count() + 1;
         let kind = if declared.is_enum { "enum" } else { "message" };
+        let user = if u.is_rpc {
+            format!("rpc `{}` with", u.field)
+        } else {
+            format!("field `{}` of", u.field)
+        };
         Some(Finding {
             path: Some(file.path.to_owned()),
             kind: FindingKind::BrokenReference,
             symbol: u.ty.to_owned(),
             side: Some(side),
             message: format!(
-                "{} renamed or removed the {kind} `{name}` ({}), but {} added the field `{}` \
-                 of that type to `{scope}` (line {line}); protoc rejects that",
+                "{} renamed or removed the {kind} `{name}` ({}), but {} added the {user} \
+                 that type to `{scope}` (line {line}); protoc rejects that",
                 side.name(),
                 home.path,
                 side.other().name(),
-                u.field,
             ),
         })
     }
 
-    /// Whether version `v`, which doesn't declare `name`, has a field that
-    /// only `name` could be the type of: then it was broken on its own.
+    /// Whether version `v`, which doesn't declare `name`, has a field or an
+    /// `rpc` that only `name` could be the type of, or may have one in a
+    /// service that can't be read: then it was broken on its own.
     fn still_needs(&self, v: usize, name: &str) -> bool {
-        self.files.iter().filter_map(|f| f.clear(v)).any(|p| {
-            p.scopes.iter().any(|(scope, s)| {
-                s.types
-                    .iter()
-                    .filter(|u| last_part(u.ty) == last_part(name))
-                    .any(|u| {
-                        let names = candidates(p.package, scope, u.ty);
-                        names.iter().any(|n| n == name)
-                            && !names
-                                .iter()
-                                .any(|n| self.files.iter().any(|f| f.may_declare(v, n)))
+        let last = last_part(name);
+        let needs = |package: &str, scope: &str, types: &[TypeUse]| {
+            types.iter().filter(|u| last_part(u.ty) == last).any(|u| {
+                let names = candidates(package, scope, u.ty);
+                names.iter().any(|n| n == name)
+                    && !names
+                        .iter()
+                        .any(|n| self.files.iter().any(|f| f.may_declare(v, n)))
+            })
+        };
+        self.files.iter().any(|f| {
+            f.clear(v).is_some_and(|p| {
+                let mut scopes = p.scopes.iter();
+                let mut services = p.services.iter();
+                scopes.any(|(scope, s)| needs(p.package, scope, &s.types))
+                    || services.any(|(scope, s)| {
+                        needs(p.package, scope, &s.types)
+                            || (s.unclear && f.texts[v].contains(last))
                     })
             })
         })
@@ -451,8 +494,8 @@ fn imported(from: &str, import: &str, shown: &str) -> bool {
         .is_some_and(|rest| top(rest) == top(import))
 }
 
-/// The full names the type `ty` of a field in the message `scope` can stand
-/// for, innermost first.
+/// The full names the type `ty` of a field in the message `scope`, or of an
+/// `rpc` in the service `scope`, can stand for, innermost first.
 fn candidates(package: &str, scope: &str, ty: &str) -> Vec<String> {
     if let Some(full) = ty.strip_prefix('.') {
         return vec![full.to_owned()];
@@ -484,7 +527,7 @@ struct ProtoFile<'a> {
     imports: Vec<(&'a str, bool)>,
     /// The messages and enums by their path in the file (`M.Nested`).
     scopes: BTreeMap<String, Scope<'a>>,
-    services: Vec<&'a str>,
+    services: BTreeMap<&'a str, Service<'a>>,
     /// Whether the numbers are certain but some type name or import is not.
     unclear: bool,
 }
@@ -503,24 +546,38 @@ impl<'a> ProtoFile<'a> {
         self.scopes.get(self.local(full)?)
     }
 
-    /// Whether `scope` has the same field of the same type.
+    /// Whether `scope` has the same field, or `rpc`, of the same type.
     fn uses(&self, scope: &str, u: &TypeUse) -> bool {
-        self.scopes.get(scope).is_some_and(|s| {
-            s.types
-                .iter()
-                .any(|other| other.field == u.field && other.ty == u.ty)
-        })
+        let types = if u.is_rpc {
+            self.services.get(scope).map(|s| &s.types)
+        } else {
+            self.scopes.get(scope).map(|s| &s.types)
+        };
+        types.is_some_and(|types| types.iter().any(|t| t.field == u.field && t.ty == u.ty))
     }
 }
 
-/// A field of a message or enum type.
+/// A field of a message or enum type, or an `rpc` with a message type.
 #[derive(Debug)]
 struct TypeUse<'a> {
+    /// The name of the field or `rpc`.
     field: &'a str,
     /// The type as written; the value type of a map.
     ty: &'a str,
     /// Where the type starts in the file.
     offset: usize,
+    is_rpc: bool,
+}
+
+/// The `rpc`s of one service.
+#[derive(Debug, Default)]
+struct Service<'a> {
+    /// The request and response types, in file order; one for an `rpc` that
+    /// has the same type twice.
+    types: Vec<TypeUse<'a>>,
+    methods: Vec<&'a str>,
+    /// Whether the file defines it twice, or its body can't be read.
+    unclear: bool,
 }
 
 const SCALARS: [&str; 15] = [
@@ -795,19 +852,15 @@ impl<'a> Scanner<'a> {
             | (Some(Block::Oneof), "option") => self.skip_statement(),
             (None | Some(Block::Message), "message") => self.definition(Block::Message),
             (None | Some(Block::Message), "enum") => self.definition(Block::Enum),
-            (None, "service") | (None | Some(Block::Message), "extend") => {
+            (None, "service") => self.service(),
+            (None | Some(Block::Message), "extend") => {
                 self.at += 1;
-                let name = self.type_name()?;
+                self.type_name()?;
                 self.expect(b'{')?;
                 let body = self.at;
                 self.skip_to(b'}')?;
-                if word == "service" {
-                    self.file.services.push(name);
-                } else if self
-                    .tokens
-                    .get(body..self.at)?
-                    .contains(&Token::Word("group"))
-                {
+                let body = self.tokens.get(body..self.at)?;
+                if body.contains(&Token::Word("group")) {
                     // A group declares a message around the `extend`.
                     self.file.unclear = true;
                 }
@@ -869,6 +922,93 @@ impl<'a> Scanner<'a> {
         }
         self.at = start;
         self.skip_statement()
+    }
+
+    /// `service Name { ... }`. One whose body can't be read is `unclear`, and
+    /// the rest of the file is still read.
+    fn service(&mut self) -> Option<()> {
+        self.at += 1;
+        let name = self.type_name()?;
+        self.expect(b'{')?;
+        let body = self.at;
+        self.skip_to(b'}')?;
+        let end = self.at;
+        let file_unclear = std::mem::replace(&mut self.file.unclear, false);
+        self.at = body;
+        let read = self.service_body();
+        let certain = self.at == end && !self.file.unclear;
+        self.file.unclear = file_unclear;
+        self.at = end;
+        let service = read.filter(|_| certain).unwrap_or_else(|| Service {
+            unclear: true,
+            ..Service::default()
+        });
+        match self.file.services.entry(name) {
+            Entry::Occupied(mut first) => first.get_mut().unclear = true,
+            Entry::Vacant(free) => {
+                free.insert(service);
+            }
+        }
+        Some(())
+    }
+
+    /// The statements of a service and its `}`.
+    fn service_body(&mut self) -> Option<Service<'a>> {
+        let mut service = Service::default();
+        loop {
+            match self.peek()? {
+                Token::Punct(b'}') => {
+                    self.at += 1;
+                    return Some(service);
+                }
+                Token::Punct(b';') => self.at += 1,
+                Token::Word("option") => self.skip_statement()?,
+                Token::Word("rpc") => self.rpc(&mut service)?,
+                _ => return None,
+            }
+        }
+    }
+
+    /// `rpc Name(stream Type) returns (Type);`, each `stream` optional, with a
+    /// block of options in place of the `;` or not.
+    fn rpc(&mut self, service: &mut Service<'a>) -> Option<()> {
+        self.at += 1;
+        let name = self.name()?;
+        service.methods.push(name);
+        let request = self.rpc_type()?;
+        if self.next()? != Token::Word("returns") {
+            return None;
+        }
+        let response = self.rpc_type()?;
+        let same = request.0 == response.0;
+        let types = std::iter::once(request).chain((!same).then_some(response));
+        service.types.extend(
+            types
+                .filter(|(ty, _)| !SCALARS.contains(ty))
+                .map(|(ty, offset)| TypeUse {
+                    field: name,
+                    ty,
+                    offset,
+                    is_rpc: true,
+                }),
+        );
+        if self.eat(b'{') {
+            return self.skip_to(b'}');
+        }
+        self.expect(b';')
+    }
+
+    /// `(Type)` or `(stream Type)`, and where the type starts.
+    fn rpc_type(&mut self) -> Option<(&'a str, usize)> {
+        self.expect(b'(')?;
+        // protoc takes a leading `stream` for the keyword, even in `stream.A`.
+        if self.peek() == Some(Token::Word("stream")) {
+            self.at += 1;
+        }
+        let offset = *self.offsets.get(self.at)?;
+        let ty = self.type_name()?;
+        self.expect(b')')?;
+        Some((ty, offset))
     }
 
     /// `message Name {` or `enum Name {`.
@@ -940,6 +1080,7 @@ impl<'a> Scanner<'a> {
                 field: name,
                 ty,
                 offset,
+                is_rpc: false,
             });
         }
         if is_group && self.eat(b'{') {
@@ -1185,6 +1326,70 @@ mod tests {
         for (text, want) in cases {
             assert_eq!(names(text), *want, "{text:?}");
         }
+    }
+
+    #[test]
+    fn services_and_their_types() {
+        /// `rpc:type@offset ...` of the service `S`, whose body is `body`.
+        fn service(body: &str) -> Option<String> {
+            let text = format!("service S {{{body}}}\nmessage M {{ int32 x = 1; }}\n");
+            let file = parse(&text).expect("the rest of the file is read");
+            assert!(!file.unclear, "{body}");
+            assert!(file.scopes["M"].has("x", 1), "{body}");
+            let s = &file.services["S"];
+            let show = |u: &TypeUse| {
+                assert!(u.is_rpc && text[u.offset..].starts_with(u.ty), "{body}");
+                format!("{}:{}@{}", u.field, u.ty, u.offset - "service S {".len())
+            };
+            let types: Vec<String> = s.types.iter().map(show).collect();
+            (!s.unclear).then(|| types.join(" "))
+        }
+        let cases: &[(&str, Option<&str>)] = &[
+            ("", Some("")),
+            (";;", Some("")),
+            ("rpc L(A) returns (B);", Some("L:A@6 L:B@18")),
+            ("rpc L ( A ) returns(B){}", Some("L:A@8 L:B@20")),
+            ("rpc L(A) returns (A);", Some("L:A@6")),
+            ("rpc L(stream A) returns (stream A);", Some("L:A@13")),
+            (
+                "rpc L(stream a.B) returns (.a.B);",
+                Some("L:a.B@13 L:.a.B@27"),
+            ),
+            ("rpc L(stream.p.A) returns (B);", Some("L:.p.A@12 L:B@27")),
+            ("rpc L(streamA) returns (B);", Some("L:streamA@6 L:B@24")),
+            ("rpc L(string) returns (B);", Some("L:B@23")),
+            (
+                "option (o) = { a: 1 }; rpc L(A) returns (A) { option (h) = { get: \"/}\" }; };",
+                Some("L:A@29"),
+            ),
+            (
+                "rpc L(A) returns (A); rpc M(A) returns (A);",
+                Some("L:A@6 M:A@28"),
+            ),
+            ("rpc L(A) returns (B)", None),
+            ("rpc L(A);", None),
+            ("rpc L(A) return (B);", None),
+            ("rpc L() returns (B);", None),
+            ("rpc L(stream) returns (B);", None),
+            ("rpc L(A B) returns (B);", None),
+            ("rpc L(a . B) returns (B);", None),
+            ("rpc (A) returns (B);", None),
+            ("rpc 1(A) returns (B);", None),
+            ("stream L(A, B);", None),
+            ("rpc L(A) returns (B); message N {}", None),
+            ("option", None),
+        ];
+        for (body, want) in cases {
+            assert_eq!(service(body).as_deref(), *want, "{body}");
+        }
+        // Defined twice; what made the file unclear before stays.
+        let rpc = "service S { rpc L(A) returns (B); }\n";
+        let twice = rpc.repeat(2);
+        let twice = parse(&twice).expect("read");
+        assert!(twice.services["S"].unclear && !twice.unclear);
+        let import = format!("import \"a\" \"b\";\n{rpc}");
+        let import = parse(&import).expect("read");
+        assert!(import.unclear && !import.services["S"].unclear);
     }
 
     #[test]
