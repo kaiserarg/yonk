@@ -1,12 +1,18 @@
 //! Part of check 1, [`FindingKind::BrokenReference`]: one side moves an export
-//! of a TypeScript or JavaScript module to another file, or makes its default
-//! export a named one, and the other side adds an import of it from the old
-//! place. The name still exists in the merge, so it does not count as deleted,
+//! of a TypeScript or JavaScript module to another file, makes its default
+//! export a named one or a named export the default one, and the other side
+//! adds an import of it from the old place. The name still exists in the merge, so it does not count as deleted,
 //! but the import no longer resolves (bead yonk-1lp83.24.1).
 //!
 //! The same goes for a declaration that stays in the module and only loses its
 //! `export` keyword (bead yonk-dxtzz). Dropping a name from an `export { h }`
 //! list is not reported.
+//!
+//! A named export counts as made the default one only when its declaration says
+//! so (`export function run` became `export default function run`, bead
+//! yonk-1lp83.114). Missed: a separate `export default run;` or
+//! `export { run as default }`, a base that exported `run` through a list, a
+//! re-export (`export { run } from "./a"`) and a namespace import (`a.run`).
 //!
 //! Only top-level `import` and `export` statements are read, and only relative
 //! paths that name exactly one file of the merge are followed. Path aliases
@@ -57,6 +63,9 @@ struct Exports<'s> {
     /// The names exported by their own declaration (`export function h`), not
     /// by a list or as the default.
     declared: HashSet<&'s str>,
+    /// The names whose own declaration is the default export (`export default
+    /// function h`). A function and an interface can both be.
+    default_declared: HashSet<&'s str>,
     /// Whether some exports could not be read, so that others may exist.
     incomplete: bool,
 }
@@ -135,6 +144,9 @@ impl<'s> Exports<'s> {
                 _ => None,
             });
             self.names.insert(DEFAULT, local);
+            if declaration.is_some() {
+                self.default_declared.extend(local);
+            }
             return Some(());
         }
         self.declare(declaration?, src)
@@ -436,6 +448,18 @@ impl<'s> World<'_, 's> {
             let message = format!(
                 "{by} removed the default export of `{path}`, which is now the named export \
                  `{symbol}`, but {other} added a default import of it from there"
+            );
+            return Some((symbol, message));
+        }
+        let made_default = |v: usize| home.exports(v).default_declared.contains(name);
+        if name != DEFAULT
+            && base.declared.contains(name)
+            && made_default(x)
+            && made_default(MERGED)
+        {
+            let message = format!(
+                "{by} made the named export `{symbol}` of `{path}` its default export, but \
+                 {other} added a named import of it from there"
             );
             return Some((symbol, message));
         }

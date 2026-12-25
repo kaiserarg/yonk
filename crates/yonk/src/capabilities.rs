@@ -474,6 +474,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         example: &["ci", "run"],
     },
     CommandSpec {
+        name: "queue init",
+        writes: ".github/workflows/yonk-queue.yml",
+        dry_run: DryRun::Preview,
+        dry_run_note: "prints the workflow and writes nothing",
+        exit_codes: &[OK, ERR],
+        example: &["queue", "init"],
+    },
+    CommandSpec {
         name: "queue enqueue",
         writes: "the queue ref refs/yonk/queue (and the remote's, with --remote)",
         dry_run: DryRun::Refused,
@@ -1183,8 +1191,12 @@ pub fn apply_dry_run(cmd: Cmd, dry_run: bool) -> Result<Cmd> {
                 "`yonk daemon --status` reports the daemon without starting or stopping it",
             ))
         }
-        Cmd::Queue(a) => {
-            match a.cmd {
+        Cmd::Queue(mut a) => {
+            match &mut a.cmd {
+                QueueCmd::Init(init) => {
+                    init.dry_run = true;
+                    Cmd::Queue(a)
+                }
                 QueueCmd::Status { .. } | QueueCmd::Wait(..) => Cmd::Queue(a),
                 _ => return Err(refuse(
                     "queue",
@@ -1418,6 +1430,7 @@ mod tests {
     fn previews(cmd: &Cmd) -> bool {
         match cmd {
             Cmd::Setup(a) => a.dry_run,
+            Cmd::Queue(a) => matches!(&a.cmd, crate::queue::QueueCmd::Init(i) if i.dry_run),
             Cmd::Init(a) => a.dry_run,
             Cmd::Merge(a) => a.dry_run,
             Cmd::Conflicts(a) => a.dry_run,

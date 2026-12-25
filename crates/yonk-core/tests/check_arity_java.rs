@@ -406,3 +406,157 @@ fn the_message_lists_the_accepted_counts() {
          0 or 1 arguments that the merge kept"
     );
 }
+
+/// A class `K` in package `p`, and calls on a variable of that type in a
+/// class of another file of the package.
+const INSTANCE: Case = Case {
+    class: "package p;\n\nclass K {\n    int run({P}) { return 1; }\n}\n",
+    others: &[("U.java", "package p;\n\nclass U {\n{C}\n}\n")],
+    call: "int f(K k) { return k.run(1); }",
+    symbol: "run",
+    ..METHOD
+};
+
+/// The case of bead yonk-1lp83.86, with the line of the call.
+#[test]
+fn an_instance_call_names_the_file_and_line() {
+    let k = "package p;\n\nclass K {\n    int run(int x) { return x; }\n}\n";
+    let k2 = "package p;\n\nclass K {\n    int run(int x, int y) { return x + y; }\n}\n";
+    let u = "package p;\n\nclass U {\n}\n";
+    let call = "    int f(K k) { return k.run(1); }\n";
+    let second = "    int g(K k) { return k.run(2); }\n";
+    for (calls, count, lines) in [
+        (call.to_string(), "1 call", "(line 4)"),
+        (format!("{call}{second}"), "2 calls", "(lines 4, 5)"),
+    ] {
+        let u2 = format!("package p;\n\nclass U {{\n{calls}}}\n");
+        let files = [
+            (
+                "src/main/java/p/K.java",
+                [k, k2, k, k2].map(str::to_string),
+            ),
+            (
+                "src/main/java/p/U.java",
+                [u, u, &u2, &u2].map(str::to_string),
+            ),
+        ];
+        for side in [MergeSide::Ours, MergeSide::Theirs] {
+            let (changer, caller) = match side {
+                MergeSide::Ours => ("ours", "theirs"),
+                MergeSide::Theirs => ("theirs", "ours"),
+            };
+            let message = format!(
+                "{changer} changed `run` to take 2 arguments, but {caller} added {count} with \
+                 1 argument that the merge kept {lines}"
+            );
+            assert_eq!(
+                check(&files, side),
+                [(
+                    "src/main/java/p/U.java".to_string(),
+                    "run".to_string(),
+                    side,
+                    message
+                )]
+            );
+        }
+    }
+}
+
+#[rustfmt::skip]
+#[test]
+fn an_instance_call_for_the_old_parameters_is_reported() {
+    one_finding(&[
+        Case { name: "parameter", ..INSTANCE },
+        Case { name: "parameter removed", old: "int a, int b", new: "int a", call: "int f(K k) { return k.run(1, 2); }", ..INSTANCE },
+        Case { name: "local", call: "int f() { K k = mk(); return k.run(1); }", ..INSTANCE },
+        Case { name: "field", call: "K k; int f() { return k.run(1); }", ..INSTANCE },
+        Case { name: "field declared below", call: "int f() { return k.run(1); } private final K a = null, k = null;", ..INSTANCE },
+        Case { name: "this.k", call: "K k; int f(Other k) { return this.k.run(1); }", ..INSTANCE },
+        Case { name: "for variable", call: "void f(List<K> ks) { for (K k : ks) k.run(1); }", ..INSTANCE },
+        Case { name: "variable of a plain for", call: "void f() { for (K k = mk(); ; ) k.run(1); }", ..INSTANCE },
+        Case { name: "resource", call: "void f() { try (K k = mk()) { k.run(1); } }", ..INSTANCE },
+        Case { name: "record component", others: &[("U.java", "package p;\n\nrecord U(K k) {\n{C}\n}\n")], call: "int f() { return k.run(1) + this.k.run(1); }", ..INSTANCE },
+        Case { name: "typed lambda parameter", call: "F f = (K k) -> k.run(1);", ..INSTANCE },
+        Case { name: "captured by a lambda", call: "F f(K k) { return () -> k.run(1); }", ..INSTANCE },
+        Case { name: "type arguments", class: "package p;\n\nclass K<T> {\n    int run({P}) { return 1; }\n}\n", call: "int f(K<String> k) { return k.run(1); }", ..INSTANCE },
+        Case { name: "imported", class: "package p;\n\npublic class K {\n    public int run({P}) { return 1; }\n}\n", others: &[("U.java", "package q;\n\nimport p.K;\n\nclass U {\n{C}\n}\n")], ..INSTANCE },
+        Case { name: "method of an interface", class: "package p;\n\ninterface K {\n    int run({P});\n}\n", ..INSTANCE },
+        Case { name: "inherited from a class in the merge", class: "package p;\n\nclass B {\n    int run({P}) { return 1; }\n}\n", others: &[("K.java", "package p;\n\nclass K extends B {\n}\n"), ("U.java", "package p;\n\nclass U {\n{C}\n}\n")], ..INSTANCE },
+        Case { name: "the caller has a superclass in the merge", others: &[("U.java", "package p;\n\nclass B {}\nclass U extends B {\n{C}\n}\n")], ..INSTANCE },
+        Case { name: "a local hides a field", call: "Other k; int f() { K k = mk(); return k.run(1); }", ..INSTANCE },
+        Case { name: "a private method in its own file", class: "package p;\n\nclass K {\n    private int run({P}) { return 1; }\n{C}\n}\n", others: &[], ..INSTANCE },
+        Case { name: "an existing call is updated with it", class: "package p;\n\nclass K {\n    {P}\n}\n", old: "int run(int a) { return 1; }\n int z(K k) { return k.run(1); }", new: "int run(int a, int b) { return 1; }\n int z(K k) { return k.run(1, 2); }", ..INSTANCE },
+    ]);
+}
+
+#[rustfmt::skip]
+#[test]
+fn an_instance_call_another_overload_takes_is_not_reported() {
+    no_finding(&[
+        Case { name: "own overload", class: "package p;\n\nclass K {\n    int run(String z) { return 0; }\n    int run({P}) { return 1; }\n}\n", ..INSTANCE },
+        Case { name: "inherited overload", class: "package p;\n\nclass B {\n    int run(String z) { return 0; }\n}\nclass K extends B {\n    int run({P}) { return 1; }\n}\n", ..INSTANCE },
+        Case { name: "varargs overload", class: "package p;\n\nclass K {\n    int run(int... z) { return 0; }\n    int run({P}) { return 1; }\n}\n", ..INSTANCE },
+        Case { name: "varargs added", new: "int a, int... b", ..INSTANCE },
+    ]);
+}
+
+#[rustfmt::skip]
+#[test]
+fn an_instance_call_with_a_supertype_not_shown_is_not_reported() {
+    no_finding(&[
+        Case { name: "K extends Far", class: "package p;\n\nclass K extends Far {\n    int run({P}) { return 1; }\n}\n", ..INSTANCE },
+        Case { name: "K implements Far", class: "package p;\n\nclass K implements Far {\n    int run({P}) { return 1; }\n}\n", ..INSTANCE },
+        Case { name: "the caller extends Far", others: &[("U.java", "package p;\n\nclass U extends Far {\n{C}\n}\n")], ..INSTANCE },
+        Case { name: "a type around the caller extends Far", others: &[("U.java", "package p;\n\nclass U extends Far {\n    static class In {\n{C}\n    }\n}\n")], ..INSTANCE },
+        Case { name: "the caller inherits another K", others: &[("B.java", "package p;\n\nclass B {\n    static class K { int run(int z) { return 0; } }\n}\n"), ("U.java", "package p;\n\nclass U extends B {\n{C}\n}\n")], ..INSTANCE },
+    ]);
+}
+
+#[rustfmt::skip]
+#[test]
+fn a_call_on_a_variable_of_unclear_type_is_not_reported() {
+    const NESTED: &[(&str, &str)] = &[("U.java", "package p;\n\nclass U {\n    K k;\n{C}\n}\n")];
+    const OTHER: &[(&str, &str)] = &[("U.java", "package p;\n\nclass U {\n    Other k;\n{C}\n}\n")];
+    one_finding(&[Case { name: "control", others: NESTED, call: "int f() { return k.run(1); }", ..INSTANCE }]);
+    no_finding(&[
+        Case { name: "var", call: "int f() { var k = mk(); return k.run(1); }", ..INSTANCE },
+        Case { name: "a parameter hides the field", others: NESTED, call: "int f(Other k) { return k.run(1); }", ..INSTANCE },
+        Case { name: "a local hides the field", others: NESTED, call: "int f() { Other k = mk(); return k.run(1); }", ..INSTANCE },
+        Case { name: "a var hides the field", others: NESTED, call: "int f() { var k = mk(); return k.run(1); }", ..INSTANCE },
+        Case { name: "a lambda parameter hides the field", others: NESTED, call: "F f = k -> k.run(1);", ..INSTANCE },
+        Case { name: "lambda parameters hide the field", others: NESTED, call: "F f = (j, k) -> k.run(1);", ..INSTANCE },
+        Case { name: "a for variable hides the field", others: NESTED, call: "void f(List<Other> ks) { for (Other k : ks) k.run(1); }", ..INSTANCE },
+        Case { name: "a catch variable hides the field", others: NESTED, call: "void f() { try { g(); } catch (Other k) { k.run(1); } }", ..INSTANCE },
+        Case { name: "a pattern variable hides the field", others: NESTED, call: "boolean f(Object o) { return o instanceof Other k && k.run(1) > 0; }", ..INSTANCE },
+        Case { name: "a switch pattern hides the field", others: NESTED, call: "int f(Object o) { return switch (o) { case Other k -> k.run(1); default -> 0; }; }", ..INSTANCE },
+        Case { name: "a record pattern hides the field", others: NESTED, call: "boolean f(Object o) { return o instanceof R(Other k) && k.run(1) > 0; }", ..INSTANCE },
+        Case { name: "varargs parameter", others: NESTED, call: "int f(K... k) { return k.run(1); }", ..INSTANCE },
+        Case { name: "array", others: NESTED, call: "int f(K[] k) { return k.run(1); }", ..INSTANCE },
+        Case { name: "array by the name", others: NESTED, call: "int f(K k[]) { return k.run(1); }", ..INSTANCE },
+        Case { name: "local array by the name", others: NESTED, call: "int f() { K j, k[] = mk(); return k.run(1); }", ..INSTANCE },
+        Case { name: "qualified type", call: "int f(a.K k) { return k.run(1); }", ..INSTANCE },
+        Case { name: "type parameter", call: "<K> int f(K k) { return k.run(1); }", ..INSTANCE },
+        Case { name: "imported from another package", others: &[("U.java", "package p;\n\nimport q.K;\n\nclass U {\n{C}\n}\n")], ..INSTANCE },
+        Case { name: "wildcard import", others: &[("U.java", "package q;\n\nimport p.*;\n\nclass U {\n{C}\n}\n")], ..INSTANCE },
+        Case { name: "two types K in the package", others: &[("b/K.java", "package p;\n\nclass K { int run(int z) { return 0; } }\n"), ("U.java", "package p;\n\nclass U {\n{C}\n}\n")], ..INSTANCE },
+        Case { name: "a field used in an anonymous class", others: NESTED, call: "Object f = new Foo() { int g() { return k.run(1); } };", ..INSTANCE },
+        Case { name: "a field used in an inner class", others: NESTED, call: "class In { int g() { return k.run(1); } }", ..INSTANCE },
+        Case { name: "a static import", others: &[("U.java", "package p;\n\nimport static q.Z.k;\n\nclass U {\n{C}\n}\n")], call: "int f() { return k.run(1); }", ..INSTANCE },
+        Case { name: "a resource does not reach catch", others: OTHER, call: "void f() { try (K k = mk()) { g(); } catch (E e) { k.run(1); } finally { k.run(1); } }", ..INSTANCE },
+        Case { name: "after the block of the local", others: OTHER, call: "int f() { { K k = mk(); } return k.run(1); }", ..INSTANCE },
+        Case { name: "before the local", others: OTHER, call: "int f() { int z = k.run(1); K k = mk(); return z; }", ..INSTANCE },
+        Case { name: "this.k is the field", others: OTHER, call: "int f(K k) { return this.k.run(1); }", ..INSTANCE },
+        Case { name: "a field of another object", others: NESTED, call: "int f(U u) { return u.k.run(1) + U.this.k.run(1); }", ..INSTANCE },
+        Case { name: "a private method of another file", class: "package p;\n\nclass K {\n    private int run({P}) { return 1; }\n}\n", ..INSTANCE },
+        Case { name: "a method of another package", class: "package p;\n\npublic class K {\n    int run({P}) { return 1; }\n}\n", others: &[("U.java", "package q;\n\nimport p.K;\n\nclass U {\n{C}\n}\n")], ..INSTANCE },
+    ]);
+}
+
+#[rustfmt::skip]
+#[test]
+fn an_instance_call_next_to_a_broken_one_is_not_reported() {
+    no_finding(&[
+        Case { name: "a call the changing side did not update", others: &[("U.java", "package p;\n\nclass U {\n    int z(K k) { return k.run(1); }\n{C}\n}\n")], ..INSTANCE },
+        Case { name: "a call that never fit", others: &[("U.java", "package p;\n\nclass U {\n    int z(K k) { return k.run(1, 2, 3); }\n{C}\n}\n")], ..INSTANCE },
+    ]);
+}

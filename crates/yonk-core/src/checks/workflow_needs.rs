@@ -9,6 +9,23 @@
 //! expression is silently empty. Both are reported, as a
 //! [`FindingKind::BrokenReference`] with the lost job as the symbol.
 //!
+//! The same goes for a step id (bead yonk-1lp83.96): one side renames or
+//! removes the step `id: build`, the other adds
+//! `${{ steps.build.outputs.v }}` (or `.outcome`, `.conclusion`) to the same
+//! job. The workflow runs and the expression is silently empty. A use counts
+//! only where it worked before the merge: in a later step, in the job's
+//! `outputs:` or in its `environment.url`. It does not count if the removing
+//! side still mentions the id, as that side was broken already. Steps that
+//! can't be read with certainty (`- {id: build}`, `id: ${{ … }}`) give no
+//! finding.
+//!
+//! Still missed: `steps['build']`, a bare `steps.build`, an expression split
+//! over several plain lines, a job that was renamed in the same merge, and
+//! the steps of a composite `action.yml`. So is a use after a `#` or `//`, or
+//! in a `/* … */`, `<# … #>` or `<!-- … -->`: any input of an action may be a
+//! script (`command:`, `inlineScript:`), where that is a comment. Only in
+//! `body:` is a `#` text, such as a Markdown heading.
+//!
 //! Only files directly in `.github/workflows/` count, and only when both
 //! sides changed them. A line scanner finds the jobs; whatever it can't read
 //! with certainty (a templated job id, `needs: ${{ … }}`, an inline map)
@@ -23,21 +40,33 @@ use super::{
 use crate::structured::{yaml, Structured};
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::ops::Range;
 
 /// One job of a workflow: its id as written, and the lines below its key.
 struct Job<'a> {
     id: &'a str,
     body: Vec<&'a str>,
+    /// The line in the file, from 1, of each entry of `body`.
+    at: Vec<usize>,
+}
+
+impl<'a> Job<'a> {
+    fn push(&mut self, index: usize, line: &'a str) {
+        self.body.push(line);
+        self.at.push(index + 1);
+    }
 }
 
 /// The jobs of a workflow by lowercase id.
 type Jobs<'a> = HashMap<String, Job<'a>>;
 
 /// Push a finding onto `out` for each job of a merged workflow that needs a
-/// job one side removed, where the other side added that need.
+/// job one side removed, where the other side added that need, and for each
+/// step id that was lost the same way.
 pub(super) fn removed_needs(files: &[FileVersions], out: &mut Vec<Finding>) {
     for f in files {
-        if is_workflow(f.path) && both_changed(f) && f.merged.contains("needs") {
+        let reads = f.merged.contains("needs") || f.merged.contains("steps.");
+        if reads && is_workflow(f.path) && both_changed(f) {
             // `None`: something in the file can't be read with certainty.
             let _ = check_file(f, out);
         }
@@ -60,7 +89,26 @@ fn both_changed(f: &FileVersions) -> bool {
 }
 
 fn check_file(f: &FileVersions, out: &mut Vec<Finding>) -> Option<()> {
-    let sides = [jobs(f.base)?, jobs(f.ours)?, jobs(f.theirs)?];
+    let texts = [f.base, f.ours, f.theirs, f.merged];
+    let versions = [
+        jobs(f.base)?,
+        jobs(f.ours)?,
+        jobs(f.theirs)?,
+        jobs(f.merged)?,
+    ];
+    let mut found = Vec::new();
+    lost_needs(f.path, &versions, &mut found);
+    lost_steps(f.path, &versions, &mut found);
+    // The strict reader costs a parse, so it runs only for a file with
+    // something to report.
+    if !found.is_empty() && texts.into_iter().all(is_readable) {
+        out.append(&mut found);
+    }
+    Some(())
+}
+
+/// The `needs` of a job that one side removed and the other started to use.
+fn lost_needs(path: &str, sides: &[Jobs; 4], found: &mut Vec<Finding>) {
     // The jobs exactly one side removed, with that side.
     let mut removed: HashMap<&str, MergeSide> = HashMap::new();
     for id in sides[BASE].keys() {
@@ -71,17 +119,13 @@ fn check_file(f: &FileVersions, out: &mut Vec<Finding>) -> Option<()> {
         };
         removed.insert(id, side);
     }
-    if removed.is_empty() {
-        return None;
-    }
-    let merged = jobs(f.merged)?;
+    let merged = &sides[MERGED];
     removed.retain(|id, _| !merged.contains_key(*id));
     if removed.is_empty() {
-        return None;
+        return;
     }
 
-    let mut found = Vec::new();
-    for (key, job) in &merged {
+    for (key, job) in merged {
         let [base, ours, theirs] = [BASE, OURS, THEIRS].map(|v| sides[v].get(key));
         let versions = [base, ours, theirs, Some(job)];
         let [Some(b), Some(o), Some(t), Some(m)] =
@@ -110,7 +154,7 @@ fn check_file(f: &FileVersions, out: &mut Vec<Finding>) -> Option<()> {
                     None => format!("removed the job `{}`", lost.id),
                 };
                 found.push(Finding {
-                    path: Some(f.path.to_string()),
+                    path: Some(path.to_string()),
                     kind: FindingKind::BrokenReference,
                     symbol: lost.id.to_string(),
                     side: Some(side),
@@ -124,16 +168,6 @@ fn check_file(f: &FileVersions, out: &mut Vec<Finding>) -> Option<()> {
             }
         }
     }
-    // The strict reader costs a parse, so it runs only for a file with
-    // something to report.
-    if !found.is_empty()
-        && [f.base, f.ours, f.theirs, f.merged]
-            .into_iter()
-            .all(is_readable)
-    {
-        out.append(&mut found);
-    }
-    Some(())
 }
 
 /// Whether `text` is in the subset of YAML that the structural merge reads:
@@ -174,8 +208,8 @@ fn jobs(text: &str) -> Option<Jobs<'_>> {
     if text.contains("{%") {
         return None; // a template: a job may be conditional
     }
-    let mut lines = text.trim_start_matches('\u{feff}').lines();
-    let value = lines.find_map(|l| match yaml_split_key(l) {
+    let mut lines = text.trim_start_matches('\u{feff}').lines().enumerate();
+    let value = lines.find_map(|(_, l)| match yaml_split_key(l) {
         (Some("jobs"), value) => Some(value),
         _ => None,
     })?;
@@ -185,12 +219,12 @@ fn jobs(text: &str) -> Option<Jobs<'_>> {
     let mut jobs = Jobs::new();
     let mut level = None;
     let mut current: Option<Job> = None;
-    for line in lines {
+    for (index, line) in lines {
         let column = indent(line);
         if is_trivia(line) {
             // Deeper than the job's key it may be a line of a script.
             if let Some(job) = current.as_mut().filter(|_| Some(column) > level) {
-                job.body.push(line);
+                job.push(index, line);
             }
             continue;
         }
@@ -199,7 +233,7 @@ fn jobs(text: &str) -> Option<Jobs<'_>> {
         }
         let level = *level.get_or_insert(column);
         if column > level {
-            current.as_mut()?.body.push(line);
+            current.as_mut()?.push(index, line);
             continue;
         }
         let (Some(id), value) = yaml_split_key(line.trim_start_matches(' ')) else {
@@ -211,6 +245,7 @@ fn jobs(text: &str) -> Option<Jobs<'_>> {
         let next = Job {
             id,
             body: Vec::new(),
+            at: Vec::new(),
         };
         add_job(&mut jobs, current.replace(next))?;
     }
@@ -342,28 +377,82 @@ fn added_expression(
 /// The first `needs.<id>` (with the property read from it) in an expression
 /// of `job`.
 fn expression_use(job: &Job, id: &str) -> Option<String> {
+    scalars(job).iter().find_map(|s| {
+        let (_, found) = *uses_in(&s.text, s.whole, "needs.", id).first()?;
+        Some(found.to_string())
+    })
+}
+
+/// One value in a job, or one line of a value that spans plain lines.
+struct Scalar<'a> {
+    text: Cow<'a, str>,
+    /// The column of its key.
+    column: usize,
+    /// Whether all of it is an expression, as the value of `if:` is.
+    whole: bool,
+    /// Whether it may be a script, where `#` or `//` starts a comment. The key
+    /// doesn't tell: actions take scripts under names of their own.
+    script: bool,
+    /// The index in the job's body of each line of `text`.
+    lines: Vec<usize>,
+}
+
+impl Scalar<'_> {
+    /// The index in the job's body of the line at `offset` of the text.
+    fn line_at(&self, offset: usize) -> Option<usize> {
+        let before = self.text.get(..offset)?;
+        self.lines.get(before.matches('\n').count()).copied()
+    }
+
+    /// Whether `offset` may be in a comment of a script or of Markdown.
+    fn is_comment(&self, offset: usize) -> bool {
+        if self.whole {
+            return false; // an expression has no comments
+        }
+        let before = self.text.get(..offset).unwrap_or_default();
+        // The start of a word, as `dist/*` opens no comment.
+        let is_open = |(open, close): (&str, &str)| {
+            before
+                .match_indices(open)
+                .filter(|(i, _)| *i == 0 || before[..*i].ends_with(char::is_whitespace))
+                .last()
+                .is_some_and(|(i, _)| !before[i + open.len()..].contains(close))
+        };
+        if [("/*", "*/"), ("<#", "#>"), ("<!--", "-->")]
+            .into_iter()
+            .any(is_open)
+        {
+            return true;
+        }
+        let line = before.rsplit('\n').next().unwrap_or_default();
+        self.script
+            && line
+                .split_whitespace()
+                .any(|word| word.starts_with('#') || word.starts_with("//"))
+    }
+}
+
+/// The values in `job`, in order.
+fn scalars<'a>(job: &Job<'a>) -> Vec<Scalar<'a>> {
+    let mut found = Vec::new();
     // A block scalar: the column its lines are deeper than, whether it is
-    // the value of an `if:` and of a `run:`, and its text.
-    let mut block: Option<(usize, bool, bool, String)> = None;
-    for line in &job.body {
+    // the value of a `run:`, and what was read of it.
+    let mut block: Option<(usize, bool, String, Scalar)> = None;
+    for (index, &line) in job.body.iter().enumerate() {
         let mut column = indent(line);
         let mut rest = line.trim_start_matches(' ').trim_end();
-        if let Some((owner, _, script, text)) = &mut block {
+        if let Some((owner, run, text, scalar)) = &mut block {
             if rest.is_empty() || column > *owner {
                 // An empty value in a shell comment breaks nothing.
-                if !(*script && rest.starts_with('#')) {
+                if !(*run && rest.starts_with('#')) {
                     text.push_str(rest);
                     text.push('\n');
+                    scalar.lines.push(index);
                 }
                 continue;
             }
         }
-        if let Some(found) = block
-            .take()
-            .and_then(|(_, cond, _, t)| use_in(&t, cond, id))
-        {
-            return Some(found);
-        }
+        found.extend(block.take().map(end_block));
         if is_trivia(rest) {
             continue;
         }
@@ -378,26 +467,41 @@ fn expression_use(job: &Job, id: &str) -> Option<String> {
         if key.is_some() {
             owner = column;
         }
-        let condition = key == Some("if");
+        let mut scalar = Scalar {
+            text: Cow::Borrowed(""),
+            column,
+            whole: key == Some("if"),
+            script: !matches!(key, Some("if" | "body")),
+            lines: Vec::new(),
+        };
         if is_yaml_block_header(value) {
-            block = Some((owner, condition, key == Some("run"), String::new()));
+            block = Some((owner, key == Some("run"), String::new(), scalar));
             continue;
         }
-        let scalar = match yaml_quoted(value) {
+        scalar.text = match yaml_quoted(value) {
             Some((text, _)) if value.starts_with('\'') => Cow::Owned(text.replace("''", "'")),
             Some((text, _)) => Cow::Borrowed(text),
             None => Cow::Borrowed(yaml_uncommented(value)),
         };
-        if let Some(found) = use_in(&scalar, condition, id) {
-            return Some(found);
-        }
+        scalar.lines.push(index);
+        found.push(scalar);
     }
-    block.and_then(|(_, condition, _, text)| use_in(&text, condition, id))
+    found.extend(block.map(end_block));
+    found
 }
 
-/// The first `needs.<id>` in the expressions of `text`: inside `${{ }}`, or
-/// anywhere if the whole text is one (`if:`). String literals don't count.
-fn use_in(text: &str, whole: bool, id: &str) -> Option<String> {
+fn end_block<'a>((_, _, text, scalar): (usize, bool, String, Scalar<'a>)) -> Scalar<'a> {
+    Scalar {
+        text: Cow::Owned(text),
+        ..scalar
+    }
+}
+
+/// Every `<context><id>` in the expressions of `text`, with its offset:
+/// inside `${{ }}`, or anywhere if the whole text is one (`if:`). String
+/// literals don't count. `context` is `needs.` or `steps.`.
+fn uses_in<'t>(text: &'t str, whole: bool, context: &str, id: &str) -> Vec<(usize, &'t str)> {
+    let mut found = Vec::new();
     let mut inside = whole;
     let mut quoted = false;
     let mut previous = ' ';
@@ -412,19 +516,16 @@ fn use_in(text: &str, whole: bool, id: &str) -> Option<String> {
             if !whole && rest.starts_with("}}") {
                 inside = false;
             } else if !is_id_char(previous) && previous != '.' {
-                if let Some(found) = use_at(rest, id) {
-                    return Some(found.to_string());
-                }
+                found.extend(use_at(rest, context, id).map(|u| (i, u)));
             }
         }
         previous = c;
     }
-    None
+    found
 }
 
-/// `needs.<id>`, or `needs.<id>.<property>`, at the start of `text`.
-fn use_at<'a>(text: &'a str, id: &str) -> Option<&'a str> {
-    let context = "needs.";
+/// `<context><id>`, or `<context><id>.<property>`, at the start of `text`.
+fn use_at<'a>(text: &'a str, context: &str, id: &str) -> Option<&'a str> {
     let end = context.len() + id.len();
     let is = |range: std::ops::Range<usize>, want: &str| {
         text.get(range)
@@ -446,4 +547,319 @@ fn use_at<'a>(text: &'a str, id: &str) -> Option<&'a str> {
         }
     });
     text.get(..end + property)
+}
+
+/// The `steps:` of a job.
+#[derive(Default)]
+struct Steps<'a> {
+    /// The part of the job's body with the list.
+    body: Range<usize>,
+    list: Vec<Step<'a>>,
+}
+
+struct Step<'a> {
+    /// Its part of the job's body.
+    body: Range<usize>,
+    /// The column of its keys.
+    column: usize,
+    /// Its `id:`, and where in the job's body that is.
+    id: Option<(&'a str, usize)>,
+}
+
+impl<'a> Steps<'a> {
+    /// The position in the list of the step with this id.
+    fn position(&self, id: &str) -> Option<usize> {
+        self.list
+            .iter()
+            .position(|s| s.id.is_some_and(|(own, _)| own.eq_ignore_ascii_case(id)))
+    }
+}
+
+/// The steps of `job`, empty without any. `None` if they can't be read with
+/// certainty.
+fn steps<'a>(job: &Job<'a>) -> Option<Steps<'a>> {
+    let mut lines = (job.body.iter().copied().enumerate())
+        .filter(|(_, l)| !is_trivia(l))
+        .peekable();
+    let Some(level) = lines.peek().map(|(_, l)| indent(l)) else {
+        return Some(Steps::default());
+    };
+    // The value of a `steps:` at the job's own level.
+    let own_steps = |line: &'a str| {
+        let own = line.get(level..).filter(|_| indent(line) == level)?;
+        match yaml_split_key(own) {
+            (Some("steps"), value) => Some(value),
+            _ => None,
+        }
+    };
+    let Some(value) = lines.find_map(|(_, l)| own_steps(l)) else {
+        return Some(Steps::default());
+    };
+    if !yaml_uncommented(value).is_empty() {
+        return None;
+    }
+    let &(start, first) = lines.peek()?;
+    let item_column = indent(first);
+    if item_column < level {
+        return None;
+    }
+    let mut end = job.body.len();
+    let mut list: Vec<Step> = Vec::new();
+    while let Some((index, line)) = lines.next() {
+        let column = indent(line);
+        let mut own = line.trim_start_matches(' ');
+        if column == level && !own.starts_with('-') {
+            end = index;
+            // A second `steps:` makes the job unclear.
+            if own_steps(line).is_some() || lines.any(|(_, l)| own_steps(l).is_some()) {
+                return None;
+            }
+            break;
+        }
+        if column == item_column {
+            let item = own.strip_prefix("- ")?;
+            own = item.trim_start_matches(' ');
+            if let Some(last) = list.last_mut() {
+                last.body.end = index;
+            }
+            list.push(Step {
+                body: index..index,
+                column: line.len() - own.len(),
+                id: None,
+            });
+        }
+        let step = list.last_mut()?;
+        if column != item_column && column > step.column {
+            continue; // inside the value of a key
+        }
+        if column != item_column && column != step.column {
+            return None;
+        }
+        let (Some(key), value) = yaml_split_key(own) else {
+            return None;
+        };
+        if !is_id(key) {
+            return None;
+        }
+        if key == "id" {
+            let id = plain_id(yaml_uncommented(value))?;
+            if step.id.replace((id, index)).is_some() {
+                return None;
+            }
+        }
+    }
+    if let Some(last) = list.last_mut() {
+        last.body.end = end;
+    }
+    let steps = Steps {
+        body: start..end,
+        list,
+    };
+    // GitHub refuses two steps with one id.
+    let unique = (steps.list.iter().enumerate())
+        .all(|(i, s)| s.id.map_or(true, |(id, _)| steps.position(id) == Some(i)));
+    unique.then_some(steps)
+}
+
+/// The uses of a step id that one side removed and the other added.
+fn lost_steps(path: &str, versions: &[Jobs; 4], found: &mut Vec<Finding>) {
+    let mut merged: Vec<(&String, &Job)> = (versions[MERGED].iter())
+        .filter(|(_, job)| job.body.iter().any(|l| l.contains("steps.")))
+        .collect();
+    merged.sort_by_key(|(_, job)| job.at.first().copied());
+    for (key, job) in merged {
+        let [Some(base), Some(ours), Some(theirs)] =
+            [BASE, OURS, THEIRS].map(|v| versions[v].get(key))
+        else {
+            continue;
+        };
+        let jobs = [base, ours, theirs, job];
+        let [Some(b), Some(o), Some(t), Some(m)] = jobs.map(steps) else {
+            continue;
+        };
+        let steps = [b, o, t, m];
+        found.extend(
+            (steps[BASE].list.iter()).filter_map(|lost| lost_step(path, jobs, &steps, lost)),
+        );
+    }
+}
+
+/// The finding for the step `lost` of the base version, if one side removed
+/// its id and the other added a use of it.
+fn lost_step(path: &str, jobs: [&Job; 4], steps: &[Steps; 4], lost: &Step) -> Option<Finding> {
+    let (id, _) = lost.id?;
+    let has = |v: usize| steps[v].position(id).is_some();
+    let side = match (has(OURS), has(THEIRS), has(MERGED)) {
+        (false, true, false) => MergeSide::Ours,
+        (true, false, false) => MergeSide::Theirs,
+        _ => return None,
+    };
+    let (remover, adder) = (side.version(), side.other().version());
+    if mentions_step(jobs[remover], id) {
+        return None; // broken before the merge
+    }
+
+    // How often each line of base has a use, counted down by the adder's.
+    let mut old: HashMap<&str, usize> = HashMap::new();
+    for used in step_uses(&scalars(jobs[BASE]), jobs[BASE], id, |_, _| true) {
+        *old.entry(used.line).or_default() += 1;
+    }
+    let from = steps[adder].position(id)?;
+    let works = |scalar: &Scalar, index| works_at(jobs[adder], &steps[adder], from, scalar, index);
+    let mut new = Vec::new();
+    for used in step_uses(&scalars(jobs[adder]), jobs[adder], id, works) {
+        match old.get_mut(used.line) {
+            Some(left) if *left > 0 => *left -= 1,
+            _ => new.push(used.line),
+        }
+    }
+    let merged = scalars(jobs[MERGED]);
+    let used = step_uses(&merged, jobs[MERGED], id, |_, _| true)
+        .into_iter()
+        .find(|used| new.contains(&used.line))?;
+    let line = jobs[MERGED].at.get(used.index)?;
+
+    let job = jobs[MERGED].id;
+    let change = match step_renamed_to(lost, jobs, steps, remover) {
+        Some(to) => format!("renamed the step id `{id}` to `{to}` in `{job}`"),
+        None => format!("removed the step id `{id}` from `{job}`"),
+    };
+    Some(Finding {
+        path: Some(path.to_string()),
+        kind: FindingKind::BrokenReference,
+        symbol: id.to_string(),
+        side: Some(side),
+        message: format!(
+            "{} {change}, but {} added `{}` (line {line})",
+            side.name(),
+            side.other().name(),
+            used.text
+        ),
+    })
+}
+
+/// Whether any line of `job`, even a comment, has `steps.<id>` or
+/// `steps['<id>']`.
+fn mentions_step(job: &Job, id: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    let (dotted, index) = (format!("steps.{id}"), format!("steps['{id}']"));
+    job.body.iter().any(|line| {
+        let line = line.to_ascii_lowercase();
+        line.contains(&index)
+            || line
+                .match_indices(&dotted)
+                .any(|(i, m)| !line[i + m.len()..].starts_with(is_id_char))
+    })
+}
+
+/// A `steps.<id>.<property>` in a job.
+struct StepUse<'s, 'a> {
+    text: &'s str,
+    /// The index of its line in the job's body.
+    index: usize,
+    /// That line without indent and `- `.
+    line: &'a str,
+}
+
+/// The uses of a result of the step `id` that aren't in a comment, where
+/// `counts` accepts the value and the index of the line in the job's body.
+fn step_uses<'s, 'a>(
+    scalars: &'s [Scalar],
+    job: &Job<'a>,
+    id: &str,
+    counts: impl Fn(&Scalar, usize) -> bool,
+) -> Vec<StepUse<'s, 'a>> {
+    let mut found = Vec::new();
+    for scalar in scalars {
+        for (offset, text) in uses_in(&scalar.text, scalar.whole, "steps.", id) {
+            let property = text.split('.').nth(2).unwrap_or_default();
+            let is_result = ["outputs", "outcome", "conclusion"]
+                .iter()
+                .any(|p| property.eq_ignore_ascii_case(p));
+            if !is_result || scalar.is_comment(offset) {
+                continue;
+            }
+            let Some(index) = scalar.line_at(offset).filter(|&i| counts(scalar, i)) else {
+                continue;
+            };
+            let Some(line) = job.body.get(index).map(|l| without_dash(l)) else {
+                continue;
+            };
+            found.push(StepUse { text, index, line });
+        }
+    }
+    found
+}
+
+fn without_dash(line: &str) -> &str {
+    let line = line.trim();
+    line.strip_prefix("- ").map_or(line, str::trim_start)
+}
+
+/// Whether the result of the step at position `from` can be read in `scalar`,
+/// at the line `index` of the body of `job`.
+fn works_at(job: &Job, steps: &Steps, from: usize, scalar: &Scalar, index: usize) -> bool {
+    if steps.body.contains(&index) {
+        // An `if:` deeper than the step's keys is an input, not a condition.
+        return (steps.list.iter().skip(from + 1))
+            .any(|s| s.body.contains(&index) && (!scalar.whole || scalar.column == s.column));
+    }
+    let Some(level) = job.body.iter().find(|l| !is_trivia(l)).map(|l| indent(l)) else {
+        return false;
+    };
+    let key = |line: &&str| yaml_split_key(line.trim_start()).0.map(str::to_string);
+    let above = job.body.get(..=index).unwrap_or_default();
+    let owner = (above.iter().rev())
+        .find(|l| !is_trivia(l) && indent(l) == level)
+        .and_then(key);
+    match owner.as_deref() {
+        Some("outputs") => !scalar.whole,
+        // Its `name:` can't read a step.
+        Some("environment") => above.last().and_then(key).as_deref() == Some("url"),
+        _ => false,
+    }
+}
+
+/// The lines of a step without its `id:`, blank lines and comments.
+fn step_lines<'a>(job: &Job<'a>, step: &Step) -> Vec<&'a str> {
+    let id = step.id.map(|(_, index)| index);
+    let lines = job.body.iter().enumerate();
+    lines
+        .take(step.body.end)
+        .skip(step.body.start)
+        .filter(|(i, l)| Some(*i) != id && !is_trivia(l))
+        .map(|(i, l)| match i == step.body.start {
+            true => without_dash(l),
+            false => l.trim(),
+        })
+        .collect()
+}
+
+/// The new id of the step `lost`: the one id that is new in `remover`'s job on
+/// a step that is otherwise the same, unless another lost step was too.
+fn step_renamed_to<'a>(
+    lost: &Step,
+    jobs: [&Job<'a>; 4],
+    steps: &[Steps<'a>; 4],
+    remover: usize,
+) -> Option<&'a str> {
+    let want = step_lines(jobs[BASE], lost);
+    if want.is_empty() {
+        return None;
+    }
+    // The ids of steps like `lost` that `v` has and `other` has not.
+    let only_in = |v: usize, other: usize| -> Vec<&'a str> {
+        (steps[v].list.iter())
+            .filter_map(|s| Some((s, s.id?.0)))
+            .filter(|(s, id)| steps[other].position(id).is_none() && step_lines(jobs[v], s) == want)
+            .map(|(_, id)| id)
+            .collect()
+    };
+    match (
+        only_in(remover, BASE).as_slice(),
+        only_in(BASE, remover).len(),
+    ) {
+        ([new], 1) => Some(new),
+        _ => None,
+    }
 }

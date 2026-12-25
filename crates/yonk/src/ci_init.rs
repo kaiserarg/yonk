@@ -61,21 +61,7 @@ pub(crate) fn run(root: &Path, force: bool, dry_run: bool) -> Result<ExitCode> {
     }
 
     let path = root.join(WORKFLOW_PATH);
-    let replace = exists(&path)?;
-    if replace {
-        if !fs::symlink_metadata(&path)
-            .with_context(|| format!("reading {}", path.display()))?
-            .is_file()
-        {
-            bail!("{} is not a regular file; remove it first", path.display());
-        }
-        if !force {
-            bail!("{} exists (pass --force to overwrite it)", path.display());
-        }
-        fs::write(&path, &workflow).with_context(|| format!("writing {}", path.display()))?;
-    } else {
-        create(&path, &workflow)?;
-    }
+    write_workflow(&path, &workflow, force)?;
     println!("wrote {}", path.display());
     if !has_config {
         create(&config_path, TEMPLATE)?;
@@ -83,6 +69,24 @@ pub(crate) fn run(root: &Path, force: bool, dry_run: bool) -> Result<ExitCode> {
     }
     notes(&config, &cmds);
     Ok(ExitCode::SUCCESS)
+}
+
+/// Writes a workflow file. Replaces one only with `force`, and never anything
+/// but a regular file, so never through a symlink.
+pub(crate) fn write_workflow(path: &Path, text: &str, force: bool) -> Result<()> {
+    if !exists(path)? {
+        return create(path, text);
+    }
+    if !fs::symlink_metadata(path)
+        .with_context(|| format!("reading {}", path.display()))?
+        .is_file()
+    {
+        bail!("{} is not a regular file; remove it first", path.display());
+    }
+    if !force {
+        bail!("{} exists (pass --force to overwrite it)", path.display());
+    }
+    fs::write(path, text).with_context(|| format!("writing {}", path.display()))
 }
 
 /// Whether anything is at `path`, a dangling symlink included.
@@ -109,7 +113,7 @@ fn create(path: &Path, text: &str) -> Result<()> {
 
 /// What `yonk verify` runs for the whole suite. The map is built without its
 /// cache: a dry run must not write one.
-fn test_commands(root: &Path) -> Result<Vec<RunCmd>> {
+pub(crate) fn test_commands(root: &Path) -> Result<Vec<RunCmd>> {
     let tests = TestMap::build(root, None)
         .context("looking for tests")?
         .tests();
@@ -149,7 +153,7 @@ fn notes(config: &Config, cmds: &[RunCmd]) {
 
 /// `s` as a double-quoted YAML scalar on one line. An error if `s` holds
 /// `${{`, which GitHub would expand even inside quotes.
-fn quote(s: &str) -> Result<String> {
+pub(crate) fn quote(s: &str) -> Result<String> {
     if s.contains("${{") {
         bail!("{s:?} contains `${{{{`, which GitHub Actions would expand; rename it");
     }
@@ -226,7 +230,7 @@ jobs:
 }
 
 /// The steps that install what `cmds` need, each once.
-fn toolchain_steps(root: &Path, cmds: &[RunCmd]) -> Result<Vec<String>> {
+pub(crate) fn toolchain_steps(root: &Path, cmds: &[RunCmd]) -> Result<Vec<String>> {
     let mut steps: Vec<String> = Vec::new();
     let mut add = |step: String| {
         if !steps.contains(&step) {
@@ -295,7 +299,7 @@ fn install_step(what: &str, dir: &str, run: &str) -> Result<String> {
 
 /// Where to install the packages of `dir`, and how: the nearest lockfile at
 /// or above it, which for a workspace is at its root.
-fn js_install<'a>(root: &Path, dir: &'a str) -> (&'a str, &'static str) {
+pub(crate) fn js_install<'a>(root: &Path, dir: &'a str) -> (&'a str, &'static str) {
     let mut at = dir;
     loop {
         for (file, install) in LOCKFILES {
@@ -310,7 +314,7 @@ fn js_install<'a>(root: &Path, dir: &'a str) -> (&'a str, &'static str) {
     }
 }
 
-fn python_install(dir: &Path) -> Result<String> {
+pub(crate) fn python_install(dir: &Path) -> Result<String> {
     let mut install = String::from("pip install pytest");
     if dir.join("requirements.txt").is_file() {
         install.push_str(" -r requirements.txt");

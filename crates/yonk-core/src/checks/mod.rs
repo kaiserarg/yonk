@@ -132,6 +132,7 @@ mod commonjs;
 mod compose_refs;
 mod config_dups;
 mod const_ecma;
+mod context_python;
 pub mod crossfile_conflicts;
 mod dataclass_python;
 mod deleted_file_import_ecma;
@@ -145,6 +146,7 @@ mod dups_jsx;
 mod dups_python;
 mod dups_test_go;
 mod embed_go;
+mod exhaustive_ecma;
 mod exhaustive_rust;
 mod field_dups_rust;
 pub(crate) mod fields;
@@ -155,7 +157,9 @@ mod foreign_go;
 mod foreign_java;
 mod foreign_python;
 mod foreign_rust;
+mod generics_ecma;
 mod generics_go;
+mod generics_java;
 mod generics_rust;
 mod go_deps;
 mod impls_ecma;
@@ -203,6 +207,7 @@ mod py_pins;
 mod readonly_ecma;
 mod receiver_go;
 mod record_ecma;
+mod record_java;
 mod results_python;
 mod shape_go;
 mod shape_python;
@@ -589,6 +594,7 @@ fn check_merge_budget(
     cargo_deps::run(files, &analyses, repo, &mut out);
     config_dups::repeated_keys(files, &mut out);
     workflow_needs::removed_needs(files, &mut out);
+    compose_refs::run(files, repo, &mut out);
     // After `run`: it skips an import that another check reported.
     deleted_file_import_ecma::run(files, &analyses, repo, &mut out);
     file_refs::run(files, repo, &mut out);
@@ -1493,7 +1499,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     member_kind_ecma::run(files, opaque, &mut out);
     impls_ecma::run(files, opaque, &mut out);
     record_ecma::run(files, opaque, &mut out);
-    impls_go::run(files, opaque, &mut out);
+    impls_go::run(files, opaque, &context.go_modules, &mut out);
     interface_method_go::run(files, opaque, &mut out);
     impls_rust::run(files, opaque, &mut out);
     private_mod_rust::run(files, opaque, &mut out);
@@ -1506,12 +1512,12 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     shape_python::run(files, opaque, &mut out);
     async_rust::run(files, opaque, &mut out);
     commonjs::run(files, opaque, &mut out);
-    compose_refs::run(files, opaque, &mut out);
     dict_keys_python::run(files, opaque, &mut out);
     discriminants_rust::run(files, opaque, &mut out);
     dups_test_go::run(files, opaque, &mut out);
     final_java::run(files, opaque, &mut out);
     generics_go::run(files, opaque, &mut out);
+    generics_java::run(files, opaque, &mut out);
     generics_rust::run(files, opaque, &mut out);
     member_kind_go::run(files, opaque, &mut out);
     migrations_alembic::run(files, opaque, &mut out);
@@ -1522,6 +1528,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     package_clause_go::run(files, opaque, &mut out);
     readonly_ecma::run(files, opaque, &mut out);
     receiver_go::run(files, opaque, &mut out);
+    record_java::run(files, opaque, &mut out);
     results_python::run(files, opaque, &mut out);
     shape_go::run(files, opaque, &mut out);
     static_ecma::run(files, opaque, &mut out);
@@ -1546,6 +1553,8 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
 fn run_ecma(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     dups_ecma::run(files, opaque, out);
     dups_jsx::run(files, opaque, out);
+    exhaustive_ecma::run(files, opaque, out);
+    generics_ecma::run(files, opaque, out);
     new_ecma::run(files, out);
     props_jsx::run(files, out);
     type_only_ecma::run(files, out);
@@ -1562,6 +1571,7 @@ fn run_go(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
 
 /// The checks of Python.
 fn run_python(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    context_python::run(files, opaque, out);
     dict_dups_python::run(files, opaque, out);
     dups_python::run(files, opaque, out);
     member_kind_python::run(files, opaque, out);

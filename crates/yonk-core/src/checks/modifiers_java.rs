@@ -1,20 +1,24 @@
 //! Part of check 1, [`FindingKind::BrokenReference`]: one side makes a Java
 //! class or method `final`, or a class `abstract`, and the other adds an
-//! `extends`, an override or a `new` that this forbids. Git merges this
+//! `extends`, an override or a `new` that this forbids; or one side drops the
+//! `static` of a method and the other adds a call `K.run()`. Git merges this
 //! cleanly, but the result does not compile (`cannot inherit from final K`,
-//! `K is abstract; cannot be instantiated`).
+//! `K is abstract; cannot be instantiated`, `non-static method run() cannot be
+//! referenced from a static context`).
 //!
 //! # What counts
 //!
 //! A class or method is followed when every version of the merge declares it
 //! once, in the same file and class and, for a method, with the same parameter
-//! types, exactly one side added the modifier, and the merge kept it. It is
-//! broken by
+//! types, exactly one side added the modifier (or dropped `static`), and the
+//! merge kept that. It is broken by
 //!
 //! - for a class now `final`: `class B extends K` and `new K() { .. }`;
 //! - for a class now `abstract`: `new K(..)` without a body;
 //! - for a method now `final`: a method with the same name and parameter types
-//!   in a class, named or anonymous, that inherits from `K`.
+//!   in a class, named or anonymous, that inherits from `K`;
+//! - for a method no longer `static`: outside `K`, a call `K.run(..)` with a
+//!   fitting number of arguments, or a `K::run` that is assigned or cast.
 //!
 //! A file is reported when the other side added such a use to one of its types
 //! and the merged text has one. The restricting side must have none at all:
@@ -33,19 +37,32 @@
 //! nothing, nor does a method in another package when `K`'s is
 //! package-private.
 //!
-//! Known misses: `K::new`, qualified names (`extends p.K`), types imported with
-//! `.*`, a method or class that is new or whose parameter types changed too,
-//! parameters whose type is a type parameter, a static method that hides a
-//! `final` one, and a declaration whose line the restricting side also changed
-//! before its name.
+//! For a dropped `static`, so is a call that an overload still `static` may
+//! take, or an instance overload on the side that adds the call; a `K` that is
+//! a variable anywhere in the merge, or has Lombok's `@UtilityClass`; a file
+//! with an `import static a.B.*`, which may bring a variable `K`; and a method
+//! the call may not see.
+//!
+//! Known misses for a dropped `static`: `p.K.run()`; `K::run` as an argument or
+//! `return` value, with varargs, or where `K` has a supertype or another `run`;
+//! a call of a statically imported or inherited method; a `K` with a
+//! superclass; the methods of interfaces, enums and records; uses inside `K`;
+//! and a `static` on another line than the method's name and its `(`, unless
+//! that line has only modifiers or starts with an annotation.
+//!
+//! Known misses for the others: `K::new`, qualified names (`extends p.K`),
+//! types imported with `.*`, a method or class that is new or whose parameter
+//! types changed too, parameters whose type is a type parameter, a static
+//! method that hides a `final` one, and a declaration whose line the
+//! restricting side also changed before its name.
 //!
 //! # Cost
 //!
 //! A comparison of the changed lines of each Java file a side changed. Only
-//! when a declaration there may have gained a modifier: one walk of that file's
-//! four versions. Only when one did: one walk of every merged Java file, and
-//! then, only if one has a forbidden use, of the other versions that differ
-//! from it.
+//! when a declaration there may have gained a modifier or lost `static`: one
+//! walk of that file's four versions. Only when one did: one walk of every
+//! merged Java file, and then, only if one has a forbidden use, of the other
+//! versions that differ from it.
 
 use super::paths_rust::{children, text};
 use super::{walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
@@ -93,6 +110,19 @@ const JAVA_LANG: &[&str] = &[
     "Comparable",
 ];
 
+/// The methods every class inherits from `Object`.
+const OBJECT_METHODS: &[&str] = &[
+    "clone",
+    "equals",
+    "finalize",
+    "getClass",
+    "hashCode",
+    "notify",
+    "notifyAll",
+    "toString",
+    "wait",
+];
+
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     let files: Vec<&FileAnalysis> = files.iter().filter(|f| f.lang.name() == "java").collect();
@@ -128,7 +158,8 @@ fn findings(files: &[&FileAnalysis], gated: &[usize], opaque: &[&str]) -> Option
         return Some(Vec::new());
     }
     let merged = Version::new(files, MERGED, opaque, None)?;
-    let mut broken: Vec<(&Target, Uses)> = targets.iter().map(|t| (t, merged.uses(t))).collect();
+    let mut broken: Vec<(&Target, Uses)> =
+        targets.iter().map(|t| (t, merged.uses(t, true))).collect();
     broken.retain(|(_, uses)| !uses.is_empty());
     if broken.is_empty() {
         return Some(Vec::new());
@@ -143,26 +174,33 @@ fn findings(files: &[&FileAnalysis], gated: &[usize], opaque: &[&str]) -> Option
             MergeSide::Ours => (&ours, &theirs),
             MergeSide::Theirs => (&theirs, &ours),
         };
-        if !side.uses(t).is_empty() {
+        if !side.uses(t, true).is_empty() {
             continue; // Broken before the merge.
         }
-        let (before, after) = (base.uses(t), other.uses(t));
-        let mut by_file: BTreeMap<usize, BTreeSet<(Form, String)>> = BTreeMap::new();
-        for (at, _) in uses {
-            let count = |uses: &Uses| uses.get(&at).copied().unwrap_or(0);
+        let (before, after) = (base.uses(t, false), other.uses(t, true));
+        let mut by_file: BTreeMap<usize, Added> = BTreeMap::new();
+        for (at, offsets) in uses {
+            let count = |uses: &Uses| uses.get(&at).map_or(0, Vec::len);
             if count(&after) > count(&before) {
                 let (file, form, ty) = at;
-                by_file.entry(file).or_default().insert((form, ty));
+                let text = files.get(file)?.src[MERGED];
+                let line = |at: usize| Some(text.get(..at)?.matches('\n').count() + 1);
+                let lines = offsets.into_iter().map(line).collect::<Option<_>>()?;
+                by_file.entry(file).or_default().insert((form, ty), lines);
             }
         }
         for (file, added) in by_file {
-            out.push(Finding {
+            let finding = Finding {
                 path: files.get(file)?.path.map(str::to_string),
                 kind: FindingKind::BrokenReference,
                 symbol: t.method.as_ref().map_or(t.name, |m| m.name).to_string(),
                 side: Some(t.side),
                 message: t.message(&added),
-            });
+            };
+            // Two overloads that lost `static` can break the same call.
+            if !out.contains(&finding) {
+                out.push(finding);
+            }
         }
     }
     Some(out)
@@ -171,10 +209,12 @@ fn findings(files: &[&FileAnalysis], gated: &[usize], opaque: &[&str]) -> Option
 // ------------------------------------------------------------------- Gate
 
 /// Whether `side` may have made a class or method of `base` `final` or
-/// `abstract`: a line of `base` is gone, and a new one that declares the same
-/// has more of these words, or a new line has one where that can't be told.
+/// `abstract`, or dropped its `static`: a line of `base` is gone, and a new one
+/// that declares the same has more of the former words or fewer of the latter,
+/// or a new or a gone line has one where that can't be told.
 fn may_restrict(base: &str, side: &str) -> bool {
-    if base == side || !["final", "abstract"].iter().any(|word| side.contains(word)) {
+    let restricts = || ["final", "abstract"].iter().any(|word| side.contains(word));
+    if base == side || !(restricts() || base.contains("static")) {
         return false;
     }
     let mut lines: HashMap<&str, isize> = HashMap::new();
@@ -184,60 +224,85 @@ fn may_restrict(base: &str, side: &str) -> bool {
     for line in side.lines() {
         *lines.entry(line.trim()).or_insert(0) -= 1;
     }
-    // The fewest such words among the gone lines with each head.
-    let mut gone: HashMap<String, usize> = HashMap::new();
-    let mut new: Vec<(String, usize)> = Vec::new();
+    // The fewest restricting words, and the most `static`, among the gone lines
+    // with each head.
+    let mut gone: HashMap<String, Words> = HashMap::new();
+    let mut new: Vec<(String, Words)> = Vec::new();
     for (line, n) in lines {
         if n == 0 {
             continue;
         }
         match head(line) {
             Head::Other => {}
-            Head::Open => {
-                if n < 0 {
+            Head::Open(words) => {
+                if (n < 0 && words.restricts > 0) || (n > 0 && words.statics > 0) {
                     return true;
                 }
             }
             Head::Declares(head, words) if n > 0 => {
-                let fewest = gone.entry(head).or_insert(words);
-                *fewest = words.min(*fewest);
+                let old = gone.entry(head).or_insert(words);
+                old.restricts = words.restricts.min(old.restricts);
+                old.statics = words.statics.max(old.statics);
             }
             Head::Declares(head, words) => new.push((head, words)),
         }
     }
-    new.iter()
-        .any(|(head, words)| gone.get(head).is_some_and(|old| words > old))
+    new.iter().any(|(head, words)| {
+        gone.get(head)
+            .is_some_and(|old| words.restricts > old.restricts || words.statics < old.statics)
+    })
+}
+
+/// How many words of a line matter here.
+#[derive(Debug, Clone, Copy, Default)]
+struct Words {
+    /// `final` and `abstract`
+    restricts: usize,
+    /// `static`
+    statics: usize,
+}
+
+impl Words {
+    fn add(&mut self, word: &str) {
+        self.restricts += usize::from(matches!(word, "final" | "abstract"));
+        self.statics += usize::from(word == "static");
+    }
+
+    fn is_empty(self) -> bool {
+        self.restricts + self.statics == 0
+    }
 }
 
 /// What a line says about the modifiers of a class or method.
 enum Head {
     /// Nothing.
     Other,
-    /// It has `final` or `abstract`, but what that belongs to is not clear: the
-    /// line has only modifiers, or starts with an annotation.
-    Open,
+    /// It has such words, but what they belong to is not clear: the line has
+    /// only modifiers, or starts with an annotation.
+    Open(Words),
     /// The start of a declaration, up to its name and without modifiers, and
-    /// how many times it says `final` or `abstract`.
-    Declares(String, usize),
+    /// the words before that.
+    Declares(String, Words),
 }
 
 fn head(line: &str) -> Head {
-    let restricts = |word: &&str| matches!(*word, "final" | "abstract");
+    let mut count = Words::default();
     if line.starts_with('@') {
         // The first `(` may be the annotation's.
-        return match line.split_whitespace().any(|word| restricts(&word)) {
-            true => Head::Open,
-            false => Head::Other,
+        line.split_whitespace().for_each(|word| count.add(word));
+        return match count.is_empty() {
+            true => Head::Other,
+            false => Head::Open(count),
         };
     }
     // A `=` before the `(` starts the value of a variable.
     let end = line.find(['(', '=', ';']).unwrap_or(line.len());
     let mut is_declaration = line.get(end..).is_some_and(|rest| rest.starts_with('('));
-    let (mut head, mut count) = (String::new(), 0);
+    let mut head = String::new();
     let mut words = line.get(..end).unwrap_or(line).split_whitespace();
     while let Some(word) = words.next() {
         if MODIFIERS.contains(&word) {
-            count += usize::from(restricts(&word));
+            count.add(word);
             continue;
         }
         head.push_str(word);
@@ -250,9 +315,9 @@ fn head(line: &str) -> Head {
             break;
         }
     }
-    match (head.is_empty(), count) {
-        (true, 0) => Head::Other,
-        (true, _) => Head::Open,
+    match (head.is_empty(), count.is_empty()) {
+        (true, true) => Head::Other,
+        (true, false) => Head::Open(count),
         _ if is_declaration => Head::Declares(head, count),
         _ => Head::Other,
     }
@@ -276,7 +341,7 @@ fn looks_like_java(text: &str) -> bool {
 
 // ---------------------------------------------------------------- Targets
 
-/// How a use breaks the new modifier.
+/// How a use breaks the changed modifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Form {
     /// `class B extends K`
@@ -286,18 +351,73 @@ enum Form {
     /// `new K()`
     New,
     Override,
+    /// `K.run()`
+    Call,
+    /// `K::run`
+    Reference,
 }
 
-/// A class or method that one side made `final` or `abstract`.
+/// The added uses in one file: the form and the type each is in, and its lines
+/// in the merged text.
+type Added = BTreeMap<(Form, String), Vec<usize>>;
+
+/// What one side made a class or method.
+enum Change {
+    Final,
+    Abstract,
+    /// No longer `static`.
+    Instance(Dropped),
+}
+
+/// What a call of a method that lost its `static` depends on.
+struct Dropped {
+    takes: Arity,
+    /// The overloads that are still static, and those that already were not on
+    /// the side that adds the uses.
+    blockers: Vec<Arity>,
+    /// `K::run` can mean nothing else: `K` has no supertype and no other method
+    /// of this name.
+    only: bool,
+}
+
+/// How many arguments a method takes.
+#[derive(Clone, Copy)]
+struct Arity {
+    params: usize,
+    varargs: bool,
+}
+
+impl Dropped {
+    /// Whether `call`, by its arguments alone, can only mean the method.
+    fn breaks(&self, call: &Call) -> bool {
+        match call.args {
+            Some(args) => {
+                self.takes.accepts(args) && !self.blockers.iter().any(|b| b.accepts(args))
+            }
+            None => self.only && !self.takes.varargs,
+        }
+    }
+}
+
+impl Arity {
+    fn accepts(self, args: usize) -> bool {
+        match self.varargs {
+            true => args + 1 >= self.params,
+            false => args == self.params,
+        }
+    }
+}
+
+/// A class or method that one side made `final` or `abstract`, or whose
+/// `static` it dropped.
 struct Target<'a> {
     file: usize,
     /// The class, or that of the method: its name, and `Outer.Inner`.
     name: &'a str,
     path: String,
-    /// The method now `final`; `None` for the class itself.
+    /// The method that changed; `None` for the class itself.
     method: Option<TargetMethod<'a>>,
-    /// The class is now `abstract`, not `final`.
-    is_abstract: bool,
+    change: Change,
     side: MergeSide,
 }
 
@@ -312,9 +432,9 @@ struct TargetMethod<'a> {
 }
 
 impl Target<'_> {
-    fn message(&self, added: &BTreeSet<(Form, String)>) -> String {
+    fn message(&self, added: &Added) -> String {
         let of = |form: Form| -> Vec<&str> {
-            let added = added.iter().filter(|(f, _)| *f == form);
+            let added = added.keys().filter(|(f, _)| *f == form);
             added.map(|(_, ty)| ty.as_str()).collect()
         };
         let places = |types: Vec<&str>| {
@@ -339,15 +459,32 @@ impl Target<'_> {
             }
         }
         let method = self.method.as_ref();
+        let called = method.map_or("", |m| m.name);
+        for (form, what) in [
+            (Form::Call, format!("`{}.{called}()`", self.name)),
+            (Form::Reference, format!("`{}::{called}`", self.name)),
+        ] {
+            let added = added.iter().filter(|((f, _), _)| *f == form);
+            let places: Vec<String> = added
+                .map(|((_, ty), lines)| {
+                    let s = if lines.len() == 1 { "" } else { "s" };
+                    let lines: Vec<String> = lines.iter().map(usize::to_string).collect();
+                    format!("`{ty}` (line{s} {})", lines.join(", "))
+                })
+                .collect();
+            if !places.is_empty() {
+                uses.push(format!("{what} in {}", places.join(", ")));
+            }
+        }
         format!(
             "{} made `{}{}` {}, but {} added {}",
             self.side.name(),
             self.path,
             method.map_or(String::new(), |m| format!(".{}", m.name)),
-            if self.is_abstract {
-                "abstract"
-            } else {
-                "final"
+            match self.change {
+                Change::Final => "final",
+                Change::Abstract => "abstract",
+                Change::Instance(_) => "an instance method",
             },
             self.side.other().name(),
             uses.join(", "),
@@ -356,7 +493,7 @@ impl Target<'_> {
 }
 
 /// The classes and methods of `f` that exactly one side made `final` or
-/// `abstract`. `None` if a version can't be read.
+/// `abstract`, or whose `static` it dropped. `None` if a version can't be read.
 fn restricted<'a>(file: usize, f: &FileAnalysis<'a>) -> Option<Vec<Target<'a>>> {
     let versions = [
         JavaFile::read(f, BASE)?,
@@ -371,19 +508,24 @@ fn restricted<'a>(file: usize, f: &FileAnalysis<'a>) -> Option<Vec<Target<'a>>> 
             continue;
         };
         let all = [b, o, t, m];
-        let target = |side, is_abstract, method| Target {
+        let target = |side, change, method| Target {
             file,
             name: m.name,
             path: m.path.clone(),
             method,
-            is_abstract,
+            change,
             side,
         };
         if let Some(side) = added_by(all.map(|ty| ty.is_abstract)) {
-            out.push(target(side, true, None));
+            out.push(target(side, Change::Abstract, None));
+        }
+        for method in m.methods.iter().filter(|m| !m.is_static) {
+            if let Some((side, method, dropped)) = dropped(all, method) {
+                out.push(target(side, Change::Instance(dropped), Some(method)));
+            }
         }
         if let Some(side) = added_by(all.map(|ty| ty.is_final)) {
-            out.push(target(side, false, None));
+            out.push(target(side, Change::Final, None));
             continue; // Every override needs a subclass.
         }
         for method in m.methods.iter().filter(|m| m.is_final) {
@@ -412,10 +554,64 @@ fn restricted<'a>(file: usize, f: &FileAnalysis<'a>) -> Option<Vec<Target<'a>>> 
                 vis,
                 in_package: vis == Vis::Package || m.vis == Vis::Package,
             };
-            out.push(target(side, false, Some(method)));
+            out.push(target(side, Change::Final, Some(method)));
         }
     }
     Some(out)
+}
+
+/// The side that dropped the `static` of `method`, which is in the last of the
+/// versions `all` of a class, if a call through the class surely breaks.
+fn dropped<'a>(
+    all: [&Type<'a>; 4],
+    method: &Method<'a>,
+) -> Option<(MergeSide, TargetMethod<'a>, Dropped)> {
+    let params = method.params.as_ref()?;
+    let [Some(b), Some(o), Some(t), Some(m)] =
+        all.map(|ty| ty.method(method.name, params.iter().map(|p| p.text.as_str())))
+    else {
+        return None;
+    };
+    let side = added_by([b, o, t, m].map(|m| !m.is_static))?;
+    // A superclass may have a static overload. Those of an interface are not
+    // inherited.
+    let may_inherit = |ty: &Type| ty.superclass.is_some() || ty.supers.contains(&None);
+    if [b, o, t, m].iter().any(|m| m.vis == Vis::Private)
+        || all.iter().any(|ty| may_inherit(ty))
+        || all[MERGED].is_utility
+    {
+        return None;
+    }
+    let (user, vis) = match side {
+        MergeSide::Ours => (all[THEIRS], t.vis),
+        MergeSide::Theirs => (all[OURS], o.vis),
+    };
+    let named = |ty: &'_ Type<'a>, is_static: bool| -> Option<Vec<Arity>> {
+        let named = ty.methods.iter().filter(|m| m.name == method.name);
+        // An overload that can't be read may fit any call.
+        let arities: Vec<(bool, Arity)> = named
+            .map(|m| Some((m.is_static, m.arity()?)))
+            .collect::<Option<_>>()?;
+        let wanted = arities.into_iter().filter(|(s, _)| *s == is_static);
+        Some(wanted.map(|(_, arity)| arity).collect())
+    };
+    let mut blockers = named(all[MERGED], true)?;
+    blockers.extend(named(user, false)?);
+    let is_only = |ty: &Type| {
+        ty.supers.is_empty() && ty.methods.iter().filter(|m| m.name == method.name).count() == 1
+    };
+    let dropped = Dropped {
+        takes: method.arity()?,
+        blockers,
+        only: is_only(all[MERGED]) && is_only(user) && !OBJECT_METHODS.contains(&method.name),
+    };
+    let method = TargetMethod {
+        name: method.name,
+        params: params.iter().map(|p| p.text.clone()).collect(),
+        vis,
+        in_package: vis == Vis::Package || m.vis == Vis::Package,
+    };
+    Some((side, method, dropped))
 }
 
 /// The only side that added a modifier the merge has, given which versions
@@ -451,9 +647,21 @@ struct Method<'a> {
     name: &'a str,
     /// `None` if one has a form not read.
     params: Option<Vec<Param<'a>>>,
+    /// The last parameter is a `T...`.
+    varargs: bool,
     vis: Vis,
     is_static: bool,
     is_final: bool,
+}
+
+impl Method<'_> {
+    /// `None` if a parameter can't be read.
+    fn arity(&self) -> Option<Arity> {
+        Some(Arity {
+            params: self.params.as_ref()?.len(),
+            varargs: self.varargs,
+        })
+    }
 }
 
 /// A type one version of a file declares.
@@ -466,6 +674,9 @@ struct Type<'a> {
     is_class: bool,
     is_final: bool,
     is_abstract: bool,
+    is_public: bool,
+    /// It has Lombok's `@UtilityClass`, which makes every method static.
+    is_utility: bool,
     top_level: bool,
     /// The type whose body it is in.
     outer: Option<usize>,
@@ -502,6 +713,16 @@ struct New<'a> {
     within: usize,
 }
 
+/// `K.run(..)` or `K::run`, where `K` may also be a variable.
+struct Call<'a> {
+    class: &'a str,
+    method: &'a str,
+    /// How many arguments it has; `None` for `K::run`.
+    args: Option<usize>,
+    at: usize,
+    within: usize,
+}
+
 /// What one version of a file declares and uses.
 #[derive(Default)]
 struct JavaFile<'a> {
@@ -512,9 +733,14 @@ struct JavaFile<'a> {
     imports: Vec<(&'a str, &'a str)>,
     /// The `a.b` of each `import a.b.*`.
     wildcards: BTreeSet<&'a str>,
+    /// It has an `import static a.B.*`.
+    static_glob: bool,
     type_params: HashSet<&'a str>,
+    /// Every field, enum constant, parameter and local variable.
+    vars: HashSet<&'a str>,
     types: Vec<Type<'a>>,
     news: Vec<New<'a>>,
+    calls: Vec<Call<'a>>,
 }
 
 impl<'a> JavaFile<'a> {
@@ -563,8 +789,10 @@ impl<'a> JavaFile<'a> {
             "import_declaration" => {
                 let path = path(node)?;
                 let full = text(path, src)?;
-                if children(node).iter().any(|c| c.kind() == "asterisk") {
+                let has = |kind: &str| children(node).iter().any(|c| c.kind() == kind);
+                if has("asterisk") {
                     self.wildcards.insert(full);
+                    self.static_glob |= has("static");
                 } else {
                     let name = path.child_by_field_name("name").unwrap_or(path);
                     self.imports.push((text(name, src)?, full));
@@ -579,9 +807,13 @@ impl<'a> JavaFile<'a> {
             "method_declaration" => {
                 let modifiers = modifiers(node);
                 let has = |kind: &str| modifiers.iter().any(|m| m.kind() == kind);
+                let list = node.child_by_field_name("parameters")?;
                 let method = Method {
                     name: text(node.child_by_field_name("name")?, src)?,
-                    params: params(node.child_by_field_name("parameters")?, src),
+                    params: params(list, src),
+                    varargs: children(list)
+                        .iter()
+                        .any(|p| p.kind() == "spread_parameter"),
                     vis: match () {
                         () if has("public") => Vis::Public,
                         () if has("protected") => Vis::Protected,
@@ -609,9 +841,34 @@ impl<'a> JavaFile<'a> {
                     });
                 }
             }
+            "method_invocation" | "method_reference" => {
+                if let Some(within) = within {
+                    self.calls.extend(call(node, src, within));
+                }
+            }
+            "variable_declarator"
+            | "formal_parameter"
+            | "catch_formal_parameter"
+            | "enhanced_for_statement"
+            | "resource"
+            | "instanceof_expression"
+            | "enum_constant" => self.add_var(node.child_by_field_name("name"), src),
+            // `K -> ..`
+            "lambda_expression" => self.add_var(node.child_by_field_name("parameters"), src),
+            "inferred_parameters" | "type_pattern" | "record_pattern_component" => {
+                for child in children(node) {
+                    self.add_var(Some(child), src);
+                }
+            }
             _ => {}
         }
         Some(())
+    }
+
+    /// Add the variable `name`, if it is one name.
+    fn add_var(&mut self, name: Option<Node>, src: &'a str) {
+        let name = name.filter(|n| n.kind() == "identifier");
+        self.vars.extend(name.and_then(|n| text(n, src)));
     }
 
     /// The only type at `path`, if it is a class.
@@ -634,6 +891,43 @@ impl<'a> JavaFile<'a> {
             t = ty.outer?;
         }
     }
+}
+
+/// The call or method reference `node`, if it is made on a single name and, for
+/// a reference, must have the type of a variable or a cast. As an argument it
+/// may select another overload of the method called and still compile.
+fn call<'a>(node: Node, src: &'a str, within: usize) -> Option<Call<'a>> {
+    let parts = children(node);
+    let (class, method, args) = if node.kind() == "method_invocation" {
+        let object = node.child_by_field_name("object")?;
+        // Not `K.super.run()`.
+        if object.kind() != "identifier" || parts.iter().any(|c| c.kind() == "super") {
+            return None;
+        }
+        let args = children(node.child_by_field_name("arguments")?);
+        let args = args.iter().filter(|a| a.is_named()).count();
+        (object, node.child_by_field_name("name")?, Some(args))
+    } else {
+        let (class, method) = (*parts.first()?, *parts.last()?);
+        let typed = matches!(
+            node.parent()?.kind(),
+            "variable_declarator" | "assignment_expression" | "cast_expression"
+        );
+        if !typed
+            || !matches!(class.kind(), "identifier" | "type_identifier")
+            || method.kind() != "identifier"
+        {
+            return None;
+        }
+        (class, method, None)
+    };
+    Some(Call {
+        class: text(class, src)?,
+        method: text(method, src)?,
+        args,
+        at: node.start_byte(),
+        within,
+    })
 }
 
 fn is_type(node: Node) -> bool {
@@ -703,6 +997,12 @@ fn declared<'a>(
         is_class: node.kind() == "class_declaration",
         is_final: has("final"),
         is_abstract: has("abstract"),
+        is_public: has("public"),
+        is_utility: modifiers
+            .iter()
+            .filter(|m| matches!(m.kind(), "annotation" | "marker_annotation"))
+            .filter_map(|m| text(m.child_by_field_name("name")?, src))
+            .any(|name| name.rsplit('.').next().map(str::trim) == Some("UtilityClass")),
         top_level: parent.kind() == "program",
         outer,
         range: node.byte_range(),
@@ -841,8 +1141,8 @@ fn path(node: Node) -> Option<Node> {
 
 // -------------------------------------------------------------- All files
 
-/// How many uses a modifier forbids, by file, form and type path.
-type Uses = BTreeMap<(usize, Form, String), usize>;
+/// Where the uses that a change forbids start, by file, form and type path.
+type Uses = BTreeMap<(usize, Form, String), Vec<usize>>;
 
 /// A type: its file, its index there.
 type At = (usize, usize);
@@ -957,25 +1257,46 @@ impl<'a, 'o> Version<'a, 'o> {
         Some(found)
     }
 
-    /// The uses that the new modifier of `t` forbids.
-    fn uses(&self, t: &Target) -> Uses {
+    /// The uses that the change of `t` forbids. Unless `surely`, also calls
+    /// that may mean another class or be allowed.
+    fn uses(&self, t: &Target, surely: bool) -> Uses {
         let mut out = Uses::new();
+        let mut add = |file: usize, form: Form, within: usize, at: usize| {
+            let label = self.files.get(file).and_then(|f| f.label(within));
+            if let Some(label) = label {
+                let key = (file, form, label.to_string());
+                out.entry(key).or_default().push(at);
+            }
+        };
+        if let (Change::Instance(dropped), Some(method)) = (&t.change, &t.method) {
+            let class = self.class(t).filter(|_| !self.has_var(t.name));
+            for (file, here) in self.files.iter().enumerate() {
+                for call in &here.calls {
+                    if call.class != t.name || call.method != method.name || !dropped.breaks(call) {
+                        continue;
+                    }
+                    let is_sure = || self.calls(file, call, class?, method);
+                    if !surely || is_sure().is_some() {
+                        let form = match call.args {
+                            Some(_) => Form::Call,
+                            None => Form::Reference,
+                        };
+                        add(file, form, call.within, call.at);
+                    }
+                }
+            }
+            return out;
+        }
         let Some(class) = self.class(t) else {
             return out;
         };
-        let mut add = |file: usize, form: Form, within: usize| {
-            let label = self.files.get(file).and_then(|f| f.label(within));
-            if let Some(label) = label {
-                *out.entry((file, form, label.to_string())).or_insert(0) += 1;
-            }
-        };
         for (file, here) in self.files.iter().enumerate() {
-            if t.is_abstract {
+            if matches!(t.change, Change::Abstract) {
                 for new in here.news.iter().filter(|new| new.name == t.name) {
                     if self.lookup(file, t.name, new.at) == Some(class)
                         && self.shows_supers((file, new.within)).is_some()
                     {
-                        add(file, Form::New, new.within);
+                        add(file, Form::New, new.within, new.at);
                     }
                 }
                 continue;
@@ -987,7 +1308,7 @@ impl<'a, 'o> Version<'a, 'o> {
                         .method(target.name, params())
                         .is_some_and(|m| self.overrides((file, i), m, class, target).is_some());
                     if overrides {
-                        add(file, Form::Override, i);
+                        add(file, Form::Override, i, ty.range.start);
                     }
                 } else if ty.superclass == Some(t.name) && self.superclass((file, i)) == Some(class)
                 {
@@ -995,11 +1316,42 @@ impl<'a, 'o> Version<'a, 'o> {
                         "" => Form::Anonymous,
                         _ => Form::Subclass,
                     };
-                    add(file, form, i);
+                    add(file, form, i, ty.range.start);
                 }
             }
         }
         out
+    }
+
+    /// Whether any file has a variable `name`, which hides a type of that name.
+    fn has_var(&self, name: &str) -> bool {
+        self.files.iter().any(|f| f.vars.contains(name))
+    }
+
+    /// `Some` if `call` in `file`, written with the names of `class` and
+    /// `method`, surely is one of that method from outside the class, once no
+    /// variable has the name of `class`.
+    fn calls(&self, file: usize, call: &Call, class: At, method: &TargetMethod) -> Option<()> {
+        let (here, there) = (self.files.get(file)?, self.files.get(class.0)?);
+        // A static import may bring a variable, even one named like a type of
+        // this file.
+        let imported = file == class.0 && here.imports.iter().any(|i| i.0 == call.class);
+        if here.static_glob || imported || self.lookup(file, call.class, call.at)? != class {
+            return None;
+        }
+        let same_package = here.package.is_some() && here.package == there.package;
+        let is_public = method.vis == Vis::Public && self.get(class)?.is_public;
+        if file != class.0 && !same_package && !is_public {
+            return None;
+        }
+        let mut around = Some(call.within);
+        while let Some(t) = around {
+            if (file, t) == class {
+                return None;
+            }
+            around = self.get((file, t))?.outer;
+        }
+        self.shows_supers((file, call.within))
     }
 
     /// The class of `t` in this version, unless it inherits from itself.
@@ -1165,6 +1517,32 @@ mod tests {
         ] {
             let side = base.replacen(from, to, 1);
             assert_eq!(side == base, name == "nothing", "{name}");
+            assert_eq!(may_restrict(base, &side), want, "{name}\n{side}");
+        }
+    }
+
+    #[test]
+    fn a_dropped_static_on_a_method_opens_the_gate() {
+        let base = "class K {\n    public static int run(int a) {\n        return a;\n    }\n\n    static int f = g();\n    static int h;\n    static void gone() {}\n    @A(1) static void i() {}\n    static\n    void j() {}\n    void k() {}\n}\n";
+        for (name, from, to, want) in [
+            ("body", "return a;", "return 1;", false),
+            ("field with a value", "static int f", "int f", false),
+            ("field", "static int h", "int h", false),
+            ("removed method", "    static void gone() {}\n", "", false),
+            ("static added", "void k", "static void k", false),
+            ("public removed", "public static", "static", false),
+            ("method", "public static int run", "public int run", true),
+            (
+                "and a parameter",
+                "static int run(",
+                "int run(int b, ",
+                true,
+            ),
+            ("after an annotation", "@A(1) static", "@A(1)", true),
+            ("on its own line", "    static\n", "", true),
+        ] {
+            let side = base.replacen(from, to, 1);
+            assert_ne!(side, base, "{name}");
             assert_eq!(may_restrict(base, &side), want, "{name}\n{side}");
         }
     }

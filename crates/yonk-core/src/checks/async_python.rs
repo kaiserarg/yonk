@@ -9,8 +9,7 @@
 //! doubt means no finding:
 //!
 //! - The function is top-level, undecorated, defined once, and sync in base
-//!   and on the calling side. It has no `yield`: an async generator is not
-//!   awaited.
+//!   and on the calling side.
 //! - A method is such a `def` directly in a top-level class without
 //!   decorators and bases ([`plain_class`]), called in another plain method of
 //!   the class ([`is_on_self`]). No other class in the merge defines a method
@@ -34,6 +33,24 @@
 //! - The merge has more such calls than the async side alone, over all files:
 //!   a call that only moved to another file was broken before the merge. So
 //!   was one that only lost what made this check doubt it ([`Count`]).
+//!
+//! A generator that becomes `async def` gives an async generator, which only
+//! `async for` iterates over (bead yonk-1lp83.98). All of the above holds for
+//! it too, except that:
+//!
+//! - It is a generator in base, on the calling side and in the merge, by a
+//!   `yield` of its own ([`made`]). A sync one never returns an awaitable.
+//! - The broken uses are a plain `for`, in a statement or a comprehension,
+//!   `list(rows())` and `next(rows())` ([`by_builtin`]), unless the file may
+//!   give `list` or `next` another meaning ([`rebound_builtins`]). Arithmetic,
+//!   an attribute, an index and a bare `rows()` were no use of a sync
+//!   generator either.
+//! - The message gives the lines of the new uses ([`new_lines`]).
+//!
+//! Still missed for a generator: `tuple`, `set`, `sorted`, `sum`, `iter` and
+//! other builtins; `*rows()`, unpacking and `in`; `.send()` and
+//! `.__next__()`; `yield from rows()`; and a function that was no generator
+//! before the merge.
 //!
 //! Limits: not reported are a result used through a variable of a module or
 //! class, or one bound more than once; methods called other than through
@@ -123,19 +140,20 @@ fn check_home(files: &[FileAnalysis], home: usize, side: MergeSide, out: &mut Ve
         {
             continue;
         }
+        let Some(made) = made(f, y, full) else {
+            continue;
+        };
         let target = Target {
             files,
             home,
             full,
             class,
             name,
+            made,
         };
-        if !target.is_coroutine() {
-            continue;
-        }
         match target.broken_calls(home, MERGED) {
             None => continue,
-            Some(count) if class.is_some() && count.sure == 0 => continue,
+            Some(calls) if class.is_some() && calls.count.sure == 0 => continue,
             Some(_) => {}
         }
         let mut added = Vec::new();
@@ -143,21 +161,79 @@ fn check_home(files: &[FileAnalysis], home: usize, side: MergeSide, out: &mut Ve
             if class.is_some() && i != home {
                 continue;
             }
-            if let Some(count) = target.added(i, x, y) {
-                added.push((caller.path, count));
+            if let Some((count, lines)) = target.added(i, x, y) {
+                added.push((caller.path, count, lines));
             }
         }
         if added.is_empty()
             || target.adds_overall(x) != Some(true)
-            || may_return_awaitable(files, home, x, y, full)
+            || (made == Made::Coroutine && may_return_awaitable(files, home, x, y, full))
             || (class.is_some() && method_may_differ(files, home, name))
         {
             continue;
         }
-        for (path, count) in added {
-            out.push(finding(path, &target, side, count));
+        for (path, count, lines) in added {
+            out.push(finding(path, &target, side, count, &lines));
         }
     }
+}
+
+/// What calling a function gives once it is `async def`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Made {
+    Coroutine,
+    /// An async generator, of a function that was a generator before.
+    Generator,
+}
+
+/// What the merged function `full` of `f`, which was sync in version `y`,
+/// gives. `None` if it isn't certainly found, or if a `yield` makes that
+/// unclear: one that is not its own, or that base or `y` doesn't have, or one
+/// in a function that can't be `async def`. Reads one tree at a time.
+fn made(f: &FileAnalysis, y: usize, full: &str) -> Option<Made> {
+    {
+        let src = f.src[MERGED];
+        let tree = f.tree(MERGED)?;
+        let def = definition(tree.root_node(), src, full)?;
+        if !any_under(def, |n| n.kind() == "yield") {
+            return Some(Made::Coroutine);
+        }
+        // Both are syntax errors in an async generator.
+        let invalid = |n: Node| match n.kind() {
+            "yield" => {
+                let mut c = n.walk();
+                let from = n.children(&mut c).any(|n| n.kind() == "from");
+                from
+            }
+            "return_statement" => n.named_child(0).is_some_and(|n| n.kind() != "comment"),
+            _ => false,
+        };
+        if !yields(def) || any_under(def, |n| invalid(n) && is_own(n, def)) {
+            return None;
+        }
+    }
+    for v in [BASE, y] {
+        let tree = f.tree(v)?;
+        if !yields(definition(tree.root_node(), f.src[v], full)?) {
+            return None;
+        }
+    }
+    Some(Made::Generator)
+}
+
+/// Whether the function `def` is a generator: its body has a `yield` that is
+/// not in a function or lambda inside it.
+fn yields(def: Node) -> bool {
+    def.child_by_field_name("body").is_some_and(|body| {
+        any_under(body, |n| {
+            n.is_named() && n.kind() == "yield" && is_own(n, def)
+        })
+    })
+}
+
+/// Whether `node` is in `def` itself, not in a function or class inside it.
+fn is_own(node: Node, def: Node) -> bool {
+    scope_of(node).is_some_and(|scope| scope.id() == def.id())
 }
 
 /// Whether version `v` of `f` defines the function or method (`Class.name`)
@@ -468,11 +544,27 @@ fn method_may_differ(files: &[FileAnalysis], home: usize, name: &str) -> bool {
     })
 }
 
-fn finding(path: Option<&str>, target: &Target, side: MergeSide, count: usize) -> Finding {
-    let calls = if count == 1 {
-        "a call that uses its result".to_string()
-    } else {
-        format!("{count} calls that use their result")
+/// `lines` are those of the new uses, for a generator.
+fn finding(
+    path: Option<&str>,
+    target: &Target,
+    side: MergeSide,
+    count: usize,
+    lines: &[usize],
+) -> Finding {
+    let calls = match (target.made, count) {
+        (Made::Coroutine, 1) => "a call that uses its result without `await`".to_string(),
+        (Made::Coroutine, _) => {
+            format!("{count} calls that use their result without `await`")
+        }
+        (Made::Generator, 1) => format!("a plain iteration over it (line {})", listed(lines)),
+        (Made::Generator, _) => {
+            format!("{count} plain iterations over it (lines {})", listed(lines))
+        }
+    };
+    let what = match target.made {
+        Made::Coroutine => "",
+        Made::Generator => "the generator ",
     };
     Finding {
         path: path.map(str::to_string),
@@ -480,12 +572,77 @@ fn finding(path: Option<&str>, target: &Target, side: MergeSide, count: usize) -
         symbol: target.name.to_string(),
         side: Some(side),
         message: format!(
-            "{} made `{}` async, but {} added {calls} without `await`",
+            "{} made {what}`{}` async, but {} added {calls}",
             side.name(),
             target.full,
             side.other().name(),
         ),
     }
+}
+
+/// `4, 9`
+fn listed(lines: &[usize]) -> String {
+    let lines: Vec<String> = lines.iter().map(usize::to_string).collect();
+    lines.join(", ")
+}
+
+/// The broken calls in one version of a file.
+#[derive(Default)]
+struct Calls<'s> {
+    count: Count,
+    /// Where each `sure` one of an async generator is used.
+    uses: Vec<Use<'s>>,
+}
+
+/// A place in a file that iterates over an async generator.
+struct Use<'s> {
+    /// From 1.
+    line: usize,
+    /// The name of the function it is in, and the text of the line, which
+    /// tell it from other uses in another version of the file.
+    key: (&'s str, &'s str),
+}
+
+impl<'s> Use<'s> {
+    fn of(node: Node, src: &'s str) -> Use<'s> {
+        let function = scope_of(node).and_then(|scope| node_field(scope, "name", src));
+        let at = node.start_byte();
+        let before = src.get(..at).and_then(|text| text.rfind('\n'));
+        let text = src
+            .get(before.map_or(0, |end| end + 1)..)
+            .and_then(|rest| rest.lines().next());
+        Use {
+            line: node.start_position().row + 1,
+            key: (
+                function.unwrap_or_default(),
+                text.unwrap_or_default().trim(),
+            ),
+        }
+    }
+}
+
+/// The lines of the first `count` of the `merged` uses that are not among
+/// `before`, those of the version with the async function.
+fn new_lines(merged: Vec<Use>, before: &[Use], count: usize) -> Vec<usize> {
+    let mut old: Vec<_> = before.iter().map(|u| u.key).collect();
+    let mut new = merged;
+    new.retain(|u| match old.iter().position(|key| *key == u.key) {
+        Some(at) => {
+            old.swap_remove(at);
+            false
+        }
+        None => true,
+    });
+    new.iter().take(count).map(|u| u.line).collect()
+}
+
+/// What tells whether a call in a file is broken.
+struct Context {
+    made: Made,
+    /// The file names an error that [`guarded`] looks for.
+    guards: bool,
+    /// Those of [`ITERATES`] that may mean something else in the file.
+    rebound: Vec<&'static str>,
 }
 
 /// Broken calls in one version of a file. A call that only `maybe` counts is
@@ -501,15 +658,32 @@ struct Count {
 
 impl Count {
     /// Count `call` if it is broken. `certain`: it certainly calls the
-    /// function. `guards`: the file names an error that [`guarded`] looks for.
-    fn add(&mut self, call: Node, src: &str, certain: bool, guards: bool) {
-        let caught = |node| guards && guarded(node, src);
-        let direct = is_broken(call, src);
-        let sure = certain
-            && !caught(call)
-            && (direct || misused_variable(call, src).is_some_and(|used| !caught(used)));
-        self.sure += usize::from(sure);
-        self.maybe += usize::from(sure || direct || may_misuse_variable(call, src));
+    /// function. Gives the node where its result is used if that is certainly
+    /// broken: the call, or a variable.
+    fn add<'t>(
+        &mut self,
+        call: Node<'t>,
+        src: &str,
+        certain: bool,
+        context: &Context,
+    ) -> Option<Node<'t>> {
+        let made = context.made;
+        let doubtful = |node| {
+            (context.guards && guarded(node, src))
+                || (made == Made::Generator
+                    && by_builtin(node, src).is_some_and(|name| context.rebound.contains(&name)))
+        };
+        let direct = is_broken(call, src, made);
+        let used = if !certain || doubtful(call) {
+            None
+        } else if direct {
+            Some(call)
+        } else {
+            misused_variable(call, src, made).filter(|used| !doubtful(*used))
+        };
+        self.sure += usize::from(used.is_some());
+        self.maybe += usize::from(used.is_some() || direct || may_misuse_variable(call, src, made));
+        used
     }
 
     /// How many calls were added since `before`: 0 unless both numbers grew.
@@ -527,29 +701,22 @@ struct Target<'f, 'a> {
     full: &'f str,
     class: Option<&'f str>,
     name: &'f str,
+    made: Made,
 }
 
-impl Target<'_, '_> {
-    /// Whether calling the merged function gives a coroutine: it is certainly
-    /// found, and has no `yield`, which would make it an async generator.
-    fn is_coroutine(&self) -> bool {
-        let Some(f) = self.files.get(self.home) else {
-            return false;
-        };
-        let Some(tree) = f.tree(MERGED) else {
-            return false;
-        };
-        let def = definition(tree.root_node(), f.src[MERGED], self.full);
-        def.is_some_and(|def| !any_under(def, |n| n.kind() == "yield"))
-    }
-
+impl<'a> Target<'_, 'a> {
     /// How many broken calls version `y` added to file `i` that version `x`,
-    /// with the async function, does not have. `None` if none or unknown.
-    fn added(&self, i: usize, x: usize, y: usize) -> Option<usize> {
-        let merged = self.broken_calls(i, MERGED).filter(|n| n.sure > 0)?;
-        let count = merged.growth(self.broken_calls(i, x)?);
-        let by_y = |y: Count| Some(y.growth(self.broken_calls(i, BASE)?));
-        (count > 0 && by_y(self.broken_calls(i, y)?)? > 0).then_some(count)
+    /// with the async function, does not have, and for a generator their
+    /// lines. `None` if none or unknown.
+    fn added(&self, i: usize, x: usize, y: usize) -> Option<(usize, Vec<usize>)> {
+        let merged = self
+            .broken_calls(i, MERGED)
+            .filter(|calls| calls.count.sure > 0)?;
+        let before = self.broken_calls(i, x)?;
+        let count = merged.count.growth(before.count);
+        let by_y = |y: Count| Some(y.growth(self.broken_calls(i, BASE)?.count));
+        (count > 0 && by_y(self.broken_calls(i, y)?.count)? > 0)
+            .then(|| (count, new_lines(merged.uses, &before.uses, count)))
     }
 
     /// Whether the merged files together have more broken calls than version
@@ -561,11 +728,11 @@ impl Target<'_, '_> {
             if f.src[MERGED] == f.src[x] {
                 continue; // The same count in both.
             }
-            let count = self.broken_calls(i, x)?;
+            let count = self.broken_calls(i, x)?.count;
             before.sure += count.sure;
             before.maybe += count.maybe;
             // Calls that may be broken don't count as new ones.
-            let count = self.broken_calls(i, MERGED).unwrap_or_default();
+            let count = self.broken_calls(i, MERGED).unwrap_or_default().count;
             after.sure += count.sure;
             after.maybe += count.maybe;
         }
@@ -574,11 +741,11 @@ impl Target<'_, '_> {
 
     /// Calls in version `v` of file `i` whose result is used as a plain value;
     /// `None` if the name may mean something else there.
-    fn broken_calls(&self, i: usize, v: usize) -> Option<Count> {
+    fn broken_calls(&self, i: usize, v: usize) -> Option<Calls<'a>> {
         let f = self.files.get(i)?;
         let src = f.src[v];
         if f.lang != Language::Python || !mentions(src, self.name) {
-            return Some(Count::default());
+            return Some(Calls::default());
         }
         if !f.tree_ok(v) || REPLACES.iter().any(|word| mentions(src, word)) {
             return None;
@@ -587,7 +754,21 @@ impl Target<'_, '_> {
             .iter()
             .any(|error| mentions(src, error));
         let tree = f.tree(v)?;
-        let mut count = Count::default();
+        let context = Context {
+            made: self.made,
+            guards,
+            rebound: match self.made {
+                Made::Coroutine => Vec::new(),
+                Made::Generator => rebound_builtins(tree.root_node(), src),
+            },
+        };
+        let mut calls = Calls::default();
+        let mut add = |call: Node, certain: bool| {
+            let used = calls.count.add(call, src, certain, &context);
+            if let Some(used) = used.filter(|_| self.made == Made::Generator) {
+                calls.uses.push(Use::of(used, src));
+            }
+        };
         if let Some(class) = self.class {
             if mentions(src, "__getattribute__") {
                 return None;
@@ -603,15 +784,15 @@ impl Target<'_, '_> {
                 if is_method_call(node, src, self.name) {
                     let certain =
                         class.is_some_and(|class| is_on_self(node, class, src, &mut rebinds));
-                    count.add(node, src, certain, guards);
+                    add(node, certain);
                 }
             });
         } else {
             for call in self.function_calls(f, i, v, &tree)? {
-                count.add(call, src, true, guards);
+                add(call, true);
             }
         }
-        Some(count)
+        Some(calls)
     }
 
     /// The calls in version `v` of `f`, which is file `i`, that certainly
@@ -754,11 +935,11 @@ fn is_on_self(call: Node, class: Node, src: &str, rebinds: &mut Option<(usize, b
     }
 }
 
-/// The use that breaks if `call` gives a coroutine and a statement of a
+/// The use that breaks if `call` gives what `made` says and a statement of a
 /// function assigns it to a variable: the first use after that, further down
 /// in the same block. `None` if the function may bind the variable anywhere
 /// else, or may use it in another way before.
-fn misused_variable<'t>(call: Node<'t>, src: &str) -> Option<Node<'t>> {
+fn misused_variable<'t>(call: Node<'t>, src: &str, made: Made) -> Option<Node<'t>> {
     let value = outside_parentheses(call);
     let assignment = value.parent().filter(|p| p.kind() == "assignment")?;
     let target = assignment.child_by_field_name("left")?;
@@ -785,7 +966,7 @@ fn misused_variable<'t>(call: Node<'t>, src: &str) -> Option<Node<'t>> {
         }
         !is_read(n, src)
     });
-    let used = first.filter(|n| !unsure && is_misused(*n, src))?;
+    let used = first.filter(|n| !unsure && is_misused(*n, src, made))?;
     if scope_of(used)?.id() != function.id() {
         return None;
     }
@@ -804,7 +985,11 @@ fn misused_variable<'t>(call: Node<'t>, src: &str) -> Option<Node<'t>> {
                 | "dictionary_comprehension"
                 | "generator_expression"
         );
-        if reorders && any_under(n, |n| is_variable(n, src, name) && !is_misused(n, src)) {
+        if reorders
+            && any_under(n, |n| {
+                is_variable(n, src, name) && !is_misused(n, src, made)
+            })
+        {
             return None;
         }
     }
@@ -812,8 +997,8 @@ fn misused_variable<'t>(call: Node<'t>, src: &str) -> Option<Node<'t>> {
 }
 
 /// Whether the result of `call` is assigned to something that the same
-/// function, or the module, uses anywhere in a way no coroutine supports.
-fn may_misuse_variable(call: Node, src: &str) -> bool {
+/// function, or the module, uses anywhere in a way that `made` doesn't support.
+fn may_misuse_variable(call: Node, src: &str, made: Made) -> bool {
     let mut node = call;
     let mut names = Vec::new();
     while let Some(parent) = node.parent() {
@@ -854,7 +1039,7 @@ fn may_misuse_variable(call: Node, src: &str) -> bool {
         }
         // `self.r[0]` uses the attribute `r`.
         let member = n.parent().filter(|p| is_field(*p, "attribute", n));
-        is_misused(member.unwrap_or(n), src)
+        is_misused(member.unwrap_or(n), src, made)
     })
 }
 
@@ -878,7 +1063,7 @@ fn is_variable(node: Node, src: &str, name: &str) -> bool {
 /// `global`, `:=`, `as`, an import, a `case` and anything unknown are not.
 fn is_read(node: Node, src: &str) -> bool {
     !is_target(node)
-        && (is_misused(node, src)
+        && (is_misused(node, src, Made::Coroutine)
             || node.parent().is_some_and(|p| {
                 matches!(
                     p.kind(),
@@ -937,24 +1122,31 @@ fn outside_parentheses(node: Node) -> Node {
     node
 }
 
-/// Whether the result of `call` is used in a way a coroutine doesn't support,
-/// or thrown away without having run.
-fn is_broken(call: Node, src: &str) -> bool {
-    is_misused(call, src)
-        || outside_parentheses(call)
-            .parent()
-            .is_some_and(|p| p.kind() == "expression_statement" && p.named_child_count() == 1)
+/// Whether the result of `call` is used in a way that `made` doesn't support,
+/// or thrown away without having run, which a sync generator didn't either.
+fn is_broken(call: Node, src: &str, made: Made) -> bool {
+    is_misused(call, src, made)
+        || (made == Made::Coroutine
+            && outside_parentheses(call)
+                .parent()
+                .is_some_and(|p| p.kind() == "expression_statement" && p.named_child_count() == 1))
 }
 
 /// Whether the value of the expression `node` is used in a way a coroutine
-/// doesn't support.
-fn is_misused(node: Node, src: &str) -> bool {
+/// doesn't support, or an async generator where a sync one worked.
+fn is_misused(node: Node, src: &str, made: Made) -> bool {
     let node = outside_parentheses(node);
     let Some(parent) = node.parent() else {
         return false;
     };
     let operator = || node_field(parent, "operator", src).unwrap_or_default();
     match parent.kind() {
+        "for_statement" | "for_in_clause" => {
+            let mut c = parent.walk();
+            let is_async = parent.children(&mut c).any(|n| n.kind() == "async");
+            !is_async && is_field(parent, "right", node)
+        }
+        _ if made == Made::Generator => by_builtin(node, src).is_some(),
         // Not `|`, `>>`, `@` and the like, which libraries often overload.
         "binary_operator" => is_arithmetic(operator()),
         "augmented_assignment" => {
@@ -967,13 +1159,53 @@ fn is_misused(node: Node, src: &str) -> bool {
                 && node_field(parent, "attribute", src).is_some_and(|a| !is_coroutine_member(a))
         }
         "subscript" => is_field(parent, "value", node),
-        "for_statement" | "for_in_clause" => {
-            let mut c = parent.walk();
-            let is_async = parent.children(&mut c).any(|n| n.kind() == "async");
-            !is_async && is_field(parent, "right", node)
-        }
         _ => false,
     }
+}
+
+/// Builtins that iterate over their first argument.
+const ITERATES: [&str; 2] = ["list", "next"];
+
+/// The one of [`ITERATES`] that is called with the expression `node` to
+/// iterate over, by its name: `list(node)`, `next(node)` or `next(node, 0)`.
+fn by_builtin(node: Node, src: &str) -> Option<&'static str> {
+    let node = outside_parentheses(node);
+    let arguments = node.parent().filter(|p| p.kind() == "argument_list")?;
+    let function = arguments
+        .parent()
+        .filter(|p| p.kind() == "call")?
+        .child_by_field_name("function")?;
+    let name = ITERATES
+        .into_iter()
+        .find(|name| is_named(function, src, name))?;
+    let mut c = arguments.walk();
+    let mut given = arguments
+        .named_children(&mut c)
+        .filter(|n| n.kind() != "comment");
+    let first = given.next()?.id() == node.id();
+    (first && (name != "list" || given.next().is_none())).then_some(name)
+}
+
+/// Those of [`ITERATES`] that something in the file `root` may bind to
+/// another value.
+fn rebound_builtins(root: Node, src: &str) -> Vec<&'static str> {
+    let mut names = ITERATES.to_vec();
+    names.retain(|name| {
+        mentions(src, name)
+            && any_under(root, |n| {
+                n.kind() == "wildcard_import"
+                    || (is_variable(n, src, name) && !is_read(n, src) && !is_annotation(n))
+            })
+    });
+    names
+}
+
+/// Whether `node` is the name of a type: `x: list`, `x: list[int]`.
+fn is_annotation(node: Node) -> bool {
+    !is_target(node)
+        && node
+            .parent()
+            .is_some_and(|p| matches!(p.kind(), "type" | "generic_type"))
 }
 
 fn is_arithmetic(operator: &str) -> bool {
@@ -1130,5 +1362,15 @@ mod tests {
         assert_eq!(found, 1);
         // One tree at a time, and the count above does see a parse.
         assert_eq!(peak, USE.len());
+    }
+
+    #[test]
+    fn a_generator_is_read_one_tree_at_a_time() {
+        const SYNC: &str = "def rows():\n    yield 1\n";
+        const ASYNC: &str = "async def rows():\n    yield 1\n";
+        const USE: &str = "from a import rows\n\n\ndef use():\n    return list(rows())\n";
+        let caller = ("b.py", ["", "", USE, USE]);
+        let (found, peak) = run_without_trees([("a.py", [SYNC, ASYNC, SYNC, ASYNC]), caller]);
+        assert_eq!((found, peak), (1, USE.len()));
     }
 }
