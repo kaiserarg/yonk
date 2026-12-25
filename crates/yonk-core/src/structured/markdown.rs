@@ -26,9 +26,12 @@
 //! a conflict when a side keeps no item of a list that both sides changed, or
 //! has an item of another list in it. A section can look right on its own while
 //! the file is not: when a row or item that one side moved to another section and
-//! the other side deleted would come back, the file stays a conflict. So it does
-//! when both sides added one name to a section, even where the line merge kept
-//! both (one at the top of a table, one at the bottom).
+//! the other side deleted would come back, the file stays a conflict. The same
+//! goes for any other line, also when it only moved past a table or a list. So it
+//! does when both sides added one name or one line of text to a section, even
+//! where the line merge kept both (one at the top of a table, one at the bottom),
+//! and when both took a line of text away and one added another, which may be the
+//! same text moved and edited.
 //!
 //! Only a merge the line merge itself can't do cleanly is attempted: when
 //! git's merge is clean, the result is [`Structured::Unsupported`] and the
@@ -615,7 +618,7 @@ fn merge_sections(
         // Once a part is merged by row, the file is no longer git's own merge,
         // so the parts that the line merge handled must hold up too.
         for (key, [b, o, t], merged) in &changed {
-            if added_twice([b, o, t, merged]) {
+            if added_twice([b, o, t, merged]) || text_moved([b, o, t, merged]) {
                 return Ok(clash(key));
             }
         }
@@ -881,28 +884,79 @@ fn check_rows(versions: [&[Table<'_>]; 3], merged: &[Table<'_>]) -> Option<()> {
         .then_some(())
 }
 
-/// Does the merged file have no table row or list item more often than both
-/// sides' changes add up to? Sections are merged one at a time, so this is what
-/// catches a row or item that one side moved to another section and the other
+/// Does the merged file have nothing more often than both sides' changes add up
+/// to? Parts are merged one at a time, so this is what catches a row, an item or
+/// a line of text that one side moved to another part or section and the other
 /// side deleted, or moved elsewhere. Rows and items go by [`entry_name`], so one
-/// edited on the way, or moved from a table to a list, is still found.
+/// edited on the way, or moved from a table to a list, is still found; every
+/// line goes by its text and by its [`spelling`].
 fn nothing_came_back(base: &str, ours: &str, theirs: &str, merged: &str) -> bool {
-    let mut counts = HashMap::<String, [usize; 4]>::new();
+    // The first part of a key keeps the three kinds of names apart.
+    let mut counts = HashMap::<(u8, String), [usize; 4]>::new();
     for (i, text) in [base, ours, theirs, merged].into_iter().enumerate() {
         let mut lines = text.lines().peekable();
         while let Some(line) = lines.next() {
-            if lines.next_if(|l| is_delimiter(l)).is_some() {
-                // The line above it is a table's header.
+            if line.trim().is_empty() || is_delimiter(line) {
                 continue;
             }
-            if let Some(name) = entry_name(line) {
-                counts.entry(name).or_default()[i] += 1;
+            // The line above a delimiter is a table's header, not a row.
+            let header = lines.peek().is_some_and(|l| is_delimiter(l));
+            let names = [
+                entry_name(line).filter(|_| !header),
+                Some(line.trim().to_owned()),
+                Some(spelling(line)).filter(|s| !s.is_empty()),
+            ];
+            for (kind, name) in (0..).zip(names) {
+                if let Some(name) = name {
+                    counts.entry((kind, name)).or_default()[i] += 1;
+                }
             }
         }
     }
     counts
         .into_values()
         .all(|[b, o, t, m]| m == 0 || m + b <= o + t)
+}
+
+/// A line as [`row_key`] reads it, without quote marks and list markers, so that
+/// text put in bold, quoted or made a list item on the way is still found.
+fn spelling(line: &str) -> String {
+    let text = line.trim_start_matches([' ', '\t', '>']);
+    match entry(text) {
+        Some((true, item)) => row_key(item_text(item)),
+        _ => row_key(text),
+    }
+}
+
+/// Did the sides of a section move one text in ways that leave both copies, or
+/// bring it back? Looks at the lines that are no row, item or table header:
+///
+/// - both sides took a line away and one of them added another line: that may be
+///   the same text, moved and edited, which the other side deleted;
+/// - both sides added a line and the merge has both copies.
+fn text_moved(versions: [&str; 4]) -> bool {
+    let mut counts = HashMap::<&str, [usize; 4]>::new();
+    for (i, text) in versions.into_iter().enumerate() {
+        let mut lines = text.lines().peekable();
+        while let Some(line) = lines.next() {
+            let header = lines.peek().is_some_and(|l| is_delimiter(l));
+            if !(header || line.trim().is_empty() || is_delimiter(line))
+                && entry_name(line).is_none()
+            {
+                counts.entry(line.trim()).or_default()[i] += 1;
+            }
+        }
+    }
+    let (mut gone, mut new) = (false, false);
+    for (line, [b, o, t, m]) in counts {
+        gone |= o < b && t < b;
+        new |= o != t && o.max(t) > b;
+        // Fences and rules are often there twice.
+        if o > b && t > b && m > o.max(t) && line.contains(char::is_alphanumeric) {
+            return true;
+        }
+    }
+    gone && new
 }
 
 /// Is `line` the delimiter row of a table, with or without outer pipes?

@@ -1081,6 +1081,192 @@ fn other_changes_next_to_a_part_merged_by_row_merge() {
     );
 }
 
+/// A block (a one-row table or a list), alone and with the row or item that
+/// ours and theirs add to it.
+const BLOCKS: [(&str, [&str; 3]); 2] = [
+    (
+        "a list",
+        [
+            "- cut\n- fold",
+            "- cut\n- fold\n- glue",
+            "- cut\n- fold\n- ink",
+        ],
+    ),
+    (
+        "a table",
+        [
+            "| Input | Meaning |\n| --- | --- |\n| `a` | a |",
+            "| Input | Meaning |\n| --- | --- |\n| `a` | a |\n| `x` | x |",
+            "| Input | Meaning |\n| --- | --- |\n| `a` | a |\n| `y` | y |",
+        ],
+    ),
+];
+
+/// A section of paragraphs and blocks.
+fn page(parts: &[&str]) -> String {
+    let parts: Vec<_> = parts.iter().filter(|p| !p.is_empty()).copied().collect();
+    format!("# Tool\n\n{}\n", parts.join("\n\n"))
+}
+
+/// A paragraph long enough that git keeps the block and moves the paragraph.
+const LONG: &str = "\
+The lid opens to the left.
+Hold the grip while it turns.
+A click tells you it is shut.
+Do not force the hinge.
+Wipe the blade after each use.
+Store it in a dry place.
+Keep it away from heat.
+Ask for help when it jams.";
+const SHORT: &str = "Hold the grip while it turns.";
+
+#[test]
+fn text_moved_past_a_block_and_deleted_is_not_restored() {
+    for (block, [old, more, other]) in BLOCKS {
+        for down in [false, true] {
+            let at = |text: &str, below: bool, block: &str| {
+                let (a, b) = if below { ("", text) } else { (text, "") };
+                page(&["Intro.", a, block, b, "After."])
+            };
+            conflicts(
+                &format!("{block}, down: {down}"),
+                &at(LONG, !down, old),
+                &at(LONG, down, old),
+                &at("", down, old),
+            );
+            for text in [LONG, SHORT] {
+                conflicts(
+                    &format!("{block}, down: {down}, with additions: {text}"),
+                    &at(text, !down, old),
+                    &at(text, down, more),
+                    &at("", down, other),
+                );
+            }
+            // (what, the paragraph as it reads where ours moved it)
+            for (what, moved) in [
+                ("bold", "Hold the **grip** while it turns."),
+                ("letter case", "hold the grip while it turns."),
+                ("quoted", "> Hold the grip while it turns."),
+                ("reworded", "Always hold the grip."),
+            ] {
+                conflicts(
+                    &format!("{block}, down: {down}, {what}"),
+                    &at(SHORT, !down, old),
+                    &at(moved, down, more),
+                    &at("", down, other),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_long_text_moved_with_an_edit_and_deleted_is_not_restored() {
+    let edited = LONG.replace("Do not force", "Never force");
+    for (block, [old, more, other]) in BLOCKS {
+        conflicts(
+            block,
+            &page(&["Intro.", old, LONG, "After."]),
+            &page(&["Intro.", &edited, more, "After."]),
+            &page(&["Intro.", other, "After."]),
+        );
+    }
+}
+
+/// The line joins the list as an item, where the other side deleted it.
+#[test]
+fn text_that_became_an_item_and_was_deleted_is_not_restored() {
+    conflicts(
+        "to an item",
+        &page(&["Intro.", "- cut\n- fold", SHORT, "After."]),
+        &page(&["Intro.", &format!("- cut\n- fold\n- {SHORT}"), "After."]),
+        &page(&["Intro.", "- cut\n- fold\n- ink", "After."]),
+    );
+}
+
+#[test]
+fn text_moved_to_two_places_is_not_doubled() {
+    // Longer than the moved text, so git sees the text move, not the intro.
+    let intro: String = (1..=12).map(|n| format!("Step {n} of the intro.\n")).collect();
+    let intro = intro.trim_end();
+    for (block, [old, more, other]) in BLOCKS {
+        for (text, ours, theirs) in [(LONG, old, old), (LONG, more, other), (SHORT, more, other)] {
+            conflicts(
+                &format!("{block}, {ours}: {text}"),
+                &page(&[intro, text, old, "After."]),
+                &page(&[text, intro, ours, "After."]),
+                &page(&[intro, theirs, text, "After."]),
+            );
+        }
+    }
+}
+
+#[test]
+fn one_new_text_above_and_below_a_block_is_not_doubled() {
+    for (block, [old, more, other]) in BLOCKS {
+        for text in [LONG, SHORT] {
+            conflicts(
+                &format!("{block}: {text}"),
+                &page(&["Intro.", old, "After."]),
+                &page(&["Intro.", text, more, "After."]),
+                &page(&["Intro.", other, text, "After."]),
+            );
+        }
+    }
+}
+
+#[test]
+fn text_moved_to_another_section_and_deleted_is_not_restored() {
+    for (block, [old, more, other]) in BLOCKS {
+        for down in [true, false] {
+            let file = |here: &str, block: &str, there: &str| {
+                let of = |parts: &[&str]| {
+                    let parts: Vec<_> = parts.iter().filter(|p| !p.is_empty()).copied().collect();
+                    parts.join("\n\n")
+                };
+                let (a, b) = (of(&["Intro.", here, "Next."]), of(&["Before.", there, "End."]));
+                let (a, b) = (("Use", a.as_str()), ("Care", b.as_str()));
+                let [a, b] = if down { [a, b] } else { [b, a] };
+                sections(&[a, ("Parts", block), b])
+            };
+            conflicts(
+                &format!("{block}, down: {down}"),
+                &file(SHORT, old, ""),
+                &file("", more, SHORT),
+                &file("", other, ""),
+            );
+        }
+    }
+}
+
+/// The checks above are about text that both sides touched.
+#[test]
+fn text_that_one_side_changed_next_to_a_block_merges() {
+    for (block, [old, more, other]) in BLOCKS {
+        let new = |first: &str, second: &str| {
+            let line = |b: &str| b.lines().last().unwrap().to_owned();
+            format!("{old}\n{}\n{}", line(first), line(second))
+        };
+        let (both, swapped) = (new(more, other), new(other, more));
+        let cases: [(&str, [&str; 2], [&str; 2]); 5] = [
+            ("moved down", [SHORT, ""], ["", SHORT]),
+            ("moved up", ["", SHORT], [SHORT, ""]),
+            ("added", ["", ""], [SHORT, ""]),
+            ("removed", ["", SHORT], ["", ""]),
+            ("edited", ["", SHORT], ["", "Hold the grip."]),
+        ];
+        for (what, was, now) in cases {
+            let at = |[a, b]: [&str; 2], block: &str| page(&["Intro.", a, block, b, "After."]);
+            clean(
+                &format!("{block}, {what}"),
+                [&at(was, old), &at(now, more), &at(was, other)],
+                &at(now, &both),
+                &at(now, &swapped),
+            );
+        }
+    }
+}
+
 /// A row of the model below: its first cell and its second.
 type Row = (u8, u8);
 
