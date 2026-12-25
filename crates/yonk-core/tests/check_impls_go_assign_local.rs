@@ -1,5 +1,6 @@
-//! A Go interface one side gives a new method, and a type the other side adds
-//! with `x = C{}`, where the function declares `var x I` (bead yonk-1lp83.285).
+//! A Go interface one side gives a new method, and `x = C{}` that the other side
+//! adds, where the function declares `var x I` (bead yonk-1lp83.285). That side
+//! adds the type `C` too, or base has it and there is a repository to look in.
 //! All in one package; `check_impls_go_uses.rs` has the other uses.
 use std::path::Path;
 use yonk_core::checks::{
@@ -256,8 +257,6 @@ fn a_changed_signature_is_reported() {
     assert_found("signature", &files, "u.go", message);
 }
 
-// ------------------------------------------------------------ Not reported
-
 /// The bead's own case, where base has `C`.
 fn go_impl_closure() -> Vec<File> {
     let base = "package b\n\ntype C struct{}\n\nfunc (C) A() {}\n\nfunc Z() int { return 0 }\n";
@@ -289,10 +288,9 @@ impl RepoFiles for Repo {
     }
 }
 
-/// The check itself reports this (see the unit tests of `impls_go.rs`), but
-/// `checks/mod.rs` does not give it the repository yet.
+/// The bead's own case, as `yonk check` runs it: with the repository's unchanged
+/// files.
 #[test]
-#[ignore = "yonk-1lp83.285: checks/mod.rs must call impls_go::run_in with context.repo"]
 fn a_type_of_base_is_reported_with_a_repository() {
     let message = "`I` gained method `B` in {grower}, but {author} assigns `C` to a variable of \
                    it (line 9) and `C` lacks it";
@@ -309,10 +307,63 @@ fn a_type_of_base_is_reported_with_a_repository() {
     }
 }
 
+// ------------------------------------------------------------ Not reported
+
 /// Without a repository, a file that the merge left alone may define `C.B`.
 #[test]
 fn a_type_of_base_is_not_reported_without_a_repository() {
     not_found(vec![("go-impl-closure", go_impl_closure())]);
+}
+
+/// A repository whose directories can't be listed.
+struct Unlisted;
+
+impl RepoFiles for Unlisted {
+    fn files_in(&self, _: &str) -> Option<Vec<String>> {
+        None
+    }
+
+    fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+        vec![None; paths.len()]
+    }
+}
+
+/// A repository with an unchanged `b/x.go` that can't be read.
+struct Unreadable;
+
+impl RepoFiles for Unreadable {
+    fn files_in(&self, dir: &str) -> Option<Vec<String>> {
+        Some(match dir {
+            "b" => vec!["b/x.go".to_string()],
+            _ => Vec::new(),
+        })
+    }
+
+    fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+        vec![None; paths.len()]
+    }
+}
+
+/// `a_type_of_base_is_reported_with_a_repository` has the same merge, reported.
+#[test]
+fn a_type_of_base_is_silent_when_an_unchanged_file_is_unclear() {
+    let alias = Repo(vec![("b/x.go", "package b\n\ntype D = C\n")]);
+    let generate = Repo(vec![("b/x.go", "package b\n\n//go:generate stringer\n")]);
+    let linux = "//go:build linux\n\npackage b\n\nfunc (C) B() {}\n";
+    let constrained = Repo(vec![("b/x.go", linux)]);
+    let cases: [(&str, &dyn RepoFiles); 5] = [
+        ("alias of the type", &alias),
+        ("`//go:generate`", &generate),
+        ("method for Linux only", &constrained),
+        ("directory that can't be listed", &Unlisted),
+        ("file that can't be read", &Unreadable),
+    ];
+    for (name, repo) in cases {
+        for side in SIDES {
+            let found = findings_in(name, &go_impl_closure(), side, Some(repo));
+            assert_eq!(found, [], "{name} ({side:?})");
+        }
+    }
 }
 
 #[test]

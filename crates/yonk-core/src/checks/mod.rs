@@ -1609,7 +1609,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     member_kind_ecma::run(files, opaque, &mut out);
     impls_ecma::run(files, opaque, context.repo, &mut out);
     record_ecma::run(files, opaque, &mut out);
-    impls_go::run(files, opaque, &context.go_modules, &mut out);
+    impls_go::run(files, opaque, &context.go_modules, context.repo, &mut out);
     interface_method_go::run(files, opaque, &context.go_modules, &mut out);
     impls_rust::run(files, opaque, &mut out);
     private_mod_rust::run(files, opaque, context.repo, &mut out);

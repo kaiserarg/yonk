@@ -37,14 +37,14 @@
 //! type that base lacks. A use that one side adds of a type from base is
 //! therefore silent, with one exception.
 //!
-//! That is an assignment `x = C{}`, if the check is given the repository
-//! ([`run_in`]). All versions must then declare `C` once, in full, in the
-//! merge's files, and neither base nor the side that changed the interface may
-//! have a use of `C` as `I` that the check sees. The unchanged Go files of the
-//! directory are read last. Nothing is reported if they can't be listed or read,
-//! or if one has `//go:generate`, an alias of `C`, or both `C` and the name of a
-//! gained method. [`super::run`] calls [`run`], which has no repository, so
-//! this exception is not in use yet.
+//! That is an assignment `x = C{}`, if the check is given the repository:
+//! [`super::check_merge_in`], which the CLI uses, gives it, and
+//! [`super::check_merge`] has none, so it stays silent. All versions must then
+//! declare `C` once, in full, in the merge's files, and neither base nor the
+//! side that changed the interface may have a use of `C` as `I` that the check
+//! sees. The unchanged Go files of the directory are read last. Nothing is
+//! reported if they can't be listed or read, or if one has `//go:generate`, an
+//! alias of `C`, or both `C` and the name of a gained method.
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out: embedded fields and interfaces, type parameters, aliases of the type,
@@ -227,20 +227,10 @@ const BASIC: &[&str] = &[
     "uintptr",
 ];
 
-/// Run this check over the analyzed files (see [`super::run`]), without a
-/// repository.
+/// Run this check over the analyzed files (see [`super::run`]). `repo`, if there
+/// is one, is asked for the methods that files the merge left alone give a type
+/// of base.
 pub(super) fn run(
-    files: &[FileAnalysis],
-    opaque: &[&str],
-    modules: &GoModules,
-    out: &mut Vec<Finding>,
-) {
-    run_in(files, opaque, modules, None, out);
-}
-
-/// [`run`], with the repository, if there is one, to look in the files that the
-/// merge left alone for the methods of a type that base has.
-fn run_in(
     files: &[FileAnalysis],
     opaque: &[&str],
     modules: &GoModules,
@@ -729,8 +719,8 @@ impl<'m, 'a> Merge<'m, 'a> {
 
     /// The finding for the first of `uses`, all of one type as one interface,
     /// that is in every build and compiled in `author`, the version that added
-    /// the type or its assignment. That one has the uses `before`, and `kept` are the methods the
-    /// interface has there.
+    /// the type or its assignment. That one has the uses `before`, and `kept` are
+    /// the methods the interface has there.
     fn used(
         &self,
         uses: &[&Foreign<'a>],
@@ -2152,7 +2142,7 @@ mod tests {
             })
             .collect();
         let mut out = Vec::new();
-        let peak = reparsed::peak_of(|| run(&files, &[], modules, &mut out));
+        let peak = reparsed::peak_of(|| run(&files, &[], modules, None, &mut out));
         (out.len(), peak)
     }
 
@@ -2291,7 +2281,7 @@ mod tests {
             .collect();
         let mut out = Vec::new();
         let peak = reparsed::peak_of(|| {
-            run_in(&analyzed, &[], &Default::default(), repo, &mut out);
+            run(&analyzed, &[], &Default::default(), repo, &mut out);
         });
         assert!(out.iter().all(|f| f.side == Some(grower)));
         (out.into_iter().map(|f| f.message).collect(), peak > 0)
