@@ -402,8 +402,10 @@ pub fn merge_files_traced(
     };
     let grouped = Some([gb, go, gt]);
     let calls = Default::default();
+    let parses = [&pb, &po, &pt];
     let traced = trace.as_deref_mut();
-    let r = entity_merge(lang, src, [&pb, &po, &pt], grouped, calls, opts, traced)?;
+    let r = entity_merge(lang, src, parses, grouped, calls, opts, traced)?;
+    let r = whole_file_rules(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     Ok(refuse_misplaced(lang, src, &opts.line, r, trace))
 }
 
@@ -1470,6 +1472,21 @@ thread_local! {
     /// The module [`stand_in`] answers for and the name it looks for.
     static STAND_IN: std::cell::Cell<Option<(&'static str, &'static str)>> =
         const { std::cell::Cell::new(None) };
+
+    /// The rule [`offered`] answers for and the text it gives.
+    static RULE: std::cell::Cell<Option<(&'static str, &'static str)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// What the rule `module` answered: `result`, unless a test chose that module
+/// and gave the text it is to return.
+#[cfg_attr(not(test), allow(unused_variables))]
+fn offered(module: &str, result: Option<String>) -> Option<String> {
+    #[cfg(test)]
+    if let Some((_, text)) = RULE.get().filter(|(m, _)| *m == module) {
+        return Some(text.to_owned());
+    }
+    result
 }
 
 /// Stands in for the check of `module`, one that [`doubled_name`] asks: yes
@@ -2486,6 +2503,56 @@ fn unbound_fallback(
         // Git's line merge was clean: the conflict is Yonk's.
         line_conflicts: Some(0),
         breaks: dangling,
+        ..r
+    }
+}
+
+/// `r`, or the clean merge of a rule that looks at the whole file, before it
+/// is split into units. Asked only when everything else left a conflict, and
+/// not about one that Yonk keeps on purpose (git merges it cleanly, or a check
+/// found a break). A result that fails a check leaves `r` as it was.
+fn whole_file_rules(
+    lang: Language,
+    src: Sources,
+    parses: [&Parsed; 3],
+    opts: &line::MergeOptions,
+    r: MergeReport,
+    trace: Option<&mut crate::provenance::Trace>,
+) -> MergeReport {
+    let deliberate = r.breaks > 0 || r.refused_clean || r.line_conflicts == Some(0);
+    if matches!(r.outcome, MergeOutcome::Clean(_)) || deliberate {
+        return r;
+    }
+    let texts = [src.base, src.ours, src.theirs];
+    let Some(text) = offered("line_endings", line_endings::merge(texts, opts, lang))
+        .or_else(|| offered("same_edit", same_edit::merge(texts, opts, lang)))
+    else {
+        return r;
+    };
+    // First of the checks: the others find nothing in a text that doesn't parse.
+    let Ok(result) = crate::parse::parse_entities(lang, &text) else {
+        return r;
+    };
+    let units = parses.map(|p| p.entities.as_slice());
+    let [b, o, t] = units;
+    let changes = match_entities_with(b, o, t, src, &MatchOptions::for_language(lang));
+    let refused = !definitions_placed(units, &result, &HashMap::new())
+        || doubled_entry(lang, texts, &text)
+        || breaks_parsed(lang, src, parses, &text) > 0
+        || !unbound::unresolved(lang, &changes, units, src, parses, &text).is_empty()
+        || comments::openers(lang)
+            .is_some_and(|openers| comments::misplaced(texts, &text, openers));
+    if refused {
+        return r;
+    }
+    if let Some(trace) = trace {
+        trace.entities.clear();
+    }
+    MergeReport {
+        outcome: MergeOutcome::Clean(text),
+        strategy: MergeStrategy::Entity,
+        entities: Some(EntityCounts::from_changes(&changes)),
+        import_sets: 0,
         ..r
     }
 }
@@ -4352,7 +4419,7 @@ fn merge_units(
                     out.text.push_str(tb);
                 } else if import_set(&mut out, c, lang, bb, ob, tb, src) {
                 } else {
-                    let (m, side) = unit_merge([bb, ob, tb], unit_names, c.kind, opts, lang);
+                    let (m, side) = unit_merge([bb, ob, tb], unit_names, c.kind, opts, lang, src);
                     let (m, side) =
                         refuse_doubled(&mut out, [bb, ob, tb], (m, side), c.kind, opts, lang);
                     reindented = side;
@@ -4370,7 +4437,7 @@ fn merge_units(
                     out.text.push_str(code);
                 } else if import_set(&mut out, c, lang, b, o, t, src) {
                 } else {
-                    let (m, side) = unit_merge([b, o, t], unit_names, c.kind, opts, lang);
+                    let (m, side) = unit_merge([b, o, t], unit_names, c.kind, opts, lang, src);
                     let (m, side) =
                         refuse_doubled(&mut out, [b, o, t], (m, side), c.kind, opts, lang);
                     reindented = side;
@@ -4698,8 +4765,14 @@ fn unit_merge(
     kind: EntityKind,
     opts: &line::MergeOptions,
     lang: Language,
+    src: Sources,
 ) -> (line::LineMerge, Option<usize>) {
-    let (m, side) = unit_merge_unchecked(texts, names, kind, opts, lang);
+    let (mut m, mut side) = unit_merge_unchecked(texts, names, kind, opts, lang);
+    if !m.is_clean() {
+        if let Some(text) = unit_rules(texts, kind, opts, lang, src) {
+            (m, side) = (line::LineMerge { text, conflicts: 0 }, None);
+        }
+    }
     if kind == EntityKind::Constant && m.is_clean() && list_append::misplaced(lang, texts, &m.text)
     {
         let [b, o, t] = texts;
@@ -4715,6 +4788,47 @@ fn unit_merge(
         return (m, None);
     }
     (m, side)
+}
+
+/// The rules for one shape of conflict each, asked about a unit that every
+/// other merge left in conflict. [`unit_merge`] and its callers check a clean
+/// result like any other. A top-level literal that merges clean line by line
+/// conflicts on purpose (it holds a key twice), so it is not asked about.
+fn unit_rules(
+    texts: [&str; 3],
+    kind: EntityKind,
+    opts: &line::MergeOptions,
+    lang: Language,
+    src: Sources,
+) -> Option<String> {
+    let [b, o, t] = texts;
+    if kind == EntityKind::Constant && line_merge(b, o, t, opts).is_clean() {
+        return None;
+    }
+    let files = [src.base, src.ours, src.theirs];
+    offered(
+        "realigned_literal",
+        realigned_literal::merge(texts, kind, opts, lang),
+    )
+    .or_else(|| {
+        offered(
+            "import_edits",
+            import_edits::merge(texts, kind, opts, lang, files),
+        )
+    })
+    .or_else(|| offered("reflowed", reflowed::merge(texts, kind, opts, lang)))
+    .or_else(|| {
+        offered(
+            "beside_statement",
+            beside_statement::merge(texts, kind, opts, lang),
+        )
+    })
+    .or_else(|| {
+        offered(
+            "list_removals",
+            list_removals::merge(texts, kind, opts, lang),
+        )
+    })
 }
 
 /// A clean [`unit_merge`] result that holds a definition both sides added
@@ -5469,6 +5583,7 @@ fn whole_conflict(
 
 mod header;
 
+mod beside_statement; // bead yonk-cw5k9.2
 mod comments;
 pub(crate) use comments::COMMENT;
 mod decorators;
@@ -5484,7 +5599,10 @@ mod go_map_keys; // bead yonk-ww9aa
 mod go_renamed_members; // bead yonk-9wcb3
 mod go_struct_fields; // bead yonk-jdlih
 mod groups;
+mod import_edits; // bead yonk-cw5k9.2
+mod line_endings; // bead yonk-cw5k9.2
 mod list_append; // bead yonk-slg.24
+mod list_removals; // bead yonk-cw5k9.2
 mod local_cases; // bead yonk-dmeoz
 mod local_cases_go; // bead yonk-dmeoz
 mod local_cases_java; // bead yonk-dmeoz
@@ -5495,7 +5613,10 @@ mod localized; // bead yonk-pbxqb
 mod moved;
 mod narrow; // bead yonk-h5zr
 mod object_keys; // bead yonk-slg.23
+mod realigned_literal; // bead yonk-cw5k9.2
+mod reflowed; // bead yonk-cw5k9.2
 mod reindent;
+mod same_edit; // bead yonk-cw5k9.2
 mod same_statement; // bead yonk-ba6r
 mod shared_line;
 mod slid_insert; // bead yonk-hcqwp
@@ -12167,6 +12288,120 @@ function defineGetter(obj, name, getter) {
             let renamed = ours.replace("class C:", "class Renamed:");
             let [_, on] = with_stand_in(module, "twice", "f.py", [base, &renamed, &theirs]);
             assert!(on.outcome.conflicts() > 0, "{on:?}");
+        }
+    }
+
+    /// The rules for the next conflict shapes are asked but decline
+    /// (bead yonk-cw5k9.2): a real conflict stays byte for byte what it was
+    /// before they were there. None of these shapes is one a rule may solve.
+    #[test]
+    fn empty_rules_leave_conflicts_byte_for_byte() {
+        // (path, base, ours, theirs, the conflict)
+        let cases = [
+            (
+                "f.ts",
+                "const a = 1;\n\nfunction f() {\n  return 1;\n}\n",
+                "const a = 1;\n\nfunction f() {\n  return 2;\n}\n",
+                "const a = 1;\n\nfunction f() {\n  return 3;\n}\n",
+                "const a = 1;\n\nfunction f() {\n<<<<<<< ours\n  return 2;\n=======\n  return 3;\n>>>>>>> theirs\n}\n",
+            ),
+            (
+                "i.ts",
+                "import { a } from './a';\n\nexport const x = a;\n",
+                "import { a } from './b';\n\nexport const x = a;\n",
+                "import { a } from './c';\n\nexport const x = a;\n",
+                "<<<<<<< ours\nimport { a } from './b';\n=======\nimport { a } from './c';\n>>>>>>> theirs\n\nexport const x = a;\n",
+            ),
+            (
+                "l.py",
+                "import os\n\nNAMES = [\n    \"a\",\n    \"b\",\n]\n",
+                "import os\n\nNAMES = [\n    \"a\",\n    \"x\",\n]\n",
+                "import os\n\nNAMES = [\n    \"a\",\n    \"y\",\n]\n",
+                "import os\n\nNAMES = [\n    \"a\",\n<<<<<<< ours\n    \"x\",\n=======\n    \"y\",\n>>>>>>> theirs\n]\n",
+            ),
+            (
+                "o.ts",
+                "export const o = {\n  a: 1,\n  b: 2,\n};\n",
+                "export const o = {\n  a: 1,\n  b: 3,\n};\n",
+                "export const o = {\n  a: 1,\n  b: 4,\n};\n",
+                "export const o = {\n  a: 1,\n<<<<<<< ours\n  b: 3,\n=======\n  b: 4,\n>>>>>>> theirs\n};\n",
+            ),
+            (
+                "crlf.go",
+                "package p\r\n\r\nfunc f() int {\r\n\treturn 1\r\n}\r\n",
+                "package p\r\n\r\nfunc f() int {\r\n\treturn 2\r\n}\r\n",
+                "package p\r\n\r\nfunc f() int {\r\n\treturn 3\r\n}\r\n",
+                "package p\r\n\r\nfunc f() int {\r\n<<<<<<< ours\r\n\treturn 2\r\n=======\r\n\treturn 3\r\n>>>>>>> theirs\r\n}\r\n",
+            ),
+        ];
+        for (path, base, ours, theirs, want) in cases {
+            let r = run(path, base, ours, theirs);
+            let want = MergeOutcome::Conflict {
+                merged: want.to_owned(),
+                conflicts: 1,
+            };
+            assert_eq!(r.outcome, want, "{path}");
+        }
+    }
+
+    /// Each rule for the next conflict shapes is asked about a conflict, and
+    /// what it answers is checked like every other clean result (bead
+    /// yonk-cw5k9.2).
+    #[test]
+    fn rules_are_asked_and_their_results_checked() {
+        const IMPORT: &str = "import { g } from './g';\n";
+        // Where a unit starts: the blank line before `f` is part of it.
+        const GOOD: [&str; 2] = [
+            "\nfunction f() {\n  return g(5);\n}\n",
+            "import { g } from './g';\n\nfunction f() {\n  return g(5);\n}\n",
+        ];
+        const TWICE: [&str; 2] = [
+            "\nfunction f() {\n  return g(5);\n}\n\nfunction f() {\n  return g(5);\n}\n",
+            "import { g } from './g';\n\nfunction f() {\n  return g(5);\n}\n\nfunction f() {\n  return g(5);\n}\n",
+        ];
+        // Ours dropped the import that this still needs.
+        const UNBOUND: [&str; 2] = [
+            "\nfunction f() {\n  return g(3);\n}\n",
+            "\nfunction f() {\n  return g(3);\n}\n",
+        ];
+        let f = |value: &str| format!("\nfunction f() {{\n  return {value};\n}}\n");
+        let with_import = |value: &str| format!("{IMPORT}{}", f(value));
+        let (base, theirs) = (with_import("g(1)"), with_import("g(3)"));
+        let (calls, drops) = (with_import("g(2)"), f("2"));
+        let merge = |rule, ours: &str| {
+            RULE.set(rule);
+            let r = merge_files_report(
+                Path::new("f.ts"),
+                &base,
+                ours,
+                &theirs,
+                &MergeOptions::default(),
+            );
+            RULE.set(None);
+            r.unwrap()
+        };
+        for (module, whole) in [
+            ("realigned_literal", false),
+            ("import_edits", false),
+            ("reflowed", false),
+            ("beside_statement", false),
+            ("list_removals", false),
+            ("line_endings", true),
+            ("same_edit", true),
+        ] {
+            let at = usize::from(whole);
+            let good = merge(Some((module, GOOD[at])), &calls);
+            let want = MergeOutcome::Clean(GOOD[1].to_owned());
+            assert_eq!(good.outcome, want, "{module}");
+            assert_eq!(good.strategy, MergeStrategy::Entity, "{module}");
+            for (bad, ours) in [(TWICE[at], &calls), (UNBOUND[at], &drops)] {
+                let off = merge(None, ours);
+                let on = merge(Some((module, bad)), ours);
+                assert!(on.outcome.conflicts() > 0, "{module}: {on:?}");
+                if whole {
+                    assert_eq!(on, off, "{module}");
+                }
+            }
         }
     }
 }

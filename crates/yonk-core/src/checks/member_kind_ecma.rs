@@ -15,6 +15,10 @@
 //! - The receiver is a parameter or a `const` or `let` variable annotated with
 //!   exactly the class, and nothing in its scope may rebind its name
 //!   ([`is_read`]).
+//! - For a call of a new getter, the receiver may also be `this` in a method,
+//!   the constructor or a field value of the class itself ([`own_member`]),
+//!   directly or in arrow functions there. The class has no base class, and
+//!   nothing in that member may narrow `this` ([`narrows_this`]).
 //! - The class's name means the class everywhere in the using file
 //!   ([`is_class_use`]), which declares it or imports it by name through a
 //!   relative path that fits no other file of the merge.
@@ -22,9 +26,13 @@
 //!   ([`needs_value`]): `g(u.size)` or `return u.size` may want the method.
 //!
 //! Limits: receivers without a written type (so all plain JavaScript uses),
-//! `this`, `?.`, a getter without a written type, barrel files, namespace and
-//! default imports and path aliases are not reported. Files the merge did not
-//! change are not seen.
+//! `?.`, a getter without a written type, barrel files, namespace and default
+//! imports and path aliases are not reported. Files the merge did not change
+//! are not seen. Of `this`, these are missed: one read as a property after the
+//! member became a method; one in a class with a base class, in a subclass, in
+//! a static member, or in a `function` or an object literal's method; and one
+//! in a member that also compares `this` or passes it to a call, or in a file
+//! with a `this is L` type.
 //!
 //! The kind is [`FindingKind::ArityMismatch`], the one for a call that no
 //! longer fits what it calls: the merge acts on a `BrokenReference` as if the
@@ -417,7 +425,21 @@ impl<'a> Target<'_, 'a> {
         let mut all = 0;
         let mut known = true;
         let mut receivers: Vec<Receiver<'a>> = Vec::new();
+        // The class member around each broken use on `this`, and those members
+        // in which `this` may be narrowed to another type.
+        let mut own: Vec<usize> = Vec::new();
+        let mut narrowed: Vec<usize> = Vec::new();
+        let mut guarded = false;
         walk(tree, |node| match node.kind() {
+            "this" if i == self.home && self.changed.now == Kind::Getter => {
+                // `isL(): this is L` narrows at any call of it.
+                guarded |= node.parent().is_some_and(|p| p.kind() == "type_predicate");
+                let broken = self.is_broken(node, src);
+                if broken || narrows_this(node, src) {
+                    let of = if broken { &mut own } else { &mut narrowed };
+                    of.extend(own_member(node, src, class));
+                }
+            }
             "member_expression" => {
                 all += usize::from(node_field(node, "property", src) == Some(member));
             }
@@ -441,11 +463,15 @@ impl<'a> Target<'_, 'a> {
         if !known {
             return None;
         }
-        let broken = if receivers.is_empty() {
+        let mut broken = if receivers.is_empty() {
             Vec::new()
         } else {
             self.broken(tree, src, receivers)
         };
+        if !guarded {
+            own.retain(|member| !narrowed.contains(member));
+            broken.extend(own.iter().map(|_| "this"));
+        }
         Some(Uses { broken, all })
     }
 
@@ -853,6 +879,69 @@ fn is_read(node: Node, src: &str) -> bool {
     }
 }
 
+/// The id of the member of the class `class` in which `node`, a `this`, is
+/// certainly an instance of it and of no base class.
+fn own_member(node: Node, src: &str, class: &str) -> Option<usize> {
+    let mut from = node;
+    let member = loop {
+        let at = from.parent()?;
+        match at.kind() {
+            "method_definition" => {
+                // `a(this: L)` says itself what `this` is.
+                let parameters = node_field(at, "parameters", src)?;
+                if !is_field(at, "body", from) || mentions(parameters, "this") {
+                    return None;
+                }
+                break at;
+            }
+            "public_field_definition" => {
+                if !is_field(at, "value", from) {
+                    return None;
+                }
+                break at;
+            }
+            "function_declaration"
+            | "function_expression"
+            | "generator_function_declaration"
+            | "generator_function"
+            | "class_static_block"
+            | "class_body" => return None,
+            _ => from = at,
+        }
+    };
+    // The parent of a method in an object literal is no class body.
+    let body = member.parent().filter(|b| b.kind() == "class_body")?;
+    let of = body.parent().filter(|c| is_class(*c))?;
+    let mut c = of.walk();
+    let extends = of.named_children(&mut c).any(|h| {
+        let mut c = h.walk();
+        let other = h
+            .named_children(&mut c)
+            .any(|clause| clause.kind() != "implements_clause");
+        h.kind() == "class_heritage" && other
+    });
+    (!extends && !has_child(member, "static") && node_field(of, "name", src) == Some(class))
+        .then_some(member.id())
+}
+
+/// Whether the place of `node`, a `this`, may give `this` a narrower type
+/// elsewhere: a comparison, or a call that may be of a type guard.
+fn narrows_this(node: Node, src: &str) -> bool {
+    let (_, Some(parent)) = outermost(node) else {
+        return false;
+    };
+    match parent.kind() {
+        // `this['constructor']` narrows like `this.constructor`.
+        "arguments" | "switch_statement" | "subscript_expression" => true,
+        "binary_expression" => matches!(
+            node_field(parent, "operator", src),
+            Some("instanceof" | "==" | "===" | "!=" | "!==")
+        ),
+        "member_expression" => node_field(parent, "property", src) == Some("constructor"),
+        _ => false,
+    }
+}
+
 /// Whether `value`, directly in `parent`, is used in a way that makes no sense
 /// for a function.
 fn needs_value(value: Node, parent: Node, src: &str) -> bool {
@@ -1002,6 +1091,29 @@ mod tests {
         let (peak, found) = cost(&[u(getter), b(user)]);
         assert_eq!(found.len(), 1);
         assert_eq!(peak, getter.len().max(user.len()));
+    }
+
+    #[test]
+    fn no_tree_is_read_for_this_unless_a_method_became_a_getter() {
+        let method = "export class U {\n  size(): number {\n    return 1;\n  }\n\n  \
+                      other(): number {\n    return 0;\n  }\n}\n";
+        let with_call = |text: &str| text.replace("return 0", "return this.size()");
+        let cost_of = |after: &str| {
+            cost(&[FileVersions {
+                path: "u.ts",
+                base: method,
+                ours: after,
+                theirs: &with_call(method),
+                merged: &with_call(after),
+            }])
+        };
+        let (peak, found) = cost_of(&method.replace("return 1", "return 2"));
+        assert_eq!((peak, found.len()), (0, 0), "a method body edit");
+        let getter = method.replace("size()", "get size()");
+        let (peak, found) = cost_of(&getter);
+        assert_eq!(found.len(), 1);
+        // One tree at a time.
+        assert!(peak <= with_call(&getter).len(), "{peak}");
     }
 
     #[test]

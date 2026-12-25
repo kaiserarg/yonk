@@ -8,9 +8,9 @@
 //! know, such as a parameter or a local that may shadow the import, makes the
 //! name unknown, and an unknown name gives no finding.
 //!
-//! Known limits: unary expressions other than `typeof K` (such as `!K`),
-//! `await K`, a computed key `[K.x]`, and a use in an enum's body are not
-//! reported.
+//! Known limits: unary expressions other than `typeof K` (such as `!K`), a
+//! computed key `[K.x]` of a class member or a destructuring pattern, and a use
+//! in an enum's body are not reported.
 
 use super::{mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED};
 use crate::Language;
@@ -213,6 +213,15 @@ fn has(node: Node, kind: &str) -> bool {
     child(node, kind).is_some()
 }
 
+/// Whether a `computed_property_name` is a key of an object literal, and not
+/// of a type, an interface, a class or a destructuring pattern.
+fn is_object_key(key: Node) -> bool {
+    key.parent().is_some_and(|member| {
+        matches!(member.kind(), "pair" | "method_definition")
+            && member.parent().is_some_and(|o| o.kind() == "object")
+    })
+}
+
 /// What an identifier spelled like the import is.
 enum Use<'t> {
     /// Fine with a type-only import.
@@ -308,7 +317,9 @@ fn classify<'t>(node: Node<'t>, name: &str) -> Use<'t> {
         | "non_null_expression"
         | "as_expression"
         | "satisfies_expression"
+        | "await_expression"
         | "decorator" => true,
+        "computed_property_name" => is_object_key(parent),
         "object" => node.kind() == "shorthand_property_identifier",
         // A lowercase tag is an HTML element, not the import.
         "jsx_opening_element" | "jsx_self_closing_element" => {
@@ -326,14 +337,15 @@ fn classify<'t>(node: Node<'t>, name: &str) -> Use<'t> {
         if node.kind() == "enum_body" {
             return Use::Unknown;
         }
+        // An object literal's key is a value use, unless something further up
+        // says otherwise.
+        if node.kind() == "computed_property_name" && !is_object_key(node) {
+            return Use::Harmless;
+        }
         if matches!(
             node.kind(),
             // `typeof K.x` in a type has a `member_expression` in it.
-            "type_query"
-                | "computed_property_name"
-                | "ambient_declaration"
-                | "object_type"
-                | "interface_body"
+            "type_query" | "ambient_declaration" | "object_type" | "interface_body"
         ) {
             return Use::Harmless;
         }
@@ -389,6 +401,7 @@ mod tests {
         assert!(bytes > 0, "the counter must see a tree that is read");
 
         let both = text(&[typed, old, used]);
+        let key = "f({ [K.x]: 1 });\n";
         for (name, versions) in [
             (
                 "a body edit only",
@@ -406,6 +419,15 @@ mod tests {
                     &text(&[beside, old]),
                     &using,
                     &text(&[beside, old, used]),
+                ],
+            ),
+            (
+                "a computed key beside a body edit",
+                [
+                    &base,
+                    &text(&[value, new]),
+                    &text(&[value, old, key]),
+                    &text(&[value, new, key]),
                 ],
             ),
             ("one side changed both", [&base, &both, &base, &both]),

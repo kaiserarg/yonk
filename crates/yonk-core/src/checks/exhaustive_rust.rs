@@ -12,10 +12,33 @@
 //! text, for a variant exactly one side added.
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
-//! out: a match with a catch-all, a macro, a tuple, a `#[cfg]` or a bare name
-//! (a binding, or a variant after `use E::*`); an enum name defined twice, or
-//! with `#[cfg]` variants; an added variant that looks uninhabited (a match
-//! may omit it); and an enum path that does not lead to the enum.
+//! out: a match with a catch-all, a macro, a tuple or a `#[cfg]`; an enum name
+//! defined twice, or with `#[cfg]` variants; an added variant that looks
+//! uninhabited (a match may omit it); and an enum path that does not lead to
+//! the enum.
+//!
+//! # Wrapped variants
+//!
+//! The arms `Some(E::A)`, `Ok(E::A)` and `Err(E::A)` are read as a match on `E`
+//! of their own, one for each wrapper. A wrapper with an arm that takes any
+//! value (`Some(_)`) or can't be read is left out, and so is one whose
+//! counterpart (`None` for `Some`, `Err` for `Ok`) has no arm: that match was
+//! broken before the merge.
+//!
+//! # Bare variants
+//!
+//! `A` is a variant of `E` when the innermost block or module around the match
+//! that has a glob import has `use E::*`, and `E` has that variant. The match
+//! is left out when something else may bind the name: an item or import of that
+//! name anywhere in the file, a `#[cfg]` glob beside it, or a macro call as a
+//! statement or item at that level or nearer the match.
+//!
+//! # Still missed
+//!
+//! `Some(A)`, names from `use E::{A, B}`, `Option::Some(..)`, nested wrappers
+//! (`Some(Some(E::A))`, `Ok(Some(E::A))`), tuples, an enum or a variant with a
+//! lower-case name after a glob, a shadowed name, and a bare name with a macro
+//! call (even `println!(..);`) beside the glob or nearer the match.
 //!
 //! # Paths
 //!
@@ -414,61 +437,80 @@ impl<'a> Imports<'a> {
         };
         let scope = scope(item, src).and_then(|(s, nested)| (!nested).then_some(s));
         let (public, cfg) = (is_public(item, src), has_cfg(item, src));
-        let mut todo = vec![(arg, Vec::new())];
-        while let Some((node, prefix)) = todo.pop() {
-            let joined = |n: Option<Node>| {
-                let mut path: Vec<&'a str> = prefix.clone();
-                path.extend(n.and_then(|n| text(n, src)).into_iter().flat_map(segments));
-                path
-            };
-            match node.kind() {
-                "use_list" => {
-                    todo.extend(children(node).into_iter().map(|n| (n, prefix.clone())));
-                }
-                "scoped_use_list" => {
-                    let path = joined(node.child_by_field_name("path"));
-                    todo.extend(node.child_by_field_name("list").map(|l| (l, path)));
-                }
-                "use_wildcard" => {
-                    let path = joined(node.named_child(0));
-                    match &scope {
-                        Some(s) => self.globs.push(Glob {
-                            path,
-                            scope: s.clone(),
-                            public,
-                            cfg,
-                        }),
-                        // `use E::*` only brings in variants.
-                        None => {
-                            self.local_glob |= !path
-                                .last()
-                                .is_some_and(|l| l.starts_with(char::is_uppercase));
-                        }
-                    }
-                }
-                "identifier" | "scoped_identifier" | "self" | "use_as_clause" => {
-                    let alias = name(node, "alias", src);
-                    let mut path = joined(match node.kind() {
-                        "use_as_clause" => node.child_by_field_name("path"),
-                        _ => Some(node),
-                    });
-                    if path.last() == Some(&"self") {
-                        path.pop(); // `use a::{self}` binds `a`.
-                    }
-                    if let Some(alias) = alias.or(path.last().copied()) {
-                        self.uses.push(Use {
-                            alias,
-                            path,
-                            scope: scope.clone(),
-                            public,
-                            cfg,
-                        });
-                    }
-                }
-                _ => {}
+        for leaf in use_leaves(arg, src) {
+            match (leaf, &scope) {
+                (Leaf::Glob(path), Some(s)) => self.globs.push(Glob {
+                    path,
+                    scope: s.clone(),
+                    public,
+                    cfg,
+                }),
+                // `use E::*` only brings in variants.
+                (Leaf::Glob(path), None) => self.local_glob |= !of_variants(&path),
+                (Leaf::Name { alias, path }, _) => self.uses.push(Use {
+                    alias,
+                    path,
+                    scope: scope.clone(),
+                    public,
+                    cfg,
+                }),
             }
         }
     }
+}
+
+/// One import of a `use`.
+enum Leaf<'a> {
+    /// `path::*`
+    Glob(Vec<&'a str>),
+    Name {
+        alias: &'a str,
+        path: Vec<&'a str>,
+    },
+}
+
+/// Whether `use path::*` is on an enum, going by its name.
+fn of_variants(path: &[&str]) -> bool {
+    path.last()
+        .is_some_and(|l| l.starts_with(char::is_uppercase))
+}
+
+/// What a `use` with this argument imports.
+fn use_leaves<'a>(arg: Node, src: &'a str) -> Vec<Leaf<'a>> {
+    let mut leaves = Vec::new();
+    let mut todo = vec![(arg, Vec::new())];
+    while let Some((node, prefix)) = todo.pop() {
+        let joined = |n: Option<Node>| {
+            let mut path: Vec<&'a str> = prefix.clone();
+            path.extend(n.and_then(|n| text(n, src)).into_iter().flat_map(segments));
+            path
+        };
+        match node.kind() {
+            "use_list" => {
+                todo.extend(children(node).into_iter().map(|n| (n, prefix.clone())));
+            }
+            "scoped_use_list" => {
+                let path = joined(node.child_by_field_name("path"));
+                todo.extend(node.child_by_field_name("list").map(|l| (l, path)));
+            }
+            "use_wildcard" => leaves.push(Leaf::Glob(joined(node.named_child(0)))),
+            "identifier" | "scoped_identifier" | "self" | "use_as_clause" => {
+                let alias = name(node, "alias", src);
+                let mut path = joined(match node.kind() {
+                    "use_as_clause" => node.child_by_field_name("path"),
+                    _ => Some(node),
+                });
+                if path.last() == Some(&"self") {
+                    path.pop(); // `use a::{self}` binds `a`.
+                }
+                if let Some(alias) = alias.or(path.last().copied()) {
+                    leaves.push(Leaf::Name { alias, path });
+                }
+            }
+            _ => {}
+        }
+    }
+    leaves
 }
 
 // ---------------------------------------------------------------- Re-exports
@@ -707,7 +749,11 @@ struct Merge<'m, 't, 'a> {
 
 /// A match whose arms can all be read, without its syntax tree.
 struct Candidate<'a> {
-    arms: Vec<Alternative<'a>>,
+    /// The variants its arms name; those in `Ok(..)` and `Err(..)` apart, as
+    /// each group has to cover its enum.
+    groups: Vec<Vec<Alternative<'a>>>,
+    /// The paths of the `use path::*` that may bind its bare names.
+    globs: Vec<Vec<&'a str>>,
     /// The inline modules around it, and whether it is in a function there.
     scope: Vec<&'a str>,
     nested: bool,
@@ -741,7 +787,8 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
     }
 
     /// Call `bad` with the file, the enum and the covered variants of each
-    /// match in version `v` that misses a variant the enum has there. `None`
+    /// match in version `v` that misses a variant the enum has there, once for
+    /// each match and enum. `None`
     /// when a file can't be parsed again: some match may be missed.
     fn bad_matches(
         &self,
@@ -756,25 +803,44 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
             }
             let mut names = Names::new(Target::Enum);
             let mut matches = Vec::new();
+            let mut bound = HashSet::new();
             {
                 // Dropped before `read`, which may parse other files again.
                 let tree = f.trees[v].get()?;
                 walk(&tree, |node| match node.kind() {
                     "match_expression" => matches.extend(candidate(node, src)),
-                    _ => names.add(node, src),
+                    _ => {
+                        names.add(node, src);
+                        add_bound(node, src, &mut bound);
+                    }
                 });
             }
             for m in matches {
-                let read = self.read(m, v, file, &names, &imports);
-                if matches!(imports.get(), Some(None)) {
-                    return None;
+                let mut on: Vec<(&'a str, HashSet<&'a str>)> = Vec::new();
+                for arms in &m.groups {
+                    // Something else may have the name of a bare variant.
+                    if arms.iter().any(|a| a.bare() && bound.contains(a.variant)) {
+                        continue;
+                    }
+                    let read = self.read(&m, arms, v, file, &names, &imports);
+                    if matches!(imports.get(), Some(None)) {
+                        return None;
+                    }
+                    let Some((name, covered)) = read else {
+                        continue;
+                    };
+                    // `Ok(..)` and `Err(..)` on one enum: a variant counts
+                    // only if both cover it.
+                    match on.iter_mut().find(|(n, _)| *n == name) {
+                        Some((_, both)) => both.retain(|n| covered.contains(n)),
+                        None => on.push((name, covered)),
+                    }
                 }
-                let Some((name, covered)) = read else {
-                    continue;
-                };
-                let all = self.resolver.items.get(name).map(|e| &e.defs[v]);
-                if all.is_some_and(|d| d.names().any(|n| !covered.contains(n))) {
-                    bad(file, name, &covered);
+                for (name, covered) in on {
+                    let all = self.resolver.items.get(name).map(|e| &e.defs[v]);
+                    if all.is_some_and(|d| d.names().any(|n| !covered.contains(n))) {
+                        bad(file, name, &covered);
+                    }
                 }
             }
         }
@@ -796,11 +862,12 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
             .collect()
     }
 
-    /// The enum a match is on and the variants its arms cover; `None` for a
-    /// match to leave out.
+    /// The enum that `arms`, a group of `m`, are on and the variants they
+    /// cover; `None` for a group to leave out.
     fn read(
         &self,
-        m: Candidate<'a>,
+        m: &Candidate<'a>,
+        arms: &[Alternative<'a>],
         v: usize,
         file: usize,
         names: &Names<'a>,
@@ -809,7 +876,7 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
         // Most matches are on other enums: don't follow their paths.
         let fits = self.resolver.items.values().any(|e| {
             let has = |a: &Alternative| e.defs[v].names().any(|n| n == a.variant);
-            m.arms.iter().all(has)
+            arms.iter().all(has)
         });
         if !fits {
             return None;
@@ -822,7 +889,7 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
             v,
             file,
             names,
-            scope: m.scope,
+            scope: m.scope.clone(),
             nested: m.nested,
         };
         let follow = |path: &[&'a str]| {
@@ -835,19 +902,23 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
             };
             follow.path(path, &home)
         };
+        let lead = |path: &[&'a str]| self.resolver.resolve(path, &at).or_else(|| follow(path));
         let mut on = None;
         let mut last = "";
         let mut covered = HashSet::new();
-        for arm in m.arms {
+        for arm in arms {
             if on.is_none() || arm.path != last {
-                let path = segments(match arm.path {
-                    "Self" => m.self_type?,
-                    path => path,
-                });
-                let name = self
-                    .resolver
-                    .resolve(&path, &at)
-                    .or_else(|| follow(&path))?;
+                let name = match arm.path {
+                    "" => {
+                        // A name that two globs bind does not compile, so one
+                        // that leads nowhere can be skipped.
+                        let mut enums = m.globs.iter().filter_map(|g| lead(g));
+                        let name = enums.next()?;
+                        enums.all(|n| n == name).then_some(name)?
+                    }
+                    "Self" => lead(&segments(m.self_type?))?,
+                    path => lead(&segments(path))?,
+                };
                 if on.is_some_and(|n| n != name) {
                     return None;
                 }
@@ -866,9 +937,41 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
     }
 }
 
+/// Add the name of `node`, an item or import, that a bare variant in a pattern
+/// may mean instead.
+fn add_bound<'a>(node: Node, src: &'a str, out: &mut HashSet<&'a str>) {
+    match node.kind() {
+        "const_item"
+        | "static_item"
+        | "function_item"
+        | "function_signature_item"
+        | "struct_item"
+        | "union_item"
+        | "enum_item"
+        | "type_item"
+        | "trait_item"
+        | "mod_item"
+        | "const_parameter"
+        | "type_parameter" => out.extend(name(node, "name", src)),
+        "extern_crate_declaration" => {
+            out.extend(name(node, "name", src));
+            out.extend(name(node, "alias", src));
+        }
+        "use_declaration" => {
+            let arg = node.child_by_field_name("argument");
+            let leaves = arg.map(|arg| use_leaves(arg, src)).unwrap_or_default();
+            out.extend(leaves.into_iter().filter_map(|leaf| match leaf {
+                Leaf::Name { alias, .. } => Some(alias),
+                Leaf::Glob(_) => None,
+            }));
+        }
+        _ => {}
+    }
+}
+
 /// Read a `match_expression`; `None` for one to leave out.
 fn candidate<'a>(node: Node, src: &'a str) -> Option<Candidate<'a>> {
-    let mut arms = Vec::new();
+    let mut arms = Arms::default();
     for arm in children(node.child_by_field_name("body")?) {
         match arm.kind() {
             "{" | "}" => {}
@@ -876,17 +979,70 @@ fn candidate<'a>(node: Node, src: &'a str) -> Option<Candidate<'a>> {
             _ => return None,
         }
     }
-    if arms.is_empty() {
-        return None;
-    }
+    let groups = arms.groups()?;
+    let has = |test: fn(&Alternative) -> bool| groups.iter().flatten().any(test);
+    let globs = match has(|a| a.bare()) {
+        true => globs_around(node, src)?,
+        false => Vec::new(),
+    };
+    let of_self = has(|a| a.path == "Self");
     let (scope, nested) = scope(node, src)?;
-    let of_self = arms.iter().any(|a| a.path == "Self");
     Some(Candidate {
-        arms,
+        groups,
+        globs,
         scope,
         nested,
         self_type: of_self.then(|| self_type(node, src)).flatten(),
     })
+}
+
+/// The paths of the glob imports in the innermost block or module around
+/// `node` that has one. `None` without one, or when a `#[cfg]` or a macro call
+/// makes it unclear what a bare name means.
+fn globs_around<'a>(node: Node, src: &'a str) -> Option<Vec<Vec<&'a str>>> {
+    let mut parent = node.parent();
+    while let Some(n) = parent {
+        parent = n.parent();
+        let module = match n.kind() {
+            "block" => false,
+            "source_file" => true,
+            "declaration_list" if parent.is_some_and(|p| p.kind() == "mod_item") => true,
+            _ => continue,
+        };
+        let mut globs = Vec::new();
+        for item in children(n) {
+            match item.kind() {
+                "macro_invocation" => return None,
+                "expression_statement"
+                    if children(item)
+                        .first()
+                        .is_some_and(|e| e.kind() == "macro_invocation") =>
+                {
+                    return None;
+                }
+                "use_declaration" => {
+                    let before = globs.len();
+                    let leaves = use_leaves(item.child_by_field_name("argument")?, src);
+                    globs.extend(leaves.into_iter().filter_map(|leaf| match leaf {
+                        Leaf::Glob(path) => Some(path),
+                        Leaf::Name { .. } => None,
+                    }));
+                    if globs.len() > before && has_cfg(item, src) {
+                        return None;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !globs.is_empty() {
+            globs.retain(|path| of_variants(path));
+            return Some(globs);
+        }
+        if module {
+            return None;
+        }
+    }
+    None
 }
 
 /// The type of the `impl` around `node`, as written, without its generics.
@@ -910,53 +1066,184 @@ fn self_type<'a>(node: Node, src: &'a str) -> Option<&'a str> {
 
 /// One `E::A` of an arm's pattern.
 struct Alternative<'a> {
-    /// The enum as written (`E`, `Self`, `crate::m::E`).
+    /// The enum as written (`E`, `Self`, `crate::m::E`); empty for a bare name.
     path: &'a str,
     variant: &'a str,
     /// The arm has an `if`, so it covers nothing.
     guarded: bool,
 }
 
+impl Alternative<'_> {
+    fn bare(&self) -> bool {
+        self.path.is_empty()
+    }
+}
+
+/// What the arms of a match name.
+#[derive(Default)]
+struct Arms<'a> {
+    /// Outside a wrapper.
+    plain: Vec<Alternative<'a>>,
+    some: Wrapped<'a>,
+    ok: Wrapped<'a>,
+    err: Wrapped<'a>,
+}
+
+/// The arms of a match in one wrapper, `Some(..)`, `Ok(..)` or `Err(..)`.
+#[derive(Default)]
+struct Wrapped<'a> {
+    arms: Vec<Alternative<'a>>,
+    /// An arm takes any value or can't be read.
+    closed: bool,
+    seen: bool,
+    /// An arm without a guard has it.
+    present: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Wrapper {
+    Some,
+    Ok,
+    Err,
+}
+
+impl<'a> Arms<'a> {
+    fn wrapped(&mut self, wrapper: Wrapper) -> &mut Wrapped<'a> {
+        match wrapper {
+            Wrapper::Some => &mut self.some,
+            Wrapper::Ok => &mut self.ok,
+            Wrapper::Err => &mut self.err,
+        }
+    }
+
+    /// The variants that have to cover their enum together; `None` when no
+    /// group is left.
+    fn groups(self) -> Option<Vec<Vec<Alternative<'a>>>> {
+        let Arms {
+            plain,
+            some,
+            ok,
+            err,
+        } = self;
+        let groups: Vec<_> = if some.seen || ok.seen || err.seen {
+            if !plain.iter().all(|a| a.bare() && a.variant == "None") {
+                return None;
+            }
+            let none = plain.iter().any(|a| !a.guarded);
+            let (has_ok, has_err) = (ok.present, err.present);
+            [(some, none), (ok, has_err), (err, has_ok)]
+                .into_iter()
+                .filter(|(w, counterpart)| *counterpart && !w.closed)
+                .map(|(w, _)| w.arms)
+                .filter(|arms| !arms.is_empty())
+                .collect()
+        } else if plain.is_empty() {
+            Vec::new()
+        } else {
+            vec![plain]
+        };
+        (!groups.is_empty()).then_some(groups)
+    }
+}
+
 /// Add what an arm names to `out`. `None` when it is a catch-all or can't be
-/// read.
-fn read_arm<'a>(arm: Node, src: &'a str, out: &mut Vec<Alternative<'a>>) -> Option<()> {
+/// read; in a wrapper, that only closes the wrapper.
+fn read_arm<'a>(arm: Node, src: &'a str, out: &mut Arms<'a>) -> Option<()> {
     let first = children(arm).into_iter().next()?;
     if first.kind() != "match_pattern" {
         return None; // An attribute.
     }
     let guarded = first.child_by_field_name("condition").is_some();
-    let mut todo = vec![children(first).into_iter().next()?];
-    while let Some(p) = todo.pop() {
-        // Subpatterns don't matter: they only narrow the variant.
-        let variant = match p.kind() {
-            "scoped_identifier" => p,
-            "tuple_struct_pattern" | "struct_pattern" => p
-                .child_by_field_name("type")
-                .filter(|t| matches!(t.kind(), "scoped_identifier" | "scoped_type_identifier"))?,
-            "or_pattern" => {
-                todo.extend(children(p).into_iter().filter(|n| n.kind() != "|"));
-                continue;
+    let mut todo = vec![(children(first).into_iter().next()?, None)];
+    while let Some((p, within)) = todo.pop() {
+        if let (None, Some(wrapper)) = (within, wrapper(p, src)) {
+            let wrapped = out.wrapped(wrapper);
+            wrapped.seen = true;
+            wrapped.present |= !guarded;
+            match children(p)[..] {
+                [_, _, inner, _] => todo.push((inner, Some(wrapper))),
+                _ => wrapped.closed = true,
             }
-            "reference_pattern" | "captured_pattern" => {
-                todo.push(children(p).pop()?);
-                continue;
+            continue;
+        }
+        match (read_pattern(p, src, guarded), within) {
+            (Some(Pattern::Of(inner)), _) => {
+                todo.extend(inner.into_iter().map(|p| (p, within)));
             }
-            "tuple_pattern" => {
-                // Only parentheses: a one-element tuple has a comma.
-                let [_, inner, _] = children(p)[..] else {
-                    return None;
-                };
-                todo.push(inner);
-                continue;
-            }
-            "_" | "identifier" | "ref_pattern" | "mut_pattern" if guarded => continue,
-            _ => return None,
-        };
-        out.push(Alternative {
-            path: field_text(variant, "path", src)?,
-            variant: name(variant, "name", src)?,
-            guarded,
-        });
+            (Some(Pattern::Nothing), _) => {}
+            (Some(Pattern::Variant(a)), None) => out.plain.push(a),
+            (Some(Pattern::Variant(a)), Some(w)) if !a.bare() => out.wrapped(w).arms.push(a),
+            (_, Some(w)) => out.wrapped(w).closed = true,
+            (None, None) => return None,
+        }
     }
     Some(())
+}
+
+/// The wrapper that `p` is a pattern of.
+fn wrapper(p: Node, src: &str) -> Option<Wrapper> {
+    if p.kind() != "tuple_struct_pattern" {
+        return None;
+    }
+    match field_text(p, "type", src)? {
+        "Some" => Some(Wrapper::Some),
+        "Ok" => Some(Wrapper::Ok),
+        "Err" => Some(Wrapper::Err),
+        _ => None,
+    }
+}
+
+/// One step into a pattern.
+enum Pattern<'t, 'a> {
+    /// Any of these.
+    Of(Vec<Node<'t>>),
+    Variant(Alternative<'a>),
+    /// A name or `_` under a guard: it covers nothing.
+    Nothing,
+}
+
+/// `None` for a catch-all, or a pattern that can't be read.
+fn read_pattern<'t, 'a>(p: Node<'t>, src: &'a str, guarded: bool) -> Option<Pattern<'t, 'a>> {
+    // Subpatterns don't matter: they only narrow the variant.
+    let variant = match p.kind() {
+        "scoped_identifier" => p,
+        "tuple_struct_pattern" | "struct_pattern" => p.child_by_field_name("type")?,
+        "or_pattern" => {
+            let any = children(p).into_iter().filter(|n| n.kind() != "|");
+            return Some(Pattern::Of(any.collect()));
+        }
+        "reference_pattern" | "captured_pattern" => {
+            return Some(Pattern::Of(vec![children(p).pop()?]));
+        }
+        "tuple_pattern" => {
+            // Only parentheses: a one-element tuple has a comma.
+            let [_, inner, _] = children(p)[..] else {
+                return None;
+            };
+            return Some(Pattern::Of(vec![inner]));
+        }
+        "_" | "identifier" | "ref_pattern" | "mut_pattern" if guarded => {
+            return Some(Pattern::Nothing);
+        }
+        "identifier" => p,
+        _ => return None,
+    };
+    let (path, variant) = match variant.kind() {
+        "scoped_identifier" | "scoped_type_identifier" => (
+            field_text(variant, "path", src)?,
+            name(variant, "name", src)?,
+        ),
+        "identifier" | "type_identifier" => {
+            let name = text(variant, src)?;
+            let name = name.strip_prefix("r#").unwrap_or(name);
+            // Any other name is a binding: a catch-all.
+            ("", name.starts_with(char::is_uppercase).then_some(name)?)
+        }
+        _ => return None,
+    };
+    Some(Pattern::Variant(Alternative {
+        path,
+        variant,
+        guarded,
+    }))
 }

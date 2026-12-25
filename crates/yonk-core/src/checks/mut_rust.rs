@@ -9,7 +9,9 @@
 //! side that writes. The write is an assignment to its plain name
 //! (`total = 1`, `total += 1`) or a `&mut total`, in a closure too, that is in
 //! the merged function where the local is in scope and that the other side has
-//! more often than base.
+//! more often than base. When the local's value is a struct literal
+//! (`let p = P { .. }`), it can't be a reference, so a write to one of its own
+//! fields counts too: `p.x = 1`, `p.x += 1` or `&mut p.x`.
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out. Each version of the function must bind the name exactly once: a second
@@ -20,11 +22,14 @@
 //! # Known gaps
 //!
 //! Not reported: a local bound in a larger pattern (`let (mut a, b) = ..`), a
-//! deferred first assignment (`let x; x = 1;`), a write to a field or an
-//! element (the local may be a `&mut T`, which needs no `mut`), a method call
-//! (its receiver type is unknown), a write in a macro or in a destructuring
-//! assignment, a function defined twice (`#[cfg]` twins) or inside another one,
-//! and a drop hidden by a new `mut` of the same name elsewhere in the file.
+//! deferred first assignment (`let x; x = 1;`), a write to a field of a local
+//! whose value is anything but a plain struct literal, such as a call, a
+//! parameter or a literal in parentheses (it may be a `&mut T`, which needs no
+//! `mut`), a write to a deeper field (`p.a.b = 1`, where `p.a` may be a
+//! `&mut T`) or to an element, a method call (its receiver type is unknown), a
+//! write in a macro or in a destructuring assignment, a function defined twice
+//! (`#[cfg]` twins) or inside another one, and a drop hidden by a new `mut` of
+//! the same name elsewhere in the file.
 //!
 //! # Cost
 //!
@@ -198,15 +203,22 @@ fn broken_write<'f>(facts: &'f [Facts; 4]) -> Option<(MergeSide, &'f str)> {
     if !base.mutable || merged.mutable || !dropped.set || !merged.set {
         return None;
     }
-    if !facts[side.version()].writes.is_empty() {
+    // Broken before the merge.
+    if facts[side.version()]
+        .all_writes(dropped.owned)
+        .next()
+        .is_some()
+    {
         return None;
     }
     let scope = merged.scope?;
     let start = merged.node.end_byte();
-    let count = |v: usize, text: &str| facts[v].writes.iter().filter(|(_, t)| t == text).count();
+    let count = |v: usize, text: &str| {
+        let writes = facts[v].all_writes(true);
+        writes.filter(|(_, t)| t == text).count()
+    };
     facts[MERGED]
-        .writes
-        .iter()
+        .all_writes(merged.owned && dropped.owned)
         .filter(|(n, _)| n.start_byte() >= start && n.end_byte() <= scope.end_byte())
         .filter(|(_, text)| count(side.other().version(), text) > count(BASE, text))
         .min_by_key(|(n, _)| n.start_byte())
@@ -222,6 +234,9 @@ struct Local<'t> {
     /// Whether it has a value from the start, so that every assignment to it
     /// is a second one.
     set: bool,
+    /// Whether its value is a struct literal, so that it can't be a reference
+    /// and a write to its field needs the `mut` as well.
+    owned: bool,
 }
 
 /// What a function does with one name.
@@ -230,8 +245,12 @@ struct Facts<'t> {
     locals: Vec<Local<'t>>,
     /// Whether something else binds the name, or may.
     others: bool,
-    /// The writes that need a `mut`, with their text on one line.
+    /// The writes to the name itself, which always need a `mut`, with their
+    /// text on one line.
     writes: Vec<(Node<'t>, String)>,
+    /// The same for writes to a field of the name, which need a `mut` only if
+    /// the local is [`Local::owned`].
+    field_writes: Vec<(Node<'t>, String)>,
 }
 
 impl<'t> Facts<'t> {
@@ -241,6 +260,13 @@ impl<'t> Facts<'t> {
             [local] if !self.others => Some(local),
             _ => None,
         }
+    }
+
+    /// The writes that need a `mut`, those to a field only if the local is
+    /// `owned`; not in source order.
+    fn all_writes(&self, owned: bool) -> impl Iterator<Item = &(Node<'t>, String)> {
+        let fields = if owned { &self.field_writes[..] } else { &[] };
+        self.writes.iter().chain(fields)
     }
 }
 
@@ -315,9 +341,19 @@ impl<'t, 'a> Version<'t, 'a> {
                     // Its arguments are tokens: no writes to be sure of.
                     continue;
                 }
-                _ if !nested && self.is_write(n, name) => {
-                    let words: Vec<&str> = self.text(n).split_whitespace().collect();
-                    facts.writes.push((n, words.join(" ")));
+                _ if !nested => {
+                    let target = written(n);
+                    let writes = if self.is(target, name) {
+                        Some(&mut facts.writes)
+                    } else if self.is(target.and_then(field_owner), name) {
+                        Some(&mut facts.field_writes)
+                    } else {
+                        None
+                    };
+                    if let Some(writes) = writes {
+                        let words: Vec<&str> = self.text(n).split_whitespace().collect();
+                        writes.push((n, words.join(" ")));
+                    }
                 }
                 _ => {}
             }
@@ -352,11 +388,13 @@ impl<'t, 'a> Version<'t, 'a> {
         } else {
             n.parent()
         };
+        let value = n.child_by_field_name("value");
         Some(Local {
             node: n,
             scope,
             mutable: wrapped || has_mut(n),
-            set: parameter || n.child_by_field_name("value").is_some(),
+            set: parameter || value.is_some(),
+            owned: !parameter && value.is_some_and(|v| v.kind() == "struct_expression"),
         })
     }
 
@@ -382,17 +420,23 @@ impl<'t, 'a> Version<'t, 'a> {
         let last = path.rsplit("::").next().unwrap_or("").trim();
         statement && !PLAIN_MACROS.contains(&last) && mentions(self.text(n), name)
     }
+}
 
-    /// Whether `n` assigns to the local `name` or borrows it mutably.
-    fn is_write(&self, n: Node, name: &str) -> bool {
-        match n.kind() {
-            "assignment_expression" | "compound_assignment_expr" => {
-                self.is(n.child_by_field_name("left"), name)
-            }
-            "reference_expression" => has_mut(n) && self.is(n.child_by_field_name("value"), name),
-            _ => false,
-        }
+/// What `n` assigns to or borrows mutably.
+fn written(n: Node) -> Option<Node> {
+    match n.kind() {
+        "assignment_expression" | "compound_assignment_expr" => n.child_by_field_name("left"),
+        "reference_expression" if has_mut(n) => n.child_by_field_name("value"),
+        _ => None,
     }
+}
+
+/// The `p` of `p.x`. One level only: in `p.a.b`, `p.a` may be a `&mut T`.
+fn field_owner(n: Node) -> Option<Node> {
+    if n.kind() != "field_expression" {
+        return None;
+    }
+    n.child_by_field_name("value")
 }
 
 /// Whether `n` itself has a `mut`: not one in its type or its value.
@@ -449,6 +493,14 @@ mod tests {
         assert!(candidates(&drops, &drops, &adds).is_empty());
         assert_eq!(candidates(base, &drops, &adds), ["total"]);
         assert_eq!(candidates(base, &adds, &drops), ["total"]);
+
+        let base = "fn f() -> i32 {\n    let mut p = P { x: 1 };\n    g();\n    p.x\n}\n";
+        let adds = base.replace("    p.x\n", "    p.x = 5;\n    p.x\n");
+        let drops = base.replace("mut ", "");
+        assert!(candidates(base, &adds, base).is_empty());
+        assert!(candidates(base, &adds, &adds).is_empty());
+        assert_eq!(candidates(base, &drops, &adds), ["p"]);
+        assert_eq!(candidates(base, &adds, &drops), ["p"]);
     }
 
     #[test]
