@@ -178,6 +178,157 @@ fn an_expression_that_is_also_put_elsewhere_conflicts() {
     assert_conflict(JSX, [&b, &o, &t]);
 }
 
+/// `Bar` with the guard's name declared in the body, as `head` says.
+fn with_head(head: &str, children: &str) -> String {
+    bar(children)
+        .replace("id, compact, edit", "id, edit")
+        .replace("  return (", &format!("{head}  return ("))
+}
+
+const COMPACT: &str = "  const compact = useCompact();\n";
+
+#[test]
+fn a_guard_on_a_constant_the_other_side_keeps_merges() {
+    let [b, o, t, want] = [
+        with_head(COMPACT, CHILD),
+        with_head(COMPACT, GUARDED),
+        with_head(COMPACT, &[CHILD, HISTORY].concat()),
+        with_head(COMPACT, &[GUARDED, HISTORY].concat()),
+    ];
+    assert_clean(JSX, [&b, &o, &t], &want);
+}
+
+/// The side with the condition can declare its name itself.
+#[test]
+fn a_guard_on_a_constant_declared_with_it_merges() {
+    let [b, o, t, want] = [
+        with_head("", CHILD),
+        with_head(COMPACT, GUARDED),
+        with_head("", &[CHILD, HISTORY].concat()),
+        with_head(COMPACT, &[GUARDED, HISTORY].concat()),
+    ];
+    assert_clean(JSX, [&b, &o, &t], &want);
+}
+
+#[test]
+fn a_guard_on_a_constant_the_other_side_removes_renames_or_moves_conflicts() {
+    let [b, o] = [CHILD, GUARDED].map(|c| with_head(COMPACT, c));
+    for head in [
+        "",
+        "  const small = useCompact();\n",
+        "  const {compact: small} = useCompact();\n",
+        "  if (id) {\n    const compact = useCompact();\n    log(compact);\n  }\n",
+    ] {
+        let t = with_head(head, &[CHILD, HISTORY].concat());
+        assert_conflict(JSX, [&b, &o, &t]);
+    }
+}
+
+#[test]
+fn a_guard_on_a_var_the_other_side_removes_conflicts() {
+    let head = "  if (id) {\n    var compact = useCompact();\n  }\n";
+    let [b, o] = [CHILD, GUARDED].map(|c| with_head(head, c));
+    let t = with_head("", &[CHILD, HISTORY].concat());
+    assert_conflict(JSX, [&b, &o, &t]);
+}
+
+#[test]
+fn a_guard_on_a_parameter_the_other_side_removes_or_renames_conflicts() {
+    let [b, o] = [bar(CHILD), bar(GUARDED)];
+    for names in ["id, edit", "id, small, edit", "id, compact: small, edit"] {
+        let t = bar(&[CHILD, HISTORY].concat()).replace("id, compact, edit", names);
+        assert_conflict(JSX, [&b, &o, &t]);
+    }
+}
+
+/// The name still exists, but the other side made it mean something else.
+#[test]
+fn a_guard_on_a_name_the_other_side_declares_anew_conflicts() {
+    let file = |head: &str, children: &str| {
+        format!("const compact = true;\n\n{}", with_head(head, children))
+    };
+    let [b, o, t] = [
+        file("", CHILD),
+        file("", GUARDED),
+        file(COMPACT, &[CHILD, HISTORY].concat()),
+    ];
+    assert_conflict(JSX, [&b, &o, &t]);
+}
+
+#[test]
+fn a_guard_on_a_name_from_the_file_that_the_other_side_removes_conflicts() {
+    for top in [
+        "const compact = isCompact();\n\n",
+        "import {compact} from './compact';\n\n",
+    ] {
+        let [b, o] = [CHILD, GUARDED].map(|c| format!("{top}{}", with_head("", c)));
+        let t = with_head("", &[CHILD, HISTORY].concat());
+        assert_conflict(JSX, [&b, &o, &t]);
+    }
+}
+
+#[test]
+fn a_guard_on_a_property_the_other_side_removes_conflicts() {
+    let file = |ty: &str, children: &str| {
+        bar(children).replace("{id, compact, edit}", &format!("{{id, props}}: {{{ty}}}"))
+    };
+    let [b, o, t] = [
+        file("id: string; props: {compact: boolean}", CHILD),
+        file(
+            "id: string; props: {compact: boolean}",
+            "      {!props.compact && edit(id)}\n",
+        ),
+        file("id: string; props: {}", &[CHILD, HISTORY].concat()),
+    ];
+    assert_conflict(&["a.tsx"], [&b, &o, &t]);
+}
+
+/// The same with the sides swapped: the new child uses what the side with the
+/// condition removed.
+#[test]
+fn a_new_child_that_uses_a_name_the_other_side_removes_conflicts() {
+    let head = "  const {user, compact} = useView();\n";
+    let new = "      <History of={user} />\n";
+    let [b, t] = [CHILD.to_owned(), [CHILD, new].concat()].map(|c| with_head(head, &c));
+    for head in [
+        "  const {compact} = useView();\n",
+        "  const {user: owner, compact} = useView();\n",
+    ] {
+        assert_conflict(JSX, [&b, &with_head(head, GUARDED), &t]);
+    }
+}
+
+#[test]
+fn a_thing_both_sides_add_conflicts_when_one_is_under_a_condition() {
+    for (ours, theirs) in [
+        ("{exportButton(id)}", "{id && exportButton(id)}"),
+        ("{exportButton(id)}", "{id ? exportButton(id, 1) : null}"),
+        ("<Button>Export</Button>", "{id && <Button>Export</Button>}"),
+        ("<Button>Export</Button>", "{id && (<Button>\n        Export\n      </Button>)}"),
+        ("<Button>Export</Button>", "{id && <Button big>Export</Button>}"),
+        ("<Export />", "{id && <Export />}"),
+        ("<Export />", "{id && <Export></Export>}"),
+        ("{label}", "{id && label}"),
+    ] {
+        for (a, b) in [(ours, theirs), (theirs, ours)] {
+            let [a, b] = [a, b].map(|c| format!("      {c}\n"));
+            conflict_between(&[&a, GUARDED], &[CHILD, &b]);
+            conflict_between(&[GUARDED, &a], &[&b, CHILD]);
+        }
+    }
+}
+
+/// One side adds it next to the child, the other in another place.
+#[test]
+fn a_thing_both_sides_add_in_different_places_conflicts() {
+    let [b, o, t] = [
+        bar(CHILD),
+        bar(GUARDED).replace("      <Star", "      <Button>Export</Button>\n      <Star"),
+        bar(&[CHILD, "      {id && <Button>Export</Button>}\n"].concat()),
+    ];
+    assert_conflict(JSX, [&b, &o, &t]);
+}
+
 /// The parameter list, its type and the body of one function.
 fn load(names: &[&str], types: &[&str], body: &str) -> String {
     let lines = |of: &[&str]| of.iter().map(|l| format!("  {l}\n")).collect::<String>();

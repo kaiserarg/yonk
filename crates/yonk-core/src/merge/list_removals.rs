@@ -19,8 +19,13 @@
 //! Only that shape merges. The child is one `{E}` on lines of its own, `E` is
 //! in both sides as often as in base, and its neighbours and its parent's
 //! opening tag are the same in all versions. A comment or text among the
-//! changed lines, an element both sides add, or anything else that is not
-//! understood is declined.
+//! changed lines, or anything else that is not understood, is declined. So is:
+//!
+//! - an element, a call or a text both sides add, also when only one of them
+//!   puts it under a condition (see [`Version::things`]);
+//! - a name in one side's new lines that the other side removed, renamed or
+//!   declared anew in this unit (see [`names_hold`]). Names from outside the
+//!   unit are checked on the merged file, as for every merge.
 //!
 //! Names one side removes from a list (a destructured parameter and its type)
 //! are not merged here. Whether the other side starts to use such a name can
@@ -29,7 +34,7 @@
 use super::line;
 use crate::parse::{named_children, parse_with_tree};
 use crate::{EntityKind, Language};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use tree_sitter::{Node, Tree};
 
@@ -71,9 +76,16 @@ pub(super) fn merge(
     };
     // The text is the same whichever side has which role.
     try_role(&o, &t, as_is).or_else(|| try_role(&t, &o, swapped))?;
-    let merged = apply(&b, [(&o, &ours), (&t, &theirs)])?;
-    parse(lang, &merged)?;
-    Some(merged)
+    let sides = [(&o, &*ours), (&t, &*theirs)];
+    let [ours_new, theirs_new] = [o.inside(&ours)?, t.inside(&theirs)?];
+    if !o.things(&ours_new)?.is_disjoint(&t.things(&theirs_new)?) {
+        return None;
+    }
+    let (text, moved) = apply(&b, sides)?;
+    let merged = Version::new(lang, &text)?;
+    let hold = names_hold(&b, &o, &t, &merged, &ours_new, &moved[0])?
+        && names_hold(&b, &t, &o, &merged, &theirs_new, &moved[1])?;
+    hold.then_some(text)
 }
 
 /// The lines of base and what one side made of them.
@@ -144,8 +156,7 @@ impl<'a> Version<'a> {
 
     /// The text of `lines`.
     fn lines(&self, lines: &Range<usize>) -> Option<&'a str> {
-        self.text
-            .get(*self.starts.get(lines.start)?..*self.starts.get(lines.end)?)
+        self.text.get(self.bytes(lines)?)
     }
 
     fn of(&self, node: Node) -> Option<&'a str> {
@@ -212,26 +223,274 @@ impl<'a> Version<'a> {
         Some([text(Some(c.open))?, text(c.before)?, text(c.after)?])
     }
 
-    /// The tags that `nodes` open, white space aside: those with an
-    /// attribute, and elements that hold nothing.
-    fn tags(&self, nodes: &[Node]) -> Option<HashSet<String>> {
-        let mut found = HashSet::new();
-        let mut todo = nodes.to_vec();
+    /// The bytes of `lines`.
+    fn bytes(&self, lines: &Range<usize>) -> Option<Range<usize>> {
+        Some(*self.starts.get(lines.start)?..*self.starts.get(lines.end)?)
+    }
+
+    /// The nodes that lie wholly in the new lines of `hunks`.
+    fn inside(&self, hunks: &[Hunk]) -> Option<Vec<Node<'_>>> {
+        let new: Option<Vec<_>> = hunks.iter().map(|h| self.bytes(&h.1)).collect();
+        let new = new?;
+        let mut found = Vec::new();
+        let mut todo = vec![self.tree.root_node()];
         while let Some(node) = todo.pop() {
-            let counts = match node.kind() {
-                "jsx_self_closing_element" => true,
-                "jsx_opening_element" => node.child_by_field_name("attribute").is_some(),
-                _ => false,
-            };
-            if counts {
-                let text = self.of(node)?.trim_start_matches('<');
-                let text = text.trim_end_matches('>').trim_end_matches('/');
-                found.insert(text.split_whitespace().collect());
+            let at = node.byte_range();
+            if !new.iter().any(|r| r.start < at.end && at.start < r.end) {
+                continue;
+            }
+            if new.iter().any(|r| r.start <= at.start && at.end <= r.end) {
+                found.push(node);
             }
             todo.extend(named_children(node));
         }
         Some(found)
     }
+
+    /// What `nodes` put on the page or call, white space aside: tags, texts,
+    /// calls, and what a `{..}` child shows whatever its conditions are (for a
+    /// call also the function alone, so other arguments don't tell two apart).
+    fn things(&self, nodes: &[Node]) -> Option<HashSet<String>> {
+        let mut found = HashSet::new();
+        let mut add = |mark: &str, text: &str| {
+            let text: String = text.split_whitespace().collect();
+            if !text.is_empty() {
+                found.insert(format!("{mark}{text}"));
+            }
+        };
+        for node in nodes {
+            match node.kind() {
+                "jsx_self_closing_element" | "jsx_opening_element" => {
+                    let text = self.of(*node)?.trim_start_matches('<');
+                    add("<", text.trim_end_matches('>').trim_end_matches('/'));
+                }
+                "jsx_text" => add(">", self.of(*node)?),
+                "call_expression" | "new_expression" => add("", self.of(*node)?),
+                "jsx_expression" if node.parent().is_some_and(|p| p.kind() == "jsx_element") => {
+                    for shown in shown(*node) {
+                        add("", self.of(shown)?);
+                        if let Some(function) = shown.child_by_field_name("function") {
+                            add("()", self.of(function)?);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Some(found)
+    }
+
+    /// How often each name stands in the code, as whatever kind of name.
+    fn names(&self) -> Option<HashMap<&'a str, usize>> {
+        let mut found = HashMap::new();
+        let mut todo = vec![self.tree.root_node()];
+        while let Some(node) = todo.pop() {
+            if is_name(node) {
+                *found.entry(self.of(node)?).or_insert(0) += 1;
+            }
+            todo.extend(named_children(node));
+        }
+        Some(found)
+    }
+
+    /// The names declared in the unit: for each scope (a node id) and name,
+    /// where its first declaration starts.
+    fn declared(&self) -> Option<Declared<'a>> {
+        let mut found = Declared::new();
+        let mut todo = vec![self.tree.root_node()];
+        while let Some(node) = todo.pop() {
+            if let Some((scope, names)) = declaration(node) {
+                for name in names {
+                    let first = found
+                        .entry((scope.id(), self.of(name)?))
+                        .or_insert(name.start_byte());
+                    *first = name.start_byte().min(*first);
+                }
+            }
+            todo.extend(named_children(node));
+        }
+        Some(found)
+    }
+
+    /// The declaration that the name `node` means: the kinds of the nodes from
+    /// it up to the scope that declares it, and whether that is before it.
+    /// `Some(None)` for a name from outside the unit.
+    fn meaning(&self, node: Node, declared: &Declared) -> Option<Option<Meaning>> {
+        let name = self.of(node)?;
+        let mut path = Vec::new();
+        let mut up = Some(node);
+        while let Some(scope) = up {
+            path.push(scope.kind());
+            if let Some(at) = declared.get(&(scope.id(), name)) {
+                return Some(Some((path, *at <= node.start_byte())));
+            }
+            up = scope.parent();
+        }
+        Some(None)
+    }
+}
+
+type Declared<'a> = HashMap<(usize, &'a str), usize>;
+type Meaning = (Vec<&'static str>, bool);
+
+/// A name that is read or declared, or that of a property.
+fn is_name(node: Node) -> bool {
+    is_variable(node)
+        || matches!(
+            node.kind(),
+            "property_identifier" | "shorthand_property_identifier_pattern"
+        )
+}
+
+/// A name that a scope can declare.
+fn is_variable(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "identifier" | "shorthand_property_identifier" | "type_identifier"
+    )
+}
+
+/// The names that `node` itself declares, and the scope they belong to.
+fn declaration(node: Node) -> Option<(Node, Vec<Node>)> {
+    let parent = node.parent()?;
+    let field = |name: &str| node.child_by_field_name(name);
+    match node.kind() {
+        "variable_declarator" => {
+            let var = parent.kind() == "variable_declaration";
+            Some((scope_of(node, var)?, bound(field("name")?)))
+        }
+        "for_in_statement" => {
+            let var = field("kind")?.kind() == "var";
+            let scope = if var { scope_of(node, true)? } else { node };
+            Some((scope, bound(field("left")?)))
+        }
+        "formal_parameters" => Some((parent, bound(node))),
+        "arrow_function" | "catch_clause" => Some((node, bound(field("parameter")?))),
+        "type_parameter" => Some((parent.parent()?, vec![field("name")?])),
+        "function_expression" | "generator_function" | "class" => {
+            Some((node, vec![field("name")?]))
+        }
+        "function_declaration"
+        | "generator_function_declaration"
+        | "function_signature"
+        | "class_declaration"
+        | "abstract_class_declaration"
+        | "enum_declaration"
+        | "type_alias_declaration"
+        | "interface_declaration" => Some((scope_of(node, false)?, vec![field("name")?])),
+        _ => None,
+    }
+}
+
+/// The scope a declaration at `node` belongs to: the whole function for `var`.
+fn scope_of(node: Node, var: bool) -> Option<Node> {
+    let mut up = node.parent()?;
+    loop {
+        let found = match up.kind() {
+            "program" => true,
+            // The body of a function, not of a loop or `catch`.
+            "statement_block" if var => up
+                .parent()
+                .is_some_and(|p| p.kind().contains("function") || p.kind() == "method_definition"),
+            "statement_block" | "for_statement" | "switch_body" | "class_static_block" => !var,
+            _ => false,
+        };
+        if found {
+            return Some(up);
+        }
+        up = up.parent()?;
+    }
+}
+
+/// The names that a pattern or a parameter list binds.
+fn bound(pattern: Node) -> Vec<Node> {
+    let mut names = Vec::new();
+    let mut todo = vec![pattern];
+    while let Some(node) = todo.pop() {
+        match node.kind() {
+            "identifier" | "shorthand_property_identifier_pattern" => names.push(node),
+            "formal_parameters" | "object_pattern" | "array_pattern" | "rest_pattern" => {
+                todo.extend(named_children(node));
+            }
+            "required_parameter" | "optional_parameter" => {
+                todo.extend(node.child_by_field_name("pattern"));
+            }
+            "assignment_pattern" | "object_assignment_pattern" => {
+                todo.extend(node.child_by_field_name("left"));
+            }
+            "pair_pattern" => todo.extend(node.child_by_field_name("value")),
+            _ => {}
+        }
+    }
+    names
+}
+
+/// What a `{..}` child can show, without the conditions.
+fn shown(child: Node) -> Vec<Node> {
+    let mut found = Vec::new();
+    let mut todo = named_children(child);
+    while let Some(node) = todo.pop() {
+        let field = |name: &str| node.child_by_field_name(name);
+        match node.kind() {
+            "parenthesized_expression" => todo.extend(named_children(node)),
+            "ternary_expression" => {
+                todo.extend(field("consequence"));
+                todo.extend(field("alternative"));
+            }
+            "binary_expression" => match field("operator").map(|o| o.kind()) {
+                Some("&&") => todo.extend(field("right")),
+                Some("||" | "??") => {
+                    todo.extend(field("left"));
+                    todo.extend(field("right"));
+                }
+                _ => found.push(node),
+            },
+            "null" | "undefined" | "true" | "false" => {}
+            _ => found.push(node),
+        }
+    }
+    found
+}
+
+/// Whether every name in the new lines of `side` (`new`, put at `moved` in
+/// the merged text) still means what it means there: the other side keeps the
+/// name as often as base has it, and the declaration it leads to is the same.
+fn names_hold(
+    b: &Version,
+    side: &Version,
+    other: &Version,
+    merged: &Version,
+    new: &[Node],
+    moved: &[Moved],
+) -> Option<bool> {
+    let (was, now) = (b.names()?, other.names()?);
+    let (declared, declared_merged) = (side.declared()?, merged.declared()?);
+    let count = |of: &HashMap<&str, usize>, name: &str| of.get(name).copied().unwrap_or(0);
+    for node in new.iter().filter(|n| is_name(**n)) {
+        let name = side.of(*node)?;
+        if count(&now, name) < count(&was, name) {
+            return Some(false);
+        }
+        if !is_variable(*node) {
+            continue;
+        }
+        let at = node.byte_range();
+        let (from, to) = moved
+            .iter()
+            .find(|(from, _)| from.start <= at.start && at.end <= from.end)?;
+        let start = to + (at.start - from.start);
+        let same = merged
+            .tree
+            .root_node()
+            .descendant_for_byte_range(start, start + at.len())?;
+        if same.kind() != node.kind()
+            || merged.of(same)? != name
+            || merged.meaning(same, &declared_merged)? != side.meaning(*node, &declared)?
+        {
+            return Some(false);
+        }
+    }
+    Some(true)
 }
 
 /// Some children of one JSX element, next to each other.
@@ -303,18 +562,7 @@ fn ordered(b: &Version, rewriter: &Version, adder: &Version, pair: &Pair) -> Opt
     if !same || rewriter.place(&now)? != place {
         return None;
     }
-
-    // Nothing that both sides add.
-    let new = rewriter.lines(&rewrite.1)?;
-    for node in &added.nodes {
-        if new.contains(adder.of(*node)?) {
-            return None;
-        }
-    }
-    rewriter
-        .tags(&now.nodes)?
-        .is_disjoint(&adder.tags(&added.nodes)?)
-        .then_some(())
+    Some(())
 }
 
 /// `E` of a child `{E}`.
@@ -328,26 +576,33 @@ fn sole_expression(child: Node) -> Option<Node> {
     }
 }
 
-/// Base with the hunks of both sides. An insertion goes before a rewrite that
-/// starts at the same line. `None` if two hunks overlap.
-fn apply(b: &Version, sides: [(&Version, &[Hunk]); 2]) -> Option<String> {
-    let mut hunks: Vec<(&Version, &Hunk)> = Vec::new();
-    for (side, of_side) in sides {
-        hunks.extend(of_side.iter().map(|h| (side, h)));
+/// The bytes of a hunk's new lines, and where they start in the merged text.
+type Moved = (Range<usize>, usize);
+
+/// Base with the hunks of both sides, and where each side's went. An insertion
+/// goes before a rewrite that starts at the same line. `None` if two hunks
+/// overlap.
+fn apply(b: &Version, sides: [(&Version, &[Hunk]); 2]) -> Option<(String, [Vec<Moved>; 2])> {
+    let mut hunks: Vec<(usize, &Hunk)> = Vec::new();
+    for (i, (_, of_side)) in sides.iter().enumerate() {
+        hunks.extend(of_side.iter().map(|h| (i, h)));
     }
     hunks.sort_by_key(|(_, h)| (h.0.start, h.0.end));
     let mut out = String::with_capacity(sides[0].0.text.len() + sides[1].0.text.len());
+    let mut moved = [Vec::new(), Vec::new()];
     let mut at = 0;
-    for (side, (from, to)) in hunks {
+    for (i, (from, to)) in hunks {
         if from.start < at {
             return None;
         }
         out.push_str(b.lines(&(at..from.start))?);
+        let (side, _) = sides.get(i)?;
+        moved.get_mut(i)?.push((side.bytes(to)?, out.len()));
         out.push_str(side.lines(to)?);
         at = from.end;
     }
     out.push_str(b.lines(&(at..b.starts.len() - 1))?);
-    Some(out)
+    Some((out, moved))
 }
 
 #[cfg(test)]
