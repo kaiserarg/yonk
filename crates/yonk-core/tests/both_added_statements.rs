@@ -615,3 +615,181 @@ fn a_python_function_that_is_not_found_once_stays_a_conflict() {
     let alias = fill(&file, &[(definition, "from a import add as register\n")]);
     keeps_defined("alias", "a.py", &alias, PY_A, PY_LEVEL);
 }
+
+/// `BODY` is what `removed` does, `ASKS` what the condition's method does.
+const GO_METHOD: &str = "package check
+
+import \"app/core\"
+
+type Tracker struct {
+	open bool
+}
+
+var count int
+var problems []string
+
+func (t *Tracker) IsFull() bool {
+	ASKS
+}
+
+func removed(name, value string) {
+	BODY
+}
+
+func check(options *Options, tracker *Tracker) {
+	if options.Strict.IsFalse() {
+		removed(\"strict\", \"false\")
+	}
+
+ADDED	finish(options)
+}
+";
+
+const GO_FULL: &str = "	if tracker.IsFull() {
+		removed(\"depth\", \"some\")
+	}
+
+";
+
+#[test]
+fn a_method_of_the_file_that_only_reads_other_names_is_clean() {
+    for (why, asks, more) in [
+        ("field", "return t.open", ""),
+        ("size", "if t == nil {\n\t\treturn false\n\t}\n\treturn len(problems) > 0", ""),
+        ("helper", "return t.HasRoom()", "\nfunc (t *Tracker) HasRoom() bool {\n\treturn !t.open\n}\n"),
+    ] {
+        let file = fill(GO_METHOD, &[("ASKS", asks)]);
+        let file = defined(&file, "count++", more);
+        keeps_defined(why, "a.go", &file, GO_X, GO_FULL);
+    }
+}
+
+#[test]
+fn a_method_that_reads_what_the_function_writes_stays_a_conflict() {
+    let room = |body: &str| format!("\nfunc (t *Tracker) room() bool {{\n\t{body}\n}}\n");
+    let (count, append) = ("return count > 1", "problems = append(problems, name)");
+    for (asks, body, more) in [
+        (count, "count++", String::new()),
+        (count, "count = 2", String::new()),
+        ("n := count\n\treturn n > 1", "count++", String::new()),
+        (count, "note()", "\nfunc note() {\n\tcount++\n}\n".to_owned()),
+        ("return t.open", "last.open = true", String::new()),
+        ("return len(problems) > 0", append, String::new()),
+        ("return t.room()", "count++", room(count)),
+        ("return *current > 1", "count++", "\nvar current = &count\n".to_owned()),
+        ("return view.IsBig()", "count++", "\nvar view = &count\n".to_owned()),
+    ] {
+        let file = defined(&fill(GO_METHOD, &[("ASKS", asks)]), body, &more);
+        stays_defined(&format!("{asks} and {body}"), "a.go", &file, GO_X, GO_FULL);
+    }
+    // The same with a method that has another name to ask by.
+    let file = fill(GO_METHOD, &[("IsFull", "HasErrors"), ("ASKS", "return len(problems) > 0")]);
+    let errors = fill(GO_FULL, &[("tracker.IsFull", "!tracker.HasErrors")]);
+    stays_defined("has", "a.go", &defined(&file, append, ""), GO_X, &errors);
+}
+
+#[test]
+fn a_method_that_does_more_than_read_stays_a_conflict() {
+    for (asks, more) in [
+        ("panic(1)", ""),
+        ("if t.open {\n\t\tpanic(1)\n\t}\n\treturn true", ""),
+        ("t.open = true\n\treturn true", ""),
+        ("total++\n\treturn true", ""),
+        ("return t.take()", ""),
+        ("return ask(&t.open)", ""),
+        ("return <-t.ready", ""),
+        ("return t.take()", "\nfunc (t *Tracker) take() bool {\n\tpanic(1)\n}\n"),
+        ("return len(t)", "\nfunc len(t *Tracker) bool {\n\tpanic(1)\n}\n"),
+    ] {
+        let file = defined(&fill(GO_METHOD, &[("ASKS", asks)]), "report(name, value)", more);
+        stays_defined(asks, "a.go", &file, GO_X, GO_FULL);
+    }
+}
+
+#[test]
+fn a_method_whose_reads_a_side_changes_stays_a_conflict() {
+    let file = defined(&fill(GO_METHOD, &[("ASKS", "return count > 1")]), "report(name)", "");
+    let [base, x, y] = both_defined(&file, GO_X, GO_FULL);
+    let head = "tracker *Tracker) {\n";
+    let x = fill(&x, &[(head, &[head, "\tcount = 5\n"].concat())]);
+    stays_files("count", "a.go", [&base, &x, &y]);
+}
+
+#[test]
+fn a_go_function_reached_by_another_name_stays_a_conflict() {
+    let bump = "\nfunc bump(name string) {\n\tlevel++\n}\n";
+    let each = "for _, h := range hooks {\n\t\th(name)\n\t}";
+    for (why, body, more) in [
+        ("variable", "hook(name)", "\nvar hook = bump\n"),
+        ("list", each, "\nvar hooks = []func(string){bump}\n"),
+        ("list passed on", "each(hooks, name)", "\nvar hooks = []func(string){bump}\n"),
+        ("map passed on", "each(hooks, name)", "\nvar hooks = map[string]func(string){\"a\": bump}\n"),
+        ("two names", "each(second)", "\nvar first = bump\nvar second = first\n"),
+        ("local", "hook := bump\n\thook(name)", ""),
+        ("local passed on", "hook := bump\n\teach(hook)", ""),
+        ("set later", "each(hook)", "\nvar hook func(string)\n\nfunc init() {\n\thook = bump\n}\n"),
+        ("only declared", "hook(name)", "\nvar hook func(string)\n"),
+        ("not followed", "hook(name)", "\nvar hook = load()\n"),
+        ("item set later", "each(hooks)", "\nvar hooks [1]func(string)\n\nfunc init() {\n\thooks[0] = bump\n}\n"),
+        ("field", "c.hook(name)", "\nvar c = Config{hook: bump}\n"),
+        ("field set later", "c.hook(name)", "\nfunc init() {\n\tc.hook = bump\n}\n"),
+        ("pointer", "*current = 2", "\nvar current = &level\n"),
+        ("pointer passed on", "fill(current)", "\nvar current = &level\n"),
+        ("parameter set", "note(nil)", "\nfunc note(hook func(string)) {\n\thook = bump\n\teach(hook)\n}\n"),
+    ] {
+        let file = defined(GO_PACKAGE, body, &[more, bump].concat());
+        stays_defined(why, "a.go", &file, GO_X, GO_LEVEL);
+    }
+}
+
+#[test]
+fn a_python_function_reached_by_another_name_stays_a_conflict() {
+    let bump = "\n\ndef bump(key):\n    global LEVEL\n    LEVEL += 1\n";
+    let head = "def register(key, **options)";
+    let default = "def register(key, hook=bump, **options)";
+    let typed = "def register(key, hook: Hook = bump, **options)";
+    let none = "def register(key, hook=None, **options)";
+    let each = "for hook in HOOKS:\n        hook(key)";
+    for (why, signature, body, more) in [
+        ("variable", head, "hook(key)", "\n\nhook = bump\n"),
+        ("list", head, each, "\n\nHOOKS = [bump]\n"),
+        ("list passed on", head, "each(HOOKS)", "\n\nHOOKS = [bump]\n"),
+        ("dict passed on", head, "each(HOOKS)", "\n\nHOOKS = {\"a\": bump}\n"),
+        ("default", default, "hook(key)", ""),
+        ("default passed on", default, "each(hook)", ""),
+        ("typed default", typed, "each(hook)", ""),
+        ("parameter set", none, "hook = bump\n    each(hook)", ""),
+        ("plain parameter set", "def register(key, hook, **options)", "hook = bump\n    each(hook)", ""),
+        ("set by a function", head, "each(HOOK)", "\n\ndef use():\n    global HOOK\n    HOOK = bump\n"),
+        ("attribute", head, "app.hook(key)", "\n\napp.hook = bump\n"),
+        ("lambda", head, "hook(key)", "\n\nhook = lambda key: bump(key)\n"),
+        ("wrapped helper", head, "note(key)", "\n\n@around(bump)\ndef note(key):\n    pass\n"),
+    ] {
+        let file = fill(PY_DEF, &[(head, signature)]);
+        let file = defined(&file, body, &[bump, more].concat());
+        stays_defined(why, "a.py", &file, PY_A, PY_LEVEL);
+    }
+}
+
+#[test]
+fn a_python_property_that_the_function_changes_stays_a_conflict() {
+    let more = "\n\nclass Config:\n    @property\n    def limit(self):\n        return LEVEL\n";
+    let file = defined(PY_DEF, "global LEVEL\n    LEVEL += 1", more);
+    let y = "\nregister(\"alerts.max\", default=cfg.limit)\n";
+    stays_defined("property", "a.py", &file, PY_A, y);
+}
+
+#[test]
+fn a_harmless_name_that_is_followed_is_clean() {
+    let note = "\nfunc note(name string) {\n\treport(name)\n}\n";
+    for (why, body, more) in [
+        ("list", "each(hooks)", "\nvar hooks = []func(string){note}\n"),
+        ("wrapped closure", "once()", "\nvar once = core.Memoize(func() int { return 1 })\n"),
+        ("hidden by a parameter", "note(name)", "\nfunc other() {\n\tname := level\n\treport(name)\n}\n"),
+    ] {
+        let file = defined(GO_PACKAGE, body, &[more, note].concat());
+        keeps_defined(why, "a.go", &file, GO_X, GO_LEVEL);
+    }
+    let python = defined(PY_DEF, "each(HOOKS)", "\n\nHOOKS = [note]\n\n\ndef note(key):\n    pass\n");
+    keeps_defined("python", "a.py", &python, PY_A, PY_LEVEL);
+}

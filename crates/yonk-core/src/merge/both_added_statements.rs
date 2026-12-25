@@ -23,10 +23,17 @@
 //!   every function of this file that the body names, must not raise, call
 //!   anything with a part in [`LEAVES`] (`must`, `throw`) or so much as
 //!   mention a name that one of the statements uses, as it may write to it.
-//!   A Python function may also come from one module-level `from … import`,
-//!   whose body is out of sight. Not noticed: what such an import does, what
-//!   a helper defined in another file does, and a write through an alias
-//!   that has another name.
+//!   A variable, field or parameter default that it names is followed to
+//!   every value this file gives it (`var hook = bump`, `&level`), and one
+//!   that it calls must hold a closure written here. A Python function may
+//!   also come from one module-level `from … import`, whose body is out of
+//!   sight.
+//! - **What they read.** An `Is…`/`Has…` method of a condition, or a Python
+//!   property, that this file defines may only read: its body, and every
+//!   function of this file that it calls, is held to the short list in
+//!   [`only_reads`]. All names in it count as used by the statement.
+//!   Not noticed, here and above: what code in another file does or assigns,
+//!   and a write through a pointer this file does not show to be the same.
 //! - **A run.** The statement just before the place, unchanged on both sides,
 //!   has the same shape and calls the same function: the code itself shows
 //!   that such statements stand side by side.
@@ -202,8 +209,8 @@ impl Block {
         if blank_ends(new_ours) != blank_ends(new_theirs) {
             return None;
         }
-        let x = Added::find(base, ours, new_ours, &hunks[0])?;
-        let y = Added::find(base, theirs, new_theirs, &hunks[1])?;
+        let mut x = Added::find(base, ours, new_ours, &hunks[0])?;
+        let mut y = Added::find(base, theirs, new_theirs, &hunks[1])?;
         if x.spot != y.spot {
             return None;
         }
@@ -230,14 +237,26 @@ impl Block {
         }
 
         let (a, b) = (&x.statement, &y.statement);
-        if a.callee != b.callee || a.callee != run.callee || squash(a.key) == squash(b.key) {
+        if a.callee != b.callee
+            || a.callee != run.callee
+            || squash(a.key) == squash(b.key)
+            || result.tree.root_node().has_error()
+        {
             return None;
         }
+        // What a condition's method reads, its statement reads.
+        let functions = Functions::of(result)?;
+        for (s, at) in [(&mut x.statement, first), (&mut y.statement, second)] {
+            let read = result.read_through(at, s.callee, &functions)?;
+            s.words.extend(read);
+        }
+
+        let (a, b) = (&x.statement, &y.statement);
         if a.names_part_of(b) || b.names_part_of(a) {
             return None;
         }
         let used = a.words.union(&b.words).copied().collect();
-        result.callee_is_harmless(a.callee, self.at, &used)?;
+        result.callee_is_harmless(a.callee, self.at, &used, &functions)?;
         // Neither reads what the other does, or a part of it.
         let shared = |p: &Vec<&str>, q: &Vec<&str>| p.iter().zip(q).all(|(p, q)| p == q);
         if a.reads.iter().any(|p| b.reads.iter().any(|q| shared(p, q))) {
@@ -427,22 +446,94 @@ impl<'a> Version<'a> {
 impl<'a> Version<'a> {
     /// `Some` when the function that a statement at `at` calls as `name` comes
     /// back and changes nothing in `used`, as far as this file shows.
-    fn callee_is_harmless(&self, name: &str, at: usize, used: &HashSet<&str>) -> Option<()> {
-        if self.tree.root_node().has_error() {
-            return None;
-        }
+    fn callee_is_harmless(
+        &self,
+        name: &str,
+        at: usize,
+        used: &HashSet<&str>,
+        functions: &Functions<'a>,
+    ) -> Option<()> {
         // An imported function has no body here.
         let Some(body) = self.definition(name, at)? else {
             return Some(());
         };
-        let functions = Functions::of(self)?;
+        let mut seen = HashSet::from([body.id()]);
+        let mut work = Vec::new();
+        self.scan(body, Scan::Direct, used, functions, &mut work)?;
+        while let Some(value) = work.pop() {
+            let (code, scan) = match value {
+                Value::Body(code) => (code, Scan::Helper),
+                Value::Is(code) => (code, Scan::Value),
+                Value::Unknown => continue,
+            };
+            if seen.insert(code.id()) {
+                self.scan(code, scan, used, functions, &mut work)?;
+            }
+        }
+        Some(())
+    }
+
+    /// The names that code of this file reads before `statement` calls
+    /// `callee`. `None` when that code may do more than read.
+    fn read_through(
+        &self,
+        statement: Node<'a>,
+        callee: &str,
+        functions: &Functions<'a>,
+    ) -> Option<HashSet<&'a str>> {
+        let mut out = HashSet::new();
         let mut seen = HashSet::new();
         let mut work = Vec::new();
-        self.scan(body, true, used, &functions, &mut work)?;
-        while let Some(called) = work.pop() {
-            if seen.insert(called) {
-                for code in functions.code.get(called).into_iter().flatten() {
-                    self.scan(*code, false, used, &functions, &mut work)?;
+        let mut nodes = vec![statement];
+        while let Some(node) = nodes.pop() {
+            let name = matches!(node.kind(), "identifier" | "field_identifier");
+            if name && self.src(node)? != callee {
+                work.extend(functions.mentioned(self, node)?);
+            }
+            nodes.extend(named_children(node));
+        }
+        while let Some(value) = work.pop() {
+            let code = match value {
+                Value::Body(code) | Value::Is(code) if seen.insert(code.id()) => code,
+                _ => continue,
+            };
+            let mut found = Vec::new();
+            if matches!(value, Value::Body(_)) {
+                only_reads(self, code, functions, &mut found)?;
+            } else {
+                self.stands_for(code, &mut found, &mut work)?;
+            }
+            for name in found {
+                out.insert(self.src(name)?);
+                work.extend(functions.mentioned(self, name)?);
+            }
+        }
+        Some(out)
+    }
+
+    /// The names that the value `code` of a variable is another name for
+    /// (`&level`, `other`), and the closures in it.
+    fn stands_for(
+        &self,
+        code: Node<'a>,
+        names: &mut Vec<Node<'a>>,
+        closures: &mut Vec<Value<'a>>,
+    ) -> Option<()> {
+        let mut nodes = vec![(code, true)];
+        while let Some((node, whole)) = nodes.pop() {
+            match node.kind() {
+                "func_literal" | "lambda" => {
+                    closures.push(Value::Body(node.child_by_field_name("body")?));
+                }
+                "identifier" if whole => names.push(node),
+                "selector_expression" if whole => names.push(node.child_by_field_name("field")?),
+                "attribute" if whole => names.push(node.child_by_field_name("attribute")?),
+                kind => {
+                    let address =
+                        kind == "unary_expression" && self.src(node)?.starts_with(['&', '*']);
+                    let same = matches!(kind, "expression_list" | "parenthesized_expression");
+                    let whole = address || (whole && same);
+                    nodes.extend(named_children(node).into_iter().map(|n| (n, whole)));
                 }
             }
         }
@@ -480,43 +571,55 @@ impl<'a> Version<'a> {
         }
     }
 
-    /// `None` when `code` may leave or mentions a name in `used`. Adds the
-    /// functions of this file that it names to `work`. `direct`: it is the
-    /// function the statements call, not a helper of it.
+    /// `None` when `code` may leave or mentions a name in `used`. Adds what
+    /// this file says of the names in it to `work`.
     fn scan(
         &self,
         code: Node<'a>,
-        direct: bool,
+        scan: Scan,
         used: &HashSet<&str>,
         functions: &Functions<'a>,
-        work: &mut Vec<&'a str>,
+        work: &mut Vec<Value<'a>>,
     ) -> Option<()> {
         let mentions = |n| Some(words(self.src(n)?).any(|w| used.contains(w)));
         // `core` in `core.Max(a, b)` is no variable that a helper can change.
         let package = |n: Node| {
-            !direct
+            scan != Scan::Direct
                 && matches!(n.kind(), "identifier" | "package_identifier")
                 && self.src(n).is_some_and(|s| functions.packages.contains(s))
         };
-        let mut nodes = vec![code];
-        while let Some(node) = nodes.pop() {
+        // Nothing in the value of a variable runs when the variable is used,
+        // but a closure in it may.
+        let mut nodes = vec![(code, scan != Scan::Value)];
+        while let Some((node, runs)) = nodes.pop() {
+            let runs = runs || matches!(node.kind(), "func_literal" | "lambda");
             match node.kind() {
                 "raise_statement" | "assert_statement" => return None,
                 "comment" | "nil" | "none" | "true" | "false" | "int_literal" | "float_literal"
                 | "integer" | "float" => continue,
-                "call_expression" | "call" => {
-                    let called = node.child_by_field_name("function")?;
+                "call_expression" | "call" if runs => {
+                    let mut called = node.child_by_field_name("function")?;
                     let text = self.src(called)?.to_lowercase();
-                    // `handlers[name](value)` can be any function.
-                    let known = matches!(
-                        called.kind(),
-                        "identifier"
-                            | "selector_expression"
-                            | "attribute"
-                            | "func_literal"
-                            | "parenthesized_expression"
-                    );
-                    if !known || LEAVES.iter().any(|l| text.contains(l)) {
+                    if LEAVES.iter().any(|l| text.contains(l)) {
+                        return None;
+                    }
+                    while called.kind() == "parenthesized_expression" {
+                        called = called.named_child(0)?;
+                    }
+                    let name = match called.kind() {
+                        "identifier" => called,
+                        "selector_expression" => called.child_by_field_name("field")?,
+                        "attribute" => called.child_by_field_name("attribute")?,
+                        "func_literal" => {
+                            nodes.extend(named_children(node).into_iter().map(|n| (n, runs)));
+                            continue;
+                        }
+                        // `handlers[name](value)` can be any function.
+                        _ => return None,
+                    };
+                    // So can `hook(value)`, unless `hook` is a closure.
+                    let known = |v: &Value| !matches!(v, Value::Is(n) if !has_closure(*n));
+                    if !functions.mentioned(self, name)?.iter().all(known) {
                         return None;
                     }
                 }
@@ -543,14 +646,102 @@ impl<'a> Version<'a> {
                 return None;
             }
             if children.is_empty() {
-                if let Some((name, _)) = functions.code.get_key_value(self.src(node)?) {
-                    work.push(name);
-                }
+                work.extend(functions.mentioned(self, node)?);
             }
-            nodes.extend(children);
+            nodes.extend(children.into_iter().map(|n| (n, runs)));
         }
         Some(())
     }
+}
+
+/// What code is to the function the statements call.
+#[derive(Clone, Copy, PartialEq)]
+enum Scan {
+    /// Its body.
+    Direct,
+    /// The body of a function it may call.
+    Helper,
+    /// The value of a variable it names.
+    Value,
+}
+
+/// `None` unless `code`, a body that a condition runs, is made only of
+/// `return`, `if`, new local variables, comparisons and calls that ask
+/// (`len`, `x.IsOpen()`, a function of this file, whose body the caller
+/// checks too). An allowlist. Collects the names in it.
+fn only_reads<'a>(
+    version: &Version<'a>,
+    code: Node<'a>,
+    functions: &Functions<'a>,
+    names: &mut Vec<Node<'a>>,
+) -> Option<()> {
+    let mut work = vec![code];
+    while let Some(node) = work.pop() {
+        match node.kind() {
+            "comment" => continue,
+            "identifier" | "field_identifier" => names.push(node),
+            "block"
+            | "statement_list"
+            | "return_statement"
+            | "expression_list"
+            | "if_statement"
+            | "elif_clause"
+            | "else_clause"
+            | "short_var_declaration"
+            | "parenthesized_expression"
+            | "selector_expression"
+            | "attribute"
+            | "argument_list"
+            | "comparison_operator"
+            | "boolean_operator"
+            | "not_operator"
+            | "true"
+            | "false"
+            | "nil"
+            | "none"
+            | "int_literal"
+            | "integer"
+            | "float_literal"
+            | "float"
+            | "rune_literal"
+            | "interpreted_string_literal"
+            | "interpreted_string_literal_content"
+            | "raw_string_literal"
+            | "raw_string_literal_content" => {}
+            // An f-string has another part.
+            "string" | "string_start" | "string_content" | "string_end" => {}
+            "unary_expression" | "binary_expression" => {
+                let operator = node.child_by_field_name("operator")?.kind();
+                let reads = ["!", "==", "!=", "&&", "||", "<", "<=", ">", ">=", "+", "-"];
+                if !reads.contains(&operator) {
+                    return None;
+                }
+            }
+            "call_expression" | "call" => {
+                let called = node.child_by_field_name("function")?;
+                let name = match called.kind() {
+                    "identifier" => called,
+                    "selector_expression" => called.child_by_field_name("field")?,
+                    "attribute" => called.child_by_field_name("attribute")?,
+                    _ => return None,
+                };
+                let text = version.src(name)?;
+                let values = functions.mentioned(version, name)?;
+                let size = called.kind() == "identifier" && matches!(text, "len" | "cap");
+                if values.is_empty() && size {
+                    work.push(node.child_by_field_name("arguments")?);
+                    continue;
+                }
+                let here = values.iter().all(|v| matches!(v, Value::Body(_)));
+                if !here || (values.is_empty() && !asks(text)) {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        work.extend(named_children(node));
+    }
+    Some(())
 }
 
 /// The body of the Go function or local closure whose name is `name`, when a
@@ -619,32 +810,91 @@ fn python_body(name: Node) -> Option<Option<Node>> {
     (statement.kind() == "import_from_statement" && bound && top(statement)).then_some(None)
 }
 
-/// What a file defines that its functions may call.
+/// What this file says a name stands for.
+#[derive(Clone, Copy)]
+enum Value<'a> {
+    /// The code of a function, method or class.
+    Body(Node<'a>),
+    /// The value a variable, field or parameter gets, or the declaration of
+    /// one without a value.
+    Is(Node<'a>),
+    /// A parameter: its callers say.
+    Unknown,
+}
+
+/// One meaning of a name.
+struct Binding<'a> {
+    value: Value<'a>,
+    /// Where it is given.
+    at: usize,
+    /// Where the name has it; `None` is the whole file.
+    scope: Option<Range<usize>>,
+}
+
+/// What a file defines that its functions may call or change.
 struct Functions<'a> {
-    /// The code of every function, method, class and closure, by name.
-    code: HashMap<&'a str, Vec<Node<'a>>>,
+    names: HashMap<&'a str, Vec<Binding<'a>>>,
     /// The imported Go packages whose name stands for nothing else here.
     packages: HashSet<&'a str>,
 }
 
 impl<'a> Functions<'a> {
     fn of(version: &Version<'a>) -> Option<Self> {
-        let mut code: HashMap<&str, Vec<Node>> = HashMap::new();
+        let mut names: HashMap<&str, Vec<Binding>> = HashMap::new();
         let mut packages = HashSet::new();
         let mut variables = HashSet::new();
+        // Assignments to a plain name, whose scope is that of its declaration.
+        let mut assigned = Vec::new();
+        // The names of `global` and `nonlocal`.
+        let mut outer = HashSet::new();
         let mut work = vec![version.tree.root_node()];
         while let Some(node) = work.pop() {
             let field = |name| node.child_by_field_name(name);
-            let (names, value) = match node.kind() {
+            let mut bind = |name, value, scope| {
+                let at = node.start_byte();
+                let binding = Binding { value, at, scope };
+                names.entry(name).or_default().push(binding);
+            };
+            match node.kind() {
                 "function_declaration" | "method_declaration" | "function_definition" => {
-                    (field("name"), field("body"))
+                    if let (Some(name), Some(body)) = (field("name"), field("body")) {
+                        bind(version.src(name)?, Value::Body(body), None);
+                    }
                 }
-                "class_definition" => (field("name"), Some(node)),
-                "short_var_declaration" | "assignment_statement" | "assignment" => {
-                    (field("left"), field("right"))
+                "class_definition" => {
+                    bind(version.src(field("name")?)?, Value::Body(node), None);
                 }
-                "var_spec" => (field("name"), field("value")),
-                "keyed_element" => (node.named_child(0), node.named_child(1)),
+                "decorated_definition" => {
+                    let name = field("definition")?.child_by_field_name("name")?;
+                    for part in named_children(node) {
+                        if part.kind() == "decorator" {
+                            bind(version.src(name)?, Value::Body(part), None);
+                        }
+                    }
+                }
+                "parameter_declaration"
+                | "variadic_parameter_declaration"
+                | "default_parameter"
+                | "typed_default_parameter"
+                | "typed_parameter"
+                | "parameters"
+                | "lambda_parameters" => {
+                    let value = field("value").map_or(Value::Unknown, Value::Is);
+                    let mut cursor = node.walk();
+                    let named: Vec<Node> = match node.kind() {
+                        "typed_parameter" | "parameters" | "lambda_parameters" => {
+                            named_children(node)
+                        }
+                        _ => node.children_by_field_name("name", &mut cursor).collect(),
+                    };
+                    let scope = parameter_scope(node);
+                    for name in named.into_iter().filter(|n| n.kind() == "identifier") {
+                        // The parameters of a type or a result have no body.
+                        if let Some(scope) = &scope {
+                            bind(version.src(name)?, value, Some(scope.clone()));
+                        }
+                    }
+                }
                 "import_spec" => {
                     let path = version.src(field("path")?)?;
                     let last = path.trim_matches(['"', '`']).rsplit('/').next()?;
@@ -667,21 +917,147 @@ impl<'a> Functions<'a> {
                     variables.insert(version.src(node)?);
                     continue;
                 }
-                _ => (None, None),
-            };
-            if let (Some(names), Some(value)) = (names, value) {
-                let function = matches!(value.kind(), "block" | "class_definition");
-                if function || has_closure(value) {
-                    for name in words(version.src(names)?) {
-                        code.entry(name).or_default().push(value);
+                "global_statement" | "nonlocal_statement" => {
+                    outer.extend(words(version.src(node)?));
+                }
+                _ => {}
+            }
+            if let Some((targets, value)) = given(node) {
+                let closure = matches!(value, Value::Is(v) if has_closure(v));
+                for target in targets {
+                    if closure {
+                        // `t.hook = func() {…}` may be called through `t` too.
+                        for name in words(version.src(target)?) {
+                            bind(name, value, None);
+                        }
+                    }
+                    let mut work = vec![target];
+                    while let Some(target) = work.pop() {
+                        let field = |name| target.child_by_field_name(name);
+                        match target.kind() {
+                            "identifier" => {
+                                let name = version.src(target)?;
+                                match node.kind() {
+                                    "keyed_element" => bind(name, value, None),
+                                    "assignment_statement" => assigned.push((name, target, value)),
+                                    _ if version.lang == Language::Python => {
+                                        assigned.push((name, target, value));
+                                    }
+                                    _ => bind(name, value, enclosing(target, "block")),
+                                }
+                            }
+                            // `x.hook = bump` and `hooks[0] = bump`
+                            "selector_expression" => {
+                                bind(version.src(field("field")?)?, value, None);
+                            }
+                            "attribute" => {
+                                bind(version.src(field("attribute")?)?, value, None);
+                            }
+                            "index_expression" | "slice_expression" => {
+                                work.push(field("operand")?);
+                            }
+                            "subscript" => work.push(field("value")?),
+                            _ => work.extend(named_children(target)),
+                        }
                     }
                 }
             }
             work.extend(named_children(node));
         }
+        for (name, at, value) in assigned {
+            let scope = if version.lang == Language::Python {
+                enclosing(at, "function_definition").filter(|_| !outer.contains(name))
+            } else {
+                let at = at.start_byte();
+                let all = names.get(name).into_iter().flatten();
+                let scopes = all.filter_map(|b| b.scope.clone());
+                scopes.filter(|s| s.contains(&at)).max_by_key(|s| s.len())
+            };
+            let at = at.start_byte();
+            let binding = Binding { value, at, scope };
+            names.entry(name).or_default().push(binding);
+        }
         packages.retain(|p| !variables.contains(p));
-        Some(Self { code, packages })
+        Some(Self { names, packages })
     }
+
+    /// What `name` can stand for at `at`, or as a field or method (`None`).
+    fn named(&self, name: &str, at: Option<usize>) -> Vec<Value<'a>> {
+        let all = || self.names.get(name).into_iter().flatten();
+        let Some(at) = at else {
+            let whole = all().filter(|b| b.scope.is_none());
+            return whole.map(|b| b.value).collect();
+        };
+        let here = || all().filter(|b| b.scope.as_ref().is_none_or(|s| s.contains(&at)));
+        // A parameter hides what the name is outside of its function.
+        let hidden = here()
+            .filter(|b| matches!(b.value, Value::Unknown))
+            .filter_map(|b| b.scope.as_ref())
+            .min_by_key(|s| s.len());
+        here()
+            .filter(|b| hidden.is_none_or(|h| b.scope.as_ref() == Some(h) || h.contains(&b.at)))
+            .map(|b| b.value)
+            .collect()
+    }
+
+    /// What the name `node` can stand for where it is.
+    fn mentioned(&self, version: &Version<'a>, node: Node) -> Option<Vec<Value<'a>>> {
+        let member = node.parent().is_some_and(|p| {
+            ["field", "attribute"]
+                .iter()
+                .any(|f| p.child_by_field_name(f) == Some(node))
+        });
+        let at = (node.kind() == "identifier" && !member).then(|| node.start_byte());
+        Some(self.named(version.src(node)?, at))
+    }
+}
+
+/// The variables and fields that `node` gives a value, with that value.
+fn given(node: Node) -> Option<(Vec<Node>, Value)> {
+    let field = |name| node.child_by_field_name(name);
+    let (targets, value) = match node.kind() {
+        "short_var_declaration"
+        | "assignment_statement"
+        | "range_clause"
+        | "receive_statement"
+        | "assignment"
+        | "augmented_assignment"
+        | "for_statement"
+        | "for_in_clause" => (vec![field("left")?], field("right")),
+        "type_switch_statement" => (vec![field("alias")?], field("value")),
+        "var_spec" => {
+            let mut cursor = node.walk();
+            let names = node.children_by_field_name("name", &mut cursor).collect();
+            (names, field("value"))
+        }
+        "keyed_element" => (vec![field("key")?], field("value")),
+        "named_expression" => (vec![field("name")?], field("value")),
+        "as_pattern" => (vec![field("alias")?], node.named_child(0)),
+        _ => return None,
+    };
+    Some((targets, Value::Is(value.unwrap_or(node))))
+}
+
+/// The body of the function that `node`, one of its parameters, is of.
+fn parameter_scope(node: Node) -> Option<Range<usize>> {
+    let mut list = node;
+    while !matches!(
+        list.kind(),
+        "parameter_list" | "parameters" | "lambda_parameters"
+    ) {
+        list = list.parent()?;
+    }
+    let body = list.parent()?.child_by_field_name("body")?;
+    Some(body.byte_range())
+}
+
+/// The innermost node of this kind around `node`; `None` outside of any.
+fn enclosing(node: Node, kind: &str) -> Option<Range<usize>> {
+    let mut node = node;
+    while node.kind() != kind {
+        node = node.parent()?;
+    }
+    Some(node.byte_range())
 }
 
 /// Whether there is a closure in `code`.
