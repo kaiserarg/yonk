@@ -50,7 +50,7 @@ happened on at most 1 of 100 commits. A workflow stays as it is when
 When two workflows catch the same failures, one of them stays. A workflow that
 was red anyway covers for no other: around the time of the failure, at least half
 of its runs must have passed. Two that failed on the same commit may still have found
-different things: the history can't tell.
+different things: the history can't tell. `failures` counts runs, `alone` commits.
 
 A failure doesn't count when another run of the workflow passed on the same
 commit for the same kind of event. That is a flaky test, not a find.

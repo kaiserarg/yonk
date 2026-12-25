@@ -91,7 +91,7 @@ fn json_and_errors() {
             .unwrap();
         (w["advice"].clone(), w["alone"].clone())
     };
-    assert_eq!(advice("ci"), (json!("keep"), json!(2)));
+    assert_eq!(advice("ci"), (json!("keep"), json!(3)));
     assert_eq!(advice("slow"), (json!("less"), json!(0)));
     assert_eq!(advice("deploy"), (json!("acts"), json!(0)));
 

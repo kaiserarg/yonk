@@ -305,13 +305,18 @@ fn run_row(r: &Value) -> Option<RunRow> {
 
 fn jobs(repo: &str, run: u64, workflow: &str) -> Result<Vec<JobRow>> {
     let mut out = Vec::new();
+    // A job that a later attempt didn't run again may be listed under both.
+    let mut seen = HashSet::new();
     for page in 1.. {
         // `filter=all`: also those of earlier attempts, which were billed too.
         let doc = api(&format!(
             "repos/{repo}/actions/runs/{run}/jobs?filter=all&per_page={PAGE}&page={page}"
         ))?;
         let jobs = doc["jobs"].as_array().into_iter().flatten();
-        out.extend(jobs.filter_map(|j| job_row(j, run, workflow)));
+        out.extend(
+            jobs.filter(|j| seen.insert((j["name"].to_string(), j["started_at"].to_string())))
+                .filter_map(|j| job_row(j, run, workflow)),
+        );
         if doc["total_count"].as_u64().unwrap_or(0) <= page * PAGE {
             break;
         }
