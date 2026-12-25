@@ -33,7 +33,8 @@ In a matrix, add the matrix values to both keys. A pull request reads the
 passes of its own branch and of main, and can't write to main's: that is how
 GitHub's cache works.
 
-It pays off most for jobs that take minutes and read only part of the
+Watching a command makes it slower: 11% for a build of 45 seconds, 28% for a test
+run of 2 seconds. So it pays off for jobs that are skipped often. Those are jobs that read only part of the
 repository: one package of a monorepo, a linter, the docs build. A job that
 compiles or imports everything runs on almost every change, and is only skipped
 when the code it reads is the same.
@@ -68,12 +69,15 @@ command
 - does something the trace can't follow.
 
 Known cache and build directories (`target`, `__pycache__`, `.pytest_cache`,
-`node_modules/.cache` and others) are neither inputs nor results. Add your own
-with `--scratch <PATH>`.
+`node_modules/.cache` and others) are neither inputs nor results, unless Git
+tracks files in them. Add your own with `--scratch <PATH>`. Paths are relative
+to the directory you run Yonk in.
+
+The command gets an empty temporary directory of its own in `TMPDIR`.
 
 ## What it can't see
 
-The clock, random numbers, and facts about the machine such as its number of
+The clock, random numbers, when a file was last modified, and facts about the machine such as its number of
 cores. That is why a pass expires after 7 days (`--max-age`). To check that
 reuse is right for your tests, let some reusable passes run anyway:
 

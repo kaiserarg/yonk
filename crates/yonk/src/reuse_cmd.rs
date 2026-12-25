@@ -83,10 +83,10 @@ pub struct ReuseArgs {
     /// With `--each`, how many to run at once.
     #[arg(long, short, value_name = "N", default_value_t = 1, requires = "each")]
     pub jobs: usize,
-    /// A file or directory that only holds what is derived from the rest (a cache, build output): not an input, and may be left behind. Repeatable.
+    /// A file or directory, relative to the current one, that only holds what is derived from the rest (a cache, build output): not an input, and may be left behind. Repeatable.
     #[arg(long, value_name = "PATH")]
     pub scratch: Vec<PathBuf>,
-    /// A path whose changes don't matter to the result. Repeatable.
+    /// A path, relative to the current directory, whose changes don't matter to the result. Repeatable.
     #[arg(long, value_name = "PATH")]
     pub ignore: Vec<PathBuf>,
     /// Give the command this variable although it changes in every CI run; its value must then match too. Repeatable.
@@ -170,14 +170,35 @@ impl<'a> Ctx<'a> {
                 ),
             },
         };
-        let mut ignore = args.ignore.clone();
-        // A store inside the repository must not make its own listing change.
+        // A directory of its own, so that leaving it out of the inputs can't
+        // leave out anything else.
+        let store = store.join("yonk-reuse-v1");
+        let from_here = |list: &[PathBuf]| -> Vec<PathBuf> {
+            let abs = list.iter().map(|p| {
+                let p = cwd.join(p);
+                fs::canonicalize(&p).unwrap_or_else(|_| p.components().collect())
+            });
+            abs.map(|p| p.strip_prefix(&root).map(Path::to_path_buf).unwrap_or(p))
+                .collect()
+        };
+        let scratch = from_here(&args.scratch);
+        let mut ignore = from_here(&args.ignore);
+        if scratch
+            .iter()
+            .chain(&ignore)
+            .any(|p| root.starts_with(root.join(p)))
+        {
+            bail!("--scratch and --ignore can't cover the whole repository");
+        }
         ignore.push(store.clone());
+        let tracked = git(&root, &["ls-files", "-z"]).unwrap_or_default();
+        let sources = reuse::source_dirs(tracked.split('\0').filter(|f| !f.is_empty()));
         let scope = Scope {
+            sources,
             root,
             home: std::env::var_os("HOME").map(PathBuf::from),
             temp: fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir()),
-            scratch: args.scratch.clone(),
+            scratch,
             ignore,
         };
         Ok(Ctx {
@@ -202,6 +223,7 @@ impl<'a> Ctx<'a> {
             root: (!self.args.any_dir).then_some(self.scope.root.as_path()),
             env: &self.env,
             scope: &self.scope,
+            allow_network: self.args.allow_network,
         }
         .digest()
     }
@@ -313,6 +335,7 @@ impl<'a> Ctx<'a> {
     /// Run the command, watched if possible: its exit code, how long it took,
     /// and the pass to keep or why there is none.
     fn watch(&self, command: &[String], quiet: bool) -> Result<(u8, f64, Result<Pass, String>)> {
+        let looked = self.looked_for(&command[0])?;
         fs::create_dir_all(self.store.dir())
             .with_context(|| format!("creating {}", self.store.dir().display()))?;
         let log = Temp::new(self.store.dir())?;
@@ -362,7 +385,7 @@ impl<'a> Ctx<'a> {
             return Ok((code, seconds, Err(why.into())));
         }
         let file = fs::File::open(&log.0).context("opening the trace")?;
-        let trace = trace::parse(BufReader::with_capacity(1 << 20, file), &self.cwd)
+        let mut trace = trace::parse(BufReader::with_capacity(1 << 20, file), &self.cwd)
             .context("reading the trace")?;
         let run = Run {
             started,
@@ -370,10 +393,38 @@ impl<'a> Ctx<'a> {
             commit: self.commit.clone(),
             allow_network: self.args.allow_network,
         };
+        for path in looked {
+            let missing = fs::symlink_metadata(&path).is_err();
+            let access = trace.inputs.entry(path).or_default();
+            access.missing |= missing;
+        }
         let mut scope = self.scope.clone();
         scope.ignore.extend(temp.as_ref().map(|t| t.0.clone()));
         let pass = Pass::from_trace(&trace, &scope, &run).map_err(|r| r.to_string());
         Ok((code, seconds, pass))
+    }
+
+    /// Where the command's program was looked for, up to where it is: one that
+    /// appears earlier in the PATH later on would run instead.
+    fn looked_for(&self, program: &str) -> Result<Vec<PathBuf>> {
+        if program.contains('/') {
+            return Ok(Vec::new());
+        }
+        let mut seen = Vec::new();
+        let path = self.env.get("PATH").map_or("", String::as_str);
+        for dir in std::env::split_paths(path) {
+            let at = self.cwd.join(dir).join(program);
+            let found = at.is_file();
+            seen.push(at);
+            if found {
+                return Ok(seen);
+            }
+        }
+        // Without strace the system's own search still applies.
+        if self.strace.is_none() {
+            return Ok(seen);
+        }
+        bail!("`{program}` is not in the PATH")
     }
 
     fn log_path(&self) -> PathBuf {

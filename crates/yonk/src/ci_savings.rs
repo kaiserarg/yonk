@@ -37,11 +37,11 @@ pub struct SavingsArgs {
     /// How many days of runs to read.
     #[arg(long, value_name = "N", default_value_t = 14, value_parser = clap::value_parser!(u64).range(1..=90))]
     pub days: u64,
-    /// How often the workflows that catch almost nothing would run instead.
-    #[arg(long, value_name = "HOURS", default_value_t = 6, value_parser = clap::value_parser!(u64).range(1..=168))]
+    /// Hours between runs of the workflows that catch almost nothing: 1, 2, 3, 4, 6, 8, 12 or 24.
+    #[arg(long, value_name = "HOURS", default_value = "6", value_parser = every)]
     pub every: u64,
     /// Runs per workflow whose jobs are read to work out its cost.
-    #[arg(long, value_name = "N", default_value_t = 15, value_parser = clap::value_parser!(u64).range(1..=100))]
+    #[arg(long, value_name = "N", default_value_t = 40, value_parser = clap::value_parser!(u64).range(1..=100))]
     pub sample: u64,
     /// Read the history from a file written by --save instead of GitHub.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["github", "save"])]
@@ -54,9 +54,22 @@ pub struct SavingsArgs {
     pub json: bool,
 }
 
+/// The steps a daily cron schedule can keep evenly.
+fn every(text: &str) -> Result<u64, String> {
+    let hours = text.parse().ok();
+    hours
+        .filter(|h| [1, 2, 3, 4, 6, 8, 12, 24].contains(h))
+        .ok_or_else(|| "expected 1, 2, 3, 4, 6, 8, 12 or 24".to_string())
+}
+
 /// What `--save` writes.
 #[derive(Debug, Serialize, Deserialize)]
 struct History {
+    /// The days asked for.
+    days: u64,
+    /// Each workflow file's text on the default branch; none for one that is
+    /// gone or can't be read.
+    files: BTreeMap<String, Option<String>>,
     runs: Vec<RunRow>,
     jobs: Vec<JobRow>,
     /// The runs whose jobs were read.
@@ -77,11 +90,11 @@ pub fn run(root: &Path, args: &SavingsArgs) -> Result<ExitCode> {
             .with_context(|| format!("writing {}", file.display()))?;
     }
     if history.runs.is_empty() {
-        bail!("no workflow runs in the last {} days", args.days);
+        bail!("no workflow runs in the last {} days", history.days);
     }
     let costs = savings::costs(&history.jobs, &history.sampled);
-    let (acts, unread) = acting(root, &history.runs);
-    let report = savings::analyze(&history.runs, &costs, &acts, args.every);
+    let (acts, unread) = acting(&history.files, &history.runs);
+    let report = savings::analyze(&history.runs, &costs, &acts, history.days, args.every);
     if args.json {
         json_out::print(&json_out::stamp(
             "ci-savings",
@@ -93,17 +106,20 @@ pub fn run(root: &Path, args: &SavingsArgs) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// Workflows that do more than check, going by their files here; one whose file
-/// isn't here counts too, because nobody can tell. Also returns those.
-fn acting(root: &Path, runs: &[RunRow]) -> (BTreeSet<String>, BTreeSet<String>) {
+/// Workflows that do more than check, going by their files; one whose file is
+/// unknown counts too, because nobody can tell. Also returns those.
+fn acting(
+    files: &BTreeMap<String, Option<String>>,
+    runs: &[RunRow],
+) -> (BTreeSet<String>, BTreeSet<String>) {
     let (mut acts, mut unread) = (BTreeSet::new(), BTreeSet::new());
     for w in runs.iter().map(|r| &r.workflow).collect::<BTreeSet<_>>() {
-        match fs::read_to_string(root.join(w)) {
-            Ok(yaml) if savings::does_more_than_check(&yaml) => {
+        match files.get(w) {
+            Some(Some(yaml)) if savings::does_more_than_check(yaml) => {
                 acts.insert(w.clone());
             }
-            Ok(_) => {}
-            Err(_) => {
+            Some(Some(_)) => {}
+            _ => {
                 acts.insert(w.clone());
                 unread.insert(w.clone());
             }
@@ -156,7 +172,12 @@ fn fetch(root: &Path, args: &SavingsArgs) -> Result<History> {
     let sampled = sample(&runs, args.sample as usize);
     eprintln!("{} runs; reading the jobs of {}", runs.len(), sampled.len());
     let jobs = parallel(&sampled, |(id, w)| jobs(&repo, *id, w))?.concat();
+    let names: BTreeSet<String> = runs.iter().map(|r| r.workflow.clone()).collect();
+    let names: Vec<String> = names.into_iter().collect();
+    let texts = parallel(&names, |w| Ok(file(&repo, w)))?;
     Ok(History {
+        days: args.days,
+        files: names.into_iter().zip(texts).collect(),
         runs,
         jobs,
         sampled,
@@ -204,18 +225,36 @@ fn parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> Result<R> + Sync) -
 }
 
 fn api(path: &str) -> Result<Value> {
+    serde_json::from_slice(&gh(&[path])?).with_context(|| format!("gh api {path}: not JSON"))
+}
+
+/// A file on the repository's default branch.
+fn file(repo: &str, path: &str) -> Option<String> {
+    // `dynamic/...` names GitHub's own workflows, which have no file.
+    if !path.starts_with(".github/workflows/") {
+        return None;
+    }
+    let raw = "Accept: application/vnd.github.raw+json";
+    let text = gh(&["-H", raw, &format!("repos/{repo}/contents/{path}")]).ok()?;
+    String::from_utf8(text).ok()
+}
+
+/// The output of `gh api <args>`.
+fn gh(args: &[&str]) -> Result<Vec<u8>> {
     let out = Command::new("gh")
-        .args(["api", path])
+        .arg("api")
+        .args(args)
         .stdin(Stdio::null())
         .output()
         .context("running `gh` (https://cli.github.com; sign in with `gh auth login`)")?;
     if !out.status.success() {
         bail!(
-            "gh api {path}: {}",
+            "gh api {}: {}",
+            args.join(" "),
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
-    serde_json::from_slice(&out.stdout).with_context(|| format!("gh api {path}: not JSON"))
+    Ok(out.stdout)
 }
 
 /// One page of the runs created in a span: how many there are, and these.
@@ -254,11 +293,19 @@ fn run_row(r: &Value) -> Option<RunRow> {
 }
 
 fn jobs(repo: &str, run: u64, workflow: &str) -> Result<Vec<JobRow>> {
-    let doc = api(&format!(
-        "repos/{repo}/actions/runs/{run}/jobs?per_page=100"
-    ))?;
-    let jobs = doc["jobs"].as_array().into_iter().flatten();
-    Ok(jobs.filter_map(|j| job_row(j, run, workflow)).collect())
+    let mut out = Vec::new();
+    for page in 1.. {
+        // `filter=all`: also those of earlier attempts, which were billed too.
+        let doc = api(&format!(
+            "repos/{repo}/actions/runs/{run}/jobs?filter=all&per_page={PAGE}&page={page}"
+        ))?;
+        let jobs = doc["jobs"].as_array().into_iter().flatten();
+        out.extend(jobs.filter_map(|j| job_row(j, run, workflow)));
+        if doc["total_count"].as_u64().unwrap_or(0) <= page * PAGE {
+            break;
+        }
+    }
+    Ok(out)
 }
 
 /// A job that a machine worked on; `None` for one that was skipped, or
@@ -353,9 +400,9 @@ fn from_rfc3339(text: &str) -> Option<u64> {
 fn text(r: &Report, unread: &BTreeSet<String>) -> String {
     let short = |w: &str| w.rsplit('/').next().unwrap_or(w).to_string();
     let percent = |part: f64| 100.0 * part / r.minutes.max(f64::MIN_POSITIVE);
-    let month = |x: f64| x * 30.0 / r.days.max(1.0);
+    let month = |x: f64| x * 30.0 / r.days.max(1) as f64;
     let mut out = format!(
-        "{:.0} billed minutes in {:.0} days, ${:.0} at GitHub's list price (${:.0} a month)\n\n",
+        "{:.0} billed minutes in {} days, ${:.0} at GitHub's list price (${:.0} a month)\n\n",
         r.minutes,
         r.days,
         r.dollars,
@@ -389,7 +436,7 @@ fn text(r: &Report, unread: &BTreeSet<String>) -> String {
         let late: usize = less.iter().map(|w| w.alone).sum();
         out.push_str(&format!(
             "\nRunning {} of them every {} hours instead of on every push saves {:.0} minutes ({:.0}%), \
-             ${:.0} a month.\nOf the failures in these {:.0} days, {late} would have been found up to {} \
+             ${:.0} a month.\nOf the failures in these {} days, {late} would have been found up to {} \
              hours later; the rest also failed a workflow that stays.\n\n",
             less.len(),
             r.every_hours,
@@ -431,20 +478,19 @@ fn advice(w: &Row, every: u64, unread: &BTreeSet<String>) -> String {
         Advice::Less => format!("every {every} h: saves {:.0} min", w.minutes_saved),
         Advice::Keep => "keep".into(),
         Advice::TooFew => "keep (few runs)".into(),
-        Advice::Acts if unread.contains(&w.workflow) => "keep (its file isn't here)".into(),
-        Advice::Acts => "keep (does more than check)".into(),
+        Advice::Acts if unread.contains(&w.workflow) => "keep (its file can't be read)".into(),
+        Advice::Acts => "keep (may do more than check)".into(),
+        Advice::Rare => "keep (runs rarely)".into(),
         Advice::NotPerPush => "keep (not run by pushes)".into(),
     }
 }
 
-/// About every `hours`, off the full hour, when GitHub is busiest.
+/// Every `hours`, off the full hour, when GitHub is busiest.
 fn cron(hours: u64) -> String {
     match hours {
         1 => "17 * * * *".into(),
         2..=23 => format!("17 */{hours} * * *"),
-        24..=47 => "17 3 * * *".into(),
-        48..=167 => format!("17 3 */{} * *", hours / 24),
-        _ => "17 3 * * 1".into(),
+        _ => "17 3 * * *".into(),
     }
 }
 

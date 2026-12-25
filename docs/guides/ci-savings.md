@@ -14,16 +14,16 @@ changes nothing. This is Yonk's own repository over 10 days in December 2026
 (shortened):
 
 ```text
-70485 billed minutes in 10 days, $427 at GitHub's list price ($1248 a month)
+67002 billed minutes in 10 days, $406 at GitHub's list price ($1217 a month)
 
 workflow                       runs  minutes  share  failures  alone  advice
-ci.yml                         1493    29362    42%        88     83  keep
-python.yml                     1285     7967    11%         0      0  every 6 h: saves 7762 min
-runner-image.yml                937     7621    11%         2      0  every 6 h: saves 7353 min
-perf.yml                        731     4191     6%         1      0  every 6 h: saves 4008 min
-yonk-check.yml                  827     3914     6%         2      0  keep (does more than check)
+ci.yml                         1506    29329    44%        89     84  keep
+python.yml                     1289     6348     9%         0      0  every 6 h: saves 6151 min
+runner-image.yml                940     5687     8%         2      0  every 6 h: saves 5445 min
+perf.yml                        734     4991     7%         0      0  every 6 h: saves 4719 min
+yonk-check.yml                  833     4165     6%         2      0  keep (may do more than check)
 
-Running 8 of them every 6 hours instead of on every push saves 32154 minutes (46%), $564 a month.
+Running 8 of them every 6 hours instead of on every push saves 28822 minutes (43%), $519 a month.
 Of the failures in these 10 days, 1 would have been found up to 6 hours later; the rest also failed a workflow that stays.
 ```
 
@@ -36,8 +36,10 @@ happened in at most 1 of 100 runs. A workflow stays as it is when
 - it caught more than that by itself;
 - it has fewer than 30 finished runs, or isn't started by pushes and pull
   requests;
-- it does more than check: it can write, uses a secret, or names a deployment
-  environment. The same goes for one whose file isn't in your checkout.
+- the schedule would run it almost as often as it runs now;
+- it may do more than check: its file on the default branch grants a `write`
+  permission, uses a secret, names a deployment environment, or has no
+  `permissions` block at all.
 
 When two workflows catch the same failures, one of them stays.
 
@@ -61,8 +63,8 @@ requests would wait for it forever.
 ## How exact the numbers are
 
 - Every run in the period is counted (`--days`, 14 by default). Minutes come from
-  the jobs of 15 runs of each workflow (`--sample`), each rounded up to a whole
-  minute, as GitHub bills them.
+  the jobs of 40 runs of each workflow (`--sample`), each rounded up to a whole
+  minute, as GitHub bills them. Another sample gives slightly different minutes.
 - Prices are GitHub's list prices of December 2026 for its standard runners.
   Larger machines count as standard ones, so your bill can be higher. Self-hosted
   machines count as free, and so do public repositories on your real bill.

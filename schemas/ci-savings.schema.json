@@ -28,7 +28,7 @@
     "days": {
       "type": "number",
       "minimum": 0,
-      "description": "The days the runs span."
+      "description": "The days the history covers."
     },
     "every_hours": {
       "type": "integer",
@@ -131,6 +131,7 @@
             "keep",
             "too-few",
             "acts",
+            "rare",
             "not-per-push"
           ]
         },

@@ -622,7 +622,7 @@ fn json_outputs_match_schemas() {
     let ci_history = repo.0.join("m/ci-history.json");
     std::fs::write(
         &ci_history,
-        r#"{ "runs": [{ "id": 1, "workflow": ".github/workflows/ci.yml", "event": "push",
+        r#"{ "days": 14, "files": {}, "runs": [{ "id": 1, "workflow": ".github/workflows/ci.yml", "event": "push",
              "commit": "a", "end": "passed", "started": 100, "ended": 200 }],
              "jobs": [{ "run": 1, "workflow": ".github/workflows/ci.yml", "seconds": 90, "rate": 0.006 }],
              "sampled": [[1, ".github/workflows/ci.yml"]] }"#,

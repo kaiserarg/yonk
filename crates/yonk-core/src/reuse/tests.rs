@@ -19,6 +19,7 @@ impl Repo {
             root: base.join("repo"),
             home: Some(base.join("home")),
             temp: base.join("tmp"),
+            sources: BTreeSet::new(),
             scratch: Vec::new(),
             ignore: Vec::new(),
         };
@@ -134,7 +135,7 @@ fn a_scripts_interpreter_is_an_input() {
     r.write("bin/interp", "v1");
     r.write("run", &format!("#!{} -x\nbody\n", interp.display()));
     let mut t = r.read(&["run"]);
-    t.inputs.get_mut(&r.path("run")).unwrap().executed = true;
+    t.executed.insert(r.path("run"));
     let pass = r.pass(&t).unwrap();
     r.write("bin/interp", "v2");
     assert_eq!(r.changed(&pass), ["bin/interp"]);
@@ -171,14 +172,15 @@ fn runs_that_cannot_be_repeated_by_skipping_are_refused() {
     scope.scratch.push("dist".into());
     assert!(Pass::from_trace(&t, &scope, &run()).is_ok());
 
-    // Files it cleaned up, a build directory and temporary files are fine.
+    // Files it cleaned up and a build directory are fine.
     let mut t = base();
     t.written.insert(r.path("gone.tmp"));
     t.written.insert(r.path("target/debug/x"));
+    assert!(r.pass(&t).is_ok());
     let tmp = r.scope.temp.join("left");
     fs::write(&tmp, "").unwrap();
     t.written.insert(tmp);
-    assert!(r.pass(&t).is_ok());
+    assert!(matches!(r.pass(&t), Err(Refusal::LeftFiles(_))));
 
     let mut t = base();
     t.removed.insert(r.path("old.txt"));
@@ -189,10 +191,10 @@ fn runs_that_cannot_be_repeated_by_skipping_are_refused() {
         started: SystemTime::now() - Duration::from_secs(60),
         ..run()
     };
-    assert_eq!(
+    assert!(matches!(
         Pass::from_trace(&base(), &r.scope, &early),
-        Err(Refusal::Changed(vec!["in.txt".into()]))
-    );
+        Err(Refusal::Changed(paths)) if paths.contains(&"in.txt".to_string())
+    ));
     // One that was missing at first, and not made by the command.
     let mut t = r.read(&["in.txt"]);
     t.inputs.get_mut(&r.path("in.txt")).unwrap().missing = true;
@@ -220,6 +222,10 @@ fn scratch_is_not_an_input_unless_it_is_executed() {
     let paths: Vec<&str> = pass.inputs.iter().map(|i| i.path.as_str()).collect();
     assert_eq!(paths, ["node_modules/dep/index.js", "target/debug/tool"]);
     assert!(!r.scope.is_scratch(&r.path("src/.cache/x")));
+    let mut scope = r.scope.clone();
+    scope.sources = source_dirs(["src/target/m.rs", "target.rs", "a.rs"].into_iter());
+    assert!(!scope.is_scratch(&r.path("src/target/m.rs")));
+    assert!(scope.is_scratch(&r.path("target/x")));
     assert!(r.scope.is_scratch(&r.base.join("home/.cache/pip/x")));
     assert!(!r.scope.is_scratch(&r.base.join("home/.cargo/bin/cargo")));
 }
@@ -235,6 +241,7 @@ fn keys_differ_by_all_that_is_not_a_file() {
         root: Some(&r.scope.root),
         env: &env,
         scope: &r.scope,
+        allow_network: false,
     };
     let base = key.digest();
     assert_eq!(base, key.digest());
@@ -253,6 +260,10 @@ fn keys_differ_by_all_that_is_not_a_file() {
         },
         Key {
             root: None,
+            ..key.clone()
+        },
+        Key {
+            allow_network: true,
             ..key.clone()
         },
         Key {

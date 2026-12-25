@@ -324,3 +324,138 @@ fn runs_plainly_without_strace() {
         assert!(err(&o).contains("strace can't be used here"), "{}", err(&o));
     }
 }
+
+/// What passes for `ok` files and fails for `bad` ones. Every case found a
+/// wrong skip in an earlier version: the command passes, `change` makes it
+/// fail, and it must then run, whether or not the first pass was kept.
+#[test]
+fn hidden_inputs_never_cause_a_wrong_skip() {
+    let Some(r) = Repo::new("reuse-hidden") else {
+        return;
+    };
+    const T: &str = "T() { ! grep -q bad \"$1\"; }\n";
+    // name, script, change
+    let cases = [
+        ("own link", "ln -s f l; T l; x=$?; rm l; exit $x", "echo bad >f"),
+        ("link in tmp", "ln -s $PWD/src $TMPDIR/s; T $TMPDIR/s/f", "echo bad >src/f"),
+        ("link in own dir", "mkdir o; ln -s ../src o/s; T o/s/f; x=$?; rm -r o; exit $x", "echo bad >src/f"),
+        ("proc cwd", "T /proc/self/cwd/f", "echo bad >f"),
+        ("tracked target", "T src/target/m", "echo bad >src/target/m"),
+        ("append", "echo hi >>log; T log; x=$?; rm log; exit $x", "echo bad >log"),
+        ("lost directory", "echo x >out/a && rm out/a", "rmdir out"),
+        ("existing directory", "mkdir made && rmdir made", "mkdir made"),
+        ("link and dots", "T l/../f2", "ln -sfn b/s l"),
+        ("relative interpreter", "./rel", "printf '#!/bin/false\\n' >i"),
+        ("own script", "printf \"#!$PWD/i\\n\" >$TMPDIR/g; chmod +x $TMPDIR/g; $TMPDIR/g", "printf '#!/bin/false\\n' >i"),
+    ];
+    for (name, script, change) in cases {
+        let setup = "rm -rf ./* && mkdir -p src/target out a/s b/s && \
+             for x in f src/f src/target/m a/f2; do echo ok >$x; done; echo bad >b/f2; ln -s a/s l; \
+             printf '#!/bin/true\\n' >i; printf '#!./i\\n' >rel; chmod +x i rel; \
+             git add -f src/target/m";
+        let sh = |code: &str| {
+            let done = r.cmd("sh").args(["-c", code]).output().unwrap();
+            assert!(done.status.success(), "{name}: {code}: {}", err(&done));
+        };
+        sh(setup);
+        r.write("t.sh", &format!("{T}{script}\n"));
+        let (_, first) = r.reuse(&[], "t.sh");
+        assert!(first.status.success(), "{name}: {}", err(&first));
+        sh(change);
+        let (skipped, second) = r.reuse(&[], "t.sh");
+        assert!(!skipped, "{name}: wrong skip: {}", err(&second));
+        assert!(!second.status.success(), "{name}: the case proves nothing");
+    }
+}
+
+/// Somebody else changes what the command has already read, while it runs.
+#[test]
+fn changes_by_others_during_the_run_are_noticed() {
+    let Some(r) = Repo::new("reuse-race") else {
+        return;
+    };
+    for (name, read, change) in [
+        ("new file in a listing", "ls d", "echo x >d/new"),
+        ("link to a directory", "cat cur/f", "ln -sfn b cur"),
+        ("link to a file", "cat lf", "ln -sfn b/f lf"),
+        ("swapped directory", "cat a/f", "mv a c; mv b a"),
+    ] {
+        let setup = "rm -rf ./* && mkdir a b d && echo 1 >a/f && echo 2 >b/f && \
+                     ln -s a cur && ln -s a/f lf";
+        assert!(r.cmd("sh").args(["-c", setup]).status().unwrap().success());
+        r.write("t.sh", &format!("{read}\nsleep 1\n"));
+        let child = r
+            .cmd(env!("CARGO_BIN_EXE_yonk"))
+            .args(["reuse", "--", "sh", "t.sh"])
+            .stderr(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        assert!(r.cmd("sh").args(["-c", change]).status().unwrap().success());
+        let o = child.wait_with_output().unwrap();
+        assert!(err(&o).contains("changed during the run"), "{name}: {}", err(&o));
+    }
+}
+
+#[test]
+fn the_program_a_name_leads_to_is_an_input() {
+    let Some(r) = Repo::new("reuse-path") else {
+        return;
+    };
+    let run = || {
+        let path = format!("{}:/usr/bin:/bin", r.path("bin").display());
+        let o = r
+            .cmd(env!("CARGO_BIN_EXE_yonk"))
+            .env("PATH", path)
+            .args(["reuse", "--", "true"])
+            .output()
+            .unwrap();
+        (err(&o).contains("skipped: passed"), o.status.success())
+    };
+    assert_eq!(run(), (false, true));
+    assert_eq!(run(), (true, true));
+    r.write("bin/true", "#!/bin/sh\nexit 1\n");
+    assert!(r.cmd("chmod").args(["+x", "bin/true"]).status().unwrap().success());
+    assert_eq!(run(), (false, false));
+    let o = r.yonk(&["reuse", "--", "no-such-program"]);
+    assert_eq!(o.status.code(), Some(2));
+}
+
+#[test]
+fn options_mean_what_they_say() {
+    let Some(r) = Repo::new("reuse-options") else {
+        return;
+    };
+    // --ignore is relative to where the command runs.
+    r.write("p/t.sh", "cat f ../f\n");
+    r.write("p/f", "1");
+    r.write("f", "1");
+    let run = |opts: &[&str]| {
+        let o = r
+            .cmd(env!("CARGO_BIN_EXE_yonk"))
+            .current_dir(r.path("p"))
+            .arg("reuse")
+            .args(opts)
+            .args(["--", "sh", "t.sh"])
+            .output()
+            .unwrap();
+        (o.status.code(), err(&o).contains("skipped: passed"))
+    };
+    assert_eq!(run(&["--ignore", "f"]), (Some(0), false));
+    r.write("p/f", "2");
+    assert_eq!(run(&["--ignore", "f"]), (Some(0), true));
+    r.write("f", "2");
+    assert_eq!(run(&["--ignore", "f"]), (Some(0), false));
+    assert_eq!(run(&["--ignore", ".."]).0, Some(2), "the whole repository");
+    // A store around the repository leaves its files inputs.
+    let store = r.dir.path().to_str().unwrap().to_string();
+    assert_eq!(run(&["--store", &store]), (Some(0), false));
+    r.write("f", "3");
+    assert_eq!(run(&["--store", &store]), (Some(0), false));
+    // Accepting the network once doesn't accept it for others.
+    assert_eq!(run(&["--allow-network"]), (Some(0), false));
+    r.write("f", "4");
+    assert_eq!(run(&["--allow-network"]), (Some(0), false));
+    assert_eq!(run(&[]), (Some(0), false));
+}

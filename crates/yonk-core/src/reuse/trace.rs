@@ -39,6 +39,10 @@ pub struct Trace {
     pub written: BTreeSet<PathBuf>,
     /// Paths that existed before the command and that it removed or moved.
     pub removed: BTreeSet<PathBuf>,
+    /// Every file it executed, its own included.
+    pub executed: BTreeSet<PathBuf>,
+    /// Files of its own that it executed and then read: scripts.
+    pub own_scripts: BTreeSet<PathBuf>,
     /// Where it connected outside its own processes, e.g. `10.0.0.1:443`.
     pub network: BTreeSet<String>,
     /// Why the trace can't be trusted to be complete; empty when it can.
@@ -82,7 +86,9 @@ struct Parser {
     early: HashMap<u32, Vec<String>>,
     /// Directories the command created: nothing under them is an input.
     created_dirs: HashSet<PathBuf>,
-    /// Files opened to read and write that may have been there before.
+    /// Symbolic links it made, and what they lead to.
+    links: Vec<(PathBuf, PathBuf)>,
+    /// Files it opened for writing that may have been there before.
     maybe_old: HashSet<PathBuf>,
     /// Loopback ports the command itself listens on.
     own_ports: HashSet<u16>,
@@ -262,14 +268,14 @@ impl Parser {
             ),
             "link" => {
                 self.look(pid, None, args.first(), &ret, false);
-                self.change(pid, None, args.get(1), &ret);
+                self.create(pid, None, args.get(1), &ret);
             }
             "linkat" => {
                 self.look(pid, args.first(), args.get(1), &ret, false);
-                self.change(pid, args.get(2), args.get(3), &ret);
+                self.create(pid, args.get(2), args.get(3), &ret);
             }
-            "symlink" => self.change(pid, None, args.get(1), &ret),
-            "symlinkat" => self.change(pid, args.get(1), args.get(2), &ret),
+            "symlink" => self.symlink(pid, args.first(), None, args.get(1), &ret),
+            "symlinkat" => self.symlink(pid, args.first(), args.get(1), args.get(2), &ret),
             "bind" => {
                 if let (true, Some(addr)) = (ok, args.get(1)) {
                     if let Some(port) = port(addr) {
@@ -339,6 +345,14 @@ impl Parser {
         let writes = has("O_WRONLY") || has("O_RDWR") || has("O_TRUNC") || has("O_TMPFILE");
         if !writes {
             self.look(pid, dir, path, ret, false);
+            // Where the path really led, which matters when a link that is
+            // not an input itself (the command's own, or in a cache) was used.
+            if let Ret::Ok(fd) = ret {
+                match fd_path(fd.trim_start_matches(digit)) {
+                    Some(real) => self.input(real, |_| {}),
+                    None => self.problem("an unreadable file descriptor"),
+                }
+            }
             // `O_CREAT` without write access can still make the file.
             if has("O_CREAT") {
                 self.change(pid, dir, path, ret);
@@ -349,12 +363,13 @@ impl Parser {
             return;
         }
         // Reading and writing: what it held matters, unless this call emptied
-        // it or made it. With `O_CREAT` the log doesn't say which.
-        if has("O_RDWR") && has("O_CREAT") && !has("O_TRUNC") && !has("O_EXCL") {
-            if let Some(p) = path.and_then(|p| self.resolve(pid, dir, p)) {
-                if !self.is_own(&p) && !self.out.inputs.get(&p).is_some_and(|a| a.missing) {
-                    self.maybe_old.insert(p);
-                }
+        // it or made it.
+        if let (Ret::Ok(_), Some(p)) = (ret, path.and_then(|p| self.resolve(pid, dir, p))) {
+            if has("O_CREAT") && has("O_EXCL") {
+                self.was_missing(p);
+            } else if !self.is_own(&p) {
+                // The log doesn't say whether it was there.
+                self.maybe_old.insert(p);
             }
         }
         if has("O_RDWR") && !has("O_CREAT") && !has("O_TRUNC") {
@@ -381,7 +396,8 @@ impl Parser {
         if matches!(path, Some(&"NULL")) {
             return;
         }
-        let Some(path) = path.and_then(|p| self.resolve(pid, dir, p)) else {
+        let arg = path.copied().unwrap_or("");
+        let Some(path) = self.resolve(pid, dir, arg) else {
             // A bad pointer reads nothing.
             if !matches!(ret, Ret::Err("EFAULT")) {
                 self.problem("a path in the trace is unreadable");
@@ -389,6 +405,18 @@ impl Parser {
             return;
         };
         let ran = executed && matches!(ret, Ret::Ok(_) | Ret::Unknown);
+        if ran {
+            self.out.executed.insert(path.clone());
+        } else if !missing && self.is_own(&path) && self.out.executed.contains(&path) {
+            self.out.own_scripts.insert(path.clone());
+        }
+        if through_proc(&path) {
+            self.problem("it reaches files through /proc");
+        }
+        // `link/../x`: which `x` that is depends on the link.
+        if let Some(raw) = self.unresolved(pid, dir, arg) {
+            self.input_as(raw, missing, |_| {});
+        }
         self.input_as(path, missing, |a| a.executed |= ran);
     }
 
@@ -424,15 +452,55 @@ impl Parser {
             return;
         }
         match path.and_then(|p| self.resolve(pid, dir, p)) {
-            Some(p) => {
-                self.out.written.insert(p);
-            }
+            Some(p) => self.write(p),
             None => self.problem("a path in the trace is unreadable"),
         }
     }
 
-    fn make_dir(&mut self, pid: u32, dir: Option<&&str>, path: Option<&&str>, ret: &Ret) {
+    /// The command wrote to a path. That worked because its directory exists.
+    fn write(&mut self, path: PathBuf) {
+        if let (false, Some(parent)) = (self.is_own(&path), path.parent()) {
+            self.input(parent.to_path_buf(), |_| {});
+        }
+        self.out.written.insert(path);
+    }
+
+    /// A call that only works when nothing is there yet.
+    fn was_missing(&mut self, path: PathBuf) {
+        self.input_as(path, true, |_| {});
+    }
+
+    /// [`change`](Self::change) for calls that fail when the path exists.
+    fn create(&mut self, pid: u32, dir: Option<&&str>, path: Option<&&str>, ret: &Ret) {
+        if let (Ret::Ok(_), Some(p)) = (ret, path.and_then(|p| self.resolve(pid, dir, p))) {
+            self.was_missing(p);
+        }
         self.change(pid, dir, path, ret);
+    }
+
+    fn symlink(
+        &mut self,
+        pid: u32,
+        to: Option<&&str>,
+        dir: Option<&&str>,
+        path: Option<&&str>,
+        ret: &Ret,
+    ) {
+        self.create(pid, dir, path, ret);
+        if let Ret::Ok(_) = ret {
+            let link = path.and_then(|p| self.resolve(pid, dir, p));
+            match (link, to.and_then(|t| unquote(t))) {
+                (Some(link), Some(to)) => {
+                    let to = tidy(&link.parent().unwrap_or(Path::new("/")).join(to));
+                    self.links.push((link, to));
+                }
+                _ => self.problem("a path in the trace is unreadable"),
+            }
+        }
+    }
+
+    fn make_dir(&mut self, pid: u32, dir: Option<&&str>, path: Option<&&str>, ret: &Ret) {
+        self.create(pid, dir, path, ret);
         if let (Ret::Ok(_), Some(p)) = (ret, path.and_then(|p| self.resolve(pid, dir, p))) {
             self.created_dirs.insert(p);
         }
@@ -444,11 +512,16 @@ impl Parser {
         }
         match path.and_then(|p| self.resolve(pid, dir, p)) {
             Some(p) => {
-                if !self.is_own(&p) || self.maybe_old.remove(&p) {
+                if !self.is_own(&p) {
                     self.out.removed.insert(p.clone());
+                } else if self.maybe_old.remove(&p) {
+                    // If it is there next time, the command must run: it
+                    // would read or remove it.
+                    let a = self.out.inputs.entry(p.clone()).or_default();
+                    a.missing = true;
                 }
                 // Gone now: whatever comes back there is the command's own.
-                self.out.written.insert(p);
+                self.write(p);
             }
             None => self.problem("a path in the trace is unreadable"),
         }
@@ -507,6 +580,29 @@ impl Parser {
         }
     }
 
+    /// A path argument as given, made absolute, when resolving its `..` parts
+    /// went through a symbolic link.
+    fn unresolved(&self, pid: u32, dir: Option<&&str>, arg: &str) -> Option<PathBuf> {
+        let path = PathBuf::from(unquote(arg)?);
+        if !path.components().any(|c| c == Component::ParentDir) {
+            return None;
+        }
+        let base = match dir {
+            Some(d) if !d.starts_with("AT_FDCWD") => fd_path(d.trim_start_matches(digit))?,
+            _ => self.dirs[self.cwd[&pid]].clone(),
+        };
+        let raw = base.join(path);
+        let mut plain = PathBuf::new();
+        for c in raw.components() {
+            if c == Component::ParentDir {
+                plain.pop();
+            } else {
+                plain.push(c);
+            }
+        }
+        (plain != tidy(&raw)).then_some(raw)
+    }
+
     /// The absolute path of a path argument, against `dir` (an `fd</path>` or
     /// `AT_FDCWD</path>`) or the thread's working directory.
     fn resolve(&self, pid: u32, dir: Option<&&str>, arg: &str) -> Option<PathBuf> {
@@ -528,6 +624,17 @@ impl Parser {
         if !self.early.is_empty() {
             self.problem("it is unclear which process started another");
         }
+        for (link, to) in std::mem::take(&mut self.links) {
+            // What is read through it shows under the link's name, not the
+            // file's.
+            if !self.is_own(&to) {
+                self.problem(format!(
+                    "it makes a link to files that are not its own ({} to {})",
+                    link.display(),
+                    to.display()
+                ));
+            }
+        }
         for port in &self.loopback {
             if !self.own_ports.contains(port) {
                 self.out.network.insert(format!("127.0.0.1:{port}"));
@@ -535,6 +642,14 @@ impl Parser {
         }
         self.out
     }
+}
+
+/// `/proc/<pid>/cwd/x` and `/proc/<pid>/root/x` are other names of `x`.
+fn through_proc(path: &Path) -> bool {
+    let parts: Vec<_> = path.iter().skip(1).collect();
+    parts.len() > 3
+        && parts[0] == "proc"
+        && parts.iter().take(5).any(|p| *p == "cwd" || *p == "root")
 }
 
 fn digit(c: char) -> bool {
@@ -766,12 +881,14 @@ mod tests {
             "1  unlink(\"db\") = 0\n",
         ));
         assert!(t.problems.is_empty(), "{:?}", t.problems);
-        assert_eq!(inputs(&t), ["/w/c", "/w/d"]);
-        assert!(t.written.contains(Path::new("/w/e")));
         assert_eq!(
-            t.removed.iter().collect::<Vec<_>>(),
-            [Path::new("/w/db"), Path::new("/w/old")]
+            inputs(&t),
+            ["/w", "/w/b", "/w/c", "/w/d", "/w/db", "/w/out"]
         );
+        assert!(t.inputs[Path::new("/w/out")].missing);
+        assert!(t.inputs[Path::new("/w/db")].missing);
+        assert!(t.written.contains(Path::new("/w/e")));
+        assert_eq!(t.removed.iter().collect::<Vec<_>>(), [Path::new("/w/old")]);
     }
 
     #[test]
@@ -828,6 +945,8 @@ mod tests {
             "1  openat(AT_FDCWD</w>, 0x7ffe1234, O_RDONLY) = 3</w/x>\n",
             "1  <... openat resumed>) = 3\n",
             "1  access(\"a\", F_OK) = 0\n2  access(\"x\", F_OK) = 0\n",
+            "1  symlink(\"src\", \"l\") = 0\n",
+            "1  stat(\"/proc/self/cwd/f\", {}) = 0\n",
             "1  clone(child_stack=NULL, flags=CLONE_UNTRACED|SIGCHLD) = 7\n",
         ] {
             assert!(!trace(line).problems.is_empty(), "{line:?}");

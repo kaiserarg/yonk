@@ -22,7 +22,7 @@
 
 pub mod trace;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
@@ -60,7 +60,7 @@ const SCRATCH_NAMES: [&str; 9] = [
 const SCRATCH_IN_MODULES: [&str; 4] = [".cache", ".vite", ".vitest", ".vite-temp"];
 
 /// Caches in the home directory that hold only downloads or derived files.
-const SCRATCH_IN_HOME: [&str; 10] = [
+const SCRATCH_IN_HOME: [&str; 13] = [
     ".cache",
     ".npm",
     ".cargo/registry",
@@ -70,7 +70,10 @@ const SCRATCH_IN_HOME: [&str; 10] = [
     ".cargo/.global-cache",
     "go/pkg",
     ".config/go/telemetry",
-    ".gradle",
+    ".gradle/caches",
+    ".gradle/daemon",
+    ".gradle/native",
+    ".gradle/wrapper",
 ];
 
 /// Parts of the system that are not files anyone edits.
@@ -85,6 +88,9 @@ pub struct Scope {
     pub home: Option<PathBuf>,
     /// The temporary directory.
     pub temp: PathBuf,
+    /// Directories with a cache's name that hold sources: see
+    /// [`source_dirs`].
+    pub sources: BTreeSet<PathBuf>,
     /// More scratch paths: absolute, or relative to the root.
     pub scratch: Vec<PathBuf>,
     /// Paths the user says don't matter: absolute, or relative to the root.
@@ -104,16 +110,7 @@ impl Scope {
             return true;
         }
         if let Ok(rel) = path.strip_prefix(&self.root) {
-            let mut in_modules = false;
-            return rel.components().any(|c| {
-                let Component::Normal(name) = c else {
-                    return false;
-                };
-                let hit = SCRATCH_NAMES.iter().any(|s| name == *s)
-                    || (in_modules && SCRATCH_IN_MODULES.iter().any(|s| name == *s));
-                in_modules = name == "node_modules";
-                hit
-            });
+            return cache_dirs(rel).any(|d| !self.sources.contains(&d));
         }
         self.home.as_ref().is_some_and(|home| {
             SCRATCH_IN_HOME
@@ -123,11 +120,10 @@ impl Scope {
     }
 
     fn is_ignored(&self, path: &Path) -> bool {
-        SYSTEM.iter().any(|s| path.starts_with(s)) || self.covers(&self.ignore, path)
-    }
-
-    fn is_temp(&self, path: &Path) -> bool {
-        path.starts_with(&self.temp) && !path.starts_with(&self.root)
+        let system = SYSTEM.iter().any(|s| path.starts_with(s))
+            && !path.starts_with(&self.root)
+            && !path.starts_with("/dev/shm");
+        system || self.covers(&self.ignore, path)
     }
 
     /// `path` as stored: relative to the root when inside it, so that a pass
@@ -136,6 +132,33 @@ impl Scope {
         let path = path.strip_prefix(&self.root).unwrap_or(path);
         path.to_str().map(str::to_string)
     }
+}
+
+/// The ancestors of a relative path, itself included, that have a cache's name.
+fn cache_dirs(rel: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    let mut at = PathBuf::new();
+    let mut in_modules = false;
+    rel.components().filter_map(move |c| {
+        at.push(c);
+        let Component::Normal(name) = c else {
+            return None;
+        };
+        let hit = SCRATCH_NAMES.iter().any(|s| name == *s)
+            || (in_modules && SCRATCH_IN_MODULES.iter().any(|s| name == *s));
+        in_modules = name == "node_modules";
+        hit.then(|| at.clone())
+    })
+}
+
+/// Of the directories with a cache's name, those that hold tracked files
+/// (relative to the root): a `src/target/` module is not a build directory.
+pub fn source_dirs<'a>(tracked: impl Iterator<Item = &'a str>) -> BTreeSet<PathBuf> {
+    tracked
+        .flat_map(|f| {
+            let dir = Path::new(f).parent().unwrap_or(Path::new(""));
+            cache_dirs(dir).collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 /// What identifies a command, before looking at any file.
@@ -149,6 +172,8 @@ pub struct Key<'a> {
     /// The environment the command gets.
     pub env: &'a BTreeMap<String, String>,
     pub scope: &'a Scope,
+    /// Whether its use of the network is accepted.
+    pub allow_network: bool,
 }
 
 impl Key<'_> {
@@ -164,6 +189,7 @@ impl Key<'_> {
         feed("format", FORMAT.as_bytes());
         feed("os", std::env::consts::OS.as_bytes());
         feed("arch", std::env::consts::ARCH.as_bytes());
+        feed("network", &[u8::from(self.allow_network)]);
         for arg in self.command {
             feed("arg", arg.as_bytes());
         }
@@ -177,6 +203,9 @@ impl Key<'_> {
             }
             feed("name", name.as_bytes());
             feed("value", value.as_bytes());
+        }
+        for p in &self.scope.sources {
+            feed("source", p.to_string_lossy().as_bytes());
         }
         for p in &self.scope.scratch {
             feed("scratch", p.to_string_lossy().as_bytes());
@@ -451,8 +480,12 @@ impl Pass {
         if let (false, Some(to)) = (run.allow_network, trace.network.first()) {
             return Err(Refusal::Network(to.clone()));
         }
-        let own = |p: &Path| scope.is_scratch(p) || scope.is_ignored(p) || scope.is_temp(p);
-        let show = |p: &Path| scope.store(p).unwrap_or_else(|| p.display().to_string());
+        let own = |p: &Path| scope.is_scratch(p) || scope.is_ignored(p);
+        let show = |p: &Path| match scope.store(p) {
+            Some(s) if s.is_empty() => ".".to_string(),
+            Some(s) => s,
+            None => p.display().to_string(),
+        };
         let removed: Vec<String> = trace
             .removed
             .iter()
@@ -478,11 +511,22 @@ impl Pass {
                 continue;
             }
             wanted.insert(path.clone(), *access);
-            if access.executed {
-                // The kernel opens a script's interpreter without a call.
-                for p in interpreters(path) {
-                    wanted.entry(p).or_default().executed = true;
+        }
+        // The kernel opens a script's interpreter without a call.
+        for path in &trace.executed {
+            if fs::metadata(path).is_err() && trace.own_scripts.contains(path) {
+                return Err(Refusal::Untraceable(
+                    "it runs a script that it made and removed".into(),
+                ));
+            }
+            for p in interpreters(path) {
+                if !p.is_absolute() {
+                    return Err(Refusal::Untraceable(format!(
+                        "the first line of {} names a program by a relative path",
+                        show(path)
+                    )));
                 }
+                wanted.entry(p).or_default().executed = true;
             }
         }
         if wanted.len() > MAX_INPUTS {
@@ -491,6 +535,8 @@ impl Pass {
 
         let mut inputs = Vec::with_capacity(wanted.len());
         let mut changed = Vec::new();
+        let dirs = Dirs::new(trace, scope, run.started);
+        let mut seen: HashSet<PathBuf> = HashSet::new();
         for (path, access) in wanted {
             let Some(name) = scope.store(&path) else {
                 return Err(Refusal::Untraceable("a file name is not UTF-8".into()));
@@ -504,14 +550,19 @@ impl Pass {
             } else {
                 state_of(&path, 0)
             };
-            let changed_since = |p: &Path| {
-                fs::metadata(p)
-                    .ok()
-                    .filter(fs::Metadata::is_file)
-                    .and_then(|m| changed_at(&m))
-                    .is_some_and(|t| t >= run.started)
-            };
-            if !access.missing && (state == State::Missing || changed_since(&path)) {
+            if !access.missing && (state == State::Missing || replaced(&path, run.started)) {
+                changed.push(show(&path));
+            }
+            // Someone may have swapped a directory above it.
+            for dir in path.ancestors().skip(1) {
+                if !dir.starts_with(&scope.root) || !seen.insert(dir.to_path_buf()) {
+                    break;
+                }
+                if dirs.disturbed(dir) {
+                    changed.push(show(dir));
+                }
+            }
+            if access.listed && path != scope.temp && !own(&path) && dirs.disturbed(&path) {
                 changed.push(show(&path));
             }
             // The temporary directory's own listing is everybody's noise.
@@ -570,7 +621,83 @@ impl Pass {
     }
 }
 
-/// The interpreters a script's first line leads to.
+/// Whether the file at `path`, or a link on the way to it, changed at or after
+/// `start`.
+fn replaced(path: &Path, start: SystemTime) -> bool {
+    let mut at = path.to_path_buf();
+    for _ in 0..=MAX_LINKS {
+        let Ok(meta) = fs::symlink_metadata(&at) else {
+            return false;
+        };
+        if !meta.is_dir() && changed_at(&meta).is_some_and(|t| t >= start) {
+            return true;
+        }
+        if !meta.file_type().is_symlink() {
+            return false;
+        }
+        let Ok(to) = fs::read_link(&at) else {
+            return true;
+        };
+        at = at.parent().unwrap_or(Path::new("/")).join(to);
+    }
+    // A loop, and none of its links is new.
+    false
+}
+
+/// Tells changes the command made in a directory from everybody else's.
+struct Dirs<'a> {
+    trace: &'a Trace,
+    scope: &'a Scope,
+    start: SystemTime,
+    /// Directories the command changed something in.
+    own: HashSet<&'a Path>,
+}
+
+impl<'a> Dirs<'a> {
+    fn new(trace: &'a Trace, scope: &'a Scope, start: SystemTime) -> Self {
+        let own = trace.written.iter().filter_map(|p| p.parent()).collect();
+        Dirs {
+            trace,
+            scope,
+            start,
+            own,
+        }
+    }
+
+    /// Whether somebody else added, removed or swapped names here during the
+    /// run. A directory's time changes with its names; when the command itself
+    /// or a cache explains that, only new entries can still show it.
+    fn disturbed(&self, dir: &Path) -> bool {
+        let late = |m: &fs::Metadata| changed_at(m).is_some_and(|t| t >= self.start);
+        if !fs::symlink_metadata(dir).is_ok_and(|m| late(&m)) {
+            return false;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return true;
+        };
+        let mut explained = self.own.contains(dir);
+        for entry in entries.flatten() {
+            let path = entry.path();
+            // Not followed: the entry itself.
+            if !entry.metadata().is_ok_and(|m| late(&m)) {
+                continue;
+            }
+            if self.scope.is_scratch(&path) || self.scope.is_ignored(&path) {
+                explained = true;
+            } else if !self.trace.written.contains(&path) {
+                // A new file; or a directory, which is late because it is new
+                // or because of what the command did inside.
+                let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+                if !is_dir || self.disturbed(&path) {
+                    return true;
+                }
+            }
+        }
+        !explained
+    }
+}
+
+/// The interpreters a script's first line leads to, as written there.
 fn interpreters(script: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut at = script.to_path_buf();
@@ -590,10 +717,10 @@ fn interpreters(script: &Path) -> Vec<PathBuf> {
             break;
         };
         at = PathBuf::from(path);
+        out.push(at.clone());
         if !at.is_absolute() {
             break;
         }
-        out.push(at.clone());
     }
     out
 }

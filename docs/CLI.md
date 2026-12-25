@@ -1394,8 +1394,8 @@ Options:
       --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
       --github <OWNER/NAME>        The repository on GitHub (default: the one `origin` points to)
       --days <N>                   How many days of runs to read [default: 14]
-      --every <HOURS>              How often the workflows that catch almost nothing would run instead [default: 6]
-      --sample <N>                 Runs per workflow whose jobs are read to work out its cost [default: 15]
+      --every <HOURS>              Hours between runs of the workflows that catch almost nothing: 1, 2, 3, 4, 6, 8, 12 or 24 [default: 6]
+      --sample <N>                 Runs per workflow whose jobs are read to work out its cost [default: 40]
       --from <FILE>                Read the history from a file written by --save instead of GitHub
       --repo <DIR>                 The repository (default: the current directory)
       --save <FILE>                Also write the history to a file
@@ -2216,8 +2216,8 @@ Options:
       --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
       --each <GLOB>                Run once per file that matches this git glob, with `{}` in the command replaced by its path
   -j, --jobs <N>                   With `--each`, how many to run at once [default: 1]
-      --scratch <PATH>             A file or directory that only holds what is derived from the rest (a cache, build output): not an input, and may be left behind. Repeatable
-      --ignore <PATH>              A path whose changes don't matter to the result. Repeatable
+      --scratch <PATH>             A file or directory, relative to the current one, that only holds what is derived from the rest (a cache, build output): not an input, and may be left behind. Repeatable
+      --ignore <PATH>              A path, relative to the current directory, whose changes don't matter to the result. Repeatable
       --env <NAME>                 Give the command this variable although it changes in every CI run; its value must then match too. Repeatable
       --allow-network              Reuse passes of a command that connects to other machines or services
       --any-dir                    Reuse passes from other checkouts of the repository, in other directories

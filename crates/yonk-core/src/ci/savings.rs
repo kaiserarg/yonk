@@ -107,8 +107,10 @@ pub enum Advice {
     Keep,
     /// Too few runs to tell.
     TooFew,
-    /// It does something besides checking.
+    /// It does something besides checking, or might.
     Acts,
+    /// It runs so rarely that a schedule would hardly save, or cost more.
+    Rare,
     /// It isn't started by pushes or pull requests.
     NotPerPush,
 }
@@ -139,8 +141,8 @@ pub struct Row {
 /// The whole answer.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Report {
-    /// The days the runs span.
-    pub days: f64,
+    /// The days the history covers.
+    pub days: u64,
     /// Hours between runs that the advice assumes.
     pub every_hours: u64,
     pub workflows: Vec<Row>,
@@ -156,13 +158,17 @@ pub struct Report {
     pub rounding_minutes: f64,
 }
 
-/// Analyze a history. `acts` names workflows that do more than check.
+/// Analyze a history of the last `days`. `acts` names workflows that do more
+/// than check, or might.
 pub fn analyze(
     runs: &[RunRow],
     costs: &BTreeMap<String, Cost>,
     acts: &BTreeSet<String>,
+    days: u64,
     every_hours: u64,
 ) -> Report {
+    // A schedule fires whether or not anybody pushed.
+    let scheduled = (days * 24).div_ceil(every_hours.max(1)) as usize;
     let mut by: BTreeMap<&str, Vec<&RunRow>> = BTreeMap::new();
     for r in runs {
         if !matches!(r.end, End::Skipped | End::Other) {
@@ -189,14 +195,20 @@ pub fn analyze(
 
     let mut advice: BTreeMap<&str, Advice> = by
         .iter()
-        .map(|(w, rs)| (*w, first_advice(w, rs, acts)))
+        .map(|(w, rs)| (*w, first_advice(w, rs, acts, scheduled)))
         .collect();
     // Who catches what depends on which others still run every time, so go
     // on until nobody else has to stay. Each round only adds to `Keep`.
+    // Only one that runs on every push finds a failure as early.
+    let prompt: HashSet<&str> = by
+        .iter()
+        .filter(|(_, rs)| per_push(rs))
+        .map(|(w, _)| *w)
+        .collect();
     let alone = loop {
         let caught: HashSet<&str> = advice
             .iter()
-            .filter(|(_, a)| **a != Advice::Less)
+            .filter(|(w, a)| **a != Advice::Less && prompt.contains(*w))
             .flat_map(|(w, _)| failed[w].iter().copied())
             .collect();
         let alone: BTreeMap<&str, usize> = failed
@@ -204,7 +216,9 @@ pub fn analyze(
             .map(|(w, commits)| {
                 let mine = commits.iter().filter(|c| match advice[w] {
                     Advice::Less => !caught.contains(*c),
-                    _ => !failed.iter().any(|(o, cs)| o != w && cs.contains(c)),
+                    _ => !failed
+                        .iter()
+                        .any(|(o, cs)| o != w && prompt.contains(o) && cs.contains(c)),
                 });
                 (*w, mine.collect::<HashSet<_>>().len())
             })
@@ -234,11 +248,7 @@ pub fn analyze(
         let n = rs.len();
         let advice = advice[w];
         let runs_after = if advice == Advice::Less {
-            let windows: HashSet<u64> = rs
-                .iter()
-                .map(|r| r.started / (every_hours.max(1) * 3600))
-                .collect();
-            windows.len()
+            scheduled
         } else {
             repeated += repeats(rs) as f64 * cost.billed;
             rounding += n as f64 * (cost.billed - cost.used);
@@ -265,11 +275,9 @@ pub fn analyze(
             .total_cmp(&a.minutes)
             .then_with(|| a.workflow.cmp(&b.workflow))
     });
-    let first = runs.iter().map(|r| r.started).min().unwrap_or(0);
-    let last = runs.iter().map(|r| r.started).max().unwrap_or(0);
     let sum = |f: fn(&Row) -> f64| rows.iter().map(f).sum::<f64>();
     Report {
-        days: (last - first) as f64 / 86_400.0,
+        days,
         every_hours,
         minutes: sum(|r| r.minutes),
         dollars: sum(|r| r.dollars),
@@ -282,23 +290,35 @@ pub fn analyze(
 }
 
 /// What a workflow's own record says, before looking at the others.
-fn first_advice(workflow: &str, runs: &[&RunRow], acts: &BTreeSet<String>) -> Advice {
-    let per_push = |r: &&&RunRow| {
+fn first_advice(
+    workflow: &str,
+    runs: &[&RunRow],
+    acts: &BTreeSet<String>,
+    scheduled: usize,
+) -> Advice {
+    let finished = runs.iter().filter(|r| r.end != End::Cancelled).count();
+    if acts.contains(workflow) {
+        Advice::Acts
+    } else if !per_push(runs) {
+        Advice::NotPerPush
+    } else if finished < MIN_RUNS {
+        Advice::TooFew
+    } else if scheduled * 4 > runs.len() * 3 {
+        Advice::Rare
+    } else {
+        Advice::Less
+    }
+}
+
+/// Whether pushes and pull requests start most of its runs.
+fn per_push(runs: &[&RunRow]) -> bool {
+    let pushed = runs.iter().filter(|r| {
         matches!(
             r.event.as_str(),
             "push" | "pull_request" | "pull_request_target" | "merge_group"
         )
-    };
-    let finished = runs.iter().filter(|r| r.end != End::Cancelled).count();
-    if acts.contains(workflow) {
-        Advice::Acts
-    } else if runs.iter().filter(per_push).count() * 2 < runs.len() {
-        Advice::NotPerPush
-    } else if finished < MIN_RUNS {
-        Advice::TooFew
-    } else {
-        Advice::Less
-    }
+    });
+    pushed.count() * 2 >= runs.len()
 }
 
 /// Runs on files the workflow had already passed on when they started.
@@ -319,33 +339,27 @@ fn repeats(runs: &[&RunRow]) -> usize {
         .count()
 }
 
-/// Whether a workflow file does more than check: it has write permission,
-/// uses a secret of the repository, or names a deployment environment.
+/// Whether a workflow file does more than check, or might: it can write
+/// somewhere, sign in elsewhere, use a secret, or name a deployment
+/// environment. One without a `permissions` block has whatever the repository
+/// gives, so it might. Reads words, not YAML: a mention too many only keeps a
+/// workflow as it is.
 pub fn does_more_than_check(yaml: &str) -> bool {
-    yaml.lines()
-        .map(|l| l.split(" #").next().unwrap_or(l).trim())
-        .filter(|l| !l.starts_with('#'))
-        .any(|l| {
-            let value = |key: &str| l.trim_start_matches("- ").strip_prefix(key).map(str::trim);
-            l.replace("secrets.GITHUB_TOKEN", "").contains("secrets.")
-                || value("environment:").is_some()
-                || value("permissions:") == Some("write-all")
-                || value("secrets:") == Some("inherit")
-                || WRITES.iter().any(|p| value(p) == Some("write"))
-        })
+    let mut limited = false;
+    for line in yaml.lines() {
+        let line = line.split(" #").next().unwrap_or(line).trim();
+        if line.starts_with('#') {
+            continue;
+        }
+        limited |= line.starts_with("permissions:");
+        let words = line.replace("secrets.GITHUB_TOKEN", "");
+        let mut words = words.split(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)));
+        if words.any(|w| matches!(w, "write" | "write-all" | "secrets" | "environment")) {
+            return true;
+        }
+    }
+    !limited
 }
-
-/// Permissions whose `write` changes something people see. `id-token` and
-/// `actions` don't.
-const WRITES: [&str; 7] = [
-    "contents:",
-    "packages:",
-    "pages:",
-    "deployments:",
-    "issues:",
-    "pull-requests:",
-    "statuses:",
-];
 
 /// List price of a runner's minute, in dollars, from the job's labels: GitHub's
 /// prices for its hosted runners as of December 2026
@@ -419,7 +433,7 @@ mod tests {
         let mut slow = hourly("slow", 240);
         fail(&mut slow, &[50, 200]);
         let runs = [ci, slow].concat();
-        let r = analyze(&runs, &cost(&["ci", "slow"]), &BTreeSet::new(), 6);
+        let r = analyze(&runs, &cost(&["ci", "slow"]), &BTreeSet::new(), 10, 6);
         let ci = row(&r, "ci");
         assert_eq!((ci.advice, ci.failures, ci.alone), (Advice::Keep, 4, 3));
         assert_eq!(ci.minutes_saved, 0.0);
@@ -443,7 +457,7 @@ mod tests {
         fail(&mut b, &[1, 2, 3, 4, 5]);
         let mut costs = cost(&["a", "b"]);
         costs.get_mut("b").unwrap().billed = 2.0;
-        let r = analyze(&[a, b].concat(), &costs, &BTreeSet::new(), 6);
+        let r = analyze(&[a, b].concat(), &costs, &BTreeSet::new(), 10, 6);
         assert_eq!(row(&r, "a").advice, Advice::Less);
         assert_eq!(row(&r, "a").alone, 0, "b stays and catches them all");
         assert_eq!(row(&r, "b").advice, Advice::Keep, "the cheaper one");
@@ -455,11 +469,36 @@ mod tests {
         nightly.iter_mut().for_each(|r| r.event = "schedule".into());
         let runs = [hourly("new", 10), hourly("deploy", 100), nightly].concat();
         let acts = BTreeSet::from(["deploy".to_string()]);
-        let r = analyze(&runs, &cost(&["new", "deploy", "nightly"]), &acts, 6);
+        let r = analyze(&runs, &cost(&["new", "deploy", "nightly"]), &acts, 10, 6);
         assert_eq!(row(&r, "new").advice, Advice::TooFew);
         assert_eq!(row(&r, "deploy").advice, Advice::Acts);
         assert_eq!(row(&r, "nightly").advice, Advice::NotPerPush);
         assert_eq!(r.minutes_saved, 0.0);
+    }
+
+    #[test]
+    fn a_schedule_has_a_price_too() {
+        // 40 runs in 10 days are as many as a run every 6 hours.
+        let runs = hourly("ci", 40);
+        let at = |every| analyze(&runs, &cost(&["ci"]), &BTreeSet::new(), 10, every);
+        assert_eq!(row(&at(6), "ci").advice, Advice::Rare);
+        assert_eq!(at(6).minutes_saved, 0.0);
+        let daily = at(24);
+        assert_eq!(row(&daily, "ci").runs_after, 10);
+        assert_eq!(daily.minutes_saved, 300.0);
+    }
+
+    #[test]
+    fn a_nightly_run_does_not_cover_for_one_on_every_push() {
+        let mut ci = hourly("ci", 240);
+        fail(&mut ci, &[1, 2, 3, 4, 5]);
+        let mut nightly = hourly("nightly", 240);
+        fail(&mut nightly, &[1, 2, 3, 4, 5]);
+        nightly.iter_mut().for_each(|r| r.event = "schedule".into());
+        let runs = [ci, nightly].concat();
+        let r = analyze(&runs, &cost(&["ci", "nightly"]), &BTreeSet::new(), 10, 6);
+        assert_eq!(row(&r, "ci").advice, Advice::Keep);
+        assert_eq!(row(&r, "ci").alone, 5);
     }
 
     #[test]
@@ -474,7 +513,7 @@ mod tests {
         runs[13].tree = Some("t12".into());
         runs[30].end = End::Cancelled;
         runs[31].end = End::Skipped;
-        let r = analyze(&runs, &cost(&["ci"]), &BTreeSet::new(), 6);
+        let r = analyze(&runs, &cost(&["ci"]), &BTreeSet::new(), 10, 6);
         let ci = row(&r, "ci");
         assert_eq!((ci.runs, ci.cancelled), (99, 1));
         assert_eq!((ci.failures, ci.flaky), (4, 1));
@@ -501,18 +540,25 @@ mod tests {
 
     #[test]
     fn workflows_that_write_are_recognized() {
-        for (yaml, acts) in [
-            ("permissions:\n  contents: read\n", false),
-            ("permissions:\n  contents: write # push\n", true),
-            ("jobs:\n  a:\n    environment: production\n", true),
-            ("env:\n  T: ${{ secrets.NPM_TOKEN }}\n", true),
-            ("env:\n  T: ${{ secrets.GITHUB_TOKEN }}\n", false),
-            (
-                "# uses secrets.NPM_TOKEN\npermissions:\n  id-token: write\n",
-                false,
-            ),
-            ("permissions: write-all\n", true),
+        let read = "permissions:\n  contents: read\n";
+        assert!(!does_more_than_check(read));
+        assert!(
+            does_more_than_check("jobs: {}\n"),
+            "whatever the repository gives"
+        );
+        assert!(does_more_than_check("permissions: write-all\n"));
+        for (more, acts) in [
+            ("permissions: {contents: write, id-token: write}\n", true),
+            ("  checks: \"write\" # why\n", true),
+            ("  id-token: write\n", true),
+            ("    environment: production\n", true),
+            ("  T: ${{ secrets.NPM_TOKEN }}\n", true),
+            ("  T: ${{ secrets['NPM_TOKEN'] }}\n", true),
+            ("    secrets: inherit\n", true),
+            ("  T: ${{ secrets.GITHUB_TOKEN }}\n", false),
+            ("  # uses secrets.NPM_TOKEN\n", false),
         ] {
+            let yaml = &format!("{read}{more}");
             assert_eq!(does_more_than_check(yaml), acts, "{yaml}");
         }
     }

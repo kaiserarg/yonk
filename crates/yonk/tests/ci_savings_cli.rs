@@ -1,5 +1,5 @@
-//! `yonk ci savings` on a saved history: the text, the JSON, and the workflow
-//! files it reads to leave deployments alone.
+//! `yonk ci savings` on a saved history: the text, the JSON, and the
+//! deployments it leaves alone.
 
 #[path = "../src/test_support.rs"]
 mod test_support;
@@ -15,18 +15,17 @@ use test_support::TempDir;
 /// `deploy` never.
 fn repo(tag: &str) -> TempDir {
     let dir = TempDir::new(tag);
-    let flows = dir.path().join(".github/workflows");
-    fs::create_dir_all(&flows).unwrap();
+    let mut files = serde_json::Map::new();
     let (mut runs, mut jobs, mut sampled) = (vec![], vec![], vec![]);
     let start = 1_798_000_000u64;
     for (w, name) in ["ci", "slow", "deploy"].iter().enumerate() {
         let file = format!(".github/workflows/{name}.yml");
         let body = if *name == "deploy" {
-            "jobs:\n  a:\n    environment: production\n"
+            "permissions: {}\njobs:\n  a:\n    environment: production\n"
         } else {
-            "jobs: {}\n"
+            "permissions: {}\njobs: {}\n"
         };
-        fs::write(dir.path().join(&file), body).unwrap();
+        files.insert(file.clone(), json!(body));
         for i in 0..100u64 {
             let failed = match *name {
                 "ci" => [10, 20, 30].contains(&i),
@@ -46,7 +45,7 @@ fn repo(tag: &str) -> TempDir {
             }
         }
     }
-    let history = json!({"runs": runs, "jobs": jobs, "sampled": sampled});
+    let history = json!({"days": 5, "files": files, "runs": runs, "jobs": jobs, "sampled": sampled});
     fs::write(dir.path().join("history.json"), history.to_string()).unwrap();
     assert!(Command::new("git")
         .args(["init", "-q"])
@@ -76,7 +75,7 @@ fn says_what_to_run_less_and_what_that_costs() {
         "3000 billed minutes",
         "Running 1 of them every 6 hours",
         "0 would have been found up to 6 hours later",
-        "keep (does more than check)",
+        "keep (may do more than check)",
         "cron: \"17 */6 * * *\"",
     ] {
         assert!(text.contains(want), "no {want:?} in:\n{text}");
@@ -104,6 +103,8 @@ fn json_and_errors() {
 
     fs::write(dir.path().join("bad.json"), "{}").unwrap();
     let o = savings(dir.path(), &["--from", "bad.json"]);
+    assert_eq!(o.status.code(), Some(2));
+    let o = savings(dir.path(), &["--from", "history.json", "--every", "5"]);
     assert_eq!(o.status.code(), Some(2));
     let o = savings(dir.path(), &["--github", "a/b?c"]);
     assert_eq!(o.status.code(), Some(2));
