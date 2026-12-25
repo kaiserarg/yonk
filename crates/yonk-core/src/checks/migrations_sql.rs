@@ -9,11 +9,15 @@
 //! Django and Alembic have their own checks.
 //!
 //! A changed path that the merge's files lack (conflicted, not UTF-8) can't be
-//! seen from here, and may repeat a number: `files_in` has to give `None` for
-//! its directory.
+//! seen from here, and may repeat a number: `files_in` gives `None` for its
+//! directory.
 //!
-//! An empty text is a missing file here, so an empty migration that a side
-//! added is not seen, and one that a side filled in looks added.
+//! An empty text is a missing file here, so base may hold an empty migration
+//! that looks absent. A changed one that is empty in all of base, ours and
+//! theirs silences the directory, as does one that looks added with a number
+//! that base has under another name. One limit is left: an empty migration of
+//! base that a side filled in looks added when nothing else in base has its
+//! number.
 
 use super::{FileVersions, Finding, FindingKind, RepoFiles};
 use std::collections::{BTreeMap, BTreeSet};
@@ -178,6 +182,22 @@ fn numbers_before(dir: &str, files: &[FileVersions], listed: &[String]) -> Optio
             return None;
         }
         if in_base && *before.entry(n.number).or_insert(n.stem) != n.stem {
+            return None;
+        }
+    }
+    // Without a base text, a file may still have been in base, as an empty one.
+    for f in files.iter().filter(|f| f.base.is_empty()) {
+        let (parent, name) = split(f.path);
+        let Name::Numbered(n) = parse(name) else {
+            continue;
+        };
+        if parent != dir {
+            continue;
+        }
+        // Added or deleted while empty: which of them can't be told.
+        let unknown = f.ours.is_empty() && f.theirs.is_empty();
+        let repeats = before.get(&n.number).is_some_and(|stem| *stem != n.stem);
+        if unknown || repeats {
             return None;
         }
     }

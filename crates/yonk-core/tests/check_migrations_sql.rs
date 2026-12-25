@@ -218,6 +218,17 @@ fn do_not_flag() {
         &clash_and((again.into(), [SQL, "", SQL, ""])),
     );
 
+    silent(
+        "base may repeat a number, in an empty file that one side deleted",
+        &BASE,
+        &clash_and((again.into(), ["", "", "", ""])),
+    );
+    silent(
+        "base may repeat a number, in an empty file that one side filled in",
+        &BASE,
+        &clash_and((again.into(), ["", SQL, "", SQL])),
+    );
+
     silent("no file in base", &[], &clash);
     silent("one numbered file", &[BASE[0], "migrations/x.sql"], &clash);
     silent(
@@ -230,6 +241,11 @@ fn do_not_flag() {
         "the same file from both sides",
         &BASE,
         &[(FOO.into(), ["", SQL, SQL, SQL])],
+    );
+    silent(
+        "the same file from both sides, and another from one",
+        &BASE,
+        &[(FOO.into(), ["", SQL, SQL, SQL]), theirs(BAR)],
     );
     silent(
         "different directories",
