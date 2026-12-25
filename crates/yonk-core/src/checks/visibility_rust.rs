@@ -1,25 +1,29 @@
 //! Part of check 1, [`FindingKind::BrokenReference`]: one side makes a Rust
-//! function or struct field private (`pub fn load()` to `fn load()`, `pub x:
-//! i32` to `x: i32`), the other adds a use of it from outside its module. Git
-//! merges this cleanly, but the result does not compile (`E0603`, `E0616` or
-//! `E0451`).
+//! function, method or struct field private (`pub fn load()` to `fn load()`,
+//! `pub x: i32` to `x: i32`), the other adds a use of it from outside its
+//! module. Git merges this cleanly, but the result does not compile (`E0603`,
+//! `E0624`, `E0616` or `E0451`).
 //!
 //! # What counts
 //!
-//! A function of a module, or a named field of a module's struct, is followed
-//! when every version of the merge declares it once, in the same file, one side
-//! made it private to its module, the other side did not touch who sees it, and
-//! the merge kept it private. A use is *out of reach* when it sits in the same
-//! crate, outside that module, but where base let it see the item. A file is
-//! reported when the other side added such a use to it and the merged text has
-//! one. The narrowing side must have none at all: otherwise it was broken
-//! before the merge, or misread here.
+//! A function of a module, a named field of a module's struct, or a method
+//! (with a plain `self`, `&self` or `&mut self`) of a struct without type
+//! parameters, in an `impl` next to that struct, is followed when every version
+//! of the merge declares it once, in the same file, one side made it private to
+//! its module, the other side did not touch who sees it, and the merge kept it
+//! private. A use is *out of reach* when it sits in the same crate, outside
+//! that module, but where base let it see the item. A file is reported when the
+//! other side added such a use to it and the merged text has one. The narrowing
+//! side must have none at all: otherwise it was broken before the merge, or
+//! misread here.
 //!
 //! - A function is used by an import of it, or by a path to it in code. A bare
 //!   `load()` doesn't count: the import that binds it does.
 //! - A field is used by a struct literal or pattern that names it, and by `p.x`
 //!   when `p` is a parameter or `let` with a written type, and nothing else in
 //!   the function binds `p`.
+//! - A method is used by a call `k.load()`, when `k` is such a local and its
+//!   type is the struct or a reference to it.
 //!
 //! Paths are followed through a file's own modules, or through the one `use`
 //! that binds their first name.
@@ -31,15 +35,23 @@
 //! in the merge, a parent module that two files or an import may hold, a
 //! function whose module may offer something else of that name, and a struct
 //! that may have a `Deref` (`p.x` may then be a field of its target).
+//! The compiler skips a private method for one a trait provides, so a method is
+//! left out when a trait in the merge has a function of its name, when its
+//! struct implements or derives a trait that is not a well-known one, when an
+//! attribute or macro may add to either, and when std's traits have the name
+//! (`clone`).
 //! `crate::` leads nowhere in a file without a path or outside `src` (or under
 //! `src/bin`): the file may be any module of its crate. An item of `lib.rs` or
 //! `main.rs`, which are roots of two crates, only counts in that file itself.
 //!
 //! Known misses: a visibility narrowed to `pub(super)`, `pub(self)` or the
-//! like; methods, tuple fields, unions; a use in a macro's arguments, through a
-//! glob import or from another crate (a file in `tests/`); and a field of
-//! anything but a plainly typed local (`a.b.x`, `Box<P>`, an inferred `let`).
-//! A `Deref` in a file that is not part of the merge is not seen.
+//! like; tuple fields, unions; associated functions, and methods of an enum, of
+//! a generic struct, in an `impl` outside the struct's module or with a typed
+//! `self` (`self: Rc<Self>`); a method named by its path (`K::load(&k)`); a use
+//! in a macro's arguments, through a glob import or from another crate (a file
+//! in `tests/`); and a field or method of anything but a plainly typed local
+//! (`a.b.x`, `Box<P>`, an inferred `let`). A `Deref`, or a trait with a method
+//! of that name, in a file that is not part of the merge is not seen.
 //!
 //! # Cost
 //!
@@ -138,7 +150,7 @@ fn moves_modules(src: &str) -> bool {
 
 // ---------------------------------------------------------------- Text scan
 
-/// A function (`true`) or field (`false`) by its name, without `r#`.
+/// A function or method (`true`) or field (`false`) by its name, without `r#`.
 type Declared<'a> = (bool, &'a str);
 
 /// What one side may have made private in a file, by its text alone: one of its
@@ -291,10 +303,12 @@ fn place(path: &str) -> Place<'_> {
     }
 }
 
-/// A function or field that one side made private to its module.
+/// A function, method or field that one side made private to its module.
 struct Target<'a> {
+    /// A function or method, not a field.
+    is_fn: bool,
     name: &'a str,
-    /// The struct of a field; `None` for a function.
+    /// The struct of a field or method; `None` for a function.
     owner: Option<&'a str>,
     /// The file that declares it, and the inline modules around it there.
     file: usize,
@@ -308,7 +322,12 @@ struct Target<'a> {
 
 impl<'a> Target<'a> {
     fn declared(&self) -> Declared<'a> {
-        (self.owner.is_none(), self.name)
+        (self.is_fn, self.name)
+    }
+
+    /// The struct of a method.
+    fn method_owner(&self) -> Option<&'a str> {
+        self.owner.filter(|_| self.is_fn)
     }
 
     fn message(&self, files: &[RustFile], places: &[Place]) -> String {
@@ -319,6 +338,10 @@ impl<'a> Target<'a> {
         let root = if rooted { "crate::" } else { "" };
         let (what, item) = match self.owner {
             None => (format!("`{name}`"), name.to_string()),
+            Some(owner) if self.is_fn => (
+                format!("method `{name}` of `{owner}`"),
+                format!("{owner}::{name}"),
+            ),
             Some(owner) => (
                 format!("field `{name}` of `{owner}`"),
                 format!("{owner}.{name}"),
@@ -331,7 +354,7 @@ impl<'a> Target<'a> {
     }
 
     /// Whether a text that can't be parsed may hold the item, or `p.x` may be
-    /// a field of what the struct derefs to.
+    /// a field or method of what the struct derefs to.
     /// The same if such a text may put another module in the place of its own.
     fn may_be_another(&self, files: &[RustFile], opaque: &[&str]) -> bool {
         let moves = |s: &str| {
@@ -343,6 +366,14 @@ impl<'a> Target<'a> {
         let Some(owner) = self.owner else {
             return may_define(opaque, "fn", self.name);
         };
+        if self.is_fn
+            && (may_define(opaque, "fn", self.name)
+                || opaque
+                    .iter()
+                    .any(|s| s.contains("impl") && mentions(s, owner)))
+        {
+            return true; // It may be a trait's method.
+        }
         let derefs = |s: &str| s.contains("Deref") && s.contains(owner);
         may_define(opaque, "struct", owner)
             || opaque.iter().any(|s| derefs(s))
@@ -351,8 +382,8 @@ impl<'a> Target<'a> {
 }
 
 /// An item of a file: the inline modules around it, its struct if it is a
-/// field, and its name.
-type Key<'a> = (Vec<&'a str>, Option<&'a str>, &'a str);
+/// field or method, and whether it is a function or method, with its name.
+type Key<'a> = (Vec<&'a str>, Option<&'a str>, Declared<'a>);
 
 /// The `candidates` of each file that only one side made private; `None` when
 /// a file can't be parsed again.
@@ -376,13 +407,14 @@ fn made_private<'a>(
                     return;
                 };
                 let parent = [place.module.as_slice(), &key.0].concat();
-                let reach = (!unclear_attributes(node, src))
-                    .then(|| reach(node, src, parent))
-                    .flatten();
+                // An unclear one still counts, so that `only` sees twins.
+                let clear = !unclear_attributes(node, src)
+                    && (key.1.is_none() || !key.2 .0 || clear_method(node, src));
+                let reach = clear.then(|| reach(node, src, parent)).flatten();
                 found.entry(key).or_default()[v].push(reach);
             });
         }
-        for ((scope, owner, name), reaches) in found {
+        for ((scope, owner, (is_fn, name)), reaches) in found {
             let [Some(base), Some(ours), Some(theirs), Some(merged)] = reaches.map(only) else {
                 continue;
             };
@@ -399,6 +431,7 @@ fn made_private<'a>(
             let narrower = reach.len() > base.len() && reach.starts_with(&base);
             if narrower && reach == parent && merged == reach {
                 out.push(Target {
+                    is_fn,
                     name,
                     owner,
                     file,
@@ -413,16 +446,28 @@ fn made_private<'a>(
     Some(out)
 }
 
-/// The function or struct field `node` declares in a module, if it is `wanted`.
+/// The function, method of an inherent `impl` or struct field `node` declares in
+/// a module, if it is `wanted`.
 fn item<'a>(node: Node, src: &'a str, wanted: &HashSet<Declared>) -> Option<Key<'a>> {
     let is_fn = match node.kind() {
         "function_item" => true,
         "field_declaration" => false,
         _ => return None,
     };
-    let own = name(node, "name", src).filter(|n| wanted.contains(&(is_fn, *n)))?;
+    let own = name(node, "name", src)
+        .map(|n| (is_fn, n))
+        .filter(|d| wanted.contains(d))?;
     let (outer, owner) = if is_fn {
-        (node, None)
+        match block_of(node).filter(|b| b.kind() == "impl_item") {
+            None => (node, None),
+            Some(block) => {
+                let ty = block.child_by_field_name("type")?;
+                if block.child_by_field_name("trait").is_some() || ty.kind() != "type_identifier" {
+                    return None;
+                }
+                (block, Some(name(block, "type", src)?))
+            }
+        }
     } else {
         let owner = node.parent()?.parent()?;
         if owner.kind() != "struct_item" {
@@ -433,6 +478,117 @@ fn item<'a>(node: Node, src: &'a str, wanted: &HashSet<Declared>) -> Option<Key<
     match scope(outer, src)? {
         (scope, false) => Some((scope, owner, own)),
         _ => None,
+    }
+}
+
+/// The item (`impl`, `trait`, `mod`) whose body directly holds `node`.
+fn block_of(node: Node) -> Option<Node> {
+    node.parent()
+        .filter(|p| p.kind() == "declaration_list")?
+        .parent()
+}
+
+/// Whether the function `node` of an inherent `impl` is surely a method, of a
+/// plain struct of the same module, that no attribute can change.
+fn clear_method(node: Node, src: &str) -> bool {
+    let has_self = node
+        .child_by_field_name("parameters")
+        .is_some_and(|p| children(p).iter().any(|c| c.kind() == "self_parameter"));
+    let Some(block) = block_of(node).filter(|_| has_self) else {
+        return false;
+    };
+    let (Some(owner), Some(module)) = (name(block, "type", src), block.parent()) else {
+        return false;
+    };
+    let mut types = children(module).into_iter().filter(|n| {
+        matches!(
+            n.kind(),
+            "struct_item" | "enum_item" | "union_item" | "type_item"
+        ) && name(*n, "name", src) == Some(owner)
+    });
+    let (Some(ty), None) = (types.next(), types.next()) else {
+        return false;
+    };
+    let generic = |n: Node| n.child_by_field_name("type_parameters").is_some();
+    ty.kind() == "struct_item"
+        && !generic(ty)
+        && !generic(block)
+        && [node, block, ty].iter().all(|n| only_harmless(*n, src))
+}
+
+/// Traits known to have no method that [`STD_METHODS`] doesn't list, by the last
+/// segment of their path.
+const STD_TRAITS: [&str; 14] = [
+    "Clone",
+    "Copy",
+    "Debug",
+    "Default",
+    "Display",
+    "Drop",
+    "Eq",
+    "From",
+    "Hash",
+    "Ord",
+    "PartialEq",
+    "PartialOrd",
+    "Send",
+    "Sync",
+];
+
+/// What a type may have from std's traits, by [`STD_TRAITS`] or for free.
+const STD_METHODS: [&str; 24] = [
+    "borrow",
+    "borrow_mut",
+    "clamp",
+    "clone",
+    "clone_from",
+    "clone_into",
+    "cmp",
+    "drop",
+    "eq",
+    "fmt",
+    "ge",
+    "gt",
+    "hash",
+    "into",
+    "le",
+    "lt",
+    "max",
+    "min",
+    "ne",
+    "partial_cmp",
+    "to_owned",
+    "to_string",
+    "try_into",
+    "type_id",
+];
+
+/// Whether no attribute above `item` can change it or add code to it: each is
+/// one the compiler knows, or derives [`STD_TRAITS`] alone.
+fn only_harmless(item: Node, src: &str) -> bool {
+    !has_attribute(item, src, |t| !is_harmless(t))
+}
+
+/// [`only_harmless`] for the text of one attribute, without its `#[`.
+fn is_harmless(attribute: &str) -> bool {
+    let Some((first, rest)) = word(attribute) else {
+        return false;
+    };
+    let rest = rest.trim_start();
+    match first {
+        "doc" | "allow" | "expect" | "warn" | "deny" | "forbid" | "inline" | "must_use"
+        | "repr" | "non_exhaustive" | "cold" | "track_caller" | "deprecated" => {
+            !rest.starts_with("::")
+        }
+        "derive" => rest
+            .strip_prefix('(')
+            .and_then(|r| r.split_once(')'))
+            .is_some_and(|(list, _)| {
+                list.split(',')
+                    .filter_map(|path| segments(path.trim()).pop())
+                    .all(|name| name.is_empty() || STD_TRAITS.contains(&name))
+            }),
+        _ => false,
     }
 }
 
@@ -500,10 +656,11 @@ fn has_attribute(item: Node, src: &str, is: impl Fn(&str) -> bool) -> bool {
 
 // ---------------------------------------------------------------- Uses
 
-/// A path to a function, or to the struct of a used field, as it is written.
+/// A path to a function, or to the struct of a used member, as it is written.
 struct Written<'a> {
     path: Vec<&'a str>,
-    field: Option<&'a str>,
+    /// The used field or method; `None` for a path to a function.
+    member: Option<Declared<'a>>,
     /// The inline modules around it.
     scope: Vec<&'a str>,
     /// Inside another item of that module (a function, an `impl`).
@@ -540,6 +697,13 @@ struct Facts<'a> {
     /// What imports, items and type parameters inside other items bind.
     locals: HashSet<&'a str>,
     local_glob: bool,
+    /// The wanted names of functions that a trait, or an `impl` of one, has.
+    trait_fns: HashSet<&'a str>,
+    /// Each `impl` of a trait not in [`STD_TRAITS`]: the last segment of its
+    /// type, or `None` when it is for any type (`impl<T> X for T`).
+    trait_impls: Vec<Option<&'a str>>,
+    /// The text of each `macro_rules!`.
+    macro_rules: Vec<&'a str>,
 }
 
 impl<'a> Facts<'a> {
@@ -571,19 +735,19 @@ impl<'a> Facts<'a> {
                         let ty = node
                             .child_by_field_name("name")
                             .or_else(|| node.child_by_field_name("type"));
-                        facts.add_field(ty, field, node, src);
+                        facts.add_member(ty, (false, field), node, src);
                     }
                 }
             }
             "field_expression" => {
-                if let Some(field) =
-                    name(node, "field", src).filter(|n| wanted.contains(&(false, *n)))
-                {
-                    if !is_called(node) {
-                        let ty = locals.type_of_value(node);
-                        facts.add_field(ty, field, node, src);
-                    }
+                let member = name(node, "field", src).map(|n| (is_called(node), n));
+                if let Some(member) = member.filter(|m| wanted.contains(m)) {
+                    let ty = locals.type_of_value(node);
+                    facts.add_member(ty, member, node, src);
                 }
+            }
+            "function_item" | "function_signature_item" => {
+                facts.add_trait_fn(node, src, wanted);
             }
             _ => facts.add_item(node, src),
         });
@@ -596,23 +760,56 @@ impl<'a> Facts<'a> {
         }
     }
 
-    fn add_field(&mut self, ty: Option<Node>, field: &'a str, node: Node, src: &'a str) {
+    fn add_member(&mut self, ty: Option<Node>, member: Declared<'a>, node: Node, src: &'a str) {
         if let Some(path) = ty.and_then(|t| type_path(t, src)) {
-            self.add_written(path, Some(field), node, src);
+            self.add_written(path, Some(member), node, src);
         }
+    }
+
+    fn add_trait_fn(&mut self, node: Node, src: &'a str, wanted: &HashSet<Declared>) {
+        let Some(name) = name(node, "name", src).filter(|n| wanted.contains(&(true, *n))) else {
+            return;
+        };
+        // An attribute can make an inherent `impl` a trait's (`#[ext]`).
+        let provides = block_of(node).is_some_and(|b| match b.kind() {
+            "trait_item" => true,
+            "impl_item" => b.child_by_field_name("trait").is_some() || !only_harmless(b, src),
+            _ => false,
+        });
+        if provides {
+            self.trait_fns.insert(name);
+        }
+    }
+
+    fn add_trait_impl(&mut self, node: Node, src: &'a str) {
+        let last = |field| {
+            let ty = node.child_by_field_name(field)?;
+            type_path(ty, src)?.pop()
+        };
+        if node.child_by_field_name("trait").is_none()
+            || last("trait").is_some_and(|t| STD_TRAITS.contains(&t))
+        {
+            return;
+        }
+        let Some(ty) = last("type") else { return };
+        let any = node
+            .child_by_field_name("type_parameters")
+            .and_then(|p| text(p, src))
+            .is_some_and(|p| mentions(p, ty));
+        self.trait_impls.push((!any).then_some(ty));
     }
 
     fn add_written(
         &mut self,
         path: Vec<&'a str>,
-        field: Option<&'a str>,
+        member: Option<Declared<'a>>,
         node: Node,
         src: &'a str,
     ) {
         if let Some((scope, nested)) = scope(node, src) {
             self.written.push(Written {
                 path,
-                field,
+                member,
                 scope,
                 nested,
             });
@@ -645,7 +842,11 @@ impl<'a> Facts<'a> {
                     self.locals.extend(name);
                 }
             }
-            "macro_definition" => self.others.extend(name(node, "name", src)),
+            "macro_definition" => {
+                self.others.extend(name(node, "name", src));
+                self.macro_rules.extend(text(node, src));
+            }
+            "impl_item" => self.add_trait_impl(node, src),
             "extern_crate_declaration" => {
                 let bound = name(node, "alias", src).or_else(|| name(node, "name", src));
                 // Its path leads to no module of this crate.
@@ -928,9 +1129,10 @@ fn only_binder<'t>(func: Node<'t>, local: &str, src: &str) -> Option<Node<'t>> {
 struct Use<'a> {
     /// The module it is written in.
     at: Vec<&'a str>,
-    /// The full path of the function, or of the field's struct.
+    /// The full path of the function, or of the member's struct.
     path: Vec<&'a str>,
-    field: Option<&'a str>,
+    /// See [`Written::member`].
+    member: Option<Declared<'a>>,
 }
 
 /// The files of the merge in one version.
@@ -970,7 +1172,7 @@ impl<'m, 't, 'a> Version<'m, 't, 'a> {
                     Some(Use {
                         at: [place.module.as_slice(), &w.scope].concat(),
                         path: facts.resolve(w, place)?,
-                        field: w.field,
+                        member: w.member,
                     })
                 };
                 facts.written.iter().filter_map(known).collect()
@@ -997,13 +1199,11 @@ impl<'m, 't, 'a> Version<'m, 't, 'a> {
         if file != t.file && (place.krate != home.krate || home.module.is_empty()) {
             return 0;
         }
-        let (last, field) = match t.owner {
-            Some(owner) => (owner, Some(t.name)),
-            None => (t.name, None),
-        };
+        let last = t.owner.unwrap_or(t.name);
+        let member = t.owner.map(|_| t.declared());
         uses.iter()
             .filter(|u| {
-                u.field == field
+                u.member == member
                     && u.path.strip_prefix(t.parent.as_slice()) == Some(&[last])
                     && !u.at.starts_with(&t.parent)
                     && u.at.starts_with(&t.reach)
@@ -1012,13 +1212,18 @@ impl<'m, 't, 'a> Version<'m, 't, 'a> {
     }
 
     /// Whether a path to `t` may lead somewhere else: its module may offer
-    /// something else of a function's name, or another file may be that
-    /// module, or bind it or a module above it.
+    /// something else of a function's name, a trait may provide a method, or
+    /// another file may be that module, or bind it or a module above it.
     fn unclear(&self, t: &Target<'a>) -> bool {
         let (Some(home), Some(own)) = (self.places.get(t.file), self.facts.get(t.file)) else {
             return true;
         };
         if t.owner.is_none() && own.offers_another(t) {
+            return true;
+        }
+        if t.method_owner()
+            .is_some_and(|owner| self.trait_may_provide(owner, t.name))
+        {
             return true;
         }
         let leads_to_parent = |place: &Place<'a>, scope: &[&'a str], name: &'a str| {
@@ -1043,6 +1248,26 @@ impl<'m, 't, 'a> Version<'m, 't, 'a> {
                                 && !facts.declares(scope, i.alias)
                         })
                     })
+            })
+    }
+
+    /// Whether `k.name()` on an `owner` may be a trait's method, which the
+    /// compiler takes when the struct's own is private.
+    fn trait_may_provide(&self, owner: &str, name: &str) -> bool {
+        STD_METHODS.contains(&name)
+            || self.facts.iter().any(|f| {
+                let is_owner = |ty: &str| {
+                    ty == owner
+                        || f.imports
+                            .iter()
+                            .any(|i| i.alias == ty && i.path.last() == Some(&owner))
+                };
+                f.trait_fns.contains(name)
+                    || f.trait_impls.iter().any(|ty| ty.map_or(true, is_owner))
+                    || f.macro_rules.iter().any(|text| mentions(text, name))
+                    || f.macros
+                        .iter()
+                        .any(|(_, text)| mentions(text, owner) || mentions(text, name))
             })
     }
 }
@@ -1098,6 +1323,11 @@ mod tests {
             (
                 "pub async fn r#load() {}",
                 "async fn r#load() {}",
+                (true, "load"),
+            ),
+            (
+                "impl K {\n    pub fn load(&self) {}\n}",
+                "impl K {\n    fn load(&self) {}\n}",
                 (true, "load"),
             ),
             (
