@@ -1155,6 +1155,11 @@ fn merge_rows(b: &Table<'_>, o: &Table<'_>, t: &Table<'_>) -> Option<String> {
     if on.iter().chain(&tn).any(|i| unreadable(i.value[0])) {
         return None;
     }
+    let name = |i: &&Item<'_>| i.key.trim_end_matches([':', ' ']).to_owned();
+    let names: HashSet<_> = on.iter().map(name).collect();
+    if tn.iter().any(|i| names.contains(&name(i))) {
+        return None;
+    }
     let named = |h: &str| {
         let name = row_key(h);
         name.contains("version") || name.contains("release")
@@ -1267,7 +1272,9 @@ fn same_lists(section: &str, b: &[Items<'_>], sides: [&[Items<'_>]; 2]) -> Optio
 }
 
 /// Merge the items of one list. An edited item is one removed and one added,
-/// so two sides that edit the same item conflict.
+/// so two sides that edit the same item conflict. So do new items on both sides
+/// with one name: what they start with (their [`lead`]), their first line or
+/// their whole text, read as [`row_key`] does.
 fn merge_list(b: &Items<'_>, o: &Items<'_>, t: &Items<'_>) -> Option<String> {
     if o.raw == b.raw {
         return Some(t.raw.to_owned());
@@ -1278,18 +1285,27 @@ fn merge_list(b: &Items<'_>, o: &Items<'_>, t: &Items<'_>) -> Option<String> {
     let c = Changes::new(&b.items, &o.items, &t.items)?;
     let (on, tn) = c.added();
     if !on.is_empty() && !tn.is_empty() {
-        let leads = |items: &[&Item<'_>]| -> Option<Vec<String>> {
+        let names = |items: &[&Item<'_>]| -> Option<HashSet<String>> {
+            if items.iter().any(|i| unreadable(item_text(i.value[0]))) {
+                return None;
+            }
             let released = |i: &&Item<'_>| {
                 let text = row_key(item_text(i.value[0]));
                 let first: Vec<_> = text.split(' ').take(2).collect();
                 mentions_version(&first.join(" "))
             };
             let leads: Vec<_> = items.iter().filter_map(|i| lead(i.value[0])).collect();
-            (!items.iter().any(released) && !leads.iter().any(|l| mentions_version(l)))
-                .then_some(leads)
+            if items.iter().any(released) || leads.iter().any(|l| mentions_version(l)) {
+                return None;
+            }
+            let texts = items
+                .iter()
+                .flat_map(|i| [i.value[0], i.raw])
+                .map(|text| row_key(item_text(text)));
+            let trim = |name: String| name.trim_end_matches([':', '.', ' ']).to_owned();
+            Some(leads.into_iter().chain(texts).map(trim).collect())
         };
-        let (ol, tl) = (leads(&on)?, leads(&tn)?);
-        if ol.iter().any(|l| tl.contains(l)) {
+        if !names(&on)?.is_disjoint(&names(&tn)?) {
             return None;
         }
     }

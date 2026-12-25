@@ -315,6 +315,8 @@ fn one_first_cell_in_two_spellings_conflicts() {
         ("foo", "foo<!-- new -->"),
         ("foo", "foo&nbsp;"),
         ("foo bar", "foo  bar"),
+        ("foo", "foo:"),
+        ("foo", "`foo`:"),
         ("`<id>`", "&lt;id&gt;"),
         ("`<id>`", r"\<id>"),
     ] {
@@ -624,6 +626,64 @@ fn list_items_about_one_thing_conflict() {
         &list(&["1. cut"]),
         &list(&["1. cut", "2. fold"]),
         &list(&["1. cut", "2. glue"]),
+    );
+}
+
+#[test]
+fn one_new_item_in_two_spellings_conflicts() {
+    let cases: [(&str, Rows, Rows); 14] = [
+        ("checkbox state", &["- [ ] add tape"], &["- [x] add tape"]),
+        ("checkbox or none", &["- add tape"], &["- [ ] add tape"]),
+        ("trailing space", &["- add tape"], &["- add tape "]),
+        (
+            "trailing space, nested lines",
+            &["- add tape ", "  - clear"],
+            &["- add tape", "  - brown"],
+        ),
+        (
+            "nested on one side only",
+            &["- add tape", "  - clear"],
+            &["- add tape"],
+        ),
+        ("letter case", &["- add tape"], &["- Add Tape"]),
+        ("code marks", &["- add tape"], &["- add `tape`"]),
+        ("bold marks", &["- add tape"], &["- add **tape**"]),
+        ("link target", &["- see [tape](a.md)"], &["- see [tape](b.md)"]),
+        ("final period", &["- add tape"], &["- add tape."]),
+        ("wrapped", &["- add", "  tape"], &["- add tape"]),
+        ("a lead and a whole item", &["- tape"], &["- Tape: clear"]),
+        ("a character reference", &["- add tape"], &["- add&nbsp;tape"]),
+        ("HTML", &["- add tape"], &["- add <b>tape</b>"]),
+    ];
+    let old: Rows = &["- cut", "- fold"];
+    for (what, ours, theirs) in cases {
+        let with = |new: Rows| list(&[old, new].concat());
+        conflicts(what, &list(old), &with(ours), &with(theirs));
+    }
+    // In two places, where nothing else conflicts.
+    let apart = |tape: &str| {
+        (
+            list(&["- add tape", "- cut twice", "- fold", "- glue"]),
+            list(&["- cut", "- fold flat", "- glue", tape]),
+        )
+    };
+    let base = list(&["- cut", "- fold", "- glue"]);
+    let (ours, theirs) = apart("- Add tape");
+    conflicts("in two places", &base, &ours, &theirs);
+    // Another name in the same place merges.
+    let (ours, theirs) = apart("- add ink");
+    let want = list(&["- add tape", "- cut twice", "- fold flat", "- glue", "- add ink"]);
+    clean("two names in two places", [&base, &ours, &theirs], &want, &want);
+    let (tape, ink) = ("- add tape", "- add **ink**");
+    clean(
+        "two names",
+        [
+            &list(old),
+            &list(&["- cut", "- fold", tape]),
+            &list(&["- cut", "- fold", ink]),
+        ],
+        &list(&["- cut", "- fold", tape, ink]),
+        &list(&["- cut", "- fold", ink, tape]),
     );
 }
 
