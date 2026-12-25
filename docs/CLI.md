@@ -51,7 +51,6 @@ Commands:
   resolve       After a conflicted merge: fix one conflicted function (`<path>::<entity> --with <file|->`, `--take ours|theirs|union`, or `--resolver <cmd>`), or several by short id (`<path> c1=ours c2=@fix.py`), re-check the file, stage it once clean. Exits 2 with reasons as JSON if refused
   env           Per-worktree services from docker-compose, on ports unique to the branch
   run           Run a test command, print only the exit code, a summary and each failing test's first error lines: `yonk run -- cargo test`. Exits with the command's code
-  reuse         For CI: skip a command when nothing it reads has changed since it last passed (watched with strace, any language): `yonk reuse -- npm test`; `--each 'tests/**/test_*.py' -- pytest {}` decides file by file. Exits with the command's code
   restack       Rebase a stack of branches onto a moved base with the Yonk driver; never pushes
   diff          A diff by function: per file, the entities added, deleted, modified or renamed, with +/- lines; `--entity <path>::<name>` opens one
   plan          Before work starts: predict which tasks in a list touch the same functions and suggest an order (`--json`)
@@ -144,7 +143,6 @@ Options:
 - [`yonk env down`](#yonk-env-down): Stop this worktree's compose services
 - [`yonk env router`](#yonk-env-router): Serve each branch's app at http://<branch>.localhost:<port>/
 - [`yonk run`](#yonk-run): Run a test command, print only the exit code, a summary and each failing test's first error lines: `yonk run -- cargo test`. Exits with the command's code
-- [`yonk reuse`](#yonk-reuse): For CI: skip a command when nothing it reads has changed since it last passed (watched with strace, any language): `yonk reuse -- npm test`; `--each 'tests/**/test_*.py' -- pytest {}` decides file by file. Exits with the command's code
 - [`yonk restack`](#yonk-restack): Rebase a stack of branches onto a moved base with the Yonk driver; never pushes
 - [`yonk diff`](#yonk-diff): A diff by function: per file, the entities added, deleted, modified or renamed, with +/- lines; `--entity <path>::<name>` opens one
 - [`yonk plan`](#yonk-plan): Before work starts: predict which tasks in a list touch the same functions and suggest an order (`--json`)
@@ -2200,41 +2198,6 @@ Example:
 
 ```bash
 yonk run --help
-```
-
-## `yonk reuse`
-
-For CI: skip a command when nothing it reads has changed since it last passed (watched with strace, any language): `yonk reuse -- npm test`; `--each 'tests/**/test_*.py' -- pytest {}` decides file by file. Exits with the command's code
-
-```text
-Usage: yonk reuse [OPTIONS] [-- <COMMAND>...]
-
-Arguments:
-  [COMMAND]...  The command and its arguments, after `--` (e.g. `-- npm test`)
-
-Options:
-      --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
-      --each <GLOB>                Run once per file that matches this git glob, with `{}` in the command replaced by its path
-  -j, --jobs <N>                   With `--each`, how many to run at once [default: 1]
-      --scratch <PATH>             A file or directory, relative to the current one, that only holds what is derived from the rest (a cache, build output): not an input, and may be left behind. Repeatable
-      --ignore <PATH>              A path, relative to the current directory, whose changes don't matter to the result. Repeatable
-      --env <NAME>                 Give the command this variable although it changes in every CI run; its value must then match too. Repeatable
-      --allow-network              Reuse passes of a command that connects to other machines or services
-      --any-dir                    Reuse passes from other checkouts of the repository, in other directories
-      --max-age <DAYS>             Days until a pass is too old to reuse [default: 7]
-      --recheck <PERCENT>          Run this share of reusable passes anyway, to prove that reuse is right [default: 0]
-      --store <DIR>                Where passes are kept (default: $YONK_REUSE_DIR, else the repository's git directory)
-      --stats                      Print what reuse saved so far, and run nothing
-      --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
-      --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
-      --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments
-  -h, --help                       Print help
-```
-
-Example:
-
-```bash
-yonk reuse --help
 ```
 
 ## `yonk restack`

@@ -76,7 +76,6 @@ Every command:
 | `yonk resolve` | After a conflicted merge: fix one conflicted function (`<path>::<entity> --with <file\|->`, `--take ours\|theirs\|union`, or `--resolver <cmd>`), or several by short id (`<path> c1=ours c2=@fix.py`), re-check the file, stage it once clean. Exits 2 with reasons as JSON if refused. Flags: `--with`, `--take`, `--resolver`. |
 | `yonk env` | Per-worktree services from docker-compose, on ports unique to the branch. |
 | `yonk run` | Run a test command, print only the exit code, a summary and each failing test's first error lines: `yonk run -- cargo test`. Exits with the command's code. Flags: `--json`, `--lines`, `--tail`. |
-| `yonk reuse` | For CI: skip a command when nothing it reads has changed since it last passed (watched with strace, any language): `yonk reuse -- npm test`; `--each 'tests/**/test_*.py' -- pytest {}` decides file by file. Exits with the command's code. Flags: `--each`, `--jobs`, `--scratch`, `--ignore`, `--env`, `--allow-network`, `--any-dir`, `--max-age`, `--recheck`, `--store`, `--stats`. |
 | `yonk restack` | Rebase a stack of branches onto a moved base with the Yonk driver; never pushes. Flags: `--stack`, `--onto`, `--json`. |
 | `yonk diff` | A diff by function: per file, the entities added, deleted, modified or renamed, with +/- lines; `--entity <path>::<name>` opens one. Flags: `--staged`, `--entity`, `--full`, `--json`. |
 | `yonk plan` | Before work starts: predict which tasks in a list touch the same functions and suggest an order (`--json`). Flags: `--tasks`, `--repo`. |

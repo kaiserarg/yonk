@@ -18,7 +18,7 @@ changes nothing. This is Yonk's own repository over 10 days in December 2026
 
 workflow                       runs  minutes  share  failures  alone  advice
 ci.yml                         1506    29329    44%        89     84  keep
-python.yml                     1289     6348     9%         0      0  every 6 h: saves 6151 min
+python.yml                     1289     6348     9%         2      0  every 6 h: saves 6151 min
 runner-image.yml                940     5687     8%         2      0  every 6 h: saves 5445 min
 perf.yml                        734     4991     7%         0      0  every 6 h: saves 4719 min
 yonk-check.yml                  833     4165     6%         2      0  keep (may do more than check)
@@ -39,12 +39,12 @@ happened in at most 1 of 100 runs. A workflow stays as it is when
 - the schedule would run it almost as often as it runs now;
 - it may do more than check: its file on the default branch grants a `write`
   permission, uses a secret, names a deployment environment, or has no
-  `permissions` block at all.
+  `permissions` block for the whole file.
 
 When two workflows catch the same failures, one of them stays.
 
 A failure doesn't count when another run of the workflow passed on the same
-commit. That is a flaky test, not a find.
+commit for the same kind of event. That is a flaky test, not a find.
 
 ## What to do with it
 
@@ -66,8 +66,9 @@ requests would wait for it forever.
   the jobs of 40 runs of each workflow (`--sample`), each rounded up to a whole
   minute, as GitHub bills them. Another sample gives slightly different minutes.
 - Prices are GitHub's list prices of December 2026 for its standard runners.
-  Larger machines count as standard ones, so your bill can be higher. Self-hosted
-  machines count as free, and so do public repositories on your real bill.
+  Larger machines count as standard ones, so your bill can be higher. Jobs on
+  self-hosted machines are left out. Public repositories pay nothing for standard
+  runners.
 - The past is no promise. A workflow that caught nothing in two weeks can catch
   something in the third.
 

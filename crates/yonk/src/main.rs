@@ -65,7 +65,6 @@ mod refactor_replay;
 mod report;
 mod resolve;
 mod restack;
-mod reuse_cmd;
 mod run_cmd;
 mod save;
 mod setup;
@@ -184,8 +183,6 @@ enum Cmd {
     Env(env_cmd::EnvArgs),
     /// Run a test command, print only the exit code, a summary and each failing test's first error lines: `yonk run -- cargo test`. Exits with the command's code.
     Run(run_cmd::RunArgs),
-    /// For CI: skip a command when nothing it reads has changed since it last passed (watched with strace, any language): `yonk reuse -- npm test`; `--each 'tests/**/test_*.py' -- pytest {}` decides file by file. Exits with the command's code.
-    Reuse(reuse_cmd::ReuseArgs),
     /// Rebase a stack of branches onto a moved base with the Yonk driver; never pushes.
     Restack(restack::RestackArgs),
     /// A diff by function: per file, the entities added, deleted, modified or renamed, with +/- lines; `--entity <path>::<name>` opens one.
@@ -278,7 +275,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Cmd::Resolve(args) => resolve::run(args),
         Cmd::Env(args) => env_cmd::run(args),
         Cmd::Run(args) => run_cmd::run(args),
-        Cmd::Reuse(args) => reuse_cmd::run(args),
         Cmd::Restack(args) => restack::run(args),
         Cmd::Diff(args) => diff_cmd::run(args),
         Cmd::Plan(args) => plan_cmd::run(args),

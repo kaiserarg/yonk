@@ -1609,38 +1609,6 @@
       "writes": "whatever the test command it runs writes"
     },
     {
-      "about": "For CI: skip a command when nothing it reads has changed since it last passed (watched with strace, any language): `yonk reuse -- npm test`; `--each 'tests/**/test_*.py' -- pytest {}` decides file by file. Exits with the command's code",
-      "changes_files": true,
-      "dry_run": "preview",
-      "dry_run_note": "says whether the command would run, and why; runs and writes nothing",
-      "exit_codes": {
-        "0": "the command passed, now or when nothing it reads was different",
-        "1": "the command failed: every non-zero code is the command's own, passed through (with --each: 1 if any failed)",
-        "2": "also: yonk could not start the command"
-      },
-      "flags": [
-        "--each <GLOB>",
-        "--jobs <N>",
-        "--scratch <PATH>",
-        "--ignore <PATH>",
-        "--env <NAME>",
-        "--allow-network",
-        "--any-dir",
-        "--max-age <DAYS>",
-        "--recheck <PERCENT>",
-        "--store <DIR>",
-        "--stats",
-        "--dry-run",
-        "--output-mode <OUTPUT_MODE>",
-        "--budget <TOKENS>",
-        "--cursor <CURSOR>"
-      ],
-      "json": false,
-      "name": "reuse",
-      "usage": "yonk reuse [OPTIONS] [-- <COMMAND>...]",
-      "writes": "whatever the command it runs writes, and its passes (<git-common-dir>/yonk/reuse/, or --store)"
-    },
-    {
       "about": "Rebase a stack of branches onto a moved base with the Yonk driver; never pushes",
       "changes_files": true,
       "dry_run": "preview",

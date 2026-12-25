@@ -122,7 +122,7 @@ fn log_path() -> PathBuf {
 
 /// The command's exit code as one byte, never 0 for a failure: 128 + the
 /// signal for a killed process (Unix), 1 for a code that does not fit.
-pub(crate) fn exit_code(status: ExitStatus) -> u8 {
+fn exit_code(status: ExitStatus) -> u8 {
     if status.success() {
         return 0;
     }

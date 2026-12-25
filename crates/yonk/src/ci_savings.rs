@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
 use clap::Args;
@@ -142,7 +142,10 @@ fn fetch(root: &Path, args: &SavingsArgs) -> Result<History> {
     if !is_slug(&repo) {
         bail!("`{repo}` is not a repository: expected owner/name");
     }
-    let now = yonk_core::reuse::seconds(SystemTime::now());
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .context("the clock is set before 1970")?
+        .as_secs();
     eprintln!("reading {} days of workflow runs of {repo}", args.days);
     // Days first; a day with too many runs is split until all are listed.
     let mut spans: Vec<(u64, u64)> = (0..args.days)
@@ -456,8 +459,7 @@ fn text(r: &Report, unread: &BTreeSet<String>) -> String {
     }
     if percent(r.repeated_minutes) >= 1.0 {
         out.push_str(&format!(
-            "\nOf the workflows that stay, {:.0} minutes ({:.0}%) went to files they had already passed on: \
-             see `yonk reuse`.\n",
+            "\nOf the workflows that stay, {:.0} minutes ({:.0}%) went to files they had already passed on.\n",
             r.repeated_minutes,
             percent(r.repeated_minutes)
         ));

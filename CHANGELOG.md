@@ -19,9 +19,6 @@ Everything on `main` ahead of the first release (the workspace is at
   workflows cost a lot and catch almost nothing by themselves, and what running
   them every few hours instead of on every push saves. See
   [docs/guides/ci-savings.md](docs/guides/ci-savings.md).
-- `yonk reuse -- <command>` skips a CI command when nothing it reads has changed
-  since it last passed. It watches the command with `strace`, so there are no
-  inputs to list. See [docs/guides/reuse.md](docs/guides/reuse.md).
 
 #### Merge engine
 

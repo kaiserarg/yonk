@@ -82,6 +82,9 @@ pub fn costs(jobs: &[JobRow], sampled: &[(u64, String)]) -> BTreeMap<String, Cos
     }
     let mut out: BTreeMap<String, Cost> = BTreeMap::new();
     for j in jobs {
+        if j.rate == 0.0 {
+            continue; // On the owner's own machine: nobody bills it.
+        }
         let c = out.entry(j.workflow.clone()).or_default();
         let billed = j.seconds.div_ceil(60).max(1) as f64;
         c.billed += billed;
@@ -175,10 +178,12 @@ pub fn analyze(
             by.entry(&r.workflow).or_default().push(r);
         }
     }
-    let passed: HashSet<(&str, &str)> = runs
+    // By event too: a pull request's run tests the merge with its base, a push
+    // the commit itself.
+    let passed: HashSet<(&str, &str, &str)> = runs
         .iter()
         .filter(|r| r.end == End::Passed)
-        .map(|r| (r.workflow.as_str(), r.commit.as_str()))
+        .map(|r| (r.workflow.as_str(), r.commit.as_str(), r.event.as_str()))
         .collect();
     // Commits each workflow failed on, for good.
     let failed: BTreeMap<&str, Vec<&str>> = by
@@ -186,7 +191,10 @@ pub fn analyze(
         .map(|(w, rs)| {
             let commits = rs
                 .iter()
-                .filter(|r| r.end == End::Failed && !passed.contains(&(w, r.commit.as_str())))
+                .filter(|r| {
+                    r.end == End::Failed
+                        && !passed.contains(&(w, r.commit.as_str(), r.event.as_str()))
+                })
                 .map(|r| r.commit.as_str())
                 .collect();
             (*w, commits)
@@ -228,7 +236,7 @@ pub fn analyze(
         let price = |w: &str| costs.get(w).map_or(0.0, |c| c.billed) * by[w].len() as f64;
         let back = advice
             .iter()
-            .filter(|(w, a)| **a == Advice::Less && alone[*w] * RARELY > by[*w].len())
+            .filter(|(w, a)| **a == Advice::Less && alone[*w] * RARELY > finished(&by[*w]))
             .map(|(w, _)| *w)
             .max_by(|a, b| {
                 alone[a]
@@ -296,18 +304,22 @@ fn first_advice(
     acts: &BTreeSet<String>,
     scheduled: usize,
 ) -> Advice {
-    let finished = runs.iter().filter(|r| r.end != End::Cancelled).count();
     if acts.contains(workflow) {
         Advice::Acts
     } else if !per_push(runs) {
         Advice::NotPerPush
-    } else if finished < MIN_RUNS {
+    } else if finished(runs) < MIN_RUNS {
         Advice::TooFew
     } else if scheduled * 4 > runs.len() * 3 {
         Advice::Rare
     } else {
         Advice::Less
     }
+}
+
+/// Runs that could find something: a cancelled one could not.
+fn finished(runs: &[&RunRow]) -> usize {
+    runs.iter().filter(|r| r.end != End::Cancelled).count()
 }
 
 /// Whether pushes and pull requests start most of its runs.
@@ -347,11 +359,12 @@ fn repeats(runs: &[&RunRow]) -> usize {
 pub fn does_more_than_check(yaml: &str) -> bool {
     let mut limited = false;
     for line in yaml.lines() {
+        // For the whole file: a block in one job leaves the others open.
+        limited |= line.starts_with("permissions:");
         let line = line.split(" #").next().unwrap_or(line).trim();
         if line.starts_with('#') {
             continue;
         }
-        limited |= line.starts_with("permissions:");
         let words = line.replace("secrets.GITHUB_TOKEN", "");
         let mut words = words.split(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)));
         if words.any(|w| matches!(w, "write" | "write-all" | "secrets" | "environment")) {
@@ -364,8 +377,9 @@ pub fn does_more_than_check(yaml: &str) -> bool {
 /// List price of a runner's minute, in dollars, from the job's labels: GitHub's
 /// prices for its hosted runners as of December 2026
 /// (<https://docs.github.com/en/billing/reference/actions-runner-pricing>).
-/// Labels that say nothing count as the smallest Linux machine, so a total can
-/// be too low but not too high. `None` for self-hosted ones.
+/// Larger machines count as the standard one. `None` for self-hosted runners and
+/// for labels that name none of GitHub's systems, which are mostly self-hosted
+/// too: a total can be too low but not too high.
 pub fn rate(labels: &[&str]) -> Option<f64> {
     let labels: Vec<String> = labels.iter().map(|l| l.to_lowercase()).collect();
     let has = |s: &str| labels.iter().any(|l| l.contains(s));
@@ -380,8 +394,10 @@ pub fn rate(labels: &[&str]) -> Option<f64> {
         0.002
     } else if has("-arm") {
         0.005
-    } else {
+    } else if has("ubuntu") {
         0.006
+    } else {
+        return None;
     })
 }
 
@@ -502,6 +518,32 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_runs_are_no_evidence() {
+        let mut runs = hourly("ci", 500);
+        fail(&mut runs, &[1, 2, 3, 4, 5]);
+        runs[100..].iter_mut().for_each(|r| r.end = End::Cancelled);
+        let r = analyze(&runs, &cost(&["ci"]), &BTreeSet::new(), 10, 6);
+        assert_eq!(row(&r, "ci").advice, Advice::Keep, "5 of 100 finished runs");
+    }
+
+    #[test]
+    fn a_push_that_passed_does_not_excuse_the_pull_request() {
+        let push = hourly("ci", 100);
+        let mut pr = hourly("ci", 100);
+        pr.iter_mut().for_each(|r| r.event = "pull_request".into());
+        fail(&mut pr, &[1, 2, 3, 4, 5]);
+        let r = analyze(
+            &[push, pr].concat(),
+            &cost(&["ci"]),
+            &BTreeSet::new(),
+            10,
+            6,
+        );
+        let ci = row(&r, "ci");
+        assert_eq!((ci.failures, ci.flaky, ci.advice), (5, 0, Advice::Keep));
+    }
+
+    #[test]
     fn flaky_failures_cancelled_and_repeated_runs() {
         let mut runs = hourly("ci", 100);
         fail(&mut runs, &[1, 2, 3, 4, 5]);
@@ -533,7 +575,7 @@ mod tests {
             &[job(1, 61, 0.006), job(1, 0, 0.0), job(2, 60, 0.01)],
             &sampled,
         )["ci"];
-        assert_eq!(c.billed, 2.0);
+        assert_eq!(c.billed, 1.5, "the job at no price isn't billed");
         assert!((c.used - 121.0 / 120.0).abs() < 1e-9);
         assert!((c.dollars - 0.011).abs() < 1e-9);
     }
@@ -547,6 +589,9 @@ mod tests {
             "whatever the repository gives"
         );
         assert!(does_more_than_check("permissions: write-all\n"));
+        assert!(does_more_than_check(
+            "jobs:\n  a:\n    permissions:\n      contents: read\n  b: {}\n"
+        ));
         for (more, acts) in [
             ("permissions: {contents: write, id-token: write}\n", true),
             ("  checks: \"write\" # why\n", true),
@@ -570,5 +615,6 @@ mod tests {
         assert_eq!(rate(&["windows-latest"]), Some(0.010));
         assert_eq!(rate(&["ubuntu-24.04-arm"]), Some(0.005));
         assert_eq!(rate(&["self-hosted", "Linux"]), None);
+        assert_eq!(rate(&["arc-runner-set"]), None);
     }
 }
