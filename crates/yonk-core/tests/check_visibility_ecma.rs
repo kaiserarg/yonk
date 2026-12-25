@@ -1,4 +1,4 @@
-//! Bead yonk-wf7pb: one side makes a member of a TypeScript class `private`
+//! Beads yonk-wf7pb and yonk-1lp83.74 (static members): one side makes a member of a TypeScript class `private`
 //! or `protected`, the other adds a use of it from outside. Git merges both
 //! cleanly and the result does not compile. Every case checks git's own merged
 //! text, with the narrowing side on either side.
@@ -588,4 +588,303 @@ fn a_break_the_merge_did_not_make_is_silent() {
         user("b.ts", IMPORT, USE),
     ];
     assert_silent("protected in base", &files);
+}
+
+const STATIC_USE: &str = "\nexport const u = K.run();\n";
+
+fn static_class(modifier: &str) -> String {
+    PUBLIC.replace("  run()", &format!("  {modifier}static run()"))
+}
+
+/// `k.ts` with `static run` narrowed by `modifier`.
+fn static_home(modifier: &str) -> File {
+    let after = static_class(&format!("{modifier} "));
+    declares("k.ts", &static_class(""), &after, "")
+}
+
+/// [`static_home`], and `b.ts` that imports `K` and gets `added`.
+fn static_uses(modifier: &str, added: &str) -> [File; 2] {
+    [static_home(modifier), user("b.ts", IMPORT, added)]
+}
+
+/// The bead's case `ts-protected-static`, as it stands there.
+#[test]
+fn a_static_method_that_became_private_is_reported() {
+    let base = "export class K {\n  static make() {\n    return 1;\n  }\n}\n";
+    let private = base.replace("static", "private static");
+    let (before, using) = (
+        "export const u = 0;\n",
+        "import { K } from './a';\nexport const u = K.make();\n",
+    );
+    for side in SIDES {
+        let pick = |narrowing, using| match side {
+            MergeSide::Ours => (narrowing, using),
+            MergeSide::Theirs => (using, narrowing),
+        };
+        let (a_ours, a_theirs) = pick(private.as_str(), base);
+        let (u_ours, u_theirs) = pick(before, using);
+        let found = check_merge(&[
+            FileVersions {
+                path: "a.ts",
+                base,
+                ours: a_ours,
+                theirs: a_theirs,
+                merged: &git_merge(base, a_ours, a_theirs),
+            },
+            FileVersions {
+                path: "u.ts",
+                base: before,
+                ours: u_ours,
+                theirs: u_theirs,
+                merged: &git_merge(before, u_ours, u_theirs),
+            },
+        ]);
+        let (x, y) = names(side);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(
+            found[0].message,
+            format!("{x} made `K.make` private, but {y} added a call of it in `u.ts`")
+        );
+        assert_eq!(found[0].kind, FindingKind::MissingField);
+        assert_eq!(found[0].side, Some(side));
+        assert_eq!(found[0].symbol, "K.make");
+    }
+}
+
+#[test]
+fn static_uses_from_outside_are_reported() {
+    for modifier in ["private", "protected"] {
+        for (added, what) in [
+            (STATIC_USE, "call"),
+            ("\nexport const u = K?.run();\n", "call"),
+            ("\nexport const u = (K).run();\n", "call"),
+            ("\nexport const u = K.run;\n", "use"),
+            ("\nexport function f() {\n  return K.run();\n}\n", "call"),
+            ("\nexport const o = { go() { return K.run(); } };\n", "call"),
+            // Unlike for an instance member, this `this` lets nothing in.
+            ("\nexport const f = function (this: typeof K) { return K.run(); };\n", "call"),
+            ("\nexport const k = new K();\nK.run();\n", "call"),
+            ("\nexport const all = [K];\nexport const o = { K, k: K };\nK.run();\n", "call"),
+            ("\nexport class S extends K {}\nK.run();\n", "call"),
+            ("\nexport const f = (k: K, c = K) => K.run();\n", "call"),
+        ] {
+            assert_reported(&static_uses(modifier, added), "b.ts", "K.run", modifier, what);
+        }
+        let head = "import { K as L } from './k';\n";
+        let files = [
+            static_home(modifier),
+            user("b.ts", head, "\nexport const u = L.run();\n"),
+        ];
+        assert_reported(&files, "b.ts", "K.run", modifier, "call");
+    }
+    // A subclass may use a protected member, and a function `K` is passed to
+    // may be a guard, but neither makes a private one usable.
+    for added in [
+        "\nexport class A {\n  go() {\n    return K.run();\n  }\n}\n",
+        "\nexport class S extends K {\n  go() {\n    return K.run();\n  }\n}\n",
+        "\nlog(K);\nK.run();\n",
+    ] {
+        assert_reported(&static_uses("private", added), "b.ts", "K.run", "private", "call");
+    }
+}
+
+#[test]
+fn a_static_use_in_the_declaring_file_is_reported() {
+    let late = |modifier: &str| {
+        let class = static_class(modifier).replace("export ", "");
+        format!("{class}export {{ K }};\n")
+    };
+    for modifier in ["private", "protected"] {
+        let narrow = format!("{modifier} ");
+        for (before, after) in [
+            (static_class(""), static_class(&narrow)),
+            (late(""), late(&narrow)),
+        ] {
+            let file = declares("k.ts", &before, &after, STATIC_USE);
+            assert_reported(&[file], "k.ts", "K.run", modifier, "call");
+        }
+        let files = [
+            declares("k.ts", &late(""), &late(&narrow), ""),
+            user("b.ts", IMPORT, STATIC_USE),
+        ];
+        assert_reported(&files, "b.ts", "K.run", modifier, "call");
+    }
+}
+
+#[test]
+fn every_kind_of_static_member_is_reported() {
+    for (before, after) in [
+        ("static x = 1;", "private static x = 1;"),
+        ("public static x = 1;", "protected static x = 1;"),
+        ("static readonly x = 1;", "private static readonly x = 1;"),
+        ("static get x() { return 1; }", "private static get x() { return 1; }"),
+        ("static async x() {}", "protected static async x() {}"),
+    ] {
+        let class = |member: &str| format!("export class K {{\n  {member}\n}}\n");
+        let keyword = if after.contains("private") { "private" } else { "protected" };
+        let files = [
+            declares("k.ts", &class(before), &class(after), ""),
+            user("b.ts", IMPORT, "\nexport const u = K.x;\n"),
+        ];
+        assert_reported(&files, "b.ts", "K.x", keyword, "use");
+    }
+}
+
+#[test]
+fn a_static_use_inside_the_class_is_silent() {
+    let class = |modifier: &str, added: &str| {
+        format!(
+            "export class K {{\n  {modifier}static run() {{\n    return 1;\n  }}\n\n  \
+             pad() {{\n    one();\n    two();\n  }}\n{added}}}\n"
+        )
+    };
+    for modifier in ["private ", "protected "] {
+        for added in [
+            "\n  static again() {\n    return K.run();\n  }\n",
+            "\n  again() {\n    return [1].map(() => K.run());\n  }\n",
+            "\n  static again = K.run();\n",
+        ] {
+            let file = File {
+                path: "k.ts",
+                base: class("", ""),
+                narrowing: class(modifier, ""),
+                using: class("", added),
+            };
+            assert_silent(added, &[file]);
+        }
+        let using = "@dec(() => K.run())\nexport class K";
+        let mut file = decorated(modifier, "export class K", using);
+        for text in [&mut file.base, &mut file.narrowing, &mut file.using] {
+            *text = text.replace("run() {}", "static run() {}");
+        }
+        assert_silent(using, &[file]);
+        for added in [
+            "\nexport type R = ReturnType<typeof K.run>;\n",
+            "\nexport const u = K['run']();\n",
+        ] {
+            assert_silent(added, &static_uses(modifier.trim(), added));
+        }
+    }
+    let added = "\nexport class S extends K {\n  static go() {\n    return K.run();\n  }\n}\n";
+    assert_silent(added, &static_uses("protected", added));
+}
+
+#[test]
+fn a_static_use_on_a_name_bound_twice_is_silent() {
+    for modifier in ["private", "protected"] {
+        for added in [
+            "\nexport const f = (K: any) => K.run();\n",
+            "\nexport const f = K => K.run();\n",
+            "\nexport function f() {\n  const K = one();\n  return K.run();\n}\n",
+            "\nexport function f() {\n  function K() {}\n  return K.run();\n}\n",
+            "\nexport function f() {\n  class K {}\n  return K.run();\n}\n",
+            "\ntry {\n  one();\n} catch (K) {\n  K.run();\n}\n",
+            "\nexport const f = ({ K }: any) => K.run();\n",
+            "\nexport const f = ({ a: K }: any) => K.run();\n",
+            "\nfor (const K of list) K.run();\n",
+            "\nexport function f<K>(k: K) {\n  return K.run();\n}\n",
+            // The other binding may be far from the use.
+            "\nexport const f = (K: any) => 1;\nK.run();\n",
+        ] {
+            assert_silent(added, &static_uses(modifier, added));
+        }
+        let head = "import { K } from './k';\nimport { J as K } from './j';\n";
+        assert_silent(head, &[static_home(modifier), user("b.ts", head, STATIC_USE)]);
+
+        let beside = |m: &str| {
+            format!("{}\nexport namespace K {{\n  export const a = 1;\n}}\n", static_class(m))
+        };
+        let files = [
+            declares("k.ts", &beside(""), &beside(&format!("{modifier} ")), ""),
+            user("b.ts", IMPORT, STATIC_USE),
+        ];
+        assert_silent("namespace K", &files);
+    }
+}
+
+#[test]
+fn a_static_use_through_an_import_in_doubt_is_silent() {
+    for head in [
+        "import { K } from 'k';\n",
+        "import { K } from '@/k';\n",
+        "import { K } from './other';\n",
+        "import K from './k';\n",
+        "import * as K from './k';\n",
+        "import { J as K } from './k';\n",
+        // Already an error before the merge.
+        "import type { K } from './k';\n",
+        "import { type K } from './k';\n",
+    ] {
+        assert_silent(head, &[static_home("private"), user("b.ts", head, STATIC_USE)]);
+    }
+    for export in ["export type { K };", "export { type K };"] {
+        let class = |m: &str| format!("{}{export}\n", static_class(m).replace("export ", ""));
+        let files = [
+            declares("k.ts", &class(""), &class("private "), ""),
+            user("b.ts", IMPORT, STATIC_USE),
+        ];
+        assert_silent(export, &files);
+    }
+    let mut two = Vec::from(static_uses("private", STATIC_USE));
+    two.push(user("k/index.ts", &static_class(""), "\none();\n"));
+    assert_silent("two files fit", &two);
+}
+
+/// A subclass may make a protected static member public.
+#[test]
+fn a_class_that_may_be_narrowed_to_a_subclass_is_silent() {
+    for added in [
+        "\nexport const u = isS(K) && K.run();\n",
+        "\nexport const u = K === S && K.run();\n",
+        "\nexport const u = K.isS() && K.run();\n",
+    ] {
+        assert_silent(added, &static_uses("protected", added));
+    }
+}
+
+#[test]
+fn a_static_and_an_instance_member_of_one_name_are_kept_apart() {
+    let class = |statics: &str, instance: &str| {
+        format!("export class K {{\n  {statics}static run() {{}}\n\n  {instance}run() {{}}\n}}\n")
+    };
+    for modifier in ["private", "protected"] {
+        let narrow = format!("{modifier} ");
+        let (statics, instance) = (class(&narrow, ""), class("", &narrow));
+        let files = |after: &str, added: &str| {
+            [
+                declares("k.ts", &class("", ""), after, ""),
+                user("b.ts", IMPORT, added),
+            ]
+        };
+        assert_silent("the static one", &files(&statics, USE));
+        assert_silent("the instance one", &files(&instance, STATIC_USE));
+        assert_reported(&files(&statics, STATIC_USE), "b.ts", "K.run", modifier, "call");
+        assert_reported(&files(&instance, USE), "b.ts", "K.run", modifier, "call");
+    }
+}
+
+#[test]
+fn a_static_break_the_merge_did_not_make_is_silent() {
+    let mut one_side = static_uses("private", "");
+    one_side[1].narrowing.push_str(STATIC_USE);
+    assert_silent("one side only", &one_side);
+
+    let mut files = Vec::from(static_uses("private", STATIC_USE));
+    let mut other = user("c.ts", IMPORT, "");
+    other.narrowing.push_str(STATIC_USE);
+    files.push(other);
+    assert_silent("already broken", &files);
+
+    let head = format!("{IMPORT}{STATIC_USE}");
+    let edited = user("b.ts", &head, "\nexport const run = 1;\n");
+    assert_silent("a use in base", &[static_home("private"), edited]);
+
+    let private = static_class("private ");
+    for before in [&private, &static_class("protected ")] {
+        let files = [
+            declares("k.ts", before, &private.replace("1;", "2;"), ""),
+            user("b.ts", IMPORT, STATIC_USE),
+        ];
+        assert_silent("narrowed in base", &files);
+    }
 }

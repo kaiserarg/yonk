@@ -7,11 +7,13 @@
 //! doubt means no finding:
 //!
 //! - The class is top-level and the only thing of its name in its file. The
-//!   member is an instance member it declares itself, public in base and on
+//!   member, static or not, is one it declares itself, public in base and on
 //!   the using side.
 //! - The use is `k.member`, where the nearest `k` is a parameter or a `const`
 //!   or `let` whose written type is exactly the class ([`Uses::binding`]), and
 //!   every other mention of `k` in its scope only reads it ([`is_read`]).
+//! - The use of a static member is `K.member`, where every mention of `K` in
+//!   the file is the class or a read of it ([`Uses::class_is_certain`]).
 //! - The using file declares the class, or imports it by name through a
 //!   relative path that fits no other file of the merge.
 //! - A `protected` member may be public in a subclass, so there a receiver
@@ -19,12 +21,14 @@
 //!   ([`Uses::may_narrow`]). Nor is a use in a function whose `this` may be
 //!   the class, which TypeScript lets in ([`may_bind_this`]).
 //!
-//! Limits: static members, receivers without a written type, default and
-//! namespace imports, barrel files and path aliases are not reported, nor are
-//! uses inside any decorator or in files the merge did not change. The check
-//! only sees the files of the merge: it takes `./k` for a changed
-//! `k/index.ts` even when an unchanged `k.ts` beside it is what the import
-//! means.
+//! Limits: receivers without a written type, default and namespace imports,
+//! barrel files and path aliases are not reported, nor are uses inside any
+//! decorator or in files the merge did not change. Neither is a use of a static
+//! member through a subclass (`S.member`) or through `this`, nor one of a
+//! `protected` static member in a file that passes `K` to a function, compares
+//! it or calls another method on it. The check only sees the files of the
+//! merge: it takes `./k` for a changed `k/index.ts` even when an unchanged
+//! `k.ts` beside it is what the import means.
 //!
 //! The kind is not `BrokenReference`: the merge acts on that one as if the
 //! name were gone.
@@ -201,6 +205,7 @@ fn check_home<'a>(
             home,
             class: key.0,
             member: key.1,
+            is_static: key.2,
             access,
         };
         for (path, used) in target.broken(x, y).unwrap_or_default() {
@@ -227,13 +232,14 @@ fn check_home<'a>(
     Some(())
 }
 
-/// The instance members among `names` of each top-level class, by class and
-/// name. Leaves out a class whose name the file declares again.
+/// The members among `names` of each top-level class, by class, name and
+/// whether they are static. Leaves out a class whose name the file declares
+/// again.
 fn members<'a>(
     tree: &Tree,
     src: &'a str,
     names: &BTreeSet<&str>,
-) -> BTreeMap<(&'a str, &'a str), Access> {
+) -> BTreeMap<(&'a str, &'a str, bool), Access> {
     let mut out = BTreeMap::new();
     for statement in children(tree.root_node()) {
         let class = match statement.kind() {
@@ -264,10 +270,10 @@ fn members<'a>(
         }
         let mut any = false;
         for (member, field) in found {
-            let Some(id) = member.child_by_field_name(field).filter(|n| {
-                matches!(n.kind(), "property_identifier" | "identifier")
-                    && child(member, "static").is_none()
-            }) else {
+            let Some(id) = member
+                .child_by_field_name(field)
+                .filter(|n| matches!(n.kind(), "property_identifier" | "identifier"))
+            else {
                 continue;
             };
             let Some(id) = src.get(id.byte_range()).filter(|id| names.contains(id)) else {
@@ -281,7 +287,8 @@ fn members<'a>(
                 Some(Some("protected")) => Access::Protected,
                 Some(_) => Access::Unknown,
             };
-            out.entry((name, id))
+            let is_static = child(member, "static").is_some();
+            out.entry((name, id, is_static))
                 .and_modify(|a| {
                     if *a != access {
                         *a = Access::Unknown;
@@ -290,7 +297,7 @@ fn members<'a>(
                 .or_insert(access);
         }
         if any && type_declarations(tree, src, name) != 1 {
-            out.retain(|(class, _), _| *class != name);
+            out.retain(|(class, ..), _| *class != name);
         }
     }
     out
@@ -349,6 +356,7 @@ struct Target<'f, 'a> {
     home: &'f FileAnalysis<'a>,
     class: &'f str,
     member: &'f str,
+    is_static: bool,
     access: Access,
 }
 
@@ -390,16 +398,24 @@ impl<'a> Target<'_, 'a> {
         }
         let is_home = std::ptr::eq(f, self.home);
         // Read before `f`'s tree, so that only one is held at a time.
-        let reachable = is_home || exports(&*self.home.tree(v)?, self.home.src[v], self.class);
+        let reachable = is_home
+            || exports(
+                &*self.home.tree(v)?,
+                self.home.src[v],
+                self.class,
+                self.is_static,
+            );
         let tree = &*f.tree(v)?;
         let (class, declared) = if is_home {
             (self.class, 1)
         } else {
             let mut locals = imports(tree, src, self.class);
-            locals.retain(|(_, source)| self.is_home(f.path, source));
+            locals.retain(|(_, source, _)| self.is_home(f.path, source));
             match locals.as_slice() {
                 [] => return Some(Used::default()),
-                [(local, _)] => (*local, 0),
+                // `K.member` on a name that is only a type was broken before.
+                [(_, _, true)] if self.is_static => return None,
+                [(local, ..)] => (*local, 0),
                 _ => return None,
             }
         };
@@ -415,6 +431,7 @@ impl<'a> Target<'_, 'a> {
             src,
             class,
             member: self.member,
+            is_static: self.is_static,
             access: self.access,
             bindings: HashMap::new(),
         };
@@ -428,6 +445,9 @@ impl<'a> Target<'_, 'a> {
                 used.calls += usize::from(is_called(node));
             }
         });
+        if self.is_static && used.all > 0 && !uses.class_is_certain(tree, is_home) {
+            return None;
+        }
         Some(used)
     }
 
@@ -447,6 +467,7 @@ struct Uses<'s> {
     /// The class's name in this file.
     class: &'s str,
     member: &'s str,
+    is_static: bool,
     access: Access,
     /// [`Uses::binding`] by scope and name.
     bindings: HashMap<(usize, &'s str), Option<bool>>,
@@ -454,7 +475,8 @@ struct Uses<'s> {
 
 impl<'s> Uses<'s> {
     /// Whether the member access `node` is on a variable that certainly holds
-    /// the class, from where the member can't be used.
+    /// the class, from where the member can't be used. For a static member, it
+    /// is on the class's name, which [`Uses::class_is_certain`] has to confirm.
     fn is_outside_use(&mut self, node: Node) -> bool {
         let Some(name) = node
             .child_by_field_name("object")
@@ -464,6 +486,9 @@ impl<'s> Uses<'s> {
         else {
             return false;
         };
+        if self.is_static {
+            return name == self.class && self.is_outside_class(node);
+        }
         let mut certain = None;
         let mut at = node;
         while let Some(scope) = at.parent() {
@@ -496,6 +521,44 @@ impl<'s> Uses<'s> {
             }
         }
         certain == Some(true)
+    }
+
+    /// Whether a static member can't be used at `node`. Unlike for an instance
+    /// member, a `this` parameter of the class's type does not let one in.
+    fn is_outside_class(&self, node: Node) -> bool {
+        let mut at = node;
+        while let Some(scope) = at.parent() {
+            at = scope;
+            match scope.kind() {
+                "type_query" | "decorator" => return false,
+                "class_declaration" | "abstract_class_declaration" | "class"
+                    if self.access == Access::Protected
+                        || node_field(scope, "name", self.src) == Some(self.class) =>
+                {
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        true
+    }
+
+    /// Whether every mention of the class's name in the file is its one
+    /// declaration or import, or only reads it, and none may narrow it to a
+    /// subclass that makes a `protected` member public.
+    fn class_is_certain(&self, tree: &Tree, is_home: bool) -> bool {
+        let mut imported = false;
+        all_nodes(tree.root_node(), |n| {
+            // The caller has counted the declarations that are types.
+            if !is_name(n, self.src, self.class) || n.kind() == "type_identifier" {
+                return true;
+            }
+            if n.parent().is_some_and(|p| p.kind() == "import_specifier") {
+                return !is_home && !std::mem::replace(&mut imported, true);
+            }
+            (is_read(n) || is_class_read(n))
+                && !(self.access == Access::Protected && self.may_narrow(n))
+        })
     }
 
     /// `None` if `scope` itself has no parameter, `const` or `let` called
@@ -612,6 +675,25 @@ fn is_read(node: Node) -> bool {
     }
 }
 
+/// Whether `node`, a mention of a class, reads it in one of the places that
+/// [`is_read`] leaves out.
+fn is_class_read(node: Node) -> bool {
+    let (node, Some(parent)) = outermost(node) else {
+        return false;
+    };
+    match parent.kind() {
+        "new_expression" => is_field(parent, "constructor", node),
+        "export_specifier" => is_field(parent, "name", node),
+        "extends_clause"
+        | "pair"
+        | "required_parameter"
+        | "optional_parameter"
+        | "public_field_definition" => is_field(parent, "value", node),
+        "array" | "as_expression" => true,
+        _ => false,
+    }
+}
+
 /// Whether the `this` of the function `node` may be the class: it declares a
 /// `this` parameter, or is a function expression or method, which can get its
 /// `this` from the type or the object it is assigned to.
@@ -696,17 +778,21 @@ fn children(node: Node) -> Vec<Node> {
         .collect()
 }
 
-/// Whether the module exports its own class `name` under that name.
-fn exports(tree: &Tree, src: &str, name: &str) -> bool {
+/// Whether the module exports its own class `name` under that name; with
+/// `value`, not only as a type.
+fn exports(tree: &Tree, src: &str, name: &str, value: bool) -> bool {
+    let fits = |node: Node| !value || child(node, "type").is_none();
     children(tree.root_node()).into_iter().any(|statement| {
         statement.kind() == "export_statement"
             && statement.child_by_field_name("source").is_none()
             && child(statement, "default").is_none()
+            && fits(statement)
             && children(statement).into_iter().any(|part| {
                 if part.kind() == "export_clause" {
                     children(part).into_iter().any(|spec| {
                         spec.child_by_field_name("alias").is_none()
                             && node_field(spec, "name", src) == Some(name)
+                            && fits(spec)
                     })
                 } else {
                     is_class_declaration(part) && node_field(part, "name", src) == Some(name)
@@ -716,8 +802,9 @@ fn exports(tree: &Tree, src: &str, name: &str) -> bool {
 }
 
 /// The local names the file's top-level `import { name }` and `import { name
-/// as local }` bind, each with the module it comes from.
-fn imports<'s>(tree: &Tree, src: &'s str, name: &str) -> Vec<(&'s str, &'s str)> {
+/// as local }` bind, each with the module it comes from and whether it is
+/// imported only as a type.
+fn imports<'s>(tree: &Tree, src: &'s str, name: &str) -> Vec<(&'s str, &'s str, bool)> {
     let mut out = Vec::new();
     for statement in children(tree.root_node()) {
         if statement.kind() != "import_statement" {
@@ -737,7 +824,11 @@ fn imports<'s>(tree: &Tree, src: &'s str, name: &str) -> Vec<(&'s str, &'s str)>
             let Some(imported) = node_field(spec, "name", src).filter(|n| *n == name) else {
                 continue;
             };
-            out.push((node_field(spec, "alias", src).unwrap_or(imported), source));
+            let local = node_field(spec, "alias", src).unwrap_or(imported);
+            let type_only = [statement, spec]
+                .iter()
+                .any(|n| child(*n, "type").is_some());
+            out.push((local, source, type_only));
         }
     }
     out
@@ -755,9 +846,13 @@ mod tests {
     /// The names left after the text gate, when ours has `ours` in `k.ts` and
     /// theirs has `theirs` in `b.ts`.
     fn gate(ours: &str, theirs: &str) -> Vec<String> {
+        gate_from(BASE_K, ours, theirs)
+    }
+
+    fn gate_from(base: &str, ours: &str, theirs: &str) -> Vec<String> {
         let ts = Language::TypeScript;
         let files = [
-            analyze(ts, Some("k.ts"), [BASE_K, ours, BASE_K, ours]).unwrap(),
+            analyze(ts, Some("k.ts"), [base, ours, base, ours]).unwrap(),
             analyze(ts, Some("b.ts"), ["", "", theirs, theirs]).unwrap(),
         ];
         candidates(&files, &files[0], MergeSide::Ours)
@@ -778,6 +873,16 @@ mod tests {
         assert_eq!(gate(&unrelated, USE), none, "another member");
         assert_eq!(gate(PRIVATE_K, "export const running = 1;\n"), none);
         assert_eq!(gate(PRIVATE_K, ""), none, "no use");
+
+        let base = BASE_K.replace("run", "static run");
+        let private = base.replace("static", "private static");
+        let call = "import { K } from './k';\nK.run();\n";
+        assert_eq!(gate_from(&base, &private, call), ["run"]);
+        assert_eq!(gate_from(&base, &base, call), none, "unchanged static");
+        let edited = base.replace("{}", "{ go(); }");
+        assert_eq!(gate_from(&base, &edited, call), none, "static body");
+        let edited = private.replace("{}", "{ go(); }");
+        assert_eq!(gate_from(&private, &edited, call), none, "private body");
     }
 
     #[test]
