@@ -4,12 +4,16 @@
 //! the other adds `c.Timeout + 1` or `Root + "/b"`. Git merges this cleanly,
 //! but the result does not compile.
 //!
+//! The same goes for an assignment to a variable that the other side turned
+//! into a constant: `var Max` becomes `const Max`, and the other side adds
+//! `Max = 4`.
+//!
 //! # What counts
 //!
 //! In one package (a directory and a package name) of the merge's files, the
 //! field or variable must be declared in base and on the side that adds the
-//! use, the method or function on the other side and in the merge, and
-//! neither anywhere else. The side that made the change must have no such use
+//! use, the method, function or constant on the other side and in the merge,
+//! and neither anywhere else. The side that made the change must have no such use
 //! left, or it was broken before the merge.
 //!
 //! A method or function is a value too, so only a use that no such value
@@ -22,11 +26,15 @@
 //!   it is declared, and `C` is a struct in every version.
 //! - *Variable to function*: `Root` counts unless the file gives the name to
 //!   something else where the use is.
+//! - *Variable to constant*: every read stays valid, so only an assignment
+//!   counts: `Max = 4`, `Max += 1`, `Max++`, or `Max` among the targets of
+//!   `Max, x = 1, 2`. `Max := 4` declares a new variable. The same rules
+//!   decide whether `Max` is the package's, and the finding gives the line.
 //!
 //! # Other packages
 //!
-//! A use through an import counts too: `a.Root + "/b"`, or `t.Timeout + 1`
-//! where `t` is written as an `a.C` or `*a.C`. The file must import exactly
+//! A use through an import counts too: `a.Root + "/b"`, `a.Max = 4`, or
+//! `t.Timeout + 1` where `t` is written as an `a.C` or `*a.C`. The file must import exactly
 //! the path that the nearest `go.mod` gives the package, be in the same
 //! module, and both must hold in every version. `a` is the import's alias or
 //! the package's own name, and no local may hide it.
@@ -40,8 +48,11 @@
 //!
 //! - Operands of unknown type (a call result such as `a.New().Root`, a
 //!   package-level variable, the field in `a.b.Timeout`), `&&`, `||` and unary
-//!   operators, assignments (`+=`, `++`), constants and names like a
-//!   builtin's.
+//!   operators, assignments to what became a method or function (`+=`,
+//!   `++`), and names like a builtin's.
+//! - What else a constant does not allow: `&a.Max`, and an assignment by
+//!   `for a.Max = range` or `case a.Max = <-c`. Also a variable that is not
+//!   the first name of its declaration (`var A, Max = 1, 2`).
 //! - Packages with build constraints or files that can't be read where they
 //!   matter.
 //! - From other packages: dot imports, files that use cgo, another module, and
@@ -50,7 +61,8 @@
 //! # Cost
 //!
 //! A look at the names that changed Go files define. Trees are read only when
-//! one side seems to have converted a field or variable and the other side
+//! one side seems to have converted a field or variable (for a constant, by
+//! the keyword `var` or `const` in its text) and the other side
 //! changed a file that has its name (in another directory, also the package's
 //! import path); then only those of the files in that directory, or with that
 //! import path, that have the names involved, each distinct version once.
@@ -87,8 +99,10 @@ struct Candidate<'a> {
     name: &'a str,
     side: MergeSide,
     /// The type that had the field and has the method; `None` for a variable
-    /// that became a function.
+    /// that became a function or a constant.
     ty: Option<&'a str>,
+    /// Whether a variable became a constant.
+    constant: bool,
 }
 
 /// Run this check over the analyzed files (see [`super::run`]).
@@ -183,6 +197,22 @@ fn candidates<'f>(
             })
         };
         let came = |kind, name: &str| totals(kind, name) == [0, 0, 1, 1];
+        // The names that the files `x` changed declare with `keyword`.
+        let changed = |v: usize, keyword: &'static str| {
+            let files = files.iter().filter(|f| f.src[x] != f.src[BASE]);
+            files
+                .flat_map(move |f| keywords(f, v))
+                .filter(move |(_, k)| *k == keyword)
+                .map(|(name, _)| name)
+        };
+        let were_vars: HashSet<&str> = changed(BASE, "var").collect();
+        let to_const: HashSet<&str> = changed(x, "const")
+            .filter(|name| were_vars.contains(name))
+            .collect();
+        let declared = |v: usize, keyword: &str, name: &str| {
+            let mut all = files.iter().flat_map(|f| keywords(f, v));
+            all.any(|d| d == (name, keyword))
+        };
         for f in files.iter().filter(|f| f.src[x] != f.src[BASE]) {
             for (kind, full) in definitions(f, x) {
                 let c = match kind {
@@ -195,7 +225,12 @@ fn candidates<'f>(
                             continue;
                         }
                         let ty = Some(ty);
-                        Candidate { name, side, ty }
+                        Candidate {
+                            name,
+                            side,
+                            ty,
+                            constant: false,
+                        }
                     }
                     EntityKind::Function => {
                         if !once(full)
@@ -208,6 +243,23 @@ fn candidates<'f>(
                             name: full,
                             side,
                             ty: None,
+                            constant: false,
+                        }
+                    }
+                    EntityKind::Constant => {
+                        if !to_const.contains(full)
+                            || !once(full)
+                            || totals(kind, full) != [1; 4]
+                            || !declared(y, "var", full)
+                            || !declared(MERGED, "const", full)
+                        {
+                            continue;
+                        }
+                        Candidate {
+                            name: full,
+                            side,
+                            ty: None,
+                            constant: true,
                         }
                     }
                     _ => continue,
@@ -241,6 +293,40 @@ fn type_has(f: &FileAnalysis, v: usize, ty: &str, name: &str) -> bool {
                     .get(e.span.clone())
                     .is_some_and(|text| mentions(text, name))
         })
+}
+
+/// The variables and constants of version `v`, each with the keyword `var` or
+/// `const` that seems to declare it. Judged by the text: a tree must confirm
+/// it.
+fn keywords<'f>(
+    f: &'f FileAnalysis<'_>,
+    v: usize,
+) -> impl Iterator<Item = (&'f str, &'static str)> {
+    let src: &'f str = f.src[v];
+    let mut group = None;
+    let all = f.entities[v].iter();
+    all.filter(|e| e.kind == EntityKind::Constant)
+        .filter_map(move |e| {
+            let name = strip_dup_suffix(&e.name);
+            match name {
+                "var (" => group = Some("var"),
+                "const (" => group = Some("const"),
+                "var )" | "const )" => group = None,
+                _ => {
+                    let own = || src.get(e.span.clone())?.lines().find_map(keyword);
+                    return Some((name, group.or_else(own)?));
+                }
+            }
+            None
+        })
+}
+
+/// The keyword `var` or `const` that `line` starts with.
+fn keyword(line: &str) -> Option<&'static str> {
+    ["var", "const"].into_iter().find(|k| {
+        let rest = line.trim_start().strip_prefix(k);
+        rest.is_some_and(|rest| rest.starts_with([' ', '\t', '(']))
+    })
 }
 
 /// The definitions of version `v`, by kind and name.
@@ -290,6 +376,7 @@ impl<'a> Package<'_, 'a> {
         let name = c.name;
         let package = match c.ty {
             Some(ty) => self.field_to_method(ty, name, x, y)?,
+            None if c.constant => self.var_to_const(name, x, y)?,
             None => self.var_to_func(name, x, y)?,
         };
         if opaque.iter().any(|t| in_package(t, package)) {
@@ -297,7 +384,7 @@ impl<'a> Package<'_, 'a> {
         }
         let uses = |f: &Facts<'a>| match c.ty {
             Some(ty) => f.field_uses(name, ty),
-            None => f.var_uses(name),
+            None => f.var_uses(name, c.constant),
         };
         for i in 0..self.files.len() {
             // Broken before the merge.
@@ -432,6 +519,28 @@ impl<'a> Package<'_, 'a> {
         (!declared_again).then_some(package)
     }
 
+    /// The package in which side `x` surely turned the variable `name` into a
+    /// constant.
+    fn var_to_const(&self, name: &str, x: usize, y: usize) -> Option<&'a str> {
+        let package = self.defined(x, EntityKind::Constant, name)?.package;
+        for (v, constant) in [(BASE, false), (y, false), (x, true), (MERGED, true)] {
+            let facts = self.defined(v, EntityKind::Constant, name)?;
+            if facts.package != package
+                || facts.consts.contains(name) != constant
+                || facts.vars.contains(name) == constant
+            {
+                return None;
+            }
+        }
+        // The constant itself, and no other declaration of the name.
+        let declared = (0..self.files.len())
+            .filter_map(|i| self.at(i, MERGED, package)?.uses.bindings.get(name))
+            .flatten()
+            .filter(|b| b.range.start == 0)
+            .count();
+        (declared == 1).then_some(package)
+    }
+
     /// Whether the struct `ty` has a field `name` in version `v`. `None`
     /// unless the package declares `ty` once, for every build, as a struct.
     fn has_field(&self, ty: &str, name: &str, v: usize, package: &str) -> Option<bool> {
@@ -479,15 +588,16 @@ impl<'a> Others<'_, 'a> {
 fn report(
     c: &Candidate,
     f: &FileAnalysis,
-    [base, user, merged]: [&[String]; 3],
+    [base, user, merged]: [&[Found]; 3],
     out: &mut Vec<Finding>,
 ) {
     let name = c.name;
-    let times = |all: &[String], text: &String| all.iter().filter(|u| *u == text).count();
+    // Lines differ between versions.
+    let times = |all: &[Found], text: &str| all.iter().filter(|(t, _)| t == text).count();
     let added = merged
         .iter()
-        .find(|text| times(user, text) > times(base, text));
-    let Some(text) = added.filter(|_| user.len() > base.len() && !constrained(f)) else {
+        .find(|(text, _)| times(user, text) > times(base, text));
+    let Some((text, line)) = added.filter(|_| user.len() > base.len() && !constrained(f)) else {
         return;
     };
     let reported = out.iter().any(|o| {
@@ -496,20 +606,25 @@ fn report(
     if reported {
         return;
     }
-    let (old, new) = match c.ty {
-        Some(_) => ("field", "method"),
-        None => ("variable", "function"),
+    let (shape, using) = (c.side.name(), c.side.other().name());
+    let message = if c.constant {
+        format!(
+            "{shape} made the variable `{name}` a constant, but {using} assigns to it: \
+             `{text}` (line {line})"
+        )
+    } else {
+        let (old, new) = match c.ty {
+            Some(_) => ("field", "method"),
+            None => ("variable", "function"),
+        };
+        format!("{shape} made the {old} `{name}` a {new}, but {using} reads it without a call: `{text}`")
     };
     out.push(Finding {
         path: f.path.map(str::to_string),
         kind: FindingKind::ArityMismatch,
         symbol: name.to_string(),
         side: Some(c.side),
-        message: format!(
-            "{} made the {old} `{name}` a {new}, but {} reads it without a call: `{text}`",
-            c.side.name(),
-            c.side.other().name(),
-        ),
+        message,
     });
 }
 
@@ -603,14 +718,21 @@ fn read<'a>(f: &FileAnalysis<'a>, names: &BTreeSet<&str>) -> Option<Versions<'a>
     Some(out)
 }
 
+/// The text of a use, on one line, and its line in the file.
+type Found = (String, usize);
+
 /// A use of `name`, or of `on.name` for a plain identifier `on`, where no
-/// method or function value can be.
+/// method or function value can be, or an assignment to it.
 struct Use<'a> {
     on: Option<&'a str>,
     name: &'a str,
     at: usize,
-    /// The expression around it: `c.Timeout + 1`.
+    /// The expression or statement around it: `c.Timeout + 1`.
     text: &'a str,
+    /// Where `text` starts, from 1.
+    line: usize,
+    /// Whether `text` assigns to it.
+    assigned: bool,
 }
 
 /// A written type: the package before its name, if any, and the name.
@@ -624,10 +746,13 @@ struct Facts<'a> {
     /// The type `T` or `p.T` of the bindings in `uses` that are written as
     /// that or a pointer to it, by name and start of the range.
     typed: HashMap<(&'a str, usize), TypeName<'a>>,
-    /// The uses of the wanted names as a plain value.
+    /// The uses of the wanted names as a plain value, and the assignments to
+    /// them.
     values: Vec<Use<'a>>,
     /// The package-level variables.
     vars: HashSet<&'a str>,
+    /// The package-level constants.
+    consts: HashSet<&'a str>,
     /// The functions with type parameters.
     generic: HashSet<&'a str>,
     /// The package-level types: their field names, or `None` for one that is
@@ -657,6 +782,7 @@ impl<'a> Facts<'a> {
             typed: HashMap::new(),
             values: Vec::new(),
             vars: HashSet::new(),
+            consts: HashSet::new(),
             generic: HashSet::new(),
             types: HashMap::new(),
             type_identifiers: HashSet::new(),
@@ -675,7 +801,11 @@ impl<'a> Facts<'a> {
                         }
                     }
                 }
-                "var_declaration" => {
+                "var_declaration" | "const_declaration" => {
+                    let into = match decl.kind() {
+                        "var_declaration" => &mut facts.vars,
+                        _ => &mut facts.consts,
+                    };
                     let specs = children(decl).into_iter().flat_map(|n| match n.kind() {
                         "var_spec_list" => children(n),
                         _ => vec![n],
@@ -683,7 +813,7 @@ impl<'a> Facts<'a> {
                     for spec in specs {
                         let mut c = spec.walk();
                         let names = spec.children_by_field_name("name", &mut c);
-                        facts.vars.extend(names.filter_map(text));
+                        into.extend(names.filter_map(text));
                     }
                 }
                 "function_declaration" if decl.child_by_field_name("type_parameters").is_some() => {
@@ -697,7 +827,19 @@ impl<'a> Facts<'a> {
                 let uses = value_operands(node, src)
                     .into_iter()
                     .flatten()
-                    .filter_map(|operand| value_use(operand, node, src));
+                    .filter_map(|operand| value_use(operand, node, false, src));
+                facts.values.extend(uses.filter(|u| names.contains(u.name)));
+            }
+            "assignment_statement" | "inc_statement" | "dec_statement" => {
+                // `++` and `--` have the target as their only child.
+                let targets = match node.kind() {
+                    "assignment_statement" => node.child_by_field_name("left"),
+                    _ => Some(node),
+                };
+                let targets = targets.map(children).unwrap_or_default();
+                let uses = targets
+                    .into_iter()
+                    .filter_map(|target| value_use(unwrapped(target)?, node, true, src));
                 facts.values.extend(uses.filter(|u| names.contains(u.name)));
             }
             "function_declaration" | "method_declaration" | "func_literal" => {
@@ -762,9 +904,10 @@ impl<'a> Facts<'a> {
         }
     }
 
-    /// The uses of the package's variable `name`. `None` if the file may give
-    /// the name to something else.
-    fn var_uses(&self, name: &str) -> Option<Vec<String>> {
+    /// The uses of the package's variable `name`: the assignments to it if
+    /// `assigned`, else the others. `None` if the file may give the name to
+    /// something else.
+    fn var_uses(&self, name: &str, assigned: bool) -> Option<Vec<Found>> {
         if self.dot_import
             || self.uses.imports.contains_key(name)
             || self.type_identifiers.contains(name)
@@ -779,12 +922,16 @@ impl<'a> Facts<'a> {
                 .iter()
                 .any(|b| b.range.start != 0 && b.range.contains(&at))
         };
-        Some(self.texts(|u| u.on.is_none() && u.name == name && !local(u.at)))
+        Some(
+            self.texts(|u| {
+                u.assigned == assigned && u.on.is_none() && u.name == name && !local(u.at)
+            }),
+        )
     }
 
     /// The uses of the field `name` of variables of the package's type `ty`.
     /// `None` if the file gives `ty` to something else.
-    fn field_uses(&self, name: &str, ty: &str) -> Option<Vec<String>> {
+    fn field_uses(&self, name: &str, ty: &str) -> Option<Vec<Found>> {
         let bound = self.uses.bindings.get(ty);
         if bound.is_some_and(|all| all.iter().any(|b| b.range.start != 0))
             || self.uses.imports.contains_key(ty)
@@ -792,12 +939,12 @@ impl<'a> Facts<'a> {
         {
             return None;
         }
-        Some(self.texts(|u| u.name == name && self.type_of(u) == Some((None, ty))))
+        Some(self.texts(|u| !u.assigned && u.name == name && self.type_of(u) == Some((None, ty))))
     }
 
     /// The uses that `c` breaks through an import of exactly `path`, the
     /// package named `package`.
-    fn foreign_uses(&self, c: &Candidate, path: &str, package: &str) -> Vec<String> {
+    fn foreign_uses(&self, c: &Candidate, path: &str, package: &str) -> Vec<Found> {
         let imports = self.imported.iter().filter(|(_, p)| *p == path);
         let locals: Vec<&str> = imports
             .map(|(alias, _)| alias.unwrap_or(package))
@@ -808,6 +955,7 @@ impl<'a> Facts<'a> {
         }
         self.texts(|u| {
             u.name == c.name
+                && u.assigned == c.constant
                 && match c.ty {
                     Some(ty) => matches!(
                         self.type_of(u),
@@ -846,12 +994,15 @@ impl<'a> Facts<'a> {
         self.typed.get(&(on, start)).copied()
     }
 
-    /// The texts of the uses that `keep` picks, each on one line.
-    fn texts(&self, keep: impl Fn(&Use<'a>) -> bool) -> Vec<String> {
+    /// The uses that `keep` picks.
+    fn texts(&self, keep: impl Fn(&Use<'a>) -> bool) -> Vec<Found> {
         self.values
             .iter()
             .filter(|u| keep(u))
-            .map(|u| u.text.split_whitespace().collect::<Vec<_>>().join(" "))
+            .map(|u| {
+                let words: Vec<&str> = u.text.split_whitespace().collect();
+                (words.join(" "), u.line)
+            })
             .collect()
     }
 }
@@ -884,9 +1035,9 @@ fn unwrapped(mut node: Node) -> Option<Node> {
     Some(node)
 }
 
-/// The use that `operand` of the expression `around` is, if it is a plain
-/// name or a member of one.
-fn value_use<'a>(operand: Node, around: Node, src: &'a str) -> Option<Use<'a>> {
+/// The use that `operand` of the expression or statement `around` is, if it is
+/// a plain name or a member of one. `around` assigns to it if `assigned`.
+fn value_use<'a>(operand: Node, around: Node, assigned: bool, src: &'a str) -> Option<Use<'a>> {
     let (on, name) = match operand.kind() {
         "identifier" => (None, src.get(operand.byte_range())?),
         "selector_expression" => {
@@ -904,6 +1055,8 @@ fn value_use<'a>(operand: Node, around: Node, src: &'a str) -> Option<Use<'a>> {
         name,
         at: operand.start_byte(),
         text: src.get(around.byte_range())?,
+        line: around.start_position().row + 1,
+        assigned,
     })
 }
 
@@ -1069,6 +1222,26 @@ mod tests {
         ] {
             let files = [("a/a.go", def), ("b/b.go", added(user))];
             assert_eq!(cost(&files, modules), want, "imported: {name}");
+        }
+    }
+
+    #[test]
+    fn a_constant_reads_trees_only_after_its_keyword_changed() {
+        const VAR: &str = "package a\n\nvar Max = 3\n";
+        const CONST: &str = "package a\n\nconst Max = 3\n";
+        const EDITED: &str = "package a\n\nconst Max = 4\n";
+        const SET: &str = "package a\n\nfunc set() { Max = 4 }\n";
+        const NO_USE: &str = "package a\n\nfunc set() {}\n";
+        for (name, base, ours, user, want) in [
+            ("converted", VAR, CONST, SET, (1, true)),
+            ("a new value", CONST, EDITED, SET, (0, false)),
+            ("without a use", VAR, CONST, NO_USE, (0, false)),
+        ] {
+            let files = [
+                ("a/a.go", [base, ours, base, ours]),
+                ("a/b.go", ["", "", user, user]),
+            ];
+            assert_eq!(cost(&files, &Default::default()), want, "{name}");
         }
     }
 }
