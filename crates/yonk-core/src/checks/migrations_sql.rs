@@ -8,6 +8,10 @@
 //! that can't be read with certainty silences it, as does a `.py` file, since
 //! Django and Alembic have their own checks.
 //!
+//! A changed path that the merge's files lack (conflicted, not UTF-8) can't be
+//! seen from here, and may repeat a number: `files_in` has to give `None` for
+//! its directory.
+//!
 //! An empty text is a missing file here, so an empty migration that a side
 //! added is not seen, and one that a side filled in looks added.
 
