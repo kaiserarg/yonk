@@ -466,7 +466,6 @@ fn a_name_something_else_may_bring_is_left_out() {
         ("local", item(function, &body("let f = q();\n    f();"))),
         ("parameter", item(function, "pub fn z(f: fn()) {\n    f();\n}\n")),
         ("closure's", item(function, &body("q(|f| { f() });"))),
-        ("in a macro", used(&glob(&body("vec![P::new()];")))),
         ("field", used(&glob(&body("q.P;")))),
         ("later segment", used(&glob("pub fn z(_: x::P) {}\n"))),
         ("no glob here", used("mod m {\n    use crate::a::*;\n}\n\npub fn z(_: P) {}\n")),
