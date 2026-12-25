@@ -114,6 +114,7 @@ Options:
 - [`yonk ci init`](#yonk-ci-init): Write a starting pipeline to .yonk/ci.toml
 - [`yonk ci plan`](#yonk-ci-plan): Print the pipeline of .yonk/ci.toml
 - [`yonk ci run`](#yonk-ci-run): Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails
+- [`yonk ci savings`](#yonk-ci-savings): From GitHub's run history: which workflows cost a lot and catch almost nothing by themselves, and what running them less often saves. Changes nothing; needs `gh`
 - [`yonk queue`](#yonk-queue): Merge queue: batch non-overlapping PRs, test the merge, land it
 - [`yonk queue init`](#yonk-queue-init): Write the GitHub workflow that runs the queue, .github/workflows/yonk-queue.yml. The main branch, the toolchains and the test command come from this repository; without tests to run it stops
 - [`yonk queue enqueue`](#yonk-queue-enqueue): Add a PR to the queue (again, after a new push: it goes to the back)
@@ -1284,10 +1285,11 @@ Run the .yonk/ci.toml pipeline on a change: claim, env, check, verify, policy, r
 Usage: yonk ci [OPTIONS] <COMMAND>
 
 Commands:
-  init  Write a starting pipeline to .yonk/ci.toml
-  plan  Print the pipeline of .yonk/ci.toml
-  run   Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails
-  help  Print this message or the help of the given subcommand(s)
+  init     Write a starting pipeline to .yonk/ci.toml
+  plan     Print the pipeline of .yonk/ci.toml
+  run      Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails
+  savings  From GitHub's run history: which workflows cost a lot and catch almost nothing by themselves, and what running them less often saves. Changes nothing; needs `gh`
+  help     Print this message or the help of the given subcommand(s)
 
 Options:
       --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
@@ -1377,6 +1379,35 @@ Example:
 
 ```bash
 yonk ci run --help
+```
+
+## `yonk ci savings`
+
+From GitHub's run history: which workflows cost a lot and catch almost nothing by themselves, and what running them less often saves. Changes nothing; needs `gh`
+
+```text
+Usage: yonk ci savings [OPTIONS]
+
+Options:
+      --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
+      --github <OWNER/NAME>        The repository on GitHub (default: the one `origin` points to)
+      --days <N>                   How many days of runs to read [default: 14]
+      --every <HOURS>              Hours between runs of the workflows that catch almost nothing: 1, 2, 3, 4, 6, 8, 12 or 24 [default: 6]
+      --sample <N>                 Runs per workflow whose jobs are read to work out its cost [default: 40]
+      --from <FILE>                Read the history from a file written by --save instead of GitHub
+      --repo <DIR>                 The repository (default: the current directory)
+      --save <FILE>                Also write the history to a file
+      --json                       Print one `yonk/ci-savings` JSON document (see `schemas/ci-savings.schema.json`)
+      --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
+      --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
+      --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments
+  -h, --help                       Print help
+```
+
+Example:
+
+```bash
+yonk ci savings --help
 ```
 
 ## `yonk queue`

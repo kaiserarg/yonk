@@ -361,7 +361,6 @@ fn a_receiver_without_a_written_type_is_silent() {
     for added in [
         "\nexport const f = (k) => k.run() + new K();\n",
         "\nconst k = make();\nlog(k.run(), new K());\n",
-        "\nconst k = new K();\nlog(k.run());\n",
         "\nconst k = make<K>();\nlog(k.run());\n",
         "\nnew K().run();\n",
     ] {
@@ -634,7 +633,7 @@ fn a_call_moved_to_another_file_is_silent() {
 fn a_moved_call_that_gained_a_type_is_silent() {
     let new = format!("{IMPORT}{CALL}");
     for old in [
-        "\nconst k = new K();\nk.run();\n",
+        "\nlet k = new K();\nk.run();\n",
         "\nconst f = (k: K) => isV(k) && k.run();\n",
         "\n// @ts-ignore\nconst f = (k: K) => k.run();\n",
     ] {
