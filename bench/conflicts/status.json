@@ -1,13 +1,194 @@
 {
  "yonk": {
   "version": "yonk 0.0.1",
-  "commit": "0b1b45c8d187c7477813cf0ac7aacbb66bc2ad84"
+  "commit": "2d5e417975b878c94a75d7e297cec18afa13e480"
  },
  "counts": {
-  "right": 29,
-  "conflict": 56
+  "right": 32,
+  "conflict": 70,
+  "wrong": 1
  },
  "files": [
+  {
+   "repo": "home-assistant/core+pairs",
+   "merge": "113024e4b82d662e40252e8cc402f9fc2480560b",
+   "path": "tests/components/lyric/conftest.py",
+   "state": "conflict",
+   "orders": {
+    "ours<-theirs": "conflict",
+    "theirs<-ours": "conflict"
+   }
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "merge": "57528d63d611b732476ce45655cd1b1bf3f3a082",
+   "path": "tests/components/nightscout/test_sensor.py",
+   "state": "conflict",
+   "orders": {
+    "ours<-theirs": "conflict",
+    "theirs<-ours": "conflict"
+   }
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "merge": "7e349f6867402518068c5d7f29c8e881f713ad77",
+   "path": "homeassistant/components/conversation/chat_log.py",
+   "state": "conflict",
+   "orders": {
+    "ours<-theirs": "conflict",
+    "theirs<-ours": "conflict"
+   }
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "merge": "af84e123fd680a0f5dbd9fa19b748ed1731f4029",
+   "path": "homeassistant/components/bluetti_modbus/__init__.py",
+   "state": "conflict",
+   "orders": {
+    "ours<-theirs": "conflict",
+    "theirs<-ours": "conflict"
+   }
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "merge": "c865cfd51ff9082c0e4ec5edd114951a3a807c5d",
+   "path": "homeassistant/components/bluetti_modbus/coordinator.py",
+   "state": "conflict",
+   "orders": {
+    "ours<-theirs": "conflict",
+    "theirs<-ours": "conflict"
+   }
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "merge": "cf2d96beb88daddc4310cd763e8a977707ace757",
+   "path": "tests/helpers/test_config_entry_flow.py",
+   "state": "conflict",
+   "orders": {
+    "ours<-theirs": "conflict",
+    "theirs<-ours": "conflict"
+   }
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "merge": "cf2d96beb88daddc4310cd763e8a977707ace757",
+   "path": "tests/test_config_entries.py",
+   "state": "conflict",
+   "orders": {
+    "ours<-theirs": "conflict",
+    "theirs<-ours": "conflict"
+   }
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "merge": "d2925f21909aacc369fec2eb5fdc0a711a413b40",
+   "path": "requirements_all.txt",
+   "state": "conflict",
+   "orders": {
+    "ours<-theirs": "conflict",
+    "theirs<-ours": "conflict"
+   }
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "merge": "0394ef528bc4b0abe0d0d8c931c4dc10251b6538",
+   "path": "src/vs/workbench/contrib/chat/browser/chatInputWindow/chatInputWindowService.ts",
+   "state": "conflict",
+   "orders": {
+    "ours<-theirs": "conflict",
+    "theirs<-ours": "conflict"
+   }
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "merge": "613fe2ad5a6337e7868e11d916648de0654871f8",
+   "path": "src/vs/platform/agentHost/node/agentService.ts",
+   "state": "wrong",
+   "orders": {
+    "ours<-theirs": "wrong",
+    "theirs<-ours": "wrong"
+   }
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "merge": "8417feef29778f527df8ed6649e2ee7cdc7f5582",
+   "path": "src/vs/workbench/contrib/terminalContrib/suggest/common/terminalSuggestConfiguration.ts",
+   "state": "conflict",
+   "orders": {
+    "ours<-theirs": "conflict",
+    "theirs<-ours": "conflict"
+   }
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "merge": "c77a337c06f14fbb072da2737fc37ea82b0e99d1",
+   "path": "src/vs/workbench/contrib/chat/browser/actions/chatAccessibilityActions.ts",
+   "state": "right",
+   "orders": {
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
+   }
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "merge": "ce9c64e46404ad0a558b65a7cc2e0da0bae41dba",
+   "path": "src/vs/platform/quickinput/browser/tree/quickInputTreeController.ts",
+   "state": "conflict",
+   "orders": {
+    "ours<-theirs": "conflict",
+    "theirs<-ours": "conflict"
+   }
+  },
+  {
+   "repo": "supabase/supabase+pairs",
+   "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+   "path": "apps/studio/components/interfaces/Organization/OrganizationCard.tsx",
+   "state": "conflict",
+   "orders": {
+    "ours<-theirs": "conflict",
+    "theirs<-ours": "conflict"
+   }
+  },
+  {
+   "repo": "supabase/supabase+pairs",
+   "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+   "path": "apps/studio/components/layouts/OrganizationLayout.tsx",
+   "state": "conflict",
+   "orders": {
+    "ours<-theirs": "conflict",
+    "theirs<-ours": "conflict"
+   }
+  },
+  {
+   "repo": "supabase/supabase+pairs",
+   "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+   "path": "apps/studio/data/organizations/organizations-query.ts",
+   "state": "conflict",
+   "orders": {
+    "ours<-theirs": "conflict",
+    "theirs<-ours": "conflict"
+   }
+  },
+  {
+   "repo": "supabase/supabase+pairs",
+   "merge": "589b4ac16410d2ae5242651ed45641a9831979af",
+   "path": "apps/studio/components/ui/AiAssistantDropdown.tsx",
+   "state": "conflict",
+   "orders": {
+    "ours<-theirs": "conflict",
+    "theirs<-ours": "conflict"
+   }
+  },
+  {
+   "repo": "supabase/supabase+pairs",
+   "merge": "877fe2b5e78f12426a9f3ac3faad7b2c0795cc3d",
+   "path": "apps/studio/components/interfaces/Explorer/__tests__/hooks.test.tsx",
+   "state": "conflict",
+   "orders": {
+    "ours<-theirs": "conflict",
+    "theirs<-ours": "conflict"
+   }
+  },
   {
    "repo": "airbytehq/airbyte+pairs",
    "merge": "eb9daf2a7c2c78fed86aaf02cdbff8653fbc16d4",
@@ -242,10 +423,10 @@
    "repo": "calcom/cal.com+pairs",
    "merge": "d5ba3380047f9db324983675cc2f707651a9d6b8",
    "path": "apps/web/modules/event-types/components/tabs/advanced/EventAdvancedTab.tsx",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -312,10 +493,10 @@
    "repo": "calcom/cal.com+pairs",
    "merge": "fb53fa4c3068a6c5457d7712b306dc3169873278",
    "path": "apps/web/modules/embed/components/Embed.tsx",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {

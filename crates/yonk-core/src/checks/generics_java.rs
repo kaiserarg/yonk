@@ -12,7 +12,8 @@
 //! That number may be 0, also because the type became an enum. The type is
 //! broken by a `K<..>` with base's number of arguments, wherever a type can
 //! stand: `K<String> k`, `new K<String>()`, `extends K<String>`,
-//! `List<K<String>>`.
+//! `List<K<String>>`. The full name of a top-level type (`p.K<String>`) is read
+//! like `K<String>`.
 //!
 //! A file is reported, once, when the other side added such a use to it and
 //! the merged text has one. The side that changed the type must have none at
@@ -22,7 +23,7 @@
 //! # What is left out
 //!
 //! The raw type `K` and the diamond `new K<>()` are right with any number of
-//! type parameters.
+//! type parameters, and so are `p.K` and `new p.K<>()`.
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out: a merge with a Java file that can't be parsed (see [`looks_like_java`]);
@@ -33,11 +34,21 @@
 //! type with a supertype the merge doesn't show, from which it may inherit a
 //! member type of that name. That holds for the supertypes of the JDK too.
 //!
+//! The `p` of `p.K<..>` may also be a type, which wins over the package. So a use
+//! by full name is left out if a part of the package's name starts with an
+//! uppercase letter, or is also a type of the merge or a type parameter, an
+//! import or a variable of the file, and in a file with a `.*` import.
+//!
+//! A type `p` in a file that is not part of the merge is not seen, so a use
+//! that means a member of it is taken for one of the package's type.
+//!
 //! Known misses: a type that was not generic before; a type that was deleted,
-//! renamed or moved to another file; qualified names (`p.K<..>`, `Outer.K<..>`);
-//! types imported with `.*`; a declaration with a comment between `class`, its
-//! name and its `<`; and what is left out above, most often a use inside a type
-//! that extends or implements an unseen one.
+//! renamed or moved to another file; member types by a longer name
+//! (`Outer.K<..>`, `p.Outer.K<..>`); a full name in a file with any `.*` import,
+//! or whose package is written with spaces or comments; types imported with
+//! `.*`; a declaration with a comment between `class`, its name and its `<`; and
+//! what is left out above, most often a use inside a type that extends or
+//! implements an unseen one.
 //!
 //! # Cost
 //!
@@ -323,6 +334,8 @@ struct Type<'a> {
 /// `K<..>` with at least one argument.
 struct Use<'a> {
     name: &'a str,
+    /// What is before the last dot: `p` in `p.K<..>`. It may be a type, too.
+    package: Option<&'a str>,
     args: usize,
     at: usize,
     /// The type it is in, or in whose header.
@@ -337,7 +350,11 @@ struct JavaFile<'a> {
     package: Option<&'a str>,
     /// Single imports, static ones too: the simple name, the full path.
     imports: Vec<(&'a str, &'a str)>,
+    /// Whether it has an import with `.*`.
+    star: bool,
     type_params: HashSet<&'a str>,
+    /// The names of all its variables.
+    vars: HashSet<&'a str>,
     types: Vec<Type<'a>>,
     uses: Vec<Use<'a>>,
 }
@@ -397,7 +414,9 @@ impl<'a> JavaFile<'a> {
             "package_declaration" => self.package = Some(text(path(node)?, src)?),
             "import_declaration" => {
                 let path = path(node)?;
-                if !children(node).iter().any(|c| c.kind() == "asterisk") {
+                if children(node).iter().any(|c| c.kind() == "asterisk") {
+                    self.star = true;
+                } else {
                     let name = path.child_by_field_name("name").unwrap_or(path);
                     self.imports.push((text(name, src)?, text(path, src)?));
                 }
@@ -412,21 +431,59 @@ impl<'a> JavaFile<'a> {
                 let parts = children(node);
                 let args = parts.iter().find(|c| c.kind() == "type_arguments")?;
                 let args = children(*args).iter().filter(|a| a.is_named()).count();
-                // Not `p.K<..>`. The diamond has no arguments.
-                let name = parts.first().filter(|c| c.kind() == "type_identifier");
-                if let (Some(name), true) = (name, args > 0) {
+                // The diamond has no arguments.
+                let name = parts.first().and_then(|n| type_name(*n, src));
+                if let (Some((package, name)), true) = (name, args > 0) {
                     self.uses.push(Use {
-                        name: text(*name, src)?,
+                        name,
+                        package,
                         args,
                         at: node.start_byte(),
                         within,
                     });
                 }
             }
+            "variable_declarator"
+            | "formal_parameter"
+            | "catch_formal_parameter"
+            | "enhanced_for_statement"
+            | "resource"
+            | "instanceof_expression"
+            | "enum_constant" => self.add_var(node.child_by_field_name("name"), src),
+            // `p -> ..`
+            "lambda_expression" => self.add_var(node.child_by_field_name("parameters"), src),
+            "inferred_parameters" | "type_pattern" | "record_pattern_component" => {
+                for child in children(node) {
+                    self.add_var(Some(child), src);
+                }
+            }
             _ => {}
         }
         Some(())
     }
+
+    /// Add the variable `name`, if it is one name.
+    fn add_var(&mut self, name: Option<Node>, src: &'a str) {
+        let name = name.filter(|n| n.kind() == "identifier");
+        self.vars.extend(name.and_then(|n| text(n, src)));
+    }
+}
+
+/// The parts of a type's name: `K`, or `p` and `K` of `p.K`. `None` for a form
+/// not read, such as `Outer<X>.K`.
+fn type_name<'a>(node: Node, src: &'a str) -> Option<(Option<&'a str>, &'a str)> {
+    if node.kind() == "type_identifier" {
+        return Some((None, text(node, src)?));
+    }
+    if node.kind() != "scoped_type_identifier" {
+        return None;
+    }
+    let parts = children(node);
+    let package = parts
+        .first()
+        .filter(|c| matches!(c.kind(), "type_identifier" | "scoped_type_identifier"))?;
+    let name = parts.last().filter(|c| c.kind() == "type_identifier")?;
+    Some((Some(text(*package, src)?), text(*name, src)?))
 }
 
 fn is_type(node: Node) -> bool {
@@ -671,6 +728,32 @@ impl<'a, 'o> Version<'a, 'o> {
         found.then_some((to, t))
     }
 
+    /// The top-level type of the merge that `package.name` means in `file`, if
+    /// that is certain once no type around the use inherits another one.
+    fn lookup_full(&self, file: usize, package: &str, name: &str) -> Option<At> {
+        let ((to, t), ty) = self.only(name)?;
+        let (here, there) = (self.files.get(file)?, self.files.get(to)?);
+        if !ty.top_level || there.package != Some(package) || here.star || self.may_hide(name) {
+            return None;
+        }
+        // A type in scope wins over a package of the same name.
+        let may_be_type = |part: &str| {
+            part.starts_with(char::is_uppercase)
+                || self.by_name.contains_key(part)
+                || here.type_params.contains(part)
+                || here.vars.contains(part)
+                || here.imports.iter().any(|i| i.0 == part)
+                || self.may_hide(part)
+        };
+        if package.split('.').any(may_be_type) {
+            return None;
+        }
+        // A file without a path has no root, but sees its own types.
+        let visible = to == file
+            || (sees(here.root?, there.root?) && (ty.is_public || here.package == there.package));
+        visible.then_some((to, t))
+    }
+
     /// Whether the merge shows every supertype of the type `t` and of those
     /// around it, and in turn of each of these.
     ///
@@ -698,15 +781,21 @@ impl<'a, 'o> Version<'a, 'o> {
         Some((at, self.get(at)?))
     }
 
-    /// The uses in `file` of any type `name` with `args` type arguments.
+    /// The uses in `file` of any type `name` with `args` type arguments. One by
+    /// full name counts only with the package of the type followed: `q.K<..>`
+    /// says nothing about `p.K`.
     fn named<'s>(
         &'s self,
         file: usize,
         name: &'s str,
         args: usize,
     ) -> impl Iterator<Item = &'s Use<'a>> {
+        let declaring = self.only(name).and_then(|((to, _), _)| self.files.get(to));
+        let package = declaring.and_then(|f| f.package);
         let uses = self.files.get(file).into_iter().flat_map(|f| &f.uses);
-        uses.filter(move |u| u.args == args && u.name == name)
+        uses.filter(move |u| {
+            u.args == args && u.name == name && (u.package.is_none() || u.package == package)
+        })
     }
 
     /// Those that surely mean the only type of the merge with that name.
@@ -721,7 +810,10 @@ impl<'a, 'o> Version<'a, 'o> {
     }
 
     fn is_sure(&self, file: usize, u: &Use) -> Option<()> {
-        self.lookup(file, u.name, u.at)?;
+        match u.package {
+            Some(package) => self.lookup_full(file, package, u.name)?,
+            None => self.lookup(file, u.name, u.at)?,
+        };
         let mut around = u.within;
         if let Some(t) = around {
             let ty = self.get((file, t))?;
@@ -822,8 +914,12 @@ mod tests {
         assert_eq!(cost(&[k, used]), (1, true));
         let removed = [ONE, PLAIN, ONE, PLAIN];
         assert_eq!(cost(&[removed, used]), (1, true));
+        const FULL: &str = "package p;\n\nclass U {\n    p.K<String> k;\n}\n";
+        let full = ["", "", FULL, FULL];
+        assert_eq!(cost(&[k, full]), (1, true));
         for (name, files) in [
             ("an edited type", [[ONE, EDITED, ONE, EDITED], used]),
+            ("edited, a full name", [[ONE, EDITED, ONE, EDITED], full]),
             ("not generic before", [[PLAIN, ONE, PLAIN, ONE], used]),
             ("a new type", [["", TWO, "", TWO], used]),
             ("no use of the name", [k, ["", "", OTHER, OTHER]]),

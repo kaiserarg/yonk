@@ -166,10 +166,14 @@ The honest part:
   whitespace) and 111 differ. Most differences we checked are import order,
   blank lines or edits the human made during the merge, but this is where
   false clean merges hide.
-- **One known false clean merge is open.** flask `daca74d93a0e`
-  `tests/test_basic.py`: Yonk merges cleanly but keeps 9 uses of the
-  deprecated `request_ctx` that the human merge changed to `app_ctx`. The 4
-  found by earlier runs conflict like git. The last of those was a cross-file break in Prometheus (a test
+- **Two known false clean merges are open.** In this replay, flask
+  `daca74d93a0e` `tests/test_basic.py`: Yonk merges cleanly but keeps 9 uses
+  of the deprecated `request_ctx` that the human merge changed to `app_ctx`.
+  In a separate run on agent PRs, vscode `613fe2ad5a63` `agentService.ts`:
+  Yonk keeps a call to a method the other side deleted in another file, so the
+  result does not compile; `yonk check` flags it, but the merge driver does
+  not keep the conflict. The 4 found by earlier runs of this replay conflict
+  like git. The last of those was a cross-file break in Prometheus (a test
   added on one side reads a field the other side removed in another file);
   the merge driver now keeps git's conflict on a file whose new code uses
   something that conflicts in another file of the same merge. Known is the
@@ -496,8 +500,8 @@ Adding a language is one [language pack](docs/LANGUAGE_PACKS.md).
 
 **Does it get anything wrong?**
 Yes, and we publish it. Every known false clean merge from the benchmark is in
-[`docs/BENCHMARK.md`](docs/BENCHMARK.md) with its fix status (one is open as
-of the latest run), and the fixed ones are regression fixtures. If you find a merge Yonk gets wrong, please open
+[`docs/BENCHMARK.md`](docs/BENCHMARK.md) with its fix status (two are
+open: flask `daca74d93a0e` and, on agent PRs, vscode `613fe2ad5a63`), and the fixed ones are regression fixtures. If you find a merge Yonk gets wrong, please open
 an issue with the three versions (`yonk report` bundles them, redacted).
 
 **Does it send anything anywhere?**

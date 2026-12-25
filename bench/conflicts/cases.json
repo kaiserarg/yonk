@@ -1,6 +1,234 @@
 {
- "run": "20261224T133608Z-agent-prs-all",
+ "runs": [
+  "20261225T134119Z-agent-prs-pairs-5-repos",
+  "20261224T133608Z-agent-prs-all"
+ ],
  "merges": [
+  {
+   "repo": "home-assistant/core+pairs",
+   "url": "https://github.com/home-assistant/core",
+   "merge": "113024e4b82d662e40252e8cc402f9fc2480560b",
+   "parents": [
+    "768f8a6c6af66fe40d275f62458466f06d0219ff",
+    "6a423c7e88d564c4f4d4f6e28aad244fd2064103"
+   ],
+   "base": "58a3fdb3ea0538617f0a07efcfba6294de64fd59",
+   "pr": 177065,
+   "prs": [
+    177022,
+    177065
+   ]
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "url": "https://github.com/home-assistant/core",
+   "merge": "57528d63d611b732476ce45655cd1b1bf3f3a082",
+   "parents": [
+    "6faa5339a006a7ed2acd23d7e2824a55e6c04200",
+    "2d1d520b2318dcf4a0843c25c5eb3298c7f97ae0"
+   ],
+   "base": "1e1a1805be9e428196abf9582c9f0dcddd5831cf",
+   "pr": 188546,
+   "prs": [
+    188525,
+    188546
+   ]
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "url": "https://github.com/home-assistant/core",
+   "merge": "7e349f6867402518068c5d7f29c8e881f713ad77",
+   "parents": [
+    "4434aef30fe61a34c87c17404dbca8195c863e21",
+    "016cc467560d08c426666b859365b0c473056413"
+   ],
+   "base": "9dfee0b027d893e9f50d074550845c70ece34b4b",
+   "pr": 188283,
+   "prs": [
+    188844,
+    188283
+   ]
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "url": "https://github.com/home-assistant/core",
+   "merge": "af84e123fd680a0f5dbd9fa19b748ed1731f4029",
+   "parents": [
+    "6e418cbf46063c1f0a1a36d88b7b0b1af1f78281",
+    "0dd8f2cddf6cad6e5dda8fc9a4acb82212ce0fbc"
+   ],
+   "base": "c8e8c804c8af745cff1cf60611debf12d27a1cd8",
+   "pr": 188549,
+   "prs": [
+    189512,
+    188549
+   ]
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "url": "https://github.com/home-assistant/core",
+   "merge": "c865cfd51ff9082c0e4ec5edd114951a3a807c5d",
+   "parents": [
+    "9ec67b3c55a1e96fcb4a7b98e6469ac1ccb8539e",
+    "7255a30243a1d40de01334d0993e90da6195fba2"
+   ],
+   "base": "6805a6087d225e8d61cd8e7d1ce5127450a48d6b",
+   "pr": 188549,
+   "prs": [
+    188157,
+    188549
+   ]
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "url": "https://github.com/home-assistant/core",
+   "merge": "cf2d96beb88daddc4310cd763e8a977707ace757",
+   "parents": [
+    "a2567dd42ab47f2ac57fc62dbcd6fd5ad4d9159c",
+    "fdc4ef577f6d46c78266ce985ae1db594bea1c89"
+   ],
+   "base": "ffc459df1800e36a395d5ebdb5279feca3e2c156",
+   "pr": 178807,
+   "prs": [
+    186482,
+    178807
+   ]
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "url": "https://github.com/home-assistant/core",
+   "merge": "d2925f21909aacc369fec2eb5fdc0a711a413b40",
+   "parents": [
+    "b74a5fba7679ad937ab3c64b2d5792411f072efe",
+    "3f71369a5140b81fa498def21143659d4aa52785"
+   ],
+   "base": "e40dde763b8243aa6a26db0e28926fb8dc633e22",
+   "pr": 186612,
+   "prs": [
+    188605,
+    186612
+   ]
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "url": "https://github.com/microsoft/vscode",
+   "merge": "0394ef528bc4b0abe0d0d8c931c4dc10251b6538",
+   "parents": [
+    "e0facafacdf812d3b576897d4cb3055ef3d4d7d5",
+    "9ec2fa742012e100f16a275dac7b130833b93a2a"
+   ],
+   "base": "725ac1762c8878981fe6a34002165679cf31750a",
+   "pr": 330097,
+   "prs": [
+    330074,
+    330097
+   ]
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "url": "https://github.com/microsoft/vscode",
+   "merge": "613fe2ad5a6337e7868e11d916648de0654871f8",
+   "parents": [
+    "eb8abfac0b561e7c93d84b40e9dcc5e1a93574d4",
+    "f9522db2673cba8d15a4dbf1636085e3bd0ad312"
+   ],
+   "base": "773e6102d24184f4f9eaee9482d25cb85a6d6514",
+   "pr": 331635,
+   "prs": [
+    331394,
+    331635
+   ]
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "url": "https://github.com/microsoft/vscode",
+   "merge": "8417feef29778f527df8ed6649e2ee7cdc7f5582",
+   "parents": [
+    "c34f818e71a44b4f4c54b6ad28f0fa437cd0459d",
+    "aec3c90d69930264ddcd352528bb4289bd5d924b"
+   ],
+   "base": "97c9f5c08ed96abfbe8b1917a9a00073a5377302",
+   "pr": 254870,
+   "prs": [
+    254873,
+    254870
+   ]
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "url": "https://github.com/microsoft/vscode",
+   "merge": "c77a337c06f14fbb072da2737fc37ea82b0e99d1",
+   "parents": [
+    "3b4f0c9a70989aec7f5734768c05da5d8c353bbf",
+    "4a86547995e1390ebe0754b5df0d18c93af20522"
+   ],
+   "base": "8233bb973082bd92b7a0426d092711a4af80bfe4",
+   "pr": 295017,
+   "prs": [
+    295802,
+    295017
+   ]
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "url": "https://github.com/microsoft/vscode",
+   "merge": "ce9c64e46404ad0a558b65a7cc2e0da0bae41dba",
+   "parents": [
+    "51f69ad83c386732515594e865436e2d30db174c",
+    "8f129a88e7089ee44ffcdffc677ef42925f99308"
+   ],
+   "base": "8754da8a3d3c764e6a9ca0436fd084695e34b0f5",
+   "pr": 276847,
+   "prs": [
+    276848,
+    276847
+   ]
+  },
+  {
+   "repo": "supabase/supabase+pairs",
+   "url": "https://github.com/supabase/supabase",
+   "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+   "parents": [
+    "4b5f7329ea3af9c7f3bb5677e5d99ec6e5190f15",
+    "aa8bb312becb525274fb3fc6fea613d411aa8a46"
+   ],
+   "base": "c571bfe44cfc52932449785b5f435cd1b3102d0c",
+   "pr": 44328,
+   "prs": [
+    44513,
+    44328
+   ]
+  },
+  {
+   "repo": "supabase/supabase+pairs",
+   "url": "https://github.com/supabase/supabase",
+   "merge": "589b4ac16410d2ae5242651ed45641a9831979af",
+   "parents": [
+    "112bfcbf97b9876db727dfac9a503e4335bf3721",
+    "097595bc9957636b44c51126b2c8bb30d8ab00d7"
+   ],
+   "base": "8b4bf646fc960dfe76825d5e8172c30aa1b0a2a4",
+   "pr": 43109,
+   "prs": [
+    43140,
+    43109
+   ]
+  },
+  {
+   "repo": "supabase/supabase+pairs",
+   "url": "https://github.com/supabase/supabase",
+   "merge": "877fe2b5e78f12426a9f3ac3faad7b2c0795cc3d",
+   "parents": [
+    "bcc7cc9b7c2497b880aee69216fc8b5c7e99a863",
+    "69c6e7606e6896f68d3755c08c1293277f4f0a96"
+   ],
+   "base": "3260053e52a8794d7805849a6860d181fdb69e7d",
+   "pr": 49749,
+   "prs": [
+    49752,
+    49749
+   ]
+  },
   {
    "repo": "airbytehq/airbyte+pairs",
    "url": "https://github.com/airbytehq/airbyte",
@@ -934,6 +1162,324 @@
  ],
  "cases": [
   {
+   "repo": "home-assistant/core+pairs",
+   "merge": "113024e4b82d662e40252e8cc402f9fc2480560b",
+   "path": "tests/components/lyric/conftest.py",
+   "reason": "toplevel_region",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "7051b13cd0a4043b8faed848003cca1db6b764e5a3317feb11d808af28fdc035",
+     "same_code_sha256": null
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "d19edd5ca6d22f684c7bdc3dc11da1ad1d52ba65990b1ac750c5a4e72d2ffa82",
+     "same_code_sha256": null
+    }
+   ]
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "merge": "57528d63d611b732476ce45655cd1b1bf3f3a082",
+   "path": "tests/components/nightscout/test_sensor.py",
+   "reason": "toplevel_region",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "f3274fb1c595c2943deed52275b6e7d85f1d09c4fb476b4aab40fe7b9f461635",
+     "same_code_sha256": null
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "910aa699c9198600a865b809e1be17d80c7f78f39894080d5c17e1669c99c9d5",
+     "same_code_sha256": null
+    }
+   ]
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "merge": "7e349f6867402518068c5d7f29c8e881f713ad77",
+   "path": "homeassistant/components/conversation/chat_log.py",
+   "reason": "delete_vs_edit",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "726ef4c22cd9cb31d02168cc15b763680e196137c1111e40f86c09f9f651f0cc",
+     "same_code_sha256": null
+    }
+   ]
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "merge": "af84e123fd680a0f5dbd9fa19b748ed1731f4029",
+   "path": "homeassistant/components/bluetti_modbus/__init__.py",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "ef3753fbb9fe3cce37ecc24a2fbb2a72126cfe85515536a8df4aec9b607c625c",
+     "same_code_sha256": null
+    }
+   ]
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "merge": "c865cfd51ff9082c0e4ec5edd114951a3a807c5d",
+   "path": "homeassistant/components/bluetti_modbus/coordinator.py",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "93cd5b8c6a60b68053b406cae3c1655452eb5e1e237f72e998898406d22359dc",
+     "same_code_sha256": null
+    }
+   ]
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "merge": "cf2d96beb88daddc4310cd763e8a977707ace757",
+   "path": "tests/helpers/test_config_entry_flow.py",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "952b5fc94e94be2e54b11f193028e3a750e2fafb0405f79c05394f9906a905fe",
+     "same_code_sha256": null
+    }
+   ]
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "merge": "cf2d96beb88daddc4310cd763e8a977707ace757",
+   "path": "tests/test_config_entries.py",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "342f6f54ccbdf63d4f875d32066dab952e496576f653eb1d873ed4c69550f224",
+     "same_code_sha256": null
+    }
+   ]
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "merge": "d2925f21909aacc369fec2eb5fdc0a711a413b40",
+   "path": "requirements_all.txt",
+   "reason": "structured_clash",
+   "detail": "requirements",
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "cd03c9031710e32ef51c89262750e90afbf705df04f538dc9df9221290c98d94",
+     "same_code_sha256": null
+    }
+   ]
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "merge": "0394ef528bc4b0abe0d0d8c931c4dc10251b6538",
+   "path": "src/vs/workbench/contrib/chat/browser/chatInputWindow/chatInputWindowService.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "4b9c737a21fb0f42e3964e85766a1638a0353a85d13a8b2db9507c839dbf681e",
+     "same_code_sha256": "1cce696021f3d57ee9d51914c6908724669d3172b3f50456ea95d03686e37143"
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "695a08c2a1f9bd4f550471b9c78eb2ceaedbf5f043e93cdfe01bcb481baab075",
+     "same_code_sha256": "52438400a0434033d3444aa8f5d6989ac8f60c7ce2c94a84d27b30a80c86cd02"
+    }
+   ]
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "merge": "613fe2ad5a6337e7868e11d916648de0654871f8",
+   "path": "src/vs/platform/agentHost/node/agentService.ts",
+   "reason": "merged",
+   "detail": null,
+   "results": [
+    {
+     "tool": "yonk",
+     "verdict": "false_clean",
+     "sha256": "cc18b708e77991e4f0dc8395b152554226dbd09f5a4c782fbba9ee1b773c8d28",
+     "same_code_sha256": null
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "false_clean",
+     "sha256": "cc18b708e77991e4f0dc8395b152554226dbd09f5a4c782fbba9ee1b773c8d28",
+     "same_code_sha256": null
+    }
+   ]
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "merge": "8417feef29778f527df8ed6649e2ee7cdc7f5582",
+   "path": "src/vs/workbench/contrib/terminalContrib/suggest/common/terminalSuggestConfiguration.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "false_clean",
+     "sha256": "be29d1baf896a308b2de0335388a1554a0b70aec98c80ab42b8b9cb39d6355e9",
+     "same_code_sha256": "18d1054ebb6eb8d7439890a4830bef609856849297ea8a2429808f08801ac421"
+    }
+   ]
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "merge": "c77a337c06f14fbb072da2737fc37ea82b0e99d1",
+   "path": "src/vs/workbench/contrib/chat/browser/actions/chatAccessibilityActions.ts",
+   "reason": "merged",
+   "detail": null,
+   "results": [
+    {
+     "tool": "yonk",
+     "verdict": "right",
+     "sha256": "60f5858e12d119164c03806c3eaf12c371ddb522f9a4fd01e9e210292553db4d",
+     "same_code_sha256": "db8c0ee6b2b7bbbaa5ce1eb93636288b9a16247fc68124c592a37d8b098e9eb0"
+    },
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "66010514fecd10a749b5b5992f8844d12081411f87355a06850d835d45d98338",
+     "same_code_sha256": "9af1f85dfb4716754d62837f72b814c3caa534d4e92a4136a3fbb665e6a237a2"
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "false_clean",
+     "sha256": "6a429c94435be2397950deb57d392859fa3c38030c8ca11c8615eb30ba8e0119",
+     "same_code_sha256": "4e8381edec1bd69f0e82742c3a208ce569f3df5582141cdb9ed6f4a63dd24725"
+    },
+    {
+     "tool": "yonk",
+     "verdict": "right",
+     "sha256": "59fbe43e02ea7b7fba512dfc81fae93b96368e976ae74a9419134976bfc96d25",
+     "same_code_sha256": "848e0684d6370c126c7ba610dac481b0e06ccbd5fa29ef998e503c137c93cb74"
+    }
+   ]
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "merge": "ce9c64e46404ad0a558b65a7cc2e0da0bae41dba",
+   "path": "src/vs/platform/quickinput/browser/tree/quickInputTreeController.ts",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "c6501d5171e14fbed928cf373d2ca2691e63cfc5af1af3c548a5e88f79f67910",
+     "same_code_sha256": null
+    }
+   ]
+  },
+  {
+   "repo": "supabase/supabase+pairs",
+   "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+   "path": "apps/studio/components/interfaces/Organization/OrganizationCard.tsx",
+   "reason": "toplevel_region",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "false_clean",
+     "sha256": "917d9f243ebf58903fb5e15770364673f7f5f958ad55fd1e2d054be965f7eac9",
+     "same_code_sha256": "6e28ce207d0f3c98ab5f3e646d2ec081fbccd9387d4f6a873a304bd056c27f33"
+    }
+   ]
+  },
+  {
+   "repo": "supabase/supabase+pairs",
+   "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+   "path": "apps/studio/components/layouts/OrganizationLayout.tsx",
+   "reason": "toplevel_region",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "false_clean",
+     "sha256": "62b423073ff027c656000ffa1e404f5f28e1e7e2287f600e172b3b8ff5a26bf0",
+     "same_code_sha256": "20b3331ac83dca8da57fbb8359ec862597bc452fd0bc837276c052990594ddbe"
+    }
+   ]
+  },
+  {
+   "repo": "supabase/supabase+pairs",
+   "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+   "path": "apps/studio/data/organizations/organizations-query.ts",
+   "reason": "toplevel_region",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "6f35833487b606b2d4e0705957fb5a169ebc43666a8f4bfc25728256cf73981d",
+     "same_code_sha256": "691fc570c94f9380629033d29072d0382b738f10bb26b1654936e4e5efd3886c"
+    }
+   ]
+  },
+  {
+   "repo": "supabase/supabase+pairs",
+   "merge": "589b4ac16410d2ae5242651ed45641a9831979af",
+   "path": "apps/studio/components/ui/AiAssistantDropdown.tsx",
+   "reason": "same_entity_both_sides",
+   "detail": null,
+   "results": [
+    {
+     "tool": "weave",
+     "verdict": "right",
+     "sha256": "478ed1e049c480c5c577c4df0357dceb8fd213e77c5684074d9d9b2db9fb6559",
+     "same_code_sha256": "4209a5075c7b8ca52d11718671770b7d671fa936fa00518bb565b3592efab2dd"
+    },
+    {
+     "tool": "mergiraf",
+     "verdict": "false_clean",
+     "sha256": "63df459b5a9f55d5f433cff48440450522479e5c5423fee62188d6fe7e976915",
+     "same_code_sha256": "9e9e7eb0d062b2358f46640e19828cf14dc468ccc0cc69e39f658a4581a2f9d1"
+    }
+   ]
+  },
+  {
+   "repo": "supabase/supabase+pairs",
+   "merge": "877fe2b5e78f12426a9f3ac3faad7b2c0795cc3d",
+   "path": "apps/studio/components/interfaces/Explorer/__tests__/hooks.test.tsx",
+   "reason": "toplevel_region",
+   "detail": null,
+   "results": [
+    {
+     "tool": "mergiraf",
+     "verdict": "right",
+     "sha256": "7d4c1ed047e580e818f3847852cea57c2a58fe2a13b8c4287ef64f11e4e551a2",
+     "same_code_sha256": "057b40a6945b41886193a95361513c124ea434d1b8a9beb5624ac689d1487690"
+    }
+   ]
+  },
+  {
    "repo": "airbytehq/airbyte+pairs",
    "merge": "eb9daf2a7c2c78fed86aaf02cdbff8653fbc16d4",
    "path": "airbyte-integrations/connectors/source-granola/unit_tests/mock_server/test_notes.py",
@@ -1385,7 +1931,14 @@
    "path": "apps/web/modules/embed/components/Embed.tsx",
    "reason": "toplevel_region",
    "detail": null,
-   "results": []
+   "results": [
+    {
+     "tool": "yonk",
+     "verdict": "right",
+     "sha256": "6759e7f9f468d2de15d2f6bd1029ae18aa38975f3aa58de4f281edddad97e17e",
+     "same_code_sha256": "d0613727e83e2920618e1f9547840ae194e098761c2caeaec82eed057ec0e5cc"
+    }
+   ]
   },
   {
    "repo": "calcom/cal.com+pairs",

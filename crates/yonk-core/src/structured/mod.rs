@@ -69,9 +69,10 @@
 //! - **Changelogs** ([`changelog`]): where both sides only *added* entries at
 //!   the same place, both sets of entries are kept (ours first), and
 //!   sections are merged by heading. Anything else is left to the line merge.
-//! - **Markdown** ([`markdown`]: `*.md`, `*.markdown`, except changelogs):
+//! - **Markdown** ([`markdown`]: `*.md`, `*.markdown`, `*.mdx`, except changelogs):
 //!   sections split at ATX headings and matched by heading path, each merged
 //!   with the line merge; sections added on both sides are kept, ours first.
+//!   In `*.mdx`, more stays a conflict, because of its JSX and imports.
 //! - **Line sets** ([`line_set`]: `requirements*.txt`, `constraints*.txt`,
 //!   `*.txt` and `*.in` in `requirements/` and `constraints/` directories
 //!   (routed by [`ATTR_PATH_PATTERNS`]),
@@ -248,6 +249,7 @@ pub const ATTR_PATTERNS: &[&str] = &[
     ".env.example",
     "*.yml",
     "*.yaml",
+    "*.mdx",
 ];
 
 /// `.gitattributes` patterns for the files [`format_for`] recognises by
@@ -296,7 +298,9 @@ pub enum Format {
     Toml,
     /// `yarn.lock` (v1 and berry).
     YarnLock,
-    /// `*.md`, `*.markdown` (not changelogs).
+    /// `*.md`, `*.markdown`, `*.mdx` (not changelogs). [`merge`] reads them
+    /// all as Markdown; a file merge has the path, and uses
+    /// [`markdown::merge_mdx_with`] for `*.mdx`.
     Markdown,
     /// `requirements*.txt`, `constraints*.txt`, `.gitignore`, ...
     LineSet(line_set::Flavor),
@@ -597,7 +601,11 @@ pub(crate) fn merge_report(
     if format.after_line_merge() {
         return after_line_report(format, path, base, ours, theirs, opts);
     }
-    let structured = merge_in_scope(format, base, ours, theirs, opts);
+    let structured = if format == Format::Markdown && markdown::is_mdx_path(path) {
+        markdown::merge_mdx_with(base, ours, theirs, opts.line.diff_algorithm)
+    } else {
+        merge_in_scope(format, base, ours, theirs, opts)
+    };
     let mut labels = line::Labels::default();
     // Git's clean line merge of a TOML config file that defines a key or
     // table twice is not TOML at all: a semantic break, kept as a conflict
@@ -1377,6 +1385,8 @@ mod tests {
             ("history.py", None),
             ("README.md", Some(Format::Markdown)),
             ("docs/guide.markdown", Some(Format::Markdown)),
+            ("docs/a.mdx", Some(Format::Markdown)),
+            ("CHANGELOG.mdx", None),
             ("notes.txt", Some(Format::HeadedList)),
             ("LICENSE.txt", None),
             ("src/CMakeLists.txt", None),
@@ -1439,7 +1449,7 @@ mod tests {
         }
     }
 
-    /// The files that had a format before the last five patterns of
+    /// The files that had a format before the last six patterns of
     /// [`ATTR_PATTERNS`] were added still have the same one.
     #[test]
     fn earlier_patterns_keep_their_format() {
@@ -1487,7 +1497,14 @@ mod tests {
         assert_eq!(by_name.map(|(p, _)| p), earlier);
         assert_eq!(
             new,
-            ["*.txt", "*.prisma", ".env.example", "*.yml", "*.yaml"]
+            [
+                "*.txt",
+                "*.prisma",
+                ".env.example",
+                "*.yml",
+                "*.yaml",
+                "*.mdx"
+            ]
         );
         let by_path = [
             ("requirements/dev.txt", Format::LineSet(Requirements)),
