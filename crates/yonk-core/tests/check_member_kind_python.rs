@@ -1,6 +1,8 @@
 //! A Python method one side turns into a property while the other side adds a
 //! call of it, or a property turned into a method while the other side adds a
-//! read (bead yonk-b44yj). Git merges these clean.
+//! read (bead yonk-b44yj); or a class or static method that lost its decorator
+//! while the other side adds a call on the class (bead yonk-1lp83.90). Git
+//! merges these clean.
 use yonk_core::checks::{check_merge, FileVersions, Finding, FindingKind, MergeSide};
 use yonk_core::line::{merge_lines, Labels};
 use yonk_core::{parse::parse_entities, Language};
@@ -382,4 +384,184 @@ fn an_unreadable_file_that_may_override_it_silences() {
     };
     assert_eq!(check_merge(&versions("cdef other")).len(), 1);
     assert_eq!(check_merge(&versions("class L(K):\n    size = 1")), []);
+}
+
+const CLASS_MAKE: &str = "class K:\n    @classmethod\n    def make(cls):\n        return cls()\n";
+const MAKE: &str = "class K:\n    def make(self):\n        return self\n";
+const CALL_MAKE: &str = "from a import K\n\ndef f():\n    return K.make()\n";
+const STATIC_RUN: &str = "class K:\n    @staticmethod\n    def run(x):\n        return x\n";
+const RUN: &str = "class K:\n    def run(self, x):\n        return x\n";
+const CALL_RUN: &str = "from a import K\n\ndef f():\n    return K.run(1)\n";
+
+/// `a.py` changes from `old` to `new` on one side; the other gives `u.py` a
+/// user, as in the bead.
+fn with_user(old: &str, new: &str, user: &str) -> Vec<File> {
+    vec![file("a.py", old, new, old), file("u.py", "U = 0\n", "U = 0\n", user)]
+}
+
+/// As [`assert_finds`], for a call on the class of `member` that lacks an
+/// argument.
+fn assert_lacks(name: &str, files: &[File], path: &str, member: &str, what: &str) {
+    for (side, found) in findings(name, files) {
+        let (x, y) = match side {
+            MergeSide::Ours => ("ours", "theirs"),
+            MergeSide::Theirs => ("theirs", "ours"),
+        };
+        let want = Finding {
+            path: Some(path.to_string()),
+            kind: FindingKind::ArityMismatch,
+            symbol: member.to_string(),
+            side: Some(side),
+            message: format!("{x} made `K.{member}` an instance method, but {y} added {what}"),
+        };
+        assert_eq!(found, [want], "{name}, changed by {side:?}");
+    }
+}
+
+#[test]
+fn reports_a_call_on_the_class_of_a_new_instance_method() {
+    let lacks = |call: &str, line: usize, parameter: &str| {
+        format!("`{call}(..)` on the class (line {line}), which lacks the argument `{parameter}`")
+    };
+    let files = with_user(CLASS_MAKE, MAKE, CALL_MAKE);
+    assert_lacks("py-classmethod-dropped", &files, "u.py", "make", &lacks("K.make", 4, "self"));
+    let files = with_user(STATIC_RUN, RUN, CALL_RUN);
+    assert_lacks("py-staticmethod-dropped", &files, "u.py", "run", &lacks("K.run", 4, "x"));
+
+    let run = |name: &str, user: &str, what: &str| {
+        assert_lacks(name, &with_user(STATIC_RUN, RUN, user), "u.py", "run", what);
+    };
+    run("keyword", &CALL_RUN.replace("(1)", "(x=1)"), &lacks("K.run", 4, "self"));
+    run(
+        "alias",
+        "from a import K as J\n\ndef f():\n    return J.run(1)\n",
+        &lacks("J.run", 4, "x"),
+    );
+    run("module level", "from a import K\n\nR = K.run(1)\n", &lacks("K.run", 3, "x"));
+    run("generator", &CALL_RUN.replace("(1)", "(x for x in y)"), &lacks("K.run", 4, "x"));
+    // `x` gets the instance no more: `K.run(k)` binds it to `self`.
+    run("instance as the only argument", &CALL_RUN.replace("(1)", "(k)"), &lacks("K.run", 4, "x"));
+    let twice = CALL_RUN.replace("K.run(1)", "K.run(1) + K.run(2)");
+    run("twice", &twice, &format!("{} (2 such uses)", lacks("K.run", 4, "x")));
+}
+
+#[test]
+fn reports_a_call_on_the_class_in_its_own_file() {
+    let pad = "\n\ndef pad():\n    one()\n    two()\n";
+    let base = format!("{STATIC_RUN}{pad}");
+    let used = format!("{base}\n\ndef f():\n    return K.run(1)\n");
+    let files = [file("a.py", &base, &format!("{RUN}{pad}"), &used)];
+    // The line in the merge, which has no decorator: the other side has it at 13.
+    let what = "`K.run(..)` on the class (line 12), which lacks the argument `x`";
+    assert_lacks("same file", &files, "a.py", "run", what);
+}
+
+#[test]
+fn names_the_line_of_the_new_call_on_the_class() {
+    let old = "from a import K\n\ndef f():\n    K.run(1)\n    one()\n    two()\n";
+    let new = format!("{old}    K.run(2)\n");
+    let files = [file("a.py", STATIC_RUN, RUN, STATIC_RUN), file("u.py", old, old, &new)];
+    let what = "`K.run(..)` on the class (line 7), which lacks the argument `x`";
+    assert_lacks("beside an old call", &files, "u.py", "run", what);
+}
+
+#[test]
+fn ignores_a_call_that_passes_the_instance() {
+    let def = |decorator: &str, params: &str| {
+        format!("class K:\n{decorator}    def run({params}):\n        return 1\n")
+    };
+    let (class, fixed) = ("    @classmethod\n", "    @staticmethod\n");
+    let call = |args: &str| CALL_RUN.replace("(1)", args);
+    let cases = [
+        ("K.run(k)", def(class, "cls, x=None"), def("", "self, x=None"), call("(k)")),
+        ("K.run(k, 1)", def(fixed, "x, y=0"), def("", "self, x, y=0"), call("(k, 1)")),
+        ("K.run(k, 1) on the bead's class", STATIC_RUN.into(), RUN.into(), call("(k, 1)")),
+        ("self by keyword", STATIC_RUN.into(), RUN.into(), call("(self=k, x=1)")),
+        (
+            "k.run(1)",
+            STATIC_RUN.into(),
+            RUN.into(),
+            "from a import K\n\ndef f(k: K):\n    return k.run(1)\n".into(),
+        ),
+        ("*args", def(fixed, "*args"), def("", "*args"), call("(1)")),
+        ("splat", STATIC_RUN.into(), RUN.into(), call("(*a)")),
+        ("double splat", STATIC_RUN.into(), RUN.into(), call("(**a)")),
+        ("never fit", STATIC_RUN.into(), RUN.into(), call("()")),
+        ("unknown keyword", STATIC_RUN.into(), RUN.into(), call("(z=1)")),
+    ];
+    for (name, old, new, user) in cases {
+        assert_silent(name, &with_user(&old, &new, &user));
+    }
+}
+
+/// `def run(x)` without its decorator still works as `K.run(1)`. The arity
+/// check wrongly reports it, as it takes `x` for `self`; this one must not.
+#[test]
+fn ignores_a_dropped_decorator_that_keeps_the_parameters() {
+    let new = RUN.replace("self, x", "x");
+    for (side, found) in findings("same parameters", &with_user(STATIC_RUN, &new, CALL_RUN)) {
+        let ours = found.iter().any(|f| f.message.contains("an instance method"));
+        assert!(!ours, "changed by {side:?}: {found:?}");
+    }
+}
+
+#[test]
+fn ignores_a_class_whose_class_method_is_unsure() {
+    let cases = [
+        ("metaclass", "class K:", "class K(metaclass=M):", ""),
+        ("base", "class K:", "class K(Base):", ""),
+        ("decorated class", "class K:", "@wrap\nclass K:", ""),
+        ("decorated member", "    def make", "    @wrap\n    def make", ""),
+        ("classmethod rebound", "class K:", "from x import classmethod\n\n\nclass K:", ""),
+        ("star import", "class K:", "from x import *\n\n\nclass K:", ""),
+        ("assigned", "class K:", "class K:", "\n\nK.make = other\n"),
+        ("implicit class method", "make", "__init_subclass__", ""),
+        ("mangled", "make", "__make", ""),
+    ];
+    for (name, from, to, tail) in cases {
+        let edit = |text: &str| format!("{}{tail}", text.replace(from, to));
+        let user = if from == "make" { CALL_MAKE.replace(from, to) } else { CALL_MAKE.into() };
+        assert_silent(name, &with_user(&edit(CLASS_MAKE), &edit(MAKE), &user));
+    }
+    let sub = "\n\nclass L(K):\n    def make(self):\n        return 2\n";
+    let files = with_user(CLASS_MAKE, MAKE, &format!("{CALL_MAKE}{sub}"));
+    assert_silent("subclass", &files);
+}
+
+#[test]
+fn ignores_a_call_on_what_may_not_be_the_class() {
+    let cases = [
+        ("try", "from a import K\n\ndef f():\n    try:\n        K.make()\n    except TypeError:\n        pass\n"),
+        ("raises", "from a import K\n\ndef test():\n    with pytest.raises(TypeError):\n        K.make()\n"),
+        ("tested at module level", "from a import K\n\nif isinstance(K.make, M):\n    K.make()\n"),
+        ("star import", "from a import K\nfrom b import *\n\ndef f():\n    return K.make()\n"),
+        ("only a star import", "from a import *\n\ndef f():\n    return K.make()\n"),
+        ("rebound", "from a import K\n\nK = wrap(K)\n\ndef f():\n    return K.make()\n"),
+        ("parameter", "from a import K\n\ndef f(K):\n    return K.make()\n"),
+        ("another module", "from c import K\n\ndef f():\n    return K.make()\n"),
+        ("another receiver", "from a import K\n\ndef f(k):\n    return k.make()\n"),
+        ("annotation", "from a import K\n\ndef f(x: K.make()):\n    return x\n"),
+        ("not a call", "from a import K\n\ndef f():\n    return K.make\n"),
+    ];
+    for (name, user) in cases {
+        assert_silent(name, &with_user(CLASS_MAKE, MAKE, user));
+    }
+}
+
+#[test]
+fn ignores_a_call_on_the_class_that_was_already_broken() {
+    let a = || file("a.py", STATIC_RUN, RUN, STATIC_RUN);
+    let u = |base: &str, changed: &str, used: &str| file("u.py", base, changed, used);
+    let unhinted = "from a import *\n\ndef f():\n    return K.run(1)\n";
+    for (name, files) in [
+        ("in base", vec![a(), u(CALL_RUN, CALL_RUN, CALL_RUN)]),
+        ("in base, edited", vec![a(), u(CALL_RUN, CALL_RUN, &CALL_RUN.replace("(1)", "(2)"))]),
+        ("on the changing side only", vec![a(), u("", CALL_RUN, "")]),
+        ("on both sides", vec![a(), u("", CALL_RUN, CALL_RUN)]),
+        ("became readable", vec![a(), u(unhinted, unhinted, CALL_RUN)]),
+        ("moved", vec![a(), u(CALL_RUN, CALL_RUN, ""), file("v.py", "", "", CALL_RUN)]),
+        ("both dropped it", vec![file("a.py", STATIC_RUN, RUN, RUN), u("", "", CALL_RUN)]),
+    ] {
+        assert_silent(name, &files);
+    }
 }

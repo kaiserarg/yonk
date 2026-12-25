@@ -6,16 +6,26 @@
 //! as a [`FindingKind::ArityMismatch`], the kind for a use that no longer fits
 //! how its callee must be called.
 //!
+//! So is a call on the class itself, `K.make()`, that one side adds while the
+//! other drops the `@classmethod` or `@staticmethod` of `make`: nothing passes
+//! `self` any more, so the call lacks an argument.
+//!
 //! # What counts
 //!
 //! `K` is a top-level class, `size` its only binding of that name, a `def`
 //! without decorators or with one of `@property` and functools'
-//! `@cached_property`. The kind is known in all four versions, changed on
-//! exactly one side, and merged as that side wrote it.
+//! `@cached_property`, `@classmethod` or `@staticmethod`. The kind is known in
+//! all four versions, changed on exactly one side, and merged as that side
+//! wrote it.
 //!
 //! A use counts if its receiver surely is a `K`: a name with one binding in
 //! its function, which is a parameter annotated `K`, an assignment `k = K(..)`
 //! or the first parameter of a method of `K`.
+//!
+//! For a dropped `@classmethod` or `@staticmethod` the receiver must be the
+//! class: `K` itself, or the name it is imported as. The arguments must fit the
+//! old signature and leave a required parameter of the merged one unfilled, so
+//! `K.run(k)` is fine where the instance is all that `run` needs.
 //!
 //! It must also be new. Misuses of `.size` on any receiver are counted in all
 //! four versions, because a type hint, a removed guard or another import can
@@ -43,13 +53,25 @@
 //!   expected to fail (`xfail`, `expectedFailure`), or in a function that tests
 //!   what it got (`callable`, `isinstance`, ...).
 //!
+//! Also missed, for a dropped `@classmethod` or `@staticmethod`:
+//!
+//! - a class with any base but `object`, which may bring a metaclass, and a
+//!   member whose name starts with `__`;
+//! - a class reached another way: `cls.make()`, `type(k).make()`,
+//!   `k = K; k.make()` and `mod.K.make()`;
+//! - a call with `*args` or `**kwargs`;
+//! - a call `k.make()` on an instance that the other side rewrote to
+//!   `K.make()`: it counts as an old use;
+//! - the reverse, a method that became a class or static method.
+//!
 //! # Cost
 //!
 //! The entities say whether a side changed the decorators of a method to or
-//! from a property. Without that no tree is read, let alone parsed again, nor
-//! when no file that the other side changed mentions the member once merged.
+//! from a property, or dropped a `@classmethod` or `@staticmethod`. Without
+//! that no tree is read, let alone parsed again, nor when no file that the
+//! other side changed mentions the member once merged.
 
-use super::arity::py_module_paths;
+use super::arity::{py_module_paths, py_param_list, ParamRole};
 use super::{
     mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
 };
@@ -58,9 +80,21 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use tree_sitter::{Node, Tree};
 
+/// How a member of a class is defined.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// Without a decorator that matters.
+    Method,
+    Property,
+    Class,
+    Static,
+}
+
 /// What one version of a file says about a member of a class.
-struct Member {
-    property: bool,
+struct Member<'a> {
+    kind: Kind,
+    /// Its parameters, `self` or `cls` too; `None` when one is unclear.
+    params: Option<Params<'a>>,
     /// A property whose value surely can't be called.
     plain: bool,
     /// `K(..)` surely makes a `K`: it has no base that may decide otherwise.
@@ -69,13 +103,56 @@ struct Member {
     class: Range<usize>,
 }
 
+/// The parameters of a function.
+#[derive(Default)]
+struct Params<'a> {
+    /// Those that a positional argument can fill, in order.
+    slots: Vec<Slot<'a>>,
+    /// Those after `*`, with whether a call must pass them.
+    keyword_only: Vec<(&'a str, bool)>,
+    /// It has `*args`.
+    variadic: bool,
+    /// It has `**kwargs`.
+    any_keyword: bool,
+}
+
+struct Slot<'a> {
+    name: &'a str,
+    required: bool,
+    /// Before a `/`: no keyword can fill it.
+    positional_only: bool,
+}
+
+/// How the arguments of a call fit some [`Params`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fit<'a> {
+    Fits,
+    /// All of them have a place, but this required parameter gets none.
+    Lacks(&'a str),
+    No,
+}
+
+/// What a member became.
+enum Became<'a> {
+    Property,
+    /// A method that was a property.
+    Method,
+    /// An instance method that was a class or static method.
+    Instance {
+        /// The signature the author of a new call saw.
+        old: Params<'a>,
+        /// How many arguments the old kind passed by itself: `cls`, or none.
+        implicit: usize,
+        new: Params<'a>,
+    },
+}
+
 /// The member that changed its kind.
 struct Changed<'f, 'a> {
     home: &'f FileAnalysis<'a>,
     class: &'a str,
     name: &'a str,
-    /// What it became.
-    property: bool,
+    became: Became<'a>,
     /// [`Member::constructs`], per version.
     constructs: [bool; 4],
 }
@@ -85,9 +162,15 @@ struct Use<'a> {
     /// The functions and classes around it, outermost last.
     place: String,
     receiver: &'a str,
-    /// The receiver surely is an instance of the class, and nothing around
-    /// the use expects it to fail.
+    /// The receiver surely is an instance of the class (or the class, for a
+    /// class or static method), and nothing around the use expects it to fail.
     sure: bool,
+    /// The whole expression: the call, or the attribute that is read.
+    text: &'a str,
+    /// The line it starts on, from 1.
+    line: usize,
+    /// The parameter that a call on the class leaves without an argument.
+    lacks: &'a str,
 }
 
 /// Run this check over the analyzed files (see [`super::run`]).
@@ -102,7 +185,8 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
 }
 
 /// The (class, member) pairs of `home` whose decorators version `x` changed
-/// to or from something like a property. Reads no tree.
+/// to or from something like a property, or from something like a class or
+/// static method. Reads no tree.
 fn candidates<'a>(home: &FileAnalysis<'a>, x: usize) -> Vec<(&'a str, &'a str)> {
     if home.src[x] == home.src[BASE] {
         return Vec::new();
@@ -113,7 +197,10 @@ fn candidates<'a>(home: &FileAnalysis<'a>, x: usize) -> Vec<(&'a str, &'a str)> 
     }
     let new = member_kinds(home, x);
     base.into_iter()
-        .filter(|(member, property)| new.get(member).is_some_and(|p| p != property))
+        .filter(|(member, old)| {
+            new.get(member)
+                .is_some_and(|n| n.property != old.property || old.on_class && !n.on_class)
+        })
         .filter_map(|(member, _)| {
             // The names as slices of the source, which outlives the entities.
             let src = home.src[BASE];
@@ -124,9 +211,15 @@ fn candidates<'a>(home: &FileAnalysis<'a>, x: usize) -> Vec<(&'a str, &'a str)> 
         .collect()
 }
 
-/// Each `Class.member` method of version `v`, and whether a decorator looks
-/// like a property.
-fn member_kinds<'f>(home: &'f FileAnalysis, v: usize) -> BTreeMap<&'f str, bool> {
+/// What the decorators of a method look like.
+struct Looks {
+    property: bool,
+    /// `@classmethod` or `@staticmethod`.
+    on_class: bool,
+}
+
+/// Each `Class.member` method of version `v`, and what it looks like.
+fn member_kinds<'f>(home: &'f FileAnalysis, v: usize) -> BTreeMap<&'f str, Looks> {
     let src = home.src[v];
     let mut out = BTreeMap::new();
     for e in home.entities[v].iter() {
@@ -142,12 +235,19 @@ fn member_kinds<'f>(home: &'f FileAnalysis, v: usize) -> BTreeMap<&'f str, bool>
         let Some(span) = src.get(e.span.clone()) else {
             continue;
         };
-        let property = span
+        let mut looks = Looks {
+            property: false,
+            on_class: false,
+        };
+        let head = span
             .lines()
             .map(str::trim)
-            .take_while(|l| !l.starts_with("def ") && !l.starts_with("async "))
-            .any(|l| l.starts_with('@') && l.contains("property"));
-        out.insert(e.name.as_str(), property);
+            .take_while(|l| !l.starts_with("def ") && !l.starts_with("async "));
+        for l in head.filter(|l| l.starts_with('@')) {
+            looks.property |= l.contains("property");
+            looks.on_class |= l.contains("classmethod") || l.contains("staticmethod");
+        }
+        out.insert(e.name.as_str(), looks);
     }
     out
 }
@@ -174,32 +274,52 @@ fn check_member<'a>(
     let (Some(new), Some(base)) = (read(x), read(BASE)) else {
         return;
     };
-    if new.property == base.property {
-        return;
-    }
+    let instance = match (base.kind, new.kind) {
+        (Kind::Method, Kind::Property) | (Kind::Property, Kind::Method) => false,
+        (Kind::Class | Kind::Static, Kind::Method) => true,
+        _ => return,
+    };
     let (Some(other), Some(merged)) = (read(y), read(MERGED)) else {
         return;
     };
-    if other.property != base.property || merged.property != new.property {
-        return;
-    }
-    let plain = if new.property {
-        new.plain && merged.plain
-    } else {
-        base.plain && other.plain
-    };
-    if !plain {
+    if other.kind != base.kind || merged.kind != new.kind {
         return;
     }
     let mut constructs = [false; 4];
     for (v, m) in [(BASE, &base), (x, &new), (y, &other), (MERGED, &merged)] {
         constructs[v] = m.constructs;
     }
+    let became = if instance {
+        // `__init_subclass__` is a class method without the decorator, and
+        // `__x` has another name outside the class. A base may bring a
+        // metaclass, which decides what `K.make` is.
+        if name.starts_with("__") || constructs.contains(&false) {
+            return;
+        }
+        let (Some(old), Some(new)) = (other.params, merged.params) else {
+            return;
+        };
+        Became::Instance {
+            old,
+            implicit: usize::from(base.kind == Kind::Class),
+            new,
+        }
+    } else if new.kind == Kind::Property {
+        if !(new.plain && merged.plain) {
+            return;
+        }
+        Became::Property
+    } else {
+        if !(base.plain && other.plain) {
+            return;
+        }
+        Became::Method
+    };
     let changed = Changed {
         home,
         class,
         name,
-        property: new.property,
+        became,
         constructs,
     };
 
@@ -230,13 +350,19 @@ fn check_member<'a>(
             continue;
         }
         // Name one that is new here, and not moved here from another file.
-        let named = m.iter().find(|u| {
+        let fresh = |u: &&Use| {
             u.sure
                 && count(m, u) > count(x, u)
                 && count(after.iter().flatten(), u) > count(in_x.iter().flatten(), u)
-        });
+        };
+        let mut named = m.iter().find(fresh);
+        if instance {
+            // The message has a line, which should not be that of an old use.
+            let unseen = |u: &&Use| !x.iter().any(|o| o.place == u.place && o.text == u.text);
+            named = m.iter().filter(fresh).find(unseen).or(named);
+        }
         if let Some(named) = named {
-            broken.push((f, named.receiver, new));
+            broken.push((f, named, new));
         }
     }
     if broken.is_empty()
@@ -248,14 +374,21 @@ fn check_member<'a>(
     {
         return;
     }
-    for (f, receiver, new) in broken {
-        let (kind, what) = if changed.property {
-            ("property", format!("`{receiver}.{name}()`"))
-        } else {
-            (
-                "method",
+    for (f, named, new) in broken {
+        let receiver = named.receiver;
+        let (kind, what) = match changed.became {
+            Became::Property => ("a property", format!("`{receiver}.{name}()`")),
+            Became::Method => (
+                "a method",
                 format!("a read of `{receiver}.{name}` without calling it"),
-            )
+            ),
+            Became::Instance { .. } => (
+                "an instance method",
+                format!(
+                    "`{receiver}.{name}(..)` on the class (line {}), which lacks the argument `{}`",
+                    named.line, named.lacks
+                ),
+            ),
         };
         let times = match new {
             1 => String::new(),
@@ -267,7 +400,7 @@ fn check_member<'a>(
             symbol: name.to_string(),
             side: Some(side),
             message: format!(
-                "{} made `{class}.{name}` a {kind}, but {} added {what}{times}",
+                "{} made `{class}.{name}` {kind}, but {} added {what}{times}",
                 side.name(),
                 side.other().name(),
             ),
@@ -366,7 +499,7 @@ fn find_class<'t>(root: Node<'t>, src: &str, class: &str) -> Option<(Node<'t>, N
 
 /// The member `name` of `class` in the version with this `tree` and `src`;
 /// `None` when its kind is unsure.
-fn member(tree: &Tree, src: &str, class: &str, name: &str) -> Option<Member> {
+fn member<'a>(tree: &Tree, src: &'a str, class: &str, name: &str) -> Option<Member<'a>> {
     if ["setattr", "__getattribute__", "__new__"]
         .iter()
         .any(|word| mentions(src, word))
@@ -415,30 +548,129 @@ fn member(tree: &Tree, src: &str, class: &str, name: &str) -> Option<Member> {
     if is_stub(function) {
         return None;
     }
-    let mut property = false;
+    let mut kind = Kind::Method;
     for d in decorators(stmt, src) {
-        let known = match d {
+        let builtin = || bindings(root, d, src) == 0;
+        let (is, known) = match d {
             "override" | "typing.override" => continue,
-            "property" => bindings(root, "property", src) == 0,
-            "cached_property" => {
-                imports_from_functools(root, src) && bindings(root, "cached_property", src) == 1
-            }
-            "functools.cached_property" => {
-                imports_functools(root, src) && bindings(root, "functools", src) == 1
-            }
-            _ => false,
+            "classmethod" => (Kind::Class, builtin()),
+            "staticmethod" => (Kind::Static, builtin()),
+            "property" => (Kind::Property, builtin()),
+            "cached_property" => (
+                Kind::Property,
+                imports_from_functools(root, src) && bindings(root, "cached_property", src) == 1,
+            ),
+            "functools.cached_property" => (
+                Kind::Property,
+                imports_functools(root, src) && bindings(root, "functools", src) == 1,
+            ),
+            _ => return None,
         };
-        if !known || property {
+        if !known || kind != Kind::Method {
             return None;
         }
-        property = true;
+        kind = is;
     }
     Some(Member {
-        property,
-        plain: property && returns_plain(root, function, src),
+        kind,
+        params: function
+            .child_by_field_name("parameters")
+            .and_then(|p| read_params(p, src)),
+        plain: kind == Kind::Property && returns_plain(root, function, src),
         constructs: bases.iter().all(|b| text(*b, src) == Some("object")),
         class: def.byte_range(),
     })
+}
+
+/// The parameters of the `parameters` node; `None` when one is unclear.
+fn read_params<'a>(parameters: Node, src: &'a str) -> Option<Params<'a>> {
+    let mut out = Params::default();
+    for p in py_param_list(parameters) {
+        let required = match p.role {
+            ParamRole::Variadic => {
+                out.variadic = true;
+                continue;
+            }
+            ParamRole::KeywordSplat => {
+                out.any_keyword = true;
+                continue;
+            }
+            ParamRole::Separator => {
+                if p.node.kind() == "positional_separator" {
+                    out.slots.iter_mut().for_each(|s| s.positional_only = true);
+                }
+                continue;
+            }
+            ParamRole::Required => true,
+            ParamRole::Optional => false,
+            ParamRole::KeywordOnly => p.node.child_by_field_name("value").is_none(),
+            ParamRole::NotArgument | ParamRole::Unknown => return None,
+        };
+        let name = match p.node.kind() {
+            "identifier" => p.node,
+            "typed_parameter" => *children(p.node).first()?,
+            _ => p.node.child_by_field_name("name")?,
+        };
+        if name.kind() != "identifier" {
+            return None;
+        }
+        let name = text(name, src)?;
+        if p.role == ParamRole::KeywordOnly {
+            out.keyword_only.push((name, required));
+        } else {
+            out.slots.push(Slot {
+                name,
+                required,
+                positional_only: false,
+            });
+        }
+    }
+    Some(out)
+}
+
+/// How the arguments of `call`, after `implicit` positional ones that Python
+/// passes by itself, fit `params`; `None` when `*` or `**` hides some.
+fn fit<'a>(params: &Params<'a>, call: Node, implicit: usize, src: &str) -> Option<Fit<'a>> {
+    let arguments = call.child_by_field_name("arguments")?;
+    let mut filled = implicit;
+    let mut keywords = Vec::new();
+    if arguments.kind() == "argument_list" {
+        for a in children(arguments) {
+            match a.kind() {
+                "list_splat" | "dictionary_splat" => return None,
+                "keyword_argument" => keywords.push(text(a.child_by_field_name("name")?, src)?),
+                _ => filled += 1,
+            }
+        }
+    } else {
+        filled += 1; // `f(x for x in xs)`
+    }
+    if filled > params.slots.len() && !params.variadic {
+        return Some(Fit::No);
+    }
+    for k in &keywords {
+        let slot = params
+            .slots
+            .iter()
+            .position(|s| s.name == *k && !s.positional_only);
+        let fits = match slot {
+            Some(i) => i >= filled,
+            None => params.any_keyword || params.keyword_only.iter().any(|(name, _)| name == k),
+        };
+        if !fits {
+            return Some(Fit::No);
+        }
+    }
+    let lacks_keyword = |&(name, required): &(&str, bool)| required && !keywords.contains(&name);
+    if params.keyword_only.iter().any(lacks_keyword) {
+        return Some(Fit::No);
+    }
+    let lacks = params
+        .slots
+        .iter()
+        .skip(filled)
+        .find(|s| s.required && (s.positional_only || !keywords.contains(&s.name)));
+    Some(lacks.map_or(Fit::Fits, |s| Fit::Lacks(s.name)))
 }
 
 /// Whether `stmt` is only a string, as a docstring is.
@@ -609,7 +841,7 @@ fn uses<'a>(
             && n.child_by_field_name("attribute")
                 .and_then(|a| text(a, src))
                 == Some(changed.name)
-            && misused(n, changed.property)
+            && misused(n, &changed.became, src)
         {
             found.push(n);
         }
@@ -628,11 +860,25 @@ fn uses<'a>(
     let mut out = Vec::new();
     for n in found {
         let object = n.child_by_field_name("object")?;
-        let sure = scope.as_mut().is_some_and(|s| s.is_instance(object)) && !guarded(n, src);
+        let call = called(n);
+        let mut lacks = "";
+        let sure = scope.as_mut().is_some_and(|s| match &changed.became {
+            Became::Property | Became::Method => s.is_instance(object),
+            Became::Instance { old, implicit, new } => call.is_some_and(|call| {
+                let Some(Fit::Lacks(parameter)) = fit(new, call, 0, src) else {
+                    return false;
+                };
+                lacks = parameter;
+                fit(old, call, *implicit, src) == Some(Fit::Fits) && s.is_class(object)
+            }),
+        }) && !guarded(n, src);
         out.push(Use {
             place: place(n, src),
             receiver: text(object, src)?,
             sure,
+            text: text(call.unwrap_or(n), src)?,
+            line: n.start_position().row + 1,
+            lacks,
         });
     }
     Some(out)
@@ -650,21 +896,37 @@ fn place(node: Node, src: &str) -> String {
     out
 }
 
-/// Whether the `attribute` node calls a property, or (if the member is not
-/// one now) reads a method as if it was one.
-fn misused(attribute: Node, property: bool) -> bool {
-    let Some(parent) = attribute.parent() else {
-        return false;
-    };
-    let called = parent.kind() == "call"
-        && parent
-            .child_by_field_name("function")
-            .is_some_and(|c| c.id() == attribute.id());
-    if property {
-        return called;
+/// The call whose function is the `attribute` node.
+fn called(attribute: Node) -> Option<Node> {
+    // `Node::parent` ties the result to the tree, not to `attribute`.
+    let at = attribute;
+    at.parent().filter(|p| {
+        p.kind() == "call"
+            && p.child_by_field_name("function")
+                .is_some_and(|c| c.id() == at.id())
+    })
+}
+
+/// Whether the use at the `attribute` node doesn't fit what the member
+/// became: a call of a property, a read of a method as if it was a property,
+/// or a call that leaves an instance method short of an argument if its
+/// receiver is the class. In doubt about the arguments, it doesn't.
+fn misused(attribute: Node, became: &Became, src: &str) -> bool {
+    let call = called(attribute);
+    match became {
+        Became::Property => call.is_some(),
+        // A bare `k.size` statement does nothing either way.
+        Became::Method => {
+            call.is_none()
+                && !is_target(attribute)
+                && attribute
+                    .parent()
+                    .is_some_and(|p| p.kind() != "expression_statement")
+        }
+        Became::Instance { new, .. } => {
+            call.is_some_and(|call| fit(new, call, 0, src) != Some(Fit::Fits))
+        }
     }
-    // A bare `k.size` statement does nothing either way.
-    !called && !is_target(attribute) && parent.kind() != "expression_statement"
 }
 
 /// What `f` calls the class of `changed`: `None` if it doesn't import it, or
@@ -776,22 +1038,28 @@ impl<'t, 'a> Scope<'t, 'a> {
         let Some(name) = text(object, self.src) else {
             return false;
         };
-        let Some(function) = nearest_function(object) else {
+        let Some(function) = running_function(object) else {
             return false;
         };
-        // Not in a default value or an annotation, which run outside.
-        let inside = function.child_by_field_name("body").is_some_and(|b| {
-            b.start_byte() <= object.start_byte() && object.end_byte() <= b.end_byte()
-        });
-        if !inside {
-            return false;
-        }
         if let Some(&known) = self.known.get(&(function.id(), name)) {
             return known;
         }
         let holds = self.holds_instance(function, name);
         self.known.insert((function.id(), name), holds);
         holds
+    }
+
+    /// Whether the expression `object` surely is the class itself. Its name
+    /// has no other binding in the file.
+    fn is_class(&self, object: Node) -> bool {
+        object.kind() == "identifier"
+            && text(object, self.src) == Some(self.local)
+            // An annotation may never run.
+            && !ancestors(object).any(|n| n.kind() == "type")
+            // The name is bound once the class statement is done.
+            && self.class.map_or(true, |class| {
+                object.start_byte() >= class.end_byte() || running_function(object).is_some()
+            })
     }
 
     /// Whether the one binding of `name` in `function` makes it an instance.
@@ -875,6 +1143,16 @@ fn nearest_function(node: Node) -> Option<Node> {
     None
 }
 
+/// The innermost function around `node`, if its body has `node`: a default
+/// value and an annotation run outside.
+fn running_function(node: Node) -> Option<Node> {
+    let at = node;
+    nearest_function(at).filter(|f| {
+        f.child_by_field_name("body")
+            .is_some_and(|b| b.start_byte() <= at.start_byte() && at.end_byte() <= b.end_byte())
+    })
+}
+
 /// Whether the code around `node` expects that the use may fail, or tests
 /// what it got.
 fn guarded(node: Node, src: &str) -> bool {
@@ -903,7 +1181,8 @@ fn guarded(node: Node, src: &str) -> bool {
                         .any(|w| t.contains(w))
                 })
             }),
-        "function_definition" => {
+        // An `if` matters outside a function.
+        "function_definition" | "if_statement" | "conditional_expression" => {
             names(
                 n,
                 &["callable", "hasattr", "getattr", "isinstance", "issubclass"],
@@ -1120,6 +1399,10 @@ mod tests {
         let property = "class K:\n    @property\n    def size(self):\n        return 1\n";
         assert_eq!(cost(method, &method.replace('1', "2"), ""), (0, 0));
         assert_eq!(cost(property, &property.replace('1', "2"), ""), (0, 0));
+        for decorator in ["classmethod", "staticmethod"] {
+            let on_class = property.replace("property", decorator);
+            assert_eq!(cost(&on_class, &on_class.replace('1', "2"), ""), (0, 0));
+        }
         // The other side changed no file with a use.
         assert_eq!(cost(method, property, USER), (0, 0));
         // One tree at a time when there is one.
