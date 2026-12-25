@@ -11,16 +11,22 @@
 //! comments and JSX text are one token each, spaces included. The one
 //! exception is the indentation of the lines of a comment before the code.
 //!
+//! The formatter may also have changed punctuation that means nothing: a
+//! leading `|` of a union type, the `;` or `,` between the members of an
+//! interface or object type, and parentheses directly around JSX (see
+//! [`Bones`]). It is then written into the base and the editor's code first,
+//! where the edit does not touch it.
+//!
 //! The result is parsed again, and must be the editor's code in another
 //! layout. Every doubt answers `None`, which leaves the conflict.
 
 use super::line::{self, DiffAlgorithm};
 use crate::parse::parse_with_tree;
 use crate::{EntityKind, Language};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::ops::Range;
-use tree_sitter::Node;
+use tree_sitter::{Node, Tree};
 
 /// What a method is wrapped in, since it does not parse on its own.
 const CLASS: [&str; 2] = ["class _ {\n", "}\n"];
@@ -54,12 +60,24 @@ pub(super) fn merge(
     let (formatter, editor) = match (same(&base, &ours), same(&base, &theirs)) {
         (true, false) => (&ours, &theirs),
         (false, true) => (&theirs, &ours),
-        _ => return None,
+        (true, true) => return None,
+        (false, false) => return repunctuated(&base, [&ours, &theirs], wrap, lang),
     };
     if only_reindented(&base, formatter) {
         return None;
     }
+    finish(&base, formatter, editor, wrap, lang)
+}
 
+/// The editor's token edits in the formatter's text, where the formatter has
+/// the base's tokens.
+fn finish(
+    base: &Code,
+    formatter: &Code,
+    editor: &Code,
+    wrap: [&str; 2],
+    lang: Language,
+) -> Option<String> {
     let lead = pick(base.lead(), formatter.lead(), editor.lead())?;
     if lead != editor.lead() && !base.lead_only_moved(formatter) {
         return None;
@@ -114,6 +132,7 @@ impl Token<'_> {
 
 struct Code<'a> {
     text: &'a str,
+    tree: Tree,
     /// Where the unit is in `text`, without what it was wrapped in.
     unit: Range<usize>,
     /// Everything that must be equal in two layouts of one code.
@@ -135,6 +154,7 @@ impl<'a> Code<'a> {
         let tree = parse_with_tree(lang, text).ok()?.tree;
         let mut code = Code {
             text,
+            tree: tree.clone(),
             unit,
             shape: Vec::new(),
             comments: Vec::new(),
@@ -149,16 +169,7 @@ impl<'a> Code<'a> {
         let mut cursor = tree.walk();
         loop {
             let node = cursor.node();
-            let whole = matches!(
-                node.kind(),
-                "string"
-                    | "template_string"
-                    | "template_literal_type"
-                    | "regex"
-                    | "comment"
-                    | "jsx_text"
-            );
-            if !whole && node.child_count() > 0 {
+            if !whole(node) && node.child_count() > 0 {
                 if node.is_named() {
                     code.shape.push(Mark::Open(node.kind()));
                 }
@@ -247,6 +258,14 @@ impl<'a> Code<'a> {
             && (self.comments.iter().zip(&other.comments))
                 .all(|(a, b)| lines(a).eq(b.split('\n').map(unindented)))
     }
+}
+
+/// Whether the node is one token, whatever is in it.
+fn whole(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "string" | "template_string" | "template_literal_type" | "regex" | "comment" | "jsx_text"
+    )
 }
 
 fn unindented(line: &str) -> &str {
@@ -360,21 +379,26 @@ fn risky(a: &Token, b: &Token) -> bool {
     after || (before && !open)
 }
 
-/// The formatter's code, from its first token to its last, with the editor's
-/// token edits.
-fn apply(formatter: &Code, editor: &Code) -> Option<String> {
+/// The hunks of the diff from the tokens `a` to `b`.
+fn token_hunks(a: &[Token], b: &[Token]) -> Vec<(Range<usize>, Range<usize>)> {
     let mut ids = HashMap::new();
-    let mut lines = |code: &Code<'_>| {
-        code.tokens.iter().fold(String::new(), |mut out, t| {
+    let mut lines = |tokens: &[Token]| {
+        tokens.iter().fold(String::new(), |mut out, t| {
             let next = ids.len();
             let id = *ids.entry((t.kind, t.text.to_owned())).or_insert(next);
             let _ = writeln!(out, "{id}");
             out
         })
     };
-    let (a, b) = (lines(formatter), lines(editor));
+    let (a, b) = (lines(a), lines(b));
+    line::diff_ranges(&a, &b, DiffAlgorithm::Myers)
+}
+
+/// The formatter's code, from its first token to its last, with the editor's
+/// token edits.
+fn apply(formatter: &Code, editor: &Code) -> Option<String> {
     let mut text = formatter.text.get(..formatter.end)?.to_owned();
-    for (from, to) in line::diff_ranges(&a, &b, DiffAlgorithm::Myers)
+    for (from, to) in token_hunks(&formatter.tokens, &editor.tokens)
         .into_iter()
         .rev()
     {
@@ -431,4 +455,373 @@ fn beside(code: &Code, hunk: &Range<usize>) -> Option<(Range<usize>, bool)> {
         }
     }
     Some((prev.range.end..tokens.end, false))
+}
+
+/// The merge when neither side has the base's tokens: one side must have them
+/// but for soft punctuation. The base and the editor's code get the
+/// formatter's punctuation, and then merge like any other layout.
+fn repunctuated(
+    base: &Code,
+    [ours, theirs]: [&Code; 2],
+    wrap: [&str; 2],
+    lang: Language,
+) -> Option<String> {
+    let bones = Bones::read(base)?;
+    let (o, t) = (Bones::read(ours)?, Bones::read(theirs)?);
+    let (formatter, new, editor, edited) = match (bones.marks == o.marks, bones.marks == t.marks) {
+        (true, false) => (ours, o, theirs, t),
+        (false, true) => (theirs, t, ours, o),
+        _ => return None,
+    };
+    let changes = bones.changes(&new, formatter)?;
+    let moved = bones.follow(&changes, &edited)?;
+    let (b, e) = (
+        bones.punctuate(base, &changes)?,
+        edited.punctuate(editor, &moved)?,
+    );
+    let (b, e) = (Code::read(&b, wrap, lang)?, Code::read(&e, wrap, lang)?);
+    let safe = same(&b, formatter)
+        && !same(&b, &e)
+        && Bones::read(&b)?.marks == bones.marks
+        && Bones::read(&e)?.marks == edited.marks;
+    if !safe {
+        return None;
+    }
+    finish(&b, formatter, &e, wrap, lang)
+}
+
+/// What the punctuation at a slot becomes.
+type Changes<'a> = BTreeMap<usize, Option<&'a str>>;
+
+/// Code without its soft punctuation, which a formatter may add or remove:
+/// the leading `|` of a union type, one `;` or `,` after a member of an
+/// interface or object type, and parentheses directly around JSX that is
+/// returned, assigned or the body of an arrow function.
+struct Bones<'a> {
+    /// Like [`Code::shape`]. Equal marks are one code but for soft
+    /// punctuation, trailing commas and white space.
+    marks: Vec<Mark<'a>>,
+    /// The other tokens, from the first that is not a comment on.
+    tokens: Vec<Token<'a>>,
+    /// The soft punctuation by slot: how many of `tokens` are before it.
+    soft: BTreeMap<usize, (&'a str, Range<usize>)>,
+}
+
+impl<'a> Bones<'a> {
+    /// `None` when two soft tokens share a slot.
+    fn read(code: &Code<'a>) -> Option<Self> {
+        let mut bones = Bones {
+            marks: Vec::new(),
+            tokens: Vec::new(),
+            soft: BTreeMap::new(),
+        };
+        let mut members = Members::default();
+        // The place in `marks` and `tokens` of what may be a trailing comma.
+        let mut comma: Option<(usize, usize)> = None;
+        let mut cursor = code.tree.walk();
+        loop {
+            let node = cursor.node();
+            if !whole(node) && node.child_count() > 0 {
+                if members.unseparated.remove(&node.start_byte()) {
+                    bones.marks.push(Mark::Token("no separator", ""));
+                }
+                members.read(node);
+                if node.is_named() && !is_soft(node, code.text) {
+                    bones.marks.push(Mark::Open(node.kind()));
+                }
+                cursor.goto_first_child();
+                continue;
+            }
+            if !node.byte_range().is_empty() {
+                bones.token(node, code, &members, &mut comma)?;
+            }
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return Some(bones);
+                }
+                let node = cursor.node();
+                if node.is_named() && !is_soft(node, code.text) {
+                    bones.marks.push(Mark::Close);
+                }
+            }
+        }
+    }
+
+    fn token(
+        &mut self,
+        node: Node,
+        code: &Code<'a>,
+        members: &Members,
+        comma: &mut Option<(usize, usize)>,
+    ) -> Option<()> {
+        let (kind, range) = (node.kind(), node.byte_range());
+        let text = code.text.get(range.clone())?;
+        let comment = kind == "comment";
+        if comment && self.tokens.is_empty() {
+            // `Code::lead_only_moved` compares these.
+            return Some(());
+        }
+        let soft = match kind {
+            "|" => node
+                .parent()
+                .is_some_and(|p| p.start_byte() == range.start && is_soft(p, code.text)),
+            "(" | ")" => node.parent().is_some_and(|p| is_soft(p, code.text)),
+            "," | ";" => members.separators.contains(&range.start),
+            _ => false,
+        };
+        if soft {
+            *comma = None;
+            let taken = self.soft.insert(self.tokens.len(), (text, range));
+            return taken.is_none().then_some(());
+        }
+        let inside = range.start >= code.unit.start && range.end <= code.unit.end;
+        if !comment {
+            if let Some((mark, token)) = comma.take() {
+                if matches!(kind, ")" | "]" | "}") {
+                    self.marks.remove(mark);
+                    self.tokens.remove(token);
+                }
+            }
+            // The commas `Code::token` may leave out, but for one after a
+            // mapped type, which is an error.
+            let before = self.tokens.iter().rfind(|t| !t.is_comment());
+            if inside
+                && !members.commas.contains(&range.start)
+                && kind == ","
+                && before.is_some_and(|t| !matches!(t.kind, "," | "[" | "("))
+            {
+                *comma = Some((self.marks.len(), self.tokens.len()));
+            }
+        }
+        self.marks.push(Mark::Token(kind, text));
+        if inside {
+            self.tokens.push(Token {
+                kind,
+                text,
+                range,
+                jsx: false,
+            });
+        }
+        Some(())
+    }
+
+    fn soft_at(&self, slot: usize) -> Option<&'a str> {
+        self.soft.get(&slot).map(|(text, _)| *text)
+    }
+
+    /// What `new`, the bones of `formatter`, changed. `None` when a `,` and a
+    /// `;` were swapped inside a line: only a member on a line of its own is
+    /// taken for a formatter's work.
+    fn changes(&self, new: &Bones<'a>, formatter: &Code) -> Option<Changes<'a>> {
+        let mut changes = Changes::new();
+        for &slot in self.soft.keys().chain(new.soft.keys()) {
+            let (from, to) = (self.soft_at(slot), new.soft_at(slot));
+            if from == to {
+                continue;
+            }
+            if from.is_some() && to.is_some() {
+                let end = new.soft.get(&slot)?.1.end;
+                let next = new.tokens.get(slot..)?.iter().find(|t| !t.is_comment())?;
+                if !(formatter.text.get(end..next.range.start)?).contains(LINE_BREAK) {
+                    return None;
+                }
+            }
+            changes.insert(slot, to);
+        }
+        Some(changes)
+    }
+
+    /// The changes at the slots of `edited`. `None` when the edit touches one.
+    fn follow<'c>(&self, changes: &Changes<'c>, edited: &Bones) -> Option<Changes<'c>> {
+        let hunks = token_hunks(&self.tokens, &edited.tokens);
+        let mut moved = Changes::new();
+        for (&slot, &to) in changes {
+            let mut at = slot;
+            for (from, to) in &hunks {
+                if from.start <= slot && slot <= from.end {
+                    return None;
+                }
+                if from.end < slot {
+                    at = (at + to.len()).checked_sub(from.len())?;
+                }
+            }
+            if edited.soft_at(at) != self.soft_at(slot) {
+                return None;
+            }
+            moved.insert(at, to);
+        }
+        Some(moved)
+    }
+
+    /// The text of `code`, whose bones these are, with `changes`.
+    fn punctuate(&self, code: &Code, changes: &Changes) -> Option<String> {
+        let mut text = code.text.to_owned();
+        for (&slot, &to) in changes.iter().rev() {
+            let old = self.soft.get(&slot);
+            let (cut, new) = match (old, to) {
+                (Some((_, range)), Some(to)) => (range.clone(), to),
+                (Some((old, range)), None) => {
+                    let prev = self.tokens.get(slot.checked_sub(1)?)?.range.end;
+                    let next = self.tokens.get(slot..)?.iter().find(|t| !t.is_comment())?;
+                    let gap = code.text.get(range.end..next.range.start)?;
+                    match *old {
+                        // The space goes too: `return (\n<a/>)` must not
+                        // become `return\n<a/>`.
+                        "(" | "|" => {
+                            let space = gap.len() - gap.trim_start().len();
+                            (range.start..range.end + space, "")
+                        }
+                        ")" => (prev..range.end, ""),
+                        // Members need a line break or a separator.
+                        _ if next.kind == "}" || gap.contains(LINE_BREAK) => (range.clone(), ""),
+                        _ => (range.clone(), "\n"),
+                    }
+                }
+                (None, Some(to)) => {
+                    let at = if matches!(to, "(" | "|") {
+                        self.tokens.get(slot)?.range.start
+                    } else {
+                        self.tokens.get(slot.checked_sub(1)?)?.range.end
+                    };
+                    (at..at, if to == "|" { "| " } else { to })
+                }
+                (None, None) => return None,
+            };
+            text.get(cut.clone())?;
+            text.replace_range(cut, new);
+        }
+        Some(text)
+    }
+}
+
+/// Whether the node is there only for soft punctuation: the union type of a
+/// leading `|`, or parentheses around JSX.
+fn is_soft(node: Node, text: &str) -> bool {
+    match node.kind() {
+        "union_type" => leading_bar(node),
+        "parenthesized_expression" => around_jsx(node, text),
+        _ => false,
+    }
+}
+
+/// `| A | B` is the union of `| A` and `B`: whether `union` is that first
+/// one, at the start of a whole type.
+fn leading_bar(union: Node) -> bool {
+    if !union.child(0).is_some_and(|c| c.kind() == "|") {
+        return false;
+    }
+    let mut first = union;
+    while let Some(parent) = first.parent().filter(|p| {
+        matches!(p.kind(), "union_type" | "intersection_type") && p.child(0) == Some(first)
+    }) {
+        first = parent;
+    }
+    let mut before = first.prev_sibling();
+    while let Some(comment) = before.filter(|n| n.kind() == "comment") {
+        before = comment.prev_sibling();
+    }
+    before.is_some_and(|n| {
+        matches!(
+            n.kind(),
+            "=" | ":" | "?" | "?:" | "<" | "(" | "[" | "," | "=>" | "extends" | "as" | "satisfies"
+        )
+    })
+}
+
+/// Whether the parentheses hold JSX alone, without a comment, and are
+/// returned, assigned or the body of an arrow function.
+fn around_jsx(parens: Node, text: &str) -> bool {
+    let jsx = parens.child_count() == 3
+        && parens
+            .child(1)
+            .is_some_and(|c| matches!(c.kind(), "jsx_element" | "jsx_self_closing_element"));
+    let placed = |parent: Node| {
+        let field = match parent.kind() {
+            "return_statement" => return true,
+            "variable_declarator" => "value",
+            "assignment_expression" => "right",
+            "arrow_function" => "body",
+            _ => return false,
+        };
+        parent.child_by_field_name(field) == Some(parens)
+    };
+    // What could go on after the JSX, but not after the parenthesis.
+    let goes_on = || {
+        let after = text.get(parens.end_byte()..).unwrap_or_default();
+        after
+            .trim_start()
+            .starts_with(['(', '[', '`', '<', '/', '+', '-', '.'])
+    };
+    jsx && parens.parent().is_some_and(placed) && !goes_on()
+}
+
+/// The members of the interfaces and object types read so far.
+#[derive(Default)]
+struct Members {
+    /// Where a soft `;` or `,` is.
+    separators: HashSet<usize>,
+    /// Where a `,` is that means something, such as an error.
+    commas: HashSet<usize>,
+    /// Where a member starts that has no separator before it, and would mean
+    /// something else with one: `get` on the line before `foo: T`.
+    unseparated: HashSet<usize>,
+}
+
+impl Members {
+    fn read(&mut self, body: Node) {
+        if !matches!(body.kind(), "object_type" | "interface_body")
+            || !body.child(0).is_some_and(|c| c.kind() == "{")
+        {
+            return;
+        }
+        let mut cursor = body.walk();
+        // The member before, and whether a comment came after it.
+        let mut before: Option<(Node, bool)> = None;
+        for node in body.children(&mut cursor) {
+            match node.kind() {
+                "comment" => before = before.map(|(member, _)| (member, true)),
+                kind @ ("," | ";") => {
+                    let soft = before.take().is_some_and(|(member, comment)| {
+                        !comment && (kind == ";" || !is_mapped(member))
+                    });
+                    if kind == "," && !soft {
+                        self.commas.insert(node.start_byte());
+                    } else if soft {
+                        self.separators.insert(node.start_byte());
+                    }
+                }
+                _ if node.is_named() => {
+                    if before.is_some_and(|(member, _)| !can_follow(member, node)) {
+                        self.unseparated.insert(node.start_byte());
+                    }
+                    before = Some((node, false));
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// `[K in T]: U` takes a `;` after it, but no `,`.
+fn is_mapped(member: Node) -> bool {
+    let mut cursor = member.walk();
+    let mapped = member
+        .children(&mut cursor)
+        .any(|c| c.kind() == "mapped_type_clause");
+    mapped
+}
+
+/// Whether a line break alone surely separates the two members.
+fn can_follow(member: Node, next: Node) -> bool {
+    let ends = (member.child_count().checked_sub(1))
+        .and_then(|last| member.child(last as _))
+        .is_some_and(|c| c.kind() == "type_annotation");
+    let mut first = next;
+    while let Some(child) = first.child(0).filter(|_| !whole(first)) {
+        first = child;
+    }
+    ends && matches!(
+        first.kind(),
+        "property_identifier" | "string" | "number" | "readonly"
+    )
 }
