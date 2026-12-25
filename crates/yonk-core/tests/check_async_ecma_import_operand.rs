@@ -423,6 +423,38 @@ fn an_old_call_that_is_spelled_anew_is_silent() {
     assert_silent("other import", &[home(), versions(&old, &old, &new)]);
 }
 
+/// The other side only changes where `run` comes from: `./b` has a sync `run`
+/// of its own.
+#[test]
+fn an_import_that_moves_to_the_async_function() {
+    let moved = |head: &str, old: &str, new: &str| {
+        let old = format!("{}{PADS}{}", head.replace("./a", "./b"), caller(old));
+        let new = format!("{head}{PADS}{}", caller(new));
+        let b = user("src/b.ts", SYNC, "\ntwo();\n");
+        [home(), b, versions(&old, &old, &new)]
+    };
+    let variable = "const h = run();\n  return h + 1;";
+    let operand = "return run() + 1;";
+    for (old, new) in [
+        (variable, variable),
+        ("if (run()) one();", "if (run()) one();"),
+        (operand, variable),
+    ] {
+        let files = moved(NAMED, old, new);
+        assert_broken(new, &files, "src/u.ts", "run");
+        assert_count(new, &files, 1);
+    }
+    // Documented limits.
+    assert_silent(operand, &moved(NAMED, operand, operand));
+    for body in ["return a.run() + 1;", "const h = a.run();\n  return h + 1;"] {
+        assert_silent(body, &moved(SPACE, body, body));
+    }
+    // Both imports are of the declaring file, so the call was as broken.
+    let old = format!("{SPACE}{PADS}{}", caller(&variable.replace("run", "a.run")));
+    let new = format!("{NAMED}{PADS}{}", caller(variable));
+    assert_silent("same file", &[home(), versions(&old, &old, &new)]);
+}
+
 #[test]
 fn a_new_call_beside_or_instead_of_an_old_one_is_counted() {
     // Another object's `run` was no call of the function.
