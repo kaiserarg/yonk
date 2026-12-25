@@ -1,5 +1,5 @@
-//! A new `npm run` of a `package.json` script the other side renamed or
-//! removed (bead yonk-1lp83.49). Every case runs with the removal on either
+//! A new `npm run`, `npm run-script`, `yarn x` or `pnpm x` of a `package.json`
+//! script the other side renamed or removed (beads yonk-1lp83.49 and .59). Every case runs with the removal on either
 //! side.
 use std::cell::RefCell;
 use yonk_core::checks::{
@@ -177,6 +177,17 @@ fn assert_found(name: &str, files: &[File], path: &str, message: &str) {
 }
 
 fn assert_one(name: &str, runs: [(MergeSide, Vec<Finding>); 2], path: &str, message: &str) {
+    assert_symbol(name, runs, path, "build", message);
+}
+
+/// [`assert_one`] for a lost script called `symbol`.
+fn assert_symbol(
+    name: &str,
+    runs: [(MergeSide, Vec<Finding>); 2],
+    path: &str,
+    symbol: &str,
+    message: &str,
+) {
     for (remover, found) in runs {
         let (r, a) = match remover {
             MergeSide::Ours => ("ours", "theirs"),
@@ -185,7 +196,7 @@ fn assert_one(name: &str, runs: [(MergeSide, Vec<Finding>); 2], path: &str, mess
         let want = Finding {
             path: Some(path.to_string()),
             kind: FindingKind::BrokenReference,
-            symbol: "build".to_string(),
+            symbol: symbol.to_string(),
             side: Some(remover),
             message: message.replace("{R}", r).replace("{A}", a),
         };
@@ -565,9 +576,25 @@ fn quiet_when_the_command_may_not_run_the_script_here() {
         "npm run build${{ matrix.suffix }}",
         "npm run build $FLAGS",
         "npm run build:all",
-        "yarn build",
-        "pnpm build",
         "npm build",
+        "bun build",
+        // The new forms, elsewhere or allowed to fail.
+        "yarn --cwd app build",
+        "yarn build --cwd app",
+        "yarn workspace app build",
+        "yarn build || true",
+        "cd app && yarn build",
+        "yarn build:all",
+        "echo yarn build",
+        "pnpm --filter app build",
+        "pnpm build --filter app",
+        "pnpm -C app build",
+        "pnpm -r build",
+        "pnpm build --if-present",
+        "pnpm --if-present build",
+        "npm run-script build --prefix app",
+        "npm run-script build --if-present",
+        "npm run-script build -w app",
         "echo npm run build",
         "echo \"npm run build\"",
         "ls # npm run build",
@@ -651,21 +678,190 @@ fn quiet_when_yarn_or_bun_may_start_a_binary() {
         let with = |scripts: &[(&str, &str)]| package_with(scripts, &deps(dep));
         let base = with(&[(lost, command), LINT, FMT]);
         let package = file(PACKAGE, &base, &with(&[LINT, FMT]), &base);
-        for runner in ["yarn", "bun"] {
-            let text = flow(&step(&format!("{runner} run {lost}")));
-            assert_quiet(lost, &[package.clone(), added(CI, &text)]);
+        for runner in ["yarn run", "bun run", "yarn", "pnpm"] {
+            let text = flow(&step(&format!("{runner} {lost}")));
+            assert_quiet(runner, &[package.clone(), added(CI, &text)]);
         }
-        let text = flow(&step(&format!("npm run {lost}")));
-        for (_, found) in run(lost, &[package.clone(), added(CI, &text)]) {
-            assert_eq!(found.len(), 1, "npm run {lost}");
+        for runner in ["npm run", "npm run-script", "pnpm run"] {
+            let text = flow(&step(&format!("{runner} {lost}")));
+            for (_, found) in run(lost, &[package.clone(), added(CI, &text)]) {
+                assert_eq!(found.len(), 1, "{runner} {lost}");
+            }
         }
     }
-    let base = package(&[("a:b", "node t.js"), LINT, FMT]);
-    let files = [
-        file(PACKAGE, &base, &package(&[LINT, FMT]), &base),
-        added(CI, &flow(&step("yarn run a:b"))),
-    ];
-    assert_quiet("a script of any workspace", &files);
+    // The package's own binary: by its key, or by the package's name (`x`).
+    for (lost, bin) in [
+        ("tool", "  \"bin\": { \"tool\": \"t.js\" },\n"),
+        ("x", "  \"bin\": \"t.js\",\n"),
+    ] {
+        for (more, count) in [(bin, 0), ("", 1)] {
+            let base = package_with(&[(lost, "node t.js"), LINT, FMT], more);
+            let package = file(PACKAGE, &base, &package_with(&[LINT, FMT], more), &base);
+            for runner in ["yarn run", "yarn", "pnpm"] {
+                let text = flow(&step(&format!("{runner} {lost}")));
+                for (_, found) in run(lost, &[package.clone(), added(CI, &text)]) {
+                    assert_eq!(found.len(), count, "{runner} {lost}, {more:?}");
+                }
+            }
+        }
+    }
+}
+
+/// Yarn finds a script with a colon in its name in any workspace.
+#[test]
+fn yarn_names_with_a_colon() {
+    let lost_in = |path: &str, more: &str| {
+        let base = package_with(&[("a:b", "node t.js"), LINT, FMT], more);
+        file(path, &base, &package_with(&[LINT, FMT], more), &base)
+    };
+    let workspaces = "  \"workspaces\": [\"packages/*\"],\n";
+    for run_it in ["yarn run a:b", "yarn a:b"] {
+        let text = flow(&step(run_it));
+        let files = [lost_in(PACKAGE, workspaces), added(CI, &text)];
+        assert_quiet("a script of any workspace", &files);
+
+        let nested = format!("{text}        working-directory: packages/app\n");
+        let files = [
+            lost_in("packages/app/package.json", ""),
+            added(CI, &nested),
+        ];
+        assert_quiet("a package that may be a workspace", &files);
+
+        let files = [lost_in(PACKAGE, ""), added(CI, &text)];
+        let message = REMOVED
+            .replace("npm run build", run_it)
+            .replace("`build`", "`a:b`");
+        assert_symbol(run_it, run(run_it, &files), CI, "a:b", &message);
+    }
+}
+
+/// The two cases of bead yonk-1lp83.59, as they are there.
+#[test]
+fn reports_the_cases_of_the_bead() {
+    let package = |script: &str| {
+        format!(
+            "{{\n  \"scripts\": {{\n    \"{script}\": \"tsc\",\n    \"test\": \"jest\"\n  }}\n}}\n"
+        )
+    };
+    for (old, new, install, command) in [
+        ("build", "compile", "npm ci", "npm run-script build"),
+        (
+            "build:web",
+            "compile:web",
+            "yarn install",
+            "yarn build:web",
+        ),
+    ] {
+        let base = format!(
+            "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n{}",
+            step(install)
+        );
+        let path = ".github/workflows/c.yml";
+        let files = [
+            file(PACKAGE, &package(old), &package(new), &package(old)),
+            file("x.sh", "echo\n", "echo\n", "echo\n"),
+            file(path, &base, &base, &format!("{base}{}", step(command))),
+        ];
+        let message = format!(
+            "{{R}} renamed the script `{old}` to `{new}` in package.json, but {{A}} added `{command}` to the job `a`"
+        );
+        assert_symbol(command, run(command, &files), path, old, &message);
+    }
+}
+
+#[test]
+fn reports_run_script_and_shorthand() {
+    for (run, named) in [
+        ("npm run-script build", "npm run-script build"),
+        ("npm run-script --silent build", "npm run-script build"),
+        ("npm run-script build -- --if-present", "npm run-script build"),
+        ("yarn build", "yarn build"),
+        ("yarn -s build", "yarn build"),
+        ("yarn install && yarn build", "yarn build"),
+        ("yarn build --mode x", "yarn build"),
+        ("pnpm build", "pnpm build"),
+        ("pnpm install; pnpm build", "pnpm build"),
+    ] {
+        let message = RENAMED.replace("npm run build", named);
+        assert_found(run, &with_run(run), CI, &message);
+    }
+
+    let base = package(&[BUILD, LINT, FMT, TEST]);
+    let gone = package(&[COMPILE, LINT, FMT, TEST]);
+    for command in ["npm run-script build", "yarn build", "pnpm build"] {
+        let test = format!("{command} && vitest");
+        let adder = package(&[BUILD, LINT, FMT, ("test", &test)]);
+        let message = RENAMED
+            .replace("npm run build", command)
+            .replace("job `ci`", "script `test`");
+        let files = [file(PACKAGE, &base, &gone, &adder)];
+        assert_found(command, &files, PACKAGE, &message);
+    }
+}
+
+/// `yarn test` and `yarn deploy` run scripts, `pnpm test` and `pnpm deploy`
+/// are pnpm's own commands.
+#[test]
+fn shorthand_of_a_built_in_command() {
+    for (runner, name, reported) in [
+        ("yarn", "install", false),
+        ("yarn", "version", false),
+        ("yarn", "test", true),
+        ("yarn", "deploy", true),
+        ("pnpm", "install", false),
+        ("pnpm", "test", false),
+        ("pnpm", "deploy", false),
+        ("pnpm", "publish", false),
+        ("pnpm", "view", false),
+    ] {
+        let command = format!("{runner} {name}");
+        let base = package(&[(name, "node t.js"), LINT, FMT]);
+        let files = [
+            file(PACKAGE, &base, &package(&[LINT, FMT]), &base),
+            added(CI, &flow(&step(&command))),
+        ];
+        if reported {
+            let message = REMOVED
+                .replace("npm run build", &command)
+                .replace("`build`", &format!("`{name}`"));
+            assert_symbol(&command, run(&command, &files), CI, name, &message);
+        } else {
+            assert_quiet(&command, &files);
+        }
+    }
+    // Another script is lost; these still exist, or are no scripts.
+    for command in ["pnpm test", "yarn test", "yarn install", "pnpm install"] {
+        assert_quiet(command, &with_run(command));
+    }
+}
+
+#[test]
+fn quiet_when_a_new_form_is_not_a_new_use() {
+    let base = package(&[BUILD, LINT, FMT, TEST]);
+    let gone = package(&[COMPILE, LINT, FMT, TEST]);
+    for command in ["npm run-script build", "yarn build", "pnpm build"] {
+        let new = flow(&step(command));
+        let files = [file(PACKAGE, &base, &gone, &base), file(CI, "", &new, "")];
+        assert_quiet("both changes on one side", &files);
+
+        let old = file(CI, &new, &new, &format!("# CI\n{new}"));
+        assert_quiet("the use is in base", &[renamed(), old]);
+
+        let other = ".github/workflows/other.yml";
+        let changed = format!("# changed\n{new}");
+        let files = [
+            renamed(),
+            added(CI, &new),
+            file(other, &new, &changed, &new),
+        ];
+        assert_quiet("the remover still uses it", &files);
+
+        for before in ["npm run build", "yarn run build", "pnpm run build"] {
+            let old = flow(&step(before));
+            let files = [renamed(), file(CI, &old, &old, &new)];
+            assert_quiet(&format!("{before} became {command}"), &files);
+        }
+    }
 }
 
 #[test]
@@ -819,7 +1015,7 @@ fn never_panics() {
         check(&scripts[..i], &text);
     }
     // Every cut of a command, in a workflow and a script that are complete.
-    let command = "é=\"$(x 'ü' \\\" \\\\)\" npm run build && `y` ${{ z }} ${a} 2>&1 | 'ñ' \\é";
+    let command = "é=\"$(x 'ü' \\\" \\\\)\" npm run build && yarn é; pnpm build && `y` ${{ z }} ${a} 2>&1 | 'ñ' \\é";
     for (i, _) in command.char_indices() {
         let cut = &command[..i];
         let json = serde_json::to_string(cut).unwrap();

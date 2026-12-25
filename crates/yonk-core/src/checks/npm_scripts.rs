@@ -1,5 +1,6 @@
-//! A new `npm run` of a `package.json` script that the other side renamed or
-//! removed (bead yonk-1lp83.49).
+//! A new `npm run`, `npm run-script`, `yarn x` or `pnpm x` of a `package.json`
+//! script that the other side renamed or removed (beads yonk-1lp83.49 and
+//! yonk-1lp83.59).
 //!
 //! One side renames the script `build` to `compile` in `package.json`, the
 //! other adds a workflow step `npm run build`, or a script `"test": "npm run
@@ -23,15 +24,22 @@
 //! can't read with certainty; before a finding in a workflow is reported, all
 //! its versions must also be YAML that the structural reader accepts.
 //!
-//! Limits: `npm run-script`, shorthand such as `yarn build`, and commands
-//! inside quotes (`concurrently "npm run build"`) are not seen. `yarn run`
-//! and `bun run` also start binaries, so for those a script whose own command
-//! has its name as a word (`"build": "vite build"`), or that shares its name
-//! with a dependency, is not reported. `bun run build` also runs a source file
-//! (`build.ts`, `build/index.js`) or the `main` of a directory, so it is
-//! reported only when the repository has none ([`Lost::bun_may_run_a_file`]).
-//! Not known here: files that an earlier step generates, and other programs on
-//! the machine's `PATH`, which `bun run` starts as well.
+//! `yarn build` and `pnpm build` are read as shorthand unless the word is one
+//! of the program's own commands ([`YARN_COMMANDS`], [`PNPM_COMMANDS`]). The
+//! shorthand, `yarn run` and `bun run` also start binaries, so for those a
+//! script whose own command has its name as a word (`"build": "vite build"`),
+//! or that shares its name with a dependency or the package's own `bin`, is
+//! not reported. Yarn finds a script with a colon in its name in any
+//! workspace, so such a name is reported only for a root `package.json`
+//! without `workspaces`. `bun run build` also runs a source file (`build.ts`,
+//! `build/index.js`) or the `main` of a directory, so it is reported only when
+//! the repository has none ([`Lost::bun_may_run_a_file`]).
+//!
+//! Limits: commands inside quotes (`concurrently "npm run build"`) are not
+//! seen. Not known here: files that an earlier step generates, commands that a
+//! yarn plugin adds, binaries from the dependencies of a workspace root, and
+//! other programs on the machine's `PATH`, which `bun run x` and `pnpm x`
+//! start as well.
 //!
 //! Cost: only a changed `package.json` is parsed up front. Other files are
 //! read only once a script is gone, and only when they contain its name. The
@@ -108,7 +116,10 @@ fn changed_packages(f: &FileVersions) -> Option<[Package; 4]> {
 #[derive(Clone)]
 struct Package {
     scripts: Map<String, Value>,
+    /// The dependencies, and the names of the package's own binaries.
     deps: Vec<String>,
+    /// Whether it may be the root of workspaces.
+    workspaces: bool,
 }
 
 impl Package {
@@ -126,15 +137,28 @@ impl Package {
             "peerDependencies",
             "optionalDependencies",
         ];
-        let deps = sections
+        let mut deps: Vec<String> = sections
             .iter()
             .filter_map(|s| json.get(*s)?.as_object())
             .flat_map(|deps| deps.keys().cloned())
             .collect();
-        Some(Package { scripts, deps })
+        match json.get("bin") {
+            Some(Value::Object(bin)) => deps.extend(bin.keys().cloned()),
+            Some(Value::String(_)) => {
+                let name = json.get("name").and_then(Value::as_str);
+                deps.extend(name.map(str::to_string));
+            }
+            _ => {}
+        }
+        Some(Package {
+            scripts,
+            deps,
+            workspaces: json.contains_key("workspaces"),
+        })
     }
 
-    /// Whether a dependency may bring a binary called `name`.
+    /// Whether a dependency, or the package itself, may bring a binary
+    /// called `name`.
     fn may_have_binary(&self, name: &str) -> bool {
         self.deps
             .iter()
@@ -145,10 +169,11 @@ impl Package {
     fn uses(&self, dir: &str) -> Vec<Use> {
         let mut out = Vec::new();
         for (place, command) in &self.scripts {
-            for (runner, name) in command.as_str().map(uses_in).unwrap_or_default() {
+            for (runner, form, name) in command.as_str().map(uses_in).unwrap_or_default() {
                 out.push(Use {
                     dir: dir.to_string(),
                     runner,
+                    form,
                     name,
                     place: place.clone(),
                 });
@@ -178,6 +203,9 @@ struct Use {
     /// The directory of the `package.json` it reads.
     dir: String,
     runner: &'static str,
+    /// What stands between the runner and the name: `"run "`, `"run-script "`,
+    /// or `""` for the shorthand `yarn build`.
+    form: &'static str,
     name: String,
     /// The job, or the script, that holds it.
     place: String,
@@ -208,10 +236,14 @@ impl Lost<'_> {
             return false;
         }
         // Yarn finds a name with a colon in any workspace.
-        if u.runner == "yarn" && self.name.contains(':') {
+        if u.runner == "yarn"
+            && self.name.contains(':')
+            && (!self.dir.is_empty() || self.packages[MERGED].workspaces)
+        {
             return false;
         }
-        if matches!(u.runner, "yarn" | "bun") {
+        // `pnpm run x` starts no binary, but `pnpm x` falls back to one.
+        if matches!(u.runner, "yarn" | "bun") || u.form.is_empty() {
             let own_word = self.command.as_str().is_some_and(|command| {
                 command
                     .split(|c: char| c.is_whitespace() || "/;&|()'\"=".contains(c))
@@ -379,10 +411,11 @@ impl Reader {
             symbol: name.to_string(),
             side: Some(remover),
             message: format!(
-                "{} {change}, but {} added `{} run {name}` to the {} `{}`",
+                "{} {change}, but {} added `{} {}{name}` to the {} `{}`",
                 remover.name(),
                 adder.name(),
                 new.runner,
+                new.form,
                 if in_workflow { "job" } else { "script" },
                 new.place,
             ),
@@ -415,12 +448,194 @@ struct CommandList {
     commands: Vec<Vec<String>>,
 }
 
-/// The scripts that a shell script runs, as (runner, script name). Empty when
-/// it can't be read with certainty.
-fn uses_in(script: &str) -> Vec<(&'static str, String)> {
+/// The words after `yarn` that are its own commands, in version 1 or later
+/// ones. `yarn test` is not one: it runs the script.
+const YARN_COMMANDS: &[&str] = &[
+    "access",
+    "add",
+    "audit",
+    "autoclean",
+    "bin",
+    "cache",
+    "check",
+    "config",
+    "constraints",
+    "create",
+    "dedupe",
+    "dlx",
+    "exec",
+    "explain",
+    "generate-lock-entry",
+    "generateLockEntry",
+    "global",
+    "help",
+    "import",
+    "info",
+    "init",
+    "install",
+    "licenses",
+    "link",
+    "list",
+    "lockfile",
+    "login",
+    "logout",
+    "node",
+    "npm",
+    "outdated",
+    "owner",
+    "pack",
+    "patch",
+    "patch-commit",
+    "plugin",
+    "policies",
+    "prune",
+    "publish",
+    "rebuild",
+    "remove",
+    "run",
+    "run-script",
+    "search",
+    "set",
+    "stage",
+    "tag",
+    "team",
+    "unlink",
+    "unplug",
+    "up",
+    "upgrade",
+    "upgrade-interactive",
+    "upgradeInteractive",
+    "version",
+    "versions",
+    "why",
+    "workspace",
+    "workspaces",
+];
+
+/// The words after `pnpm` that are its own commands, or that it passes to npm.
+const PNPM_COMMANDS: &[&str] = &[
+    "access",
+    "add",
+    "adduser",
+    "approve-builds",
+    "audit",
+    "bin",
+    "bugs",
+    "c",
+    "cache",
+    "cat-file",
+    "cat-index",
+    "ci",
+    "clean",
+    "clean-install",
+    "completion",
+    "config",
+    "create",
+    "dedupe",
+    "deploy",
+    "deprecate",
+    "dislink",
+    "dist-tag",
+    "dlx",
+    "docs",
+    "doctor",
+    "edit",
+    "env",
+    "exec",
+    "fetch",
+    "find",
+    "find-hash",
+    "get",
+    "help",
+    "home",
+    "i",
+    "ic",
+    "ignored-builds",
+    "import",
+    "info",
+    "init",
+    "install",
+    "install-clean",
+    "install-test",
+    "issues",
+    "it",
+    "la",
+    "licenses",
+    "link",
+    "list",
+    "ll",
+    "ln",
+    "login",
+    "logout",
+    "ls",
+    "m",
+    "multi",
+    "outdated",
+    "owner",
+    "pack",
+    "patch",
+    "patch-commit",
+    "patch-remove",
+    "ping",
+    "pkg",
+    "prefix",
+    "profile",
+    "prune",
+    "publish",
+    "purge",
+    "rb",
+    "rebuild",
+    "recursive",
+    "remove",
+    "repo",
+    "restart",
+    "rm",
+    "root",
+    "run",
+    "run-script",
+    "s",
+    "se",
+    "search",
+    "self-update",
+    "server",
+    "set",
+    "set-script",
+    "setup",
+    "show",
+    "star",
+    "stars",
+    "start",
+    "stop",
+    "store",
+    "t",
+    "team",
+    "test",
+    "token",
+    "tst",
+    "un",
+    "uni",
+    "uninstall",
+    "unlink",
+    "unpublish",
+    "unstar",
+    "up",
+    "update",
+    "upgrade",
+    "v",
+    "version",
+    "view",
+    "whoami",
+    "why",
+    "xmas",
+];
+
+/// The scripts that a shell script runs, as (runner, form, script name); see
+/// [`Use`]. Empty when it can't be read with certainty.
+fn uses_in(script: &str) -> Vec<(&'static str, &'static str, String)> {
     let mut out = Vec::new();
     // `npm_config_prefix=app` is `--prefix app`, also when exported.
-    if !script.contains("run") || names_npm_config(script) {
+    let may_run = ["run", "yarn", "pnpm"].iter().any(|w| script.contains(w));
+    if !may_run || names_npm_config(script) {
         return out;
     }
     let Some(lists) = command_lists(script) else {
@@ -467,17 +682,20 @@ fn names_npm_config(text: &str) -> bool {
 }
 
 /// The script that one command runs in the current directory.
-fn script_run_by(words: &[String]) -> Option<(&'static str, String)> {
+fn script_run_by(words: &[String]) -> Option<(&'static str, &'static str, String)> {
     let (first, rest) = words.split_first()?;
     let runner = ["npm", "pnpm", "yarn", "bun"]
         .into_iter()
         .find(|r| r == first)?;
     let mut rest = rest.iter().map(String::as_str);
     let mut next = || rest.find(|w| !matches!(*w, "-s" | "--silent"));
-    if next()? != "run" {
-        return None;
-    }
-    let name = next()?;
+    let (form, name) = match (runner, next()?) {
+        (_, "run") => ("run ", next()?),
+        ("npm", "run-script") => ("run-script ", next()?),
+        ("yarn", word) if !YARN_COMMANDS.contains(&word) => ("", word),
+        ("pnpm", word) if !PNPM_COMMANDS.contains(&word) => ("", word),
+        _ => return None,
+    };
     if name.starts_with('-') {
         return None;
     }
@@ -502,7 +720,7 @@ fn script_run_by(words: &[String]) -> Option<(&'static str, String)> {
                     | "--recursive"
             )
     });
-    (!elsewhere).then(|| (runner, name.to_string()))
+    (!elsewhere).then(|| (runner, form, name.to_string()))
 }
 
 /// Split a shell script into commands and words, without quotes and comments.
@@ -717,10 +935,11 @@ fn workflow_uses(text: &str) -> Option<Vec<Use>> {
             let (Some(run), Some(dir)) = (&step.run, plain_dir(dir.unwrap_or(""))) else {
                 continue;
             };
-            for (runner, name) in uses_in(run) {
+            for (runner, form, name) in uses_in(run) {
                 out.push(Use {
                     dir: dir.to_string(),
                     runner,
+                    form,
                     name,
                     place: job.id.clone(),
                 });
