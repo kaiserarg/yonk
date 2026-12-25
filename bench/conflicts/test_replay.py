@@ -60,7 +60,7 @@ def commit(repo, files, *parents):
 
 def result(verdict, data, path="a.ts"):
     return {"tool": "weave", "verdict": verdict, "sha256": hashlib.sha256(data).hexdigest(),
-            "tokens": replay.token_hash(path, data)}
+            replay.SAME_CODE: replay.token_hash(path, data)}
 
 
 class ReplayTest(unittest.TestCase):
@@ -134,6 +134,33 @@ class ReplayTest(unittest.TestCase):
                 self.assertEqual([x["state"] for x in saved["files"]], [state])
                 self.assertEqual(saved["counts"], {state: 1})
                 self.assertIn(state, text)
+
+    def test_the_old_and_the_new_name_of_the_token_hash_are_read(self):
+        def named(name, r):
+            return {name if k == replay.SAME_CODE else k: v for k, v in r.items()}
+        # One entry of each name; which verdict has which must not matter.
+        for right, wrong in (("tokens", "same_code_sha256"), ("same_code_sha256", "tokens")):
+            self.results = [named(right, result("right", RIGHT)), named(wrong, result("false_clean", WRONG))]
+            self.assertEqual([[k for k in r if k in ("tokens", "same_code_sha256")] for r in self.results],
+                             [[right], [wrong]])
+            self.write_cases()
+            for data, state, code in ((b"  let a = 1;\n\n  let b = 2;\n", "right (same tokens)", 0),
+                                      (b"let a  = 1;\n\n", "wrong", 1)):
+                with self.subTest(right=right, state=state):
+                    self.reply(data)
+                    got, text = self.run_main()
+                    self.assertEqual(got, code, text)
+                    self.assertTrue(text.startswith(state + " "), text)
+
+    def test_show_prints_a_verdict_line_with_the_new_name(self):
+        data = b"let c = 3;\n"
+        self.reply(data)
+        code, text = self.run_main("--show", "a.ts")
+        self.assertEqual(code, 0, text)
+        [line] = [json.loads(x) for x in text.splitlines() if x.startswith('{"tool"')]
+        self.assertEqual(line, {"tool": "yonk", "verdict": "right | false_clean | unsure",
+                                "sha256": hashlib.sha256(data).hexdigest(),
+                                "same_code_sha256": replay.token_hash("a.ts", data)})
 
     def test_the_worse_order_counts_and_both_are_printed(self):
         for ours, theirs, state, code in ((RIGHT, None, "conflict", 0), (RIGHT, b"new\n", "needs a check", 0),
@@ -302,11 +329,15 @@ class CommittedTest(unittest.TestCase):
                 r = dict(r)
                 self.assertIn(r["verdict"], ("right", "false_clean", "unsure"))
                 self.assertRegex(r["sha256"], "^[0-9a-f]{64}$")
-                self.assertRegex(r["tokens"] or "0" * 64, "^[0-9a-f]{64}$")
+                self.assertRegex(replay.same_code(r) or "0" * 64, "^[0-9a-f]{64}$")
 
         def bare(doc):
-            return [{**c, "results": [{**r, "tokens": None} for r in c["results"]]} for c in doc["cases"]]
+            names = (replay.SAME_CODE, replay.OLD_SAME_CODE)
+            return [{**c, "results": [{k: v for k, v in r.items() if k not in names} for r in c["results"]]}
+                    for c in doc["cases"]]
         self.assertEqual(bare(want), bare(self.doc))
+        # --make-cases writes the new name.
+        self.assertTrue(all(replay.SAME_CODE in r for c in want["cases"] for r in c["results"] if r["tool"] != "yonk"))
 
     def test_only_ids_paths_and_hashes_are_committed(self):
         self.assertEqual(set(self.doc), {"run", "merges", "cases"})
@@ -315,7 +346,8 @@ class CommittedTest(unittest.TestCase):
         for c in self.doc["cases"]:
             self.assertEqual(set(c), {"repo", "merge", "path", "reason", "detail", "results"})
             for r in c["results"]:
-                self.assertEqual(set(r), {"tool", "verdict", "sha256", "tokens"})
+                self.assertIn(set(r) - {"tool", "verdict", "sha256"}, ({replay.SAME_CODE}, {replay.OLD_SAME_CODE}))
+                self.assertLessEqual({"tool", "verdict", "sha256"}, set(r))
 
     def test_status_and_readme_cover_every_case(self):
         def key(x):
