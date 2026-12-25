@@ -120,8 +120,7 @@ impl List {
             .iter()
             .map(|name| self.line(name, ("long", "7")))
             .collect();
-        self.shell
-            .replace("$\n", &[first, &four, last].concat())
+        self.shell.replace("$\n", &[first, &four, last].concat())
     }
 
     /// `text` with the type renamed to `T`.
@@ -154,11 +153,7 @@ fn one_name_at_two_places_conflicts() {
     for list in LISTS {
         let (first, last) = (list.line("n", FIRST), list.line("n", LAST));
         for [base, one, two, _] in list.versions(&first, &last) {
-            assert_conflict(
-                list.name,
-                [&base, &one, &two],
-                &[first.trim(), last.trim()],
-            );
+            assert_conflict(list.name, [&base, &one, &two], &[first.trim(), last.trim()]);
         }
     }
 }
@@ -191,14 +186,25 @@ fn the_same_line_of_both_sides_is_never_there_twice() {
 
 #[test]
 fn a_repeat_of_the_inputs_adds_no_conflict() {
-    let more = |text: &str| format!("{text}\nclass Other {{\n    int f() {{\n        return 1;\n    }}\n}}\n");
+    let more = |text: &str| {
+        format!("{text}\nclass Other {{\n    int f() {{\n        return 1;\n    }}\n}}\n")
+    };
     for list in LISTS {
         let plain = more(&list.file("", ""));
         let twice = more(&list.file(&list.line("n", FIRST), &list.line("n", LAST)));
-        let edit = |text: &str| text.replace("int f() {\n        return 1;", "int f() {\n        return 2;");
+        let edit = |text: &str| {
+            text.replace(
+                "int f() {\n        return 1;",
+                "int f() {\n        return 2;",
+            )
+        };
         // In base already, and in one side only.
         let renamed = list.renamed(&twice);
-        assert_clean(list.name, [&twice, &renamed, &edit(&twice)], &edit(&renamed));
+        assert_clean(
+            list.name,
+            [&twice, &renamed, &edit(&twice)],
+            &edit(&renamed),
+        );
         assert_clean(list.name, [&plain, &twice, &edit(&plain)], &edit(&twice));
     }
 }

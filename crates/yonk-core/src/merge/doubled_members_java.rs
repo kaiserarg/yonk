@@ -59,51 +59,187 @@ pub(super) fn doubled(lang: Language, texts: [&str; 3], merged: &str) -> bool {
     })
 }
 
-/// Whether one word of `text` stands twice where a list can declare it: if
-/// not, `text` is not parsed. Comments and strings are read too: a word too
-/// many costs a parse, one too few a wrong clean merge.
+/// Words that a name can follow without being declared: `return n;`,
+/// `throws A, B`.
+const NOT_A_TYPE: [&str; 15] = [
+    "assert",
+    "break",
+    "case",
+    "continue",
+    "default",
+    "do",
+    "else",
+    "extends",
+    "implements",
+    "instanceof",
+    "return",
+    "super",
+    "throw",
+    "throws",
+    "yield",
+];
+
+/// Words that can stand between another word and an `@` and are no names:
+/// `private final @A int n;`.
+const MODIFIERS: [&str; 7] = [
+    "abstract",
+    "final",
+    "private",
+    "protected",
+    "public",
+    "static",
+    "volatile",
+];
+
+/// What `may_repeat` knows of a bracket that is open.
+#[derive(Default)]
+struct Open<'a> {
+    /// Whether it is a `(`.
+    paren: bool,
+    /// Whether a `,` can go on with a declaration (`int a, n;`), or, in a
+    /// `(`, an annotation with its name (`int... @A(1) n`).
+    declaring: bool,
+    /// The names directly in it.
+    seen: HashSet<&'a str>,
+}
+
+/// Whether one bracket of `text` declares a name twice, as far as its tokens
+/// tell: if not, `text` is not parsed. Java lets no block, parameter list or
+/// loop header do so either, so this needn't know which brackets are lists. A
+/// name too many costs a parse, one too few a wrong clean merge.
 fn may_repeat(text: &str) -> bool {
-    // No operator is outside ASCII, so what is there belongs to a name.
-    let is_word = |c: char| match c {
-        '_' | '$' => true,
-        _ if c.is_ascii() => c.is_ascii_alphanumeric(),
-        _ => !c.is_whitespace(),
-    };
     let elements = text.contains("@interface");
-    let mut seen = HashSet::new();
+    // A unit can close brackets it didn't open, so the first is never popped.
+    let mut outer: Vec<Open> = Vec::new();
+    let mut open = Open::default();
+    let mut previous = "";
     let mut rest = text;
-    // The word that ends where `rest` starts.
-    let mut last_word = "";
-    while let Some(start) = rest.find(is_word) {
-        let (gap, from) = rest.split_at(start);
-        let (word, after) = from.split_at(from.find(|c| !is_word(c)).unwrap_or(from.len()));
-        rest = after;
-        let before = gap.trim_end_matches([' ', '\t']);
-        let previous = std::mem::replace(&mut last_word, word);
-        if word.starts_with(|c: char| c.is_ascii_digit()) {
-            continue;
-        }
-        let mut next = after.trim_start().chars();
-        let next = (next.next(), next.next());
-        let ends_name = match next.0 {
-            Some(';' | ',' | ')' | '[' | '/') => true,
-            Some('=') => next.1 != Some('='),
-            Some('(') => elements,
-            _ => false,
-        };
-        // On the line of the word only: a `//` comment may end above it.
-        let is_value = if before.is_empty() {
-            matches!(previous, "return" | "throw")
-        } else {
-            before.ends_with('=')
-                || (before.ends_with('.') && !before.ends_with("..."))
-                || (before.ends_with('(') && !matches!(next.0, Some('=' | '/')))
-        };
-        if ends_name && !is_value && !seen.insert(word) {
+    loop {
+        let Some(token) = next_token(&mut rest) else {
             return true;
+        };
+        match token {
+            "" => return false,
+            "(" | "[" | "{" => {
+                let inner = Open {
+                    paren: token == "(",
+                    ..Open::default()
+                };
+                outer.push(std::mem::replace(&mut open, inner));
+            }
+            ")" | "]" | "}" => {
+                if let Some(around) = outer.pop() {
+                    open = around;
+                }
+            }
+            ";" => open.declaring = false,
+            "..." => open.declaring = true,
+            _ if is_name(token) => {
+                let Some(next) = after_name(rest) else {
+                    return true;
+                };
+                let after_type = matches!(previous, ">" | "]" | "...")
+                    || (previous.starts_with(is_word) && !NOT_A_TYPE.contains(&previous));
+                let goes_on = open.declaring && previous == if open.paren { ")" } else { "," };
+                let declared = (after_type || goes_on)
+                    && match next {
+                        ";" | "," | "=" | ")" => true,
+                        // `int n @A [];`
+                        "@" => !MODIFIERS.contains(&token),
+                        // An element of an annotation type.
+                        "()" => elements,
+                        _ => false,
+                    };
+                open.declaring |= declared && !open.paren;
+                // `@A(n = 1)`
+                let key = open.paren && matches!(previous, "(" | ",") && next == "=";
+                if (declared || key) && !open.seen.insert(token) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        previous = token;
+    }
+}
+
+/// The token after a name, without the `[]` of an old-style array: `()` for
+/// an empty list with no body after it. `None` as for [`next_token`].
+fn after_name(mut rest: &str) -> Option<&str> {
+    loop {
+        let token = next_token(&mut rest)?;
+        match token {
+            "[" if next_token(&mut rest)? == "]" => {}
+            "(" if next_token(&mut rest)? == ")" => {
+                let has_body = next_token(&mut rest)? == "{";
+                return Some(if has_body { token } else { "()" });
+            }
+            _ => return Some(token),
         }
     }
-    false
+}
+
+/// Takes the next token off `rest`, past space and comments: a word or number,
+/// `->`, `==`, `...`, the opening quote of a literal, or one character. It is
+/// empty at the end, and `None` if a literal or comment can't be read.
+fn next_token<'a>(rest: &mut &'a str) -> Option<&'a str> {
+    loop {
+        *rest = rest.trim_start();
+        if let Some(comment) = rest.strip_prefix("//") {
+            *rest = comment.split_once('\n').map_or("", |(_, after)| after);
+        } else if let Some(comment) = rest.strip_prefix("/*") {
+            *rest = comment.split_once("*/")?.1;
+        } else {
+            break;
+        }
+    }
+    for quote in ["\"\"\"", "\"", "'"] {
+        if let Some(literal) = rest.strip_prefix(quote) {
+            *rest = after_literal(literal, quote)?;
+            return Some(quote);
+        }
+    }
+    let len = match rest.chars().next() {
+        None => 0,
+        Some(c) if is_word(c) => rest.find(|c| !is_word(c)).unwrap_or(rest.len()),
+        Some(c) => ["->", "==", "..."]
+            .iter()
+            .find(|s| rest.starts_with(**s))
+            .map_or(c.len_utf8(), |s| s.len()),
+    };
+    let (token, after) = rest.split_at(len);
+    *rest = after;
+    Some(token)
+}
+
+/// What follows a literal whose opening `quote` was just read. `None` if it
+/// has no end, or code in it (`\{`).
+fn after_literal<'a>(mut text: &'a str, quote: &str) -> Option<&'a str> {
+    let first = quote.chars().next()?;
+    loop {
+        text = text.get(text.find(['\\', first])?..)?;
+        if let Some(after) = text.strip_prefix(quote) {
+            return Some(after);
+        }
+        let mut chars = text.chars();
+        if chars.next() == Some('\\') && chars.next()? == '{' {
+            return None;
+        }
+        text = chars.as_str();
+    }
+}
+
+fn is_word(c: char) -> bool {
+    match c {
+        '_' | '$' => true,
+        _ if c.is_ascii() => c.is_ascii_alphanumeric(),
+        // No operator is outside ASCII, so what is there belongs to a name.
+        _ => !c.is_whitespace(),
+    }
+}
+
+fn is_name(token: &str) -> bool {
+    token.starts_with(|c| is_word(c) && !c.is_ascii_digit())
 }
 
 /// For each name that a list of `text` repeats, how many lists do. `None` if
@@ -334,23 +470,66 @@ mod tests {
             ("int n; long n;", true),
             ("int n = 1; int n;", true),
             ("int n[]; int a, n;", true),
+            ("int n [ ] []; int[] n;", true),
+            ("int n @A [] = x; List<A> n;", true),
+            ("int a = f(1, 2), n; int n;", true),
+            ("Object a = new X() { int b; }, n; int n;", true),
             ("(int n, int... n)", true),
             ("(int n, int ... n)", true),
+            ("(int n, int... @A(1) n)", true),
+            ("(final int n, @A(1) int n)", true),
             ("@A(n = 1, n = 2)", true),
             ("@A(n /* c */ = 1, n = 2)", true),
             ("int n // c\n; int n;", true),
-            // The line above may end in a comment.
             ("int // a =\n n; int // return\n n;", true),
-            ("int // a.\n n; int // (\n n;", true),
-            // Values and calls.
+            ("int /* ( { */ n; int n;", true),
+            ("} int n; } int n;", true),
+            // The brackets and quotes in a literal are no code.
+            ("int n = '\\''; char c = '{'; int n;", true),
+            ("int n = \"\\\"{\"; int n;", true),
+            ("String n = \"\"\"\n \" \\\"\"\" {\n\"\"\"; int n;", true),
+            ("String s = \"int n; int n;\";", false),
+            ("// int n; int n;\n/* int n; int n; */", false),
+            // What can't be read is left to the parser.
+            ("int a = \"", true),
+            ("int a = '", true),
+            ("int a; /* ", true),
+            ("f(\"\\{g()}\");", true),
+            // Lists of their own.
+            ("class S { int n; } class T { int n; }", false),
+            ("void f(int n) {} void g(int n) {}", false),
+            ("{ int n = 1; } { int n = 2; }", false),
+            ("@A(n = 1) @B(n = 2)", false),
+            // Values, types and calls.
             ("n == 1; n == 2;", false),
-            ("a = n; b = n;", false),
+            ("int n = 1; n = 2; n = 3;", false),
+            ("if (a) n = 1; else n = 2; if (b) c(); else n = 3;", false),
+            ("a = n; b = n; a[0] = n; b[n] = n;", false),
             ("return n; return n; throw n; throw n;", false),
+            ("case 1 -> n; case 2 -> n;", false),
             ("a.n; b.n; a. n;", false),
-            ("f(n); g(n, 1);", false),
+            ("f(n); g(n, 1); f(a, n, n);", false),
+            ("private final int[] a; private final int[] b;", false),
+            ("private final @A int a; private final @A int b;", false),
+            ("Map<A, B, C> a; Map<A, B, C> b;", false),
+            ("void f() throws E; void g() throws E, F;", false),
+            (
+                "class A implements I, J {} class B implements I, J {}",
+                false,
+            ),
+            ("int[] a = {n, n, n};", false),
             ("return 1; return 1; f(1, 1);", false),
             ("n(); n();", false),
+            ("int n(); int n(int a);", false),
             ("@interface A { int n(); long n(); }", true),
+            (
+                "@interface A {} class S { int n; int n() { return n; } }",
+                false,
+            ),
+            (
+                "@interface A { int n() default X; int m() default X; }",
+                false,
+            ),
         ] {
             assert_eq!(may_repeat(text), want, "{text}");
         }
@@ -364,11 +543,21 @@ mod tests {
             assert!(!doubled(java(), [merged; 3], merged), "{merged}");
             count() - before
         };
-        let methods = "class S {\n  int a() { return 1; }\n  int b() { return 1; }\n}\n";
-        assert_eq!(parses(methods), 0);
-        assert_eq!(parses("class S { int a; int b; }"), 0);
-        // `n` is a field and a parameter: the inputs are still not parsed.
-        assert_eq!(parses("class S { int n; void f(int n) {} }"), 1);
+        for text in [
+            "class S {\n  int a() { return 1; }\n  int b() { return 1; }\n}\n",
+            "interface S { void f(int id); void g(int id); }",
+            "class S {\n  void f(int id) { h(id); }\n  void g(int id) { h(id); }\n}\n",
+            "void f() {\n  int i = 0;\n  i = 1;\n}\n",
+            "void f() {\n  for (int i = 0; i < 3; i++) g(i);\n  for (int i = 0; i < 4; i++) g(i);\n}\n",
+            // Lists without a repeat.
+            "class S { int a; int b; }",
+            "class S { int n; void f(int n) {} }",
+        ] {
+            assert_eq!(parses(text), 0, "{text}");
+        }
+        // A field and an element may share a name: the inputs are still not
+        // parsed.
+        assert_eq!(parses("@interface S { int n = 1; int n(); }"), 1);
     }
 
     #[test]
