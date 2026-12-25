@@ -462,7 +462,7 @@ fn next_step(
         }
     }
     let supported = Language::from_path(Path::new(path)).is_some()
-        || structured::format_for(Path::new(path)).is_some();
+        || structured::format_for(Path::new(path)).is_some_and(|f| !f.line_only());
     match why.reason {
         Reason::DeleteVsChange => format!(
             "one side deleted it: keep it with `git add {q}` or drop it with `git rm {q}`"
@@ -1247,7 +1247,8 @@ mod tests {
             ("a.py", Some("yonk"), None),
             ("a.py", None, None),
             // Yonk's lines would not route it anyway: unsupported_file.
-            ("notes.txt", Some("union"), None),
+            ("notes.rst", Some("union"), None),
+            ("notes.txt", Some("union"), Some("merge=union")),
         ];
         for (path, attr, want) in cases {
             assert_eq!(
