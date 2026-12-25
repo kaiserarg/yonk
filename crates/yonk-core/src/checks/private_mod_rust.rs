@@ -18,6 +18,11 @@
 //! `mod` items that lead to them. A path that starts with an imported name
 //! (`use crate::a; a::convert::f()`) is followed through that one import.
 //!
+//! A path in the arguments of a standard macro that takes plain values
+//! (`println!("{}", crate::a::convert::f())`) counts like one in other code.
+//! It is left out when a file of the merge defines a macro of that name, when
+//! the user's file imports one, or when the arguments declare items.
+//!
 //! # What is left out
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
@@ -31,8 +36,10 @@
 //!
 //! Known misses:
 //!
-//! - a path in a macro's arguments or in `#[derive(..)]`;
-//! - one from another crate, such as a file in `tests/`;
+//! - a path in the arguments of any other macro, also of one inside a standard
+//!   macro's, or in `#[derive(..)]`;
+//! - one from another crate, such as a file in `tests/`: the library's name is
+//!   in `Cargo.toml`, which this check does not get;
 //! - one that starts with a name imported inside a function or by a glob, or
 //!   whose import itself starts with an imported name;
 //! - one that reaches an imported name through `self::` or `super::`.
@@ -42,12 +49,38 @@
 //! One walk of each version of a file that a side changed and whose four
 //! versions all have the word `mod`. Only when a module was narrowed: one walk
 //! of every merged file, and then, only if one has a use out of reach, of the
-//! other versions that have the module's name.
+//! other versions that have the module's name. These walks also go through the
+//! arguments of the macro calls that have the name.
 
 use super::paths_rust::{children, may_define, name, scope, segments, text, RustFile};
 use super::{walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
 use std::collections::{BTreeMap, HashSet};
 use tree_sitter::Node;
+
+/// The standard macros whose arguments are plain values: the same list as
+/// `VALUE_MACROS` in `locals_rust.rs`.
+const VALUE_MACROS: &[&str] = &[
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "dbg",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "eprint",
+    "eprintln",
+    "format",
+    "format_args",
+    "panic",
+    "print",
+    "println",
+    "todo",
+    "unimplemented",
+    "unreachable",
+    "vec",
+    "write",
+    "writeln",
+];
 
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
@@ -76,16 +109,16 @@ fn findings(files: &[RustFile], opaque: &[&str]) -> Option<Vec<Finding>> {
     }
     let names: HashSet<&str> = targets.iter().map(|t| t.name).collect();
 
-    let merged = Version::new(files, &places, MERGED, &names)?;
+    let merged = Version::new(files, &places, opaque, MERGED, &names)?;
     targets.retain(|t| {
         (0..files.len()).any(|file| merged.out_of_reach(t, file, true) > 0) && !merged.unclear(t)
     });
     if targets.is_empty() {
         return Some(Vec::new());
     }
-    let base = Version::new(files, &places, BASE, &names)?;
-    let ours = Version::new(files, &places, OURS, &names)?;
-    let theirs = Version::new(files, &places, THEIRS, &names)?;
+    let base = Version::new(files, &places, opaque, BASE, &names)?;
+    let ours = Version::new(files, &places, opaque, OURS, &names)?;
+    let theirs = Version::new(files, &places, opaque, THEIRS, &names)?;
 
     let mut out = Vec::new();
     for t in &targets {
@@ -351,6 +384,10 @@ struct Written<'a> {
     scope: Vec<&'a str>,
     /// Inside another item of that module (a function, an `impl`).
     nested: bool,
+    /// The macros whose arguments it is in, outermost first.
+    macros: Vec<&'a str>,
+    /// In a macro's arguments, where it may be something else than a path.
+    doubt: bool,
 }
 
 /// A name that an import outside of functions binds.
@@ -375,6 +412,8 @@ struct Facts<'a> {
     open: Vec<Vec<&'a str>>,
     /// Functions, constants, statics and macros, wherever they are.
     values: HashSet<&'a str>,
+    /// The macros it defines, wherever they are.
+    macros: HashSet<&'a str>,
     /// What imports and items inside functions bind.
     locals: HashSet<&'a str>,
     local_glob: bool,
@@ -398,7 +437,12 @@ impl<'a> Facts<'a> {
                     facts.add_path(path, End::Code, node, src, names);
                 }
             }
-            _ => facts.add_item(node, src),
+            kind => {
+                facts.add_item(node, src);
+                if kind == "macro_invocation" {
+                    facts.add_macro(node, src, names);
+                }
+            }
         });
         Some(facts)
     }
@@ -420,11 +464,98 @@ impl<'a> Facts<'a> {
                 end,
                 scope,
                 nested,
+                macros: Vec::new(),
+                doubt: false,
             });
         }
     }
 
+    /// Add the paths in the arguments of the macro call `node`, which the
+    /// parser leaves as tokens.
+    fn add_macro(&mut self, node: Node, src: &'a str, names: &HashSet<&str>) {
+        if !text(node, src).is_some_and(|t| names.iter().any(|n| t.contains(n))) {
+            return;
+        }
+        let (Some((scope, nested)), Some(called)) = (
+            scope(node, src),
+            node.child_by_field_name("macro").and_then(|m| text(m, src)),
+        ) else {
+            return;
+        };
+        let called = segments(called);
+        let (known, called) = match called.as_slice() {
+            [name] | ["std" | "core" | "alloc", name] | ["", "std" | "core" | "alloc", name] => {
+                (VALUE_MACROS.contains(name), *name)
+            }
+            _ => (false, ""),
+        };
+        let first = self.paths.len();
+        let mut items = false;
+        let mut todo: Vec<(Node, Vec<&'a str>, bool)> = children(node)
+            .into_iter()
+            .filter(|n| n.kind() == "token_tree")
+            .map(|n| (n, vec![called], !known))
+            .collect();
+        while let Some((group, macros, doubt)) = todo.pop() {
+            let tokens = children(group);
+            let kind = |i: Option<usize>| i.and_then(|i| tokens.get(i)).map_or("", Node::kind);
+            let mut i = 0;
+            while let Some(&token) = tokens.get(i) {
+                let at = i;
+                i += 1;
+                items |= declares_item(token, src);
+                if token.kind() == "token_tree" {
+                    let mut inner = macros.clone();
+                    let unknown = match (kind(at.checked_sub(2)), kind(at.checked_sub(1))) {
+                        // An attribute, `#[..]` or `#![..]`.
+                        (_, "#") | ("#", "!") => true,
+                        ("identifier", "!") => {
+                            let name = text(tokens[at - 2], src).unwrap_or_default();
+                            inner.push(name);
+                            !VALUE_MACROS.contains(&name) || kind(at.checked_sub(3)) == "::"
+                        }
+                        _ => false,
+                    };
+                    todo.push((token, inner, doubt || unknown));
+                    continue;
+                }
+                if !matches!(token.kind(), "crate" | "self" | "super" | "identifier")
+                    || matches!(kind(at.checked_sub(1)), "::" | "." | "$")
+                {
+                    continue;
+                }
+                while kind(Some(i)) == "::" && is_segment(kind(Some(i + 1))) {
+                    i += 2;
+                }
+                let path: Vec<&'a str> = tokens[at..i]
+                    .iter()
+                    .step_by(2)
+                    .filter_map(|n| text(*n, src))
+                    .flat_map(segments)
+                    .collect();
+                if path.iter().any(|s| names.contains(s)) {
+                    self.paths.push(Written {
+                        path,
+                        end: End::Code,
+                        scope: scope.clone(),
+                        nested,
+                        macros: macros.clone(),
+                        // `a::m!(..)` calls a macro.
+                        doubt: doubt || kind(Some(i)) == "!",
+                    });
+                }
+            }
+        }
+        // They may bind the first name of any of these paths.
+        if items {
+            self.paths[first..].iter_mut().for_each(|w| w.doubt = true);
+        }
+    }
+
     fn add_item(&mut self, node: Node, src: &'a str) {
+        if node.kind() == "macro_definition" {
+            self.macros.extend(name(node, "name", src));
+        }
         match node.kind() {
             "mod_item" => {
                 let Some(name) = name(node, "name", src) else {
@@ -657,10 +788,30 @@ fn is_prefix(node: Node) -> bool {
     above.is_some_and(|n| matches!(n.kind(), "scoped_identifier" | "scoped_type_identifier"))
 }
 
+/// Whether a token of this kind can follow `::` in a path. The words that are
+/// keywords only in some places are tokens of their own.
+fn is_segment(kind: &str) -> bool {
+    matches!(
+        kind,
+        "crate" | "self" | "super" | "identifier" | "primitive_type" | "default" | "union" | "gen"
+    )
+}
+
+/// Whether `token`, in a macro's arguments, may start an item or an import.
+fn declares_item(token: Node, src: &str) -> bool {
+    match token.kind() {
+        "use" | "mod" | "fn" | "struct" | "enum" | "trait" | "type" | "const" | "static" => true,
+        "identifier" => matches!(text(token, src), Some("extern" | "macro_rules")),
+        _ => false,
+    }
+}
+
 /// The files of the merge in one version.
 struct Version<'m, 't, 'a> {
     files: &'m [RustFile<'t, 'a>],
     places: &'m [Place<'a>],
+    /// The merged files that can't be parsed.
+    opaque: &'m [&'m str],
     /// What each file holds, empty for one that matters to no target.
     facts: Vec<Facts<'a>>,
 }
@@ -671,6 +822,7 @@ impl<'m, 't, 'a> Version<'m, 't, 'a> {
     fn new(
         files: &'m [RustFile<'t, 'a>],
         places: &'m [Place<'a>],
+        opaque: &'m [&'m str],
         v: usize,
         names: &HashSet<&str>,
     ) -> Option<Self> {
@@ -687,6 +839,7 @@ impl<'m, 't, 'a> Version<'m, 't, 'a> {
         Some(Version {
             files,
             places,
+            opaque,
             facts,
         })
     }
@@ -705,11 +858,24 @@ impl<'m, 't, 'a> Version<'m, 't, 'a> {
         self.facts.get(file).map_or(0, |facts| {
             let may = |w: &&Written<'a>| {
                 w.path.iter().skip(1).any(|s| *s == t.name)
-                    && facts.unsure(w)
+                    && (self.in_doubt(facts, w) || facts.unsure(w))
                     && !self.leads_through(t, file, w, only_mod)
             };
             facts.paths.iter().filter(may).count()
         })
+    }
+
+    /// Whether `w`, in the file with `facts`, is in the arguments of a macro
+    /// that may not take plain values: another one, or one with a standard
+    /// macro's name.
+    fn in_doubt(&self, facts: &Facts<'a>, w: &Written<'a>) -> bool {
+        w.doubt
+            || w.macros.iter().any(|m| {
+                facts.locals.contains(m)
+                    || facts.aliases.iter().any(|a| a.name == *m)
+                    || self.facts.iter().any(|f| f.macros.contains(m))
+                    || may_define(self.opaque, "macro_rules!", m)
+            })
     }
 
     /// Whether `w` in `file` leads through `t` from where it can't be seen.
@@ -722,6 +888,9 @@ impl<'m, 't, 'a> Version<'m, 't, 'a> {
         ) else {
             return false;
         };
+        if self.in_doubt(facts, w) {
+            return false;
+        }
         // `lib.rs` and `main.rs` are roots of two crates.
         if file != t.file && (place.krate != home.krate || home.module.is_empty()) {
             return false;
