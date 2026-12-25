@@ -1,8 +1,9 @@
 //! A Java class one side moved to another package, and a use of it at its old
 //! place the other side adds: one side turns `p.K` into `q.K`, the other adds
-//! `import p.K`, the full name `p.K`, or a bare `K` in a file of package `p`.
-//! The edits are in different files, so the merge is clean, and the result
-//! doesn't compile. It is reported as a [`FindingKind::BrokenReference`]
+//! `import p.K`, the full name `p.K`, a bare `K` in a file of package `p`, or
+//! `p.K.In`, a type nested in `K`, as an import or a type. The edits are in
+//! different files, so the merge is clean, and the result doesn't compile. It
+//! is reported as a [`FindingKind::BrokenReference`]
 //! ([`super::broken_references`] can't see it: the merge still defines `K`),
 //! once for each file and class.
 //!
@@ -15,12 +16,19 @@
 //! An import counts when the other side added it to the file and the merge
 //! kept it: `import p.K`, `import static p.K.*`, or `import static p.K.m`
 //! where `m` is a static member written in `K` itself, before and after the
-//! move. `import p.*`, and any import of a nested type, is never reported.
+//! move. So does `import p.K.In`, where `In` is a nested type as below.
+//! `import p.*` is never reported.
 //!
 //! A name counts when the other side has more uses of it in the file than base
 //! and the merge kept one: `p.K` as a type (`new p.K()`, `@p.K`) or before a
 //! member (`p.K.run()`, `p.K::new`), and `K` in the same places when the file
 //! is in package `p` on that side and in the merge.
+//!
+//! The full name of a nested type, `p.K.In`, counts in the same way where it is
+//! a type (`new p.K.In()`, `List<p.K.In>`, `@p.K.In`). `In` must be a type
+//! written in `K` itself, before and after the move, that is not `private`;
+//! for a user in another package it was public, and so was `K`. An inherited
+//! `In` is not looked for.
 //!
 //! Anything uncertain reports nothing:
 //!
@@ -32,8 +40,8 @@
 //! - the repository's files can't be listed, or there is no repository
 //!   ([`super::check_merge`]);
 //! - the moving side itself still imports `p.K`, or for a name still uses it in
-//!   that form: it was broken already, or a file the merge doesn't show
-//!   declares the class;
+//!   that form (`p.K.In` is one of `p.K`): it was broken already, or a file the
+//!   merge doesn't show declares the class;
 //! - the use is in another source tree than the class was, unless it is a
 //!   test of the same module (`src/test/java` and `src/main/java`): that tree
 //!   may see another `p.K`.
@@ -47,13 +55,14 @@
 //! - `K.run()` may use a variable: the file has one of that name;
 //! - `java.lang` has a public type `K`, which the merge would use.
 //!
-//! In `p.K`, `p` may be a variable or a class. It reports nothing when
+//! In `p.K` and `p.K.In`, `p` may be a variable or a class. It reports nothing
+//! when
 //!
 //! - the first name of `p` starts with an uppercase letter, or the file
 //!   imports it, declares a type or type parameter of that name, or uses it
 //!   where a variable may be;
-//! - for `p.K.run()`, the file has a static wildcard import, or the use is in
-//!   the body of a type that may inherit a field `p`;
+//! - for `p.K.run()` or a cast to `p.K.In`, the file has a static wildcard
+//!   import, or the use is in the body of a type that may inherit a field `p`;
 //! - another file of the merge declares a type of that name, or an unchanged
 //!   file is named like one.
 //!
@@ -64,10 +73,11 @@
 //! with another name that declares `p.K` is not found, nor is a Java file with
 //! another name that declares a package-private `p.K` in another source tree.
 //!
-//! Still missed: a nested type through its class (`p.K.Inner` or `K.Inner` as
-//! a type), and the bare names left out above: in a file with a wildcard
-//! import, in a type with a supertype, or of a class named like one of
-//! `java.lang`.
+//! Still missed: a nested type through the bare name (`K.In` as a type), one
+//! nested deeper (`p.K.In.Deep`), one `K` inherits, `import p.K.*`, and a
+//! static import of a nested type or through one (`import static p.K.In`); and
+//! the bare names left out above: in a file with a wildcard import, in a type
+//! with a supertype, or of a class named like one of `java.lang`.
 //!
 //! # Cost
 //!
@@ -77,8 +87,8 @@
 //! files where that side changed the imports and names such a class in them, or
 //! names it more often than base in the rest of the text, and once there is
 //! such a new name to report, for the moving side's files that mention the
-//! class. The repository is listed once, and read at most once, only when there
-//! is something to report.
+//! class, and for a nested type, those that declare it. The repository is
+//! listed once, and read at most once, only when there is something to report.
 
 use super::{
     analyze, mentions, strip_dup_suffix, walk, FileAnalysis, FileVersions, Finding, FindingKind,
@@ -179,7 +189,9 @@ pub(super) fn moved_classes(
                     continue;
                 }
                 let added = merge.added_names(f, mv).unwrap_or_default();
-                if !added.any() || merge.seen_from(f, mv).map_or(true, |old| old.is_empty()) {
+                if !(added.forms.any() || !added.nested.is_empty())
+                    || merge.seen_from(f, mv).map_or(true, |old| old.is_empty())
+                {
                     continue;
                 }
                 let key = (mv.from.as_str(), mv.name);
@@ -187,19 +199,25 @@ pub(super) fn moved_classes(
                     continue;
                 }
                 let clear = clear.entry(key).or_insert_with(|| merge.clear_forms(mv));
-                for (what, found) in [
-                    (Use::Full, added.full && clear.full),
-                    (Use::Bare, added.bare && clear.bare),
-                ] {
-                    if found {
-                        broken.push(Broken {
-                            file: f,
-                            side: *side,
-                            mv,
-                            what,
-                        });
-                    }
-                }
+                let moved_along = |inner: &&str| merge.has_nested(f, mv, inner) == Some(true);
+                // One finding is enough, so `K` is read only without a full name.
+                let full = added.forms.full && clear.full;
+                let nested = if clear.full && !full {
+                    added.nested.into_iter().find(moved_along)
+                } else {
+                    None
+                };
+                let uses = [
+                    full.then_some(Use::Full),
+                    nested.map(|inner| Use::Nested(inner.to_string())),
+                    (added.forms.bare && clear.bare).then_some(Use::Bare),
+                ];
+                broken.extend(uses.into_iter().flatten().map(|what| Broken {
+                    file: f,
+                    side: *side,
+                    mv,
+                    what,
+                }));
             }
         }
     }
@@ -215,7 +233,7 @@ pub(super) fn moved_classes(
         let still_there = *remains
             .entry((&b.mv.from, b.mv.name))
             .or_insert_with(|| unchanged.may_declare(b.mv));
-        let hidden = matches!(b.what, Use::Full) && unchanged.has_file_named(b.mv.root());
+        let hidden = b.what.has_package() && unchanged.has_file_named(b.mv.root());
         if !still_there && !hidden {
             report(b, out);
         }
@@ -236,8 +254,18 @@ enum Use {
     Import(Import),
     /// `p.K`
     Full,
+    /// `p.K.In` as a type, with the name of the nested type.
+    Nested(String),
     /// `K`, in package `p`.
     Bare,
+}
+
+impl Use {
+    /// Whether it is a name in the code that starts with the package, which a
+    /// type of that name would hide.
+    fn has_package(&self) -> bool {
+        matches!(self, Use::Full | Use::Nested(_))
+    }
 }
 
 /// An answer for each of the two forms of a name, `p.K` and `K`.
@@ -251,6 +279,14 @@ impl Forms {
     fn any(self) -> bool {
         self.full || self.bare
     }
+}
+
+/// The uses of a class the other side added to a file.
+#[derive(Debug, Default)]
+struct Added<'a> {
+    forms: Forms,
+    /// The names after `p.K.` in types, such as `In`.
+    nested: Vec<&'a str>,
 }
 
 /// The files the merge did not change that are named like a moved class: a
@@ -274,7 +310,7 @@ impl Unchanged {
         broken: &[Broken],
     ) -> Option<Self> {
         let classes: BTreeSet<&str> = broken.iter().map(|b| b.mv.name).collect();
-        let full = broken.iter().filter(|b| matches!(b.what, Use::Full));
+        let full = broken.iter().filter(|b| b.what.has_package());
         let roots: BTreeSet<&str> = full.map(|b| b.mv.root()).collect();
         let names: Vec<String> = classes
             .union(&roots)
@@ -360,6 +396,7 @@ fn report(broken: &Broken, out: &mut Vec<Finding>) {
     let added = match what {
         Use::Import(import) => format!("`{}`", import.written()),
         Use::Full => format!("a use of `{}.{}`", mv.from, mv.name),
+        Use::Nested(inner) => format!("a use of `{}.{}.{inner}`", mv.from, mv.name),
         Use::Bare => format!("a use of `{}` in package `{}`", mv.name, mv.from),
     };
     out.push(Finding {
@@ -502,7 +539,8 @@ impl<'m, 'a> Merge<'m, 'a> {
             if old.contains(&import) || !new.contains(&import) {
                 continue;
             }
-            let mv = moves.values().flatten().find(|mv| import.reaches(mv));
+            let mut all = moves.values().flatten();
+            let mv = all.find(|mv| import.reaches(mv) || import.nested(mv).is_some());
             out.extend(mv.map(|mv| (mv, import)));
         }
         Some(out)
@@ -520,11 +558,12 @@ impl<'m, 'a> Merge<'m, 'a> {
     }
 
     /// The forms in which the other side added a use of the class to `f`,
-    /// outside the imports, and the merge has one. `None` if that can't be read.
-    fn added_names(&self, f: &FileAnalysis, mv: &Move) -> Option<Forms> {
+    /// outside the imports, and the merge has one, and the nested types it added
+    /// a use of by their full name. `None` if that can't be read.
+    fn added_names(&self, f: &FileAnalysis<'a>, mv: &Move) -> Option<Added<'a>> {
         let y = self.side.other().version();
         if f.src[y] == f.src[BASE] || !f.src[y].contains(mv.name) {
-            return Some(Forms::default());
+            return Some(Added::default());
         }
         let more = |word: &str| {
             let count = |v| words(f, v, word);
@@ -532,26 +571,33 @@ impl<'m, 'a> Merge<'m, 'a> {
         };
         // A bare name is a word in the full one too.
         if !more(mv.name) {
-            return Some(Forms::default());
+            return Some(Added::default());
         }
         let here = |v| package_of(f, v).as_deref() == Some(mv.from.as_str());
         let full = more(&format!("{}.{}", mv.from, mv.name));
         let bare = here(y) && here(MERGED) && !JAVA_LANG.contains(&mv.name);
         if !full && !bare {
-            return Some(Forms::default());
+            return Some(Added::default());
         }
         let (new, merged) = (names(f, y, mv)?, names(f, MERGED, mv)?);
         let kept = |new: Uses, merged: Uses| new.sure > 0 && merged.sure > 0;
+        let mut nested: Vec<&str> = Vec::new();
+        if full {
+            let both = |inner: &&str| kept(new.nested_uses(inner), merged.nested_uses(inner));
+            nested.extend(new.nested.keys().copied().filter(both));
+        }
         let full = full && kept(new.full, merged.full);
         let bare = bare && kept(new.bare, merged.bare);
-        if !full && !bare {
-            return Some(Forms::default());
+        if !full && !bare && nested.is_empty() {
+            return Some(Added::default());
         }
         let old = names(f, BASE, mv)?;
-        Some(Forms {
+        nested.retain(|inner| new.nested_uses(inner).sure > old.nested_uses(inner).written);
+        let forms = Forms {
             full: full && new.full.sure > old.full.written,
             bare: bare && new.bare.sure > old.bare.written,
-        })
+        };
+        Some(Added { forms, nested })
     }
 
     /// The forms the moving side has no use of any more, and for the full name,
@@ -594,6 +640,9 @@ impl<'m, 'a> Merge<'m, 'a> {
     /// Whether `import`, in `f`, meant the class that moved, and a member that
     /// moved with it. `None` if that can't be read.
     fn breaks(&self, f: &FileAnalysis, mv: &Move, import: &Import) -> Option<bool> {
+        if let Some(inner) = import.nested(mv) {
+            return self.has_nested(f, mv, inner);
+        }
         let y = self.side.other().version();
         let old = self.seen_from(f, mv)?;
         if old.is_empty() {
@@ -609,12 +658,31 @@ impl<'m, 'a> Merge<'m, 'a> {
                 && new.all(|k| has_static(k, MERGED, mv.name, member) == Some(true)),
         )
     }
+
+    /// Whether the class that moved has a nested type `inner` before and after
+    /// the move, which the code in `f` could use before. `None` if that can't be
+    /// read.
+    fn has_nested(&self, f: &FileAnalysis, mv: &Move, inner: &str) -> Option<bool> {
+        let y = self.side.other().version();
+        let old = self.seen_from(f, mv)?;
+        if old.is_empty() {
+            return Some(false);
+        }
+        let same_package = package_of(f, y)? == mv.from;
+        let has = |k: &FileAnalysis, v, same_package| {
+            has_type(k, v, mv.name, inner, same_package) == Some(true)
+        };
+        let mut new = mv.new.iter().filter_map(|&i| self.files.get(i));
+        Some(old.iter().all(|k| has(k, y, same_package)) && new.all(|k| has(k, MERGED, true)))
+    }
 }
 
 /// Whether version `v` imports the class from its old package, or may.
 fn still_imports(f: &FileAnalysis, v: usize, mv: &Move) -> bool {
     import_text(f, v).any(|text| mentions(text, mv.name))
-        && imports(f, v).map_or(true, |all| all.iter().any(|i| i.reaches(mv)))
+        && imports(f, v).map_or(true, |all| {
+            all.iter().any(|i| i.reaches(mv) || i.nested(mv).is_some())
+        })
 }
 
 /// One import declaration.
@@ -628,7 +696,8 @@ struct Import {
 
 impl Import {
     /// Whether it names the class at its old place, or what may be a static
-    /// member of it. A nested type's own import (`p.K.Inner`) does not count.
+    /// member of it. A nested type's own import (`p.K.In`) is
+    /// [`nested`](Self::nested).
     fn reaches(&self, mv: &Move) -> bool {
         let rest = self.path.strip_prefix(mv.from.as_str());
         let rest = rest.and_then(|r| r.strip_prefix('.'));
@@ -642,6 +711,17 @@ impl Import {
                 .is_some_and(|m| !m.is_empty() && !m.contains('.')),
             (false, true) => false,
         }
+    }
+
+    /// `In` when it is `import p.K.In`, of the class at its old place.
+    fn nested(&self, mv: &Move) -> Option<&str> {
+        if self.is_static || self.star {
+            return None;
+        }
+        let rest = self.path.strip_prefix(mv.from.as_str())?;
+        let rest = rest.strip_prefix('.')?.strip_prefix(mv.name)?;
+        let inner = rest.strip_prefix('.')?;
+        (!inner.is_empty() && !inner.contains('.')).then_some(inner)
     }
 
     /// The member a single static import that [`reaches`](Self::reaches) the
@@ -748,10 +828,18 @@ struct Uses {
 }
 
 /// The uses of a class outside the imports, by its full and its bare name.
-#[derive(Debug, Clone, Copy, Default)]
-struct Names {
+#[derive(Debug, Clone, Default)]
+struct Names<'a> {
     full: Uses,
     bare: Uses,
+    /// The types right after the full name, `In` in `p.K.In`.
+    nested: BTreeMap<&'a str, Uses>,
+}
+
+impl Names<'_> {
+    fn nested_uses(&self, inner: &str) -> Uses {
+        self.nested.get(inner).copied().unwrap_or_default()
+    }
 }
 
 /// What a name stands for at one place.
@@ -773,7 +861,7 @@ enum Role {
 }
 
 /// The uses of `mv`'s class in version `v`. `None` if they can't be read.
-fn names(f: &FileAnalysis, v: usize, mv: &Move) -> Option<Names> {
+fn names<'a>(f: &FileAnalysis<'a>, v: usize, mv: &Move) -> Option<Names<'a>> {
     let src = f.src[v];
     if !mentions(src, mv.name) {
         return Some(Names::default());
@@ -797,6 +885,7 @@ fn names(f: &FileAnalysis, v: usize, mv: &Move) -> Option<Names> {
     let (mut class_variable, mut bare_objects) = (false, Uses::default());
     let (mut full, mut full_objects) = (Uses::default(), Uses::default());
     let mut bare = Uses::default();
+    let mut nested: BTreeMap<&str, Uses> = BTreeMap::new();
     walk(&tree, |node| {
         let kind = node.kind();
         match kind {
@@ -838,7 +927,21 @@ fn names(f: &FileAnalysis, v: usize, mv: &Move) -> Option<Names> {
                     Role::Type => full.add(true),
                     Role::Object => full_objects.add(!static_star && !inherits()),
                     Role::Other => {}
-                    Role::Outer | Role::Declared | Role::Variable => full.any += 1,
+                    Role::Outer => {
+                        full.any += 1;
+                        let Some((outer, inner)) = nested_type(node, src) else {
+                            return;
+                        };
+                        match role(outer) {
+                            Role::Type => nested.entry(inner).or_default().add(true),
+                            Role::Object => {
+                                let sure = !static_star && !inherits();
+                                nested.entry(inner).or_default().add(sure);
+                            }
+                            _ => {}
+                        }
+                    }
+                    Role::Declared | Role::Variable => full.any += 1,
                 }
             }
             _ => {}
@@ -848,6 +951,7 @@ fn names(f: &FileAnalysis, v: usize, mv: &Move) -> Option<Names> {
     full = full.plus(full_objects);
     if root_hidden {
         full.sure = 0;
+        nested.values_mut().for_each(|uses| uses.sure = 0);
     }
     if class_variable {
         bare_objects.sure = 0;
@@ -858,7 +962,21 @@ fn names(f: &FileAnalysis, v: usize, mv: &Move) -> Option<Names> {
         bare.sure = 0;
         bare.any = 0;
     }
-    Some(Names { full, bare })
+    Some(Names { full, bare, nested })
+}
+
+/// The dotted name one part longer than `class`, the type before a nested one,
+/// and that part: `p.K.In` and `In` for `p.K`.
+fn nested_type<'t, 's>(class: Node<'t>, src: &'s str) -> Option<(Node<'t>, &'s str)> {
+    let mut outer = class.parent()?;
+    if outer.kind() == "generic_type" {
+        outer = outer.parent()?;
+    }
+    if !matches!(outer.kind(), "scoped_type_identifier" | "scoped_identifier") {
+        return None;
+    }
+    let inner = *children(outer).last()?;
+    Some((outer, src.get(inner.byte_range())?))
 }
 
 impl Uses {
@@ -1092,6 +1210,54 @@ fn has_static(f: &FileAnalysis, v: usize, class: &str, member: &str) -> Option<b
     Some(found)
 }
 
+/// Whether the top-level type `class` of version `v` itself declares a type
+/// `inner` that its package may see, or every package unless `same_package`.
+/// One it inherits is not found. `None` if the type can't be read.
+fn has_type(
+    f: &FileAnalysis,
+    v: usize,
+    class: &str,
+    inner: &str,
+    same_package: bool,
+) -> Option<bool> {
+    let tree = f.tree(v)?;
+    let src = f.src[v];
+    let is_named = |n: &Node, name: &str| {
+        let own = n.child_by_field_name("name");
+        own.and_then(|n| src.get(n.byte_range())) == Some(name)
+    };
+    let decl = children(tree.root_node())
+        .into_iter()
+        .find(|n| is_named(n, class))?;
+    // The members of an interface are public without the word.
+    let public_members = matches!(
+        decl.kind(),
+        "interface_declaration" | "annotation_type_declaration"
+    );
+    let sees = |n: Node| {
+        let modifiers = modifiers(n);
+        !modifiers.contains(&"private")
+            && (same_package || public_members || modifiers.contains(&"public"))
+    };
+    if !same_package && !modifiers(decl).contains(&"public") {
+        return Some(false);
+    }
+    let mut todo = children(decl.child_by_field_name("body")?);
+    let mut found = false;
+    while let Some(node) = todo.pop() {
+        match node.kind() {
+            "enum_body_declarations" => todo.extend(children(node)),
+            "class_declaration"
+            | "interface_declaration"
+            | "enum_declaration"
+            | "record_declaration"
+            | "annotation_type_declaration" => found |= is_named(&node, inner) && sees(node),
+            _ => {}
+        }
+    }
+    Some(found)
+}
+
 /// Whether one of the declarators of a field is called `name`.
 fn declares<'s>(field: Node, name: &str, named: impl Fn(Node) -> Option<&'s str>) -> bool {
     let mut c = field.walk();
@@ -1103,13 +1269,18 @@ fn declares<'s>(field: Node, name: &str, named: impl Fn(Node) -> Option<&'s str>
 
 /// Whether a member is `static` and not `private`.
 fn is_static(member: Node) -> bool {
-    let modifiers = children(member)
+    let modifiers = modifiers(member);
+    modifiers.contains(&"static") && !modifiers.contains(&"private")
+}
+
+/// The modifiers of a declaration, by node kind.
+fn modifiers(declaration: Node) -> Vec<&'static str> {
+    children(declaration)
         .into_iter()
         .filter(|c| c.kind() == "modifiers")
         .flat_map(children)
         .map(|m| m.kind())
-        .collect::<Vec<_>>();
-    modifiers.contains(&"static") && !modifiers.contains(&"private")
+        .collect()
 }
 
 /// The source tree of the file at `path`: its directory without those of its
@@ -1154,8 +1325,10 @@ mod tests {
     use crate::checks::analyze_file;
     use std::path::Path;
 
-    const OLD: &str = "package p;\n\npublic class K {\n    int a;\n}\n";
-    const NEW: &str = "package q;\n\npublic class K {\n    int a;\n}\n";
+    const OLD: &str =
+        "package p;\n\npublic class K {\n    int a;\n    public static class In {}\n}\n";
+    const NEW: &str =
+        "package q;\n\npublic class K {\n    int a;\n    public static class In {}\n}\n";
 
     /// The moves found when one side changes `p/K.java` to `old` and adds
     /// `q/K.java` with the text `new`.
@@ -1253,6 +1426,7 @@ mod tests {
             ("no import", "", NEW, ""),
             ("another import", "", NEW, "import java.util.List;"),
             ("the whole package", "", NEW, "import p.*;"),
+            ("a nested type", edited.as_str(), "", "import p.K.In;"),
         ] {
             assert_eq!(check(old, new, import), (0, 0), "{what}");
         }
@@ -1267,7 +1441,7 @@ mod tests {
         let in_package = |package: &str, body: &str| {
             format!("package {package};\n\npublic class B {{\n    {body}\n}}\n")
         };
-        for (package, name) in [("r", "p.K"), ("p", "K")] {
+        for (package, name) in [("r", "p.K"), ("p", "K"), ("r", "p.K.In")] {
             let text = |body: &str| in_package(package, body);
             let path = format!("{package}/B.java");
             let field = format!("{name} k;");
