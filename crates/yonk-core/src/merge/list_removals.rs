@@ -23,9 +23,16 @@
 //!
 //! - an element, a call or a text both sides add, also when only one of them
 //!   puts it under a condition (see [`Version::things`]);
+//! - elements both sides add with the same tag name or the same `key`,
+//!   whatever else they hold (see [`Version::added_tags`]). A moved element is
+//!   not an added one;
 //! - a name in one side's new lines that the other side removed, renamed or
 //!   declared anew in this unit (see [`names_hold`]). Names from outside the
-//!   unit are checked on the merged file, as for every merge.
+//!   unit are checked on the merged file, as for every merge;
+//! - a name in one side's new lines that base declares, or has as a property,
+//!   on a line the other side changed (see [`Version::names_on`]);
+//! - a merged unit that declares a name twice in one scope, also when a side
+//!   already did (see [`Version::declares_twice`]).
 //!
 //! Names one side removes from a list (a destructured parameter and its type)
 //! are not merged here. Whether the other side starts to use such a name can
@@ -81,8 +88,20 @@ pub(super) fn merge(
     if !o.things(&ours_new)?.is_disjoint(&t.things(&theirs_new)?) {
         return None;
     }
+    let [ours_added, theirs_added] = [o.added_tags(&b)?, t.added_tags(&b)?];
+    if !ours_added.is_disjoint(&theirs_added) {
+        return None;
+    }
+    if o.uses_any(&ours_new, &b.names_on(&theirs)?)?
+        || t.uses_any(&theirs_new, &b.names_on(&ours)?)?
+    {
+        return None;
+    }
     let (text, moved) = apply(&b, sides)?;
     let merged = Version::new(lang, &text)?;
+    if merged.declares_twice()? {
+        return None;
+    }
     let hold = names_hold(&b, &o, &t, &merged, &ours_new, &moved[0])?
         && names_hold(&b, &t, &o, &merged, &theirs_new, &moved[1])?;
     hold.then_some(text)
@@ -280,6 +299,134 @@ impl<'a> Version<'a> {
         Some(found)
     }
 
+    /// The tag names and `key`s of the elements that this version has more
+    /// often than `b`, anywhere in the unit and under any condition.
+    fn added_tags(&self, b: &Version) -> Option<HashSet<String>> {
+        let (was, now) = (b.tags()?, self.tags()?);
+        let mut found = HashSet::new();
+        for (text, nodes) in now {
+            if nodes.len() <= was.get(&text).map_or(0, Vec::len) {
+                continue;
+            }
+            // The same text, so the same name and key.
+            let tag = nodes.first()?;
+            // A fragment has no name.
+            let Some(name) = tag.child_by_field_name("name") else {
+                continue;
+            };
+            found.insert(format!("<{}", squeezed(self.of(name)?, "")));
+            for attribute in named_children(*tag) {
+                if attribute.kind() != "jsx_attribute" {
+                    continue;
+                }
+                if let [name, value] = named_children(attribute)[..] {
+                    if self.of(name)? == "key" {
+                        let value = squeezed(self.of(value)?, "{}\"'`");
+                        found.insert(format!("key {value}"));
+                    }
+                }
+            }
+        }
+        Some(found)
+    }
+
+    /// The opening tags of all elements, by their text.
+    fn tags(&self) -> Option<HashMap<String, Vec<Node<'_>>>> {
+        let mut found: HashMap<_, Vec<_>> = HashMap::new();
+        let mut todo = vec![self.tree.root_node()];
+        while let Some(node) = todo.pop() {
+            if matches!(
+                node.kind(),
+                "jsx_opening_element" | "jsx_self_closing_element"
+            ) {
+                let text = squeezed(self.of(node)?, "<>/");
+                found.entry(text).or_default().push(node);
+            }
+            todo.extend(named_children(node));
+        }
+        Some(found)
+    }
+
+    /// The names that this version, base, declares or has as a property on
+    /// the lines that `hunks` replace. The other side may have removed them,
+    /// even where it adds the name again as something else.
+    fn names_on(&self, hunks: &[Hunk]) -> Option<HashSet<&'a str>> {
+        let old: Option<Vec<_>> = hunks.iter().map(|h| self.bytes(&h.0)).collect();
+        let old = old?;
+        // By the place of the name: its declaration can span more lines.
+        let on = |n: &Node| {
+            old.iter()
+                .any(|r| r.start <= n.start_byte() && n.end_byte() <= r.end)
+        };
+        let mut found = HashSet::new();
+        let mut todo = vec![self.tree.root_node()];
+        while let Some(node) = todo.pop() {
+            let parent = node.parent().map_or("", |p| p.kind());
+            let property = match node.kind() {
+                "property_identifier" => parent != "jsx_attribute",
+                "shorthand_property_identifier" | "shorthand_property_identifier_pattern" => true,
+                "string" => matches!(parent, "pair" | "pair_pattern" | "property_signature"),
+                _ => false,
+            };
+            if property && on(&node) {
+                found.insert(unquoted(self.of(node)?));
+            }
+            if let Some((_, names)) = declaration(node) {
+                for name in names.into_iter().filter(on) {
+                    found.insert(self.of(name)?);
+                }
+            }
+            todo.extend(named_children(node));
+        }
+        Some(found)
+    }
+
+    /// Whether `nodes` use one of `names`, also as a string (`x['a']`).
+    fn uses_any(&self, nodes: &[Node], names: &HashSet<&str>) -> Option<bool> {
+        for node in nodes {
+            let quoted = matches!(node.kind(), "string" | "template_string")
+                && node
+                    .parent()
+                    .is_some_and(|p| matches!(p.kind(), "subscript_expression" | "pair_pattern"));
+            if (quoted || is_name(*node)) && names.contains(unquoted(self.of(*node)?)) {
+                return Some(true);
+            }
+        }
+        Some(false)
+    }
+
+    /// Whether a scope declares a name twice, a parameter and the body of its
+    /// function being one scope, or a `var` has the name of any other
+    /// declaration.
+    fn declares_twice(&self) -> Option<bool> {
+        let mut found = HashSet::new();
+        // Whether a name is declared by a `var`.
+        let mut by_var: HashMap<&str, bool> = HashMap::new();
+        let mut todo = vec![self.tree.root_node()];
+        while let Some(node) = todo.pop() {
+            if let Some((scope, names)) = declaration(node) {
+                let scope = match scope.parent() {
+                    Some(p) if scope.kind() == "statement_block" && has_parameters(p) => p,
+                    _ => scope,
+                };
+                let var = match node.kind() {
+                    "variable_declarator" => node.parent()?.kind() == "variable_declaration",
+                    "for_in_statement" => node.child_by_field_name("kind")?.kind() == "var",
+                    _ => false,
+                };
+                for name in names {
+                    let name = self.of(name)?;
+                    let other = by_var.insert(name, var);
+                    if !found.insert((scope.id(), name)) || other.is_some_and(|v| v || var) {
+                        return Some(true);
+                    }
+                }
+            }
+            todo.extend(named_children(node));
+        }
+        Some(false)
+    }
+
     /// How often each name stands in the code, as whatever kind of name.
     fn names(&self) -> Option<HashMap<&'a str, usize>> {
         let mut found = HashMap::new();
@@ -389,9 +536,7 @@ fn scope_of(node: Node, var: bool) -> Option<Node> {
         let found = match up.kind() {
             "program" => true,
             // The body of a function, not of a loop or `catch`.
-            "statement_block" if var => up
-                .parent()
-                .is_some_and(|p| p.kind().contains("function") || p.kind() == "method_definition"),
+            "statement_block" if var => up.parent().is_some_and(is_function),
             "statement_block" | "for_statement" | "switch_body" | "class_static_block" => !var,
             _ => false,
         };
@@ -400,6 +545,27 @@ fn scope_of(node: Node, var: bool) -> Option<Node> {
         }
         up = up.parent()?;
     }
+}
+
+fn is_function(node: Node) -> bool {
+    node.kind().contains("function") || node.kind() == "method_definition"
+}
+
+/// Whether what `node` binds itself is in one scope with its block.
+fn has_parameters(node: Node) -> bool {
+    is_function(node) || node.kind() == "catch_clause"
+}
+
+/// `text` without white space and the characters of `drop`.
+fn squeezed(text: &str, drop: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_whitespace() && !drop.contains(*c))
+        .collect()
+}
+
+/// A name without the quotes it can have as a key.
+fn unquoted(text: &str) -> &str {
+    text.trim_matches(['"', '\'', '`'])
 }
 
 /// The names that a pattern or a parameter list binds.

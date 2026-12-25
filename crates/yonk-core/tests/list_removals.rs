@@ -329,6 +329,138 @@ fn a_thing_both_sides_add_in_different_places_conflicts() {
     assert_conflict(JSX, [&b, &o, &t]);
 }
 
+/// Three constants, so that lines added after the first and after the third
+/// don't touch.
+const HEAD: [&str; 3] = [
+    "  const one = first(id);\n",
+    "  const two = second(id);\n",
+    "  const six = third(id);\n",
+];
+
+#[test]
+fn a_name_both_sides_declare_conflicts() {
+    let [one, two, six] = HEAD;
+    let head = HEAD.concat();
+    let ours = [one, "  const extra = f();\n", two, six].concat();
+    for extra in [
+        "  const extra = g();\n",
+        "  const {extra} = g();\n",
+        "  function extra() {}\n",
+        "  if (six) {\n    var extra = g();\n  }\n",
+    ] {
+        let theirs = [&*head, extra].concat();
+        let [b, o, t] = [
+            with_head(&head, CHILD),
+            with_head(&ours, "      {one && edit(id)}\n"),
+            with_head(&theirs, &[CHILD, HISTORY].concat()),
+        ];
+        assert_conflict(JSX, [&b, &o, &t]);
+    }
+}
+
+#[test]
+fn a_name_one_side_adds_as_a_parameter_and_the_other_in_the_body_conflicts() {
+    let new = [CHILD, "      <History />\n"].concat();
+    let body = [COMPACT, "  const extra = f();\n"].concat();
+    let param = |file: String| file.replace("id, edit", "id, extra, edit");
+    let b = with_head(COMPACT, CHILD);
+    for [o, t] in [
+        [with_head(&body, GUARDED), param(with_head(COMPACT, &new))],
+        [param(with_head(COMPACT, GUARDED)), with_head(&body, &new)],
+    ] {
+        assert_conflict(JSX, [&b, &o, &t]);
+    }
+}
+
+/// `Bar` with a type for its props on lines of its own.
+fn with_props(types: &[&str], children: &str) -> String {
+    let types: String = types.iter().map(|t| format!("  {t};\n")).collect();
+    bar(children).replace(
+        "{id, compact, edit}",
+        &format!("{{id, edit, ...props}}: {{\n{types}}}"),
+    )
+}
+
+/// The other side adds an attribute of the same name, so the name stands in
+/// the unit as often as before.
+#[test]
+fn a_removed_property_conflicts_when_an_attribute_has_its_name() {
+    let id = "id: string";
+    for (compact, guard) in [
+        ("compact: boolean", "      {!props.compact && edit(id)}\n"),
+        ("'compact': boolean", "      {!props.compact && edit(id)}\n"),
+        ("compact: boolean", "      {!props['compact'] && edit(id)}\n"),
+        ("compact: boolean", "      {!props[`compact`] && edit(id)}\n"),
+    ] {
+        let all = [id, compact, "last: string"];
+        let [b, o, t] = [
+            with_props(&all, CHILD),
+            with_props(&all, guard),
+            with_props(
+                &[id, "last: string"],
+                &[CHILD, "      <History compact />\n"].concat(),
+            ),
+        ];
+        assert_conflict(&["a.tsx"], [&b, &o, &t]);
+    }
+}
+
+/// The mirror: the side with the condition removes what the new child uses.
+#[test]
+fn a_new_child_that_uses_a_removed_property_conflicts() {
+    let all = ["id: string", "user: string", "compact: boolean"];
+    let guard = "      {!props.compact && edit(id)}\n";
+    let [b, o, t] = [
+        with_props(&all, CHILD),
+        with_props(
+            &["id: string", "compact: boolean"],
+            &["      <Export user=\"x\" />\n", guard].concat(),
+        ),
+        with_props(&all, &[CHILD, "      <History of={props.user} />\n"].concat()),
+    ];
+    assert_conflict(&["a.tsx"], [&b, &o, &t]);
+}
+
+#[test]
+fn elements_with_the_same_tag_or_key_on_both_sides_conflict() {
+    for (ours, theirs) in [
+        (
+            "<Button kind=\"a\">Save</Button>",
+            "<Button kind=\"b\">Send</Button>",
+        ),
+        ("<Menu.Item a />", "<Menu.Item b />"),
+        ("<Save key=\"extra\" />", "<Send key={'extra'} />"),
+        ("<Save key={`extra`} />", "<Send now key=\"extra\" />"),
+    ] {
+        let under = |c: &str| format!("{{id && {c}}}");
+        for [a, b] in [
+            [ours.to_owned(), theirs.to_owned()],
+            [ours.to_owned(), under(theirs)],
+            [under(ours), theirs.to_owned()],
+            [under(ours), under(theirs)],
+        ] {
+            let [a, b] = [a, b].map(|c| format!("      {c}\n"));
+            conflict_between(&[&a, GUARDED], &[CHILD, &b]);
+            conflict_between(&[GUARDED, &a], &[&b, CHILD]);
+        }
+    }
+}
+
+/// Only added elements count: one side moves a `Feature`, the other adds one.
+#[test]
+fn an_element_one_side_moves_and_a_new_one_with_its_tag_merge() {
+    let import = "      <Feature name=\"import\" />\n";
+    let long = "      <Menu>\n        <Undo />\n        <Redo />\n      </Menu>\n";
+    let new = "      <Feature name=\"history\" />\n";
+    let [b, o, t, want] = [
+        bar(&[import, long, CHILD].concat()),
+        bar(&[long, import, GUARDED].concat()),
+        bar(&[import, long, CHILD, new].concat()),
+        bar(&[long, import, GUARDED, new].concat()),
+    ];
+    assert_clean(JSX, [&b, &o, &t], &want);
+}
+
 /// The parameter list, its type and the body of one function.
 fn load(names: &[&str], types: &[&str], body: &str) -> String {
     let lines = |of: &[&str]| of.iter().map(|l| format!("  {l}\n")).collect::<String>();
@@ -365,6 +497,24 @@ fn a_removed_parameter_name_that_the_other_side_edits_or_uses_conflicts() {
     }
 }
 
+/// The other side adds a name on the line beside the removed one. Whether a
+/// caller of it starts to pass the removed name is not in this unit.
+#[test]
+fn a_parameter_removed_next_to_an_added_one_conflicts() {
+    let base = load(
+        &["url,", "fail,"],
+        &["url: string;", "fail: () => void;"],
+        "get(url, fail)",
+    );
+    let ours = load(&["url,"], &["url: string;"], "get(url)");
+    let theirs = load(
+        &["url,", "sort,", "fail,"],
+        &["url: string;", "sort: string;", "fail: () => void;"],
+        "get(url, fail)",
+    );
+    assert_conflict(TS, [&base, &ours, &theirs]);
+}
+
 #[test]
 fn an_argument_removed_next_to_an_added_one_conflicts() {
     let f = |args: &[&str]| {
@@ -389,6 +539,16 @@ fn constants_removed_next_to_an_added_one_merge() {
         "export const NEW = 'new';\nexport const TEN",
     );
     assert_clean(TS, [KEYS, ours, &theirs], &want);
+}
+
+/// One side also converts the file to CRLF, which the merge keeps.
+#[test]
+fn constants_removed_where_the_other_side_adds_one_and_converts_line_ends_merge() {
+    let new = "export const NEW = 'new';\n";
+    let ours = format!("{KEYS}{new}").replace('\n', "\r\n");
+    let theirs = "export const ONE = 'one';\nexport const TEN = 'ten';\n";
+    let want = format!("{theirs}{new}").replace('\n', "\r\n");
+    assert_clean(TS, [KEYS, &ours, theirs], &want);
 }
 
 #[test]
