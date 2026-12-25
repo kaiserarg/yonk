@@ -11,6 +11,9 @@ use yonk_core::{
     structured::{markdown::merge_with, Structured},
 };
 
+/// Rows of a table, or items of a list, as written.
+type Rows<'a> = &'a [&'a str];
+
 /// The merge under both line diffs, which must agree; `None` is a conflict.
 /// Git must conflict too, or the case tests nothing.
 fn merge(what: &str, base: &str, ours: &str, theirs: &str) -> Option<String> {
@@ -88,7 +91,7 @@ fn edits_of_different_rows_merge() {
     let red = "| `color` | Paint the output | `red` |";
     let deep = "| `depth` | How deep to look | 9 |";
     let base = inputs(&[COLOR, DEPTH, JOBS]);
-    let cases: [(&str, &[&str], &[&str], &[&str]); 5] = [
+    let cases: [(&str, Rows, Rows, Rows); 5] = [
         (
             "neighbours edited",
             &[red, DEPTH, JOBS],
@@ -228,7 +231,7 @@ fn version_rows_that_need_a_person_conflict() {
 #[test]
 fn rows_both_sides_touch_conflict() {
     let base = inputs(&[COLOR, DEPTH, JOBS]);
-    let cases: [(&str, &[&str], &[&str]); 9] = [
+    let cases: [(&str, Rows, Rows); 9] = [
         (
             "the same cell",
             &[COLOR, "| `depth` | How deep to look | 4 |", JOBS],
@@ -440,7 +443,7 @@ fn list_items_merge() {
 #[test]
 fn list_items_about_one_thing_conflict() {
     let base = list(&["- cut", "- fold"]);
-    let cases: [(&str, &[&str], &[&str]); 10] = [
+    let cases: [(&str, Rows, Rows); 10] = [
         ("one item edited", &["- cut", "- fold up"], &["- cut", "- fold down"]),
         ("removed and edited", &["- cut"], &["- cut", "- fold down"]),
         (
