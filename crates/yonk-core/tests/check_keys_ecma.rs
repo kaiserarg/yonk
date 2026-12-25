@@ -1002,13 +1002,36 @@ fn a_use_through_a_namespace_import_that_is_not_certain_is_silent() {
 
 #[test]
 fn a_namespace_that_is_passed_along_does_not_silence_other_uses() {
-    for added in ["one(m);", "const n = m;", "function h(m) {}"] {
+    for added in [
+        "one(m);",
+        "const n = m;",
+        "function h(m) {}",
+        // Not certain, so not reported itself.
+        "one(m);\none(m.K.b);",
+        "function h(m) {\n  return m.K.b;\n}",
+    ] {
         let files = [
             object("k.ts", AB, A, USE),
             user("u.ts", &format!("{SPACE}\n"), added),
         ];
         assert_broken(added, &files, "k.ts");
     }
+    // A write does.
+    let files = [
+        object("k.ts", AB, A, USE),
+        user("u.ts", &format!("{SPACE}\n"), "one(m);\nm.K.b = 1;"),
+    ];
+    assert_silent("write", &files);
+}
+
+/// The removing side may have been broken before the merge.
+#[test]
+fn an_uncertain_namespace_use_on_the_removing_side_is_silent() {
+    let files = [
+        object("k.ts", AB, A, USE),
+        same("u.ts", &format!("{SPACE}\none(m);\none(m.K.b);\n")),
+    ];
+    assert_silent("broken before", &files);
 }
 
 #[test]
@@ -1087,6 +1110,15 @@ fn a_use_through_a_barrel_of_the_merge_that_may_lead_elsewhere_is_silent() {
     assert_silent("broken before", &k_with(&before, USE, &others));
 }
 
+/// The merge's version of a barrel counts, not the one in base.
+#[test]
+fn a_barrel_that_one_side_gives_its_own_object_is_silent() {
+    let own = "export const K = { b: 3 };\n";
+    let mut files = k_and(FROM_BARREL, USE);
+    files.push(object("barrel.ts", "export * from './k';\n", own, ""));
+    assert_silent("changed barrel", &files);
+}
+
 /// A chain of barrels is followed, but not without end.
 #[test]
 fn a_long_chain_of_barrels_is_silent() {
@@ -1094,7 +1126,7 @@ fn a_long_chain_of_barrels_is_silent() {
         "b0.ts", "b1.ts", "b2.ts", "b3.ts", "b4.ts", "b5.ts", "b6.ts", "b7.ts", "b8.ts", "b9.ts",
         "b10.ts", "b11.ts",
     ];
-    for (length, reported) in [(5, true), (12, false)] {
+    for (length, reported) in [(5, true), (8, true), (9, false), (12, false)] {
         let mut files = k_and("import { K } from './b0';", USE);
         for (i, path) in PATHS.into_iter().take(length).enumerate() {
             let next = match i + 1 {
@@ -1143,6 +1175,11 @@ fn a_use_through_an_unchanged_barrel_is_reported() {
     }
     let index = [("barrel/index.ts", "export * from '../k';\n")];
     assert_broken_behind("index", &k_and(FROM_BARREL, USE), &index);
+
+    // In front of a barrel of the merge.
+    let files = k_with(FROM_BARREL, USE, &[("two.ts", "export * from './k';\n")]);
+    let front = [("barrel.ts", "export * from './two';\n")];
+    assert_broken_behind("in front of another", &files, &front);
 
     // What `run` reported already is not reported again.
     let mut files = k_and(FROM_BARREL, USE);

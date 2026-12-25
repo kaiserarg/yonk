@@ -31,9 +31,11 @@
 //!   `entries`: an alias, an argument, a write, a second binding (a shadow),
 //!   `{ K }`, `'b' in K`;
 //! - in any file of the merge, `export { K as Z }`, a destructured `K`, or an
-//!   `m.K` that is more than read;
-//! - in a file that has `m.K.b`, any use of the namespace `m` but reading a
-//!   named member: an alias, an argument, a shadow, `m[x]`.
+//!   `m.K` that is more than read.
+//!
+//! In a file that does more with the namespace `m` than read a named member (an
+//! alias, an argument, a shadow, `m[x]`), only that file's `m.K.b` are not
+//! reported: other uses of the key still are.
 //!
 //! Limits: uses through a package or path alias, destructuring
 //! (`const { b } = K`, which drops the key) or the type `(typeof K)['b']` are
@@ -839,7 +841,7 @@ impl Target<'_, '_> {
                 .filter(|&(_, source)| leads_home(source))
                 .map(|(local, _)| local)
                 .collect();
-            out.push(self.scan(tree, src, &locals, &spaces, i == self.home)?);
+            out.push(self.scan(tree, src, &locals, &spaces, i == self.home, v)?);
         }
         Some(out)
     }
@@ -859,7 +861,7 @@ impl Target<'_, '_> {
                 Leads::Elsewhere
             };
         }
-        if depth > MAX_BARRELS || !seen.insert(at) {
+        if depth >= MAX_BARRELS || !seen.insert(at) {
             return Leads::Unknown;
         }
         let from = |tree: &Tree, src| origin(tree, src, self.name);
@@ -892,9 +894,11 @@ impl Target<'_, '_> {
         }
     }
 
-    /// Uses of the key in one file, where `locals` names the object, each with
-    /// whether its uses count, and `spaces` the namespaces that have it.
-    /// `None` to give up.
+    /// Uses of the key in version `v` of one file, where `locals` names the
+    /// object, each with whether its uses count, and `spaces` the namespaces
+    /// that have it. In the merge, uses through a namespace that may be another
+    /// one are left out; in a side they count, as they may have been broken
+    /// before. `None` to give up on the key.
     fn scan(
         &self,
         tree: &Tree,
@@ -902,12 +906,14 @@ impl Target<'_, '_> {
         locals: &HashMap<&str, bool>,
         spaces: &HashSet<&str>,
         home: bool,
+        v: usize,
     ) -> Option<usize> {
-        let mut uses = 0;
+        // Uses of a local name, and `m.K.b`.
+        let (mut uses, mut space_uses) = (0, 0);
         let mut known = true;
-        // Whether a use is `m.K.b`, and whether some `m` may be another one or
-        // is more than read. The latter alone changes nothing.
-        let (mut through_space, mut loose) = (false, false);
+        // Whether some `m` may be another one or is more than read, which makes
+        // `space_uses` uncertain and nothing else.
+        let mut loose = false;
         let mut own: Range<usize> = 0..0;
         walk(tree, |node| {
             if !known {
@@ -973,14 +979,16 @@ impl Target<'_, '_> {
                         && !is_optional(node)
                         && self.is_use(node, src)
                     {
-                        uses += 1;
-                        through_space = true;
+                        space_uses += 1;
                     }
                 }
                 _ => {}
             }
         });
-        (known && !(through_space && loose)).then_some(uses)
+        if loose && v == MERGED {
+            space_uses = 0;
+        }
+        known.then_some(uses + space_uses)
     }
 
     /// Whether `object`, an identifier of the object or an `m.K`, has the key
