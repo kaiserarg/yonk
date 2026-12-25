@@ -1,0 +1,551 @@
+//! New keys in a literal whose other lines `gofmt` moved to another column,
+//! and in a TypeScript registry below other code (bead yonk-cw5k9.4).
+
+use std::path::Path;
+use yonk_core::line::DiffAlgorithm;
+use yonk_core::merge::merge_files;
+use yonk_core::{MergeOptions, MergeOutcome};
+
+fn merge(file: &str, texts: [&str; 3], diff: DiffAlgorithm) -> MergeOutcome {
+    let [base, ours, theirs] = texts;
+    let mut opts = MergeOptions::default();
+    opts.line.diff_algorithm = diff;
+    merge_files(Path::new(file), base, ours, theirs, &opts).expect("merge never errors")
+}
+
+/// Merge in both side orders, with the default diff and with the merge
+/// driver's (histogram). `check` gets whether the sides are swapped.
+fn each_way(
+    file: &str,
+    [base, ours, theirs]: [&str; 3],
+    mut check: impl FnMut(bool, MergeOutcome),
+) {
+    for diff in [DiffAlgorithm::Myers, DiffAlgorithm::Histogram] {
+        for (swapped, texts) in [(false, [base, ours, theirs]), (true, [base, theirs, ours])] {
+            check(swapped, merge(file, texts, diff));
+        }
+    }
+}
+
+/// `want` is the result as is and with the sides swapped.
+fn assert_clean_as(file: &str, name: &str, texts: [&str; 3], want: [&str; 2]) {
+    each_way(file, texts, |swapped, got| match got {
+        MergeOutcome::Clean(text) => {
+            assert_eq!(text, want[usize::from(swapped)], "{name}, {swapped}");
+        }
+        MergeOutcome::Conflict { merged, .. } => panic!("{name}, {swapped} conflicts:\n{merged}"),
+    });
+}
+
+fn assert_clean(file: &str, name: &str, texts: [&str; 3], want: &str) {
+    assert_clean_as(file, name, texts, [want, want]);
+}
+
+fn assert_conflict(file: &str, name: &str, texts: [&str; 3]) {
+    each_way(file, texts, |swapped, got| match got {
+        MergeOutcome::Clean(text) => panic!("{name}, {swapped} merges clean:\n{text}"),
+        MergeOutcome::Conflict { conflicts, .. } => assert!(conflicts > 0, "{name}, {swapped}"),
+    });
+}
+
+const FUNCTION: &str = "package a\n\nfunc Send(id int) Event {\n\treturn Event{\n$\t}\n}\n";
+const METHOD: &str = "package a\n\ntype S struct{}\n\nfunc (s *S) Send(id int) {\n\te := Event{\n$\t}\n\ts.put(&e)\n}\n";
+const TABLE: &str =
+    "package a\n\nfunc table() map[string]int {\n\treturn map[string]int{\n$\t}\n}\n";
+const CLOSURE: &str = "package a\n\nvar table = once(func() map[string][]string {\n\treturn map[string][]string{\n$\t}\n})\n";
+
+/// `shell` with `entries`, one `key value` a line, padded as `gofmt` does.
+fn go(shell: &str, entries: &[(&str, &str)]) -> String {
+    let widest = entries.iter().map(|(k, _)| k.chars().count()).max();
+    let lines: String = entries
+        .iter()
+        .map(|(key, value)| {
+            let pad = widest.unwrap_or(0) - key.chars().count() + 1;
+            format!("\t\t{key}:{:pad$}{value},\n", "")
+        })
+        .collect();
+    shell.replace('$', &lines)
+}
+
+type Entries<'a> = &'a [(&'a str, &'a str)];
+
+const BASE: Entries = &[
+    ("Kind", "sent"),
+    ("Shard", "1"),
+    ("Run", "\"r  1\""),
+    ("Task", "id"),
+];
+
+#[test]
+fn realigned_struct_literals_merge() {
+    let cases: &[(&str, Entries, Entries, Entries)] = &[
+        (
+            "one side realigns, the other adds a short key elsewhere",
+            &[
+                ("Kind", "sent"),
+                ("Shard", "1"),
+                ("Run", "\"r  1\""),
+                ("Task", "id"),
+                ("TargetCluster", "\"west\""),
+            ],
+            &[
+                ("Kind", "sent"),
+                ("Zone", "3"),
+                ("Shard", "1"),
+                ("Run", "\"r  1\""),
+                ("Task", "id"),
+            ],
+            &[
+                ("Kind", "sent"),
+                ("Zone", "3"),
+                ("Shard", "1"),
+                ("Run", "\"r  1\""),
+                ("Task", "id"),
+                ("TargetCluster", "\"west\""),
+            ],
+        ),
+        (
+            "both realign, to different columns",
+            &[
+                ("Kind", "sent"),
+                ("Shard", "1"),
+                ("Run", "\"r  1\""),
+                ("Task", "id"),
+                ("TargetCluster", "west()"),
+                ("Priority", "2"),
+            ],
+            &[
+                ("Kind", "sent"),
+                ("Shard", "1"),
+                ("Run", "\"r  1\""),
+                ("SourceShard", "east()"),
+                ("Task", "id"),
+            ],
+            &[
+                ("Kind", "sent"),
+                ("Shard", "1"),
+                ("Run", "\"r  1\""),
+                ("SourceShard", "east()"),
+                ("Task", "id"),
+                ("TargetCluster", "west()"),
+                ("Priority", "2"),
+            ],
+        ),
+        (
+            "one side edits a value, the other realigns",
+            &[
+                ("Kind", "sent"),
+                ("Shard", "2"),
+                ("Run", "\"r  1\""),
+                ("Task", "id"),
+            ],
+            &[
+                ("Kind", "sent"),
+                ("Shard", "1"),
+                ("Run", "\"r  1\""),
+                ("Task", "id"),
+                ("TargetCluster", "\"west\""),
+            ],
+            &[
+                ("Kind", "sent"),
+                ("Shard", "2"),
+                ("Run", "\"r  1\""),
+                ("Task", "id"),
+                ("TargetCluster", "\"west\""),
+            ],
+        ),
+        (
+            "both add one key and value, one adds another too",
+            &[
+                ("Kind", "sent"),
+                ("Shard", "1"),
+                ("Run", "\"r  1\""),
+                ("Task", "id"),
+                ("Attempt", "7"),
+            ],
+            &[
+                ("Kind", "sent"),
+                ("TargetCluster", "\"west\""),
+                ("Shard", "1"),
+                ("Run", "\"r  1\""),
+                ("Task", "id"),
+                ("Attempt", "7"),
+            ],
+            &[
+                ("Kind", "sent"),
+                ("TargetCluster", "\"west\""),
+                ("Shard", "1"),
+                ("Run", "\"r  1\""),
+                ("Task", "id"),
+                ("Attempt", "7"),
+            ],
+        ),
+    ];
+    for shell in [FUNCTION, METHOD] {
+        for (name, ours, theirs, want) in cases {
+            let [b, o, t, want] = [BASE, ours, theirs, want].map(|e| go(shell, e));
+            assert_clean("a.go", name, [&b, &o, &t], &want);
+            let [b, o, t, want] = [b, o, t, want].map(|s| s.replace('\n', "\r\n"));
+            assert_clean("a.go", &format!("{name}, CRLF"), [&b, &o, &t], &want);
+        }
+    }
+}
+
+#[test]
+fn string_keys_added_at_one_place_go_ours_first() {
+    let base: Entries = &[("\"a\"", "{\"x\"}"), ("\"é\"", "{\"y\"}")];
+    let ours: Entries = &[
+        ("\"a\"", "{\"x\"}"),
+        ("\"é\"", "{\"y\"}"),
+        ("\"errorCtor\"", "{\"isError\"}"),
+    ];
+    let theirs: Entries = &[
+        ("\"a\"", "{\"x\"}"),
+        ("\"é\"", "{\"y\"}"),
+        ("\"date\"", "{\"toTemporal\"}"),
+    ];
+    for shell in [CLOSURE, TABLE] {
+        let [b, o, t] = [base, ours, theirs].map(|e| go(shell, e));
+        let both = [
+            go(shell, &[ours, &theirs[2..]].concat()),
+            go(shell, &[theirs, &ours[2..]].concat()),
+        ];
+        assert_clean_as("a.go", shell, [&b, &o, &t], [&both[0], &both[1]]);
+    }
+}
+
+#[test]
+fn doubtful_go_literals_conflict() {
+    // The name, the shell, and the entries of base, ours and theirs.
+    let cases: &[(&str, &str, [Entries; 3])] = &[
+        (
+            "one key, two values",
+            FUNCTION,
+            [
+                BASE,
+                &[
+                    ("Kind", "sent"),
+                    ("Shard", "1"),
+                    ("Run", "\"r  1\""),
+                    ("Task", "id"),
+                    ("TargetCluster", "1"),
+                ],
+                &[
+                    ("Kind", "sent"),
+                    ("Shard", "1"),
+                    ("Run", "\"r  1\""),
+                    ("Task", "id"),
+                    ("TargetCluster", "2"),
+                ],
+            ],
+        ),
+        (
+            "one key, two values, at two places",
+            FUNCTION,
+            [
+                BASE,
+                &[
+                    ("Kind", "sent"),
+                    ("TargetCluster", "1"),
+                    ("Shard", "1"),
+                    ("Run", "\"r  1\""),
+                    ("Task", "id"),
+                ],
+                &[
+                    ("Kind", "sent"),
+                    ("Shard", "1"),
+                    ("Run", "\"r  1\""),
+                    ("Task", "id"),
+                    ("TargetCluster", "2"),
+                ],
+            ],
+        ),
+        (
+            "one side removes the key the other edits",
+            FUNCTION,
+            [
+                BASE,
+                &[
+                    ("Kind", "sent"),
+                    ("Run", "\"r  1\""),
+                    ("Task", "id"),
+                    ("TargetCluster", "1"),
+                ],
+                &[
+                    ("Kind", "sent"),
+                    ("Shard", "2"),
+                    ("Run", "\"r  1\""),
+                    ("Task", "id"),
+                ],
+            ],
+        ),
+        (
+            "spacing inside a string",
+            FUNCTION,
+            [
+                BASE,
+                &[
+                    ("Kind", "sent"),
+                    ("Shard", "1"),
+                    ("Run", "\"r 1\""),
+                    ("Task", "id"),
+                    ("TargetCluster", "1"),
+                ],
+                &[
+                    ("Kind", "sent"),
+                    ("Shard", "1"),
+                    ("Run", "\"r   1\""),
+                    ("Task", "id"),
+                ],
+            ],
+        ),
+        (
+            "a key repeated in every version",
+            TABLE,
+            [
+                &[("\"a\"", "1"), ("\"b\"", "2"), ("\"a\"", "3")],
+                &[
+                    ("\"a\"", "1"),
+                    ("\"b\"", "2"),
+                    ("\"a\"", "3"),
+                    ("\"longer\"", "4"),
+                ],
+                &[
+                    ("\"a\"", "1"),
+                    ("\"much longer\"", "5"),
+                    ("\"b\"", "2"),
+                    ("\"a\"", "3"),
+                ],
+            ],
+        ),
+        (
+            "a key repeated on one side",
+            TABLE,
+            [
+                &[("\"a\"", "1"), ("\"b\"", "2")],
+                &[("\"a\"", "1"), ("\"b\"", "2"), ("\"longer\"", "4"), ("\"a\"", "3")],
+                &[("\"a\"", "1"), ("\"much longer\"", "5"), ("\"b\"", "2")],
+            ],
+        ),
+        (
+            "names added at one place",
+            FUNCTION,
+            [
+                BASE,
+                &[
+                    ("Kind", "sent"),
+                    ("Shard", "1"),
+                    ("Run", "\"r  1\""),
+                    ("Task", "id"),
+                    ("TargetCluster", "1"),
+                ],
+                &[
+                    ("Kind", "sent"),
+                    ("Shard", "1"),
+                    ("Run", "\"r  1\""),
+                    ("Task", "id"),
+                    ("SourceShard", "2"),
+                ],
+            ],
+        ),
+        (
+            "calls added at one place",
+            TABLE,
+            [
+                &[("\"a\"", "1"), ("\"b\"", "2")],
+                &[("\"a\"", "1"), ("\"b\"", "2"), ("\"longer\"", "next()")],
+                &[("\"a\"", "1"), ("\"b\"", "2"), ("\"much longer\"", "next()")],
+            ],
+        ),
+        (
+            "receives added at one place",
+            TABLE,
+            [
+                &[("\"a\"", "1"), ("\"b\"", "2")],
+                &[("\"a\"", "1"), ("\"b\"", "2"), ("\"longer\"", "<-c")],
+                &[("\"a\"", "1"), ("\"b\"", "2"), ("\"much longer\"", "<-c")],
+            ],
+        ),
+        (
+            "one call added at two places",
+            TABLE,
+            [
+                &[("\"a\"", "1"), ("\"b\"", "2")],
+                &[("\"a\"", "1"), ("\"longer\"", "next()"), ("\"b\"", "2")],
+                &[("\"a\"", "1"), ("\"b\"", "2"), ("\"longer\"", "next()")],
+            ],
+        ),
+        (
+            "an added name that is a variable",
+            "package a\n\nfunc F(sourceShard int) M {\n\treturn M{\n$\t}\n}\n",
+            [
+                BASE,
+                &[
+                    ("Kind", "sent"),
+                    ("Shard", "1"),
+                    ("Run", "\"r  1\""),
+                    ("Task", "id"),
+                    ("targetCluster", "1"),
+                ],
+                &[
+                    ("Kind", "sent"),
+                    ("sourceShard", "2"),
+                    ("Shard", "1"),
+                    ("Run", "\"r  1\""),
+                    ("Task", "id"),
+                ],
+            ],
+        ),
+        (
+            "names in a map type",
+            "package a\n\nfunc F() map[int]int {\n\treturn map[int]int{\n$\t}\n}\n",
+            [
+                BASE,
+                &[
+                    ("Kind", "sent"),
+                    ("Shard", "1"),
+                    ("Run", "\"r  1\""),
+                    ("Task", "id"),
+                    ("TargetCluster", "1"),
+                ],
+                &[
+                    ("Kind", "sent"),
+                    ("SourceShard", "2"),
+                    ("Shard", "1"),
+                    ("Run", "\"r  1\""),
+                    ("Task", "id"),
+                ],
+            ],
+        ),
+    ];
+    for (name, shell, versions) in cases {
+        let [b, o, t] = versions.map(|e| go(shell, e));
+        assert_conflict("a.go", name, [&b, &o, &t]);
+    }
+}
+
+/// A clean pair of additions, to put in shells that must conflict all the same.
+const SIDES: [Entries; 3] = [
+    BASE,
+    &[
+        ("Kind", "sent"),
+        ("Shard", "1"),
+        ("Run", "\"r  1\""),
+        ("Task", "id"),
+        ("TargetCluster", "1"),
+    ],
+    &[
+        ("Kind", "sent"),
+        ("SourceShard", "2"),
+        ("Shard", "1"),
+        ("Run", "\"r  1\""),
+        ("Task", "id"),
+    ],
+];
+
+#[test]
+fn literals_that_cannot_be_read_or_paired_conflict() {
+    let [b, o, t] = SIDES.map(|e| go(FUNCTION, e));
+
+    // Above both new keys, so that no other rule merges them apart.
+    let note = |s: &str| s.replace("sent,\n", "sent,\n\t\t// Where it is.\n");
+    assert_conflict("a.go", "a comment between entries", [&note(&b), &note(&o), &note(&t)]);
+
+    let twice = "package a\n\nfunc Send(id int) {\n\tput(Event{\n$\t})\n\tput(Event{\n$\t})\n}\n";
+    let [b, o, t] = SIDES.map(|e| go(twice, e));
+    assert_conflict("a.go", "two literals that open alike", [&b, &o, &t]);
+
+    let slice = |items: &str| {
+        format!("package a\n\nfunc F() []int {{\n\treturn []int{{\n{items}\t}}\n}}\n")
+    };
+    assert_conflict(
+        "a.go",
+        "a slice",
+        [
+            &slice("\t\t1,\n\t\t2,\n"),
+            &slice("\t\t1,\n\t\t2,\n\t\t3,\n"),
+            &slice("\t\t1,\n\t\t2,\n\t\t4,\n"),
+        ],
+    );
+}
+
+#[test]
+fn a_clash_beside_a_merged_literal_conflicts() {
+    let [b, o, t] = SIDES.map(|e| go(METHOD, e));
+    let put = |s: &str, call: &str| s.replace("s.put(&e)", call);
+    assert_clean(
+        "a.go",
+        "an edit beside it",
+        [&b, &o, &put(&t, "s.send(&e)")],
+        &put(
+            &go(
+                METHOD,
+                &[
+                    ("Kind", "sent"),
+                    ("SourceShard", "2"),
+                    ("Shard", "1"),
+                    ("Run", "\"r  1\""),
+                    ("Task", "id"),
+                    ("TargetCluster", "1"),
+                ],
+            ),
+            "s.send(&e)",
+        ),
+    );
+    assert_conflict(
+        "a.go",
+        "two edits beside it",
+        [&b, &put(&o, "s.queue(e)"), &put(&t, "s.send(&e)")],
+    );
+}
+
+/// Code that ends in a bracket right above the registry.
+const ABOVE: [&str; 2] = [
+    "interface Field {\n  name: string;\n}\n\n",
+    "describe('fields', () => {\n  run();\n});\n\n",
+];
+
+fn registry(above: &str, entries: &[(&str, &str)]) -> String {
+    let entries: String = entries
+        .iter()
+        .map(|(key, label)| format!("  '{key}': {{\n    name: '{key}',\n    label: t('{label}'),\n  }},\n"))
+        .collect();
+    format!("{above}export const FIELDS: Record<string, Field> = {{\n{entries}}};\n")
+}
+
+#[test]
+fn a_registry_below_other_code_merges_by_key() {
+    let (a, b) = (("team.a", "A"), ("team.b", "B"));
+    let (mine, other) = (("team.mine", "Mine"), ("team.other", "Other"));
+    for above in ABOVE {
+        for file in ["a.ts", "a.tsx"] {
+            let [base, ours, theirs, want, swapped] = [
+                &[a, b][..],
+                &[a, b, mine],
+                &[a, b, other],
+                &[a, b, mine, other],
+                &[a, b, other, mine],
+            ]
+            .map(|e| registry(above, e));
+            assert_clean_as(file, above, [&base, &ours, &theirs], [&want, &swapped]);
+        }
+    }
+}
+
+#[test]
+fn a_doubtful_registry_conflicts() {
+    let (a, b) = (("team.a", "A"), ("team.b", "B"));
+    let new = |label| ("team.new", label);
+    let cases: &[(&str, [Entries; 3])] = &[
+        ("one key, two values", [&[a, b], &[a, b, new("X")], &[a, b, new("Y")]]),
+        ("removed and edited", [&[a, b], &[a], &[a, ("team.b", "C")]]),
+        ("a repeated key", [&[a, b, a], &[a, b, a, new("X")], &[a, b, a, ("team.o", "Y")]]),
+        ("spacing in a string", [&[a, b], &[a, ("team.b", "B ")], &[a, ("team.b", " B")]]),
+    ];
+    for above in ABOVE {
+        for (name, versions) in cases {
+            let [b, o, t] = versions.map(|e| registry(above, e));
+            assert_conflict("a.ts", name, [&b, &o, &t]);
+        }
+    }
+}
