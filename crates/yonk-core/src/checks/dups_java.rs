@@ -5,7 +5,9 @@
 //!
 //! The locals, `for` variables, resources, `catch` and lambda parameters of a
 //! method clash with each other and with the method's parameters, in the same
-//! block or an outer one. Left alone: sibling blocks, `for` headers and
+//! block or an outer one. So does a pattern variable (`o instanceof T h`) with
+//! a local or parameter in scope where it stands, also from inside a lambda's
+//! body. Left alone: sibling blocks, `for` headers and
 //! lambdas; the body of an anonymous or local class, which may reuse a name of
 //! the method around it; fields; and a name that base or a side already
 //! declares twice in one scope.
@@ -14,8 +16,10 @@
 //! a line that may declare the same name. Then the merged tree is walked once,
 //! and the other three only if it has a clash.
 //!
-//! Still missed: pattern variables (`o instanceof T h`, `case T h`), whose
-//! scope depends on control flow; a local of a compact constructor against a
+//! Still missed: a local or parameter declared while a pattern variable is in
+//! scope, and two pattern variables, as the scope of a pattern variable depends
+//! on control flow; the variables of record patterns (`o instanceof R(T h)`)
+//! and of `case T h`; a local of a compact constructor against a
 //! record component; a declaration one side moved without changing its line;
 //! any file with a syntax error in one of its versions; and further clashes of
 //! a name already reported in that file.
@@ -115,19 +119,22 @@ fn added_by_both<'a>(base: &str, ours: &'a str, theirs: &'a str) -> HashSet<&'a 
 }
 
 /// The words of `line` that may be the name of a declaration, by what follows
-/// them.
+/// them. An operator can only follow a pattern variable: `o instanceof T h && x`.
 fn declarable(line: &str) -> impl Iterator<Item = &str> {
     let mut rest = line;
+    let mut pattern = false;
     std::iter::from_fn(move || loop {
         let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
         let (_, from) = rest.split_at_checked(rest.find(is_word)?)?;
         let end = from.find(|c| !is_word(c)).unwrap_or(from.len());
         let (word, after) = from.split_at_checked(end)?;
         rest = after;
+        pattern |= word == "instanceof";
         let after = after.trim_start();
         let ends_name = after.is_empty()
             || after.starts_with(['=', ';', ':', ',', ')', '[', '/'])
-            || after.starts_with("->");
+            || after.starts_with("->")
+            || (pattern && after.starts_with(['&', '|', '^', '?', '!']));
         if ends_name
             && word != "_"
             && !word.starts_with(|c: char| c.is_ascii_digit())
@@ -158,17 +165,16 @@ struct Scopes<'a, 'n> {
 }
 
 impl<'a> Scopes<'a, '_> {
-    /// Declare the name `node` in the innermost scope, from byte `from` on.
-    fn declare(&mut self, node: Node, from: usize) {
+    /// Record a clash if the name `node` declares is already in scope. If not,
+    /// return the name and its line, unless it is none to look at.
+    fn check(&mut self, node: Node) -> Option<(&'a str, usize)> {
         // `_` declares nothing and is a node of another kind.
         if node.kind() != "identifier" {
-            return;
+            return None;
         }
-        let Some(name) = self.src.get(node.byte_range()) else {
-            return;
-        };
+        let name = self.src.get(node.byte_range())?;
         if !self.names.contains(name) {
-            return;
+            return None;
         }
         let line = node.start_position().row + 1;
         let earlier = self
@@ -181,7 +187,17 @@ impl<'a> Scopes<'a, '_> {
             .map(|&(_, earlier, _)| earlier);
         if let Some(earlier) = earlier {
             self.found.entry(name).or_insert(Clash { line, earlier });
-        } else if let Some(scope) = self.open.last_mut().filter(|s| !s.class) {
+            return None;
+        }
+        Some((name, line))
+    }
+
+    /// Declare the name `node` in the innermost scope, from byte `from` on.
+    fn declare(&mut self, node: Node, from: usize) {
+        let Some((name, line)) = self.check(node) else {
+            return;
+        };
+        if let Some(scope) = self.open.last_mut().filter(|s| !s.class) {
             scope.names.push((name, line, from));
         }
     }
@@ -295,6 +311,13 @@ fn clashes<'a>(tree: &Tree, src: &'a str, names: &HashSet<&'a str>) -> BTreeMap<
             {
                 scopes.declare_name_of(node);
             }
+            // Only looked up, never declared: where a pattern variable is in
+            // scope depends on control flow.
+            "instanceof_expression" => {
+                if let Some(name) = node.child_by_field_name("name") {
+                    scopes.check(name);
+                }
+            }
             _ => {}
         }
     });
@@ -309,7 +332,7 @@ mod tests {
     fn only_a_name_both_sides_may_declare_passes_the_gate() {
         let base = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\n";
         // What ours puts after `a`, theirs after `c`, and the names left.
-        let cases: [(&str, &str, &[&str]); 14] = [
+        let cases: [(&str, &str, &[&str]); 16] = [
             ("int h = 1;", "int h = 2;", &["h"]),
             ("int h;", "for (T h : hs) {", &["h"]),
             ("void f(int h) {", "g(h -> 1);", &["h"]),
@@ -323,6 +346,8 @@ mod tests {
             ("int[] g = x();", "int[] h = y();", &[]),
             ("int _ = 1;", "int _ = 2;", &[]),
             ("int h = 1;", "h.run();", &[]),
+            ("int h = 1;", "if (o instanceof T h && h.ok()) {", &["h"]),
+            ("int h = 1;", "if (h && g()) {", &[]),
             ("int h = 1;", "", &[]),
             ("", "int h = 1;", &[]),
         ];
