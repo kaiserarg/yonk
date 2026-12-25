@@ -245,6 +245,8 @@ fn statements_that_can_leave_the_block() {
         ("await", "await save(job);"),
         ("exit", "process.exit(1);"),
         ("abort", "abort();"),
+        ("computed exit", "process['exit'](1);"),
+        ("exit by way of call", "process.exit.call(process, 1);"),
         ("if with a return", "if (job) return;"),
     ];
     for (why, new) in cases {
@@ -326,6 +328,32 @@ fn names_changed_elsewhere() {
     let x = edit(&base, &[("pick(1)", "pick(2)"), ("open(1)", "open(2)")]);
     let y = edit(&base, &[new]);
     both("the new call reads it", "a.tsx", [&base, &x, &y], None);
+    // The same when the changed line is not the one with the name.
+    let across = [
+        ("declaration", "  const level = pick(\n    1,\n  );\n"),
+        ("pattern", "  const { level } = pick(\n    1,\n  );\n"),
+        ("assignment", "  level = pick(\n    1,\n  );\n"),
+        ("argument", "  fill(\n    level,\n    1,\n  );\n"),
+        ("function", "  const level = () => {\n    pick(\n      1,\n    );\n  };\n"),
+        ("loop", "  for (const level of pick(\n    1,\n  )) {\n    open(1);\n  }\n"),
+    ];
+    for (why, lines) in across {
+        let base = match why {
+            "loop" => body(lines),
+            _ => body(&[lines, "  prepare();\n  open(1);\n"].concat()),
+        };
+        let x = edit(&base, &[("  1,\n", "  2,\n"), ("open(1)", "open(2)")]);
+        let y = edit(&base, &[("open(1);\n", "open(1);\n  show(level);\n")]);
+        both(why, "a.tsx", [&base, &x, &y], None);
+        // The control: the new call reads nothing of it.
+        let new = ("open(1);\n", "open(1);\n  ping();\n");
+        let (y, want) = (edit(&base, &[new]), edit(&x, &[("open(2);\n", "open(2);\n  ping();\n")]));
+        both(why, "a.tsx", [&base, &x, &y], Some(&want));
+        // The adding side changed it, and the rewrite reads it.
+        let x = edit(&base, &[("open(1)", "open(level)")]);
+        let y = edit(&base, &[("  1,\n", "  2,\n"), new]);
+        both(why, "a.tsx", [&base, &x, &y], None);
+    }
     // The adding side changed what the rewrite now reads.
     let x = edit(&base, &[("open(1)", "open(level)")]);
     let y = edit(&base, &[("pick(1)", "pick(2)"), ("open(1);\n", "open(1);\n  ping();\n")]);
@@ -366,6 +394,13 @@ fn shapes_that_are_not_two_plain_statements() {
         ("pattern", "  open(1);\n", "  open(2);\n", "  open(1);\n  const { a } = box;\n"),
         ("var", "  open(1);\n", "  open(2);\n", "  open(1);\n  var a = 1;\n"),
         ("another call", "  open(1);\n", "  close(2);\n", "  open(1);\n  ping();\n"),
+        ("the opposite call", "  lock();\n", "  unlock();\n", "  lock();\n  write();\n"),
+        ("the opposite call, before", "  lock();\n", "  unlock();\n", "  write();\n  lock();\n"),
+        ("another step", "  setup();\n", "  teardown();\n", "  setup();\n  step();\n"),
+        ("the opposite call, same argument", "  lock(job);\n", "  unlock(job);\n", "  lock(job);\n  write();\n"),
+        ("the result of the opposite call", "  lock().done();\n", "  unlock().done();\n", "  lock().done();\n  write();\n"),
+        ("another method", "  q.lock();\n", "  q.unlock();\n", "  q.lock();\n  write();\n"),
+        ("another name for a literal", "  const a = 1;\n", "  const b = 1;\n", "  const a = 1;\n  ping();\n"),
         ("a line removed", "  open(1);\n  shut();\n", "  open(2);\n", "  open(1);\n  shut();\n  ping();\n"),
         ("declared twice", "  open(1);\n", "  open(2, job);\n", "  open(1);\n  const job = 1;\n"),
     ]);
@@ -384,6 +419,17 @@ fn shapes_that_are_not_two_plain_statements() {
     let w = edit(&base, &[("make();\n", "make();\n  let level = 1;\n")]);
     both("declared in a suite", "a.test.tsx", [&base, &z, &w], None);
     both("renamed in a suite", "a.test.tsx", [&base, &x, &y], None);
+}
+
+#[test]
+fn code_the_parser_cannot_read() {
+    stays(&[
+        ("the new statement", "  open(1);\n", "  open(2);\n", "  open(1);\n  ping(;\n"),
+        ("the new statement, before", "  open(1);\n", "  open(2);\n", "  ping(;\n  open(1);\n"),
+        ("the changed statement", "  open(1);\n", "  open(2;\n", "  open(1);\n  ping();\n"),
+        ("base", "  open(1;\n", "  open(2);\n", "  open(1;\n  ping();\n"),
+    ]);
+    entry("an entry", ENTRIES, "    extra: env.,\n", false);
 }
 
 #[test]

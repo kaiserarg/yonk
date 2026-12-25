@@ -21,7 +21,11 @@
 //! - a name one statement declares or renames is in the other one;
 //! - the two use a common name and the change is more than types or the
 //!   declared name (`q.take(2)` beside a new `q.take()`);
-//! - a name either statement uses is in another change of the other side.
+//! - a call of another function (`lock()` made `unlock()`), which may be a
+//!   deletion and a new statement;
+//! - a name either statement uses is in a statement the other side changed
+//!   elsewhere: on a changed line, or on any line of the statement when that
+//!   declares it, writes it or uses it in a call.
 //!
 //! The order of the two never changes, so what is left is what git accepts
 //! when an unchanged line stands between them.
@@ -101,7 +105,23 @@ const TYPES: &[&str] = &[
     "readonly_type",
 ];
 
-/// Functions that end the program or run code this rule can't read.
+/// Nodes that write a name, and the field the name is in.
+const WRITES: &[(&str, &str)] = &[
+    ("variable_declarator", "name"),
+    ("assignment_expression", "left"),
+    ("augmented_assignment_expression", "left"),
+    ("assignment_pattern", "left"),
+    ("object_assignment_pattern", "left"),
+    ("update_expression", "argument"),
+    ("required_parameter", "pattern"),
+    ("optional_parameter", "pattern"),
+    ("function_declaration", "name"),
+    ("generator_function_declaration", "name"),
+    ("class_declaration", "name"),
+];
+
+/// Names of functions that end the program or run code this rule can't read.
+/// A statement with one anywhere is refused (`process.exit.call(process)`).
 const LEAVES: &[&str] = &["exit", "abort", "eval"];
 
 /// Merge `texts` (base, ours, theirs) of one unit whose line merge conflicts.
@@ -418,9 +438,10 @@ impl Block {
 
     /// Whether the sides' other changes to the unit leave both alone: no
     /// name the added code uses (`used`) is on a line the other side changed
-    /// elsewhere, and none of the changed code (`changed`) on one the adding
-    /// side did. `at`: this block's lines in base, the added ones in the
-    /// adding side and the rewrite in the other.
+    /// elsewhere or written by the code around such a line, and none of the
+    /// changed code (`changed`) for the lines the adding side did. `at`: this
+    /// block's lines in base, the added ones in the adding side and the
+    /// rewrite in the other.
     fn apart(
         &self,
         all: &[Version; 4],
@@ -437,7 +458,7 @@ impl Block {
                 for (version, rows, lines, skip) in hunks {
                     for row in rows.get(lines)? {
                         let inside = skip.start <= row.start && row.end <= skip.end;
-                        if !inside && !version.names(row)?.is_disjoint(names) {
+                        if !inside && !version.reach(row)?.is_disjoint(names) {
                             return Some(true);
                         }
                     }
@@ -536,6 +557,17 @@ impl<'a> Version<'a> {
 
     /// The names (not of properties) that start in `range`.
     fn names(&self, range: &Range<usize>) -> Option<HashSet<&str>> {
+        self.collect(range, false)
+    }
+
+    /// The names a change of the line `range` can matter to: those on it, and
+    /// of the statements it is part of, which may start above it or end below
+    /// it, those they declare, write or use in a call, nested blocks left out.
+    fn reach(&self, range: &Range<usize>) -> Option<HashSet<&str>> {
+        self.collect(range, true)
+    }
+
+    fn collect(&self, range: &Range<usize>, around: bool) -> Option<HashSet<&str>> {
         // Nothing but closers was cut.
         let at = |i: usize| (i + self.pad).saturating_sub(self.cut).max(self.pad);
         let range = at(range.start)..at(range.end);
@@ -548,9 +580,47 @@ impl<'a> Version<'a> {
             if range.start <= node.start_byte() && is_name(node) {
                 out.insert(name(self.src(node)?)?);
             }
+            if around && !range.is_empty() {
+                self.around(node, &range, &mut out)?;
+            }
             work.extend(named_children(node));
         }
         Some(out)
+    }
+
+    /// Add the names that `node`, which has some of `range` in it, writes,
+    /// and all it uses when it is a call, which may change them.
+    fn around<'t>(
+        &'t self,
+        node: Node<'t>,
+        range: &Range<usize>,
+        out: &mut HashSet<&'t str>,
+    ) -> Option<()> {
+        let mut work: Vec<Node> = WRITES
+            .iter()
+            .filter(|(kind, _)| *kind == node.kind())
+            .filter_map(|(_, field)| node.child_by_field_name(field))
+            .collect();
+        match node.kind() {
+            "call_expression" | "new_expression" => work.push(node),
+            // The header of a loop, not a line of its body.
+            "for_in_statement" => {
+                let body = node.child_by_field_name("body")?;
+                if range.start < body.start_byte() {
+                    work.extend(node.child_by_field_name("left"));
+                }
+            }
+            _ => {}
+        }
+        while let Some(node) = work.pop() {
+            if is_name(node) {
+                out.insert(name(self.src(node)?)?);
+            }
+            if !matches!(node.kind(), "statement_block" | "class_body") {
+                work.extend(named_children(node));
+            }
+        }
+        Some(())
     }
 }
 
@@ -577,6 +647,9 @@ struct Statement<'a> {
     declares: Option<&'a str>,
     /// What it calls; `None` for a declaration.
     callee: Option<&'a str>,
+    /// Whether that is a method (`a.b` in `a.b()`), not one of a call's
+    /// result (`a().b()`).
+    method: bool,
     /// The names it uses, in types too, without the one it declares.
     names: HashSet<&'a str>,
     /// Its tokens, with whether each is a name.
@@ -593,7 +666,7 @@ impl<'a> Statement<'a> {
         let [inner] = named_children(node)[..] else {
             return None;
         };
-        let (mut declares, mut callee) = (None, None);
+        let (mut declares, mut callee, mut method) = (None, None, false);
         match (node.kind(), inner.kind()) {
             ("lexical_declaration", "variable_declarator") => {
                 let bound = inner.child_by_field_name("name")?;
@@ -604,13 +677,17 @@ impl<'a> Statement<'a> {
                 declares = Some(bound);
             }
             ("expression_statement", "call_expression") => {
-                callee = Some(version.src(inner.child_by_field_name("function")?)?);
+                let called = inner.child_by_field_name("function")?;
+                let text = version.src(called)?;
+                callee = Some(text);
+                method = called.kind() == "member_expression" && !text.contains('(');
             }
             _ => return None,
         }
         let mut out = Self {
             declares: declares.map(|n| version.src(n)).unwrap_or_default(),
             callee,
+            method,
             names: HashSet::new(),
             tokens: Vec::new(),
             fixed: Vec::new(),
@@ -623,10 +700,13 @@ impl<'a> Statement<'a> {
                 return None;
             }
             if kind == "call_expression" {
-                let called = version.src(node.child_by_field_name("function")?)?;
-                let last = called.rsplit(|c: char| !is_word(c)).next()?;
-                if LEAVES.contains(&last) {
-                    return None;
+                // `process['exit'](1)`: what is called can't be read.
+                let mut called = vec![node.child_by_field_name("function")?];
+                while let Some(part) = called.pop() {
+                    if part.kind() == "subscript_expression" {
+                        return None;
+                    }
+                    called.extend(named_children(part));
                 }
             }
             if !node.is_named() && kind == "delete" {
@@ -634,6 +714,9 @@ impl<'a> Statement<'a> {
             }
             let named = is_name(node);
             let text = version.src(node)?;
+            if LEAVES.contains(&text) {
+                return None;
+            }
             if named {
                 name(text)?;
                 if declares != Some(node) {
@@ -663,9 +746,16 @@ impl<'a> Statement<'a> {
 }
 
 /// The one name `new` has in place of another in `old`, when that is all
-/// that differs.
+/// that differs. What stays must tell that it is the same statement: the
+/// method called, or a name in the declaration. `lock()` made `unlock()` may
+/// be a deletion and a new statement, whose order would be a guess.
 fn renamed<'a>(old: &Statement<'a>, new: &Statement<'a>) -> Option<(&'a str, &'a str)> {
-    if old.tokens.len() != new.tokens.len() {
+    let same = if old.declares.is_some() {
+        !old.names.is_disjoint(&new.names)
+    } else {
+        old.method && new.method
+    };
+    if !same || old.tokens.len() != new.tokens.len() {
         return None;
     }
     let mut found = None;
