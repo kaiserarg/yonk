@@ -3,7 +3,9 @@
 //! the old items. Git merges this cleanly, but the result does not compile
 //! (`E0046`, not all trait items implemented). The same goes for a trait method
 //! whose number of parameters one side changes (`E0050`), or whose `self` it
-//! removes (`E0185`) or adds (`E0186`), and an `impl` written for the old form.
+//! removes (`E0185`) or adds (`E0186`), and an `impl` written for the old form;
+//! and for a method whose `&self` one side turns into `&mut self`, or whose
+//! return type it changes (both `E0053`), and an `impl` with the old one.
 //!
 //! # What counts
 //!
@@ -20,6 +22,16 @@
 //! its new shape, the impl's method has the old one, and base, ours and theirs
 //! have neither a bad impl of the trait nor a misshapen method in one.
 //!
+//! A method of the trait's shape is *mistyped* when it takes `self` another way
+//! (`self`, `&self`, `&mut self`), or when its return type is certain to be
+//! another one. One of the merged text is reported when one side alone made
+//! that change to the trait's method, the impl's method is written as the
+//! trait's was in base, and base, ours and theirs have no impl of the trait
+//! with any of these faults. Return types are compared as written, lifetimes
+//! aside, and only `()`, primitive types, `String`, `Vec`, `Option`, `Result`,
+//! `Box` and references to these are known; any other type may be the same as
+//! any type.
+//!
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out:
 //!
@@ -31,21 +43,27 @@
 //! - the shape of a method, in the trait or the impl, with such an attribute on
 //!   it or any attribute on a parameter, with a C-variadic `...`, or defined
 //!   twice; in the trait, also one with a `where` clause on `Self`;
+//! - a return type with a name that its file may bind to something else: an
+//!   item or type parameter of that name, a `use` with that word, or for a name
+//!   that is no primitive type any glob but `use super::*` in an inline module;
 //! - a trait name defined twice in the merge's files, or a path that does not
 //!   lead to the trait through the file's own modules or one `use`. Re-exports
 //!   and globs other than `use super::*` are not followed;
 //! - negative impls, and every file of a merge that uses specialization.
 //!
-//! Still missed: a method with as many parameters as before but other types,
-//! `&self` against `&mut self`, another return type or other generics; methods
-//! under attributes this module doesn't know (`#[instrument]`); and impls in
-//! files outside the merge.
+//! Still missed: a method with as many parameters as before but other types, or
+//! other generics; a typed `self` (`self: Box<Self>`) against another form; the
+//! return type of an `async fn`, and one with a type not listed above or a name
+//! bound again; methods under attributes this module doesn't know
+//! (`#[instrument]`); and impls in files outside the merge.
 //!
 //! # Cost
 //!
 //! One walk of each version whose text has the word `trait`. Impls are only
-//! looked for when a trait requires more, or has a method of another shape, on
-//! one side, and in the merged text first.
+//! looked for when a trait requires more, or has a method of another shape,
+//! `self` or return type, on one side, and in the merged text first. The merged
+//! files of the trait and the impl are walked once more, for names bound again,
+//! only when a return type is about to be reported.
 
 use super::paths_rust::{
     children, field_text, may_define, name, scope, segments, text, At, Home, Names, Resolver,
@@ -112,6 +130,29 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
                 report(Part::Shape, side, message);
             }
         }
+        for m in &fault.mistyped {
+            let by = |(_, new): &(_, &BTreeSet<_>)| new.contains(&(m.sig, m.name));
+            let Some((side, _)) = sides.into_iter().zip(&t.resigned).find(by) else {
+                continue;
+            };
+            let [Some(old), Some(new)] = [BASE, MERGED].map(|v| t.defs[v].method(m.name)) else {
+                continue;
+            };
+            if !m.found.same(old, m.sig) {
+                continue;
+            }
+            // Walks the files again, so only now.
+            let clear = m.sig == Sig::Receiver
+                || [(t.defs[MERGED].home.file, new), (file, &m.found)]
+                    .iter()
+                    .all(|(file, method)| {
+                        let ty = method.returns.as_ref();
+                        ty.is_some_and(|(_, ty)| !rebound(&files[*file], ty))
+                    });
+            if let Some(message) = sig_message(name, side, m, new, &header).filter(|_| clear) {
+                report(Part::Signature, side, message);
+            }
+        }
     });
     if read.is_none() {
         return;
@@ -121,10 +162,16 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
             return;
         }
         // Broken before the merge. A misshapen method says nothing about the
-        // items an impl lacks.
+        // items an impl lacks, nor a mistyped one about either.
         let read = merge.bad_impls(v, |_, name, _, fault| {
-            let all = !fault.missing.is_empty();
-            broken.retain(|r| r.name != name || !all && r.part == Part::Missing);
+            let worst = if !fault.missing.is_empty() {
+                Part::Missing
+            } else if !fault.misshapen.is_empty() {
+                Part::Shape
+            } else {
+                Part::Signature
+            };
+            broken.retain(|r| r.name != name || r.part < worst);
         });
         if read.is_none() {
             return;
@@ -133,11 +180,12 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     out.extend(broken.into_iter().map(|r| r.finding));
 }
 
-/// What a finding is about.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// What a finding is about, the worst first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Part {
     Missing,
     Shape,
+    Signature,
 }
 
 /// A finding on the trait `name`, until an earlier version drops it.
@@ -170,12 +218,36 @@ fn shape_message(name: &str, side: MergeSide, m: &Misshapen, header: &str) -> St
     )
 }
 
+fn sig_message(
+    name: &str,
+    side: MergeSide,
+    m: &Mistyped,
+    wanted: &Method,
+    header: &str,
+) -> Option<String> {
+    let (since, from) = (side.name(), side.other().name());
+    let method = m.name;
+    let what = match m.sig {
+        Sig::Receiver => format!(
+            "takes `{}` since {since}, but `{header}` from {from} defines it with `{}`",
+            wanted.receiver?, m.found.receiver?,
+        ),
+        Sig::Returns => format!(
+            "returns `{}` since {since}, but `{header}` from {from} returns `{}`",
+            one_line(wanted.returns.as_ref()?.0),
+            one_line(m.found.returns.as_ref()?.0),
+        ),
+    };
+    Some(format!("`{name}::{method}` {what} (line {})", m.line))
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// `impl I for T`, on one line.
 fn header(node: Node, src: &str) -> Option<String> {
-    let part = |field| {
-        let words: Vec<&str> = field_text(node, field, src)?.split_whitespace().collect();
-        Some(words.join(" "))
-    };
+    let part = |field| field_text(node, field, src).map(one_line);
     Some(format!("impl {} for {}", part("trait")?, part("type")?))
 }
 
@@ -233,6 +305,220 @@ fn shape(function: Node) -> Option<Shape> {
     Some(out)
 }
 
+/// How a method takes `self`, lifetimes aside.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Receiver {
+    Value,
+    Ref,
+    RefMut,
+}
+
+impl fmt::Display for Receiver {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Receiver::Value => "self",
+            Receiver::Ref => "&self",
+            Receiver::RefMut => "&mut self",
+        })
+    }
+}
+
+/// The receiver of a function; `None` without one or for a typed one.
+fn receiver(function: Node) -> Option<Receiver> {
+    let parameters = children(function.child_by_field_name("parameters")?);
+    let parts = children(*parameters.iter().find(|n| n.kind() == "self_parameter")?);
+    let has = |kind| parts.iter().any(|n| n.kind() == kind);
+    Some(match (has("&"), has("mutable_specifier")) {
+        (false, _) => Receiver::Value, // `mut self` is the body's business.
+        (true, false) => Receiver::Ref,
+        (true, true) => Receiver::RefMut,
+    })
+}
+
+/// A type, as far as its text tells.
+#[derive(Debug, Clone)]
+enum Ty<'a> {
+    Unit,
+    /// A primitive type or one of the prelude, with its arguments.
+    Named(&'a str, Vec<Ty<'a>>),
+    /// A reference, and whether it is `&mut`.
+    Ref(bool, Box<Ty<'a>>),
+    /// Maybe the same as any other type.
+    Unclear,
+}
+
+/// How many types deep to read; nothing real goes deeper.
+const MAX_TYPE_DEPTH: usize = 8;
+
+/// Read a type that is `depth` types deep in another.
+fn ty<'a>(node: Node, src: &'a str, depth: usize) -> Ty<'a> {
+    let read = || {
+        if depth > MAX_TYPE_DEPTH {
+            return None;
+        }
+        Some(match node.kind() {
+            "unit_type" => Ty::Unit,
+            "primitive_type" => Ty::Named(text(node, src)?, Vec::new()),
+            "type_identifier" => match text(node, src)? {
+                name @ "String" => Ty::Named(name, Vec::new()),
+                _ => return None,
+            },
+            "generic_type" => {
+                let name = field_text(node, "type", src)?;
+                if !matches!(name, "Vec" | "Option" | "Result" | "Box") {
+                    return None;
+                }
+                let args = children(node.child_by_field_name("type_arguments")?);
+                let args = args.into_iter().filter(Node::is_named);
+                Ty::Named(name, args.map(|n| ty(n, src, depth + 1)).collect())
+            }
+            "reference_type" => {
+                let mutable = children(node)
+                    .iter()
+                    .any(|n| n.kind() == "mutable_specifier");
+                let to = ty(node.child_by_field_name("type")?, src, depth + 1);
+                Ty::Ref(mutable, Box::new(to))
+            }
+            _ => return None,
+        })
+    };
+    read().unwrap_or(Ty::Unclear)
+}
+
+impl<'a> Ty<'a> {
+    /// Whether the two are certain to be different types, if their names mean
+    /// the usual ones.
+    fn differs(&self, other: &Ty) -> bool {
+        match (self, other) {
+            (Ty::Unclear, _) | (_, Ty::Unclear) | (Ty::Unit, Ty::Unit) => false,
+            (Ty::Ref(m, a), Ty::Ref(n, b)) => m != n || a.differs(b),
+            (Ty::Named(m, a), Ty::Named(n, b)) => {
+                // `Vec<T>` and `Vec<T, A>` may be the same.
+                m != n || a.len() == b.len() && a.iter().zip(b).any(|(a, b)| a.differs(b))
+            }
+            _ => true,
+        }
+    }
+
+    fn names(&self, out: &mut Vec<&'a str>) {
+        match self {
+            Ty::Named(name, args) => {
+                out.push(name);
+                args.iter().for_each(|a| a.names(out));
+            }
+            Ty::Ref(_, to) => to.names(out),
+            Ty::Unit | Ty::Unclear => {}
+        }
+    }
+}
+
+/// Whether a name in `ty` may mean something else in the merged text of `file`.
+fn rebound(file: &RustFile, ty: &Ty) -> bool {
+    let mut names = Vec::new();
+    ty.names(&mut names);
+    if names.is_empty() {
+        return false;
+    }
+    let src = file.src[MERGED];
+    let Some(tree) = file.trees[MERGED].get() else {
+        return true;
+    };
+    // Primitive types are in lower case, and no glob is known to hide one.
+    // `use std::i32` imports a module, which does not either.
+    let imported: Vec<&str> = names
+        .iter()
+        .copied()
+        .filter(|n| n.starts_with(char::is_uppercase))
+        .collect();
+    let mut found = false;
+    walk(&tree, |node| {
+        found = found
+            || match node.kind() {
+                "struct_item" | "enum_item" | "union_item" | "trait_item" | "type_item"
+                | "associated_type" | "type_parameter" => {
+                    name(node, "name", src).is_some_and(|n| names.contains(&n))
+                }
+                "use_as_clause" => name(node, "alias", src).is_some_and(|n| names.contains(&n)),
+                "use_declaration" if !imported.is_empty() => {
+                    let word = |c: char| c.is_alphanumeric() || c == '_';
+                    let path = text(node, src).unwrap_or_default();
+                    path.split(|c| !word(c)).any(|w| imported.contains(&w))
+                }
+                "use_wildcard" if !imported.is_empty() => {
+                    // This file's own names, which the walk sees.
+                    let of_super = text(node, src).is_some_and(|t| t == "super::*");
+                    let inline = scope(node, src).is_some_and(|(mods, _)| !mods.is_empty());
+                    !(of_super && inline)
+                }
+                _ => false,
+            };
+    });
+    found
+}
+
+/// A part of a method's signature that an impl must repeat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Sig {
+    Receiver,
+    Returns,
+}
+
+/// What is known of a method.
+#[derive(Debug, Clone)]
+struct Method<'a> {
+    shape: Shape,
+    /// `None` without `self` or for a typed one.
+    receiver: Option<Receiver>,
+    /// The return type and its text; `None` for an `async fn`.
+    returns: Option<(&'a str, Ty<'a>)>,
+}
+
+impl Method<'_> {
+    /// Whether `sig` is known and written alike in both.
+    fn same(&self, other: &Method, sig: Sig) -> bool {
+        match sig {
+            Sig::Receiver => self.receiver.is_some() && self.receiver == other.receiver,
+            Sig::Returns => match (&self.returns, &other.returns) {
+                (Some((a, _)), Some((b, _))) => a == b,
+                _ => false,
+            },
+        }
+    }
+
+    /// Whether `sig` is certain to be different.
+    fn differs(&self, other: &Method, sig: Sig) -> bool {
+        match sig {
+            Sig::Receiver => match (self.receiver, other.receiver) {
+                (Some(a), Some(b)) => a != b,
+                _ => false,
+            },
+            Sig::Returns => match (&self.returns, &other.returns) {
+                (Some((_, a)), Some((_, b))) => a.differs(b),
+                _ => false,
+            },
+        }
+    }
+}
+
+/// Read a function; `None` when its [`shape`] is unclear.
+fn method<'a>(function: Node, src: &'a str) -> Option<Method<'a>> {
+    let shape = shape(function)?;
+    let is_async = children(function)
+        .into_iter()
+        .filter(|n| n.kind() == "function_modifiers")
+        .any(|n| children(n).iter().any(|m| m.kind() == "async"));
+    let returns = match function.child_by_field_name("return_type") {
+        _ if is_async => None,
+        None => Some(("()", Ty::Unit)),
+        Some(n) => text(n, src).map(|t| (t, ty(n, src, 0))),
+    };
+    Some(Method {
+        shape,
+        receiver: receiver(function),
+        returns,
+    })
+}
+
 /// Methods by name; `None` for one whose shape is unclear.
 type Methods<'a, T> = BTreeMap<&'a str, Option<T>>;
 
@@ -250,16 +536,21 @@ struct Def<'a> {
     /// The items every impl must define.
     required: BTreeSet<Item<'a>>,
     /// Its methods, those with a default included.
-    methods: Methods<'a, Shape>,
+    methods: Methods<'a, Method<'a>>,
 }
 
-impl Def<'_> {
+impl<'a> Def<'a> {
+    fn method(&self, name: &str) -> Option<&Method<'a>> {
+        self.methods.get(name)?.as_ref()
+    }
+
     fn shape(&self, method: &str) -> Option<Shape> {
-        *self.methods.get(method)?
+        Some(self.method(method)?.shape)
     }
 }
 
-/// A trait that requires more, or has a method of another shape, on one side.
+/// A trait that requires more, or has a method of another shape, `self` or
+/// return type, on one side.
 struct Trait<'a> {
     defs: [Def<'a>; 4],
     /// The items only ours, and only theirs, made required and the merge
@@ -268,6 +559,9 @@ struct Trait<'a> {
     /// The methods only ours, and only theirs, gave another shape that the
     /// merge has too, with their old shape.
     reshaped: [BTreeMap<&'a str, Shape>; 2],
+    /// What only ours, and only theirs, changed in the signature of a method
+    /// that kept its shape, and the merge has too.
+    resigned: [BTreeSet<(Sig, &'a str)>; 2],
 }
 
 impl<'a> Versions<'a> for Trait<'a> {
@@ -277,7 +571,8 @@ impl<'a> Versions<'a> for Trait<'a> {
 }
 
 /// The traits that every version defines once, in the same file, and that
-/// require a new item, or have a method of another shape, on one side.
+/// require a new item, or have a method of another shape, `self` or return type,
+/// on one side.
 fn changed_traits<'a>(
     files: &[RustFile<'_, 'a>],
     opaque: &[&str],
@@ -327,7 +622,27 @@ fn changed_traits<'a>(
             };
             merged.methods.keys().filter_map(old).collect()
         });
-        if added.iter().all(BTreeSet::is_empty) && reshaped.iter().all(BTreeMap::is_empty) {
+        let resigned = [(&ours, &theirs), (&theirs, &ours)].map(|(side, other)| {
+            let changed = |&method: &&'a str| {
+                let [old, new, side, other] =
+                    [&base, &merged, side, other].map(|d| d.method(method));
+                let (old, new, side, other) = (old?, new?, side?, other?);
+                if [new, side, other].iter().any(|m| m.shape != old.shape) {
+                    return None;
+                }
+                let one_side = |&sig: &Sig| {
+                    old.differs(new, sig) && other.same(old, sig) && side.same(new, sig)
+                };
+                let sigs = [Sig::Receiver, Sig::Returns].into_iter().filter(one_side);
+                Some(sigs.map(|sig| (sig, method)).collect::<Vec<_>>())
+            };
+            let methods = merged.methods.keys();
+            methods.filter_map(changed).flatten().collect()
+        });
+        if added.iter().all(BTreeSet::is_empty)
+            && reshaped.iter().all(BTreeMap::is_empty)
+            && resigned.iter().all(BTreeSet::is_empty)
+        {
             continue;
         }
         if may_define(opaque, "trait", name) {
@@ -340,6 +655,7 @@ fn changed_traits<'a>(
                 defs,
                 added,
                 reshaped,
+                resigned,
             },
         );
     }
@@ -383,16 +699,16 @@ fn definition<'a>(node: Node, src: &'a str, file: usize) -> Option<Def<'a>> {
                 .filter(|c| c.kind() == "where_clause")
                 .any(|c| !text(c, src).is_some_and(|t| !t.contains("Self")))
         };
-        let method = matches!(n.kind(), "function_signature_item" | "function_item");
-        if kind.is_some() || method {
+        let is_method = matches!(n.kind(), "function_signature_item" | "function_item");
+        if kind.is_some() || is_method {
             let name = name(n, "name", src)?;
             let clear = clear && !on_self();
             if let Some(kind) = kind.filter(|_| clear) {
                 required.insert((kind, name));
             }
-            if method {
-                let shape = if clear { shape(n) } else { None };
-                add_method(&mut methods, name, shape);
+            if is_method {
+                let method = if clear { method(n, src) } else { None };
+                add_method(&mut methods, name, method);
             }
         }
         clear = true;
@@ -458,6 +774,13 @@ struct Fault<'a> {
     /// The required items it lacks.
     missing: BTreeSet<Item<'a>>,
     misshapen: Vec<Misshapen<'a>>,
+    mistyped: Vec<Mistyped<'a>>,
+}
+
+impl Fault<'_> {
+    fn is_empty(&self) -> bool {
+        self.missing.is_empty() && self.misshapen.is_empty() && self.mistyped.is_empty()
+    }
 }
 
 /// An impl's method of another shape than the trait's.
@@ -467,6 +790,17 @@ struct Misshapen<'a> {
     wanted: Shape,
     /// The impl's.
     found: Shape,
+    /// The 1-based line of its name in the impl's file.
+    line: usize,
+}
+
+/// An impl's method of the trait's shape whose `sig` is another one.
+struct Mistyped<'a> {
+    name: &'a str,
+    /// The first part that differs.
+    sig: Sig,
+    /// The impl's method.
+    found: Method<'a>,
     /// The 1-based line of its name in the impl's file.
     line: usize,
 }
@@ -497,7 +831,7 @@ impl<'a> Merge<'_, '_, 'a> {
             });
             for node in impls {
                 if let Some((name, fault)) = self.fault(node, v, file, &names) {
-                    if !fault.missing.is_empty() || !fault.misshapen.is_empty() {
+                    if !fault.is_empty() {
                         bad(file, name, node, &fault);
                     }
                 }
@@ -534,20 +868,34 @@ impl<'a> Merge<'_, '_, 'a> {
         }
         let provided = provided(node.child_by_field_name("body")?, src)?;
         let def = &self.0.items.get(name)?.defs[v];
-        let misshapen = provided.methods.iter().filter_map(|(&name, method)| {
-            let (found, line) = (*method)?;
-            let wanted = def.shape(name)?;
-            (found != wanted).then_some(Misshapen {
-                name,
-                wanted,
-                found,
-                line,
-            })
-        });
-        let fault = Fault {
+        let mut fault = Fault {
             missing: def.required.difference(&provided.items).copied().collect(),
-            misshapen: misshapen.collect(),
+            misshapen: Vec::new(),
+            mistyped: Vec::new(),
         };
+        for (name, method) in provided.methods {
+            let (Some((found, line)), Some(wanted)) = (method, def.method(name)) else {
+                continue;
+            };
+            if found.shape != wanted.shape {
+                fault.misshapen.push(Misshapen {
+                    name,
+                    wanted: wanted.shape,
+                    found: found.shape,
+                    line,
+                });
+                continue;
+            }
+            let mut sigs = [Sig::Receiver, Sig::Returns].into_iter();
+            if let Some(sig) = sigs.find(|&sig| found.differs(wanted, sig)) {
+                fault.mistyped.push(Mistyped {
+                    name,
+                    sig,
+                    found,
+                    line,
+                });
+            }
+        }
         Some((name, fault))
     }
 }
@@ -556,8 +904,8 @@ impl<'a> Merge<'_, '_, 'a> {
 struct Provided<'a> {
     /// Every item, `#[cfg]` ones included.
     items: BTreeSet<Item<'a>>,
-    /// The shape of each method and the 1-based line of its name.
-    methods: Methods<'a, (Shape, usize)>,
+    /// Each method and the 1-based line of its name.
+    methods: Methods<'a, (Method<'a>, usize)>,
 }
 
 /// Read an impl's body; `None` when a macro call may define more.
@@ -580,9 +928,9 @@ fn provided<'a>(body: Node, src: &'a str) -> Option<Provided<'a>> {
         let id = n.child_by_field_name("name")?;
         let name = name(n, "name", src)?;
         if kind == Kind::Fn {
-            let shape = if clear { shape(n) } else { None };
+            let method = if clear { method(n, src) } else { None };
             let line = id.start_position().row + 1;
-            add_method(&mut methods, name, shape.map(|s| (s, line)));
+            add_method(&mut methods, name, method.map(|m| (m, line)));
         }
         items.insert((kind, name));
         clear = true;
