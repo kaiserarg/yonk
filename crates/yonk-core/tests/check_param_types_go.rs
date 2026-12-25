@@ -174,8 +174,11 @@ impl RepoFiles for Repo {
 const STRING: (usize, &str, &str) = (1, "int", "string");
 const POINTER: (usize, &str, &str) = (1, "T", "*T");
 
+/// The files, the changed parameter with its old and new type, and the call.
+type Case = (Vec<File>, (usize, &'static str, &'static str), &'static str);
+
 /// The bead's two cases, word for word.
-fn bead_cases() -> [(Vec<File>, (usize, &'static str, &'static str), &'static str); 2] {
+fn bead_cases() -> [Case; 2] {
     let user = |call: &str| {
         format!("package b\n\nimport \"t/a\"\n\nfunc Z() int {{\n\t{call}\n\treturn 0\n}}\n")
     };
