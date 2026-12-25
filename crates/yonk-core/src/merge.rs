@@ -2542,6 +2542,7 @@ fn whole_file_rules(
     let texts = [src.base, src.ours, src.theirs];
     let Some(text) = offered("line_endings", line_endings::merge(texts, opts, lang))
         .or_else(|| offered("same_edit", same_edit::merge(texts, opts, lang)))
+        .or_else(|| offered("moved", moved::merge(lang, src, parses, opts)))
     else {
         return r;
     };
@@ -12516,6 +12517,7 @@ function defineGetter(obj, name, getter) {
             ("insert_before_reworded", false),
             ("line_endings", true),
             ("same_edit", true),
+            ("moved", true),
         ] {
             let at = usize::from(whole);
             let good = merge(Some((module, GOOD[at])), &calls);
