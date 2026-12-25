@@ -4,11 +4,11 @@
 //! ```tsx
 //! {edit(id)}             // base
 //!
-//! <Export id={id} />     // one side: more children, and a condition
+//! <Undo />               // one side: more children, and a condition
 //! {!compact && edit(id)}
 //!
 //! {edit(id)}             // the other side: one more child
-//! <History id={id} />
+//! <History />
 //! ```
 //!
 //! The line merge sees two edits that touch. The child is still there, on the
@@ -29,11 +29,16 @@
 //! - a name in one side's new lines that the other side removed, renamed or
 //!   declared anew in this unit (see [`names_hold`]). Constants, imports and
 //!   types from outside the unit are checked on the merged file, as for every
-//!   merge. Object keys and enum members are not, hence the next point;
-//! - a property read in one side's new lines, unless the other side reads the
-//!   same one from the same thing (see [`reads_hold`]). What declares it can
-//!   be anywhere in the file, and this rule sees one unit, so it can't tell
-//!   whether the other side removed it;
+//!   merge. Props, parameters, object keys and enum members are not: they can
+//!   be declared anywhere in the file, and this rule sees one unit, so it
+//!   can't tell whether the other side removed one. Hence the next points;
+//! - a property read or a call with arguments in one side's new lines, unless
+//!   the other side has the same one, of the same thing (see [`reads_hold`]);
+//! - an attribute, a spread or children that one side's new lines give to a
+//!   component, unless the other side gives the same component the same (see
+//!   [`props_hold`]);
+//! - an object or an array in one side's new lines that is not part of such a
+//!   call or attribute: it can be passed on from there;
 //! - a name in one side's new lines that base declares, or has as a property,
 //!   on a line the other side changed (see [`Version::names_on`]);
 //! - a merged unit that declares a name twice in one scope, also when a side
@@ -110,7 +115,9 @@ pub(super) fn merge(
     let hold = names_hold(&b, &o, &t, &merged, &ours_new, &moved[0])?
         && names_hold(&b, &t, &o, &merged, &theirs_new, &moved[1])?
         && reads_hold(&b, &o, &t, &ours)?
-        && reads_hold(&b, &t, &o, &theirs)?;
+        && reads_hold(&b, &t, &o, &theirs)?
+        && props_hold(&b, &o, &t, &ours)?
+        && props_hold(&b, &t, &o, &theirs)?;
     hold.then_some(text)
 }
 
@@ -270,6 +277,18 @@ impl<'a> Version<'a> {
             }
             todo.extend(named_children(node));
         }
+        Some(found)
+    }
+
+    /// The nodes that lie at least partly in the new lines of `hunks`.
+    fn touched(&self, hunks: &[Hunk]) -> Option<Vec<Node<'_>>> {
+        let new: Option<Vec<_>> = hunks.iter().map(|h| self.bytes(&h.1)).collect();
+        let new = new?;
+        let mut found = self.nodes();
+        found.retain(|n| {
+            new.iter()
+                .any(|r| r.start < n.end_byte() && n.start_byte() < r.end)
+        });
         Some(found)
     }
 
@@ -557,6 +576,69 @@ impl<'a> Version<'a> {
         Some((self.of(tag)?, squeezed(self.of(attribute)?, "")))
     }
 
+    /// What `node` gives to a component. `None` when that can't be told: the
+    /// component or something it gets is of an inner scope.
+    fn given(&self, node: Node, declared: &Declared) -> Option<Given<'a>> {
+        let element = node.parent()?;
+        let tag = match node.kind() {
+            "jsx_element" => node.child_by_field_name("open_tag")?,
+            _ => element,
+        };
+        let tag = self.read(tag.child_by_field_name("name")?, declared)?;
+        let what = match node.kind() {
+            "jsx_element" => What::Children,
+            "jsx_attribute" => {
+                let name = self.of(*named_children(node).first()?)?;
+                if is_shaped(node) {
+                    let levels = self.outer_levels(node, declared)?;
+                    What::Shaped(squeezed(self.of(node)?, ""), levels)
+                } else {
+                    What::Attribute(name)
+                }
+            }
+            _ => {
+                let levels = self.outer_levels(node, declared)?;
+                What::Spread(squeezed(self.of(node)?, ""), levels)
+            }
+        };
+        Some((tag, what))
+    }
+
+    /// The levels of the variables in `node` that it does not declare itself.
+    fn outer_levels(&self, node: Node, declared: &Declared) -> Option<Vec<Level>> {
+        let mut levels = Vec::new();
+        let mut todo = vec![node];
+        while let Some(at) = todo.pop() {
+            todo.extend(named_children(at));
+            if !is_variable(at) {
+                continue;
+            }
+            let name = self.of(at)?;
+            let own = std::iter::successors(Some(at), Node::parent)
+                .take_while(|up| *up != node)
+                .any(|up| declared.contains_key(&(up.id(), name)));
+            if !own {
+                levels.push(self.level(at, declared)?);
+            }
+        }
+        Some(levels)
+    }
+
+    /// Whether the element `node` has any content but white space.
+    fn has_content(&self, node: Node) -> Option<bool> {
+        for child in named_children(node) {
+            let blank = match child.kind() {
+                "jsx_opening_element" | "jsx_closing_element" => true,
+                "jsx_text" => self.of(child)?.trim().is_empty(),
+                _ => false,
+            };
+            if !blank {
+                return Some(true);
+            }
+        }
+        Some(false)
+    }
+
     /// What each name is declared as, wherever in the unit that is.
     fn declarations(&self) -> Option<HashMap<&'a str, Vec<Node<'_>>>> {
         let mut found: HashMap<_, Vec<_>> = HashMap::new();
@@ -597,6 +679,20 @@ enum Level {
     Outside,
     Beside,
     Function,
+}
+
+/// A component (its name as [`Version::read`] gives it) and what it gets.
+type Given<'a> = ((&'a str, Vec<Level>), What<'a>);
+
+/// See [`Version::given`].
+#[derive(PartialEq, Eq, Hash)]
+enum What<'a> {
+    Children,
+    /// Only the name: any value that is not [`What::Shaped`] will do.
+    Attribute(&'a str),
+    /// An attribute whose value has keys, places or parameters: all of it.
+    Shaped(String, Vec<Level>),
+    Spread(String, Vec<Level>),
 }
 
 type Declared<'a> = HashMap<(usize, &'a str), usize>;
@@ -784,17 +880,10 @@ fn names_hold(
 /// Whether every property that the new lines of `side` read is still there: the
 /// other side reads the same one from the same thing, so it did not remove it
 /// (or its own code is broken already). A key that a pattern takes out of an
-/// object is a read too.
+/// object is a read too. A call with arguments is held to the same: the other
+/// side can have removed a parameter.
 fn reads_hold(b: &Version, side: &Version, other: &Version, hunks: &[Hunk]) -> Option<bool> {
-    let new: Vec<_> = hunks
-        .iter()
-        .map(|h| side.bytes(&h.1))
-        .collect::<Option<_>>()?;
-    let touched = |n: &Node| {
-        new.iter()
-            .any(|r| r.start < n.end_byte() && n.start_byte() < r.end)
-    };
-    let nodes: Vec<_> = side.nodes().into_iter().filter(touched).collect();
+    let nodes = side.touched(hunks)?;
     // A key taken out of an object that this unit can't show.
     if nodes.iter().any(|n| is_key_of_pattern(*n)) {
         return Some(false);
@@ -802,7 +891,7 @@ fn reads_hold(b: &Version, side: &Version, other: &Version, hunks: &[Hunk]) -> O
     let reads: Vec<_> = nodes
         .iter()
         .copied()
-        .filter(|n| is_property_read(*n))
+        .filter(|n| is_property_read(*n) || passes_arguments(*n))
         .collect();
     let used = |n: &&Node| is_variable(**n);
     let variables: Vec<_> = nodes.iter().filter(used).copied().collect();
@@ -831,7 +920,7 @@ fn reads_hold(b: &Version, side: &Version, other: &Version, hunks: &[Hunk]) -> O
 
     let kept: HashSet<_> = theirs
         .iter()
-        .filter(|n| is_property_read(**n) && !is_written(**n))
+        .filter(|n| (is_property_read(**n) && !is_written(**n)) || passes_arguments(**n))
         .filter_map(|n| other.read(*n, &declared_other))
         .collect();
     let handlers: HashSet<_> = theirs
@@ -850,6 +939,134 @@ fn reads_hold(b: &Version, side: &Version, other: &Version, hunks: &[Hunk]) -> O
         }
     }
     same_origins(b, side, from)
+}
+
+/// Whether every component still takes what the new lines of `side` give it:
+/// the other side gives the same component the same, so it did not remove that
+/// prop (or its own code is broken already). An object or an array must be
+/// part of something that is compared whole.
+fn props_hold(b: &Version, side: &Version, other: &Version, hunks: &[Hunk]) -> Option<bool> {
+    let nodes = side.touched(hunks)?;
+    let mut gives = Vec::new();
+    for node in &nodes {
+        match node.kind() {
+            "object" | "array" if !is_compared(side, *node)? => return Some(false),
+            // A function as children: what it is called with is not known.
+            "jsx_element"
+                if named_children(*node)
+                    .into_iter()
+                    .filter(|c| c.kind() == "jsx_expression")
+                    .flat_map(shown)
+                    .any(|f| parameters(f).is_some_and(|p| nodes.contains(&p))) =>
+            {
+                return Some(false);
+            }
+            _ => {}
+        }
+        if gives_to_component(side, *node)? {
+            gives.push(*node);
+        }
+    }
+    if gives.is_empty() {
+        return Some(true);
+    }
+    let (declared, declared_other) = (side.declared()?, other.declared()?);
+    let mut kept = HashSet::new();
+    for node in other.nodes() {
+        if gives_to_component(other, node)? {
+            kept.extend(other.given(node, &declared_other));
+        }
+    }
+    let mut from = Vec::new();
+    for node in gives {
+        let given = side.given(node, &declared)?;
+        if !kept.contains(&given) {
+            return Some(false);
+        }
+        let tag = match node.kind() {
+            "jsx_element" => node.child_by_field_name("open_tag")?,
+            _ => node.parent()?,
+        };
+        from.push(tag.child_by_field_name("name")?);
+        if matches!(given.1, What::Shaped(..) | What::Spread(..)) {
+            from.push(node);
+        }
+    }
+    same_origins(b, side, from)
+}
+
+/// Whether `node` is an attribute, a spread or an element with content, of a
+/// component. A tag like `<p>` takes everything, and `key` is no prop.
+fn gives_to_component(v: &Version, node: Node) -> Option<bool> {
+    let tag = match node.kind() {
+        "jsx_element" if v.has_content(node)? => node.child_by_field_name("open_tag")?,
+        "jsx_attribute" | "jsx_expression" => match node.parent() {
+            Some(p) if is_tag(p) => p,
+            _ => return Some(false),
+        },
+        _ => return Some(false),
+    };
+    // A fragment has no name.
+    let Some(name) = tag.child_by_field_name("name") else {
+        return Some(false);
+    };
+    if name.kind() == "identifier" && v.of(name)?.starts_with(|c: char| c.is_ascii_lowercase()) {
+        return Some(false);
+    }
+    let key = node.kind() == "jsx_attribute" && v.of(*named_children(node).first()?)? == "key";
+    Some(!key)
+}
+
+fn is_tag(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "jsx_opening_element" | "jsx_self_closing_element"
+    )
+}
+
+/// Whether the object or array `node` is part of a call with arguments or of
+/// an attribute or a spread of a component, which are compared whole.
+fn is_compared(v: &Version, node: Node) -> Option<bool> {
+    for up in std::iter::successors(node.parent(), Node::parent) {
+        let attribute = matches!(up.kind(), "jsx_attribute" | "jsx_expression");
+        if passes_arguments(up) || (attribute && gives_to_component(v, up)?) {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// Whether the value of an attribute holds an object, an array or a function
+/// with parameters.
+fn is_shaped(attribute: Node) -> bool {
+    let mut todo = vec![attribute];
+    while let Some(node) = todo.pop() {
+        if matches!(node.kind(), "object" | "array") || parameters(node).is_some() {
+            return true;
+        }
+        todo.extend(named_children(node));
+    }
+    false
+}
+
+/// The parameters of a function that has any.
+fn parameters(function: Node) -> Option<Node> {
+    if !is_function(function) {
+        return None;
+    }
+    function.child_by_field_name("parameter").or_else(|| {
+        function
+            .child_by_field_name("parameters")
+            .filter(|p| !named_children(*p).is_empty())
+    })
+}
+
+/// A call or a `new` with arguments, or a template string with a tag.
+fn passes_arguments(node: Node) -> bool {
+    matches!(node.kind(), "call_expression" | "new_expression")
+        && node
+            .child_by_field_name("arguments")
+            .is_some_and(|a| a.kind() == "template_string" || !named_children(a).is_empty())
 }
 
 /// Whether the variables in `nodes` of `side` come from what they come from in

@@ -59,8 +59,8 @@ fn bar(children: &str) -> String {
 
 const CHILD: &str = "      {edit(id)}\n";
 const GUARDED: &str = "      {!compact && edit(id)}\n";
-const EXPORT: &str = "      <Export id={id}>\n        <Icon name=\"down\" />\n      </Export>\n";
-const HISTORY: &str = "      {id && (\n        <History of={id} />\n      )}\n";
+const EXPORT: &str = "      <section id={id}>\n        <Icon />\n      </section>\n";
+const HISTORY: &str = "      {id && (\n        <History />\n      )}\n";
 
 fn conflict_between(ours: &[&str], theirs: &[&str]) {
     let [b, o, t] = [bar(CHILD), bar(&ours.concat()), bar(&theirs.concat())];
@@ -132,7 +132,7 @@ fn children_added_on_both_sides_of_the_rewritten_one_conflict() {
 
 #[test]
 fn an_element_both_sides_add_conflicts() {
-    let same = "      <p>\n        <Export id={id} />\n      </p>\n";
+    let same = "      <p>\n        <section id={id} />\n      </p>\n";
     conflict_between(&[EXPORT, GUARDED], &[CHILD, same]);
 }
 
@@ -288,7 +288,7 @@ fn a_guard_on_a_property_the_other_side_removes_conflicts() {
 #[test]
 fn a_new_child_that_uses_a_name_the_other_side_removes_conflicts() {
     let head = "  const {user, compact} = useView();\n";
-    let new = "      <History of={user} />\n";
+    let new = "      <p title={user} />\n";
     let [b, t] = [CHILD.to_owned(), [CHILD, new].concat()].map(|c| with_head(head, &c));
     for head in [
         "  const {compact} = useView();\n",
@@ -301,11 +301,11 @@ fn a_new_child_that_uses_a_name_the_other_side_removes_conflicts() {
 #[test]
 fn a_thing_both_sides_add_conflicts_when_one_is_under_a_condition() {
     for (ours, theirs) in [
-        ("{exportButton(id)}", "{id && exportButton(id)}"),
-        ("{exportButton(id)}", "{id ? exportButton(id, 1) : null}"),
-        ("<Button>Export</Button>", "{id && <Button>Export</Button>}"),
-        ("<Button>Export</Button>", "{id && (<Button>\n        Export\n      </Button>)}"),
-        ("<Button>Export</Button>", "{id && <Button big>Export</Button>}"),
+        ("{exportbutton(id)}", "{id && exportbutton(id)}"),
+        ("{exportbutton(id)}", "{id ? exportbutton(id, 1) : null}"),
+        ("<button>Export</button>", "{id && <button>Export</button>}"),
+        ("<button>Export</button>", "{id && (<button>\n        Export\n      </button>)}"),
+        ("<button>Export</button>", "{id && <button big>Export</button>}"),
         ("<Export />", "{id && <Export />}"),
         ("<Export />", "{id && <Export></Export>}"),
         ("{label}", "{id && label}"),
@@ -323,8 +323,8 @@ fn a_thing_both_sides_add_conflicts_when_one_is_under_a_condition() {
 fn a_thing_both_sides_add_in_different_places_conflicts() {
     let [b, o, t] = [
         bar(CHILD),
-        bar(GUARDED).replace("      <Star", "      <Button>Export</Button>\n      <Star"),
-        bar(&[CHILD, "      {id && <Button>Export</Button>}\n"].concat()),
+        bar(GUARDED).replace("      <Star", "      <button>Export</button>\n      <Star"),
+        bar(&[CHILD, "      {id && <button>Export</button>}\n"].concat()),
     ];
     assert_conflict(JSX, [&b, &o, &t]);
 }
@@ -398,7 +398,7 @@ fn a_removed_property_conflicts_when_an_attribute_has_its_name() {
             with_props(&all, guard),
             with_props(
                 &[id, "last: string"],
-                &[CHILD, "      <History compact />\n"].concat(),
+                &[CHILD, "      <p compact />\n"].concat(),
             ),
         ];
         assert_conflict(&["a.tsx"], [&b, &o, &t]);
@@ -414,9 +414,9 @@ fn a_new_child_that_uses_a_removed_property_conflicts() {
         with_props(&all, CHILD),
         with_props(
             &["id: string", "compact: boolean"],
-            &["      <Export user=\"x\" />\n", guard].concat(),
+            &["      <p user=\"x\" />\n", guard].concat(),
         ),
-        with_props(&all, &[CHILD, "      <History of={props.user} />\n"].concat()),
+        with_props(&all, &[CHILD, "      <p title={props.user} />\n"].concat()),
     ];
     assert_conflict(&["a.tsx"], [&b, &o, &t]);
 }
@@ -425,8 +425,8 @@ fn a_new_child_that_uses_a_removed_property_conflicts() {
 fn elements_with_the_same_tag_or_key_on_both_sides_conflict() {
     for (ours, theirs) in [
         (
-            "<Button kind=\"a\">Save</Button>",
-            "<Button kind=\"b\">Send</Button>",
+            "<button kind=\"a\">Save</button>",
+            "<button kind=\"b\">Send</button>",
         ),
         ("<Menu.Item a />", "<Menu.Item b />"),
         ("<Save key=\"extra\" />", "<Send key={'extra'} />"),
@@ -470,7 +470,7 @@ fn under(top: &str, children: &str) -> String {
 /// condition, and in the new child next to a condition.
 fn conflict_when_removed(paths: &[&str], top: &str, without: &str, read: &str) {
     let guard = format!("      {{!{read} && edit(id)}}\n");
-    let child = format!("      <History of={{{read}}} />\n");
+    let child = format!("      <p title={{{read}}} />\n");
     let added = [CHILD, "      <History />\n"].concat();
     assert_conflict(
         paths,
@@ -550,7 +550,7 @@ fn a_removed_property_that_a_condition_looks_for_with_in_conflicts() {
         with_props(&all, "      {!('compact' in props) && edit(id)}\n"),
         with_props(
             &["id: string", "last: string"],
-            &[CHILD, "      <History compact />\n"].concat(),
+            &[CHILD, "      <p compact />\n"].concat(),
         ),
     ];
     assert_conflict(&["a.tsx"], [&b, &o, &t]);
@@ -626,6 +626,133 @@ fn a_callback_that_reads_a_property_the_other_side_can_have_removed_conflicts() 
         bar(&["      <List of={items} row={x => x.name} />\n", CHILD].concat()),
         bar(&["      <List of={items} row={x => x.name} />\n", CHILD, list].concat()),
         bar(&["      <List of={items} row={x => x.name} />\n", GUARDED].concat()),
+    ];
+    assert_conflict(JSX, [&b, &o, &t]);
+}
+
+/// One side changes `top`, which `Bar` uses, to `without`. The other side adds
+/// `new` to `Bar`.
+fn conflict_when_callee_changes(top: &str, without: &str, new: &str) {
+    let new = format!("      {new}\n");
+    let undo = "      <Undo />\n";
+    // The side with the new child gives it, then the side with the condition.
+    for [rewriter, adder] in [
+        [
+            under(without, GUARDED),
+            under(top, &[CHILD, &new].concat()),
+        ],
+        [
+            under(top, &[&new, GUARDED].concat()),
+            under(without, &[CHILD, undo].concat()),
+        ],
+    ] {
+        assert_conflict(JSX, [&under(top, CHILD), &rewriter, &adder]);
+    }
+}
+
+const ITEM: &str = "function Item({id, compact, children}) {\n  return <b id={id}>{compact || children}</b>;\n}\n";
+const SHOW: &str = "function show(id, compact) {\n  return compact ? id : null;\n}\n";
+const SHOW_KEYS: &str = "function show({id, compact}) {\n  return compact ? id : null;\n}\n";
+const ITEM_OPTS: &str = "function Item({opts: {id, compact}}) {\n  return compact ? id : null;\n}\n";
+
+#[test]
+fn a_prop_the_other_side_removes_or_renames_conflicts() {
+    let removed = ITEM.replace("compact, ", "").replace("compact || ", "");
+    let renamed = ITEM.replace("compact", "small");
+    for without in [removed, renamed] {
+        for new in ["<Item compact />", "<Item compact={id} />", "{id && <Item compact />}"] {
+            conflict_when_callee_changes(ITEM, &without, new);
+        }
+    }
+}
+
+#[test]
+fn children_the_other_side_removes_conflict() {
+    let without = ITEM.replace(", children", "").replace(" || children", "");
+    for new in ["<Item>text</Item>", "<Item><p /></Item>", "<Item>{x => <p />}</Item>"] {
+        conflict_when_callee_changes(ITEM, &without, new);
+    }
+}
+
+#[test]
+fn a_spread_into_a_component_that_loses_a_prop_conflicts() {
+    let without = ITEM.replace("compact, ", "").replace("compact || ", "");
+    conflict_when_callee_changes(ITEM, &without, "<Item {...edit} />");
+}
+
+#[test]
+fn a_parameter_the_other_side_removes_conflicts() {
+    let last = "function show(id) {\n  return id;\n}\n";
+    let first = "function show(compact) {\n  return compact;\n}\n";
+    for without in [last, first] {
+        for new in ["{show(id, compact)}", "{new show(id, compact)}", "<p title={show(id, compact)} />"] {
+            conflict_when_callee_changes(SHOW, without, new);
+        }
+    }
+    conflict_when_callee_changes(SHOW, last, "{show`${id}${compact}`}");
+}
+
+#[test]
+fn an_object_key_the_other_side_removes_conflicts() {
+    let without = |top: &str| top.replace("id, compact", "id").replace("compact ? id : null", "id");
+    conflict_when_callee_changes(SHOW_KEYS, &without(SHOW_KEYS), "{show({id, compact})}");
+    for new in ["<Item opts={{compact: true}} />", "<Item opts={{id, compact}} />"] {
+        conflict_when_callee_changes(ITEM_OPTS, &without(ITEM_OPTS), new);
+    }
+}
+
+/// The new lines only make the object. Old ones pass it on.
+#[test]
+fn an_object_that_is_passed_on_later_conflicts() {
+    let without = SHOW_KEYS.replace("id, compact", "id").replace("compact ? id : null", "id");
+    let head = |value: &str| format!("  let opts = {value};\n  log();\n  show(opts);\n");
+    let file = |top: &str, value: &str, children: &str| {
+        format!("{top}\n{}", with_head(&head(value), children))
+    };
+    let added = [CHILD, "      <Undo />\n"].concat();
+    for new in ["{compact: true}", "[{compact: true}]"] {
+        for [o, t] in [
+            [file(SHOW_KEYS, new, GUARDED_BY_ID), file(&without, "{}", &added)],
+            [file(&without, "{}", GUARDED_BY_ID), file(SHOW_KEYS, new, &added)],
+        ] {
+            assert_conflict(JSX, [&file(SHOW_KEYS, "{}", CHILD), &o, &t]);
+        }
+    }
+}
+
+const GUARDED_BY_ID: &str = "      {id && edit(id)}\n";
+
+/// The other side gives the same component the same prop and children, and
+/// makes the same call, so it still takes them.
+#[test]
+fn what_the_other_side_also_passes_merges() {
+    let long = "      <Menu>\n        <Undo />\n        <Redo />\n        <Copy />\n        <Cut />\n        <Paste />\n      </Menu>\n";
+    for old in [
+        "      <Item compact />\n",
+        "      <Item opts={{size: 1}} />\n",
+        "      <Item {...id} />\n",
+        "      <Item>text</Item>\n",
+        "      {show(id, 1)}\n",
+    ] {
+        let [b, o, t, want] = [
+            bar(&[old, long, CHILD].concat()),
+            bar(&[long, old, GUARDED].concat()),
+            bar(&[old, long, CHILD, HISTORY].concat()),
+            bar(&[long, old, GUARDED, HISTORY].concat()),
+        ];
+        assert_clean(JSX, [&b, &o, &t], &want);
+    }
+}
+
+/// The same tag or text, but of another scope or with another value.
+#[test]
+fn what_the_other_side_passes_to_something_else_conflicts() {
+    let file = |head: &str, children: &str| with_head(head, children);
+    let inner = "  const list = all.map(Item => <Item compact />);\n";
+    let [b, o, t] = [
+        file(inner, CHILD),
+        file(inner, &["      <Item compact />\n", GUARDED_BY_ID].concat()),
+        file(inner, &[CHILD, "      <Undo />\n"].concat()),
     ];
     assert_conflict(JSX, [&b, &o, &t]);
 }
