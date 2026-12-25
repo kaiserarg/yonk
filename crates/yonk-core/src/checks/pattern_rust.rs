@@ -25,13 +25,19 @@
 //! union (its patterns name one field), a type (or a module around it) under
 //! `#[cfg]` or an attribute not known to leave it alone, a struct or variant
 //! with a field under `#[cfg]`, a variant under `#[cfg]` or defined twice, any
-//! `#[path]` in the merge, and a type that an unreadable file mentions.
+//! `#[path]` in the merge, and a type that an unreadable file mentions. So is
+//! a type reached through a glob import, `use super::*` included: a macro call
+//! may define its name, which shadows the glob. For the same reason a name is
+//! not followed out of a function with a macro call as a statement, unless the
+//! call is one of [`NO_ITEMS`]. A macro call next to a plain `use` or to the
+//! type itself is no problem: defining the name again would not compile.
 //!
-//! Known misses: a type reached through an alias, a glob import other than
-//! `super::*` or a re-export; a variant imported by name (`use E::A`);
-//! `a::P { x }` after `use crate::a`; a path with generic arguments
-//! (`E::<u8>::A { x }`); a macro's arguments (`matches!(e, E::A { x })`); and a
-//! pattern that also names a field the other side removed or renamed.
+//! Known misses: a type reached through an alias or a re-export; a name bound
+//! by the same `use` as a `super::*` (`use super::{*, P}`); an import inside a
+//! function; a variant imported by name (`use E::A`); `a::P { x }` after
+//! `use crate::a`; a path with generic arguments (`E::<u8>::A { x }`); a
+//! macro's arguments (`matches!(e, E::A { x })`); and a pattern that also names
+//! a field the other side removed or renamed.
 //!
 //! # Cost
 //!
@@ -69,6 +75,30 @@ const HARMLESS: &[&str] = &[
     "sqlx",
     "strum",
     "warn",
+];
+
+/// Macros of the standard library that define no item where they are called.
+const NO_ITEMS: &[&str] = &[
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "dbg",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "eprint",
+    "eprintln",
+    "format",
+    "matches",
+    "panic",
+    "print",
+    "println",
+    "todo",
+    "unimplemented",
+    "unreachable",
+    "vec",
+    "write",
+    "writeln",
 ];
 
 const SIDES: [MergeSide; 2] = [MergeSide::Ours, MergeSide::Theirs];
@@ -700,6 +730,12 @@ fn patterns<'a>(
                 "use_declaration" if !matches!(scope(node, src), Some((_, false))) => {
                     local_uses.extend(text(node, src));
                 }
+                // `Names` would follow `use super::*`.
+                "use_declaration"
+                    if text(node, src).is_some_and(|u| u.contains('*') && mentions(u, "super")) =>
+                {
+                    return;
+                }
                 _ => {}
             }
             names.add(node, src);
@@ -719,14 +755,20 @@ fn patterns<'a>(
                 nested,
             };
             let own = path.first() == Some(&"Self");
-            let path = if own {
-                let Some(ty) = self_type(node, src) else {
+            // The path, and the node whose place decides what it leads to.
+            let (path, from) = if own {
+                let Some((item, ty)) = self_type(node, src) else {
                     continue;
                 };
-                [segments(ty).as_slice(), path.get(1..).unwrap_or_default()].concat()
+                let rest = path.get(1..).unwrap_or_default();
+                ([segments(ty).as_slice(), rest].concat(), item)
             } else {
-                path
+                (path, node)
             };
+            let rooted = matches!(path.first(), Some(&("crate" | "self" | "super")));
+            if nested && !rooted && macro_may_define(from, src) {
+                continue;
+            }
             // Whether something in a function may take the path's first name,
             // which `Names` does not tell for a module or a variant.
             let hidden = |path: &[&str], is_enum: bool| match path {
@@ -780,8 +822,33 @@ fn read<'a>(node: Node, src: &'a str) -> Option<(Vec<&'a str>, Vec<&'a str>)> {
     Some((path, fields))
 }
 
-/// The type of the `impl` around `node`, as written, without its generics.
-fn self_type<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+/// Whether a macro call in a block around `node` may define an item there,
+/// which would hide what the module binds.
+fn macro_may_define(node: Node, src: &str) -> bool {
+    let mut parent = node.parent();
+    while let Some(n) = parent {
+        if n.kind() == "block" && children(n).into_iter().any(|c| defines_items(c, src)) {
+            return true;
+        }
+        parent = n.parent();
+    }
+    false
+}
+
+/// Whether `statement` is a macro call that may expand to items.
+fn defines_items(statement: Node, src: &str) -> bool {
+    let call = match statement.kind() {
+        "expression_statement" => statement.named_child(0),
+        _ => Some(statement),
+    };
+    call.is_some_and(|c| {
+        c.kind() == "macro_invocation"
+            && !field_text(c, "macro", src).is_some_and(|m| NO_ITEMS.contains(&m))
+    })
+}
+
+/// The `impl` around `node`, and its type as written, without its generics.
+fn self_type<'t, 'a>(node: Node<'t>, src: &'a str) -> Option<(Node<'t>, &'a str)> {
     let mut parent = node.parent();
     while let Some(n) = parent {
         match n.kind() {
@@ -791,7 +858,7 @@ fn self_type<'a>(node: Node, src: &'a str) -> Option<&'a str> {
                     "generic_type" => ty.child_by_field_name("type")?,
                     _ => ty,
                 };
-                return text(ty, src);
+                return Some((n, text(ty, src)?));
             }
             // `Self` is something else there.
             "trait_item" | "enum_item" | "struct_item" | "union_item" => return None,

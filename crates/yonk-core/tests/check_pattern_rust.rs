@@ -441,6 +441,78 @@ fn a_type_reached_indirectly_is_not_reported() {
     ]);
 }
 
+/// A type and a pattern in one file, the pattern in a module of its own.
+fn in_child(old: &str, new: &str, child: &str) -> Vec<File> {
+    let using = format!("{old}\npub mod t {{\n{child}}}\n");
+    vec![file("src/a.rs", old, new, &using)]
+}
+
+const MAKE: &str = "    macro_rules! mk { ($n:ident) => { pub struct $n { pub x: i32 } } }\n";
+const MAKE_ENUM: &str = "    macro_rules! mk { ($n:ident) => { pub enum $n { A { x: i32 } } } }\n";
+
+#[test]
+fn a_type_reached_through_super_glob_is_not_reported() {
+    let b = "    pub fn b(P { x }: P) {}\n";
+    let own = "    impl P {\n        fn b(self) {\n            let Self { x } = self;\n        }\n    }\n";
+    let e = "    pub fn b(e: E) {\n        if let E::A { x } = e {}\n    }\n";
+    let p = |head: &str, body: &str| in_child(ONE, TWO, &format!("{head}{body}"));
+    let v = |head: &str| in_child(ENUM, ENUM_TWO, &format!("{head}{e}"));
+    let glob = "    use super::*;\n";
+    no_finding(vec![
+        ("struct", p(glob, b)),
+        ("struct in a list", p("    use super::{*};\n", b)),
+        ("struct by Self", p(glob, own)),
+        ("struct, macro", p(&format!("{glob}{MAKE}    mk!(P);\n"), b)),
+        ("enum", v(glob)),
+        ("enum, macro", v(&format!("{glob}{MAKE_ENUM}    mk!(E);\n"))),
+    ]);
+    // A plain import shadows the glob, whatever a macro next to it defines.
+    for (name, head) in [
+        ("import", "    use super::P;\n".to_string()),
+        ("import and glob", format!("{glob}    use super::P;\n")),
+        ("import and macro", format!("    use super::P;\n{MAKE}    mk!(Q);\n")),
+    ] {
+        assert_found(name, &p(&head, b), "src/a.rs", TO_P, "P { x }");
+    }
+}
+
+#[test]
+fn a_name_a_local_macro_may_define_is_not_reported() {
+    let p = |body: &str| imported(&format!("{MAKE}\nfn b(p: X) {{\n{body}}}\n"));
+    let pattern = "    let P { x } = p;\n";
+    no_finding(vec![
+        ("before", p(&format!("    mk!(P);\n{pattern}"))),
+        ("after", p(&format!("{pattern}    mk!(P);\n"))),
+        ("braces", p(&format!("    mk! {{ P }}\n{pattern}"))),
+        ("no name in the call", p(&format!("    make_types!();\n{pattern}"))),
+        ("outer block", p(&format!("    mk!(P);\n    if c() {{\n    {pattern}    }}\n"))),
+        (
+            "enum",
+            matched(&format!(
+                "use crate::a::E;\n\n{MAKE_ENUM}\nfn b(e: X) {{\n    mk!(E);\n    if let E::A {{ x }} = e {{}}\n}}\n"
+            )),
+        ),
+        (
+            "around an impl",
+            p("    mk!(P);\n    impl P {\n        fn c(self) {\n            let Self { x } = self;\n        }\n    }\n"),
+        ),
+    ]);
+    for (name, body, shown) in [
+        ("println!", format!("{pattern}    println!(\"{{x}}\");\n"), "P { x }"),
+        ("a macro's value", format!("    let q = mk!(P);\n{pattern}"), "P { x }"),
+        ("another block", format!("    {{\n        mk!(P);\n    }}\n{pattern}"), "P { x }"),
+        (
+            "a full path",
+            "    mk!(P);\n    let crate::a::P { x } = p;\n".to_string(),
+            "crate::a::P { x }",
+        ),
+    ] {
+        assert_found(name, &p(&body), "src/b.rs", TO_P, shown);
+    }
+    let own = imported("impl P {\n    fn b(self) {\n        log!(1);\n        let Self { x } = self;\n    }\n}\n");
+    assert_found("Self", &own, "src/b.rs", TO_P, "Self { x }");
+}
+
 #[test]
 fn a_pattern_in_a_macro_is_not_reported() {
     no_finding(vec![
