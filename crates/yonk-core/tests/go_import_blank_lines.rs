@@ -1,6 +1,7 @@
 //! Blank lines between the import groups of a Go file (bead `yonk-o7mk7`):
 //! where git merges the import block cleanly, Yonk puts them where git does,
-//! whichever side is merged first.
+//! whichever side is merged first. Where git conflicts, every import goes to the
+//! group its side gave it, again in both side orders (bead `yonk-h5t3c`).
 
 use std::path::Path;
 use yonk_core::imports::merge_imports;
@@ -195,5 +196,214 @@ fn set_merge_stands_where_git_conflicts() {
     for (o, t) in [(&one, &two), (&two, &one)] {
         assert!(!git(&base, o, t).is_clean());
         assert_eq!(merge(&base, o, t).as_deref(), Some(want.as_str()));
+    }
+}
+
+/// The import block of a [`file`] with these lines.
+fn lines_block(lines: &[&str]) -> String {
+    block(&file(lines)).to_owned()
+}
+
+/// The set merge of three import blocks alone.
+fn set_merge(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    let files = [base, ours, theirs];
+    merge_imports(Language::Go, base, ours, theirs, files)
+}
+
+/// The imports of every group of a block, each group sorted. A blank line or a
+/// comment ends a group.
+fn grouped(block: &str) -> Vec<Vec<&str>> {
+    let inner = block.split_once("import (\n").unwrap().1;
+    let inner = inner.strip_suffix(")\n").unwrap();
+    let mut groups = vec![Vec::new()];
+    for line in inner.lines().map(str::trim) {
+        if line.contains('"') {
+            groups.last_mut().unwrap().push(line);
+        } else {
+            groups.push(Vec::new());
+        }
+    }
+    for group in &mut groups {
+        group.sort_unstable();
+    }
+    groups
+}
+
+const X: &str = "\"x.org/cx\"";
+const Y: &str = "\"x.org/cy\"";
+const BB: &str = "\"bb\"";
+const NOTE: &str = "// c";
+
+/// One git conflict: the lines of base, of the two sides and of the result.
+struct Conflict<'a> {
+    name: &'a str,
+    base: &'a [&'a str],
+    sides: [&'a [&'a str]; 2],
+    want: &'a [&'a str],
+    /// Every version is sorted, so the result is too, byte for byte.
+    sorted: bool,
+}
+
+#[test]
+fn imports_keep_their_group_where_git_conflicts() {
+    let cases = [
+        Conflict {
+            name: "both add below the blank line",
+            base: &[A, B, "", C, D],
+            sides: [&[A, B, "", X, C, D], &[A, B, "", Y, C, D]],
+            want: &[A, B, "", X, Y, C, D],
+            sorted: false,
+        },
+        Conflict {
+            name: "replaced below the blank line, added there",
+            base: &[A, B, "", C, D],
+            sides: [&[A, B, "", X, D], &[A, B, "", Y, C, D]],
+            want: &[A, B, "", X, Y, D],
+            sorted: false,
+        },
+        Conflict {
+            name: "moved across the blank line, added above it",
+            base: &[A, B, "", C, D],
+            sides: [&[A, "", B, C, D], &[A, B, BB, "", C, D]],
+            want: &[A, BB, "", B, C, D],
+            sorted: true,
+        },
+        Conflict {
+            name: "moved to different groups",
+            base: &[A, "", B, C, "", D],
+            sides: [&[A, B, "", C, "", D], &[A, "", C, "", B, D]],
+            want: &[A, B, "", C, "", D],
+            sorted: true,
+        },
+        Conflict {
+            name: "no imports in base",
+            base: &[],
+            sides: [&[A, "", X, C], &[A, "", Y, C]],
+            want: &[A, "", X, Y, C],
+            sorted: false,
+        },
+        Conflict {
+            name: "added below a comment",
+            base: &[A, "", NOTE, C],
+            sides: [&[A, "", NOTE, X, C], &[A, "", NOTE, Y, C]],
+            want: &[A, "", NOTE, X, Y, C],
+            sorted: false,
+        },
+        Conflict {
+            name: "first group emptied",
+            base: &[A, B, "", C],
+            sides: [&[B, "", C], &[A, "", X, C]],
+            want: &["", X, C],
+            sorted: false,
+        },
+    ];
+    for case in &cases {
+        let base = lines_block(case.base);
+        let [one, two] = case.sides.map(lines_block);
+        let want = lines_block(case.want);
+        for (way, o, t) in [("1-2", &one, &two), ("2-1", &two, &one)] {
+            let name = format!("{}, {way}", case.name);
+            assert!(!git(&base, o, t).is_clean(), "{name}: git is clean");
+            let merged = set_merge(&base, o, t).unwrap_or_else(|| panic!("{name}: refused"));
+            assert_eq!(grouped(&merged), grouped(&want), "{name}: {merged}");
+            if case.sorted {
+                assert_eq!(merged, want, "{name}");
+            }
+        }
+    }
+}
+
+/// Every pair of edits at the edges of the blank line, in both side orders.
+#[test]
+fn side_order_never_changes_the_groups() {
+    let base_lines: &[&str] = &[A, B, "", C, D];
+    // The lines, and whether each group is sorted.
+    let variants: &[(&[&str], bool)] = &[
+        (&[A, B, "", D], true),
+        (&[A, "", C, D], true),
+        (&[A, B, BB, "", C, D], true),
+        (&[A, B, "\"bc\"", "", C, D], true),
+        (&[A, "\"bd\"", "", C, D], true),
+        (&[A, B, "", "\"x.org/a\"", C, D], true),
+        (&[A, B, "", "\"x.org/b\"", D], true),
+        (&[A, B, "", X, C, D], false),
+        (&[A, B, "", Y, C, D], false),
+        (&[A, "", B, C, D], true),
+        (&[A, B, C, "", D], true),
+        (&[C, A, B, "", D], false),
+        (&[B, "", A, C, D], true),
+    ];
+    let base = lines_block(base_lines);
+    let group_of = |block: &str, import: &str| {
+        let groups = grouped(block);
+        groups.iter().position(|group| group.contains(&import))
+    };
+    let mut checked = 0;
+    for (i, (one, one_sorted)) in variants.iter().enumerate() {
+        for (two, two_sorted) in &variants[i + 1..] {
+            let name = format!("{one:?} and {two:?}");
+            let [one, two] = [one, two].map(|lines| lines_block(lines));
+            let [there, back] = [(&one, &two), (&two, &one)].map(|(o, t)| set_merge(&base, o, t));
+            assert_eq!(there.is_some(), back.is_some(), "{name}");
+            let (Some(there), Some(back)) = (there, back) else {
+                continue;
+            };
+            let conflicts = [(&one, &two), (&two, &one)].map(|(o, t)| !git(&base, o, t).is_clean());
+            if conflicts != [true, true] {
+                continue;
+            }
+            checked += 1;
+            assert_eq!(grouped(&there), grouped(&back), "{name}");
+            if *one_sorted && *two_sorted {
+                assert_eq!(there, back, "{name}");
+            }
+            for (n, group) in grouped(&there).iter().enumerate() {
+                for import in group {
+                    let given = [&one, &two].map(|side| group_of(side, import));
+                    assert!(given.contains(&Some(n)), "{name}: {import} in group {n}");
+                }
+            }
+        }
+    }
+    assert!(checked >= 20, "only {checked} pairs conflict in git");
+}
+
+/// An import goes directly below a comment only if a side has it there: cgo
+/// reads the comment above `import "C"`.
+#[test]
+fn cgo_preamble_stays_above_its_import() {
+    let text = |above: &str, below: &str| {
+        format!(
+            "package a\n\nimport \"os\"\n{above}\n// #include <stdio.h>\nimport \"C\"\n{below}"
+        )
+    };
+    let base = text("", "");
+    let one = text("import \"a.org/x\"\n", "import \"a.org/p\"\n");
+    let two = text("import \"a.org/y\"\n", "import \"a.org/q\"\n");
+    for (o, t) in [(&one, &two), (&two, &one)] {
+        assert!(!git(&base, o, t).is_clean());
+        let merged = set_merge(&base, o, t).unwrap();
+        assert!(
+            merged.contains("// #include <stdio.h>\nimport \"C\"\n"),
+            "{merged}"
+        );
+        let (above, below) = merged.split_once("// #include").unwrap();
+        for (part, imports) in [(above, ["x", "y"]), (below, ["p", "q"])] {
+            for i in imports {
+                assert!(part.contains(&format!("a.org/{i}\"")), "{merged}");
+            }
+        }
+    }
+}
+
+/// Placing by group never accepts what the set merge refuses.
+#[test]
+fn unsafe_merges_are_still_refused_where_git_conflicts() {
+    let base = lines_block(&[A, B, "", C, D]);
+    let side = |alias: &str, new| lines_block(&[A, B, "", new, &format!("{alias} {C}"), D]);
+    let (one, two) = (side("one", X), side("two", Y));
+    for (o, t) in [(&one, &two), (&two, &one)] {
+        assert!(!git(&base, o, t).is_clean());
+        assert_eq!(set_merge(&base, o, t), None);
     }
 }
