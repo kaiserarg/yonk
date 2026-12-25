@@ -2,7 +2,8 @@
 //! method or constructor throw a checked exception, the other adds a call that
 //! neither catches nor declares it. Git merges this cleanly, but the result
 //! does not compile (`unreported exception X; must be caught or declared to be
-//! thrown`).
+//! thrown`). The same for the reverse: one side drops the exception, the other
+//! adds a `catch` or an override that needs it (see below).
 //!
 //! # What counts
 //!
@@ -34,9 +35,36 @@
 //! is reported when the side that changed `throws` already has a call that
 //! ignores the exception: it was broken before the merge.
 //!
-//! A type in another file is found as in the `override_java` module.
+//! A type in another file is found as in the `override_java` module. Two files
+//! without a package see each other when they are in the same directory.
 //!
-//! Known misses: inherited calls, a bare call in a nested class of a method of
+//! # A dropped exception
+//!
+//! One side drops a checked exception `E` from the `throws` of such a method
+//! or constructor, and the other adds code that needs it:
+//!
+//! - a `catch` of `E` on a plain `try` whose body has calls of the method, in
+//!   one of the forms above, and nothing else that may throw (`exception E is
+//!   never thrown in body of corresponding try statement`);
+//! - an `@Override` of the method that declares `E` (`overridden method does
+//!   not throw E`).
+//!
+//! `E` is the type the `catch` or the override names. The `throws` before must
+//! allow it, and the merged one must not: a `catch` needs `E`, a parent or a
+//! subclass of it there, an override `E` or a parent.
+//!
+//! The rules for doubt above hold here too. Besides, a `catch` is left out for
+//! `Exception`, `Throwable` and unchecked exceptions, and when the body of the
+//! `try` has any other call or `new`, a `throw`, a nested `try`, a lambda, a
+//! method reference or a class. An override is left out when the merge does
+//! not show every supertype of its class (only `Serializable` and `Cloneable`
+//! are known to have no methods), when more than one of them declares a method
+//! of the name, and for a method `Object` has with a `throws` or that is
+//! static or private.
+//!
+//! # Known misses
+//!
+//! Inherited calls, a bare call in a nested class of a method of
 //! the class around it, `this.m()`, `this(..)`, `super(..)` and the `super()`
 //! Java adds itself, `new K() { .. }`, `new p.K()`, `var`, lambdas,
 //! `(new K()).m()`, `p.K.m()`, `new p.K().m()`, and `K.m()` in a file with an
@@ -44,13 +72,19 @@
 //! package that the merge does not show and that has the name of a JDK
 //! exception is taken for the JDK's.
 //!
+//! For a dropped exception also: a `try` with a second call or `new`, even of
+//! something known to throw nothing; nested `try`s and `try` with resources;
+//! lambdas and method references; an override without `@Override`, or in an
+//! anonymous or local class.
+//!
 //! # Cost
 //!
 //! Nothing but a look at the entities' headers unless a side added to the
 //! `throws` of a Java method or constructor and the other changed a Java file
-//! that has its name. Then one walk of each Java file of the merged text, and
-//! of the input versions only when the merged text has a call that ignores the
-//! exception.
+//! that has its name, or a side dropped from it and the other changed a file
+//! that has the name and `catch` or `throws`. Then one walk of each Java file
+//! of the merged text, and of the input versions only when the merged text has
+//! a call that ignores the exception, or a `catch` or override that needs it.
 
 use super::{FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
 use std::cell::RefCell;
@@ -200,14 +234,40 @@ type Ignored = (bool, Vec<(Chain, Calls)>);
 /// exception.
 type Calls = BTreeMap<Caller, (usize, usize)>;
 
+/// Code that needs an exception its method may no longer throw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Form {
+    /// A `catch` around calls of the method.
+    Catch,
+    /// An `@Override` of the method that declares it.
+    Override,
+}
+
+impl Form {
+    /// Whether the `throws` entry with the parents `entry` allows this form
+    /// for the exception with the parents `chain`.
+    fn allows(self, chain: &[String], entry: &[String]) -> bool {
+        let has = |chain: &[String], of: &[String]| of.first().is_some_and(|e| chain.contains(e));
+        has(chain, entry) || (self == Form::Catch && has(entry, chain))
+    }
+}
+
+/// The places of a [`Form`], by caller or overriding method and by exception:
+/// how many there are, and how many surely need the exception.
+type Sites = BTreeMap<(Caller, Chain), (usize, usize)>;
+
+/// By file: the simple names of the exceptions dropped, and of those needed.
+type Unthrown = BTreeMap<usize, (BTreeSet<String>, BTreeSet<String>)>;
+
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     let files: Vec<&FileAnalysis> = files.iter().filter(|f| f.lang.name() == "java").collect();
-    let candidates = candidates(&files);
-    if candidates.is_empty() {
+    let (candidates, dropped) = (candidates(&files), dropped(&files));
+    if candidates.is_empty() && dropped.is_empty() {
         return;
     }
-    let names: HashSet<&str> = candidates.iter().map(|c| c.method).collect();
+    let both = candidates.iter().chain(&dropped);
+    let names: HashSet<&str> = both.map(|c| c.method).collect();
     let version = |v: usize| Version::new(&files, opaque, &names, v);
     let Some(merged) = version(MERGED) else {
         return;
@@ -233,19 +293,35 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
             ignored.push((c, (target.method.is_constructor, bad)));
         }
     }
-    if ignored.is_empty() {
+    let mut needing: Vec<(Candidate, bool, Form, Sites)> = Vec::new();
+    for c in dropped {
+        let Some(target) = merged.target(&c) else {
+            continue;
+        };
+        let Some(thrown) = merged.thrown(target.method) else {
+            continue;
+        };
+        for form in [Form::Catch, Form::Override] {
+            let mut sites = merged.sites(form, &target);
+            sites.retain(|(_, chain), n| n.1 > 0 && !thrown.iter().any(|e| form.allows(chain, e)));
+            if !sites.is_empty() {
+                needing.push((c, target.method.is_constructor, form, sites));
+            }
+        }
+    }
+    if ignored.is_empty() && needing.is_empty() {
         return;
     }
     let (Some(base), Some(ours), Some(theirs)) = (version(BASE), version(OURS), version(THEIRS))
     else {
         return;
     };
+    let versions = |c: &Candidate| match c.side {
+        MergeSide::Ours => [&base, &ours, &theirs, &merged],
+        MergeSide::Theirs => [&base, &theirs, &ours, &merged],
+    };
     for (c, (is_constructor, bad)) in ignored {
-        let (thrower, caller) = match c.side {
-            MergeSide::Ours => (&ours, &theirs),
-            MergeSide::Theirs => (&theirs, &ours),
-        };
-        let found = broken(&c, bad, [&base, thrower, caller, &merged]);
+        let found = broken(&c, bad, versions(&c));
         for (file, exceptions) in found.unwrap_or_default() {
             let names: Vec<String> = exceptions.iter().map(|e| format!("`{e}`")).collect();
             let (what, call) = if is_constructor {
@@ -276,16 +352,61 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
             });
         }
     }
+    for (c, is_constructor, form, sites) in needing {
+        let found = unthrown(&c, form, sites, versions(&c));
+        for (file, (entries, needed)) in found.unwrap_or_default() {
+            let what = if is_constructor {
+                format!("the constructor of `{}`", c.class)
+            } else {
+                format!("`{}.{}`", c.class, c.method)
+            };
+            let added = match form {
+                Form::Catch => format!(
+                    "a `catch` of {} around a call of it, and nothing else in the `try` throws {}",
+                    quote(&needed),
+                    if needed.len() == 1 {
+                        "it"
+                    } else {
+                        "any of them"
+                    },
+                ),
+                Form::Override => format!("an `@Override` of it that throws {}", quote(&needed)),
+            };
+            out.push(Finding {
+                path: files.get(file).and_then(|f| f.path).map(str::to_string),
+                kind: FindingKind::BrokenReference,
+                symbol: c.method.to_string(),
+                side: Some(c.side),
+                message: format!(
+                    "{} dropped {} from the `throws` of {what}, but {} added {added}",
+                    c.side.name(),
+                    quote(&entries),
+                    c.side.other().name(),
+                ),
+            });
+        }
+    }
 }
 
-/// The files where `caller` added a call that ignores a new exception of the
-/// candidate, with the simple names of those exceptions. `bad` holds the
-/// exceptions that merged calls ignore, and those calls. `None` when unclear.
-fn broken(
+/// The names in backticks, with commas.
+fn quote(names: &BTreeSet<String>) -> String {
+    let names: Vec<String> = names.iter().map(|e| format!("`{e}`")).collect();
+    names.join(", ")
+}
+
+/// The name of the exception itself, without its package.
+fn simple_name(chain: &[String]) -> Option<String> {
+    let name = chain.first()?;
+    Some(name.rsplit('.').next().unwrap_or(name).to_string())
+}
+
+/// The candidate in base, on the side that changed its `throws`, on the other
+/// side and merged. `None` when they are not the same method, or when the
+/// other side or the merge did not keep the `throws`.
+fn targets<'v, 'a>(
     c: &Candidate,
-    bad: Vec<(Chain, Calls)>,
-    [base, thrower, caller, merged]: [&Version; 4],
-) -> Option<BTreeMap<usize, BTreeSet<String>>> {
+    [base, thrower, caller, merged]: [&'v Version<'a, '_>; 4],
+) -> Option<[Target<'v, 'a>; 4]> {
     let targets = [
         base.target(c)?,
         thrower.target(c)?,
@@ -296,18 +417,57 @@ fn broken(
     let is_other = |m: &Method| {
         m.argc != in_base.method.argc || m.is_constructor != in_base.method.is_constructor
     };
-    if targets.iter().any(|t| is_other(t.method))
-        || !in_caller.method.same_throws(in_base.method)
-        || !in_merged.method.same_throws(in_thrower.method)
-    {
-        return None;
+    let kept = !targets.iter().any(|t| is_other(t.method))
+        && in_caller.method.same_throws(in_base.method)
+        && in_merged.method.same_throws(in_thrower.method);
+    kept.then_some(targets)
+}
+
+/// The files where the other side added a `catch` or override that needs an
+/// exception the candidate dropped, with the simple names of what was dropped
+/// and of what is needed. `sites` holds those of the merged text. `None` when
+/// unclear.
+fn unthrown(c: &Candidate, form: Form, sites: Sites, versions: [&Version; 4]) -> Option<Unthrown> {
+    let [in_base, in_thrower, in_caller, _] = targets(c, versions)?;
+    let [base, thrower, caller, _] = versions;
+    let old = base.thrown(in_base.method)?;
+    let before = base.sites(form, &in_base);
+    let added = caller.sites(form, &in_caller);
+    let own = thrower.sites(form, &in_thrower);
+    let mut out = Unthrown::new();
+    for key in sites.into_keys() {
+        let (at, chain) = &key;
+        let mut entries = old.iter().filter(|e| form.allows(chain, e)).peekable();
+        if entries.peek().is_none() {
+            continue;
+        }
+        // It was broken before the merge.
+        if own.iter().any(|((_, e), n)| e == chain && n.1 > 0) {
+            return None;
+        }
+        let count = |sites: &Sites| sites.get(&key).copied().unwrap_or_default();
+        let (was, now) = (count(&before), count(&added));
+        if now.0 <= was.0 || now.1 <= was.1 {
+            continue;
+        }
+        let (dropped, needed) = out.entry(at.0).or_default();
+        dropped.extend(entries.filter_map(|e| simple_name(e)));
+        needed.extend(simple_name(chain));
     }
-    let old: Vec<Chain> = in_base
-        .method
-        .throws
-        .iter()
-        .map(|e| base.chain(e.as_ref()?))
-        .collect::<Option<_>>()?;
+    Some(out)
+}
+
+/// The files where `caller` added a call that ignores a new exception of the
+/// candidate, with the simple names of those exceptions. `bad` holds the
+/// exceptions that merged calls ignore, and those calls. `None` when unclear.
+fn broken(
+    c: &Candidate,
+    bad: Vec<(Chain, Calls)>,
+    versions: [&Version; 4],
+) -> Option<BTreeMap<usize, BTreeSet<String>>> {
+    let [in_base, in_thrower, in_caller, _] = &targets(c, versions)?;
+    let [base, thrower, caller, _] = versions;
+    let old = base.thrown(in_base.method)?;
     // Calls that ignored an exception before the merge.
     let old_calls: Vec<Calls> = old
         .iter()
@@ -337,9 +497,8 @@ fn broken(
             {
                 continue;
             }
-            let name = chain.first()?;
-            let simple = name.rsplit('.').next().unwrap_or(name);
-            out.entry(key.0).or_default().insert(simple.to_string());
+            let simple = simple_name(&chain)?;
+            out.entry(key.0).or_default().insert(simple);
         }
     }
     Some(out)
@@ -352,9 +511,21 @@ fn is_checked(chain: &[String]) -> bool {
         .any(|e| e == "java.lang.RuntimeException" || e == "java.lang.Error")
 }
 
-/// The methods and constructors whose `throws` one side changed, when the other
-/// side left it alone and changed a file that has the name. Reads no tree.
+/// The methods and constructors to whose `throws` one side added, when the
+/// other side left it alone and changed a file that has the name. Reads no
+/// tree.
 fn candidates<'f>(files: &[&'f FileAnalysis]) -> Vec<Candidate<'f>> {
+    changed(files, false)
+}
+
+/// As [`candidates`], but one side dropped from the `throws`, and the file the
+/// other changed also has a `catch` or `throws`.
+fn dropped<'f>(files: &[&'f FileAnalysis]) -> Vec<Candidate<'f>> {
+    changed(files, true)
+}
+
+/// [`dropped`] or [`candidates`].
+fn changed<'f>(files: &[&'f FileAnalysis], drops: bool) -> Vec<Candidate<'f>> {
     let mut out = Vec::new();
     for side in [MergeSide::Ours, MergeSide::Theirs] {
         let (s, o) = (side.version(), side.other().version());
@@ -362,12 +533,15 @@ fn candidates<'f>(files: &[&'f FileAnalysis]) -> Vec<Candidate<'f>> {
             .iter()
             .filter(|f| f.src[o] != f.src[BASE])
             .map(|f| f.src[o])
+            .filter(|text| !drops || text.contains("catch") || text.contains("throws"))
             .collect();
         if texts.is_empty() {
             continue;
         }
         for (file, f) in files.iter().enumerate() {
-            if f.src[s] == f.src[BASE] || !f.src[s].contains("throws") {
+            // The version with the longer list.
+            let full = if drops { BASE } else { s };
+            if f.src[s] == f.src[BASE] || !f.src[full].contains("throws") {
                 continue;
             }
             let of = |v: usize| -> HashMap<&'f str, &'f str> {
@@ -394,11 +568,17 @@ fn candidates<'f>(files: &[&'f FileAnalysis]) -> Vec<Candidate<'f>> {
                 ) else {
                     continue;
                 };
-                if new == *old || !new.contains("throws") {
+                let longer = if drops { *old } else { new };
+                if new == *old || !longer.contains("throws") {
                     continue;
                 }
                 let (new, old) = (throws_text(new), throws_text(old));
-                if !adds(&new, &old) || throws_text(kept) != old {
+                let differs = if drops {
+                    adds(&old, &new)
+                } else {
+                    adds(&new, &old)
+                };
+                if !differs || throws_text(kept) != old {
                     continue;
                 }
                 if texts.iter().any(|text| text.contains(method)) {
@@ -497,6 +677,8 @@ struct Method<'a> {
     varargs: bool,
     is_static: bool,
     is_private: bool,
+    /// It has the annotation `@Override`.
+    is_override: bool,
     /// `None` for a form not read.
     throws: Vec<Option<TypeRef<'a>>>,
 }
@@ -589,6 +771,18 @@ struct Call<'a> {
     handled: Vec<TypeRef<'a>>,
     /// Something around it is not read: it may handle any exception.
     unclear: bool,
+    /// The innermost [`Try`] whose body it is in.
+    guard: Option<usize>,
+}
+
+/// A `try` without resources.
+struct Try<'a> {
+    /// The types its `catch` clauses name; `None` for a form not read.
+    caught: Vec<Option<TypeRef<'a>>>,
+    /// How many calls and `new` its body has.
+    parts: usize,
+    /// Its body has something else that may throw, or that hides a call.
+    unclear: bool,
 }
 
 /// The names one version of a file binds, besides its types.
@@ -615,6 +809,7 @@ struct Version<'a, 'o> {
     types: Vec<Type<'a>>,
     by_name: HashMap<&'a str, Vec<usize>>,
     calls: Vec<Call<'a>>,
+    tries: Vec<Try<'a>>,
     /// The answers of [`may_be_opaque`](Self::may_be_opaque), by name.
     looked_up: RefCell<HashMap<String, bool>>,
 }
@@ -634,6 +829,7 @@ impl<'a, 'o> Version<'a, 'o> {
             types: Vec::new(),
             by_name: HashMap::new(),
             calls: Vec::new(),
+            tries: Vec::new(),
             looked_up: RefCell::default(),
         };
         for (file, f) in files.iter().enumerate() {
@@ -683,26 +879,156 @@ impl<'a, 'o> Version<'a, 'o> {
     /// the exception with these parents.
     fn calls(&self, target: &Target, chain: &[String]) -> Calls {
         let mut out = Calls::new();
-        for call in &self.calls {
-            if call.name != target.method.name
-                || call.argc != target.method.argc
-                || self.resolve(&call.receiver) != Some(target.ty)
-                || !self.compiles(call, target)
-            {
-                continue;
-            }
+        for call in self.calls_of(target) {
             let ignores = !call.unclear
                 && call.handled.iter().all(|h| {
                     let caught = self.chain(h);
                     let caught = caught.as_ref().and_then(|c| c.first());
                     caught.is_some_and(|name| !chain.contains(name))
                 });
-            let key = (call.file, self.path(call.ty), call.caller.to_string());
-            let count = out.entry(key).or_default();
+            let count = out.entry(self.caller(call)).or_default();
             count.0 += 1;
             count.1 += usize::from(ignores);
         }
         out
+    }
+
+    /// The calls that surely mean `target`.
+    fn calls_of<'v>(&'v self, target: &'v Target<'v, 'a>) -> impl Iterator<Item = &'v Call<'a>> {
+        self.calls.iter().filter(move |call| {
+            call.name == target.method.name
+                && call.argc == target.method.argc
+                && self.resolve(&call.receiver) == Some(target.ty)
+                && self.compiles(call, target)
+        })
+    }
+
+    fn caller(&self, call: &Call) -> Caller {
+        (call.file, self.path(call.ty), call.caller.to_string())
+    }
+
+    /// The exceptions `method` declares; `None` if one is unclear.
+    fn thrown(&self, method: &Method<'a>) -> Option<Vec<Chain>> {
+        let throws = method.throws.iter();
+        throws.map(|e| self.chain(e.as_ref()?)).collect()
+    }
+
+    /// The code of this form that needs an exception of `target`.
+    fn sites(&self, form: Form, target: &Target<'_, 'a>) -> Sites {
+        match form {
+            Form::Catch => self.catches(target),
+            Form::Override => self.overrides(target),
+        }
+    }
+
+    /// The `catch` clauses around calls of `target`. Sure are those of a `try`
+    /// that does nothing else that may throw.
+    fn catches(&self, target: &Target<'_, 'a>) -> Sites {
+        // By `try`: a call in it, how many there are, whether one is unclear.
+        let mut guarded: BTreeMap<usize, (&Call, usize, bool)> = BTreeMap::new();
+        for call in self.calls_of(target) {
+            if let Some(guard) = call.guard {
+                let entry = guarded.entry(guard).or_insert((call, 0, false));
+                entry.1 += 1;
+                entry.2 |= call.unclear;
+            }
+        }
+        let mut out = Sites::new();
+        for (guard, (call, n, unclear)) in guarded {
+            let Some(around) = self.tries.get(guard) else {
+                continue;
+            };
+            let sure = n == around.parts && !around.unclear && !unclear;
+            for ty in around.caught.iter().flatten() {
+                let Some(chain) = self.chain(ty).filter(|chain| is_checked(chain)) else {
+                    continue;
+                };
+                // Java allows these around anything.
+                let any = ["java.lang.Exception", "java.lang.Throwable"];
+                if chain.first().is_some_and(|e| any.contains(&e.as_str())) {
+                    continue;
+                }
+                let count = out.entry((self.caller(call), chain)).or_default();
+                count.0 += 1;
+                count.1 += usize::from(sure);
+            }
+        }
+        out
+    }
+
+    /// The checked exceptions that overrides of `target` declare.
+    fn overrides(&self, target: &Target<'_, 'a>) -> Sites {
+        let mut out = Sites::new();
+        let method = target.method;
+        if method.is_static
+            || method.is_private
+            || method.is_constructor
+            || matches!(method.name, "clone" | "finalize" | "equals" | "wait")
+        {
+            return out;
+        }
+        for (t, ty) in self.types.iter().enumerate() {
+            if t == target.ty || !ty.named {
+                continue;
+            }
+            let own = |m: &&Method| {
+                m.is_override && !m.is_static && m.name == method.name && m.argc == method.argc
+            };
+            if !ty.methods.iter().any(|m| own(&m)) || self.inherits_only(t, target).is_none() {
+                continue;
+            }
+            for e in ty.methods.iter().filter(own).flat_map(|m| &m.throws) {
+                let Some(e) = e else {
+                    continue;
+                };
+                let annotation = TypeRef {
+                    text: "Override",
+                    ..*e
+                };
+                if !self.is_jdk(&annotation, "java.lang", "Override") {
+                    continue;
+                }
+                if let Some(chain) = self.chain(e).filter(|chain| is_checked(chain)) {
+                    let key = (ty.file, self.path(t), method.name.to_string());
+                    let count = out.entry((key, chain)).or_default();
+                    count.0 += 1;
+                    count.1 += 1;
+                }
+            }
+        }
+        out
+    }
+
+    /// `Some` if the merge shows every supertype of `t`, and `target` is the
+    /// only method of its name in them.
+    fn inherits_only(&self, t: usize, target: &Target) -> Option<()> {
+        let mut todo = vec![t];
+        let mut seen = HashSet::from([t]);
+        let mut found = false;
+        while let Some(next) = todo.pop() {
+            let ty = self.types.get(next)?;
+            if next == target.ty {
+                found = true;
+            } else if next != t && ty.methods.iter().any(|m| m.name == target.method.name) {
+                return None;
+            }
+            if next != t && ty.delegates {
+                return None;
+            }
+            for up in ty.superclass.iter().chain(&ty.interfaces) {
+                let up = up.as_ref()?;
+                if self.is_jdk(up, "java.io", "Serializable")
+                    || self.is_jdk(up, "java.lang", "Cloneable")
+                {
+                    continue;
+                }
+                let up = self.resolve(up)?;
+                if seen.insert(up) {
+                    todo.push(up);
+                }
+            }
+        }
+        found.then_some(())
     }
 
     /// Whether `call` surely means `target`, whose type its receiver names,
@@ -855,18 +1181,19 @@ impl<'a, 'o> Version<'a, 'o> {
         if !sees(here.root?, there.root?) {
             return None;
         }
-        let package = there.package?;
-        let from = here.package?;
         let mut imports = here
             .imports
             .iter()
             .filter(|(n, _)| *n == of.text)
             .peekable();
         let found = if imports.peek().is_some() {
-            let full = format!("{package}.{}", of.text);
+            // Nothing can import from the unnamed package.
+            let full = format!("{}.{}", there.package?, of.text);
             imports.all(|(_, path)| *path == full)
         } else {
-            from == package
+            // Two files without a package are in the same one here: `sees`
+            // found them in one directory, or in a module and its tests.
+            here.package == there.package
         };
         (ty.top_level && found).then_some(t)
     }
@@ -918,6 +1245,8 @@ impl<'a, 'o> Version<'a, 'o> {
         let mut callables = Callables::default();
         // The types around the current node, innermost last: end byte, index.
         let mut around: Vec<(usize, usize)> = Vec::new();
+        // The same for the bodies of `try`s.
+        let mut guards: Vec<(usize, usize)> = Vec::new();
         walk_with_parents(tree, |node, parents| {
             while around.last().is_some_and(|a| node.start_byte() >= a.0) {
                 around.pop();
@@ -925,6 +1254,18 @@ impl<'a, 'o> Version<'a, 'o> {
             let within = around.last().map(|a| a.1);
             let place = Place { src, file, within };
             let parent = parents.last().copied();
+            while guards.last().is_some_and(|g| node.start_byte() >= g.0) {
+                guards.pop();
+            }
+            if let Some(open) = guards.last().and_then(|g| self.tries.get_mut(g.1)) {
+                open.add(node.kind());
+            }
+            if node.kind() == "try_statement" {
+                if let Some(body) = node.child_by_field_name("body") {
+                    guards.push((body.end_byte(), self.tries.len()));
+                    self.tries.push(guard(node, &place));
+                }
+            }
             if let Some(mut ty) = declared(node, parent, &place) {
                 let outer = within.and_then(|t| self.types.get(t));
                 ty.named = ty.top_level
@@ -989,7 +1330,10 @@ impl<'a, 'o> Version<'a, 'o> {
                     let owner = within.and_then(|t| Some((t, self.types.get(t)?)));
                     if let Some((t, ty)) = owner.filter(|(_, ty)| ty.named) {
                         let call = call(node, parents, names, &place, (t, ty), &mut callables);
-                        self.calls.extend(call);
+                        self.calls.extend(call.map(|call| Call {
+                            guard: guards.last().map(|g| g.1),
+                            ..call
+                        }));
                     }
                 }
                 _ => {}
@@ -1201,6 +1545,13 @@ fn method<'a>(node: Node, place: &Place<'a>) -> Option<Method<'a>> {
         argc: params.len(),
         is_static: has_modifier(node, "static"),
         is_private: has_modifier(node, "private"),
+        is_override: children(node)
+            .into_iter()
+            .filter(|c| c.kind() == "modifiers")
+            .flat_map(children)
+            .filter(|a| a.kind() == "marker_annotation")
+            .filter_map(|a| text(a.child_by_field_name("name")?, place.src))
+            .any(|name| name == "Override"),
         varargs: params.iter().any(|p| p.kind() != "formal_parameter"),
         throws: children(node)
             .into_iter()
@@ -1385,7 +1736,47 @@ fn call<'t, 'a>(
         receiver,
         handled,
         unclear,
+        guard: None,
     })
+}
+
+impl Try<'_> {
+    /// Note a node of this kind in the body.
+    fn add(&mut self, kind: &str) {
+        match kind {
+            "method_invocation" | "object_creation_expression" => self.parts += 1,
+            "try_statement"
+            | "try_with_resources_statement"
+            | "throw_statement"
+            | "lambda_expression"
+            | "method_reference"
+            | "template_expression"
+            | "class_declaration"
+            | "interface_declaration"
+            | "enum_declaration"
+            | "record_declaration"
+            | "class_body" => self.unclear = true,
+            _ => {}
+        }
+    }
+}
+
+/// The `try_statement` `node`, before its body is read.
+fn guard<'a>(node: Node, place: &Place<'a>) -> Try<'a> {
+    let mut caught_types = Vec::new();
+    for clause in children(node) {
+        if clause.kind() == "catch_clause" {
+            match caught(clause) {
+                Some(types) => caught_types.extend(place.types(types, false)),
+                None => caught_types.push(None),
+            }
+        }
+    }
+    Try {
+        caught: caught_types,
+        parts: 0,
+        unclear: false,
+    }
 }
 
 /// The `catch_type` of a `catch_clause`.
@@ -1610,6 +2001,11 @@ mod tests {
     /// The candidates of a merge of `K.java`, `old` in base, on one side and
     /// a new `B.java` on the other.
     fn names(old: &str, k: &str, b: &str) -> Vec<String> {
+        found(old, k, b, false)
+    }
+
+    /// The same for [`dropped`] with `drops`.
+    fn found(old: &str, k: &str, b: &str, drops: bool) -> Vec<String> {
         let lang = crate::Language::from_path(Path::new("K.java")).unwrap();
         let found =
             [[k, old, "", b], [old, k, b, ""]].map(|[k_ours, k_theirs, b_ours, b_theirs]| {
@@ -1618,7 +2014,12 @@ mod tests {
                     analyze(lang, Some("B.java"), ["", b_ours, b_theirs, b]).unwrap(),
                 ];
                 let files: Vec<&FileAnalysis> = files.iter().collect();
-                candidates(&files)
+                let found = if drops {
+                    dropped(&files)
+                } else {
+                    candidates(&files)
+                };
+                found
                     .iter()
                     .map(|c| format!("{}.{}", c.class, c.method))
                     .collect::<Vec<_>>()
@@ -1667,6 +2068,38 @@ mod tests {
             ),
         ] {
             assert!(names(old, k, b).is_empty(), "{what}");
+        }
+    }
+
+    #[test]
+    fn other_changes_drop_nothing() {
+        let dropped = |old: &str, k: &str, b: &str| found(old, k, b, true);
+        let catch = "class B {\n    void b(K k) {\n        try {\n            k.run();\n        } catch (java.io.IOException e) {\n        }\n    }\n}\n";
+        let sub = "class B extends K {\n    @Override void run() throws java.io.IOException {\n    }\n}\n";
+        assert_eq!(dropped(THROWS, K, catch), ["K.run"]);
+        assert_eq!(dropped(THROWS, K, sub), ["K.run"]);
+        let edited = THROWS.replace("{\n    }", "{\n        go(\"throws X\");\n    }");
+        let javadoc = THROWS.replace("    void", "    /** @throws X never */\n    void");
+        let comment = THROWS.replace("IOException", "IOException /* , X */");
+        let wider = THROWS.replace("IOException", "IOException, X");
+        for (what, old, k, b) in [
+            ("a body edit", THROWS, &*edited, catch),
+            ("a Javadoc change", THROWS, &javadoc, catch),
+            ("a Javadoc removed", &javadoc, THROWS, catch),
+            ("a comment removed", &comment, THROWS, catch),
+            ("an added throws", K, THROWS, catch),
+            ("another added throws", THROWS, &wider, catch),
+            ("a drop alone", THROWS, K, ""),
+            ("a catch alone", THROWS, THROWS, catch),
+            ("a file with neither", THROWS, K, B),
+            (
+                "a file without the name",
+                THROWS,
+                K,
+                "class B {\n    void b() throws X {\n    }\n}\n",
+            ),
+        ] {
+            assert!(dropped(old, k, b).is_empty(), "{what}");
         }
     }
 
