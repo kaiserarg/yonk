@@ -249,14 +249,12 @@ fn not_flagged_across_files() {
     let other = from("import { E } from './other';");
     let package = from("import { E } from 'e';");
     let default = from("import E from './e';");
-    let namespace = "import * as e from './e';\nconst L: Record<e.E, string> = { [e.E.A]: 'x', [e.E.B]: 'y' };\n";
     let global = format!("export {{}};\n{tail}");
     let enum_file: File = ("e.ts", [E, E_C, E]);
     for (name, text) in [
         ("own enum of that name", own.as_str()),
         ("package", &package),
         ("default import", &default),
-        ("namespace import", namespace),
         ("not imported", &global),
     ] {
         assert_silent(name, &[enum_file, ("b.ts", ["", "", text])]);

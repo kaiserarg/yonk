@@ -12,6 +12,16 @@
 //! difference means [`Structured::Unsupported`], so the output never
 //! reformats a file.
 //!
+//! [`merge_config`] also reads a looser layout: translation files with
+//! thousands of keys, where a few lines have another indent or `"key":"v"`.
+//! There each member still has its own line, but the blanks on that line are
+//! free. They are kept with the member (see `Gaps`) and printed back, so
+//! every line neither side touched stays as it was, byte for byte, apart from
+//! the comma a last member gains or loses. Blanks merge like a value: a
+//! change on one side is taken, and different changes on both are a
+//! [`Structured::Conflict`]. An array, or an object written another way, is
+//! one value there (see `parse_loose` and `merge_loose`).
+//!
 //! Keys match by their spelling. A key may hold backslash escapes (a jest
 //! `transform` pattern like `"^.+\\.(t|j)s$"`).
 //!
@@ -93,16 +103,33 @@ struct Value<'a> {
     /// The source text of an array or object written on one line, printed
     /// as is.
     inline: Option<&'a str>,
+    /// The blanks around the member this value belongs to. Only in a loose
+    /// layout (see [`parse_loose`]), and then on every value.
+    gaps: Option<Gaps<'a>>,
+}
+
+/// The spaces and tabs of one member's lines, as written.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Gaps<'a> {
+    /// Before the key.
+    before: &'a str,
+    /// Between the key and the value: the `:` and the blanks around it.
+    colon: &'a str,
+    /// Between the value (or its comma) and the end of the line.
+    tail: &'a str,
+    /// Before the closing `}` of an object laid out over several lines.
+    close: &'a str,
 }
 
 impl PartialEq for Value<'_> {
     fn eq(&self, other: &Self) -> bool {
-        match (&self.kind, &other.kind) {
-            (Kind::Scalar(a), Kind::Scalar(b)) => a == b,
-            (Kind::Array(a), Kind::Array(b)) => a == b,
-            (Kind::Object(a), Kind::Object(b)) => a == b,
-            _ => false,
-        }
+        self.gaps == other.gaps
+            && match (&self.kind, &other.kind) {
+                (Kind::Scalar(a), Kind::Scalar(b)) => a == b,
+                (Kind::Array(a), Kind::Array(b)) => a == b,
+                (Kind::Object(a), Kind::Object(b)) => a == b,
+                _ => false,
+            }
     }
 }
 
@@ -152,8 +179,13 @@ pub fn merge_with(
 /// A duplicate key elsewhere is kept as it is when neither side touched any
 /// of its copies.
 ///
+/// A file with one member per line but irregular blanks on those lines merges
+/// by key too, each line kept as written; an array changed on both sides is a
+/// conflict there. Such a file goes to the JSONC merge first, and keeps that
+/// answer if it has one.
+///
 /// Anything this merge cannot read (comments, as `tsconfig.json` allows;
-/// trailing commas; a layout it would not print back byte for byte; a
+/// trailing commas; blank lines, CRLF or two members on a line; a
 /// duplicate key a side added, removed, moved or edited) is
 /// [`Structured::Unsupported`], so the caller runs the line merge.
 pub fn merge_config(base: &str, ours: &str, theirs: &str) -> Structured {
@@ -169,7 +201,7 @@ pub fn merge_config_with(
     diff_algorithm: crate::line::DiffAlgorithm,
 ) -> Structured {
     let Some((b, o, t)) = parse_all(base, ours, theirs) else {
-        return Structured::Unsupported;
+        return merge_loose(base, ours, theirs);
     };
     let lines = ArrayLines {
         indent: o.indent,
@@ -178,6 +210,42 @@ pub fn merge_config_with(
         refused: None,
     };
     merge_docs(&b, &o, &t, ours.len() + theirs.len() / 8, Some(lines))
+}
+
+/// [`merge_config`] for three versions of which at least one is outside the
+/// strict layout but all are within the loose one (see [`parse_loose`]).
+fn merge_loose(base: &str, ours: &str, theirs: &str) -> Structured {
+    let (Some(b), Some(o), Some(t)) = (parse_loose(base), parse_loose(ours), parse_loose(theirs))
+    else {
+        return Structured::Unsupported;
+    };
+    // The strict merge refuses three strict versions only for a duplicate key
+    // a side touched. That answer stands.
+    if [&b, &o, &t].iter().any(|d| d.has_dups)
+        && [base, ours, theirs].iter().all(|s| parse_doc(s).is_some())
+    {
+        return Structured::Unsupported;
+    }
+    match super::jsonc::merge(base, ours, theirs) {
+        Structured::Unsupported => {}
+        answer => return answer,
+    }
+    // The caller's own check for split version parts reads the strict layout
+    // only.
+    if !old_duplicates_kept(&b.root, &o.root, &t.root)
+        || version_parts_split_in(&b.root, &o.root, &t.root, None)
+    {
+        return Structured::Unsupported;
+    }
+    let merged = merge_docs(&b, &o, &t, ours.len() + theirs.len() / 8, None);
+    if let Structured::Clean(text) = &merged {
+        let sound =
+            parse_loose(text).is_some_and(|m| old_duplicates_kept(&b.root, &m.root, &m.root));
+        if !sound {
+            return Structured::Unsupported;
+        }
+    }
+    merged
 }
 
 /// Every key of a `package.json` that both sides changed differently, as
@@ -742,6 +810,46 @@ fn parse_doc(text: &str) -> Option<Doc<'_>> {
     })
 }
 
+/// Parse `text`, a JSON object with one member per line but any blanks on
+/// those lines, and check it prints back byte for byte. An object in it that
+/// is laid out the same way is read member by member; any other value is kept
+/// as its source text, a [`Kind::Scalar`]. `None` for anything else: blank
+/// lines, comments, trailing commas, CRLF, a blank before a comma, a
+/// duplicate key inside a value kept as text.
+fn parse_loose(text: &str) -> Option<Doc<'_>> {
+    let (body, trailer) = match text.strip_suffix('\n') {
+        Some(b) => (b, "\n"),
+        None => (text, ""),
+    };
+    // `Parser` takes some strings and numbers JSON does not allow.
+    if !body.starts_with("{\n")
+        || body.contains('\r')
+        || serde_json::from_str::<serde::de::IgnoredAny>(body).is_err()
+    {
+        return None;
+    }
+    let mut p = Parser {
+        s: body,
+        b: body.as_bytes(),
+        i: 0,
+        escaped_keys: false,
+        has_dups: false,
+    };
+    let root = p.loose_object(0)?;
+    if p.i != p.b.len() {
+        return None;
+    }
+    let mut printed = String::with_capacity(body.len());
+    write_value(&mut printed, &root, 0, "");
+    (printed == body).then_some(Doc {
+        root,
+        indent: "",
+        trailer,
+        escaped_keys: p.escaped_keys,
+        has_dups: p.has_dups,
+    })
+}
+
 /// A member key (a JSON string token, quotes included) as the string it
 /// stands for; `None` for an invalid escape or a lone surrogate.
 pub(super) fn decode_key(key: &str) -> Option<Cow<'_, str>> {
@@ -787,14 +895,15 @@ fn has_duplicate_keys(v: &Value<'_>) -> bool {
 }
 
 /// Whether two values are the same text, layout included (`==` ignores
-/// whether an array or object sits on one line).
+/// whether an array or object sits on one line), as are the blanks around
+/// them.
 fn same_text(a: &Value<'_>, b: &Value<'_>) -> bool {
     let print = |v: &Value<'_>| {
         let mut s = String::new();
         write_value(&mut s, v, 0, "  ");
         s
     };
-    print(a) == print(b)
+    a.gaps == b.gaps && print(a) == print(b)
 }
 
 /// Whether every duplicate key in the three values is an old one that
@@ -951,22 +1060,7 @@ impl<'a> Parser<'a> {
                         }
                     }
                 }
-                // Duplicate keys are ambiguous: flag them for the caller to
-                // check (see `parse_all`). An escaped key could equal
-                // another key spelled differently, so then keys compare
-                // decoded (an escape that does not decode is unsupported).
-                if escaped {
-                    self.escaped_keys = true;
-                    if duplicate_keys(&members)? {
-                        self.has_dups = true;
-                    }
-                } else {
-                    let mut keys: Vec<&str> = members.iter().map(|(k, _)| *k).collect();
-                    keys.sort_unstable();
-                    if keys.windows(2).any(|w| w[0] == w[1]) {
-                        self.has_dups = true;
-                    }
-                }
+                self.flag_keys(&members, escaped)?;
                 Kind::Object(members)
             }
             b'[' => {
@@ -997,7 +1091,119 @@ impl<'a> Parser<'a> {
                 (!raw.contains('\n')).then_some(raw)
             }
         };
-        Some(Value { kind, inline })
+        Some(Value {
+            kind,
+            inline,
+            gaps: None,
+        })
+    }
+
+    /// Duplicate keys are ambiguous: flag them for the caller to check (see
+    /// [`parse_all`]). An escaped key could equal another key spelled
+    /// differently, so when there is one, keys compare decoded (an escape
+    /// that does not decode is unsupported).
+    fn flag_keys(&mut self, members: &[(&'a str, Value<'a>)], escaped: bool) -> Option<()> {
+        if escaped {
+            self.escaped_keys = true;
+            if duplicate_keys(members)? {
+                self.has_dups = true;
+            }
+        } else {
+            let mut keys: Vec<&str> = members.iter().map(|(k, _)| *k).collect();
+            keys.sort_unstable();
+            if keys.windows(2).any(|w| w[0] == w[1]) {
+                self.has_dups = true;
+            }
+        }
+        Some(())
+    }
+
+    /// The spaces and tabs from here on.
+    fn blanks(&mut self) -> Option<&'a str> {
+        let start = self.i;
+        while matches!(self.b.get(self.i), Some(b' ' | b'\t')) {
+            self.i += 1;
+        }
+        self.s.get(start..self.i)
+    }
+
+    /// Whether an object starts here that has its first member on the next
+    /// line.
+    fn at_loose_object(&self) -> bool {
+        self.b.get(self.i..).is_some_and(|b| b.starts_with(b"{\n"))
+    }
+
+    /// An object with one member per line (see [`parse_loose`]). Its own
+    /// `gaps` hold only `close`; the caller fills in the rest.
+    fn loose_object(&mut self, depth: usize) -> Option<Value<'a>> {
+        if depth > MAX_DEPTH || !self.eat(b'{') || !self.eat(b'\n') {
+            return None;
+        }
+        let mut members: Vec<(&'a str, Value<'a>)> = Vec::new();
+        let mut escaped = false;
+        loop {
+            let before = self.blanks()?;
+            let key = self.string()?;
+            escaped |= key.contains('\\');
+            let colon = self.i;
+            self.blanks()?;
+            if !self.eat(b':') {
+                return None;
+            }
+            self.blanks()?;
+            let colon = self.s.get(colon..self.i)?;
+            let mut v = if self.at_loose_object() {
+                self.loose_object(depth + 1)?
+            } else {
+                self.value_as_text(depth + 1)?
+            };
+            let more = self.eat(b',');
+            let tail = self.blanks()?;
+            if !self.eat(b'\n') {
+                return None;
+            }
+            v.gaps = Some(Gaps {
+                before,
+                colon,
+                tail,
+                close: v.gaps.unwrap_or_default().close,
+            });
+            members.push((key, v));
+            if !more {
+                break;
+            }
+        }
+        let close = self.blanks()?;
+        if !self.eat(b'}') {
+            return None;
+        }
+        self.flag_keys(&members, escaped)?;
+        Some(Value {
+            kind: Kind::Object(members),
+            inline: None,
+            gaps: Some(Gaps {
+                close,
+                ..Gaps::default()
+            }),
+        })
+    }
+
+    /// The value that starts here, as its source text. `None` if it starts on
+    /// a later line or holds a duplicate key.
+    fn value_as_text(&mut self, depth: usize) -> Option<Value<'a>> {
+        let start = self.i;
+        if self.b.get(start) == Some(&b'\n') {
+            return None;
+        }
+        let v = self.value(depth)?;
+        if has_duplicate_keys(&v) {
+            return None;
+        }
+        Some(Value {
+            kind: Kind::Scalar(self.s.get(start..self.i)?),
+            inline: None,
+            gaps: None,
+        })
     }
 
     /// A string token, quotes included.
@@ -1041,7 +1247,8 @@ impl<'a> Parser<'a> {
 }
 
 /// Print `v` the way `JSON.stringify(v, null, indent)` does, keeping
-/// single-line arrays and objects as written.
+/// single-line arrays and objects as written. A member with [`Gaps`] gets
+/// those blanks instead.
 fn write_value(out: &mut String, v: &Value<'_>, depth: usize, indent: &str) {
     if let Some(raw) = v.inline {
         out.push_str(raw);
@@ -1078,6 +1285,24 @@ fn write_value(out: &mut String, v: &Value<'_>, depth: usize, indent: &str) {
                 return;
             }
             out.push('{');
+            if let Some(own) = v.gaps {
+                for (n, (k, item)) in members.iter().enumerate() {
+                    let gaps = item.gaps.unwrap_or_default();
+                    out.push('\n');
+                    out.push_str(gaps.before);
+                    out.push_str(k);
+                    out.push_str(gaps.colon);
+                    write_value(out, item, depth + 1, indent);
+                    if n + 1 < members.len() {
+                        out.push(',');
+                    }
+                    out.push_str(gaps.tail);
+                }
+                out.push('\n');
+                out.push_str(own.close);
+                out.push('}');
+                return;
+            }
             for (n, (k, item)) in members.iter().enumerate() {
                 if n > 0 {
                     out.push(',');
@@ -1131,13 +1356,24 @@ fn merge_value<'a>(
         }
         Some(_) => return Err(Conflict(Vec::new())),
     };
-    match (o.map(|v| &v.kind), t.map(|v| &v.kind)) {
-        (Some(Kind::Object(om)), Some(Kind::Object(tm))) => Ok(Some(Value {
-            kind: Kind::Object(merge_members(base_members, om, tm, depth + 1, lines)?),
-            inline: None,
-        })),
-        _ => Err(Conflict(Vec::new())),
-    }
+    let (Some(o), Some(t)) = (o, t) else {
+        return Err(Conflict(Vec::new()));
+    };
+    let (Kind::Object(om), Kind::Object(tm)) = (&o.kind, &t.kind) else {
+        return Err(Conflict(Vec::new()));
+    };
+    // The blanks around the object merge like a value.
+    let gaps = match b.map(|b| b.gaps) {
+        _ if o.gaps == t.gaps => o.gaps,
+        Some(b) if t.gaps == b => o.gaps,
+        Some(b) if o.gaps == b => t.gaps,
+        _ => return Err(Conflict(Vec::new())),
+    };
+    Ok(Some(Value {
+        kind: Kind::Object(merge_members(base_members, om, tm, depth + 1, lines)?),
+        inline: None,
+        gaps,
+    }))
 }
 
 /// Line merge of an array changed on both sides, each version printed as it
@@ -1199,6 +1435,7 @@ fn merge_array_lines<'a>(
     Some(Value {
         kind: Kind::Merged(text.to_owned()),
         inline: None,
+        gaps: None,
     })
 }
 
@@ -1230,6 +1467,7 @@ fn refuse_array<'a>(
     Some(Value {
         kind: Kind::Merged(format!("\0{index}\0")),
         inline: None,
+        gaps: None,
     })
 }
 
@@ -1340,41 +1578,48 @@ fn merge_members<'a>(
 }
 
 pub(super) fn version_parts_split(base: &str, ours: &str, theirs: &str) -> bool {
-    fn visit(b: &Value<'_>, o: &Value<'_>, t: &Value<'_>, parent: Option<&str>) -> bool {
-        let (Kind::Object(b), Kind::Object(o), Kind::Object(t)) = (&b.kind, &o.kind, &t.kind)
-        else {
-            return false;
-        };
-        let mut left = false;
-        let mut right = false;
-        for (key, b) in b {
-            let Some(name) = unquote(key) else { continue };
-            if !matches!(b.kind, Kind::Object(_))
-                && !crate::merge::version_parts::is_part_in(name, parent)
-            {
-                continue;
-            }
-            let (Some((_, o)), Some((_, t))) = (
-                o.iter().find(|(k, _)| k == key),
-                t.iter().find(|(k, _)| k == key),
-            ) else {
-                continue;
-            };
-            match (&b.kind, &o.kind, &t.kind) {
-                (Kind::Object(_), _, _) if visit(b, o, t, Some(name)) => return true,
-                (Kind::Scalar(b), Kind::Scalar(o), Kind::Scalar(t)) => {
-                    left |= o != b && t == b;
-                    right |= t != b && o == b;
-                }
-                _ => {}
-            }
-        }
-        left && right
-    }
     let Some((b, o, t)) = parse_all(base, ours, theirs) else {
         return false;
     };
-    visit(&b.root, &o.root, &t.root, None)
+    version_parts_split_in(&b.root, &o.root, &t.root, None)
+}
+
+/// [`version_parts_split`] for the objects `b`, `o` and `t` under the key
+/// `parent`.
+fn version_parts_split_in(
+    b: &Value<'_>,
+    o: &Value<'_>,
+    t: &Value<'_>,
+    parent: Option<&str>,
+) -> bool {
+    let (Kind::Object(b), Kind::Object(o), Kind::Object(t)) = (&b.kind, &o.kind, &t.kind) else {
+        return false;
+    };
+    let mut left = false;
+    let mut right = false;
+    for (key, b) in b {
+        let Some(name) = unquote(key) else { continue };
+        if !matches!(b.kind, Kind::Object(_))
+            && !crate::merge::version_parts::is_part_in(name, parent)
+        {
+            continue;
+        }
+        let (Some((_, o)), Some((_, t))) = (
+            o.iter().find(|(k, _)| k == key),
+            t.iter().find(|(k, _)| k == key),
+        ) else {
+            continue;
+        };
+        match (&b.kind, &o.kind, &t.kind) {
+            (Kind::Object(_), _, _) if version_parts_split_in(b, o, t, Some(name)) => return true,
+            (Kind::Scalar(b), Kind::Scalar(o), Kind::Scalar(t)) => {
+                left |= o != b && t == b;
+                right |= t != b && o == b;
+            }
+            _ => {}
+        }
+    }
+    left && right
 }
 
 #[cfg(test)]

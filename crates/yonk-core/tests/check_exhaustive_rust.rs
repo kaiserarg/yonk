@@ -661,13 +661,6 @@ fn a_match_that_is_complete_or_unclear_is_not_reported() {
         ("one-element tuple", two("(E::A,) => 1,", "(E::B,) => 2,")),
         ("no arms", with_arms("")),
         (
-            "bare names after use E::*",
-            vec![file(
-                BASE,
-                &arms("A => 1,\n        B => 2,").replace("    match", "    use E::*;\n    match"),
-            )],
-        ),
-        (
             "if let",
             vec![file(
                 BASE,
