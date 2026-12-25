@@ -1,6 +1,7 @@
 //! A trait one side removes from the derives of a Rust struct, and a use of it
 //! the other side adds as `self.p.clone()`, `return p.clone();` or `P::default`
-//! as a value (bead yonk-1lp83.167).
+//! as a value (bead yonk-1lp83.167), or as `{:?}`, `==` or a second use by value
+//! (bead yonk-1lp83.192).
 use std::path::Path;
 use yonk_core::checks::{check_merge, FileVersions, Finding, FindingKind, MergeSide};
 use yonk_core::line::{merge_lines, Labels};
@@ -506,6 +507,453 @@ fn what_the_merge_did_not_break_is_not_reported() {
                 vec![same("src/a.rs", STRUCT), new("src/u.rs", user)],
             ),
             ("only the derive", vec![losing(STRUCT, t)]),
+        ]);
+    }
+}
+
+// ---------------------------------------------------------------- Debug, PartialEq and Copy
+
+const DERIVES: &str = "#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct P {
+    pub n: i32,
+}
+";
+const DEBUG: &str = "a `{:?}` of a value of type `P`";
+const EQ: &str = "a `==` of two values of type `P`";
+const COPY: &str = "a second use by value of a value of type `P`";
+const DEBUG_USE: &str = "use crate::a::P;
+
+pub fn u(p: &P) {
+    println!(\"{:?}\", p);
+}
+";
+const EQ_USE: &str = "use crate::a::P;
+
+pub fn u(p: &P, q: &P) -> bool {
+    p == q
+}
+";
+const COPY_USE: &str = "use crate::a::P;
+
+fn t(_p: P) {}
+
+pub fn u(p: P) {
+    t(p);
+    t(p);
+}
+";
+/// Like [`USES`].
+const NEW_USES: [(&str, &str, &str); 3] = [
+    (DEBUG_USE, "Debug", DEBUG),
+    (EQ_USE, "PartialEq", EQ),
+    (COPY_USE, "Copy", COPY),
+];
+
+/// `text` without `, t` in its first derive.
+fn dropping(text: &str, t: &str) -> String {
+    let t = format!(", {t}");
+    assert!(text.contains(&t), "{t} is not in\n{text}");
+    text.replacen(&t, "", 1)
+}
+
+/// `src/a.rs`: `base`, whose first derive loses `t`.
+fn drops(base: &str, t: &str) -> File {
+    file("src/a.rs", base, &dropping(base, t), base)
+}
+
+/// [`DERIVES`], which loses `t`, and `text` in a new `src/u.rs`.
+fn with(text: &str, t: &str) -> Vec<File> {
+    vec![drops(DERIVES, t), new("src/u.rs", text)]
+}
+
+/// [`with`] an import of `P`.
+fn item(item: &str, t: &str) -> Vec<File> {
+    with(&format!("use crate::a::P;\n\n{item}"), t)
+}
+
+/// A function with `parameters` and `body`.
+fn body(parameters: &str, body: &str, t: &str) -> Vec<File> {
+    item(&format!("fn u({parameters}) {{\n    {body}\n}}\n"), t)
+}
+
+#[test]
+fn the_beads_smallest_cases_are_reported_once() {
+    for (derive, gone, user, t, what) in [
+        (
+            "#[derive(Debug)]\n",
+            "",
+            "pub fn u(p: &crate::a::P) { println!(\"{:?}\", p); }\n",
+            "Debug",
+            DEBUG,
+        ),
+        (
+            "#[derive(PartialEq)]\n",
+            "",
+            "pub fn u(p: &crate::a::P, q: &crate::a::P) -> bool { p == q }\n",
+            "PartialEq",
+            EQ,
+        ),
+        (
+            "#[derive(Clone, Copy)]\n",
+            "#[derive(Clone)]\n",
+            "use crate::a::P;\nfn t(_p: P) {}\npub fn u(p: P) { t(p); t(p); }\n",
+            "Copy",
+            COPY,
+        ),
+    ] {
+        let [base, gone] = [derive, gone].map(|d| format!("{d}pub struct P;\n"));
+        let files = [
+            same("src/lib.rs", "pub mod a;\npub mod u;\n"),
+            file("src/a.rs", &base, &gone, &base),
+            new("src/u.rs", user),
+        ];
+        assert_found(user, &files, t, what);
+    }
+}
+
+#[test]
+fn every_clear_debug_is_reported() {
+    for (parameters, text) in [
+        ("p: &P", "print!(\"{:?}\", p);"),
+        ("p: &P", "eprint!(\"{:?}\", p);"),
+        ("p: &P", "eprintln!(\"{:?}\", p);"),
+        ("p: &P", "drop(format!(\"{:?}\", p));"),
+        ("p: &P", "drop(format_args!(\"{:?}\", p));"),
+        ("p: &P, f: &mut String", "write!(f, \"{:?}\", p).ok();"),
+        ("p: &P, f: &mut String", "writeln!(f, \"{:?}\", p).ok();"),
+        ("p: &P", "std::println!(\"{:?}\", p);"),
+        ("p: &P", "println!(\"{:#?}\", p);"),
+        ("p: &P", "println!(\"{0:?}\", p);"),
+        ("p: &P", "println!(\"{p:?}\");"),
+        ("p: &P", "println!(r#\"{p:?}\"#);"),
+        ("p: &P", "println!(\"{x:?}\", x = p);"),
+        ("p: &P", "println!(\"{} {:?}\", 1, p);"),
+        ("p: &P", "println!(\"{} {:?}\", f(1, 2), p,);"),
+        ("p: &P", "println!(\"{{}} {:?}\\n\", p);"),
+        ("p: P", "println!(\"{:?}\", &p);"),
+        ("p: &mut P", "println!(\"{:?} {:?}\", p, p);"),
+        ("", "let p: P = make();\n    println!(\"{:?}\", p);"),
+        ("p: P", "f(|| {\n        println!(\"{:?}\", p);\n    });"),
+    ] {
+        assert_found(text, &body(parameters, text, "Debug"), "Debug", DEBUG);
+    }
+    let of_enum = "#[derive(Clone, Debug)]\npub enum P {\n    A,\n}\n";
+    let files = [drops(of_enum, "Debug"), new("src/u.rs", DEBUG_USE)];
+    assert_found("enum", &files, "Debug", DEBUG);
+    let tests = "mod m {\n    use super::*;\n    use crate::a::P;\n\n    fn u(p: &P) {\n        println!(\"{:?}\", p);\n    }\n}\n";
+    assert_found("super glob", &with(tests, "Debug"), "Debug", DEBUG);
+}
+
+#[test]
+fn every_clear_comparison_is_reported() {
+    let ne = "a `!=` of two values of type `P`";
+    for (parameters, text, what) in [
+        ("p: &P, q: &P", "f(p != q);", ne),
+        ("p: P, q: P", "if p == q {\n        f();\n    }", EQ),
+        ("p: &P, q: &mut P", "f(p == q);", EQ),
+        ("p: P", "let q: P = make();\n    f(p == q && g());", EQ),
+    ] {
+        assert_found(
+            text,
+            &body(parameters, text, "PartialEq"),
+            "PartialEq",
+            what,
+        );
+    }
+}
+
+#[test]
+fn every_clear_second_move_is_reported() {
+    for (parameters, text) in [
+        ("p: P", "f(p, p);"),
+        ("p: P", "f(t(p), p);"),
+        ("p: P", "let a = t(p);\n    t(p);"),
+        ("p: P", "t(p);\n    g();\n    return t(p);"),
+        ("p: P", "return f(p, p);"),
+        ("p: P", "x.t(p);\n    S(p).g();"),
+        ("", "let p: P = make();\n    t(p);\n    t(p);"),
+        ("p: P, c: bool", "if c {\n        t(p);\n        t(p);\n    }"),
+        // The two in one branch are not next to each other.
+        ("p: P, c: bool", "t(p);\n    if c {\n        t(p);\n    }\n    t(p);"),
+    ] {
+        assert_found(text, &body(parameters, text, "Copy"), "Copy", COPY);
+    }
+    // One of the two is old.
+    let once = swap(COPY_USE, "    t(p);\n    t(p);\n", "    t(p);\n");
+    let files = [
+        drops(DERIVES, "Copy"),
+        file("src/u.rs", &once, &once, COPY_USE),
+    ];
+    assert_found("one is old", &files, "Copy", COPY);
+}
+
+#[test]
+fn a_trait_written_by_hand_is_not_reported() {
+    let imps = [
+        "impl std::fmt::Debug for P {\n    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {\n        f.write_str(\"P\")\n    }\n}\n",
+        "impl PartialEq for P {\n    fn eq(&self, _: &P) -> bool {\n        true\n    }\n}\n",
+        "impl Copy for P {}\n",
+    ];
+    for ((user, t, _), imp) in NEW_USES.into_iter().zip(imps) {
+        let own = format!("{}\n{imp}", dropping(DERIVES, t));
+        let third = format!("use crate::a::P;\n\n{imp}");
+        no_finding(vec![
+            (
+                user,
+                vec![
+                    file("src/a.rs", DERIVES, &own, DERIVES),
+                    new("src/u.rs", user),
+                ],
+            ),
+            (
+                user,
+                [with(user, t), vec![file("src/c.rs", "", &third, "")]].concat(),
+            ),
+        ]);
+    }
+    let of_ref = format!("use crate::a::P;\n\n{}", imps[0].replace("for P", "for &P"));
+    let derives_eq = DERIVES.replace("PartialEq", "PartialEq, Eq");
+    no_finding(vec![
+        (
+            "impl for &P",
+            [
+                with(DEBUG_USE, "Debug"),
+                vec![file("src/c.rs", "", &of_ref, "")],
+            ]
+            .concat(),
+        ),
+        (
+            "Eq is still derived",
+            vec![drops(&derives_eq, "PartialEq"), new("src/u.rs", EQ_USE)],
+        ),
+    ]);
+}
+
+#[test]
+fn a_variable_of_an_unclear_type_is_not_reported() {
+    let uses = [
+        ("println!(\"{:?}\", p);", "Debug"),
+        ("f(p == p);", "PartialEq"),
+        ("t(p);\n    t(p);", "Copy"),
+    ];
+    for (text, t) in uses {
+        let local = |before: &str| body("", &format!("{before}\n    {text}"), t);
+        let generic = format!("fn u<P: Any>(p: P) {{\n    {text}\n}}\n");
+        let cfg = "#[cfg(unix)]\n    p: P, #[cfg(not(unix))] p: Q";
+        no_finding(vec![
+            ("inferred", local("let p = make();")),
+            ("another type", body("p: Q", text, t)),
+            ("wrapped", body("p: Option<P>", text, t)),
+            ("impl", body("p: impl Any", text, t)),
+            ("pattern", body("(p, _): (P, u8)", text, t)),
+            (
+                "shadowed",
+                body("p: P", &format!("let p = make();\n    {text}"), t),
+            ),
+            (
+                "shadowed, both written",
+                body("p: P", &format!("let p: Q = make();\n    {text}"), t),
+            ),
+            (
+                "bound in a pattern",
+                body(
+                    "p: P",
+                    &format!("if let Some(p) = make() {{\n    {text}\n    }}"),
+                    t,
+                ),
+            ),
+            (
+                "closure parameter",
+                body("p: P", &format!("f(|p| {{\n    {text}\n    }});"), t),
+            ),
+            (
+                "in another block",
+                body("", &format!("{{\n        let p: P = make();\n    }}\n    {text}"), t),
+            ),
+            (
+                "unknown macro",
+                body("p: P", &format!("bind!(p);\n    {text}"), t),
+            ),
+            ("type parameter", with(&generic, t)),
+            ("parameter under cfg", body(cfg, text, t)),
+            (
+                "local under cfg",
+                local("#[cfg(unix)]\n    let p: P = make();"),
+            ),
+            (
+                "another crate",
+                with(&format!("use other::P;\n\nfn u(p: P) {{\n    {text}\n}}\n"), t),
+            ),
+        ]);
+    }
+    let generic = "#[derive(Clone, Copy, Debug, PartialEq)]\npub struct P<T = i32> {\n    pub n: T,\n}\n";
+    for (user, t, _) in NEW_USES {
+        no_finding(vec![(user, vec![drops(generic, t), new("src/u.rs", user)])]);
+    }
+}
+
+#[test]
+fn a_format_without_debug_of_p_is_not_reported() {
+    for (parameters, text) in [
+        ("p: &P", "println!(\"{}\", p);"),
+        ("p: &P", "println!(\"{{:?}}\");"),
+        ("p: &P", "println!(\"{:?} {}\", 1, p);"),
+        ("p: &P", "println!(\"{x:?} {}\", p, x = 1);"),
+        ("p: &P", "println!(\"{p:?}\", p = 1);"),
+        ("p: &P, w: usize", "println!(\"{:1$?}\", p, w);"),
+        ("p: &P", "println!(\"{:?}\", p.n);"),
+        ("p: &P", "println!(\"{:?}\", f(p));"),
+        // The comma in `<..>` separates no arguments.
+        ("p: &P", "println!(\"{} {} {:?}\", f::<A, B>(1), p, 2);"),
+        ("p: &P", "println!(FORMAT, p);"),
+        ("p: &P", "println!();"),
+        ("p: &P", "log::println!(\"{:?}\", p);"),
+        ("p: &P", "info!(\"{:?}\", p);"),
+        ("p: &P", "write!(\"{:?}\", p);"),
+        ("p: &P", "#[cfg(unix)]\n    println!(\"{:?}\", p);"),
+        (
+            "p: &P, n: u8",
+            "match n {\n        #[cfg(unix)]\n        1 => println!(\"{:?}\", p),\n        _ => {}\n    }",
+        ),
+    ] {
+        no_finding(vec![(text, body(parameters, text, "Debug"))]);
+    }
+}
+
+#[test]
+fn another_formatting_macro_is_not_reported() {
+    let own = "macro_rules! println {\n    ($($t:tt)*) => {};\n}\n";
+    let third = |text: &str| [with(DEBUG_USE, "Debug"), vec![same("src/c.rs", text)]].concat();
+    no_finding(vec![
+        ("own", with(&format!("{own}\n{DEBUG_USE}"), "Debug")),
+        ("own, elsewhere", third(own)),
+        (
+            "imported",
+            with(&format!("use defmt::println;\n{DEBUG_USE}"), "Debug"),
+        ),
+        (
+            "glob",
+            with(&format!("use defmt::*;\n{DEBUG_USE}"), "Debug"),
+        ),
+        (
+            "glob below",
+            with(&format!("{DEBUG_USE}\nuse super::*;\n"), "Debug"),
+        ),
+        (
+            "macro_use crate",
+            third("#[macro_use]\nextern crate defmt;\n"),
+        ),
+        ("macro_use module", third("#[macro_use]\nmod macros;\n")),
+    ]);
+    for (name, text) in [
+        ("std", "#[macro_use]\nextern crate std;\n"),
+        ("alloc", "use alloc::{format, vec};\n"),
+        ("std glob", "use std::fmt::*;\n"),
+    ] {
+        assert_found(name, &third(text), "Debug", DEBUG);
+    }
+    let glob = format!("use std::fmt::*;\n{DEBUG_USE}");
+    assert_found("std glob", &with(&glob, "Debug"), "Debug", DEBUG);
+}
+
+#[test]
+fn a_comparison_of_something_else_is_not_reported() {
+    for (parameters, text) in [
+        ("p: P, q: Q", "f(p == q);"),
+        ("p: &P, q: P", "f(p == q);"),
+        ("p: P, q: P", "f(p.n == q.n);"),
+        ("p: P, q: P", "f(p < q);"),
+        ("p: P", "f(p == make());"),
+        ("p: P, q: P", "#[cfg(unix)]\n    f(p == q);"),
+    ] {
+        no_finding(vec![(text, body(parameters, text, "PartialEq"))]);
+    }
+}
+
+#[test]
+fn a_value_that_is_not_surely_moved_twice_is_not_reported() {
+    for (parameters, text) in [
+        ("p: P", "t(p);"),
+        ("p: P, c: bool", "if c {\n        t(p);\n    } else {\n        t(p);\n    }"),
+        (
+            "p: P, n: u8",
+            "match n {\n        1 => t(p),\n        _ => t(p),\n    }",
+        ),
+        (
+            "p: P, c: bool",
+            "if c {\n        t(p);\n        return;\n    }\n    t(p);",
+        ),
+        ("p: P, c: bool", "t(p);\n    if c {\n        t(p);\n    }"),
+        ("p: P", "t(&p);\n    t(&p);"),
+        ("p: P", "t(&p);\n    t(p);"),
+        ("mut p: P", "t(p);\n    p = make();\n    t(p);"),
+        ("p: &P", "t(p);\n    t(p);"),
+        ("p: &mut P", "t(p);\n    t(p);"),
+        ("p: P", "f(|| t(p));\n    f(|| t(p));"),
+        ("p: P, c: bool", "f(c && t(p));\n    f(c || t(p));"),
+        (
+            "p: P",
+            "#[cfg(unix)]\n    t(p);\n    #[cfg(not(unix))]\n    t(p);",
+        ),
+        ("p: P", "t(p);\n    return;\n    t(p);"),
+        ("p: P", "return t(p);\n    t(p);"),
+        ("p: P", "t(p);\n    loop {}\n    t(p);"),
+        ("p: P", "t(p);\n    std::process::exit(1);\n    t(p);"),
+        ("p: P", "t(p);\n    panic!();\n    t(p);"),
+        ("p: P", "f(t(p), todo!());\n    t(p);"),
+        (
+            "p: P",
+            "loop {\n        t(p);\n        break;\n        t(p);\n    }",
+        ),
+        ("p: P", "println!(\"{} {}\", t(p), t(p));"),
+        // In two functions.
+        ("p: P", "fn v(p: P) {\n        t(p);\n    }\n    t(p);"),
+    ] {
+        no_finding(vec![(text, body(parameters, text, "Copy"))]);
+    }
+    let never = "fn fail() -> ! {\n    loop {}\n}\n\nfn u(p: P) {\n    t(p);\n    fail();\n    t(p);\n}\n";
+    no_finding(vec![("never returns", item(never, "Copy"))]);
+}
+
+#[test]
+fn a_new_use_the_merge_did_not_break_is_not_reported() {
+    for (user, t, _) in NEW_USES {
+        let gone = dropping(DERIVES, t);
+        let both = file("src/a.rs", DERIVES, &gone, &gone);
+        let on_removing = |path| file(path, "", user, "");
+        // Broken on the removing side, but too unclear there to be reported.
+        let unclear = format!("{user}\nuse other::*;\n");
+        no_finding(vec![
+            (
+                "all on one side",
+                vec![drops(DERIVES, t), on_removing("src/u.rs")],
+            ),
+            (
+                "used there too",
+                [with(user, t), vec![on_removing("src/c.rs")]].concat(),
+            ),
+            (
+                "used there too, unclear",
+                [with(user, t), vec![same("src/c.rs", &unclear)]].concat(),
+            ),
+            (
+                "used in base",
+                vec![drops(DERIVES, t), same("src/u.rs", user)],
+            ),
+            (
+                "used in base, another added",
+                [with(user, t), vec![same("src/c.rs", user)]].concat(),
+            ),
+            ("both removed it", vec![both, new("src/u.rs", user)]),
+            (
+                "never derived",
+                vec![same("src/a.rs", &gone), new("src/u.rs", user)],
+            ),
+            (
+                "only the use",
+                vec![same("src/a.rs", DERIVES), new("src/u.rs", user)],
+            ),
+            ("only the derive", vec![drops(DERIVES, t)]),
         ]);
     }
 }
