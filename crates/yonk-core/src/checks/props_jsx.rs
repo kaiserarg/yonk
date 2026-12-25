@@ -2,7 +2,8 @@
 //! React component required, or removes one, while the other side adds a JSX
 //! element of it without that prop, or with the removed one (bead
 //! yonk-fm93b). Each side builds; the merge does not. The element is in the
-//! file that declares the component or in one that imports it by name.
+//! file that declares the component or in one that imports it by name or as the
+//! default.
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
@@ -14,15 +15,19 @@
 //!   all four versions, which leaves out `forwardRef`, `memo` and `React.FC`.
 //! - The component's name has no other meaning in a file that uses it, and
 //!   nothing reads a member of it, such as `Button.defaultProps`.
+//! - A default import counts only if the component itself is the declaring
+//!   file's one default export: `export default memo(Button)` is not.
+//! - A tag that starts with a lowercase letter is a native element, whatever
+//!   the file imports under that name.
 //! - An element with a spread or type arguments is not judged, and neither is
 //!   a file with a `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck`.
 //! - `key`, `ref`, `children`, `css`, names with a `-` or `:`, and props with
 //!   a default in the parameter's pattern don't count.
 //! - The side that changed the props has no such element left itself.
 //!
-//! Limits: only `.tsx` files are read. Default and namespace imports, barrel
-//! files, packages and path aliases are not followed, and files the merge did
-//! not change are not seen.
+//! Limits: only `.tsx` files are read. Namespace imports, barrel files,
+//! packages and path aliases are not followed, default exports without a name
+//! are not read, and files the merge did not change are not seen.
 
 use super::fields::ts_object_members;
 use super::keys_ecma::resolves_to;
@@ -72,9 +77,11 @@ fn check_home(
         )
         .map(|(&name, _)| name)
         .filter(|name| {
-            files
-                .iter()
-                .any(|f| may_add_element(f, y) && mentions(f.src[MERGED], name))
+            files.iter().any(|f| {
+                may_add_element(f, y)
+                    && (mentions(f.src[MERGED], name)
+                        || (d.src[MERGED].contains("default") && may_import(f.src[MERGED], d.path)))
+            })
         })
         .collect();
     if changed.is_empty() {
@@ -100,6 +107,8 @@ fn check_home(
             home,
             name,
             exported: exports(&*d.tree(MERGED)?, d.src[MERGED], name),
+            default: exports_default(&*d.tree(y)?, d.src[y], name)
+                && exports_default(&*d.tree(MERGED)?, d.src[MERGED], name),
             missing,
             removed,
         };
@@ -123,6 +132,16 @@ fn may_add_element(f: &FileAnalysis, y: usize) -> bool {
     f.lang == Language::Tsx
         && f.src[y] != f.src[BASE]
         && (f.src[MERGED].contains("/>") || f.src[MERGED].contains("</"))
+}
+
+/// Whether `src` may import the file at `home` under any local name: it names
+/// the file, or the file is the `index` of a directory.
+fn may_import(src: &str, home: Option<&str>) -> bool {
+    let name = home
+        .and_then(|h| h.rsplit('/').next())
+        .and_then(|file| file.split('.').next())
+        .unwrap_or_default();
+    !name.is_empty() && src.contains("import") && (name == "index" || mentions(src, name))
 }
 
 /// Whether version `x` has a type, or a function with its props type written
@@ -373,6 +392,8 @@ struct Target<'f, 'a> {
     name: &'f str,
     /// The merged home file exports it under its name.
     exported: bool,
+    /// It is the default export of the home file, in `y` and in the merge.
+    default: bool,
     missing: Names<'f>,
     removed: Names<'f>,
 }
@@ -390,10 +411,13 @@ impl<'f> Target<'f, '_> {
         let f = self.files.get(i)?;
         let src = f.src[v];
         let mut out = Broken::default();
-        if f.lang != Language::Tsx
-            || (i != self.home && !self.exported)
-            || !mentions(src, self.name)
-        {
+        if f.lang != Language::Tsx || (i != self.home && !self.exported && !self.default) {
+            return Some(out);
+        }
+        // A default import may bind any name.
+        let home = self.files.get(self.home)?.path;
+        let renamed = i != self.home && self.default && may_import(src, home);
+        if !renamed && !mentions(src, self.name) {
             return Some(out);
         }
         if !f.tree_ok(v) {
@@ -403,13 +427,14 @@ impl<'f> Target<'f, '_> {
         let locals: Vec<&str> = if i == self.home {
             vec![self.name]
         } else {
-            imports(tree, src, self.name)
+            imports(tree, src, self.name, self.exported, self.default)
                 .into_iter()
                 .filter(|(_, source)| self.is_home(f.path, source))
                 .map(|(local, _)| local)
                 .collect()
         };
-        if locals.is_empty() {
+        // Without a name that an element can use, there is nothing to judge.
+        if locals.iter().all(|local| is_native(local)) {
             return Some(out);
         }
         if ["@ts-ignore", "@ts-expect-error", "@ts-nocheck"]
@@ -420,6 +445,7 @@ impl<'f> Target<'f, '_> {
         }
         let mut known = true;
         let mut declared = 0;
+        let mut imported = HashSet::new();
         walk(tree, |node| {
             if !known || !is_name(node, src, &locals) {
                 return;
@@ -435,6 +461,10 @@ impl<'f> Target<'f, '_> {
                     declared += 1;
                     known = i == self.home && declared == 1 && is_top_level(parent);
                 }
+                // A clean merge can bind one name twice, from two modules.
+                _ if is_import(parent, node) => {
+                    known = i != self.home && imported.insert(src.get(node.byte_range()));
+                }
                 _ => known = is_harmless(parent, node),
             }
         });
@@ -444,6 +474,9 @@ impl<'f> Target<'f, '_> {
     /// Add `element` to `out` if it does not fit the changed props.
     fn judge(&self, element: Node, src: &str, out: &mut Broken<'f>) {
         if element.child_by_field_name("type_arguments").is_some() {
+            return;
+        }
+        if node_field(element, "name", src).is_some_and(is_native) {
             return;
         }
         let tag = element.child_by_field_name("name").map(|n| n.id());
@@ -479,6 +512,12 @@ impl<'f> Target<'f, '_> {
     }
 }
 
+/// Whether JSX reads the tag `name` as a native element, such as `<link>`, even
+/// where a binding has that name.
+fn is_native(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_lowercase())
+}
+
 /// Whether `node` is one of `names` as a value, or the name of a class, which
 /// TypeScript's grammar makes a type.
 fn is_name(node: Node, src: &str, names: &[&str]) -> bool {
@@ -507,11 +546,24 @@ fn is_declaration(parent: Node, node: Node) -> bool {
     ) && is_field(parent, "name", node)
 }
 
+/// Whether `node` is the local name that an import binds, as the default or in
+/// the specifier `parent`.
+fn is_import(parent: Node, node: Node) -> bool {
+    match parent.kind() {
+        "import_clause" => true,
+        "import_specifier" => {
+            let alias = parent.child_by_field_name("alias");
+            alias.map_or(true, |a| a.id() == node.id())
+        }
+        _ => false,
+    }
+}
+
 /// Whether the mention `node` of a component neither binds the name again nor
 /// can change the component.
 fn is_harmless(parent: Node, node: Node) -> bool {
     match parent.kind() {
-        "variable_declarator" => is_field(parent, "value", node),
+        "variable_declarator" | "export_statement" => is_field(parent, "value", node),
         "jsx_closing_element"
         | "import_specifier"
         | "export_specifier"
@@ -584,9 +636,62 @@ fn exports(tree: &Tree, src: &str, name: &str) -> bool {
     found
 }
 
-/// The local names a file's `import { name }` and `import { name as local }`
-/// bind, each with the module it comes from.
-fn imports<'a>(tree: &Tree, src: &'a str, name: &str) -> Vec<(&'a str, &'a str)> {
+/// Whether the module's one default export is its own `name`, as it is: not
+/// wrapped in a call, and not from another module.
+fn exports_default(tree: &Tree, src: &str, name: &str) -> bool {
+    let root = tree.root_node();
+    // The local name of each default export; `None` if it has none.
+    let mut defaults: Vec<Option<&str>> = Vec::new();
+    let mut c = root.walk();
+    for statement in root.named_children(&mut c) {
+        if statement.kind() != "export_statement" {
+            continue;
+        }
+        if has_child(statement, "default") {
+            let declared = statement
+                .child_by_field_name("declaration")
+                .filter(|d| d.kind() == "function_declaration")
+                .and_then(|d| node_field(d, "name", src));
+            let value = statement
+                .child_by_field_name("value")
+                .filter(|v| v.kind() == "identifier")
+                .and_then(|v| src.get(v.byte_range()));
+            defaults.push(declared.or(value));
+            continue;
+        }
+        let own = statement.child_by_field_name("source").is_none() && !is_type_only(statement);
+        let mut c = statement.walk();
+        for clause in statement.named_children(&mut c) {
+            if clause.kind() != "export_clause" {
+                continue;
+            }
+            let mut c = clause.walk();
+            for spec in clause.named_children(&mut c) {
+                let local = node_field(spec, "name", src);
+                if node_field(spec, "alias", src).or(local) == Some("default") {
+                    defaults.push(local.filter(|_| own && !is_type_only(spec)));
+                }
+            }
+        }
+    }
+    defaults == [Some(name)]
+}
+
+/// Whether an import, an export or a specifier in one is marked `type`.
+fn is_type_only(node: Node) -> bool {
+    has_child(node, "type") || has_child(node, "typeof")
+}
+
+/// The local names that a file's imports of `name` bind, each with the module
+/// it comes from: `import { name }` and `import { name as local }` if `named`,
+/// `import local` and `import { default as local }` if `default`.
+fn imports<'a>(
+    tree: &Tree,
+    src: &'a str,
+    name: &str,
+    named: bool,
+    default: bool,
+) -> Vec<(&'a str, &'a str)> {
     let mut out = Vec::new();
     let root = tree.root_node();
     let mut c = root.walk();
@@ -598,19 +703,32 @@ fn imports<'a>(tree: &Tree, src: &'a str, name: &str) -> Vec<(&'a str, &'a str)>
             .child_by_field_name("source")
             .and_then(|s| plain_string(s, src))
             .unwrap_or_default();
+        let default = default && !is_type_only(statement);
         let mut c = statement.walk();
         for clause in statement.named_children(&mut c) {
+            if clause.kind() != "import_clause" {
+                continue;
+            }
             let mut c = clause.walk();
-            for named in clause.named_children(&mut c) {
-                let mut c = named.walk();
-                for spec in named.named_children(&mut c) {
-                    if spec.kind() == "import_specifier"
-                        && node_field(spec, "name", src) == Some(name)
-                    {
-                        let local = node_field(spec, "alias", src)
-                            .or_else(|| node_field(spec, "name", src));
-                        out.extend(local.map(|l| (l, source)));
+            for part in clause.named_children(&mut c) {
+                if part.kind() == "identifier" && default {
+                    out.extend(src.get(part.byte_range()).map(|l| (l, source)));
+                }
+                let mut c = part.walk();
+                for spec in part.named_children(&mut c) {
+                    if spec.kind() != "import_specifier" {
+                        continue;
                     }
+                    let imported = node_field(spec, "name", src);
+                    let alias = node_field(spec, "alias", src);
+                    let local = if named && imported == Some(name) {
+                        alias.or(imported)
+                    } else if default && imported == Some("default") && !is_type_only(spec) {
+                        alias
+                    } else {
+                        None
+                    };
+                    out.extend(local.map(|l| (l, source)));
                 }
             }
         }

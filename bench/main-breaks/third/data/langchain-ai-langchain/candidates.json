@@ -1,0 +1,984 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "langchain-ai/langchain",
+ "head": "3e218566f2d6b0534ae47c30f834e23b57a4c545",
+ "first_parent_commits": 5248,
+ "matched": {
+  "repair": 24,
+  "revert": 34
+ },
+ "dropped": {
+  "old_target": 4,
+  "nothing_in_window": 15
+ },
+ "repair": [
+  {
+   "sha": "ea0a25d7fed37bd503a39b501381878ff2eb5ab4",
+   "group": "repair",
+   "pr": 33326,
+   "time": 1759788400,
+   "title": "fix(infra): v0.3 ref build; allow prerelease installations for partner packages (#33326)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "29b5df3881a5714b88b524eb14dec32a9722fd9a",
+     "pr": 33324,
+     "hours_before": 0.1,
+     "title": "fix(infra): handle special case for `langchain-tavily` repository checkout during ref build (#33324)"
+    },
+    {
+     "sha": "c55c9785bef9517e33f5555611e4644ca72789a0",
+     "pr": 33322,
+     "hours_before": 0.3,
+     "title": "chore(infra): only build 0.3 ref docs from `v0.3` branches (#33322)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "a92c032ff69ca6ec84451f8e13af1109d1a4f9ca",
+   "group": "repair",
+   "pr": 34204,
+   "time": 1766806527,
+   "title": "style(core): fix mypy no-any-return violations (#34204)",
+   "files": 42,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "294dda8df27fda136b9e5c9aa413a9036a7cfadb",
+     "pr": 34466,
+     "hours_before": 23.9,
+     "title": "test(core): URL-encode bgColor parameter in mermaid.ink API calls (#34466)"
+    },
+    {
+     "sha": "e99ccbc126d29aff40269024b2bebb8bab68715e",
+     "pr": 34461,
+     "hours_before": 24.1,
+     "title": "fix(core): URL-encode bgColor in mermaid API calls (#34461)"
+    },
+    {
+     "sha": "75e237643a814c6e501fa0c516266e6c65e449df",
+     "pr": 34481,
+     "hours_before": 24.1,
+     "title": "perf(core): move origin type map to module level in `function_calling.py` (#34481)"
+    },
+    {
+     "sha": "1f403cf612828412d891152be282334085e3788c",
+     "pr": 34476,
+     "hours_before": 24.2,
+     "title": "style(core): add ruff rules TC (#34476)"
+    },
+    {
+     "sha": "451e8496e7c96403a652154662eba2494224bbd2",
+     "pr": 34480,
+     "hours_before": 24.2,
+     "title": "perf(core): precompile hex color regex pattern at module level (#34480)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "37b339f8c468f4c6ba82514629e631c189c4fc50",
+   "group": "repair",
+   "pr": 38129,
+   "time": 1781328817,
+   "title": "fix(openai): build Codex async headers off the event loop in `_agenerate` (#38129)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "11429a9e1c37efccd1da92246d6f5b878a2af74a",
+     "pr": 38128,
+     "hours_before": 0.1,
+     "title": "fix(openai): avoid sync token reads in Codex streaming (#38128)"
+    },
+    {
+     "sha": "bf7b0180f2e5ccc71b15143e14622ba4e132c421",
+     "pr": 38122,
+     "hours_before": 3.2,
+     "title": "refactor(openai): mark Codex OAuth classes private (#38122)"
+    },
+    {
+     "sha": "6c2b70e60e51de9987b2a96529f18c5ff8559a0d",
+     "pr": 37569,
+     "hours_before": 3.7,
+     "title": "feat(openai): add ChatGPT OAuth-backed `ChatOpenAICodex` chat model (#37569)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "05a61f9508b6045c4c5ce73e132607fcd049301a",
+   "group": "repair",
+   "pr": 32816,
+   "time": 1757001068,
+   "title": "fix(langchain): fix mypy versions in `langchain_v1` (#32816)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "aa63de936659ea68ffcd788f3bd97215985b0e2c",
+     "pr": 32809,
+     "hours_before": 20.4,
+     "title": "chore(langchain): cleanup `langchain_v1` mypy config (#32809)"
+    },
+    {
+     "sha": "86fa34f3ebe284b51d7f2476787f26367105a8d1",
+     "pr": 32808,
+     "hours_before": 20.4,
+     "title": "chore(langchain): add ruff rules D for `langchain_v1` (#32808)"
+    },
+    {
+     "sha": "062196a7b3e58435839bbf3e91cffa143eeb0241",
+     "pr": 32791,
+     "hours_before": 47.4,
+     "title": "release(langchain): v1.0.0a3 (#32791)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "0c723af4b0c2ac8db3cce930e54f11fefaaddedb",
+   "group": "repair",
+   "pr": 30894,
+   "time": 1744926874,
+   "title": "langchain[lint]: fix mypy type ignores (#30894)",
+   "files": 67,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4ff576e37d5d791fe270447b9d8e02bb7c9a07a8",
+     "pr": 30861,
+     "hours_before": 47.6,
+     "title": "langchain: infer Perplexity provider for sonar model prefix (#30861)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0e287763cd1fbe252ea7ec72660a9b086cb349a2",
+   "group": "repair",
+   "pr": null,
+   "time": 1753742983,
+   "title": "fix: lint",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ad88e5aaec385aea373a03e4e0f11b88ee467109",
+     "pr": 32156,
+     "hours_before": 0.4,
+     "title": "fix(core): resolve cache validation error by safely converting Generation to ChatGeneration objects (#32156)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "69595b09142c606440bf42c96e355257c0c2d84b",
+   "group": "repair",
+   "pr": 29607,
+   "time": 1738765493,
+   "title": "docs: fix builds (#29607)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "65f0deb81ab90131f227fc0756eeb010411684d8",
+     "pr": 29593,
+     "hours_before": 12.5,
+     "title": "packages: databricks-langchain (#29593)"
+    },
+    {
+     "sha": "621bba7e26fd3b60a6f024f966b5a55ae4629dcb",
+     "pr": 29579,
+     "hours_before": 13.6,
+     "title": "docs: add nimble as a provider (#29579)"
+    },
+    {
+     "sha": "7edfcbb090939fb0aff3ce4e1dcdd02493b560d0",
+     "pr": 29587,
+     "hours_before": 16.0,
+     "title": "docs: rename to langchain-deepseek in docs (#29587)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "fc417aaf17b2df7f6389f77bbdec64a114706bf0",
+   "group": "repair",
+   "pr": 34553,
+   "time": 1768014676,
+   "title": "fix(langchain): activate mypy warn-unreachable (#34553)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "703736a1e3325a1cb008cf70b0a9aee144ff4d0e",
+     "pr": 34692,
+     "hours_before": 3.7,
+     "title": "feat(langchain): add `state` to `_ModelRequestOverrides` (#34692)"
+    },
+    {
+     "sha": "9ce73a73f842ecc20690151dc52ab2b71ed8b914",
+     "pr": 34564,
+     "hours_before": 4.4,
+     "title": "test(langchain): activate `test_responses_spec` tests (#34564)"
+    },
+    {
+     "sha": "b4cd67ac15209c413dd3d8cd6ca8347bbe775822",
+     "pr": 34663,
+     "hours_before": 4.5,
+     "title": "style(langchain): fix some ruff preview rules (#34663)"
+    },
+    {
+     "sha": "8e824d9ec4738cf45b28d3804bf666411b24c049",
+     "pr": 34674,
+     "hours_before": 5.7,
+     "title": "style: bump ruff version to 0.14.11 (#34674)"
+    },
+    {
+     "sha": "fbe9babb34a222b933766de625d8293f93e61298",
+     "pr": 34680,
+     "hours_before": 9.2,
+     "title": "fix: remove relative imports (#34680)"
+    },
+    {
+     "sha": "76da99e022652684c7ea28bbf74220b0955a5287",
+     "pr": 34668,
+     "hours_before": 30.8,
+     "title": "release(langchain): 1.2.3 (#34668)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "6c23c711fb234083e427ad2c2def8501897c9a6d",
+   "group": "repair",
+   "pr": 31894,
+   "time": 1751908266,
+   "title": "fix: lint/format (#31894)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ba144c9d7f9fa969c67f3d268323550b877844fc",
+     "pr": 31874,
+     "hours_before": 0.4,
+     "title": "langchain: Add ruff rule RUF (#31874)"
+    },
+    {
+     "sha": "56bbfd97234ee4beddba196fe419adaee70f6097",
+     "pr": 31875,
+     "hours_before": 1.6,
+     "title": "langchain: Add ruff rule RET (#31875)"
+    },
+    {
+     "sha": "fceebbb387e80ae849e5da7d7179a803ebb7954f",
+     "pr": 31879,
+     "hours_before": 2.3,
+     "title": "langchain: Add ruff rules C4 (#31879)"
+    },
+    {
+     "sha": "f06380516fb50b710499c687421477df161d4d4d",
+     "pr": 31888,
+     "hours_before": 2.8,
+     "title": "langchain: Add ruff rules A (#31888)"
+    },
+    {
+     "sha": "49c316667def9e977d9e2decce72af440f6338e1",
+     "pr": 31873,
+     "hours_before": 3.0,
+     "title": "langchain: Add ruff rules EM (#31873)"
+    },
+    {
+     "sha": "bf052290295ebd26e0950f40926c341091cf8049",
+     "pr": 31876,
+     "hours_before": 43.2,
+     "title": "langchain: Add ruff rule W (#31876)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "8060b371bbcfd529d2fa1b60e5fac9478ea38e84",
+   "group": "repair",
+   "pr": null,
+   "time": 1755895025,
+   "title": "fix(infra): ollama CI",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7851f665032a45fe8b6854f75187877adcc363ce",
+     "pr": 32651,
+     "hours_before": 1.3,
+     "title": "release(ollama): 0.3.7 (#32651)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2d0713c2fc5a457578635b03b7a00e970ce534ee",
+   "group": "repair",
+   "pr": null,
+   "time": 1755895203,
+   "title": "fix(infra): ollama CI",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8060b371bbcfd529d2fa1b60e5fac9478ea38e84",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(infra): ollama CI"
+    },
+    {
+     "sha": "7851f665032a45fe8b6854f75187877adcc363ce",
+     "pr": 32651,
+     "hours_before": 1.4,
+     "title": "release(ollama): 0.3.7 (#32651)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "a4fb5f1a7a84861862f2c773855a7ddb1c29639f",
+   "group": "repair",
+   "pr": 39290,
+   "time": 1786110492,
+   "title": "fix(langchain): handle import error in `LLMToolEmulator` by `model` (#39290)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "89cc9c5cbb23b8399edd15af1fa59a2b752672aa",
+     "pr": 39252,
+     "hours_before": 40.4,
+     "title": "feat(langchain): filter internal middleware model calls from `messages` projection (#39252)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "907f36a6e9d5e17d43c710c5dde60db8c97f3c0c",
+   "group": "repair",
+   "pr": 28821,
+   "time": 1734622596,
+   "title": "fireworks: fix lint (#28821)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3b036a1cf23f297556b8ad6fa1c200da4d01e06c",
+     "pr": 28805,
+     "hours_before": 16.8,
+     "title": "partners/fireworks: release 0.2.6 (#28805)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "62db04c43a0246555147e01ac0f2af399aa2211a",
+   "group": "revert",
+   "pr": 34329,
+   "time": 1765575641,
+   "title": "revert: make integration tests output verbose (#34329)",
+   "files": 1,
+   "target": "8ad0e9f2678da56d397a723e60c6e05152e27aa4",
+   "same_files": [
+    {
+     "sha": "8ad0e9f2678da56d397a723e60c6e05152e27aa4",
+     "pr": 34327,
+     "hours_before": 1.1,
+     "title": "chore(infra,openai): make integration tests output verbose (#34327)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7cb9388c335fc3d2720fa22c9f155e9669f65b1e",
+   "group": "revert",
+   "pr": 31851,
+   "time": 1751562866,
+   "title": "Revert \"infra: drop anthropic from core test matrix\" (#31851)",
+   "files": 1,
+   "target": "21664985c7b388f62b46642839fda95db58d4bdf",
+   "same_files": [
+    {
+     "sha": "21664985c7b388f62b46642839fda95db58d4bdf",
+     "pr": 31850,
+     "hours_before": 0.4,
+     "title": "infra: drop anthropic from core test matrix (#31850)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "8e4c433541a0636aad3eb3b3fc4013075cb5fb0e",
+   "group": "revert",
+   "pr": 35013,
+   "time": 1770238409,
+   "title": "revert: \"chore: add typing target in `Makefile`\" (#35013)",
+   "files": 21,
+   "target": "88fa71a1663d2aee963cc2e0d210b377f4614ce1",
+   "same_files": [
+    {
+     "sha": "88fa71a1663d2aee963cc2e0d210b377f4614ce1",
+     "pr": 35012,
+     "hours_before": 0.0,
+     "title": "chore: add typing target in `Makefile` (#35012)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9c160e2368f7f44bd41e967a7b3371208cf13a52",
+   "group": "revert",
+   "pr": 35319,
+   "time": 1771456768,
+   "title": "revert: accept integer temperature values in _get_ls_params (#35319)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a9f3627229ce3c27e0046730e91e3a7e670b88a4",
+     "pr": 35317,
+     "hours_before": 0.5,
+     "title": "fix(core): accept integer temperature values in _get_ls_params (#35317)"
+    },
+    {
+     "sha": "f7dbdab5bad857ecc35a45ecefb85c4aa929b681",
+     "pr": 35283,
+     "hours_before": 31.0,
+     "title": "docs: fix docstring inaccuracies and update outdated LangSmith URLs (#35283)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "7d4e9d8cdafd29454853ae24ff933669c2873d7b",
+   "group": "revert",
+   "pr": 33074,
+   "time": 1758689677,
+   "title": "revert(infra): put `SECURITY.md` at root (#33074)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e62b541dfdb60548aa5f2c5928415278769c9305",
+     "pr": 33071,
+     "hours_before": 0.4,
+     "title": "chore(infra): move `SECURITY.md` to `.github` (#33071)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1de7fa8f3af1d144e71e1ae77789ae17e89e8985",
+   "group": "revert",
+   "pr": 30424,
+   "time": 1742577271,
+   "title": "Revert \"deepseek: temporarily bypass tests\" (#30424)",
+   "files": 1,
+   "target": "c74dfff8367d7f64ec3ce1926435e5e2087c6fb8",
+   "same_files": [
+    {
+     "sha": "c74dfff8367d7f64ec3ce1926435e5e2087c6fb8",
+     "pr": 30423,
+     "hours_before": 0.1,
+     "title": "deepseek: temporarily bypass tests (#30423)"
+    },
+    {
+     "sha": "b5f49df86a64a7cc80ed68ca44b3e7b07621d4d0",
+     "pr": 30240,
+     "hours_before": 0.6,
+     "title": "partner: ChatDeepSeek on openrouter not returning reasoning (#30240)"
+    },
+    {
+     "sha": "b86cd8270cf8af7f99602c386ae3de120d085130",
+     "pr": 30385,
+     "hours_before": 24.0,
+     "title": "multiple: support `strict` and `method` in with_structured_output (#30385)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "bb625081c8e8063dda16654c077ebc835838bacc",
+   "group": "revert",
+   "pr": 31592,
+   "time": 1749763509,
+   "title": "revert incident banner (#31592)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "50f9354d31172e176f806a064d81da0cd275760a",
+     "pr": 31590,
+     "hours_before": 1.3,
+     "title": "incident banner (#31590)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ee6fce5586fe0d5cf38ec162d172afaf491f2782",
+   "group": "revert",
+   "pr": null,
+   "time": 1768490015,
+   "title": "Revert \"metadata\"",
+   "files": 1,
+   "target": "13301a779e205b8249e87024fea40eca902992fb",
+   "same_files": [
+    {
+     "sha": "13301a779e205b8249e87024fea40eca902992fb",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "metadata"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7a158c7f1c38263f99a656d3587ea56348ef879c",
+   "group": "revert",
+   "pr": 32895,
+   "time": 1757552208,
+   "title": "revert: \"chore: remove ruff target-version\" (#32895)",
+   "files": 21,
+   "target": "b274416441c2c37552fcb70b703f8ee63672c81b",
+   "same_files": [
+    {
+     "sha": "450870c9ac31fda435ab6789404dd0e0079475e5",
+     "pr": 32889,
+     "hours_before": 7.6,
+     "title": "release(qdrant): 0.2.1 (#32889)"
+    },
+    {
+     "sha": "34ecb921781f79c33e0686574e61401f4cb19c4c",
+     "pr": 32887,
+     "hours_before": 9.1,
+     "title": "release(openai): 0.3.33 (#32887)"
+    },
+    {
+     "sha": "b274416441c2c37552fcb70b703f8ee63672c81b",
+     "pr": 32880,
+     "hours_before": 9.7,
+     "title": "chore: remove ruff target-version (#32880)"
+    },
+    {
+     "sha": "443f0ccb0eae74f36af381900dabbefac24eb6da",
+     "pr": 32877,
+     "hours_before": 10.8,
+     "title": "release(core): 0.3.76 (#32877)"
+    },
+    {
+     "sha": "a35ee49f37c67a70eb6d9a8b9337165967d1281f",
+     "pr": 32858,
+     "hours_before": 29.9,
+     "title": "chore(langchain): enable ruff docstring-code-format in langchain (#32858)"
+    },
+    {
+     "sha": "352ff363ca0329c003e30f15349d80d49309b7ba",
+     "pr": 32864,
+     "hours_before": 30.0,
+     "title": "chore(cli): remove ruff exclusion of templates (#32864)"
+    },
+    {
+     "sha": "256a0b5f2fcae51e4e6903c5fb90512c843380c2",
+     "pr": 32868,
+     "hours_before": 30.1,
+     "title": "chore(langchain): add ruff rule BLE (#32868)"
+    },
+    {
+     "sha": "937087a29cd702c4809e24ffc2131e18dbad7c4f",
+     "pr": 32870,
+     "hours_before": 30.3,
+     "title": "release(groq): 0.3.8 (#32870)"
+    },
+    {
+     "sha": "699a5d06d159a2234370f3aa103ac584e0e490ff",
+     "pr": 32867,
+     "hours_before": 34.7,
+     "title": "chore(langchain): add ruff rule ERA (#32867)"
+    },
+    {
+     "sha": "00f699c60d7959dcc742681e87410f6c835e33e9",
+     "pr": 32865,
+     "hours_before": 34.7,
+     "title": "chore(core): cleanup `pyproject.toml` (#32865)"
+    }
+   ],
+   "same_files_total": 10
+  },
+  {
+   "sha": "5015188530e3122c392bb75dbfa795827b08293a",
+   "group": "revert",
+   "pr": 31694,
+   "time": 1750457558,
+   "title": "Revert \"infra: temporarily drop OpenAI from core release test matrix\" (#31694)",
+   "files": 1,
+   "target": "26030abb7073d01b696445467b150271154b46d9",
+   "same_files": [
+    {
+     "sha": "26030abb7073d01b696445467b150271154b46d9",
+     "pr": 31693,
+     "hours_before": 0.2,
+     "title": "infra: temporarily drop OpenAI from core release test matrix (#31693)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "311675a517f51ec6c77454124293c58df517e952",
+   "group": "revert",
+   "pr": 36759,
+   "time": 1776258068,
+   "title": "revert: fix(infra): skip serdes tests in min-version release step (#36759)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d647311ecf71b4c680739304b95cbe4f9e5b87d1",
+     "pr": 36730,
+     "hours_before": 14.3,
+     "title": "fix(infra): skip serdes tests in min-version release step (#36730)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f2410f7ea79e478f4e281bd3a4b531c7e87925ec",
+   "group": "revert",
+   "pr": 33889,
+   "time": 1762551851,
+   "title": "revert: Support for SystemMessage in create_agent (#33889)",
+   "files": 6,
+   "target": "cf595dcc385d5ee9c0e00d9707cb5d22b936b328",
+   "same_files": [
+    {
+     "sha": "ee630b45390029852b8aad8f287763a51832a629",
+     "pr": 33881,
+     "hours_before": 1.9,
+     "title": "fix: bump up default recursion limit (#33881)"
+    },
+    {
+     "sha": "cf595dcc385d5ee9c0e00d9707cb5d22b936b328",
+     "pr": 33640,
+     "hours_before": 2.7,
+     "title": "chore(langchain): Support for SystemMessage in create_agent (#33640)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "643355fa2df2d6221a521aeb07c1e4ee3fb18df7",
+   "group": "revert",
+   "pr": 35002,
+   "time": 1770159564,
+   "title": "revert: use usage metadata scaling in SummarizationMiddleware default token counter (#35002)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f720ad00ae90539cdb26152b13530f0e5164236d",
+     "pr": 35001,
+     "hours_before": 2.5,
+     "title": "fix(langchain): use usage metadata scaling in SummarizationMiddleware default token counter (#35001)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "187131c55c1b788da38124c6e7917151249746d6",
+   "group": "revert",
+   "pr": 29048,
+   "time": 1736203534,
+   "title": "Revert \"integrations[patch]: remove non-required chat param defaults\" (#29048)",
+   "files": 15,
+   "target": "3d7ae8b5d21672c992a65b064e392c27caccda8b",
+   "same_files": [
+    {
+     "sha": "3d7ae8b5d21672c992a65b064e392c27caccda8b",
+     "pr": 26730,
+     "hours_before": 0.3,
+     "title": "integrations[patch]: remove non-required chat param defaults (#26730)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "635ce60a2293b45e79ec57d0a86fed92bfc5112a",
+   "group": "revert",
+   "pr": 31322,
+   "time": 1747934717,
+   "title": "Revert \"infra: temporarily drop OpenAI from core release test matrix\" (#31322)",
+   "files": 1,
+   "target": "092697de605d161c48729b7e18b1cbe42dd20d7b",
+   "same_files": [
+    {
+     "sha": "092697de605d161c48729b7e18b1cbe42dd20d7b",
+     "pr": 31318,
+     "hours_before": 1.3,
+     "title": "infra: temporarily drop OpenAI from core release test matrix (#31318)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c235328b3923738809517a45c870fc610b6bee33",
+   "group": "revert",
+   "pr": null,
+   "time": 1743773511,
+   "title": "Revert \"update langchain version and bump min core v\"",
+   "files": 2,
+   "target": "d0f154dbaa578d930c22a4ffb3450902d764b714",
+   "same_files": [
+    {
+     "sha": "d0f154dbaa578d930c22a4ffb3450902d764b714",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "update langchain version and bump min core v"
+    },
+    {
+     "sha": "af66ab098edafe624989c5897a9089ec5f2969db",
+     "pr": 30649,
+     "hours_before": 19.0,
+     "title": "Adding `Perplexity` extra and deprecating the community version of `ChatPerplexity` (#30649)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "053fb16a05fc0132bb83f5a6709073efd39ecdd7",
+   "group": "revert",
+   "pr": 32190,
+   "time": 1753215182,
+   "title": "revert: drop anthropic from core test matrix (#32190)",
+   "files": 1,
+   "target": "75517c3ea91270e5ca325dea92a5d41ca041631a",
+   "same_files": [
+    {
+     "sha": "75517c3ea91270e5ca325dea92a5d41ca041631a",
+     "pr": 32185,
+     "hours_before": 0.6,
+     "title": "chore(infra): drop anthropic from core test matrix (#32185)"
+    },
+    {
+     "sha": "383bc8f2ef87c46f81b11ceac7bfe54d5de2b589",
+     "pr": 32152,
+     "hours_before": 24.0,
+     "title": "revert: drop anthropic from core test matrix (#32152)"
+    },
+    {
+     "sha": "6794422b85e37cedc133f37ead28cfd6c967bf98",
+     "pr": 32146,
+     "hours_before": 29.1,
+     "title": "chore(infra): drop anthropic from core test matrix (#32146)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "00538ff5fc1084864a54675bfb24b3dd30ef1261",
+   "group": "revert",
+   "pr": 35371,
+   "time": 1771621115,
+   "title": "revert: add ChatAnthropicBedrockWrapper (#35371)",
+   "files": 14,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ca246ddef20ea343e539c8cf7739a7cd9e9229ea",
+     "pr": 35365,
+     "hours_before": 2.2,
+     "title": "fix(anthropic): replace retired model IDs in tests and docstrings (#35365)"
+    },
+    {
+     "sha": "070c23410435d2d42c7f3019070cddae47f29464",
+     "pr": 35366,
+     "hours_before": 2.3,
+     "title": "fix(langchain): support anthropic-bedrock in init_chat_model (#35366)"
+    },
+    {
+     "sha": "63f3669e128c1740b184f179b2adb8dddaa2560c",
+     "pr": 35091,
+     "hours_before": 2.9,
+     "title": "feat(anthropic): add ChatAnthropicBedrock wrapper (#35091)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "ade642b7c5bc3675bd864d67fbad16fc3cc8a585",
+   "group": "revert",
+   "pr": 31854,
+   "time": 1751565329,
+   "title": "Revert \"infra: temporarily skip tests\" (#31854)",
+   "files": 1,
+   "target": "c9f45dc323bdc59d64a8acd1d264840bd2d3d23c",
+   "same_files": [
+    {
+     "sha": "c9f45dc323bdc59d64a8acd1d264840bd2d3d23c",
+     "pr": 31853,
+     "hours_before": 0.3,
+     "title": "infra: temporarily skip tests (#31853)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "383bc8f2ef87c46f81b11ceac7bfe54d5de2b589",
+   "group": "revert",
+   "pr": 32152,
+   "time": 1753128927,
+   "title": "revert: drop anthropic from core test matrix (#32152)",
+   "files": 1,
+   "target": "6794422b85e37cedc133f37ead28cfd6c967bf98",
+   "same_files": [
+    {
+     "sha": "6794422b85e37cedc133f37ead28cfd6c967bf98",
+     "pr": 32146,
+     "hours_before": 5.1,
+     "title": "chore(infra): drop anthropic from core test matrix (#32146)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a24712f7f740ba28ad2b2eaef156a37e417012e7",
+   "group": "revert",
+   "pr": 33333,
+   "time": 1759848677,
+   "title": "revert: chore(infra): temporarily skip tests of previous alpha versions on core release (#33333)",
+   "files": 1,
+   "target": "e8e41bd7a661b7bca434570d0359180c2edf0958",
+   "same_files": [
+    {
+     "sha": "e8e41bd7a661b7bca434570d0359180c2edf0958",
+     "pr": 33312,
+     "hours_before": 18.3,
+     "title": "chore(infra): temporarily skip tests of previous alpha versions on core release (#33312)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "106c6ac273ec7f9f53ef18dd60feb7f6b521211c",
+   "group": "revert",
+   "pr": 33753,
+   "time": 1761856632,
+   "title": "revert: \"chore: skip anthropic tests while waiting on new anthropic release\" (#33753)",
+   "files": 1,
+   "target": "d05a0cb80d6e35151ab743e8f321c46cd60038e6",
+   "same_files": [
+    {
+     "sha": "d05a0cb80d6e35151ab743e8f321c46cd60038e6",
+     "pr": 33739,
+     "hours_before": 21.4,
+     "title": "chore: skip anthropic tests while waiting on new anthropic release (#33739)"
+    },
+    {
+     "sha": "d24aa69cebefe7f65ff1c810fada3aaaf1e40581",
+     "pr": 33738,
+     "hours_before": 21.5,
+     "title": "chore: don't pick up alphas for testing (#33738)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "8fa38dc143faecec0287395bce4484af4b82254c",
+   "group": "revert",
+   "pr": 39971,
+   "time": 1787855963,
+   "title": "revert: release(core): 1.6.2 (#39971)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "122030d79e944a5b55c33847d29bcfbe64488372",
+     "pr": 39967,
+     "hours_before": 0.1,
+     "title": "release(core): 1.6.2 (#39967)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b149cce5f8a68e0122ef590c98b3ec8e229586cc",
+   "group": "revert",
+   "pr": 31492,
+   "time": 1749048167,
+   "title": "Revert \"docs: replace deprecated `initialize_agent` with `create_react_agent` and non-deprecated functions\" (#31492)",
+   "files": 4,
+   "target": "81db124351b88b8d8904c94a372489003b050339",
+   "same_files": [
+    {
+     "sha": "81db124351b88b8d8904c94a372489003b050339",
+     "pr": 31361,
+     "hours_before": 0.3,
+     "title": "docs: replace deprecated `initialize_agent` with `create_react_agent` and non-deprecated functions (#31361)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0ba03d8f3a40eafca6fe2f688046778653e117d2",
+   "group": "revert",
+   "pr": 30357,
+   "time": 1742354267,
+   "title": "Revert \"docs: Refactored AWS Lambda Tool to Use AgentExecutor instead of initialize agent \" (#30357)",
+   "files": 1,
+   "target": "7ff7c4f81be96e024b4aacf8fdce11ef89a93834",
+   "same_files": [
+    {
+     "sha": "7ff7c4f81be96e024b4aacf8fdce11ef89a93834",
+     "pr": 30267,
+     "hours_before": 25.2,
+     "title": "docs: Refactored AWS Lambda Tool to Use AgentExecutor instead of initialize agent  (#30267)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "96115ebb5ce50361724a81b801578e89c2aa0783",
+   "group": "revert",
+   "pr": 41481,
+   "time": 1792954411,
+   "title": "revert: patch vulnerable integration dependencies (#41481)",
+   "files": 20,
+   "target": "0c9e1ef5962fd45497fcb231280941e83680127f",
+   "same_files": [
+    {
+     "sha": "0c9e1ef5962fd45497fcb231280941e83680127f",
+     "pr": 41473,
+     "hours_before": 4.0,
+     "title": "build(deps): patch vulnerable integration dependencies (#41473)"
+    },
+    {
+     "sha": "a93f443fc5c315a8687095c3edeee451ba4878eb",
+     "pr": 41439,
+     "hours_before": 20.8,
+     "title": "chore(deps): bump setuptools from 83.0.0 to 84.1.0 in /libs/langchain (#41439)"
+    },
+    {
+     "sha": "8b8b84dac6eae4c232ad22a3905f0ecf0d66f1be",
+     "pr": 41437,
+     "hours_before": 20.8,
+     "title": "chore(deps): bump fastmcp from 4.0.11 to 4.1.2 in /libs/langchain_v1 (#41437)"
+    },
+    {
+     "sha": "b15a385cb1aa4507b86a3ba1e6430748b0c4ae4b",
+     "pr": 41438,
+     "hours_before": 41.0,
+     "title": "chore(deps): bump certifi from 2026.10.19 to 2026.10.23 in /libs/partners/perplexity (#41438)"
+    }
+   ],
+   "same_files_total": 4
+  }
+ ]
+}

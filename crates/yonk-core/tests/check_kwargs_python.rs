@@ -2,7 +2,8 @@
 //! adds a call that passes it (bead yonk-mqph9), also for constructors and
 //! `self.method(..)` calls (bead yonk-7oo9h) and calls through a module
 //! (`x.k(..)`, bead yonk-fsoae), and functions whose decorator comes from an
-//! unchanged module (bead yonk-uaol5). Git merges these clean.
+//! unchanged module (bead yonk-uaol5), and `super().__init__(..)` calls (bead
+//! yonk-1lp83.68). Git merges these clean.
 use std::cell::RefCell;
 use std::path::Path;
 use std::process::Command;
@@ -427,6 +428,7 @@ fn merge_stays_as_clean_as_git() {
         case("function", K, RENAME, CALL),
         case("constructor", CLASS, INIT, NEW),
         case("method", METHOD, INIT, SELF),
+        case("super call", CLASS, INIT, SUPER),
     ];
     for c in cases {
         let [base, changed, called] = c.versions();
@@ -957,4 +959,224 @@ fn the_merge_wins_over_the_repository() {
 #[test]
 fn quiet_without_a_repository() {
     decorated_case(FROM, "logged", &[], None, false);
+}
+
+// `super().__init__(..)` in a direct subclass.
+
+const SUPER: (&str, &str) = (
+    "",
+    "\n\nclass D(K):\n    def __init__(self):\n        super().__init__(1, b=2)\n",
+);
+/// The bead's case.
+const B: [&str; 2] = [
+    "class B:\n    def __init__(self, size=1):\n        self.size = size\n",
+    "class B:\n    def __init__(self, width=1):\n        self.size = width\n",
+];
+const D: &str =
+    "from a import B\n\n\nclass D(B):\n    def __init__(self):\n        super().__init__(size=2)\n";
+
+/// Asserts on the findings when one side changes `a.py` and the other `u.py`,
+/// each as [old, new], beside the `extra` files: one in `u.py` if `finds`.
+fn super_case(name: &str, a: [&str; 2], u: [&str; 2], extra: &[(&str, &str)], finds: bool) {
+    for (side, findings) in files_of("a.py", a, "u.py", u, extra) {
+        let want: Vec<Found> = finds
+            .then(|| mismatch(Some("u.py"), "B", side))
+            .into_iter()
+            .collect();
+        assert_eq!(found(findings), want, "{name}, {side:?}\n{}\n{}", a[1], u[1]);
+    }
+}
+
+#[rustfmt::skip]
+#[test]
+fn reports_a_keyword_super_passes_to_a_changed_constructor() {
+    let u = "u = 0\n";
+    super_case("the bead's case", B, [u, D], &[], true);
+    super_case("a new file", B, ["", D], &[], true);
+    super_case("relative import", B, [u, &D.replace("from a", "from .a")], &[], true);
+    super_case("removed", [B[0], "class B:\n    def __init__(self):\n        pass\n"], [u, D], &[], true);
+    let keyword_only = "class B:\n    def __init__(self, *, width=1):\n        self.size = width\n";
+    super_case("keyword-only under a new name", [B[0], keyword_only], [u, D], &[], true);
+    super_case("under an if", B, [u, &D.replace("        super()", "        if u:\n            super()")], &[], true);
+    super_case("a comment beside the base", B, [u, &D.replace("(B)", "(\n    B,  # base\n)")], &[], true);
+    super_case("a subclass of it", B, [u, &format!("{D}\n\nclass E(D):\n    pass\n")], &[], true);
+    super_case("another subclass, without super", B, [u, &format!("{D}\n\nclass E(B, C):\n    pass\n")], &[], true);
+    // Several bases, but not `D` or one of its subclasses.
+    let other = [("c.py", "class X(Y, Z):\n    pass\n"), ("s.py", "class S:\n    def __init__(self):\n        setattr(self, \"n\", 1)\n")];
+    super_case("unrelated classes", B, [u, D], &other, true);
+    for c in [
+        case("one file", CLASS, INIT, SUPER),
+        case("removed, one file", CLASS, ("self, a, b=1", "self, a"), SUPER),
+        case("ABC", "from abc import ABC\n\n\nclass K(ABC):\n    def __init__({A}):\n        pass\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, SUPER),
+        case("beside an old call that fits", "class K:\n    def __init__({A}):\n        pass\n\n\nclass C(K):\n    def __init__(self):\n        super().__init__(1)\n\n\ndef pad():\n    one()\n    two()\n{B}", INIT, SUPER),
+    ] {
+        c.assert_finds(&["K"]);
+    }
+}
+
+#[test]
+fn a_super_call_beside_a_plain_call_is_one_finding() {
+    let u = format!("{D}\n\nx = B(size=2)\n");
+    for (side, findings) in files_of("a.py", B, "u.py", ["u = 0\n", &u], &[]) {
+        assert_eq!(findings.len(), 1, "{side:?}: {findings:?}");
+        let message = &findings[0].message;
+        assert!(message.contains("added 2 calls with"), "{message}");
+    }
+}
+
+#[test]
+fn message_of_a_super_call_names_both_changes() {
+    for (side, findings) in files_of("a.py", B, "u.py", ["u = 0\n", D], &[]) {
+        let (changed, called) = match side {
+            MergeSide::Ours => ("ours", "theirs"),
+            MergeSide::Theirs => ("theirs", "ours"),
+        };
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(
+            findings[0].message,
+            format!(
+                "{changed} changed the parameters of `B`, but {called} added 1 call with keyword \
+                 arguments it no longer accepts (`size`), and the merge kept it"
+            )
+        );
+    }
+}
+
+#[rustfmt::skip]
+#[test]
+fn quiet_when_a_super_call_is_unsure() {
+    let u = "u = 0\n";
+    let quiet = |name: &str, new: &str| super_case(name, B, [u, new], &[], false);
+    let class = |head: &str| D.replace("class D(B):\n", head);
+    let body = |call: &str| D.replace("super().__init__(size=2)", call);
+
+    // The calling class.
+    for (name, new) in [
+        ("two bases", class("class D(B, C):\n")),
+        ("two bases, the other first", class("class D(C, B):\n")),
+        ("metaclass", class("class D(B, metaclass=M):\n")),
+        ("class keyword", class("class D(B, k=1):\n")),
+        ("splat bases", class("class D(B, *bases):\n")),
+        ("another base", class("class D(C):\n")),
+        ("type parameter", class("class D[T](B):\n")),
+        ("decorated class", class("@wrap\nclass D(B):\n")),
+        ("decorated __init__", class("class D(B):\n    @wrap\n")),
+        ("two __init__", class("class D(B):\n    def __init__(self):\n        pass\n\n")),
+        ("wrapped __init__", format!("{D}\n    __init__ = wrap(__init__)\n")),
+        ("__new__", class("class D(B):\n    def __new__(cls):\n        return object.__new__(cls)\n\n")),
+        ("defined twice", format!("{D}\n\nclass D(B):\n    pass\n")),
+        ("conditional", D.replace("class D(B):\n    def __init__(self):\n        super", "if u:\n    class D(B):\n        def __init__(self):\n            super")),
+        ("another method", D.replace("def __init__", "def reset")),
+        ("base from another module", D.replace("from a", "from z")),
+        ("base under another name", D.replace("import B", "import C as B")),
+        ("star import", D.replace("import B", "import *")),
+        ("star import beside it", format!("from z import *\n{D}")),
+        ("base rebound", D.replace("import B\n", "import B\n\nB = wrap(B)\n")),
+        ("base patched", D.replace("import B\n", "import B\n\nB.__init__ = f\n")),
+        ("super imported", format!("from z import super\n{D}")),
+        ("super defined", format!("def super():\n    pass\n\n\n{D}")),
+        ("super a parameter", D.replace("(self)", "(self, super)")),
+        ("setattr", format!("{D}\n\nsetattr(D, n, f)\n")),
+    ] {
+        quiet(name, &new);
+    }
+
+    // The call.
+    for (name, call) in [
+        ("**kwargs", "super().__init__(size=2, **kw)"),
+        ("*args", "super().__init__(*xs, size=2)"),
+        ("super with arguments", "super(D, self).__init__(size=2)"),
+        ("try", "try:\n            super().__init__(size=2)\n        except Exception:\n            pass"),
+        ("with", "with suppress(E):\n            super().__init__(size=2)"),
+        ("lambda", "self.f = lambda: super().__init__(size=2)"),
+        ("nested def", "def f():\n            super().__init__(size=2)"),
+        ("nested class", "class E(Z):\n            def __init__(self):\n                super().__init__(size=2)"),
+        ("comprehension", "[super().__init__(size=2) for _ in xs]"),
+        ("super shadowed", "super = pick()\n        super().__init__(size=2)"),
+        ("another method of super", "super().reset(size=2)"),
+        ("another object", "other().__init__(size=2)"),
+    ] {
+        quiet(name, &body(call));
+    }
+
+    // A class with several bases below `D`.
+    quiet("diamond", &format!("{D}\n\nclass E(D, C):\n    pass\n"));
+    quiet("diamond further down", &format!("{D}\n\nclass M(D):\n    pass\n\n\nclass E(M, C):\n    pass\n"));
+    quiet("diamond with splat bases", &format!("{D}\n\nclass E(D, *C):\n    pass\n"));
+    for (name, text) in [
+        ("diamond in another file", "from u import D\n\n\nclass E(D, C):\n    pass\n"),
+        ("diamond through a module", "import u\n\n\nclass E(u.D, C):\n    pass\n"),
+        ("diamond through an alias", "from u import D as X\n\n\nclass E(X, C):\n    pass\n"),
+        ("replaced from another file", "import a\n\na.B.__init__ = f\n"),
+        ("setattr in another file", "import a\n\nsetattr(a.B, \"__init__\", f)\n"),
+    ] {
+        super_case(name, B, [u, D], &[("e.py", text)], false);
+    }
+
+    // The base class.
+    let base = |from: &str, to: &str| B.map(|s| s.replace(from, to));
+    for (name, [old, new]) in [
+        ("**kwargs", base("=1)", "=1, **kw)")),
+        ("**kwargs added", [B[0].to_string(), B[1].replace("=1)", "=1, **kw)")]),
+        ("external base", base("class B:", "class B(z.C):")),
+        ("metaclass of the base", base("class B:", "class B(metaclass=M):")),
+        ("decorated base", base("class B:", "@wrap\nclass B:")),
+        ("rebound at home", base("= size\n", "= size\n\n\nB = wrap(B)\n").map(|s| s.replace("= width\n", "= width\n\n\nB = wrap(B)\n"))),
+        ("__init_subclass__", base("class B:\n", "class B:\n    def __init_subclass__(cls):\n        cls.f = None\n\n")),
+    ] {
+        super_case(name, [&old, &new], [u, D], &[], false);
+    }
+
+    // A call that fits both.
+    let both = ["class B:\n    def __init__(self, a=0, size=1):\n        pass\n", "class B:\n    def __init__(self, size=1):\n        pass\n"];
+    super_case("a keyword both take", both, [u, D], &[], false);
+    let required = "class B:\n    def __init__(self, a, size=1):\n        self.size = size\n";
+    super_case("only a new required parameter", [B[0], required], [u, D], &[], false);
+}
+
+/// One finding would blame the merge for what a side had already.
+#[test]
+fn quiet_when_the_super_call_was_already_broken() {
+    let quiet = |name: &str, a: [&str; 3], u: [&str; 3]| {
+        let merged = [("a.py", a), ("u.py", u)]
+            .map(|(path, [base, ours, theirs])| git_merge(path, base, ours, theirs));
+        for swap in [false, true] {
+            let files = [("a.py", a, &merged[0]), ("u.py", u, &merged[1])].map(
+                |(path, [base, x, y], merged)| {
+                    let (ours, theirs) = if swap { (y, x) } else { (x, y) };
+                    FileVersions {
+                        path,
+                        base,
+                        ours,
+                        theirs,
+                        merged,
+                    }
+                },
+            );
+            assert_eq!(found(check_merge(&files)), [], "{name}, swapped: {swap}");
+        }
+    };
+    let (old, new) = (B[0], B[1]);
+    let u = "u = 0\n";
+    quiet("one side", [old, new, old], [u, D, u]);
+    let below = format!("{old}\n\ndef pad():\n    one()\n\n\nx = 1\n");
+    let changed = below.replace(old, new);
+    let unrelated = below.replace("x = 1", "x = 2");
+    quiet("an unrelated edit", [&below, &changed, &unrelated], [u, D, u]);
+    quiet("both rename", [old, new, new], [u, u, D]);
+    // `D` was broken in base: it passes `size` to a `width`.
+    let third = new.replace("width", "depth");
+    let more = format!("{D}\n\nv = 1\n");
+    quiet("broken in base", [new, &third, new], [D, D, &more]);
+    let second = format!("{D}\n\nclass E(B):\n    def __init__(self):\n        super().__init__(size=3)\n");
+    quiet("the changing side left a call", [old, new, old], [D, D, &second]);
+    for before in [
+        "B.__init__(self, size=2)",
+        "super(D, self).__init__(size=2)",
+        "with lock:\n            super().__init__(size=2)",
+    ] {
+        let stale = D.replace("super().__init__(size=2)", before);
+        quiet(before, [old, new, old], [&stale, &stale, D]);
+    }
+    quiet("an edit beside it", [old, new, old], [D, D, &more]);
 }

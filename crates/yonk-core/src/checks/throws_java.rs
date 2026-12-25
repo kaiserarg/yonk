@@ -8,11 +8,16 @@
 //! A method `m` of a top-level class or interface `K`, the only `m` there in
 //! every version, whose `throws` one side changed and the merge kept. An
 //! exception is new when it is checked and no exception the method threw
-//! before is one of its parents. A call counts when it is `k.m(..)` or
-//! `this.k.m(..)` with as many arguments, and `k` is a parameter, local, `for`
-//! variable or own field written with the type `K`. A finding needs such a
-//! call that the other side added to a method or constructor, and that nothing
-//! around it handles in the merged text.
+//! before is one of its parents. A call counts when it has as many arguments
+//! and is one of:
+//!
+//! - `k.m(..)` or `this.k.m(..)`, where `k` is a parameter, local, `for`
+//!   variable or own field written with the type `K`;
+//! - `K.m(..)`, where `m` is static and no variable `K` may be in scope;
+//! - `new K(..).m(..)`, where `K` is a class that is not abstract.
+//!
+//! A finding needs such a call that the other side added to a method or
+//! constructor, and that nothing around it handles in the merged text.
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out: an exception whose parents neither the merge nor [`JDK`] shows; a name
@@ -26,9 +31,11 @@
 //!
 //! A type in another file is found as in the `override_java` module.
 //!
-//! Known misses: `new K().m()`, static, bare and inherited calls, `var`,
-//! lambdas. A class of the package that the merge does not show and that has
-//! the name of a JDK exception is taken for the JDK's.
+//! Known misses: bare and inherited calls, `var`, lambdas, `(new K()).m()`,
+//! `p.K.m()`, `new p.K().m()`, and `K.m()` in a file with an
+//! `import static a.B.*`, which may bring a variable `K`. A class of the
+//! package that the merge does not show and that has the name of a JDK
+//! exception is taken for the JDK's.
 //!
 //! # Cost
 //!
@@ -454,6 +461,7 @@ struct Method<'a> {
     name: &'a str,
     argc: usize,
     varargs: bool,
+    is_static: bool,
     /// `None` for a form not read.
     throws: Vec<Option<TypeRef<'a>>>,
 }
@@ -492,6 +500,7 @@ struct Type<'a> {
     /// Empty for a body without a name.
     name: &'a str,
     kind: Kind,
+    is_abstract: bool,
     top_level: bool,
     /// Top-level, or a member of such a type: not local or anonymous.
     named: bool,
@@ -502,10 +511,23 @@ struct Type<'a> {
     superclass: Option<Option<TypeRef<'a>>>,
     interfaces: Vec<Option<TypeRef<'a>>>,
     methods: Vec<Method<'a>>,
-    /// Its own fields and their types; `None` for a form not read.
+    /// Every variable it declares itself, with the type. `None` for a form not
+    /// read: also constants of an interface or enum, and record components.
     fields: HashMap<&'a str, Option<TypeRef<'a>>>,
     /// Lombok may give it methods of a field's type.
     delegates: bool,
+}
+
+/// What a method is called on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum On {
+    /// A variable of the receiver's type.
+    Variable,
+    /// The type itself, or a variable of that name that is not an own field or
+    /// bound in the caller (see [`Version::may_be_variable`]).
+    Type,
+    /// `new K(..)`.
+    New,
 }
 
 /// A call of a method with a candidate's name.
@@ -516,6 +538,8 @@ struct Call<'a> {
     caller: &'a str,
     name: &'a str,
     argc: usize,
+    on: On,
+    /// The type it is called on.
     receiver: TypeRef<'a>,
     /// Every type caught around it or declared by the caller.
     handled: Vec<TypeRef<'a>>,
@@ -533,6 +557,10 @@ struct Names<'a> {
     imports: Vec<(&'a str, &'a str)>,
     /// `p` of each `import p.*`.
     globs: Vec<&'a str>,
+    /// The simple names of single static imports.
+    static_names: Vec<&'a str>,
+    /// There is an `import static a.B.*`.
+    static_glob: bool,
     type_params: HashSet<&'a str>,
 }
 
@@ -609,6 +637,7 @@ impl<'a, 'o> Version<'a, 'o> {
             if call.name != target.method.name
                 || call.argc != target.method.argc
                 || self.resolve(&call.receiver) != Some(target.ty)
+                || !self.compiles(call, target)
             {
                 continue;
             }
@@ -624,6 +653,37 @@ impl<'a, 'o> Version<'a, 'o> {
             count.1 += usize::from(ignores);
         }
         out
+    }
+
+    /// Whether `call` surely means `target`, whose type its receiver names,
+    /// and was no error before the exception.
+    fn compiles(&self, call: &Call, target: &Target) -> bool {
+        match call.on {
+            On::Variable => true,
+            On::Type => target.method.is_static && !self.may_be_variable(&call.receiver),
+            On::New => self
+                .types
+                .get(target.ty)
+                .is_some_and(|ty| ty.kind == Kind::Class && !ty.is_abstract),
+        }
+    }
+
+    /// Whether a field or static import in scope at `of` may have its name:
+    /// Java then takes the name for the variable, not the type.
+    fn may_be_variable(&self, of: &TypeRef) -> bool {
+        let Some(here) = self.files.get(of.file) else {
+            return true;
+        };
+        if here.static_glob || here.static_names.contains(&of.text) {
+            return true;
+        }
+        let Some(around) = self.around(of.within) else {
+            return true;
+        };
+        around
+            .into_iter()
+            .filter_map(|t| self.types.get(t))
+            .any(|ty| ty.fields.contains_key(of.text))
     }
 
     /// The names of the type and those around it, innermost first.
@@ -756,31 +816,32 @@ impl<'a, 'o> Version<'a, 'o> {
     /// Whether the merge shows every supertype of `t` and of the types around
     /// it. The member types of one it doesn't show would be in scope.
     fn shows_supertypes(&self, t: Option<usize>) -> bool {
+        self.around(t).is_some()
+    }
+
+    /// `t`, the types around it and the supertypes of all of them, without
+    /// those of [`PLAIN`]. `None` if the merge doesn't show one.
+    fn around(&self, t: Option<usize>) -> Option<Vec<usize>> {
+        let mut out = Vec::new();
         let mut todo: Vec<usize> = t.into_iter().collect();
         let mut seen: HashSet<usize> = todo.iter().copied().collect();
         while let Some(t) = todo.pop() {
-            let Some(ty) = self.types.get(t) else {
-                return false;
-            };
+            let ty = self.types.get(t)?;
+            out.push(t);
             if ty.kind == Kind::Body {
-                return false;
+                return None;
             }
             let mut next: Vec<usize> = ty.outer.into_iter().collect();
             for up in ty.superclass.iter().chain(&ty.interfaces) {
-                let Some(up) = up else {
-                    return false;
-                };
+                let up = up.as_ref()?;
                 if PLAIN.iter().any(|(p, name)| self.is_jdk(up, p, name)) {
                     continue;
                 }
-                let Some(up_type) = self.lookup(up).filter(|_| !self.may_be_opaque(up.text)) else {
-                    return false;
-                };
-                next.push(up_type);
+                next.push(self.lookup(up).filter(|_| !self.may_be_opaque(up.text))?);
             }
             todo.extend(next.into_iter().filter(|t| seen.insert(*t)));
         }
-        true
+        Some(out)
     }
 
     /// Add what `tree`, the version's text `src` of `file`, declares and
@@ -839,6 +900,23 @@ impl<'a, 'o> Version<'a, 'o> {
                         }
                     }
                 }
+                // Only their names count: they hide a type.
+                "constant_declaration" => {
+                    if let Some(ty) = within.and_then(|t| self.types.get_mut(t)) {
+                        for d in children(node) {
+                            if let Some(name) = declared_name(d, "variable_declarator", src) {
+                                ty.fields.insert(name, None);
+                            }
+                        }
+                    }
+                }
+                "enum_constant" => {
+                    if let Some(ty) = within.and_then(|t| self.types.get_mut(t)) {
+                        if let Some(name) = declared_name(node, "enum_constant", src) {
+                            ty.fields.insert(name, None);
+                        }
+                    }
+                }
                 "marker_annotation" | "annotation" => {
                     let name = node.child_by_field_name("name").and_then(|n| text(n, src));
                     if name.map_or(true, |n| n.contains("Delegate")) {
@@ -871,6 +949,11 @@ impl<'a, 'o> Version<'a, 'o> {
             match field {
                 Some(Some(ty)) => {
                     call.receiver = *ty;
+                    call.on = On::Variable;
+                    true
+                }
+                None if call.on == On::Type => {
+                    call.receiver.within = Some(call.ty);
                     true
                 }
                 _ => false,
@@ -968,6 +1051,7 @@ fn declared<'a>(node: Node, parent: Option<Node>, place: &Place<'a>) -> Option<T
         file: place.file,
         name: "",
         kind,
+        is_abstract: has_modifier(node, "abstract"),
         top_level: parent.kind() == "program",
         named: false,
         scope: 0..0,
@@ -1002,10 +1086,30 @@ fn declared<'a>(node: Node, parent: Option<Node>, place: &Place<'a>) -> Option<T
                     }
                 }
             }
+            // The components of a record.
+            "formal_parameters" => {
+                for param in children(child) {
+                    let name = match param.kind() {
+                        "spread_parameter" => children(param)
+                            .into_iter()
+                            .find_map(|d| declared_name(d, "variable_declarator", place.src)),
+                        _ => declared_name(param, "formal_parameter", place.src),
+                    };
+                    ty.fields.extend(name.map(|name| (name, None)));
+                }
+            }
             _ => {}
         }
     }
     Some(ty)
+}
+
+/// Whether the declaration `node` has the modifier `word`.
+fn has_modifier(node: Node, word: &str) -> bool {
+    children(node)
+        .into_iter()
+        .filter(|c| c.kind() == "modifiers")
+        .any(|c| children(c).iter().any(|m| m.kind() == word))
 }
 
 fn is_type_body(kind: &str) -> bool {
@@ -1023,6 +1127,7 @@ fn method<'a>(node: Node, place: &Place<'a>) -> Option<Method<'a>> {
     Some(Method {
         name: text(node.child_by_field_name("name")?, place.src)?,
         argc: params.len(),
+        is_static: has_modifier(node, "static"),
         varargs: params.iter().any(|p| p.kind() != "formal_parameter"),
         throws: children(node)
             .into_iter()
@@ -1049,8 +1154,17 @@ struct Binder<'t> {
     scope: Range<usize>,
 }
 
-/// The call `node` of a method called one of `names`, on a variable. A
-/// receiver that is a field has no `within`: its type is not known yet.
+/// The class `new K(..)` creates. `None` for `outer.new K()`, and with a class
+/// body, which may override the method.
+fn created(node: Node) -> Option<Node> {
+    let parts = children(node);
+    let plain = parts.first()?.kind() == "new" && parts.iter().all(|c| c.kind() != "class_body");
+    node.child_by_field_name("type").filter(|_| plain)
+}
+
+/// The call `node` of a method called one of `names`, on a variable, a type or
+/// a new object. A receiver that is a field or a type has no `within`: which
+/// of them it is, and the field's type, are not known yet.
 fn call<'t, 'a>(
     node: Node<'t>,
     parents: &[Node<'t>],
@@ -1069,16 +1183,17 @@ fn call<'t, 'a>(
         return None;
     }
     let object = node.child_by_field_name("object")?;
-    let (receiver, is_field) = match object.kind() {
-        "identifier" => (object, false),
+    let (receiver, on) = match object.kind() {
+        // Unless a variable of the name is found.
+        "identifier" => (object, On::Type),
         "field_access" if object.child_by_field_name("object")?.kind() == "this" => {
             let parts = children(object);
             (parts.len() == 3).then_some(())?;
-            (object.child_by_field_name("field")?, true)
+            (object.child_by_field_name("field")?, On::Variable)
         }
+        "object_creation_expression" => (created(object)?, On::New),
         _ => return None,
     };
-    let receiver = text(receiver, src)?;
     let argc = children(node.child_by_field_name("arguments")?)
         .iter()
         .filter(|n| n.is_named())
@@ -1140,26 +1255,29 @@ fn call<'t, 'a>(
         }
     }
 
-    let field = TypeRef {
-        text: receiver,
+    let unknown = |name| TypeRef {
+        text: name,
         file: place.file,
         at: object.start_byte(),
         within: None,
     };
-    let receiver = if is_field {
-        field
-    } else {
-        let binders = callables
-            .binders
-            .entry(callable.id())
-            .or_insert_with(|| binders(callable, src));
-        match binders.get(receiver).map(Vec::as_slice) {
-            None => field,
-            Some([one]) if one.scope.contains(&node.start_byte()) => {
-                let (declaration, declarator) = one.typed?;
-                place.variable(declaration, declarator)?
+    let (receiver, on) = match on {
+        On::New => (place.type_ref(receiver, true)?, on),
+        On::Variable => (unknown(text(receiver, src)?), on),
+        On::Type => {
+            let name = text(receiver, src)?;
+            let binders = callables
+                .binders
+                .entry(callable.id())
+                .or_insert_with(|| binders(callable, src));
+            match binders.get(name).map(Vec::as_slice) {
+                None => (unknown(name), on),
+                Some([one]) if one.scope.contains(&node.start_byte()) => {
+                    let (declaration, declarator) = one.typed?;
+                    (place.variable(declaration, declarator)?, On::Variable)
+                }
+                Some(_) => return None,
             }
-            Some(_) => return None,
         }
     };
     // The body of an interface has constants, which are not followed.
@@ -1170,6 +1288,7 @@ fn call<'t, 'a>(
         caller: text(callable.child_by_field_name("name")?, src)?,
         name,
         argc,
+        on,
         receiver,
         handled,
         unclear,
@@ -1346,12 +1465,16 @@ fn import<'a>(node: Node, src: &'a str, names: &mut Names<'a>) {
     let Some(full) = text(path, src) else {
         return;
     };
-    if children(node).iter().any(|c| c.kind() == "asterisk") {
+    let parts = children(node);
+    let is_static = parts.iter().any(|c| c.kind() == "static");
+    if parts.iter().any(|c| c.kind() == "asterisk") {
         names.globs.push(full);
+        names.static_glob |= is_static;
         return;
     }
-    let name = path.child_by_field_name("name").unwrap_or(path);
-    names.imports.extend(text(name, src).map(|n| (n, full)));
+    let name = text(path.child_by_field_name("name").unwrap_or(path), src);
+    names.imports.extend(name.map(|n| (n, full)));
+    names.static_names.extend(name.filter(|_| is_static));
 }
 
 /// The name in a `package` or `import` declaration.
@@ -1419,7 +1542,12 @@ mod tests {
         let javadoc = K.replace("    void", "    /** @throws X never */\n    void");
         let comment = K.replace("() {", "() /* throws X */ {");
         let overload = THROWS.replace("    void", "    void run(int x) {\n    }\n\n    void");
+        let [fixed, fixed_throws] = [K, THROWS].map(|k| k.replace("void", "static void"));
+        let static_call = B.replace("k.run()", "K.run()");
+        assert_eq!(names(&fixed, &fixed_throws, &static_call), ["K.run"]);
         for (what, old, k, b) in [
+            ("a static throws alone", &*fixed, &*fixed_throws, ""),
+            ("a static call alone", &fixed, &fixed, &static_call),
             ("a body edit and a call", K, edited.as_str(), B),
             ("a Javadoc @throws and a call", K, &javadoc, B),
             ("a comment and a call", K, &comment, B),

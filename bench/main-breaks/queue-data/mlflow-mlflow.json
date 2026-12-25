@@ -1,7 +1,7 @@
 {
  "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
  "repo": "mlflow/mlflow",
- "yonk": "d303a45ec871cc8ad738fa84af7f76a3935eb3f6",
+ "yonk": "b095838d43d4d5988a0a8195090879b6b1a3dede",
  "real": [],
  "ordinary": [
   {
@@ -31,7 +31,7 @@
       "tree": "771e859fa80e5cb3b65d78592446f656760c9f35"
      },
      "output": [
-      "landed #1 #2 as 48d3299d65",
+      "landed #1 #2 as 2393ef5191",
       "queue empty"
      ],
      "log": [
@@ -41,15 +41,15 @@
         1,
         2
        ],
-       "commit": "48d3299d650dd51173668eb37d117b331aa739c8",
+       "commit": "2393ef5191d0ac7b6124271a14291ce18f470a63",
        "base": "2aca0aae423fc8d2742ec11dca1a50557ebffc53"
       }
      ],
      "left": [],
-     "final": "48d3299d650dd51173668eb37d117b331aa739c8",
+     "final": "2393ef5191d0ac7b6124271a14291ce18f470a63",
      "final_tree": "771e859fa80e5cb3b65d78592446f656760c9f35",
      "checks": [],
-     "seconds": 8
+     "seconds": 3
     }
    ],
    "id": "ee0778fe46937055801daa680ff236fa31762511"
@@ -81,7 +81,7 @@
       "tree": "5178164e3dd9de6e0088143675a1a32e67892f99"
      },
      "output": [
-      "landed #1 #2 as 68475d429a",
+      "landed #1 #2 as a22967111d",
       "queue empty"
      ],
      "log": [
@@ -91,15 +91,15 @@
         1,
         2
        ],
-       "commit": "68475d429a03b9806ea5a52cf2453fcca76b2da9",
+       "commit": "a22967111d8d27bab9546a27d387711daf65c8bf",
        "base": "21a531c5328605ffc4446b32eae18a71331916a0"
       }
      ],
      "left": [],
-     "final": "68475d429a03b9806ea5a52cf2453fcca76b2da9",
+     "final": "a22967111d8d27bab9546a27d387711daf65c8bf",
      "final_tree": "5178164e3dd9de6e0088143675a1a32e67892f99",
      "checks": [],
-     "seconds": 28
+     "seconds": 25
     }
    ],
    "id": "e0189fa1ab4f58b2a6d2190139a3bb6bb4a1029c"
@@ -131,7 +131,7 @@
       "tree": "bf272f12bc5a716c127f6b0337b9c8b915559ef0"
      },
      "output": [
-      "landed #1 #2 as eaaa6478e4",
+      "landed #1 #2 as 5f3ac1e63b",
       "queue empty"
      ],
      "log": [
@@ -141,15 +141,15 @@
         1,
         2
        ],
-       "commit": "eaaa6478e48f9000a3dd48b5b34840994319fcc7",
+       "commit": "5f3ac1e63bd27c8bb5872c545ef8b4576c067028",
        "base": "d7badf3cb2993053ab2039ebbe3e0a83554e4697"
       }
      ],
      "left": [],
-     "final": "eaaa6478e48f9000a3dd48b5b34840994319fcc7",
+     "final": "5f3ac1e63bd27c8bb5872c545ef8b4576c067028",
      "final_tree": "bf272f12bc5a716c127f6b0337b9c8b915559ef0",
      "checks": [],
-     "seconds": 104
+     "seconds": 111
     }
    ],
    "id": "62580995448a29d89ae6f7b39dda50f0cc7badf8"
@@ -181,51 +181,25 @@
       "tree": "c2d959b1b89dabf4bdc8136ab6d6d3f283bf727e"
      },
      "output": [
-      "ejected #2: yonk check: 1 finding(s), first: both sides edited `ChatAgentToolNode._parse_input`; the combined change was never seen by either side, review it",
-      "landed #1 as caf7cd79bf",
+      "landed #1 #2 as 83aeba3ca8",
       "queue empty"
      ],
      "log": [
       {
-       "event": "ejected",
-       "pr": 2,
-       "reason": "yonk check: 1 finding(s), first: both sides edited `ChatAgentToolNode._parse_input`; the combined change was never seen by either side, review it"
-      },
-      {
        "event": "landed",
        "prs": [
-        1
+        1,
+        2
        ],
-       "commit": "caf7cd79bf4f1b13e6c586296e4ea4499b188b16",
+       "commit": "83aeba3ca82013330d0c90619903a62d49506b98",
        "base": "9d75f75b4f16a8e2e6cc3085c08e36845ea434b9"
       }
      ],
      "left": [],
-     "final": "caf7cd79bf4f1b13e6c586296e4ea4499b188b16",
-     "final_tree": "b2fb0601e808ac35d3c2187aa478a10801c137de",
-     "checks": [
-      {
-       "pr": 2,
-       "then": {
-        "base": "9d75f75b4f16a8e2e6cc3085c08e36845ea434b9",
-        "status": "ok",
-        "exit": 0,
-        "files": 121,
-        "findings": [
-         {
-          "path": "mlflow/langchain/chat_agent_langgraph.py",
-          "kind": "both-edited",
-          "symbol": "ChatAgentToolNode._parse_input",
-          "side": null,
-          "message": "both sides edited `ChatAgentToolNode._parse_input`; the combined change was never seen by either side, review it",
-          "line": 128
-         }
-        ],
-        "conflicts": []
-       }
-      }
-     ],
-     "seconds": 62
+     "final": "83aeba3ca82013330d0c90619903a62d49506b98",
+     "final_tree": "c2d959b1b89dabf4bdc8136ab6d6d3f283bf727e",
+     "checks": [],
+     "seconds": 52
     }
    ],
    "id": "1df2a4ed82b4763fb4c30e187763906fda5d254d"
@@ -257,7 +231,7 @@
       "tree": "b78b31ef1701fc755e7c7bb922ac0c175aab2e97"
      },
      "output": [
-      "landed #1 #2 as 5745a65f82",
+      "landed #1 #2 as 8cd97cf057",
       "queue empty"
      ],
      "log": [
@@ -267,15 +241,15 @@
         1,
         2
        ],
-       "commit": "5745a65f827752f045d365e527aae04b2cd2e683",
+       "commit": "8cd97cf057efd89bc799fdd22f96b2f8e9fcd8dc",
        "base": "1b6f01a573d4b34921b313e8c044c9228825b0fc"
       }
      ],
      "left": [],
-     "final": "5745a65f827752f045d365e527aae04b2cd2e683",
+     "final": "8cd97cf057efd89bc799fdd22f96b2f8e9fcd8dc",
      "final_tree": "b78b31ef1701fc755e7c7bb922ac0c175aab2e97",
      "checks": [],
-     "seconds": 7
+     "seconds": 4
     }
    ],
    "id": "0bed6fa233b3ef4f6841bbd305ca89685ff58d20"
@@ -307,7 +281,7 @@
       "tree": "a0e7159dbcdfd26a9227eaa8346b0e742eb171c4"
      },
      "output": [
-      "landed #1 #2 as bb3a53a20a",
+      "landed #1 #2 as f095568d15",
       "queue empty"
      ],
      "log": [
@@ -317,15 +291,15 @@
         1,
         2
        ],
-       "commit": "bb3a53a20a13609c0d7d865b8bd6615d6bf38036",
+       "commit": "f095568d15a3331f02262a2c1927f28ca487e2af",
        "base": "fc28fd5dd627811f9f302d8ecd66597653cad7cf"
       }
      ],
      "left": [],
-     "final": "bb3a53a20a13609c0d7d865b8bd6615d6bf38036",
+     "final": "f095568d15a3331f02262a2c1927f28ca487e2af",
      "final_tree": "a0e7159dbcdfd26a9227eaa8346b0e742eb171c4",
      "checks": [],
-     "seconds": 8
+     "seconds": 6
     }
    ],
    "id": "b4291f9b0f8d4af9f0f8e9f7e93c1f0cc7b28e74"
@@ -357,7 +331,7 @@
       "tree": "df945110b3842fde407bc6b5a6c3ed30f0f9068d"
      },
      "output": [
-      "landed #1 #2 as 76603c5ef2",
+      "landed #1 #2 as 6832e2c4af",
       "queue empty"
      ],
      "log": [
@@ -367,15 +341,15 @@
         1,
         2
        ],
-       "commit": "76603c5ef2b75570a73c05b1b0f98328546f85a6",
+       "commit": "6832e2c4af8eb0f1dd66af6a83deb1e25fd5fa34",
        "base": "a197e385dc7ded5499e7d927206cbc1f11dec428"
       }
      ],
      "left": [],
-     "final": "76603c5ef2b75570a73c05b1b0f98328546f85a6",
+     "final": "6832e2c4af8eb0f1dd66af6a83deb1e25fd5fa34",
      "final_tree": "df945110b3842fde407bc6b5a6c3ed30f0f9068d",
      "checks": [],
-     "seconds": 7
+     "seconds": 3
     }
    ],
    "id": "6256e74b7e5f1bca70367de392ab3bbbc1c3dda3"
@@ -407,7 +381,7 @@
       "tree": "dce01068dd053bff4fb133fdf60668347bcfb64e"
      },
      "output": [
-      "landed #1 #2 as 9de4f3acd0",
+      "landed #1 #2 as 1735469363",
       "queue empty"
      ],
      "log": [
@@ -417,15 +391,15 @@
         1,
         2
        ],
-       "commit": "9de4f3acd078297e3102fefc1f13b71a7fca95fe",
+       "commit": "17354693633942da28ed05080148492e024bf3f4",
        "base": "551b76c53680409b9c4493a8acd9839fdfd209b5"
       }
      ],
      "left": [],
-     "final": "9de4f3acd078297e3102fefc1f13b71a7fca95fe",
+     "final": "17354693633942da28ed05080148492e024bf3f4",
      "final_tree": "dce01068dd053bff4fb133fdf60668347bcfb64e",
      "checks": [],
-     "seconds": 9
+     "seconds": 5
     }
    ],
    "id": "e408fdb826f6a1c87d635d2f4970f6dbfbdb76bb"
@@ -457,7 +431,7 @@
       "tree": "4a45cfda9382456e8848e1b457670676057c377c"
      },
      "output": [
-      "landed #1 #2 as 4a92b7208d",
+      "landed #1 #2 as d289d68f03",
       "queue empty"
      ],
      "log": [
@@ -467,15 +441,15 @@
         1,
         2
        ],
-       "commit": "4a92b7208d1c8dca1ec59fcbc5d5a398e3d2eb23",
+       "commit": "d289d68f0303ce092de6d4da7348cf0d4eade304",
        "base": "86d879949d0100692102065b41d31f6d81e181f9"
       }
      ],
      "left": [],
-     "final": "4a92b7208d1c8dca1ec59fcbc5d5a398e3d2eb23",
+     "final": "d289d68f0303ce092de6d4da7348cf0d4eade304",
      "final_tree": "4a45cfda9382456e8848e1b457670676057c377c",
      "checks": [],
-     "seconds": 64
+     "seconds": 46
     }
    ],
    "id": "891e866606c94e509fbc1fb9939228c5d0bafaa8"
@@ -507,51 +481,25 @@
       "tree": "4251d026366f98b40dcd3feb09c1e4021f7be89a"
      },
      "output": [
-      "ejected #2: yonk check: 1 finding(s), first: both sides edited `spark_udf`; the combined change was never seen by either side, review it",
-      "landed #1 as 75c23eb1bb",
+      "landed #1 #2 as 69ef56a5dc",
       "queue empty"
      ],
      "log": [
       {
-       "event": "ejected",
-       "pr": 2,
-       "reason": "yonk check: 1 finding(s), first: both sides edited `spark_udf`; the combined change was never seen by either side, review it"
-      },
-      {
        "event": "landed",
        "prs": [
-        1
+        1,
+        2
        ],
-       "commit": "75c23eb1bb5075b4ff657d524ca32e835cffc8a2",
+       "commit": "69ef56a5dc5d6ad79b32a09bdad5f0cc4c847294",
        "base": "dafc35bd48c1434853a0fd079f9f2f90084736dd"
       }
      ],
      "left": [],
-     "final": "75c23eb1bb5075b4ff657d524ca32e835cffc8a2",
-     "final_tree": "b8fc864303115d904e8e05ed4d8d991e89117042",
-     "checks": [
-      {
-       "pr": 2,
-       "then": {
-        "base": "dafc35bd48c1434853a0fd079f9f2f90084736dd",
-        "status": "ok",
-        "exit": 0,
-        "files": 921,
-        "findings": [
-         {
-          "path": "mlflow/pyfunc/__init__.py",
-          "kind": "both-edited",
-          "symbol": "spark_udf",
-          "side": null,
-          "message": "both sides edited `spark_udf`; the combined change was never seen by either side, review it",
-          "line": 1179
-         }
-        ],
-        "conflicts": []
-       }
-      }
-     ],
-     "seconds": 215
+     "final": "69ef56a5dc5d6ad79b32a09bdad5f0cc4c847294",
+     "final_tree": "4251d026366f98b40dcd3feb09c1e4021f7be89a",
+     "checks": [],
+     "seconds": 168
     }
    ],
    "id": "fd4399f1fc7077581b0d9f3bbc3380deb956fab2"

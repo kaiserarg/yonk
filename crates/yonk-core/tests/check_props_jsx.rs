@@ -291,7 +291,7 @@ fn silent_elements() {
             "import { Button } from 'ui';\nexport const C = () => <Button label=\"x\" />;\n",
         ),
         (
-            "default import",
+            "default import of a named export",
             "import Button from './Button';\nexport const C = () => <Button label=\"x\" />;\n",
         ),
         (
@@ -509,10 +509,296 @@ fn texts_that_do_not_parse_give_no_finding() {
         }
     }
     // Every prefix of the merged element's file: no panic.
-    for end in 0..USE.len() {
-        let user = ["", "", USE, &USE[..end]].map(String::from);
-        let found = run(&paths, &[home.map(String::from), user]);
-        let own = found.iter().any(|f| f.kind == FindingKind::MissingField);
-        assert!(!own || end + 3 > USE.len(), "{end}: {found:?}");
+    let as_default = home.map(|text| text.replace("export", "export default"));
+    for (home, user) in [(home.map(String::from), USE), (as_default, USE_DEFAULT)] {
+        for end in 0..=user.len() {
+            let texts = ["", "", user, &user[..end]].map(String::from);
+            let found = run(&paths, &[home.clone(), texts]);
+            let own = found.iter().any(|f| f.kind == FindingKind::MissingField);
+            assert!(!own || end + 3 > user.len(), "{end}: {found:?}");
+            assert!(own || end < user.len(), "{end}: {found:?}");
+        }
     }
+    // Every prefix of the merged declaring file, with a default export.
+    let whole = SIZED.replace("export", "export default");
+    for end in 0..whole.len() {
+        let base = BUTTON.replace("export", "export default");
+        let home = [&*base, &*whole, &*base, &whole[..end]].map(String::from);
+        let user = ["", "", USE_DEFAULT, USE_DEFAULT].map(String::from);
+        run(&paths, &[home, user]);
+    }
+}
+
+const CARD: &str = "export default function Card(p: { a: number }) {
+  return <b>{p.a}</b>;
+}
+";
+const CARD_B: &str = "export default function Card(p: { a: number; b: number }) {
+  return <b>{p.a + p.b}</b>;
+}
+";
+const USE_CARD: &str = "import Card from './a';
+export const u = <Card a={1} />;
+";
+const USE_DEFAULT: &str = "import Button from './Button';
+
+export const B = () => <Button label=\"x\" />;
+";
+
+/// `Button` with `size` made required by x, and `tail` after it.
+fn with_tail(tail: &str) -> (String, String) {
+    let plain = |text: &str| text.replace("export ", "") + tail;
+    (plain(BUTTON), plain(SIZED))
+}
+
+#[test]
+fn a_default_import_is_reported() {
+    let files = [
+        ("a.tsx", CARD, CARD_B, CARD),
+        (
+            "u.tsx",
+            "export const u = 0;\n",
+            "export const u = 0;\n",
+            USE_CARD,
+        ),
+    ];
+    for (side, found) in both_orders("card", &files) {
+        let (x, y) = match side {
+            MergeSide::Ours => ("ours", "theirs"),
+            MergeSide::Theirs => ("theirs", "ours"),
+        };
+        assert_eq!(found.len(), 1, "{found:?}");
+        let want =
+            format!("{x} made `b` a required prop of `Card`, but {y} added `<Card>` without it");
+        assert_eq!(found[0].message, want);
+        assert_eq!(found[0].kind, FindingKind::MissingField);
+        assert_eq!(found[0].side, Some(side));
+        assert_eq!(found[0].path.as_deref(), Some("u.tsx"));
+        assert_eq!(found[0].symbol, "Card");
+    }
+}
+
+#[test]
+fn default_export_forms() {
+    let arrow = |props: &str| {
+        format!("type Props = {{ {props} }};\nconst Button = (p: Props) => <b />;\nexport default Button;\n")
+    };
+    for (name, (base, x)) in [
+        (
+            "function",
+            (
+                BUTTON.replace("export", "export default"),
+                SIZED.replace("export", "export default"),
+            ),
+        ),
+        ("statement", with_tail("\nexport default Button;\n")),
+        ("clause", with_tail("\nexport { Button as default };\n")),
+        (
+            "both ways",
+            with_tail("\nexport { Button };\nexport default Button;\n"),
+        ),
+        (
+            "const",
+            (arrow("label: string"), arrow("label: string; size: number")),
+        ),
+    ] {
+        assert_reported(name, &added(&base, &x, USE_DEFAULT), "b.tsx", NEEDS_SIZE);
+    }
+}
+
+#[test]
+fn default_import_forms() {
+    let (base, x) = with_tail("\nexport const other = 1;\nexport default Button;\n");
+    for (name, y) in [
+        (
+            "another local name",
+            "import B from './Button';\nexport const C = () => <B label=\"x\" />;\n",
+        ),
+        (
+            "default as",
+            "import { default as B } from './Button';\nexport const C = () => <B label=\"x\" />;\n",
+        ),
+        (
+            "beside a name",
+            "import Button, { other } from './Button';\nexport const C = () => <Button label=\"x\" />;\n",
+        ),
+        (
+            "exported again",
+            "import Button from './Button';\nexport const C = () => <Button label=\"x\" />;\nexport default Button;\n",
+        ),
+    ] {
+        assert_reported(name, &added(&base, &x, y), "b.tsx", NEEDS_SIZE);
+        // The same component as the `index` of a directory.
+        let files = [("Button/index.tsx", &*base, &*x, &*base), ("b.tsx", "", "", y)];
+        assert_reported(name, &files, "b.tsx", NEEDS_SIZE);
+    }
+}
+
+#[test]
+fn a_removed_prop_passed_through_a_default_import_is_reported() {
+    let [base, x] = [KIND, BUTTON].map(|text| text.replace("export", "export default"));
+    let y = USE_KIND.replace("{ Button }", "Btn").replace("<Button", "<Btn");
+    assert_reported("removed", &added(&base, &x, &y), "b.tsx", LOST_KIND);
+}
+
+#[test]
+fn silent_default_imports() {
+    let (base, x) = with_tail("\nexport default Button;\n");
+    for (name, y) in [
+        (
+            "spread",
+            "import B from './Button';\nexport const C = (rest: any) => <B label=\"x\" {...rest} />;\n",
+        ),
+        (
+            "passes the new prop",
+            "import B from './Button';\nexport const C = () => <B label=\"x\" size={1} />;\n",
+        ),
+        (
+            "shadowed by a parameter",
+            "import B from './Button';\nexport const C = ({ B }: any) => <B label=\"x\" />;\n",
+        ),
+        (
+            "expected error",
+            "import B from './Button';\n// @ts-expect-error\nexport const C = () => <B label=\"x\" />;\n",
+        ),
+        (
+            "type import",
+            "import type B from './Button';\nexport const C = () => <B label=\"x\" />;\n",
+        ),
+        (
+            "type specifier",
+            "import { type default as B } from './Button';\nexport const C = () => <B label=\"x\" />;\n",
+        ),
+        (
+            "named import of a default export",
+            "import { Button } from './Button';\nexport const C = () => <Button label=\"x\" />;\n",
+        ),
+        (
+            "a package",
+            "import Button from 'Button';\nexport const C = () => <Button label=\"x\" />;\n",
+        ),
+        (
+            "a path alias",
+            "import Button from '@/Button';\nexport const C = () => <Button label=\"x\" />;\n",
+        ),
+        (
+            "another module",
+            "import Button from './other';\nexport const C = () => <Button label=\"x\" />;\n",
+        ),
+        (
+            "bound twice",
+            "import Button from './Button';\nimport Button from './other';\nexport const C = () => <Button label=\"x\" />;\n",
+        ),
+        (
+            "bound twice, once by name",
+            "import Button from './Button';\nimport { Button } from './other';\nexport const C = () => <Button label=\"x\" />;\n",
+        ),
+    ] {
+        assert_silent(name, &added(&base, &x, y));
+    }
+}
+
+/// `<link>` is the native element even where `link` is imported.
+#[test]
+fn a_native_element_named_like_an_import_is_silent() {
+    let base = "export default function Link(p: { a: number }) {\n  return <b>{p.a}</b>;\n}\nexport { Link };\n";
+    let x = base.replace("a: number", "a: number; b: number");
+    for (name, import) in [
+        ("default import", "import link from './link';"),
+        ("default as", "import { default as link } from './link';"),
+        ("named alias", "import { Link as link } from './link';"),
+    ] {
+        for element in ["<link rel=\"icon\" />", "<link rel=\"icon\"></link>"] {
+            let y = format!("{import}\nexport const parts = [link];\nexport const u = {element};\n");
+            let files = [("link.tsx", base, &*x, base), ("u.tsx", "", "", &*y)];
+            assert_silent(name, &files);
+        }
+    }
+    // The component under a name of its own, beside the native element.
+    let y = "import link, { Link } from './link';\nexport const parts = [link];\nexport const u = <p><link rel=\"icon\" /><Link a={1} /></p>;\n";
+    let files = [("link.tsx", base, &*x, base), ("u.tsx", "", "", y)];
+    for (_, found) in both_orders("both", &files) {
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].message.contains("added `<Link>` without it"));
+    }
+    // Setting its default props through the lowercase name still counts.
+    let y = y.replace("export const parts = [link]", "link.defaultProps = { b: 1 }");
+    let files = [("link.tsx", base, &*x, base), ("u.tsx", "", "", &*y)];
+    assert_silent("default props", &files);
+}
+
+#[test]
+fn silent_default_exports() {
+    for (name, tail) in [
+        ("memo", "\nexport default memo(Button);\n"),
+        ("forwardRef", "\nexport default forwardRef(Button);\n"),
+        ("cast", "\nexport default Button as any;\n"),
+        ("another", "\nfunction Other() {}\nexport default Other;\n"),
+        ("anonymous", "\nexport default () => <Button label=\"x\" size={1} />;\n"),
+        ("another module's", "\nexport { default } from './x';\n"),
+        ("another module's Button", "\nexport { Button as default } from './x';\n"),
+        ("two", "\nexport default Button;\nexport { Other as default };\n"),
+        ("type", "\nexport type { Button as default };\n"),
+        ("none", ""),
+    ] {
+        let (base, x) = with_tail(tail);
+        assert_silent(name, &added(&base, &x, USE_DEFAULT));
+    }
+    for (name, text, add) in [
+        (
+            "memo in place",
+            "type Props = { label: string@ };\nexport default memo(function Button(p: Props) { return <b />; });\n",
+            "; size: number",
+        ),
+        (
+            "forwardRef in place",
+            "type Props = { label: string@ };\nexport default forwardRef((p: Props, ref) => <b />);\n",
+            "; size: number",
+        ),
+        (
+            "optional",
+            "type Props = { label: string@ };\nexport default function Button(p: Props) { return <b />; }\n",
+            "; size?: number",
+        ),
+    ] {
+        let (base, x) = (text.replace('@', ""), text.replace('@', add));
+        assert_silent(name, &added(&base, &x, USE_DEFAULT));
+    }
+}
+
+#[test]
+fn a_default_import_of_an_ambiguous_path_is_silent() {
+    let (base, x) = with_tail("\nexport default Button;\n");
+    for twin in ["Button.ts", "Button/index.tsx"] {
+        let files = [
+            ("Button.tsx", &*base, &*x, &*base),
+            (twin, "", "", "export default 1;\n"),
+            ("b.tsx", "", "", USE_DEFAULT),
+        ];
+        assert_silent(twin, &files);
+    }
+}
+
+#[test]
+fn a_default_import_the_merge_did_not_break_is_silent() {
+    let (base, x) = with_tail("\nexport default Button;\n");
+    let (base, x, user) = (&*base, &*x, USE_DEFAULT);
+    let twice = user.replace("<Button label=\"x\" />", "<p><Button label=\"x\" /></p>");
+    for (name, files) in [
+        ("all on x", [("Button.tsx", base, x, base), ("b.tsx", "", user, "")]),
+        ("all on y", [("Button.tsx", base, base, x), ("b.tsx", "", "", user)]),
+        ("in base", [("Button.tsx", x, x, x), ("b.tsx", user, user, &*twice)]),
+        (
+            "x left a broken element",
+            [("Button.tsx", base, x, base), ("b.tsx", user, user, &*twice)],
+        ),
+    ] {
+        assert_silent(name, &files);
+    }
+    let files = [
+        ("Button.tsx", base, x, base),
+        ("a.tsx", "", user, ""),
+        ("b.tsx", "", "", user),
+    ];
+    assert_silent("x broke it itself", &files);
 }

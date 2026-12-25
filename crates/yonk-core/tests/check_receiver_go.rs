@@ -1,5 +1,6 @@
 //! A Go method one side gives a pointer receiver, and a value the other side
-//! assigns to an interface with that method (bead yonk-qk4uv).
+//! assigns to an interface with that method (bead yonk-qk4uv), or returns as
+//! one (bead yonk-1lp83.78).
 use std::path::Path;
 use yonk_core::checks::{check, check_merge, FileVersions, Finding, FindingKind, MergeSide};
 use yonk_core::line::{merge_lines, Labels};
@@ -105,8 +106,8 @@ fn findings(files: &[File], merged: &[String], side: MergeSide) -> Vec<Finding> 
     check_merge(&versions)
 }
 
-/// The finding on `C.<method>` and `I` in `path`, where `added` is the shown
-/// assignment.
+/// The finding on `C.<method>` and `I` in `path`, where `added` says what the
+/// other side did.
 fn finding(path: &str, method: &str, added: &str, side: MergeSide) -> Finding {
     let (changer, user) = match side {
         MergeSide::Ours => ("ours", "theirs"),
@@ -119,16 +120,29 @@ fn finding(path: &str, method: &str, added: &str, side: MergeSide) -> Finding {
         side: Some(side),
         message: format!(
             "{changer} gave `C.{method}` a pointer receiver, so `C{{}}` no longer implements `I`, \
-             but {user} added `{added}`"
+             but {user} {added}"
         ),
     }
 }
 
-/// Exactly one finding on `C.Do`, in both side orders.
+/// Exactly one finding on `C.Do` and the assignment `added`, in both side
+/// orders.
 fn found(name: &str, files: &[File], path: &str, added: &str) {
+    found_one(name, files, path, "Do", &format!("added `{added}`"));
+}
+
+/// Exactly one finding on `C.Do` and the `value` that `func` returns, in both
+/// side orders.
+fn found_return(name: &str, files: &[File], path: &str, func: &str, value: &str) {
+    let added = format!("made `{func}` return `{value}` as `I`");
+    found_one(name, files, path, "Do", &added);
+}
+
+/// Exactly one finding on `C.<method>`, in both side orders.
+fn found_one(name: &str, files: &[File], path: &str, method: &str, added: &str) {
     let merged = merged_all(name, files);
     for side in [MergeSide::Ours, MergeSide::Theirs] {
-        let want = [finding(path, "Do", added, side)];
+        let want = [finding(path, method, added, side)];
         assert_eq!(findings(files, &merged, side), want, "{name} ({side:?})");
     }
 }
@@ -397,4 +411,140 @@ fn a_file_without_a_path_is_quiet() {
     let merged = format!("{changer}\nvar X I = C{{}}\n");
     assert_eq!(check(Language::Go, &base, &changer, &user, &merged), []);
     assert_eq!(check(Language::Go, &base, &user, &changer, &merged), []);
+}
+
+const RETURN: &str = "func New() I {\n\treturn C{}\n}";
+
+#[test]
+fn the_return_beads_case_is_reported_once() {
+    let go_mod = "module ex.com/m\n\ngo 1.22\n";
+    let a = "package m\n\ntype I interface{ M() }\n\ntype C struct{}\n\nfunc (c C) M() {}\n";
+    let u = "package m\n\nvar U = 0\n";
+    let files = [
+        file("go.mod", go_mod, go_mod, go_mod),
+        file("a.go", a, &a.replace("(c C)", "(c *C)"), a),
+        file("u.go", u, u, "package m\n\nfunc New() I {\n\treturn C{}\n}\n"),
+    ];
+    let added = "made `New` return `C{}` as `I`";
+    found_one("go-receiver-return", &files, "u.go", "M", added);
+    let merged = merged_all("go-receiver-return", &files);
+    let all = findings(&files, &merged, MergeSide::Ours);
+    assert_eq!(
+        all[0].message,
+        "ours gave `C.M` a pointer receiver, so `C{}` no longer implements `I`, \
+         but theirs made `New` return `C{}` as `I`"
+    );
+    // `yonk check` exits 2 for every kind but this one.
+    assert_ne!(all[0].kind, FindingKind::BothEdited);
+}
+
+#[test]
+fn every_way_to_write_the_return_is_reported() {
+    for (body, func, value) in [
+        ("func New() I { return (C{}) }", "New", "C{}"),
+        ("func New() I { return C{n: 1} }", "New", "C{n: 1}"),
+        ("func New() I {\n\treturn C{\n\t\tn: 1,\n\t}\n}", "New", "C{...}"),
+        ("func New() (I) { return C{} }", "New", "C{}"),
+        ("func New() (x I) { return C{} }", "New", "C{}"),
+        (
+            "func New(b bool) I {\n\tif b {\n\t\treturn C{}\n\t}\n\treturn nil\n}",
+            "New",
+            "C{}",
+        ),
+        ("type F struct{}\n\nfunc (f F) New() I { return C{} }", "New", "C{}"),
+        // Two for one interface are one finding.
+        (
+            "func New(b bool) I {\n\tif b {\n\t\treturn C{n: 1}\n\t}\n\treturn C{}\n}",
+            "New",
+            "C{n: 1}",
+        ),
+        (
+            "func New() I { return C{} }\n\nvar X I = C{}",
+            "New",
+            "C{}",
+        ),
+    ] {
+        found_return(body, &[receiver(), new("a/b.go", body)], "a/b.go", func, value);
+    }
+    let both = new("a/b.go", &format!("var X I = C{{}}\n\n{RETURN}"));
+    found("a var first", &[receiver(), both], "a/b.go", "var X I = C{}");
+}
+
+#[test]
+fn a_result_changed_to_the_interface_is_reported() {
+    let base = "package a\n\nfunc New() C { return C{} }\n";
+    let result = file("a/b.go", base, base, &base.replace("() C", "() I"));
+    found_return("result", &[receiver(), result], "a/b.go", "New", "C{}");
+}
+
+#[test]
+fn returns_that_still_work_or_are_unclear_are_quiet() {
+    for body in [
+        "func New() I { return &C{} }",
+        "func New() (I, error) { return C{}, nil }",
+        "func New() (a, b I) { return C{}, C{} }",
+        "func f() I {\n\tg := func() I { return C{} }\n\treturn g()\n}",
+        "var f = func() I { return C{} }",
+        "func New() any { return C{} }",
+        "func New() C { return C{} }",
+        "import \"x/other\"\n\nfunc New() other.I { return C{} }",
+        "import \"x/other\"\n\nfunc New() I { return other.C{} }",
+        "func New() I {\n\ttype I any\n\treturn C{}\n}",
+        "func New[I any]() I { return C{} }",
+    ] {
+        quiet(body, &[receiver(), new("a/b.go", body)]);
+    }
+    let alias = receiver_with("type C struct{ n int }", "type C = struct{ n int }");
+    quiet("alias", &[alias, new("a/b.go", RETURN)]);
+    let twice = same("a/c.go", "type I interface{}");
+    quiet("I declared twice", &[receiver(), twice, new("a/b.go", RETURN)]);
+    let tagged = format!("//go:build linux\n\npackage a\n\n{RETURN}\n");
+    quiet("build tag", &[receiver(), file("a/b.go", "", "", &tagged)]);
+}
+
+#[test]
+fn a_return_as_an_interface_without_the_method_is_quiet() {
+    let other = receiver_with(
+        "type C struct",
+        "type J interface{ Len() int }\n\nfunc (c C) Len() int { return 0 }\n\ntype C struct",
+    );
+    let body = "func New() J { return C{} }";
+    quiet("another method", &[other, new("a/b.go", body)]);
+}
+
+#[test]
+fn a_return_of_a_type_that_embeds_another_is_quiet() {
+    for embedded in ["B", "*B"] {
+        let c = receiver_with(
+            "type C struct{ n int }",
+            &format!("type B struct{{}}\n\ntype C struct {{\n\tn int\n\t{embedded}\n}}"),
+        );
+        quiet(embedded, &[c.clone(), new("a/b.go", RETURN)]);
+        // The embedded type is the only reason: a `var` is still reported.
+        let var = "var X I = C{}";
+        let both = new("a/b.go", &format!("{RETURN}\n\n{var}"));
+        found(embedded, &[c, both], "a/b.go", var);
+    }
+}
+
+#[test]
+fn a_return_the_merge_did_not_break_is_quiet() {
+    let used = format!("package a\n\n{RETURN}\n");
+    quiet("one side did both", &[receiver(), file("a/b.go", "", &used, "")]);
+    let left = same("a/c.go", "func Old() I { return C{} }");
+    quiet(
+        "the changing side is broken",
+        &[receiver(), left, new("a/b.go", RETURN)],
+    );
+    let before = file("a/a.go", POINTER, POINTER, POINTER);
+    quiet("a pointer in base", &[before, new("a/b.go", RETURN)]);
+    // The return is in base, and the changing side fixed it.
+    let base = format!("{used}{PAD}");
+    let fixed = file(
+        "a/b.go",
+        &base,
+        &base.replace("C{}", "&C{}"),
+        &format!("{base}\nfunc more() {{}}\n"),
+    );
+    quiet("nothing added", &[receiver(), fixed]);
 }

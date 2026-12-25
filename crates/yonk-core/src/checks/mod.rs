@@ -418,13 +418,22 @@ pub fn check_merge(files: &[FileVersions]) -> Vec<Finding> {
 /// Python modules imported decorators come from (bead yonk-hpd5), and
 /// the `package.json` or npm lockfile beside a changed one (bead yonk-g848),
 /// and modules with a constant object that spreads a changed one, or is spread
-/// beside it (bead yonk-z9wn5.20).
+/// beside it (bead yonk-z9wn5.20), and the Java files that may declare a class
+/// a side moved to another package (bead yonk-g4j6f).
 /// Such files are only consulted, never checked, and never count as a
 /// place a symbol is still used.
 pub trait RepoFiles {
     /// Candidate workspace manifests in this revision, repository-relative.
     fn package_manifests(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    /// The repository-relative paths of the files in this revision whose file
+    /// name is one of `names`, including any that [`read`](Self::read) would
+    /// not return. `None` if they can't be listed.
+    fn files_named(&self, names: &[String]) -> Option<Vec<String>> {
+        let _ = names;
+        None
     }
 
     /// The text of each repository-relative path, in order: `None` for a
@@ -443,10 +452,13 @@ pub trait RepoFiles {
 /// or npm lockfile beside a changed one (bead yonk-g848), and, when a file of
 /// the merge reads a key that a changed TypeScript or JavaScript constant
 /// object lost, the modules that may declare the object it reads it off, and
-/// those of the objects that one spreads (bead yonk-z9wn5.20). At most five
+/// those of the objects that one spreads (bead yonk-z9wn5.20), and, when a side
+/// moved a Java class that the other imports from its old package, the files
+/// named like the class (bead yonk-g4j6f). At most six
 /// calls to [`RepoFiles::read`] (one for Go, Python and npm-dependency context,
 /// two for such modules, one for workspace members after listing paths, one
-/// for the lockfile check), and none when no such file is wanted.
+/// for the lockfile check, one for such Java files), and none when no such file
+/// is wanted.
 pub fn check_merge_in(files: &[FileVersions], repo: &dyn RepoFiles) -> Vec<Finding> {
     check_merge_with(files, Some(repo))
 }
@@ -560,6 +572,7 @@ fn check_merge_budget(
         rebound_imports: false,
     };
     let mut out = run(&analyses, &opaque, &context);
+    moved_import_java::moved_classes(files, &analyses, &opaque, repo, &mut out);
     if let Some(repo) = repo {
         keys_ecma::spread_from_repo(files, &analyses, &opaque, repo, &mut out);
     }
@@ -1504,7 +1517,6 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     migrations_alembic::run(files, opaque, &mut out);
     migrations_django::run(files, opaque, &mut out);
     modifiers_java::run(files, opaque, &mut out);
-    moved_import_java::run(files, opaque, &mut out);
     moved_item_rust::run(files, opaque, &mut out);
     object_args_ecma::run(files, opaque, &mut out);
     package_clause_go::run(files, opaque, &mut out);

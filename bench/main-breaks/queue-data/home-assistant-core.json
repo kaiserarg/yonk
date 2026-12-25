@@ -1,7 +1,7 @@
 {
  "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
  "repo": "home-assistant/core",
- "yonk": "d303a45ec871cc8ad738fa84af7f76a3935eb3f6",
+ "yonk": "b095838d43d4d5988a0a8195090879b6b1a3dede",
  "real": [
   {
    "start": "4e018052708b40e1916d7a29ee1670fae2b35723",
@@ -30,8 +30,8 @@
       "tree": "3d19a36ace0553b22b469d91efb8ebe553559604"
      },
      "output": [
-      "landed #1 as 8e33222dac",
-      "ejected #2: PR #2 conflicts with main + #2: tests/components/solaredge/test_sensor.py",
+      "landed #1 as 837f783897",
+      "ejected #2: PR #2 conflicts with main: tests/components/solaredge/test_sensor.py",
       "queue empty"
      ],
      "log": [
@@ -40,23 +40,23 @@
        "prs": [
         1
        ],
-       "commit": "8e33222dac8e8da1ec1a37cdd22d6cb02f2c45db",
+       "commit": "837f783897c5e135c89148177747fb7930a480c1",
        "base": "4e018052708b40e1916d7a29ee1670fae2b35723"
       },
       {
        "event": "ejected",
        "pr": 2,
-       "reason": "PR #2 conflicts with main + #2: tests/components/solaredge/test_sensor.py"
+       "reason": "PR #2 conflicts with main: tests/components/solaredge/test_sensor.py"
       }
      ],
      "left": [],
-     "final": "8e33222dac8e8da1ec1a37cdd22d6cb02f2c45db",
+     "final": "837f783897c5e135c89148177747fb7930a480c1",
      "final_tree": "9241e863590bd4728d856de056849a4427f5df49",
      "checks": [
       {
        "pr": 2,
        "then": {
-        "base": "8e33222dac8e8da1ec1a37cdd22d6cb02f2c45db",
+        "base": "837f783897c5e135c89148177747fb7930a480c1",
         "status": "ok",
         "exit": 0,
         "files": 294,
@@ -75,7 +75,7 @@
        }
       }
      ],
-     "seconds": 48
+     "seconds": 30
     },
     {
      "order": [
@@ -93,8 +93,8 @@
       "tree": "3d19a36ace0553b22b469d91efb8ebe553559604"
      },
      "output": [
-      "landed #2 as 22e318651b",
-      "ejected #1: PR #1 conflicts with main + #1: tests/components/solaredge/test_sensor.py",
+      "landed #2 as 61ee4fc74f",
+      "ejected #1: PR #1 conflicts with main: tests/components/solaredge/test_sensor.py",
       "queue empty"
      ],
      "log": [
@@ -103,23 +103,23 @@
        "prs": [
         2
        ],
-       "commit": "22e318651b9262b4fbc4fc6157861a82c8413917",
+       "commit": "61ee4fc74f7929400ce24afa97b2862c26cfd632",
        "base": "4e018052708b40e1916d7a29ee1670fae2b35723"
       },
       {
        "event": "ejected",
        "pr": 1,
-       "reason": "PR #1 conflicts with main + #1: tests/components/solaredge/test_sensor.py"
+       "reason": "PR #1 conflicts with main: tests/components/solaredge/test_sensor.py"
       }
      ],
      "left": [],
-     "final": "22e318651b9262b4fbc4fc6157861a82c8413917",
+     "final": "61ee4fc74f7929400ce24afa97b2862c26cfd632",
      "final_tree": "13e992457a6902788f0d543d4702347593eca1bf",
      "checks": [
       {
        "pr": 1,
        "then": {
-        "base": "22e318651b9262b4fbc4fc6157861a82c8413917",
+        "base": "61ee4fc74f7929400ce24afa97b2862c26cfd632",
         "status": "ok",
         "exit": 0,
         "files": 284,
@@ -138,7 +138,7 @@
        }
       }
      ],
-     "seconds": 39
+     "seconds": 28
     }
    ],
    "check_now": {
@@ -180,7 +180,7 @@
       "tree": "f8aa2505c036466659472a9efa793ee8e1b6b3e5"
      },
      "output": [
-      "landed #1 #2 as a7c865be58",
+      "landed #1 #2 as 8edfc5d550",
       "queue empty"
      ],
      "log": [
@@ -190,15 +190,15 @@
         1,
         2
        ],
-       "commit": "a7c865be580cba9259f93c4ad043ffe4258653ff",
+       "commit": "8edfc5d55078d2adc3e3328bbd136274e3a2a345",
        "base": "dc9837a95fbf49c55770da3f75de1b7fd627b921"
       }
      ],
      "left": [],
-     "final": "a7c865be580cba9259f93c4ad043ffe4258653ff",
+     "final": "8edfc5d55078d2adc3e3328bbd136274e3a2a345",
      "final_tree": "f8aa2505c036466659472a9efa793ee8e1b6b3e5",
      "checks": [],
-     "seconds": 73
+     "seconds": 40
     },
     {
      "order": [
@@ -216,7 +216,7 @@
       "tree": "f8aa2505c036466659472a9efa793ee8e1b6b3e5"
      },
      "output": [
-      "landed #2 #1 as fc1b3285e4",
+      "landed #2 #1 as d5f914a577",
       "queue empty"
      ],
      "log": [
@@ -226,15 +226,15 @@
         2,
         1
        ],
-       "commit": "fc1b3285e40c5eadc5ece98885043acc94b8e809",
+       "commit": "d5f914a577f685e5f54d986eaad2f8c6c0fee68b",
        "base": "dc9837a95fbf49c55770da3f75de1b7fd627b921"
       }
      ],
      "left": [],
-     "final": "fc1b3285e40c5eadc5ece98885043acc94b8e809",
+     "final": "d5f914a577f685e5f54d986eaad2f8c6c0fee68b",
      "final_tree": "f8aa2505c036466659472a9efa793ee8e1b6b3e5",
      "checks": [],
-     "seconds": 80
+     "seconds": 39
     }
    ],
    "check_now": {
@@ -283,8 +283,8 @@
       "tree": "6277b592fe3c1e218337c9fa8d9f0fcdedc7ef1a"
      },
      "output": [
-      "landed #1 as 6fb9077861",
-      "ejected #2: yonk check: 1 finding(s), first: both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it",
+      "landed #1 as 188421eb2e",
+      "landed #2 as 0dacb978da",
       "queue empty"
      ],
      "log": [
@@ -293,58 +293,23 @@
        "prs": [
         1
        ],
-       "commit": "6fb907786107ff1259c6da7380eadcc34c3e7560",
+       "commit": "188421eb2eb8d647d61a14dbd8426d27203c5f46",
        "base": "a9d4b1afe4555e74c7c52bf101b8cdb0077b8d53"
       },
       {
-       "event": "ejected",
-       "pr": 2,
-       "reason": "yonk check: 1 finding(s), first: both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it"
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "0dacb978dad714a990d170dfb48cd0054165d670",
+       "base": "188421eb2eb8d647d61a14dbd8426d27203c5f46"
       }
      ],
      "left": [],
-     "final": "6fb907786107ff1259c6da7380eadcc34c3e7560",
-     "final_tree": "1c0584103121f38bd92457bcea25622770718370",
-     "checks": [
-      {
-       "pr": 2,
-       "then": {
-        "base": "6fb907786107ff1259c6da7380eadcc34c3e7560",
-        "status": "ok",
-        "exit": 0,
-        "files": 2029,
-        "findings": [
-         {
-          "path": "homeassistant/components/lg_thinq/select.py",
-          "kind": "both-edited",
-          "symbol": "DEVICE_TYPE_SELECT_MAP",
-          "side": null,
-          "message": "both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it",
-          "line": 86
-         }
-        ],
-        "conflicts": []
-       },
-       "start": {
-        "base": "a9d4b1afe4555e74c7c52bf101b8cdb0077b8d53",
-        "status": "ok",
-        "exit": 0,
-        "files": 2029,
-        "findings": [
-         {
-          "path": "homeassistant/components/lg_thinq/select.py",
-          "kind": "both-edited",
-          "symbol": "DEVICE_TYPE_SELECT_MAP",
-          "side": null,
-          "message": "both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it",
-          "line": 86
-         }
-        ],
-        "conflicts": []
-       }
-      }
-     ],
-     "seconds": 900
+     "final": "0dacb978dad714a990d170dfb48cd0054165d670",
+     "final_tree": "6277b592fe3c1e218337c9fa8d9f0fcdedc7ef1a",
+     "checks": [],
+     "seconds": 67
     },
     {
      "order": [
@@ -362,51 +327,33 @@
       "tree": "6277b592fe3c1e218337c9fa8d9f0fcdedc7ef1a"
      },
      "output": [
-      "ejected #2: yonk check: 1 finding(s), first: both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it",
-      "landed #1 as a02fad7cc7",
+      "landed #2 as fc94040f45",
+      "landed #1 as 091ce22be9",
       "queue empty"
      ],
      "log": [
       {
-       "event": "ejected",
-       "pr": 2,
-       "reason": "yonk check: 1 finding(s), first: both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it"
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "fc94040f45a5e1197fddc3213cd19dc2f2d9199b",
+       "base": "a9d4b1afe4555e74c7c52bf101b8cdb0077b8d53"
       },
       {
        "event": "landed",
        "prs": [
         1
        ],
-       "commit": "a02fad7cc7615fd51006077bc3e83964803dfa11",
-       "base": "a9d4b1afe4555e74c7c52bf101b8cdb0077b8d53"
+       "commit": "091ce22be96dacbde5d4946ef9ee801c98fd1c6c",
+       "base": "fc94040f45a5e1197fddc3213cd19dc2f2d9199b"
       }
      ],
      "left": [],
-     "final": "a02fad7cc7615fd51006077bc3e83964803dfa11",
-     "final_tree": "1c0584103121f38bd92457bcea25622770718370",
-     "checks": [
-      {
-       "pr": 2,
-       "then": {
-        "base": "a9d4b1afe4555e74c7c52bf101b8cdb0077b8d53",
-        "status": "ok",
-        "exit": 0,
-        "files": 2029,
-        "findings": [
-         {
-          "path": "homeassistant/components/lg_thinq/select.py",
-          "kind": "both-edited",
-          "symbol": "DEVICE_TYPE_SELECT_MAP",
-          "side": null,
-          "message": "both sides edited `DEVICE_TYPE_SELECT_MAP`; the combined change was never seen by either side, review it",
-          "line": 86
-         }
-        ],
-        "conflicts": []
-       }
-      }
-     ],
-     "seconds": 185
+     "final": "091ce22be96dacbde5d4946ef9ee801c98fd1c6c",
+     "final_tree": "6277b592fe3c1e218337c9fa8d9f0fcdedc7ef1a",
+     "checks": [],
+     "seconds": 73
     }
    ],
    "check_now": {
@@ -455,7 +402,7 @@
       "tree": "e9e5f06a138a13a1cad894b56640aa8ad3732dd1"
      },
      "output": [
-      "landed #1 #2 as 543a5f9b91",
+      "landed #1 #2 as a15e491416",
       "queue empty"
      ],
      "log": [
@@ -465,15 +412,15 @@
         1,
         2
        ],
-       "commit": "543a5f9b9142800e27db6576b679bc31c58b66b3",
+       "commit": "a15e49141671a5a5ca9517723683725baaaee442",
        "base": "3c1df38951409a3aa560d0f90aaf40610184fd11"
       }
      ],
      "left": [],
-     "final": "543a5f9b9142800e27db6576b679bc31c58b66b3",
+     "final": "a15e49141671a5a5ca9517723683725baaaee442",
      "final_tree": "e9e5f06a138a13a1cad894b56640aa8ad3732dd1",
      "checks": [],
-     "seconds": 403
+     "seconds": 394
     },
     {
      "order": [
@@ -491,7 +438,7 @@
       "tree": "e9e5f06a138a13a1cad894b56640aa8ad3732dd1"
      },
      "output": [
-      "landed #2 #1 as 98e68a60e5",
+      "landed #2 #1 as 5abb49efd4",
       "queue empty"
      ],
      "log": [
@@ -501,15 +448,15 @@
         2,
         1
        ],
-       "commit": "98e68a60e57793e07dbc052c66213972dc354639",
+       "commit": "5abb49efd4a9cde6791e0aeb74401b5113e5cebf",
        "base": "3c1df38951409a3aa560d0f90aaf40610184fd11"
       }
      ],
      "left": [],
-     "final": "98e68a60e57793e07dbc052c66213972dc354639",
+     "final": "5abb49efd4a9cde6791e0aeb74401b5113e5cebf",
      "final_tree": "e9e5f06a138a13a1cad894b56640aa8ad3732dd1",
      "checks": [],
-     "seconds": 186
+     "seconds": 196
     }
    ],
    "check_now": {
@@ -551,7 +498,7 @@
       "tree": "bcd1205032f85d7be339cbc6877fd818a354d587"
      },
      "output": [
-      "landed #1 #2 as 526a1f7d63",
+      "landed #1 #2 as 39412bc9ea",
       "queue empty"
      ],
      "log": [
@@ -561,15 +508,15 @@
         1,
         2
        ],
-       "commit": "526a1f7d63a6627b37a2f14d1b108dbcee9dd58f",
+       "commit": "39412bc9eaa2237d3d67e51ef677047e72cbbc2f",
        "base": "ae75332656abc6e921f3e8a30e93ea6bf02bb602"
       }
      ],
      "left": [],
-     "final": "526a1f7d63a6627b37a2f14d1b108dbcee9dd58f",
+     "final": "39412bc9eaa2237d3d67e51ef677047e72cbbc2f",
      "final_tree": "bcd1205032f85d7be339cbc6877fd818a354d587",
      "checks": [],
-     "seconds": 16
+     "seconds": 4
     }
    ],
    "id": "33e9f9a0ff9d4476623962da44b8121d725782b7"
@@ -601,7 +548,7 @@
       "tree": "d8cb10a6c667059c3dd884ba7e9dac3b46d60554"
      },
      "output": [
-      "landed #1 #2 as 10483c2b7f",
+      "landed #1 #2 as 7c050585e9",
       "queue empty"
      ],
      "log": [
@@ -611,15 +558,15 @@
         1,
         2
        ],
-       "commit": "10483c2b7f17de0ea677266894fdf754841c9105",
+       "commit": "7c050585e90316331fb8bc2865b20b43d1f0d0de",
        "base": "cb0523660d7924af31f5a864fe757523cd620de9"
       }
      ],
      "left": [],
-     "final": "10483c2b7f17de0ea677266894fdf754841c9105",
+     "final": "7c050585e90316331fb8bc2865b20b43d1f0d0de",
      "final_tree": "d8cb10a6c667059c3dd884ba7e9dac3b46d60554",
      "checks": [],
-     "seconds": 8
+     "seconds": 3
     }
    ],
    "id": "fa0bb35e6c91fbb1359219b872abbde693ace787"
@@ -651,7 +598,7 @@
       "tree": "0e85dc8bc5fb0a58b0fab51364bbf4503992a9db"
      },
      "output": [
-      "landed #1 #2 as c387471e6a",
+      "landed #1 #2 as 4a9c62341e",
       "queue empty"
      ],
      "log": [
@@ -661,15 +608,15 @@
         1,
         2
        ],
-       "commit": "c387471e6a43b27b337e466bb6d912d51c97562f",
+       "commit": "4a9c62341e32f37e1c7dbc422ecb53f9fc07b829",
        "base": "dfb8c7edb876f1c84251778a3a104147bba51bd6"
       }
      ],
      "left": [],
-     "final": "c387471e6a43b27b337e466bb6d912d51c97562f",
+     "final": "4a9c62341e32f37e1c7dbc422ecb53f9fc07b829",
      "final_tree": "0e85dc8bc5fb0a58b0fab51364bbf4503992a9db",
      "checks": [],
-     "seconds": 12
+     "seconds": 3
     }
    ],
    "id": "1140d52735075820f207124406792aed99655f89"
@@ -701,7 +648,7 @@
       "tree": "a5f66e7e79080e9f3d9a94c74366d6e138e604c5"
      },
      "output": [
-      "landed #1 #2 as db744916b3",
+      "landed #1 #2 as b772bd4a33",
       "queue empty"
      ],
      "log": [
@@ -711,15 +658,15 @@
         1,
         2
        ],
-       "commit": "db744916b3e4d84aaa20f2638439ee1e26e0b2a5",
+       "commit": "b772bd4a3343dee45360e4214b79365c72365708",
        "base": "4375c7d47cbd928fb5e0d8f3fd048a36a8402f55"
       }
      ],
      "left": [],
-     "final": "db744916b3e4d84aaa20f2638439ee1e26e0b2a5",
+     "final": "b772bd4a3343dee45360e4214b79365c72365708",
      "final_tree": "a5f66e7e79080e9f3d9a94c74366d6e138e604c5",
      "checks": [],
-     "seconds": 10
+     "seconds": 4
     }
    ],
    "id": "f8e7d9bfcb137a33b20e294c506121e61ede51ca"
@@ -751,7 +698,7 @@
       "tree": "1d5ffe8358094ec6446f82b6ae450396800ac59d"
      },
      "output": [
-      "landed #1 #2 as 5536d84af6",
+      "landed #1 #2 as adc42eafd3",
       "queue empty"
      ],
      "log": [
@@ -761,15 +708,15 @@
         1,
         2
        ],
-       "commit": "5536d84af6d685f4b1b820ae8dbbd790affce49d",
+       "commit": "adc42eafd3a36ca95f5d3033cd76969bf24b594f",
        "base": "1051f85ac0ec768ff92e15f9b2c9ad9d047a84d2"
       }
      ],
      "left": [],
-     "final": "5536d84af6d685f4b1b820ae8dbbd790affce49d",
+     "final": "adc42eafd3a36ca95f5d3033cd76969bf24b594f",
      "final_tree": "1d5ffe8358094ec6446f82b6ae450396800ac59d",
      "checks": [],
-     "seconds": 7
+     "seconds": 3
     }
    ],
    "id": "7ff90ca49db53e245442ca3e8f3ee7b40bb6156f"
@@ -801,7 +748,7 @@
       "tree": "69f5242e7d039ceef55b8d9bc29ce31171f39924"
      },
      "output": [
-      "landed #1 #2 as 807d2cdbb4",
+      "landed #1 #2 as 4a50e7b801",
       "queue empty"
      ],
      "log": [
@@ -811,15 +758,15 @@
         1,
         2
        ],
-       "commit": "807d2cdbb4b36c26475360051777c04d9bbc5bbe",
+       "commit": "4a50e7b801f5b8eb1ac3c74e87630e70ab243396",
        "base": "d206553a0da4bcafa2e840cebd29bd4baeba25bc"
       }
      ],
      "left": [],
-     "final": "807d2cdbb4b36c26475360051777c04d9bbc5bbe",
+     "final": "4a50e7b801f5b8eb1ac3c74e87630e70ab243396",
      "final_tree": "69f5242e7d039ceef55b8d9bc29ce31171f39924",
      "checks": [],
-     "seconds": 9
+     "seconds": 3
     }
    ],
    "id": "edabf0f8dd5b52132f4043c686f63a1ba9f4b70f"
@@ -851,7 +798,7 @@
       "tree": "e50fe88e9aa7801e34469afa3d91c3eb5034026c"
      },
      "output": [
-      "landed #1 #2 as a9167f7cf8",
+      "landed #1 #2 as f4f536f4bd",
       "queue empty"
      ],
      "log": [
@@ -861,15 +808,15 @@
         1,
         2
        ],
-       "commit": "a9167f7cf824c6e331736d92049311c66cad63ee",
+       "commit": "f4f536f4bd47d4263aaacde326d019019f3dfc41",
        "base": "74fabca89023b2a41c96fc3326d92e3ac80cad1c"
       }
      ],
      "left": [],
-     "final": "a9167f7cf824c6e331736d92049311c66cad63ee",
+     "final": "f4f536f4bd47d4263aaacde326d019019f3dfc41",
      "final_tree": "e50fe88e9aa7801e34469afa3d91c3eb5034026c",
      "checks": [],
-     "seconds": 434
+     "seconds": 484
     }
    ],
    "id": "86898f9111ce6bacf673f9d5e9f5b0f807cba2f2"
@@ -901,7 +848,7 @@
       "tree": "5b74021826efecb2bca195064a44f3bb9c612734"
      },
      "output": [
-      "landed #1 #2 as f09564dd93",
+      "landed #1 #2 as 317122430e",
       "queue empty"
      ],
      "log": [
@@ -911,15 +858,15 @@
         1,
         2
        ],
-       "commit": "f09564dd93dd54b4d40e52cbcdc1ca51dbd8d573",
+       "commit": "317122430eb351992de4d4d19161f02a40e2c5d3",
        "base": "f44f2522efb69fef5f0630420502705c3a6912ee"
       }
      ],
      "left": [],
-     "final": "f09564dd93dd54b4d40e52cbcdc1ca51dbd8d573",
+     "final": "317122430eb351992de4d4d19161f02a40e2c5d3",
      "final_tree": "5b74021826efecb2bca195064a44f3bb9c612734",
      "checks": [],
-     "seconds": 23
+     "seconds": 22
     }
    ],
    "id": "8bf562b7b69a64f66b60f5653f14cf984a459dd5"
@@ -951,7 +898,7 @@
       "tree": "f92fce43695846056ff0d0337849d361319130a7"
      },
      "output": [
-      "landed #1 #2 as ec2287fa3a",
+      "landed #1 #2 as a6b5684f73",
       "queue empty"
      ],
      "log": [
@@ -961,15 +908,15 @@
         1,
         2
        ],
-       "commit": "ec2287fa3ad777755d031fd485ba0b22f88c42da",
+       "commit": "a6b5684f73ffdeef9ad3bf5433111023509e28eb",
        "base": "39004bd0a277318baa2ffd7cf33602587735dac3"
       }
      ],
      "left": [],
-     "final": "ec2287fa3ad777755d031fd485ba0b22f88c42da",
+     "final": "a6b5684f73ffdeef9ad3bf5433111023509e28eb",
      "final_tree": "f92fce43695846056ff0d0337849d361319130a7",
      "checks": [],
-     "seconds": 3
+     "seconds": 2
     }
    ],
    "id": "2a54d4c3a9c2fc6b985006f1aaaa9c97f026bb2d"
@@ -1001,7 +948,7 @@
       "tree": "1e2443b3a1908dbe78e6223471e0545ee35a09a6"
      },
      "output": [
-      "landed #1 #2 as 655d3e6efe",
+      "landed #1 #2 as 2fbe3cb7d1",
       "queue empty"
      ],
      "log": [
@@ -1011,15 +958,15 @@
         1,
         2
        ],
-       "commit": "655d3e6efe39ffa947fad056d4f618c62bed77b8",
+       "commit": "2fbe3cb7d17d8acfbc3a22cd578952946000970e",
        "base": "1fa9a3353c11b497c5e1e472cf542d42dd4b4f3e"
       }
      ],
      "left": [],
-     "final": "655d3e6efe39ffa947fad056d4f618c62bed77b8",
+     "final": "2fbe3cb7d17d8acfbc3a22cd578952946000970e",
      "final_tree": "1e2443b3a1908dbe78e6223471e0545ee35a09a6",
      "checks": [],
-     "seconds": 7
+     "seconds": 3
     }
    ],
    "id": "d234f65dd989e4457c79d7b21cc44d99db4926c2"

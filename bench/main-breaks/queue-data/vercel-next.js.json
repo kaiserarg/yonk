@@ -1,7 +1,7 @@
 {
  "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
  "repo": "vercel/next.js",
- "yonk": "d303a45ec871cc8ad738fa84af7f76a3935eb3f6",
+ "yonk": "b095838d43d4d5988a0a8195090879b6b1a3dede",
  "real": [
   {
    "start": "fa8dcf34f1629dacc62f1952ee8a66a2439781a5",
@@ -30,25 +30,59 @@
       "tree": "da6d34c708e4b126f51b761c3159a4b1e5123196"
      },
      "output": [
-      "landed #1 #2 as 2f85909cc9",
+      "landed #1 as 5946f2246f",
+      "ejected #2: yonk check: 1 finding(s), first: ours added field `active_worker_threads` to `TraceRow::MemorySample`, but theirs added 1 `TraceRow::MemorySample` literal written for the old fields that the merge kept (clashes with PR #1)",
       "queue empty"
      ],
      "log": [
       {
        "event": "landed",
        "prs": [
-        1,
-        2
+        1
        ],
-       "commit": "2f85909cc9e6eabea1e68b176c9e69e1df9cf912",
+       "commit": "5946f2246fdbfce6e85486306967544ee17f992b",
        "base": "fa8dcf34f1629dacc62f1952ee8a66a2439781a5"
+      },
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "yonk check: 1 finding(s), first: ours added field `active_worker_threads` to `TraceRow::MemorySample`, but theirs added 1 `TraceRow::MemorySample` literal written for the old fields that the merge kept (clashes with PR #1)"
       }
      ],
      "left": [],
-     "final": "2f85909cc9e6eabea1e68b176c9e69e1df9cf912",
-     "final_tree": "da6d34c708e4b126f51b761c3159a4b1e5123196",
-     "checks": [],
-     "seconds": 25
+     "final": "5946f2246fdbfce6e85486306967544ee17f992b",
+     "final_tree": "b040fc7348f606df667309a00584b96a39507329",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "5946f2246fdbfce6e85486306967544ee17f992b",
+        "status": "ok",
+        "exit": 2,
+        "files": 23,
+        "findings": [
+         {
+          "path": "turbopack/crates/turbopack-trace-size/src/lib.rs",
+          "kind": "missing-field",
+          "symbol": "TraceRow::MemorySample",
+          "side": "ours",
+          "message": "ours added field `active_worker_threads` to `TraceRow::MemorySample`, but theirs added 1 `TraceRow::MemorySample` literal written for the old fields that the merge kept",
+          "line": 67
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "fa8dcf34f1629dacc62f1952ee8a66a2439781a5",
+        "status": "ok",
+        "exit": 0,
+        "files": 5,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 27
     },
     {
      "order": [
@@ -66,33 +100,76 @@
       "tree": "da6d34c708e4b126f51b761c3159a4b1e5123196"
      },
      "output": [
-      "landed #2 #1 as 04b00ddf5e",
+      "landed #2 as 0904146599",
+      "ejected #1: yonk check: 1 finding(s), first: theirs added field `active_worker_threads` to `TraceRow::MemorySample`, but ours added 1 `TraceRow::MemorySample` literal written for the old fields that the merge kept (clashes with PR #2)",
       "queue empty"
      ],
      "log": [
       {
        "event": "landed",
        "prs": [
-        2,
-        1
+        2
        ],
-       "commit": "04b00ddf5e8461a9175fffcc2993176f16b03c20",
+       "commit": "0904146599c3563dadcf280d37a621d0881f0709",
        "base": "fa8dcf34f1629dacc62f1952ee8a66a2439781a5"
+      },
+      {
+       "event": "ejected",
+       "pr": 1,
+       "reason": "yonk check: 1 finding(s), first: theirs added field `active_worker_threads` to `TraceRow::MemorySample`, but ours added 1 `TraceRow::MemorySample` literal written for the old fields that the merge kept (clashes with PR #2)"
       }
      ],
      "left": [],
-     "final": "04b00ddf5e8461a9175fffcc2993176f16b03c20",
-     "final_tree": "da6d34c708e4b126f51b761c3159a4b1e5123196",
-     "checks": [],
-     "seconds": 37
+     "final": "0904146599c3563dadcf280d37a621d0881f0709",
+     "final_tree": "6673c10d6d21484ba90b261c06caafca35b6b760",
+     "checks": [
+      {
+       "pr": 1,
+       "then": {
+        "base": "0904146599c3563dadcf280d37a621d0881f0709",
+        "status": "ok",
+        "exit": 2,
+        "files": 531,
+        "findings": [
+         {
+          "path": "turbopack/crates/turbopack-trace-size/src/lib.rs",
+          "kind": "missing-field",
+          "symbol": "TraceRow::MemorySample",
+          "side": "theirs",
+          "message": "theirs added field `active_worker_threads` to `TraceRow::MemorySample`, but ours added 1 `TraceRow::MemorySample` literal written for the old fields that the merge kept",
+          "line": 67
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "fa8dcf34f1629dacc62f1952ee8a66a2439781a5",
+        "status": "ok",
+        "exit": 0,
+        "files": 526,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 141
     }
    ],
    "check_now": {
     "base": "aaf0a16f530f097548a9256133f5bad0e9098794",
     "status": "ok",
-    "exit": 0,
+    "exit": 2,
     "files": 85,
-    "findings": [],
+    "findings": [
+     {
+      "path": "turbopack/crates/turbopack-trace-size/src/lib.rs",
+      "kind": "missing-field",
+      "symbol": "TraceRow::MemorySample",
+      "side": "ours",
+      "message": "ours added field `active_worker_threads` to `TraceRow::MemorySample`, but theirs added 1 `TraceRow::MemorySample` literal written for the old fields that the merge kept",
+      "line": 67
+     }
+    ],
     "conflicts": []
    },
    "id": "6ebc729c8012aa7e8bf84c1d651c08d9ddc5e4b7"
@@ -124,8 +201,8 @@
       "tree": "dd127464f1001862251f0fec6c746e07459b44b7"
      },
      "output": [
-      "landed #1 as 6bda93def4",
-      "ejected #2: yonk check: 7 finding(s), first: both sides edited `Project.client_chunking_context`; the combined change was never seen by either side, review it (clashes with PR #1)",
+      "landed #1 as aecdbb9793",
+      "ejected #2: yonk check: 1 finding(s), first: local `generate_source_map` of function `get_browser_runtime_code` was renamed or removed in ours, but the merged function still has 1 use of it, added in theirs (clashes with PR #1)",
       "queue empty"
      ],
      "log": [
@@ -134,23 +211,23 @@
        "prs": [
         1
        ],
-       "commit": "6bda93def406a9420cfdb445a88c8fbaacaaef01",
+       "commit": "aecdbb97930179ec2698da0a4008e179e8e75199",
        "base": "b3ceea462035dc9d60c74c66067a10bb2b78f0ef"
       },
       {
        "event": "ejected",
        "pr": 2,
-       "reason": "yonk check: 7 finding(s), first: both sides edited `Project.client_chunking_context`; the combined change was never seen by either side, review it (clashes with PR #1)"
+       "reason": "yonk check: 1 finding(s), first: local `generate_source_map` of function `get_browser_runtime_code` was renamed or removed in ours, but the merged function still has 1 use of it, added in theirs (clashes with PR #1)"
       }
      ],
      "left": [],
-     "final": "6bda93def406a9420cfdb445a88c8fbaacaaef01",
+     "final": "aecdbb97930179ec2698da0a4008e179e8e75199",
      "final_tree": "51a0f32cd4f950673fe999253e24891d23147712",
      "checks": [
       {
        "pr": 2,
        "then": {
-        "base": "6bda93def406a9420cfdb445a88c8fbaacaaef01",
+        "base": "aecdbb97930179ec2698da0a4008e179e8e75199",
         "status": "ok",
         "exit": 2,
         "files": 467,
@@ -224,7 +301,7 @@
        }
       }
      ],
-     "seconds": 80
+     "seconds": 74
     },
     {
      "order": [
@@ -242,8 +319,8 @@
       "tree": "dd127464f1001862251f0fec6c746e07459b44b7"
      },
      "output": [
-      "landed #2 as 2168f4dd46",
-      "ejected #1: yonk check: 7 finding(s), first: both sides edited `Project.client_chunking_context`; the combined change was never seen by either side, review it (clashes with PR #2)",
+      "landed #2 as 83472eda52",
+      "ejected #1: yonk check: 1 finding(s), first: local `generate_source_map` of function `get_browser_runtime_code` was renamed or removed in theirs, but the merged function still has 1 use of it, added in ours (clashes with PR #2)",
       "queue empty"
      ],
      "log": [
@@ -252,23 +329,23 @@
        "prs": [
         2
        ],
-       "commit": "2168f4dd46a8aadb21615a6dfd0bb4474f7ff029",
+       "commit": "83472eda52320aa97efc4d489a65478789e1c5ae",
        "base": "b3ceea462035dc9d60c74c66067a10bb2b78f0ef"
       },
       {
        "event": "ejected",
        "pr": 1,
-       "reason": "yonk check: 7 finding(s), first: both sides edited `Project.client_chunking_context`; the combined change was never seen by either side, review it (clashes with PR #2)"
+       "reason": "yonk check: 1 finding(s), first: local `generate_source_map` of function `get_browser_runtime_code` was renamed or removed in theirs, but the merged function still has 1 use of it, added in ours (clashes with PR #2)"
       }
      ],
      "left": [],
-     "final": "2168f4dd46a8aadb21615a6dfd0bb4474f7ff029",
+     "final": "83472eda52320aa97efc4d489a65478789e1c5ae",
      "final_tree": "f083fb3e945d33cc36558e5d55b7d4f8c8891db0",
      "checks": [
       {
        "pr": 1,
        "then": {
-        "base": "2168f4dd46a8aadb21615a6dfd0bb4474f7ff029",
+        "base": "83472eda52320aa97efc4d489a65478789e1c5ae",
         "status": "ok",
         "exit": 2,
         "files": 360,
@@ -342,7 +419,7 @@
        }
       }
      ],
-     "seconds": 62
+     "seconds": 55
     }
    ],
    "check_now": {
@@ -455,7 +532,7 @@
       "tree": "ae4ff84aa82b701536abe4e319a89268a9ec1553"
      },
      "output": [
-      "landed #1 as 7c6920d710",
+      "landed #1 as 6817617db1",
       "ejected #2: yonk check: 1 finding(s), first: `computeCacheBustingSearchParam` was made async by ours, but theirs added 1 call that uses its result without `await` (clashes with PR #1)",
       "queue empty"
      ],
@@ -465,7 +542,7 @@
        "prs": [
         1
        ],
-       "commit": "7c6920d710807ff8ca080cc333fffffd05510727",
+       "commit": "6817617db1cf2b26228655ce1975cb9e9266b329",
        "base": "8de4b6004989fa921c864932f947538a8500f48e"
       },
       {
@@ -475,13 +552,13 @@
       }
      ],
      "left": [],
-     "final": "7c6920d710807ff8ca080cc333fffffd05510727",
+     "final": "6817617db1cf2b26228655ce1975cb9e9266b329",
      "final_tree": "4d185e61ed99d66a90fc07054e5980d43d33f213",
      "checks": [
       {
        "pr": 2,
        "then": {
-        "base": "7c6920d710807ff8ca080cc333fffffd05510727",
+        "base": "6817617db1cf2b26228655ce1975cb9e9266b329",
         "status": "ok",
         "exit": 2,
         "files": 58,
@@ -507,7 +584,7 @@
        }
       }
      ],
-     "seconds": 62
+     "seconds": 55
     },
     {
      "order": [
@@ -525,7 +602,7 @@
       "tree": "ae4ff84aa82b701536abe4e319a89268a9ec1553"
      },
      "output": [
-      "landed #2 as 16a97946db",
+      "landed #2 as 87700eb0c8",
       "ejected #1: yonk check: 1 finding(s), first: `computeCacheBustingSearchParam` was made async by theirs, but ours added 1 call that uses its result without `await` (clashes with PR #2)",
       "queue empty"
      ],
@@ -535,7 +612,7 @@
        "prs": [
         2
        ],
-       "commit": "16a97946dbffe8d711ca6b601f3dcf7578100167",
+       "commit": "87700eb0c8f29fff7d76d643e7ed7649a77962f2",
        "base": "8de4b6004989fa921c864932f947538a8500f48e"
       },
       {
@@ -545,13 +622,13 @@
       }
      ],
      "left": [],
-     "final": "16a97946dbffe8d711ca6b601f3dcf7578100167",
+     "final": "87700eb0c8f29fff7d76d643e7ed7649a77962f2",
      "final_tree": "3a140256c4fb622f422f5296d4e8b5ea5c15f26a",
      "checks": [
       {
        "pr": 1,
        "then": {
-        "base": "16a97946dbffe8d711ca6b601f3dcf7578100167",
+        "base": "87700eb0c8f29fff7d76d643e7ed7649a77962f2",
         "status": "ok",
         "exit": 2,
         "files": 669,
@@ -577,7 +654,7 @@
        }
       }
      ],
-     "seconds": 396
+     "seconds": 412
     }
    ],
    "check_now": {
@@ -626,8 +703,8 @@
       "tree": "5eb7f1e2a825e1eb327fc2f8c7eec2ec13edaf08"
      },
      "output": [
-      "landed #1 as 810df5e26a",
-      "ejected #2: PR #2 conflicts with main + #2: test/e2e/app-dir/segment-cache/basic/segment-cache-basic.test.ts",
+      "landed #1 as 46c1ed6703",
+      "ejected #2: PR #2 conflicts with main: test/e2e/app-dir/segment-cache/basic/segment-cache-basic.test.ts",
       "queue empty"
      ],
      "log": [
@@ -636,23 +713,23 @@
        "prs": [
         1
        ],
-       "commit": "810df5e26ad9b3f1e035bb18b1a1927ce69d6031",
+       "commit": "46c1ed67030cb3226c78ef84ac6877cb94dc6d32",
        "base": "ed7fba76d10344ba5dae22af728aa05370f8530a"
       },
       {
        "event": "ejected",
        "pr": 2,
-       "reason": "PR #2 conflicts with main + #2: test/e2e/app-dir/segment-cache/basic/segment-cache-basic.test.ts"
+       "reason": "PR #2 conflicts with main: test/e2e/app-dir/segment-cache/basic/segment-cache-basic.test.ts"
       }
      ],
      "left": [],
-     "final": "810df5e26ad9b3f1e035bb18b1a1927ce69d6031",
+     "final": "46c1ed67030cb3226c78ef84ac6877cb94dc6d32",
      "final_tree": "a34bed8317aec0e677a0346f55d133ff4a394ce1",
      "checks": [
       {
        "pr": 2,
        "then": {
-        "base": "810df5e26ad9b3f1e035bb18b1a1927ce69d6031",
+        "base": "46c1ed67030cb3226c78ef84ac6877cb94dc6d32",
         "status": "ok",
         "exit": 0,
         "files": 511,
@@ -671,7 +748,7 @@
        }
       }
      ],
-     "seconds": 211
+     "seconds": 176
     },
     {
      "order": [
@@ -689,8 +766,8 @@
       "tree": "5eb7f1e2a825e1eb327fc2f8c7eec2ec13edaf08"
      },
      "output": [
-      "landed #2 as 43bafa8638",
-      "ejected #1: PR #1 conflicts with main + #1: test/e2e/app-dir/segment-cache/basic/segment-cache-basic.test.ts",
+      "landed #2 as c364b062b2",
+      "ejected #1: PR #1 conflicts with main: test/e2e/app-dir/segment-cache/basic/segment-cache-basic.test.ts",
       "queue empty"
      ],
      "log": [
@@ -699,23 +776,23 @@
        "prs": [
         2
        ],
-       "commit": "43bafa8638ae8cfef37c9d45ea93f1982d6965ab",
+       "commit": "c364b062b2a80c0f9dca7d3785cd6feca44b08d5",
        "base": "ed7fba76d10344ba5dae22af728aa05370f8530a"
       },
       {
        "event": "ejected",
        "pr": 1,
-       "reason": "PR #1 conflicts with main + #1: test/e2e/app-dir/segment-cache/basic/segment-cache-basic.test.ts"
+       "reason": "PR #1 conflicts with main: test/e2e/app-dir/segment-cache/basic/segment-cache-basic.test.ts"
       }
      ],
      "left": [],
-     "final": "43bafa8638ae8cfef37c9d45ea93f1982d6965ab",
+     "final": "c364b062b2a80c0f9dca7d3785cd6feca44b08d5",
      "final_tree": "f032fe1e35feab9c0844feca0c0f8b54807757ff",
      "checks": [
       {
        "pr": 1,
        "then": {
-        "base": "43bafa8638ae8cfef37c9d45ea93f1982d6965ab",
+        "base": "c364b062b2a80c0f9dca7d3785cd6feca44b08d5",
         "status": "ok",
         "exit": 0,
         "files": 511,
@@ -734,7 +811,7 @@
        }
       }
      ],
-     "seconds": 169
+     "seconds": 195
     }
    ],
    "check_now": {
@@ -776,7 +853,7 @@
       "tree": "c897908afaec6c3d0fbb3d4bd22f3ee8ddf81a14"
      },
      "output": [
-      "landed #1 #2 as 97b9c8faf1",
+      "landed #1 #2 as 53266ddaf6",
       "queue empty"
      ],
      "log": [
@@ -786,12 +863,12 @@
         1,
         2
        ],
-       "commit": "97b9c8faf15247d8d1bd7d6595e61fea6c5fa23e",
+       "commit": "53266ddaf6ce6540282b15fd2ecc2b7b9d38db5f",
        "base": "e1a697374e4ad753b4430e36ede1c004b068cdcf"
       }
      ],
      "left": [],
-     "final": "97b9c8faf15247d8d1bd7d6595e61fea6c5fa23e",
+     "final": "53266ddaf6ce6540282b15fd2ecc2b7b9d38db5f",
      "final_tree": "c897908afaec6c3d0fbb3d4bd22f3ee8ddf81a14",
      "checks": [],
      "seconds": 5
@@ -812,7 +889,7 @@
       "tree": "c897908afaec6c3d0fbb3d4bd22f3ee8ddf81a14"
      },
      "output": [
-      "landed #2 #1 as 97f8465e9b",
+      "landed #2 #1 as 978d920227",
       "queue empty"
      ],
      "log": [
@@ -822,12 +899,12 @@
         2,
         1
        ],
-       "commit": "97f8465e9b2e87d26b1d7feeb955cc7b51abf04c",
+       "commit": "978d9202272288d74e692ab7f2f188a7f13dbbe4",
        "base": "e1a697374e4ad753b4430e36ede1c004b068cdcf"
       }
      ],
      "left": [],
-     "final": "97f8465e9b2e87d26b1d7feeb955cc7b51abf04c",
+     "final": "978d9202272288d74e692ab7f2f188a7f13dbbe4",
      "final_tree": "c897908afaec6c3d0fbb3d4bd22f3ee8ddf81a14",
      "checks": [],
      "seconds": 4
@@ -870,59 +947,33 @@
       "tree": "26c693c566e0ff02be9b56a8d658c18f22d1acac"
      },
      "output": [
-      "ejected #1: yonk check: 2 finding(s), first: both sides edited `Default for TestOptions.default`; the combined change was never seen by either side, review it",
-      "landed #2 as 4ce1656332",
+      "landed #1 as 0996b16b7d",
+      "landed #2 as 5cb382e522",
       "queue empty"
      ],
      "log": [
       {
-       "event": "ejected",
-       "pr": 1,
-       "reason": "yonk check: 2 finding(s), first: both sides edited `Default for TestOptions.default`; the combined change was never seen by either side, review it"
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "0996b16b7d1e83c20aff484146c9c2424863bee5",
+       "base": "b16348a224629a33a3bad7ae319fb88137eecc0a"
       },
       {
        "event": "landed",
        "prs": [
         2
        ],
-       "commit": "4ce1656332d05026b45c63273dba9051620f2dc5",
-       "base": "b16348a224629a33a3bad7ae319fb88137eecc0a"
+       "commit": "5cb382e5225c105853a9cd6ddac0592beb762396",
+       "base": "0996b16b7d1e83c20aff484146c9c2424863bee5"
       }
      ],
      "left": [],
-     "final": "4ce1656332d05026b45c63273dba9051620f2dc5",
-     "final_tree": "8984add781fd1ee0d755008541d79fc73fe81600",
-     "checks": [
-      {
-       "pr": 1,
-       "then": {
-        "base": "b16348a224629a33a3bad7ae319fb88137eecc0a",
-        "status": "ok",
-        "exit": 0,
-        "files": 602,
-        "findings": [
-         {
-          "path": "turbopack/crates/turbopack-tests/tests/execution.rs",
-          "kind": "both-edited",
-          "symbol": "Default for TestOptions.default",
-          "side": null,
-          "message": "both sides edited `Default for TestOptions.default`; the combined change was never seen by either side, review it",
-          "line": 180
-         },
-         {
-          "path": "turbopack/crates/turbopack-tests/tests/execution.rs",
-          "kind": "both-edited",
-          "symbol": "run_test_operation",
-          "side": null,
-          "message": "both sides edited `run_test_operation`; the combined change was never seen by either side, review it",
-          "line": 231
-         }
-        ],
-        "conflicts": []
-       }
-      }
-     ],
-     "seconds": 75
+     "final": "5cb382e5225c105853a9cd6ddac0592beb762396",
+     "final_tree": "26c693c566e0ff02be9b56a8d658c18f22d1acac",
+     "checks": [],
+     "seconds": 56
     },
     {
      "order": [
@@ -940,8 +991,8 @@
       "tree": "26c693c566e0ff02be9b56a8d658c18f22d1acac"
      },
      "output": [
-      "landed #2 as 9ccb8fa865",
-      "ejected #1: yonk check: 2 finding(s), first: both sides edited `Default for TestOptions.default`; the combined change was never seen by either side, review it",
+      "landed #2 as 910fbc6fce",
+      "landed #1 as a0d10278cb",
       "queue empty"
      ],
      "log": [
@@ -950,74 +1001,23 @@
        "prs": [
         2
        ],
-       "commit": "9ccb8fa86507e01f638efc33ba8d3ee710789581",
+       "commit": "910fbc6fce524dba67b0bce61f175fcf0a90d076",
        "base": "b16348a224629a33a3bad7ae319fb88137eecc0a"
       },
       {
-       "event": "ejected",
-       "pr": 1,
-       "reason": "yonk check: 2 finding(s), first: both sides edited `Default for TestOptions.default`; the combined change was never seen by either side, review it"
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "a0d10278cbd9b540c373104ea761534e482aecf0",
+       "base": "910fbc6fce524dba67b0bce61f175fcf0a90d076"
       }
      ],
      "left": [],
-     "final": "9ccb8fa86507e01f638efc33ba8d3ee710789581",
-     "final_tree": "8984add781fd1ee0d755008541d79fc73fe81600",
-     "checks": [
-      {
-       "pr": 1,
-       "then": {
-        "base": "9ccb8fa86507e01f638efc33ba8d3ee710789581",
-        "status": "ok",
-        "exit": 0,
-        "files": 736,
-        "findings": [
-         {
-          "path": "turbopack/crates/turbopack-tests/tests/execution.rs",
-          "kind": "both-edited",
-          "symbol": "Default for TestOptions.default",
-          "side": null,
-          "message": "both sides edited `Default for TestOptions.default`; the combined change was never seen by either side, review it",
-          "line": 180
-         },
-         {
-          "path": "turbopack/crates/turbopack-tests/tests/execution.rs",
-          "kind": "both-edited",
-          "symbol": "run_test_operation",
-          "side": null,
-          "message": "both sides edited `run_test_operation`; the combined change was never seen by either side, review it",
-          "line": 231
-         }
-        ],
-        "conflicts": []
-       },
-       "start": {
-        "base": "b16348a224629a33a3bad7ae319fb88137eecc0a",
-        "status": "ok",
-        "exit": 0,
-        "files": 602,
-        "findings": [
-         {
-          "path": "turbopack/crates/turbopack-tests/tests/execution.rs",
-          "kind": "both-edited",
-          "symbol": "Default for TestOptions.default",
-          "side": null,
-          "message": "both sides edited `Default for TestOptions.default`; the combined change was never seen by either side, review it",
-          "line": 180
-         },
-         {
-          "path": "turbopack/crates/turbopack-tests/tests/execution.rs",
-          "kind": "both-edited",
-          "symbol": "run_test_operation",
-          "side": null,
-          "message": "both sides edited `run_test_operation`; the combined change was never seen by either side, review it",
-          "line": 231
-         }
-        ],
-        "conflicts": []
-       }
-      }
-     ],
-     "seconds": 164
+     "final": "a0d10278cbd9b540c373104ea761534e482aecf0",
+     "final_tree": "26c693c566e0ff02be9b56a8d658c18f22d1acac",
+     "checks": [],
+     "seconds": 58
     }
    ],
    "check_now": {
@@ -1059,7 +1059,7 @@
       "tree": "155dec43bec6c19e95778f84e3c8f096ac2953d3"
      },
      "output": [
-      "landed #1 #2 as ae5988aa89",
+      "landed #1 #2 as 50f63dbebe",
       "queue empty"
      ],
      "log": [
@@ -1069,15 +1069,15 @@
         1,
         2
        ],
-       "commit": "ae5988aa892b11f1f6ea73224ea123cc26491407",
+       "commit": "50f63dbebeda9effedb0f928e3cf55352aa1ed6a",
        "base": "3f09e569dcf7bcac1f629d4e6eebd47b5f254e67"
       }
      ],
      "left": [],
-     "final": "ae5988aa892b11f1f6ea73224ea123cc26491407",
+     "final": "50f63dbebeda9effedb0f928e3cf55352aa1ed6a",
      "final_tree": "155dec43bec6c19e95778f84e3c8f096ac2953d3",
      "checks": [],
-     "seconds": 7
+     "seconds": 8
     }
    ],
    "id": "f4932f357edf065537f69bc5ecb72d53281b5bff"
@@ -1109,7 +1109,7 @@
       "tree": "c4ce22b59fa3b249814310b1da6b6086c065ddce"
      },
      "output": [
-      "landed #1 #2 as 040ad91537",
+      "landed #1 #2 as f83c9ce6fa",
       "queue empty"
      ],
      "log": [
@@ -1119,15 +1119,15 @@
         1,
         2
        ],
-       "commit": "040ad91537cda03dbe7915f542512ec571ca76a4",
+       "commit": "f83c9ce6fa505ed9067a6f2e9ef520a69630360e",
        "base": "dc3aac613a8b8cd611c4bb63bd972ac5cbbebcd7"
       }
      ],
      "left": [],
-     "final": "040ad91537cda03dbe7915f542512ec571ca76a4",
+     "final": "f83c9ce6fa505ed9067a6f2e9ef520a69630360e",
      "final_tree": "c4ce22b59fa3b249814310b1da6b6086c065ddce",
      "checks": [],
-     "seconds": 59
+     "seconds": 69
     }
    ],
    "id": "828221d0dfdf49c70c8b85b5c01f72730ef62539"
@@ -1159,7 +1159,7 @@
       "tree": "dee00b17ef855c9eb06bf4d4e8ea8346c1e2a403"
      },
      "output": [
-      "landed #1 #2 as 74ce25b116",
+      "landed #1 #2 as 56935b588f",
       "queue empty"
      ],
      "log": [
@@ -1169,15 +1169,15 @@
         1,
         2
        ],
-       "commit": "74ce25b116ae93c6339b5612b624e1a76652da80",
+       "commit": "56935b588ff99cecf6fcb86ee820e77b7b60d5ab",
        "base": "29010ffdf40c9d0cd371a862e9aa72878528626b"
       }
      ],
      "left": [],
-     "final": "74ce25b116ae93c6339b5612b624e1a76652da80",
+     "final": "56935b588ff99cecf6fcb86ee820e77b7b60d5ab",
      "final_tree": "dee00b17ef855c9eb06bf4d4e8ea8346c1e2a403",
      "checks": [],
-     "seconds": 6
+     "seconds": 7
     }
    ],
    "id": "5e59617d5478080e392f6c2eee9fb7298e803b54"
@@ -1209,7 +1209,7 @@
       "tree": "e7d75ddad7222ae8411db9052982dd259be38aa8"
      },
      "output": [
-      "landed #1 #2 as 73a095c1e0",
+      "landed #1 #2 as 2242cdc813",
       "queue empty"
      ],
      "log": [
@@ -1219,15 +1219,15 @@
         1,
         2
        ],
-       "commit": "73a095c1e057ed2adb305d7c6e714307e81fcf28",
+       "commit": "2242cdc8131a9c7c2e5fa1e509c634da325e63e2",
        "base": "87f90ac1746bf0285d7dcb33ee2e1910e5f130bf"
       }
      ],
      "left": [],
-     "final": "73a095c1e057ed2adb305d7c6e714307e81fcf28",
+     "final": "2242cdc8131a9c7c2e5fa1e509c634da325e63e2",
      "final_tree": "e7d75ddad7222ae8411db9052982dd259be38aa8",
      "checks": [],
-     "seconds": 6
+     "seconds": 7
     }
    ],
    "id": "40a51ed3591fa9818f69f9acb88edbb46d0c6391"
@@ -1259,7 +1259,7 @@
       "tree": "f52c8b9bfd47692dc6d2dad2445d3885ada68009"
      },
      "output": [
-      "landed #1 #2 as 225b6251db",
+      "landed #1 #2 as c2a7478f66",
       "queue empty"
      ],
      "log": [
@@ -1269,15 +1269,15 @@
         1,
         2
        ],
-       "commit": "225b6251db73a5c570e9ce6b491b13c6102d542c",
+       "commit": "c2a7478f668aeb536d4d9a97992ddf3c614f89f8",
        "base": "64b29e00580b393d0536e5a90c2e454e16ad0234"
       }
      ],
      "left": [],
-     "final": "225b6251db73a5c570e9ce6b491b13c6102d542c",
+     "final": "c2a7478f668aeb536d4d9a97992ddf3c614f89f8",
      "final_tree": "f52c8b9bfd47692dc6d2dad2445d3885ada68009",
      "checks": [],
-     "seconds": 8
+     "seconds": 9
     }
    ],
    "id": "2d37f0702c7ce8d5b21035dd48597d835e521f83"
@@ -1309,7 +1309,7 @@
       "tree": "0d12ab1b90f9bc0992c1b480b86757ad6af45692"
      },
      "output": [
-      "landed #1 #2 as c1ad9a5cc3",
+      "landed #1 #2 as f2c9b6462f",
       "queue empty"
      ],
      "log": [
@@ -1319,15 +1319,15 @@
         1,
         2
        ],
-       "commit": "c1ad9a5cc3f4b8cc4eb79cbd167e591f1ee9a579",
+       "commit": "f2c9b6462f803f2725f53ba3f7f4eb76e05fabde",
        "base": "386a89b95515068d6678250a558bbbee1bcda38c"
       }
      ],
      "left": [],
-     "final": "c1ad9a5cc3f4b8cc4eb79cbd167e591f1ee9a579",
+     "final": "f2c9b6462f803f2725f53ba3f7f4eb76e05fabde",
      "final_tree": "0d12ab1b90f9bc0992c1b480b86757ad6af45692",
      "checks": [],
-     "seconds": 4
+     "seconds": 5
     }
    ],
    "id": "808d2ba3e083930561fdd5071ffe0a78fa361da9"
@@ -1359,7 +1359,7 @@
       "tree": "7fadf1d1990d77ca75bab3f8cb285a4955826894"
      },
      "output": [
-      "landed #1 #2 as 8108077998",
+      "landed #1 #2 as 07836de82b",
       "queue empty"
      ],
      "log": [
@@ -1369,15 +1369,15 @@
         1,
         2
        ],
-       "commit": "810807799832cd05d21311964dd29ee828b13a66",
+       "commit": "07836de82bfcb9ea2b4bfb04772822fe76aca16a",
        "base": "a3f031d834af6da4640a6f33ab6fb86d87df442c"
       }
      ],
      "left": [],
-     "final": "810807799832cd05d21311964dd29ee828b13a66",
+     "final": "07836de82bfcb9ea2b4bfb04772822fe76aca16a",
      "final_tree": "7fadf1d1990d77ca75bab3f8cb285a4955826894",
      "checks": [],
-     "seconds": 66
+     "seconds": 91
     }
    ],
    "id": "115eff7201191fcc1d2f10bbc4c69f5359897311"
@@ -1409,7 +1409,7 @@
       "tree": "07fedd6b5d4f747645995c5b0e29327083b9d897"
      },
      "output": [
-      "landed #1 #2 as 84b45e3661",
+      "landed #1 #2 as 826ec14a72",
       "queue empty"
      ],
      "log": [
@@ -1419,15 +1419,15 @@
         1,
         2
        ],
-       "commit": "84b45e3661e0eba01c7430c3b4ce51bd98564e4e",
+       "commit": "826ec14a72fbed7b74c1a29851223ec1914bd679",
        "base": "1aba8edea26e1dd651e4746b3e043a7c8061f58e"
       }
      ],
      "left": [],
-     "final": "84b45e3661e0eba01c7430c3b4ce51bd98564e4e",
+     "final": "826ec14a72fbed7b74c1a29851223ec1914bd679",
      "final_tree": "07fedd6b5d4f747645995c5b0e29327083b9d897",
      "checks": [],
-     "seconds": 6
+     "seconds": 8
     }
    ],
    "id": "4e67ca6117b10691ca425c0275b91742c0124a74"
@@ -1459,7 +1459,7 @@
       "tree": "b72062a3cbcf81752c3d32ecddc7173cc48f751f"
      },
      "output": [
-      "landed #1 #2 as 637a57cd7f",
+      "landed #1 #2 as 137213e29a",
       "queue empty"
      ],
      "log": [
@@ -1469,15 +1469,15 @@
         1,
         2
        ],
-       "commit": "637a57cd7f8c80d427697608d7457e8599ca3581",
+       "commit": "137213e29a87d27e055086fd801c856e4683afa2",
        "base": "a0696f228f46c6b4dd74fd1487d59602eeda9349"
       }
      ],
      "left": [],
-     "final": "637a57cd7f8c80d427697608d7457e8599ca3581",
+     "final": "137213e29a87d27e055086fd801c856e4683afa2",
      "final_tree": "b72062a3cbcf81752c3d32ecddc7173cc48f751f",
      "checks": [],
-     "seconds": 4
+     "seconds": 5
     }
    ],
    "id": "b77356a67df6f78ee0a21be35aafe6e348ab33cb"
@@ -1509,7 +1509,7 @@
       "tree": "6376be0e9b444b7023c97a6ceefa5e40858eee77"
      },
      "output": [
-      "landed #1 #2 as 4628a05cde",
+      "landed #1 #2 as 7ffb16ed54",
       "queue empty"
      ],
      "log": [
@@ -1519,15 +1519,15 @@
         1,
         2
        ],
-       "commit": "4628a05cde298032b3b78274aac31a5836b4cfed",
+       "commit": "7ffb16ed5410b2f4a4d70f99adf6cc993242cc5d",
        "base": "0a02fd820edc2ec57f85c5c3f08b769291694256"
       }
      ],
      "left": [],
-     "final": "4628a05cde298032b3b78274aac31a5836b4cfed",
+     "final": "7ffb16ed5410b2f4a4d70f99adf6cc993242cc5d",
      "final_tree": "6376be0e9b444b7023c97a6ceefa5e40858eee77",
      "checks": [],
-     "seconds": 62
+     "seconds": 89
     }
    ],
    "id": "640d7bc5097c2327d30f63a288d2afa2f488d518"

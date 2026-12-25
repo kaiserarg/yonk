@@ -1,0 +1,1903 @@
+# One entry per candidate read, in reading order; judged by hand from the commits.
+# Written and committed before any `yonk check` run. two_changes = true marks the
+# candidates where two changes clashed only with a lint rule, a dependency list or a
+# generated file: they keep that cause and count only in the wider number.
+
+[[candidate]]
+repo = "payloadcms/payload"
+sha = "48218bccb52e4cf6b09023666b8d8c8356841b18"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a clean-up of lint warnings"
+
+[[candidate]]
+repo = "payloadcms/payload"
+sha = "7d1e233167c928494bb65e1c6b92391e491c7c94"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "the hand-written copy of Cloudflare's bucket types no longer fits Cloudflare's own"
+
+[[candidate]]
+repo = "payloadcms/payload"
+sha = "d0d0a17e517bbdb9c2fc877ee24e84a859781949"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "the planned second half of a switch of lint rules; the change before it had turned the lint step off for it"
+
+[[candidate]]
+repo = "payloadcms/payload"
+sha = "463c9754c7c57682df41321520c68f48cbb57bcc"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a list of packages whose build scripts pnpm 10 may run"
+
+[[candidate]]
+repo = "payloadcms/payload"
+sha = "a6e494ed6b8488e186e7e1b02d3bb0a9309c0bbd"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "the user type became a union that may lack email, and the templates were not changed with it"
+
+[[candidate]]
+repo = "payloadcms/payload"
+sha = "66318697dd6161917f92fe97c83a1d50fc17a095"
+group = "repair"
+round = 1
+cause = "numeric_threshold"
+reason = "a browser test allows two network requests where the page makes three"
+
+[[candidate]]
+repo = "payloadcms/payload"
+sha = "d78550c561f4b08c45301171d5bc81175cc58b3e"
+group = "repair"
+round = 1
+cause = "config"
+reason = "lint rules of the templates, stricter since an update of ESLint half an hour before"
+
+[[candidate]]
+repo = "payloadcms/payload"
+sha = "3bbbcbd4baab9d76014d5fde8f3915db9bd28413"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "makes a CI job blocking"
+
+[[candidate]]
+repo = "payloadcms/payload"
+sha = "460d50baa3af2f9d75917ffcfccc7ab9056dee57"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "fixes how windows stack; the title only matches \"should build off\""
+
+[[candidate]]
+repo = "payloadcms/payload"
+sha = "8e5e23ab6ec230475160ff17be6a7892430de2aa"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a type error in the code of users, not in this repo"
+
+[[candidate]]
+repo = "payloadcms/payload"
+sha = "cc05937633c4bcb4e72c3c8ec0746ea1a6b3f3a5"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "wrong import statements in a library; its next release fixes them"
+
+[[candidate]]
+repo = "payloadcms/payload"
+sha = "727d71b1058a0dd83ac94b98ffe1f63feb0de1a6"
+group = "revert"
+round = 1
+cause = "single_bad_change"
+reason = "a layout fix that spoiled the highlighting"
+
+[[candidate]]
+repo = "payloadcms/payload"
+sha = "6f5374704034716d75501f391081e1532a0e75ee"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "taken back to be worked on before its release"
+
+[[candidate]]
+repo = "payloadcms/payload"
+sha = "6aa9da73f80974bc11c7f2a90a6a612df509f83f"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "taken back in favour of another design"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "df1c0355cb270726f6ad2efd433fec4945ea1131"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "one change deleted a helper file and left an import of it in a test it edited"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "878b1b538414df8d6414b9be16c359cc80351ff4"
+group = "repair"
+round = 1
+cause = "unclear"
+reason = "moves the pointer to a private submodule, which cannot be read"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "31fa54f5eaeea16a3b71ca4e4f119cf0bed7ee81"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "corrects an upload form; the title only matches \"master json\""
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "3e712e0442dd309e9160cdddd264084136dcddc1"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "adds a type check to five packages and fixes what it finds"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "80df2481f67aeca28fd10ad40732200329341033"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the list of packages whose build scripts pnpm may run"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "866bd2859bca46c68b9daed9a13b8d01bfefc556"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "adds a type check of test files to CI and fixes what it finds"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "fd719e25a9aa222b825ef565d7ebc37c15768399"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "adds a type check of an example app to CI and fixes what it finds"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "2481ce520e38d5b18c2d9a4cced1204ee897534a"
+group = "repair"
+round = 1
+cause = "config"
+reason = "versions of the compiler that the CI tests use"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "6736e40c62411388ca9aca69ed24dde04b3d4c6e"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "import order in a commit pushed to main"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "5fa7fd1977d21e16ec83801ab5fe246838fd6107"
+group = "repair"
+round = 1
+cause = "config"
+reason = "versions of the ESLint parser"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "3eb546335e0fe5da1e9c5958242c99b2e244750b"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "an esbuild update no longer builds for old Safari without a setting"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "336e752eae69a50669cfd83c3f9299e146f01376"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change added an error log that reads two fields of a command; the second renamed both fields and all uses it knew"
+first = "4b0e6e204b06634c8f2cb715552c8472531aa0bc"
+second = "780c05c232515491faa7abb002a1c86987b585b7"
+repair = "336e752eae69a50669cfd83c3f9299e146f01376"
+file = "apps/api/src/app/workflows-v2/usecases/generate-preview/generate-preview.usecase.ts"
+symbol = "GeneratePreviewCommand.identifierOrInternalId"
+evidence_first = "adds workflowIdOrInternalId: command.identifierOrInternalId and stepIdOrInternalId: command.stepDatabaseId to a catch block; both fields exist"
+evidence_second = "renames the fields to workflowIdOrInternalId and stepIdOrInternalId; its branch left main before the error log was added"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "5428505b41a22bdcf2e0e9551631354460b4ed43"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "one change removed a type and kept the function that uses it"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "5de6ee78bd6e53cd1c3eff0320cad9d17c75f8f0"
+group = "repair"
+round = 1
+cause = "config"
+reason = "which files the commit hook formats"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "e8efe38edf81262e696a54bb7417af8aacf3ed57"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "3f0efc02bc34ebdc73033cb3055d0ab4148466da"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "8579d89e135d0822d3b9e588210936100fc1bcd3"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "8eafa29bb29c885bae1d67a7a20cc55c18f69fbd"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "79fc7b27f7cb981fe4e436de834e1b9d4b236ee5"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "directus/directus"
+sha = "f118b89dee1b0fdf6e46f081fdf5479fe1b94dfb"
+group = "revert"
+round = 1
+cause = "config"
+reason = "the new release workflow is taken back right after a release"
+
+[[candidate]]
+repo = "directus/directus"
+sha = "6772c85355903be3ba64545c642ad2bc4f06babd"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "directus/directus"
+sha = "24f7f852668eb3ed737d03b63ebe7134c60373b6"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "directus/directus"
+sha = "9d14784928483f9a7b63cec5a1ba5732c2415037"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "a link in the readme"
+
+[[candidate]]
+repo = "RocketChat/Rocket.Chat"
+sha = "ef47698212ced07de246a5f0a88a0016f9f3298e"
+group = "repair"
+round = 1
+cause = "config"
+reason = "image type for tests of forks"
+
+[[candidate]]
+repo = "RocketChat/Rocket.Chat"
+sha = "66c2134eaab75c6a33caadbb4c967754aecd8225"
+group = "repair"
+round = 1
+cause = "config"
+reason = "tool versions of a CI job after its runner was updated"
+
+[[candidate]]
+repo = "RocketChat/Rocket.Chat"
+sha = "4432e5193701476a85fe056a9acd5b637de1755a"
+group = "repair"
+round = 1
+cause = "config"
+reason = "image architecture for tests of forks"
+
+[[candidate]]
+repo = "RocketChat/Rocket.Chat"
+sha = "2f28c1c2683f43ddd5d609d5a8cb0bd1ed274365"
+group = "repair"
+round = 1
+cause = "config"
+reason = "permissions of the CI workflow"
+
+[[candidate]]
+repo = "RocketChat/Rocket.Chat"
+sha = "e64e2bbb45675836edbe2fc5dd94dd56d8ee05cd"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "formatting of one line in the merge of a release branch, which was resolved by hand"
+
+[[candidate]]
+repo = "RocketChat/Rocket.Chat"
+sha = "fef3aef806aa3b220247048b61df2f815ecc685c"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "RocketChat/Rocket.Chat"
+sha = "8c2bdb8980e5888d7e5ab1f08111f4036ce50dd4"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "RocketChat/Rocket.Chat"
+sha = "dfab37f845019aef10363fa42651408857ec09eb"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "RocketChat/Rocket.Chat"
+sha = "741b87fb95e4f8159c62e5599a403bda1c9bbb8f"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "RocketChat/Rocket.Chat"
+sha = "281c22ad77f17dddd00f116e38f775eb2570a4a2"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pandas-dev/pandas"
+sha = "4d117b82635354cba7c0120fa5426b07f51d4281"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "one change tests the dtype instead of the class, which the type checker cannot follow"
+
+[[candidate]]
+repo = "pandas-dev/pandas"
+sha = "95cb257feff6d8cfd7d79c7244610f9c0940589e"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "adds tests; the title only matches \"verified fixed on main\""
+
+[[candidate]]
+repo = "pandas-dev/pandas"
+sha = "db12163988ce45b88f8a2528491690af6ce55b27"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "a Cython release whose code triggers a compiler warning"
+
+[[candidate]]
+repo = "pandas-dev/pandas"
+sha = "c29e741d9cb62193fc0569dacf29c6e62e63f847"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change added a test that calls a method; the second deprecated that method, and the tests treat its warning as an error"
+first = "fcb882642cf85795e7cfd313ef5f0348f1e56ee6"
+second = "6f3a217a486355f1dc50860a01e2885228808fec"
+repair = "c29e741d9cb62193fc0569dacf29c6e62e63f847"
+file = "pandas/tests/base/test_conversion.py"
+symbol = "DataFrame.iterrows"
+evidence_first = "adds a case that calls pd.DataFrame(index=x).iterrows(), which gives no warning yet"
+evidence_second = "makes iterrows warn and changes the tests that call it; its branch does not have the new case"
+
+[[candidate]]
+repo = "pandas-dev/pandas"
+sha = "10b841796c8d9f750d572bf59da33348923a7183"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "one change used C++ that older Apple compilers do not know"
+
+[[candidate]]
+repo = "pandas-dev/pandas"
+sha = "8fd69d482de4c8a249c0c58b7b2fd053b749b073"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pandas-dev/pandas"
+sha = "5c2795a3f8fe4486f370c6b674eb0c7be7839f47"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pandas-dev/pandas"
+sha = "e9e1b32f14eccf429d2de298b7aa488cf6dcc5df"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pandas-dev/pandas"
+sha = "391107a9545b10ead39b1857636ab7630dea8575"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pandas-dev/pandas"
+sha = "b1c71bf9b7c27b5aff8d3b5340dfe556350a1d6b"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "45ed0ec35d95f08bbd0bd2e1e3f828c7ed9924c1"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the workflow that publishes a preview of the docs"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "4f1875dd54bcf8bbc3487154c622b183537e10ff"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the workflow that publishes a preview of the docs"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "0d32021d913a94eb24a400aa9fa50f5c4fc9a7d3"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the workflow that publishes a preview of the docs"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "1501b37e0fa09d1cdc177650399e97a3d0b2fcfc"
+group = "repair"
+round = 1
+cause = "flaky_test"
+reason = "a test that starts another interpreter and is sometimes too slow"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "0adb76a21fc3e1adad18d85796804ffeafde7cc0"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "models that a provider shut down"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "a7d1d98ec913e72e4decd440f9005bda1f5ac158"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the script that reports how long CI takes"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "7ba103796eb487ad02d71f2e8be253bca65d6005"
+group = "repair"
+round = 1
+cause = "config"
+reason = "login of the job that posts a release"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "4d261d5072bd23032c76269eba0b5921ad8c8d4e"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the workflow that publishes a preview of the docs"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "a64dc1496e57d247c29d5b2679ac3ba838d77e58"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change made a method an async context manager; the second added an example to the docs, which the tests run, that uses it with a plain with"
+first = "4d0f8fff2550cedec18e0dab3b4901779f1b34ee"
+second = "cad6cd2a9ca053e32610c4dff17792158dbbc040"
+repair = "a64dc1496e57d247c29d5b2679ac3ba838d77e58"
+file = "docs/graph.md"
+symbol = "Graph.iter"
+evidence_first = "turns Graph.iter into an async context manager and changes its uses to async with"
+evidence_second = "adds \"with order_graph.iter(...)\" to docs/graph.md; on its branch iter is still a plain context manager"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "543b4f810fdab24197cfd9ef30db1676fcc531cc"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the CI job for the lowest supported versions did not install them"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "38bf50ac55fdd7cb91ecc964e8288df2d0406a19"
+group = "repair"
+round = 1
+cause = "config"
+two_changes = true
+reason = "the first change made every test fail that starts Python without a marker; the second added such a test. The repair also moves images to another registry and corrects a time limit"
+first = "1c96491fe883065efed53f365beb4e9738b4547e"
+second = "24baca87f553758308294d872d68e82e67efec16"
+repair = "38bf50ac55fdd7cb91ecc964e8288df2d0406a19"
+file = "tests/clai2/test_stderr_relay.py"
+symbol = "test_relay_keeps_fork_notices_off_the_terminal"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "d676f16942131f615341d3853ab0cbada35fdf1c"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the release job lacked a tool"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "fb24f32d38c6a295cc43dcfc81a6710cdc94b200"
+group = "repair"
+round = 1
+cause = "flaky_test"
+reason = "sixteen tests that fail when a CI machine stalls"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "bc4e0d8d796537a5907fda296c14cabec163efaa"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the workflow that publishes a preview of the docs"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "83035695833de5b1bc28c5f98a60bd20790de60b"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the workflow that publishes a preview of the docs"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "5b4bacbcafc8dde64014244ff8a09db06eb07255"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "a459860ab25439b6336bb1a39ccc01266df201aa"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "a link in the docs"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "f3f40fe37bef1ee152c5f10907c5041444b75ee5"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "93281e75c338541db4bbc5b1ac6c765f6d9dde00"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "97bbf3187173dbea546b5899df67eedf55419901"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "ea0a25d7fed37bd503a39b501381878ff2eb5ab4"
+group = "repair"
+round = 1
+cause = "config"
+reason = "an install option of the docs build"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "a92c032ff69ca6ec84451f8e13af1109d1a4f9ca"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "turns on a type check rule and fixes what it finds"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "37b339f8c468f4c6ba82514629e631c189c4fc50"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "moves a token read off the event loop; the title only matches \"build\""
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "05a61f9508b6045c4c5ce73e132607fcd049301a"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a wrong upper limit for the version of mypy"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "0c723af4b0c2ac8db3cce930e54f11fefaaddedb"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "turns on a type check rule and fixes what it finds"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "0e287763cd1fbe252ea7ec72660a9b086cb349a2"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "trailing spaces in a new test"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "69595b09142c606440bf42c96e355257c0c2d84b"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a new package was listed without the docs page it needs"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "fc417aaf17b2df7f6389f77bbdec64a114706bf0"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "turns on a type check rule and fixes what it finds"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "6c23c711fb234083e427ad2c2def8501897c9a6d"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a branch already had the rename of a variable and lost the line that defines it when it was brought up to date"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "8060b371bbcfd529d2fa1b60e5fac9478ea38e84"
+group = "repair"
+round = 1
+cause = "config"
+reason = "which command CI runs for one package"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "2d0713c2fc5a457578635b03b7a00e970ce534ee"
+group = "repair"
+round = 1
+cause = "config"
+reason = "which command CI runs for one package"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "a4fb5f1a7a84861862f2c773855a7ddb1c29639f"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a clearer message when a package is not installed"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "907f36a6e9d5e17d43c710c5dde60db8c97f3c0c"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "an update of the lock file brought a stricter type check"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "62db04c43a0246555147e01ac0f2af399aa2211a"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "7cb9388c335fc3d2720fa22c9f155e9669f65b1e"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "ends a temporary skip in CI"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "8e4c433541a0636aad3eb3b3fc4013075cb5fb0e"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "9c160e2368f7f44bd41e967a7b3371208cf13a52"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "7d4e9d8cdafd29454853ae24ff933669c2873d7b"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "moves a file back"
+
+[[candidate]]
+repo = "hashicorp/nomad"
+sha = "f3fe893c53d20681232700eb67f89f7478c2fa4e"
+group = "repair"
+round = 1
+cause = "config"
+two_changes = true
+reason = "the first change added a needless conversion while the linter skipped that folder by mistake; the second made it check all folders again"
+first = "d45dd6d8404922a8e7cd13c1691c6da5aa80854b"
+second = "e9a0e365db85654e1448cbb34440fe5e995b434f"
+repair = "f3fe893c53d20681232700eb67f89f7478c2fa4e"
+file = "client/allocrunner/taskrunner/vault_hook.go"
+symbol = "handleRenewalFailure"
+
+[[candidate]]
+repo = "hashicorp/nomad"
+sha = "270ab1011e8f5269235ce71964344c65f11d6923"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "turns on a lint rule and fixes what it finds"
+
+[[candidate]]
+repo = "hashicorp/nomad"
+sha = "9778fa49127078ae7635e6fc93641945c0edde1e"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "broken links in the docs"
+
+[[candidate]]
+repo = "hashicorp/nomad"
+sha = "4e5e3946827f531ca46706654015ef3ff9d54c53"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "takes back an update of twenty dependencies; no reason given"
+
+[[candidate]]
+repo = "hashicorp/nomad"
+sha = "0b699996988367b5df3654bebb0b462da71daee5"
+group = "revert"
+round = 1
+cause = "external_dependency"
+reason = "a dependency update whose own tests fail"
+
+[[candidate]]
+repo = "vitessio/vitess"
+sha = "4eb164e3dd81aed16a44f25a8d95d1622f9a6877"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a commit hook misread the version of the linter"
+
+[[candidate]]
+repo = "vitessio/vitess"
+sha = "85660db2bc9624f0d9d27cfdcba0c2b36b54c7e2"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a new image had an older Go than go.mod asks for, already when it landed"
+
+[[candidate]]
+repo = "vitessio/vitess"
+sha = "c307c442f03c40893f972a82b09fb29f01523340"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change added a mutex to a file; the second replaced the wait group there, the last use of sync on its branch, and removed the import"
+first = "fb897e3c2777e6f2c25583147b0f703f3055273c"
+second = "8b925babab1695efe59c8232b39fb1a6fb833e1e"
+repair = "c307c442f03c40893f972a82b09fb29f01523340"
+file = "go/vt/vtorc/logic/keyspace_shard_discovery.go"
+symbol = "sync"
+evidence_first = "adds var refreshAllKeyspacesAndShardsMu sync.Mutex; the file imports sync"
+evidence_second = "uses errgroup in place of sync.WaitGroup and removes the import of sync; its branch has no mutex in the file"
+
+[[candidate]]
+repo = "vitessio/vitess"
+sha = "113642971087c5baa9a5bf6f2aaaf52ce6c25973"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "210fd6b5e3b97e6349be1910efc79521ba4107a4"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a CI job selected no tests"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "55a51ece790c957ddaa99213d8e22145f5069c69"
+group = "repair"
+round = 1
+cause = "config"
+reason = "where CI reads its secrets"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "0f6eea252a416f8911037f20863d43c31b4ed4cd"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "lets the compiler toolchain build assembler files"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "c329967d9a9bcb3d89baf8e39208b37c0eecc010"
+group = "repair"
+round = 1
+cause = "config"
+reason = "one change deleted a file and left its line in the list of owners"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "80b29cc0a7b8dc75447a6e2607c2fff7487b268d"
+group = "repair"
+round = 1
+cause = "generated_file"
+two_changes = true
+reason = "the first change added a snapshot of addresses and lines of a test program; the second changed that program"
+first = "a9ce0008d1341306506c73fd821b6ae0cfb68e2c"
+second = "dbed176b5f2ef37bab1f92a6c13e88858843f465"
+repair = "80b29cc0a7b8dc75447a6e2607c2fff7487b268d"
+file = "pkg/dyninst/gosym/testdata/snapshot/simple.arch=amd64,toolchain=go1.24.3.out"
+symbol = "main.intArg"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "854d35eab7ca442d6b4f843bfc45c51504a948dd"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "import order in one file"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "4176286eb210f15469d5320a980ea006264bfbb9"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "lets the linter run on another system"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "4e47cd267969f931ff5bc000e6d1b6172372df56"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the task that tests changes of the CI configuration"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "35a0d1cec368a8bea71acd55d18efb93136d6f71"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "one change removed a parameter of a function and left a call that passes it"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "75ecb28276de061ae899fd6ae05c03bdb0cb12bc"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a test that had never been compiled"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "20ead36f1040197027c8e5bba3793dcc3daaf5e6"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the paths that start a CI job lacked a moved folder"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "59ff289df16cd4aee3e357be9be2d8899faccb6c"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "build tags for another system than the one that builds"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "db6fccbd5d492548a0ef6f9ecb87abb4bade9711"
+group = "repair"
+round = 1
+cause = "generated_file"
+two_changes = true
+reason = "the first change added a snapshot of generated code; the second changed the order in which that code is made"
+first = "d0c17900d634ca5da3ee65079815c9a83dc263bf"
+second = "1f09e73f637ca131173cc3b19d928cdba9d183a6"
+repair = "db6fccbd5d492548a0ef6f9ecb87abb4bade9711"
+file = "pkg/dyninst/compiler/testdata/snapshot/simple.arch=amd64,toolchain=go1.24.3.sm.txt"
+symbol = "main.PointerChainArg"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "4b168d40ef7be136a085b09f4549f5da9ebeead1"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a CI job on main compared a commit with itself"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "9d38d9a1c7aa1c609072c8668af2312000569a66"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a new CI job blocked the pipeline"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "1048cbc9b09f40bdf17d0bc31d9ab8ca54c8adfe"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "37d5a40ea2abde9e74c4d6282adcef1883d764b5"
+group = "revert"
+round = 1
+cause = "flaky_test"
+reason = "a race in the tests that was there before, made worse by the timing of one change"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "2b1e79a222f6277491e9c4c609ac6c0e0d9d55b0"
+group = "revert"
+round = 1
+cause = "single_bad_change"
+reason = "one change caused an incident"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "77aa534a067c2e17fb3ca3bf999a33f2f922aa90"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "1a9833779ed9faecbc7b10afe846e6e6e7b39ae1"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "7be2e739085cec3cc08f71c3c46425ad38ec8ef9"
+group = "revert"
+round = 2
+cause = "config"
+reason = "cache settings of CI"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "e410af25bd1549c606cda9f21d36af2004e25f32"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "d33b2d235699e924e43e9a9af698480f54866d90"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "1dee06e512345e9df62422ff8a65c2feba648a11"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "4891941aa6136b5b7ae17327a52d767c5f47c53b"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "RocketChat/Rocket.Chat"
+sha = "0cf41cf69e7f8f7d34d0979099ade02734580b7d"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "RocketChat/Rocket.Chat"
+sha = "83f1191d3988beb7646b0c5fa5dbe5f8f5fc1bca"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "RocketChat/Rocket.Chat"
+sha = "ef4af4c8ceb82336ab9e2323b7889586a8c3b535"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "RocketChat/Rocket.Chat"
+sha = "8dffc8d8d180fb8ee21d487e287bd7185d4aa656"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "94b43053ed648e98e1be78abdb73c82ae9d4423f"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "a new provider was linked from the docs but not listed in them"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "78625442219685cd7f41a47bac95a966a7681e6a"
+group = "repair"
+round = 2
+cause = "flaky_test"
+reason = "seven tests that fail when a CI machine stalls"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "1b2760e1fdc5055f83a41ec376b22d75c30e5e45"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "f9c5e3fcaadc9dd0290939676863dfe7072170cd"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "136ffa9a2a60e1b98fe89db50884973ab4942259"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "7a09324cd5c2579952a78ecd12044400ed65bab3"
+group = "revert"
+round = 2
+cause = "not_a_break"
+reason = "the text of an issue form"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "a60f0e11ca59ea82b90294ae12c1ef556af7965a"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "1de7fa8f3af1d144e71e1ae77789ae17e89e8985"
+group = "revert"
+round = 2
+cause = "not_a_break"
+reason = "ends a temporary skip of tests"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "bb625081c8e8063dda16654c077ebc835838bacc"
+group = "revert"
+round = 2
+cause = "not_a_break"
+reason = "removes a banner about an incident"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "ee6fce5586fe0d5cf38ec162d172afaf491f2782"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "7a158c7f1c38263f99a656d3587ea56348ef879c"
+group = "revert"
+round = 2
+cause = "not_a_break"
+reason = "says the change is not needed yet"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "5015188530e3122c392bb75dbfa795827b08293a"
+group = "revert"
+round = 2
+cause = "not_a_break"
+reason = "ends a temporary skip in CI"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "b4006c290d3afdff4234e1c4ef474cb75faf3016"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "a clean-up of lint warnings"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "9347881950a91ec4e1f65adc1d50ca86bd75ab55"
+group = "repair"
+round = 2
+cause = "config"
+reason = "build tags of a test task"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "38b97cbaf2d3451e2d0d58312af9211203877e64"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "one change moved a package and left a file for all systems that needs Linux"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "04e94f0dbc86727055bb2ceff58d49f10986b097"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "build options for one library"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "2daacf95ca178fd5becc63e855d92e6026fcb71f"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "makes a program smaller"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "435af28ad03a67c25010cd31099dcad80947815d"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "one change added a function and calls it without its first argument"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "b5fb8397a267982f4ea0ae2657cc6da851e70b36"
+group = "repair"
+round = 2
+cause = "config"
+reason = "how CI starts some end-to-end tests"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "bf19c87fa6015930a4c36adae17fd1f57d7cafc6"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "a clean-up of lint warnings"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "d10bfd8bfe466509648140335b10a969fc3938ca"
+group = "repair"
+round = 2
+cause = "config"
+reason = "a CI job for a database that only ran by hand"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "1eaadc26b2f8e2bfcb64dae39ab6ca5dfbaaeec8"
+group = "repair"
+round = 2
+cause = "config"
+reason = "which images a nightly job uses"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "1f23ad50272f26002d68125695fdc57fe4128b3d"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "a lint task checked some folders twice"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "9525ada1df4f6980824e579ab10ff199e16d88f6"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "a wrong error message for users; the title only matches \"type errors\""
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "12105229e37cfedebbb2132d51ae74b1404dc7bb"
+group = "repair"
+round = 2
+cause = "two_changes"
+reason = "the first change removed a constant with its last use; the second added a use of it"
+first = "a8c2777f7050224dbb2b062e5600e9424321c9e5"
+second = "b3da0c10af8067da41026724240c4153073037b7"
+repair = "12105229e37cfedebbb2132d51ae74b1404dc7bb"
+file = "pkg/opentelemetry-mapping-go/otlp/attributes/source.go"
+symbol = "attributeServiceInstanceID"
+evidence_first = "removes the constant attributeServiceInstanceID and every use of it"
+evidence_second = "adds attrs.Get(attributeServiceInstanceID); its branch still has the constant"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "8b2527f8005dc324e92f6a648fc0fa16d517d301"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "db103915279bdf13ebb5717ded65492f42ea7458"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "c049a32a279f2a7fb9724dece4bc5c0cf1fce0ee"
+group = "revert"
+round = 2
+cause = "single_bad_change"
+reason = "a bot takes back one change after a job for its image failed on main"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "bb8a789b936485812bb302ab41ca471f16ad4106"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "95c9d7bb7779b573aef01a739d91a63fc919b1e3"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "852db32993168ae98c9b0095fda7678b5918617a"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "1240b6e69ca14cbafe150d0ced5118d0fd07f67d"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "adde8dd899d826abad39e9ab13c2b62f6321ba69"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "16ea11e93557103b33a424407471ee6d687b4077"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "4a94bea1bf808344aaaada974857ce102b1654fb"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "f74a093ae387b3bc92970c65eb6eef81e4be2b29"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "8c91c4b49e62d42bf3f85617f08febe09477f453"
+group = "revert"
+round = 3
+cause = "config"
+reason = "login of the job that posts a release"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "d10f036db45580abad82b2e49ded54ac393f17ea"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "4f09bf07785d1c8360b4f66fa9bd6f8c633c815f"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "75f0400d39d89149763a0852cfd6011e95fe977c"
+group = "revert"
+round = 3
+cause = "not_a_break"
+reason = "ends an experiment in CI"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "311675a517f51ec6c77454124293c58df517e952"
+group = "revert"
+round = 3
+cause = "not_a_break"
+reason = "ends a skip of tests in CI"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "f2410f7ea79e478f4e281bd3a4b531c7e87925ec"
+group = "revert"
+round = 3
+cause = "single_bad_change"
+reason = "one change brought lint errors into another package"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "643355fa2df2d6221a521aeb07c1e4ee3fb18df7"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "187131c55c1b788da38124c6e7917151249746d6"
+group = "revert"
+round = 3
+cause = "not_a_break"
+reason = "taken back to discuss how to release it"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "635ce60a2293b45e79ec57d0a86fed92bfc5112a"
+group = "revert"
+round = 3
+cause = "not_a_break"
+reason = "ends a temporary skip in CI"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "cc466279fc56cf0b0f90dbe71d3520077b3d02c6"
+group = "revert"
+round = 3
+cause = "not_a_break"
+reason = "ends a temporary pause of a CI feature"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "f372702243194421d9444bcee6144dd1349db460"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "e0282c3a470dce0997939118d5527a8ba977b2c6"
+group = "revert"
+round = 3
+cause = "single_bad_change"
+reason = "one change caused an incident"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "9ca69c934b182a793cbeb522994932b082f967c8"
+group = "revert"
+round = 3
+cause = "single_bad_change"
+reason = "one change caused an incident"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "90047385d2a5ea9ec640150b98f663377c48505b"
+group = "revert"
+round = 3
+cause = "single_bad_change"
+reason = "lands a change again that had failed the tests on Heroku, with a fix"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "ff93a41a3e24ccaa0fe5400f0b95cd21e523414c"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "700dd7983e6f8413bc842e394a8bdcbeb17f28c2"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "f74d062c42a6e8ec9abee9efe6bee18c8aefadff"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "7e61bcaf8bc1a4d9eccb3ca941c393d597938be8"
+group = "revert"
+round = 4
+cause = "single_bad_change"
+reason = "one change deleted code by mistake"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "eb19786a05b35633f3799f8514326501814554e5"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "cda77a79cdfde33cca6491d7f4e1b5f63facd57b"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "c317d5eb2b360dba73250b3ce55e876477fd31cb"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "5f9a376fdf0b3b782e256b61a8bb642299d3d545"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "2e15bb7178cdc833967e7a90795678246baddfca"
+group = "revert"
+round = 4
+cause = "single_bad_change"
+reason = "an unfinished feature was merged by accident"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "aff49a9272db28bfb83efca9124e9181ee835b1d"
+group = "revert"
+round = 4
+cause = "not_a_break"
+reason = "ends a temporary skip of a type check"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "c235328b3923738809517a45c870fc610b6bee33"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "053fb16a05fc0132bb83f5a6709073efd39ecdd7"
+group = "revert"
+round = 4
+cause = "not_a_break"
+reason = "ends a temporary skip in CI"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "00538ff5fc1084864a54675bfb24b3dd30ef1261"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "ade642b7c5bc3675bd864d67fbad16fc3cc8a585"
+group = "revert"
+round = 4
+cause = "not_a_break"
+reason = "ends a temporary skip of tests"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "383bc8f2ef87c46f81b11ceac7bfe54d5de2b589"
+group = "revert"
+round = 4
+cause = "not_a_break"
+reason = "ends a temporary skip in CI"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "f1ba530f4f4ebfad9c45cee96120591c50eab5c2"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "02d2f08eb69c4ffc1228a7be82632da585cddb31"
+group = "revert"
+round = 4
+cause = "single_bad_change"
+reason = "one change broke an end-to-end test, says the bot that takes it back"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "9f2e8a4e15c9ba8e2ef6586160d46bd8d769fd2f"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "f6ffa8c13bd9e7b52b2caf2dfd59ab625a18dfe5"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "428a91ee4754803b24c040eeb0a1e1bb993c30db"
+group = "revert"
+round = 4
+cause = "not_a_break"
+reason = "turns a skipped test on again"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "6b6a4c6e9c70371306824a3643a6c9b7f62deb39"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "d29e07227bc54e475acfe9fd67246be0537f6143"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "f5d32d7850f3d514d6e162aee82efed23d2a434a"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "981ecb3d1c5a48f28de6f37daf5b7c8728d4270a"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "d1c386585c731ec5b91b0384eb62157ea8045865"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "lands a change again; no reason given"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "c7a3591dfb6d43678dbdb2e283d39975a81f6b75"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "9188e5187f7a1bb45abf9afdc38253d8815d1ed2"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "004d63bd3cb05b846c6fbe447176bbff8709f7b4"
+group = "revert"
+round = 5
+cause = "not_a_break"
+reason = "ends a temporary limit on a dependency"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "b20b6cc471d6fc1537b72edc388d629eb361ca3d"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pydantic/pydantic-ai"
+sha = "1e0e99c35cb75a0caa2a88a34af0e27b85917abc"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "a24712f7f740ba28ad2b2eaef156a37e417012e7"
+group = "revert"
+round = 5
+cause = "not_a_break"
+reason = "ends a temporary skip in CI"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "106c6ac273ec7f9f53ef18dd60feb7f6b521211c"
+group = "revert"
+round = 5
+cause = "not_a_break"
+reason = "ends a temporary skip in CI"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "8fa38dc143faecec0287395bce4484af4b82254c"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "b149cce5f8a68e0122ef590c98b3ec8e229586cc"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "0ba03d8f3a40eafca6fe2f688046778653e117d2"
+group = "revert"
+round = 5
+cause = "single_bad_change"
+reason = "one change broke an example in the docs"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "1949ffc1787358e02692ad47c0f519ad396af83d"
+group = "revert"
+round = 5
+cause = "external_dependency"
+reason = "a new Go version, after which a Windows test failed"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "bffaa29bb01b85ef2be4fa32c0005f46dbf13eac"
+group = "revert"
+round = 5
+cause = "single_bad_change"
+reason = "a bot takes back one change after an installer test failed on main"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "8a5e662d8c58c592bbba0766f66d04cabef762cf"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "85a1ca499a419b6becd89725b7639e0ac680e4c4"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "5742833c52a291c9da842b1d67e7e587a63f9892"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "novuhq/novu"
+sha = "fb2183f24123a6d03c3123a70975bcea425935ae"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langchain-ai/langchain"
+sha = "96115ebb5ce50361724a81b801578e89c2aa0783"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "a7803a057c15c16b9ff0305d24ca3cf25502af86"
+group = "revert"
+round = 6
+cause = "single_bad_change"
+reason = "one change caused an incident"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "2d5820cd7016962021ee7da1fea495e56b853b97"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "73b648669fbd81754bf0e296fc826988e7581dbe"
+group = "revert"
+round = 6
+cause = "single_bad_change"
+reason = "a bot takes back one change after the Heroku tests failed on main"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "fc889949ffc302eae896fe741838788c3ff4c267"
+group = "revert"
+round = 6
+cause = "single_bad_change"
+reason = "a new default made an end-to-end test fail more often"
+
+[[candidate]]
+repo = "DataDog/datadog-agent"
+sha = "a6464a43fdf9ece2de9be60e1ecf7641b72885e1"
+group = "revert"
+round = 6
+cause = "single_bad_change"
+reason = "one change caused an incident"

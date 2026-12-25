@@ -1,0 +1,233 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "pydantic/pydantic-ai",
+ "pool": 5786,
+ "merges": [
+  {
+   "merge": "0061657f90235063c279dcaaa61ab04984b4a2dc",
+   "pr": 14086,
+   "kind": "squash",
+   "base": "d1f60c38a3dc5b0f0243447742d65439f5a3cff7",
+   "head": "805b62a5f1327179c9fd1bc864579dac217fc017",
+   "merge_base": "6d6ed5bbd312a71ac8993355dafa0e438fa644a0",
+   "title": "Report `'incomplete'` for a streamed response that ends before the provider's terminal event (#14086)",
+   "same_tree": true
+  },
+  {
+   "merge": "fd3468a88b6de4d0ca0caa3586f002e58c45637c",
+   "pr": 8746,
+   "kind": "squash",
+   "base": "dcfdae19ff2aa55135f3bfb54c47122e0fad3ad4",
+   "head": "e122eb3c1138352aa69f0749480832a0da242f59",
+   "merge_base": "08f4cc2757d107a37d6697b976cbaa034830a6c9",
+   "title": "Keep realtime user turns whole when the microphone streams continuously on providers without input item IDs (#8746)",
+   "same_tree": true
+  },
+  {
+   "merge": "cd99fbc21959731de84807724c997430115ce65e",
+   "pr": 9824,
+   "kind": "squash",
+   "base": "5c76623b6180c58bf257b8b3925b4aa59ec47e91",
+   "head": "fc65902a1651eb7caffe086a5c22ea539e146efe",
+   "merge_base": "c2b59fd9c9136e22d88d3b70c489ae6d4280020b",
+   "title": "Route `.agents/*.tsv` changes through lightweight checks (#9824)",
+   "same_tree": true
+  },
+  {
+   "merge": "78e153af1c15d0c982b4c99451c9b95fc501e8f0",
+   "pr": 6720,
+   "kind": "squash",
+   "base": "d68835b13d55b5bd9c1055893b4a9c5e794905ec",
+   "head": "be300310be98823f78ee227e8f7230c31a10c4f0",
+   "merge_base": "799cb909cc64fcc65f7795ffcbcc2d234f6a07a0",
+   "title": "Enforce specific rule codes on type-ignore comments with ruff `PGH003` (#6720)",
+   "same_tree": true
+  },
+  {
+   "merge": "c5a0bbaa7e1d2ed19bbf580e0bee0e8720c58ea6",
+   "pr": 5450,
+   "kind": "squash",
+   "base": "d0f59594ccefd859e74ea2b30b934a9b8c5bfa6e",
+   "head": "1c6cbdafe08e07c8a142f4e9a73b4a374d0dc3c7",
+   "merge_base": "c236d05e3209c1f1a206d9abcbd8b1418dd4e21c",
+   "title": "docs: drop nonexistent `logfire.current_span()` from `Instrumentation` docstring (#5450)",
+   "same_tree": true
+  },
+  {
+   "merge": "21fc4c9b12bcfe0d97277815ed3780bb04cfc439",
+   "pr": 9715,
+   "kind": "squash",
+   "base": "69790f5e52bb2a071cee7d2b41fcee8ab54c90e5",
+   "head": "719f4b54d2cd9dae492f7506c358e1e742a4d575",
+   "merge_base": "3184a7d2ae121eed238e4cd965b1d85fa0fa9374",
+   "title": "Preserve the current request when retained user turns exhaust the `SummarizingCompaction` tail budget (#9715)",
+   "same_tree": true
+  },
+  {
+   "merge": "52aced1d27dca2c598bdfbb0b5ab4c6f128a68ba",
+   "pr": 14645,
+   "kind": "squash",
+   "base": "f86aba910e85c9b3bdabdb172014fc99c1beadae",
+   "head": "5bc478bd321bdd1f7586480248b3930c352ed650",
+   "merge_base": "8374858df05a50339c8d6a304e10e0ce2a7117ad",
+   "title": "Add per-tool `ui_visibility` so UI adapters can keep tool results from the client (#14645)",
+   "same_tree": true
+  },
+  {
+   "merge": "0798599006f3174c3bb43d17f23faab609ae31ac",
+   "pr": 14303,
+   "kind": "squash",
+   "base": "48152fb97f25ea53792c4285eec058371f0e2c89",
+   "head": "a89f33c0486f529aca125b1d9c803da9c404d677",
+   "merge_base": "52d0ebc99ff7d1d8ed841f4992fed8f08f19a210",
+   "title": "Fix flaky `test_capture_records_each_request_per_test` by giving the capture's seeded draw a generator no other thread draws from (#14303)",
+   "same_tree": true
+  },
+  {
+   "merge": "728887708077111118e3e59a153b85913b761016",
+   "pr": 8036,
+   "kind": "squash",
+   "base": "7bde4d2a215ebf26b9790aca5985046dcf227a19",
+   "head": "9f30630bb8e8aee09550ce8832dc70b888090f43",
+   "merge_base": "e1357f6adb6a129ebb0228e803708ffd7d67354c",
+   "title": "Render `ToolChoice` on the settings API reference page (#8036)",
+   "same_tree": true
+  },
+  {
+   "merge": "2f0af094c3b6704b907a81cc48acda456c559add",
+   "pr": 12548,
+   "kind": "squash",
+   "base": "dafa6ce6a991582908c12caaee922b627ae15da2",
+   "head": "53a75100f18538719af907836c7bb55352318fea",
+   "merge_base": "fb64b4100c0882b4d5e1be8b9a38d7ae6b70c795",
+   "title": "Include docstring admonition sections and whole annotated Returns sections in tool descriptions (#12548)",
+   "same_tree": true
+  },
+  {
+   "merge": "d5801e62cbf2bc9457e1ff579b56d4ed65bb648d",
+   "pr": 1358,
+   "kind": "squash",
+   "base": "583ac1a0793b88f7b67fbb4dad90b09a8dd586f9",
+   "head": "a3d6608b3afd826be50eae87c0df48351fa39652",
+   "merge_base": "14eced907d2451b635ce84eb235ae24bba6c1a9a",
+   "title": "Add dependencies to evals (#1358)",
+   "same_tree": true
+  },
+  {
+   "merge": "86fe4a8be4ee9011391c8afd39f736d6b3a740ff",
+   "pr": 13292,
+   "kind": "squash",
+   "base": "4628116e85d1e845a376f45438408163227add9b",
+   "head": "05f89827cfa7046eb2306b9b1cf6cb8fb5d417b1",
+   "merge_base": "40d250c375b56d6fd0e375349c2ec00e4bed18e6",
+   "title": "Make `clai2` code mode find an agent's own `Permissions` and limit its workspace mount for `ToolCallJudge` and `Hooks` checks (#13292)",
+   "same_tree": true
+  },
+  {
+   "merge": "2a20f137aa5c9e84c7ec4c3a806a20778b6fcd80",
+   "pr": 11577,
+   "kind": "squash",
+   "base": "68357985934eeb89606ecf5f36424acbdeb857a8",
+   "head": "96e90fb8cc98a8f02b98ea4203ec2dc8050fa0cf",
+   "merge_base": "a95631856380c54f87aecb4d6d552496d436c304",
+   "title": "Dispatch `OnlineEvaluation` evaluators once per durable run instead of on every replay (#11577)",
+   "same_tree": true
+  },
+  {
+   "merge": "df1c053805672a304c19164d98512e5dfd7fc15b",
+   "pr": 1031,
+   "kind": "squash",
+   "base": "77d75fa0da8ff8b09ed5bf7171094285a2b7fb83",
+   "head": "f6b48b8d3c11e45d7fa12bee685d66ff44335170",
+   "merge_base": "cc068d2b1b293600743cdbbef014978e68ea53ea",
+   "title": "Add `pai` CLI (#1031)",
+   "same_tree": true
+  },
+  {
+   "merge": "a3479289b23866c73f669817e493dfab1de4235e",
+   "pr": 15190,
+   "kind": "squash",
+   "base": "76fdb2d386a9bfdf0e20592a4c8c1fb46079aad6",
+   "head": "4834c46d0db8a3ebd30fb9f14c8b454d96ed4207",
+   "merge_base": "ff32d39cb19a58c4a6098925a4907c793ae597b9",
+   "title": "Re-send a nested instruction file that changed since `RepoContext` surfaced it (#15190)",
+   "same_tree": true
+  },
+  {
+   "merge": "bd14c5aff175f6ace7601fb45f214248a9b720fe",
+   "pr": 12145,
+   "kind": "squash",
+   "base": "746f593ceeb36c99c3f48925445ffce59bd476d7",
+   "head": "2d923f740a2c9dabf30a12fe2078a9bf6817a144",
+   "merge_base": "6d257195b5922b33f173ff8e55f5923d3d6c9393",
+   "title": "Make the `Dataset.evaluate` sync-task timeout test and the batch-filling test independent of runner speed (#12145)",
+   "same_tree": true
+  },
+  {
+   "merge": "0dd31e0881295cfb3df286f5ff01de85537573e5",
+   "pr": 12951,
+   "kind": "squash",
+   "base": "8afdd4d6d80f7e2b9e508c9ab139423c231ec3b4",
+   "head": "a31440e5ef1768bd754cd25baa8f967d68f013d0",
+   "merge_base": "d74f0201ebeec59565d5317d4d1e2ae743c7819e",
+   "title": "Refresh the label catalog with `image-generation` and a `media` description (#12951)",
+   "same_tree": true
+  },
+  {
+   "merge": "77dd16c9e96fee6ee166b9b25674517e5268dec2",
+   "pr": 12333,
+   "kind": "squash",
+   "base": "5552d3a371785e638943842ef65f9ffc6ea08e15",
+   "head": "393159488a188dd7422f640d2a1e26205466290f",
+   "merge_base": "be782aaab3ee11609d9ba3f0da759d3d7215e738",
+   "title": "Raise `ModelConnectionError` when the connection drops while the `openai` SDK reads a streamed error body (#12333)",
+   "same_tree": true
+  },
+  {
+   "merge": "e81cbd9902950a0bdc3956eefe46400718a51f05",
+   "pr": 10803,
+   "kind": "squash",
+   "base": "ee68202bd6bdf1337ecfc119bb7912f457d33ba1",
+   "head": "7e55cd766289a83a69aa23f9b18e48cf34d06e29",
+   "merge_base": "77b915a2c488c60aed1ac58cc9a66f1448d99cb4",
+   "title": "Add `non_retryable_model_errors` to `TemporalDurability` to stop Temporal retrying specific model error categories (#10803)",
+   "same_tree": true
+  },
+  {
+   "merge": "4a119b89c731c4d86a3c3ea2f97dadf822855504",
+   "pr": 5188,
+   "kind": "squash",
+   "base": "b4de8aeeef4044c3b91cc77594f3f9729b80dfcc",
+   "head": "ccb41b7b7341f440a406f88477b131321e10f4a8",
+   "merge_base": "aa43e93286dea7baa4d29a5da8c18a3c9634c444",
+   "title": "fix(toolsets): warn when prepare callbacks return `None` (#5188)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "b80fad652dbd37920d2304e338ce533a5bcae7b4",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "8809abe5f740e35dd559d34e7c222b97cb8130f6",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "2d6656061a902eed2a4af006b58889f62f1c91d4",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "35d054dcb7efca70d81814c71ed543ee2c3361cc",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "bce2e76ce14c1a448b803c34549c4d2805d61238",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "e72170ef4010fd31865da09b59e032dfa4cbb8ef",
+   "reason": "main had not moved"
+  }
+ ]
+}

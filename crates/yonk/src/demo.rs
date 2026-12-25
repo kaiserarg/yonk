@@ -540,6 +540,25 @@ struct RepoTree<'a> {
 }
 
 impl RepoFiles for RepoTree<'_> {
+    fn files_named(&self, names: &[String]) -> Option<Vec<String>> {
+        let args = [
+            "ls-tree",
+            "-r",
+            "-z",
+            "--full-tree",
+            "--name-only",
+            self.rev,
+        ];
+        let out = self.repo.git(&args).ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let tree = String::from_utf8(out.stdout).ok()?;
+        let named = |p: &&str| names.iter().any(|n| p.rsplit('/').next() == Some(n));
+        let paths = tree.split_terminator('\0').filter(named);
+        Some(paths.map(str::to_owned).collect())
+    }
+
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {
         paths
             .iter()
@@ -813,6 +832,17 @@ mod tests {
                     None
                 ]
             );
+
+            // A changed path is listed all the same: it is there, unread.
+            let names = ["util.go", "go.mod", "til.go"].map(String::from);
+            let listed = tree.files_named(&names).unwrap();
+            assert_eq!(listed, ["go.mod", "util/util.go"]);
+            assert_eq!(tree.files_named(&[]), Some(Vec::new()));
+            let unknown = RepoTree {
+                rev: "no-such-rev",
+                ..tree
+            };
+            assert_eq!(unknown.files_named(&names), None);
         }
     }
 
