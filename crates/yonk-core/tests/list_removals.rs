@@ -461,6 +461,175 @@ fn an_element_one_side_moves_and_a_new_one_with_its_tag_merge() {
     assert_clean(JSX, [&b, &o, &t], &want);
 }
 
+/// `Bar` below `top`, which can declare what its children use.
+fn under(top: &str, children: &str) -> String {
+    format!("{top}\n{}", bar(children))
+}
+
+/// One side uses in `new` what the other removes from `top`: in the new
+/// condition, and in the new child next to a condition.
+fn conflict_when_removed(paths: &[&str], top: &str, without: &str, read: &str) {
+    let guard = format!("      {{!{read} && edit(id)}}\n");
+    let child = format!("      <History of={{{read}}} />\n");
+    let added = [CHILD, "      <History />\n"].concat();
+    assert_conflict(
+        paths,
+        [&under(top, CHILD), &under(top, &guard), &under(without, &added)],
+    );
+    assert_conflict(
+        paths,
+        [
+            &under(top, CHILD),
+            &under(without, GUARDED),
+            &under(top, &[CHILD, &child].concat()),
+        ],
+    );
+}
+
+const FLAGS: &str = "const flags = {\n  a: true,\n  compact: false,\n  z: true,\n};\n";
+
+#[test]
+fn a_key_of_an_object_in_the_file_that_the_other_side_removes_or_renames_conflicts() {
+    for without in [
+        FLAGS.replace("  compact: false,\n", ""),
+        FLAGS.replace("compact", "small"),
+    ] {
+        for read in [
+            "flags.compact",
+            "flags?.compact",
+            "flags['compact']",
+            "('compact' in flags)",
+        ] {
+            conflict_when_removed(JSX, FLAGS, &without, read);
+        }
+    }
+}
+
+#[test]
+fn an_enum_member_that_the_other_side_removes_conflicts() {
+    let top = "enum Mode {\n  Full,\n  Compact,\n  Last,\n}\n";
+    let without = top.replace("  Compact,\n", "");
+    conflict_when_removed(&["a.tsx"], top, &without, "Mode.Compact");
+    conflict_when_removed(&["a.tsx"], top, &without, "is(id, Mode.Compact)");
+}
+
+const HOOK: &str = "function useView() {\n  const all = load();\n  return {\n    a: all.a,\n    compact: all.c,\n    z: all.z,\n  };\n}\n";
+
+#[test]
+fn a_key_of_what_a_hook_in_the_file_returns_that_the_other_side_removes_conflicts() {
+    let without = HOOK.replace("    compact: all.c,\n", "");
+    let added = [CHILD, "      <History />\n"].concat();
+    for (head, read) in [
+        ("  const view = useView();\n", "view.compact"),
+        // The other side leaves the name it no longer gets, which it never used.
+        ("  const {a, compact} = useView();\n", "compact"),
+        ("  const {a, compact: small} = useView();\n", "small"),
+    ] {
+        let guard = format!("      {{!{read} && edit(id)}}\n");
+        let file = |top: &str, children: &str| format!("{top}\n{}", with_head(head, children));
+        assert_conflict(
+            JSX,
+            [&file(HOOK, CHILD), &file(HOOK, &guard), &file(&without, &added)],
+        );
+    }
+    // The side with the condition starts to take the key out itself.
+    let head = "  const {compact} = useView();\n";
+    let [b, o, t] = [
+        format!("{HOOK}\n{}", with_head("", CHILD)),
+        format!("{HOOK}\n{}", with_head(head, GUARDED)),
+        format!("{without}\n{}", with_head("", &added)),
+    ];
+    assert_conflict(JSX, [&b, &o, &t]);
+}
+
+#[test]
+fn a_removed_property_that_a_condition_looks_for_with_in_conflicts() {
+    let all = ["id: string", "compact?: boolean", "last: string"];
+    let [b, o, t] = [
+        with_props(&all, CHILD),
+        with_props(&all, "      {!('compact' in props) && edit(id)}\n"),
+        with_props(
+            &["id: string", "last: string"],
+            &[CHILD, "      <History compact />\n"].concat(),
+        ),
+    ];
+    assert_conflict(&["a.tsx"], [&b, &o, &t]);
+}
+
+/// The other side reads the same property itself, so it still has it.
+#[test]
+fn a_property_that_the_other_side_reads_too_merges() {
+    let head = "  const {a} = view;\n  log(flags.compact);\n";
+    let file = |children: &str| format!("{FLAGS}\n{}", with_head(head, children));
+    let guard = "      {!flags.compact && edit(id)}\n";
+    let [b, o, t, want] = [
+        file(CHILD),
+        file(guard),
+        file(&[CHILD, HISTORY].concat()),
+        file(&[guard, HISTORY].concat()),
+    ];
+    assert_clean(JSX, [&b, &o, &t], &want);
+}
+
+/// The same text, but not the same object.
+#[test]
+fn a_property_that_the_other_side_reads_from_something_else_conflicts() {
+    let guard = "      {!flags.compact && edit(id)}\n";
+    let added = [CHILD, HISTORY].concat();
+    let without = FLAGS.replace("  compact: false,\n", "");
+    let inner = "  const last = all.map(flags => flags.compact);\n";
+    let file = |top: &str, head: &str, children: &str| {
+        format!("{top}\n{}", with_head(head, children))
+    };
+    assert_conflict(
+        JSX,
+        [
+            &file(FLAGS, inner, CHILD),
+            &file(FLAGS, inner, guard),
+            &file(&without, inner, &added),
+        ],
+    );
+    // The side with the condition reads it from what it puts there anew.
+    let [old, new] = ["old", "flags"].map(|from| {
+        format!("  const view = {from};\n  log(id);\n  log(view.compact);\n")
+    });
+    assert_conflict(
+        JSX,
+        [
+            &file(FLAGS, &old, CHILD),
+            &file(FLAGS, &new, "      {!view.compact && edit(id)}\n"),
+            &file(&without, &old, &added),
+        ],
+    );
+}
+
+const SAVE: &str = "      <Button\n        onClick={e => {\n          e.preventDefault();\n          save();\n        }}\n      />\n";
+
+/// A handler the other side has on the same element gets the same event.
+#[test]
+fn an_event_handler_that_the_other_side_has_too_merges() {
+    let long = "      <Menu>\n        <Undo />\n        <Redo />\n        <Copy />\n        <Cut />\n        <Paste />\n        <Find />\n        <Next />\n      </Menu>\n";
+    let [b, o, t, want] = [
+        bar(&[SAVE, long, CHILD].concat()),
+        bar(&[long, SAVE, GUARDED].concat()),
+        bar(&[SAVE, long, CHILD, HISTORY].concat()),
+        bar(&[long, SAVE, GUARDED, HISTORY].concat()),
+    ];
+    assert_clean(JSX, [&b, &o, &t], &want);
+}
+
+#[test]
+fn a_callback_that_reads_a_property_the_other_side_can_have_removed_conflicts() {
+    conflict_between(&[SAVE, GUARDED], &[CHILD, HISTORY]);
+    let list = "      <List of={users} row={x => x.name} />\n";
+    let [b, o, t] = [
+        bar(&["      <List of={items} row={x => x.name} />\n", CHILD].concat()),
+        bar(&["      <List of={items} row={x => x.name} />\n", CHILD, list].concat()),
+        bar(&["      <List of={items} row={x => x.name} />\n", GUARDED].concat()),
+    ];
+    assert_conflict(JSX, [&b, &o, &t]);
+}
+
 /// The parameter list, its type and the body of one function.
 fn load(names: &[&str], types: &[&str], body: &str) -> String {
     let lines = |of: &[&str]| of.iter().map(|l| format!("  {l}\n")).collect::<String>();

@@ -27,8 +27,13 @@
 //!   whatever else they hold (see [`Version::added_tags`]). A moved element is
 //!   not an added one;
 //! - a name in one side's new lines that the other side removed, renamed or
-//!   declared anew in this unit (see [`names_hold`]). Names from outside the
-//!   unit are checked on the merged file, as for every merge;
+//!   declared anew in this unit (see [`names_hold`]). Constants, imports and
+//!   types from outside the unit are checked on the merged file, as for every
+//!   merge. Object keys and enum members are not, hence the next point;
+//! - a property read in one side's new lines, unless the other side reads the
+//!   same one from the same thing (see [`reads_hold`]). What declares it can
+//!   be anywhere in the file, and this rule sees one unit, so it can't tell
+//!   whether the other side removed it;
 //! - a name in one side's new lines that base declares, or has as a property,
 //!   on a line the other side changed (see [`Version::names_on`]);
 //! - a merged unit that declares a name twice in one scope, also when a side
@@ -103,7 +108,9 @@ pub(super) fn merge(
         return None;
     }
     let hold = names_hold(&b, &o, &t, &merged, &ours_new, &moved[0])?
-        && names_hold(&b, &t, &o, &merged, &theirs_new, &moved[1])?;
+        && names_hold(&b, &t, &o, &merged, &theirs_new, &moved[1])?
+        && reads_hold(&b, &o, &t, &ours)?
+        && reads_hold(&b, &t, &o, &theirs)?;
     hold.then_some(text)
 }
 
@@ -381,13 +388,11 @@ impl<'a> Version<'a> {
         Some(found)
     }
 
-    /// Whether `nodes` use one of `names`, also as a string (`x['a']`).
+    /// Whether `nodes` use one of `names`, also as a string (`x['a']`,
+    /// `'a' in x`, `has(x, 'a')`).
     fn uses_any(&self, nodes: &[Node], names: &HashSet<&str>) -> Option<bool> {
         for node in nodes {
-            let quoted = matches!(node.kind(), "string" | "template_string")
-                && node
-                    .parent()
-                    .is_some_and(|p| matches!(p.kind(), "subscript_expression" | "pair_pattern"));
+            let quoted = matches!(node.kind(), "string" | "template_string");
             if (quoted || is_name(*node)) && names.contains(unquoted(self.of(*node)?)) {
                 return Some(true);
             }
@@ -475,6 +480,123 @@ impl<'a> Version<'a> {
         }
         Some(None)
     }
+
+    /// All nodes of the unit.
+    fn nodes(&self) -> Vec<Node<'_>> {
+        let mut found = vec![self.tree.root_node()];
+        let mut at = 0;
+        while let Some(node) = found.get(at).copied() {
+            found.extend(named_children(node));
+            at += 1;
+        }
+        found
+    }
+
+    /// Where the name `node` is declared: outside the unit, in its outermost
+    /// function or beside that. `None` for a name of an inner scope, which can
+    /// be another thing each time.
+    fn level(&self, node: Node, declared: &Declared) -> Option<Level> {
+        let name = self.of(node)?;
+        let mut up = Some(node);
+        while let Some(scope) = up {
+            if declared.contains_key(&(scope.id(), name)) {
+                if scope.kind() == "program" {
+                    return Some(Level::Beside);
+                }
+                let function = match scope.kind() {
+                    "statement_block" => scope.parent()?,
+                    _ => scope,
+                };
+                let mut above = std::iter::successors(function.parent(), Node::parent);
+                let outermost = is_function(function) && !above.any(is_function);
+                return outermost.then_some(Level::Function);
+            }
+            up = scope.parent();
+        }
+        Some(Level::Outside)
+    }
+
+    /// A property read as its text and what its variables are. `None` if one
+    /// is of an inner scope, or for `this`.
+    fn read(&self, node: Node, declared: &Declared) -> Option<(&'a str, Vec<Level>)> {
+        let mut levels = Vec::new();
+        let mut todo = vec![node];
+        while let Some(node) = todo.pop() {
+            if matches!(node.kind(), "this" | "super") {
+                return None;
+            }
+            if is_variable(node) {
+                levels.push(self.level(node, declared)?);
+            }
+            todo.extend(named_children(node));
+        }
+        Some((self.of(node)?, levels))
+    }
+
+    /// The handler that `read` takes its event from: the tag and the text of
+    /// the attribute, for `e.preventDefault` in `<Tag onClick={e => ..}>`.
+    fn event_handler(&self, read: Node, declared: &Declared) -> Option<(&'a str, String)> {
+        let event = read.child_by_field_name("object")?;
+        let method = self.of(read.child_by_field_name("property")?)?;
+        if event.kind() != "identifier" || !matches!(method, "preventDefault" | "stopPropagation") {
+            return None;
+        }
+        let name = self.of(event)?;
+        let function = std::iter::successors(event.parent(), Node::parent)
+            .find(|scope| declared.contains_key(&(scope.id(), name)))?;
+        let attribute = function.parent()?.parent()?;
+        if function.kind() != "arrow_function" || attribute.kind() != "jsx_attribute" {
+            return None;
+        }
+        self.attribute(attribute)
+    }
+
+    /// The tag that `attribute` is on, and its text without white space.
+    fn attribute(&self, attribute: Node) -> Option<(&'a str, String)> {
+        let tag = attribute.parent()?.child_by_field_name("name")?;
+        Some((self.of(tag)?, squeezed(self.of(attribute)?, "")))
+    }
+
+    /// What each name is declared as, wherever in the unit that is.
+    fn declarations(&self) -> Option<HashMap<&'a str, Vec<Node<'_>>>> {
+        let mut found: HashMap<_, Vec<_>> = HashMap::new();
+        for node in self.nodes() {
+            let Some((_, names)) = declaration(node) else {
+                continue;
+            };
+            // Of a function without parentheses, only its parameter.
+            let what = node.child_by_field_name("parameter").unwrap_or(node);
+            for name in names {
+                found.entry(self.of(name)?).or_default().push(what);
+            }
+        }
+        Some(found)
+    }
+
+    /// The texts of all assignments, in order.
+    fn assignments(&self) -> Option<Vec<&'a str>> {
+        let nodes = self.nodes().into_iter();
+        let kinds = |n: &Node| {
+            matches!(
+                n.kind(),
+                "assignment_expression" | "augmented_assignment_expression" | "update_expression"
+            )
+        };
+        let mut found: Vec<_> = nodes
+            .filter(kinds)
+            .map(|n| self.of(n))
+            .collect::<Option<_>>()?;
+        found.sort_unstable();
+        Some(found)
+    }
+}
+
+/// See [`Version::level`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Level {
+    Outside,
+    Beside,
+    Function,
 }
 
 type Declared<'a> = HashMap<(usize, &'a str), usize>;
@@ -657,6 +779,174 @@ fn names_hold(
         }
     }
     Some(true)
+}
+
+/// Whether every property that the new lines of `side` read is still there: the
+/// other side reads the same one from the same thing, so it did not remove it
+/// (or its own code is broken already). A key that a pattern takes out of an
+/// object is a read too.
+fn reads_hold(b: &Version, side: &Version, other: &Version, hunks: &[Hunk]) -> Option<bool> {
+    let new: Vec<_> = hunks
+        .iter()
+        .map(|h| side.bytes(&h.1))
+        .collect::<Option<_>>()?;
+    let touched = |n: &Node| {
+        new.iter()
+            .any(|r| r.start < n.end_byte() && n.start_byte() < r.end)
+    };
+    let nodes: Vec<_> = side.nodes().into_iter().filter(touched).collect();
+    // A key taken out of an object that this unit can't show.
+    if nodes.iter().any(|n| is_key_of_pattern(*n)) {
+        return Some(false);
+    }
+    let reads: Vec<_> = nodes
+        .iter()
+        .copied()
+        .filter(|n| is_property_read(*n))
+        .collect();
+    let used = |n: &&Node| is_variable(**n);
+    let variables: Vec<_> = nodes.iter().filter(used).copied().collect();
+
+    let (declared, declared_other) = (side.declared()?, other.declared()?);
+    let theirs = other.nodes();
+    let taken = taken_out(side)?;
+    for name in &variables {
+        // Declared by a pattern: the other side must use the name as well.
+        if taken.contains(side.of(*name)?) {
+            let level = side.level(*name, &declared);
+            let same = |n: &Node| {
+                is_variable(*n)
+                    && other.of(*n) == side.of(*name)
+                    && other.level(*n, &declared_other) == level
+                    && !is_bound(*n)
+            };
+            if level.is_none() || !theirs.iter().any(same) {
+                return Some(false);
+            }
+        }
+    }
+    if reads.is_empty() {
+        return Some(true);
+    }
+
+    let kept: HashSet<_> = theirs
+        .iter()
+        .filter(|n| is_property_read(**n) && !is_written(**n))
+        .filter_map(|n| other.read(*n, &declared_other))
+        .collect();
+    let handlers: HashSet<_> = theirs
+        .iter()
+        .filter(|n| n.kind() == "jsx_attribute")
+        .filter_map(|n| other.attribute(*n))
+        .collect();
+    let mut from = Vec::new();
+    for node in reads {
+        match side.read(node, &declared) {
+            Some(read) if kept.contains(&read) => from.push(node),
+            _ => match side.event_handler(node, &declared) {
+                Some(handler) if handlers.contains(&handler) => {}
+                _ => return Some(false),
+            },
+        }
+    }
+    same_origins(b, side, from)
+}
+
+/// Whether the variables in `nodes` of `side` come from what they come from in
+/// base: the same declarations, also of the variables in those.
+fn same_origins<'s>(b: &Version, side: &'s Version, nodes: Vec<Node<'s>>) -> Option<bool> {
+    if b.assignments()? != side.assignments()? {
+        return Some(false);
+    }
+    let (was, now) = (b.declarations()?, side.declarations()?);
+    let mut seen = HashSet::new();
+    let mut todo = nodes;
+    while let Some(node) = todo.pop() {
+        todo.extend(named_children(node));
+        if !is_variable(node) || !seen.insert(side.of(node)?) {
+            continue;
+        }
+        let name = side.of(node)?;
+        let (was, now) = (was.get(name), now.get(name));
+        let was: Vec<_> = was.into_iter().flatten().map(|n| b.of(*n)).collect();
+        let texts: Vec<_> = now.into_iter().flatten().map(|n| side.of(*n)).collect();
+        if was != texts {
+            return Some(false);
+        }
+        todo.extend(now.into_iter().flatten());
+    }
+    Some(true)
+}
+
+/// The names that a `const {a} = ..` of `v` takes out of an object. Not those
+/// of a parameter: its type or its callers say what it has.
+fn taken_out<'a>(v: &Version<'a>) -> Option<HashSet<&'a str>> {
+    let mut found = HashSet::new();
+    for node in v.nodes() {
+        let pattern = match node.kind() {
+            "variable_declarator" => node.child_by_field_name("name")?,
+            "for_in_statement" => node.child_by_field_name("left")?,
+            _ => continue,
+        };
+        for name in bound(pattern) {
+            let mut up = std::iter::successors(name.parent(), Node::parent);
+            if up
+                .by_ref()
+                .take_while(|n| *n != node)
+                .any(|n| n.kind() == "object_pattern")
+            {
+                found.insert(v.of(name)?);
+            }
+        }
+    }
+    Some(found)
+}
+
+/// Whether `node` is the name in a pattern, not a use of it.
+fn is_bound(node: Node) -> bool {
+    node.parent().is_some_and(|p| {
+        let is = |field: &str| p.child_by_field_name(field) == Some(node);
+        match p.kind() {
+            "pair_pattern" => is("value"),
+            "assignment_pattern" | "object_assignment_pattern" => is("left"),
+            "variable_declarator" => is("name"),
+            "array_pattern" | "rest_pattern" => true,
+            _ => false,
+        }
+    })
+}
+
+fn is_key_of_pattern(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "pair_pattern" | "shorthand_property_identifier_pattern"
+    )
+}
+
+/// `a.b`, `a['b']`, `'b' in a`, and the same in a type or a tag.
+fn is_property_read(node: Node) -> bool {
+    match node.kind() {
+        "member_expression"
+        | "subscript_expression"
+        | "nested_identifier"
+        | "nested_type_identifier"
+        | "lookup_type" => true,
+        "binary_expression" => node
+            .child_by_field_name("operator")
+            .is_some_and(|o| o.kind() == "in"),
+        _ => false,
+    }
+}
+
+/// Whether a property is set or deleted, not read.
+fn is_written(node: Node) -> bool {
+    node.parent().is_some_and(|p| match p.kind() {
+        "assignment_expression" => p.child_by_field_name("left") == Some(node),
+        "unary_expression" => p
+            .child_by_field_name("operator")
+            .is_some_and(|o| o.kind() == "delete"),
+        _ => false,
+    })
 }
 
 /// Some children of one JSX element, next to each other.
