@@ -7,8 +7,20 @@
 //! Exactly one signature may change. Refuse the split if the other side
 //! adds a use of an identifier gained or lost by the signature change,
 //! such as a dropped parameter or the old name in a recursive call.
+//!
+//! When the signature change is to a Go result list, every `return` and every
+//! recursive call must fit the new list, and the changed side only fixed the
+//! ones it saw. So also refuse the split if the other side adds a line inside
+//! one of the function's own `return` statements, adds a mention of the
+//! function, or has a `return` that changed owner: one kept from the base
+//! that is the function's own in only one of the two versions, because a
+//! closure around it came or went. Whether a new `return` would happen to fit
+//! is not judged.
 
 use std::collections::HashSet;
+use std::ops::Range;
+
+use tree_sitter::{Node, Point};
 
 use crate::parse::{named_children, parse_with_tree};
 use crate::{EntityKind, Language};
@@ -32,22 +44,28 @@ pub(super) fn merge(
     };
     let [b, o, t] = [0, 1, 2].map(|i| split(texts[i], names[i], go_decl));
     let (b, o, t) = (b?, o?, t?);
-    let (changed, other_body) = match (o.signature != b.signature, t.signature != b.signature) {
-        (true, false) => (o.signature, t.body),
-        (false, true) => (t.signature, o.body),
+    let (changed, other) = match (o.signature != b.signature, t.signature != b.signature) {
+        (true, false) => (&o, &t),
+        (false, true) => (&t, &o),
         _ => return None,
     };
-    let (was, now) = (idents(b.signature), idents(changed));
+    let new_results = changed.results != b.results;
+    let (was, now) = (idents(b.signature), idents(changed.signature));
     let touched: HashSet<&str> = was.symmetric_difference(&now).copied().collect();
     let uses_changed = |l: &str| touched.iter().any(|w| mentions(l, w));
     // Judge added lines by the merge's own diff, not by their text: a second
     // or moved copy of a base line can introduce a new use too.
-    let lines: Vec<_> = other_body.split_inclusive('\n').collect();
-    let clash = line::diff_hunks(b.body, other_body, opts.diff_algorithm)
-        .into_iter()
-        .flat_map(|(_, added)| added)
-        .any(|i| uses_changed(lines[i]));
-    if clash {
+    let lines: Vec<_> = other.body.split_inclusive('\n').collect();
+    // Added lines the new result list may not fit. The other side kept the
+    // base's signature, so a call to itself uses the base's name.
+    let old_results =
+        |i: usize| other.returns.iter().any(|r| spans(r, i)) || mentions(lines[i], names[0]);
+    let hunks = line::diff_hunks(b.body, other.body, opts.diff_algorithm);
+    let clash = hunks
+        .iter()
+        .flat_map(|(_, added)| added.clone())
+        .any(|i| uses_changed(lines[i]) || (new_results && old_results(i)));
+    if clash || (new_results && !same_returns(&b.returns, &other.returns, &hunks)) {
         return None;
     }
     let head = line_merge(b.head, o.head, t.head, opts);
@@ -67,6 +85,12 @@ struct Split<'a> {
     head: &'a str,
     signature: &'a str,
     body: &'a str,
+    /// A Go declaration's result list as written; empty if it has none, and
+    /// for other languages.
+    results: &'a str,
+    /// Where in `body` each of a Go function's own `return`s starts and ends;
+    /// empty for other languages.
+    returns: Vec<Range<Point>>,
 }
 
 fn split<'a>(text: &'a str, name: &str, go_decl: Option<&str>) -> Option<Split<'a>> {
@@ -96,10 +120,16 @@ fn split<'a>(text: &'a str, name: &str, go_decl: Option<&str>) -> Option<Split<'
         }
         let head = text.get(..text.len() - body.len())?;
         let signature = head.get(decl.start_byte()..)?;
+        let results = match decl.child_by_field_name("result") {
+            Some(node) => text.get(node.byte_range())?,
+            None => "",
+        };
         return Some(Split {
             head,
             signature,
             body,
+            results,
+            returns: own_returns(block, head.matches('\n').count())?,
         });
     }
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
@@ -119,7 +149,60 @@ fn split<'a>(text: &'a str, name: &str, go_decl: Option<&str>) -> Option<Split<'
         head: &text[..end],
         signature: lines[h].trim_end_matches(['\n', '\r']),
         body: &text[end..],
+        results: "",
+        returns: Vec::new(),
     })
+}
+
+/// Where each `return` in the Go function body `block` starts and ends, with
+/// rows counted from `first`. A closure's `return`s are its own, so they are
+/// left out.
+fn own_returns(block: Node, first: usize) -> Option<Vec<Range<Point>>> {
+    let shift = |p: Point| Some(Point::new(p.row.checked_sub(first)?, p.column));
+    let mut returns = Vec::new();
+    let mut stack = vec![block];
+    while let Some(node) = stack.pop() {
+        match node.kind() {
+            "func_literal" => {}
+            "return_statement" => {
+                returns.push(shift(node.start_position())?..shift(node.end_position())?);
+            }
+            _ => stack.extend(named_children(node)),
+        }
+    }
+    Some(returns)
+}
+
+/// Whether line `row` holds any part of the statement at `at`.
+fn spans(at: &Range<Point>, row: usize) -> bool {
+    (at.start.row..=at.end.row).contains(&row)
+}
+
+/// Whether every `return` of `other` is also one of `base`, and every one of
+/// `base` whose first line `other` kept is still one of `other`. `hunks` is
+/// the diff from base to other; no line it adds may be inside `other`'s
+/// `return`s.
+fn same_returns(
+    base: &[Range<Point>],
+    other: &[Range<Point>],
+    hunks: &[(Range<usize>, Range<usize>)],
+) -> bool {
+    // The base line that a line `other` kept came from.
+    let origin = |row: usize| match hunks.iter().rfind(|(_, new)| new.end <= row) {
+        Some((old, new)) => old.end + (row - new.end),
+        None => row,
+    };
+    let from_base = |r: &Range<Point>| {
+        let back = |p: Point| Point::new(origin(p.row), p.column);
+        base.contains(&(back(r.start)..back(r.end)))
+    };
+    let kept = base
+        .iter()
+        .filter(|r| !hunks.iter().any(|(old, _)| old.contains(&r.start.row)))
+        .count();
+    // Different `return`s of `other` come from different ones of `base`, so
+    // equal counts mean none of the kept ones is missing.
+    other.len() == kept && other.iter().all(from_base)
 }
 
 /// A comment or decorator line: may sit in front of a definition's header.
