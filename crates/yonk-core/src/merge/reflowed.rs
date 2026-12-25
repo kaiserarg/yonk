@@ -19,6 +19,11 @@
 //!
 //! The result is parsed again, and must be the editor's code in another
 //! layout. Every doubt answers `None`, which leaves the conflict.
+//!
+//! The formatter may also have edited code, far from the editor's edits: an
+//! unchanged statement, member or JSX element must lie between any two edits
+//! of different sides, and the edits may not share a name (see
+//! [`both_edited`]).
 
 use super::line::{self, DiffAlgorithm};
 use crate::parse::parse_with_tree;
@@ -61,7 +66,10 @@ pub(super) fn merge(
         (true, false) => (&ours, &theirs),
         (false, true) => (&theirs, &ours),
         (true, true) => return None,
-        (false, false) => return repunctuated(&base, [&ours, &theirs], wrap, lang),
+        (false, false) => {
+            return repunctuated(&base, [&ours, &theirs], wrap, lang)
+                .or_else(|| both_edited(&base, [&ours, &theirs], wrap, lang))
+        }
     };
     if only_reindented(&base, formatter) {
         return None;
@@ -78,17 +86,33 @@ fn finish(
     wrap: [&str; 2],
     lang: Language,
 ) -> Option<String> {
+    let edits = token_hunks(&formatter.tokens, &editor.tokens);
+    let body = apply(formatter, editor, &edits, true)?;
+    let merged = enclose(base, formatter, editor, &body, wrap)?;
+    if !same(&Code::read(&merged, wrap, lang)?, editor) {
+        return None;
+    }
+    unwrapped(&merged, wrap)
+}
+
+/// `body` between the merged text before and after the code, wrapped.
+fn enclose(
+    base: &Code,
+    formatter: &Code,
+    editor: &Code,
+    body: &str,
+    wrap: [&str; 2],
+) -> Option<String> {
     let lead = pick(base.lead(), formatter.lead(), editor.lead())?;
     if lead != editor.lead() && !base.lead_only_moved(formatter) {
         return None;
     }
     let tail = pick(base.tail(), formatter.tail(), editor.tail())?;
-    let body = apply(formatter, editor)?;
-    let merged = format!("{}{lead}{body}{tail}{}", wrap[0], wrap[1]);
-    if !same(&Code::read(&merged, wrap, lang)?, editor) {
-        return None;
-    }
-    let inner = merged.strip_prefix(wrap[0])?.strip_suffix(wrap[1])?;
+    Some(format!("{}{lead}{body}{tail}{}", wrap[0], wrap[1]))
+}
+
+fn unwrapped(text: &str, wrap: [&str; 2]) -> Option<String> {
+    let inner = text.strip_prefix(wrap[0])?.strip_suffix(wrap[1])?;
     Some(inner.to_owned())
 }
 
@@ -379,8 +403,11 @@ fn risky(a: &Token, b: &Token) -> bool {
     after || (before && !open)
 }
 
+/// Tokens of one code and the tokens of another that replace them.
+type Hunk = (Range<usize>, Range<usize>);
+
 /// The hunks of the diff from the tokens `a` to `b`.
-fn token_hunks(a: &[Token], b: &[Token]) -> Vec<(Range<usize>, Range<usize>)> {
+fn token_hunks(a: &[Token], b: &[Token]) -> Vec<Hunk> {
     let mut ids = HashMap::new();
     let mut lines = |tokens: &[Token]| {
         tokens.iter().fold(String::new(), |mut out, t| {
@@ -394,37 +421,32 @@ fn token_hunks(a: &[Token], b: &[Token]) -> Vec<(Range<usize>, Range<usize>)> {
     line::diff_ranges(&a, &b, DiffAlgorithm::Myers)
 }
 
-/// The formatter's code, from its first token to its last, with the editor's
-/// token edits.
-fn apply(formatter: &Code, editor: &Code) -> Option<String> {
-    let mut text = formatter.text.get(..formatter.end)?.to_owned();
-    for (from, to) in token_hunks(&formatter.tokens, &editor.tokens)
-        .into_iter()
-        .rev()
-    {
+/// The code of `target`, from its first token to its last, with the edits
+/// `hunks` whose new tokens are in `source`. With `one_line`, `None` when an
+/// edit has a line break.
+fn apply(target: &Code, source: &Code, hunks: &[Hunk], one_line: bool) -> Option<String> {
+    let mut text = target.text.get(..target.end)?.to_owned();
+    for (from, to) in hunks.iter().rev() {
         let (cut, new) = if from.is_empty() {
-            let (span, at_next) = beside(editor, &to)?;
+            let (span, at_next) = beside(source, to)?;
             let at = if at_next {
-                formatter.tokens.get(from.start)?.range.start
+                target.tokens.get(from.start)?.range.start
             } else {
-                formatter.tokens.get(from.start.checked_sub(1)?)?.range.end
+                target.tokens.get(from.start.checked_sub(1)?)?.range.end
             };
-            (at..at, editor.text.get(span)?)
+            (at..at, source.text.get(span)?)
         } else if to.is_empty() {
-            (beside(formatter, &from)?.0, "")
+            (beside(target, from)?.0, "")
         } else {
-            (
-                span(formatter, &from)?,
-                editor.text.get(span(editor, &to)?)?,
-            )
+            (span(target, from)?, source.text.get(span(source, to)?)?)
         };
-        if new.contains(LINE_BREAK) {
+        if one_line && new.contains(LINE_BREAK) {
             return None;
         }
         text.get(cut.clone())?;
         text.replace_range(cut, new);
     }
-    let start = formatter.tokens.first()?.range.start;
+    let start = target.tokens.first()?.range.start;
     text.get(start..).map(str::to_owned)
 }
 
@@ -455,6 +477,263 @@ fn beside(code: &Code, hunk: &Range<usize>) -> Option<(Range<usize>, bool)> {
         }
     }
     Some((prev.range.end..tokens.end, false))
+}
+
+/// The merge when both sides edited different places, and one of them, the
+/// formatter, also moved line breaks. The other's layout must be the base's.
+fn both_edited(
+    base: &Code,
+    [ours, theirs]: [&Code; 2],
+    wrap: [&str; 2],
+    lang: Language,
+) -> Option<String> {
+    let ho = token_hunks(&base.tokens, &ours.tokens);
+    let ht = token_hunks(&base.tokens, &theirs.tokens);
+    if ho.is_empty() || ht.is_empty() {
+        // Only the layout differs, where it can change the meaning.
+        return None;
+    }
+    let (formatter, hf, editor, he) = match (layout(base, ours, &ho)?, layout(base, theirs, &ht)?) {
+        (Layout::Reflowed, Layout::Same) => (ours, ho, theirs, ht),
+        (Layout::Same, Layout::Reflowed) => (theirs, ht, ours, ho),
+        _ => return None,
+    };
+    let sides = [(formatter, hf.as_slice()), (editor, he.as_slice())];
+    if !names(base, formatter, &hf).is_disjoint(&names(base, editor, &he)) || !apart(base, sides)? {
+        return None;
+    }
+    let body = apply(formatter, editor, &shifted(&he, &hf)?, true)?;
+    let merged = enclose(base, formatter, editor, &body, wrap)?;
+    // The same merge in the editor's layout, to compare with.
+    let body = apply(editor, formatter, &shifted(&hf, &he)?, false)?;
+    let check = enclose(base, formatter, editor, &body, wrap)?;
+    let code = Code::read(&merged, wrap, lang)?;
+    let got = code.tokens.iter().map(|t| (t.kind, t.text));
+    if !got.eq(with_edits(base, sides)?) || !same(&code, &Code::read(&check, wrap, lang)?) {
+        return None;
+    }
+    unwrapped(&merged, wrap)
+}
+
+/// The white space between the tokens a side left alone, against the base's.
+enum Layout {
+    Same,
+    /// A line break came or went.
+    Reflowed,
+    /// Anything else, such as another indentation.
+    Moved,
+}
+
+fn layout(base: &Code, side: &Code, hunks: &[Hunk]) -> Option<Layout> {
+    let gap = |code: &Code, i: usize| -> Option<Range<usize>> {
+        Some(code.tokens.get(i)?.range.end..code.tokens.get(i + 1)?.range.start)
+    };
+    let mut layout = Layout::Same;
+    // Where the unchanged tokens before the next hunk start.
+    let (mut b, mut s) = (0, 0);
+    let end = (
+        base.tokens.len()..base.tokens.len(),
+        side.tokens.len()..side.tokens.len(),
+    );
+    for (from, to) in hunks.iter().chain([&end]) {
+        for i in 0..from.start.checked_sub(b)?.saturating_sub(1) {
+            let old = base.text.get(gap(base, b + i)?)?;
+            let new = side.text.get(gap(side, s + i)?)?;
+            if old.contains(LINE_BREAK) != new.contains(LINE_BREAK) {
+                return Some(Layout::Reflowed);
+            }
+            if old != new {
+                layout = Layout::Moved;
+            }
+        }
+        (b, s) = (from.end, to.end);
+    }
+    Some(layout)
+}
+
+/// Every name in the tokens a side removed and added. A string can name a
+/// member, and a template holds code.
+fn names<'a>(base: &Code<'a>, side: &Code<'a>, hunks: &[Hunk]) -> HashSet<&'a str> {
+    let mut names = HashSet::new();
+    for (from, to) in hunks {
+        let old = base.tokens.get(from.clone()).unwrap_or_default();
+        let new = side.tokens.get(to.clone()).unwrap_or_default();
+        for token in old.iter().chain(new) {
+            match token.kind {
+                "string" => {
+                    names.insert(token.text.trim_matches(['"', '\'']));
+                }
+                "template_string" | "template_literal_type" => {
+                    let word = |c: char| !c.is_alphanumeric() && !matches!(c, '_' | '$');
+                    let words = token.text.split(word);
+                    // `${` leaves a `$` of its own.
+                    names.extend(words.filter(|w| !matches!(*w, "" | "$")));
+                }
+                kind if kind.contains("identifier") => {
+                    names.insert(token.text);
+                }
+                _ => {}
+            }
+        }
+    }
+    names
+}
+
+/// Whether something unchanged lies between any two neighbouring edits of
+/// different sides.
+fn apart(base: &Code, sides: [(&Code, &[Hunk]); 2]) -> Option<bool> {
+    let mut edits: Vec<(&Range<usize>, usize)> = Vec::new();
+    for (side, (_, hunks)) in sides.iter().enumerate() {
+        edits.extend(hunks.iter().map(|(from, _)| (from, side)));
+    }
+    edits.sort_by_key(|(from, _)| (from.start, from.end));
+    let anchors = Anchor::all(base);
+    for pair in edits.windows(2) {
+        let &[(a, x), (b, y)] = pair else { return None };
+        if x != y
+            && !anchors
+                .iter()
+                .any(|n| n.between(a, b) && n.unchanged(base, sides).is_some())
+        {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+/// A statement, member or JSX element of the base.
+struct Anchor<'t> {
+    node: Node<'t>,
+    /// Its tokens, and those of the body it is directly in.
+    tokens: Range<usize>,
+    body: Range<usize>,
+}
+
+impl<'t> Anchor<'t> {
+    fn all(base: &'t Code) -> Vec<Self> {
+        let tokens = |node: Node| {
+            let before = |at: usize| base.tokens.partition_point(|t| t.range.start < at);
+            before(node.start_byte())..before(node.end_byte())
+        };
+        let mut found = Vec::new();
+        let mut todo = vec![base.tree.root_node()];
+        while let Some(body) = todo.pop() {
+            let jsx = body.kind() == "jsx_element";
+            let holds = jsx
+                || matches!(
+                    body.kind(),
+                    "program" | "statement_block" | "class_body" | "interface_body" | "object_type"
+                );
+            let mut cursor = body.walk();
+            for node in body.named_children(&mut cursor) {
+                todo.push(node);
+                let element = matches!(node.kind(), "jsx_element" | "jsx_self_closing_element");
+                if holds && node.kind() != "comment" && (element || !jsx) {
+                    found.push(Anchor {
+                        node,
+                        tokens: tokens(node),
+                        body: tokens(body),
+                    });
+                }
+            }
+        }
+        found
+    }
+
+    /// Whether it is between the edits `a` and `b` of one body.
+    fn between(&self, a: &Range<usize>, b: &Range<usize>) -> bool {
+        // Tokens added at the edge of the body can be outside of it.
+        let inside = |edit: &Range<usize>| {
+            let edge = usize::from(edit.is_empty());
+            edit.start >= self.body.start + edge && edit.end + edge <= self.body.end
+        };
+        !self.tokens.is_empty()
+            && a.end <= self.tokens.start
+            && self.tokens.end <= b.start
+            && inside(a)
+            && inside(b)
+    }
+
+    /// `Some` when both sides have it once, at the same place in the tree.
+    /// With a second copy the diff can have taken one for the other.
+    fn unchanged(&self, base: &Code, sides: [(&Code, &[Hunk]); 2]) -> Option<()> {
+        let run = base.tokens.get(self.tokens.clone())?;
+        let place = place(base, &self.tokens, self.node.kind())?;
+        let none: &[Hunk] = &[];
+        for (code, hunks) in [(base, none), sides[0], sides[1]] {
+            let copies = code.tokens.windows(run.len()).filter(|w| {
+                let mut pairs = w.iter().zip(run);
+                pairs.all(|(x, y)| x.kind == y.kind && x.text == y.text)
+            });
+            let at = moved(&self.tokens, hunks)?;
+            if copies.count() != 1 || place != self::place(code, &at, self.node.kind())? {
+                return None;
+            }
+        }
+        Some(())
+    }
+}
+
+/// The kinds of the nodes around the node of `kind` that is these tokens.
+fn place(code: &Code, tokens: &Range<usize>, kind: &str) -> Option<Vec<&'static str>> {
+    let bytes = span(code, tokens)?;
+    let root = code.tree.root_node();
+    let mut node = root.descendant_for_byte_range(bytes.start, bytes.end)?;
+    while node.byte_range() == bytes && node.kind() != kind {
+        node = node.parent()?;
+    }
+    if node.byte_range() != bytes {
+        return None;
+    }
+    let around = std::iter::successors(node.parent(), |n| n.parent());
+    Some(around.filter(Node::is_named).map(|n| n.kind()).collect())
+}
+
+/// Where tokens of the base are after `hunks`. `None` when a hunk overlaps
+/// them.
+fn moved(tokens: &Range<usize>, hunks: &[Hunk]) -> Option<Range<usize>> {
+    let (mut added, mut removed) = (0, 0);
+    for (from, to) in hunks {
+        if from.end <= tokens.start {
+            added += to.len();
+            removed += from.len();
+        } else if from.start < tokens.end {
+            return None;
+        }
+    }
+    let at = |i: usize| (i + added).checked_sub(removed);
+    Some(at(tokens.start)?..at(tokens.end)?)
+}
+
+/// The edits `hunks` of the base, for the base with the edits `others`.
+fn shifted(hunks: &[Hunk], others: &[Hunk]) -> Option<Vec<Hunk>> {
+    let shift = |(from, to): &Hunk| Some((moved(from, others)?, to.clone()));
+    hunks.iter().map(shift).collect()
+}
+
+/// The base's tokens with the edits of both sides.
+fn with_edits<'a>(
+    base: &Code<'a>,
+    sides: [(&Code<'a>, &[Hunk]); 2],
+) -> Option<Vec<(&'static str, &'a str)>> {
+    let mut edits: Vec<(&Hunk, &Code<'a>)> = Vec::new();
+    for (code, hunks) in sides {
+        edits.extend(hunks.iter().map(|hunk| (hunk, code)));
+    }
+    edits.sort_by_key(|((from, _), _)| (from.start, from.end));
+    let mut tokens = Vec::new();
+    let mut add = |code: &Code<'a>, range: Range<usize>| {
+        tokens.extend(code.tokens.get(range)?.iter().map(|t| (t.kind, t.text)));
+        Some(())
+    };
+    let mut at = 0;
+    for ((from, to), code) in edits {
+        add(base, at..from.start)?;
+        add(code, to.clone())?;
+        at = from.end;
+    }
+    add(base, at..base.tokens.len())?;
+    Some(tokens)
 }
 
 /// The merge when neither side has the base's tokens: one side must have them
