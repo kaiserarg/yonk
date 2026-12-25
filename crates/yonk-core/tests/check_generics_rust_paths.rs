@@ -348,3 +348,23 @@ fn another_crates_type_does_not_hide_a_finding() {
     let files = [used(USE), vec![same("src/c.rs", &other)]].concat();
     assert_found("other crate", &files, "src/b.rs", SECOND, "a::S<i32>");
 }
+
+/// `src/c.rs`, which the changing side also edits, uses another `S`, that of
+/// `mod a` in `src/o.rs`. No side changes `src/o.rs`, so the check never sees it
+/// and can't tell the two types apart.
+#[test]
+fn an_unclear_use_on_the_changing_side_does_not_hide_a_finding() {
+    let c = "use crate::o::a;\n\npub fn y(_s: a::S<i32>) {}\n";
+    let edited = format!("{c}\npub fn unrelated() {{}}\n");
+    for (name, b, added) in [
+        (
+            "full path",
+            "pub fn z(s: crate::a::S<i32>) {}\n",
+            "crate::a::S<i32>",
+        ),
+        ("imported module", USE, "a::S<i32>"),
+    ] {
+        let files = [used(b), vec![file("src/c.rs", c, &edited, c)]].concat();
+        assert_found(name, &files, "src/b.rs", SECOND, added);
+    }
+}

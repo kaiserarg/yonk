@@ -13,7 +13,8 @@
 //! reported when the merged text has a use that doesn't fit the new parameters,
 //! and the other side added it and it did fit there. The side that changed the
 //! type must have no such use at all: otherwise it was broken before the merge,
-//! or misread here.
+//! or misread here. A path that only may lead to the type doesn't count there:
+//! it may be of another type with the same name.
 //!
 //! # What is left out
 //!
@@ -120,7 +121,8 @@ fn findings(files: &[RustFile], names: &BTreeSet<&str>) -> Option<Vec<Finding>> 
             MergeSide::Ours => (&ours, &theirs),
             MergeSide::Theirs => (&theirs, &ours),
         };
-        if side.iter().any(|u| u.name == name && misfits(u)) {
+        // An unclear use may be of another type with this name: it hides nothing.
+        if side.iter().any(|u| u.clear && u.name == name && misfits(u)) {
             continue; // Broken before the merge.
         }
         for (file, f) in files.iter().enumerate() {
@@ -601,8 +603,10 @@ struct Use<'a> {
     file: usize,
     text: &'a str,
     args: Args,
-    /// Whether the path surely leads to the target. If not, the use is never
-    /// reported, but may show that a side was broken before the merge.
+    /// Whether the path surely leads to the target. If not, the use is neither
+    /// reported nor taken as a sign that a side was broken before the merge. It
+    /// only counts when looking for what a side added: a use that a side merely
+    /// made clear is not new.
     clear: bool,
 }
 
