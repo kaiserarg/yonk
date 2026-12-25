@@ -21,6 +21,13 @@
 //! JDK's `Serializable` and `Cloneable` have no members, so they are seen
 //! through, unless the name may mean another type.
 //!
+//! A supertype written with its package, `p.K` in an `implements` list or in an
+//! interface's `extends`, is read when `K` is a top-level interface of package
+//! `p` in the merge and no part of `p` may be a type: it doesn't start with an
+//! uppercase letter, and it is no type of the merge, type parameter or import. A
+//! type `p` that the merge doesn't show, in the same package or behind an
+//! `import x.*`, is an accepted risk, since such a name is against convention.
+//!
 //! A type in another file is found by package, and only in the same source tree
 //! (the path without the package's directories) or, from a test tree, in the
 //! main tree of the same module (`src/test/java` and `src/main/java`). Another
@@ -32,7 +39,10 @@
 //! type (a compact source file) are seen in that file only.
 //!
 //! Still missed: a type and its interface in two files of which only one has a
-//! `package`, and an abstract method added to an abstract class.
+//! `package`; an abstract method added to an abstract class; and a supertype
+//! written `p.K<..>`, `new p.K() {}`, a superclass written with its package, an
+//! interface written with its outer type (`O.K`), and one whose name the merge
+//! declares twice, for example also in the package of the class.
 //!
 //! # A type that became `sealed`
 //!
@@ -530,6 +540,9 @@ enum Kind {
 struct Super<'a> {
     /// `None` for a form not read.
     name: Option<&'a str>,
+    /// The text of a name written `p.K`, in an `implements` list or an
+    /// interface's `extends`. Only [`Version::missing`] reads it.
+    path: Option<&'a str>,
     /// The line it is on, from 1.
     line: usize,
 }
@@ -816,6 +829,30 @@ impl<'a> Version<'a> {
         (ty.top_level && found).then_some(t)
     }
 
+    /// The top-level interface of the merge that `path`, written `p.K` in `file`,
+    /// means; `None` when that is unclear, or a part of `p` may be a type.
+    fn resolve_path(&self, file: usize, path: &str) -> Option<usize> {
+        let (package, name) = path.rsplit_once('.')?;
+        let t = self.only(name)?;
+        let ty = self.types.get(t)?;
+        let here = self.files.get(file)?;
+        let there = self.files.get(ty.file)?;
+        if ty.kind != Kind::Interface || !ty.top_level || there.package != Some(package) {
+            return None;
+        }
+        // Without a path there is one file, and it has no root.
+        if ty.file != file && !sees(here.root?, there.root?) {
+            return None;
+        }
+        let may_be_type = |part: &str| {
+            part.starts_with(char::is_uppercase)
+                || self.by_name.contains_key(part)
+                || here.type_params.contains(part)
+                || here.imports.iter().any(|(n, _)| *n == part)
+        };
+        (!package.split('.').any(may_be_type)).then_some(t)
+    }
+
     /// Whether the interface `name` in `file` is one of [`MARKERS`]. An unseen
     /// type of that name in the same package is an accepted risk: it matters
     /// only if it extends the interface that grew and has the new method.
@@ -874,11 +911,13 @@ impl<'a> Version<'a> {
             }
             let mut next: Vec<(usize, bool)> = up.outer.map(|o| (o, false)).into_iter().collect();
             for sup in &up.supers {
-                let name = sup.name?;
-                if self.is_marker(up.file, name) {
-                    continue;
-                }
-                next.push((self.resolve(up.file, name, up.at)?, inherited));
+                let t = match (sup.name, sup.path) {
+                    (Some(name), _) if self.is_marker(up.file, name) => continue,
+                    (Some(name), _) => self.resolve(up.file, name, up.at)?,
+                    (None, Some(path)) => self.resolve_path(up.file, path)?,
+                    (None, None) => return None,
+                };
+                next.push((t, inherited));
             }
             todo.extend(next.into_iter().filter(|n| seen.insert(*n)));
         }
@@ -1072,6 +1111,7 @@ fn declared<'a>(node: Node, src: &'a str, outer: Option<usize>) -> Option<Type<'
                 name: parent
                     .child_by_field_name("type")
                     .and_then(|n| type_name(n, src)),
+                path: None,
                 line: node.start_position().row + 1,
             }];
             // `outer.new I() {}` names a member of the type of `outer`.
@@ -1103,6 +1143,7 @@ fn declared<'a>(node: Node, src: &'a str, outer: Option<usize>) -> Option<Type<'
                     name: s
                         .name
                         .filter(|name| !MARKERS.iter().any(|(_, n, p)| n == name || p == name)),
+                    path: None,
                     ..s
                 }
             })),
@@ -1142,6 +1183,9 @@ fn types<'a>(list: Node, src: &'a str) -> Vec<Super<'a>> {
         .filter(|n| n.is_named())
         .map(|n| Super {
             name: type_name(n, src),
+            path: (n.kind() == "scoped_type_identifier")
+                .then(|| text(n, src))
+                .flatten(),
             line: n.start_position().row + 1,
         })
         .collect()
