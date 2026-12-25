@@ -37,7 +37,9 @@
 //!   same level may, when its `use` has an attribute like `#[cfg]`, or when it
 //!   is a plain `A` in an expression that only a module's glob import binds. A
 //!   macro called as a statement (`konst!(A);`, but also `assert_eq!(e, A);`)
-//!   may bind the names in its arguments, in the block it stands in;
+//!   may bind the names in its arguments, in the block it stands in. One from
+//!   another file that makes an item called `A` without the name in its
+//!   arguments can't be seen;
 //! - every `matches!` when a file in the merge defines or imports its own. One
 //!   from a file outside the merge can't be seen.
 //!
@@ -1050,7 +1052,7 @@ impl<'a> Bare<'a> {
                 if let Some(block) = item.parent().filter(|p| p.kind() == "block") {
                     let names = words(node, src, wanted);
                     self.shadowed_in
-                        .extend(names.map(|n| (n, block.byte_range())));
+                        .extend(names.into_iter().map(|n| (n, block.byte_range())));
                 } else if !matches!(scope(item, src), Some((_, true))) {
                     self.shadowed.extend(words(node, src, wanted));
                 }
@@ -1170,16 +1172,14 @@ impl<'a> Bare<'a> {
 
 /// The wanted names in the text of a macro or of a call of one: it may define
 /// any of them.
-fn words<'a, 'w>(
-    node: Node,
-    src: &'a str,
-    wanted: &'w BTreeSet<&str>,
-) -> impl Iterator<Item = &'a str> + use<'a, 'w> {
+fn words<'a>(node: Node, src: &'a str, wanted: &BTreeSet<&str>) -> Vec<&'a str> {
     let src = text(node, src).unwrap_or_default();
-    (Tokens { src, at: 0 }).filter_map(|t| match t {
-        Token::Word(word) if wanted.contains(word) => Some(word),
-        _ => None,
-    })
+    (Tokens { src, at: 0 })
+        .filter_map(|t| match t {
+            Token::Word(word) if wanted.contains(word) => Some(word),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Whether the name `node` is a new binding, or would be one if no import had

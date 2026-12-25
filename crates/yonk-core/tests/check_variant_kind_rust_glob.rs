@@ -247,6 +247,7 @@ fn a_name_something_else_may_bind_is_left_alone() {
     }
     for body in [
         "use E::*; use other::A; match e { A => {} _ => {} }",
+        "use E::*; #[cfg(unix)] use other::A; match e { A => {} _ => {} }",
         "use E::*; let A = 1; take(&[A]);",
     ] {
         assert_left_alone(&user(body));
@@ -292,10 +293,14 @@ fn a_name_a_macro_in_the_same_block_may_bind_is_left_alone() {
 
 #[test]
 fn two_globs_that_offer_the_name_are_left_alone() {
-    let b = "use crate::a::E;\nuse crate::c::F;\n\npub fn b(e: E) {\n    use E::*;\n    use F::*;\n    match e { A => {} _ => {} }\n}\n";
-    let [e, u] = enum_and_use(UNIT, TUPLE, b);
     let f = "pub enum F {\n    A,\n    C,\n}\n";
-    assert_quiet("two globs", &[e, u, ("src/c.rs", f, f, f)]);
+    for b in [
+        "use crate::a::E;\nuse crate::c::F;\n\npub fn b(e: E) {\n    use E::*;\n    use F::*;\n    match e { A => {} _ => {} }\n}\n",
+        "use crate::a::E::*;\nuse crate::c::F::*;\n\npub fn b(e: crate::a::E) {\n    match e { A => {} _ => {} }\n}\n",
+    ] {
+        let [e, u] = enum_and_use(UNIT, TUPLE, b);
+        assert_quiet(b, &[e, u, ("src/c.rs", f, f, f)]);
+    }
 }
 
 #[test]
