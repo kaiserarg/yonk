@@ -57,8 +57,9 @@
 //!
 //! - `K` misses methods in the merged text and on the side that made it
 //!   abstract, and none in base and on the other side;
-//! - the file has `K` from a top-level `from M import K` (or `K as L`), in the
-//!   merged text and on the side that calls it;
+//! - the file has `K` from a top-level `from M import K` (or `K as L`), or
+//!   calls it through its module (below), in the merged text and on the side
+//!   that calls it;
 //! - the use is new: the abstract side has no call left of anything named `K`
 //!   (or `L`), in any Python file, except in a `with` that expects an
 //!   exception. This is loose on purpose: a call that only moved, or that was
@@ -67,14 +68,28 @@
 //! A file of the merge that can't be read, such as one that doesn't parse, and
 //! that mentions `K` (or `L`) counts as such a call.
 //!
+//! `K` may be written through its module after one of these top-level imports,
+//! under the rules for a base `k.I`: nothing else binds the module's name, and
+//! the file uses it only to read attributes.
+//!
+//! - `import a`, then `a.K()`, or `import p.a`, then `p.a.K()`;
+//! - `import a as x` or `import p.a as x`, then `x.K()`;
+//! - `from p import a` (or `a as x`), then `a.K()` (or `x.K()`), when `p` is a
+//!   package: no file of the merge may be the module `p.py`, and exactly one
+//!   may be `a` in the directory of `p`. No `__init__.py` of the merge above it
+//!   may name `a` or `__getattr__`, have a `*`, or set names unseen.
+//!
 //! What is unclear above is left out here too, except that `K` has abstract
 //! methods of its own and that its call is in another file. A file that
 //! mentions `patch`, `xfail` or `expectedFailure` is also left out.
 //!
-//! Still missed: `K()` in the file of `K`; `import m` with `m.K()`; an import in
-//! a function, or from a module that only re-exports `K`; files outside the
-//! merge; a class that is abstract only through its bases; and any merge where
-//! the abstract side still calls something named `K`.
+//! Still missed: `K()` in the file of `K`; an import in a function, or from a
+//! module that only re-exports `K`; `a.K()` after only `import a.b`, after
+//! `import p.a as a`, or through one of two imports that bind the same first
+//! name; `x = a.K` with `x()`; files outside the merge; a class that is abstract
+//! only through its bases; and any merge where the abstract side still calls
+//! something named `K`. As above, a `p/__init__.py` that the merge didn't change
+//! is not read, so one that binds `a` itself goes unnoticed.
 //!
 //! # Standard names
 //!
@@ -390,7 +405,9 @@ enum Base<'a> {
     Imported {
         paths: Vec<String>,
         name: &'a str,
-        /// The submodules that `import a.b` reads as attributes: `b`.
+        /// The names that a package above the module must not bind: the
+        /// submodules that `import a.b` reads as attributes (`b`), or for
+        /// `from p import a`, `a` and `__getattr__`.
         parts: Vec<&'a str>,
     },
 }
@@ -400,7 +417,7 @@ struct Scan<'t, 'a> {
     names: Names<'t, 'a>,
     /// Every identifier in the file.
     seen: HashSet<&'a str>,
-    /// The function of each call of a plain name.
+    /// The function of each call of a plain name (`K`) or an attribute (`a.K`).
     calls: Vec<Node<'t>>,
 }
 
@@ -425,7 +442,7 @@ fn scan<'t, 'a>(tree: &'t Tree, src: &'a str, path: Option<&'a str>) -> Option<S
         "wildcard_import" => star = true,
         "call" => calls.extend(
             node.child_by_field_name("function")
-                .filter(|f| f.kind() == "identifier"),
+                .filter(|f| matches!(f.kind(), "identifier" | "attribute")),
         ),
         "identifier" => {
             let Some(name) = text(node, src) else { return };
@@ -478,6 +495,7 @@ impl<'a> Module<'a> {
         let Scan { names, seen, calls } = scan(tree, src, path)?;
         let created = calls
             .into_iter()
+            .filter(|f| f.kind() == "identifier")
             .filter_map(|f| Some((text(f, src)?, f)))
             .filter(|(name, f)| names.classes.contains_key(name) && !may_fail(*f, src))
             .map(|(name, _)| name)
@@ -647,8 +665,8 @@ impl<'f, 'a> Version<'f, 'a> {
     }
 
     /// The names `file` imports the class `id` under, and the lines where it
-    /// calls one of them and nothing may expect that to fail. `None` when the
-    /// file can't be read in full.
+    /// calls one of them, or the class through its module, and nothing may
+    /// expect that to fail. `None` when the file can't be read in full.
     fn creations(&self, file: usize, id: ClassId<'a>) -> Option<(BTreeSet<&'a str>, Vec<usize>)> {
         let f = self.files.get(file)?;
         let src = f.src[self.v];
@@ -665,13 +683,67 @@ impl<'f, 'a> Version<'f, 'a> {
                     .is_some_and(|b| self.resolve(file, &b) == Some(id))
             })
             .collect();
+        // Whether each module, as written, has the class.
+        let mut modules: HashMap<&'a str, bool> = HashMap::new();
+        let mut creates = |function: Node| {
+            if function.kind() == "identifier" {
+                return text(function, src).is_some_and(|name| locals.contains(name));
+            }
+            let field = |name| text(function.child_by_field_name(name)?, src);
+            field("attribute") == Some(id.1)
+                && field("object").is_some_and(|written| {
+                    *modules.entry(written).or_insert_with(|| {
+                        self.through_module(file, &names, written, id.1) == Some(id)
+                    })
+                })
+        };
         let mut lines: Vec<usize> = calls
             .into_iter()
-            .filter(|c| text(*c, src).is_some_and(|t| locals.contains(t)) && !may_fail(*c, src))
+            .filter(|c| creates(*c) && !may_fail(*c, src))
             .map(|c| c.start_position().row + 1)
             .collect();
         lines.dedup();
         Some((locals, lines))
+    }
+
+    /// The class that `written.class` in `file` stands for, if `written` is a
+    /// module that a top-level import of the file binds.
+    fn through_module(
+        &self,
+        file: usize,
+        names: &Names<'_, 'a>,
+        written: &'a str,
+        class: &'a str,
+    ) -> Option<ClassId<'a>> {
+        let Some((package, target)) = names.imports.get(written) else {
+            return self.resolve(file, &names.module_base(written, class)?);
+        };
+        if names.unsure.contains(written) || names.loose.contains(written) {
+            return None;
+        }
+        let target = text(*target, names.src)?;
+        let mut paths = Vec::new();
+        for path in py_module_paths(*package, names.path?, names.src)? {
+            let dir = path
+                .strip_suffix("__init__.py")
+                .filter(|dir| dir.is_empty() || dir.ends_with('/'));
+            match dir {
+                Some(dir) => {
+                    paths.push(format!("{dir}{target}.py"));
+                    paths.push(format!("{dir}{target}/__init__.py"));
+                }
+                // `target` may be anything that the module `p.py` binds.
+                None if self.homes.contains_key(path.as_str()) => return None,
+                None => {}
+            }
+        }
+        let base = Base::Imported {
+            paths,
+            name: class,
+            // The import asks the package for the name before it looks for a file.
+            parts: vec![target, "__getattr__"],
+        };
+        self.resolve(file, &base)
     }
 
     /// Whether any file may call something with one of `names`, or with an
@@ -920,8 +992,8 @@ struct Names<'t, 'a> {
     modules: HashMap<&'a str, (Node<'t>, bool)>,
     /// The names that something else may bind too.
     unsure: HashSet<&'a str>,
-    /// The names used in a way that may change a module of that name. Says
-    /// nothing about a class or a `from` import.
+    /// The names used in a way that may change a module of that name, which an
+    /// `import` or a `from` import may bind. Says nothing about a class.
     loose: HashSet<&'a str>,
 }
 
