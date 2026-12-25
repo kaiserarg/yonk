@@ -1,0 +1,411 @@
+//! A private attribute one side renamed, beside a statement the other side
+//! added (bead yonk-cw5k9.43):
+//!
+//! ```python
+//! def __init__(self, link, limit):
+//!     """Keep the link."""
+//!     self._link = link  # ours made this `self.link`
+//!     self.limit = limit  # theirs added this line
+//! ```
+//!
+//! The result is the adding side's file with the new name in it. A rename has
+//! to reach every use, so the whole files are asked, and only Python's. Any
+//! doubt is a conflict:
+//!
+//! - one side must be base with one name replaced and nothing else changed;
+//! - the old name is private (`_link`), as this rule can't see whether another
+//!   file uses it, and every use in base and in the other side is `self._link`
+//!   in one class that no class in the file extends;
+//! - that class has no use for the new name as an attribute, method or
+//!   class-level name, and the file doesn't look attributes up by name;
+//! - what the other side added beside the renamed statement is plain
+//!   assignments that share no name with it;
+//! - no old name is left in the merged text: not in new code of the other
+//!   side either.
+//!
+//! Not checked: whether another file uses the private name.
+
+use std::collections::HashSet;
+use std::ops::Range;
+
+use tree_sitter::{Node, Tree};
+
+use super::beside_statement::{join_regions, only};
+use super::{line, list_removals};
+use crate::parse::named_children;
+use crate::Language;
+
+/// Ways to reach an attribute by a name this rule can't follow, or to change
+/// what an attribute is.
+const DYNAMIC: &[&str] = &[
+    "getattr",
+    "setattr",
+    "hasattr",
+    "delattr",
+    "vars",
+    "eval",
+    "exec",
+    "attrgetter",
+    "__dict__",
+    "__slots__",
+    "__getattr__",
+    "__getattribute__",
+    "__setattr__",
+    "__delattr__",
+];
+
+/// The named nodes the value of an added assignment may be made of. None can
+/// write a name, leave the block or hide code.
+const PLAIN: &[&str] = &[
+    "identifier",
+    "attribute",
+    "integer",
+    "float",
+    "true",
+    "false",
+    "none",
+    "string",
+    "string_start",
+    "string_content",
+    "string_end",
+    "escape_sequence",
+    "list",
+    "tuple",
+    "dictionary",
+    "pair",
+    "call",
+    "argument_list",
+    "keyword_argument",
+];
+
+/// Merge `files` (base, ours, theirs), whose line merge conflicts.
+pub(super) fn merge(files: [&str; 3], opts: &line::MergeOptions, lang: Language) -> Option<String> {
+    if lang != Language::Python || files.iter().any(|f| f.contains('\r')) {
+        return None;
+    }
+    let [base, ours, theirs] = files;
+    let (rename, adder, ours_renames) = match Rename::find(base, ours) {
+        Some(rename) => (rename, theirs, true),
+        None => (Rename::find(base, theirs)?, ours, false),
+    };
+    if files
+        .iter()
+        .any(|f| words(f).any(|(_, w)| DYNAMIC.contains(&w)))
+    {
+        return None;
+    }
+    let tree = list_removals::parse(lang, adder)?;
+    if rename.class(base, &list_removals::parse(lang, base)?)? != rename.class(adder, &tree)? {
+        return None;
+    }
+    let merged = join_regions(files, opts, |[base, ours, theirs]| {
+        let (renamed, side) = if ours_renames {
+            (ours, theirs)
+        } else {
+            (theirs, ours)
+        };
+        (rename.apply(base) == renamed).then_some(())?;
+        let at = only(adder, side)?;
+        let (old, added) = extra(base, side)?;
+        let place = |r: Range<usize>| at.start + r.start..at.start + r.end;
+        rename.independent(adder, &tree, place(old), place(added))?;
+        Some(rename.apply(side))
+    })?;
+    // The old name in new code of the adding side, or a line the merge put
+    // elsewhere, shows here.
+    (merged == rename.apply(adder) && words(&merged).all(|(_, w)| w != rename.old))
+        .then_some(merged)
+}
+
+/// The one name a side replaced.
+struct Rename<'a> {
+    old: &'a str,
+    new: &'a str,
+}
+
+impl<'a> Rename<'a> {
+    /// The rename that is all `side` did to `base`.
+    fn find(base: &'a str, side: &'a str) -> Option<Self> {
+        let ((at, _), _) = base
+            .char_indices()
+            .zip(side.chars())
+            .find(|((_, b), s)| b != s)?;
+        let start = base.get(..at)?.trim_end_matches(is_word).len();
+        let word = |text: &'a str| {
+            let rest = text.get(start..)?;
+            rest.get(..rest.find(|c| !is_word(c)).unwrap_or(rest.len()))
+        };
+        let (old, new) = (word(base)?, word(side)?);
+        let found = Self { old, new };
+        // Python reads some other letters as the ASCII ones.
+        (old.starts_with('_')
+            && !old.starts_with("__")
+            && !new.starts_with("__")
+            && !new.is_empty()
+            && old.is_ascii()
+            && new.is_ascii()
+            && found.apply(base) == side)
+            .then_some(found)
+    }
+
+    /// `text` with the new name for every old one.
+    fn apply(&self, text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        for part in text.split_inclusive(|c| !is_word(c)) {
+            // A word and the character that ended it.
+            let word = part.trim_end_matches(|c| !is_word(c));
+            match part.strip_prefix(self.old) {
+                Some(end) if word == self.old => {
+                    out.push_str(self.new);
+                    out.push_str(end);
+                }
+                _ => out.push_str(part),
+            }
+        }
+        out
+    }
+
+    /// The header of the one class of `src` whose methods use the old name as
+    /// `self.old`, when that is its only use and the new name is free there.
+    fn class<'s>(&self, src: &'s str, tree: &Tree) -> Option<&'s str> {
+        let root = tree.root_node();
+        let mut found: Option<Node> = None;
+        for (at, word) in words(src).filter(|(_, w)| *w == self.old) {
+            let node = root.descendant_for_byte_range(at, at + word.len())?;
+            let (class, in_function) = around(node);
+            let class = class.filter(|c| in_function && top_level(*c))?;
+            if !of_self(node, src) || found.is_some_and(|f| f.id() != class.id()) {
+                return None;
+            }
+            found = Some(class);
+        }
+        let class = found?;
+        for (at, word) in words(src).filter(|(_, w)| *w == self.new) {
+            let node = root.descendant_for_byte_range(at, at + word.len())?;
+            self.free(node, class, src)?;
+        }
+        let name = |c: Node| src.get(c.child_by_field_name("name")?.byte_range());
+        let own = name(class)?;
+        let own_bases = bases(class, src);
+        for other in classes(root).into_iter().filter(|c| c.id() != class.id()) {
+            let other_name = name(other)?;
+            if other_name == own
+                || own_bases.contains(other_name)
+                || bases(other, src).contains(own)
+            {
+                return None;
+            }
+        }
+        src.get(class.start_byte()..class.child_by_field_name("body")?.start_byte())
+    }
+
+    /// Whether `node`, where the new name is in `src`, leaves the attribute of
+    /// `class` free.
+    fn free(&self, node: Node, class: Node, src: &str) -> Option<()> {
+        let (nearest, in_function) = around(node);
+        let inside = class.start_byte() <= node.start_byte() && node.end_byte() <= class.end_byte();
+        let ok = match node.kind() {
+            "comment" => true,
+            // `"link"` or `"{0.link}"` may name the attribute.
+            "string_content" => {
+                src.get(node.byte_range())? != self.new
+                    && src.as_bytes().get(node.start_byte().checked_sub(1)?) != Some(&b'.')
+                    && !src
+                        .get(node.byte_range())?
+                        .contains(&[".", self.new].concat())
+            }
+            "identifier" => {
+                let parent = node.parent()?;
+                let is = |field| {
+                    parent
+                        .child_by_field_name(field)
+                        .is_some_and(|n| n.id() == node.id())
+                };
+                if parent.kind() == "attribute" && is("attribute") {
+                    !inside && of_self(node, src) && nearest.is_some_and(top_level)
+                } else if inside {
+                    let defines =
+                        matches!(parent.kind(), "function_definition" | "class_definition");
+                    in_function && !(defines && is("name"))
+                } else {
+                    true
+                }
+            }
+            _ => false,
+        };
+        ok.then_some(())
+    }
+
+    /// Checks the two parts of the adding side's file `src`: `old` is one
+    /// statement and `added` plain assignments of the same block that share no
+    /// name with it.
+    fn independent(
+        &self,
+        src: &str,
+        tree: &Tree,
+        old: Range<usize>,
+        added: Range<usize>,
+    ) -> Option<()> {
+        let (from, to) = (old.start.min(added.start), old.end.max(added.end));
+        let part = src.get(from..to)?;
+        let start = from + (part.len() - part.trim_start().len());
+        let end = from + part.trim_end().len();
+        let mut block = tree.root_node().descendant_for_byte_range(start, end)?;
+        while block.kind() != "block" {
+            block = block.parent()?;
+        }
+        let children: Vec<Node> = named_children(block)
+            .into_iter()
+            .filter(|n| n.start_byte() < end && start < n.end_byte())
+            .collect();
+        if children.first()?.start_byte() != start || children.last()?.end_byte() != end {
+            return None;
+        }
+        let within =
+            |n: &Node, r: &Range<usize>| r.start <= n.start_byte() && n.end_byte() <= r.end;
+        let (new, rest): (Vec<Node>, Vec<Node>) =
+            children.into_iter().partition(|n| within(n, &added));
+        let [statement] = rest.as_slice() else {
+            return None;
+        };
+        if new.is_empty()
+            || statement.kind() != "expression_statement"
+            || !within(statement, &old)
+            || descendants(*statement)
+                .iter()
+                .any(|n| n.kind() == "comment")
+        {
+            return None;
+        }
+        let mut taken: HashSet<&str> = words(src.get(statement.byte_range())?)
+            .map(|(_, w)| w)
+            .collect();
+        taken.insert(self.new);
+        for word in ["self", "None", "True", "False"] {
+            taken.remove(word);
+        }
+        new.into_iter()
+            .all(|n| {
+                plain_assignment(n, src).is_some()
+                    && src
+                        .get(n.byte_range())
+                        .is_some_and(|t| words(t).all(|(_, w)| !taken.contains(w)))
+            })
+            .then_some(())
+    }
+}
+
+/// `name = value` or `self.name = value`, with a value made of [`PLAIN`]
+/// nodes. One with a call must not use the object, which the call could change.
+fn plain_assignment(statement: Node, src: &str) -> Option<()> {
+    let children = named_children(statement);
+    let [assignment] = children.as_slice() else {
+        return None;
+    };
+    if statement.kind() != "expression_statement"
+        || assignment.kind() != "assignment"
+        || assignment.child_by_field_name("type").is_some()
+    {
+        return None;
+    }
+    let left = assignment.child_by_field_name("left")?;
+    let target = match left.kind() {
+        "identifier" => true,
+        "attribute" => of_self(left.child_by_field_name("attribute")?, src),
+        _ => false,
+    };
+    let right = assignment.child_by_field_name("right")?;
+    let nodes = descendants(right);
+    let calls = nodes.iter().any(|n| n.kind() == "call");
+    let own = words(src.get(right.byte_range())?).any(|(_, w)| matches!(w, "self" | "super"));
+    (target && nodes.iter().all(|n| PLAIN.contains(&n.kind())) && !(calls && own)).then_some(())
+}
+
+/// What `side` has besides `base`'s lines, all before or all after them: where
+/// `base` and the rest are in it.
+fn extra(base: &str, side: &str) -> Option<(Range<usize>, Range<usize>)> {
+    if base.trim().is_empty() {
+        return None;
+    }
+    let (old, added) = match (side.strip_suffix(base), side.strip_prefix(base)) {
+        (Some(new), None) if new.ends_with('\n') => (new.len()..side.len(), 0..new.len()),
+        (None, Some(_)) => (0..base.len(), base.len()..side.len()),
+        _ => return None,
+    };
+    Some((old, added))
+}
+
+/// Whether `node` is the `name` of `self.name`.
+fn of_self(node: Node, src: &str) -> bool {
+    node.parent().is_some_and(|p| {
+        p.kind() == "attribute"
+            && p.child_by_field_name("attribute")
+                .is_some_and(|n| n.id() == node.id())
+            && p.child_by_field_name("object").is_some_and(|o| {
+                o.kind() == "identifier" && src.get(o.byte_range()) == Some("self")
+            })
+    })
+}
+
+/// The nearest class around `node`, and whether a function stands between.
+fn around(node: Node) -> (Option<Node>, bool) {
+    let mut in_function = false;
+    let mut next = node.parent();
+    while let Some(n) = next {
+        match n.kind() {
+            "class_definition" => return (Some(n), in_function),
+            "function_definition" => in_function = true,
+            _ => {}
+        }
+        next = n.parent();
+    }
+    (None, in_function)
+}
+
+/// Whether `class` is a statement of the file, without decorators.
+fn top_level(class: Node) -> bool {
+    class.parent().is_some_and(|p| p.kind() == "module")
+}
+
+/// The words of a class's list of bases.
+fn bases<'s>(class: Node, src: &'s str) -> HashSet<&'s str> {
+    class
+        .child_by_field_name("superclasses")
+        .and_then(|b| src.get(b.byte_range()))
+        .map(|b| words(b).map(|(_, w)| w).collect())
+        .unwrap_or_default()
+}
+
+fn classes(root: Node) -> Vec<Node> {
+    let mut found = descendants(root);
+    found.retain(|n| n.kind() == "class_definition");
+    found
+}
+
+/// `node` and every named node in it.
+fn descendants(node: Node) -> Vec<Node> {
+    let mut found = Vec::new();
+    let mut open = vec![node];
+    while let Some(n) = open.pop() {
+        open.extend(named_children(n));
+        found.push(n);
+    }
+    found
+}
+
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Each word of `text` and where it starts.
+fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut at = 0;
+    text.split_inclusive(|c| !is_word(c))
+        .filter_map(move |part| {
+            let start = at;
+            at += part.len();
+            // Without the character that ended it.
+            let word = part.trim_end_matches(|c| !is_word(c));
+            (!word.is_empty()).then_some((start, word))
+        })
+}

@@ -1,0 +1,284 @@
+//! A private attribute one side renamed beside a statement the other side
+//! added (bead yonk-cw5k9.43): what merges, and what must stay a conflict.
+
+use std::path::Path;
+use yonk_core::line::{merge_lines, DiffAlgorithm, Labels};
+use yonk_core::merge::merge_files;
+use yonk_core::{MergeOptions, MergeOutcome};
+
+/// Merge in both side orders, with the default diff and with the merge
+/// driver's (histogram). The line merge must conflict: else no rule is asked.
+fn each_way([base, ours, theirs]: [&str; 3], mut check: impl FnMut(&str, MergeOutcome)) {
+    assert!(
+        merge_lines(base, ours, theirs, &Labels::default()).conflicts > 0,
+        "the line merge is clean, so this tests nothing"
+    );
+    for diff in [DiffAlgorithm::Myers, DiffAlgorithm::Histogram] {
+        for (order, [o, t]) in [("as is", [ours, theirs]), ("swapped", [theirs, ours])] {
+            let mut opts = MergeOptions::default();
+            opts.line.diff_algorithm = diff;
+            let got = merge_files(Path::new("a.py"), base, o, t, &opts).expect("never errors");
+            check(&format!("{order}, {diff:?}"), got);
+        }
+    }
+}
+
+fn assert_clean(texts: [&str; 3], want: &str) {
+    each_way(texts, |how, got| match got {
+        MergeOutcome::Clean(text) => assert_eq!(text, want, "{how}"),
+        MergeOutcome::Conflict { merged, .. } => panic!("{how} conflicts:\n{merged}"),
+    });
+}
+
+/// `text` with each `from` made `to`; `from` must be there.
+fn edit(text: &str, edits: &[(&str, &str)]) -> String {
+    edits.iter().fold(text.to_owned(), |text, (from, to)| {
+        assert!(text.contains(from), "no {from:?} in:\n{text}");
+        text.replace(from, to)
+    })
+}
+
+const BASE: &str = "\
+class Poller:
+    \"\"\"Poll one device.\"\"\"
+
+    def __init__(self, link):
+        \"\"\"Keep what polling needs.\"\"\"
+        self._link = link
+
+    def poll(self):
+        \"\"\"Read once.\"\"\"
+        return self._link.read()
+
+    def close(self):
+        \"\"\"Poll no more.\"\"\"
+        self.done = True
+";
+const RENAME: (&str, &str) = ("self._link", "self.link");
+const SIGNATURE: (&str, &str) = ("self, link)", "self, link, limit)");
+const SET: &str = "        self._link = link\n";
+const AFTER: (&str, &str) = (SET, "        self._link = link\n        self.limit = limit\n");
+const BEFORE: (&str, &str) = (SET, "        self.limit = limit\n        self._link = link\n");
+
+/// `base`, where ours makes the edits `ours` and theirs the edits `theirs`.
+fn sides(base: &str, ours: &[(&str, &str)], theirs: &[(&str, &str)]) -> [String; 3] {
+    [base.to_owned(), edit(base, ours), edit(base, theirs)]
+}
+
+/// The result must be theirs with the new name.
+fn clean(texts: [String; 3]) {
+    let want = edit(&texts[2], &[RENAME]);
+    assert_clean(texts.each_ref().map(String::as_str), &want);
+}
+
+fn conflict(texts: [String; 3]) {
+    each_way(texts.each_ref().map(String::as_str), |how, got| {
+        if let MergeOutcome::Clean(text) = got {
+            panic!("{how} merges clean:\n{text}");
+        }
+    });
+}
+
+/// A conflict when `extra` is at the end of all three files, though the same
+/// merge without it is clean.
+fn conflict_beside(extra: &str) {
+    clean(sides(BASE, &[RENAME], &[SIGNATURE, AFTER]));
+    let base = [BASE, extra].concat();
+    conflict(sides(&base, &[("self._link", "self.link")], &[SIGNATURE, AFTER]));
+}
+
+/// A conflict when theirs puts `added` after the renamed statement.
+fn conflict_added(added: &str) {
+    let after = [SET, added].concat();
+    conflict(sides(BASE, &[RENAME], &[SIGNATURE, (SET, &after)]));
+}
+
+/// Theirs also adds `method` at the end of the class.
+fn with_method(method: &str) -> [String; 3] {
+    let mut texts = sides(BASE, &[RENAME], &[SIGNATURE, AFTER]);
+    texts[2].push_str(method);
+    texts
+}
+
+#[test]
+fn a_statement_added_after_the_renamed_one_merges() {
+    clean(sides(BASE, &[RENAME], &[SIGNATURE, AFTER]));
+}
+
+#[test]
+fn a_statement_added_before_the_renamed_one_merges() {
+    clean(sides(BASE, &[RENAME], &[SIGNATURE, BEFORE]));
+}
+
+#[test]
+fn several_plain_statements_merge() {
+    let after = [
+        SET,
+        "        self.limit = limit\n        self.seen = []\n        self.lock = Lock(name=\"poll\")\n",
+    ]
+    .concat();
+    clean(sides(BASE, &[RENAME], &[SIGNATURE, (SET, &after)]));
+}
+
+#[test]
+fn the_method_that_uses_the_attribute_split_in_two_merges() {
+    let split = (
+        "        \"\"\"Read once.\"\"\"\n",
+        "        \"\"\"Read once.\"\"\"\n        with self.limit:\n            return self._poll()\n\n    def _poll(self):\n",
+    );
+    // Without a line between them, the two edits of `poll` would touch too.
+    let doc = split.0;
+    let base = edit(BASE, &[(doc, &[doc, "        # The device answers at once.\n"].concat())]);
+    clean(sides(&base, &[RENAME], &[SIGNATURE, AFTER, split]));
+}
+
+const OTHER_CLASS: &str = "
+
+class Writer:
+    \"\"\"Write to one device.\"\"\"
+
+    def __init__(self, link):
+        self.link = link
+";
+
+#[test]
+fn a_new_class_with_its_own_attribute_of_that_name_merges() {
+    let mut texts = sides(BASE, &[RENAME], &[SIGNATURE, AFTER]);
+    texts[2].push_str(OTHER_CLASS);
+    clean(texts);
+}
+
+#[test]
+fn files_without_a_final_newline_merge() {
+    let texts = sides(BASE, &[RENAME], &[SIGNATURE, AFTER]);
+    clean(texts.map(|t| t.trim_end().to_owned()));
+}
+
+#[test]
+fn a_rename_that_misses_a_use_conflicts() {
+    conflict(sides(
+        BASE,
+        &[("self._link = link", "self.link = link")],
+        &[SIGNATURE, AFTER],
+    ));
+}
+
+#[test]
+fn new_code_with_the_old_name_beside_the_rename_conflicts() {
+    conflict_added("        self.limit = self._link.limit\n");
+}
+
+#[test]
+fn new_code_with_the_old_name_in_a_new_method_conflicts() {
+    clean(with_method("\n    def slow(self):\n        return self.limit\n"));
+    conflict(with_method("\n    def slow(self):\n        return self._link.slow()\n"));
+}
+
+#[test]
+fn an_old_name_defined_at_class_level_conflicts() {
+    let doc = "    \"\"\"Poll one device.\"\"\"\n";
+    let base = edit(BASE, &[(doc, &[doc, "\n    _link = None\n"].concat())]);
+    conflict(sides(&base, &[RENAME], &[SIGNATURE, AFTER]));
+    // Also when the rename reaches it.
+    conflict(sides(&base, &[("_link", "link")], &[SIGNATURE, AFTER]));
+}
+
+#[test]
+fn an_old_name_in_another_class_conflicts() {
+    conflict_beside(&OTHER_CLASS.replace("self.link", "self._link"));
+}
+
+#[test]
+fn an_old_name_in_a_string_or_a_comment_conflicts() {
+    conflict_beside("\n\nFIELDS = [\"_link\"]\n");
+    conflict_beside("\n\n# Tests replace _link.\nFIELDS = []\n");
+}
+
+#[test]
+fn a_statement_that_changes_what_the_renamed_one_reads_conflicts() {
+    let before = ["        link = limit.wrap()\n", SET].concat();
+    conflict(sides(BASE, &[RENAME], &[SIGNATURE, (SET, &before)]));
+    let before = ["        state = link.open()\n", SET].concat();
+    conflict(sides(BASE, &[RENAME], &[SIGNATURE, (SET, &before)]));
+}
+
+#[test]
+fn a_new_name_the_class_already_has_conflicts() {
+    for member in [
+        "\n    def link(self):\n        return 1\n",
+        "\n    @property\n    def link(self):\n        return 1\n",
+        "\n    def reset(self):\n        self.link = None\n",
+        "\n    link = None\n",
+    ] {
+        conflict_beside(member);
+    }
+}
+
+#[test]
+fn a_new_name_the_adding_side_gives_the_class_conflicts() {
+    conflict(with_method("\n    def link(self):\n        return 1\n"));
+    conflict(with_method("\n    def reset(self):\n        self.link = None\n"));
+}
+
+#[test]
+fn a_subclass_in_the_file_conflicts() {
+    conflict_beside("\n\nclass Fast(Poller):\n    \"\"\"Poll often.\"\"\"\n");
+}
+
+#[test]
+fn a_base_class_in_the_file_conflicts() {
+    let own = |text: String| {
+        let text = edit(&text, &[("class Poller:", "class Poller(Device):")]);
+        ["class Device:\n    \"\"\"Any device.\"\"\"\n\n\n", &text].concat()
+    };
+    conflict(sides(BASE, &[RENAME], &[SIGNATURE, AFTER]).map(own));
+    // One from another file is fine.
+    let own = |text: String| {
+        let text = edit(&text, &[("class Poller:", "class Poller(Device):")]);
+        ["from devices import Device\n\n\n", &text].concat()
+    };
+    clean(sides(BASE, &[RENAME], &[SIGNATURE, AFTER]).map(own));
+}
+
+#[test]
+fn attributes_looked_up_by_name_conflict() {
+    conflict_beside("\n\ndef read(poller, name):\n    return getattr(poller, name)\n");
+    conflict_beside("\n\nFIELDS = [\"link\"]\n");
+}
+
+#[test]
+fn a_public_old_name_conflicts() {
+    let public = |text: String| text.replace("self._link", "self.wire");
+    conflict(sides(BASE, &[RENAME], &[SIGNATURE, AFTER]).map(public));
+}
+
+#[test]
+fn a_renamer_that_changes_something_else_conflicts() {
+    conflict(sides(
+        BASE,
+        &[RENAME, ("self.link = link", "self.link = link.copy()")],
+        &[SIGNATURE, AFTER],
+    ));
+}
+
+#[test]
+fn an_added_statement_that_is_no_plain_assignment_conflicts() {
+    for added in [
+        "        if limit:\n            self.limit = limit\n",
+        "        # How often to poll.\n        self.limit = limit\n",
+        "        self.limit = limit  # how often\n",
+        "        self.limit: int = limit\n",
+        "        self.limit = limit.of(self)\n",
+        "        self.limit = super().limit()\n",
+        "        self.limit = lambda: limit\n",
+        "        self.limit = f\"{limit}\"\n",
+        "        limit.start()\n",
+        "        return\n",
+    ] {
+        conflict_added(added);
+    }
+    let awaits = |text: String| text.replace("def __init__", "async def start");
+    clean(sides(BASE, &[RENAME], &[SIGNATURE, AFTER]).map(awaits));
+    let after = [SET, "        self.limit = await limit.get()\n"].concat();
+    conflict(sides(BASE, &[RENAME], &[SIGNATURE, (SET, &after)]).map(awaits));
+}

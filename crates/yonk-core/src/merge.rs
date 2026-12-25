@@ -2542,6 +2542,7 @@ fn whole_file_rules(
     let texts = [src.base, src.ours, src.theirs];
     let Some(text) = offered("line_endings", line_endings::merge(texts, opts, lang))
         .or_else(|| offered("same_edit", same_edit::merge(texts, opts, lang)))
+        .or_else(|| offered("renamed_beside", renamed_beside::merge(texts, opts, lang)))
     else {
         return r;
     };
@@ -5644,6 +5645,7 @@ mod object_keys; // bead yonk-slg.23
 mod realigned_literal; // bead yonk-cw5k9.2
 mod reflowed; // bead yonk-cw5k9.2
 mod reindent;
+mod renamed_beside; // bead yonk-cw5k9.43
 mod same_edit; // bead yonk-cw5k9.2
 mod same_statement; // bead yonk-ba6r
 mod shared_line;
@@ -12524,6 +12526,7 @@ function defineGetter(obj, name, getter) {
             ("trailing_comment", false),
             ("line_endings", true),
             ("same_edit", true),
+            ("renamed_beside", true),
         ] {
             let at = usize::from(whole);
             let good = merge(Some((module, GOOD[at])), &calls);
