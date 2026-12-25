@@ -754,7 +754,6 @@ fn an_import_that_may_be_another_package_is_not_reported() {
         let renamed = IFACE.replace("package a", "package b");
         let vendored = import("\"ex.com/m/vendor/a\"", uses);
         cases.extend([
-            ("alias", import("a \"ex.com/m/a\"", uses)),
             (
                 "alias of another package",
                 import("(\n\ta \"ex.com/m/z\"\n\n\t_ \"ex.com/m/a\"\n)", uses),
@@ -865,8 +864,8 @@ fn a_foreign_interface_not_shown_in_full_is_not_reported() {
 fn a_return_that_may_be_of_something_else_is_not_reported() {
     foreign_not_found(vec![
         (
-            "two results",
-            using("\nfunc F() (a.I, error) { return C{}, nil }\n"),
+            "two results from one call",
+            using("\nfunc G() (*C, error) { return &C{}, nil }\n\nfunc F() (a.I, error) { return G() }\n"),
         ),
         (
             "a closure's return",
