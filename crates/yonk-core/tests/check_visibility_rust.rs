@@ -657,6 +657,71 @@ fn a_method_a_trait_may_provide_is_left_out() {
     ]);
 }
 
+/// The trait's own file is unchanged, so the check never gets it: only the
+/// calling file shows that a trait may be in scope.
+#[test]
+fn a_method_an_unseen_trait_may_provide_is_left_out() {
+    let mut cases: Vec<_> = [
+        "use crate::c::Has;\n",
+        "use crate::c::Has as _;\n",
+        "use crate::c::Has as H;\n",
+        "use crate::c::*;\n",
+        "use crate::{c::{Z, Has}};\n",
+        "use crate::a::Has;\n",
+        "use super::c::Has;\n",
+        "use other::Has;\n",
+        "use ::other::Has;\n",
+        "use std::io::Read;\n",
+        "use std::fmt::{self, Write as _};\n",
+        "#[cfg(unix)]\nuse crate::c::Has;\n",
+        "pub use crate::c::Has;\n",
+        "mod std;\nuse std::collections::Has;\n",
+        "use other as std;\nuse std::collections::Has;\n",
+        "fn g() { use crate::c::Has; }\n",
+        "fn g() { use crate::c::*; }\n",
+    ]
+    .map(|import| (import, method_used(&format!("{import}{USE_K}"))))
+    .into();
+    let inside = "use crate::a::K;\nfn h(k: &K) -> i32 {\n    use crate::c::Has as _;\n    k.load()\n}\n";
+    cases.push(("in the function", method_used(inside)));
+    // In the merge, but passed on from a file that is not, or under a `#[cfg]`.
+    let user = format!("use crate::d::Has;\n{USE_K}");
+    for text in ["pub use crate::c::Has;\n", "#[cfg(unix)]\npub struct Has;\n#[cfg(windows)]\npub use crate::c::Has;\n"] {
+        cases.push((text, [method_used(&user), vec![same("src/d.rs", text)]].concat()));
+    }
+    // A trait of the prelude needs no import.
+    for name in ["next", "as_ref", "into_iter"] {
+        let user = new("src/b.rs", &USE_K.replace("load", name));
+        cases.push((name, vec![a(&K.replace("load", name), "pub fn", "fn"), user]));
+    }
+    no_finding(cases);
+}
+
+#[test]
+fn an_import_that_is_no_trait_changes_nothing() {
+    let d = "pub struct Z;\npub enum E { A }\npub type T = Z;\npub const N: i32 = 1;\npub static S: i32 = 1;\npub fn go() {}\npub mod m { pub struct Y; }\n";
+    for import in [
+        "use crate::d::{Z, E, T, N, S, go};\n",
+        "use crate::d;\n",
+        "use crate::d::{self, m, m::Y};\n",
+        "use super::d::Z as _;\n",
+        "use crate::a;\n",
+        "use std::fmt;\n",
+        "use std::fmt::{self, Debug, Display};\n",
+        "use std::collections::{hash_map::Entry, HashMap};\nuse std::sync::Arc;\n",
+        "extern crate other;\n",
+        "fn g() { use crate::d::Z; }\n",
+    ] {
+        let files = [method_used(&format!("{import}{USE_K}")), vec![same("src/d.rs", d)]].concat();
+        assert_method(import, &files, "src/b.rs");
+    }
+    // Another file's import of a trait is not in scope here.
+    let other = same("src/d.rs", "use crate::c::Has;\n");
+    assert_method("other file", &[method_used(USE_K), vec![other]].concat(), "src/b.rs");
+    // A function needs no trait, so an unknown import doesn't matter.
+    assert_fn("function", &fn_used(&format!("use crate::c::Has;\n{USE_LOAD}")), "src/b.rs");
+}
+
 #[test]
 fn a_method_of_a_struct_with_a_deref_is_left_out() {
     let deref = "impl std::ops::Deref for K {\n    type Target = Q;\n    fn deref(&self) -> &Q { &self.q }\n}\n";

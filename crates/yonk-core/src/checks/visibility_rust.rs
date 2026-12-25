@@ -39,7 +39,10 @@
 //! left out when a trait in the merge has a function of its name, when its
 //! struct implements or derives a trait that is not a well-known one, when an
 //! attribute or macro may add to either, and when std's traits have the name
-//! (`clone`).
+//! (`clone`, `next`). A trait in a file outside the merge can only step in where
+//! it is in scope, so a method's use is also left out in a file with a glob
+//! import, or with an import not known to be something else than a trait: an
+//! item or module of the merge's files, or a well-known part of std.
 //! `crate::` leads nowhere in a file without a path or outside `src` (or under
 //! `src/bin`): the file may be any module of its crate. An item of `lib.rs` or
 //! `main.rs`, which are roots of two crates, only counts in that file itself.
@@ -50,8 +53,12 @@
 //! `self` (`self: Rc<Self>`); a method named by its path (`K::load(&k)`); a use
 //! in a macro's arguments, through a glob import or from another crate (a file
 //! in `tests/`); and a field or method of anything but a plainly typed local
-//! (`a.b.x`, `Box<P>`, an inferred `let`). A `Deref`, or a trait with a method
-//! of that name, in a file that is not part of the merge is not seen.
+//! (`a.b.x`, `Box<P>`, an inferred `let`).
+//!
+//! Known false alarms, all from a file that is not part of the merge: a `Deref`
+//! for the struct there, and an `impl` for it there of a trait that a macro
+//! brings into scope, or of `Iterator` when the private method has the name of
+//! one that trait has by default (`count`).
 //!
 //! # Cost
 //!
@@ -126,6 +133,7 @@ fn findings(
         for (file, f) in files.iter().enumerate() {
             if merged.out_of_reach(t, file) > 0
                 && other.out_of_reach(t, file) > base.out_of_reach(t, file)
+                && !(t.method_owner().is_some() && merged.may_import_trait(file))
             {
                 out.push(Finding {
                     path: f.path.map(str::to_string),
@@ -535,8 +543,23 @@ const STD_TRAITS: [&str; 14] = [
     "Sync",
 ];
 
-/// What a type may have from std's traits, by [`STD_TRAITS`] or for free.
-const STD_METHODS: [&str; 24] = [
+/// Modules of std without a trait that has methods.
+const STD_TRAITLESS: [&str; 8] = [
+    "cell",
+    "collections",
+    "env",
+    "fs",
+    "path",
+    "rc",
+    "sync",
+    "time",
+];
+
+/// What a type may have from std's traits without an import of them: by
+/// [`STD_TRAITS`], for free, or as what an `impl` of one in the prelude defines.
+const STD_METHODS: [&str; 30] = [
+    "as_mut",
+    "as_ref",
     "borrow",
     "borrow_mut",
     "clamp",
@@ -546,16 +569,20 @@ const STD_METHODS: [&str; 24] = [
     "cmp",
     "drop",
     "eq",
+    "extend",
     "fmt",
     "ge",
     "gt",
     "hash",
     "into",
+    "into_iter",
     "le",
     "lt",
     "max",
     "min",
     "ne",
+    "next",
+    "next_back",
     "partial_cmp",
     "to_owned",
     "to_string",
@@ -687,6 +714,11 @@ struct Facts<'a> {
     /// Each `mod`: the inline modules around it, its name, and whether it has
     /// a body.
     mods: Vec<(Vec<&'a str>, &'a str, bool)>,
+    /// The functions, constants and types of its modules, without those under a
+    /// `#[cfg]`: the inline modules around each, and its name.
+    plain: Vec<(Vec<&'a str>, &'a str)>,
+    /// Has a glob import, wherever it is.
+    any_glob: bool,
     /// The inline modules that pass on a glob import.
     globs: Vec<Vec<&'a str>>,
     /// The macro calls among a module's items: the inline modules around each,
@@ -748,7 +780,9 @@ impl<'a> Facts<'a> {
             }
             "function_item" | "function_signature_item" => {
                 facts.add_trait_fn(node, src, wanted);
+                facts.add_plain(node, src);
             }
+            "const_item" | "static_item" => facts.add_plain(node, src),
             _ => facts.add_item(node, src),
         });
         Some(facts)
@@ -778,6 +812,21 @@ impl<'a> Facts<'a> {
         });
         if provides {
             self.trait_fns.insert(name);
+        }
+    }
+
+    fn add_plain(&mut self, node: Node, src: &'a str) {
+        let Some(name) = name(node, "name", src) else {
+            return;
+        };
+        // Not a method: it is no item of the module.
+        if block_of(node).is_some_and(|b| b.kind() != "mod_item")
+            || has_attribute(node, src, |t| t.starts_with("cfg"))
+        {
+            return;
+        }
+        if let Some((scope, false)) = scope(node, src) {
+            self.plain.push((scope, name));
         }
     }
 
@@ -840,6 +889,9 @@ impl<'a> Facts<'a> {
                 // A module's own type can't share its name with an import there.
                 if !matches!(scope(node, src), Some((_, false))) {
                     self.locals.extend(name);
+                }
+                if !matches!(node.kind(), "trait_item" | "type_parameter") {
+                    self.add_plain(node, src);
                 }
             }
             "macro_definition" => {
@@ -904,11 +956,14 @@ impl<'a> Facts<'a> {
                     };
                     todo.extend(node.child_by_field_name("list").map(|l| (l, path)));
                 }
-                "use_wildcard" => match scope(item, src) {
-                    Some((s, false)) if has_visibility(item) => self.globs.push(s),
-                    Some((_, false)) => {}
-                    _ => self.local_glob = true,
-                },
+                "use_wildcard" => {
+                    self.any_glob = true;
+                    match scope(item, src) {
+                        Some((s, false)) if has_visibility(item) => self.globs.push(s),
+                        Some((_, false)) => {}
+                        _ => self.local_glob = true,
+                    }
+                }
                 "identifier" | "scoped_identifier" | "self" | "use_as_clause" => {
                     let mut path = joined(match node.kind() {
                         "use_as_clause" => node.child_by_field_name("path"),
@@ -1251,6 +1306,54 @@ impl<'m, 't, 'a> Version<'m, 't, 'a> {
             })
     }
 
+    /// Whether `file` may bring a trait into scope that the merge's files don't
+    /// show: by a glob import, or by one of something unknown.
+    fn may_import_trait(&self, file: usize) -> bool {
+        let (Some(facts), Some(place)) = (self.facts.get(file), self.places.get(file)) else {
+            return true;
+        };
+        facts.any_glob
+            || facts
+                .imports
+                .iter()
+                .any(|i| !facts.imports_plain_std(i) && !self.imports_plain(facts, place, i))
+    }
+
+    /// Whether `import` is of another crate, or of a module, function, constant
+    /// or type in the merge's files.
+    fn imports_plain(&self, facts: &Facts<'a>, place: &Place<'a>, import: &Import<'a>) -> bool {
+        if import.path == [""] {
+            return true; // `extern crate x;`
+        }
+        let scope = match &import.scope {
+            Some(scope) => scope.as_slice(),
+            None if import.path.first() == Some(&"crate") => &[],
+            None => return false,
+        };
+        let Some(full) = facts.follow(&import.path, scope, place) else {
+            return false;
+        };
+        let Some((name, module)) = full.split_last() else {
+            return true; // The crate itself.
+        };
+        self.places
+            .iter()
+            .zip(&self.facts)
+            .zip(self.files)
+            .filter(|((p, _), f)| p.krate == place.krate && !f.src[MERGED].is_empty())
+            .any(|((p, held), _)| {
+                let is_it = |s: &[&str], n: &str| {
+                    n == *name
+                        && module.strip_prefix(p.module.as_slice()) == Some(s)
+                        // `lib.rs` and `main.rs` are roots of two crates.
+                        && (!module.is_empty() || std::ptr::eq(held, facts))
+                };
+                p.module.starts_with(&full)
+                    || held.plain.iter().any(|(s, n)| is_it(s, n))
+                    || held.mods.iter().any(|(s, n, _)| is_it(s, n))
+            })
+    }
+
     /// Whether `k.name()` on an `owner` may be a trait's method, which the
     /// compiler takes when the struct's own is private.
     fn trait_may_provide(&self, owner: &str, name: &str) -> bool {
@@ -1273,6 +1376,20 @@ impl<'m, 't, 'a> Version<'m, 't, 'a> {
 }
 
 impl<'a> Facts<'a> {
+    /// Whether `import` is of a module or type of std, or of a trait there whose
+    /// methods [`STD_METHODS`] lists.
+    fn imports_plain_std(&self, import: &Import<'a>) -> bool {
+        let [krate @ ("std" | "core" | "alloc"), module, rest @ ..] = import.path.as_slice() else {
+            return false;
+        };
+        // The root of std has no trait.
+        let plain = STD_TRAITLESS.contains(module)
+            || rest.last().map_or(true, |name| STD_TRAITS.contains(name));
+        plain
+            && !self.mods.iter().any(|(_, name, _)| name == krate)
+            && !self.imports.iter().any(|i| i.alias == *krate)
+    }
+
     /// Whether an import of the function `t` from its module, whose file this
     /// is, may be of a type, module or macro with its name.
     fn offers_another(&self, t: &Target<'a>) -> bool {
