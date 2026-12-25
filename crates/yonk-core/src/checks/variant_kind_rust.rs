@@ -13,6 +13,12 @@
 //! in any file: else that side was broken before the merge, or this check
 //! misreads its uses.
 //!
+//! A variant without its enum (`A`) counts when one import in reach binds it: a
+//! `use E::A` or `use E::*` in a block around it, or in its module. As in Rust,
+//! the innermost glob import wins, and one by name wins over the globs next to
+//! it. Only the places where such a name is surely a value or a pattern are
+//! read ([`bare_kind`]).
+//!
 //! # What is left out
 //!
 //! The finding can reject a clean merge, so anything unclear is left out:
@@ -26,14 +32,19 @@
 //!   known to take a value;
 //! - what fits several kinds: `E::A(..)`, `E::A { x, .. }`, `E::A {}` and
 //!   `E::A { 0: x }`;
+//! - a variant without its enum when anything else in the file may bind its name
+//!   (a parameter, a constant, a type, a macro), when a second import at the
+//!   same level may, when its `use` has an attribute like `#[cfg]`, or when it
+//!   is a plain `A` in an expression that only a module's glob import binds;
 //! - every `matches!` when a file in the merge defines or imports its own. One
 //!   from a file outside the merge can't be seen.
 //!
-//! These breaks are missed: a variant without its enum (`use E::*; A`), an enum
+//! These breaks are missed: a renamed variant (`use E::A as X`), an enum
 //! reached through a type alias, a re-export, a glob import or generics
 //! (`E::<u8>::A`), and one in a macro's arguments. Only the pattern of the
-//! standard `matches!` is read: not its value or guard, and not a `matches!`
-//! inside another macro (`assert!(matches!(e, E::A))`).
+//! standard `matches!` is read: not its value or guard, not a `matches!`
+//! inside another macro (`assert!(matches!(e, E::A))`), and not a variant
+//! without its enum (`matches!(e, A)`).
 //!
 //! # Cost
 //!
@@ -48,6 +59,7 @@ use super::paths_rust::{
 };
 use super::{walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use tree_sitter::Node;
 
 /// Attributes that neither remove an enum nor change its variants.
@@ -595,16 +607,24 @@ fn attribute<'a>(n: Node, src: &'a str) -> Option<&'a str> {
 fn harmless_attributes(item: Node, src: &str) -> bool {
     let mut next = Some(item);
     while let Some(n) = next {
-        let mut above = n.prev_sibling();
-        while let Some(a) = above.filter(|a| a.is_extra() || a.kind() == "attribute_item") {
-            if a.kind() == "attribute_item"
-                && !attribute(a, src).is_some_and(|path| HARMLESS.contains(&path))
-            {
-                return false;
-            }
-            above = a.prev_sibling();
+        if !own_attributes_harmless(n, src) {
+            return false;
         }
         next = n.parent();
+    }
+    true
+}
+
+/// [`harmless_attributes`] for the attributes of `n` itself.
+fn own_attributes_harmless(n: Node, src: &str) -> bool {
+    let mut above = n.prev_sibling();
+    while let Some(a) = above.filter(|a| a.is_extra() || a.kind() == "attribute_item") {
+        if a.kind() == "attribute_item"
+            && !attribute(a, src).is_some_and(|path| HARMLESS.contains(&path))
+        {
+            return false;
+        }
+        above = a.prev_sibling();
     }
     true
 }
@@ -646,13 +666,26 @@ fn old_uses<'a>(
     }
     let mut names = Names::new(Target::Enum);
     let mut uses = Vec::new();
+    let mut bare = Bare::default();
     walk(&*f.trees[v].get()?, |node| {
         names.add(node, src);
         uses.extend(read_use(node, src, wanted));
+        bare.add(node, src, wanted);
         if standard {
             uses.extend(matches_uses(node, src, wanted).into_iter().flatten());
         }
     });
+    let mut count = |name: &'a str, variant: &'a str, kind: Kind, argument: bool| {
+        let changed = resolver
+            .items
+            .get(name)
+            .and_then(|e| e.changed.get(variant));
+        if changed
+            .is_some_and(|c| c.side == side && c.old == kind && !(argument && c.new == Kind::Tuple))
+        {
+            *out.entry((name, variant)).or_default() += 1;
+        }
+    };
     for u in uses {
         let at = At {
             v,
@@ -661,17 +694,23 @@ fn old_uses<'a>(
             scope: u.scope,
             nested: u.nested,
         };
-        let Some(name) = resolver.resolve(&segments(u.path), &at) else {
+        if let Some(name) = resolver.resolve(&segments(u.path), &at) {
+            count(name, u.variant, u.kind, u.argument);
+        }
+    }
+    for u in &bare.uses {
+        let Some((path, import)) = bare.binding(u) else {
             continue;
         };
-        let changed = resolver
-            .items
-            .get(name)
-            .and_then(|e| e.changed.get(u.variant));
-        if changed.is_some_and(|c| {
-            c.side == side && c.old == u.kind && !(u.argument && c.new == Kind::Tuple)
-        }) {
-            *out.entry((name, u.variant)).or_default() += 1;
+        let at = At {
+            v,
+            file,
+            names: &names,
+            scope: import.scope.clone(),
+            nested: import.block.is_some(),
+        };
+        if let Some(name) = resolver.resolve(path, &at) {
+            count(name, u.variant, u.kind, u.argument);
         }
     }
     Some(out)
@@ -844,7 +883,7 @@ fn kind_of_group(group: Node) -> Option<Kind> {
 fn kind_of_use(node: Node) -> Option<Kind> {
     let parent = node.parent()?;
     let is = |field: &str| parent.child_by_field_name(field) == Some(node);
-    if node.kind() == "scoped_type_identifier" {
+    if matches!(node.kind(), "scoped_type_identifier" | "type_identifier") {
         let fields = match parent.kind() {
             "struct_expression" if is("name") => children(parent.child_by_field_name("body")?),
             "struct_pattern" if is("type") => children(parent),
@@ -922,6 +961,268 @@ fn self_type<'a>(node: Node, src: &'a str) -> Option<&'a str> {
         }
     }
     None
+}
+
+// ---------------------------------------------------------------- Bare names
+
+/// What one version of a file says about variants written without their enum.
+#[derive(Default)]
+struct Bare<'a> {
+    imports: Vec<Import<'a>>,
+    /// The wanted names that something other than an import may bind, wherever
+    /// it is in the file.
+    shadowed: BTreeSet<&'a str>,
+    uses: Vec<BareUse<'a>>,
+}
+
+/// One name, or one glob, of a `use`.
+struct Import<'a> {
+    /// The name it binds; `None` for a glob.
+    name: Option<&'a str>,
+    /// The full path, or a glob's without the `*`.
+    path: Vec<&'a str>,
+    /// The inline modules around it.
+    scope: Vec<&'a str>,
+    /// The bytes of the block it is in; `None` for a module's own import.
+    block: Option<Range<usize>>,
+    /// No attribute that may remove it.
+    clear: bool,
+}
+
+/// A variant's name where a value or a pattern of the old form may stand.
+struct BareUse<'a> {
+    variant: &'a str,
+    kind: Kind,
+    /// It may be meant as a function ([`may_be_function`]).
+    argument: bool,
+    /// A plain `A` that is no pattern.
+    expression: bool,
+    at: usize,
+    scope: Vec<&'a str>,
+}
+
+impl Import<'_> {
+    /// How far it reaches: the smaller, the further in.
+    fn reach(&self) -> usize {
+        self.block.as_ref().map_or(usize::MAX, Range::len)
+    }
+
+    fn reaches(&self, u: &BareUse) -> bool {
+        match &self.block {
+            Some(block) => block.contains(&u.at),
+            None => self.scope == u.scope,
+        }
+    }
+}
+
+impl<'a> Bare<'a> {
+    fn add(&mut self, node: Node, src: &'a str, wanted: &BTreeSet<&str>) {
+        match node.kind() {
+            "use_declaration" => {
+                self.add_import(node, src);
+            }
+            "function_item"
+            | "function_signature_item"
+            | "const_item"
+            | "static_item"
+            | "struct_item"
+            | "union_item"
+            | "enum_item"
+            | "type_item"
+            | "trait_item"
+            | "mod_item"
+            | "const_parameter"
+            | "type_parameter" => {
+                let name = name(node, "name", src).filter(|n| wanted.contains(n));
+                self.shadowed.extend(name);
+            }
+            "macro_definition" => self.add_macro(node, src, wanted),
+            "macro_invocation" => {
+                // In a function it can't bind a name for code outside it.
+                let item = node
+                    .parent()
+                    .filter(|p| p.kind() == "expression_statement")
+                    .unwrap_or(node);
+                if !matches!(scope(item, src), Some((_, true))) {
+                    self.add_macro(node, src, wanted);
+                }
+            }
+            "identifier" | "type_identifier" => {
+                let name = text(node, src).map(|t| t.strip_prefix("r#").unwrap_or(t));
+                let Some(name) = name.filter(|n| wanted.contains(n)) else {
+                    return;
+                };
+                if binds(node) {
+                    self.shadowed.insert(name);
+                } else if let Some((kind, expression)) = bare_kind(node) {
+                    let Some((scope, _)) = scope(node, src) else {
+                        return;
+                    };
+                    self.uses.push(BareUse {
+                        variant: name,
+                        kind,
+                        argument: expression && may_be_function(node, src),
+                        expression,
+                        at: node.start_byte(),
+                        scope,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A macro may define any name in its text.
+    fn add_macro(&mut self, node: Node, src: &'a str, wanted: &BTreeSet<&str>) {
+        let src = text(node, src).unwrap_or_default();
+        self.shadowed
+            .extend((Tokens { src, at: 0 }).filter_map(|t| match t {
+                Token::Word(word) if wanted.contains(word) => Some(word),
+                _ => None,
+            }));
+    }
+
+    /// Read a `use_declaration`; `None` for one that no path leads to.
+    fn add_import(&mut self, node: Node, src: &'a str) -> Option<()> {
+        let (scope, nested) = scope(node, src)?;
+        let block = match node.parent()? {
+            _ if !nested => None,
+            block if block.kind() == "block" => Some(block.byte_range()),
+            _ => return None,
+        };
+        let clear = own_attributes_harmless(node, src);
+        // Not recursive: deep nesting would overflow the stack.
+        let mut todo = vec![(node.child_by_field_name("argument")?, Vec::new())];
+        while let Some((node, prefix)) = todo.pop() {
+            let joined = |n: Option<Node>| {
+                let mut path: Vec<&'a str> = prefix.clone();
+                path.extend(n.and_then(|n| text(n, src)).into_iter().flat_map(segments));
+                path
+            };
+            let (name, path) = match node.kind() {
+                "use_list" => {
+                    todo.extend(children(node).into_iter().map(|n| (n, prefix.clone())));
+                    continue;
+                }
+                "scoped_use_list" => {
+                    let path = joined(node.child_by_field_name("path"));
+                    todo.extend(node.child_by_field_name("list").map(|l| (l, path)));
+                    continue;
+                }
+                "use_wildcard" => (None, joined(node.named_child(0))),
+                "identifier" | "scoped_identifier" | "self" | "use_as_clause" => {
+                    let mut path = joined(match node.kind() {
+                        "use_as_clause" => node.child_by_field_name("path"),
+                        _ => Some(node),
+                    });
+                    if path.last() == Some(&"self") {
+                        path.pop(); // `use a::{self}` binds `a`.
+                    }
+                    let alias = name(node, "alias", src).or(path.last().copied());
+                    let Some(alias) = alias else { continue };
+                    (Some(alias), path)
+                }
+                _ => continue,
+            };
+            self.imports.push(Import {
+                name,
+                path,
+                scope: scope.clone(),
+                block: block.clone(),
+                clear,
+            });
+        }
+        Some(())
+    }
+
+    /// The import that surely binds the name of `u`, and its path to the enum.
+    fn binding(&self, u: &BareUse) -> Option<(&[&'a str], &Import<'a>)> {
+        if self.shadowed.contains(u.variant) {
+            return None;
+        }
+        let visible = || self.imports.iter().filter(|i| i.reaches(u));
+        let globs = || visible().filter(|i| i.name.is_none());
+        let innermost = globs().map(Import::reach).min();
+        let mut named = visible().filter(|i| i.name == Some(u.variant));
+        let (path, import) = if let Some(import) = named.next() {
+            let hidden = innermost.is_some_and(|reach| reach < import.reach());
+            if hidden || named.next().is_some() {
+                return None;
+            }
+            let (last, path) = import.path.split_last()?;
+            if *last != u.variant {
+                return None; // `use E::B as A`
+            }
+            (path, import)
+        } else {
+            let mut nearest = globs().filter(|i| Some(i.reach()) == innermost);
+            let import = nearest.next()?;
+            if nearest.next().is_some() || (u.expression && import.block.is_none()) {
+                return None;
+            }
+            (import.path.as_slice(), import)
+        };
+        import.clear.then_some((path, import))
+    }
+}
+
+/// Whether the name `node` is a new binding, or would be one if no import had
+/// it.
+fn binds(node: Node) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        "parameter" | "let_declaration" | "for_expression" => {
+            parent.child_by_field_name("pattern") == Some(node)
+        }
+        "closure_parameters" | "mut_pattern" | "ref_pattern" => true,
+        "captured_pattern" => parent.named_child(0) == Some(node),
+        _ => false,
+    }
+}
+
+/// The kind of variant that the single name `node` is written for, and whether
+/// it is a plain expression. Only places known to hold a value or a pattern:
+/// most names in a tree are something else.
+fn bare_kind(node: Node) -> Option<(Kind, bool)> {
+    let parent = node.parent()?;
+    let is = |field: &str| parent.child_by_field_name(field) == Some(node);
+    let expression = match parent.kind() {
+        "call_expression" | "struct_expression" | "struct_pattern" => {
+            return kind_of_use(node)
+                .filter(|k| *k != Kind::Unit)
+                .map(|k| (k, false));
+        }
+        "tuple_struct_pattern" if is("type") => return Some((kind_of_use(node)?, false)),
+        "match_pattern" if is("condition") => return None,
+        "field_pattern" | "let_condition" if !is("pattern") => return None,
+        "match_pattern"
+        | "or_pattern"
+        | "tuple_pattern"
+        | "slice_pattern"
+        | "reference_pattern"
+        | "tuple_struct_pattern"
+        | "field_pattern"
+        | "let_condition"
+        | "captured_pattern" => false,
+        "let_declaration" | "match_arm" | "field_initializer" | "const_item" | "static_item"
+            if is("value") =>
+        {
+            true
+        }
+        "assignment_expression" if is("right") => true,
+        "block"
+        | "return_expression"
+        | "binary_expression"
+        | "array_expression"
+        | "tuple_expression"
+        | "reference_expression"
+        | "parenthesized_expression"
+        | "arguments" => true,
+        _ => return None,
+    };
+    (node.kind() == "identifier").then_some((Kind::Unit, expression))
 }
 
 #[cfg(test)]
@@ -1040,6 +1341,21 @@ mod tests {
             assert_eq!(written_kinds(&base)[&("E", "A")], [Kind::Unit].into());
             assert_eq!(suspects(&[&base, &side, &base, &side]), ["E"]);
         }
+    }
+
+    #[test]
+    fn a_deeply_nested_import_does_not_overflow_the_stack() {
+        let (open, close) = ("{".repeat(20_000), "}".repeat(20_000));
+        let src = format!("use a::{open}E::*{close};");
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_rust::LANGUAGE.into())
+            .unwrap();
+        let tree = parser.parse(&src, None).unwrap();
+        let mut bare = Bare::default();
+        walk(&tree, |node| bare.add(node, &src, &BTreeSet::from(["A"])));
+        let paths: Vec<_> = bare.imports.iter().map(|i| i.path.as_slice()).collect();
+        assert_eq!(paths, [["a", "E"]]);
     }
 
     #[test]
