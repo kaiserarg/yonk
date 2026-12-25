@@ -4,10 +4,12 @@
 //! iterable: the result does not compile, and in JavaScript it throws or, with
 //! `Array.from`, gives an empty array.
 //!
-//! Reported are a plain `for..of`, a spread in an array (`[...gen()]`) and
-//! `Array.from(gen())`, in the file that declares `gen` or in one that imports
-//! it by name (`import { gen }`, `import { gen as g }`). There is one finding
-//! per file, of kind [`FindingKind::ArityMismatch`] as in `async_ecma.rs`.
+//! Reported are a plain `for..of`, a spread in an array (`[...gen()]`),
+//! `Array.from(gen())` and a declaration with an array pattern (`const [x] =
+//! gen()`), in the file that declares `gen` or in one that imports it by name
+//! (`import { gen }`, `import { gen as g }`) or calls it through a namespace
+//! import (`import * as a`, `a.gen()`). There is one finding per file, of kind
+//! [`FindingKind::ArityMismatch`] as in `async_ecma.rs`.
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
@@ -24,6 +26,10 @@
 //!   list of uses that can't give it another meaning ([`is_harmless`]). A
 //!   parameter, a pattern, a loop variable, a nested declaration, an overload,
 //!   an assignment or a second import silences the file.
+//! - A namespace `a` is bound once in the file, by its import, and only used
+//!   as `a.b` or in a type ([`is_space_read`]): code it is passed to could
+//!   replace `gen`. In a file with such an import, a `gen` that the file binds
+//!   itself also silences it.
 //! - The import is a relative path that names one file of the merge, no
 //!   unchanged file wins over that one, and it exports `gen` by its own name.
 //! - The file mocks no module and turns off no type errors (`@ts-ignore` and
@@ -32,11 +38,13 @@
 //! - The use is new in its file and over all files, so one that only moved, or
 //!   that went from `a.gen()` to `gen()`, is not reported ([`Uses`]).
 //!
-//! Still missed: generators reached through a namespace, default or `require`
-//! import, barrel files, path aliases, an export under another name, generator
-//! methods, `f(...gen())`, `const [a] = gen()`, `yield* gen()`,
-//! `new Set(gen())`, a result stored in a variable first, and files outside the
-//! merge.
+//! Still missed: generators reached through a default or `require` import,
+//! `a?.gen()`, `a["gen"]()`, a namespace that is passed on or stored, barrel
+//! files, path aliases, an export under another name, generator methods,
+//! `f(...gen())`, `[x] = gen()` without a declaration, a pattern with a type
+//! (`const [x]: any = gen()` compiles) or as a parameter with a default,
+//! `yield* gen()`, `new Set(gen())`, a result stored in a variable first, and
+//! files outside the merge.
 //!
 //! Cost: which generator changed is read from the text of the entities. A
 //! syntax tree is only read once a side made one async and the other side
@@ -215,6 +223,8 @@ struct Uses<'a> {
     /// Those of anything that may be the same function under its own name:
     /// also what is imported from another module, and any `x.gen()`.
     any: usize,
+    /// How many of `broken` are array patterns.
+    patterns: usize,
     /// The modules through which the file imports the generator.
     sources: Vec<&'a str>,
 }
@@ -224,6 +234,7 @@ impl Uses<'_> {
         Uses {
             broken: 0,
             any: 0,
+            patterns: 0,
             sources: Vec::new(),
         }
     }
@@ -283,7 +294,8 @@ impl<'a> Target<'_, 'a> {
                         .iter()
                         .flat_map(|source| before_index(g.path, source, f.path))
                         .collect();
-                    found.push((self.finding(g.path, side, added), winners));
+                    let pattern = merged.patterns > old.patterns;
+                    found.push((self.finding(g.path, side, added, pattern), winners));
                 }
             }
         }
@@ -293,16 +305,23 @@ impl<'a> Target<'_, 'a> {
         Some(())
     }
 
-    fn finding(&self, path: Option<&str>, side: MergeSide, count: usize) -> Finding {
+    /// The finding for `count` new uses, `pattern` if array patterns are among
+    /// them.
+    fn finding(&self, path: Option<&str>, side: MergeSide, count: usize, pattern: bool) -> Finding {
         let name = self.name;
+        let forms = if pattern {
+            "`for..of`, spread, `Array.from` or array pattern"
+        } else {
+            "`for..of`, spread or `Array.from`"
+        };
         Finding {
             path: path.map(str::to_string),
             kind: FindingKind::ArityMismatch,
             symbol: name.to_string(),
             side: Some(side),
             message: format!(
-                "{} made `{name}` an `async function*`, but {} added {count} `for..of`, spread \
-                 or `Array.from` of `{name}()` without `for await`",
+                "{} made `{name}` an `async function*`, but {} added {count} {forms} of \
+                 `{name}()` without `for await`",
                 side.name(),
                 side.other().name(),
             ),
@@ -333,21 +352,26 @@ impl<'a> Target<'_, 'a> {
                 others.push(local);
             }
         }
-        if !own.is_empty() && (has_mock(src) || is_silenced(src)) {
+        let mut locals = Vec::new();
+        for (local, source) in spaces(tree, src) {
+            // `x.gen()` counts in `any` whatever `x` is.
+            if self.is_home(f.path, source) {
+                locals.push(local);
+                sources.push(source);
+            }
+        }
+        if !(own.is_empty() && locals.is_empty()) && (has_mock(src) || is_silenced(src)) {
             return None;
         }
         let names = Names {
             name: self.name,
             own: &own,
             others: &others,
+            spaces: &locals,
             home: i == self.home,
         };
-        let (broken, any) = names.count(tree, src)?;
-        Some(Uses {
-            broken,
-            any,
-            sources,
-        })
+        let counts = names.count(tree, src)?;
+        Some(Uses { sources, ..counts })
     }
 
     /// Whether `source`, imported in the file at `importer`, is the declaring
@@ -369,17 +393,20 @@ struct Names<'n> {
     own: &'n [&'n str],
     /// The local names of imports of `name` from other modules.
     others: &'n [&'n str],
+    /// The local names of namespace imports of the file that declares it.
+    spaces: &'n [&'n str],
     /// Whether the file declares it.
     home: bool,
 }
 
 impl Names<'_> {
-    /// The uses of the generator, and those of anything that may be it (see
-    /// [`Uses`]); `None` if one of its names may mean something else somewhere
-    /// in the file. Iterative: deep trees must not overflow the stack.
-    fn count(&self, tree: &Tree, src: &str) -> Option<(usize, usize)> {
+    /// The uses, without `sources`; `None` if one of the names may mean
+    /// something else somewhere in the file. Iterative: deep trees must not
+    /// overflow the stack.
+    fn count<'a>(&self, tree: &Tree, src: &str) -> Option<Uses<'a>> {
         // Those of `Array.from` apart, in case `Array` is not the global one.
         let (mut plain, mut from) = ([0, 0], [0, 0]);
+        let mut patterns = 0;
         let mut own_array = false;
         let mut bound: Vec<&str> = Vec::new();
         let mut cursor = tree.walk();
@@ -387,20 +414,32 @@ impl Names<'_> {
             let node = cursor.node();
             if let Some(name) = name_of(node, src) {
                 own_array |= name == "Array" && !is_harmless(node);
-                if self.own.contains(&name) {
+                let is_own = self.own.contains(&name);
+                let is_space = self.spaces.contains(&name);
+                if is_own || is_space {
                     if self.is_binding(node) {
                         if bound.contains(&name) {
                             return None;
                         }
                         bound.push(name);
-                    } else if !is_harmless(node) {
+                    } else if (is_own && !is_harmless(node)) || (is_space && !is_space_read(node)) {
                         return None;
                     }
+                } else if !self.spaces.is_empty()
+                    && name == self.name
+                    && !self.is_binding(node)
+                    && !is_harmless(node)
+                {
+                    return None;
                 }
             } else if node.kind() == "call_expression" {
                 if let Some([own, any]) = self.called(node, src) {
                     let counts = match broken_use(node, src) {
                         Some(Iteration::Syntax) => Some(&mut plain),
+                        Some(Iteration::Pattern) => {
+                            patterns += usize::from(own);
+                            Some(&mut plain)
+                        }
                         Some(Iteration::ArrayFrom) => Some(&mut from),
                         None => None,
                     };
@@ -418,7 +457,12 @@ impl Names<'_> {
                     if own_array {
                         from = [0, 0];
                     }
-                    return Some((plain[0] + from[0], plain[1] + from[1]));
+                    return Some(Uses {
+                        broken: plain[0] + from[0],
+                        any: plain[1] + from[1],
+                        patterns,
+                        sources: Vec::new(),
+                    });
                 }
             }
         }
@@ -434,10 +478,15 @@ impl Names<'_> {
                 let own = self.own.contains(&local);
                 Some([own, own || self.others.contains(&local)])
             }
-            "member_expression" => Some([
-                false,
-                node_field(callee, "property", src) == Some(self.name),
-            ]),
+            "member_expression" => {
+                let any = node_field(callee, "property", src) == Some(self.name);
+                let object = unwrapped(callee.child_by_field_name("object")?);
+                let own = any
+                    && object.kind() == "identifier"
+                    && self.spaces.contains(&src.get(object.byte_range())?)
+                    && !is_optional(callee);
+                Some([own, any])
+            }
             _ => None,
         }
     }
@@ -449,7 +498,7 @@ impl Names<'_> {
             return false;
         };
         match parent.kind() {
-            "import_clause" => true,
+            "import_clause" | "namespace_import" => true,
             "import_specifier" => is_import_local(parent, node),
             "generator_function_declaration" | "variable_declarator" => {
                 self.home && is_field(parent, "name", node) && is_top_level(parent)
@@ -463,6 +512,8 @@ impl Names<'_> {
 enum Iteration {
     /// `for..of` or a spread in an array.
     Syntax,
+    /// The value of a declared array pattern without a type.
+    Pattern,
     ArrayFrom,
 }
 
@@ -480,6 +531,10 @@ fn broken_use(call: Node, src: &str) -> Option<Iteration> {
             && !has_child(parent, "await"))
         .then_some(Iteration::Syntax),
         "spread_element" => (parent.parent()?.kind() == "array").then_some(Iteration::Syntax),
+        "variable_declarator" => (is_field(parent, "value", value)
+            && parent.child_by_field_name("name")?.kind() == "array_pattern"
+            && parent.child_by_field_name("type").is_none())
+        .then_some(Iteration::Pattern),
         "arguments" => {
             let mut c = parent.walk();
             let first = parent
@@ -555,6 +610,30 @@ fn is_harmless(node: Node) -> bool {
         | "as_expression"
         | "satisfies_expression"
         | "type_query" => true,
+        _ => false,
+    }
+}
+
+/// Whether the mention `node` of a namespace surely leaves its members alone:
+/// it reads one, or is part of a type. Stricter than [`is_harmless`], as in
+/// `stub(a, "gen")` the callee can replace the function.
+fn is_space_read(node: Node) -> bool {
+    let (value, parent) = outermost(node);
+    let Some(parent) = parent else {
+        return false;
+    };
+    match parent.kind() {
+        "nested_type_identifier" | "type_query" => true,
+        "member_expression" => {
+            let (member, around) = outermost(parent);
+            is_field(parent, "object", value)
+                && !around.is_some_and(|p| {
+                    matches!(
+                        p.kind(),
+                        "assignment_expression" | "augmented_assignment_expression"
+                    ) && is_field(p, "left", member)
+                })
+        }
         _ => false,
     }
 }
@@ -694,6 +773,38 @@ fn imports<'a>(tree: &Tree, src: &'a str, name: &str) -> Vec<(&'a str, &'a str)>
     out
 }
 
+/// The local names that a file's `import * as local` bind to a module's values,
+/// each with its module.
+fn spaces<'a>(tree: &Tree, src: &'a str) -> Vec<(&'a str, &'a str)> {
+    let mut out = Vec::new();
+    let root = tree.root_node();
+    let mut c = root.walk();
+    for statement in root.named_children(&mut c) {
+        if statement.kind() != "import_statement" || has_child(statement, "type") {
+            continue;
+        }
+        let Some(source) = statement
+            .child_by_field_name("source")
+            .and_then(|s| plain_string(s, src))
+        else {
+            continue;
+        };
+        let local = child(statement, "import_clause")
+            .and_then(|clause| child(clause, "namespace_import"))
+            .and_then(|space| child(space, "identifier"))
+            .and_then(|local| src.get(local.byte_range()));
+        out.extend(local.map(|l| (l, source)));
+    }
+    out
+}
+
+/// The first child of `node` of this kind.
+fn child<'t>(node: Node<'t>, kind: &str) -> Option<Node<'t>> {
+    let mut c = node.walk();
+    let found = node.children(&mut c).find(|n| n.kind() == kind);
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{analyze_file, FileVersions};
@@ -742,6 +853,9 @@ mod tests {
     }
 
     const USE: &str = "import { gen } from \"./a\";\nexport const l = [...gen()];\n";
+
+    const SPACE: &str = "import * as a from \"./a\";\nexport const l = [...a.gen()];\n";
+    const PATTERN: &str = "import { gen } from \"./a\";\nexport const [l] = gen();\n";
 
     /// The findings of a merge in which theirs edits `a.ts` from `base` to
     /// `theirs` and ours adds `b.ts`, and how many parses they took.
@@ -793,6 +907,18 @@ mod tests {
                 USE,
             ),
             (
+                "a body, for a namespace",
+                sync,
+                sync.replace('1', "2"),
+                SPACE,
+            ),
+            (
+                "a body, for a pattern",
+                sync,
+                sync.replace('1', "2"),
+                PATTERN,
+            ),
+            (
                 "no file that could add a use",
                 sync,
                 made.to_string(),
@@ -801,8 +927,10 @@ mod tests {
         ] {
             assert_eq!(check(base, &theirs, user), (0, 0), "{name}");
         }
-        let (found, parses) = check(sync, made, USE);
-        assert_eq!(found, 1);
-        assert!(parses > 0, "the count above would miss a parse");
+        for user in [USE, SPACE, PATTERN] {
+            let (found, parses) = check(sync, made, user);
+            assert_eq!(found, 1, "{user}");
+            assert!(parses > 0, "the count above would miss a parse");
+        }
     }
 }

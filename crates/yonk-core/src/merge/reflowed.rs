@@ -5,7 +5,9 @@
 //! only white space between tokens and trailing commas may differ, and no line
 //! break may come or go where it can change the meaning. The other side, the
 //! editor, must not. The editor's token edits are then written into the
-//! formatter's text.
+//! formatter's text. An edit may span lines only when it adds whole statements
+//! before another one: they get the formatter's indentation (see
+//! [`added_statements`]).
 //!
 //! Tokens come from the parser. Strings, templates, regular expressions,
 //! comments and JSX text are one token each, spaces included. The one
@@ -87,7 +89,7 @@ fn finish(
     lang: Language,
 ) -> Option<String> {
     let edits = token_hunks(&formatter.tokens, &editor.tokens);
-    let body = apply(formatter, editor, &edits, true)?;
+    let body = apply(formatter, editor, &edits, Lines::Statements)?;
     let merged = enclose(base, formatter, editor, &body, wrap)?;
     if !same(&Code::read(&merged, wrap, lang)?, editor) {
         return None;
@@ -421,12 +423,22 @@ fn token_hunks(a: &[Token], b: &[Token]) -> Vec<Hunk> {
     line::diff_ranges(&a, &b, DiffAlgorithm::Myers)
 }
 
+/// The edits that may have a line break.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lines {
+    /// None.
+    One,
+    /// Those that [`added_statements`] can lay out.
+    Statements,
+    Any,
+}
+
 /// The code of `target`, from its first token to its last, with the edits
-/// `hunks` whose new tokens are in `source`. With `one_line`, `None` when an
-/// edit has a line break.
-fn apply(target: &Code, source: &Code, hunks: &[Hunk], one_line: bool) -> Option<String> {
+/// `hunks` whose new tokens are in `source`. `None` when an edit has a line
+/// break that `lines` does not allow.
+fn apply(target: &Code, source: &Code, hunks: &[Hunk], lines: Lines) -> Option<String> {
     let mut text = target.text.get(..target.end)?.to_owned();
-    for (from, to) in hunks.iter().rev() {
+    for (i, (from, to)) in hunks.iter().enumerate().rev() {
         let (cut, new) = if from.is_empty() {
             let (span, at_next) = beside(source, to)?;
             let at = if at_next {
@@ -440,14 +452,160 @@ fn apply(target: &Code, source: &Code, hunks: &[Hunk], one_line: bool) -> Option
         } else {
             (span(target, from)?, source.text.get(span(source, to)?)?)
         };
-        if one_line && new.contains(LINE_BREAK) {
-            return None;
+        if lines != Lines::Any && new.contains(LINE_BREAK) {
+            if lines == Lines::One {
+                return None;
+            }
+            let (at, new) = added_statements(target, source, hunks, i)?;
+            text.get(at..at)?;
+            text.insert_str(at, &new);
+            continue;
         }
         text.get(cut.clone())?;
         text.replace_range(cut, new);
     }
     let start = target.tokens.first()?.range.start;
     text.get(start..).map(str::to_owned)
+}
+
+/// Where in `target` to add the new tokens of `hunks[i]`, and their text in the
+/// indentation of `target`. `None` unless they are whole statements on lines
+/// of their own, before another statement of the same block.
+///
+/// The diff of `a(); b();` and `a(); new(); b();` may as well say that
+/// `; new()` was added as `new();`, so every such place is tried.
+fn added_statements(
+    target: &Code,
+    source: &Code,
+    hunks: &[Hunk],
+    i: usize,
+) -> Option<(usize, String)> {
+    let (from, to) = hunks.get(i)?;
+    if !from.is_empty() || to.is_empty() {
+        return None;
+    }
+    if let Some(found) = statements_at(target, source, from.start, to) {
+        return Some(found);
+    }
+    let equal = |a: usize, b: usize| {
+        let (a, b) = (source.tokens.get(a)?, source.tokens.get(b)?);
+        (a.kind == b.kind && a.text == b.text).then_some(())
+    };
+    // Stay clear of the edits before and after this one.
+    let low = i.checked_sub(1).and_then(|i| hunks.get(i));
+    let low = low.map_or(0, |(from, _)| from.end + 1);
+    let high = hunks.get(i + 1);
+    let high = high.map_or(target.tokens.len(), |(from, _)| from.start);
+    let earlier = (1..=from.start.saturating_sub(low))
+        .map_while(|by| {
+            let start = to.start.checked_sub(by)?;
+            equal(start, to.end - by)?;
+            Some((from.start - by, start..to.end - by))
+        })
+        .find_map(|(at, new)| statements_at(target, source, at, &new));
+    let later = || {
+        (1..high.saturating_sub(from.start))
+            .map_while(|by| {
+                equal(to.start + by - 1, to.end + by - 1)?;
+                Some((from.start + by, to.start + by..to.end + by))
+            })
+            .find_map(|(at, new)| statements_at(target, source, at, &new))
+    };
+    earlier.or_else(later)
+}
+
+/// [`added_statements`] for the tokens `new` of `source`, added before the
+/// token `at` of `target`.
+fn statements_at(
+    target: &Code,
+    source: &Code,
+    at: usize,
+    new: &Range<usize>,
+) -> Option<(usize, String)> {
+    let bytes = span(source, new)?;
+    if !are_statements(source, &bytes) {
+        return None;
+    }
+    // Another indentation would change what a line break inside a token means,
+    // and can break up what a comment draws.
+    let tokens = source.tokens.get(new.clone())?;
+    if (tokens.iter()).any(|t| t.is_comment() || t.text.contains(LINE_BREAK)) {
+        return None;
+    }
+    let next = target.tokens.get(at).filter(|t| t.kind != "}")?;
+    let start = target.tokens.get(at.checked_sub(1)?)?.range.end;
+    let gap = target.text.get(start..next.range.start)?;
+    let prev = source.tokens.get(new.start.checked_sub(1)?)?.range.end;
+    let before = source.text.get(prev..bytes.start)?;
+    let after = source.tokens.get(new.end)?.range.start;
+    let after = source.text.get(bytes.end..after)?;
+    let added = source.text.get(prev..bytes.end)?;
+    for gap in [gap, before, after] {
+        blank(gap)?;
+    }
+    if added.contains('\r') || gap.contains('\r') || after.contains('\r') {
+        return None;
+    }
+    // The formatter's gap comes after the new statements, so it must have the
+    // editor's blank lines.
+    let breaks = |gap: &str| gap.matches('\n').count();
+    if breaks(gap) != breaks(after) {
+        return None;
+    }
+    let indent = |gap: &str| gap.rfind('\n').map(|at| at + 1);
+    let old = after.get(indent(after)?..)?;
+    let wanted = gap.get(indent(gap)?..)?;
+    if before.get(indent(before)?..)? != old {
+        return None;
+    }
+    Some((start, reindented(added, old, wanted)?))
+}
+
+/// Whether `bytes` are one or more whole statements of one block.
+fn are_statements(code: &Code, bytes: &Range<usize>) -> bool {
+    let root = code.tree.root_node();
+    let around = root.descendant_for_byte_range(bytes.start, bytes.end);
+    let block = std::iter::successors(around, |n| n.parent())
+        .find(|n| n.kind() == "statement_block" && n.byte_range() != *bytes);
+    block.is_some_and(|block| {
+        let mut cursor = block.walk();
+        let (mut starts, mut ends) = (false, false);
+        for node in block.named_children(&mut cursor) {
+            starts |= node.start_byte() == bytes.start;
+            ends |= node.end_byte() == bytes.end;
+        }
+        starts && ends
+    })
+}
+
+/// `text` with the indentation of its lines scaled as from `old` to `new`.
+/// `None` when a line has no exact indentation in the new scale.
+fn reindented(text: &str, old: &str, new: &str) -> Option<String> {
+    if old == new {
+        return Some(text.to_owned());
+    }
+    let spaces = |indent: &str| indent.bytes().all(|c| c == b' ').then_some(indent.len());
+    let (old, new) = (spaces(old)?, spaces(new)?);
+    if old == 0 || new == 0 {
+        return None;
+    }
+    let mut lines = text.split('\n');
+    // What is left of the line before.
+    let mut out = lines.next()?.to_owned();
+    for line in lines {
+        out.push('\n');
+        let code = line.trim_start();
+        if code.is_empty() {
+            continue;
+        }
+        let indent = spaces(line.get(..line.len() - code.len())?)? * new;
+        if indent % old != 0 {
+            return None;
+        }
+        out.push_str(&" ".repeat(indent / old));
+        out.push_str(code);
+    }
+    Some(out)
 }
 
 /// Where the tokens of a hunk are in the text.
@@ -502,10 +660,10 @@ fn both_edited(
     if !names(base, formatter, &hf).is_disjoint(&names(base, editor, &he)) || !apart(base, sides)? {
         return None;
     }
-    let body = apply(formatter, editor, &shifted(&he, &hf)?, true)?;
+    let body = apply(formatter, editor, &shifted(&he, &hf)?, Lines::One)?;
     let merged = enclose(base, formatter, editor, &body, wrap)?;
     // The same merge in the editor's layout, to compare with.
-    let body = apply(editor, formatter, &shifted(&hf, &he)?, false)?;
+    let body = apply(editor, formatter, &shifted(&hf, &he)?, Lines::Any)?;
     let check = enclose(base, formatter, editor, &body, wrap)?;
     let code = Code::read(&merged, wrap, lang)?;
     let got = code.tokens.iter().map(|t| (t.kind, t.text));

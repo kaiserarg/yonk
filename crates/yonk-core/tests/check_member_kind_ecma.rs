@@ -533,7 +533,7 @@ fn an_import_that_may_be_of_another_file_is_silent() {
     ] {
         assert_silent(&[home(METHOD, GETTER), user(&format!("{import}{CALL}"))]);
     }
-    let namespace = "import * as m from './u';\n\nexport const f = (u: m.U) => u.size();\n";
+    let namespace = "import * as m from './other/u';\n\nexport const f = (u: m.U) => u.size();\n";
     assert_silent(&[home(METHOD, GETTER), user(namespace)]);
     // `./u` fits two files.
     let mut files = to_getter(CALL);
