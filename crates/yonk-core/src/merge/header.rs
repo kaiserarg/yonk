@@ -7,8 +7,18 @@
 //! Exactly one signature may change. Refuse the split if the other side
 //! adds a use of an identifier gained or lost by the signature change,
 //! such as a dropped parameter or the old name in a recursive call.
+//!
+//! When the signature change is to a Go result list, every `return` and every
+//! recursive call must fit the new list, and the changed side only fixed the
+//! ones it saw. So also refuse the split if the other side adds a line inside
+//! one of the function's own `return` statements, adds a mention of the
+//! function, or has another number of own `return`s (it wrapped or unwrapped
+//! a closure). Whether a new `return` would happen to fit is not judged.
 
 use std::collections::HashSet;
+use std::ops::Range;
+
+use tree_sitter::Node;
 
 use crate::parse::{named_children, parse_with_tree};
 use crate::{EntityKind, Language};
@@ -32,21 +42,29 @@ pub(super) fn merge(
     };
     let [b, o, t] = [0, 1, 2].map(|i| split(texts[i], names[i], go_decl));
     let (b, o, t) = (b?, o?, t?);
-    let (changed, other_body) = match (o.signature != b.signature, t.signature != b.signature) {
-        (true, false) => (o.signature, t.body),
-        (false, true) => (t.signature, o.body),
+    let (changed, other) = match (o.signature != b.signature, t.signature != b.signature) {
+        (true, false) => (&o, &t),
+        (false, true) => (&t, &o),
         _ => return None,
     };
-    let (was, now) = (idents(b.signature), idents(changed));
+    let new_results = changed.results != b.results;
+    if new_results && other.returns.len() != b.returns.len() {
+        return None;
+    }
+    let (was, now) = (idents(b.signature), idents(changed.signature));
     let touched: HashSet<&str> = was.symmetric_difference(&now).copied().collect();
     let uses_changed = |l: &str| touched.iter().any(|w| mentions(l, w));
     // Judge added lines by the merge's own diff, not by their text: a second
     // or moved copy of a base line can introduce a new use too.
-    let lines: Vec<_> = other_body.split_inclusive('\n').collect();
-    let clash = line::diff_hunks(b.body, other_body, opts.diff_algorithm)
+    let lines: Vec<_> = other.body.split_inclusive('\n').collect();
+    // Added lines the new result list may not fit. The other side kept the
+    // base's signature, so a call to itself uses the base's name.
+    let old_results =
+        |i: usize| other.returns.iter().any(|r| r.contains(&i)) || mentions(lines[i], names[0]);
+    let clash = line::diff_hunks(b.body, other.body, opts.diff_algorithm)
         .into_iter()
         .flat_map(|(_, added)| added)
-        .any(|i| uses_changed(lines[i]));
+        .any(|i| uses_changed(lines[i]) || (new_results && old_results(i)));
     if clash {
         return None;
     }
@@ -67,6 +85,12 @@ struct Split<'a> {
     head: &'a str,
     signature: &'a str,
     body: &'a str,
+    /// A Go declaration's result list as written; empty if it has none, and
+    /// for other languages.
+    results: &'a str,
+    /// The lines of `body` each of a Go function's own `return`s spans;
+    /// empty for other languages.
+    returns: Vec<Range<usize>>,
 }
 
 fn split<'a>(text: &'a str, name: &str, go_decl: Option<&str>) -> Option<Split<'a>> {
@@ -96,10 +120,16 @@ fn split<'a>(text: &'a str, name: &str, go_decl: Option<&str>) -> Option<Split<'
         }
         let head = text.get(..text.len() - body.len())?;
         let signature = head.get(decl.start_byte()..)?;
+        let results = match decl.child_by_field_name("result") {
+            Some(node) => text.get(node.byte_range())?,
+            None => "",
+        };
         return Some(Split {
             head,
             signature,
             body,
+            results,
+            returns: own_returns(block, head.matches('\n').count())?,
         });
     }
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
@@ -119,7 +149,28 @@ fn split<'a>(text: &'a str, name: &str, go_decl: Option<&str>) -> Option<Split<'
         head: &text[..end],
         signature: lines[h].trim_end_matches(['\n', '\r']),
         body: &text[end..],
+        results: "",
+        returns: Vec::new(),
     })
+}
+
+/// The lines, counted from row `first`, of each `return` in the Go function
+/// body `block`. A closure's `return`s are its own, so they don't count.
+fn own_returns(block: Node, first: usize) -> Option<Vec<Range<usize>>> {
+    let mut returns = Vec::new();
+    let mut stack = vec![block];
+    while let Some(node) = stack.pop() {
+        match node.kind() {
+            "func_literal" => {}
+            "return_statement" => {
+                let start = node.start_position().row.checked_sub(first)?;
+                let end = node.end_position().row.checked_sub(first)?;
+                returns.push(start..end + 1);
+            }
+            _ => stack.extend(named_children(node)),
+        }
+    }
+    Some(returns)
 }
 
 /// A comment or decorator line: may sit in front of a definition's header.
