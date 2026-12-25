@@ -16,9 +16,11 @@
 //! merged call `P(..)` that fits the old fields and not the new ones: it leaves
 //! a required one unset, or passes by position one that is now keyword-only.
 //! The other side added the call, in the file of the class or in one that has a
-//! top-level `from M import P`. The call may also be `a.P(..)` in a file whose
-//! only binding of `a` is a top-level `import a`. Every call in base, ours and
-//! theirs must fit the fields of its own version.
+//! top-level `from M import P`, or `from M import P as Q` for a call `Q(..)`.
+//! The call may also be `a.P(..)` in a file whose only binding of `a` is a
+//! top-level `import a`, or `from p import a` for a module in a package, or
+//! `m.P(..)` with `import a as m`. Every call in base, ours and theirs must fit
+//! the fields of its own version.
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out:
@@ -33,10 +35,16 @@
 //! - a file that uses the class's name in a way that may bind it to something
 //!   else, has a star import, or mentions `setattr`, `patch` or `globals`;
 //! - a class `P` when any file of the merge but prose, even an unreadable one,
-//!   names `P.__init__` or `P.__new__`, which may patch the constructor;
-//! - a call `a.P(..)` where `a` is bound twice or in another way, where a
-//!   second file of the merge may be the module `a`, or in a file that
-//!   mentions `sys.modules`;
+//!   names `P.__init__` or `P.__new__`, or does so with a `Q` that any of them
+//!   writes as `P as Q`, which may patch the constructor;
+//! - a call `a.P(..)`, `m.P(..)` or `Q(..)` where the name before the dot or
+//!   the parenthesis is bound twice or in another way;
+//! - a call `a.P(..)` or `m.P(..)` where a second file of the merge may be the
+//!   module or its package, or in a file that mentions `sys.modules`;
+//! - `from p import a` when the `__init__.py` of `p`, or a file of the merge
+//!   that Yonk can't read, names `a`, has a star import or mentions a way to
+//!   bind names unseen, such as `__getattr__` ([`may_bind`]);
+//! - a file that calls `P` through a form below that is not followed;
 //! - a call with `*args`, `**kwargs` or a generator argument, or one that may
 //!   be there to fail: in a `try`, a lambda, a `with` that expects an
 //!   exception, a test marked `xfail` or `expectedFailure`, or a file whose
@@ -46,17 +54,22 @@
 //! lacks a field that side made required; and a call whose positional argument
 //! now sets another field without an error.
 //!
-//! Not followed: an aliased import (`import a as m`, `from a import P as Q`),
-//! a module in a package (`import p.a`, `from p import a`), a class with any
-//! base class, a subclass, and `namedtuple(..)`.
+//! Not followed: `import p.a`, `import p.a as m`, `from p import a as m`,
+//! `from . import a`, a class with any base class, a subclass, and
+//! `namedtuple(..)`.
+//!
+//! Not seen: a `p/__init__.py` that binds `a` but is not in the merge, since
+//! neither side changed it. `from p import a` is then taken for the module.
 //!
 //! # Cost
 //!
 //! Nothing is walked, and no version parsed again, unless the entities show
 //! that one side changed an annotated member of a class, or brought `kw_only`
 //! into its decorator, and the other side changed a file that mentions the
-//! class ([`candidates`]). A calling file is walked a second time only if it
-//! has a call `a.P(..)`.
+//! class ([`candidates`]). A calling file is walked once more for each name
+//! `P` is imported as, and for each `x` of its calls `x.P(..)` that may be the
+//! module. One more walk looks for aliases of the module, only if some `x` is
+//! not the module's own name.
 
 use super::arity::py_module_paths;
 use super::{
@@ -64,7 +77,7 @@ use super::{
     OURS, THEIRS,
 };
 use crate::{EntityKind, Language};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tree_sitter::{Node, Tree};
 
 /// A longer call is shown as `P(..)`.
@@ -220,18 +233,12 @@ fn check_class<'a>(
     if suspects.is_empty() || read(MERGED).as_ref() != Some(new) {
         return;
     }
-    // `P.__new__.__defaults__ = ..` gives fields a default from outside.
-    let patched = ["__init__", "__new__"].map(|method| format!("{class}.{method}"));
-    let texts = files.iter().map(|f| f.src[MERGED]);
-    if texts
-        .chain(opaque.iter().copied())
-        .any(|t| patched.iter().any(|p| t.contains(p.as_str())))
-    {
+    if patched(files, opaque, class) {
         return;
     }
     let mut found = Vec::new();
     for f in files.iter().filter(|f| readable(f)) {
-        let known = [BASE, OURS, THEIRS, MERGED].map(|v| calls(files, f, home, v, class));
+        let known = [BASE, OURS, THEIRS, MERGED].map(|v| calls(files, opaque, f, home, v, class));
         let [Some(in_base), Some(in_ours), Some(in_theirs), Some(in_merged)] = known else {
             if std::ptr::eq(f, home) {
                 return;
@@ -306,6 +313,41 @@ fn check_class<'a>(
     out.append(&mut found);
 }
 
+/// Whether a merged text names the constructor of `class`, by its own name or
+/// one it is imported as: `P.__new__.__defaults__ = ..` gives fields a default
+/// from outside.
+fn patched(files: &[FileAnalysis], opaque: &[&str], class: &str) -> bool {
+    let texts = || {
+        let read = files.iter().map(|f| f.src[MERGED]);
+        read.chain(opaque.iter().copied())
+    };
+    let mut names: BTreeSet<&str> = texts().flat_map(|t| aliases(t, class)).collect();
+    names.insert(class);
+    names.into_iter().any(|name| {
+        let methods = ["__init__", "__new__"].map(|method| format!("{name}.{method}"));
+        texts().any(|t| methods.iter().any(|m| t.contains(m.as_str())))
+    })
+}
+
+/// Every `NAME` in a `name as NAME` of `text`.
+fn aliases<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
+    let in_word = |c: char| c == '_' || c.is_alphanumeric();
+    // The backslash continues a line.
+    let gap = |c: char| c == '\\' || c.is_whitespace();
+    let after_gap = move |s: &'a str| {
+        let rest = s.trim_start_matches(gap);
+        (rest.len() < s.len()).then_some(rest)
+    };
+    text.match_indices(name).filter_map(move |(at, _)| {
+        if text[..at].ends_with(in_word) {
+            return None;
+        }
+        let rest = after_gap(&text[at + name.len()..])?.strip_prefix("as")?;
+        let alias = after_gap(rest)?.split(|c| !in_word(c)).next()?;
+        (!alias.is_empty()).then_some(alias)
+    })
+}
+
 fn list(names: &[&str]) -> String {
     let quoted: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
     let plural = if names.len() == 1 { "" } else { "s" };
@@ -372,6 +414,7 @@ fn fit(class: &Class, call: &Call) -> Fit {
 /// when the name may mean something else there.
 fn calls<'a>(
     files: &[FileAnalysis<'a>],
+    opaque: &[&str],
     f: &FileAnalysis<'a>,
     home: &FileAnalysis<'a>,
     v: usize,
@@ -392,14 +435,38 @@ fn calls<'a>(
         return None;
     }
     let tree = f.tree(v)?;
-    let uses = uses(&tree, src, name)?;
+    let uses = scan(&tree, src, name)?;
+    // The class has a second name in its own file.
+    if std::ptr::eq(f, home) && !uses.renamed.is_empty() {
+        return None;
+    }
     let reached = match uses.binding {
         Some(Binding::Class(_)) => std::ptr::eq(f, home),
         Some(Binding::From(module)) => reaches(files, f, home, v, module),
-        Some(Binding::Module(_)) | None => false,
+        Some(Binding::Module(_) | Binding::Alias(_)) | None => false,
     };
     let mut found = if reached { uses.calls } else { Vec::new() };
-    found.extend(module_calls(files, f, home, v, &tree, uses.members)?);
+    for import in uses.renamed {
+        let module = import.parent()?.child_by_field_name("module_name")?;
+        if !reaches(files, f, home, v, module) {
+            continue;
+        }
+        let alias = text(import.child_by_field_name("alias")?, src)?;
+        let renamed = scan(&tree, src, alias)?;
+        match renamed.binding {
+            Some(Binding::Alias(bound)) if bound == import => found.extend(renamed.calls),
+            _ => return None,
+        }
+    }
+    found.extend(module_calls(
+        files,
+        opaque,
+        f,
+        home,
+        v,
+        &tree,
+        uses.members,
+    )?);
     Some(
         found
             .into_iter()
@@ -410,54 +477,213 @@ fn calls<'a>(
 }
 
 /// Those of `members`, the calls `x.P(..)` in version `v` of `f`, where `x` is
-/// the module `home`, imported with a top-level `import x`. `None` when `x`
-/// may mean something else there.
+/// the module `home`, imported at the top level with `import x`,
+/// `import a as x` or `from p import x`. `None` when an `x` may mean the module
+/// in a way that is not followed.
 fn module_calls<'t, 'a>(
     files: &[FileAnalysis<'a>],
+    opaque: &[&str],
     f: &FileAnalysis<'a>,
     home: &FileAnalysis<'a>,
     v: usize,
     tree: &Tree,
-    mut members: Vec<Node<'t>>,
+    members: Vec<Node<'t>>,
 ) -> Option<Vec<Node<'t>>> {
     let src = f.src[v];
-    let Some(module) = home.path.and_then(top_module) else {
+    let Some(path) = home.path.filter(|_| !members.is_empty()) else {
         return Some(Vec::new());
     };
     if std::ptr::eq(f, home) {
         return Some(Vec::new());
     }
-    members.retain(|call| {
-        call.child_by_field_name("function")
-            .and_then(|function| function.child_by_field_name("object"))
-            .is_some_and(|x| x.kind() == "identifier" && text(x, src) == Some(module))
-    });
-    if members.is_empty() {
-        return Some(members);
-    }
-    // `sys.modules["a"] = ..` replaces the module.
-    if src.contains("sys.modules") {
-        return None;
-    }
-    let Some(Binding::Module(imported)) = uses(tree, src, module)?.binding else {
+    let Some(full) = module_path(path) else {
         return Some(Vec::new());
     };
+    let stem = last(full, '/');
+    let mut by_object: BTreeMap<&str, Vec<Node>> = BTreeMap::new();
+    for call in members {
+        let object = call
+            .child_by_field_name("function")
+            .and_then(|function| function.child_by_field_name("object"))?;
+        match object.kind() {
+            "identifier" => by_object.entry(text(object, src)?).or_default().push(call),
+            // `p.a.P(..)`: the other side may only have rewritten it.
+            "attribute" if top_module(path).is_none() => {
+                let name = object.child_by_field_name("attribute")?;
+                if text(name, src) == Some(stem) {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    let renamed = match by_object.keys().any(|x| *x != stem) {
+        true => names_of_module(tree, src, stem),
+        false => BTreeSet::new(),
+    };
+    by_object.retain(|x, _| *x == stem || renamed.contains(x));
+    // `sys.modules["a"] = ..` replaces the module.
+    if !by_object.is_empty() && src.contains("sys.modules") {
+        return None;
+    }
+    let mut found = Vec::new();
+    for (x, calls) in by_object {
+        let uses = scan(tree, src, x)?;
+        if !uses.renamed.is_empty() {
+            return None;
+        }
+        let is_home = match uses.binding {
+            None | Some(Binding::Class(_)) => false,
+            Some(Binding::Module(module)) => imports_home(files, f, home, v, module)?,
+            Some(Binding::Alias(import)) => {
+                let module = import.child_by_field_name("name")?;
+                let plain = import.parent()?.kind() == "import_statement";
+                // `import p.a as m` and `from p import a as m`
+                if !plain || module.named_child_count() != 1 {
+                    return None;
+                }
+                imports_home(files, f, home, v, module)?
+            }
+            Some(Binding::From(package)) => {
+                package_has_home(files, opaque, home, v, package, src, x)?
+            }
+        };
+        if is_home {
+            found.extend(calls);
+        }
+    }
+    Some(found)
+}
+
+/// The other names that imports anywhere in a file give to a module `stem`.
+fn names_of_module<'a>(tree: &Tree, src: &'a str, stem: &str) -> BTreeSet<&'a str> {
+    let mut names = BTreeSet::new();
+    walk(tree, |node| {
+        if node.kind() != "aliased_import" {
+            return;
+        }
+        let field = |name: &str| text(node.child_by_field_name(name)?, src);
+        if let (Some(name), Some(alias)) = (field("name"), field("alias")) {
+            if last(name, '.').trim() == stem {
+                names.insert(alias);
+            }
+        }
+    });
+    names
+}
+
+/// Whether `import module` in version `v` of `f` imports `home`. `None` when
+/// another file of the merge may be the module.
+fn imports_home<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    home: &FileAnalysis<'a>,
+    v: usize,
+    module: Node,
+) -> Option<bool> {
+    let name = text(module, f.src[v])?;
+    if home.path.and_then(top_module) != Some(name) {
+        return Some(false);
+    }
     // A script's own directory comes first on the path, which `reaches` doesn't
     // know: `tools/u.py` may import `tools/a.py`. An empty file counts too.
-    let shadowed = files
+    let shadowed = other_modules(files, home).any(|(path, _)| last(path, '/') == name);
+    (!shadowed && reaches(files, f, home, v, module)).then_some(true)
+}
+
+/// Whether `from package import x`, in version `v` of a file with the text
+/// `src`, imports `home`. `None` when `x` may be another file of the merge or a
+/// name that the package binds.
+fn package_has_home<'a>(
+    files: &[FileAnalysis<'a>],
+    opaque: &[&str],
+    home: &FileAnalysis<'a>,
+    v: usize,
+    package: Node,
+    src: &str,
+    x: &str,
+) -> Option<bool> {
+    // `from . import a`
+    if package.kind() != "dotted_name" {
+        return None;
+    }
+    let parts: Option<Vec<&str>> = children(package)
+        .into_iter()
+        .map(|n| text(n, src))
+        .collect();
+    let package = parts?.join("/");
+    let module = format!("{package}/{x}");
+    let full = module_path(home.path?)?;
+    if full.strip_prefix("src/").unwrap_or(full) != module {
+        return Some(false);
+    }
+    // The package may be found from a script's own directory (`tools/p/a.py`),
+    // and `p/a/__init__.py` hides `p/a.py` even when it is empty.
+    let ends_with = |path: &str, name: &str| {
+        path.strip_suffix(name)
+            .is_some_and(|dir| dir.is_empty() || dir.ends_with('/'))
+    };
+    let init = full
+        .strip_suffix(x)
+        .map(|dir| format!("{dir}__init__.py"))?;
+    let doubt = other_modules(files, home).any(|(path, m)| {
+        ends_with(path, &module)
+            || ends_with(path, &package) && (m.path != Some(init.as_str()) || may_bind(m.src[v], x))
+    });
+    // An `__init__.py` that doesn't parse is among the opaque texts.
+    (!doubt && !opaque.iter().any(|text| may_bind(text, x))).then_some(true)
+}
+
+/// The Python files of the merge other than `home`, even empty ones, each with
+/// its [`module_path`].
+fn other_modules<'f, 'a>(
+    files: &'f [FileAnalysis<'a>],
+    home: &'f FileAnalysis<'a>,
+) -> impl Iterator<Item = (&'a str, &'f FileAnalysis<'a>)> {
+    files
         .iter()
-        .filter(|m| m.lang == Language::Python && !std::ptr::eq(*m, home))
-        .filter_map(|m| m.path.and_then(|p| p.strip_suffix(".py")))
-        .map(|p| p.strip_suffix("/__init__").unwrap_or(p))
-        .any(|p| p.rsplit('/').next() == Some(module));
-    (!shadowed && reaches(files, f, home, v, imported)).then_some(members)
+        .filter(move |m| m.lang == Language::Python && !std::ptr::eq(*m, home))
+        .filter_map(|m| Some((module_path(m.path?)?, m)))
+}
+
+/// Whether the `__init__.py` with this `text` may bind `name`, so that
+/// `from p import name` is not the module. Broad on purpose: any mention counts.
+fn may_bind(text: &str, name: &str) -> bool {
+    let unseen = [
+        "__getattr__",
+        "__path__",
+        "modules",
+        "globals",
+        "locals",
+        "vars",
+        "setattr",
+        "__dict__",
+        "exec",
+        "eval",
+    ];
+    mentions(text, name)
+        || unseen.iter().any(|word| mentions(text, word))
+        || text
+            .split("import")
+            .skip(1)
+            .any(|rest| rest.trim_start().starts_with('*'))
+}
+
+/// The path of a Python file without `.py` and `/__init__`.
+fn module_path(path: &str) -> Option<&str> {
+    let path = path.strip_suffix(".py")?;
+    Some(path.strip_suffix("/__init__").unwrap_or(path))
+}
+
+/// What follows the last `separator` in `path`, or all of it.
+fn last(path: &str, separator: char) -> &str {
+    path.rsplit(separator).next().unwrap_or(path)
 }
 
 /// The name that `import` uses for the file at `path`; `None` for a module in
 /// a package.
 fn top_module(path: &str) -> Option<&str> {
-    let path = path.strip_suffix(".py")?;
-    let path = path.strip_suffix("/__init__").unwrap_or(path);
+    let path = module_path(path)?;
     let name = path.strip_prefix("src/").unwrap_or(path);
     (!name.contains('/')).then_some(name)
 }
@@ -531,6 +757,9 @@ enum Binding<'t> {
     From(Node<'t>),
     /// A top-level `import name`, with the node of `name`.
     Module(Node<'t>),
+    /// This `aliased_import` of a top-level `import a as name` or
+    /// `from M import x as name`.
+    Alias(Node<'t>),
 }
 
 enum Role<'t> {
@@ -541,6 +770,9 @@ enum Role<'t> {
     /// It is the attribute in this call `x.name(..)`.
     Member(Node<'t>),
     Binds(Binding<'t>),
+    /// It is what this `aliased_import` of a top-level `from M import name as x`
+    /// imports, which binds only `x`.
+    Renamed(Node<'t>),
     /// It binds the name some other way, or may.
     Unsure,
 }
@@ -550,16 +782,26 @@ struct Uses<'t> {
     calls: Vec<Node<'t>>,
     /// The calls `x.name(..)`, whatever `x` is.
     members: Vec<Node<'t>>,
+    /// The imports of `name` under another name ([`Role::Renamed`]).
+    renamed: Vec<Node<'t>>,
+}
+
+/// Like [`scan`], but also `None` when an import renames `name`, or something
+/// else to `name`.
+fn uses<'t>(tree: &'t Tree, src: &str, name: &str) -> Option<Uses<'t>> {
+    scan(tree, src, name)
+        .filter(|u| u.renamed.is_empty() && !matches!(u.binding, Some(Binding::Alias(_))))
 }
 
 /// What binds `name` in a file, and the calls of it. `None` when that is
 /// unsure: bound twice or in another way, or the file has a star import.
-fn uses<'t>(tree: &'t Tree, src: &str, name: &str) -> Option<Uses<'t>> {
+fn scan<'t>(tree: &'t Tree, src: &str, name: &str) -> Option<Uses<'t>> {
     let mut unsure = false;
     let mut out = Uses {
         binding: None,
         calls: Vec::new(),
         members: Vec::new(),
+        renamed: Vec::new(),
     };
     walk(tree, |node| {
         if node.kind() == "wildcard_import" {
@@ -573,6 +815,7 @@ fn uses<'t>(tree: &'t Tree, src: &str, name: &str) -> Option<Uses<'t>> {
             Role::Call(call) => out.calls.push(call),
             Role::Member(call) => out.members.push(call),
             Role::Binds(binding) => unsure = out.binding.replace(binding).is_some(),
+            Role::Renamed(import) => out.renamed.push(import),
             Role::Unsure => unsure = true,
         }
     });
@@ -621,6 +864,9 @@ fn role(node: Node) -> Role {
         "class_definition" if is("name") && at_top(parent) => {
             return Role::Binds(Binding::Class(parent));
         }
+        "aliased_import" if is("alias") && parent.parent().is_some_and(at_top) => {
+            return Role::Binds(Binding::Alias(parent));
+        }
         "dotted_name" => return dotted_role(parent),
         _ => false,
     };
@@ -659,9 +905,17 @@ fn dotted_role(dotted: Node) -> Role {
             _ => Role::Unsure,
         },
         "import_statement" if single && at_top(parent) => Role::Binds(Binding::Module(dotted)),
+        "aliased_import"
+            if single
+                && parent
+                    .parent()
+                    .is_some_and(|p| p.kind() == "import_from_statement" && at_top(p)) =>
+        {
+            Role::Renamed(parent)
+        }
         // `case P.x:`, but `case P:` binds it.
         "case_pattern" if !single => Role::Read,
-        // Also an aliased import, whose other name is not followed.
+        // Also `import P as x`.
         _ => Role::Unsure,
     }
 }
@@ -1018,6 +1272,15 @@ mod tests {
         assert_eq!(found(&field, module), ["P"]);
         assert!(found(&method, module).is_empty(), "method edit, a.P");
         assert!(found(HOME, module).is_empty(), "class unchanged, a.P");
+        for alias in [
+            "import a as m\n\nO = m.P(1)\n",
+            "from a import P as Q\n\nO = Q(1)\n",
+            "from p import a\n\nO = a.P(1)\n",
+        ] {
+            assert_eq!(found(&field, alias), ["P"], "{alias}");
+            assert!(found(&method, alias).is_empty(), "method edit, {alias}");
+            assert!(found(HOME, alias).is_empty(), "class unchanged, {alias}");
+        }
         assert!(found(&field, "").is_empty(), "one side only");
         assert!(found(&field, "O = 1\n").is_empty(), "no mention of P");
         assert!(found(HOME, CALLER).is_empty(), "class unchanged");
