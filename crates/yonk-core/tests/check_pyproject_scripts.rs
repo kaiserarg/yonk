@@ -138,7 +138,7 @@ fn reported(what: &str, files: &[File], home: &str, symbol: &str, entry: &str, t
         };
         for repo in [None, Some(&[] as &[&str])] {
             let (found, _) = findings(files, side, repo);
-            assert_eq!(found, [expected.clone()], "{what}, removed by {x}");
+            assert_eq!(found, std::slice::from_ref(&expected), "{what}, removed by {x}");
         }
     }
 }
@@ -229,7 +229,7 @@ fn reports_every_way_to_lose_a_name() {
         ("decorated", format!("@click.command()\n{MAIN}"), RUN.into()),
         ("imported", format!("from .x import main\n\n\n{keep}"), keep.into()),
         ("assigned", format!("main = make()\n\n\n{keep}"), keep.into()),
-        // A product and a parameter are no `import *`.
+        // A product is no `import *`.
         ("a star", format!("{MAIN}\n\nK = 2 * 3\n"), "K = 2 * 3\n".into()),
     ];
     for (what, base, after) in cases {
