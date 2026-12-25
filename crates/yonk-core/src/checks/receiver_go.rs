@@ -28,6 +28,15 @@
 //! or a type parameter. The side that changed the receiver must have no call
 //! `x.Use(C{})` that can't be judged: it may have been broken before the merge.
 //!
+//! For such a call of a method, `run_in` can also read the package's files that
+//! the merge did not change, through a [`RepoFiles`]: `C`, the interface, `S`
+//! and `Use` may then be declared there, but not in a `_test.go` file, and `S`
+//! must be found. All of those files count for the rules of doubt, and there is
+//! no finding from them if one can't be listed, read or parsed. **`yonk check`
+//! does not do this yet:** `checks/mod.rs` calls `run`, which has no
+//! [`RepoFiles`], so all these declarations must be in files that a side
+//! changed.
+//!
 //! In another package, only a `var` whose type and literal both go through one
 //! import counts (`var X a.I = a.C{}`), with an empty literal or one that names
 //! its fields; `C` must embed nothing. The import must surely lead to the
@@ -38,7 +47,7 @@
 //! constraint.
 //!
 //! The type, the method and the interface must each be declared exactly once,
-//! by the merge's files of one package (a directory and a package name), and
+//! by the files read of one package (a directory and a package name), and
 //! every method the interface lists must have been a value method of `C` on the
 //! side that adds the assignment, the return or the argument.
 //!
@@ -51,16 +60,17 @@
 //!
 //! Missed on purpose: a `return` in a function literal, from a function with
 //! several results, or of a type that embeds another; plain assignments,
-//! conversions (`I(C{})`), a variable as the value (`var X I = c`), and
-//! interfaces in files that the merge did not change. Of arguments: those of
-//! function values, generic or variadic functions and methods, and functions
-//! and methods of another package or in a file that the merge did not change; a
-//! variable (`Use(c)`); and a type that embeds another. Of methods also those
-//! promoted from an embedded type, and any receiver but a local variable of
-//! clear type: `S{}.Use(C{})`, `x.f.Use(C{})`, `newS().Use(C{})`, a
-//! package-level variable, and one declared from a call (`s := newS()`). A
-//! parameter that became the interface is missed if the call's file is
-//! unchanged. In another package also a `return`, an argument, a dot import, a
+//! conversions (`I(C{})`), and a variable as the value (`var X I = c`). A
+//! `var`, a `return` or a call of a function that needs a type, an interface or
+//! a function from a file that the merge did not change; a call of a method
+//! too, as long as `run` gets no [`RepoFiles`]. Of arguments: those of function
+//! values, generic or variadic functions and methods, and functions and methods
+//! of another package; a variable (`Use(c)`); and a type that embeds another.
+//! Of methods also those promoted from an embedded type, and any receiver but a
+//! local variable of clear type: `S{}.Use(C{})`, `x.f.Use(C{})`,
+//! `newS().Use(C{})`, a package-level variable, and one declared from a call
+//! (`s := newS()`). A parameter that became the interface is missed if the
+//! call's file is unchanged. In another package also a `return`, an argument, a dot import, a
 //! literal without field names (`a.C{1}`), an interface and a type of two
 //! packages (`var X I = a.C{}`, `var X a.I = C{}`), and a `package a_test` in
 //! the same directory.
@@ -76,12 +86,19 @@
 //! and `var`, the merged ones first. A file that passes a literal in a call is
 //! walked once more for the names it binds, and once more for the types of its
 //! variables if the call is one of a method.
+//!
+//! With a [`RepoFiles`], the directory is listed once and its unchanged Go files
+//! are read in one call and parsed once each, only if the merge passes a literal
+//! of the changed type to a method. The merge's own files in the directory are
+//! then parsed again.
 
 use super::{
-    arity::GoModules, go_dir, mentions, node_field, strip_dup_suffix, unwrapped, walk,
-    FileAnalysis, Finding, FindingKind, GoUses, MergeSide, BASE, MERGED, OURS, THEIRS,
+    analyze, analyze_parsed, arity::GoModules, go_dir, mentions, node_field, strip_dup_suffix,
+    unwrapped, walk, FileAnalysis, Finding, FindingKind, GoUses, MergeSide, RepoFiles, BASE,
+    MAX_FILE_BYTES, MERGED, OURS, THEIRS,
 };
 use crate::entity::EntityKind;
+use crate::parse::{parse_with_tree, Parsed};
 use crate::Language;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -97,59 +114,191 @@ const PLATFORMS: &str = "aix android darwin dragonfly freebsd hurd illumos ios j
 /// The longest value a message shows in full, in bytes.
 const MAX_SHOWN: usize = 60;
 
-/// Run this check over the analyzed files (see [`super::run`]).
+/// Run this check over the analyzed files (see [`super::run`]), without the
+/// files that the merge did not change.
 pub(super) fn run(
     files: &[FileAnalysis],
     opaque: &[&str],
     modules: &GoModules,
     out: &mut Vec<Finding>,
 ) {
-    for (dir, methods) in candidates(files, modules) {
+    run_in(files, opaque, modules, None, out);
+}
+
+/// [`run`], which also looks up a method's call in the package's unchanged
+/// files if `repo` can read them.
+pub(super) fn run_in(
+    files: &[FileAnalysis],
+    opaque: &[&str],
+    modules: &GoModules,
+    repo: Option<&dyn RepoFiles>,
+    out: &mut Vec<Finding>,
+) {
+    for (path, methods) in candidates(files, modules) {
         let own: Vec<&FileAnalysis> = go_files(files)
-            .filter(|(d, _)| *d == dir)
+            .filter(|(d, _)| *d == path)
             .map(|(_, f)| f)
             .collect();
         // A file that can't be read may declare anything.
-        if skipped_dir(dir) || !own.iter().all(|f| (0..4).all(|v| f.tree_ok(v))) {
+        if skipped_dir(path) || !own.iter().all(|f| (0..4).all(|v| f.tree_ok(v))) {
             continue;
         }
-        let Some(mut merged) = collect(&own, MERGED) else {
+        let Some(merged) = collect(&own, MERGED) else {
             continue;
         };
-        let importers = Importers::new(files, &own, dir, &merged, modules);
-        let mut foreign = match &importers {
-            Some(i) => i.uses(MERGED, opaque),
-            None => Vec::new(),
-        };
-        let assigned = |ty: &str| {
-            let mut assigns = merged.values().flat_map(|p| &p.assigns);
-            assigns.any(|a| a.ty == ty) || foreign.iter().flatten().flatten().any(|a| a.ty == ty)
-        };
-        if !methods.iter().any(|m| assigned(m.ty)) {
-            continue;
+        let repo = repo.filter(|_| methods.iter().any(|m| passed_to_method(&merged, m.ty)));
+        let dir = Dir { path, own, methods };
+        let reported = with_changed(files, &dir, merged, opaque, modules, out);
+        if let Some(repo) = repo {
+            with_unchanged(&dir, opaque, repo, reported, out);
         }
-        let (Some(mut base), Some(mut ours), Some(mut theirs)) = (
-            collect(&own, BASE),
-            collect(&own, OURS),
-            collect(&own, THEIRS),
-        ) else {
-            continue;
-        };
-        // `Assign::file` is an index into these.
-        let mut all = own;
-        if let Some(importers) = importers {
-            if foreign.iter().flatten().any(|uses| !uses.is_empty()) {
-                let uses = [
-                    importers.uses(BASE, opaque),
-                    importers.uses(OURS, opaque),
-                    importers.uses(THEIRS, opaque),
-                    std::mem::take(&mut foreign),
-                ];
-                importers.add(uses, [&mut base, &mut ours, &mut theirs, &mut merged]);
-            }
-            all.extend(importers.dirs.into_iter().flatten());
+    }
+}
+
+/// A directory with a method that may have got a pointer receiver.
+struct Dir<'f, 'a> {
+    path: &'f str,
+    /// The merge's files in it.
+    own: Vec<&'f FileAnalysis<'a>>,
+    methods: BTreeSet<Changed<'f>>,
+}
+
+/// The package, type and interface of each finding.
+type Reported = BTreeSet<[String; 3]>;
+
+/// Whether a literal of `ty` is an argument of a method, clear or not.
+fn passed_to_method(pkgs: &BTreeMap<&str, Pkg>, ty: &str) -> bool {
+    pkgs.values().any(|p| {
+        p.unclear.iter().any(|(_, t)| *t == ty)
+            || p.assigns.iter().any(|a| a.recv.is_some() && a.ty == ty)
+    })
+}
+
+/// Judge the uses that the merge's files alone make clear.
+fn with_changed<'a>(
+    files: &[FileAnalysis<'a>],
+    dir: &Dir<'_, 'a>,
+    mut merged: BTreeMap<&'a str, Pkg<'a>>,
+    opaque: &[&str],
+    modules: &GoModules,
+    out: &mut Vec<Finding>,
+) -> Reported {
+    let mut reported = Reported::new();
+    let own = &dir.own;
+    let importers = Importers::new(files, own, dir.path, &merged, modules);
+    let mut foreign = match &importers {
+        Some(i) => i.uses(MERGED, opaque),
+        None => Vec::new(),
+    };
+    let assigned = |ty: &str| {
+        let mut assigns = merged.values().flat_map(|p| &p.assigns);
+        assigns.any(|a| a.ty == ty) || foreign.iter().flatten().flatten().any(|a| a.ty == ty)
+    };
+    if !dir.methods.iter().any(|m| assigned(m.ty)) {
+        return reported;
+    }
+    let (Some(mut base), Some(mut ours), Some(mut theirs)) =
+        (collect(own, BASE), collect(own, OURS), collect(own, THEIRS))
+    else {
+        return reported;
+    };
+    // `Assign::file` is an index into these.
+    let mut all = own.clone();
+    if let Some(importers) = importers {
+        if foreign.iter().flatten().any(|uses| !uses.is_empty()) {
+            let uses = [
+                importers.uses(BASE, opaque),
+                importers.uses(OURS, opaque),
+                importers.uses(THEIRS, opaque),
+                std::mem::take(&mut foreign),
+            ];
+            importers.add(uses, [&mut base, &mut ours, &mut theirs, &mut merged]);
         }
-        for (package, merged) in &merged {
+        all.extend(importers.dirs.into_iter().flatten());
+    }
+    let versions = Versions {
+        files: &all,
+        pkgs: [base, ours, theirs, merged],
+        unchanged: None,
+    };
+    versions.report(&dir.methods, opaque, &mut reported, out);
+    reported
+}
+
+/// Judge the arguments of methods again, with the files of the directory that
+/// the merge did not change. Gives up if one of them can't be read.
+fn with_unchanged(
+    dir: &Dir,
+    opaque: &[&str],
+    repo: &dyn RepoFiles,
+    mut reported: Reported,
+    out: &mut Vec<Finding>,
+) -> Option<()> {
+    let mut paths = repo.files_in(dir.path)?;
+    // `yonk check` on a merge commit also lists the files that the merge changed.
+    let changed = |p: &str| dir.own.iter().any(|f| f.path == Some(p));
+    paths.retain(|p| p.ends_with(".go") && !changed(p));
+    if paths.is_empty() {
+        return None; // Nothing new to learn.
+    }
+    let texts = repo.read(&paths);
+    if texts.len() != paths.len() {
+        return None;
+    }
+    let texts: Vec<String> = texts.into_iter().collect::<Option<_>>()?;
+    if texts.iter().any(|t| t.len() > MAX_FILE_BYTES) {
+        return None;
+    }
+    let parse = |text: &String| parse_with_tree(Language::Go, text).ok();
+    let parsed: Vec<Parsed> = texts.iter().map(parse).collect::<Option<_>>()?;
+    // The merge's files are analyzed again: the borrows of an analysis can't
+    // be shortened to those of `texts`.
+    let own = dir.own.iter().map(|f| analyze(f.lang, f.path, f.src));
+    let mut files: Vec<FileAnalysis> = own.collect::<Option<_>>()?;
+    for ((path, text), parsed) in paths.iter().zip(&texts).zip(&parsed) {
+        package_name(parsed.tree.root_node(), text)?;
+        let text: [&str; 4] = [text; 4];
+        let f = analyze_parsed(Language::Go, Some(path), text, [Some(parsed); 4])?;
+        if !f.tree_ok(MERGED) {
+            return None;
+        }
+        files.push(f);
+    }
+    let all: Vec<&FileAnalysis> = files.iter().collect();
+    let versions = Versions {
+        files: &all,
+        pkgs: [
+            collect(&all, BASE)?,
+            collect(&all, OURS)?,
+            collect(&all, THEIRS)?,
+            collect(&all, MERGED)?,
+        ],
+        unchanged: Some(dir.own.len()),
+    };
+    versions.report(&dir.methods, opaque, &mut reported, out);
+    Some(())
+}
+
+/// The packages of a directory in the four versions.
+struct Versions<'m, 'a> {
+    files: &'m [&'m FileAnalysis<'a>],
+    pkgs: [BTreeMap<&'a str, Pkg<'a>>; 4],
+    /// See [`Merge::unchanged`].
+    unchanged: Option<usize>,
+}
+
+impl Versions<'_, '_> {
+    /// Add one finding for a type and an interface, by the first method, unless
+    /// it is in `reported`.
+    fn report(
+        &self,
+        methods: &BTreeSet<Changed>,
+        opaque: &[&str],
+        reported: &mut Reported,
+        out: &mut Vec<Finding>,
+    ) {
+        let [base, ours, theirs, merged] = &self.pkgs;
+        for (package, merged) in merged {
             let (Some(base), Some(ours), Some(theirs)) =
                 (base.get(package), ours.get(package), theirs.get(package))
             else {
@@ -159,25 +308,25 @@ pub(super) fn run(
                 continue;
             }
             let merge = Merge {
-                files: &all,
+                files: self.files,
                 pkgs: [base, ours, theirs, merged],
+                unchanged: self.unchanged,
             };
-            // One finding for a type and an interface, by the first method.
-            let mut reported = BTreeSet::new();
             for foreign in [false, true] {
-                for m in &methods {
+                for m in methods {
                     let ifaces: BTreeSet<&str> = merged
                         .uses(foreign)
                         .iter()
-                        .filter(|a| a.ty == m.ty)
+                        .filter(|a| a.ty == m.ty && merge.counts(a))
                         .map(|a| a.iface)
                         .collect();
                     for iface in ifaces {
-                        if reported.contains(&(m.ty, iface)) {
+                        let key = [*package, m.ty, iface].map(str::to_string);
+                        if reported.contains(&key) {
                             continue;
                         }
                         if let Some(finding) = merge.judge(m, iface, foreign) {
-                            reported.insert((m.ty, iface));
+                            reported.insert(key);
                             out.push(finding);
                         }
                     }
@@ -421,9 +570,25 @@ fn pointer_receiver(text: &str) -> Option<bool> {
 struct Merge<'m, 'a> {
     files: &'m [&'m FileAnalysis<'a>],
     pkgs: [&'m Pkg<'a>; 4],
+    /// The index of the first file that the merge did not change; `None` if
+    /// those were not read. If they were, only arguments of methods count.
+    unchanged: Option<usize>,
 }
 
 impl Merge<'_, '_> {
+    /// Whether this pass judges the use at all.
+    fn counts(&self, a: &Assign) -> bool {
+        self.unchanged.is_none() || a.recv.is_some()
+    }
+
+    /// Whether file `i` is a `_test.go` file that the merge did not change:
+    /// other files may not see what it declares.
+    fn unchanged_test(&self, i: usize) -> bool {
+        let path = self.files.get(i).and_then(|f| f.path);
+        self.unchanged.is_some_and(|first| i >= first)
+            && path.map_or(true, |p| p.ends_with("_test.go"))
+    }
+
     /// The finding for the assignment of a `changed.ty` literal to `iface`, or
     /// its return or use as an argument as `iface`, if the merge broke it.
     /// `foreign`: in another package.
@@ -491,18 +656,22 @@ impl Merge<'_, '_> {
         let same = |p: &Pkg, a: &Assign| p.uses(foreign).iter().filter(|b| *b == a).count();
         let callable = |a: &Assign| {
             let declared = |p: &Pkg| {
-                let file = p.only_func(a.recv, a.name);
-                let file = file.and_then(|(i, _)| self.files.get(i));
+                let clear = |i: usize| {
+                    let file = self.files.get(i);
+                    file.is_some_and(|f| !constrained(f)) && !self.unchanged_test(i)
+                };
                 let recv = a.recv.and_then(|ty| p.only_type(ty));
-                let recv = recv.and_then(|(i, _)| self.files.get(i));
-                file.is_some_and(|f| !constrained(f)) && recv.map_or(true, |f| !constrained(f))
+                // With the unchanged files, the type must be found.
+                p.only_func(a.recv, a.name).is_some_and(|(i, _)| clear(i))
+                    && recv.map_or(self.unchanged.is_none(), |(i, _)| clear(i))
             };
             // The changing side may have been broken by a call like this one.
             let doubt = a.recv.is_some() && changer.unclear.contains(&(a.name, a.ty));
             a.kind != Kind::Arg || (!doubt && declared(user) && declared(merged))
         };
         let added = merged.uses(foreign).iter().filter(of).find(|a| {
-            !(a.kind != Kind::Var && embedding)
+            self.counts(a)
+                && !(a.kind != Kind::Var && embedding)
                 && in_file(user, a) > in_file(base, a)
                 && same(user, a) > same(base, a)
                 && callable(a)
@@ -510,7 +679,7 @@ impl Merge<'_, '_> {
         })?;
         if relied
             .iter()
-            .any(|&i| self.files.get(i).map_or(true, |f| constrained(f)))
+            .any(|&i| self.unchanged_test(i) || self.files.get(i).map_or(true, |f| constrained(f)))
         {
             return None;
         }
@@ -1411,5 +1580,306 @@ mod tests {
         }
         let unknown = cost_in(["a/a.go", "b/b.go"], &Default::default(), &[changed, used]);
         assert_eq!(unknown, (0, false), "no module");
+    }
+    /// The files of `b/` that the merge did not change.
+    struct Repo<'t> {
+        /// `None` for a file that can't be read.
+        files: Vec<(&'t str, Option<String>)>,
+        /// Whether the directory can be listed.
+        listed: bool,
+        /// How many texts `read` leaves out.
+        short: usize,
+        /// The calls of `files_in` and of `read`.
+        calls: std::cell::Cell<(usize, usize)>,
+    }
+
+    impl RepoFiles for Repo<'_> {
+        fn files_in(&self, dir: &str) -> Option<Vec<String>> {
+            let (lists, reads) = self.calls.get();
+            self.calls.set((lists + 1, reads));
+            assert_eq!(dir, "b");
+            let paths = self.files.iter().map(|(path, _)| path.to_string());
+            self.listed.then(|| paths.collect())
+        }
+
+        fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+            let (lists, reads) = self.calls.get();
+            self.calls.set((lists, reads + 1));
+            let text = |path: &String| {
+                assert!(path.ends_with(".go"), "{path}");
+                let file = self.files.iter().find(|(p, _)| p == path);
+                file.and_then(|(_, text)| text.clone())
+            };
+            let wanted = paths.len().saturating_sub(self.short);
+            paths.iter().take(wanted).map(text).collect()
+        }
+    }
+
+    /// The files `path` of `package b` with these bodies.
+    fn repo<'t>(files: &[(&'t str, &str)]) -> Repo<'t> {
+        let text = |body: &str| Some(format!("package b\n\n{body}\n"));
+        Repo {
+            files: files.iter().map(|(p, body)| (*p, text(body))).collect(),
+            listed: true,
+            short: 0,
+            calls: Default::default(),
+        }
+    }
+
+    /// A file in base, on the side that changes the receiver and on the other
+    /// side; one of the last two is the same as base or as the other.
+    type Sides<'t> = (&'t str, [&'t str; 3]);
+
+    const I: &str = "type I interface{ A() }";
+    const S: &str = "type S struct{}\n\nfunc (S) Use(i I) { i.A() }";
+    const H: &str = "package b\n\ntype C struct{}\n\nfunc (c C) A() {}\n";
+    const H_POINTER: &str = "package b\n\ntype C struct{}\n\nfunc (c *C) A() {}\n";
+    const B: &str = "package b\n\nfunc Z() int { return 0 }\n";
+    const B_USE: &str = "package b\n\nfunc Z() int {\n\ts := S{}\n\ts.Use(C{})\n\treturn 0\n}\n";
+    const BEAD: [Sides; 2] = [("b/h.go", [H, H_POINTER, H]), ("b/b.go", [B, B, B_USE])];
+
+    /// The findings with `repo` when `side` changes the receiver, and the calls
+    /// of the repository.
+    fn with_repo(files: &[Sides], repo: &Repo, side: MergeSide) -> (Vec<Finding>, (usize, usize)) {
+        let files: Vec<FileAnalysis> = files
+            .iter()
+            .map(|&(path, [base, changer, user])| {
+                let (ours, theirs) = match side {
+                    MergeSide::Ours => (changer, user),
+                    MergeSide::Theirs => (user, changer),
+                };
+                let merged = if changer == base { user } else { changer };
+                assert!(user == base || user == merged, "{path}");
+                let f = FileVersions {
+                    path,
+                    base,
+                    ours,
+                    theirs,
+                    merged,
+                };
+                analyze_file(&f, false).unwrap()
+            })
+            .collect();
+        repo.calls.set((0, 0));
+        let mut out = Vec::new();
+        run_in(&files, &[], &Default::default(), Some(repo), &mut out);
+        (out, repo.calls.get())
+    }
+
+    const SIDES: [MergeSide; 2] = [MergeSide::Ours, MergeSide::Theirs];
+
+    /// One finding on `s.Use(C{})`, in both side orders.
+    fn found_in_repo(name: &str, files: &[Sides], repo: &Repo) {
+        for side in SIDES {
+            let (found, calls) = with_repo(files, repo, side);
+            let message = format!(
+                "{} gave `C.A` a pointer receiver, so `C{{}}` no longer implements `I`, but {} \
+                 passed `C{{}}` to `S.Use` as `I`",
+                side.name(),
+                side.other().name()
+            );
+            let want = Finding {
+                path: Some("b/b.go".to_string()),
+                kind: FindingKind::MissingField,
+                symbol: "C.A".to_string(),
+                side: Some(side),
+                message,
+            };
+            assert_eq!(found, [want], "{name} ({side:?})");
+            assert_eq!(calls, (1, 1), "{name} ({side:?})");
+        }
+    }
+
+    /// No finding in either side order, with these calls of the repository.
+    fn quiet_in_repo(name: &str, files: &[Sides], repo: &Repo, calls: (usize, usize)) {
+        for side in SIDES {
+            assert_eq!(
+                with_repo(files, repo, side),
+                (vec![], calls),
+                "{name} ({side:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn a_method_in_an_unchanged_file_is_reported() {
+        let both = format!("{I}\n\n{S}");
+        let mut holder = repo(&[("b/i.go", &both)]);
+        holder.files.push(("b/notes.txt", None));
+        found_in_repo("the bead's case", &BEAD, &holder);
+        // Those of the merge may be listed too, but are not read again.
+        holder.files.extend([("b/b.go", None), ("b/h.go", None)]);
+        found_in_repo("changed files are listed", &BEAD, &holder);
+        found_in_repo("two files", &BEAD, &repo(&[("b/i.go", I), ("b/s.go", S)]));
+        // The rest is in a file that the merge changed.
+        let [h, b] = BEAD;
+        for (name, changed, unchanged) in [("only `I`", S, I), ("only `S` and `Use`", I, S)] {
+            let old = format!("package b\n\n{changed}\n");
+            let new = format!("{old}\nfunc more() {{}}\n");
+            let files = [h, b, ("b/c.go", [old.as_str(), &old, &new])];
+            found_in_repo(name, &files, &repo(&[("b/i.go", unchanged)]));
+        }
+        let value = format!("package b\n\n{both}\n\nfunc (c C) A() {{}}\n");
+        let pointer = value.replace("(c C)", "(c *C)");
+        let files = [("b/h.go", [value.as_str(), &pointer, &value]), b];
+        found_in_repo("only `C`", &files, &repo(&[("b/c.go", "type C struct{}")]));
+    }
+
+    #[test]
+    fn unchanged_files_are_read_only_for_a_literal_passed_to_a_method() {
+        let holder = repo(&[("b/i.go", &format!("{I}\n\n{S}"))]);
+        let [h, b] = BEAD;
+        let edited = H.replace("A() {}", "A() { _ = 1 }");
+        let pointer = B_USE.replace("C{}", "&C{}");
+        let value = B_USE.replace("s.Use(C{})", "_, _ = s, C{}");
+        for (name, files) in [
+            ("an edited body", [("b/h.go", [H, &edited, H]), b]),
+            ("a pointer", [h, ("b/b.go", [B, B, &pointer])]),
+            ("not an argument", [h, ("b/b.go", [B, B, &value])]),
+            ("one side did both", [h, ("b/b.go", [B, B_USE, B])]),
+        ] {
+            quiet_in_repo(name, &files, &holder, (0, 0));
+        }
+    }
+
+    #[test]
+    fn a_finding_is_not_repeated_with_the_unchanged_files() {
+        let [_, b] = BEAD;
+        let value = format!("{H}\n{I}\n");
+        let changed = value.replace("(c C)", "(c *C)");
+        let user = format!("{B_USE}\nvar X I = C{{}}\n");
+        let files = [
+            ("b/h.go", [value.as_str(), &changed, &value]),
+            (b.0, [B, B, &user]),
+        ];
+        for side in SIDES {
+            let (found, calls) = with_repo(&files, &repo(&[("b/s.go", S)]), side);
+            assert_eq!(calls, (1, 1));
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert!(
+                found[0].message.contains("added `var X I = C{}`"),
+                "{found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unchanged_file_that_cannot_be_read_is_quiet() {
+        let both = format!("{I}\n\n{S}");
+        let with = |more: Option<String>| {
+            let mut repo = repo(&[("b/i.go", &both)]);
+            repo.files.push(("b/x.go", more));
+            repo
+        };
+        let clear = with(Some("package b\n".to_string()));
+        found_in_repo("control", &BEAD, &clear);
+        let unlisted = Repo {
+            listed: false,
+            ..with(Some("package b\n".to_string()))
+        };
+        quiet_in_repo("not listed", &BEAD, &unlisted, (1, 0));
+        let short = Repo { short: 1, ..clear };
+        quiet_in_repo("a text is missing", &BEAD, &short, (1, 1));
+        let big = format!("package b\n{}", "// pad\n".repeat(MAX_FILE_BYTES / 7 + 1));
+        for (name, more) in [
+            ("not read", None),
+            ("a syntax error", Some("package b\n\nfunc {\n".to_string())),
+            ("no package", Some("// nothing\n".to_string())),
+            ("too large", Some(big)),
+        ] {
+            quiet_in_repo(name, &BEAD, &with(more), (1, 1));
+        }
+        quiet_in_repo("nothing there", &BEAD, &repo(&[]), (1, 0));
+    }
+
+    #[test]
+    fn unchanged_files_that_make_a_name_unclear_are_quiet() {
+        let both = format!("{I}\n\n{S}");
+        for more in [
+            // Declared twice.
+            I,
+            "type S struct{}",
+            "func (S) Use(i I) {}",
+            "type C struct{}",
+            "func (c C) A() {}",
+            // A local type or a type parameter of the name.
+            "func f() { type I int }",
+            "func f() { type S int }",
+            "func f() { type C int }",
+            "func f[I any]() {}",
+            "func f[S any]() {}",
+            "func f[C any]() {}",
+            // The changing side was broken before the merge.
+            "func old(s S) { s.Use(C{}) }",
+            "func old() { S{}.Use(C{}) }",
+            "var _ I = C{}",
+            "func old() I { return C{} }",
+        ] {
+            let repo = repo(&[("b/i.go", &both), ("b/x.go", more)]);
+            quiet_in_repo(more, &BEAD, &repo, (1, 1));
+        }
+        for decl in [
+            "type B struct{}\n\nfunc (B) Use(i I) {}\n\ntype S struct{ B }",
+            "type A struct{}\n\nfunc (A) Use(i I) {}\n\ntype B struct{}\n\n\
+             func (B) Use(i I) {}\n\ntype S struct {\n\tA\n\tB\n}",
+            "type S[T any] struct{}\n\nfunc (S[T]) Use(i I) {}",
+            "type S struct{}\n\nfunc (S) Use(i ...I) {}",
+            "type S struct{}\n\nfunc (S) Use(i any) {}",
+            "type S struct{}\n\nfunc (S) Use(i *I) {}",
+            "type T struct{}\n\ntype S = T\n\nfunc (S) Use(i I) {}",
+            "type S interface{ Use(i I) }",
+            // The type is not found.
+            "func (S) Use(i I) {}",
+        ] {
+            let repo = repo(&[("b/i.go", I), ("b/s.go", decl)]);
+            quiet_in_repo(decl, &BEAD, &repo, (1, 1));
+        }
+        let decl = "type J interface{ B() }\n\ntype I interface{}";
+        quiet_in_repo(
+            "no method",
+            &BEAD,
+            &repo(&[("b/i.go", decl), ("b/s.go", S)]),
+            (1, 1),
+        );
+    }
+
+    #[test]
+    fn a_type_in_an_unchanged_file_that_embeds_another_is_quiet() {
+        let value = format!("package b\n\n{I}\n\n{S}\n\nfunc (c C) A() {{}}\n");
+        let pointer = value.replace("(c C)", "(c *C)");
+        let files = [("b/h.go", [value.as_str(), &pointer, &value]), BEAD[1]];
+        for embedded in ["B", "*B"] {
+            let decl =
+                format!("type B struct{{}}\n\nfunc (B) A() {{}}\n\ntype C struct{{ {embedded} }}");
+            quiet_in_repo(embedded, &files, &repo(&[("b/c.go", &decl)]), (1, 1));
+        }
+    }
+
+    #[test]
+    fn unchanged_files_outside_the_build_or_package_are_quiet() {
+        let (ty, method) = S.split_once("\n\n").unwrap();
+        // Each part in turn is in the file that some builds leave out.
+        for part in 0..3 {
+            for (path, tag) in [
+                ("b/x_linux.go", ""),
+                ("b/x_test.go", ""),
+                ("b/x.go", "//go:build linux\n\n"),
+            ] {
+                let parts = [I, ty, method];
+                let mut repo = repo(&[
+                    ("b/0.go", parts[0]),
+                    ("b/1.go", parts[1]),
+                    ("b/2.go", parts[2]),
+                ]);
+                repo.files[part] = (path, Some(format!("{tag}package b\n\n{}\n", parts[part])));
+                let name = format!("{} in {path} {tag:?}", parts[part]);
+                quiet_in_repo(&name, &BEAD, &repo, (1, 1));
+            }
+        }
+        let other = Repo {
+            files: vec![("b/i.go", Some(format!("package b_test\n\n{I}\n\n{S}\n")))],
+            ..repo(&[])
+        };
+        quiet_in_repo("another package", &BEAD, &other, (1, 1));
     }
 }
