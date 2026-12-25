@@ -352,8 +352,8 @@ fn is_checked(chain: &[String]) -> bool {
         .any(|e| e == "java.lang.RuntimeException" || e == "java.lang.Error")
 }
 
-/// The methods and constructors whose `throws` one side changed, when the other side left it
-/// alone and changed a file that has the name. Reads no tree.
+/// The methods and constructors whose `throws` one side changed, when the other
+/// side left it alone and changed a file that has the name. Reads no tree.
 fn candidates<'f>(files: &[&'f FileAnalysis]) -> Vec<Candidate<'f>> {
     let mut out = Vec::new();
     for side in [MergeSide::Ours, MergeSide::Theirs] {
@@ -620,8 +620,8 @@ struct Version<'a, 'o> {
 }
 
 impl<'a, 'o> Version<'a, 'o> {
-    /// Reads the calls of methods and constructors called one of `names`. `None` if a file has
-    /// no tree or a syntax error.
+    /// Reads the calls of methods and constructors called one of `names`.
+    /// `None` if a file has no tree or a syntax error.
     fn new(
         files: &[&FileAnalysis<'a>],
         opaque: &'o [&'o str],
