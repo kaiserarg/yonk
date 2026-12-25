@@ -67,7 +67,7 @@ the list from the benchmark run, keeps only those lines.
 Never commit source from these repos: some are not under an open-source license. Only
 hashes, paths and commit ids belong here.
 
-Nobody has read any result for these 12 files, so a merge of one always needs a check:
+Nobody has read any result for these 11 files, so a merge of one always needs a check:
 
 - calcom/cal.com: `apps/web/modules/bookings/components/BookingDetailsSheet.tsx` (0abdfbd4bc)
 - calcom/cal.com: `.github/workflows/devin-conflict-resolver.yml` (195b320836)
@@ -79,7 +79,6 @@ Nobody has read any result for these 12 files, so a merge of one always needs a 
 - calcom/cal.com: `packages/features/handleMarkNoShow.ts` (eccbfa00ff)
 - calcom/cal.com: `apps/web/lib/apps/installation/[[...step]]/getServerSideProps.ts` (fb53fa4c30)
 - calcom/cal.com: `apps/web/modules/ee/workflows/components/WorkflowStepContainer.tsx` (fb53fa4c30)
-- calcom/cal.com: `apps/web/modules/embed/components/Embed.tsx` (fb53fa4c30)
 - calcom/cal.com: `apps/web/modules/shell/navigation/NavigationItem.tsx` (fb53fa4c30)
 
 For 4 more, the only verdict is `unsure`:
