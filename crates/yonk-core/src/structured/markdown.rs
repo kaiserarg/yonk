@@ -661,18 +661,77 @@ fn alignment(cells: &[&str]) -> Option<Vec<(bool, bool)>> {
         .collect()
 }
 
-/// A first cell as a key: lowercase, without emphasis, code marks and link
-/// targets, so that two spellings of one name are one row.
+/// A first cell as a key: lowercase, without emphasis, code marks, escapes,
+/// footnotes and link targets, so that two spellings of one name are one row.
+/// Too coarse is safe (a repeated key is a conflict), too fine is not. What it
+/// can't reduce is [`unreadable`].
 fn row_key(cell: &str) -> String {
+    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
     let mut key = String::with_capacity(cell.len());
-    let mut rest = cell;
-    while let Some((text, link)) = rest.split_once("](") {
-        key.push_str(text);
-        rest = link.split_once(')').map_or("", |(_, after)| after);
+    let mut chars = cell.chars();
+    while let Some(c) = chars.next() {
+        let rest = chars.as_str();
+        let skipped = match c {
+            ']' if rest.starts_with('(') => link_end(rest),
+            ']' if rest.starts_with('[') => rest.split_once(']').map(|(_, after)| after),
+            '[' if rest.starts_with('^') => rest.split_once(']').map(|(_, after)| after),
+            _ => None,
+        };
+        if let Some(after) = skipped {
+            chars = after.chars();
+            continue;
+        }
+        match c {
+            '[' | ']' | '`' | '\\' => {}
+            // `1.4_1` is not `1.41`.
+            '*' | '_' | '~'
+                if !(digit(key.chars().next_back())
+                    && digit(
+                        rest.trim_start_matches(['*', '_', '~', '\\'])
+                            .chars()
+                            .next(),
+                    )) => {}
+            c => key.extend(c.to_lowercase()),
+        }
     }
-    key.push_str(rest);
-    key.retain(|c| !matches!(c, '*' | '`' | '[' | ']'));
-    key.trim().to_lowercase()
+    key.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// What follows a link target in parentheses, which may hold balanced ones.
+fn link_end(target: &str) -> Option<&str> {
+    let (mut depth, mut escaped) = (0usize, false);
+    for (i, c) in target.char_indices() {
+        match c {
+            _ if escaped => {}
+            '(' => depth += 1,
+            ')' if depth == 1 => return Some(&target[i + 1..]),
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        escaped = c == '\\' && !escaped;
+    }
+    None
+}
+
+/// Does a first cell have markup that [`row_key`] leaves in: HTML, a character
+/// reference, an image, or a link target with quotes? Another spelling of the
+/// same name could then go unnoticed.
+fn unreadable(cell: &str) -> bool {
+    let html = |text: &str| {
+        text.match_indices('<').any(|(i, _)| {
+            text[i + 1..].starts_with(|c: char| c.is_ascii_alphabetic() || "/!?".contains(c))
+        })
+    };
+    // Every other part is code, unless a backtick is escaped.
+    cell.contains("\\`")
+        || cell.split('`').step_by(2).any(html)
+        || cell
+            .split_once('&')
+            .is_some_and(|(_, rest)| rest.contains(';'))
+        || cell.contains("![")
+        || cell
+            .split_once("](")
+            .is_some_and(|(_, target)| target.contains(['"', '\'', '<']))
 }
 
 /// Split a section into its tables and the text around them: always one more
@@ -973,6 +1032,39 @@ fn version(key: &str) -> Option<Vec<u64>> {
     Some(parts)
 }
 
+/// Does `text` (a [`row_key`]) have a version number in it, even one that
+/// [`version`] can't order: `1.5.0-rc.1`, `release-1.4.1`, `1.x`, `v2`, `beta 3`?
+fn mentions_version(text: &str) -> bool {
+    const KINDS: [&str; 9] = [
+        "v", "version", "release", "rc", "alpha", "beta", "pre", "preview", "build",
+    ];
+    let dotted =
+        |w: &[u8]| w[0].is_ascii_digit() && w[1] == b'.' && (w[2].is_ascii_digit() || w[2] == b'x');
+    if text.as_bytes().windows(3).any(dotted) {
+        return true;
+    }
+    let mut words = text.split(|c: char| !c.is_alphanumeric()).peekable();
+    while let Some(word) = words.next() {
+        let kind = word.trim_end_matches(|c: char| c.is_ascii_digit());
+        let numbered = kind != word
+            || words
+                .peek()
+                .is_some_and(|w| w.starts_with(|c: char| c.is_ascii_digit()));
+        if numbered && KINDS.contains(&kind) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Is a cell a version rather than prose that mentions one? It starts with a
+/// version, or has one among at most three words.
+fn is_version_cell(cell: &str) -> bool {
+    let key = row_key(cell);
+    let first = key.split(' ').next().unwrap_or_default();
+    mentions_version(first) || (key.split(' ').count() <= 3 && mentions_version(&key))
+}
+
 /// Merge the rows of one table.
 fn merge_rows(b: &Table<'_>, o: &Table<'_>, t: &Table<'_>) -> Option<String> {
     if o.rows.raw == b.rows.raw {
@@ -986,17 +1078,24 @@ fn merge_rows(b: &Table<'_>, o: &Table<'_>, t: &Table<'_>) -> Option<String> {
     if on.is_empty() || tn.is_empty() {
         return c.write(false);
     }
-    let name = row_key(b.header.first()?);
-    let versions = name.contains("version")
-        || name.contains("release")
-        || (c
-            .b
-            .iter()
-            .chain(on.iter().copied())
-            .chain(tn.iter().copied()))
-        .any(|i| version(&i.key).is_some());
+    // One name spelled in two ways would be two rows.
+    if on.iter().chain(&tn).any(|i| unreadable(i.value[0])) {
+        return None;
+    }
+    let named = |h: &str| {
+        let name = row_key(h);
+        name.contains("version") || name.contains("release")
+    };
+    let rows = || c.b.iter().chain(on.iter().chain(&tn).copied());
+    let versions = named(b.header.first()?) || rows().any(|i| mentions_version(&i.key));
     if versions {
         check_versions(&c, &on, &tn)?;
+    } else if b.header[1..].iter().any(|h| named(h))
+        || rows().any(|i| i.value[1..].iter().any(|v| is_version_cell(v)))
+    {
+        // The versions are in another column: both sides may have added the
+        // same one, and the first column doesn't say which goes on top.
+        return None;
     }
     c.write(versions)
 }
@@ -1072,9 +1171,14 @@ fn merge_list(b: &Items<'_>, o: &Items<'_>, t: &Items<'_>) -> Option<String> {
     let (on, tn) = c.added();
     if !on.is_empty() && !tn.is_empty() {
         let leads = |items: &[&Item<'_>]| -> Option<Vec<String>> {
+            let released = |i: &&Item<'_>| {
+                let text = row_key(item_text(i.value[0]));
+                let first: Vec<_> = text.split(' ').take(2).collect();
+                mentions_version(&first.join(" "))
+            };
             let leads: Vec<_> = items.iter().filter_map(|i| lead(i.value[0])).collect();
-            let released = |l: &String| l.split([' ', ':']).any(|w| version(w).is_some());
-            (!leads.iter().any(released)).then_some(leads)
+            (!items.iter().any(released) && !leads.iter().any(|l| mentions_version(l)))
+                .then_some(leads)
         };
         let (ol, tl) = (leads(&on)?, leads(&tn)?);
         if ol.iter().any(|l| tl.contains(l)) {
@@ -1084,21 +1188,26 @@ fn merge_list(b: &Items<'_>, o: &Items<'_>, t: &Items<'_>) -> Option<String> {
     c.write(false)
 }
 
-/// What a list item is about: the bold, code or link text it starts with, or
-/// else the text before its first `: `, or the version it starts with.
-fn lead(item: &str) -> Option<String> {
-    let text = item.trim_start().get(1..)?.trim_start();
-    let text = ["[ ] ", "[x] ", "[X] "]
+/// The first line of a list item without its marker and checkbox.
+fn item_text(item: &str) -> &str {
+    let text = item.trim_start().get(1..).unwrap_or_default().trim_start();
+    ["[ ] ", "[x] ", "[X] "]
         .iter()
         .find_map(|p| text.strip_prefix(p))
-        .unwrap_or(text);
+        .unwrap_or(text)
+}
+
+/// What a list item is about: the bold, code or link text it starts with, or
+/// else the text before its first `: ` or spaced dash.
+fn lead(item: &str) -> Option<String> {
+    let text = item_text(item);
     let marked = [("**", "**"), ("__", "__"), ("`", "`"), ("[", "](")]
         .iter()
         .find_map(|(open, close)| Some(text.strip_prefix(open)?.split_once(close)?.0));
-    let first = text.split_whitespace().next().unwrap_or(text);
-    let lead = marked
-        .or_else(|| Some(text.split_once(": ")?.0))
-        .or_else(|| version(&row_key(first)).map(|_| first))?;
+    let lead = marked.or_else(|| {
+        let ends = [": ", " - ", " \u{2013} ", " \u{2014} "];
+        text.get(..ends.iter().filter_map(|end| text.find(end)).min()?)
+    })?;
     Some(row_key(lead).trim_end_matches(':').to_owned())
 }
 

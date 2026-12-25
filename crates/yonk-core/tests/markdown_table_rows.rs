@@ -229,6 +229,113 @@ fn version_rows_that_need_a_person_conflict() {
 }
 
 #[test]
+fn versions_that_cannot_be_ordered_conflict_under_any_header() {
+    let row = |v: &str, s: &str| format!("| {v} | 2031-02-01 | {s} |");
+    // (the old version, ours, theirs)
+    for (old, o, t) in [
+        ("1.5.0-rc.1", "1.5.0-rc.2", "1.5.0-rc.3"),
+        ("release-1.4.0", "release-1.4.1", "release-1.4.2"),
+        ("tool@1.4.0", "tool@1.4.1", "tool@1.4.2"),
+        ("1.4_0", "1.4_1", "1.4_2"),
+        ("1.4~0", "1.4~1", "1.4~2"),
+        ("1.x", "2.x", "3.x"),
+        ("v1", "v2", "v3"),
+        ("Beta 1", "Beta 2", "Beta 3"),
+        ("first", "[1.5.0-rc.2](a)", "**1.5.0-rc.3**"),
+    ] {
+        let tags = |rows: &[&str]| table("| Tag | Date | Subject |", rows);
+        let old = row(old, "Add a lid");
+        conflicts(
+            o,
+            &tags(&[&old]),
+            &tags(&[&row(o, "Oil the hinge"), &old]),
+            &tags(&[&row(t, "Add a lock"), &old]),
+        );
+    }
+}
+
+#[test]
+fn versions_in_another_column_conflict() {
+    // (header, the old cell, ours, theirs)
+    for (header, old, o, t) in [
+        ("Version", "1.4.0", "1.4.1", "1.4.1"),
+        ("Version", "1.4.0", "1.4.1", "1.4.2"),
+        ("Version", "first", "second", "third"),
+        ("Tag", "1.4.0", "1.4.1", "1.4.1"),
+        ("Tag", "none", "[v1.4.1](a)", "`1.4.1`"),
+        ("Tag", "none", "Tool 1.4.1-rc.1", "Tool 1.4.1-rc.2"),
+        ("Notes", "none", "1.4.1: oil the old hinge", "1.4.1: add a new lock"),
+    ] {
+        let log = |rows: &[&str]| table(&format!("| Date | {header} | Change |"), rows);
+        let old = format!("| 2031-01-05 | {old} | lid |");
+        let ours = format!("| 2031-02-01 | {o} | oil |");
+        let theirs = format!("| 2031-02-02 | {t} | lock |");
+        conflicts(
+            &format!("{header}: {o}, {t}"),
+            &log(&[&old]),
+            &log(&[&ours, &old]),
+            &log(&[&theirs, &old]),
+        );
+    }
+    // Prose that mentions a version is no version.
+    let jobs = "| `jobs` | Threads, needs at least 1.4.1 to work | 1 |";
+    clean(
+        "prose",
+        [
+            &inputs(&[COLOR]),
+            &inputs(&[COLOR, jobs]),
+            &inputs(&[COLOR, QUIET]),
+        ],
+        &inputs(&[COLOR, jobs, QUIET]),
+        &inputs(&[COLOR, QUIET, jobs]),
+    );
+}
+
+#[test]
+fn one_first_cell_in_two_spellings_conflicts() {
+    let base = inputs(&[COLOR]);
+    let row = |k: &str, s: &str| format!("| {k} | {s} | none |");
+    for (a, b) in [
+        ("foo_bar", r"foo\_bar"),
+        ("foo_bar", "`foo_bar`"),
+        ("foo_bar", "foo&#95;bar"),
+        ("foo", "_foo_"),
+        ("foo", "__Foo__"),
+        ("foo", "~~foo~~"),
+        ("foo", "[foo][1]"),
+        ("foo", "[foo][]"),
+        ("foo", "[foo]"),
+        ("foo", "foo[^1]"),
+        ("foo", "[foo](a_(b))"),
+        ("foo", r"[foo](a\)b)"),
+        ("foo", "[foo](a \"b)\")"),
+        ("foo", "[foo](<a)b>)"),
+        ("foo", "![foo](a.png)"),
+        ("foo", "<b>foo</b>"),
+        ("foo", "foo<!-- new -->"),
+        ("foo", "foo&nbsp;"),
+        ("foo bar", "foo  bar"),
+        ("`<id>`", "&lt;id&gt;"),
+        ("`<id>`", r"\<id>"),
+    ] {
+        conflicts(
+            &format!("{a}, {b}"),
+            &base,
+            &inputs(&[COLOR, &row(a, "one")]),
+            &inputs(&[COLOR, &row(b, "two")]),
+        );
+    }
+    // Different names stay different, `<` in code included.
+    let (a, b) = (row("`--in <path>`", "one"), row("[`--out`](a_(b))", "two"));
+    clean(
+        "two names",
+        [&base, &inputs(&[COLOR, &a]), &inputs(&[COLOR, &b])],
+        &inputs(&[COLOR, &a, &b]),
+        &inputs(&[COLOR, &b, &a]),
+    );
+}
+
+#[test]
 fn rows_both_sides_touch_conflict() {
     let base = inputs(&[COLOR, DEPTH, JOBS]);
     let cases: [(&str, Rows, Rows); 9] = [
@@ -443,7 +550,7 @@ fn list_items_merge() {
 #[test]
 fn list_items_about_one_thing_conflict() {
     let base = list(&["- cut", "- fold"]);
-    let cases: [(&str, Rows, Rows); 10] = [
+    let cases: [(&str, Rows, Rows); 13] = [
         ("one item edited", &["- cut", "- fold up"], &["- cut", "- fold down"]),
         ("removed and edited", &["- cut"], &["- cut", "- fold down"]),
         (
@@ -470,6 +577,21 @@ fn list_items_about_one_thing_conflict() {
             "versions without a colon",
             &["- cut", "- fold", "- v1.2.0 blue"],
             &["- cut", "- fold", "- v1.3.0 red"],
+        ),
+        (
+            "versions after a word",
+            &["- cut", "- fold", "- Version 1.2 is out"],
+            &["- cut", "- fold", "- Version 1.3 is out"],
+        ),
+        (
+            "one lead before a dash",
+            &["- cut", "- fold", "- Ink \u{2014} blue"],
+            &["- cut", "- fold", "- Ink \u{2014} red"],
+        ),
+        (
+            "one lead before a hyphen and a colon",
+            &["- cut", "- fold", "- Ink - blue: dark"],
+            &["- cut", "- fold", "- Ink: red"],
         ),
         (
             "a repeated item",
