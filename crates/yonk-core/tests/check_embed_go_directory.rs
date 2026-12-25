@@ -89,9 +89,13 @@ struct Rest {
     emptied: &'static [&'static str],
     no_files_under: bool,
     no_files_named: bool,
+    /// Whether `files_under` also has the changed files of our tree, as in
+    /// `yonk check` of a merge commit.
+    lists_changed: bool,
 }
 
-/// Our tree: `files_under` leaves out the changed files, `files_named` not.
+/// Our tree: `files_under` leaves out the changed files (unless
+/// `lists_changed`), `files_named` does not.
 struct Repo {
     unchanged: Vec<String>,
     changed: Vec<String>,
@@ -109,8 +113,9 @@ impl RepoFiles for Repo {
     fn files_under(&self, dir: &str) -> Option<Vec<String>> {
         self.listed.set(self.listed.get() + 1);
         let under = |p: &&String| is_under_dir(p, dir);
-        (!self.rest.no_files_under)
-            .then(|| self.unchanged.iter().filter(under).cloned().collect())
+        let changed = self.changed.iter().filter(|_| self.rest.lists_changed);
+        let all = self.unchanged.iter().chain(changed);
+        (!self.rest.no_files_under).then(|| all.filter(under).cloned().collect())
     }
 
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {
@@ -172,8 +177,15 @@ fn assert_message(files: &[File], rest: Rest, path: &str, dir: &str, what: &str,
             side: Some(side),
             message: format!("{s} {what}, but {o} added a `//go:embed` of {of}"),
         };
-        let got = findings(files, side, rest);
-        assert_eq!(got, (vec![want], 1), "{what} ({side:?})");
+        for lists_changed in [false, true] {
+            let rest = Rest {
+                lists_changed,
+                ..rest
+            };
+            let got = findings(files, side, rest);
+            let name = format!("{what} ({side:?}, {lists_changed})");
+            assert_eq!(got, (vec![want.clone()], 1), "{name}");
+        }
     }
 }
 
@@ -194,8 +206,14 @@ fn assert_removed(files: &[File], unchanged: &'static [&'static str], path: &str
 
 fn no_finding(name: &str, files: &[File], rest: Rest) {
     for side in SIDES {
-        let (found, _) = findings(files, side, rest);
-        assert_eq!(found, [], "{name} ({side:?})");
+        for lists_changed in [false, true] {
+            let rest = Rest {
+                lists_changed,
+                ..rest
+            };
+            let (found, _) = findings(files, side, rest);
+            assert_eq!(found, [], "{name} ({side:?}, {lists_changed})");
+        }
     }
 }
 
@@ -320,7 +338,13 @@ fn a_directory_that_is_not_known_is_not_reported() {
         emptied: &["web/x.txt"],
         ..Rest::default()
     };
-    assert_eq!(findings(&web, MergeSide::Ours, emptied).0, []);
+    for lists_changed in [false, true] {
+        let rest = Rest {
+            lists_changed,
+            ..emptied
+        };
+        assert_eq!(findings(&web, MergeSide::Ours, rest).0, []);
+    }
 }
 
 #[test]

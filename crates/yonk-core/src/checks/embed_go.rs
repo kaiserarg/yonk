@@ -263,7 +263,14 @@ impl Directory<'_> {
         let Some(left) = repo.files_under(self.path) else {
             return false;
         };
-        if left.iter().any(|p| self.has(p) || ignore_dir(p).is_some()) {
+        // The reader for a merge commit also lists the files the merge changed,
+        // from our tree. `removed_by` has judged those.
+        let changed: BTreeSet<&str> = files.iter().map(|f| f.path).collect();
+        if left
+            .iter()
+            .filter(|p| !changed.contains(p.as_str()))
+            .any(|p| self.has(p) || ignore_dir(p).is_some())
+        {
             return false;
         }
         // Ours may have only emptied its files; the repository has our tree.
