@@ -111,7 +111,10 @@ fn quiet(name: &str, files: &[File]) {
 
 /// Each side adds `setup`, in `a/x_test.go` and in `a/y_test.go`.
 fn pair() -> [File; 2] {
-    [one("a/x_test.go", &setup(1)), other("a/y_test.go", &setup(2))]
+    [
+        one("a/x_test.go", &setup(1)),
+        other("a/y_test.go", &setup(2)),
+    ]
 }
 
 /// `pair` and a third file.
@@ -140,9 +143,24 @@ fn every_way_to_add_the_helper_is_reported() {
     found_setup("new files", &pair());
     for (name, symbol, x, y) in [
         ("same text", "setup", "func setup() {}", "func setup() {}"),
-        ("signatures", "setup", "func setup(n int) {}", "func setup() string { return \"\" }"),
-        ("generic", "must", "func must[T any](v T) T { return v }", "func must[T any](v T, _ error) T { return v }"),
-        ("exported", "Setup", "func Setup() {}", "func Setup() { println() }"),
+        (
+            "signatures",
+            "setup",
+            "func setup(n int) {}",
+            "func setup() string { return \"\" }",
+        ),
+        (
+            "generic",
+            "must",
+            "func must[T any](v T) T { return v }",
+            "func must[T any](v T, _ error) T { return v }",
+        ),
+        (
+            "exported",
+            "Setup",
+            "func Setup() {}",
+            "func Setup() { println() }",
+        ),
     ] {
         let files = [one("a/x_test.go", &go(x)), other("a/y_test.go", &go(y))];
         found(name, &files, "a/y_test.go", symbol, "a");
@@ -160,7 +178,10 @@ fn a_third_file_that_only_uses_the_name_hides_nothing() {
     for (name, decl) in [
         ("call", "func run() { setup() }"),
         ("local", "func run() int { setup := 1; return setup }"),
-        ("local var", "func run() int { var setup int; return setup }"),
+        (
+            "local var",
+            "func run() int { var setup int; return setup }",
+        ),
         ("method", "type s struct{}\n\nfunc (s) setup() {}"),
         ("value", "var run = setup"),
         ("field", "type s struct{ setup int }"),
@@ -189,7 +210,11 @@ fn names_with_their_own_rules_are_quiet() {
 fn files_that_may_not_build_together_are_quiet() {
     let head = |head: &str| format!("{head}{}", setup(1));
     for (name, path, text) in [
-        ("a_test", "a/x_test.go", setup(1).replace("package a", "package a_test")),
+        (
+            "a_test",
+            "a/x_test.go",
+            setup(1).replace("package a", "package a_test"),
+        ),
         ("another directory", "b/x_test.go", setup(1)),
         ("go:build", "a/x_test.go", head("//go:build linux\n\n")),
         ("+build", "a/x_test.go", head("// +build linux\n\n")),
@@ -206,11 +231,39 @@ fn files_that_may_not_build_together_are_quiet() {
 }
 
 #[test]
+fn one_sides_helper_is_quiet() {
+    let x = one("a/x_test.go", &setup(1));
+    let y = |decl: &str| other("a/y_test.go", &go(decl));
+    for (name, files) in [
+        ("one side only", vec![x.clone()]),
+        ("another helper", vec![x.clone(), y("func teardown() {}")]),
+        (
+            "a method",
+            vec![x.clone(), y("type t struct{}\n\nfunc (t) setup() {}")],
+        ),
+    ] {
+        parses(name, &files);
+        quiet(name, &files);
+    }
+}
+
+#[test]
 fn a_duplicate_the_merge_did_not_make_is_quiet() {
     let both = [one("a/x_test.go", &setup(1)), one("a/y_test.go", &setup(2))];
     quiet("one side added both", &both);
-    let base = [same("a/x_test.go", &setup(1)), same("a/y_test.go", &setup(2))];
+    let base = [
+        same("a/x_test.go", &setup(1)),
+        same("a/y_test.go", &setup(2)),
+    ];
     quiet("in base", &base);
+    // Each side edits one of the two copies.
+    let edited = [
+        file("a/x_test.go", &setup(0), &setup(1), &setup(0)),
+        file("a/y_test.go", &setup(0), &setup(0), &setup(2)),
+    ];
+    quiet("in base, edited", &edited);
+    quiet("base has a third", &with(same("a/z_test.go", &setup(3))));
+    quiet("base has a non-test one", &with(same("a/z.go", &setup(3))));
     quiet("a third file", &with(one("a/z_test.go", &setup(3))));
     quiet("a non-test file", &with(one("a/z.go", &setup(3))));
     for decl in [
@@ -229,7 +282,10 @@ fn a_duplicate_the_merge_did_not_make_is_quiet() {
         ];
         parses(decl, &own);
         let all = findings(&own);
-        let any = all.iter().flatten().any(|f| f.message.contains("to package"));
+        let any = all
+            .iter()
+            .flatten()
+            .any(|f| f.message.contains("to package"));
         assert!(!any, "own file: {decl}: {all:?}");
     }
 }

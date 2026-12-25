@@ -68,7 +68,7 @@ fn candidates<'f, 'a>(
 ) -> BTreeMap<(&'a str, &'f str), Added<'f, 'a>> {
     let mut found: BTreeMap<(&str, &str), Added> = BTreeMap::new();
     for f in files.iter().filter(|f| f.lang == Language::Go) {
-        let Some(path) = f.path.filter(|p| p.ends_with("_test.go")) else {
+        let Some(path) = f.path.filter(|p| is_test(p)) else {
             continue;
         };
         for (side, v) in [OURS, THEIRS].into_iter().enumerate() {
@@ -89,6 +89,11 @@ fn candidates<'f, 'a>(
         }
     }
     found
+}
+
+/// Whether the file at `path` is one of Go's test files.
+fn is_test(path: &str) -> bool {
+    path.ends_with("_test.go")
 }
 
 /// Whether a package may declare a function of this name only once: not `init`
