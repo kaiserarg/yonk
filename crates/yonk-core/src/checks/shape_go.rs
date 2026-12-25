@@ -34,8 +34,9 @@
 //! the names involved, each distinct version once.
 
 use super::{
-    count, fields::go_struct_members, go_dir, mentions, node_field, strip_dup_suffix, walk,
-    FileAnalysis, Finding, FindingKind, GoUses, MergeSide, BASE, MERGED, OURS, THEIRS,
+    arity::GoModules, count, fields::go_struct_members, go_dir, mentions, node_field,
+    strip_dup_suffix, walk, FileAnalysis, Finding, FindingKind, GoUses, MergeSide, BASE, MERGED,
+    OURS, THEIRS,
 };
 use crate::entity::EntityKind;
 use crate::Language;
@@ -74,7 +75,12 @@ struct Candidate<'a> {
 }
 
 /// Run this check over the analyzed files (see [`super::run`]).
-pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+pub(super) fn run(
+    files: &[FileAnalysis],
+    opaque: &[&str],
+    _modules: &GoModules,
+    out: &mut Vec<Finding>,
+) {
     let mut dirs: BTreeMap<&str, Vec<&FileAnalysis>> = BTreeMap::new();
     for f in files.iter().filter(|f| f.lang == Language::Go) {
         if let Some(path) = f.path {
@@ -693,7 +699,7 @@ mod tests {
             })
             .collect();
         let mut out = Vec::new();
-        let peak = reparsed::peak_of(|| run(&files, &[], &mut out));
+        let peak = reparsed::peak_of(|| run(&files, &[], &Default::default(), &mut out));
         (out.len(), peak > 0)
     }
 

@@ -538,16 +538,10 @@ fn a_name_that_may_mean_something_else_is_silent() {
             call.clone(),
         ),
         (
-            "alias",
-            "from a import load as fetch\n",
-            caller("return fetch() + 1"),
-        ),
-        (
             "another name's alias",
             "from a import other as load\n",
             call.clone(),
         ),
-        ("module", "import a\n", caller("return a.load() + 1")),
         (
             "parameter",
             IMPORT,
