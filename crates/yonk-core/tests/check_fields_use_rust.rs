@@ -290,6 +290,12 @@ fn a_type_with_deref_is_left_alone() {
         ("derived", with_struct(|s| format!("#[derive(Deref)]\n{s}"))),
         ("an item macro", with(same("src/c.rs", "use crate::a::K;\nforward!(K);\n"))),
         ("an item macro in a module", with(same("src/c.rs", "mod x {\n    forward! { K }\n}\n"))),
+        ("a macro in a function", with(same("src/c.rs", "const _: () = {\n    forward!(K);\n};\n"))),
+        ("a macro's body", with(same("src/c.rs", "macro_rules! e { () => { forward!(K); } }\n"))),
+        (
+            "a macro on another name",
+            with(same("src/c.rs", "use crate::a::K as Q;\nforward!(Q);\n")),
+        ),
     ]);
 
     let files = with_struct(str::to_string);
@@ -302,9 +308,26 @@ fn a_type_with_deref_is_left_alone() {
         ("Deref of K", elsewhere.as_str(), 0),
         ("Deref of J", "impl Deref for J {}\n", 1),
         ("a moved module", "#[path = \"x.rs\"]\nmod a;\n", 0),
+        ("an item macro", "use a::K;\nforward!(K);\n", 0),
+        ("an item macro in a module", "mod x {\n    forward! { K }\n}\n", 0),
+        ("a macro in a constant", "const _: () = {\n    forward!(a::K);\n};\n", 0),
+        ("a macro's body", "macro_rules! e { () => { forward!(a::K); } }\ne!();\n", 0),
+        ("a macro on an import's name", "use a::K as Q;\nforward!(Q);\n", 0),
+        ("a macro on an alias", "type Q = a::K;\nforward!(Q);\n", 0),
+        ("a macro in a broken file", "use a::K;\nforward!(K;\n", 0),
+        ("a macro on another type", "use a::K;\nforward!(J);\nfn f(_: K) {}\n", 1),
+        ("a macro in an expression", "fn f(k: a::K) { println!(\"K\"); let v = vec![K]; }\n", 1),
     ] {
         assert_eq!(check(&[("src/lib.rs", Some(text))], true), [want; 2], "{name}");
     }
+    // The macro is in one unchanged file, and the call in another.
+    let rules = "macro_rules! forward { ($t:ident) => { impl std::ops::Deref for $t { \
+                 type Target = crate::J; fn deref(&self) -> &crate::J { &self.j } } } }\n";
+    let lib = "#[macro_use]\nmod mac;\npub mod a;\npub mod b;\npub struct J { pub n: i32 }\n\
+               use a::K;\nforward!(K);\n";
+    let repo = [("src/mac.rs", Some(rules)), ("src/lib.rs", Some(lib))];
+    assert_eq!(check(&repo, true), [0; 2], "a macro from another file");
+    assert_eq!(check(&repo[..1], true), [1; 2], "a macro without a call");
     assert_eq!(check(&[], true), [1; 2], "no other file");
     assert_eq!(check(&[("src/x.txt", None)], true), [1; 2], "not Rust");
     assert_eq!(check(&[("src/lib.rs", None)], true), [0; 2], "unreadable");

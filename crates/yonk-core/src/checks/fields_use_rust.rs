@@ -22,8 +22,10 @@
 //!
 //! - a call `k.n()`;
 //! - a struct that a text with the word `Deref` mentions, in the merge or in
-//!   an unchanged file of the crate (`k.n` may be the target's field), or that
-//!   is an argument of a macro call among a module's items;
+//!   an unchanged file of the crate (`k.n` may be the target's field);
+//! - a struct that a macro there may implement `Deref` for: a macro call that
+//!   can stand for items names it, a `macro_rules!` body does, or the file has
+//!   such a call and gives the struct another name;
 //! - a struct, or a module around it, under `#[cfg]` or an attribute not known
 //!   to leave it alone, and a struct with a field under `#[cfg]`;
 //! - a use under `#[cfg]`, other than `#[cfg(test)]`;
@@ -53,7 +55,8 @@
 //! one walk of each version of the files with the struct's name for the
 //! definitions, then of the merged files with the field's name for the uses,
 //! and then, only if there is one, of the other versions. Unchanged files are
-//! listed and read only when a finding is ready.
+//! listed and read only when a finding is ready, and then those that name the
+//! struct and have a macro are parsed.
 
 use super::imports::any_binder;
 use super::paths_rust::{
@@ -65,6 +68,8 @@ use super::{
     BASE, MERGED, OURS, THEIRS,
 };
 use crate::entity::EntityKind;
+use crate::parse::parse_with_tree;
+use crate::Language;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::Node;
 
@@ -277,10 +282,26 @@ impl Unchanged<'_> {
                 }
                 texts.into_iter().collect()
             });
-        texts
-            .as_ref()
-            .is_some_and(|all| !all.iter().any(|t| moves_modules(t) || may_deref(t, name)))
+        texts.as_ref().is_some_and(|all| {
+            !all.iter()
+                .any(|t| moves_modules(t) || may_deref(t, name) || macro_may_name(t, name))
+        })
     }
+}
+
+/// Whether a macro in the unchanged file `text` may add an `impl` for `name`,
+/// also if the file can't be parsed.
+fn macro_may_name(text: &str, name: &str) -> bool {
+    if !text.contains('!') || !mentions(text, name) {
+        return false;
+    }
+    let rust = Language::from_name("rust");
+    let Some(parsed) = rust.and_then(|rust| parse_with_tree(rust, text).ok()) else {
+        return true;
+    };
+    let mut macros = Macros::default();
+    walk(&parsed.tree, |node| macros.add(node, text));
+    macros.may_name(name)
 }
 
 /// The path up to its last `src`, or else the file's directory.
@@ -409,28 +430,27 @@ fn targets<'a>(
     let mut found: BTreeMap<&'a str, Definitions<'a>> = BTreeMap::new();
     let mut unclear: BTreeSet<&str> = BTreeSet::new();
     for (file, f) in files.iter().enumerate() {
+        let mut macros = Macros::default();
         for v in [BASE, OURS, THEIRS, MERGED] {
             let src = f.src[v];
             if !names.iter().any(|n| mentions(src, n)) {
                 continue;
             }
-            walk(&*f.trees[v].get()?, |node| match node.kind() {
-                "struct_item" | "enum_item" | "union_item" | "type_item" | "trait_item" => {
+            walk(&*f.trees[v].get()?, |node| {
+                if v == MERGED {
+                    macros.add(node, src);
+                }
+                if matches!(
+                    node.kind(),
+                    "struct_item" | "enum_item" | "union_item" | "type_item" | "trait_item"
+                ) {
                     if let Some(name) = name(node, "name", src).filter(|n| names.contains(n)) {
                         found.entry(name).or_default()[v].push(definition(node, src, file));
                     }
                 }
-                // Among a module's items, it may implement `Deref`.
-                "macro_invocation" if v == MERGED => {
-                    let call = text(node, src).unwrap_or_default();
-                    let mut named = names.iter().filter(|n| mentions(call, n)).peekable();
-                    if named.peek().is_some() && is_item(node) {
-                        unclear.extend(named);
-                    }
-                }
-                _ => {}
             });
         }
+        unclear.extend(names.iter().filter(|n| macros.may_name(n)));
     }
     let mut out = BTreeMap::new();
     for (name, definitions) in found {
@@ -459,16 +479,52 @@ fn targets<'a>(
     Some(out)
 }
 
-/// Whether the macro call `node` stands among the items of a module.
-fn is_item(node: Node) -> bool {
-    let mut parent = node.parent();
-    while let Some(n) = parent {
-        match n.kind() {
-            "expression_statement" | "declaration_list" | "mod_item" => parent = n.parent(),
-            kind => return kind == "source_file",
-        }
+/// What a file's macros may implement a trait for.
+#[derive(Default)]
+struct Macros<'s> {
+    /// The calls that may expand to items.
+    calls: Vec<&'s str>,
+    /// The `macro_rules!` definitions: a body may name a type itself.
+    rules: Vec<&'s str>,
+    /// The declarations that may give a type another name.
+    aliases: Vec<&'s str>,
+}
+
+impl<'s> Macros<'s> {
+    fn add(&mut self, node: Node, src: &'s str) {
+        let to = match node.kind() {
+            "macro_invocation" if is_item(node, src) => &mut self.calls,
+            "macro_definition" => &mut self.rules,
+            "use_declaration" | "type_item" => &mut self.aliases,
+            _ => return,
+        };
+        to.extend(text(node, src));
     }
-    false
+
+    /// Whether a macro may add an `impl` for the type `name`.
+    fn may_name(&self, name: &str) -> bool {
+        let renames = |t: &&str| mentions(t, name) && (mentions(t, "as") || t.contains('='));
+        self.calls
+            .iter()
+            .chain(&self.rules)
+            .any(|t| mentions(t, name))
+            || (!self.calls.is_empty() && self.aliases.iter().any(renames))
+    }
+}
+
+/// Whether the macro call `node` may stand for items: it is among those of a
+/// module, or a statement, as an `impl` in a function counts everywhere.
+fn is_item(node: Node, src: &str) -> bool {
+    let around = match node.parent() {
+        Some(p) if p.kind() == "expression_statement" => p.parent(),
+        p => p,
+    };
+    around.is_some_and(|p| match p.kind() {
+        "source_file" => true,
+        "declaration_list" => p.parent().is_some_and(|p| p.kind() == "mod_item"),
+        "block" => defines_items(node, src),
+        _ => false,
+    })
 }
 
 /// The one usable definition of a version.
