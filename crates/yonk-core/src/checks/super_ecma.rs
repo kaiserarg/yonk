@@ -33,15 +33,44 @@
 //! are not seen. A parameter whose type is an alias of `void` is not
 //! recognised as one that can be left out.
 //!
-//! Which constructor changed is read from the entities' headers, so a merge
-//! without such a change walks no tree and parses nothing again.
+//! # An `override` without a target
+//!
+//! Part of check 1, [`FindingKind::BrokenReference`]: one side renames or
+//! removes a method, field or accessor of the class `K`, and the other adds
+//! `override run()` to a class that `extends K` (bead yonk-1lp83.404). The
+//! written `override` makes this an error under any tsconfig. The rules above
+//! for the class's name, its imports and `extends` hold here as well, there is
+//! one finding per file and member, and none if the name-only check already
+//! reported the member in that file. Besides:
+//!
+//! - The member is gone from `K` and from every class above it, all of them in
+//!   `K`'s file ([`presence`]). A base class from elsewhere, a mixin, an
+//!   interface of the same name, an index signature, and a computed or quoted
+//!   member name all leave doubt, and so does a file that is no module.
+//! - The member was neither static nor private, and the override fitted its
+//!   kind on the side that added it.
+//! - No merged file that names the class or the member has the word `declare`,
+//!   `module` or `global`: it might add the member to the class.
+//!
+//! Limits: only a direct `extends K` is seen, not a subclass of a subclass, and
+//! only a base chain within one file. Static members, an `override` on a
+//! constructor's parameter, a member that was a constructor's parameter, the
+//! names every object has (`toString`), and an augmentation of the class in a
+//! file outside the merge are not seen.
+//!
+//! # Cost
+//!
+//! Which constructor changed is read from the entities' headers, and which
+//! member is gone from their names. A merge without such a change, or in which
+//! the other side changed no file with the words such a use needs, walks no
+//! tree and parses nothing again.
 
 use super::arity::{js_param_list, ParamRole};
 use super::keys_ecma::resolves_to;
 use super::moved_import_ecma::{before_index, not_shadowed};
 use super::{
-    def_texts, mentions, node_field, plain_string, strip_dup_suffix, uses_ts, walk, FileAnalysis,
-    Finding, FindingKind, MergeSide, RepoFiles, BASE, MERGED,
+    count, def_texts, mentions, node_field, plain_string, strip_dup_suffix, uses_ts, walk,
+    FileAnalysis, Finding, FindingKind, MergeSide, RepoFiles, BASE, MERGED,
 };
 use crate::entity_diff::header;
 use crate::Language;
@@ -54,7 +83,7 @@ type Found = (Finding, BTreeSet<String>);
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(
     files: &[FileAnalysis],
-    _opaque: &[&str],
+    opaque: &[&str],
     repo: Option<&dyn RepoFiles>,
     out: &mut Vec<Finding>,
 ) {
@@ -64,10 +93,27 @@ pub(super) fn run(
             for name in candidates(files, f, side) {
                 check(files, home, name, side, &mut found);
             }
+            for (class, member) in removed_members(files, f, side) {
+                check_member(files, opaque, home, class, member, side, &mut found);
+            }
         }
     }
-    if !found.is_empty() {
-        out.extend(not_shadowed(files, repo, found));
+    if found.is_empty() {
+        return;
+    }
+    for finding in not_shadowed(files, repo, found) {
+        // In a class that is no entity of its own, as one in an expression, the
+        // name-only check sees the member's name as a use.
+        let known = finding.kind == FindingKind::BrokenReference
+            && out.iter().any(|f| {
+                f.kind == finding.kind
+                    && f.path == finding.path
+                    && f.symbol == finding.symbol
+                    && f.side == finding.side
+            });
+        if !known {
+            out.push(finding);
+        }
     }
 }
 
@@ -117,6 +163,80 @@ fn candidates<'f>(
         .collect()
 }
 
+/// Names that every object has, so that an `override` of them may be fine
+/// without a member in the class; and the constructor.
+const NOT_MEMBERS: [&str; 7] = [
+    "constructor",
+    "toString",
+    "toLocaleString",
+    "valueOf",
+    "hasOwnProperty",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+];
+
+/// The members, with their classes, that `side` removed from `f` while the
+/// other side may have added an `override` of them, judged by the entities'
+/// names and the texts alone.
+fn removed_members<'f>(
+    files: &[FileAnalysis],
+    f: &'f FileAnalysis,
+    side: MergeSide,
+) -> BTreeSet<(&'f str, &'f str)> {
+    let (x, y) = (side.version(), side.other().version());
+    if !is_typed(f.lang) || f.src[x] == f.src[BASE] || !(0..4).all(|v| f.tree_ok(v)) {
+        return BTreeSet::new();
+    }
+    let gone = |class: &str, member: &str| {
+        [x, MERGED].into_iter().all(|v| {
+            let has = |name: &str| count(&f.defs[v], name) > 0;
+            has(class)
+                && !["", "get ", "set "]
+                    .iter()
+                    .any(|kind| has(&format!("{class}.{kind}{member}")))
+        })
+    };
+    let may_override = |class: &str, member: &str| {
+        // A default import can give the class any name.
+        let default = mentions(f.src[MERGED], "default");
+        files.iter().any(|g| {
+            let both = |word: &str| mentions(g.src[y], word) && mentions(g.src[MERGED], word);
+            is_typed(g.lang)
+                && g.src[y] != g.src[BASE]
+                && both("override")
+                && both("extends")
+                && both(member)
+                && (default || both(class))
+        })
+    };
+    f.defs[BASE]
+        .keys()
+        .filter_map(|name| {
+            let (class, member) = name.split_once('.')?;
+            let member = member
+                .strip_prefix("get ")
+                .or_else(|| member.strip_prefix("set "))
+                .unwrap_or(member);
+            Some((class, member))
+        })
+        .filter(|&(class, member)| {
+            is_identifier(class)
+                && is_identifier(member)
+                && !NOT_MEMBERS.contains(&member)
+                && gone(class, member)
+                && may_override(class, member)
+        })
+        .collect()
+}
+
+fn is_identifier(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+}
+
 /// What a constructor's header shows of its number of parameters: the commas
 /// between them, the `?`, `=` and `...`, and whether there are any at all.
 /// Headers with an equal sketch may differ in names and types only.
@@ -163,9 +283,8 @@ fn arguments(n: usize) -> String {
     }
 }
 
-/// What the constructor of the top-level class `name` takes; `None` unless
-/// that is certain.
-fn arity(tree: &Tree, src: &str, name: &str) -> Option<Arity> {
+/// The top-level class `name`, if there is exactly one.
+fn top_level_class<'t>(tree: &'t Tree, src: &str, name: &str) -> Option<Node<'t>> {
     let root = tree.root_node();
     let mut c = root.walk();
     let mut classes = root
@@ -176,9 +295,13 @@ fn arity(tree: &Tree, src: &str, name: &str) -> Option<Arity> {
         })
         .filter(|n| is_class(*n) && node_field(*n, "name", src) == Some(name));
     let class = classes.next()?;
-    if classes.next().is_some() {
-        return None;
-    }
+    classes.next().is_none().then_some(class)
+}
+
+/// What the constructor of the top-level class `name` takes; `None` unless
+/// that is certain.
+fn arity(tree: &Tree, src: &str, name: &str) -> Option<Arity> {
+    let class = top_level_class(tree, src, name)?;
     // `class K<T = void>` may make a parameter of type `T` optional.
     if node_field(class, "type_parameters", src).is_some_and(|t| mentions(t, "void")) {
         return None;
@@ -261,6 +384,177 @@ fn may_be_void(parameter: Node, src: &str) -> bool {
         .is_some_and(|t| mentions(t, "void"))
 }
 
+/// What a member of a class is, as far as an `override` must match it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Method,
+    Field,
+    Accessor,
+}
+
+/// What a class has under a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Presence {
+    /// Nothing, and neither does any class above it.
+    Gone,
+    /// A member that a subclass may override.
+    Open(Kind),
+    /// A static or private member, or several of different kinds.
+    Other,
+}
+
+/// What the top-level class `class`, or else the nearest class above it, has
+/// under the name `member`; `None` unless that is certain.
+fn presence(tree: &Tree, src: &str, class: &str, member: &str) -> Option<Presence> {
+    let root = tree.root_node();
+    // A script shares its names with every other one.
+    if !has_child(root, "import_statement") && !has_child(root, "export_statement") {
+        return None;
+    }
+    let mut interfaces = BTreeSet::new();
+    walk(tree, |node| {
+        if node.kind() == "interface_declaration" {
+            interfaces.extend(node_field(node, "name", src));
+        }
+    });
+    let mut visited = BTreeSet::new();
+    let mut name = class;
+    loop {
+        if interfaces.contains(name) || !visited.insert(name) {
+            return None;
+        }
+        let class = top_level_class(tree, src, name)?;
+        let own = own_member(class, src, member)?;
+        if own != Presence::Gone {
+            return Some(own);
+        }
+        let Some(base) = extends_clause(class) else {
+            return Some(Presence::Gone);
+        };
+        let value = base
+            .child_by_field_name("value")
+            .filter(|v| v.kind() == "identifier")?;
+        name = src.get(value.byte_range())?;
+    }
+}
+
+/// What `class` itself declares under the name `member`; `None` if one of its
+/// members can't be read.
+fn own_member(class: Node, src: &str, member: &str) -> Option<Presence> {
+    let mut found = Presence::Gone;
+    let mut add = |node: Node, kind: Kind| {
+        let open = !has_child(node, "static") && !is_private(node, src);
+        found = match found {
+            Presence::Gone if open => Presence::Open(kind),
+            Presence::Open(k) if open && k == kind => found,
+            _ => Presence::Other,
+        };
+    };
+    let body = class.child_by_field_name("body")?;
+    let mut c = body.walk();
+    for node in body.named_children(&mut c) {
+        if matches!(node.kind(), "comment" | "decorator" | "class_static_block") {
+            continue;
+        }
+        let kind = member_kind(node)?;
+        let name = node.child_by_field_name("name").filter(|n| {
+            matches!(
+                n.kind(),
+                "property_identifier" | "private_property_identifier"
+            )
+        })?;
+        let name = src.get(name.byte_range()).filter(|n| !n.contains('\\'))?;
+        if name == member {
+            add(node, kind);
+        }
+        if name != "constructor" || has_child(node, "static") {
+            continue;
+        }
+        // `constructor(public run: T)` declares a field.
+        let Some(parameters) = node.child_by_field_name("parameters") else {
+            continue;
+        };
+        let mut c = parameters.walk();
+        for parameter in parameters.named_children(&mut c) {
+            let is_field = ["accessibility_modifier", "override_modifier", "readonly"]
+                .iter()
+                .any(|modifier| has_child(parameter, modifier));
+            if !is_field {
+                continue;
+            }
+            let name = parameter
+                .child_by_field_name("pattern")
+                .filter(|n| n.kind() == "identifier")?;
+            let name = src.get(name.byte_range()).filter(|n| !n.contains('\\'))?;
+            if name == member {
+                add(parameter, Kind::Field);
+            }
+        }
+    }
+    Some(found)
+}
+
+/// What the child `node` of a class body declares; `None` if that is no member
+/// with a name, as an index signature.
+fn member_kind(node: Node) -> Option<Kind> {
+    let accessor = ["get", "set", "accessor"]
+        .iter()
+        .any(|word| has_child(node, word));
+    match node.kind() {
+        "method_definition"
+        | "method_signature"
+        | "abstract_method_signature"
+        | "public_field_definition"
+            if accessor =>
+        {
+            Some(Kind::Accessor)
+        }
+        "method_definition" | "method_signature" | "abstract_method_signature" => {
+            Some(Kind::Method)
+        }
+        "public_field_definition" => Some(Kind::Field),
+        _ => None,
+    }
+}
+
+/// Report each file with an `override` of `member` that the other side added to
+/// a subclass of `class`, a class of `files[home]`, when `side` removed it.
+fn check_member(
+    files: &[FileAnalysis],
+    opaque: &[&str],
+    home: usize,
+    class: &str,
+    member: &str,
+    side: MergeSide,
+    out: &mut Vec<Found>,
+) -> Option<()> {
+    let (x, y) = (side.version(), side.other().version());
+    let f = files.get(home)?;
+    let presence = |v: usize| presence(&*f.tree(v)?, f.src[v], class, member);
+    let Presence::Open(kind) = presence(BASE)? else {
+        return None;
+    };
+    if presence(y)? != Presence::Open(kind)
+        || presence(x)? != Presence::Gone
+        || presence(MERGED)? != Presence::Gone
+    {
+        return None;
+    }
+    // `declare module './a' { interface K { .. } }` adds members to the class.
+    let may_augment = |text: &str| {
+        ["declare", "module", "global"]
+            .iter()
+            .any(|word| mentions(text, word))
+            && (mentions(text, class) || mentions(text, member))
+    };
+    let merged = files.iter().map(|g| g.src[MERGED]);
+    if merged.chain(opaque.iter().copied()).any(may_augment) {
+        return None;
+    }
+    let change = Change::Member { name: member, kind };
+    report(files, home, class, side, change, out)
+}
+
 /// Report each file with a `super(..)` that the other side added and that the
 /// constructor of `name`, a class of `files[home]`, no longer takes as `side`
 /// changed it.
@@ -278,6 +572,22 @@ fn check(
     if before == after || arity(y)? != before || arity(MERGED)? != after {
         return None;
     }
+    let change = Change::Constructor { before, after };
+    report(files, home, name, side, change, out)
+}
+
+/// Report each file with a use that the other side added and that `change`,
+/// which `side` made to `name`, a class of `files[home]`, breaks.
+fn report(
+    files: &[FileAnalysis],
+    home: usize,
+    name: &str,
+    side: MergeSide,
+    change: Change,
+    out: &mut Vec<Found>,
+) -> Option<()> {
+    let (x, y) = (side.version(), side.other().version());
+    let f = files.get(home)?;
     let exported = |v: usize| {
         let tree = &*f.tree(v)?;
         Some(exports(tree, f.src[v], name))
@@ -289,8 +599,7 @@ fn check(
         name,
         named: using.0 && merged.0,
         default: using.1 && merged.1,
-        before,
-        after,
+        change,
     };
     // Broken before the merge, or perhaps so.
     let clean = |(i, g): (usize, &FileAnalysis)| match target.broken(i, x) {
@@ -318,11 +627,21 @@ fn check(
     Some(())
 }
 
-/// A `super(..)` that the changed constructor doesn't take.
+/// What one side did to the class.
+#[derive(Clone, Copy)]
+enum Change<'f> {
+    /// Its constructor takes other arguments.
+    Constructor { before: Arity, after: Arity },
+    /// It has no member `name` any more, which was a `kind`.
+    Member { name: &'f str, kind: Kind },
+}
+
+/// A `super(..)` that the changed constructor doesn't take, or a class with an
+/// `override` of the removed member.
 struct Call<'a> {
     /// The name of the class it is in.
     subclass: Option<&'a str>,
-    /// How many arguments it passes.
+    /// How many arguments it passes; 0 for an `override`.
     count: usize,
     /// The module the base class is imported from.
     source: Option<&'a str>,
@@ -348,8 +667,7 @@ struct Target<'f, 'a> {
     named: bool,
     /// The same as the default export.
     default: bool,
-    before: Arity,
-    after: Arity,
+    change: Change<'f>,
 }
 
 impl<'a> Target<'_, 'a> {
@@ -366,15 +684,19 @@ impl<'a> Target<'_, 'a> {
             .find(|call| count(&using, call) > count(&base, call))
     }
 
-    /// The calls in version `v` of file `i` that the constructor took before
-    /// the change and not after it; `None` if the file can't be judged.
+    /// The uses in version `v` of file `i` that fitted the class before the
+    /// change and don't after it; `None` if the file can't be judged.
     fn broken(&self, i: usize, v: usize) -> Option<Vec<Call<'a>>> {
         let f = self.files.get(i)?;
         let src = f.src[v];
         let mut out = Vec::new();
         let at_home = i == self.home;
         let may_refer = at_home || self.default || (self.named && mentions(src, self.name));
-        if !is_typed(f.lang) || !may_refer || !mentions(src, "super") || !mentions(src, "extends") {
+        let may_use = match self.change {
+            Change::Constructor { .. } => mentions(src, "super"),
+            Change::Member { name, .. } => mentions(src, "override") && mentions(src, name),
+        };
+        if !is_typed(f.lang) || !may_refer || !may_use || !mentions(src, "extends") {
             return Some(out);
         }
         if !f.tree_ok(v) {
@@ -404,6 +726,9 @@ impl<'a> Target<'_, 'a> {
                 out.extend(self.judge(node, src, &locals));
                 return;
             }
+            if is_class(node) {
+                out.extend(self.judge_override(node, src, &locals));
+            }
             let Some(text) = name_text(node, src) else {
                 return;
             };
@@ -420,6 +745,9 @@ impl<'a> Target<'_, 'a> {
 
     /// `call`, if it is a `super(..)` to the class that no longer fits.
     fn judge(&self, call: Node, src: &'a str, locals: &[Local<'a>]) -> Option<Call<'a>> {
+        let Change::Constructor { before, after } = self.change else {
+            return None;
+        };
         call.child_by_field_name("function")
             .filter(|f| f.kind() == "super")?;
         let arguments = call
@@ -434,7 +762,7 @@ impl<'a> Target<'_, 'a> {
                 _ => count += 1,
             }
         }
-        if !self.before.accepts(count) || self.after.accepts(count) {
+        if !before.accepts(count) || after.accepts(count) {
             return None;
         }
         let class = constructed(call, src)?;
@@ -443,7 +771,51 @@ impl<'a> Target<'_, 'a> {
         if node_field(base, "type_arguments", src).is_some_and(|t| mentions(t, "void")) {
             return None;
         }
-        let value = base.child_by_field_name("value")?;
+        Some(Call {
+            subclass: node_field(class, "name", src),
+            count,
+            source: self.base_local(class, src, locals)?.source,
+        })
+    }
+
+    /// `class`, if it extends the class and overrides the removed member as it
+    /// was.
+    fn judge_override(&self, class: Node, src: &'a str, locals: &[Local<'a>]) -> Option<Call<'a>> {
+        let Change::Member { name, kind } = self.change else {
+            return None;
+        };
+        let local = self.base_local(class, src, locals)?;
+        let body = class.child_by_field_name("body")?;
+        let mut c = body.walk();
+        let overrides = body.named_children(&mut c).any(|member| {
+            let named = member.child_by_field_name("name").is_some_and(|n| {
+                n.kind() == "property_identifier" && src.get(n.byte_range()) == Some(name)
+            });
+            named
+                && has_child(member, "override_modifier")
+                && !has_child(member, "static")
+                // Any other pair of kinds was an error before.
+                && member_kind(member)
+                    .is_some_and(|k| k == kind || (kind, k) == (Kind::Method, Kind::Field))
+        });
+        if !overrides || is_ambient(class) {
+            return None;
+        }
+        Some(Call {
+            subclass: node_field(class, "name", src),
+            count: 0,
+            source: local.source,
+        })
+    }
+
+    /// The name by which `class` extends the class.
+    fn base_local<'l>(
+        &self,
+        class: Node,
+        src: &'a str,
+        locals: &'l [Local<'a>],
+    ) -> Option<&'l Local<'a>> {
+        let value = extends_clause(class)?.child_by_field_name("value")?;
         let (name, space) = match value.kind() {
             "identifier" => (src.get(value.byte_range())?, false),
             "member_expression" => {
@@ -458,12 +830,7 @@ impl<'a> Target<'_, 'a> {
             }
             _ => return None,
         };
-        let local = locals.iter().find(|l| l.name == name && l.space == space)?;
-        Some(Call {
-            subclass: node_field(class, "name", src),
-            count,
-            source: local.source,
-        })
+        locals.iter().find(|l| l.name == name && l.space == space)
     }
 
     /// The names that the file's imports may bind to the class, or to a
@@ -540,19 +907,33 @@ impl<'a> Target<'_, 'a> {
             Some(name) => format!("`{name}`"),
             None => "an unnamed class".to_string(),
         };
+        let (by, other) = (side.name(), side.other().name());
+        let (kind, symbol, message) = match self.change {
+            Change::Constructor { after, .. } => (
+                FindingKind::ArityMismatch,
+                self.name,
+                format!(
+                    "{by} changed the constructor of `{}` to take {}, but {other} added `super(..)` with {} in {subclass}",
+                    self.name,
+                    after.describe(),
+                    arguments(call.count),
+                ),
+            ),
+            Change::Member { name, .. } => (
+                FindingKind::BrokenReference,
+                name,
+                format!(
+                    "{by} removed `{name}` from the class `{}`, but {other} added `override {name}` in {subclass}",
+                    self.name,
+                ),
+            ),
+        };
         Finding {
             path: path.map(str::to_string),
-            kind: FindingKind::ArityMismatch,
-            symbol: self.name.to_string(),
+            kind,
+            symbol: symbol.to_string(),
             side: Some(side),
-            message: format!(
-                "{} changed the constructor of `{}` to take {}, but {} added `super(..)` with {} in {subclass}",
-                side.name(),
-                self.name,
-                self.after.describe(),
-                side.other().name(),
-                arguments(call.count),
-            ),
+            message,
         }
     }
 }
@@ -697,6 +1078,11 @@ fn is_class(node: Node) -> bool {
     ) && node.is_named()
 }
 
+/// Whether `node` is inside a `declare ..`.
+fn is_ambient(node: Node) -> bool {
+    std::iter::successors(node.parent(), |n| n.parent()).any(|n| n.kind() == "ambient_declaration")
+}
+
 /// Whether the declaration `node` is a statement of the module, exported or
 /// not.
 fn is_top_level(node: Node) -> bool {
@@ -770,9 +1156,8 @@ mod tests {
     use super::run;
 
     /// The findings of a merge in which theirs edits `k.ts` from `base` to
-    /// `theirs` and ours adds a subclass, and how many parses they took.
-    fn check(base: &str, theirs: &str) -> (usize, usize) {
-        let user = "import { K } from \"./k\";\n\nexport class S extends K {\n  constructor() {\n    super(1);\n  }\n}\n";
+    /// `theirs` and ours adds the file `user`, and how many parses they took.
+    fn check(base: &str, theirs: &str, user: &str) -> (usize, usize) {
         let versions = [
             FileVersions {
                 path: "k.ts",
@@ -801,6 +1186,32 @@ mod tests {
         (out.len(), parses() - before)
     }
 
+    const SUPER: &str = "import { K } from \"./k\";\n\nexport class S extends K {\n  constructor() {\n    super(1);\n  }\n}\n";
+
+    #[test]
+    fn it_parses_nothing_unless_a_member_is_gone_and_overridden() {
+        let user =
+            "import { K } from \"./k\";\n\nexport class S extends K {\n  override run() {}\n}\n";
+        let k = "export class K {\n  run() {\n    go();\n  }\n  a() {}\n}\n";
+        let renamed = k.replace("run()", "start()");
+        for (name, theirs, user) in [
+            ("the body", k.replace("go()", "go(1)"), user),
+            ("a new member", k.replace("a()", "b() {}\n  a()"), user),
+            ("another member", k.replace("a()", "b()"), user),
+            (
+                "nobody overrides it",
+                renamed.clone(),
+                &user.replace("override ", ""),
+            ),
+        ] {
+            assert_ne!(k, theirs, "{name}");
+            assert_eq!(check(k, &theirs, user), (0, 0), "{name}");
+        }
+        let (found, parses) = check(k, &renamed, user);
+        assert_eq!(found, 1);
+        assert!(parses > 0, "the count above would miss a parse");
+    }
+
     #[test]
     fn it_parses_nothing_unless_the_number_of_parameters_changed() {
         let k = "export class K {\n  constructor(public n: number) {\n    go();\n  }\n  a(b: number) {}\n}\n";
@@ -822,9 +1233,9 @@ mod tests {
             ("a new class", k, beside.clone()),
         ] {
             assert_ne!(base, theirs, "{name}");
-            assert_eq!(check(base, &theirs), (0, 0), "{name}");
+            assert_eq!(check(base, &theirs, SUPER), (0, 0), "{name}");
         }
-        let (found, parses) = check(k, &k.replace("n: number", "n: number, m: number"));
+        let (found, parses) = check(k, &k.replace("n: number", "n: number, m: number"), SUPER);
         assert_eq!(found, 1);
         assert!(parses > 0, "the count above would miss a parse");
     }
