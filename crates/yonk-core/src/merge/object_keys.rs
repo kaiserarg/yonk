@@ -75,6 +75,18 @@ pub(super) enum Shape {
     List,
 }
 
+/// The `name` of an object in a list literal ([`item_name`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ItemName {
+    /// A string whose value is its text, whichever quotes it has.
+    Plain(String),
+    /// Any other expression, without whitespace.
+    Code(String),
+    /// A string that isn't decoded here (escapes, prefixes, substitutions):
+    /// it may equal any other name.
+    Unsure,
+}
+
 /// One entry of a literal.
 #[derive(Debug, Clone)]
 pub(super) struct Item<'a> {
@@ -85,6 +97,8 @@ pub(super) struct Item<'a> {
     pub text: &'a str,
     /// The normalised key ([`Shape::Object`] only; empty for lists).
     pub key: String,
+    /// The `name` of an object or dict in a list ([`Shape::List`] only).
+    pub name: Option<ItemName>,
 }
 
 /// A unit whose first statement assigns one literal, cut at the literal's
@@ -259,6 +273,10 @@ fn literal_in<'a>(
                 String::new()
             }
         };
+        let name = match shape {
+            Shape::Object => None,
+            Shape::List => item_name(child, src, python),
+        };
         if shape == Shape::Object && !seen.insert(key.clone()) {
             return None;
         }
@@ -266,6 +284,7 @@ fn literal_in<'a>(
             lead,
             text: unit.get(r.clone())?,
             key,
+            name,
         });
         at = r.end;
     }
@@ -703,6 +722,46 @@ fn plain_key(key: Node, src: &str, python: bool) -> Option<String> {
         "number" | "integer" => plain_int(text).then(|| text.to_owned()),
         _ => None,
     }
+}
+
+/// `node` without the parentheses, `as` and `satisfies` around it.
+fn unwrapped(mut node: Node) -> Option<Node> {
+    loop {
+        node = match node.kind() {
+            "parenthesized_expression" => only(named_children(node))?,
+            "as_expression" | "satisfies_expression" => node.named_child(0)?,
+            _ => return Some(node),
+        };
+    }
+}
+
+/// The value of the `name` key of a list item that is an object or a dict:
+/// its last own one, as at run time. `None` for any other item, and for an
+/// object that only has a `name` from a spread, a method or a nested object.
+fn item_name(item: Node, src: &str, python: bool) -> Option<ItemName> {
+    let object = unwrapped(item)?;
+    if object.kind() != if python { "dictionary" } else { "object" } {
+        return None;
+    }
+    let entry = named_children(object)
+        .into_iter()
+        .rev()
+        .find(|&e| key_of(e, src, python).as_deref() == Some("name"))?;
+    if entry.kind() != "pair" {
+        return Some(ItemName::Code("name".to_owned()));
+    }
+    let value = unwrapped(entry.child_by_field_name("value")?)?;
+    let text = src.get(value.byte_range())?;
+    Some(match value.kind() {
+        "string" => plain_key(value, src, python).map_or(ItemName::Unsure, ItemName::Plain),
+        "template_string" => text
+            .strip_prefix('`')
+            .and_then(|t| t.strip_suffix('`'))
+            .filter(|t| !t.contains('\\') && !t.contains("${"))
+            .map_or(ItemName::Unsure, |t| ItemName::Plain(t.to_owned())),
+        "concatenated_string" => ItemName::Unsure,
+        _ => ItemName::Code(text.split_ascii_whitespace().collect()),
+    })
 }
 
 /// 3-way merge of one piece of text: `None` when both sides changed it
