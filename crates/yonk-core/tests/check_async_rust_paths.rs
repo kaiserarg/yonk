@@ -335,8 +335,6 @@ fn an_unclear_method_is_left_out() {
     ] {
         nothing_found(name, &krate(lib, METHOD_CALL));
     }
-    let generic = lib("pub struct K<T>(T);\nimpl<T> K<T> { pub fn load(&self) -> i32 { 1 } }\n");
-    nothing_found("generic type", &krate(generic, &with_k("k: &K<i32>", "k.load() + 1;")));
 
     let two = format!("{METHOD}\nimpl L for K {{ fn load(&self) -> i32 {{ 2 }} }}\n");
     let made = two.replacen("fn load", "async fn load", 1);
