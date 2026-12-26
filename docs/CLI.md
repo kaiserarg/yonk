@@ -608,13 +608,13 @@ Adopt yonk in one command: merge driver, plus agent hooks, skill and MCP server 
 Usage: yonk init [OPTIONS]
 
 Options:
-      --agent                      Also detect coding-agent harnesses (Claude Code, Codex, Cursor, OpenCode, Grok Build) and install Yonk's hook, skill, instructions and MCP server for each
-      --harness <NAME>             Set up these harnesses instead of the detected ones (repeatable; implies --agent) [possible values: claude-code, codex, cursor, opencode, grok-build]
+      --agent                      Also detect coding-agent harnesses (Claude Code, Codex, Cursor, OpenCode, Grok Build, Gemini CLI) and install Yonk's hook, skill, instructions and MCP server for each
+      --harness <NAME>             Set up these harnesses instead of the detected ones (repeatable; implies --agent) [possible values: claude-code, codex, cursor, opencode, grok-build, gemini-cli]
       --dry-run                    Print the receipt of what would change without writing anything
       --undo                       Remove what `yonk init` installs (with --agent and no --harness: for every harness)
       --keep-merge-driver          With --undo, leave the merge driver in place. The install receipt's undo command adds this when the driver was there before `yonk init` (for example from `yonk setup`)
       --no-merge-check             Do not install the git hooks that run `yonk check` on every merge before it is committed
-      --orient-hook                Also install the session-start hook that runs `yonk orient` (Claude Code, Codex and Cursor), so each session opens with a short brief of where the worktree stands (implies --agent). Opt-in because it adds context to every session; --undo removes it either way
+      --orient-hook                Also install the session-start hook that runs `yonk orient` (Claude Code, Codex, Cursor and Gemini CLI), so each session opens with a short brief of where the worktree stands (implies --agent). Opt-in because it adds context to every session; --undo removes it either way
       --sync-claims                Make the auto-claim hook share its claims with other machines: after an edit it pushes them to `origin` (refs/yonk/claims), at most about once a minute for the same code. Claude Code only; implies --agent. Opt-in because it writes to the remote and adds network time to edits; --undo removes the hook either way
       --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
       --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest

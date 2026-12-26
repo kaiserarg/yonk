@@ -26,10 +26,25 @@
 //! would link it to unrelated conflicts and keep git's conflict for nothing
 //! (bead yonk-d6fw).
 //!
+//! A second rule needs no conflict elsewhere (bead yonk-zerh0): when git's
+//! line merge conflicts a file, and a side's new code there calls a method
+//! the other side deleted in another file ([`calls_to_deleted_methods`]),
+//! git's conflict stays. The driver reads the other files from the merge's
+//! commits, so the order git merges files in doesn't matter. The method must
+//! be gone from every changed file, and from every unchanged one the caller
+//! could reach ([`defines_for`]).
+//!
 //! Everything here is pure text handling; the driver (`yonk merge`) owns the
 //! file under `.git/yonk/` and the merge key.
 
+use super::{
+    check_merge, is_definition, mentions, simple_name, strip_dup_suffix, FileVersions, FindingKind,
+    MergeSide,
+};
+use crate::parse::parse_with_tree;
+use crate::{EntityKind, Language};
 use std::collections::BTreeSet;
+use std::path::Path;
 
 /// The record one merge keeps in `.git/yonk/merge-run`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -442,6 +457,189 @@ pub fn added_by_either(base: &str, ours: &str, theirs: &str) -> BTreeSet<String>
     let mut used = added_identifiers(base, ours);
     used.extend(added_identifiers(base, theirs));
     used
+}
+
+/// The names `side`'s added lines call as a method: `.name(`, `.name?.(`,
+/// `.name<T>(` or `.name::<T>(`. A subset of [`added_identifiers`], so a name
+/// only in a comment or a string does not count.
+pub fn added_calls(base: &str, side: &str) -> BTreeSet<String> {
+    let mut names = added_identifiers(base, side);
+    if names.is_empty() {
+        return names;
+    }
+    let old: std::collections::HashSet<&str> = base.lines().map(str::trim).collect();
+    let mut called = BTreeSet::new();
+    for line in side.lines().map(str::trim) {
+        if old.contains(line) {
+            continue;
+        }
+        for (dot, _) in line.match_indices('.') {
+            let word = &line[dot + 1..];
+            let end = word.find(|c| !is_ident_char(c)).unwrap_or(word.len());
+            let (name, after) = word.split_at(end);
+            if ["(", "?.(", "<", "::<"]
+                .iter()
+                .any(|p| after.starts_with(p))
+            {
+                called.insert(name);
+            }
+        }
+    }
+    names.retain(|n| called.contains(n.as_str()));
+    names
+}
+
+/// The names of `names` that `side` spells fewer times than `base` does: a
+/// cheap test, without a parse, for what a side may have deleted.
+pub fn lost_names(base: &str, side: &str, names: &BTreeSet<String>) -> BTreeSet<String> {
+    if base == side || names.is_empty() {
+        return BTreeSet::new();
+    }
+    let count = |text: &str| {
+        let mut counts = std::collections::HashMap::<String, usize>::new();
+        for word in text.split(|c| !is_ident_char(c)) {
+            if names.contains(word) {
+                *counts.entry(word.to_owned()).or_default() += 1;
+            }
+        }
+        counts
+    };
+    let (old, new) = (count(base), count(side));
+    old.into_iter()
+        .filter(|(name, n)| new.get(name).map_or(true, |m| m < n))
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// The languages whose files can call each other's methods, as `lang` sees
+/// it: TypeScript, TSX and JavaScript are one family.
+pub fn family(lang: Language) -> Vec<Language> {
+    let ecma = [Language::TypeScript, Language::Tsx, Language::JavaScript];
+    if ecma.contains(&lang) {
+        ecma.to_vec()
+    } else {
+        vec![lang]
+    }
+}
+
+/// A call one side added to a method the other side deleted in another file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeletedCall {
+    /// The method's plain name.
+    pub name: String,
+    /// The path of the file it was deleted from.
+    pub file: String,
+    /// The side that deleted it.
+    pub side: MergeSide,
+}
+
+/// The calls in `caller`'s merged text that one side added, to a method the
+/// other side deleted in one of `others`, where none of these files defines
+/// the name after the merge.
+pub fn calls_to_deleted_methods(
+    caller: &FileVersions,
+    others: &[FileVersions],
+) -> Vec<DeletedCall> {
+    let mut files = vec![*caller];
+    files.extend_from_slice(others);
+    let mut out = Vec::new();
+    for finding in check_merge(&files) {
+        let (FindingKind::BrokenReference, Some(side)) = (finding.kind, finding.side) else {
+            continue;
+        };
+        if finding.path.as_deref() != Some(caller.path) {
+            continue;
+        }
+        let added = match side {
+            MergeSide::Ours => added_calls(caller.base, caller.theirs),
+            MergeSide::Theirs => added_calls(caller.base, caller.ours),
+        };
+        if !added.contains(&finding.symbol) {
+            continue;
+        }
+        let from = others.iter().find(|f| {
+            let after = match side {
+                MergeSide::Ours => f.ours,
+                MergeSide::Theirs => f.theirs,
+            };
+            has_method(f.path, f.base, &finding.symbol) == Some(true)
+                && has_method(f.path, after, &finding.symbol) == Some(false)
+        });
+        if let Some(f) = from {
+            let call = DeletedCall {
+                name: finding.symbol,
+                file: f.path.to_owned(),
+                side,
+            };
+            if !out.contains(&call) {
+                out.push(call);
+            }
+        }
+    }
+    out
+}
+
+/// Whether `text` defines a method `name`; `None` when it does not parse.
+fn has_method(path: &str, text: &str, name: &str) -> Option<bool> {
+    let parsed = parse_with_tree(Language::from_path(Path::new(path))?, text).ok()?;
+    Some(parsed.entities.iter().any(|e| {
+        e.kind == EntityKind::Method && simple_name(strip_dup_suffix(&e.name)) == Some(name)
+    }))
+}
+
+/// Whether the unchanged file at `path` may define the `name` a call in one
+/// of `readers` means: it has a method of a class (or other owner) that a
+/// reader names, or a plain definition in a module a reader names
+/// (`util.name()`). Another class's method of the same name does not count.
+/// `true` as well for a file that can't be read as code: unknown.
+pub fn defines_for(name: &str, path: &str, text: &str, readers: &[&str]) -> bool {
+    // A file that only calls it (`x.name()`) is not worth a parse.
+    let bare = text.match_indices(name).any(|(i, _)| {
+        let word = |c: Option<char>| c.is_some_and(is_ident_char);
+        let before = text[..i].chars().next_back();
+        !word(before) && before != Some('.') && !word(text[i + name.len()..].chars().next())
+    });
+    if !bare {
+        return false;
+    }
+    let Some(lang) = Language::from_path(Path::new(path)) else {
+        return true;
+    };
+    let Ok(parsed) = parse_with_tree(lang, text) else {
+        return true;
+    };
+    let named = |owner: &str| {
+        owner
+            .split(|c| !is_ident_char(c))
+            .filter(|w| !matches!(*w, "" | "impl" | "for" | "dyn"))
+            .any(|w| readers.iter().any(|r| mentions(r, w)))
+    };
+    parsed
+        .entities
+        .iter()
+        .filter(|e| is_definition(e))
+        .any(|e| {
+            let full = strip_dup_suffix(&e.name);
+            if simple_name(full) != Some(name) {
+                return false;
+            }
+            match full.rsplit_once('.') {
+                Some((owner, _)) => named(owner.rsplit('.').next().unwrap_or(owner)),
+                None => named(module_name(lang, path)),
+            }
+        })
+}
+
+/// The name code calls the module at `path` by: its directory in Go and for
+/// an index file, else its file name without the extension.
+fn module_name(lang: Language, path: &str) -> &str {
+    let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
+    let stem = file.split('.').next().unwrap_or(file);
+    if lang == Language::Go || matches!(stem, "index" | "__init__" | "mod") {
+        dir.rsplit('/').next().unwrap_or(dir)
+    } else {
+        stem
+    }
 }
 
 fn is_ident_char(c: char) -> bool {
@@ -962,6 +1160,112 @@ mod tests {
 
     fn set(names: &[&str]) -> BTreeSet<String> {
         names.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn added_calls_are_method_calls_in_added_code() {
+        for (line, want) in [
+            ("this.registry.unregister(id);", &["unregister"][..]),
+            ("a?.drop?.(id);", &["drop"]),
+            ("a.make<Foo>(id).then(b);", &["make", "then"]),
+            ("a.collect::<Vec<_>>();", &["collect"]),
+            ("é.größe(\"ü.nope(\");", &["größe"]),
+            ("a.field = unregister(id);", &[]),
+            ("log('a.unregister(id)'); // a.unregister(id)", &[]),
+            ("kept.call();", &[]),
+            ("a.", &[]),
+        ] {
+            let base = "function f() {\n  kept.call();\n}\n";
+            let side = format!("{base}function g() {{\n  {line}\n}}\n");
+            assert_eq!(added_calls(base, &side), set(want), "{line}");
+        }
+    }
+
+    #[test]
+    fn lost_names_are_spelled_less_often() {
+        let names = set(&["drop", "keep", "more"]);
+        let lost = lost_names("drop keep drop more", "drop keep more more dropped", &names);
+        assert_eq!(lost, set(&["drop"]));
+        assert_eq!(lost_names("drop", "", &names), set(&["drop"]));
+        assert_eq!(lost_names("drop", "drop", &names), set(&[]));
+    }
+
+    #[test]
+    fn families_join_the_script_languages() {
+        assert!(family(Language::Tsx).contains(&Language::JavaScript));
+        assert_eq!(family(Language::Go), [Language::Go]);
+    }
+
+    #[test]
+    fn a_call_to_a_method_deleted_elsewhere_is_found_in_both_directions() {
+        const BASE: &str = "class S {\n  a() {}\n}\n";
+        const CALLS: &str = "class S {\n  a() {}\n  b() { this.r.drop(1); }\n}\n";
+        const REG: &str = "class R {\n  add() {}\n  drop(id) {}\n}\n";
+        const REG_WITHOUT: &str = "class R {\n  add() {}\n}\n";
+        const MOVED: &str = "class Q {\n  drop(id) {}\n}\n";
+        for side in [MergeSide::Ours, MergeSide::Theirs] {
+            // `removed` is the deleting side's text, `other` the calling side's.
+            let file = |path, base, removed, other, merged| {
+                let (ours, theirs) = match side {
+                    MergeSide::Ours => (removed, other),
+                    MergeSide::Theirs => (other, removed),
+                };
+                FileVersions {
+                    path,
+                    base,
+                    ours,
+                    theirs,
+                    merged,
+                }
+            };
+            let caller = file("s.ts", BASE, BASE, CALLS, CALLS);
+            let gone = file("r.js", REG, REG_WITHOUT, REG, REG_WITHOUT);
+            let want = DeletedCall {
+                name: "drop".into(),
+                file: "r.js".into(),
+                side,
+            };
+            assert_eq!(calls_to_deleted_methods(&caller, &[gone]), [want]);
+            // Still defined in another changed file.
+            let moved = file("q.ts", "", MOVED, "", MOVED);
+            assert_eq!(calls_to_deleted_methods(&caller, &[gone, moved]), []);
+            // The side that deleted it made the call: its own business.
+            let own = file("s.ts", BASE, CALLS, BASE, CALLS);
+            assert_eq!(calls_to_deleted_methods(&own, &[gone]), []);
+            // A deleted function is not a method.
+            let function = "export function drop(id) {}\n";
+            let function = file("r.js", function, "", function, "");
+            assert_eq!(calls_to_deleted_methods(&caller, &[function]), []);
+        }
+    }
+
+    #[test]
+    fn only_a_reachable_definition_counts_as_still_defined() {
+        let caller = "import * as util from './util';\nclass S { r: Reg; }\n";
+        for (path, text, want) in [
+            ("a.ts", "class Reg {\n  drop() {}\n}\n", true),
+            ("a.ts", "class Registry {\n  drop() {}\n}\n", false),
+            ("a.ts", "class Reg {\n  f() { this.x.drop(); }\n}\n", false),
+            ("a.ts", "class Reg {\n  dropped() {}\n}\n", false),
+            ("util.ts", "export function drop() {}\n", true),
+            ("util/index.ts", "export function drop() {}\n", true),
+            ("other.ts", "export function drop() {}\n", false),
+            // Unknown: it does not parse.
+            ("a.ts", "class { drop( {{{\n", true),
+            (
+                "a.py",
+                "class Reg:\n    def drop(self):\n        pass\n",
+                true,
+            ),
+            ("a.go", "package a\n\nfunc (r *Reg) drop() {}\n", true),
+            ("util/a.go", "package util\n\nfunc drop() {}\n", true),
+        ] {
+            assert_eq!(
+                defines_for("drop", path, text, &[caller]),
+                want,
+                "{path}: {text}"
+            );
+        }
     }
 
     #[test]
