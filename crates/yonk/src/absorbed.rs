@@ -17,6 +17,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
+use yonk_core::parse::parse_entities;
+use yonk_core::{EntityKind, Language};
 
 /// Most commits of one branch tested for an absorbed parent tip. Each test is
 /// one `git merge-tree`; a parent tip deeper than this is not looked for.
@@ -317,8 +319,11 @@ pub struct Longer {
 /// Of the conflicted file `path` in the merge in progress, the side that
 /// holds every change of the other and more, when no commit of the shorter
 /// side since the merge base ever had one of the extra lines: it then can't
-/// have removed them on purpose. The `Err` says why the file has to stay a
-/// conflict; in doubt, or when git can't read something, it does.
+/// have removed them on purpose. Each line the shorter side added must also be
+/// in the same place of the code in both versions ([`same_place`]), so only
+/// TypeScript, JavaScript, Python and Go files get an answer. The `Err` says
+/// why the file has to stay a conflict; in doubt, or when git can't read
+/// something, it does.
 ///
 /// `top` is the top of the work tree and `path` is relative to it. Nothing is
 /// read from the worktree.
@@ -368,11 +373,12 @@ pub fn longer_side(top: &Path, path: &str) -> Result<Longer, String> {
             ))
         }
     };
-    let (long, short, tip) = match kept {
-        Kept::Ours => (&merge.ours, &merge.theirs, &t),
-        Kept::Theirs => (&merge.theirs, &merge.ours, &o),
+    let (long, short, tips) = match kept {
+        Kept::Ours => (&merge.ours, &merge.theirs, [&t, &o]),
+        Kept::Theirs => (&merge.theirs, &merge.ours, [&o, &t]),
     };
-    never_had(top, path, [long, short], &base.0, [&b, tip], &held)
+    never_had(top, path, [long, short], &base.0, [&b, tips[0]], &held)
+        .and_then(|()| same_place(path, tips, &held))
         .map_err(|why| format!("{} holds more, but {why}", kept.label()))?;
     Ok(Longer {
         kept,
@@ -386,13 +392,18 @@ struct Version<'a> {
     lines: Vec<&'a str>,
 }
 
-/// What the longer side has beyond the shorter one, as trimmed lines that are
-/// not blank.
+/// What the longer side has beyond the shorter one.
 struct More<'a> {
-    /// Lines that only the longer side has.
+    /// Lines that only the longer side has, trimmed and not blank.
     extra: BTreeSet<&'a str>,
-    /// Lines of the merge base that only the longer side removed.
+    /// Lines of the merge base that only the longer side removed, likewise.
     removed: BTreeSet<&'a str>,
+    /// The line map from the shorter to the longer version.
+    across: LineMap,
+    /// The runs in which the shorter and the longer version differ.
+    runs: Vec<Run>,
+    /// For each line of the shorter version, whether that side added it.
+    added: Vec<bool>,
 }
 
 /// Whether `long` holds every change `short` made to `base`, in the same
@@ -408,8 +419,9 @@ fn contained<'a>(
     let (across, runs) = line_map(top, short, long)?;
     Ok(contained_by(
         [base, short, long],
-        [&to_short, &to_long, &across],
-        &runs,
+        [&to_short, &to_long],
+        across,
+        runs,
     ))
 }
 
@@ -417,8 +429,9 @@ fn contained<'a>(
 /// long, and the runs in which short and long differ.
 fn contained_by<'a>(
     [base, short, long]: [&Version<'a>; 3],
-    [to_short, to_long, across]: [&LineMap; 3],
-    runs: &[(Range<usize>, Range<usize>)],
+    [to_short, to_long]: [&LineMap; 2],
+    across: LineMap,
+    runs: Vec<Run>,
 ) -> Result<More<'a>, &'static str> {
     let mut short_added = vec![true; short.lines.len()];
     let mut removed = BTreeSet::new();
@@ -469,7 +482,7 @@ fn contained_by<'a>(
         }
     }
     let mut extra = BTreeSet::new();
-    for (gone, new) in runs {
+    for (gone, new) in &runs {
         let (gone, new_lines) = (&short.lines[gone.clone()], &long.lines[new.clone()]);
         if new_lines.is_empty() {
             return Err("it only deletes lines somewhere");
@@ -502,7 +515,13 @@ fn contained_by<'a>(
     if extra.is_empty() {
         return Err("it has no extra line");
     }
-    Ok(More { extra, removed })
+    Ok(More {
+        extra,
+        removed,
+        across,
+        runs,
+        added: short_added,
+    })
 }
 
 /// Whether no commit of `short` since the merge base had one of the extra
@@ -594,17 +613,352 @@ fn never_had(
     Ok(())
 }
 
+/// The languages whose rules [`same_place`] knows.
+const PLACED: [Language; 5] = [
+    Language::Tsx,
+    Language::TypeScript,
+    Language::JavaScript,
+    Language::Python,
+    Language::Go,
+];
+
+/// [`same_place`] parses the file once per run, so it reads at most this many.
+const MAX_RUNS: usize = 64;
+
+/// Whether each line the shorter side added is in the same place of the code
+/// in both versions, `[short, long]`: extra lines around it can put it under
+/// another table, tag, condition or decorator while the line itself stays the
+/// same. The CLI has no syntax tree, only the top-level entities, so this
+/// combines them with checks of the lines. Each check can only refuse:
+///
+/// - The file is in one of the languages of [`PLACED`].
+/// - The shorter version still parses with any one run of extra lines put in,
+///   so no run needs another one to close what it opens.
+/// - The lines that enclose the added line, by indentation, are the same, and
+///   so is its top-level entity.
+/// - No run closes a JSX tag that it did not open ([`closes_foreign_tag`]).
+/// - No run ends in something that takes the next line ([`loose_end`]) or
+///   stands before a line that continues it ([`continues`]).
+fn same_place(path: &str, [short, long]: [&Version; 2], held: &More) -> Result<(), String> {
+    let lang = Language::from_path(Path::new(path))
+        .filter(|lang| PLACED.contains(lang))
+        .ok_or("Yonk can't tell where a line belongs in this kind of file")?;
+    if held.runs.len() > MAX_RUNS {
+        return Err(format!("it differs in more than {MAX_RUNS} places"));
+    }
+
+    let jsx = lang == Language::Tsx || lang == Language::JavaScript;
+    for (gone, new) in &held.runs {
+        for (version, run) in [(short, gone), (long, new)] {
+            let lines = version.lines.get(run.clone()).ok_or("its lines are lost")?;
+            if jsx && closes_foreign_tag(&lines.join("\n")) {
+                return Err("its extra lines close a JSX tag that they do not open".into());
+            }
+            let rest = version.lines.get(run.end..).unwrap_or_default();
+            let next = rest.iter().find(|l| !l.trim().is_empty());
+            if loose_end(lang, lines) || next.is_some_and(|next| continues(lines, next)) {
+                return Err("its extra lines may take over the line after them".into());
+            }
+        }
+    }
+
+    let parse = |lines: &[&str]| {
+        let text = lines.join("\n") + "\n";
+        parse_entities(lang, &text).map_err(|_| "a version of it does not parse".to_owned())
+    };
+    let entities = [parse(&short.lines)?, parse(&long.lines)?];
+    for (gone, new) in &held.runs {
+        let mut lines = short.lines[..gone.start].to_vec();
+        lines.extend(&long.lines[new.clone()]);
+        lines.extend(&short.lines[gone.end..]);
+        parse(&lines).map_err(|_| "some of its extra lines do not parse without the others")?;
+    }
+
+    let starts = [line_starts(short), line_starts(long)];
+    // The kind and, where it means something, the name of a line's entity.
+    let entity = |side: usize, at: usize| {
+        let byte = *starts[side].get(at)?;
+        let found = entities[side].iter().find(|e| e.span.contains(&byte))?;
+        let named = !matches!(found.kind, EntityKind::Import | EntityKind::Interstitial);
+        Some((found.kind, named.then_some(found.name.as_str())))
+    };
+    for (s, line) in short.lines.iter().enumerate() {
+        if line.trim().is_empty() || !held.added.get(s).is_some_and(|added| *added) {
+            continue;
+        }
+        let l = held.across.get(s).copied().flatten();
+        let l = l.ok_or("a line the other side added is missing")?;
+        if !same_parents([short, long], [s, l], held) {
+            return Err("a line the other side added is in another block".into());
+        }
+        let place = entity(0, s);
+        if place.is_none() || place != entity(1, l) {
+            return Err("a line the other side added is in another definition".into());
+        }
+    }
+    Ok(())
+}
+
+/// The byte of each line's first character that is not blank, when the lines
+/// are joined with `\n`.
+fn line_starts(version: &Version) -> Vec<usize> {
+    let mut at = 0;
+    let start = |line: &&str| {
+        let start = at + indent(line).len();
+        at += line.len() + 1;
+        start
+    };
+    version.lines.iter().map(start).collect()
+}
+
+/// Whether line `at[0]` of the shorter version and `at[1]` of the longer one
+/// are enclosed by the same lines. A JSX tag whose line was edited in place
+/// still counts as the same.
+fn same_parents(versions: [&Version; 2], mut at: [usize; 2], held: &More) -> bool {
+    loop {
+        let [Ok(s), Ok(l)] = [0, 1].map(|i| parent(&versions[i].lines, at[i])) else {
+            return false;
+        };
+        let (s, l) = match (s, l) {
+            (None, None) => return true,
+            (Some(s), Some(l)) => (s, l),
+            _ => return false,
+        };
+        let edited_tag = || {
+            let (a, b) = (versions[0].lines[s], versions[1].lines[l]);
+            held.runs.iter().any(|(gone, new)| {
+                gone.contains(&s)
+                    && new.contains(&l)
+                    && gone.len() == new.len()
+                    && s - gone.start == l - new.start
+            }) && indent(a) == indent(b)
+                && tag(a).is_some()
+                && tag(a) == tag(b)
+        };
+        if held.across.get(s) != Some(&Some(l)) && !edited_tag() {
+            return false;
+        }
+        at = [s, l];
+    }
+}
+
+/// The nearest line above `at` that is indented less. `Err`: tabs and spaces
+/// are mixed, so the depths can't be compared.
+fn parent(lines: &[&str], at: usize) -> Result<Option<usize>, ()> {
+    let depth = indent(lines[at]);
+    for (i, line) in lines[..at].iter().enumerate().rev() {
+        let above = indent(line);
+        if above.len() == line.len() {
+            continue; // blank
+        }
+        if !depth.starts_with(above) && !above.starts_with(depth) {
+            return Err(());
+        }
+        if above.len() < depth.len() {
+            return Ok(Some(i));
+        }
+    }
+    Ok(None)
+}
+
+/// The name of the JSX tag that a line starts with.
+fn tag(line: &str) -> Option<&str> {
+    let rest = line.trim_start().strip_prefix('<')?;
+    let name = &rest[..name_len(rest)];
+    (!name.is_empty()).then_some(name)
+}
+
+/// The length of the JSX tag name `text` starts with, 0 for a fragment.
+fn name_len(text: &str) -> usize {
+    text.find(|c: char| !in_word(c) && !matches!(c, '.' | ':' | '-'))
+        .unwrap_or(text.len())
+}
+
+fn in_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+/// Whether `text` closes a JSX tag that it did not open before. tree-sitter
+/// does not compare tag names, so a parse alone can't tell. This reads text,
+/// not a tree: what may not be an opening tag (a type argument, a string)
+/// counts as none, and with a comment in the text no closing tag is trusted.
+fn closes_foreign_tag(text: &str) -> bool {
+    let comment = text.contains("//") || text.contains("/*");
+    let mut open: Vec<&str> = Vec::new();
+    for (i, _) in text.match_indices('<') {
+        let rest = text[i + 1..].trim_start();
+        if let Some(name) = rest.strip_prefix('/') {
+            let name = name.trim_start();
+            let name = &name[..name_len(name)];
+            match open.iter().rposition(|o| *o == name) {
+                Some(at) if !comment => open.truncate(at),
+                _ => return true,
+            }
+        } else if !text[..i].ends_with(|c| in_word(c) || matches!(c, '"' | '\'' | '`'))
+            && stays_open(rest)
+        {
+            open.push(&rest[..name_len(rest)]);
+        }
+    }
+    false
+}
+
+/// Whether the JSX tag that `text` is in ends in `>` and not in `/>`.
+fn stays_open(text: &str) -> bool {
+    let (mut quote, mut depth, mut before) = (None, 0usize, ' ');
+    for c in text.chars() {
+        match (quote, c) {
+            (Some(q), _) => {
+                if c == q {
+                    quote = None;
+                }
+            }
+            (None, '"' | '\'' | '`') => quote = Some(c),
+            (None, '{' | '<') => depth += 1,
+            (None, '>') if depth == 0 => return before != '/',
+            // The `>` of an arrow function closes nothing.
+            (None, '}' | '>') if before != '=' || c == '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        before = c;
+    }
+    false
+}
+
+/// Words that need what comes after them.
+const OPEN_WORDS: &[&str] = &[
+    "abstract",
+    "and",
+    "as",
+    "async",
+    "await",
+    "class",
+    "const",
+    "declare",
+    "default",
+    "defer",
+    "delete",
+    "do",
+    "else",
+    "export",
+    "extends",
+    "finally",
+    "from",
+    "func",
+    "function",
+    "get",
+    "go",
+    "if",
+    "implements",
+    "import",
+    "in",
+    "instanceof",
+    "is",
+    "lambda",
+    "let",
+    "new",
+    "not",
+    "of",
+    "or",
+    "override",
+    "private",
+    "protected",
+    "public",
+    "readonly",
+    "return",
+    "set",
+    "static",
+    "throw",
+    "try",
+    "typeof",
+    "var",
+    "void",
+    "yield",
+];
+
+/// Words whose statement goes on after the `)` of its head.
+const HEADS: &[&str] = &[
+    "if", "else", "do", "for", "await", "while", "switch", "with", "catch",
+];
+
+/// Whether `lines` may end in something that belongs to the line after them,
+/// such as a decorator, a comment or an `if` without braces, or have a `case`
+/// that the lines after them fall under.
+fn loose_end(lang: Language, lines: &[&str]) -> bool {
+    let case = |line: &&str| {
+        let line = line.trim_start();
+        let word = first_word(line);
+        word == "case" || (word == "default" && line[word.len()..].trim_start().starts_with(':'))
+    };
+    if lines.iter().any(case) {
+        return true;
+    }
+    let Some(last) = lines.iter().rev().map(|l| l.trim()).find(|l| !l.is_empty()) else {
+        return false;
+    };
+    let ends = |c: char| in_word(c) || "\"'`,;)]}>".contains(c);
+    last.starts_with('@')
+        || ["//", "/*", "*/"].iter().any(|mark| last.contains(mark))
+        || (lang == Language::Python && last.contains('#'))
+        || !last.ends_with(ends)
+        || last.ends_with("=>")
+        || OPEN_WORDS.contains(&last_word(last))
+        || (last.ends_with(')') && ends_a_head(lines))
+}
+
+/// Whether the last `)` of `lines` ends a decorator or the head of a statement.
+fn ends_a_head(lines: &[&str]) -> bool {
+    let text = lines.join("\n");
+    let (mut open, mut from) = (Vec::new(), None);
+    for (i, c) in text.char_indices() {
+        match c {
+            '(' => open.push(i),
+            ')' => from = open.pop(),
+            _ => {}
+        }
+    }
+    let Some(from) = from else {
+        return true;
+    };
+    let before = &text[..from];
+    let line = before.rsplit('\n').next().unwrap_or(before);
+    let head = line.trim_start().trim_start_matches('}').trim_start();
+    head.starts_with('@')
+        || HEADS.contains(&first_word(head))
+        || HEADS.contains(&last_word(before.trim_end()))
+}
+
+/// Whether the line `next` may continue the statement that `lines` end in.
+fn continues(lines: &[&str], next: &str) -> bool {
+    let Some(last) = lines.iter().rev().map(|l| l.trim()).find(|l| !l.is_empty()) else {
+        return false;
+    };
+    let next = next.trim_start();
+    // Python joins two strings that follow each other, also `f"..."`.
+    let quote = |c| c == '"' || c == '\'';
+    let string = next.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+    next.starts_with(|c| "([`.?:=&|+-*/%^,".contains(c))
+        || ["else", "elif", "catch", "except", "finally"].contains(&first_word(next))
+        || (last.ends_with(quote) && string.starts_with(quote))
+}
+
+fn first_word(text: &str) -> &str {
+    &text[..text.find(|c| !in_word(c)).unwrap_or(text.len())]
+}
+
+fn last_word(text: &str) -> &str {
+    text.rsplit(|c| !in_word(c)).next().unwrap_or(text)
+}
+
 /// For each line of one version, its line in the other (`None`: it is gone).
 type LineMap = Vec<Option<usize>>;
 
+/// The lines of one version and those of the other that stand in their place.
+type Run = (Range<usize>, Range<usize>);
+
 /// The line map from `a` to `b`, and the runs of lines in which they differ,
 /// by git's histogram diff.
-#[allow(clippy::type_complexity)]
-fn line_map(
-    top: &Path,
-    a: &Version,
-    b: &Version,
-) -> Result<(LineMap, Vec<(Range<usize>, Range<usize>)>), String> {
+fn line_map(top: &Path, a: &Version, b: &Version) -> Result<(LineMap, Vec<Run>), String> {
     let diff = raw(
         top,
         &[
@@ -1916,6 +2270,293 @@ export function ShareMenu({
         let r = menu("longer-idle", &[&short()], &[&long()]);
         let said = longer_side(r.0.path(), FILE).expect_err("no merge");
         assert!(said.contains("no `git merge` is in progress"), "{said}");
+    }
+
+    /// `file` with these versions, one commit each.
+    fn file(tag: &str, file: &str, [base, short, long]: [&str; 3]) -> Repo {
+        let r = Repo::new(&format!("longer-{tag}"), file, base);
+        r.commits("short", file, &[short]);
+        r.commits("long", file, &[long]);
+        r
+    }
+
+    /// `y = 2` is in table `a` on the shorter side and in `b` on the longer.
+    #[test]
+    fn a_section_header_above_a_shared_line_stays() {
+        for name in ["a.toml", "a.ini", "a.unknown"] {
+            let versions = [
+                "[a]\nx = 1\n",
+                "[a]\nx = 1\ny = 2\n",
+                "[a]\nx = 1\n[b]\ny = 2\n",
+            ];
+            file(&format!("section-{name}"), name, versions).stays(name, "this kind of file");
+        }
+    }
+
+    #[test]
+    fn a_heading_above_a_shared_line_stays() {
+        let versions = [
+            "# Setup\n\nInstall it.\n",
+            "# Setup\n\nInstall it.\nRestart the server.\n",
+            "# Setup\n\nInstall it.\n# Removal\nRestart the server.\n",
+        ];
+        file("heading", "a.md", versions).stays("a.md", "this kind of file");
+    }
+
+    #[test]
+    fn a_compile_condition_on_a_shared_line_stays() {
+        let c = [
+            "int a;\n",
+            "int a;\nint b;\n",
+            "int a;\n#ifdef X\nint b;\n#endif\n",
+        ];
+        file("ifdef", "a.c", c).stays("a.c", "this kind of file");
+        let rust = [
+            "fn a() {}\n",
+            "fn a() {}\nfn b() {}\n",
+            "fn a() {}\n#[cfg(test)]\nfn b() {}\n",
+        ];
+        file("cfg", "a.rs", rust).stays("a.rs", "this kind of file");
+    }
+
+    /// The wrapper is not indented, so only the tags show it.
+    #[test]
+    fn a_jsx_tag_around_a_shared_line_stays() {
+        for (tag, above, below, why) in [
+            (
+                "show",
+                "<Show when={showMail}>",
+                "</Show>",
+                "close a JSX tag",
+            ),
+            ("fragment", "<>", "</>", "close a JSX tag"),
+            (
+                "decoy",
+                "<Show when={showMail}>",
+                "<Show/></Show>",
+                "close a JSX tag",
+            ),
+            (
+                "reopened",
+                "</MenuContent><MenuContent side=\"top\">",
+                "<Mail />",
+                "close a JSX tag",
+            ),
+        ] {
+            let wrapped = format!("        {above}\n        {{extraItems}}\n        {below}\n");
+            // The edit of the line above would be in one run with the tag.
+            let changes = [("        {extraItems}\n", &wrapped[..]), ("w-44", "w-40")];
+            let wrapped = edit(&long(), &changes);
+            menu(&format!("longer-jsx-{tag}"), &[&short()], &[&wrapped]).stays(FILE, why);
+        }
+    }
+
+    /// The opening tag alone, with the closing one in the place of a line.
+    #[test]
+    fn extra_lines_that_need_each_other_to_parse_stay() {
+        let base = "export const a = (\n  <A>\n    <B />\n  </A>\n)\n";
+        let short = "export const a = (\n  <A>\n    <B />\n    {c}\n  </A>\n)\n";
+        let long =
+            "export const a = (\n  <A>\n    <B />\n    <D>\n    {c}\n    <E></E></D>\n  </A>\n)\n";
+        file("pieces", "a.tsx", [base, short, long]).stays("a.tsx", "close a JSX tag");
+        // `</D>` is in the run that opens another `D`, so the names agree.
+        let long = "export const a = (\n  <A>\n    <B />\n    <D>\n    {c}\n    <E>{<D>\n    </D>}\n    </E>\n    </D>\n  </A>\n)\n";
+        file("pieces-2", "a.tsx", [base, short, long]).stays("a.tsx", "close a JSX tag");
+        let long = "export const a = (\n  <A>\n    <B />\n    <D>\n    {c}\n  </A>\n)\n";
+        file("pieces-3", "a.tsx", [base, short, long]).stays("a.tsx", "does not parse");
+    }
+
+    #[test]
+    fn a_python_branch_or_decorator_above_a_shared_line_stays() {
+        // The first lines are only there to make git conflict.
+        let base = "v = 1\nu()\nif a:\n    b()\n";
+        let short = "v = 1\nw = 1\nu()\nif a:\n    b()\n    audit()\n";
+        for (tag, branch, why) in [
+            ("else", "    x()\nelse:\n", "take over the line after"),
+            ("else-2", "    x()\nelse:\n    y()\n", "another block"),
+        ] {
+            let long = edit(
+                short,
+                &[
+                    ("w = 1\n", "z = 1\nw = 1\n"),
+                    ("if a:\n", &format!("if a:\n{branch}")),
+                ],
+            );
+            file(tag, "a.py", [base, short, &long]).stays("a.py", why);
+        }
+
+        let base = "def a():\n    pass\n";
+        let short = "def a():\n    pass\ndef b():\n    pass\n";
+        let long = "def a():\n    pass\n@cache\ndef b():\n    pass\n";
+        file("decorator", "a.py", [base, short, long]).stays("a.py", "take over the line after");
+    }
+
+    #[test]
+    fn a_condition_or_case_above_a_shared_statement_stays() {
+        let base = "function f(kind: string, showMail: boolean) {\n  a()\n}\n";
+        let short = "function f(kind: string, showMail: boolean) {\n  a()\n  b()\n}\n";
+        let long =
+            "function f(kind: string, showMail: boolean) {\n  a()\n  if (showMail)\n  b()\n}\n";
+        file("if", "a.ts", [base, short, long]).stays("a.ts", "take over the line after");
+        file("if-tsx", "a.tsx", [base, short, long]).stays("a.tsx", "take over the line after");
+
+        let base = "switch (kind) {\n  case 'a':\n    a()\n}\n";
+        let short = "switch (kind) {\n  case 'a':\n    a()\n    b()\n}\n";
+        let long = "switch (kind) {\n  case 'a':\n    a()\n    case 'b':\n    b()\n}\n";
+        file("case", "a.ts", [base, short, long]).stays("a.ts", "take over the line after");
+    }
+
+    #[test]
+    fn a_shared_line_in_another_definition_stays() {
+        // Nothing is indented, so only the entity's name tells.
+        let base = "class\nA\nextends B {\na = 1\n}\n";
+        let short = "class\nA\nextends B {\na = 1\nb = 2\n}\n";
+        let long = "class\nZ\nextends B {\na = 1\nc = 3\nb = 2\n}\n";
+        file("definition", "a.ts", [base, short, long]).stays("a.ts", "another definition");
+    }
+
+    #[test]
+    fn more_places_than_are_read_stay() {
+        let list = |line: &dyn Fn(usize) -> String| {
+            let lines: String = (0..=MAX_RUNS).map(line).collect();
+            format!("x = [\n{lines}]\n")
+        };
+        let versions = [
+            list(&|i| format!("    {i},\n")),
+            list(&|i| format!("    {i},\n    a{i},\n")),
+            list(&|i| format!("    {i},\n    b{i},\n    a{i},\n")),
+        ];
+        let [base, short, long] = &versions;
+        file("places", "a.py", [base, short, long]).stays("a.py", "in more than 64 places");
+    }
+
+    #[test]
+    fn a_version_that_does_not_parse_stays() {
+        let versions = [
+            "x = = 1\na()\n",
+            "x = = 1\na()\nb()\n",
+            "x = = 1\na()\nc()\nb()\n",
+        ];
+        file("syntax", "a.py", versions).stays("a.py", "a version of it does not parse");
+    }
+
+    #[test]
+    fn python_and_go_files_are_kept_too() {
+        let versions = [
+            "def save(x):\n    write(x)\n",
+            "def save(x):\n    write(x)\n    audit(x)\n",
+            "def save(x):\n    write(x)\n    flush(x)\n    audit(x)\n",
+        ];
+        file("python", "a.py", versions).keeps_long("a.py");
+        let versions = [
+            "package a\n\nfunc save(x int) {\n\twrite(x)\n}\n",
+            "package a\n\nfunc save(x int) {\n\twrite(x)\n\taudit(x)\n}\n",
+            "package a\n\nfunc save(x int) {\n\twrite(x)\n\tflush(x)\n\taudit(x)\n}\n",
+        ];
+        file("go", "a.go", versions).keeps_long("a.go");
+    }
+
+    #[test]
+    fn foreign_closing_tags() {
+        for (text, want) in [
+            ("", false),
+            ("é <Ünit>ß</Ünit>", false),
+            ("<A><B /></A>", false),
+            ("<A.b x={() => 1}>{a > b}</A.b>", false),
+            ("<List<Item> x></List>", false),
+            ("<></>", false),
+            ("< A >\n< / A >", false),
+            ("</A>", true),
+            ("</>", true),
+            ("<A/></A>", true),
+            ("<A x={y > 1} />\n</A>", true),
+            ("<List<Item> />\n</List>", true),
+            ("</A><A>", true),
+            ("<A></B>", true),
+            ("<A><B></A></B>", true),
+            // Not tags, or not sure to be.
+            ("f<A>()}</A><A>{(", true),
+            ("'<A>'</A>", true),
+            ("/* <A> */</A>", true),
+            ("// <A>\n</A>", true),
+            ("a <", false),
+        ] {
+            assert_eq!(closes_foreign_tag(text), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn loose_ends() {
+        let ts = Language::TypeScript;
+        for (lang, text, want) in [
+            (ts, "", false),
+            (ts, "\n  \n", false),
+            (ts, "const ü = 'é'", false),
+            (ts, "é…", true),
+            (ts, "  showMail = false,", false),
+            (ts, "const theme = useTheme()", false),
+            (ts, "{showMail && (\n  <Mail />\n)}", false),
+            (ts, "if (a) {\n  b()\n}", false),
+            (ts, "if (a)\n\n", true),
+            (ts, "if (\n  a\n)", true),
+            (ts, "if (a) {\n} else if (b)", true),
+            (ts, "a(); while (f(b))", true),
+            (ts, "for await (const a of b)", true),
+            (ts, "else", true),
+            (ts, "a = () =>", true),
+            (ts, "a =", true),
+            (ts, "a // note", true),
+            (ts, "/* note */", true),
+            (ts, "@Input()", true),
+            (ts, "@Component(\n  a,\n)", true),
+            (ts, "export default", true),
+            (ts, "export", true),
+            (ts, "defaults", false),
+            (ts, "case 'b':\n  a()", true),
+            (ts, "default :\n  a()", true),
+            (ts, "defaultValue: 1,", false),
+            (Language::Python, "a()  # note", true),
+            (Language::Python, "@cache", true),
+            (Language::Python, "case 1:\n    a()", true),
+            (Language::Go, "//go:embed a.txt", true),
+            (Language::Go, "case 1:\n\ta()", true),
+        ] {
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(loose_end(lang, &lines), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn continued_lines() {
+        for (text, next, want) in [
+            ("", ".b()", false),
+            ("a", "é()", false),
+            ("a", "<Mail />", false),
+            ("a", "{extraItems}", false),
+            ("a", "  .b()", true),
+            ("a", "(b)", true),
+            ("a", "? b", true),
+            ("}", "else {", true),
+            ("a()", "elif b:", true),
+            ("a()", "elsewhere()", false),
+            ("'a'", "f'b'", true),
+            ("'a',", "'b',", false),
+        ] {
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(continues(&lines, next), want, "{text} | {next}");
+        }
+    }
+
+    #[test]
+    fn parents() {
+        for (lines, want) in [
+            (&["a", "  b", "", "  c"][..], Ok(Some(0))),
+            (&["é", "ß"], Ok(None)),
+            (&["a", "\tb", "  c"], Err(())),
+            (&["\ta", "    b"], Err(())),
+        ] {
+            assert_eq!(parent(lines, lines.len() - 1), want, "{lines:?}");
+        }
     }
 
     #[test]
