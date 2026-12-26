@@ -250,6 +250,11 @@ fn a_subclass_through_an_alias_conflicts() {
         "for P in [Poller]:\n    pass",
         "P = type(make())",
         "P = globals()[\"Poller\"]",
+        "def f(x: Poller):\n    pass\n\n\nP = f.__annotations__[\"x\"]",
+        "def f(x: Poller):\n    pass\n\n\nP = get_type_hints(f)[\"x\"]",
+        "def f(x: Poller):\n    pass\n\n\nP = get_annotations(f)[\"x\"]",
+        // No name of this one is on a list: only the check of bases refuses it.
+        "def f(x: Poller):\n    pass\n\n\nP = signature(f).parameters[\"x\"].annotation",
     ] {
         for subclass in ALIASED {
             let alias = ["\n\n", alias, "\n"].concat();
@@ -297,6 +302,72 @@ fn a_base_class_in_the_file_conflicts() {
         ["from devices import Device\n\n\n", &text].concat()
     };
     clean(sides(BASE, &[RENAME], &[SIGNATURE, AFTER]).map(own));
+}
+
+#[test]
+fn a_base_class_in_the_file_under_another_name_conflicts() {
+    let device = "class Device:\n    \"\"\"Any device.\"\"\"\n\n    def link(self):\n        return 1\n\n\nD = Device\n\n\n";
+    let own = |text: String| [device, &edit(&text, &[("class Poller:", "class Poller(D):")])].concat();
+    conflict(sides(BASE, &[RENAME], &[SIGNATURE, AFTER]).map(own));
+}
+
+#[test]
+fn a_base_that_is_no_plain_name_conflicts() {
+    for bases in [
+        "devices.Device",
+        "make()",
+        "*DEVICES",
+        "Device, metaclass=Meta",
+        "devices.Device[dict]",
+    ] {
+        let own = |text: String| {
+            let class = ["class Poller(", bases, "):"].concat();
+            let text = edit(&text, &[("class Poller:", &class)]);
+            ["from devices import Device\n\n\n", &text].concat()
+        };
+        conflict(sides(BASE, &[RENAME], &[SIGNATURE, AFTER]).map(own));
+        conflict_in_base_or_added(&["\n\nclass Other(", bases, "):\n    pass\n"].concat());
+    }
+}
+
+#[test]
+fn an_imported_base_that_two_classes_share_merges() {
+    let own = |text: String| {
+        let text = edit(&text, &[("class Poller:", "class Poller(Device[dict]):")]);
+        ["from devices import Device\n\n\n", &text].concat()
+    };
+    let mut texts = sides(BASE, &[RENAME], &[SIGNATURE, AFTER]).map(own);
+    texts[2].push_str(&OTHER_CLASS.replace("class Writer:", "class Settings(Device[dict]):"));
+    clean(texts);
+}
+
+/// Python reads a full-width letter in a name as the ASCII one.
+#[test]
+fn an_old_name_in_other_letters_conflicts() {
+    for value in ["self._\u{ff4c}ink.slow()", "f\"{self._\u{ff4c}ink}\""] {
+        let method = ["\n    def slow(self):\n        return ", value, "\n"].concat();
+        conflict(with_method(&method));
+    }
+}
+
+#[test]
+fn a_new_name_taken_in_other_letters_conflicts() {
+    conflict_in_base_or_added("\n    def \u{ff4c}ink(self):\n        return 1\n");
+    conflict_in_base_or_added("\n    def reset(self):\n        self.\u{ff4c}ink = None\n");
+}
+
+#[test]
+fn a_subclass_named_in_other_letters_conflicts() {
+    conflict_in_base_or_added(
+        "\n\nclass Fast(\u{ff30}oller):\n    def link(self):\n        return 1\n",
+    );
+}
+
+#[test]
+fn other_letters_in_text_merge() {
+    clean(with_method(
+        "\n    def unit(self):\n        # Always °C.\n        return \"über\"\n",
+    ));
 }
 
 #[test]

@@ -19,6 +19,11 @@
 //! - the file names that class only in its definition and in annotations, as
 //!   anything else (`P = Poller`, `make(Poller)`) may let a class extend it
 //!   under another name;
+//! - every class in the file extends only plain names (`Device`,
+//!   `Device[dict]`) that are imported or defined there and never assigned, as
+//!   any other base may be that class, or one with the new name;
+//! - every name in base and in the other side is ASCII, as Python reads some
+//!   other letters as the ASCII ones;
 //! - that class has no use for the new name as an attribute, method or
 //!   class-level name, and the file doesn't look attributes up by name;
 //! - what the other side added beside the renamed statement is plain
@@ -59,6 +64,9 @@ const DYNAMIC: &[&str] = &[
     "locals",
     "__class__",
     "__subclasses__",
+    "__annotations__",
+    "get_type_hints",
+    "get_annotations",
     "cls",
 ];
 
@@ -102,8 +110,14 @@ pub(super) fn merge(files: [&str; 3], opts: &line::MergeOptions, lang: Language)
     {
         return None;
     }
+    let base_tree = list_removals::parse(lang, base)?;
     let tree = list_removals::parse(lang, adder)?;
-    if rename.class(base, &list_removals::parse(lang, base)?)? != rename.class(adder, &tree)? {
+    // The renaming side is base with one ASCII name for another
+    // (`Rename::find`), so it needs no check of its own.
+    if !ascii_names(base, &base_tree) || !ascii_names(adder, &tree) {
+        return None;
+    }
+    if rename.class(base, &base_tree)? != rename.class(adder, &tree)? {
         return None;
     }
     let merged = join_regions(files, opts, |[base, ours, theirs]| {
@@ -215,6 +229,7 @@ impl<'a> Rename<'a> {
                 return None;
             }
         }
+        known_bases(root, src)?;
         src.get(class.start_byte()..class.child_by_field_name("body")?.start_byte())
     }
 
@@ -422,6 +437,96 @@ fn is_callee(node: Node) -> bool {
         p.kind() == "call"
             && p.child_by_field_name("function")
                 .is_some_and(|f| f.id() == node.id())
+    })
+}
+
+/// Whether every character of `src` that is not ASCII is in a comment or in
+/// the text of a string.
+fn ascii_names(src: &str, tree: &Tree) -> bool {
+    let root = tree.root_node();
+    src.char_indices()
+        .filter(|(_, c)| !c.is_ascii())
+        .all(|(at, c)| {
+            root.descendant_for_byte_range(at, at + c.len_utf8())
+                .is_some_and(is_text)
+        })
+}
+
+fn is_text(node: Node) -> bool {
+    matches!(node.kind(), "comment" | "string_content")
+}
+
+/// Checks that each base of each class is a plain name, perhaps with a
+/// subscript, that nothing in `src` binds but an import or a class statement of
+/// the file. Any other base could be a class of the file under another name.
+fn known_bases(root: Node, src: &str) -> Option<()> {
+    let mut names = HashSet::new();
+    for class in classes(root) {
+        let Some(list) = class.child_by_field_name("superclasses") else {
+            continue;
+        };
+        for base in named_children(list) {
+            let name = match base.kind() {
+                "subscript" => base.child_by_field_name("value")?,
+                _ => base,
+            };
+            (name.kind() == "identifier").then_some(())?;
+            names.insert(src.get(name.byte_range())?);
+        }
+    }
+    for (at, word) in words(src).filter(|(_, w)| names.contains(w)) {
+        let node = root.descendant_for_byte_range(at, at + word.len())?;
+        let ok = is_text(node)
+            || in_import(node)
+            || is_top_level_name(node)
+            || in_annotation(node)
+            || is_base(node);
+        ok.then_some(())?;
+    }
+    Some(())
+}
+
+fn in_import(node: Node) -> bool {
+    let mut next = node.parent();
+    while let Some(n) = next {
+        if matches!(n.kind(), "import_statement" | "import_from_statement") {
+            return true;
+        }
+        next = n.parent();
+    }
+    false
+}
+
+/// Whether `node` is the name of a class that is a statement of the file.
+fn is_top_level_name(node: Node) -> bool {
+    node.parent().is_some_and(|p| {
+        p.kind() == "class_definition"
+            && top_level(p)
+            && p.child_by_field_name("name")
+                .is_some_and(|n| n.id() == node.id())
+    })
+}
+
+/// Whether `node` is a base of a class: `Device` in `class A(Device)` and in
+/// `class A(Device[dict])`.
+fn is_base(node: Node) -> bool {
+    let base = match node.parent() {
+        Some(p)
+            if p.kind() == "subscript"
+                && p.child_by_field_name("value")
+                    .is_some_and(|v| v.id() == node.id()) =>
+        {
+            p
+        }
+        _ => node,
+    };
+    base.parent().is_some_and(|list| {
+        list.parent().is_some_and(|class| {
+            class.kind() == "class_definition"
+                && class
+                    .child_by_field_name("superclasses")
+                    .is_some_and(|s| s.id() == list.id())
+        })
     })
 }
 
