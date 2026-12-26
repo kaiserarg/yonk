@@ -1,5 +1,7 @@
 //! A Java interface one side turns into a class, and an `implements`, a lambda or
 //! a method reference for it that the other side adds (bead yonk-1lp83.329).
+//! `checks/modifiers_java.rs` reports the `implements`, `checks/impls_java.rs`
+//! the other two; each use must be reported once.
 use std::path::Path;
 use yonk_core::checks::{check, check_merge, FileVersions, Finding, FindingKind, MergeSide};
 use yonk_core::line::{merge_lines, Labels};
@@ -28,8 +30,17 @@ const U_BASE: &str = "package p;\n\nclass U {\n}\n";
 const U_IMPLEMENTS: &str = "package p;\n\nclass U implements K {\n}\n";
 const U_LAMBDA: &str = "package p;\n\nclass U {\n    K k = () -> 1;\n}\n";
 
-const CLASS: &str = "`K` became a class in ours, but";
 const NOT: &str = "`K` became a class in ours and is no longer an interface, but";
+
+/// The message for `ty`, which `implements K` on line `line`.
+fn implements(ty: &str, line: usize) -> String {
+    format!("ours made `K` a class, but theirs added `implements K` in `{ty}` (line {line})")
+}
+
+/// The message for a lambda in the variable `k` on line `line`.
+fn lambda(line: usize) -> String {
+    format!("{NOT} `k` from theirs is a lambda (line {line})")
+}
 
 fn file(path: &'static str, base: &str, class: &str, other: &str) -> File {
     File {
@@ -135,9 +146,9 @@ fn swap(mut f: Finding) -> Finding {
     });
     f.message = f
         .message
-        .replace("in ours", "in #")
-        .replace("from theirs", "from ours")
-        .replace("in #", "in theirs");
+        .replace("ours", "#")
+        .replace("theirs", "ours")
+        .replace('#', "theirs");
     f
 }
 
@@ -164,24 +175,30 @@ fn no_finding(cases: Vec<(&str, Vec<File>)>) {
 
 #[test]
 fn the_beads_cases_are_reported_once() {
-    let implements = format!("{CLASS} class `U` from theirs implements it (line 3)");
-    let lambda = format!("{NOT} `k` from theirs is a lambda (line 4)");
-    assert_found("java-iface-class", &[empty(), u(U_IMPLEMENTS)], U, &[implements]);
-    assert_found("java-iface-anon-lambda", &[one(), u(U_LAMBDA)], U, &[lambda]);
+    let files = [empty(), u(U_IMPLEMENTS)];
+    assert_found("java-iface-class", &files, U, &[implements("U", 3)]);
+    let files = [one(), u(U_LAMBDA)];
+    assert_found("java-iface-anon-lambda", &files, U, &[lambda(4)]);
 }
 
 #[test]
 fn every_type_that_names_it_as_an_interface_is_reported() {
-    for (text, tail) in [
-        ("record U(int a) implements K {\n}\n", "record `U` from theirs implements it (line 3)"),
-        ("enum U implements K {\n    A\n}\n", "enum `U` from theirs implements it (line 3)"),
-        ("interface U extends K {\n}\n", "interface `U` from theirs extends it (line 3)"),
-        ("abstract class U\n    implements Cloneable, K {\n}\n", "class `U` from theirs implements it (line 4)"),
-        ("class U {\n    static class V implements K {\n    }\n}\n", "class `V` from theirs implements it (line 4)"),
+    for (text, ty, line) in [
+        ("record U(int a) implements K {\n}\n", "U", 3),
+        ("enum U implements K {\n    A\n}\n", "U", 3),
+        ("abstract class U\n    implements Cloneable, K {\n}\n", "U", 4),
+        ("class U {\n    static class V implements K {\n    }\n}\n", "U.V", 4),
     ] {
         let files = [empty(), file(U, "", "", &format!("package p;\n\n{text}"))];
-        assert_found(text, &files, U, &[format!("{CLASS} {tail}")]);
+        assert_found(text, &files, U, &[implements(ty, line)]);
     }
+}
+
+/// A known miss: the merge does not compile, but neither module reports it.
+#[test]
+fn an_interface_that_extends_it_is_not_reported() {
+    let text = "package p;\n\ninterface U extends K {\n}\n";
+    no_finding(vec![("interface", vec![empty(), file(U, "", "", text)])]);
 }
 
 #[test]
@@ -210,76 +227,103 @@ fn every_variable_with_a_written_type_is_reported() {
 #[test]
 fn a_class_that_is_not_abstract_or_is_generic_is_reported() {
     let plain = file(K, EMPTY, &EMPTY.replace("interface", "class"), EMPTY);
-    let want = format!("{CLASS} class `U` from theirs implements it (line 3)");
-    assert_found("plain", &[plain, u(U_IMPLEMENTS)], U, std::slice::from_ref(&want));
+    let files = [plain, u(U_IMPLEMENTS)];
+    assert_found("plain", &files, U, &[implements("U", 3)]);
 
     let [base, class] = [EMPTY, EMPTY_CLASS].map(|t| t.replace(" K ", " K<T> "));
     let files = [
         file(K, &base, &class, &base),
         u(&U_IMPLEMENTS.replace("K", "K<String>")),
     ];
-    assert_found("generic implements", &files, U, &[want]);
+    assert_found("generic implements", &files, U, &[implements("U", 3)]);
 
     let [base, class] = [ONE, ONE_CLASS].map(|t| t.replace(" K ", " K<T> "));
     let files = [
         file(K, &base, &class, &base),
         u(&U_LAMBDA.replace("K k", "K<String> k")),
     ];
-    let want = format!("{NOT} `k` from theirs is a lambda (line 4)");
-    assert_found("generic lambda", &files, U, &[want]);
+    assert_found("generic lambda", &files, U, &[lambda(4)]);
 }
 
 #[test]
 fn an_imported_interface_is_reported() {
     let path = "q/U.java";
-    let [base, class] = [EMPTY, EMPTY_CLASS].map(|t| {
-        t.replace("interface", "public interface")
-            .replace("abstract", "public abstract")
-    });
-    let files = [
-        file(K, &base, &class, &base),
-        file(path, "", "", "package q;\n\nimport p.K;\n\nclass U implements K {\n}\n"),
-    ];
-    let want = format!("{CLASS} class `U` from theirs implements it (line 5)");
-    assert_found("import", &files, path, &[want]);
+    let public = |k: File| {
+        let [base, class] = [k.base, k.class].map(|t| {
+            t.replace("interface", "public interface")
+                .replace("abstract class", "public abstract class")
+        });
+        file(K, &base, &class, &base)
+    };
+    let import = |text: &str| {
+        let text = text.replace("package p;\n", "package q;\n\nimport p.K;\n");
+        file(path, "", "", &text)
+    };
+    let files = [public(empty()), import(U_IMPLEMENTS)];
+    assert_found("implements", &files, path, &[implements("U", 5)]);
+    let files = [public(one()), import(U_LAMBDA)];
+    assert_found("lambda", &files, path, &[lambda(6)]);
+
+    // `K` is not public there, so the use never compiled.
+    no_finding(vec![
+        ("hidden implements", vec![empty(), import(U_IMPLEMENTS)]),
+        ("hidden lambda", vec![one(), import(U_LAMBDA)]),
+    ]);
 }
 
 /// One file, with and without a path, as the merge driver checks it.
 #[test]
 fn both_in_one_file_are_reported() {
-    let base = "class O {\n    interface K {\n    }\n\n    void one() {}\n\n    void two() {}\n}\n";
-    let f = file(
-        K,
-        base,
-        &base.replace("interface K", "static class K"),
-        &base.replace(
-            "    void two() {}\n",
-            "    void two() {}\n\n    static class U implements K {\n    }\n",
+    let base = "class O {\n    interface K {\n        int n();\n    }\n\n    void one() {}\n\n    void two() {}\n}\n";
+    let class = base
+        .replace("interface K", "abstract static class K")
+        .replace("int n()", "abstract int n()");
+    let implements = "ours made `O.K` a class, but theirs added `implements K` in `O.U` (line 10)";
+    for (name, added, want) in [
+        (
+            "implements",
+            "    static class U implements K {\n        public int n() { return 1; }\n    }\n",
+            implements.to_string(),
         ),
-    );
-    let files = std::slice::from_ref(&f);
-    let want = format!("{CLASS} class `U` from theirs implements it (line 9)");
-    assert_found("one file", files, K, &[want]);
+        ("lambda", "    K k = () -> 1;\n", lambda(10)),
+    ] {
+        let two = "    void two() {}\n";
+        let f = file(K, base, &class, &base.replace(two, &format!("{two}\n{added}")));
+        let files = std::slice::from_ref(&f);
+        assert_found(name, files, K, &[want]);
 
-    let merged = merged("one file", &f);
-    for side in [MergeSide::Ours, MergeSide::Theirs] {
-        let (ours, theirs) = sides(&f, side);
-        let mut want = findings(files, std::slice::from_ref(&merged), side);
-        want[0].path = None;
-        assert_eq!(check(java(), &f.base, ours, theirs, &merged), want);
+        let merged = merged(name, &f);
+        for side in [MergeSide::Ours, MergeSide::Theirs] {
+            let (ours, theirs) = sides(&f, side);
+            let mut want = findings(files, std::slice::from_ref(&merged), side);
+            want[0].path = None;
+            assert_eq!(check(java(), &f.base, ours, theirs, &merged), want, "{name}");
+        }
     }
 }
 
 #[test]
 fn a_side_that_fixed_its_own_subtypes_is_reported() {
-    let a = "package p;\n\nclass A implements K {\n}\n";
-    let files = [
-        empty(),
-        file(A, a, &a.replace("implements", "extends"), a),
-        u(U_IMPLEMENTS),
-    ];
-    let want = format!("{CLASS} class `U` from theirs implements it (line 3)");
-    assert_found("fixed", &files, U, &[want]);
+    let a = "package p;\n\nabstract class A implements K {\n}\n";
+    let fixed = || file(A, a, &a.replace("implements", "extends"), a);
+    let files = [empty(), fixed(), u(U_IMPLEMENTS)];
+    assert_found("implements", &files, U, &[implements("U", 3)]);
+    let files = [one(), fixed(), u(U_LAMBDA)];
+    assert_found("lambda", &files, U, &[lambda(4)]);
+}
+
+/// Each module reports its own use, and neither the other's.
+#[test]
+fn an_implements_and_a_lambda_are_reported_once_each() {
+    let a = "package p;\n\nabstract class A implements K {\n}\n";
+    let files = [one(), file(A, "", "", a), u(U_LAMBDA)];
+    let mut got: Vec<_> = found("both", &files)
+        .into_iter()
+        .map(|f| (f.path, f.message))
+        .collect();
+    got.sort();
+    let want = [(A, implements("A", 3)), (U, lambda(4))];
+    assert_eq!(got, want.map(|(path, m)| (Some(path.to_string()), m)));
 }
 
 #[test]
@@ -373,7 +417,10 @@ fn a_use_that_was_broken_on_one_side_is_not_reported() {
         &ONE_CLASS.replace("abstract class", "@FunctionalInterface\nabstract class"),
         &ONE.replace("interface", "@FunctionalInterface\ninterface"),
     );
-    let sealed = "package p;\n\nsealed interface K permits A {\n}\n";
+    let sealed = |t: &str| {
+        t.replace("abstract class K", "abstract sealed class K permits A")
+            .replace("interface K", "sealed interface K permits A")
+    };
     no_finding(vec![
         (
             "subtype left behind",
@@ -381,7 +428,11 @@ fn a_use_that_was_broken_on_one_side_is_not_reported() {
         ),
         (
             "subtype with a path left behind",
-            left(empty(), U_IMPLEMENTS, "package p;\n\nclass A implements p.K {\n}\n"),
+            left(one(), U_LAMBDA, "package p;\n\nabstract class A implements p.K {\n}\n"),
+        ),
+        (
+            "subtype left behind a lambda",
+            left(one(), U_LAMBDA, "package p;\n\nabstract class A implements K {\n}\n"),
         ),
         (
             "lambda left behind",
@@ -400,14 +451,10 @@ fn a_use_that_was_broken_on_one_side_is_not_reported() {
             "lambda for two methods",
             vec![k(|t| t.replace("int n();", "int n();\n    int m();")), u(U_LAMBDA)],
         ),
-        ("class without the method", vec![one(), u(U_IMPLEMENTS)]),
         ("@FunctionalInterface", vec![marked, u(U_LAMBDA)]),
         (
             "sealed interface",
-            vec![
-                file(K, sealed, &sealed.replace("interface", "abstract class"), sealed),
-                u(U_IMPLEMENTS),
-            ],
+            vec![file(K, &sealed(ONE), &sealed(ONE_CLASS), &sealed(ONE)), u(U_LAMBDA)],
         ),
     ]);
 }
@@ -449,12 +496,16 @@ fn a_merged_text_without_the_problem_is_not_reported() {
 
 #[test]
 fn an_interface_an_unreadable_file_may_declare_is_not_reported() {
-    for (text, want) in [
+    // `modifiers_java` reports nothing beside any Java file that can't be read.
+    for (text, lambdas) in [
         ("package p; interface K { void (; }", 0),
         ("package p; class K { void (; }", 0),
         ("package p; interface J { void (; }", 1),
     ] {
-        for (k, class, new) in [(empty(), EMPTY_CLASS, U_IMPLEMENTS), (one(), ONE_CLASS, U_LAMBDA)] {
+        for (k, class, new, want) in [
+            (empty(), EMPTY_CLASS, U_IMPLEMENTS, 0),
+            (one(), ONE_CLASS, U_LAMBDA, lambdas),
+        ] {
             let files = [k, u(new), same("p/Broken.java", text)];
             let merged = [class, new, text].map(String::from);
             let found = in_both_orders(text, &files, &merged);

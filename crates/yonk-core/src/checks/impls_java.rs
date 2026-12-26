@@ -90,31 +90,30 @@
 //! # An interface that became a class
 //!
 //! Also here, as [`FindingKind::BrokenReference`]: one side turns an interface
-//! into a class, the other adds a use that only an interface allows. That is a
-//! class, record or enum that `implements` it, an interface that `extends` it, or
-//! a lambda or method reference that initializes a field, an interface constant or
-//! a local of its type. `class U extends K` and `new K() { .. }` are right after
-//! the change and never reported.
+//! into a class, the other adds a lambda or method reference that initializes a
+//! field, an interface constant or a local of its type. An added `implements K`
+//! is reported by [`modifiers_java`](super::modifiers_java). `class U extends K`
+//! and `new K() { .. }` are right after the change and never reported.
 //!
 //! The interface is found by the rules above, and it must be the only type of
 //! its name, in one file, in every version. Nothing is reported when the side
-//! that made the class left any such use of the name itself or kept
-//! `@FunctionalInterface` on it, when the use was broken on its own side (a type
-//! that lacks a method, a lambda for an interface that is not surely functional),
-//! or when a file that can't be read may declare the type.
+//! that made the class left any such use of the name itself, an `implements`
+//! included, or kept `@FunctionalInterface` on it; when the use was broken on its
+//! own side (an interface the file can't see, or one that is not surely
+//! functional); or when a file that can't be read may declare the type.
 //!
-//! Still missed: a lambda that is returned, an argument, in a `var`, behind a
-//! cast or a ternary, or assigned after the declaration; a supertype written with
-//! its package or outer type (`implements p.K`, `O.K`) or imported by
-//! `import p.*`; an interface that became a record or an enum, or that was
-//! `sealed`; and a name declared twice.
+//! Still missed: `interface J extends K`; a lambda that is returned, an argument,
+//! in a `var`, behind a cast or a ternary, or assigned after the declaration; an
+//! interface imported by `import p.*`, that became a record or an enum, or that
+//! was `sealed`; and a name declared twice.
 //!
 //! # Cost
 //!
 //! Nothing unless a side changed a Java file with the word `interface`, or
 //! wrote one with the word `permits`. Then one walk of each Java file in base,
 //! ours and theirs, and in the merged text only when an interface gained a
-//! method or became a class, or a type became `sealed`.
+//! method, a type became `sealed`, or an interface became a class and the other
+//! side has such a lambda for it.
 
 use super::{walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -399,8 +398,9 @@ fn sealed<'a>(
     out
 }
 
-/// The interfaces exactly one side turned into a class, and that side. Each is
-/// the only type of its name, in one file, in every version.
+/// The interfaces exactly one side turned into a class, and that side, where the
+/// other side has a lambda or method reference for one. Each is the only type of
+/// its name, in one file, in every version.
 fn turned<'a>(
     base: &Version<'a>,
     ours: &Version<'a>,
@@ -418,14 +418,18 @@ fn turned<'a>(
         if b.file != o.file || b.file != t.file {
             continue;
         }
-        let (side, class, interface) = match (o.kind, t.kind) {
-            (Kind::Class, Kind::Interface) => (MergeSide::Ours, o, t),
-            (Kind::Interface, Kind::Class) => (MergeSide::Theirs, t, o),
+        let (side, class, interface, other) = match (o.kind, t.kind) {
+            (Kind::Class, Kind::Interface) => (MergeSide::Ours, o, t, theirs),
+            (Kind::Interface, Kind::Class) => (MergeSide::Theirs, t, o, ours),
             _ => continue,
         };
-        // A class marked so does not compile, and a `sealed` interface may not
-        // have permitted the new subtype.
-        if !class.functional_annotation && !interface.is_sealed {
+        let has_site = || {
+            let mut sites = other.sites.iter();
+            sites.any(|s| s.interface == *name && !s.returned)
+        };
+        // A class marked so does not compile, and no lambda can stand for a
+        // `sealed` interface.
+        if !class.functional_annotation && !interface.is_sealed && has_site() {
             out.push((*name, side));
         }
     }
@@ -433,8 +437,8 @@ fn turned<'a>(
     out
 }
 
-/// Report, by file and message, each use of `name` that is new on the other
-/// side and wrong now that `side` made it a class.
+/// Report, by file and message, each lambda or method reference for `name` that
+/// is new on the other side and wrong now that `side` made it a class.
 fn not_an_interface(
     name: &str,
     side: MergeSide,
@@ -459,37 +463,6 @@ fn not_an_interface(
         return;
     }
 
-    let was = base.implementers(name);
-    let added = other.implementers(name);
-    for (ty, line) in merged.implementers(name) {
-        let same = |u: &Type| (u.file, u.name) == (ty.file, ty.name);
-        // It lacks a method on its own side.
-        let lacks = |(t, u): (usize, &Type)| {
-            same(u) && other.missing(t).is_some_and(|lacks| !lacks.is_empty())
-        };
-        if was.iter().any(|(u, _)| same(u))
-            || !added.iter().any(|(u, _)| same(u))
-            || other.types.iter().enumerate().any(lacks)
-        {
-            continue;
-        }
-        let verb = if ty.kind == Kind::Interface {
-            "extends"
-        } else {
-            "implements"
-        };
-        report(
-            ty.file,
-            format!(
-                "`{name}` became a class in {}, but {} `{}` from {} {verb} it (line {line})",
-                side.name(),
-                ty.kind.word(),
-                ty.name,
-                side.other().name(),
-            ),
-        );
-    }
-
     let was_functional = || {
         let asked = other.asked(other.only(name)?)?;
         Some(asked.len() == 1 && !asked.iter().any(|(_, i, _)| may_declare(opaque, i)))
@@ -505,7 +478,10 @@ fn not_an_interface(
     for site in sites {
         let is_new = !base.sites.iter().any(|s| base.same_site(s, merged, site))
             && other.sites.iter().any(|s| {
-                other.same_site(s, merged, site) && other.resolve(s.file, name, s.at).is_some()
+                other.same_site(s, merged, site)
+                    && other
+                        .resolve(s.file, name, s.at)
+                        .is_some_and(|t| other.accessible(t, s.file))
             });
         if !is_new
             || merged.resolve(site.file, name, site.at).is_none()
@@ -564,7 +540,12 @@ fn not_permitted(
         if list.contains(&ty.name) || !among(&added) || among(&was) || among(&before) {
             continue;
         }
-        let kind = ty.kind.word();
+        let kind = match ty.kind {
+            Kind::Record => "record",
+            Kind::Enum => "enum",
+            Kind::Interface => "interface",
+            _ => "class",
+        };
         let verb = if new.kind == Kind::Class || ty.kind == Kind::Interface {
             "extends"
         } else {
@@ -685,18 +666,6 @@ enum Kind {
     Constant,
 }
 
-impl Kind {
-    /// The word a message uses for a type with a name.
-    fn word(self) -> &'static str {
-        match self {
-            Kind::Record => "record",
-            Kind::Enum => "enum",
-            Kind::Interface => "interface",
-            _ => "class",
-        }
-    }
-}
-
 /// A supertype as a declaration names it.
 struct Super<'a> {
     /// `None` for a form not read.
@@ -740,6 +709,7 @@ struct Type<'a> {
     /// A class or interface marked `@FunctionalInterface`.
     functional_annotation: bool,
     is_abstract: bool,
+    is_public: bool,
     /// It may have methods its text does not show.
     unclear: bool,
 }
@@ -872,18 +842,6 @@ impl<'a> Version<'a> {
     /// The named types that surely name the only type called `name` as a
     /// supertype, and the line where they do.
     fn subtypes(&self, name: &str) -> Vec<(&Type<'a>, usize)> {
-        self.naming(name, |_| true)
-    }
-
-    /// The [`subtypes`](Self::subtypes) that name it where only an interface may
-    /// stand.
-    fn implementers(&self, name: &str) -> Vec<(&Type<'a>, usize)> {
-        self.naming(name, |s| s.listed)
-    }
-
-    /// The [`subtypes`](Self::subtypes) that name it in a supertype that `is` one
-    /// to look at.
-    fn naming(&self, name: &str, is: impl Fn(&Super) -> bool) -> Vec<(&Type<'a>, usize)> {
         let Some(target) = self.only(name) else {
             return Vec::new();
         };
@@ -895,7 +853,7 @@ impl<'a> Version<'a> {
             ) {
                 continue;
             }
-            let Some(sup) = ty.supers.iter().find(|s| s.name == Some(name) && is(s)) else {
+            let Some(sup) = ty.supers.iter().find(|s| s.name == Some(name)) else {
                 continue;
             };
             if self.resolve(ty.file, name, ty.at) == Some(target) && self.known(ty.outer) {
@@ -1015,6 +973,16 @@ impl<'a> Version<'a> {
             _ => false,
         };
         (ty.top_level && found).then_some(t)
+    }
+
+    /// Whether `file` may use type `t`: it is `public`, or in the same file or
+    /// package.
+    fn accessible(&self, t: usize, file: usize) -> bool {
+        let Some(ty) = self.types.get(t) else {
+            return false;
+        };
+        let package = |file: usize| self.files.get(file).map(|names| names.package);
+        ty.is_public || ty.file == file || package(ty.file) == package(file)
     }
 
     /// The top-level interface of the merge that `path`, written `p.K` in `file`,
@@ -1290,6 +1258,7 @@ fn declared<'a>(node: Node, src: &'a str, outer: Option<usize>) -> Option<Type<'
         asks: Some(Vec::new()),
         functional_annotation: false,
         is_abstract: false,
+        is_public: false,
         unclear: kind == Kind::Annotation,
     };
     match kind {
@@ -1321,6 +1290,7 @@ fn declared<'a>(node: Node, src: &'a str, outer: Option<usize>) -> Option<Type<'
         _ => node.start_byte()..parent.end_byte(),
     };
     ty.is_abstract = has_modifier(node, |m| m == "abstract");
+    ty.is_public = has_modifier(node, |m| m == "public");
     ty.is_sealed = has_modifier(node, |m| m == "sealed");
     ty.unclear |= kind != Kind::Interface && has_modifier(node, is_annotation);
     ty.functional_annotation =
@@ -1328,22 +1298,21 @@ fn declared<'a>(node: Node, src: &'a str, outer: Option<usize>) -> Option<Type<'
     for child in children(node) {
         match child.kind() {
             // A class is never one of `MARKERS`, so such a name is unclear.
-            "superclass" => {
-                ty.supers
-                    .extend(types(child, src, false).into_iter().map(|s| Super {
-                        name:
-                            s.name.filter(|name| {
-                                !MARKERS.iter().any(|(_, n, p)| n == name || p == name)
-                            }),
-                        path: None,
-                        ..s
-                    }))
-            }
+            "superclass" => ty.supers.extend(types(child, src).into_iter().map(|s| {
+                Super {
+                    name: s
+                        .name
+                        .filter(|name| !MARKERS.iter().any(|(_, n, p)| n == name || p == name)),
+                    path: None,
+                    listed: false,
+                    ..s
+                }
+            })),
             "permits" if ty.is_sealed => ty.permits = permitted(child, src),
             "super_interfaces" | "extends_interfaces" => {
                 for list in children(child) {
                     if list.kind() == "type_list" {
-                        ty.supers.extend(types(list, src, true));
+                        ty.supers.extend(types(list, src));
                     }
                 }
             }
@@ -1368,9 +1337,9 @@ fn declared<'a>(node: Node, src: &'a str, outer: Option<usize>) -> Option<Type<'
     Some(ty)
 }
 
-/// The types a `type_list` or `superclass` names, and whether they are
-/// [`listed`](Super::listed).
-fn types<'a>(list: Node, src: &'a str, listed: bool) -> Vec<Super<'a>> {
+/// The types a `type_list` or `superclass` names, as in a list; a superclass
+/// is not [`listed`](Super::listed).
+fn types<'a>(list: Node, src: &'a str) -> Vec<Super<'a>> {
     children(list)
         .into_iter()
         .filter(|n| n.is_named())
@@ -1379,7 +1348,7 @@ fn types<'a>(list: Node, src: &'a str, listed: bool) -> Vec<Super<'a>> {
             path: (n.kind() == "scoped_type_identifier")
                 .then(|| text(n, src))
                 .flatten(),
-            listed,
+            listed: true,
             line: n.start_position().row + 1,
         })
         .collect()
