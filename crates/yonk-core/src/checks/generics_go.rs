@@ -17,15 +17,29 @@
 //! file may declare the type again), files that can't be read, and a file
 //! without a path (its package is unknown).
 //!
-//! Missed on purpose: uses from other packages (`a.Set`), and those the
-//! grammar can't tell from a value or a call, like the conversion `Set(v)`.
+//! # Other packages
+//!
+//! A use from another package (`var s a.Set`) is reported when the file
+//! imports exactly the path of the type's package: a `go.mod` that every
+//! version agrees on holds both directories. The name must be exported, no
+//! local or type parameter may hide the package's name, and no file of the
+//! type's directory in the merge may have a build constraint. The side that
+//! made the type generic must have no such use left in any file, not even as a
+//! value.
+//!
+//! Missed on purpose: uses the grammar can't tell from a value or a call, like
+//! the conversions `Set(v)` and `a.Set(v)` and the type argument in
+//! `Map[a.Set](x)` where it is parsed as an index, dot imports, and uses from
+//! other packages when no `go.mod` is known.
 //!
 //! # Cost
 //!
 //! A look at the text of the type declarations in changed Go files. Trees are
 //! read only when one side made a type of base generic and the other side
-//! changed a file that has the type's name; then only those of the files in
-//! the type's directory that have the name.
+//! changed a file that has the type's name and is in the type's directory or
+//! has its import path; then only those of the files in the type's directory
+//! that have the name and, for an exported type, of the files that have both
+//! the name and the import path.
 
 use super::{
     arity::GoModules, go_dir, mentions, node_field, walk, FileAnalysis, Finding, FindingKind,
@@ -47,20 +61,20 @@ const PLATFORMS: &str = "aix android darwin dragonfly freebsd hurd illumos ios j
 pub(super) fn run(
     files: &[FileAnalysis],
     opaque: &[&str],
-    _modules: &GoModules,
+    modules: &GoModules,
     out: &mut Vec<Finding>,
 ) {
-    for (dir, types) in candidates(files) {
-        let files: Vec<&FileAnalysis> = go_files(files)
+    for (dir, types) in candidates(files, modules) {
+        let own: Vec<&FileAnalysis> = go_files(files)
             .filter(|(d, _)| *d == dir)
             .map(|(_, f)| f)
             .collect();
         // A file that can't be read may declare anything.
-        if skipped_dir(dir) || !files.iter().all(|f| (0..4).all(|v| f.tree_ok(v))) {
+        if skipped_dir(dir) || !own.iter().all(|f| (0..4).all(|v| f.tree_ok(v))) {
             continue;
         }
         let names: Vec<&str> = types.iter().map(|&(name, _)| name).collect();
-        let facts: Option<Vec<[Facts; 4]>> = files
+        let facts: Option<Vec<[Facts; 4]>> = own
             .iter()
             .map(|f| {
                 Some([
@@ -72,8 +86,14 @@ pub(super) fn run(
             })
             .collect();
         let Some(facts) = facts else { continue };
+        let others = sure_import(dir, modules).map(|(module, path)| Others {
+            files,
+            modules,
+            module,
+            path,
+        });
         for (name, side) in types {
-            judge(&files, &facts, opaque, name, side, out);
+            judge(&own, &facts, opaque, name, side, others.as_ref(), out);
         }
     }
 }
@@ -89,8 +109,12 @@ fn go_files<'f, 'a>(
 }
 
 /// By directory, the types that one side seems to have made generic, with that
-/// side, when the other side changed a file that has the name. Reads no tree.
-fn candidates<'a>(files: &[FileAnalysis<'a>]) -> BTreeMap<&'a str, BTreeSet<(&'a str, MergeSide)>> {
+/// side, when the other side changed a file that has the name and is in the
+/// directory or has its import path. Reads no tree.
+fn candidates<'a>(
+    files: &[FileAnalysis<'a>],
+    modules: &GoModules,
+) -> BTreeMap<&'a str, BTreeSet<(&'a str, MergeSide)>> {
     let mut found: BTreeMap<&str, BTreeSet<(&str, MergeSide)>> = BTreeMap::new();
     for side in [MergeSide::Ours, MergeSide::Theirs] {
         for (dir, f) in go_files(files) {
@@ -104,6 +128,7 @@ fn candidates<'a>(files: &[FileAnalysis<'a>]) -> BTreeMap<&'a str, BTreeSet<(&'a
         }
     }
     found.retain(|dir, types| {
+        let import = sure_import(dir, modules);
         types.retain(|&(name, side)| {
             let mut in_base = false;
             let mut used = false;
@@ -116,6 +141,11 @@ fn candidates<'a>(files: &[FileAnalysis<'a>]) -> BTreeMap<&'a str, BTreeSet<(&'a
                 }
                 let user = f.src[side.other().version()];
                 used |= user != f.src[BASE] && user.contains(name);
+            }
+            if let (true, false, true, Some((_, path))) = (in_base, used, exported(name), &import) {
+                let user = side.other().version();
+                used = go_files(files)
+                    .any(|(_, f)| f.src[user] != f.src[BASE] && has_both(f.src[user], name, path));
             }
             in_base && used
         });
@@ -162,13 +192,15 @@ fn identifier(text: &str) -> Option<(&str, &str)> {
 }
 
 /// Report the added uses of `name`, which `side` seems to have made generic,
-/// once per file. `facts` has the four versions of each of `files`.
+/// once per file. `facts` has the four versions of each of `files`, those of
+/// the type's directory.
 fn judge(
     files: &[&FileAnalysis],
     facts: &[[Facts; 4]],
     opaque: &[&str],
     name: &str,
     side: MergeSide,
+    others: Option<&Others>,
     out: &mut Vec<Finding>,
 ) {
     let (generic, user) = (side.version(), side.other().version());
@@ -229,7 +261,220 @@ fn judge(
                 ),
             });
         }
+        // Other packages can't import `main`, nor what a test file declares.
+        let in_test = |(i, t): (usize, &TypeFacts)| {
+            let path = files.get(i).and_then(|f| f.path);
+            !t.decls.is_empty() && path.map_or(true, |p| p.ends_with("_test.go"))
+        };
+        if let Some(others) = others {
+            if exported(name)
+                && package != "main"
+                && !of(MERGED).any(in_test)
+                && !files.iter().any(|f| constrained(f))
+            {
+                others.judge(opaque, name, package, side, out);
+            }
+        }
     }
+}
+
+/// Where uses of a type from other packages are looked for.
+struct Others<'x, 'a> {
+    /// Every file of the merge.
+    files: &'x [FileAnalysis<'a>],
+    modules: &'x GoModules<'x>,
+    /// The directory of the module that holds the type.
+    module: &'x str,
+    /// The import path of the type's package.
+    path: String,
+}
+
+impl Others<'_, '_> {
+    /// Report the added uses of `name`, a type of `package` that `side` surely
+    /// made generic, once per file that imports the package.
+    fn judge(
+        &self,
+        opaque: &[&str],
+        name: &str,
+        package: &str,
+        side: MergeSide,
+        out: &mut Vec<Finding>,
+    ) {
+        let (generic, user) = (side.version(), side.other().version());
+        let has = |text: &str| has_both(text, name, &self.path);
+        let added = |f: &FileAnalysis| f.src[user] != f.src[BASE] && has(f.src[user]);
+        if !go_files(self.files).any(|(_, f)| added(f)) || opaque.iter().any(|t| has(t)) {
+            return;
+        }
+        let importers: Vec<_> = go_files(self.files)
+            .filter(|(_, f)| f.src.iter().any(|t| has(t)))
+            .collect();
+        // A file that can't be read may be broken already.
+        if !importers.iter().all(|(_, f)| (0..4).all(|v| f.tree_ok(v))) {
+            return;
+        }
+        let uses = |f: &FileAnalysis, v: usize| qualified_uses(f, v, name, &self.path, package);
+        for (_, f) in &importers {
+            if uses(f, generic).map_or(true, |all| !all.is_empty()) {
+                return;
+            }
+        }
+        for (dir, f) in importers {
+            // The package itself can't import its own path, its `_test` can.
+            let own = sure_import(dir, self.modules).map_or(true, |(at, path)| {
+                at != self.module || (path == self.path && in_package(f.src[MERGED], package))
+            });
+            if own || !added(f) || constrained(f) {
+                continue;
+            }
+            let types = |v: usize| -> Option<Vec<String>> {
+                let all = uses(f, v)?.into_iter().filter(|u| u.in_type);
+                Some(all.map(|u| u.package).collect())
+            };
+            let (Some(base), Some(added), Some(merged)) = (types(BASE), types(user), types(MERGED))
+            else {
+                continue;
+            };
+            let Some(local) = merged.iter().find(|l| added.contains(l)) else {
+                continue;
+            };
+            if added.len() <= base.len() {
+                continue;
+            }
+            out.push(Finding {
+                path: f.path.map(str::to_string),
+                kind: FindingKind::BrokenReference,
+                symbol: name.to_string(),
+                side: Some(side),
+                message: format!(
+                    "{} made `{name}` generic, but {} added a use of `{local}.{name}` with no \
+                     type arguments",
+                    side.name(),
+                    side.other().name(),
+                ),
+            });
+        }
+    }
+}
+
+/// A use `package.name` without type arguments.
+struct Qualified {
+    /// The package's name in the file.
+    package: String,
+    /// Whether it is surely a type there, not a value or a conversion.
+    in_type: bool,
+}
+
+/// The uses without type arguments in version `v` of `name` from the package
+/// `package`, imported from exactly `path`. `None` if the version can't be
+/// read.
+fn qualified_uses(
+    f: &FileAnalysis,
+    v: usize,
+    name: &str,
+    path: &str,
+    package: &str,
+) -> Option<Vec<Qualified>> {
+    let src = f.src[v];
+    if !has_both(src, name, path) {
+        return Some(Vec::new());
+    }
+    let tree = f.tree(v).filter(|_| f.tree_ok(v))?;
+    let mut locals = BTreeSet::new();
+    let mut parameters = BTreeSet::new();
+    let mut found = Vec::new();
+    walk(&tree, |node| match node.kind() {
+        "import_spec" => {
+            let imported = node_field(node, "path", src);
+            if imported.map(|p| p.trim_matches(['"', '`'])) == Some(path) {
+                locals.insert(node_field(node, "name", src).unwrap_or(package));
+            }
+        }
+        "type_parameter_declaration" => {
+            let mut c = node.walk();
+            let names = node.children_by_field_name("name", &mut c);
+            parameters.extend(names.filter_map(|n| src.get(n.byte_range())));
+        }
+        kind @ ("qualified_type" | "selector_expression") => {
+            let in_type = kind == "qualified_type";
+            let (left, right) = match in_type {
+                true => ("package", "name"),
+                false => ("operand", "field"),
+            };
+            if node_field(node, right, src) == Some(name) && !has_arguments(node, src) {
+                let local = node_field(node, left, src);
+                found.extend(local.map(|l| (node.start_byte(), l, in_type)));
+            }
+        }
+        _ => {}
+    });
+    found.retain(|(_, local, _)| locals.contains(local) && !parameters.contains(local));
+    if found.is_empty() {
+        return Some(Vec::new());
+    }
+    let bound = GoUses::new(&tree, src, "");
+    found.retain(|(at, local, _)| {
+        let all = bound.bindings.get(local);
+        !all.is_some_and(|all| all.iter().any(|b| b.range.contains(at)))
+    });
+    let uses = found.into_iter().map(|(_, local, in_type)| Qualified {
+        package: local.to_string(),
+        in_type,
+    });
+    Some(uses.collect())
+}
+
+/// Whether type arguments follow the qualified name `node`. The text decides
+/// too, as the grammar reads some of them as an index or an array.
+fn has_arguments(node: Node, src: &str) -> bool {
+    let parent = node.parent().is_some_and(|p| {
+        matches!(
+            p.kind(),
+            "generic_type" | "type_instantiation_expression" | "type_conversion_expression"
+        ) && p.child_by_field_name("type") == Some(node)
+    });
+    let after = src.get(node.end_byte()..).unwrap_or_default();
+    parent || after.trim_start_matches([' ', '\t']).starts_with('[')
+}
+
+/// Whether `text` has the word `name` and the import path `path`.
+fn has_both(text: &str, name: &str, path: &str) -> bool {
+    text.contains(path) && mentions(text, name)
+}
+
+/// Whether other packages see the name.
+fn exported(name: &str) -> bool {
+    name.starts_with(char::is_uppercase)
+}
+
+/// The directory of the module that holds `dir` and the import path of the
+/// package in `dir`, if they are known and the same in every version.
+fn sure_import<'m>(dir: &str, modules: &GoModules<'m>) -> Option<(&'m str, String)> {
+    if skipped_dir(dir) {
+        return None;
+    }
+    let base = import_path(dir, &modules[BASE])?;
+    let same = |v: usize| import_path(dir, &modules[v]).as_ref() == Some(&base);
+    [OURS, THEIRS, MERGED].into_iter().all(same).then_some(base)
+}
+
+/// The same for one version, whose modules (directory, module path) are
+/// `modules`: the innermost that holds `dir` decides.
+fn import_path<'m>(dir: &str, modules: &[(&'m str, &'m str)]) -> Option<(&'m str, String)> {
+    let below = |at: &str| match at {
+        "" => Some(dir),
+        _ if dir == at => Some(""),
+        _ => dir.strip_prefix(at)?.strip_prefix('/'),
+    };
+    let (at, module, rest) = modules
+        .iter()
+        .filter_map(|&(at, module)| Some((at, module, below(at)?)))
+        .max_by_key(|(at, ..)| at.len())?;
+    let path = match rest {
+        "" => module.to_string(),
+        _ => format!("{module}/{rest}"),
+    };
+    Some((at, path))
 }
 
 /// Whether a line of `text` starts with the clause `package <name>`.
@@ -473,10 +718,10 @@ mod tests {
     }
 
     /// The findings, and whether a dropped tree was parsed again.
-    fn cost(files: &[[&str; 4]]) -> (usize, bool) {
+    fn cost(files: &[[&str; 4]], paths: [&str; 2], modules: &GoModules) -> (usize, bool) {
         let files: Vec<FileAnalysis> = files
             .iter()
-            .zip(["a/a.go", "a/b.go"])
+            .zip(paths)
             .map(|(&[base, ours, theirs, merged], path)| {
                 let f = FileVersions {
                     path,
@@ -489,7 +734,7 @@ mod tests {
             })
             .collect();
         let mut out = Vec::new();
-        let peak = reparsed::peak_of(|| run(&files, &[], &Default::default(), &mut out));
+        let peak = reparsed::peak_of(|| run(&files, &[], modules, &mut out));
         (out.len(), peak > 0)
     }
 
@@ -502,6 +747,7 @@ mod tests {
         const OTHER: &str = "package a\n\nvar use int\n";
         let used = ["", "", USE, USE];
         let set = [PLAIN, GENERIC, PLAIN, GENERIC];
+        let cost = |files: &[[&str; 4]]| cost(files, ["a/a.go", "a/b.go"], &Default::default());
         assert_eq!(cost(&[set, used]), (1, true));
         for (name, files) in [
             ("an edited type", [[PLAIN, EDITED, PLAIN, EDITED], used]),
@@ -511,6 +757,32 @@ mod tests {
             ("a use on the same side", [set, ["", USE, "", USE]]),
         ] {
             assert_eq!(cost(&files), (0, false), "{name}");
+        }
+    }
+
+    #[test]
+    fn other_packages_are_read_only_after_a_type_became_generic() {
+        const PLAIN: &str = "package a\n\ntype Set struct{}\n";
+        const GENERIC: &str = "package a\n\ntype Set[T any] struct{}\n";
+        const EDITED: &str = "package a\n\ntype Set struct{ n int }\n";
+        const USE: &str = "package b\n\nimport \"m/a\"\n\nvar B a.Set\n";
+        const NO_PATH: &str = "package b\n\nimport \"x/a\"\n\nvar B a.Set\n";
+        const NO_NAME: &str = "package b\n\nimport \"m/a\"\n\nvar B a.Map\n";
+        let module: GoModules = std::array::from_fn(|_| vec![("", "m")]);
+        let none = GoModules::default();
+        let set = [PLAIN, GENERIC, PLAIN, GENERIC];
+        let added = |text| ["", "", text, text];
+        let cost = |files: &[[&str; 4]], modules| cost(files, ["a/a.go", "b/b.go"], modules);
+        assert_eq!(cost(&[set, added(USE)], &module), (1, true));
+        let edited = [PLAIN, EDITED, PLAIN, EDITED];
+        for (name, files, modules) in [
+            ("an edited type", [edited, added(USE)], &module),
+            ("no known module", [set, added(USE)], &none),
+            ("another path", [set, added(NO_PATH)], &module),
+            ("another name", [set, added(NO_NAME)], &module),
+            ("a use on the same side", [set, ["", USE, "", USE]], &module),
+        ] {
+            assert_eq!(cost(&files, modules), (0, false), "{name}");
         }
     }
 }

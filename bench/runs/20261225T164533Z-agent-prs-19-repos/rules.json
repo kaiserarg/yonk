@@ -1,0 +1,502 @@
+{
+ "how": "Each file was merged again in a small git repo that holds the files both sides changed (bench/conflicts/replay.py, build and merge_tiny), with builds of the commits named here. `rule` is the first commit whose build merges the file; `commit_before` is the build just before it in the list, which leaves the conflict.",
+ "rules": {
+  "c595fe26": {
+   "title": "JSON translation files merge key by key (#652)",
+   "commit": "c595fe26"
+  },
+  "cbf356b4": {
+   "title": "Go: new keyed entries in a map inside a function literal (#662)",
+   "commit": "cbf356b4"
+  },
+  "e74607a5": {
+   "title": "One side only converts line endings (#684)",
+   "commit": "e74607a5"
+  },
+  "72bcaab6": {
+   "title": "Code added just before a comment the other side rewords (#685)",
+   "commit": "72bcaab6"
+  },
+  "922c91e6": {
+   "title": "TS/JS: an edit with the other side's reformatting (#692)",
+   "commit": "922c91e6"
+  },
+  "3297a613": {
+   "title": "A changed statement next to a new one (#703)",
+   "commit": "3297a613"
+  },
+  "c4c15807": {
+   "title": "New keys in a Go literal gofmt realigned, or in a TS/JS object (#717)",
+   "commit": "c4c15807"
+  },
+  "11ec8759": {
+   "title": "Take the side that holds every change of the other (#745)",
+   "commit": "11ec8759"
+  },
+  "1b1e962a": {
+   "title": "Yonk setup now routes sorted text lists to Yonk (#747; rule #654)",
+   "commit": "1b1e962a"
+  },
+  "652aee5d": {
+   "title": "package.json: word lists inside one script (#761)",
+   "commit": "652aee5d"
+  },
+  "fdf9749e": {
+   "title": "TS/JS: reformatting that also changes punctuation (#797)",
+   "commit": "fdf9749e"
+  },
+  "4db9d12e": {
+   "title": "Markdown tables row by row, changelog rows by version (#803)",
+   "commit": "4db9d12e"
+  },
+  "5c072dd9": {
+   "title": "YAML: keys, list items and steps side by side (#805)",
+   "commit": "5c072dd9"
+  },
+  "0f4d23e0": {
+   "title": "TS/JS: import edits that touch different names (#812)",
+   "commit": "0f4d23e0"
+  },
+  "fede7980": {
+   "title": "A class one side only re-indented (#560)",
+   "commit": "fede7980"
+  },
+  "6fe6d67e": {
+   "title": "A changed multi-line if header with a changed body (#566)",
+   "commit": "6fe6d67e"
+  }
+ },
+ "gains": [
+  {
+   "repo": "airbytehq/airbyte+pairs",
+   "merge": "073554126706a765673849cc34d81e224fb0da73",
+   "path": "docs/integrations/sources/jira.md",
+   "rule": "4db9d12e",
+   "commit_before": "fdf9749e",
+   "in_table": false
+  },
+  {
+   "repo": "airbytehq/airbyte+pairs",
+   "merge": "103e2051a5622d0d2799e91af5c03d376c0f3138",
+   "path": "docs/integrations/sources/amazon-seller-partner.md",
+   "rule": "4db9d12e",
+   "commit_before": "fdf9749e",
+   "in_table": false
+  },
+  {
+   "repo": "airbytehq/airbyte+pairs",
+   "merge": "1584ed783b337f2e1d22a69bfdcfdcf60f1b37c9",
+   "path": "docs/integrations/sources/youtube-analytics.md",
+   "rule": "4db9d12e",
+   "commit_before": "fdf9749e",
+   "in_table": false
+  },
+  {
+   "repo": "airbytehq/airbyte+pairs",
+   "merge": "22203ee8a8476c49c59041c26616fdf0c95df14b",
+   "path": "docs/integrations/sources/hubspot.md",
+   "rule": "4db9d12e",
+   "commit_before": "fdf9749e",
+   "in_table": false
+  },
+  {
+   "repo": "airbytehq/airbyte+pairs",
+   "merge": "2d3b0dee3e34899fa68399d5f9f75a14e1fa52a9",
+   "path": "docs/integrations/sources/zendesk-support.md",
+   "rule": "4db9d12e",
+   "commit_before": "fdf9749e",
+   "in_table": false
+  },
+  {
+   "repo": "airbytehq/airbyte+pairs",
+   "merge": "531e62908f5d4be775537bad3b55d1d7ea233108",
+   "path": "docs/integrations/sources/calendly.md",
+   "rule": "4db9d12e",
+   "commit_before": "fdf9749e",
+   "in_table": false
+  },
+  {
+   "repo": "airbytehq/airbyte+pairs",
+   "merge": "c83455103bc55a30978008882c48191f8ac6ddd3",
+   "path": "airbyte-integrations/connectors/source-facebook-marketing/acceptance-test-config.yml",
+   "rule": "5c072dd9",
+   "commit_before": "4db9d12e",
+   "in_table": false
+  },
+  {
+   "repo": "airbytehq/airbyte+pairs",
+   "merge": "d925ddad8f5b15446574294817364b838979ac35",
+   "path": "docs/integrations/sources/shopify.md",
+   "rule": "4db9d12e",
+   "commit_before": "fdf9749e",
+   "in_table": false
+  },
+  {
+   "repo": "airbytehq/airbyte+pairs",
+   "merge": "dc5aa82334114acfe6f2ecbaf2d111a36567b880",
+   "path": "docs/integrations/sources/shopify.md",
+   "rule": "4db9d12e",
+   "commit_before": "fdf9749e",
+   "in_table": false
+  },
+  {
+   "repo": "airbytehq/airbyte+pairs",
+   "merge": "eb9daf2a7c2c78fed86aaf02cdbff8653fbc16d4",
+   "path": "docs/integrations/sources/granola.md",
+   "rule": "4db9d12e",
+   "commit_before": "fdf9749e",
+   "in_table": false
+  },
+  {
+   "repo": "airbytehq/airbyte+pairs",
+   "merge": "ec072dfd4df9fc1378d1b782d5e3da7c7d073322",
+   "path": "docs/integrations/sources/amazon-seller-partner.md",
+   "rule": "4db9d12e",
+   "commit_before": "fdf9749e",
+   "in_table": false
+  },
+  {
+   "repo": "anthropics/claude-code-action+pairs",
+   "merge": "414662af4d6398f4554b793980160c96a891dd47",
+   "path": "src/github/context.ts",
+   "rule": "11ec8759",
+   "commit_before": "5212451a",
+   "in_table": true
+  },
+  {
+   "repo": "anthropics/claude-code-action+pairs",
+   "merge": "49b890aa195fa5d353d2e87b8f8c33e77a1aba59",
+   "path": "src/github/context.ts",
+   "rule": "11ec8759",
+   "commit_before": "5212451a",
+   "in_table": true
+  },
+  {
+   "repo": "anthropics/claude-code-action+pairs",
+   "merge": "5870f107f5b5b517f830a43df81fa1cc274788d3",
+   "path": "base-action/src/index.ts",
+   "rule": "3297a613",
+   "commit_before": "922c91e6",
+   "in_table": true
+  },
+  {
+   "repo": "anthropics/claude-code-action+pairs",
+   "merge": "7e06a560e2e228651f741214f07512a47399d8d1",
+   "path": "README.md",
+   "rule": "4db9d12e",
+   "commit_before": "fdf9749e",
+   "in_table": true
+  },
+  {
+   "repo": "anthropics/claude-code-action+pairs",
+   "merge": "e8531714a896b5254b7e393306a642ec621333f2",
+   "path": "src/entrypoints/run.ts",
+   "rule": "3297a613",
+   "commit_before": "922c91e6",
+   "in_table": true
+  },
+  {
+   "repo": "anthropics/claude-code-action+pairs",
+   "merge": "f71e811ce5e6e0b819d43e81210573da4576d13a",
+   "path": "src/modes/tag/index.ts",
+   "rule": "72bcaab6",
+   "commit_before": "e74607a5",
+   "in_table": true
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "3ac4342a75d6ba23ac8371958314be0ade5544c0",
+   "path": "apps/web/public/static/locales/en/common.json",
+   "rule": "c595fe26",
+   "commit_before": "019008aa",
+   "in_table": false
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "83c9ab4ef9e122dbbf2e8dc7b84ac4434a2be285",
+   "path": "packages/features/booking-audit/lib/service/BookingAuditViewerService.ts",
+   "rule": "922c91e6",
+   "commit_before": "72bcaab6",
+   "in_table": false
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "9cad9ea1701068ab6f25a836cec2a247321c3206",
+   "path": "apps/web/modules/embed/components/Embed.tsx",
+   "rule": "922c91e6",
+   "commit_before": "72bcaab6",
+   "in_table": false
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+   "path": "packages/features/booking-audit/lib/actions/AttendeeAddedAuditActionService.ts",
+   "rule": "fede7980",
+   "commit_before": "3e3ed369",
+   "in_table": false
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+   "path": "packages/features/booking-audit/lib/actions/RejectedAuditActionService.ts",
+   "rule": "fede7980",
+   "commit_before": "3e3ed369",
+   "in_table": false
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+   "path": "packages/features/booking-audit/lib/actions/RescheduleRequestedAuditActionService.ts",
+   "rule": "fede7980",
+   "commit_before": "3e3ed369",
+   "in_table": false
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "b86288b0ce611332b15369f5d746a2e224b9e9e6",
+   "path": "packages/features/bookings/lib/handleNewBooking/getAuditActionSource.ts",
+   "rule": "fdf9749e",
+   "commit_before": "a0b2b569",
+   "in_table": false
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "d5ba3380047f9db324983675cc2f707651a9d6b8",
+   "path": "apps/web/modules/event-types/components/tabs/advanced/EventAdvancedTab.tsx",
+   "rule": "0f4d23e0",
+   "commit_before": "5c072dd9",
+   "in_table": false
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "e08aa861ba54ff4c00deee3b38f0a4162831a617",
+   "path": "apps/web/public/static/locales/en/common.json",
+   "rule": "c595fe26",
+   "commit_before": "019008aa",
+   "in_table": false
+  },
+  {
+   "repo": "calcom/cal.com+pairs",
+   "merge": "fb53fa4c3068a6c5457d7712b306dc3169873278",
+   "path": "apps/web/modules/embed/components/Embed.tsx",
+   "rule": "0f4d23e0",
+   "commit_before": "5c072dd9",
+   "in_table": false
+  },
+  {
+   "repo": "cline/cline+pairs",
+   "merge": "cee60702d872c6199e3338ef8dacdd90fbb7e77f",
+   "path": "apps/examples/desktop-app/package.json",
+   "rule": "652aee5d",
+   "commit_before": "1b1e962a",
+   "in_table": true
+  },
+  {
+   "repo": "cline/cline+pairs",
+   "merge": "edd5a6498e46094ca48c44eec16ed29820e34ed5",
+   "path": "apps/examples/desktop-app/package.json",
+   "rule": "652aee5d",
+   "commit_before": "1b1e962a",
+   "in_table": true
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "058396f9a2ab313d0c2e685e762a09696e02b4ec",
+   "path": "static/app/components/core/form/generatedFieldRegistry.ts",
+   "rule": "c4c15807",
+   "commit_before": "d77fc230",
+   "in_table": false
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "9fab05816b7c1ceb96901549218b8cbe13926b4f",
+   "path": "static/app/components/core/form/generatedFieldRegistry.ts",
+   "rule": "c4c15807",
+   "commit_before": "d77fc230",
+   "in_table": false
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "d08c96a88de7d33798772e68c77918a577b9491f",
+   "path": "static/app/views/settings/project/projectAttributes.tsx",
+   "rule": "11ec8759",
+   "commit_before": "5212451a",
+   "in_table": false
+  },
+  {
+   "repo": "microsoft/typescript-go+pairs",
+   "merge": "12b83bb6ca5c77785b959621b9a2041eb2039280",
+   "path": "internal/fourslash/_scripts/failingTests.txt",
+   "rule": "1b1e962a",
+   "commit_before": "11ec8759",
+   "in_table": false
+  },
+  {
+   "repo": "microsoft/typescript-go+pairs",
+   "merge": "2bb4ef156371df56ffa034cd6805d9b6f520ed6a",
+   "path": "internal/checker/utilities.go",
+   "rule": "cbf356b4",
+   "commit_before": "c7da60ba",
+   "in_table": false
+  },
+  {
+   "repo": "microsoft/vscode-pull-request-github+pairs",
+   "merge": "7e4f872f11faaebcd39bcfa5e47f2fd2c38f890c",
+   "path": "src/github/createPRViewProvider.ts",
+   "rule": "3297a613",
+   "commit_before": "922c91e6",
+   "in_table": true
+  },
+  {
+   "repo": "microsoft/vscode-pull-request-github+pairs",
+   "merge": "ccf580ca564aa331413a4565b4b800643dda1c25",
+   "path": "src/common/settingKeys.ts",
+   "rule": "e74607a5",
+   "commit_before": "cbf356b4",
+   "in_table": true
+  },
+  {
+   "repo": "microsoft/vscode-pull-request-github+pairs",
+   "merge": "e1d55e345cbce87b494c396f7af921cf58ed92a8",
+   "path": "src/@types/vscode.proposed.chatParticipantAdditions.d.ts",
+   "rule": "11ec8759",
+   "commit_before": "5212451a",
+   "in_table": true
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "merge": "0c64fe41c773e0afe24627cb6751769b70efafbb",
+   "path": "libs/typescript/package.json",
+   "rule": "652aee5d",
+   "commit_before": "1b1e962a",
+   "in_table": false
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "merge": "20e6e109ed6883e485dcade3d19c766ce999e99f",
+   "path": "docs/sidebarsClassicML.ts",
+   "rule": "922c91e6",
+   "commit_before": "72bcaab6",
+   "in_table": false
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "merge": "6b6302c88f2d7a87b598255862c3ecb13d763c73",
+   "path": "mlflow/server/js/src/assistant/AssistantChatPanel.test.tsx",
+   "rule": "3297a613",
+   "commit_before": "922c91e6",
+   "in_table": false
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "merge": "7e9c0297ccdc7483062e5a341a091bd2bdb27377",
+   "path": ".github/workflows/triage.yml",
+   "rule": "5c072dd9",
+   "commit_before": "4db9d12e",
+   "in_table": false
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "merge": "91e954cc4b2adcac9ee3ed52ffa33076a13aa865",
+   "path": ".github/workflows/triage.yml",
+   "rule": "5c072dd9",
+   "commit_before": "4db9d12e",
+   "in_table": false
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "merge": "9e9ad6bce52675cbd16fda1a36da12e53b1c26f7",
+   "path": "mlflow/tracing/constant.py",
+   "rule": "11ec8759",
+   "commit_before": "5212451a",
+   "in_table": false
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "01e92a35ad88a0d348149173c23edeada25f7a97",
+   "path": "service/matching/physical_task_queue_manager.go",
+   "rule": "6fe6d67e",
+   "commit_before": "8d024872",
+   "in_table": false
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "295b6d96daab39f2271483d0dcc1adef9c8e2edf",
+   "path": "service/matching/physical_task_queue_manager.go",
+   "rule": "6fe6d67e",
+   "commit_before": "8d024872",
+   "in_table": false
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "68dccb7f9610008866e6a271a791773384b3594f",
+   "path": "service/matching/physical_task_queue_manager.go",
+   "rule": "6fe6d67e",
+   "commit_before": "8d024872",
+   "in_table": false
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "a3c18a428050b46f01b5ea6c809051fd47879880",
+   "path": "common/wideevents/replication_events_test.go",
+   "rule": "c4c15807",
+   "commit_before": "d77fc230",
+   "in_table": false
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "a3c18a428050b46f01b5ea6c809051fd47879880",
+   "path": "service/history/replication/replication_events.go",
+   "rule": "c4c15807",
+   "commit_before": "d77fc230",
+   "in_table": false
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "d3c05279e1b423cf60ca0abc88669e0fd5aa3ba8",
+   "path": "service/matching/physical_task_queue_manager.go",
+   "rule": "6fe6d67e",
+   "commit_before": "8d024872",
+   "in_table": false
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "de77180e261b264042dc4dbecdfba21fa6600bb0",
+   "path": "service/matching/physical_task_queue_manager.go",
+   "rule": "6fe6d67e",
+   "commit_before": "8d024872",
+   "in_table": false
+  }
+ ],
+ "lost": [],
+ "pairs_317": {
+  "files": 317,
+  "builds": [
+   {
+    "commit": "2cb51cca8042b4bb447702ce749345ea028c5f99",
+    "what": "build of 2026-12-23",
+    "removed": 67
+   },
+   {
+    "commit": "1483d5146610202559cb99ee561a4889ec1d25c6",
+    "what": "before the layout-only rule",
+    "removed": 67
+   },
+   {
+    "commit": "04a1da93fcb0377a953ba9858b06255342629c44",
+    "what": "with the layout-only rule",
+    "removed": 67
+   },
+   {
+    "commit": "63c3e3010619583603805b1a288eecc1c944b7d9",
+    "what": "build of 2026-12-24",
+    "removed": 70
+   },
+   {
+    "commit": "961aa46d3f64d098d5ff956f8b651c2f39d0d884",
+    "what": "this run",
+    "removed": 117
+   }
+  ]
+ }
+}

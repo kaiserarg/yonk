@@ -11,7 +11,9 @@ The run covers 14 of the corpus's 19 repos. The rerun of 2026-12-24 covers 14
 too, with sentry in place of supabase; its loss table is in
 [its own section](#2026-12-24-the-rerun-after-the-fixes-bead-yonk-ccmsd13).
 The run of 2026-12-25 adds repos the rerun left out; its loss table is in
-[the last section](#2026-12-25-the-repos-added-bead-yonk-rk03r).
+[its own section](#2026-12-25-the-repos-added-bead-yonk-rk03r). grafana and litellm were
+added later: see [grafana's](#2026-12-25-grafana-added-bead-yonk-5yb3j) and
+[litellm's](#2026-12-25-litellm-added-bead-yonk-l9lm5).
 
 No result of Yonk's was found to be a false clean merge: of 68 removed
 conflicts, 66 read as right and 2 as unsure (the table in
@@ -273,7 +275,7 @@ merged again:
 
 ## 2026-12-25: the repos added (bead yonk-rk03r)
 
-The run, its totals and the repos still left out are in
+The run, its totals and the two repos run later are in
 [BENCHMARK.md](../BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-the-agent-pr-repos-left-out-bead-yonk-rk03r).
 The data is in `bench/runs/20261225T134119Z-agent-prs-pairs-5-repos/`. It adds
 home-assistant/core, microsoft/vscode and supabase/supabase to the 14 repos of the
@@ -301,3 +303,48 @@ this page; every rival result counted here was read by hand.
   something extra on one side, as in supabase `589b4ac16410`, where Mergiraf
   declares `extraDropdownItems` twice. In vscode `8417feef2977` it writes one index
   signature twice, for the same reason.
+
+## 2026-12-25: grafana added (bead yonk-5yb3j)
+
+The run and its totals are in
+[BENCHMARK.md](../BENCHMARK.md#2026-12-25-grafanagrafana-added-to-the-agent-pr-run-bead-yonk-5yb3j).
+The data is in `bench/runs/20261225T134119Z-agent-prs-pairs-5-repos/grafana/`.
+This section explains the 12 files of grafana/grafana that a rival merges and Yonk
+leaves conflicted. They are not in the table of the section above. The columns are those
+of the first table on this page; every rival result counted here was read by hand.
+
+| Why Yonk leaves it | Files | weave merges | Mergiraf merges | Checked right | False clean | Unsure |
+|---|--:|--:|--:|--:|--:|--:|
+| same_entity_both_sides | 7 | 5 | 6 | 11 | 0 | 0 |
+| same_entity_both_sides / nested_insert | 2 | 2 | 1 | 2 | 1 | 0 |
+| structured_clash / json_config | 2 | 0 | 2 | 1 | 1 | 0 |
+| same_entity_both_sides / both_inserted | 1 | 1 | 0 | 1 | 0 | 0 |
+
+- **The losses are mostly feature flags.** 9 of the 12 files are the flag
+  registry `registry.go` or files generated from it: each side adds its own flag at
+  one place in a list. A list of keyed objects, with the conflict kept
+  when both sides add one key, would clear most of them. The key check matters: in
+  `514156d16678` both sides add `flameGraph.tableNg`, and Mergiraf lists it twice.
+
+## 2026-12-25: litellm added (bead yonk-l9lm5)
+
+The run and its totals are in
+[BENCHMARK.md](../BENCHMARK.md#2026-12-25-berriailitellm-added-to-the-agent-pr-run-bead-yonk-l9lm5).
+The data is in `bench/runs/20261225T134119Z-agent-prs-pairs-5-repos/litellm/`.
+This section explains the 3 files of BerriAI/litellm that a rival merges and Yonk
+leaves conflicted. They are not in the tables of the sections above. The columns are those
+of the first table on this page; every rival result counted here was read by hand.
+
+| Why Yonk leaves it | Files | weave merges | Mergiraf merges | Checked right | False clean | Unsure |
+|---|--:|--:|--:|--:|--:|--:|
+| same_entity_both_sides | 2 | 0 | 2 | 1 | 1 | 0 |
+| parse_error | 1 | 1 | 0 | 1 | 0 | 0 |
+
+- **Two of the three are wins Yonk could have.** In `types.ts` (`607fc4d1bf88`) ours makes
+  a field optional and theirs makes its type `readonly`; Mergiraf writes both. In
+  `ModelHubTable.tsx` (`aef4f43ae724`) ours adds a name to an import and theirs adds an
+  import below it. weave merges it; Yonk reports a parse error and falls back to lines.
+- **One should stay a conflict.** In `EntityUsage.test.tsx` (`607fc4d1bf88`) theirs made a prop
+  required and wrapped the component in its tests, and ours added tests that render it bare.
+  Mergiraf keeps both, and those tests no longer type-check.
+- The newer build of the 19-repo run leaves the same three files conflicted.

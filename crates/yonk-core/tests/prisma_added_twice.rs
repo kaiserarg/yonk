@@ -1,7 +1,9 @@
 //! Both sides add one name to a block of a `.prisma` file, at places git's
 //! line merge keeps apart: its clean merge holds the name twice, which
-//! `prisma validate` refuses. Yonk conflicts. Everything else stays exactly as
-//! git merges it.
+//! `prisma validate` refuses. Yonk conflicts. It also conflicts where git's
+//! clean merge puts a name one side added into another block than that side did,
+//! or loses it from its own block because a similar one already has it.
+//! Everything else stays exactly as git merges it.
 
 use std::path::Path;
 
@@ -70,6 +72,15 @@ fn assert_refused(sides: &[String; 3], key: &str) {
         assert!(lm.is_clean(), "git is clean: {sides:?}");
         let both = sides[1].len() + sides[2].len() - sides[0].len();
         assert_eq!(lm.text.len(), both, "git keeps both: {sides:?}");
+    });
+    assert_conflicts(sides, key);
+}
+
+/// Git merges `sides` cleanly; Yonk refuses that with one conflict that names
+/// `key`.
+fn assert_conflicts(sides: &[String; 3], key: &str) {
+    each(refs(sides), |sides, diff| {
+        assert!(git(sides, diff).is_clean(), "git is clean: {sides:?}");
         let r = report(sides, diff);
         let MergeOutcome::Conflict { merged, conflicts } = &r.outcome else {
             panic!("{diff:?}: {r:?}");
@@ -192,6 +203,319 @@ fn the_same_line_is_never_kept_twice() {
         let r = report(sides, diff);
         assert_eq!(r.outcome.text().matches("  n Int\n").count(), 1, "{r:?}");
     });
+}
+
+/// A `model` with `fields`, one per line.
+fn model(name: &str, fields: &[&str]) -> String {
+    let fields: String = fields.iter().map(|f| format!("  {f}\n")).collect();
+    format!("model {name} {{\n{fields}}}\n")
+}
+
+const ID: &str = "id Int @id";
+const NAME: &str = "name String";
+const CREATED: &str = "createdAt DateTime";
+const SLUG: &str = "slug String";
+const TITLE: &str = "title String";
+const MADE: &str = "made DateTime";
+
+/// Ours adds a `User` like `Post` just above it and changes `Post`; theirs adds
+/// `slug` to `Post`. Git matches base's `Post` with `User`.
+fn similar_model_above() -> [String; 3] {
+    let user = model("User", &[ID, NAME, CREATED]);
+    [
+        model("Post", &[ID, NAME, CREATED]),
+        format!("{user}\n{}", model("Post", &[ID, TITLE])),
+        model("Post", &[ID, NAME, CREATED, SLUG]),
+    ]
+}
+
+/// The bead's case, on its own, with git's wrong result written out.
+#[test]
+fn a_field_in_a_similar_model_above_conflicts() {
+    let sides = similar_model_above();
+    let wrong = format!(
+        "{}\n{}",
+        model("User", &[ID, NAME, CREATED, SLUG]),
+        model("Post", &[ID, TITLE])
+    );
+    each(refs(&sides), |sides, diff| {
+        assert_eq!(git(sides, diff).text, wrong, "{diff:?}");
+    });
+    assert_refused(&sides, "User.slug");
+}
+
+#[test]
+fn a_name_in_the_wrong_block_conflicts() {
+    let crlf = |s: String| s.replace('\n', "\r\n");
+    let [base, ours, theirs] = similar_model_above();
+    let user = model("User", &[ID, NAME, CREATED]);
+    let among = |s: String| {
+        let (tag, zed) = (model("Tag", &[ID, "t Int"]), model("Zed", &[ID, "z Int"]));
+        format!("{tag}\n{s}\n{zed}")
+    };
+    let values = |name: &str, values: &str| format!("enum {name} {{\n{values}}}\n");
+    for (sides, key) in [
+        // `Post` only loses a field.
+        (
+            [
+                base.clone(),
+                format!("{user}\n{}", model("Post", &[ID, NAME])),
+                theirs,
+            ],
+            "User.slug",
+        ),
+        // The new field is not the last one.
+        (
+            [base, ours, model("Post", &[ID, NAME, SLUG, CREATED])],
+            "User.slug",
+        ),
+        (similar_model_above().map(among), "User.slug"),
+        (
+            [
+                values("A", "  X\n  Y\n  Z\n"),
+                format!(
+                    "{}\n{}",
+                    values("B", "  X\n  Y\n  Z\n"),
+                    values("A", "  X\n  Q\n")
+                ),
+                values("A", "  X\n  Y\n  Z\n  N\n"),
+            ],
+            "B.N",
+        ),
+    ] {
+        assert_refused(&sides, key);
+        assert_refused(&sides.map(crlf), key);
+    }
+    assert_refused(&similar_model_above().map(crlf), "User.slug");
+}
+
+/// The similar model already has the new field: git takes the two added lines
+/// for one, and `Post` never gets its own.
+#[test]
+fn a_field_lost_to_a_similar_model_conflicts() {
+    let crlf = |s: String| s.replace('\n', "\r\n");
+    let base = model("Post", &[ID, NAME, CREATED]);
+    let post = model("Post", &[ID, TITLE]);
+    let early = [ID, SLUG, NAME, CREATED];
+    let late = [ID, NAME, CREATED, SLUG];
+    for (ours, theirs) in [
+        // `User` above `Post`, and below it.
+        (
+            format!("{}\n{post}", model("User", &early)),
+            model("Post", &early),
+        ),
+        (
+            format!("{post}\n{}", model("User", &late)),
+            model("Post", &late),
+        ),
+    ] {
+        let sides = [base.clone(), ours, theirs];
+        // Git's wrong result is all of ours, without a trace of theirs.
+        for diff in DIFFS {
+            assert_eq!(git(refs(&sides), diff).text, sides[1], "{diff:?}");
+        }
+        assert_conflicts(&sides, "Post.slug");
+        assert_conflicts(&sides.clone().map(crlf), "Post.slug");
+        // The same where the merge is neither side.
+        let tag = model("Tag", &[ID, "t Int"]);
+        let [b, o, t] = sides.map(|s| format!("{tag}\n{s}"));
+        let t = t.replace("  t Int\n", "  t Int\n  u Int\n");
+        assert_conflicts(&[b, o, t], "Post.slug");
+    }
+}
+
+#[test]
+fn a_field_in_its_own_model_stays_clean() {
+    let tag = model("Tag", &[ID, "t Int"]);
+    let post = model("Post", &[ID, NAME, CREATED]);
+    let slug = model("Post", &[ID, NAME, CREATED, SLUG]);
+    let zed = model("Zed", &[ID, "z Int"]);
+    let user = model("User", &[ID, NAME, CREATED]);
+    let article = post.replace("Post", "Article");
+    let base = format!("{tag}\n{post}\n{zed}");
+    let theirs = format!("{tag}\n{slug}\n{zed}");
+    let mut cases = Vec::new();
+    // Ours, and the block that holds the new field.
+    for (ours, block) in [
+        // A field in another model.
+        (
+            format!("{tag}\n{post}\n{}", model("Zed", &[ID, "z Int", "y Int"])),
+            slug.clone(),
+        ),
+        // A whole new model above.
+        (format!("{tag}\n{user}\n{post}\n{zed}"), slug.clone()),
+        // Renamed, also with a new model below that shares no field with it.
+        (
+            format!("{tag}\n{article}\n{zed}"),
+            slug.replace("Post", "Article"),
+        ),
+        (
+            format!("{tag}\n{article}\n{}\n{zed}", model("New", &["code Int @id", "q Int"])),
+            slug.replace("Post", "Article"),
+        ),
+        // Moved up.
+        (format!("{post}\n{tag}\n{zed}"), slug.clone()),
+    ] {
+        cases.push(([base.clone(), ours, theirs.clone()], block));
+    }
+    // Moved down: long enough that git takes `Zed` as the block that moved.
+    let (body, likes) = ("body String", "likes Int");
+    let post = model("Post", &[ID, NAME, CREATED, body, likes]);
+    let slug = model("Post", &[ID, NAME, SLUG, CREATED, body, likes]);
+    cases.push((
+        [
+            format!("{tag}\n{post}\n{zed}"),
+            format!("{tag}\n{zed}\n{post}"),
+            format!("{tag}\n{slug}\n{zed}"),
+        ],
+        slug,
+    ));
+    for (sides, block) in cases {
+        assert_as_git(&sides);
+        each(refs(&sides), |sides, diff| {
+            let r = report(sides, diff);
+            assert!(r.outcome.text().contains(&block), "{r:?}");
+        });
+    }
+}
+
+/// One side renames a model, and the other removes or renames a field in it.
+#[test]
+fn a_change_to_a_renamed_model_stays_clean() {
+    let crlf = |s: String| s.replace('\n', "\r\n");
+    let among = |s: String| {
+        let (tag, zed) = (model("Tag", &[ID, "t Int"]), model("Zed", &[ID, "z Int"]));
+        format!("{tag}\n{s}\n{zed}")
+    };
+    let fields = [ID, NAME, CREATED];
+    let base = model("Post", &fields);
+    let ours = model("Article", &fields);
+    let (less, made) = ([ID, NAME], [ID, NAME, MADE]);
+    let removal = [base.clone(), ours.clone(), model("Post", &less)];
+    let rename = [base.clone(), ours.clone(), model("Post", &made)];
+    let below = format!("{ours}\n{}", model("New", &["code Int @id", "q Int"]));
+    // The versions, and the fields of the merged `Article`.
+    let cases: [(_, &[&str]); 6] = [
+        (removal.clone(), &less),
+        (rename.clone(), &made),
+        // Both renamed the model.
+        ([base.clone(), ours, model("Article", &less)], &less),
+        (removal.map(among), &less),
+        (rename.map(among), &made),
+        // Also with a new model below that shares no field with it.
+        ([base, below, model("Post", &less)], &less),
+    ];
+    for (sides, fields) in cases {
+        let article = model("Article", fields);
+        for (sides, article) in [
+            (sides.clone(), article.clone()),
+            (sides.map(crlf), crlf(article)),
+        ] {
+            assert_as_git(&sides);
+            each(refs(&sides), |sides, diff| {
+                let r = report(sides, diff);
+                assert!(r.outcome.text().contains(&article), "{r:?}");
+            });
+        }
+    }
+}
+
+/// Theirs removes or renames a field of `Post`, and git does that in the new
+/// `User` instead.
+#[test]
+fn a_change_that_lands_in_a_similar_model_conflicts() {
+    let fields = [ID, NAME, CREATED];
+    let user = model("User", &fields);
+    let ours = format!("{user}\n{}", model("Post", &[ID, TITLE]));
+    for (theirs, key) in [
+        (model("Post", &[ID, NAME]), "User.createdAt"),
+        (model("Post", &[ID, NAME, MADE]), "User.made"),
+    ] {
+        assert_conflicts(&[model("Post", &fields), ours.clone(), theirs], key);
+    }
+}
+
+/// Ours adds a `User` like `Post`, and renames and reworks `Post` to `Article`.
+/// Git makes theirs' change to `Post` in `User`. The names look the same as
+/// `Post` renamed to `User` beside a new `Article`, so neither is certain.
+#[test]
+fn a_similar_model_beside_a_renamed_one_conflicts() {
+    let crlf = |s: String| s.replace('\n', "\r\n");
+    let fields = [ID, NAME, CREATED];
+    let base = model("Post", &fields);
+    let user = model("User", &fields);
+    let article = model("Article", &[ID, TITLE]);
+    let above = format!("{user}\n{article}");
+    let below = format!("{article}\n{user}");
+    // `Post` renamed, with a new model that shares only `id`.
+    let new = format!(
+        "{}\n{}",
+        model("Article", &fields),
+        model("New", &[ID, "q Int"])
+    );
+    let slug = model("Post", &[ID, NAME, CREATED, SLUG]);
+    let less = model("Post", &[ID, NAME]);
+    let made = model("Post", &[ID, NAME, MADE]);
+
+    let sides = [base.clone(), above.clone(), slug.clone()];
+    let wrong = format!(
+        "{}\n{article}",
+        model("User", &[ID, NAME, CREATED, SLUG])
+    );
+    each(refs(&sides), |sides, diff| {
+        assert_eq!(git(sides, diff).text, wrong, "{diff:?}");
+    });
+
+    for (ours, theirs, key) in [
+        (&above, &slug, "User.slug"),
+        (&below, &slug, "User.slug"),
+        (&new, &slug, "Article.slug"),
+    ] {
+        let sides = [base.clone(), ours.clone(), theirs.clone()];
+        assert_refused(&sides, key);
+        assert_refused(&sides.map(crlf), key);
+    }
+    for (ours, theirs, key) in [
+        (&above, &less, "User.createdAt"),
+        (&above, &made, "User.made"),
+        (&below, &less, "User.createdAt"),
+        (&new, &less, "Article.createdAt"),
+    ] {
+        let sides = [base.clone(), ours.clone(), theirs.clone()];
+        assert_conflicts(&sides, key);
+        assert_conflicts(&sides.map(crlf), key);
+    }
+}
+
+/// Ours only renames two models that share a field, and theirs changes one.
+#[test]
+fn a_change_beside_two_renamed_models_stays_clean() {
+    let crlf = |s: String| s.replace('\n', "\r\n");
+    let fields = [ID, NAME, CREATED];
+    let two = |post: &str, fields: &[&str], tag: &str| {
+        format!("{}\n{}", model(post, fields), model(tag, &[ID, "t Int"]))
+    };
+    let changes: [&[&str]; 2] = [&[ID, NAME, CREATED, SLUG], &[ID, NAME]];
+    for changed in changes {
+        let sides = [
+            two("Post", &fields, "Tag"),
+            two("Article", &fields, "Label"),
+            two("Post", changed, "Tag"),
+        ];
+        let want = two("Article", changed, "Label");
+        for (sides, want) in [(sides.clone(), want.clone()), (sides.map(crlf), crlf(want))] {
+            assert_as_git(&sides);
+            each(refs(&sides), |sides, diff| {
+                assert_eq!(report(sides, diff).outcome.text(), want, "{diff:?}");
+            });
+        }
+    }
+}
+
+#[test]
+fn a_wrong_block_is_not_judged_in_a_file_that_cant_be_read() {
+    assert_as_git(&similar_model_above().map(|s| format!("table X {{\n}}\n{s}")));
+    assert_as_git(&similar_model_above().map(|s| format!("{s}/* x\n")));
 }
 
 #[test]

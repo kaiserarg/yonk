@@ -45,6 +45,14 @@
 //! markers around those arrays alone (see `merge_marking_arrays`); with any
 //! other clash the whole file is one conflict.
 //!
+//! When both sides only added objects to an array, and git's line merge
+//! conflicts because they went to the same place, both are kept, ours first,
+//! if every object of the list has its own `author_id`, `name` or `url`. An
+//! item edited, removed or moved on either side, a list of anything but
+//! objects, new items that may be the same one or share an id, or a number
+//! anywhere in the document that both sides changed alike and that may count
+//! the list keep the conflict: see `keep_both_added` and `same_new_count`.
+//!
 //! Key order follows ours. A key only theirs added goes right after the key
 //! that precedes it in theirs (after any keys ours added at the same place).
 //! When every version of an object has its keys in sorted (byte) order, as
@@ -168,9 +176,10 @@ pub fn merge_with(
     let Some((b, mut o, mut t)) = parse_all(base, ours, theirs) else {
         return Structured::Unsupported;
     };
+    let add_items = !same_new_count(Some(&b.root), &o.root, &t.root);
     resolve_bumps(&b.root, &mut o.root, &mut t.root);
     resolve_scripts(&b, &mut o, &mut t);
-    let lines = ArrayLines::package_json(o.indent, diff_algorithm);
+    let lines = ArrayLines::package_json(o.indent, diff_algorithm, add_items);
     merge_docs(&b, &o, &t, ours.len() + theirs.len() / 8, Some(lines))
 }
 
@@ -183,6 +192,9 @@ pub fn merge_with(
 /// git would, on that array's own text: the result must parse back as one
 /// array printed the same way, with no duplicate keys, or it is a conflict.
 /// Unlike in [`merge`], both sides may edit different lines of one element.
+/// Where those lines conflict only because both sides added objects at one
+/// place, all of them are kept, ours first, when each object of the list is
+/// told apart by its `author_id`, `name` or `url` (see `keep_both_added`).
 /// A duplicate key elsewhere is kept as it is when neither side touched any
 /// of its copies.
 ///
@@ -214,6 +226,7 @@ pub fn merge_config_with(
         indent: o.indent,
         alg: diff_algorithm,
         whole_items: false,
+        add_items: !same_new_count(Some(&b.root), &o.root, &t.root),
         refused: None,
     };
     merge_docs(&b, &o, &t, ours.len() + theirs.len() / 8, Some(lines))
@@ -268,7 +281,11 @@ fn merge_loose(base: &str, ours: &str, theirs: &str) -> Structured {
 /// return [`Structured::Unsupported`] (a layout it does not handle).
 pub fn clashes(base: &str, ours: &str, theirs: &str) -> Option<Vec<Clash>> {
     let (b, o, t) = parse_all(base, ours, theirs)?;
-    let lines = ArrayLines::package_json(o.indent, crate::line::DiffAlgorithm::default());
+    let lines = ArrayLines::package_json(
+        o.indent,
+        crate::line::DiffAlgorithm::default(),
+        !same_new_count(Some(&b.root), &o.root, &t.root),
+    );
     let mut raw = Vec::new();
     collect_clashes(
         Some(&b.root),
@@ -1075,6 +1092,10 @@ struct ArrayLines<'i> {
     alg: crate::line::DiffAlgorithm,
     /// Whether each element must come out whole (see [`items_kept`]).
     whole_items: bool,
+    /// Whether objects both sides added at one place are all kept (see
+    /// [`keep_both_added`]). Off for the whole document when both sides made
+    /// the same change to what may be a count (see [`same_new_count`]).
+    add_items: bool,
     /// Where to put the arrays that can't merge as lines, each leaving a
     /// placeholder in the result, instead of conflicting on the first (see
     /// [`merge_marking_arrays`]).
@@ -1092,11 +1113,12 @@ struct RefusedArray {
 impl<'i> ArrayLines<'i> {
     /// The rule for `package.json`, shared by [`merge_with`], [`clashes`] and
     /// [`merge_marking_arrays`].
-    fn package_json(indent: &'i str, alg: crate::line::DiffAlgorithm) -> Self {
+    fn package_json(indent: &'i str, alg: crate::line::DiffAlgorithm, add_items: bool) -> Self {
         ArrayLines {
             indent,
             alg,
             whole_items: true,
+            add_items,
             refused: None,
         }
     }
@@ -1128,12 +1150,13 @@ pub(super) fn merge_marking_arrays(
         return None;
     }
     let (b, mut o, mut t) = parse_all(base, ours, theirs)?;
+    let add_items = !same_new_count(Some(&b.root), &o.root, &t.root);
     resolve_bumps(&b.root, &mut o.root, &mut t.root);
     resolve_scripts(&b, &mut o, &mut t);
     let refused = RefCell::new(Vec::new());
     let lines = ArrayLines {
         refused: Some(&refused),
-        ..ArrayLines::package_json(o.indent, opts.diff_algorithm)
+        ..ArrayLines::package_json(o.indent, opts.diff_algorithm, add_items)
     };
     let cap = ours.len() + theirs.len() / 8;
     let Structured::Clean(text) = merge_docs(&b, &o, &t, cap, Some(lines)) else {
@@ -1885,10 +1908,11 @@ fn merge_value<'a>(
 }
 
 /// Line merge of an array changed on both sides, each version printed as it
-/// sits at `depth`. `None` (a conflict) unless the line merge is clean and
-/// its result parses back as one array that prints the same way and holds no
-/// object with two keys that decode to the same string. With
-/// `whole_items`, [`items_kept`] must hold too.
+/// sits at `depth`. When the line merge conflicts, [`keep_both_added`]
+/// decides. Otherwise `None` (a conflict) unless the clean result parses back
+/// as one array that prints the same way and holds no object with two keys
+/// that decode to the same string. With `whole_items`, [`items_kept`] must
+/// hold too.
 fn merge_array_lines<'a>(
     b: &Value<'a>,
     o: &Value<'a>,
@@ -1921,7 +1945,7 @@ fn merge_array_lines<'a>(
         &opts,
     );
     if !lm.is_clean() {
-        return None;
+        return keep_both_added(b, o, t, lines);
     }
     let text = lm.text.strip_suffix('\n')?;
     let mut p = Parser {
@@ -1945,6 +1969,255 @@ fn merge_array_lines<'a>(
         inline: None,
         gaps: None,
     })
+}
+
+/// The keys that can tell the objects of a list apart, tried in this order.
+const ITEM_KEYS: [&str; 3] = ["author_id", "name", "url"];
+
+/// Array `b` with the objects both sides added to it: in each place ours'
+/// first, then theirs'. `None` (a conflict) unless all of this holds:
+///
+/// - Every item of the three versions is an object, and one of [`ITEM_KEYS`]
+///   is in all of them, a non-empty string no other item of that version has.
+/// - Both sides hold every item of `b` with the same text and in the same
+///   order, so neither edited, removed or moved one.
+/// - No new item of ours can be the same as, or clash with, one of theirs
+///   (see [`share_a_new_value`]).
+/// - Each version is laid out over several lines, with no duplicate key.
+/// - Nothing in the document that both sides changed alike may be a count of
+///   the list ([`ArrayLines::add_items`]).
+fn keep_both_added<'a>(
+    b: &Value<'a>,
+    o: &Value<'a>,
+    t: &Value<'a>,
+    lines: ArrayLines<'_>,
+) -> Option<Value<'a>> {
+    if !lines.add_items
+        || [b, o, t]
+            .iter()
+            .any(|v| v.inline.is_some() || has_duplicate_keys(v))
+    {
+        return None;
+    }
+    let (Kind::Array(bi), Kind::Array(oi), Kind::Array(ti)) = (&b.kind, &o.kind, &t.kind) else {
+        return None;
+    };
+    if !ITEM_KEYS
+        .iter()
+        .any(|key| [bi, oi, ti].iter().all(|items| told_apart_by(items, key)))
+    {
+        return None;
+    }
+    let (ours, theirs) = (added_items(bi, oi)?, added_items(bi, ti)?);
+    let base: Vec<_> = bi.iter().collect();
+    if share_a_new_value(&base, &ours.concat(), &theirs.concat(), true)? {
+        return None;
+    }
+    let mut items = Vec::with_capacity(oi.len() + ti.len() - bi.len());
+    let mut old = bi.iter();
+    for (ours, theirs) in ours.into_iter().zip(theirs) {
+        items.extend(ours.into_iter().chain(theirs).cloned());
+        items.extend(old.next().cloned());
+    }
+    let merged = Value {
+        kind: Kind::Array(items),
+        inline: None,
+        gaps: None,
+    };
+    items_kept(b, o, t, &merged, lines.indent).then_some(merged)
+}
+
+/// Whether every item is an object whose member `key` is a non-empty string
+/// that no other item has.
+fn told_apart_by(items: &[Value<'_>], key: &str) -> bool {
+    let mut seen = HashSet::new();
+    items.iter().all(|item| {
+        let Kind::Object(members) = &item.kind else {
+            return false;
+        };
+        let id = members
+            .iter()
+            .find(|(k, _)| decode_key(k).is_some_and(|k| k == key))
+            .and_then(|(_, v)| match v.kind {
+                Kind::Scalar(s) if s.starts_with('"') => decode_key(s),
+                _ => None,
+            });
+        id.is_some_and(|id| !id.is_empty() && seen.insert(id))
+    })
+}
+
+/// The items `side` added to `base`, one list for the place before each base
+/// item and one for the end. `None` unless `side` still holds every base item
+/// unchanged and in order.
+fn added_items<'v, 'a>(
+    base: &[Value<'a>],
+    side: &'v [Value<'a>],
+) -> Option<Vec<Vec<&'v Value<'a>>>> {
+    let mut places = vec![Vec::new()];
+    let mut old = base.iter().peekable();
+    for item in side {
+        if old.next_if(|b| same_text(b, item)).is_some() {
+            places.push(Vec::new());
+        } else {
+            places.last_mut()?.push(item);
+        }
+    }
+    old.peek().is_none().then_some(places)
+}
+
+/// Whether an object of `ours` and one of `theirs`, new on each side, have the
+/// same value for some member, also inside nested objects and arrays: two new
+/// items with `"id": 7`. A value like a role is meant to repeat, so a member
+/// that already has one value twice in `base` doesn't count, but at the `top`
+/// an [`ITEM_KEYS`] member always does. `None` when a string does not decode.
+fn share_a_new_value(
+    base: &[&Value<'_>],
+    ours: &[&Value<'_>],
+    theirs: &[&Value<'_>],
+    top: bool,
+) -> Option<bool> {
+    let mut fields: HashMap<Cow<'_, str>, [Vec<&Value<'_>>; 3]> = HashMap::new();
+    for (version, values) in [base, ours, theirs].into_iter().enumerate() {
+        for value in values {
+            if let Kind::Object(members) = &value.kind {
+                for (k, v) in members {
+                    fields.entry(decode_key(k)?).or_default()[version].push(v);
+                }
+            }
+        }
+    }
+    for (key, [base, ours, theirs]) in &fields {
+        if ours.is_empty() || theirs.is_empty() {
+            continue;
+        }
+        let listed = top && ITEM_KEYS.contains(&key.as_ref());
+        // Each value as a whole, then what the arrays among them hold.
+        let [in_base, in_ours, in_theirs] = [base, ours, theirs].map(|values| {
+            let mut out = Vec::new();
+            values.iter().for_each(|v| push_items(v, &mut out));
+            out
+        });
+        if same_unrepeated(base, ours, theirs, listed)?
+            || same_unrepeated(&in_base, &in_ours, &in_theirs, listed)?
+            || share_a_new_value(&in_base, &in_ours, &in_theirs, false)?
+        {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// Whether `ours` and `theirs` have a value in common, and `base` has none
+/// twice or the values are `listed` ones, which never repeat. `None` when a
+/// string does not decode.
+fn same_unrepeated(
+    base: &[&Value<'_>],
+    ours: &[&Value<'_>],
+    theirs: &[&Value<'_>],
+    listed: bool,
+) -> Option<bool> {
+    let plain = |values: &[&Value<'_>]| -> Option<Vec<String>> {
+        values.iter().map(|v| plain_text(v)).collect()
+    };
+    let in_ours: HashSet<String> = plain(ours)?.into_iter().collect();
+    if !plain(theirs)?.iter().any(|v| in_ours.contains(v)) {
+        return Some(false);
+    }
+    let mut seen = HashSet::new();
+    Some(listed || plain(base)?.into_iter().all(|v| seen.insert(v)))
+}
+
+/// Push `v`, or in place of an array its items at any depth.
+fn push_items<'v, 'a>(v: &'v Value<'a>, out: &mut Vec<&'v Value<'a>>) {
+    match &v.kind {
+        Kind::Array(items) => items.iter().for_each(|v| push_items(v, out)),
+        _ => out.push(v),
+    }
+}
+
+/// `v` as text that is the same for every layout, escape and number format
+/// of one value. `None` when a string does not decode.
+fn plain_text(v: &Value<'_>) -> Option<String> {
+    let string = |s: &str| decode_key(s).map(|s| format!("{s:?}"));
+    Some(match &v.kind {
+        Kind::Scalar(s) if s.starts_with('"') => string(s)?,
+        Kind::Scalar(s) => s
+            .parse::<f64>()
+            .map_or_else(|_| (*s).to_owned(), |n| (n + 0.0).to_string()),
+        Kind::Merged(_) => return None,
+        Kind::Array(items) => {
+            let items: Option<Vec<_>> = items.iter().map(plain_text).collect();
+            format!("[{}]", items?.join(","))
+        }
+        Kind::Object(members) => {
+            let mut members = members
+                .iter()
+                .map(|(k, v)| Some(format!("{}:{}", string(k)?, plain_text(v)?)))
+                .collect::<Option<Vec<_>>>()?;
+            members.sort_unstable();
+            format!("{{{}}}", members.join(","))
+        }
+    })
+}
+
+/// Whether both sides made the same change, anywhere in the document, to a
+/// value that may count the items of a list: `"total": 2` to `3`, beside the
+/// list, above it or in another object, would be wrong for a list that keeps
+/// what both added. A value only both sides have counts as changed. This
+/// can't tell a count from any other number, so it answers for all of them.
+///
+/// Items of an array have no key to match them by. When both sides only added
+/// some, an item both added is the same change; after any other edit on both
+/// sides, every number in the array may be one.
+fn same_new_count(b: Option<&Value<'_>>, o: &Value<'_>, t: &Value<'_>) -> bool {
+    if b == Some(o) || b == Some(t) {
+        return false;
+    }
+    match (&o.kind, &t.kind) {
+        (Kind::Scalar(_), Kind::Scalar(_)) => o == t && holds_number(o),
+        (Kind::Object(om), Kind::Object(tm)) => {
+            let bm = match b.map(|b| &b.kind) {
+                Some(Kind::Object(bm)) => bm.as_slice(),
+                _ => &[],
+            };
+            let index = |m| -> HashMap<&str, &Value<'_>> {
+                let m: &[(&str, Value<'_>)] = m;
+                m.iter().map(|(k, v)| (*k, v)).collect()
+            };
+            let (bm, tm) = (index(bm), index(tm));
+            om.iter().any(|(k, o)| {
+                tm.get(k)
+                    .is_some_and(|t| same_new_count(bm.get(k).copied(), o, t))
+            })
+        }
+        (Kind::Array(oi), Kind::Array(ti)) => {
+            let bi = match b.map(|b| &b.kind) {
+                Some(Kind::Array(bi)) => bi.as_slice(),
+                _ => &[],
+            };
+            let (Some(ours), Some(theirs)) = (added_items(bi, oi), added_items(bi, ti)) else {
+                return holds_number(o);
+            };
+            // An item that does not decode is taken for a shared one.
+            let ours: HashSet<_> = ours.into_iter().flatten().map(plain_text).collect();
+            theirs
+                .into_iter()
+                .flatten()
+                .any(|t| holds_number(t) && (ours.contains(&plain_text(t)) || ours.contains(&None)))
+        }
+        _ => false,
+    }
+}
+
+/// Whether `v` is or holds a number, or a string with a digit in it (`"3"`,
+/// `"3 people"`).
+fn holds_number(v: &Value<'_>) -> bool {
+    match &v.kind {
+        Kind::Scalar(s) => s.contains(|c: char| c.is_ascii_digit()),
+        Kind::Merged(s) => s.contains(|c: char| c.is_ascii_digit()),
+        Kind::Array(items) => items.iter().any(holds_number),
+        Kind::Object(members) => members.iter().any(|(_, v)| holds_number(v)),
+    }
 }
 
 /// Put an array [`merge_array_lines`] refused in [`ArrayLines::refused`] and

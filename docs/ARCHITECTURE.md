@@ -141,6 +141,52 @@ the record's key names the current `HEAD` and `MERGE_HEAD` (bead yonk-0hko).
 `yonk check` flags a resolution that drops what a linked file relies on
 (bead yonk-slg.61).
 
+A second rule needs no conflict elsewhere (bead yonk-zerh0): git's conflict
+stays when one side adds a call to a method the other side deleted in another
+file. In vscode 613fe2ad5a63 (`agentService.ts`) git conflicts the calling
+file, and a clean entity merge there called a method that was gone. The rule
+applies when all of these hold (`deleted_method_calls` in `merge_cmd.rs`):
+
+- git is merging one known commit (`merge_context`): a `git merge` of one
+  commit (exactly one `GITHEAD_<commit>`, so not an octopus merge), or a
+  commit that a rebase or cherry-pick applies (bead yonk-3ud2r). That commit
+  comes from git's label for the other side (`--theirs-label=%Y`, git 2.44 or
+  newer) or, without a label, from the state git keeps during a rebase or a
+  cherry-pick of several commits. The default driver passes no label, so a
+  cherry-pick of a single commit is not covered there. A picked merge commit,
+  `am`, `revert` and `stash` never are.
+- The file is code Yonk parses, its entity merge is clean, and git's own line
+  merge conflicts it. Where git merges clean too, `yonk merge` says nothing.
+- A side's added lines call the name as a method (`added_calls`: `.name(`,
+  `.name?.(`, `.name<T>(`, `.name::<T>(`), outside strings and `//` comments,
+  and the merged text keeps the call.
+- The other side removed a method of that name from another file, or deleted
+  that file (`calls_to_deleted_methods`). A deleted top-level function does
+  not count.
+- Nothing the call could mean still defines the name. In the files either side
+  changed, any definition of that name counts. In an unchanged file, only one
+  the calling file or the file that lost the method could reach counts
+  (`defines_for`): a method whose class or other owner either of them names,
+  or a top-level definition in a module either of them names. So an unrelated
+  class with a method of the same name does not hide the deletion.
+
+It reads the other files from git, not from the work tree or
+`.git/yonk/merge-run`, so the order git merges files in does not matter. In a
+`git merge` the three versions are the merge base, `HEAD` and the merged
+commit; in a rebase or cherry-pick they are the picked commit's parent, the
+index and the picked commit (`merge_revs`). It reads the files of the caller's
+language (TypeScript, TSX and JavaScript count as one) that either side changed
+from the base, merged in memory where both did, then the unchanged files of
+the base that contain the name (`git grep`). The cheap tests come first, so
+most merges read no other file.
+
+The kept conflict is reported like a link (`cross-file-conflict`), and stderr
+names the method, the side that deleted it and the file: ``kept git's
+conflict: its new code calls `unregister`, which ours deleted in
+registry.ts``. It is not recorded in `merge-run`, so `yonk conflicts` lists no
+link for it. The lookup is by name, not by type. Any error, or a file that
+mentions the name but can't be read or parsed, leaves the merge as it is.
+
 ### Rival tests (beads yonk-qj2l, yonk-4olq)
 
 Two sides can add tests that expect opposite behaviour of the same code. In

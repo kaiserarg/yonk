@@ -32,10 +32,12 @@
 //!   with a syntax error.
 //!
 //! [`FileVersions`] has the same empty text for a missing and an empty file,
-//! so a file one side truncated to nothing looks deleted. A file of ours is
-//! looked up in the repository before anything is reported; an emptied file of
-//! theirs can't be told from a deleted one, as the repository has our tree.
-//! Both go for the files of a directory too.
+//! so a file one side truncated to nothing looks deleted, though Go embeds it.
+//! Before anything is reported, a repository that knows the merged tree
+//! ([`RepoFiles::in_merged_tree`]) says which files are still there, whichever
+//! side emptied them. One that doesn't know has our tree: a file of ours is
+//! looked up in it, but an emptied file of theirs can't be told from a deleted
+//! one. All this goes for the files of a directory too.
 //!
 //! # Cost
 //!
@@ -45,9 +47,11 @@
 //! the deleted file's name or, with a repository, the first directory on the
 //! way to it from the Go file. So a directive line that base already had, but
 //! that did nothing there, is not noticed when a side makes it work. The
-//! repository is read at most once for files, and only for those about to be
+//! repository is asked at most once which files the merged tree has and, if it
+//! doesn't know, read at most once for files, and only for those about to be
 //! reported. For each directory about to be reported, it lists the files below
-//! it once, and the files of some names (`go.mod`) once.
+//! it once, is asked once which of the deleted ones the merged tree has, and
+//! lists the files of some names (`go.mod`) once.
 
 use super::{
     is_under_dir, FileAnalysis, FileVersions, Finding, FindingKind, MergeSide, RepoFiles, BASE,
@@ -60,8 +64,9 @@ use tree_sitter::Node;
 const DIRECTIVE: &str = "//go:embed";
 
 /// Run this check over the files of a merge and the analyses of those in a
-/// supported language. `repo` tells a file ours deleted from one it emptied,
-/// and which files are left in a directory.
+/// supported language. `repo` tells a deleted file from an emptied one (only
+/// for ours, if it doesn't know the merged tree), and which files are left in
+/// a directory.
 pub(super) fn run(
     files: &[FileVersions],
     analyses: &[FileAnalysis],
@@ -273,9 +278,16 @@ impl Directory<'_> {
         {
             return false;
         }
-        // Ours may have only emptied its files; the repository has our tree.
+        // `side` may have only emptied its files, and Go embeds an empty one.
+        let paths: Vec<String> = gone.iter().map(|f| f.path.to_string()).collect();
+        let kept = repo.in_merged_tree(&paths);
+        if kept.as_ref().is_some_and(|kept| !kept.is_empty()) {
+            return false;
+        }
+        // If the merged tree is unknown, the repository has our tree.
+        let look_up = kept.is_none() && side == MergeSide::Ours;
         let mut names = BTreeSet::from(["go.mod"]);
-        if side == MergeSide::Ours {
+        if look_up {
             names.extend(gone.iter().map(|f| file_name(f.path)));
         }
         let names: Vec<String> = names.into_iter().map(str::to_string).collect();
@@ -283,7 +295,7 @@ impl Directory<'_> {
             return false;
         };
         let gone: BTreeSet<&str> = gone.iter().map(|f| f.path).collect();
-        let emptied = side == MergeSide::Ours && named.iter().any(|p| gone.contains(p.as_str()));
+        let emptied = look_up && named.iter().any(|p| gone.contains(p.as_str()));
         let mut paths = named.iter().map(String::as_str);
         !emptied
             && !paths.any(|p| self.other_module(p))
@@ -347,9 +359,18 @@ fn ignore_dir(path: &str) -> Option<&str> {
         .filter(|dir| dir.is_empty() || dir.ends_with('/'))
 }
 
-/// Drop the findings about a file of ours that `repo` still has: ours only
-/// emptied it, and an empty file can be embedded.
+/// Drop the findings about a file that the merged tree still has: a side only
+/// emptied it, and an empty file can be embedded. If `repo` doesn't know the
+/// merged tree, it has ours, which can only clear the files of ours.
 fn drop_emptied(found: &mut Vec<Finding>, repo: &dyn RepoFiles) {
+    if found.is_empty() {
+        return;
+    }
+    let symbols: Vec<String> = found.iter().map(|f| f.symbol.clone()).collect();
+    if let Some(kept) = repo.in_merged_tree(&symbols) {
+        found.retain(|f| !kept.contains(&f.symbol));
+        return;
+    }
     let wanted: Vec<String> = found
         .iter()
         .filter(|f| f.side == Some(MergeSide::Ours))
@@ -586,9 +607,10 @@ mod tests {
     use super::*;
     use std::cell::Cell;
 
-    /// A repository with no other files, counting the calls to `files_under`.
+    /// A repository with no other files, counting the calls to `files_under`,
+    /// and the changed files that its merged tree has, if it knows.
     #[derive(Default)]
-    struct Repo(Cell<usize>);
+    struct Repo(Cell<usize>, Option<Vec<String>>);
 
     impl RepoFiles for Repo {
         fn files_named(&self, _: &[String]) -> Option<Vec<String>> {
@@ -598,6 +620,12 @@ mod tests {
         fn files_under(&self, _: &str) -> Option<Vec<String>> {
             self.0.set(self.0.get() + 1);
             Some(Vec::new())
+        }
+
+        fn in_merged_tree(&self, paths: &[String]) -> Option<Vec<String>> {
+            let mut kept = self.1.clone()?;
+            kept.retain(|p| paths.contains(p));
+            Some(kept)
         }
 
         fn read(&self, paths: &[String]) -> Vec<Option<String>> {
@@ -684,5 +712,61 @@ mod tests {
         assert!(peak > 0);
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(repo.0.get(), 1);
+    }
+
+    /// Unknown and "none of them" both keep the finding; one file that is still
+    /// there, though empty, clears it.
+    #[test]
+    fn a_file_the_merged_tree_has_was_only_emptied() {
+        const FILE: &str =
+            "package a\n\nimport _ \"embed\"\n\n//go:embed web/x.txt\nvar T string\n";
+        const DIR: &str = "package a\n\nimport \"embed\"\n\n//go:embed web\nvar F embed.FS\n";
+        const X: &str = "a/web/x.txt";
+        const Y: &str = "a/web/y.txt";
+        // (name, Go file, deleted or emptied, what the merged tree has, findings)
+        type Case<'a> = (
+            &'a str,
+            &'a str,
+            &'a [&'a str],
+            Option<&'a [&'a str]>,
+            usize,
+        );
+        let cases: [Case; 9] = [
+            ("file, unknown", FILE, &[X], None, 1),
+            ("file, deleted", FILE, &[X], Some(&[]), 1),
+            ("file, emptied", FILE, &[X], Some(&[X]), 0),
+            ("file, another emptied", FILE, &[X, Y], Some(&[Y]), 1),
+            ("directory, unknown", DIR, &[X], None, 1),
+            ("directory, deleted", DIR, &[X], Some(&[]), 1),
+            ("directory, emptied", DIR, &[X], Some(&[X]), 0),
+            ("directory, both deleted", DIR, &[X, Y], Some(&[]), 1),
+            ("directory, one emptied", DIR, &[X, Y], Some(&[Y]), 0),
+        ];
+        for (name, src, gone, kept, want) in cases {
+            for side in [MergeSide::Ours, MergeSide::Theirs] {
+                let versions = |path, base, removing, adding, merged| {
+                    let (ours, theirs) = match side {
+                        MergeSide::Ours => (removing, adding),
+                        MergeSide::Theirs => (adding, removing),
+                    };
+                    FileVersions {
+                        path,
+                        base,
+                        ours,
+                        theirs,
+                        merged,
+                    }
+                };
+                let mut files = vec![versions("a/b.go", "", "", src, src)];
+                files.extend(
+                    gone.iter()
+                        .map(|p| versions(p, "hello\n", "", "hello\n", "")),
+                );
+                let kept = kept.map(|kept| kept.iter().map(|p| p.to_string()).collect());
+                let (_, found) = cost(&files, Some(&Repo(Cell::default(), kept)));
+                assert_eq!(found.len(), want, "{name}, {side:?}: {found:?}");
+                assert!(found.iter().all(|f| f.side == Some(side)), "{found:?}");
+            }
+        }
     }
 }
