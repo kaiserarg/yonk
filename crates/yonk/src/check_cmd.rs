@@ -176,6 +176,20 @@ struct Blobs {
     head: Option<String>,
 }
 
+impl Blobs {
+    /// The blob the merge takes as it is (`None` in it: no file), if it doesn't
+    /// have to merge the two sides.
+    fn taken(&self) -> Option<&Option<String>> {
+        if self.head == self.ancestor || self.base == self.head {
+            Some(&self.base)
+        } else if self.base == self.ancestor {
+            Some(&self.head)
+        } else {
+            None
+        }
+    }
+}
+
 /// Set to `1`, checks also the files that can't have a part in a finding.
 const EVERY_FILE_ENV: &str = "YONK_CHECK_EVERY_FILE";
 
@@ -248,8 +262,12 @@ fn check_refs_by(
     // Those left in conflict too, and which of them `merged_files` has.
     let mut all_changed: Vec<skip::Changed> = Vec::new();
     let mut merged_at: Vec<usize> = Vec::new();
+    // Whether the merge has each changed path, `None` if that is unknown. By
+    // blob, not by text: a file that is only empty is still there.
+    let mut in_merge: HashMap<&str, Option<bool>> = HashMap::with_capacity(paths.len());
     let mut report = Report::default();
     for (path, b) in &paths {
+        in_merge.insert(path, b.taken().map(|id| id.is_some()));
         let changed = |id: &Option<String>| id != &b.ancestor;
         let (Some(anc), Some(ours), Some(theirs)) =
             (text(&b.ancestor), text(&b.base), text(&b.head))
@@ -279,7 +297,11 @@ fn check_refs_by(
             continue;
         } else {
             match merge_text(repo, &base_c, path, anc, ours, theirs) {
-                Some(m) => m,
+                Some(m) => {
+                    // Also if nothing is left of its text.
+                    in_merge.insert(path, Some(true));
+                    m
+                }
                 None => {
                     report.conflicts.push(path.clone());
                     continue;
@@ -321,6 +343,11 @@ fn check_refs_by(
         rev: &base_c,
         skip: &|p| paths.contains_key(p),
     };
+    let tree = MergedFiles {
+        tree: &tree,
+        in_merge: &in_merge,
+        submodules: &unknown.submodules,
+    };
     let mut keep = vec![true; versions.len()];
     if !every_file {
         let relevant = skip::relevant(&all_changed);
@@ -353,6 +380,70 @@ struct Unknown<'a> {
     files: Vec<&'a str>,
     /// Submodules either side added, changed or removed.
     submodules: Vec<String>,
+}
+
+/// The base's tree, which also knows which files the merge has.
+struct MergedFiles<'a> {
+    tree: &'a dyn RepoFiles,
+    /// Every changed path, and whether the merge has it: `None` if that is
+    /// unknown, as for a conflict.
+    in_merge: &'a HashMap<&'a str, Option<bool>>,
+    /// Submodules either side added, changed or removed.
+    submodules: &'a [String],
+}
+
+// The trait has defaults for most of these: one that is not passed on would
+// silently lose findings.
+impl RepoFiles for MergedFiles<'_> {
+    fn package_manifests(&self) -> Vec<String> {
+        self.tree.package_manifests()
+    }
+
+    fn files_named(&self, names: &[String]) -> Option<Vec<String>> {
+        self.tree.files_named(names)
+    }
+
+    fn files_in(&self, dir: &str) -> Option<Vec<String>> {
+        self.tree.files_in(dir)
+    }
+
+    fn files_under(&self, dir: &str) -> Option<Vec<String>> {
+        self.tree.files_under(dir)
+    }
+
+    fn in_merged_tree(&self, paths: &[String]) -> Option<Vec<String>> {
+        // A file that became a submodule reads as deleted in `in_merge`.
+        let hidden = |p: &String| self.submodules.iter().any(|s| submodule_hides(s, p, false));
+        if paths.iter().any(hidden) {
+            return None;
+        }
+        let mut kept: HashSet<&str> = HashSet::new();
+        let mut unchanged: Vec<String> = Vec::new();
+        for path in paths {
+            match self.in_merge.get(path.as_str()) {
+                Some(None) => return None,
+                Some(Some(true)) => {
+                    kept.insert(path);
+                }
+                Some(Some(false)) => {}
+                None => unchanged.push(path.rsplit('/').next().unwrap_or(path).to_string()),
+            }
+        }
+        // The merge has the files neither side changed as the base has them.
+        let named = if unchanged.is_empty() {
+            Vec::new()
+        } else {
+            self.tree.files_named(&unchanged)?
+        };
+        let same = |p: &&String| !self.in_merge.contains_key(p.as_str());
+        kept.extend(named.iter().filter(same).map(String::as_str));
+        let kept = paths.iter().filter(|p| kept.contains(p.as_str()));
+        Some(kept.cloned().collect())
+    }
+
+    fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+        self.tree.read(paths)
+    }
 }
 
 /// Check those of `files` that `keep` says. A check may read a file left out,
@@ -451,6 +542,12 @@ impl RepoFiles for Recorder<'_> {
 
     fn files_under(&self, dir: &str) -> Option<Vec<String>> {
         self.list(dir, true, || self.repo.files_under(dir))
+    }
+
+    /// Asks for no file: the answer covers those left out too, so another round
+    /// would give the same one.
+    fn in_merged_tree(&self, paths: &[String]) -> Option<Vec<String>> {
+        self.repo.in_merged_tree(paths)
     }
 
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {
@@ -1879,6 +1976,132 @@ mod tests {
         let last = rounds(&r, "main", "pr", &["d"]).pop().unwrap();
         let keep = some(&["d/keep.py"]);
         assert_eq!(last.listed, [(keep.clone(), keep)]);
+    }
+
+    /// A repository that gives one answer about the merged tree.
+    struct Answers(Listed);
+
+    impl RepoFiles for Answers {
+        fn in_merged_tree(&self, _: &[String]) -> Option<Vec<String>> {
+            self.0.clone()
+        }
+
+        fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+            vec![None; paths.len()]
+        }
+    }
+
+    #[test]
+    fn the_recorder_forwards_in_merged_tree() {
+        let r = Repo::new("forward");
+        r.commit("init", &[("x", "x\n")]);
+        let ours = crate::gitread::TreeFiles {
+            repo: r.path(),
+            rev: "HEAD",
+            skip: &|_| false,
+        };
+        let answers = [some(&["x"]), some(&[]), None].map(Answers);
+        let mut cases: Vec<(&dyn RepoFiles, Listed)> = Vec::new();
+        cases.extend(answers.iter().map(|a| (a as &dyn RepoFiles, a.0.clone())));
+        // One side's tree is not the merge's.
+        cases.push((&ours, None));
+        for (repo, want) in cases {
+            let recorder = Recorder {
+                repo,
+                unknown: &Unknown::default(),
+                left_out: HashSet::from(["x"]),
+                asked_for: RefCell::default(),
+            };
+            assert_eq!(recorder.in_merged_tree(&["x".to_string()]), want);
+            assert!(recorder.asked_for.borrow().is_empty(), "{want:?}");
+        }
+    }
+
+    #[test]
+    fn the_merged_tree_is_known_but_for_conflicts() {
+        const TEXT: &str = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+        let r = Repo::new("merged-tree");
+        r.commit(
+            "init",
+            &[
+                ("d/emptied", TEXT),
+                ("d/edited", TEXT),
+                ("d/merged", TEXT),
+                ("d/same", TEXT),
+                ("d/deleted", TEXT),
+                ("d/conflict", "one\n"),
+                ("d/modify-delete", "one\n"),
+                ("d/sub", "file\n"),
+            ],
+        );
+        r.commit_bytes("empty", "d/same-empty", Some(b""));
+        r.commit_bytes("binary", "d/bin", Some(BIN_A));
+        r.git(&["checkout", "-q", "-b", "pr"]);
+        r.commit(
+            "pr",
+            &[
+                ("d/edited", "new\n"),
+                ("d/merged", &TEXT.replace('1', "one")),
+                ("d/deleted", ""),
+                ("d/conflict", "two\n"),
+                ("d/modify-delete", ""),
+            ],
+        );
+        r.commit_bytes("empty", "d/emptied", Some(b""));
+        r.commit_bytes("binary", "d/bin", Some(BIN_B));
+        r.commit_bytes("new binary", "d/new-bin", Some(BIN_A));
+        r.git(&["rm", "-q", "--cached", "d/sub"]);
+        let info = "160000,1111111111111111111111111111111111111111,d/sub";
+        r.git(&["update-index", "--add", "--cacheinfo", info]);
+        r.git(&["commit", "-q", "-m", "submodule"]);
+        r.git(&["checkout", "-q", "-f", "main"]);
+        r.commit(
+            "main",
+            &[
+                ("d/merged", &TEXT.replace('9', "nine")),
+                ("d/conflict", "three\n"),
+                ("d/modify-delete", "two\n"),
+            ],
+        );
+        r.commit_bytes("binary", "d/bin", Some(BIN_C));
+
+        let cases: [(&[&str], Listed); 15] = [
+            (&["d/emptied"], some(&["d/emptied"])),
+            (&["d/edited"], some(&["d/edited"])),
+            (&["d/merged"], some(&["d/merged"])),
+            (&["d/new-bin"], some(&["d/new-bin"])),
+            (&["d/same"], some(&["d/same"])),
+            (&["d/same-empty"], some(&["d/same-empty"])),
+            (&["d/deleted"], some(&[])),
+            // Another directory has a file of that name.
+            (&["same"], some(&[])),
+            (
+                &["d/same", "d/deleted", "d/never", "d/emptied"],
+                some(&["d/same", "d/emptied"]),
+            ),
+            (&["d/conflict"], None),
+            (&["d/modify-delete"], None),
+            (&["d/bin"], None),
+            (&["d/sub"], None),
+            (&["d/sub/x"], None),
+            (&["d/emptied", "d/conflict"], None),
+        ];
+        for (base, head) in SIDES {
+            let checks = RefCell::new(0);
+            let check = |_: &[FileVersions], repo: &dyn RepoFiles| {
+                *checks.borrow_mut() += 1;
+                for (paths, want) in &cases {
+                    let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+                    let got = repo.in_merged_tree(&paths);
+                    assert_eq!(&got, want, "{paths:?}, {head} onto {base}");
+                }
+                Vec::new()
+            };
+            let report = check_refs_by(r.path(), base, head, false, &check).unwrap();
+            let conflicts = ["d/bin", "d/conflict", "d/modify-delete"];
+            assert_eq!(report.conflicts, conflicts, "{head} onto {base}");
+            assert_eq!(checks.into_inner(), 1, "{head} onto {base}");
+        }
     }
 
     /// The paths [`skip::relevant`] keeps of `files`, each a path with its text

@@ -464,7 +464,9 @@ pub fn check_merge(files: &[FileVersions]) -> Vec<Finding> {
 /// that may declare the function or class of a new call with a string that a
 /// union lost (bead yonk-1lp83.239).
 /// Such files are only consulted, never checked, and never count as a
-/// place a symbol is still used.
+/// place a symbol is still used. Only
+/// [`in_merged_tree`](RepoFiles::in_merged_tree) is about the files the merge
+/// changed.
 pub trait RepoFiles {
     /// Candidate workspace manifests in this revision, repository-relative.
     fn package_manifests(&self) -> Vec<String> {
@@ -504,6 +506,17 @@ pub trait RepoFiles {
     /// files.
     fn files_under(&self, dir: &str) -> Option<Vec<String>> {
         let _ = dir;
+        None
+    }
+
+    /// Those of the repository-relative `paths` that the merge's result has,
+    /// including empty files and files the merge changed: [`FileVersions`] has
+    /// the same empty text for an empty file and a missing one. `None`, which
+    /// must never be read as "none of them", if that is unknown: an error, or
+    /// this reads any other tree than the merge's result. Our tree, for one,
+    /// still has the files theirs deleted.
+    fn in_merged_tree(&self, paths: &[String]) -> Option<Vec<String>> {
+        let _ = paths;
         None
     }
 
@@ -1609,7 +1622,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     member_kind_ecma::run(files, opaque, &mut out);
     impls_ecma::run(files, opaque, context.repo, &mut out);
     record_ecma::run(files, opaque, &mut out);
-    impls_go::run(files, opaque, &context.go_modules, &mut out);
+    impls_go::run(files, opaque, &context.go_modules, context.repo, &mut out);
     interface_method_go::run(files, opaque, &context.go_modules, &mut out);
     impls_rust::run(files, opaque, &mut out);
     private_mod_rust::run(files, opaque, context.repo, &mut out);
