@@ -230,10 +230,11 @@ struct Use<'a> {
     /// It reads the attribute of a new instance, `K(..).size`, though the
     /// member became a method.
     direct: bool,
-    /// A [`direct`](Self::direct) read that isn't [`sure`](Self::sure) though
-    /// the file can name the class: mostly the method is passed on as a value,
-    /// or the read is guarded. Unlike for other uses, one with the same place
-    /// and receiver may be sure, so the two are counted apart.
+    /// A [`direct`](Self::direct) read that a method there doesn't break: it
+    /// is passed on as a value, or the read is guarded. Unlike for other uses,
+    /// one with the same place and receiver may be sure, so the two are counted
+    /// apart. It doesn't depend on whether the file can name the class: an old
+    /// read must stay the same one when the other side adds the import.
     harmless: bool,
     /// The whole expression: the call, the attribute that is read, or for a
     /// [`direct`](Self::direct) read the [`operation`] on it.
@@ -537,29 +538,54 @@ fn count<'u, 'a: 'u>(uses: impl IntoIterator<Item = &'u Use<'a>>, like: &Use) ->
 /// How many sure uses `after` surely has that `before` doesn't: by how many
 /// uses it grew, whatever their receivers, less those that may be new ones
 /// with an unsure receiver.
+///
+/// An unsure use is an old one if `before` has one left with its place and
+/// receiver, at best one that is as [`harmless`](Use::harmless). The sure reads
+/// on a new instance take theirs first, so that a value read added beside an
+/// old `K().size + 1` isn't taken for that one.
 fn added<'u, 'a: 'u>(
     before: impl IntoIterator<Item = &'u Use<'a>>,
     after: impl IntoIterator<Item = &'u Use<'a>>,
 ) -> usize {
-    let (mut old, mut unsure) = (0usize, 0usize);
-    let mut left: HashMap<_, usize> = HashMap::new();
+    fn take(n: &mut usize) -> bool {
+        let any = *n > 0;
+        *n = n.saturating_sub(1);
+        any
+    }
+    let mut old = 0usize;
+    // How many are left that break, and that are harmless.
+    let mut left: HashMap<_, (usize, usize)> = HashMap::new();
     for u in before {
         old += 1;
-        *left
-            .entry((u.place.as_str(), u.receiver, u.harmless))
-            .or_default() += 1;
+        let (breaking, harmless) = left.entry((u.place.as_str(), u.receiver)).or_default();
+        *(if u.harmless { harmless } else { breaking }) += 1;
     }
     let mut new = 0usize;
+    let mut unsure = Vec::new();
     for u in after {
         new += 1;
-        if u.sure {
-            continue;
-        }
-        match left.get_mut(&(u.place.as_str(), u.receiver, u.harmless)) {
-            Some(n) if *n > 0 => *n -= 1,
-            _ => unsure += 1,
+        if !u.sure {
+            unsure.push(u);
+        } else if u.direct {
+            if let Some((breaking, _)) = left.get_mut(&(u.place.as_str(), u.receiver)) {
+                take(breaking);
+            }
         }
     }
+    // First those that are still as harmless, then those that no longer are.
+    for same in [true, false] {
+        unsure.retain(|u| {
+            let Some((breaking, harmless)) = left.get_mut(&(u.place.as_str(), u.receiver)) else {
+                return true;
+            };
+            !take(if u.harmless == same {
+                harmless
+            } else {
+                breaking
+            })
+        });
+    }
+    let unsure = unsure.len();
     new.saturating_sub(old + unsure)
 }
 
@@ -1150,11 +1176,10 @@ fn uses<'a>(
         let call = called(n);
         let direct = matches!(changed.became, Became::Method) && object.kind() == "call";
         let operation = if direct { operation(n) } else { None };
+        let harmless = direct && (operation.is_none() || guarded(n, src));
         let mut lacks = "";
-        let sure = scope.as_mut().is_some_and(|s| match &changed.became {
-            Became::Property | Became::Method => {
-                (!direct || operation.is_some()) && s.is_instance(object)
-            }
+        let known = scope.as_mut().is_some_and(|s| match &changed.became {
+            Became::Property | Became::Method => !harmless && s.is_instance(object),
             Became::Instance { old, implicit, new } => call.is_some_and(|call| {
                 let Some(Fit::Lacks(parameter)) = fit(new, call, 0, src) else {
                     return false;
@@ -1162,13 +1187,14 @@ fn uses<'a>(
                 lacks = parameter;
                 fit(old, call, *implicit, src) == Some(Fit::Fits) && s.is_class(object)
             }),
-        }) && !guarded(n, src);
+        });
+        let sure = known && !guarded(n, src);
         out.push(Use {
             place: place(n, src),
             receiver: text(object, src)?,
             sure,
             direct,
-            harmless: direct && !sure && scope.is_some(),
+            harmless,
             text: text(call.or(operation).unwrap_or(n), src)?,
             line: n.start_position().row + 1,
             lacks,

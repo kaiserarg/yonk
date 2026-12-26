@@ -466,6 +466,7 @@ fn an_old_read_is_not_taken_for_a_new_one() {
             "    try:\n        K().size + 2\n    except TypeError:\n        pass\n",
         ),
         ("annotation", "    n: K().size = 1\n"),
+        ("operand in an annotation", "    n: K().size + 1 = 1\n"),
     ] {
         assert_silent(name, &with_edit(&old, &with(more)));
     }
@@ -483,6 +484,59 @@ fn an_old_read_is_not_taken_for_a_new_one() {
     assert_finds("after a value", &files, "u.py", ("K().size", 7, ""));
     let files = with_edit(&value, &format!("{value}    y = K().size + 2\n"));
     assert_finds("beside an old value", &files, "u.py", ("K().size", 6, ""));
+}
+
+/// An old read on another call stays an old one when the other side adds the
+/// import, or edits that read too, beside a new read that breaks.
+#[test]
+fn an_unrelated_old_read_does_not_hide_a_new_one() {
+    let guard = "try:\n        return foo(x).size\n    except TypeError:\n        return 0";
+    let news: [(&str, &str, &'static str); 3] = [
+        ("from a import K", "k: K", "k.size"),
+        ("from a import K", "", "K().size"),
+        ("import a", "", "a.K().size"),
+    ];
+    for (old, edited) in [
+        ("return foo(x).size", "return foo(x).size"),
+        ("return foo(x).size + 1", "return foo(x).size + 1"),
+        ("return foo(x).size", "return foo(x).size + 1"),
+        ("return foo(x).size + 1", "return foo(x).size"),
+        ("return foo(x).size + 1", guard),
+        (guard, "return foo(x).size + 1"),
+    ] {
+        for (import, parameter, new) in news {
+            for imported in [false, true] {
+                let top = format!("{import}\n\n\n");
+                let g = |body: &str| format!("def g(x):\n    {body}\n");
+                let base = format!("{}{}", if imported { &top } else { "" }, g(old));
+                let used = format!(
+                    "{top}{}\n\ndef f({parameter}):\n    return {new} + 1\n",
+                    g(edited)
+                );
+                let name = format!("{old} -> {edited}, {new}, imported: {imported}");
+                let files = with_edit(&base, &used);
+                if new == "k.size" {
+                    // This message has no line.
+                    for (side, found) in findings(&name, &files) {
+                        let [found] = found.as_slice() else {
+                            panic!("{name}, changed by {side:?}: {found:?}");
+                        };
+                        assert_eq!(found.path.as_deref(), Some("u.py"), "{name}");
+                        assert_eq!(found.side, Some(side), "{name}");
+                        let says = "added a read of `k.size` without calling it";
+                        assert!(found.message.contains(says), "{name}: {}", found.message);
+                    }
+                } else {
+                    let line = used.lines().count();
+                    assert_finds(&name, &files, "u.py", (new, line, ""));
+                }
+            }
+        }
+        // Without a new read there is nothing to report.
+        let used = format!("from a import K\n\n\ndef g(x):\n    {edited}\n");
+        let base = format!("def g(x):\n    {old}\n");
+        assert_silent(edited, &with_edit(&base, &used));
+    }
 }
 
 /// The old read had an unsure receiver, but is still not the new one.
