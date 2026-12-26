@@ -66,6 +66,8 @@ language_packs! {
     toy,
 }
 
+mod jsx_text;
+
 #[cfg(test)]
 pub(crate) mod conformance;
 #[cfg(test)]
@@ -797,13 +799,13 @@ fn with_tree(lang: Language, grammar: Grammar, src: &str) -> Result<(Tree, Vec<I
     if padded.is_some() {
         drop_added_newline(&mut tree, src);
     }
-    let root = tree.root_node();
-    if root.has_error() {
-        return Err(ParseError::Syntax {
+    if tree.root_node().has_error() {
+        tree = jsx_text::reparse(lang, grammar, &tree, src).ok_or_else(|| ParseError::Syntax {
             lang,
-            offset: first_error(root).unwrap_or(0),
-        });
+            offset: first_error(tree.root_node()).unwrap_or(0),
+        })?;
     }
+    let root = tree.root_node();
     let mut items = Vec::new();
     grammar.pack.collect(root, src, &mut items);
     Ok((tree, items))
