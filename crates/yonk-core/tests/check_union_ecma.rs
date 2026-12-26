@@ -249,7 +249,6 @@ fn not_flagged_uses() {
         // The written type isn't exactly the alias.
         ("string", "const m: string = 'slow';"),
         ("wider union", "const m: Mode | string = 'slow';"),
-        ("array", "const m: Mode[] = ['slow'];"),
         ("no annotation", "const m = 'slow';"),
         ("partial interface", "interface O { mode: Mode }\nconst o: Partial<O> = { mode: 'slow' };"),
         ("wider property", "interface O { mode: Mode | 'slow' }\nconst o: O = { mode: 'slow' };"),
@@ -264,7 +263,6 @@ fn not_flagged_uses() {
         ("cast alone", "const m = 'slow' as Mode;"),
         ("variable", "const s: any = 'slow';\nconst m: Mode = s;"),
         ("template", "const s = 'slow';\nconst m: Mode = `slow`;"),
-        ("case", "function g(m: Mode) {\n  switch (m) {\n    case 'slow':\n      return 1;\n  }\n}"),
         ("comment", "// const m: Mode = 'slow'\nconst m: Mode = 'fast';"),
         // Names that may mean something else.
         ("type parameter", "function g<Mode>(m: Mode) {}\ng('slow');"),

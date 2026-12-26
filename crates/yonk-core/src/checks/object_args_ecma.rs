@@ -37,7 +37,10 @@
 //!   ([`is_class_use`]).
 //! - The receiver is a parameter, `const` or `let` annotated with exactly the
 //!   class, and nothing in its scope may rebind its name or narrow its type to
-//!   a subclass, whose method may take less ([`is_plain_read`]).
+//!   a subclass, whose method may take less ([`is_plain_read`]). Or it is
+//!   `new S()` itself (bead yonk-1lp83.348), of a class that is not abstract,
+//!   has no private or protected constructor ([`is_constructible`]) and is not
+//!   imported as a type only.
 //! - The side that changed the method has no call of any method of that name
 //!   in the file that lacks the key, whatever its receiver: the other side may
 //!   only have annotated or renamed that one.
@@ -46,8 +49,10 @@
 //! imports, `import { default as f }`, `export { f as default }`, default
 //! exports without a name, re-exports, path aliases, JavaScript callers and
 //! files outside the merge. Of methods, these are missed: calls on `this`, on
-//! `new S()` and on any other receiver without an annotation, on one that is
-//! also compared or passed to a call, and methods of a class with a base class.
+//! a receiver without an annotation, also after `const s = new S()`, on one
+//! that is also compared or passed to a call, on `new ns.S()`, on a cast, on
+//! `new S()` of a class with a hidden constructor, which its own methods may
+//! write, and methods of a class with a base class.
 //!
 //! Which function or method changed is read from the entities' headers, so a
 //! merge without such a change walks no tree and parses nothing again.
@@ -470,17 +475,10 @@ fn method_parameters<'a>(
         _ => return None, // Overloads, too.
     };
     let special = ["static", "static get", "get", "set", "?", "decorator"];
-    let hidden = |m: Node| {
-        let mut c = m.walk();
-        let found = m.children(&mut c).any(|n| {
-            n.kind() == "accessibility_modifier" && src.get(n.byte_range()) != Some("public")
-        });
-        found
-    };
     if method.kind() != "method_definition"
         || node_field(method, "name", src) != Some(member)
         || special.iter().any(|kind| has_child(method, kind))
-        || hidden(method)
+        || is_hidden(method, src)
         || follows_modifier(method, src)
     {
         return None;
@@ -552,6 +550,29 @@ fn has_base(class: Node) -> bool {
     let found = class
         .named_children(&mut c)
         .any(|n| n.kind() == "class_heritage" && has_child(n, "extends_clause"));
+    found
+}
+
+/// Whether code outside `class` may write `new S()`: it isn't abstract and has
+/// no private or protected constructor.
+fn is_constructible(class: Node, src: &str) -> bool {
+    let Some(body) = class.child_by_field_name("body") else {
+        return false;
+    };
+    let mut c = body.walk();
+    let hidden = body
+        .named_children(&mut c)
+        .filter(|m| may_declare(*m, src, "constructor"))
+        .any(|m| is_hidden(m, src) || follows_modifier(m, src));
+    class.kind() == "class_declaration" && !hidden
+}
+
+/// Whether the class member `member` is private or protected.
+fn is_hidden(member: Node, src: &str) -> bool {
+    let mut c = member.walk();
+    let found = member
+        .children(&mut c)
+        .any(|n| n.kind() == "accessibility_modifier" && src.get(n.byte_range()) != Some("public"));
     found
 }
 
@@ -760,6 +781,14 @@ fn is_plain_read(node: Node, src: &str) -> bool {
     }
 }
 
+/// Whether `node` is `new class()`.
+fn is_new(node: Node, src: &str, class: &str) -> bool {
+    node.kind() == "new_expression"
+        && node
+            .child_by_field_name("constructor")
+            .is_some_and(|c| c.kind() == "identifier" && src.get(c.byte_range()) == Some(class))
+}
+
 /// Mark in `calls`, each with the id of the variable it is on, those whose
 /// receiver is certainly one of `receivers`.
 fn settle<'a>(
@@ -815,11 +844,13 @@ fn settle<'a>(
 struct Broken<'f> {
     /// Its text, white space collapsed.
     text: String,
-    /// What the file calls the function, without white space.
+    /// What the file calls the function, without white space, or
+    /// `new S().run`.
     local: String,
     missing: Names<'f>,
-    /// It certainly calls the target. Not so for a method of that name on
-    /// something else, or on what can't be told.
+    /// It certainly calls the target: a function by its name, or a method on
+    /// `new S()` or on a variable that [`settle`] found to be of the class. Not
+    /// so for a method of that name on something else, or on what can't be told.
     sure: bool,
 }
 
@@ -835,6 +866,8 @@ struct Target<'f, 'a> {
     exported: bool,
     /// It, or the class, is the home file's default export.
     default: bool,
+    /// Other code may write `new S()` of the method's class.
+    constructible: bool,
     /// The newly required keys, by parameter position.
     missing: BTreeMap<usize, Names<'f>>,
 }
@@ -853,6 +886,13 @@ impl<'f, 'a> Target<'f, 'a> {
         let f = files.get(home)?;
         let owner = method.map_or(name, |(class, _)| class);
         let is_default = |v: usize| Some(default_name(&*f.tree(v)?, f.src[v]) == Some(owner));
+        let can_construct = |class: &str, v: usize| {
+            let tree = f.tree(v)?;
+            Some(is_constructible(
+                top_level_class(&tree, f.src[v], class)?,
+                f.src[v],
+            ))
+        };
         Some(Target {
             files,
             home,
@@ -860,6 +900,11 @@ impl<'f, 'a> Target<'f, 'a> {
             method,
             exported: exports(&*f.tree(MERGED)?, f.src[MERGED], owner),
             default: may_be_default(f.src[MERGED], owner) && is_default(y)? && is_default(MERGED)?,
+            constructible: method.is_some_and(|(class, _)| {
+                [y, MERGED]
+                    .iter()
+                    .all(|&v| can_construct(class, v) == Some(true))
+            }),
             missing,
         })
     }
@@ -936,8 +981,11 @@ impl<'f, 'a> Target<'f, 'a> {
         }
         if let Some((class, member)) = self.method {
             return match imports.as_slice() {
-                [] => self.method_calls(tree, src, member, class, None),
-                [one] => self.method_calls(tree, src, member, one.local, Some(one.id)),
+                [] => self.method_calls(tree, src, member, class, None, self.constructible),
+                [one] => {
+                    let constructs = self.constructible && !one.type_only;
+                    self.method_calls(tree, src, member, one.local, Some(one.id), constructs)
+                }
                 _ => None,
             };
         }
@@ -975,7 +1023,8 @@ impl<'f, 'a> Target<'f, 'a> {
     }
 
     /// The broken calls of method `member` of the class called `class` here,
-    /// which import `import` binds, if any does.
+    /// which import `import` binds, if any does. `constructs`: `new class()`
+    /// is an instance of it here.
     fn method_calls(
         &self,
         tree: &Tree,
@@ -983,6 +1032,7 @@ impl<'f, 'a> Target<'f, 'a> {
         member: &str,
         class: &str,
         import: Option<usize>,
+        constructs: bool,
     ) -> Option<Vec<Broken<'f>>> {
         let mut known = true;
         let mut receivers = Vec::new();
@@ -999,7 +1049,18 @@ impl<'f, 'a> Target<'f, 'a> {
                 if let Some(callee) = callee {
                     let object = callee.child_by_field_name("object").map(unwrapped);
                     let id = object.filter(|o| o.kind() == "identifier").map(|o| o.id());
-                    calls.extend(self.judge(node, callee, src).map(|call| (id, call)));
+                    let new = object.filter(|o| constructs && is_new(*o, src, class));
+                    calls.extend(self.judge(node, callee, src).map(|mut call| {
+                        if let Some(new) = new {
+                            call.sure = true;
+                            let passed = new
+                                .child_by_field_name("arguments")
+                                .is_some_and(|a| a.named_child_count() > 0);
+                            let dots = if passed { ".." } else { "" };
+                            call.local = format!("new {class}({dots}).{member}");
+                        }
+                        (id, call)
+                    }));
                 }
             }
             _ if known && is_any_name(node) && src.get(node.byte_range()) == Some(class) => {
@@ -1455,7 +1516,8 @@ export function plain(a: number) {}
 ";
         let method = "import { S } from './f';\nexport const g = (s: S) => s.run({ a: 1 });\n";
         let import = "import go from './f';\nexport const x = go({ a: 1 });\n";
-        for (user, base) in [(method, class), (import, default)] {
+        let new = "import { S } from './f';\nexport const x = new S().run({ a: 1 });\n";
+        for (user, base) in [(method, class), (new, class), (import, default)] {
             for (name, from, to) in [
                 ("a body", "return o.a", "return o.a + 1"),
                 ("a plain parameter", "plain(a: number", "plain(a: string"),

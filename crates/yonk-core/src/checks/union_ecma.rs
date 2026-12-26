@@ -17,13 +17,16 @@
 //! - checked by `satisfies` against exactly that alias,
 //! - returned by a function whose written return type is exactly that alias,
 //! - a key's value in an object literal in one of those places, where the type
-//!   is an interface whose property has exactly that alias as its type, or
+//!   is an interface whose property has exactly that alias as its type,
+//! - an element of an array literal that is the value of a variable annotated
+//!   with exactly `Mode[]` or `readonly Mode[]`,
 //! - compared (`===`, `!==`, `==`, `!=`) with a parameter annotated with exactly
-//!   that alias.
+//!   that alias, or
+//! - a `case` of a `switch` on such a parameter.
 //!
-//! A comparison or a method call counts only when nothing between the parameter
-//! and it mentions the parameter's name: any mention may shadow, reassign or
-//! narrow it. With `"fast"` alone left in `Mode`, the second `m` of
+//! A comparison, a `switch` or a method call counts only when nothing between
+//! the parameter and it mentions the parameter's name: any mention may shadow,
+//! reassign or narrow it. With `"fast"` alone left in `Mode`, the second `m` of
 //! `m === "fast" || m === "slow"` is a `never`, which compares with anything.
 //!
 //! The class must be a top-level one without type parameters or a base class,
@@ -35,12 +38,15 @@
 //! merge driver rejects a clean merge that has one.
 //!
 //! Not looked at: class fields, `new`, functions held in a variable, `as` (also
-//! in `"slow" as const satisfies Mode`), assignments, `switch` cases, the value
-//! of an arrow function without a block, what async and generator functions
-//! return, and comparisons of anything but a parameter. Of methods, not looked
-//! at are calls on anything but a parameter (`const k: K`, `this`, `new K()`),
-//! abstract, generic and derived classes, and static, private, protected,
-//! optional and overloaded methods.
+//! in `"slow" as const satisfies Mode`), assignments, the value of an arrow
+//! function without a block, what async and generator functions return, and a
+//! comparison of or a `switch` on anything but a parameter. Of arrays, not looked
+//! at are the types `Array<Mode>`, `ReadonlyArray<Mode>` and tuples, arrays and
+//! objects in an array, and an array that is a parameter's default, returned,
+//! passed to a call or checked by `satisfies`. Of methods, not looked at are
+//! calls on anything but a parameter (`const k: K`, `this`, `new K()`), abstract,
+//! generic and derived classes, and static, private, protected, optional and
+//! overloaded methods.
 //!
 //! The function or class of a call may be in a file that neither side changed.
 //! With a repository to ask, that file is read once a union has lost a string
@@ -364,12 +370,18 @@ enum Place<'s> {
     Returned(&'s str),
     /// Compared with a parameter annotated with this type name.
     Compared(&'s str),
+    /// A `case` of a `switch` on a parameter annotated with this type name.
+    Case(&'s str),
+    /// An element of an array literal whose variable is annotated as an array
+    /// of this type name.
+    Element(&'s str),
 }
 
 /// A plain string in a place with a type.
 struct Site<'s> {
-    /// The variable or parameter it initializes. Empty for any other place, so
-    /// that renaming a function or parameter makes no old use look new.
+    /// The variable or parameter it is the whole value of, or an object with it.
+    /// Empty for any other place, so that renaming a function, a parameter or the
+    /// variable of an array makes no old use look new.
     owner: &'s str,
     place: Place<'s>,
     /// The key it has in an object literal in that place.
@@ -407,7 +419,7 @@ impl<'s> Module<'s> {
     fn new(tree: &Tree, src: &'s str) -> Self {
         let mut out = Module::default();
         // Where each name was last mentioned. The walk is in source order, and
-        // sees a comparison or call before its operands.
+        // sees a comparison, `switch` or call before its operands.
         let mut seen: HashMap<&'s str, usize> = HashMap::new();
         walk(tree, |node| {
             for name in bound_names(node, src) {
@@ -433,6 +445,7 @@ impl<'s> Module<'s> {
                 "satisfies_expression" => out.add_satisfies(node, src),
                 "return_statement" => out.add_return(node, src),
                 "binary_expression" => out.add_comparison(node, &seen, src),
+                "switch_statement" => out.add_switch(node, &seen, src),
                 _ => {}
             }
         });
@@ -485,18 +498,13 @@ impl<'s> Module<'s> {
         }
     }
 
-    /// The uses in a variable or parameter with a type and a value.
+    /// The uses in a variable or parameter with a type and a value, or in the
+    /// array literal of a variable with an array type.
     fn add_annotated(&mut self, node: Node, src: &'s str) {
-        let (Some(value), Some(ty)) =
-            (node.child_by_field_name("value"), annotated_type(node, src))
-        else {
+        let Some(value) = node.child_by_field_name("value") else {
             return;
         };
         let variable = node.kind() == "variable_declarator";
-        let field = if variable { "name" } else { "pattern" };
-        let Some(owner) = node_field(node, field, src) else {
-            return;
-        };
         let text = src.get(node.byte_range()).unwrap_or("");
         let shown = || {
             let keyword = node.parent().filter(|_| variable);
@@ -505,7 +513,55 @@ impl<'s> Module<'s> {
                 _ => shorten(text),
             }
         };
+        if variable && value.kind() == "array" {
+            let name = node.child_by_field_name("name");
+            if name.is_some_and(|n| n.kind() == "identifier") {
+                if let Some(ty) = element_type(node, src) {
+                    self.add_strings(&children(value), node, Place::Element(ty), &shown, src);
+                }
+            }
+            return;
+        }
+        let Some(ty) = annotated_type(node, src) else {
+            return;
+        };
+        let field = if variable { "name" } else { "pattern" };
+        let Some(owner) = node_field(node, field, src) else {
+            return;
+        };
         self.add_value(value, node, owner, Place::Type(ty), &shown, src);
+    }
+
+    /// The uses among the `elements` of an array literal: the plain strings. An
+    /// object isn't looked into.
+    fn add_strings(
+        &mut self,
+        elements: &[Node],
+        site: Node,
+        place: Place<'s>,
+        shown: &dyn Fn() -> String,
+        src: &'s str,
+    ) {
+        let values: Vec<&'s str> = elements
+            .iter()
+            .filter_map(|e| plain_string(*e, src))
+            .collect();
+        if values.is_empty() {
+            return;
+        }
+        let silenced = silenced(site, src);
+        // Once: a long array has as many strings as it has text to shorten.
+        let shown = shown();
+        for value in values {
+            self.sites.push(Site {
+                owner: "",
+                place,
+                key: None,
+                value,
+                shown: shown.clone(),
+                silenced,
+            });
+        }
     }
 
     /// The uses in the arguments of a call of a plain name, or of a method of a
@@ -640,6 +696,53 @@ impl<'s> Module<'s> {
         });
     }
 
+    /// The uses in the cases of a `switch` on a parameter. `seen` has the start
+    /// of the last mention of each name before `node`. TypeScript compares each
+    /// case with the type at the `switch`, so an earlier case narrows nothing.
+    fn add_switch(&mut self, node: Node, seen: &HashMap<&'s str, usize>, src: &'s str) {
+        let (Some(subject), Some(body)) = (
+            node.child_by_field_name("value"),
+            node.child_by_field_name("body"),
+        ) else {
+            return;
+        };
+        let subject = children(subject);
+        let [subject] = subject.as_slice() else {
+            return;
+        };
+        if subject.kind() != "identifier" {
+            return;
+        }
+        let cases: Vec<(&'s str, &'s str)> = children(body)
+            .into_iter()
+            .filter(|c| c.kind() == "switch_case")
+            .filter_map(|c| {
+                let value = c.child_by_field_name("value")?;
+                Some((plain_string(value, src)?, src.get(value.byte_range())?))
+            })
+            .collect();
+        if cases.is_empty() {
+            return;
+        }
+        let Some((ty, narrowed)) = src
+            .get(subject.byte_range())
+            .and_then(|name| parameter_type(node, name, seen, src))
+        else {
+            return;
+        };
+        let silenced = narrowed || silenced(node, src);
+        for (value, text) in cases {
+            self.sites.push(Site {
+                owner: "",
+                place: Place::Case(ty),
+                key: None,
+                value,
+                shown: shorten(&format!("case {text}:")),
+                silenced,
+            });
+        }
+    }
+
     /// The uses in `value`: itself when it is a plain string, or the plain
     /// strings of an object literal whose keys are all known and different.
     fn add_value(
@@ -758,6 +861,24 @@ fn type_name<'s>(annotation: Node, src: &'s str) -> Option<&'s str> {
     let ty = *children(annotation).first()?;
     let plain = annotation.kind() == "type_annotation" && ty.kind() == "type_identifier";
     plain.then(|| src.get(ty.byte_range()))?
+}
+
+/// The type name `ty` when `node` is annotated with exactly `ty[]` or
+/// `readonly ty[]`.
+fn element_type<'s>(node: Node, src: &'s str) -> Option<&'s str> {
+    let annotation = node.child_by_field_name("type")?;
+    if annotation.kind() != "type_annotation" {
+        return None;
+    }
+    let mut array = *children(annotation).first()?;
+    if array.kind() == "readonly_type" {
+        array = *children(array).first()?;
+    }
+    if array.kind() != "array_type" {
+        return None;
+    }
+    let ty = *children(array).first()?;
+    (ty.kind() == "type_identifier").then(|| src.get(ty.byte_range()))?
 }
 
 /// The return type name of the function that `statement` returns from. `None`
@@ -1099,9 +1220,12 @@ impl<'s> World<'s, '_> {
     fn type_of(&self, file: usize, site: &Site<'s>) -> Option<(usize, &'s str)> {
         self.followed.borrow_mut().clear();
         let (mut file, mut ty) = match site.place {
-            Place::Type(ty) | Place::Satisfies(ty) | Place::Returned(ty) | Place::Compared(ty) => {
-                (file, ty)
-            }
+            Place::Type(ty)
+            | Place::Satisfies(ty)
+            | Place::Returned(ty)
+            | Place::Compared(ty)
+            | Place::Case(ty)
+            | Place::Element(ty) => (file, ty),
             Place::Argument { function, index } => {
                 let (home, module, name) = self.resolve(file, function)?;
                 let Shape::Function(types) = &module.decl(name)?.shape else {
@@ -1307,7 +1431,21 @@ mod tests {
         let longest = less.len().max(m.len()).max(user.len());
         assert!(bytes <= longest, "more than one tree at a time: {bytes}");
 
+        let listed = "import { Mode } from './m';\nconst ms: Mode[] = ['slow'];\n\
+                      function g(m: Mode) {\n  switch (m) {\n    case 'slow':\n      \
+                      return 1;\n  }\n}\n";
         for (name, files) in [
+            (
+                "no alias change, a case and an array",
+                [("m.ts", [m; 4]), ("b.ts", ["", "", listed, listed])],
+            ),
+            (
+                "only an added member, a case and an array",
+                [
+                    ("m.ts", [m, more, m, more]),
+                    ("b.ts", ["", "", listed, listed]),
+                ],
+            ),
             (
                 "no alias change",
                 [("m.ts", [m; 4]), ("b.ts", ["", "", user, user])],

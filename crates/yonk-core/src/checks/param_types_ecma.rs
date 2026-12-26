@@ -5,6 +5,11 @@
 //! does not. The call is in the file that declares the function or in one that
 //! imports it by name. There is one finding per file, for its first such call.
 //!
+//! Two more forms of the call are reported (bead yonk-1lp83.347): `new K('x')`
+//! after the parameter of the constructor of class `K` changed, and a call
+//! through a namespace import, `a.f('x')` or `new a.K('x')` after
+//! `import * as a from './a'`.
+//!
 //! The old type is `string`, `number`, `boolean`, `null` or `undefined`, a
 //! union of these, an array type (`T[]`) or an object type written in place.
 //! The new type is one of the same, but no array type. The argument is a
@@ -18,6 +23,9 @@
 //!   that is directly a function. It is declared once (no overloads), has no
 //!   type parameters and takes the same number of parameters in all four
 //!   versions. This is stricter than how `arity.rs` finds a function.
+//! - A class is a top-level declaration, not abstract and without type
+//!   parameters, with exactly one constructor of its own, which is public. So
+//!   no overloads and nothing inherited; `extends B` is fine beside it.
 //! - A type with any other part (`any`, `unknown`, a name, `'a'`) is unknown.
 //! - A string, number, boolean or array is only reported against an object type
 //!   that requires a key which no such value has: `'x'` fits
@@ -30,6 +38,10 @@
 //! - Every mention of the name in the file with the call, and in the file that
 //!   declares it, is on a short list of uses that can't give it another meaning
 //!   there ([`is_harmless`]).
+//! - A namespace `a` is only used as `a.b`, but for `const z = a`, which can't
+//!   give `a` another meaning ([`is_namespace_use`]). The file has no
+//!   `declare module '..'`, which can add overloads. A namespace that is not
+//!   clear hides no finding for a call by name in the same file.
 //! - The import is a relative path that names one file of the merge. If that is
 //!   an index file, no file outside the merge may win over it
 //!   ([`before_index`]).
@@ -37,9 +49,10 @@
 //! - The side that changed the parameter has no such call left itself.
 //!
 //! Missed: a new type that is a name, a literal type, an array or a union with
-//! an object type; methods, default and namespace imports, re-exports, path
-//! aliases, variables as arguments, JavaScript callers and files outside the
-//! merge.
+//! an object type; methods, default imports, re-exports, path aliases,
+//! variables as arguments, JavaScript callers and files outside the merge.
+//! `a['f']('x')`, class expressions, inherited constructors, `super('x')`,
+//! and `new K('x')` in a file that also writes `extends K`.
 //!
 //! Not looked at: the types of the values inside an array or object literal,
 //! members that the project adds to the global `interface String` and the like,
@@ -219,7 +232,10 @@ fn check_home(files: &[FileAnalysis], home: usize, side: MergeSide, out: &mut Fo
         ) else {
             continue;
         };
-        let changes = changes(b, a, u, m);
+        if [b.class, u.class, m.class] != [a.class; 3] {
+            continue;
+        }
+        let changes = changes(&b.parameters, &a.parameters, &u.parameters, &m.parameters);
         if changes.is_empty() {
             continue;
         }
@@ -227,8 +243,9 @@ fn check_home(files: &[FileAnalysis], home: usize, side: MergeSide, out: &mut Fo
             files,
             home,
             name,
+            class: a.class,
             exported: exports(&*f.tree(MERGED)?, f.src[MERGED], name),
-            count: a.len(),
+            count: a.parameters.len(),
             changes,
         };
         target.report(side, out);
@@ -236,8 +253,9 @@ fn check_home(files: &[FileAnalysis], home: usize, side: MergeSide, out: &mut Fo
     Some(())
 }
 
-/// The functions of `f` of which version `x` may have changed the type of a
-/// parameter, and version `y` may have added a call.
+/// The functions of `f`, and the classes for their constructors, of which
+/// version `x` may have changed the type of a parameter, and version `y` may
+/// have added a call.
 fn candidates<'f>(
     files: &[FileAnalysis],
     f: &'f FileAnalysis,
@@ -279,11 +297,19 @@ fn candidates<'f>(
     };
     f.entities[x]
         .iter()
-        .filter(|e| matches!(e.kind, EntityKind::Function | EntityKind::Constant))
-        .map(|e| strip_dup_suffix(&e.name))
+        .filter_map(|e| {
+            let entity = strip_dup_suffix(&e.name);
+            let name = match e.kind {
+                EntityKind::Function | EntityKind::Constant => entity,
+                EntityKind::Method => entity.strip_suffix(".constructor")?,
+                _ => return None,
+            };
+            Some((entity, name))
+        })
         // Neither a member nor something in a block.
-        .filter(|name| !name.contains(['.', '/']))
-        .filter(|name| changed(name) && may_be_called(name))
+        .filter(|(_, name)| !name.contains(['.', '/']))
+        .filter(|(entity, name)| changed(entity) && may_be_called(name))
+        .map(|(_, name)| name)
         .collect()
 }
 
@@ -383,11 +409,20 @@ struct Param<'a> {
 /// One entry per parameter; `None` if its type can't be judged.
 type Parameters<'a> = Vec<Option<Param<'a>>>;
 
-/// The functions of one version by name; `None` if one can't be judged.
-type Functions<'a> = HashMap<&'a str, Option<Parameters<'a>>>;
+/// A function, or a class that `new` calls.
+#[derive(PartialEq, Eq)]
+struct Callable<'a> {
+    class: bool,
+    /// Those of a class are its constructor's.
+    parameters: Parameters<'a>,
+}
 
-/// The parameters of function `name`, if known.
-fn known<'s, 'a>(functions: &'s Functions<'a>, name: &str) -> Option<&'s Parameters<'a>> {
+/// The functions and classes of one version by name; `None` if one can't be
+/// judged.
+type Functions<'a> = HashMap<&'a str, Option<Callable<'a>>>;
+
+/// The function or class `name`, if known.
+fn known<'s, 'a>(functions: &'s Functions<'a>, name: &str) -> Option<&'s Callable<'a>> {
     functions.get(name)?.as_ref()
 }
 
@@ -417,12 +452,17 @@ fn changes<'c>(
         .collect()
 }
 
-/// The top-level functions of the module that are in `names`.
+/// The top-level functions and classes of the module that are in `names`.
 fn functions<'a>(tree: &Tree, src: &'a str, names: &BTreeSet<&str>) -> Functions<'a> {
     let mut out = Functions::new();
     let mut add = |named: Node, function: Option<Node>| {
         if let Some(name) = node_field(named, "name", src).filter(|n| names.contains(n)) {
-            let found = function.and_then(|f| parameters(f, src));
+            let found = function.and_then(|f| {
+                Some(Callable {
+                    class: f.kind() == "method_definition",
+                    parameters: parameters(f, src)?,
+                })
+            });
             // A name declared twice is not known.
             out.entry(name).and_modify(|p| *p = None).or_insert(found);
         }
@@ -441,6 +481,8 @@ fn functions<'a>(tree: &Tree, src: &'a str, names: &BTreeSet<&str>) -> Functions
             "function_declaration" => add(node, Some(node)),
             // An overload, or a generator, which is not judged.
             "function_signature" | "generator_function_declaration" => add(node, None),
+            "class_declaration" => add(node, constructor(node, src)),
+            "abstract_class_declaration" => add(node, None),
             "lexical_declaration" | "variable_declaration" => {
                 let constant = node_field(node, "kind", src) == Some("const");
                 let mut c = node.walk();
@@ -458,6 +500,36 @@ fn functions<'a>(tree: &Tree, src: &'a str, names: &BTreeSet<&str>) -> Functions
         }
     }
     out
+}
+
+/// The constructor of `class`; `None` if the class is generic or it is not
+/// certain that every `new` calls this one.
+fn constructor<'t>(class: Node<'t>, src: &str) -> Option<Node<'t>> {
+    if class.child_by_field_name("type_parameters").is_some() {
+        return None;
+    }
+    let body = class.child_by_field_name("body")?;
+    let mut c = body.walk();
+    let mut found = body.named_children(&mut c).filter(|member| {
+        matches!(member.kind(), "method_definition" | "method_signature")
+            && member.child_by_field_name("name").is_some_and(|name| {
+                src.get(name.byte_range()) == Some("constructor")
+                    || plain_string(name, src) == Some("constructor")
+            })
+    });
+    // A second one makes them overloads.
+    let (only, None) = (found.next()?, found.next()) else {
+        return None;
+    };
+    let named = only.child_by_field_name("name")?;
+    let mut c = only.walk();
+    let public = only.children(&mut c).all(|n| match n.kind() {
+        "static" => false,
+        "accessibility_modifier" => src.get(n.byte_range()) == Some("public"),
+        _ => true,
+    });
+    let plain = only.kind() == "method_definition" && named.kind() == "property_identifier";
+    (plain && public).then_some(only)
 }
 
 /// The parameters that callers of `function` pass; `None` if it is generic or
@@ -659,17 +731,19 @@ impl<'a> Literal<'a> {
 struct Broken {
     /// Its text, white space collapsed.
     text: String,
-    /// What the file calls the function.
+    /// What it calls: `f`, `a.f`, `new K` or `new a.K`.
     local: String,
     /// The position of the first argument that no longer fits.
     position: usize,
 }
 
-/// Function `name`, which `files[home]` declares.
+/// Function or class `name`, which `files[home]` declares.
 struct Target<'f, 'a> {
     files: &'f [FileAnalysis<'a>],
     home: usize,
     name: &'f str,
+    /// It is a class, and its constructor changed.
+    class: bool,
     /// The merged home file exports it under its name.
     exported: bool,
     /// How many parameters it has.
@@ -737,17 +811,47 @@ impl Target<'_, '_> {
                 .map(|(local, _)| local)
                 .collect()
         };
-        if locals.is_empty() {
+        let spaces: Vec<&str> = if i == self.home {
+            Vec::new()
+        } else {
+            namespaces(tree, src)
+                .into_iter()
+                .filter(|(_, source)| self.is_home(f.path, source))
+                .map(|(local, _)| local)
+                .collect()
+        };
+        if locals.is_empty() && spaces.is_empty() {
             return Some(out);
         }
         let silenced = ["@ts-ignore", "@ts-expect-error", "@ts-nocheck"];
-        if silenced.iter().any(|s| src.contains(s)) {
+        let silenced = silenced.iter().any(|s| src.contains(s));
+        if silenced && !locals.is_empty() {
             return None;
         }
+        let call_kind = self.call_kind();
         let mut known = true;
         let mut declared = false;
+        // Whether the namespaces surely keep their meaning, and whether a
+        // broken call goes through one. Without such a call an unclear one
+        // doesn't matter.
+        let (mut clear, mut through) = (true, false);
         walk(tree, |node| {
-            if !known || !is_name(node, src, &locals) {
+            if !known {
+                return;
+            }
+            if !spaces.is_empty() {
+                if node.kind() == "module" && node.is_named() {
+                    clear = false; // `declare module './a'` may add overloads.
+                } else if is_name(node, src, &spaces) {
+                    clear &= is_namespace_use(node);
+                    if let Some(call) = self.call_through(node, src) {
+                        out.push(call);
+                        through = true;
+                    }
+                    return;
+                }
+            }
+            if !is_name(node, src, &locals) {
                 return;
             }
             let Some(parent) = node.parent() else {
@@ -756,13 +860,36 @@ impl Target<'_, '_> {
             if is_declaration(parent, node) {
                 known = i == self.home && !declared && is_top_level(parent);
                 declared = true;
-            } else if parent.kind() == "call_expression" {
+            } else if parent.kind() == call_kind {
                 out.extend(self.judge(parent, node, src));
             } else {
                 known = is_harmless(parent, node);
             }
         });
-        known.then_some(out)
+        (known && !(through && (silenced || !clear))).then_some(out)
+    }
+
+    /// The kind of node that calls it.
+    fn call_kind(&self) -> &'static str {
+        if self.class {
+            "new_expression"
+        } else {
+            "call_expression"
+        }
+    }
+
+    /// The call `a.f(..)` or `new a.K(..)` of the namespace `space`, `a`, if
+    /// the change breaks it.
+    fn call_through(&self, space: Node, src: &str) -> Option<Broken> {
+        let callee = space.parent()?;
+        if callee.kind() != "member_expression"
+            || !is_field(callee, "object", space)
+            || node_field(callee, "property", src) != Some(self.name)
+        {
+            return None;
+        }
+        let call = callee.parent().filter(|c| c.kind() == self.call_kind())?;
+        self.judge(call, callee, src)
     }
 
     /// `call`, a call of `callee`, if the change breaks it.
@@ -770,9 +897,12 @@ impl Target<'_, '_> {
         let arguments = call
             .child_by_field_name("arguments")
             .filter(|a| a.kind() == "arguments")?;
-        if !is_field(call, "function", callee)
-            || call.child_by_field_name("type_arguments").is_some()
-        {
+        let field = if self.class {
+            "constructor"
+        } else {
+            "function"
+        };
+        if !is_field(call, field, callee) || call.child_by_field_name("type_arguments").is_some() {
             return None;
         }
         let mut c = arguments.walk();
@@ -798,7 +928,11 @@ impl Target<'_, '_> {
             .0;
         Some(Broken {
             text: collapsed(call, src)?,
-            local: src.get(callee.byte_range())?.to_string(),
+            local: format!(
+                "{}{}",
+                if self.class { "new " } else { "" },
+                collapsed(callee, src)?
+            ),
             position,
         })
     }
@@ -822,8 +956,13 @@ impl Target<'_, '_> {
         let Some(tree) = f.tree(MERGED).filter(|_| i != self.home) else {
             return BTreeSet::new();
         };
-        imports(&tree, f.src[MERGED], self.name)
+        let src = f.src[MERGED];
+        let spaces = namespaces(&tree, src)
             .into_iter()
+            .filter(|(_, source)| self.is_home(f.path, source));
+        imports(&tree, src, self.name)
+            .into_iter()
+            .chain(spaces)
             .flat_map(|(_, source)| before_index(f.path, source, home.path))
             .collect()
     }
@@ -839,9 +978,14 @@ impl Target<'_, '_> {
             symbol: self.name.to_string(),
             side: Some(side),
             message: format!(
-                "{} changed parameter {} of `{}` from {} to {}, but {} added {text}",
+                "{} changed parameter {} of {}`{}` from {} to {}, but {} added {text}",
                 side.name(),
                 call.position + 1,
+                if self.class {
+                    "the constructor of "
+                } else {
+                    ""
+                },
                 self.name,
                 written(old),
                 written(new),
@@ -898,11 +1042,12 @@ fn is_name(node: Node, src: &str, names: &[&str]) -> bool {
         .is_some_and(|t| names.contains(&t))
 }
 
-/// Whether `node` is the name that the function or variable `parent` declares.
+/// Whether `node` is the name that the function, class or variable `parent`
+/// declares.
 fn is_declaration(parent: Node, node: Node) -> bool {
     matches!(
         parent.kind(),
-        "function_declaration" | "variable_declarator"
+        "function_declaration" | "class_declaration" | "variable_declarator"
     ) && is_field(parent, "name", node)
 }
 
@@ -925,6 +1070,40 @@ fn is_harmless(parent: Node, node: Node) -> bool {
     }
 }
 
+/// Whether `node`, spelled like a namespace import `a`, is that import, a read
+/// of a member (`a.f`, the type `a.T`) or the value of `const z = a`.
+fn is_namespace_use(node: Node) -> bool {
+    let Some(parent) = node.parent().filter(|_| node.kind() == "identifier") else {
+        return false;
+    };
+    match parent.kind() {
+        "namespace_import" => true,
+        "member_expression" => is_field(parent, "object", node),
+        "nested_type_identifier" => is_field(parent, "module", node),
+        "nested_identifier" => is_field(parent, "object", node) && !names_a_namespace(parent),
+        "variable_declarator" => {
+            is_field(parent, "value", node)
+                && parent
+                    .child_by_field_name("name")
+                    .is_some_and(|n| n.kind() == "identifier")
+        }
+        _ => false,
+    }
+}
+
+/// Whether `node`, `a.b`, is all or the start of the name that a
+/// `namespace a.b.c {}` declares: it binds `a` again.
+fn names_a_namespace(mut node: Node) -> bool {
+    while let Some(parent) = node.parent() {
+        match parent.kind() {
+            "nested_identifier" | "member_expression" => node = parent,
+            "internal_module" | "module" => return true,
+            _ => return false,
+        }
+    }
+    false
+}
+
 fn is_field(parent: Node, field: &str, node: Node) -> bool {
     parent
         .child_by_field_name(field)
@@ -937,8 +1116,8 @@ fn has_child(node: Node, kind: &str) -> bool {
     found
 }
 
-/// Whether the function declaration or declarator `node` is a statement of the
-/// module, exported or not.
+/// Whether the declaration of a function or class, or the declarator, `node` is
+/// a statement of the module, exported or not.
 fn is_top_level(node: Node) -> bool {
     let statement = match node.kind() {
         "variable_declarator" => node.parent(),
@@ -967,7 +1146,9 @@ fn exports(tree: &Tree, src: &str, name: &str) -> bool {
             let mut c = statement.walk();
             let found = statement.named_children(&mut c).any(|part| {
                 let item = match part.kind() {
-                    "function_declaration" => return node_field(part, "name", src) == Some(name),
+                    "function_declaration" | "class_declaration" => {
+                        return node_field(part, "name", src) == Some(name)
+                    }
                     "lexical_declaration" => "variable_declarator",
                     "export_clause" => "export_specifier",
                     _ => return false,
@@ -1023,6 +1204,36 @@ fn imports<'a>(tree: &Tree, src: &'a str, name: &str) -> Vec<(&'a str, &'a str)>
     out
 }
 
+/// The local names a file's `import * as local` bind to a value, each with the
+/// module it comes from.
+fn namespaces<'a>(tree: &Tree, src: &'a str) -> Vec<(&'a str, &'a str)> {
+    let mut out = Vec::new();
+    let root = tree.root_node();
+    let mut c = root.walk();
+    for statement in root.named_children(&mut c) {
+        if statement.kind() != "import_statement" || has_child(statement, "type") {
+            continue;
+        }
+        let Some(source) = statement
+            .child_by_field_name("source")
+            .and_then(|s| plain_string(s, src))
+        else {
+            continue;
+        };
+        let mut c = statement.walk();
+        for clause in statement.named_children(&mut c) {
+            let mut c = clause.walk();
+            for space in clause.named_children(&mut c) {
+                if space.kind() == "namespace_import" {
+                    let local = first_child(space).and_then(|n| src.get(n.byte_range()));
+                    out.extend(local.map(|l| (l, source)));
+                }
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{analyze_file, FileVersions};
@@ -1030,6 +1241,18 @@ mod tests {
 
     const F: &str = "export function f(n: string): string {\n  return n;\n}\n";
     const USE: &str = "import { f } from './a';\nexport const v = f('x');\n";
+
+    const K: &str = "export class K {
+  constructor(readonly n: string) {
+    this.m('x');
+  }
+  m(s: string) {
+    return s;
+  }
+}
+";
+    const NEW: &str = "import { K } from './a';\nexport const k = new K('x');\n";
+    const SPACE: &str = "import * as a from './a';\nexport const v = a.f('x');\n";
 
     /// How many findings a merge has in which theirs edits `a.ts` from `base`
     /// to `theirs` and ours adds `user`, and how many parses they took.
@@ -1099,6 +1322,24 @@ mod tests {
                 USE,
             ),
             ("no mention", F, number.clone(), "export const v = 1;\n"),
+            (
+                "a constructor's body",
+                K,
+                K.replace("this.m('x')", "this.m('y')"),
+                NEW,
+            ),
+            (
+                "another method's parameter",
+                K,
+                K.replace("s: string", "s: number"),
+                NEW,
+            ),
+            (
+                "the body, called through a namespace",
+                F,
+                F.replace("return n", "return n + n"),
+                SPACE,
+            ),
         ] {
             assert_ne!(base, theirs, "{name}");
             assert_eq!(check(base, &theirs, user), (0, 0), "{name}");
@@ -1106,6 +1347,9 @@ mod tests {
         let (found, parses) = check(F, &number, USE);
         assert_eq!(found, 1);
         assert!(parses > 0, "the count above would miss a parse");
+        assert_eq!(check(F, &number, SPACE).0, 1);
+        let number = K.replace("n: string", "n: number");
+        assert_eq!(check(K, &number, NEW).0, 1);
     }
 
     #[test]

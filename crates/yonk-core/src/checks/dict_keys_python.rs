@@ -16,6 +16,12 @@
 //! the removing side reads the key nowhere, and the reading side and the merge
 //! read it more often than base.
 //!
+//! A key of a dict literal that is itself a value in the dict counts too
+//! (bead yonk-1lp83.374), read with two plain string keys: `CFG["d"]["x"]`. The
+//! inner dict must be a literal under `"d"` in all four versions, by the same
+//! rules for its keys, and `"d"` must be in the outer dict once. If `"d"` itself
+//! was removed, that is the one finding.
+//!
 //! The finding can reject a clean entity merge, so [`uses`] knows the few uses
 //! that leave a dict as it is, and any other use of the name, in any file of
 //! the merge and in any version, drops the key:
@@ -24,6 +30,8 @@
 //!   name, or that has a `**` entry or a key that is not a plain literal;
 //! - a parameter, a local or a second assignment of the same name in the home
 //!   or in a file that imports it, an import with an alias, a star import;
+//! - for a key of an inner dict, any use that writes to that dict or may hand it
+//!   out: `d = CFG["d"]`, `CFG[k]`, `CFG.get("d")`, `CFG.values()`;
 //! - the name as a string (`patch.dict("a.CFG")`), but for `__all__`, and a
 //!   file that names the dict and mentions `globals`, `setattr` or the like;
 //! - a file that names the dict and has a syntax error or a conflict.
@@ -38,14 +46,18 @@
 //!
 //! A read is left out if it may be there to fail or never run: in a `try`, a
 //! lambda or a `with` that expects an exception, or in a file that tests
-//! `in CFG` or calls `CFG.get` with this key or an unknown one.
+//! `in CFG` or calls `CFG.get` with this key or an unknown one. For a key of an
+//! inner dict, the same tests of `CFG["d"]` count, and `in CFG` as well.
 //!
 //! # Limits
 //!
 //! Not seen: files the merge did not change, a read through a file that exports
 //! the dict again or through another variable, `import a` or `from a import CFG`
 //! in another directory than `a.py`, and a key whose text is still a key
-//! somewhere in the dict, as in a nested one. Nor is a read through a module
+//! anywhere in the dict, at any depth. Nor is a key of a dict two or more levels
+//! down (`CFG["a"]["b"]["x"]`), or of an inner dict that a side replaced by
+//! something else than a literal, or a read of one that is not two plain keys
+//! (`d = CFG["d"]`, `CFG["d"].get("x")`). Nor is a read through a module
 //! that is imported as `import p.m` (`p.m.CFG["port"]`), or inside a function,
 //! an `if` or a `try`, or that the file also uses by itself (`f(m)`).
 //!
@@ -85,6 +97,22 @@ const LAZY: &[&str] = &["__getattr__", "__path__", "modules"];
 
 /// A dict's name and one of its keys.
 type Key<'a> = (&'a str, &'a str);
+
+/// The string keys of a dict, each with those of the dict literal it holds.
+/// That is `None` for any other value, for a literal whose keys can't all be
+/// read, and for a key that is there twice.
+type Keys<'a> = HashMap<&'a str, Option<HashSet<&'a str>>>;
+
+/// The key whose uses are looked for.
+#[derive(Clone, Copy)]
+struct Target<'k> {
+    /// The name of the dict.
+    name: &'k str,
+    /// The `d` of `CFG["d"]["x"]`; `None` for a key of the dict itself.
+    outer: Option<&'k str>,
+    /// The key.
+    text: &'k str,
+}
 
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
@@ -175,8 +203,8 @@ fn quoted_keys(text: &str) -> HashSet<&str> {
     keys
 }
 
-/// Report the files where the merge kept a read of the key that the other side
-/// than `side`, which removed it, added.
+/// Report the reads of a key that `side` seems to have removed, from the dict
+/// itself or from a dict literal in it.
 fn check_key<'a>(
     files: &[FileAnalysis<'a>],
     opaque: &[&str],
@@ -194,12 +222,54 @@ fn check_key<'a>(
     if !read || opaque.iter().any(|o| mentions(o, name)) {
         return;
     }
-    let has_key = |v: usize| dict_keys(home, v, name).map(|keys| keys.contains(text));
-    let lost = [(BASE, true), (y, true), (x, false), (MERGED, false)];
-    if lost.iter().any(|&(v, has)| has_key(v) != Some(has)) {
+    let Some(base) = dict_keys(home, BASE, name) else {
+        return;
+    };
+    let inner_has = |keys: &HashSet<&str>| keys.contains(text);
+    let mut outers: Vec<&str> = base
+        .iter()
+        .filter(|(_, inner)| inner.as_ref().is_some_and(inner_has))
+        .map(|(&outer, _)| outer)
+        .collect();
+    if outers.is_empty() && !base.contains_key(text) {
         return;
     }
-    let read = |v: usize| uses(files, opaque, home, v, key);
+    outers.sort_unstable();
+    let Some(kept) = dict_keys(home, y, name) else {
+        return;
+    };
+    let Some(new) = dict_keys(home, x, name) else {
+        return;
+    };
+    let Some(merged) = dict_keys(home, MERGED, name) else {
+        return;
+    };
+    let has = [&base, &kept, &new, &merged].map(|keys| keys.contains_key(text));
+    if has == [true, true, false, false] {
+        let outer = None;
+        report(files, opaque, home, side, Target { name, outer, text }, out);
+    }
+    for outer in outers {
+        let has = [&kept, &new, &merged].map(|keys| keys.get(outer)?.as_ref().map(inner_has));
+        if has == [Some(true), Some(false), Some(false)] {
+            let outer = Some(outer);
+            report(files, opaque, home, side, Target { name, outer, text }, out);
+        }
+    }
+}
+
+/// Report the files where the merge kept a read of the key that the other side
+/// than `side`, which removed it, added.
+fn report<'a>(
+    files: &[FileAnalysis<'a>],
+    opaque: &[&str],
+    home: &FileAnalysis<'a>,
+    side: MergeSide,
+    target: Target,
+    out: &mut Vec<Finding>,
+) {
+    let (x, y) = (side.version(), side.other().version());
+    let read = |v: usize| uses(files, opaque, home, v, target);
     let Some(removed) = read(x) else {
         return;
     };
@@ -210,19 +280,26 @@ fn check_key<'a>(
         return;
     };
     let counts = base.reads.iter().zip(&new.reads).zip(&merged.reads);
+    let quoted = |key: &str| {
+        let quote = if key.contains('"') { '\'' } else { '"' };
+        format!("{quote}{key}{quote}")
+    };
+    let key = quoted(target.text);
+    let dict = match target.outer {
+        Some(outer) => format!("{}[{}]", target.name, quoted(outer)),
+        None => target.name.to_string(),
+    };
     for (f, ((base, new), merged)) in files.iter().zip(counts) {
         if new <= base || merged <= base {
             continue;
         }
-        let quote = if text.contains('"') { '\'' } else { '"' };
         out.push(Finding {
             path: f.path.map(str::to_string),
             kind: FindingKind::BrokenReference,
-            symbol: text.to_string(),
+            symbol: target.text.to_string(),
             side: Some(side),
             message: format!(
-                "{} removed `{quote}{text}{quote}` from `{name}`, \
-                 but {} added `{name}[{quote}{text}{quote}]`.",
+                "{} removed `{key}` from `{dict}`, but {} added `{dict}[{key}]`.",
                 side.name(),
                 side.other().name(),
             ),
@@ -230,9 +307,9 @@ fn check_key<'a>(
     }
 }
 
-/// The string keys of the one top-level dict `name` in version `v` of `home`.
+/// The keys of the one top-level dict `name` in version `v` of `home`.
 /// `None` if there is no such dict, or it may have keys that can't be read.
-fn dict_keys<'a>(home: &FileAnalysis<'a>, v: usize, name: &str) -> Option<HashSet<&'a str>> {
+fn dict_keys<'a>(home: &FileAnalysis<'a>, v: usize, name: &str) -> Option<Keys<'a>> {
     let src = home.src[v];
     let tree = home.tree(v).filter(|_| home.tree_ok(v))?;
     let mut dicts = children(tree.root_node())
@@ -247,19 +324,40 @@ fn dict_keys<'a>(home: &FileAnalysis<'a>, v: usize, name: &str) -> Option<HashSe
     if dict.kind() != "dictionary" {
         return None;
     }
-    let mut keys = HashSet::new();
-    for pair in children(dict) {
-        if pair.kind() != "pair" {
-            return None;
-        }
-        let key = pair.child_by_field_name("key")?;
-        if key.kind() == "string" {
-            keys.insert(plain_text(key, src)?);
-        } else if !is_plain_value(key) {
-            return None;
-        }
+    let mut keys = Keys::new();
+    for (key, value) in pairs(dict, src)? {
+        let Some(key) = key else {
+            continue;
+        };
+        let inner = (value.kind() == "dictionary")
+            .then(|| pairs(value, src))
+            .flatten()
+            .map(|inner| inner.into_iter().filter_map(|(key, _)| key).collect());
+        keys.entry(key).and_modify(|i| *i = None).or_insert(inner);
     }
     Some(keys)
+}
+
+/// The pairs of a dict literal: the text of the key, `None` for one that equals
+/// no string, and the value. `None` if there may be keys that can't be read.
+fn pairs<'t, 'a>(dict: Node<'t>, src: &'a str) -> Option<Vec<(Option<&'a str>, Node<'t>)>> {
+    children(dict)
+        .into_iter()
+        .map(|pair| {
+            if pair.kind() != "pair" {
+                return None;
+            }
+            let key = pair.child_by_field_name("key")?;
+            let text = if key.kind() == "string" {
+                Some(plain_text(key, src)?)
+            } else if is_plain_value(key) {
+                None
+            } else {
+                return None;
+            };
+            Some((text, pair.child_by_field_name("value")?))
+        })
+        .collect()
 }
 
 /// The text of a string without a prefix, triple quotes or a backslash.
@@ -297,15 +395,15 @@ fn uses<'a>(
     opaque: &[&str],
     home: &FileAnalysis<'a>,
     v: usize,
-    key: Key,
+    target: Target,
 ) -> Option<Uses> {
     let mut all = Uses {
         reads: vec![0; files.len()],
         other: false,
     };
     for (f, reads) in files.iter().zip(&mut all.reads) {
-        if f.lang == Language::Python && mentions(f.src[v], key.0) {
-            let (n, other) = uses_in(files, opaque, f, home, v, key)?;
+        if f.lang == Language::Python && mentions(f.src[v], target.name) {
+            let (n, other) = uses_in(files, opaque, f, home, v, target)?;
             *reads = n;
             all.other |= other;
         }
@@ -320,8 +418,9 @@ fn uses_in<'a>(
     f: &FileAnalysis<'a>,
     home: &FileAnalysis<'a>,
     v: usize,
-    (name, key): Key,
+    target: Target,
 ) -> Option<(usize, bool)> {
+    let name = target.name;
     let src = f.src[v];
     if !f.tree_ok(v) || DYNAMIC.iter().any(|word| mentions(src, word)) {
         return None;
@@ -337,9 +436,9 @@ fn uses_in<'a>(
         "wildcard_import" => unsure = true,
         "string_content" => unsure |= names_dict(node, name, src),
         "identifier" if src.get(node.byte_range()) == Some(name) => match role(node) {
-            Role::Use => bare.add(use_of(node, key, src)),
+            Role::Use => bare.add(use_of(node, target, src)),
             Role::Member(node) => {
-                let found = use_of(node, key, src);
+                let found = use_of(node, target, src);
                 if matches!(found, Use::Read) {
                     member_reads.push(node);
                 }
@@ -599,8 +698,46 @@ enum Use {
     Unsure,
 }
 
-/// The use of the dict that `node`, `CFG` or `m.CFG`, names.
-fn use_of(node: Node, key: &str, src: &str) -> Use {
+/// The use of the target's dict in the expression around `node`, `CFG` or
+/// `m.CFG`.
+fn use_of(node: Node, target: Target, src: &str) -> Use {
+    let text = target.text;
+    let Some(outer) = target.outer else {
+        return dict_use(node, text, src);
+    };
+    let Some(parent) = node.parent() else {
+        return Use::Unsure;
+    };
+    let is = |field: &str| parent.child_by_field_name(field) == Some(node);
+    match parent.kind() {
+        "subscript" if is("value") => {
+            if is_written(parent) {
+                return Use::Unsure;
+            }
+            match children(parent).as_slice() {
+                [_, i] if string(*i, src) == Some(outer) => dict_use(parent, text, src),
+                [_, i] if is_plain_value(*i) || string(*i, src).is_some() => Use::Harmless,
+                // `CFG[k]` may be the inner dict.
+                _ => Use::Unsure,
+            }
+        }
+        "attribute" if is("object") => outer_method_use(parent, outer, src).unwrap_or(Use::Unsure),
+        _ => dict_use(node, text, src),
+    }
+}
+
+/// [`method_use`] of the dict around the target's: only a call that surely
+/// doesn't hand out the value of `outer`.
+fn outer_method_use(attribute: Node, outer: &str, src: &str) -> Option<Use> {
+    match field(attribute, "attribute", src)? {
+        "get" => method_use(attribute, outer, src).filter(|u| matches!(u, Use::Harmless)),
+        "keys" => method_use(attribute, outer, src),
+        _ => None,
+    }
+}
+
+/// The use of a dict in the expression around `node`, which is the dict.
+fn dict_use(node: Node, key: &str, src: &str) -> Use {
     let Some(parent) = node.parent() else {
         return Use::Unsure;
     };
@@ -912,6 +1049,8 @@ mod tests {
 
     const BOTH: &str = "CFG = {\n    \"host\": 1,\n    \"port\": 2,\n}\n";
     const HOST: &str = "CFG = {\n    \"host\": 1,\n}\n";
+    const NESTED: &str = "CFG = {\"d\": {\"x\": 1, \"y\": 2}}\n";
+    const INNER_LOST: &str = "CFG = {\"d\": {\"y\": 2}}\n";
 
     /// What [`lost_candidates`] finds, which can't reach a tree.
     fn found(src: [&str; 4]) -> [Vec<(String, String)>; 2] {
@@ -932,6 +1071,9 @@ mod tests {
         let commented = BOTH.replace("    \"port\"", "    # \"port\"");
         let out = found([BOTH, &commented, BOTH, &commented]);
         assert_eq!(out, [port, Vec::new()]);
+        let x = vec![("CFG".to_string(), "x".to_string())];
+        let out = found([NESTED, INNER_LOST, NESTED, INNER_LOST]);
+        assert_eq!(out, [x, Vec::new()]);
     }
 
     #[test]
@@ -939,7 +1081,10 @@ mod tests {
         let read = format!("{BOTH}\nX = CFG[\"port\"]\n");
         let changed = BOTH.replace('2', "3");
         let requoted = BOTH.replace("\"port\"", "'port'");
+        let inner_changed = NESTED.replace('1', "3");
         for src in [
+            [NESTED, &inner_changed, NESTED, &inner_changed],
+            [INNER_LOST, NESTED, INNER_LOST, NESTED],
             [BOTH; 4],
             [BOTH, &read, BOTH, &read],
             [HOST, BOTH, HOST, BOTH],

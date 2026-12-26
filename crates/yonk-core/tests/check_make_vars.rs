@@ -335,7 +335,6 @@ fn a_use_that_is_not_certain_is_silent() {
         "\nifeq ($(BIN),)\nX = 1\nendif\n",
         "\ninstall:\n\tcp x $$(BIN)\n",
         "\ninstall:\n\tcp x $$BIN\n",
-        "\ninstall:\n\tcp x $(BIN:.c=.o)\n",
         "\ninstall:\n\t[ -n \"$(BIN)\" ]\n",
         "\ninstall:\n\ttest -n \"$(BIN)\"\n",
         "\ninstall:\n\tif x $(BIN); then y; fi\n",

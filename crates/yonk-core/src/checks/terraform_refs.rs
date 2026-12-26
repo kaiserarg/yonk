@@ -1,22 +1,34 @@
-//! A new `var.region` or `local.x` in Terraform after the other side renamed
-//! or removed it (bead yonk-1lp83.228).
+//! A new `var.region`, `local.x`, `null_resource.web` or `module.n.id` in
+//! Terraform after the other side renamed or removed what it names (beads
+//! yonk-1lp83.228 and yonk-1lp83.382).
 //!
 //! All `.tf` files of one directory are one module. One side renames
 //! `variable "region"` in `variables.tf`, the other adds `value = var.region`
 //! to `main.tf`. The merge is clean, but Terraform refuses the module with
 //! "Reference to undeclared input variable" ("undeclared local value" for a
-//! `local.x`). Each lost name is one [`FindingKind::BrokenReference`], at the
-//! first file, by path, to which the other side added a use.
+//! `local.x`, "undeclared resource" for a `null_resource.web`). Each lost name
+//! is one [`FindingKind::BrokenReference`], at the first file, by path, to which
+//! the other side added a use.
 //!
 //! A name is lost if base and the adding side declare it, and the removing
 //! side, the merge and the unchanged files of the directory don't. The removing
 //! side must not use it any more: otherwise it was broken before the merge.
 //!
-//! A small scanner reads the files, and only when one side changed a file whose
-//! base has the word `variable` or `locals`, and the other changed one with
-//! `var.` or `local.`. The files of the adding side and the merge are read only
-//! when a declaration went away, and the repository is asked only when there is
-//! something to report.
+//! An `output` is used from another directory: `module.n.id` is the output `id`
+//! of the directory that `module "n"` has as its `source`, a plain path that
+//! starts with `./` or `../`. Without the output, Terraform says "Unsupported
+//! attribute". The adding side and the merge must both have exactly one
+//! `module "n"` in the directory of the use, and both must call the directory
+//! that lost the output.
+//!
+//! A small scanner reads the files, and only when the texts allow a finding.
+//! For variables and local values, one side changed a file whose base has the
+//! word `variable` or `locals`, and the other changed one with `var.` or
+//! `local.`. For resources and outputs, a line such as `resource "T" "N"` went
+//! away from a file, and the other side changed one with `T.N` (`module.` and
+//! `.id` for an output). The files of the adding side and the merge are read
+//! only when a declaration went away, and the repository is asked only when
+//! there is something to report.
 //!
 //! # What is missed
 //!
@@ -34,6 +46,18 @@
 //! - A directory where `var` or `local` may be a name of its own, as in
 //!   `[for var in xs : var.id]` or `dynamic "var"`, or is not followed by a
 //!   plain name (`var["region"]`).
+//! - A resource or output used in an argument with `try` or `can`, or whose
+//!   first word (`null_resource`, `module`) is also bound by a `for`, a
+//!   `dynamic` or an `iterator` in the file.
+//! - `null_resource.web.id` where the resource has `count` or `for_each`, and
+//!   `module.n.id` where the call has: that was broken before the merge.
+//! - `module.n[0].id`, `module.n[*].id`, a `module.n` whose call was removed,
+//!   `resource.null_resource.web`, and a name written with spaces around its
+//!   dots.
+//! - A resource or output whose first line is not `resource "T" "N"` or
+//!   `output "id"` with the quotes, and `from` and `to` in `moved`, `removed`
+//!   and `import` blocks.
+//! - A module whose `source` is a registry, Git or other address.
 //! - A name that the removing side still uses somewhere.
 //! - Uses in `.tftest.hcl` and `.tfvars` files, and arguments of a `module`
 //!   block that calls the directory.
@@ -42,6 +66,7 @@
 //! so a name declared only there looks undeclared.
 
 use super::{FileVersions, Finding, FindingKind, MergeSide, RepoFiles, MAX_FILE_BYTES};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// Deepest nesting of blocks, and of `${` in strings, read; a deeper file is
@@ -51,14 +76,34 @@ const MAX_DEPTH: usize = 64;
 /// Arguments whose value names providers, resources or attributes.
 const NOT_VALUES: [&str; 4] = ["provider", "providers", "depends_on", "ignore_changes"];
 
+/// Words before a dot that are not a resource type.
+const NOT_TYPES: [&str; 9] = [
+    "action",
+    "count",
+    "data",
+    "each",
+    "ephemeral",
+    "path",
+    "resource",
+    "self",
+    "terraform",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-enum Kind {
+enum Kind<'a> {
     Var,
     Local,
+    /// A resource of this type.
+    Resource(&'a str),
+    /// An output, where it is declared.
+    Output,
+    /// An output, where it is used: of the module call with this name.
+    Module(&'a str),
 }
 
-impl Kind {
-    /// The kind that `word` starts a reference to.
+impl<'a> Kind<'a> {
+    /// The variable or local value that `word` starts a reference to. A file
+    /// with such a word in another place can't be read.
     fn of(word: &str) -> Option<Self> {
         match word {
             "var" => Some(Kind::Var),
@@ -67,10 +112,25 @@ impl Kind {
         }
     }
 
-    fn root(self) -> &'static str {
+    /// What is before the last dot of a reference.
+    fn root(self) -> Cow<'a, str> {
+        match self {
+            Kind::Var => "var".into(),
+            Kind::Local => "local".into(),
+            Kind::Resource(of) => of.into(),
+            Kind::Output => "output".into(),
+            Kind::Module(call) => format!("module.{call}").into(),
+        }
+    }
+
+    /// The first word of a reference.
+    fn first_word(self) -> &'a str {
         match self {
             Kind::Var => "var",
             Kind::Local => "local",
+            Kind::Resource(of) => of,
+            Kind::Output => "output",
+            Kind::Module(_) => "module",
         }
     }
 
@@ -78,46 +138,73 @@ impl Kind {
         match self {
             Kind::Var => "variable",
             Kind::Local => "local value",
+            Kind::Resource(_) => "resource",
+            Kind::Output | Kind::Module(_) => "output",
         }
     }
 }
 
 /// What a reference names: `var.region` is `(Kind::Var, "region")`.
-type Name<'a> = (Kind, &'a str);
+type Name<'a> = (Kind<'a>, &'a str);
 
 struct Decl<'a> {
     name: Name<'a>,
     /// The text of the block, or the value of the local.
     body: &'a str,
+    /// Whether it has `count` or `for_each`.
+    counted: bool,
+}
+
+/// A `module` block.
+struct Call<'a> {
+    name: &'a str,
+    /// Its `source`, if that is a plain relative path.
+    source: Option<&'a str>,
+    /// Whether it has `count` or `for_each`.
+    counted: bool,
 }
 
 struct Use<'a> {
     name: Name<'a>,
     /// Its offset in [`Scan::text`].
     at: usize,
-    /// Whether it certainly is a reference to the variable or local.
+    /// Whether it certainly is a reference to what `name` says.
     certain: bool,
+    /// Whether an attribute of a resource follows: `null_resource.web.id`.
+    member: bool,
 }
 
 /// One version of a file.
 struct Scan<'a> {
     text: &'a str,
     decls: Vec<Decl<'a>>,
+    /// The uses of variables and local values.
     uses: Vec<Use<'a>>,
+    /// The uses of resources and of outputs of modules.
+    refs: Vec<Use<'a>>,
+    calls: Vec<Call<'a>>,
 }
 
-impl Scan<'_> {
+impl<'a> Scan<'a> {
+    fn uses_of<'s>(&'s self, name: Name<'s>) -> impl Iterator<Item = &'s Use<'a>> {
+        let list = match name.0 {
+            Kind::Var | Kind::Local => &self.uses,
+            _ => &self.refs,
+        };
+        list.iter().filter(move |u| u.name == name)
+    }
+
     fn declares(&self, name: Name) -> bool {
         self.decls.iter().any(|d| d.name == name)
     }
 
     fn mentions(&self, name: Name) -> bool {
-        self.uses.iter().any(|u| u.name == name)
+        self.uses_of(name).next().is_some()
     }
 
     /// The line, from 1, of the first certain use of `name`.
     fn use_line(&self, name: Name) -> Option<usize> {
-        let first = self.uses.iter().find(|u| u.certain && u.name == name)?;
+        let first = self.uses_of(name).find(|u| u.certain)?;
         Some(1 + self.text.get(..first.at)?.matches('\n').count())
     }
 }
@@ -144,41 +231,51 @@ impl<'a> Versions<'a> {
 
     /// The line of the first use of `name` if the adding side added one here.
     fn added_use(&self, name: Name) -> Option<usize> {
-        let certain = |u: &&Use| u.certain && u.name == name;
-        let added = self.adding.uses.iter().filter(certain).count();
-        let had = self.base.uses.iter().filter(|u| u.name == name).count();
+        let added = self.adding.uses_of(name).filter(|u| u.certain).count();
+        let had = self.base.uses_of(name).count();
         (added > had).then(|| self.merged.use_line(name)).flatten()
     }
 }
 
-/// Push a finding onto `out` for each variable and local value that one side
-/// removed from a module while the other side added a use of it.
+/// The changed files of each directory, by path.
+type Modules<'f, 'a> = BTreeMap<&'a str, Vec<&'f FileVersions<'a>>>;
+
+/// Push a finding onto `out` for each variable, local value, resource and
+/// output that one side removed while the other side added a use of it.
 pub(super) fn run(files: &[FileVersions], repo: Option<&dyn RepoFiles>, out: &mut Vec<Finding>) {
     let Some(repo) = repo else { return };
-    let mut modules: BTreeMap<&str, Vec<&FileVersions>> = BTreeMap::new();
+    let mut modules = Modules::new();
     for f in files {
         let (dir, name) = split_path(f.path);
         if is_module_file(name) {
             modules.entry(dir).or_default().push(f);
         }
     }
-    for (dir, mut module) in modules {
-        let small = |t: &str| t.len() <= MAX_FILE_BYTES;
-        if !module
-            .iter()
-            .all(|f| [f.base, f.ours, f.theirs, f.merged].into_iter().all(small))
-        {
-            continue;
-        }
+    let small = |t: &str| t.len() <= MAX_FILE_BYTES;
+    modules.retain(|_, module| {
         module.sort_by_key(|f| f.path);
-        for remover in [MergeSide::Ours, MergeSide::Theirs] {
-            if !may_break(&module, remover) {
+        let mut texts = module
+            .iter()
+            .flat_map(|f| [f.base, f.ours, f.theirs, f.merged]);
+        texts.all(small)
+    });
+    for remover in [MergeSide::Ours, MergeSide::Theirs] {
+        for (dir, module) in &modules {
+            let values = may_break(module, remover);
+            let resources = may_break_resource(module, remover);
+            if !values && !resources {
                 continue;
             }
+            let wanted = |kind: Kind| match kind {
+                Kind::Var | Kind::Local => values,
+                Kind::Resource(_) => resources,
+                Kind::Output | Kind::Module(_) => false,
+            };
             // `None`: something in the module can't be read with certainty.
-            let found = check_module(dir, &module, remover, files, repo);
+            let found = check_module(dir, module, remover, wanted, files, repo);
             out.extend(found.unwrap_or_default());
         }
+        check_outputs(&modules, remover, files, repo, out);
     }
 }
 
@@ -205,8 +302,8 @@ fn text_of<'a>(f: &FileVersions<'a>, side: MergeSide) -> &'a str {
     }
 }
 
-/// Whether the texts alone allow that `remover` removed a declaration and the
-/// other side added a use. Nothing is scanned before this.
+/// Whether the texts alone allow that `remover` removed a variable or local
+/// value and the other side added a use. Nothing is scanned before this.
 fn may_break(module: &[&FileVersions], remover: MergeSide) -> bool {
     let changed_with = |side: MergeSide, in_base: bool, words: [&str; 2]| {
         module.iter().any(|f| {
@@ -217,6 +314,64 @@ fn may_break(module: &[&FileVersions], remover: MergeSide) -> bool {
     };
     changed_with(remover, true, ["variable", "locals"])
         && changed_with(remover.other(), false, ["var.", "local."])
+}
+
+/// [`may_break`] for resources.
+fn may_break_resource(module: &[&FileVersions], remover: MergeSide) -> bool {
+    let gone = gone_headers(module, remover, "resource");
+    !gone.is_empty()
+        && changed_texts(module, remover.other())
+            .any(|text| dotted(text).any(|pair| gone.contains(&pair)))
+}
+
+/// The versions of `side` that differ from base.
+fn changed_texts<'a: 'm, 'm>(
+    module: &'m [&FileVersions<'a>],
+    side: MergeSide,
+) -> impl Iterator<Item = &'a str> + 'm {
+    let texts = module.iter().map(move |f| (f.base, text_of(f, side)));
+    texts.filter(|(base, text)| base != text).map(|(_, t)| t)
+}
+
+/// The labels of the `keyword` blocks whose first line `remover` took out of a
+/// file.
+fn gone_headers<'a>(
+    module: &[&FileVersions<'a>],
+    remover: MergeSide,
+    keyword: &'static str,
+) -> HashSet<(&'a str, &'a str)> {
+    let mut gone = HashSet::new();
+    for f in module {
+        let text = text_of(f, remover);
+        if text != f.base {
+            let has: HashSet<_> = headers(text, keyword).collect();
+            gone.extend(headers(f.base, keyword).filter(|h| !has.contains(h)));
+        }
+    }
+    gone
+}
+
+/// The labels of each line like `resource "a" "b"`; the second is empty if
+/// there is only one.
+fn headers<'a>(text: &'a str, keyword: &'static str) -> impl Iterator<Item = (&'a str, &'a str)> {
+    text.lines().filter_map(move |line| {
+        let mut parts = line.trim_start().strip_prefix(keyword)?.split('"');
+        let blank = |part: Option<&str>| part.is_some_and(|p| p.trim().is_empty());
+        if !blank(parts.next()) {
+            return None;
+        }
+        let first = parts.next()?;
+        let second = blank(parts.next()).then(|| parts.next()).flatten();
+        Some((first, second.unwrap_or_default()))
+    })
+}
+
+/// The words right before and after each dot.
+fn dotted(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    let is_end = |c: char| !is_word_char(c);
+    let before = text.split('.').filter_map(move |p| p.rsplit(is_end).next());
+    let after = text.split('.').filter_map(move |p| p.split(is_end).next());
+    before.zip(after.skip(1))
 }
 
 /// The names that `remover` no longer declares anywhere in the module.
@@ -238,10 +393,12 @@ fn check_module(
     dir: &str,
     module: &[&FileVersions],
     remover: MergeSide,
+    wanted: impl Fn(Kind) -> bool,
     files: &[FileVersions],
     repo: &dyn RepoFiles,
 ) -> Option<Vec<Finding>> {
     let mut lost = lost_names(module, remover)?;
+    lost.retain(|&(kind, _)| wanted(kind));
     if lost.is_empty() {
         return None;
     }
@@ -252,6 +409,7 @@ fn check_module(
             && !all.iter().any(|f| f.merged.declares(name))
             && !all.iter().any(|f| f.removing.mentions(name))
             && all.iter().any(|f| f.added_use(name).is_some())
+            && !misses_index(name, &all)
     });
     if lost.is_empty() {
         return None;
@@ -266,28 +424,207 @@ fn check_module(
         let (path, line) = all
             .iter()
             .find_map(|f| Some((f.path, f.added_use(name)?)))?;
-        let (kind, plain) = name;
-        let (noun, root) = (kind.noun(), kind.root());
-        let (from, old) = all
-            .iter()
-            .find_map(|f| Some((f.path, f.base.decls.iter().find(|d| d.name == name)?)))?;
-        let change = match new_name(old, &all) {
-            Some(new) => format!("renamed the {noun} `{plain}` to `{new}` in {from}"),
-            None => format!("removed the {noun} `{plain}` from {from}"),
-        };
-        Some(Finding {
-            path: Some(path.to_string()),
-            kind: FindingKind::BrokenReference,
-            symbol: plain.to_string(),
-            side: Some(remover),
-            message: format!(
-                "{} {change}, but {} added `{root}.{plain}` (line {line})",
-                remover.name(),
-                remover.other().name()
-            ),
-        })
+        finding(remover, name, &all, path, name, line)
     });
     Some(found.collect())
+}
+
+/// Whether the adding side has `null_resource.web.id` for a resource with
+/// `count` or `for_each`, which needs an index first.
+fn misses_index(name: Name, all: &[Versions]) -> bool {
+    let mut decls = all.iter().flat_map(|f| &f.adding.decls);
+    decls.any(|d| d.name == name && d.counted)
+        && all.iter().any(|f| f.adding.uses_of(name).any(|u| u.member))
+}
+
+/// The finding that `remover` took the declaration `lost` out of the module
+/// `all`, and the other side added `used` at `line` of the file `path`.
+fn finding(
+    remover: MergeSide,
+    lost: Name,
+    all: &[Versions],
+    path: &str,
+    used: Name,
+    line: usize,
+) -> Option<Finding> {
+    let (kind, plain) = lost;
+    let noun = kind.noun();
+    let (from, old) = all
+        .iter()
+        .find_map(|f| Some((f.path, f.base.decls.iter().find(|d| d.name == lost)?)))?;
+    let change = match new_name(old, all) {
+        Some(new) => format!("renamed the {noun} `{plain}` to `{new}` in {from}"),
+        None => format!("removed the {noun} `{plain}` from {from}"),
+    };
+    Some(Finding {
+        path: Some(path.to_string()),
+        kind: FindingKind::BrokenReference,
+        symbol: plain.to_string(),
+        side: Some(remover),
+        message: format!(
+            "{} {change}, but {} added `{}.{}` (line {line})",
+            remover.name(),
+            remover.other().name(),
+            used.0.root(),
+            used.1
+        ),
+    })
+}
+
+/// Push a finding onto `out` for each output that `remover` took out of a
+/// directory while the other side added a use of it in one that calls it.
+fn check_outputs(
+    modules: &Modules,
+    remover: MergeSide,
+    files: &[FileVersions],
+    repo: &dyn RepoFiles,
+    out: &mut Vec<Finding>,
+) {
+    let children: Vec<_> = modules
+        .iter()
+        .map(|(dir, module)| (*dir, module, gone_headers(module, remover, "output")))
+        .filter(|(_, _, gone)| !gone.is_empty())
+        .collect();
+    if children.is_empty() {
+        return;
+    }
+    // The words after a dot in the files that the other side changed.
+    let callers: Vec<(&str, HashSet<&str>)> = modules
+        .iter()
+        .map(|(dir, module)| {
+            let texts = changed_texts(module, remover.other());
+            let texts = texts.filter(|t| t.contains("module."));
+            (
+                *dir,
+                texts.flat_map(dotted).map(|(_, after)| after).collect(),
+            )
+        })
+        .collect();
+    for (child, module, gone) in children {
+        let callers: Vec<_> = callers
+            .iter()
+            .filter(|(dir, words)| *dir != child && gone.iter().any(|(id, _)| words.contains(id)))
+            .filter_map(|(dir, _)| Some((*dir, modules.get(dir)?)))
+            .collect();
+        if !callers.is_empty() {
+            let found = check_child(child, module, &callers, remover, files, repo);
+            out.extend(found.unwrap_or_default());
+        }
+    }
+}
+
+/// The findings for the outputs of the directory `child`; `None` if it can't be
+/// read with certainty.
+fn check_child(
+    child: &str,
+    module: &[&FileVersions],
+    callers: &[(&str, &Vec<&FileVersions>)],
+    remover: MergeSide,
+    files: &[FileVersions],
+    repo: &dyn RepoFiles,
+) -> Option<Vec<Finding>> {
+    let mut lost = lost_names(module, remover)?;
+    lost.retain(|&(kind, _)| kind == Kind::Output);
+    if lost.is_empty() {
+        return None;
+    }
+    let all: Option<Vec<Versions>> = module.iter().map(|f| Versions::read(f, remover)).collect();
+    let all = all?;
+    lost.retain(|&name| {
+        all.iter().any(|f| f.adding.declares(name)) && !all.iter().any(|f| f.merged.declares(name))
+    });
+
+    let mut found = Vec::new();
+    // Read once, and only if a caller has a new use.
+    let mut still_declared: Option<HashSet<String>> = None;
+    for (dir, caller) in callers {
+        let caller: Option<Vec<Versions>> =
+            caller.iter().map(|f| Versions::read(f, remover)).collect();
+        let Some(caller) = caller else { continue };
+        let mut uses = BTreeSet::new();
+        for u in caller.iter().flat_map(|f| &f.adding.refs) {
+            if matches!(u.name.0, Kind::Module(_)) && lost.contains(&(Kind::Output, u.name.1)) {
+                uses.insert(u.name);
+            }
+        }
+        uses.retain(|&name| {
+            caller.iter().any(|f| f.added_use(name).is_some())
+                && !caller.iter().any(|f| f.removing.mentions(name))
+        });
+        if uses.is_empty() {
+            continue;
+        }
+        if still_declared.is_none() {
+            still_declared = Some(outputs_of(&unchanged_texts(child, files, repo)?)?);
+        }
+        let Some(texts) = unchanged_texts(dir, files, repo) else {
+            continue;
+        };
+        let unchanged: Option<Vec<Scan>> = texts.iter().map(|t| scan(t)).collect();
+        let Some(unchanged) = unchanged else { continue };
+        uses.retain(|&(kind, id)| {
+            let Kind::Module(call) = kind else {
+                return false;
+            };
+            let merged = caller.iter().map(|f| &f.merged).chain(&unchanged);
+            let adding = caller.iter().map(|f| &f.adding).chain(&unchanged);
+            !still_declared.as_ref().is_some_and(|s| s.contains(id))
+                && !unchanged.iter().any(|s| s.mentions((kind, id)))
+                && calls_child(merged, call, dir, child)
+                && calls_child(adding, call, dir, child)
+        });
+        found.extend(uses.iter().filter_map(|&name| {
+            let (path, line) = caller
+                .iter()
+                .find_map(|f| Some((f.path, f.added_use(name)?)))?;
+            finding(remover, (Kind::Output, name.1), &all, path, name, line)
+        }));
+    }
+    Some(found)
+}
+
+/// The names of the outputs that `texts` declare; `None` if one of them can't
+/// be read with certainty.
+fn outputs_of(texts: &[String]) -> Option<HashSet<String>> {
+    let mut names = HashSet::new();
+    for text in texts {
+        let decls = scan(text)?.decls;
+        let outputs = decls.iter().filter(|d| d.name.0 == Kind::Output);
+        names.extend(outputs.map(|d| d.name.1.to_string()));
+    }
+    Some(names)
+}
+
+/// Whether the files `scans` of the directory `dir` have exactly one module
+/// call `name`, and it certainly is one of the directory `child`.
+fn calls_child<'s, 'a: 's>(
+    scans: impl Iterator<Item = &'s Scan<'a>>,
+    name: &str,
+    dir: &str,
+    child: &str,
+) -> bool {
+    let mut calls = scans.flat_map(|s| &s.calls).filter(|c| c.name == name);
+    let (Some(call), None) = (calls.next(), calls.next()) else {
+        return false;
+    };
+    let source = call.source.and_then(|s| target(dir, s));
+    !call.counted && source.as_deref() == Some(child)
+}
+
+/// The directory that the relative `source` in a file of `dir` spells out.
+/// `None` above the repository root.
+fn target(dir: &str, source: &str) -> Option<String> {
+    let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
+    for part in source.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            _ => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
 }
 
 /// The texts of the module's files that the merge didn't change; `None` unless
@@ -336,8 +673,14 @@ fn new_name<'a>(old: &Decl, all: &[Versions<'a>]) -> Option<&'a str> {
 /// An open block.
 struct Block<'a> {
     kind: &'a str,
-    /// The name, if this declares a variable.
-    variable: Option<&'a str>,
+    /// What this declares, if it is a variable, a resource or an output.
+    declares: Option<Name<'a>>,
+    /// The name, if this is a module call.
+    call: Option<&'a str>,
+    /// The `source` of a module call, if that is a plain relative path.
+    source: Option<&'a str>,
+    /// Whether it has `count` or `for_each`.
+    counted: bool,
     /// Where its body starts.
     start: usize,
 }
@@ -351,6 +694,7 @@ fn scan(text: &str) -> Option<Scan<'_>> {
     let mut cursor = Cursor::new(text);
     let text = cursor.text;
     let mut decls = Vec::new();
+    let mut calls = Vec::new();
     let mut open: Vec<Block<'_>> = Vec::new();
     loop {
         let closes = match cursor.next()? {
@@ -359,22 +703,43 @@ fn scan(text: &str) -> Option<Scan<'_>> {
             Tok::Close(b'}') => true,
             Tok::Ident(name) => match cursor.next()? {
                 Tok::Eq => {
-                    let block = open.last()?;
+                    let is_top = open.len() == 1;
+                    let block = open.last_mut()?;
                     let start = cursor.at;
+                    let first_ref = cursor.refs.len();
+                    cursor.binds = name == "iterator";
+                    cursor.may_fail = false;
                     cursor.certain =
                         block.kind != "required_providers" && !NOT_VALUES.contains(&name);
                     let closes = cursor.value()?;
-                    if open.len() == 1 && block.kind == "locals" {
-                        let end = cursor.at - usize::from(closes);
-                        decls.push(Decl {
-                            name: (Kind::Local, name),
-                            body: text.get(start..end)?.trim(),
-                        });
+                    if cursor.may_fail {
+                        let refs = cursor.refs.iter_mut().skip(first_ref);
+                        refs.for_each(|r| r.certain = false);
+                    }
+                    if is_top {
+                        let value = text.get(start..cursor.at - usize::from(closes))?.trim();
+                        match (block.kind, name) {
+                            ("locals", _) => decls.push(Decl {
+                                name: (Kind::Local, name),
+                                body: value,
+                                counted: false,
+                            }),
+                            // These may name what is gone.
+                            ("moved" | "removed" | "import", "from" | "to") => {
+                                cursor.refs.truncate(first_ref);
+                            }
+                            ("module", "source") => block.source = relative_path(value),
+                            (_, "count" | "for_each") => block.counted = true,
+                            _ => {}
+                        }
                     }
                     closes
                 }
                 first => {
                     let labels = cursor.labels(first)?;
+                    if name == "dynamic" {
+                        cursor.bound.extend(&labels);
+                    }
                     open.push(open_block(name, &labels, &open, cursor.at)?);
                     false
                 }
@@ -385,10 +750,19 @@ fn scan(text: &str) -> Option<Scan<'_>> {
             continue;
         }
         let block = open.pop()?;
-        if let Some(name) = block.variable {
+        let counted = block.counted;
+        if let Some(name) = block.declares {
             decls.push(Decl {
-                name: (Kind::Var, name),
+                name,
                 body: text.get(block.start..cursor.at - 1)?.trim(),
+                counted,
+            });
+        }
+        if let Some(name) = block.call {
+            calls.push(Call {
+                name,
+                source: block.source,
+                counted,
             });
         }
         match cursor.next()? {
@@ -397,11 +771,33 @@ fn scan(text: &str) -> Option<Scan<'_>> {
             _ => return None,
         }
     }
+    let Cursor {
+        uses,
+        mut refs,
+        bound,
+        ..
+    } = cursor;
+    for r in &mut refs {
+        r.certain &= !bound.contains(r.name.0.first_word());
+    }
     open.is_empty().then_some(Scan {
         text,
         decls,
-        uses: cursor.uses,
+        uses,
+        refs,
+        calls,
     })
+}
+
+/// The path in `value`, the text of an argument, if that is one plain string
+/// that starts with `./` or `../`. A comment may follow it.
+fn relative_path(value: &str) -> Option<&str> {
+    let (path, rest) = value.strip_prefix('"')?.split_once('"')?;
+    let rest = rest.trim_start();
+    let is_alone = rest.is_empty() || ["#", "//", "/*"].iter().any(|c| rest.starts_with(c));
+    let is_relative = path.starts_with("./") || path.starts_with("../");
+    let is_plain = !path.contains(['$', '%', '\\']) && !path.contains("//");
+    (is_alone && is_relative && is_plain).then_some(path)
 }
 
 /// The block `kind` with `labels` inside the `open` ones; `None` if it is
@@ -419,15 +815,25 @@ fn open_block<'a>(
     if open.len() >= MAX_DEPTH || in_locals || labels.iter().any(is_unclear) {
         return None;
     }
-    let variable = match (kind, labels) {
-        ("variable", [name]) if open.is_empty() => Some(*name),
+    let is_top = open.is_empty();
+    let declares = match (kind, labels) {
+        ("variable", [name]) if is_top => Some((Kind::Var, *name)),
+        ("resource", [of, name]) if is_top => Some((Kind::Resource(of), *name)),
+        ("output", [name]) if is_top => Some((Kind::Output, *name)),
         ("locals", []) => None,
-        ("variable" | "locals", _) if open.is_empty() => return None,
+        ("variable" | "locals", _) if is_top => return None,
+        _ => None,
+    };
+    let call = match (kind, labels) {
+        ("module", [name]) if is_top => Some(*name),
         _ => None,
     };
     Some(Block {
         kind,
-        variable,
+        declares,
+        call,
+        source: None,
+        counted: false,
         start,
     })
 }
@@ -462,7 +868,16 @@ struct Cursor<'a> {
     depth: usize,
     /// Whether a use here certainly is one.
     certain: bool,
+    /// Whether a name here is bound: after a `for`, or as an `iterator`.
+    binds: bool,
+    /// Whether the argument has a `try` or `can`, which may hide an error.
+    may_fail: bool,
+    /// The names that a `for`, a `dynamic` or an `iterator` binds.
+    bound: HashSet<&'a str>,
+    /// See [`Scan::uses`].
     uses: Vec<Use<'a>>,
+    /// See [`Scan::refs`].
+    refs: Vec<Use<'a>>,
 }
 
 impl<'a> Cursor<'a> {
@@ -472,7 +887,11 @@ impl<'a> Cursor<'a> {
             at: 0,
             depth: 0,
             certain: true,
+            binds: false,
+            may_fail: false,
+            bound: HashSet::new(),
             uses: Vec::new(),
+            refs: Vec::new(),
         }
     }
 
@@ -545,9 +964,7 @@ impl<'a> Cursor<'a> {
         if rest.starts_with('-') {
             return None;
         }
-        let end = rest
-            .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
-            .unwrap_or(rest.len());
+        let end = rest.find(|c: char| !is_word_char(c)).unwrap_or(rest.len());
         self.at += end;
         rest.get(..end).filter(|word| !word.is_empty())
     }
@@ -685,25 +1102,73 @@ impl<'a> Cursor<'a> {
 
     /// Record the use that `tok`, just read, completes after `last`. `None` for
     /// a `var` or `local` that is not the start of `var.name`.
-    fn follow(&mut self, last: Last, tok: Tok<'a>) -> Option<Last> {
+    fn follow(&mut self, last: Last<'a>, tok: Tok<'a>) -> Option<Last<'a>> {
+        if let Tok::Ident(word) = tok {
+            if !last.is_dot() {
+                self.note(word);
+            }
+        }
         Some(match (last, tok) {
             (Last::Root(kind, at), Tok::Dot) => Last::RootDot(kind, at),
             (Last::RootDot(kind, at), Tok::Ident(name)) => {
-                self.uses.push(Use {
-                    name: (kind, name),
-                    at,
-                    certain: self.certain,
-                });
+                let found = self.found((kind, name), at);
+                self.uses.push(found);
                 Last::Other
             }
             (Last::Root(..) | Last::RootDot(..), _) => return None,
+            (Last::Word(word, at), Tok::Dot) => Last::WordDot(word, at),
+            (Last::WordDot("module", at), Tok::Ident(call)) => Last::Call(call, at),
+            (Last::WordDot(of, at), Tok::Ident(name)) => {
+                let found = self.found((Kind::Resource(of), name), at);
+                self.refs.push(found);
+                Last::Resource
+            }
+            (Last::Resource, Tok::Dot) => Last::ResourceDot,
+            (Last::ResourceDot, Tok::Ident(_)) => {
+                self.refs.last_mut()?.member = true;
+                Last::Other
+            }
+            (Last::Call(call, at), Tok::Dot) => Last::CallDot(call, at),
+            (Last::CallDot(call, at), Tok::Ident(output)) => {
+                let found = self.found((Kind::Module(call), output), at);
+                self.refs.push(found);
+                Last::Other
+            }
             (_, Tok::Dot) => Last::Dot,
-            (Last::Other, Tok::Ident(word)) => match Kind::of(word) {
-                Some(kind) => Last::Root(kind, self.at - word.len()),
-                None => Last::Other,
-            },
+            (Last::Dot, _) => Last::Other,
+            // After any other token, as line breaks in brackets are skipped.
+            (_, Tok::Ident(word)) => {
+                let at = self.at - word.len();
+                match Kind::of(word) {
+                    Some(kind) => Last::Root(kind, at),
+                    None if NOT_TYPES.contains(&word) => Last::Other,
+                    None => Last::Word(word, at),
+                }
+            }
             _ => Last::Other,
         })
+    }
+
+    fn found(&self, name: Name<'a>, at: usize) -> Use<'a> {
+        Use {
+            name,
+            at,
+            certain: self.certain,
+            member: false,
+        }
+    }
+
+    /// Note what `word`, which is not after a dot, says of the names around it.
+    fn note(&mut self, word: &'a str) {
+        match word {
+            "for" => self.binds = true,
+            "in" => self.binds = false,
+            "try" | "can" => self.may_fail = true,
+            _ if self.binds => {
+                self.bound.insert(word);
+            }
+            _ => {}
+        }
     }
 
     /// The labels of a block, of which `tok` is the first or its `{`, which is
@@ -721,16 +1186,47 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// What the last token of an expression was, for [`Cursor::follow`].
+/// What the last token of an expression was, for [`Cursor::follow`]. A number
+/// is the offset where the reference starts.
 #[derive(Clone, Copy)]
-enum Last {
+enum Last<'a> {
     Other,
-    /// A `.` that is not right after a root.
+    /// A `.` that is none of the ones below.
     Dot,
-    /// `var` or `local`, and its offset.
-    Root(Kind, usize),
+    /// `var` or `local`.
+    Root(Kind<'a>, usize),
     /// The `.` after it.
-    RootDot(Kind, usize),
+    RootDot(Kind<'a>, usize),
+    /// Another word that may start a reference.
+    Word(&'a str, usize),
+    /// The `.` after it.
+    WordDot(&'a str, usize),
+    /// The name of a resource, the last one in [`Cursor::refs`].
+    Resource,
+    /// The `.` after it.
+    ResourceDot,
+    /// The name of a module call.
+    Call(&'a str, usize),
+    /// The `.` after it.
+    CallDot(&'a str, usize),
+}
+
+impl Last<'_> {
+    fn is_dot(self) -> bool {
+        matches!(
+            self,
+            Last::Dot
+                | Last::RootDot(..)
+                | Last::WordDot(..)
+                | Last::ResourceDot
+                | Last::CallDot(..)
+        )
+    }
+}
+
+/// Whether `c` can be in an identifier or a number.
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '-'
 }
 
 /// Close the innermost of the `open` brackets with `b`; `None` when it is of
@@ -859,6 +1355,154 @@ mod tests {
         assert!(scan(&strings(MAX_DEPTH)).is_some());
         assert!(scan(&strings(MAX_DEPTH + 1)).is_none());
         assert!(scan(&strings(100_000)).is_none());
+    }
+
+    /// Uses of resources and outputs as `a.b@line`, with a `?` when not certain
+    /// and a `.` when an attribute follows.
+    fn refs(text: &str) -> Vec<String> {
+        let scan = scan(text).unwrap_or_else(|| panic!("unread: {text:?}"));
+        let show = |r: &Use| {
+            let line = 1 + scan.text[..r.at].matches('\n').count();
+            let member = if r.member { "." } else { "" };
+            let doubt = if r.certain { "" } else { "?" };
+            format!("{}.{}{member}@{line}{doubt}", r.name.0.root(), r.name.1)
+        };
+        scan.refs.iter().map(show).collect()
+    }
+
+    #[test]
+    fn uses_of_resources_and_outputs() {
+        let cases: &[(&str, &[&str])] = &[
+            ("t { n = a.b }", &["a.b@1"]),
+            ("t { n = [a.b.c.d, a.b[0].c, a.b.*.c, a.b.0.c] }", &["a.b.@1", "a.b@1", "a.b@1", "a.b@1"]),
+            ("t { n = \"${a.b.c}-${module.m.x}\" }", &["a.b.@1", "module.m.x@1"]),
+            ("t { n = module.m.x.y.z }", &["module.m.x@1"]),
+            ("t { n = [module.m, module.m[0].x, module.m[*].x] }", &[]),
+            ("t { n = [x[0].a.b, f(1).a.b, 1.5] }", &[]),
+            ("t { n = [data.a.b.c, each.value.x, path.module, self.id] }", &[]),
+            ("t { n = f(x...) }", &[]),
+            // Line breaks in brackets are skipped.
+            ("t {\n n = {\n a = x.y\n b = z.w\n c = module.m.x\n d = u.v.w\n e = f\n g = i.j\n }\n}",
+             &["x.y@3", "z.w@4", "module.m.x@5", "u.v.@6", "i.j@8"]),
+            // Not certain.
+            ("t {\n n = try(a.b, 1)\n m = c.d\n o = [can(1), e.f]\n}", &["a.b@2?", "c.d@3", "e.f@4?"]),
+            ("t { depends_on = [a.b] }", &["a.b@1?"]),
+            ("t { n = <<E\n${a.b}\nE\n}", &["a.b@2?"]),
+            ("t {\n n = [for a, c in d.e : a.b + c.d]\n m = a.b\n}", &["d.e@2", "a.b@2?", "c.d@2?", "a.b@3?"]),
+            ("t { n = \"%{ for a in d.e }${a.b}%{ endfor }\" }", &["d.e@1", "a.b@1?"]),
+            ("t {\n dynamic \"a\" {\n iterator = c\n n = [a.b, c.d, e.f]\n }\n}", &["a.b@4?", "c.d@4?", "e.f@4"]),
+            ("t { n = [for module in xs : module.m.x] }", &["module.m.x@1?"]),
+            // The address of a state, not a use.
+            ("moved {\n from = a.b\n to = a.c\n}\nremoved {\n from = a.b\n}\nimport {\n to = a.b\n id = c.d\n}", &["c.d@10"]),
+            ("t {\n moved {\n from = a.b\n }\n}", &["a.b@3"]),
+        ];
+        for (text, want) in cases {
+            assert_eq!(refs(text), *want, "{text:?}");
+        }
+        // A root on the line after such a use is still seen.
+        let (_, uses) = read("t {\n n = {\n a = x.y\n b = var.z\n }\n}").unwrap();
+        assert_eq!(uses, ["var.z@4"]);
+    }
+
+    #[test]
+    fn declared_resources_and_outputs() {
+        let text =
+            "resource \"a\" \"b\" {\n count = 1\n}\nresource a c {\n t {\n count = 1\n }\n}\n\
+            output \"o\" {\n value = 1\n}\nresource \"a\" {}\noutput {}\noutput \"p\" \"q\" {}\n\
+            t {\n output \"r\" {}\n resource \"a\" \"d\" {}\n}\n";
+        let scan = scan(text).unwrap();
+        let decls = scan.decls.iter().map(|d| (d.name, d.counted));
+        let want = [
+            ((Kind::Resource("a"), "b"), true),
+            ((Kind::Resource("a"), "c"), false),
+            ((Kind::Output, "o"), false),
+        ];
+        assert_eq!(decls.collect::<Vec<_>>(), want);
+    }
+
+    #[test]
+    fn module_calls() {
+        for (body, source, counted) in [
+            ("source = \"./n\"", Some("./n"), false),
+            ("source = \"../n\" # x", Some("../n"), false),
+            ("source = \"./n\"\n count = 1", Some("./n"), true),
+            ("for_each = {}\n source = \"./n\"", Some("./n"), true),
+            ("t {\n source = \"./n\"\n count = 1\n }", None, false),
+            ("source = \"n\"", None, false),
+            ("source = \"/n\"", None, false),
+            ("source = \"./${path.module}\"", None, false),
+            ("source = \"./n//m\"", None, false),
+            ("source = (\"./n\")", None, false),
+        ] {
+            let text = format!("module \"m\" {{\n {body}\n}}\n");
+            let scan = scan(&text).unwrap();
+            let calls = scan.calls.iter().map(|c| (c.name, c.source, c.counted));
+            assert_eq!(
+                calls.collect::<Vec<_>>(),
+                [("m", source, counted)],
+                "{body}"
+            );
+        }
+        for text in [
+            "module {}",
+            "module \"a\" \"b\" {}",
+            "t {\n module \"a\" {}\n}",
+        ] {
+            assert!(scan(text).unwrap().calls.is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn paths_of_modules() {
+        for (dir, source, want) in [
+            ("", "./n", Some("n")),
+            ("a/b", "../c/./d/", Some("a/c/d")),
+            ("a", "../", Some("")),
+            ("a", "../../n", None),
+            ("", "../n", None),
+        ] {
+            assert_eq!(target(dir, source).as_deref(), want, "{dir} {source}");
+        }
+    }
+
+    #[test]
+    fn first_lines_and_dotted_words() {
+        let text = "resource \"a\" \"b\" {}\n  resource \"a\"  \"c\"{\n# resource \"a\" \"d\"\n\
+            resource a e {\nresources \"a\" \"f\" {\nresource \"a\" {\n";
+        let want = [("a", "b"), ("a", "c"), ("a", "")];
+        assert_eq!(headers(text, "resource").collect::<Vec<_>>(), want);
+        let text = "x = f(a_b.c-d.e) + g . h";
+        let want = [("a_b", "c-d"), ("c-d", "e"), ("", "")];
+        assert_eq!(dotted(text).collect::<Vec<_>>(), want);
+        assert_eq!(dotted("a").count(), 0);
+    }
+
+    #[test]
+    fn no_resource_is_looked_for_without_both_changes() {
+        let decl = "resource \"a\" \"b\" {}\n";
+        let uses = "output \"o\" {\n value = a.b.id\n}\n";
+        // Base, removing and adding version of a file with the declaration, and
+        // of one with the use.
+        let gate = |[b, r, a]: [&str; 3], [ub, ur, ua]: [&str; 3]| {
+            let file = |base, ours, theirs| FileVersions {
+                path: "a.tf",
+                base,
+                ours,
+                theirs,
+                merged: "",
+            };
+            let files = [file(b, r, a), file(ub, ur, ua)];
+            let files: Vec<_> = files.iter().collect();
+            may_break_resource(&files, MergeSide::Ours)
+        };
+        assert!(gate([decl, "", decl], ["", "", uses]));
+        // Nothing went away.
+        assert!(!gate([decl, decl, decl], ["", "", uses]));
+        let more = format!("{decl}\n{decl}");
+        assert!(!gate([decl, &more, decl], ["", "", uses]));
+        // No use in a file that the other side changed.
+        assert!(!gate([decl, "", decl], [uses, uses, uses]));
+        assert!(!gate([decl, "", decl], ["", "", "x = a.c\n"]));
     }
 
     #[test]

@@ -6,8 +6,10 @@
 //! merge is clean, but make expands a variable that is not set to nothing and
 //! runs `cp x`. Each such name is one [`FindingKind::BrokenReference`] per
 //! file, at the first `$(BIN)` or `${BIN}` the other side added: in a recipe, a
-//! rule, or the value of another variable. The files are `Makefile`,
-//! `makefile` and `GNUmakefile`.
+//! rule, or the value of another variable. A substitution reference,
+//! `$(BIN:.c=.o)` or `${BIN:.c=.o}`, is such a use too: it changes the words of
+//! the value, and there are none. The files are `Makefile`, `makefile` and
+//! `GNUmakefile`.
 //!
 //! A search for words finds the names first: one that base assigns, that the
 //! removing side doesn't have anywhere, and that the other side has on a new
@@ -31,9 +33,15 @@
 //! - A variable set with `?=` that was removed, not renamed: the caller may set
 //!   it, so its default is often dropped on purpose.
 //! - Every use, if the merged file has the name anywhere but in a plain
-//!   `$(NAME)` outside conditionals: in `$(or ..)`, `$(NAME:.c=.o)`,
+//!   `$(NAME)` or `$(NAME:a=b)` outside conditionals: in `$(or ..)`,
 //!   `$$(NAME)`, `ifdef`, a comment, or on a line that tests something (`if`,
 //!   `test`, `[`, `||`).
+//! - The same for a reference with a colon that may be something else than a
+//!   substitution of a plain name: a name with a variable in it
+//!   (`$(NAME$(X):a=b)`), no `=` of its own (`$(NAME:x)`, `$(NAME:$(X))`), one
+//!   that goes over several lines, has a `#` or has the name again, and one that
+//!   looks like a shell default or a BSD make modifier (`${NAME:-a=b}`,
+//!   `${NAME:Ua=b}`).
 //! - A use near a comment that says where the value comes from ("set in the
 //!   environment", "passed by the caller").
 //! - A use in a `?=`, `export` or `override` line; one in another variable's
@@ -290,7 +298,7 @@ fn check_file(f: &FileVersions) -> Option<Vec<Finding>> {
         if !only_plain(&merged, name) {
             continue;
         }
-        let Some((line, braces)) = added_use(&merged, adding, name, &added, set_at) else {
+        let Some((line, used)) = added_use(&merged, adding, name, &added, set_at) else {
             continue;
         };
         let new = new_name(value, &base, removing, &merged);
@@ -303,11 +311,6 @@ fn check_file(f: &FileVersions) -> Option<Vec<Finding>> {
         let change = match new {
             Some(new) => format!("{remover} renamed the variable `{name}` to `{new}`"),
             None => format!("{remover} removed the variable `{name}`"),
-        };
-        let used = if braces {
-            format!("${{{name}}}")
-        } else {
-            format!("$({name})")
         };
         found.push(Finding {
             path: Some(f.path.to_string()),
@@ -363,15 +366,15 @@ fn only_plain(lines: &[Line], name: &str) -> bool {
 }
 
 /// The line of the first reference to `name` in the merge that the adding side
-/// added, and whether it is written with braces. `set_at` is the line on which
-/// the adding side first sets the variable.
-fn added_use(
-    merged: &[Line],
+/// added, and the reference as written. `set_at` is the line on which the
+/// adding side first sets the variable.
+fn added_use<'a>(
+    merged: &[Line<'a>],
     adding: &[Line],
     name: &str,
     added: &HashSet<&str>,
     set_at: usize,
-) -> Option<(usize, bool)> {
+) -> Option<(usize, &'a str)> {
     let is_added = |text: &str| added.contains(text.trim());
     for (i, line) in merged.iter().enumerate() {
         let recipe = match line.kind {
@@ -381,7 +384,7 @@ fn added_use(
             _ => continue,
         };
         for m in mentions(line.code(), name) {
-            let Form::Plain { braces } = m.form else {
+            let Form::Plain { text: used } = m.form else {
                 continue;
             };
             let (number, text) = line.physical(m.at);
@@ -394,7 +397,7 @@ fn added_use(
             if (!recipe && adding.iter().any(too_early)) || has_env_note(merged, i) {
                 continue;
             }
-            return Some((number, braces));
+            return Some((number, used));
         }
     }
     None
@@ -583,23 +586,24 @@ impl<'a> Line<'a> {
 
 /// How a line has a name.
 #[derive(Clone, Copy, PartialEq)]
-enum Form {
-    /// Exactly `$(NAME)`, or `${NAME}`.
+enum Form<'a> {
+    /// `$(NAME)`, `${NAME}`, or a substitution reference `$(NAME:a=b)`, as
+    /// written.
     Plain {
-        braces: bool,
+        text: &'a str,
     },
     /// Somewhere in another `$(..)`.
     Wrapped,
     Outside,
 }
 
-struct Mention {
+struct Mention<'a> {
     at: usize,
-    form: Form,
+    form: Form<'a>,
 }
 
 /// Every place where `code` has the word `name`.
-fn mentions(code: &str, name: &str) -> Vec<Mention> {
+fn mentions<'a>(code: &'a str, name: &str) -> Vec<Mention<'a>> {
     let mut found = Vec::new();
     if !has_word(code, name) {
         return found;
@@ -616,9 +620,10 @@ fn mentions(code: &str, name: &str) -> Vec<Mention> {
             };
             i = end + 1;
             let content = code.get(at + 2..end).unwrap_or("");
-            let form = if content == name {
-                let braces = bytes.get(at + 1) == Some(&b'{');
-                Form::Plain { braces }
+            let after = content.strip_prefix(name);
+            let form = if after.is_some_and(|rest| is_plain_use(rest, name)) {
+                let text = code.get(at..=end).unwrap_or("");
+                Form::Plain { text }
             } else if has_word(content, name) {
                 Form::Wrapped
             } else {
@@ -636,6 +641,23 @@ fn mentions(code: &str, name: &str) -> Vec<Mention> {
         }
     }
     found
+}
+
+/// Whether `$(NAME…)` with `rest` after the name certainly reads the variable
+/// `name`: nothing follows it, or a substitution `:a=b` does.
+fn is_plain_use(rest: &str, name: &str) -> bool {
+    if rest.is_empty() {
+        return true;
+    }
+    let Some(change) = rest.strip_prefix(':') else {
+        return false;
+    };
+    // `${NAME:-a=b}` is shell; `${NAME::=x}` and `${NAME:Ux=y}` are BSD make.
+    !change.starts_with(['-', '+', '?', '!', ':', 'U'])
+        && !change.contains(['\n', '#'])
+        && !has_word(change, name)
+        // An `=` in an inner `$(..)` belongs to that one.
+        && find(change, b"=").is_some_and(|i| i < change.len())
 }
 
 /// Where the `$(` or `${` at `at` closes; `None` if it is neither, or open.

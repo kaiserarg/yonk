@@ -2542,6 +2542,11 @@ fn whole_file_rules(
     let texts = [src.base, src.ours, src.theirs];
     let Some(text) = offered("line_endings", line_endings::merge(texts, opts, lang))
         .or_else(|| offered("same_edit", same_edit::merge(texts, opts, lang)))
+        .or_else(|| {
+            let left = r.outcome.text();
+            let text = both_added_statements::merge(texts, parses, opts, lang, left);
+            offered("both_added_statements", text)
+        })
     else {
         return r;
     };
@@ -4865,8 +4870,14 @@ fn unit_rules(
     })
     .or_else(|| {
         offered(
-            "object_keys",
-            object_keys::named_additions(texts, kind, opts, lang, files),
+            "keyword_args_python",
+            keyword_args_python::merge(texts, kind, opts, lang, files),
+        )
+    })
+    .or_else(|| {
+        offered(
+            "name_list_items",
+            name_list_items::merge(texts, kind, lang, files),
         )
     })
 }
@@ -4929,7 +4940,9 @@ fn doubled_name(lang: Language, texts: [&str; 3], merged: &str) -> bool {
 /// [`doubled_entry`] for one unit of `kind`. Imports hold no literals and no
 /// `switch`: save the parse.
 fn doubled_key(lang: Language, kind: EntityKind, texts: [&str; 3], merged: &str) -> bool {
-    kind != EntityKind::Import && doubled_entry(lang, texts, merged)
+    kind != EntityKind::Import
+        && (doubled_entry(lang, texts, merged)
+            || keyed_list_items::doubled(lang, kind, texts, merged))
 }
 
 /// [`unit_merge`] before its result is checked for misplaced list items and
@@ -5624,6 +5637,7 @@ fn whole_conflict(
 mod header;
 
 mod beside_statement; // bead yonk-cw5k9.2
+mod both_added_statements; // bead yonk-bmcju
 mod comments;
 pub(crate) use comments::COMMENT;
 mod decorators;
@@ -5641,6 +5655,7 @@ mod go_struct_fields; // bead yonk-jdlih
 mod groups;
 mod import_edits; // bead yonk-cw5k9.2
 mod keyed_list_items; // bead yonk-cw5k9.39
+mod keyword_args_python; // bead yonk-cw5k9.42
 mod line_endings; // bead yonk-cw5k9.2
 mod list_append; // bead yonk-slg.24
 mod list_removals; // bead yonk-cw5k9.2
@@ -5652,6 +5667,7 @@ mod local_cases_rust; // bead yonk-dmeoz
 mod local_literal; // bead yonk-a1pyn
 mod localized; // bead yonk-pbxqb
 mod moved;
+mod name_list_items; // bead yonk-cw5k9.41
 mod narrow; // bead yonk-h5zr
 mod object_keys; // bead yonk-slg.23
 mod realigned_literal; // bead yonk-cw5k9.2
@@ -12536,9 +12552,11 @@ function defineGetter(obj, name, getter) {
             ("insert_before_reworded", false),
             ("keyed_list_items", false),
             ("trailing_comment", false),
-            ("object_keys", false),
+            ("keyword_args_python", false),
+            ("name_list_items", false),
             ("line_endings", true),
             ("same_edit", true),
+            ("both_added_statements", true),
         ] {
             let at = usize::from(whole);
             let good = merge(Some((module, GOOD[at])), &calls);

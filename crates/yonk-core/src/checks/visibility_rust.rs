@@ -1,26 +1,27 @@
 //! Part of check 1, [`FindingKind::BrokenReference`]: one side makes a Rust
-//! function, method, associated function or struct field private (`pub fn
-//! load()` to `fn load()`, `pub x: i32` to `x: i32`, `K(pub i32)` to `K(i32)`),
-//! the other adds a use of it from outside its module. Git merges this cleanly,
-//! but the result does not compile (`E0603`, `E0624`, `E0616`, `E0451`, or
-//! `E0423` and `E0532` for a tuple struct's constructor).
+//! function, method, associated function, associated constant or struct field
+//! private (`pub fn load()` to `fn load()`, `pub const N: u8` to `const N: u8`,
+//! `pub x: i32` to `x: i32`, `K(pub i32)` to `K(i32)`), the other adds a use of
+//! it from outside its module. Git merges this cleanly, but the result does not
+//! compile (`E0603`, `E0624`, `E0616`, `E0451`, or `E0423` and `E0532` for a
+//! tuple struct's constructor).
 //!
 //! # What counts
 //!
 //! A function of a module, a field of a module's struct (by its name, or by its
 //! number for the first twelve of a tuple struct), a tuple struct's
-//! constructor, or a function of a struct or enum without type parameters, in
-//! an `impl` next to that type (a method with a plain `self`, `&self` or `&mut
-//! self`, or an associated function without a `self`), is followed when every
-//! version of the merge declares it once, in the same file, one side made it
-//! private to its module, the other side did not touch who sees it, and the
-//! merge kept it private. No `pub` is written on a constructor: it is seen
-//! where the struct and all of its fields are, so one field made private makes
-//! it private too, unless another one was before. A use is *out of reach* when
-//! it sits in the same crate, outside that module, but where base let it see
-//! the item. A file is reported when the other side added such a use to it and
-//! the merged text has one. The narrowing side must have none at all: otherwise
-//! it was broken before the merge, or misread here.
+//! constructor, or a function or constant of a struct or enum without type
+//! parameters, in an `impl` next to that type (a method with a plain `self`,
+//! `&self` or `&mut self`, or an associated function without a `self`), is
+//! followed when every version of the merge declares it once, in the same file,
+//! one side made it private to its module, the other side did not touch who
+//! sees it, and the merge kept it private. No `pub` is written on a
+//! constructor: it is seen where the struct and all of its fields are, so one
+//! field made private makes it private too, unless another one was before. A
+//! use is *out of reach* when it sits in the same crate, outside that module,
+//! but where base let it see the item. A file is reported when the other side
+//! added such a use to it and the merged text has one. The narrowing side must
+//! have none at all: otherwise it was broken before the merge, or misread here.
 //!
 //! - A function is used by an import of it, or by a path to it in code. A bare
 //!   `load()` doesn't count: the import that binds it does.
@@ -33,6 +34,9 @@
 //!   type is the struct or enum or a reference to it.
 //! - An associated function is used by a path to it in code (`K::make()`,
 //!   `map(a::K::make)`).
+//! - An associated constant is used by a path to it in code, a pattern or an
+//!   array's length (`K::N`). It is seen no further than its type is. Its
+//!   message has the line of the first such use.
 //!
 //! Paths are followed through a file's own modules, or through the one `use`
 //! that binds their first name.
@@ -57,25 +61,28 @@
 //! well-known one, when an attribute or macro may add to either, and when std's
 //! traits have the name (`clone`, `next`; `default` or `from` without a
 //! `self`). An associated function is also left out when a second `impl` of a
-//! type of that name has one of its name. A trait in a file outside the merge
-//! can only step in where it is in scope, so such a use is also left out in a
-//! file with a glob import, or with an import not known to be something else
-//! than a trait: an item or module of the merge's files, or a well-known part
-//! of std. `crate::` leads nowhere in a file without a path or outside `src`
-//! (or under `src/bin`): the file may be any module of its crate. An item of
-//! `lib.rs` or `main.rs`, which are roots of two crates, only counts in that
-//! file itself.
+//! type of that name has one of its name. All that holds for an associated
+//! function also holds for a constant, and a trait's constant counts like its
+//! function. A trait in a file outside the merge can only step in where it is
+//! in scope, so such a use is also left out in a file with a glob import, or
+//! with an import not known to be something else than a trait: an item or
+//! module of the merge's files, or a well-known part of std. `crate::` leads
+//! nowhere in a file without a path or outside `src` (or under `src/bin`): the
+//! file may be any module of its crate. An item of `lib.rs` or `main.rs`, which
+//! are roots of two crates, only counts in that file itself.
 //!
 //! Known misses: a visibility narrowed to `pub(super)`, `pub(self)` or the
 //! like; a tuple struct's fields past the twelfth, also when only one of those
 //! made the constructor private, and a pattern that numbers its fields
 //! (`K { 0: x }`); a constructor as a bare value (`map(K)`) or as `Self(1)`; unions;
-//! functions of a generic struct or enum, in an `impl` outside the type's
-//! module or with a typed `self` (`self: Rc<Self>`); a method named by its path
-//! (`K::load(&k)`), and an associated function named by `Self::make()` or
-//! `<K>::make()`; a use in a macro's arguments, through a glob import or from
-//! another crate (a file in `tests/`); and a field or method of anything but a
-//! plainly typed local (`a.b.x`, `Box<P>`, an inferred `let`).
+//! functions and constants of a generic struct or enum, in an `impl` outside
+//! the type's module or with a typed `self` (`self: Rc<Self>`); a method named
+//! by its path (`K::load(&k)`), and an associated function or constant named by
+//! `Self::make()` or `<K>::make()`; a
+//! constant of a module; a use in a macro's arguments (`assert_eq!(K::N, 1)`),
+//! through a glob import or from another crate (a file in `tests/`); and a
+//! field or method of anything but a plainly typed local (`a.b.x`, `Box<P>`, an
+//! inferred `let`).
 //!
 //! Known false alarms: a bare `K(1)` when a macro called inside that function
 //! defines a function `K`. The others all come from a file that is not part of
@@ -86,11 +93,12 @@
 //! # Cost
 //!
 //! One text scan of each version of a changed file. Only when that finds a
-//! `pub` that may have been dropped: one walk of each version of that file. The
-//! scan reads the fields of tuple structs in the other versions only when base
-//! has a `pub` one. Only when an item was made private: one walk of every
-//! merged file, and then, only if one has a use out of reach, of the other
-//! versions that have the item's name.
+//! `pub` that may have been dropped (for a constant only in a file that has an
+//! `impl` in base): one walk of each version of that file. The scan reads the
+//! fields of tuple structs in the other versions only when base has a `pub`
+//! one. Only when an item was made private: one walk of every merged file, and
+//! then, only if one has a use out of reach, of the other versions that have
+//! the item's name.
 
 use super::imports::any_binder;
 use super::paths_rust::{children, may_define, name, scope, segments, text, RustFile};
@@ -103,7 +111,13 @@ use tree_sitter::Node;
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     let rust = || files.iter().filter(|f| f.lang.name() == "rust");
-    let candidates: Vec<HashSet<Declared>> = rust().map(|f| candidates(f.src)).collect();
+    let candidates: Vec<HashSet<Declared>> = rust()
+        .map(|f| {
+            let mut found = candidates(f.src);
+            narrowed_constants(f.src, &mut found);
+            found
+        })
+        .collect();
     if candidates.iter().all(HashSet::is_empty) {
         return;
     }
@@ -159,12 +173,13 @@ fn findings(
                 && other.out_of_reach(t, file) > base.out_of_reach(t, file)
                 && !(t.method_owner().is_some() && merged.may_import_trait(file))
             {
+                let line = merged.lines_out_of_reach(t, file).into_iter().min();
                 out.push(Finding {
                     path: f.path.map(str::to_string),
                     kind: FindingKind::BrokenReference,
                     symbol: t.symbol().to_string(),
                     side: Some(t.side),
-                    message: t.message(files, &places),
+                    message: t.message(files, &places, line),
                 });
             }
         }
@@ -182,7 +197,8 @@ fn moves_modules(src: &str) -> bool {
 
 // ---------------------------------------------------------------- Text scan
 
-/// A function or method (`true`) or field (`false`) by its name, without `r#`.
+/// A function, method or associated constant (`true`) or field (`false`) by its
+/// name, without `r#`.
 /// A tuple struct's field has one of [`INDICES`] as its name, its constructor
 /// has [`CONSTRUCTOR`].
 type Declared<'a> = (bool, &'a str);
@@ -378,31 +394,92 @@ fn attribute_len(text: &str) -> usize {
     i
 }
 
-/// How often `src` declares each function and field with a `pub`, of any reach.
-fn published(src: &str) -> HashMap<Declared<'_>, usize> {
-    let mut found = HashMap::new();
-    for (i, vis) in src.match_indices("pub") {
-        let before = src.get(..i).and_then(|t| t.chars().next_back());
-        let Some(after) = src.get(i + vis.len()..) else {
-            continue;
-        };
-        if before.is_some_and(is_word) || after.starts_with(is_word) {
-            continue;
+/// [`candidates`] for the constants of an `impl`: adds the name of each `const`
+/// with fewer `pub`s in one side and in the merged text, but still there in both.
+/// One of a module is only told apart in the tree.
+fn narrowed_constants<'a>(src: [&'a str; 4], out: &mut HashSet<Declared<'a>>) {
+    let [base, ours, theirs, merged] = src;
+    if merged == base || (ours == base && theirs == base) || !base.contains("impl") {
+        return;
+    }
+    let before = published_constants(base);
+    if before.is_empty() {
+        return;
+    }
+    let after = published_constants(merged);
+    for side in [ours, theirs].into_iter().filter(|s| *s != base) {
+        let there = published_constants(side);
+        for (&name, &n) in &before {
+            let dropped = |of: &HashMap<&str, usize>| of.get(name).map_or(true, |m| *m < n);
+            if dropped(&there)
+                && dropped(&after)
+                && declares_constant(side, name)
+                && declares_constant(merged, name)
+            {
+                out.insert((true, name));
+            }
         }
-        if let Some(declared) = declared(after) {
-            *found.entry(declared).or_default() += 1;
+    }
+}
+
+/// How often `src` declares a constant of each name with a `pub`, of any reach.
+fn published_constants(src: &str) -> HashMap<&str, usize> {
+    let mut found = HashMap::new();
+    for text in after_each(src, "pub") {
+        let constant = after_limit(text)
+            .and_then(word)
+            .filter(|(keyword, _)| *keyword == "const")
+            .and_then(|(_, rest)| constant_name(rest));
+        if let Some(name) = constant {
+            *found.entry(name).or_default() += 1;
         }
     }
     found
 }
 
+/// Whether `src` may declare the constant `name`, with or without a `pub`.
+fn declares_constant(src: &str, name: &str) -> bool {
+    after_each(src, "const").any(|text| constant_name(text) == Some(name))
+}
+
+/// The constant that `text`, which follows a `const`, declares; none for a
+/// `const fn`.
+fn constant_name(text: &str) -> Option<&str> {
+    let (name, after) = word(text)?;
+    is_field_colon(after).then_some(name)
+}
+
+/// What follows each `keyword` of `src` that is a whole word.
+fn after_each<'a>(src: &'a str, keyword: &'static str) -> impl Iterator<Item = &'a str> {
+    src.match_indices(keyword).filter_map(move |(i, _)| {
+        let before = src.get(..i)?.chars().next_back();
+        let after = src.get(i + keyword.len()..)?;
+        (!before.is_some_and(is_word) && !after.starts_with(is_word)).then_some(after)
+    })
+}
+
+/// How often `src` declares each function and field with a `pub`, of any reach.
+fn published(src: &str) -> HashMap<Declared<'_>, usize> {
+    let mut found = HashMap::new();
+    for declared in after_each(src, "pub").filter_map(declared) {
+        *found.entry(declared).or_default() += 1;
+    }
+    found
+}
+
+/// `text`, which follows a `pub`, without the `(crate)` or the like it may start
+/// with.
+fn after_limit(text: &str) -> Option<&str> {
+    let text = text.trim_start();
+    match text.strip_prefix('(') {
+        Some(limited) => Some(limited.split_once(')')?.1),
+        None => Some(text),
+    }
+}
+
 /// The function or field that `text`, which follows a `pub`, declares.
 fn declared(text: &str) -> Option<Declared<'_>> {
-    let mut rest = text.trim_start();
-    if let Some(limited) = rest.strip_prefix('(') {
-        rest = limited.split_once(')')?.1;
-    }
-    let (first, after) = word(rest)?;
+    let (first, after) = word(after_limit(text)?)?;
     if is_field_colon(after) {
         return Some((false, first));
     }
@@ -513,17 +590,20 @@ enum Kind {
     Constructor,
     /// `k.load()`.
     Method,
-    /// `K::make`: it has no `self`.
+    /// `K::make`, `K::N`: a function without a `self`, or a constant.
     Associated,
 }
 
-/// A function, method, field or constructor that one side made private to its
-/// module.
+/// A function, method, associated constant, field or constructor that one side
+/// made private to its module.
 struct Target<'a> {
-    /// A function or method, not a field or constructor.
+    /// A function, method or associated constant, not a field or constructor.
     is_fn: bool,
     /// Has a `self`.
     takes_self: bool,
+    /// An associated constant: `is_fn` too, as paths name it like a function
+    /// without a `self`, and a trait can provide it in the same way.
+    is_const: bool,
     name: &'a str,
     /// The struct or enum of a member; `None` for a function.
     owner: Option<&'a str>,
@@ -566,12 +646,14 @@ impl<'a> Target<'a> {
         Some((kind, self.name))
     }
 
-    /// The struct or enum of a method or associated function.
+    /// The struct or enum of a method, associated function or constant.
     fn method_owner(&self) -> Option<&'a str> {
         self.owner.filter(|_| self.is_fn)
     }
 
-    fn message(&self, files: &[RustFile], places: &[Place]) -> String {
+    /// `line` is that of the first use in the merged file; only a constant's
+    /// message has it.
+    fn message(&self, files: &[RustFile], places: &[Place], line: Option<usize>) -> String {
         let (name, side, other) = (self.name, self.side.name(), self.side.other().name());
         let parent = self.parent.join("::");
         let rooted = files.get(self.file).is_some_and(|f| f.path.is_some())
@@ -580,7 +662,9 @@ impl<'a> Target<'a> {
         let (what, item) = match self.owner {
             None => (format!("`{name}`"), name.to_string()),
             Some(owner) if self.is_fn => {
-                let kind = if self.takes_self {
+                let kind = if self.is_const {
+                    "associated constant"
+                } else if self.takes_self {
                     "method"
                 } else {
                     "associated function"
@@ -598,9 +682,13 @@ impl<'a> Target<'a> {
                 format!("{owner}.{name}"),
             ),
         };
+        let at = line
+            .filter(|_| self.is_const)
+            .map(|line| format!(" (line {line})"))
+            .unwrap_or_default();
         format!(
             "{side} made {what} private to `{parent}`, but {other} added a use of \
-             `{root}{parent}::{item}`"
+             `{root}{parent}::{item}`{at}"
         )
     }
 
@@ -619,6 +707,7 @@ impl<'a> Target<'a> {
         };
         if self.is_fn
             && (may_define(opaque, "fn", self.name)
+                || (self.is_const && may_define(opaque, "const", self.name))
                 || opaque
                     .iter()
                     .any(|s| s.contains("impl") && mentions(s, owner)))
@@ -636,7 +725,7 @@ impl<'a> Target<'a> {
 }
 
 /// An item of a file: the inline modules around it, its struct or enum if it is
-/// a member, and whether it is a function or method, with its name.
+/// a member, and what it is, with its name.
 type Key<'a> = (Vec<&'a str>, Option<&'a str>, Declared<'a>);
 
 /// The `candidates` of each file that only one side made private; `None` when
@@ -651,9 +740,9 @@ fn made_private<'a>(
         if wanted.is_empty() {
             continue;
         }
-        // The reach of each declaration by version, and whether it has a `self`;
-        // `None` for one we can't use.
-        type Reaches<'a> = [Vec<Option<(Vec<&'a str>, bool)>>; 4];
+        // The reach of each declaration by version, whether it has a `self`, and
+        // whether it is a constant; `None` for one we can't use.
+        type Reaches<'a> = [Vec<Option<(Vec<&'a str>, (bool, bool))>>; 4];
         let mut found: BTreeMap<Key<'a>, Reaches<'a>> = BTreeMap::new();
         for v in [BASE, OURS, THEIRS, MERGED] {
             let src = f.src[v];
@@ -661,7 +750,7 @@ fn made_private<'a>(
                 if node.kind() == "ordered_field_declaration_list" {
                     for (key, reach) in tuple_items(node, src, &place.module, wanted) {
                         let entry = found.entry(key).or_default();
-                        entry[v].push(reach.map(|r| (r, false)));
+                        entry[v].push(reach.map(|r| (r, (false, false))));
                     }
                     return;
                 }
@@ -670,13 +759,20 @@ fn made_private<'a>(
                 };
                 let parent = [place.module.as_slice(), &key.0].concat();
                 // An unclear one still counts, so that `only` sees twins.
+                let is_const = node.kind() == "const_item";
                 let takes_self = match key {
                     _ if unclear_attributes(node, src) => None,
-                    (_, Some(_), (true, _)) => takes_self(node, src),
+                    (_, Some(_), (true, _)) if !is_const => takes_self(node, src),
                     _ => Some(false),
                 };
-                let reach =
-                    takes_self.and_then(|t| Some((reach(visibility(node), src, parent)?, t)));
+                let reach = takes_self.and_then(|t| {
+                    let reach = if is_const {
+                        constant_reach(node, src, parent)
+                    } else {
+                        reach(visibility(node), src, parent)
+                    };
+                    Some((reach?, (t, is_const)))
+                });
                 found.entry(key).or_default()[v].push(reach);
             });
         }
@@ -684,10 +780,11 @@ fn made_private<'a>(
             let [Some(base), Some(ours), Some(theirs), Some(merged)] = reaches.map(only) else {
                 continue;
             };
-            let takes_self = base.1;
-            if [&ours, &theirs, &merged].iter().any(|d| d.1 != takes_self) {
+            let what = base.1;
+            if [&ours, &theirs, &merged].iter().any(|d| d.1 != what) {
                 continue;
             }
+            let (takes_self, is_const) = what;
             let [base, ours, theirs, merged] = [base, ours, theirs, merged].map(|d| d.0);
             let (side, reach) = if theirs == base {
                 (MergeSide::Ours, ours)
@@ -704,6 +801,7 @@ fn made_private<'a>(
                 out.push(Target {
                     is_fn,
                     takes_self,
+                    is_const,
                     name,
                     owner,
                     file,
@@ -718,11 +816,11 @@ fn made_private<'a>(
     Some(out)
 }
 
-/// The function, method of an inherent `impl` or struct field `node` declares in
-/// a module, if it is `wanted`.
+/// The function, struct field, or method or constant of an inherent `impl` that
+/// `node` declares in a module, if it is `wanted`.
 fn item<'a>(node: Node, src: &'a str, wanted: &HashSet<Declared>) -> Option<Key<'a>> {
     let is_fn = match node.kind() {
-        "function_item" => true,
+        "function_item" | "const_item" => true,
         "field_declaration" => false,
         _ => return None,
     };
@@ -731,6 +829,7 @@ fn item<'a>(node: Node, src: &'a str, wanted: &HashSet<Declared>) -> Option<Key<
         .filter(|d| wanted.contains(d))?;
     let (outer, owner) = if is_fn {
         match block_of(node).filter(|b| b.kind() == "impl_item") {
+            None if node.kind() == "const_item" => return None,
             None => (node, None),
             Some(block) => {
                 let ty = block.child_by_field_name("type")?;
@@ -820,8 +919,7 @@ fn block_of(node: Node) -> Option<Node> {
 }
 
 /// Whether the function `node` of an inherent `impl` has a plain `self`. `None`
-/// for a typed one, and unless it is surely a function of a plain struct or enum
-/// of the same module that no attribute can change.
+/// for a typed one, and without a [`plain_owner`].
 fn takes_self(node: Node, src: &str) -> Option<bool> {
     let mut takes_self = false;
     for parameter in children(node.child_by_field_name("parameters")?) {
@@ -831,6 +929,26 @@ fn takes_self(node: Node, src: &str) -> Option<bool> {
         }
         takes_self |= parameter.kind() == "self_parameter";
     }
+    plain_owner(node, src).map(|_| takes_self)
+}
+
+/// The [`reach`] of the constant `node` of an inherent `impl`, in the module
+/// `parent`: that of its struct or enum if it is narrower. `None` when either is
+/// unclear, without a [`plain_owner`], and when the type alone is what keeps it
+/// in its module.
+fn constant_reach<'a>(node: Node, src: &str, parent: Vec<&'a str>) -> Option<Vec<&'a str>> {
+    let ty = reach(visibility(plain_owner(node, src)?), src, parent.clone())?;
+    let own = reach(visibility(node), src, parent.clone())?;
+    if ty.len() <= own.len() {
+        return Some(own);
+    }
+    (ty != parent).then_some(ty)
+}
+
+/// The struct or enum of the function or constant `node` of an inherent `impl`.
+/// `None` unless it is surely a plain one of the same module, and no attribute
+/// can change it or `node`.
+fn plain_owner<'t>(node: Node<'t>, src: &str) -> Option<Node<'t>> {
     let block = block_of(node)?;
     let (owner, module) = (name(block, "type", src)?, block.parent()?);
     let mut types = children(module).into_iter().filter(|n| {
@@ -857,7 +975,7 @@ fn takes_self(node: Node, src: &str) -> Option<bool> {
         && !generic(ty)
         && !generic(block)
         && [node, block, ty].iter().all(|n| only_harmless(*n, src));
-    clear.then_some(takes_self)
+    clear.then_some(ty)
 }
 
 /// Traits known to have no method that [`STD_METHODS`] doesn't list, by the last
@@ -1030,6 +1148,8 @@ struct Written<'a> {
     scope: Vec<&'a str>,
     /// Inside another item of that module (a function, an `impl`).
     nested: bool,
+    /// The line it starts on, from 1.
+    line: usize,
 }
 
 /// A name a `use` or `extern crate` binds.
@@ -1067,10 +1187,11 @@ struct Facts<'a> {
     /// What imports, items and type parameters inside other items bind.
     locals: HashSet<&'a str>,
     local_glob: bool,
-    /// The wanted names of functions that a trait, or an `impl` of one, has.
+    /// The wanted names of functions and constants that a trait, or an `impl` of
+    /// one, has.
     trait_fns: HashSet<&'a str>,
-    /// Each function with a wanted name in an `impl` without a trait: the last
-    /// segment of its type, and its name.
+    /// Each function and constant with a wanted name in an `impl` without a
+    /// trait: the last segment of its type, and its name.
     own_fns: Vec<(&'a str, &'a str)>,
     /// Each `impl` of a trait not in [`STD_TRAITS`]: the last segment of its
     /// type, or `None` when it is for any type (`impl<T> X for T`).
@@ -1138,6 +1259,7 @@ impl<'a> Facts<'a> {
                 }
             }
             "const_item" | "static_item" => {
+                facts.add_trait_fn(node, src, wanted);
                 facts.add_plain(node, src);
                 if constructors {
                     facts.add_value(node, src);
@@ -1166,7 +1288,8 @@ impl<'a> Facts<'a> {
         }
     }
 
-    /// A path in code to an associated function, `K::make`, is a use of `K`.
+    /// A path in code to an associated function or constant, `K::make`, is a use
+    /// of `K`.
     fn add_associated(
         &mut self,
         path: &[&'a str],
@@ -1277,6 +1400,7 @@ impl<'a> Facts<'a> {
                 member,
                 scope,
                 nested,
+                line: node.start_position().row + 1,
             });
         }
     }
@@ -1623,6 +1747,8 @@ struct Use<'a> {
     path: Vec<&'a str>,
     /// See [`Written::member`].
     member: Option<(Kind, &'a str)>,
+    /// See [`Written::line`].
+    line: usize,
 }
 
 /// The files of the merge in one version.
@@ -1663,6 +1789,7 @@ impl<'m, 't, 'a> Version<'m, 't, 'a> {
                         at: [place.module.as_slice(), &w.scope].concat(),
                         path: facts.resolve(w, place)?,
                         member: w.member,
+                        line: w.line,
                     })
                 };
                 facts.written.iter().filter_map(known).collect()
@@ -1678,16 +1805,21 @@ impl<'m, 't, 'a> Version<'m, 't, 'a> {
 
     /// How many uses of `t` in `file` base allowed, but not `t`'s module.
     fn out_of_reach(&self, t: &Target<'a>, file: usize) -> usize {
+        self.lines_out_of_reach(t, file).len()
+    }
+
+    /// The line of each use that [`Self::out_of_reach`] counts.
+    fn lines_out_of_reach(&self, t: &Target<'a>, file: usize) -> Vec<usize> {
         let (Some(place), Some(home), Some(uses)) = (
             self.places.get(file),
             self.places.get(t.file),
             self.uses.get(file),
         ) else {
-            return 0;
+            return Vec::new();
         };
         // `lib.rs` and `main.rs` are roots of two crates.
         if file != t.file && (place.krate != home.krate || home.module.is_empty()) {
-            return 0;
+            return Vec::new();
         }
         let last = t.owner.unwrap_or(t.name);
         let member = t.member();
@@ -1698,7 +1830,8 @@ impl<'m, 't, 'a> Version<'m, 't, 'a> {
                     && !u.at.starts_with(&t.parent)
                     && u.at.starts_with(&t.reach)
             })
-            .count()
+            .map(|u| u.line)
+            .collect()
     }
 
     /// Whether a path to `t` may lead somewhere else: its module may offer
@@ -1789,7 +1922,8 @@ impl<'m, 't, 'a> Version<'m, 't, 'a> {
             })
     }
 
-    /// Whether another `impl` of an `owner` may have the associated function `t`.
+    /// Whether another `impl` of an `owner` may have the associated function or
+    /// constant `t`.
     fn has_twin(&self, owner: &str, t: &Target<'a>) -> bool {
         let same = |f: &Facts<'a>| {
             let fns = f.own_fns.iter();
@@ -2024,6 +2158,91 @@ mod tests {
         for (i, _) in src.char_indices() {
             tuple_fields(&src[..i]);
             tuple_fields(&src[i..]);
+        }
+    }
+
+    /// The constants `side` may have made private, on either side of the merge.
+    fn constants(base: &str, side: &str) -> Vec<String> {
+        let sorted = |src: [&str; 4]| {
+            let mut out = HashSet::new();
+            narrowed_constants(src, &mut out);
+            assert!(out.iter().all(|(is_fn, _)| *is_fn));
+            let mut out: Vec<_> = out.into_iter().map(|(_, n)| n.to_string()).collect();
+            out.sort();
+            out
+        };
+        let ours = sorted([base, side, base, side]);
+        assert_eq!(ours, sorted([base, base, side, side]), "{base}\n{side}");
+        // The merge kept the `pub`.
+        assert!(sorted([base, side, base, base]).is_empty(), "{base}");
+        ours
+    }
+
+    #[test]
+    fn a_constants_dropped_pub_is_a_candidate() {
+        for (base, side, name) in [
+            ("pub const N: u8 = 1;", "const N: u8 = 1;", "N"),
+            ("pub(crate) const N: u8 = 1;", "const N: u8 = 1;", "N"),
+            (
+                "pub ( in a::b ) const N : u8 = 1;",
+                "const N : u8 = 1;",
+                "N",
+            ),
+            ("pub const r#N: u8 = 1;", "const r#N: u8 = 1;", "N"),
+            ("pub\nconst\nN: u8 = 1;", "const\nN: u8 = 1;", "N"),
+            ("pub const É: &str = \"é\";", "const É: &str = \"é\";", "É"),
+            (
+                "pub const N: u8 = 1; } impl Z { pub const N: u8 = 1;",
+                "const N: u8 = 1; } impl Z { pub const N: u8 = 1;",
+                "N",
+            ),
+        ] {
+            let of = |text: &str| format!("impl K {{ {text} }}");
+            assert_eq!(constants(&of(base), &of(side)), [name], "{base}");
+        }
+    }
+
+    #[test]
+    fn other_edits_give_no_constant() {
+        for (base, side) in [
+            (
+                "impl K { pub const N: u8 = 1; }",
+                "impl K { pub const N: u8 = 2; }",
+            ),
+            (
+                "impl K { pub const N: u8 = 1; }",
+                "impl K { pub(crate) const N: u8 = 1; }",
+            ),
+            ("impl K { pub const N: u8 = 1; }", "impl K {}"),
+            (
+                "impl K { pub const N: u8 = 1; }",
+                "impl K { const NO: u8 = 1; }",
+            ),
+            ("impl K { pub const N: u8 = 1; }", "impl K { fn N() {} }"),
+            (
+                "impl K { pub const fn n() {} }",
+                "impl K { const fn n() {} }",
+            ),
+            ("impl K { pub fn n() {} }", "impl K { fn n() {} }"),
+            // No `impl` can hold it.
+            ("pub const N: u8 = 1;", "const N: u8 = 1;"),
+        ] {
+            assert!(constants(base, side).is_empty(), "{base}\n{side}");
+        }
+    }
+
+    #[test]
+    fn any_cut_of_a_constant_is_read() {
+        let base = "impl É { pub(crate) const r#É: &str = \"é\"; pub const N: É = É; }";
+        let side = base.replace("pub(crate) ", "").replace("pub ", "");
+        assert_eq!(constants(base, &side), ["N", "É"]);
+        for (i, _) in base.char_indices() {
+            constants(&base[..i], &side);
+            constants(&base[i..], &side);
+        }
+        for (i, _) in side.char_indices() {
+            constants(base, &side[..i]);
+            constants(base, &side[i..]);
         }
     }
 }

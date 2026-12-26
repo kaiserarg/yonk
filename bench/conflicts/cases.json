@@ -1915,7 +1915,14 @@
    "path": "apps/web/lib/apps/installation/[[...step]]/getServerSideProps.ts",
    "reason": "same_entity_both_sides",
    "detail": null,
-   "results": []
+   "results": [
+    {
+     "tool": "yonk",
+     "verdict": "right",
+     "sha256": "28fa4e0be92fe6743cd3fa2b685c96cd3305d5a21e6f72630de0fee89cf9de2b",
+     "tokens": null
+    }
+   ]
   },
   {
    "repo": "calcom/cal.com+pairs",
