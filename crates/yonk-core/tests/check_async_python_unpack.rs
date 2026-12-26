@@ -233,6 +233,20 @@ fn every_way_to_reach_the_function_is_reported() {
     }
 }
 
+/// The "made async" rows of `check_results_python.rs` and
+/// `check_results_python_indirect.rs`: the number of values changes too.
+#[test]
+fn a_function_that_also_returns_more_values_is_one_finding() {
+    let more = ASYNC.replace("1, 2", "1, 2, 3");
+    for body in [UNPACK, "r = load()\n    x, y = r"] {
+        let files = [
+            declares("a.py", SYNC, &more, ""),
+            user("b.py", IMPORT, &caller(body)),
+        ];
+        assert_broken(body, &files, "b.py");
+    }
+}
+
 #[test]
 fn a_for_over_a_literal_is_reported() {
     for value in ["1, 2", "(1, 2)", "[1, 2]"] {
