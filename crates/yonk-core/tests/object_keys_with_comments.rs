@@ -299,6 +299,97 @@ fn one_key_two_ways_conflicts() {
     }
 }
 
+/// A key with several line comments above it.
+fn lines(key: &str, comments: &[&str]) -> String {
+    let comments: String = comments.iter().map(|c| format!("  // {c}\n")).collect();
+    format!("{comments}  {key}: \"{key}\",\n")
+}
+
+/// Merges the entries of the three versions, where each side also adds a key at
+/// the end: git conflicts there, so the line merge can't settle it first.
+fn assert_heading_conflicts(name: &str, [base, ours, theirs]: [&[String]; 3]) {
+    let end = lines("Yard", &["Yard doc"]) + &lines("Zeal", &["Zeal doc"]);
+    let side = |entries: &[String], more: &str| {
+        let more = if more.is_empty() {
+            String::new()
+        } else {
+            lines(more, &[&format!("{more} doc")])
+        };
+        object(&(entries.concat() + &end + &more))
+    };
+    let (base, ours, theirs) = (side(base, ""), side(ours, "Zip"), side(theirs, "Zoo"));
+    assert_conflict(name, &base, &ours, &theirs);
+}
+
+/// A comment that goes from one key to another is a heading or a marker; the
+/// other side's key must not land on its wrong side.
+#[test]
+fn heading_or_marker_that_changes_keys_conflicts() {
+    let doc = |key: &str| lines(key, &[&format!("{key} doc")]);
+    let under = |mark: &str, key: &str| lines(key, &[mark, &format!("{key} doc")]);
+    let alarm = || doc("Alarm");
+    for mark in ["Lights", "END sounds"] {
+        let base = [alarm(), under(mark, "Lamp"), doc("Torch")];
+        let below = [alarm(), under(mark, "Bulb"), doc("Lamp"), doc("Torch")];
+        let above = [alarm(), doc("Horn"), under(mark, "Lamp"), doc("Torch")];
+        assert_heading_conflicts(mark, [&base, &below, &above]);
+
+        // The other side adds nothing near it.
+        assert_heading_conflicts(mark, [&base, &below, &base]);
+
+        // Its key is removed, and the heading stays for the next one.
+        let removed = [alarm(), under(mark, "Torch")];
+        assert_heading_conflicts(mark, [&base, &removed, &base]);
+        assert_heading_conflicts(mark, [&base, &removed, &above]);
+
+        // Reworded on the way, as an extra comment and as the only one.
+        let reworded = [
+            alarm(),
+            under("Reworded", "Bulb"),
+            doc("Lamp"),
+            doc("Torch"),
+        ];
+        assert_heading_conflicts(mark, [&base, &reworded, &above]);
+        let base = [alarm(), lines("Lamp", &[mark])];
+        let reworded = [alarm(), lines("Bulb", &["Reworded"]), doc("Lamp")];
+        let above = [alarm(), doc("Horn"), lines("Lamp", &[mark])];
+        assert_heading_conflicts(mark, [&base, &reworded, &above]);
+    }
+}
+
+/// A new heading over several new keys: the other side's key isn't one of them.
+#[test]
+fn new_group_is_not_split() {
+    let doc = |key: &str| lines(key, &[&format!("{key} doc")]);
+    let first = || lines("Lamp", &["Added for v2", "Lamp doc"]);
+    let base = [doc("Alarm"), doc("Torch")];
+    let group = [doc("Alarm"), first(), doc("Moon"), doc("Torch")];
+    let one = [doc("Alarm"), doc("Mast"), doc("Torch")];
+    assert_heading_conflicts("same place", [&base, &group, &one]);
+
+    // The key between the two places is gone on one side.
+    let base = [doc("Alarm"), doc("Kite"), doc("Torch")];
+    let one = [doc("Alarm"), doc("Kite"), doc("Mast"), doc("Torch")];
+    assert_heading_conflicts("removed key between", [&base, &group, &one]);
+}
+
+/// A heading that stays on its key is no obstacle.
+#[test]
+fn heading_that_stays_merges() {
+    let doc = |key: &str| lines(key, &[&format!("{key} doc")]);
+    let version = |new: &[&str]| {
+        let new: String = new.iter().map(|k| doc(k)).collect();
+        let lamp = lines("Lamp", &["Lights", "Lamp doc"]);
+        object(&(doc("Alarm") + &doc("Bell") + &new + &lamp + &doc("Torch")))
+    };
+    let want = version(&["Gong", "Horn"]);
+    assert_clean(
+        "both above the heading",
+        [&version(&[]), &version(&["Horn"]), &version(&["Gong"])],
+        [&want, &want],
+    );
+}
+
 /// The conflict is on the one key; the rest merges around it.
 #[test]
 fn conflict_is_on_the_key_only() {

@@ -24,8 +24,11 @@
 //! comment that may belong to more than one key (only some keys have one, a
 //! blank line beside it, `#region`), or that shares a line with code, still
 //! makes [`merge`] return `None`. An entry both sides changed is always a
-//! conflict there. If the keys around a place where both sides add some are
-//! sorted, the new ones are put in sorted order ([`sorted_at`]).
+//! conflict there. A comment may still be a heading or an end marker, so
+//! [`merge`] also returns `None` if one moved to another key or if the comments
+//! where both sides add keys suggest it ([`comments_stay`]). If the keys around
+//! such a place are sorted, the new ones are put in sorted order
+//! ([`sorted_at`]).
 //!
 //! A TS/JS unit can start with the end of the definition above it (the `}` of
 //! an interface right above the constant). Those closers count as text before
@@ -139,6 +142,8 @@ pub(super) struct Literal<'a> {
     closure: bool,
     /// Every entry has a comment of its own above it (TS/JS objects only).
     noted: bool,
+    /// The comments above each entry, if the literal is `noted`.
+    notes: Vec<Vec<&'a str>>,
 }
 
 /// What a Go literal's keys are. One literal can't mix them.
@@ -260,7 +265,8 @@ fn literal_in<'a>(
     let may_note = is_ecma(lang) && shape == Shape::Object;
     // Where the comments above the next entry start, and the lead before them.
     let mut note: Option<(usize, &str)> = None;
-    let mut notes = 0;
+    let mut above: Vec<&str> = Vec::new();
+    let mut notes: Vec<Vec<&str>> = Vec::new();
     for child in named_children(value) {
         let r = in_unit(child)?;
         if r.start < at || r.end > close {
@@ -280,9 +286,11 @@ fn literal_in<'a>(
             return None;
         }
         if comment {
-            if marks_range(unit.get(r.clone())?) {
+            let text = unit.get(r.clone())?;
+            if marks_range(text) {
                 return None;
             }
+            above.push(text);
             note.get_or_insert((r.start, lead));
             at = r.end;
             continue;
@@ -313,7 +321,9 @@ fn literal_in<'a>(
         if shape == Shape::Object && !seen.insert(key.clone()) {
             return None;
         }
-        notes += usize::from(note.is_some());
+        if note.is_some() {
+            notes.push(std::mem::take(&mut above));
+        }
         let (start, lead) = note.take().unwrap_or((r.start, lead));
         items.push(Item {
             lead,
@@ -324,7 +334,7 @@ fn literal_in<'a>(
         at = r.end;
     }
     // A comment below the last entry, or one that may head several entries.
-    if note.is_some() || (notes > 0 && notes < items.len()) {
+    if note.is_some() || (!notes.is_empty() && notes.len() < items.len()) {
         return None;
     }
     let rest = unit.get(at..close)?;
@@ -347,7 +357,8 @@ fn literal_in<'a>(
         tuple,
         go_key: go_class,
         closure,
-        noted: notes > 0,
+        noted: !notes.is_empty(),
+        notes,
     })
 }
 
@@ -1033,6 +1044,9 @@ fn merge_plain<'a>(
         if bi.keys().any(gone) && adds(&o) && adds(&t) {
             return None;
         }
+        if !comments_stay(&b, [(&o, &oi), (&t, &ti)]) {
+            return None;
+        }
     }
     // Each side's additions, by the base key they follow (`None`: start).
     let additions = |side: &Literal| -> HashMap<Option<usize>, Vec<usize>> {
@@ -1153,6 +1167,78 @@ fn merge_plain<'a>(
         }
     }
     Some((text, conflicts))
+}
+
+/// Whether every comment is safely about the one key below it. A heading or an
+/// end marker right above a key looks like a comment on that key, so this is
+/// false if
+///
+/// - a comment left its base key and is above another one on that side: a key was
+///   put between the two, or the key was renamed or removed;
+/// - both sides add keys at one place, and one of these has more comments than
+///   another (the extra one may head a group), or the comments of the key below
+///   the place changed (a reworded heading may have moved).
+///
+/// Each side comes with its index by key.
+fn comments_stay(b: &Literal, sides: [(&Literal, &HashMap<String, usize>); 2]) -> bool {
+    let same = |x: &str, y: &str| x.split_whitespace().eq(y.split_whitespace());
+    let count = |notes: &[&str], c: &str| notes.iter().filter(|n| same(n, c)).count();
+    let base: HashMap<&str, &[&str]> = (b.items.iter().zip(&b.notes))
+        .map(|(item, notes)| (item.key.as_str(), notes.as_slice()))
+        .collect();
+    let base_notes = |key: &str| base.get(key).copied().unwrap_or_default();
+    fn notes_in<'a, 'b>(
+        (lit, index): (&'b Literal<'a>, &HashMap<String, usize>),
+        key: &str,
+    ) -> &'b [&'a str] {
+        let notes = index.get(key).and_then(|&i| lit.notes.get(i));
+        notes.map_or(&[], Vec::as_slice)
+    }
+    for side in sides {
+        for (key, old) in &base {
+            let kept = notes_in(side, key);
+            if kept == *old {
+                continue;
+            }
+            let moved = old.iter().any(|c| {
+                count(kept, c) < count(old, c)
+                    && (side.0.items.iter().zip(&side.0.notes)).any(|(item, notes)| {
+                        item.key != *key && count(notes, c) > count(base_notes(&item.key), c)
+                    })
+            });
+            if moved {
+                return false;
+            }
+        }
+    }
+    // The places between keys that all versions have. A key one side removed
+    // doesn't keep the additions around it apart.
+    let shared = |key: &str| base.contains_key(key) && sides.iter().all(|s| s.1.contains_key(key));
+    let places = sides.map(|(lit, _)| {
+        let mut places: HashMap<Option<&str>, Vec<usize>> = HashMap::new();
+        let mut added = Vec::new();
+        for (item, notes) in lit.items.iter().zip(&lit.notes) {
+            if shared(&item.key) {
+                places.insert(Some(&item.key), std::mem::take(&mut added));
+            } else if !base.contains_key(item.key.as_str()) {
+                added.push(notes.len());
+            }
+        }
+        places.insert(None, added);
+        places
+    });
+    let [ours, theirs] = &places;
+    ours.iter().all(|(next, x)| {
+        let y = theirs.get(next).map_or(&[][..], Vec::as_slice);
+        if x.is_empty() || y.is_empty() {
+            return true;
+        }
+        let as_many = x.iter().chain(y).all(|n| Some(n) == x.first());
+        let next_kept = next.map_or(true, |key| {
+            sides.iter().all(|&s| notes_in(s, key) == base_notes(key))
+        });
+        as_many && next_kept
+    })
 }
 
 /// Whether the keys around a place where both sides add some are sorted (by
