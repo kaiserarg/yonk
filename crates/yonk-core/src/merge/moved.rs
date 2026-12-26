@@ -50,6 +50,43 @@ fn runs(text: &[&str], run: &[&str]) -> usize {
     text.windows(run.len()).filter(|w| *w == run).count()
 }
 
+/// The code lines of `text`, in order.
+fn code(text: &str) -> Vec<&str> {
+    text.lines().filter_map(super::code_line).collect()
+}
+
+/// The range of `a` that differs from `b`: empty for a pure insertion.
+fn changed(a: &[&str], b: &[&str]) -> std::ops::Range<usize> {
+    let lo = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let tail = a[lo..]
+        .iter()
+        .rev()
+        .zip(b[lo..].iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    lo..a.len() - tail
+}
+
+/// Whether `mover` holds a code line that the edit `core` to `other_core`
+/// touches more often than `base` does: it moved the code but left a copy of
+/// that line behind. The edit can reach only one of the two, so the other
+/// keeps the old behaviour. An insertion touches the lines on either side.
+///
+/// Lines are counted over the whole file, so a `mover` that also deletes the
+/// same line elsewhere hides its copy.
+fn copy_left(core: &str, other_core: &str, base: &str, mover: &str) -> bool {
+    let (a, b) = (code(core), code(other_core));
+    let range = changed(&a, &b);
+    let touched = if range.is_empty() {
+        range.start.saturating_sub(1)..(range.end + 1).min(a.len())
+    } else {
+        range
+    };
+    a[touched]
+        .iter()
+        .any(|l| count_in(mover, l) > count_in(base, l))
+}
+
 /// Whether the edit `core` to `other_core` sits in `merged` in the code
 /// `mover` moved, not in a look-alike of it. Counting lines over the whole
 /// file can't tell: git may line the edit up with a near-copy.
@@ -60,20 +97,10 @@ fn runs(text: &[&str], run: &[&str]) -> usize {
 /// once in `merged`, and unedited not at all. Anything ambiguous is `false`,
 /// which keeps the conflict.
 fn landed_in_moved(core: &str, other_core: &str, base: &str, mover: &str, merged: &str) -> bool {
-    fn code(text: &str) -> Vec<&str> {
-        text.lines().filter_map(super::code_line).collect()
-    }
     let (a, b) = (code(core), code(other_core));
     let rest = base.replacen(core, "", 1);
     let (rest, mover, merged) = (code(&rest), code(mover), code(merged));
-    let lo = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-    let tail = a[lo..]
-        .iter()
-        .rev()
-        .zip(b[lo..].iter().rev())
-        .take_while(|(x, y)| x == y)
-        .count();
-    let hi = a.len() - tail;
+    let std::ops::Range { start: lo, end: hi } = changed(&a, &b);
     if lo < hi && runs(&mover, &a[lo..hi]) == 0 {
         return false;
     }
@@ -119,6 +146,7 @@ fn landed_in_moved(core: &str, other_core: &str, base: &str, mover: &str, merged
 ///   edit, an edit grafted twice, or a line both sides changed fails this.
 /// - the edit sits in the moved code itself, not in a near-copy of it
 ///   ([`landed_in_moved`]).
+/// - `mover` left no copy of a line the edit touches ([`copy_left`]).
 ///
 /// `base`, `mover`, `other` and `merged` are whole files.
 pub(super) fn moved_edit(
@@ -148,7 +176,7 @@ pub(super) fn moved_edit(
         .map(|(l, _)| *l)
         .chain(o.keys().filter(|l| !b.contains_key(*l)).copied())
         .collect();
-    if edited.is_empty() {
+    if edited.is_empty() || copy_left(core, other_core, base, mover) {
         return false;
     }
     edited.sort_unstable();
@@ -161,7 +189,7 @@ pub(super) fn moved_edit(
 
 #[cfg(test)]
 mod tests {
-    use super::moved_edit;
+    use super::{copy_left, moved_edit};
 
     const BASE: &str = "\
 func Lint(x int) {
@@ -294,5 +322,33 @@ func Lint(x int) {
     #[test]
     fn no_edit_is_not_a_moved_edit() {
         assert!(!moved_edit(BASE, "", BASE, BASE, OURS, BASE, OURS));
+    }
+
+    #[test]
+    fn copy_left_behind() {
+        // The mover hoists `x y y` into `h`; `f` keeps `kept` and the other
+        // side makes it `edited`.
+        let f = |calls: &str| format!("func f() {{\n\t{}()\n}}\n", calls.replace(' ', "()\n\t"));
+        let core = f("x y y");
+        let g = "func g() {\n\tx()\n}\n";
+        for (name, kept, edited, want) in [
+            ("replaced, copied", "x", "new y y", true),
+            ("replaced, moved", "h", "new y y", false),
+            ("deleted, copied", "x", "y y", true),
+            ("another line copied", "y", "new y y", false),
+            ("repeated line, copied", "y", "x y new", true),
+            ("repeated line, moved", "x", "x y new", false),
+            ("inserted first, copied", "x", "new x y y", true),
+            ("inserted first, moved", "h", "new x y y", false),
+            ("inserted last, copied", "y", "x y y new", true),
+            ("inserted last, moved", "x", "x y y new", false),
+        ] {
+            let mover = format!("{}{}{g}", f(kept), core.replace("f()", "h()"));
+            let got = copy_left(&core, &f(edited), &format!("{core}{g}"), &mover);
+            assert_eq!(got, want, "{name}");
+        }
+        // No code at all, on either side.
+        assert!(!copy_left("", "", "", ""));
+        assert!(!copy_left("", "x()\n", "", "x()\n"));
     }
 }
