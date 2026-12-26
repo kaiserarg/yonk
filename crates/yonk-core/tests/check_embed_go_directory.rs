@@ -349,7 +349,7 @@ fn a_directory_that_is_not_known_is_not_reported() {
 
 #[test]
 fn globs_are_not_reported() {
-    for args in ["web/*", "we?", "*", "[w]eb", ".", "./web", "web/"] {
+    for args in ["we?", "*", "[w]eb", ".", "./web", "web/"] {
         no_finding(args, &with(args, &["web/x.txt"]), Rest::default());
     }
 }

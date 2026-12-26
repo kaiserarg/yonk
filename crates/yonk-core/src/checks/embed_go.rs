@@ -1,26 +1,36 @@
 //! Part of check 1, [`FindingKind::BrokenReference`], across files: one side
-//! deletes or renames a file, or every file of a directory, the other adds a
-//! Go `//go:embed` of it. Git merges this cleanly, but `go build` then fails
-//! with "no matching files found".
+//! deletes or renames a file, every file of a directory, or every file that a
+//! glob matches, the other adds a Go `//go:embed` of it. Git merges this
+//! cleanly, but `go build` then fails with "no matching files found".
 //!
 //! # What counts
 //!
-//! The directive must name the file or directory literally: in the version of
-//! the side that adds it and in the merge, but not in base. It must be one Go
-//! accepts: at the start of a line, above a package-level `var` of one name
-//! without a value, in a file that imports `embed`.
+//! The directive must name the file or directory literally, or be a glob with a
+//! literal directory whose last part is made of `*` and plain characters
+//! (`t/*.tmpl`): in the version of the side that adds it and in the merge, but
+//! not in base. It must be one Go accepts: at the start of a line, above a
+//! package-level `var` of one name without a value, in a file that imports
+//! `embed`.
 //!
 //! A directory is reported when the merge leaves no file in it, at any depth,
 //! that Go would embed: without `all:`, Go skips names below the directory
 //! that start with `.` or `_`. Only the repository knows the unchanged files,
 //! so without one no directory is reported.
 //!
+//! A glob is reported when the merge leaves nothing in its directory that it
+//! matches. As in Go, `*` also matches a leading `.` or `_`, and a glob can
+//! match a subdirectory, which counts while any file is left in it. The rules
+//! for a directory apply to the directory of a glob too.
+//!
 //! Anything unclear is left out:
 //!
-//! - globs, and `.`;
+//! - `.`, and a pattern with `?`, `[..]` or an escape, with a glob in a
+//!   directory part (`*/a.tmpl`), or a glob with no directory (`*.tmpl`);
+//! - a glob that matches a subdirectory with a name that starts with `.` or `_`
+//!   in it, as Go may have rejected that before;
 //! - a directory whose files can't all be listed, that lost a file on both
-//!   sides, or that is in another module than the Go file or has one in it (a
-//!   nested `go.mod`);
+//!   sides (for a glob, one that it matches), or that is in another module than
+//!   the Go file or has one in it (a nested `go.mod`);
 //! - a directory with a `.gitignore` in it, or below one that either side
 //!   changed;
 //! - a file the deleting side still embeds somewhere (it was broken before),
@@ -43,15 +53,15 @@
 //!
 //! A look at which versions are empty; if one side deleted a file, a text
 //! search for `//go:embed` in the merged Go files. Trees are read only once a
-//! line with a directive that the other side added to such a file contains
-//! the deleted file's name or, with a repository, the first directory on the
-//! way to it from the Go file. So a directive line that base already had, but
-//! that did nothing there, is not noticed when a side makes it work. The
-//! repository is asked at most once which files the merged tree has and, if it
-//! doesn't know, read at most once for files, and only for those about to be
-//! reported. For each directory about to be reported, it lists the files below
-//! it once, is asked once which of the deleted ones the merged tree has, and
-//! lists the files of some names (`go.mod`) once.
+//! line with a directive that the other side added to such a file contains the
+//! deleted file's name or, with a repository, the first directory on the way to
+//! it from the Go file. So a directive line that base already had, but that did
+//! nothing there, is not noticed when a side makes it work. The repository is
+//! asked at most once which files the merged tree has and, if it doesn't know,
+//! read at most once for files, and only for those about to be reported. For
+//! each directory or glob about to be reported, it lists the files below the
+//! directory once, is asked once which of the deleted ones the merged tree has,
+//! and lists the files of some names (`go.mod`) once.
 
 use super::{
     is_under_dir, FileAnalysis, FileVersions, Finding, FindingKind, MergeSide, RepoFiles, BASE,
@@ -115,27 +125,30 @@ pub(super) fn run(
         let Some(merged) = embeds(a, MERGED) else {
             continue;
         };
-        for (target, &all) in &merged {
+        let globs = merged.globs.iter().filter_map(|pattern| {
+            let (path, glob) = pattern.rsplit_once('/')?;
+            Some(Directory {
+                pattern,
+                path,
+                glob: Some(glob),
+                all: false,
+                go_dir,
+            })
+        });
+        let mut dirs: Vec<Directory> = globs.collect();
+        for (target, &all) in &merged.files {
             let Some(&(side, file)) = deleted.get(target.as_str()) else {
-                let Some(repo) = repo else { continue };
-                let dir = Directory {
+                dirs.push(Directory {
+                    pattern: target,
                     path: target,
+                    glob: None,
                     all,
                     go_dir,
-                };
-                for side in [MergeSide::Ours, MergeSide::Theirs] {
-                    let message = dir.emptied(files, a, &go, side, repo);
-                    out.extend(message.map(|message| Finding {
-                        path: Some(path.to_string()),
-                        kind: FindingKind::BrokenReference,
-                        symbol: target.clone(),
-                        side: Some(side),
-                        message,
-                    }));
-                }
+                });
                 continue;
             };
-            let embedded = |a: &FileAnalysis, v: usize| Some(embeds(a, v)?.contains_key(target));
+            let embedded =
+                |a: &FileAnalysis, v: usize| Some(embeds(a, v)?.files.contains_key(target));
             if embedded(a, side.other().version()) != Some(true)
                 || embedded(a, BASE) != Some(false)
                 || go
@@ -161,6 +174,20 @@ pub(super) fn run(
                 message,
             });
         }
+        let Some(repo) = repo else { continue };
+        for dir in &dirs {
+            for side in [MergeSide::Ours, MergeSide::Theirs] {
+                let message = dir.emptied(files, a, &go, side, repo);
+                // Not into `found`: `drop_emptied` takes symbols for files.
+                out.extend(message.map(|message| Finding {
+                    path: Some(path.to_string()),
+                    kind: FindingKind::BrokenReference,
+                    symbol: dir.pattern.to_string(),
+                    side: Some(side),
+                    message,
+                }));
+            }
+        }
     }
     if let Some(repo) = repo {
         drop_emptied(&mut found, repo);
@@ -168,11 +195,18 @@ pub(super) fn run(
     out.append(&mut found);
 }
 
-/// A directory that a directive in the merge names.
+/// A directory that a directive in the merge names, or the part of one that a
+/// glob matches.
 struct Directory<'t> {
+    /// What the directive names, from the root of the repository: `path`, or
+    /// `path`, a `/` and `glob`.
+    pattern: &'t str,
     path: &'t str,
+    /// The glob for the names directly in the directory, if not all of it is
+    /// embedded.
+    glob: Option<&'t str>,
     /// Whether every directive of it has `all:`, so that Go also embeds the
-    /// files whose names start with `.` or `_`.
+    /// files whose names start with `.` or `_`. Not used for a glob.
     all: bool,
     /// The directory of the Go file, which `path` is below.
     go_dir: &'t str,
@@ -191,18 +225,14 @@ impl Directory<'_> {
     ) -> Option<String> {
         // From the texts alone, so before any tree is read.
         let gone = self.removed_by(files, side)?;
-        let added = embeds(a, side.other().version())?.contains_key(self.path)
-            && !embeds(a, BASE)?.contains_key(self.path);
+        let added =
+            self.named_in(&embeds(a, side.other().version())?) && !self.named_in(&embeds(a, BASE)?);
         if !added || unread_embeds(files, go, side) {
             return None;
         }
         for g in go {
-            let embedded = embeds(g, side.version())?;
             // `side` alone was already broken.
-            if embedded
-                .keys()
-                .any(|p| p == self.path || is_under_dir(p, self.path))
-            {
+            if self.broken_by(&gone, &embeds(g, side.version())?) {
                 return None;
             }
         }
@@ -210,6 +240,23 @@ impl Directory<'_> {
             return None;
         }
         let (s, o, dir) = (side.name(), side.other().name(), self.path);
+        if self.glob.is_some() {
+            let pattern = self.pattern;
+            let renamed = match gone.as_slice() {
+                [f] => renamed_to(files, f, side).map(|new| (f.path, new)),
+                _ => None,
+            };
+            let what = match (renamed, self.moved_to(files, &gone, side)) {
+                (Some((old, new)), _) => format!("renamed `{old}` to `{new}`"),
+                (None, Some(new)) => {
+                    format!("moved every file that matches `{pattern}` to `{new}`")
+                }
+                (None, None) => format!("removed every file that matches `{pattern}`"),
+            };
+            return Some(format!(
+                "{s} {what}, but {o} added a `{DIRECTIVE}` of `{pattern}`"
+            ));
+        }
         Some(match self.moved_to(files, &gone, side) {
             Some(new) => format!(
                 "{s} moved every file of `{dir}` to `{new}`, but {o} added a `{DIRECTIVE}` of `{dir}`"
@@ -220,13 +267,47 @@ impl Directory<'_> {
         })
     }
 
-    /// Whether Go embeds the file `path` with this directory.
+    /// Whether a directive of exactly this is among `embeds`.
+    fn named_in(&self, embeds: &Embeds) -> bool {
+        match self.glob {
+            Some(_) => embeds.globs.contains(self.pattern),
+            None => embeds.files.contains_key(self.pattern),
+        }
+    }
+
+    /// Whether the side that deleted the `gone` files and has the directives
+    /// `embeds` may not have built without the other side.
+    fn broken_by(&self, gone: &[&FileVersions], embeds: &Embeds) -> bool {
+        if self.glob.is_none() {
+            let mut files = embeds.files.keys();
+            return files.any(|p| p == self.path || is_under_dir(p, self.path));
+        }
+        gone.iter().any(|f| {
+            let mut files = embeds.files.keys();
+            let mut globs = embeds.globs.iter().filter_map(|g| g.rsplit_once('/'));
+            files.any(|p| p == f.path || is_under_dir(f.path, p))
+                || globs.any(|(dir, glob)| glob_has(dir, glob, f.path))
+        })
+    }
+
+    /// Whether Go embeds the file `path` with this directory or glob. For a
+    /// glob, also if it is in a matching subdirectory and Go skips its name.
     fn has(&self, path: &str) -> bool {
+        if let Some(glob) = self.glob {
+            return glob_has(self.path, glob, path);
+        }
         below(path, self.path)
             .is_some_and(|rest| self.all || !rest.split('/').any(|p| p.starts_with(['.', '_'])))
     }
 
-    /// The files of this directory that `side` deleted, if those are all that
+    /// Whether `path` is in a subdirectory, below which some name starts with
+    /// `.` or `_`: Go rejects a glob that matches a directory of only those.
+    fn hidden_below(&self, path: &str) -> bool {
+        below(path, self.path)
+            .is_some_and(|rest| rest.split('/').skip(1).any(|p| p.starts_with(['.', '_'])))
+    }
+
+    /// The files Go embeds with this that `side` deleted, if those are all that
     /// the merge's files show of it. `None` if in doubt, or if there are none.
     fn removed_by<'f, 'a>(
         &self,
@@ -248,7 +329,7 @@ impl Directory<'_> {
                 }
             }
             if self.has(f.path) {
-                if deleter(f) != Some(side) {
+                if deleter(f) != Some(side) || (self.glob.is_some() && self.hidden_below(f.path)) {
                     return None;
                 }
                 gone.push(f);
@@ -349,6 +430,32 @@ fn below<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
     path.strip_prefix(dir)?.strip_prefix('/')
 }
 
+/// Whether `glob`, for the names directly in `dir`, matches the file `path` or
+/// a directory it is in.
+fn glob_has(dir: &str, glob: &str, path: &str) -> bool {
+    below(path, dir)
+        .and_then(|rest| rest.split('/').next())
+        .is_some_and(|name| star_match(glob, name))
+}
+
+/// Whether `glob`, where only `*` is special, matches all of `name`.
+fn star_match(glob: &str, name: &str) -> bool {
+    let Some((first, mut glob)) = glob.split_once('*') else {
+        return glob == name;
+    };
+    let Some(mut name) = name.strip_prefix(first) else {
+        return false;
+    };
+    // The first place a middle piece fits leaves the most for the others.
+    while let Some((piece, rest)) = glob.split_once('*') {
+        let Some((_, after)) = name.split_once(piece) else {
+            return false;
+        };
+        (glob, name) = (rest, after);
+    }
+    name.ends_with(glob)
+}
+
 fn file_name(path: &str) -> &str {
     path.rsplit_once('/').map_or(path, |(_, name)| name)
 }
@@ -390,9 +497,9 @@ fn drop_emptied(found: &mut Vec<Finding>, repo: &dyn RepoFiles) {
 
 /// What follows [`DIRECTIVE`] on the lines with it that `side` has and base
 /// has not, from the text alone. A directive names a literal file as it is spelled
-/// ([`literal_files`] takes no escapes), so one `side` added is on a line
-/// here that contains the file's name, and one of a directory on a line that
-/// contains the directory's path.
+/// ([`patterns`] takes no escapes), so one `side` added is on a line here that
+/// contains the file's name, and one of a directory, or of a glob in one, on a
+/// line that contains the directory's path.
 fn added_directives<'a>(a: &FileAnalysis<'a>, side: MergeSide) -> Vec<&'a str> {
     let lines = |v: usize| {
         let src = a.src[v];
@@ -472,11 +579,20 @@ fn left_out(path: &str, a: &FileAnalysis) -> bool {
         })
 }
 
-/// The files and directories version `v` of `a` embeds by their literal name,
-/// from the root of the repository, and whether every pattern of it has
-/// `all:`. `None` if the version can't be read.
-fn embeds(a: &FileAnalysis, v: usize) -> Option<BTreeMap<String, bool>> {
-    let mut found = BTreeMap::new();
+/// What the directives of a Go file name, from the root of the repository.
+#[derive(Default)]
+struct Embeds {
+    /// Files and directories by their literal name, and whether every pattern
+    /// of it has `all:`.
+    files: BTreeMap<String, bool>,
+    /// Globs, which are never the path of a file: a literal directory, a `/`
+    /// and a last part with a `*`.
+    globs: BTreeSet<String>,
+}
+
+/// What version `v` of `a` embeds. `None` if the version can't be read.
+fn embeds(a: &FileAnalysis, v: usize) -> Option<Embeds> {
+    let mut found = Embeds::default();
     let src = a.src[v];
     if !a.tree_ok(v) {
         // Without a directive in its text it embeds nothing, readable or not.
@@ -495,8 +611,13 @@ fn embeds(a: &FileAnalysis, v: usize) -> Option<BTreeMap<String, bool>> {
         return Some(found);
     }
     let mut add = |siblings: &[Node]| {
-        for (file, all) in directives(siblings, src) {
-            *found.entry(format!("{dir}{file}")).or_insert(all) &= all;
+        for (pattern, all) in directives(siblings, src) {
+            let path = format!("{dir}{pattern}");
+            if pattern.contains('*') {
+                found.globs.insert(path);
+            } else {
+                *found.files.entry(path).or_insert(all) &= all;
+            }
         }
     };
     add(&decls);
@@ -528,14 +649,14 @@ fn imports_embed(decl: Node, src: &str) -> bool {
         })
 }
 
-/// The [`literal_files`] of the directives among `siblings` that are above a
+/// The [`patterns`] of the directives among `siblings` that are above a
 /// variable they can set.
 fn directives<'a>(siblings: &[Node], src: &'a str) -> Vec<(&'a str, bool)> {
     let mut found = Vec::new();
     let mut above = Vec::new();
     for &node in siblings {
         if node.kind() == "comment" {
-            above.extend(directive(node, src).into_iter().flat_map(literal_files));
+            above.extend(directive(node, src).into_iter().flat_map(patterns));
         } else if embeddable(node) {
             found.append(&mut above);
         } else {
@@ -572,10 +693,11 @@ fn embeddable(node: Node) -> bool {
     })
 }
 
-/// The arguments of a directive that name one file or directory, and whether
-/// each has `all:`; none if they can't be read.
-fn literal_files(args: &str) -> Vec<(&str, bool)> {
-    let mut files = Vec::new();
+/// The arguments of a directive that name one file or directory, or are a glob
+/// of `*` in a literal directory, and whether each has `all:`; none if they
+/// can't be read.
+fn patterns(args: &str) -> Vec<(&str, bool)> {
+    let mut found = Vec::new();
     let mut rest = args.trim();
     while let Some(first) = rest.chars().next() {
         let (pattern, after) = if matches!(first, '"' | '`') {
@@ -590,15 +712,20 @@ fn literal_files(args: &str) -> Vec<(&str, bool)> {
             rest.split_once(char::is_whitespace).unwrap_or((rest, ""))
         };
         let without_all = pattern.strip_prefix("all:");
-        let file = without_all.unwrap_or(pattern);
-        if !file.contains(['*', '?', '[', '\\'])
-            && !file.split('/').any(|part| matches!(part, "" | "." | ".."))
+        let path = without_all.unwrap_or(pattern);
+        let star_is_last = match path.rsplit_once('/') {
+            Some((dir, _)) => !dir.contains('*'),
+            None => !path.contains('*'),
+        };
+        if star_is_last
+            && !path.contains(['?', '[', '\\'])
+            && !path.split('/').any(|part| matches!(part, "" | "." | ".."))
         {
-            files.push((file, without_all.is_some()));
+            found.push((path, without_all.is_some()));
         }
         rest = after.trim_start();
     }
-    files
+    found
 }
 
 #[cfg(test)]
@@ -682,6 +809,8 @@ mod tests {
     #[test]
     fn nothing_is_read_unless_a_side_embeds_a_directory_with_deleted_files() {
         const EMBED: &str = "package a\n\nimport \"embed\"\n\n//go:embed web\nvar F embed.FS\n";
+        const GLOB: &str =
+            "package a\n\nimport \"embed\"\n\n//go:embed web/*.txt\nvar F embed.FS\n";
         let versions = |path, [base, ours, theirs, merged]: [&'static str; 4]| FileVersions {
             path,
             base,
@@ -692,6 +821,7 @@ mod tests {
         let gone = |path| versions(path, ["hello\n", "hello\n", "", ""]);
         let go = |src| versions("a/b.go", src);
         let new = go(["", EMBED, "", EMBED]);
+        let new_glob = go(["", GLOB, "", GLOB]);
         for (name, files) in [
             ("no deletion", vec![new]),
             ("another directory", vec![gone("a/site/x.txt"), new]),
@@ -700,18 +830,50 @@ mod tests {
                 "an old directive",
                 vec![gone("a/web/x.txt"), go([EMBED; 4])],
             ),
+            ("a glob, no deletion", vec![new_glob]),
+            (
+                "a glob in another directory",
+                vec![gone("a/site/x.txt"), new_glob],
+            ),
+            ("an old glob", vec![gone("a/web/x.txt"), go([GLOB; 4])]),
         ] {
             let repo = Repo::default();
             assert_eq!(cost(&files, Some(&repo)), (0, Vec::new()), "{name}");
             assert_eq!(repo.0.get(), 0, "{name}");
         }
-        let files = [gone("a/web/x.txt"), new];
-        assert_eq!(cost(&files, None), (0, Vec::new()), "no repository");
-        let repo = Repo::default();
-        let (peak, found) = cost(&files, Some(&repo));
-        assert!(peak > 0);
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(repo.0.get(), 1);
+        for new in [new, new_glob] {
+            let files = [gone("a/web/x.txt"), new];
+            assert_eq!(cost(&files, None), (0, Vec::new()), "no repository");
+            let repo = Repo::default();
+            let (peak, found) = cost(&files, Some(&repo));
+            assert!(peak > 0);
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert_eq!(repo.0.get(), 1);
+        }
+    }
+
+    #[test]
+    fn a_star_matches_any_part_of_a_name() {
+        for (glob, name, want) in [
+            ("*", "a", true),
+            ("*", ".a", true),
+            ("**", "a", true),
+            ("*.tmpl", "a.tmpl", true),
+            ("*.tmpl", ".tmpl", true),
+            ("*.tmpl", "a.tmpl.bak", false),
+            ("a*", "a", true),
+            ("a*", "ba", false),
+            ("a*a", "a", false),
+            ("a*a", "aa", true),
+            ("a*b*c", "a-b-b-c", true),
+            ("a*b*c", "a-c", false),
+            ("a*b*b", "ab", false),
+            ("*é*", "caféine", true),
+            ("a", "a", true),
+            ("a", "ab", false),
+        ] {
+            assert_eq!(star_match(glob, name), want, "{glob} {name}");
+        }
     }
 
     /// Unknown and "none of them" both keep the finding; one file that is still
@@ -731,7 +893,9 @@ mod tests {
             Option<&'a [&'a str]>,
             usize,
         );
-        let cases: [Case; 9] = [
+        const GLOB: &str =
+            "package a\n\nimport \"embed\"\n\n//go:embed web/*.txt\nvar F embed.FS\n";
+        let cases: [Case; 12] = [
             ("file, unknown", FILE, &[X], None, 1),
             ("file, deleted", FILE, &[X], Some(&[]), 1),
             ("file, emptied", FILE, &[X], Some(&[X]), 0),
@@ -741,6 +905,9 @@ mod tests {
             ("directory, emptied", DIR, &[X], Some(&[X]), 0),
             ("directory, both deleted", DIR, &[X, Y], Some(&[]), 1),
             ("directory, one emptied", DIR, &[X, Y], Some(&[Y]), 0),
+            ("glob, unknown", GLOB, &[X], None, 1),
+            ("glob, deleted", GLOB, &[X], Some(&[]), 1),
+            ("glob, one emptied", GLOB, &[X, Y], Some(&[Y]), 0),
         ];
         for (name, src, gone, kept, want) in cases {
             for side in [MergeSide::Ours, MergeSide::Theirs] {
