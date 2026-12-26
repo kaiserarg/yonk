@@ -18,24 +18,23 @@
 //!   a plain function with literal arguments, whose condition only reads. In
 //!   Python a module-level `name("key", option=value)`. The statement itself
 //!   binds no name and has no `return` or the like. This is an allowlist.
-//! - **The function called.** It is defined exactly once, in this file: a Go
-//!   function or local closure, or a Python module-level `def`. Its body, and
-//!   every function of this file that the body names, must not raise, call
-//!   anything with a part in [`LEAVES`] (`must`, `throw`) or so much as
-//!   mention a name that one of the statements uses, as it may write to it.
-//!   A variable, field or parameter default that it names is followed to
-//!   every value this file gives it (`hook = bump`, `hooks.append(bump)`,
-//!   `&level`), and a variable that it calls must hold a closure written
-//!   here. A Python function may
-//!   also come from one module-level `from … import`, whose body is out of
-//!   sight.
+//! - **The function called.** In Go it is a function or local closure defined
+//!   exactly once, in this file, and it may touch nothing in this file besides
+//!   its own parameters, which only get literals: its body is `if`s and calls
+//!   on parameters and literals ([`Version::only_uses_parameters`], an
+//!   allowlist). So what another name, a field or a pointer may hold does not
+//!   matter. It calls only functions of other files, by a plain name or that of
+//!   a package, without a part in [`LEAVES`] (`must`, `throw`), and mentions no
+//!   name that one of the statements uses. In Python it comes from one
+//!   module-level `from … import`; one defined here stays a conflict.
 //! - **What they read.** An `Is…`/`Has…` method of a condition, or a Python
 //!   property, that this file defines may only read: its body, and every
 //!   function of this file that it calls, is held to the short list in
-//!   [`only_reads`]. All names in it count as used by the statement.
+//!   [`only_reads`]. All names in it count as used by the statement, and so do
+//!   those in the value of a variable it reads (`view := cur(state)`), with
+//!   what a function of this file returns there.
 //!   Not noticed, here and above: what code in another file does or assigns,
-//!   a method or field that this file does not define, and a write through a
-//!   pointer that a call returned or that came as a parameter.
+//!   and a method or field that this file does not define.
 //! - **A run.** The statement just before the place, unchanged on both sides,
 //!   has the same shape and calls the same function: the code itself shows
 //!   that such statements stand side by side.
@@ -455,23 +454,86 @@ impl<'a> Version<'a> {
         used: &HashSet<&str>,
         functions: &Functions<'a>,
     ) -> Option<()> {
-        // An imported function has no body here.
-        let Some(body) = self.definition(name, at)? else {
-            return Some(());
-        };
-        let mut seen = HashSet::from([body.id()]);
-        let mut work = Vec::new();
-        self.scan(body, true, used, functions, &mut work)?;
-        while let Some(value) = work.pop() {
-            match value {
-                Value::Body(code) if seen.insert(code.id()) => {
-                    self.scan(code, false, used, functions, &mut work)?;
-                }
-                Value::Is(code) if seen.insert(code.id()) => {
-                    self.held(code, used, functions, &mut work)?;
-                }
-                _ => {}
+        match self.definition(name, at)? {
+            Some(body) => self.only_uses_parameters(body, used, functions),
+            // An imported function has no body here.
+            None => Some(()),
+        }
+    }
+
+    /// `None` unless `body`, of a Go function without a result, is made only of
+    /// `if`s and calls of functions of other files, on its own parameters and
+    /// literals, and mentions no name in `used`. An allowlist: a statement
+    /// passes it only literals, so it can't reach anything else of this file.
+    fn only_uses_parameters(
+        &self,
+        body: Node<'a>,
+        used: &HashSet<&str>,
+        functions: &Functions<'a>,
+    ) -> Option<()> {
+        let function = body.parent()?;
+        if function.child_by_field_name("result").is_some() {
+            return None;
+        }
+        let mut parameters = HashSet::new();
+        for declared in named_children(function.child_by_field_name("parameters")?) {
+            let mut cursor = declared.walk();
+            for name in declared.children_by_field_name("name", &mut cursor) {
+                parameters.insert(self.src(name)?);
             }
+        }
+        let unused = |n| {
+            let used = words(self.src(n)?).any(|w| used.contains(w));
+            (!used).then_some(())
+        };
+        let mut work = vec![body];
+        while let Some(node) = work.pop() {
+            match node.kind() {
+                "comment" | "nil" | "true" | "false" | "int_literal" | "float_literal" => continue,
+                "identifier" => {
+                    if !parameters.contains(self.src(node)?) {
+                        return None;
+                    }
+                    unused(node)?;
+                }
+                "rune_literal"
+                | "interpreted_string_literal"
+                | "interpreted_string_literal_content"
+                | "raw_string_literal"
+                | "raw_string_literal_content" => unused(node)?,
+                "block"
+                | "statement_list"
+                | "expression_statement"
+                | "argument_list"
+                | "parenthesized_expression"
+                | "if_statement" => {}
+                "unary_expression" | "binary_expression" => reading_operator(node)?,
+                "call_expression" => {
+                    let called = node.child_by_field_name("function")?;
+                    let text = self.src(called)?.to_lowercase();
+                    if LEAVES.iter().any(|l| text.contains(l))
+                        || node.child_by_field_name("type_arguments").is_some()
+                    {
+                        return None;
+                    }
+                    let elsewhere = match called.kind() {
+                        "identifier" => self.other_mentions(self.src(called)?)?.is_empty(),
+                        "selector_expression" => {
+                            let package = called.child_by_field_name("operand")?;
+                            functions.packages.contains(self.src(package)?)
+                        }
+                        _ => false,
+                    };
+                    if !elsewhere {
+                        return None;
+                    }
+                    unused(called)?;
+                    work.push(node.child_by_field_name("arguments")?);
+                    continue;
+                }
+                _ => return None,
+            }
+            work.extend(named_children(node));
         }
         Some(())
     }
@@ -504,7 +566,7 @@ impl<'a> Version<'a> {
             if matches!(value, Value::Body(_)) {
                 only_reads(self, code, functions, &mut found)?;
             } else {
-                self.stands_for(code, &mut found, &mut work)?;
+                self.stands_for(code, functions, &mut found, &mut work)?;
             }
             for name in found {
                 out.insert(self.src(name)?);
@@ -514,40 +576,73 @@ impl<'a> Version<'a> {
         Some(out)
     }
 
-    /// The names that the value `code` of a variable is another name for
-    /// (`&level`, `other`), and the closures in it.
+    /// The names that the value `code` of a variable is made from (`&level`,
+    /// `other.field`, `wrap(state)`), any of which it may be another name for.
+    /// Adds the closures in it, and what the functions of this file that it
+    /// calls return, to `work`.
     fn stands_for(
         &self,
         code: Node<'a>,
+        functions: &Functions<'a>,
         names: &mut Vec<Node<'a>>,
-        closures: &mut Vec<Value<'a>>,
+        work: &mut Vec<Value<'a>>,
     ) -> Option<()> {
-        let mut nodes = vec![(code, true)];
-        while let Some((node, whole)) = nodes.pop() {
+        let mut nodes = vec![code];
+        while let Some(node) = nodes.pop() {
             match node.kind() {
                 "func_literal" | "lambda" => {
-                    closures.push(Value::Body(node.child_by_field_name("body")?));
+                    work.push(Value::Body(node.child_by_field_name("body")?));
                 }
-                "identifier" if whole => names.push(node),
-                "selector_expression" if whole => names.push(node.child_by_field_name("field")?),
-                "attribute" if whole => names.push(node.child_by_field_name("attribute")?),
-                kind => {
-                    let address =
-                        kind == "unary_expression" && self.src(node)?.starts_with(['&', '*']);
-                    let same = matches!(kind, "expression_list" | "parenthesized_expression");
-                    let whole = address || (whole && same);
-                    nodes.extend(named_children(node).into_iter().map(|n| (n, whole)));
+                "identifier" | "field_identifier" => names.push(node),
+                "call_expression" | "call" => {
+                    let called = node.child_by_field_name("function")?;
+                    let part = |names: [&str; 2]| {
+                        let mut found = names.iter().map(|n| called.child_by_field_name(n));
+                        found.find_map(|n| n)
+                    };
+                    let name = part(["field", "attribute"]).unwrap_or(called);
+                    for value in functions.mentioned(self, name)? {
+                        match value {
+                            // What an object is made from is in the arguments.
+                            Value::Body(body) if body.kind() == "class_definition" => {}
+                            Value::Body(body) => {
+                                if names_result(body) {
+                                    return None;
+                                }
+                                work.extend(returned(body).into_iter().map(Value::Is));
+                            }
+                            // `cur := func() …`
+                            value => work.push(value),
+                        }
+                    }
+                    // `cur` itself is no part of the value, `x` of `x.cur()` is.
+                    if called.kind() != "identifier" {
+                        nodes.push(part(["operand", "object"]).unwrap_or(called));
+                    }
+                    nodes.push(node.child_by_field_name("arguments")?);
                 }
+                _ => nodes.extend(named_children(node)),
             }
         }
         Some(())
     }
 
-    /// The body of the one function `name` can be at `at`; `Some(None)` when
-    /// it is imported (Python). Every mention of the name besides a call of it
-    /// counts as a definition, so a name bound or written twice has none.
+    /// The body of the one Go function `name` can be at `at`; `Some(None)` when
+    /// it is imported (Python). A name bound or written twice has none.
     fn definition(&self, name: &str, at: usize) -> Option<Option<Node<'a>>> {
-        let mut found = None;
+        let [found] = self.other_mentions(name)?[..] else {
+            return None;
+        };
+        match self.lang {
+            Language::Go => go_body(found, at).map(Some),
+            _ => is_imported(found).then_some(None),
+        }
+    }
+
+    /// Every mention of the plain name `name` besides a call of it, each of
+    /// which may define it. `None` when a wildcard import may.
+    fn other_mentions(&self, name: &str) -> Option<Vec<Node<'a>>> {
+        let mut found = Vec::new();
         let mut work = vec![self.tree.root_node()];
         while let Some(node) = work.pop() {
             match node.kind() {
@@ -560,175 +655,22 @@ impl<'a> Version<'a> {
                         "attribute" => is("attribute"),
                         _ => false,
                     };
-                    if !other && found.replace(node).is_some() {
-                        return None;
+                    if !other {
+                        found.push(node);
                     }
                 }
                 _ => work.extend(named_children(node)),
             }
         }
-        let found = found?;
-        match self.lang {
-            Language::Go => go_body(found, at).map(Some),
-            _ => python_body(found),
-        }
+        Some(found)
     }
+}
 
-    /// `None` when a variable with the value `code` may be another name for
-    /// one in `used`. Adds the functions and variables it can hold to `work`,
-    /// not what it is computed from.
-    fn held(
-        &self,
-        code: Node<'a>,
-        used: &HashSet<&str>,
-        functions: &Functions<'a>,
-        work: &mut Vec<Value<'a>>,
-    ) -> Option<()> {
-        let mentions = |n| Some(words(self.src(n)?).any(|w| used.contains(w)));
-        // With whether the value itself is held, or only passed to a call,
-        // which keeps a function or an address but mostly reads the rest.
-        let mut nodes = vec![(code, true)];
-        while let Some((node, whole)) = nodes.pop() {
-            let field = |name| node.child_by_field_name(name);
-            match node.kind() {
-                "func_literal" | "lambda" => work.push(Value::Body(field("body")?)),
-                "identifier" => {
-                    if whole && mentions(node)? {
-                        return None;
-                    }
-                    work.extend(functions.mentioned(self, node)?);
-                }
-                "selector_expression" | "attribute" => {
-                    let member = field("field").or_else(|| field("attribute"))?;
-                    let package = field("operand")
-                        .and_then(|o| self.src(o))
-                        .is_some_and(|o| functions.packages.contains(o));
-                    if whole && mentions(if package { member } else { node })? {
-                        return None;
-                    }
-                    work.extend(functions.mentioned(self, member)?);
-                }
-                "unary_expression" => {
-                    if self.src(node)?.starts_with(['&', '*']) {
-                        nodes.push((field("operand")?, true));
-                    }
-                }
-                "call_expression" | "call" => {
-                    let called = field("function")?;
-                    let name = called
-                        .child_by_field_name("field")
-                        .or_else(|| called.child_by_field_name("attribute"))
-                        .unwrap_or(called);
-                    for value in functions.mentioned(self, name)? {
-                        match value {
-                            Value::Body(body) if body.kind() != "class_definition" => {
-                                work.extend(returned(body).into_iter().map(Value::Is));
-                            }
-                            value => work.push(value),
-                        }
-                    }
-                    let on = called
-                        .child_by_field_name("operand")
-                        .or_else(|| called.child_by_field_name("object"));
-                    nodes.extend(on.map(|n| (n, false)));
-                    let append = self.src(called)? == "append";
-                    let arguments = field("arguments").into_iter().flat_map(named_children);
-                    nodes.extend(arguments.map(|n| (n, append)));
-                }
-                "keyed_element" | "pair" | "keyword_argument" => {
-                    nodes.push((field("value")?, whole));
-                }
-                // A declaration without a value, and what is a new value.
-                "var_spec" | "binary_expression" | "comparison_operator" | "not_operator" => {}
-                _ => nodes.extend(named_children(node).into_iter().map(|n| (n, whole))),
-            }
-        }
-        Some(())
-    }
-
-    /// `None` when `code` may leave or mentions a name in `used`. Adds what
-    /// this file says of the names in it to `work`. `direct`: it is the
-    /// function the statements call, not a helper of it.
-    fn scan(
-        &self,
-        code: Node<'a>,
-        direct: bool,
-        used: &HashSet<&str>,
-        functions: &Functions<'a>,
-        work: &mut Vec<Value<'a>>,
-    ) -> Option<()> {
-        let mentions = |n| Some(words(self.src(n)?).any(|w| used.contains(w)));
-        // `core` in `core.Max(a, b)` is no variable that a helper can change.
-        let package = |n: Node| {
-            !direct
-                && matches!(n.kind(), "identifier" | "package_identifier")
-                && self.src(n).is_some_and(|s| functions.packages.contains(s))
-        };
-        let mut nodes = vec![code];
-        while let Some(node) = nodes.pop() {
-            match node.kind() {
-                "raise_statement" | "assert_statement" => return None,
-                "comment" | "nil" | "none" | "true" | "false" | "int_literal" | "float_literal"
-                | "integer" | "float" => continue,
-                "call_expression" | "call" => {
-                    let mut called = node.child_by_field_name("function")?;
-                    let text = self.src(called)?.to_lowercase();
-                    if LEAVES.iter().any(|l| text.contains(l)) {
-                        return None;
-                    }
-                    while called.kind() == "parenthesized_expression" {
-                        called = called.named_child(0)?;
-                    }
-                    let name = match called.kind() {
-                        "identifier" => called,
-                        "selector_expression" => called.child_by_field_name("field")?,
-                        "attribute" => called.child_by_field_name("attribute")?,
-                        "func_literal" => {
-                            nodes.extend(named_children(node));
-                            continue;
-                        }
-                        // `handlers[name](value)` can be any function.
-                        _ => return None,
-                    };
-                    // So can `hook(value)`, unless `hook` is a closure. The
-                    // name of a field may be that of a method elsewhere, so
-                    // there only the values that this file shows count.
-                    let known = |v: &Value| !matches!(v, Value::Is(n) if !has_closure(*n));
-                    if called.kind() == "identifier"
-                        && !functions.mentioned(self, name)?.iter().all(known)
-                    {
-                        return None;
-                    }
-                }
-                // `handlers[name](value)` with one argument is read as a
-                // conversion to the generic type `handlers[name]`.
-                "type_conversion_expression"
-                    if node.child_by_field_name("type").is_some_and(|t| {
-                        matches!(t.kind(), "generic_type" | "parenthesized_type")
-                    }) =>
-                {
-                    return None;
-                }
-                "selector_expression" if package(node.child_by_field_name("operand")?) => {
-                    if mentions(node.child_by_field_name("field")?)? {
-                        return None;
-                    }
-                    continue;
-                }
-                "package_identifier" if package(node) => continue,
-                _ => {}
-            }
-            let children = named_children(node);
-            if (children.is_empty() || node.kind() == "string_content") && mentions(node)? {
-                return None;
-            }
-            if children.is_empty() {
-                work.extend(functions.mentioned(self, node)?);
-            }
-            nodes.extend(children);
-        }
-        Some(())
-    }
+/// `None` unless the operator of `node` only reads.
+fn reading_operator(node: Node) -> Option<()> {
+    let operator = node.child_by_field_name("operator")?.kind();
+    let reads = ["!", "==", "!=", "&&", "||", "<", "<=", ">", ">=", "+", "-"];
+    reads.contains(&operator).then_some(())
 }
 
 /// `None` unless `code`, a body that a condition runs, is made only of
@@ -776,13 +718,7 @@ fn only_reads<'a>(
             | "raw_string_literal_content" => {}
             // An f-string has another part.
             "string" | "string_start" | "string_content" | "string_end" => {}
-            "unary_expression" | "binary_expression" => {
-                let operator = node.child_by_field_name("operator")?.kind();
-                let reads = ["!", "==", "!=", "&&", "||", "<", "<=", ">", ">=", "+", "-"];
-                if !reads.contains(&operator) {
-                    return None;
-                }
-            }
+            "unary_expression" | "binary_expression" => reading_operator(node)?,
             "call_expression" | "call" => {
                 let called = node.child_by_field_name("function")?;
                 let name = match called.kind() {
@@ -854,26 +790,24 @@ fn go_body(name: Node, at: usize) -> Option<Node> {
         .flatten()
 }
 
-/// The body of the module-level Python function whose name is `name`;
-/// `Some(None)` when a module-level `from … import` binds it.
-fn python_body(name: Node) -> Option<Option<Node>> {
-    let parent = name.parent()?;
-    let top = |n: Node| n.parent().is_some_and(|p| p.kind() == "module");
-    if parent.kind() == "function_definition" {
-        // A decorated one is not directly in the module.
-        return top(parent).then(|| parent.child_by_field_name("body").map(Some))?;
-    }
-    let import = match parent.kind() {
-        "aliased_import" if parent.child_by_field_name("alias") == Some(name) => parent,
-        "dotted_name" if parent.named_child_count() == 1 => parent,
-        _ => return None,
+/// Whether a module-level `from … import` binds the Python name `name`.
+fn is_imported(name: Node) -> bool {
+    let binds = || {
+        let parent = name.parent()?;
+        let import = match parent.kind() {
+            "aliased_import" if parent.child_by_field_name("alias") == Some(name) => parent,
+            "dotted_name" if parent.named_child_count() == 1 => parent,
+            _ => return None,
+        };
+        let statement = import.parent()?;
+        let mut cursor = statement.walk();
+        let bound = statement
+            .children_by_field_name("name", &mut cursor)
+            .any(|n| n == import);
+        let top = statement.parent()?.kind() == "module";
+        Some(statement.kind() == "import_from_statement" && bound && top)
     };
-    let statement = import.parent()?;
-    let mut cursor = statement.walk();
-    let bound = statement
-        .children_by_field_name("name", &mut cursor)
-        .any(|n| n == import);
-    (statement.kind() == "import_from_statement" && bound && top(statement)).then_some(None)
+    binds() == Some(true)
 }
 
 /// What this file says a name stands for.
@@ -1224,6 +1158,17 @@ fn returned(body: Node) -> Vec<Node> {
         }
     }
     out
+}
+
+/// Whether the Go function with this `body` names its result, which it can set
+/// without a `return` that shows it.
+fn names_result(body: Node) -> bool {
+    let result = body.parent().and_then(|f| f.child_by_field_name("result"));
+    result.is_some_and(|result| {
+        named_children(result)
+            .iter()
+            .any(|n| n.child_by_field_name("name").is_some())
+    })
 }
 
 /// Whether there is a closure in `code`.

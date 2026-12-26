@@ -486,24 +486,66 @@ fn stays_defined(why: &str, path: &str, file: &str, x: &str, y: &str) {
 #[test]
 fn a_harmless_function_of_the_file_is_clean() {
     let report = "report(name, value)";
+    let asks = "if name != \"\" && !(value == \"off\") {\n\t\treport(name, value)\n\t}";
+    for (why, body) in [
+        ("plain", report),
+        ("comment that names what is read", "// Not options or level.\n\treport(name, value)"),
+        ("condition on the parameters", asks),
+        ("function of a package", "notes.Report(name, 1, true, nil)"),
+    ] {
+        let [closure, package] = [GO_CLOSURE, GO_PACKAGE].map(|file| {
+            let file = fill(file, &[("\"app/core\"", "\"app/core\"\nimport \"app/notes\"")]);
+            defined(&file, body, "")
+        });
+        keeps_defined(why, "a.go", &closure, GO_X, GO_Y);
+        keeps_defined(why, "a.go", &package, GO_X, GO_LEVEL);
+    }
+    let var = fill(GO_CLOSURE, &[("removed := func", "var removed = func")]);
+    keeps_defined("var", "a.go", &defined(&var, report, ""), GO_X, GO_Y);
+}
+
+#[test]
+fn a_function_that_uses_more_than_its_parameters_stays_a_conflict() {
     let helper = "\nfunc note(name string) {\n\tseen[name] = true\n}\n";
-    // `core` is the package, which the condition reads a constant of too.
     let max = "\nfunc note(name string) {\n\twidth = core.Max(width, len(name))\n}\n";
     let around = "\nfunc note(name string) {\n\tagain(name)\n}\n\nfunc again(name string) {\n\tnote(name)\n}\n";
     for (why, body, more) in [
-        ("plain", report, ""),
         ("helper", "note(name)", helper),
         ("helper that uses the package", "note(name)", max),
         ("helper that mentions a name in a comment", "note(name)", "\nfunc note(name string) {\n\t// Not options.\n}\n"),
         ("helpers that call each other", "note(name)", around),
+        ("item", "report(name[0])", ""),
+        ("other variable", "report(other)", ""),
+        ("other variable called", "report(name)", "\nvar report = load()\n"),
+        ("method", "other.Report(name)", ""),
+        ("package it reads from", "core.Report(name)", ""),
+        ("string that names what is read", "report(name, \"options level\")", ""),
+        ("raw string that names what is read", "report(name, `options level`)", ""),
+        ("assignment", "name = value", ""),
+        ("address", "report(&name)", ""),
+        ("new variable", "size := len(name)\n\treport(size)", ""),
+        ("return", "return", ""),
+        ("deferred", "defer report(name)", ""),
+        ("goroutine", "go report(name)", ""),
+        ("loop", "for {\n\t\treport(name)\n\t}", ""),
+        ("closure", "each(func() {})", ""),
+        ("send", "changes <- name", ""),
+        ("receive", "report(<-name)", ""),
+        ("type argument", "report[int](name)", ""),
+        ("division", "report(1 / name)", ""),
     ] {
-        keeps_defined(why, "a.go", &defined(GO_CLOSURE, body, more), GO_X, GO_Y);
-        keeps_defined(why, "a.go", &defined(GO_PACKAGE, body, more), GO_X, GO_LEVEL);
+        stays_defined(why, "a.go", &defined(GO_CLOSURE, body, more), GO_X, GO_Y);
+        stays_defined(why, "a.go", &defined(GO_PACKAGE, body, more), GO_X, GO_LEVEL);
     }
-    let var = fill(GO_CLOSURE, &[("removed := func", "var removed = func")]);
-    keeps_defined("var", "a.go", &defined(&var, report, ""), GO_X, GO_Y);
+    let level = defined(GO_PACKAGE, "report(level)", "");
+    stays_defined("what the other reads", "a.go", &level, GO_X, GO_LEVEL);
+    for file in [GO_CLOSURE, GO_PACKAGE] {
+        let file = fill(file, &[("(name, value string) {", "(name, value string) bool {")]);
+        let file = defined(&file, "report(name, value)", "");
+        stays_defined("result", "a.go", &file, GO_X, GO_Y);
+    }
     let python = defined(PY_DEF, "REGISTRY[key] = options", "");
-    keeps_defined("def", "a.py", &python, PY_A, PY_LEVEL);
+    stays_defined("def", "a.py", &python, PY_A, PY_LEVEL);
 }
 
 #[test]
@@ -659,7 +701,7 @@ fn a_method_of_the_file_that_only_reads_other_names_is_clean() {
         ("helper", "return t.HasRoom()", "\nfunc (t *Tracker) HasRoom() bool {\n\treturn !t.open\n}\n"),
     ] {
         let file = fill(GO_METHOD, &[("ASKS", asks)]);
-        let file = defined(&file, "count++", more);
+        let file = defined(&file, "report(name, value)", more);
         keeps_defined(why, "a.go", &file, GO_X, GO_FULL);
     }
 }
@@ -785,7 +827,7 @@ fn a_python_property_that_the_function_changes_stays_a_conflict() {
 }
 
 #[test]
-fn a_harmless_name_that_is_followed_is_clean() {
+fn a_name_of_the_file_that_would_have_to_be_followed_stays_a_conflict() {
     let note = "\nfunc note(name string) {\n\treport(name)\n}\n";
     for (why, body, more) in [
         ("list", "each(hooks)", "\nvar hooks = []func(string){note}\n"),
@@ -796,12 +838,161 @@ fn a_harmless_name_that_is_followed_is_clean() {
         ("hidden by a parameter", "note(name)", "\nfunc other() {\n\tname := level\n\treport(name)\n}\n"),
     ] {
         let file = defined(GO_PACKAGE, body, &[more, note].concat());
-        keeps_defined(why, "a.go", &file, GO_X, GO_LEVEL);
+        stays_defined(why, "a.go", &file, GO_X, GO_LEVEL);
     }
-    // A closure passed to a function of a package is not one of `core`.
+    // What the function does not mention does not matter.
     let once = "\nvar once = core.Memoize(func() int { return load() })\n";
     let file = defined(GO_PACKAGE, "report(name, value)", once);
     keeps_defined("package", "a.go", &file, GO_X, GO_LEVEL);
     let python = defined(PY_DEF, "each(HOOKS)", "\n\nHOOKS = [note]\n\n\ndef note(key):\n    pass\n");
-    keeps_defined("python", "a.py", &python, PY_A, PY_LEVEL);
+    stays_defined("python", "a.py", &python, PY_A, PY_LEVEL);
+}
+
+/// `SETUP` runs before `removed`, whose body is `BODY`.
+const GO_VIEW: &str = "package check
+
+import \"app/core\"
+import \"app/notes\"
+
+type Checker struct {
+	view  *View
+	found bool
+}
+
+func (s *Checker) options(options *Options) {
+	state := s.view.State()
+	SETUP
+	removed := func(name, value string) {
+		BODY
+	}
+	if options.Strict {
+		removed(\"strict\", \"false\")
+	}
+
+ADDED	finish(options)
+}
+";
+
+const GO_TARGET: &str = "	if options.Target {
+		removed(\"target\", \"old\")
+	}
+
+";
+const GO_FOUND: &str = "	if state.Found {
+		removed(\"depth\", \"some\")
+	}
+
+";
+
+#[test]
+fn an_object_that_was_given_another_stays_a_conflict() {
+    let setups = [
+        ("s.view.Attach(s)", "s.Reset()"),
+        ("s.view.Watch(&s.found)", "s.found = true"),
+        ("core.Attach(s.view, s)", "s.Reset()"),
+        ("view := s.view\n\tview.Attach(s)", "s.Reset()"),
+        ("s.view.OnChange(func() { s.found = true })", "s.fire(name)"),
+        ("s.view.changes <- s", "s.Reset()"),
+        ("s.view.Use(core.State)", "notes.Reset(core.State)"),
+        ("s.view.Share(s.cfg)", "s.raw().Reset()"),
+    ];
+    for (setup, body) in setups {
+        let file = fill(GO_VIEW, &[("SETUP", setup)]);
+        stays_defined(setup, "a.go", &defined(&file, body, ""), GO_TARGET, GO_FOUND);
+    }
+    // It is the body that decides: this one can't reach any of them.
+    let file = fill(GO_VIEW, &[("SETUP", "s.view.Attach(s)")]);
+    let file = defined(&file, "report(name, value)", "");
+    keeps_defined("control", "a.go", &file, GO_TARGET, GO_FOUND);
+}
+
+/// `view` is made by `VALUE`, and one condition reads it.
+const GO_MADE: &str = "package check
+
+type View struct {
+	state *State
+}
+
+var state = &State{}
+
+func newView(of *State) *View {
+	return &View{state: of}
+}
+
+func cur() *State {
+	return state
+}
+
+func check(options *Options) {
+	view := VALUE
+	removed := func(name, value string) {
+		BODY
+	}
+	if options.Strict {
+		removed(\"strict\", \"false\")
+	}
+
+ADDED	finish(options)
+}
+
+func other() {
+	begin()
+}
+";
+
+const GO_VIEWED: &str = "	if view.Found {
+		removed(\"depth\", \"some\")
+	}
+
+";
+
+#[test]
+fn a_variable_made_by_a_call_stays_a_conflict() {
+    for value in ["newView(state)", "cur()"] {
+        for body in ["view.Reset()", "state.Reset()"] {
+            let file = defined(&fill(GO_MADE, &[("VALUE", value)]), body, "");
+            stays_defined(value, "a.go", &file, GO_TARGET, GO_VIEWED);
+        }
+    }
+    let clear = "ALIAS.clear()";
+    let class = "\n\nclass Box:\n    def __init__(self, on):\n        self.on = on\n\n    def clear(self):\n        self.on.clear()\n\n\nALIAS = Box(CFG)\n";
+    let each = "for c in ALL:\n        c.clear()";
+    let limit = "\nregister(\"alerts.limit\", default=CFG.limit)\n";
+    for (body, more) in [(clear, class), (each, "\n\nALL = []\nALL.append(CFG)\n")] {
+        let file = defined(PY_DEF, body, more);
+        stays_defined(body, "a.py", &file, PY_A, limit);
+    }
+}
+
+#[test]
+fn a_side_that_changes_what_a_read_variable_is_made_from_stays_a_conflict() {
+    for value in [
+        "cur()",
+        "newView(state)",
+        "load(state)",
+        "state.View()",
+        "&View{state: state}",
+        "state.view",
+    ] {
+        let file = fill(GO_MADE, &[("VALUE", value)]);
+        let file = defined(&file, "report(name, value)", "");
+        keeps_defined(value, "a.go", &file, GO_TARGET, GO_VIEWED);
+        let [base, x, y] = both_defined(&file, GO_TARGET, GO_VIEWED);
+        let x = fill(&x, &[("\tbegin()\n", "\tbegin()\n\tstate.Reset()\n")]);
+        stays_files(value, "a.go", [&base, &x, &y]);
+    }
+    // `cur` by another name, as a closure, and with a result that has a name.
+    let result = "func cur() *State {\n\treturn state\n}\n";
+    let named = "func cur() (of *State) {\n\tof = state\n\treturn\n}\n";
+    for (value, definition) in [
+        ("cur()", named),
+        ("get()", "func cur() *State {\n\treturn state\n}\n\nvar get = cur\n"),
+        ("get()", "var get = func() *State {\n\treturn state\n}\n"),
+    ] {
+        let file = fill(GO_MADE, &[("VALUE", value), (result, definition)]);
+        let file = defined(&file, "report(name, value)", "");
+        let [base, x, y] = both_defined(&file, GO_TARGET, GO_VIEWED);
+        let x = fill(&x, &[("\tbegin()\n", "\tbegin()\n\tstate.Reset()\n")]);
+        stays_files(definition, "a.go", [&base, &x, &y]);
+    }
 }
