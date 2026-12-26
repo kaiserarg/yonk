@@ -10,13 +10,18 @@
 //! other drops the `@classmethod` or `@staticmethod` of `make`: nothing passes
 //! `self` any more, so the call lacks an argument.
 //!
+//! And so is an assignment `k.x = 2` that one side adds while the other removes
+//! the `@x.setter` of the property `x` and keeps its getter: it raises an
+//! `AttributeError`. This one is a [`FindingKind::MissingField`], the kind for
+//! a write to something that can no longer be written.
+//!
 //! # What counts
 //!
-//! `K` is a top-level class, `size` its only binding of that name, a `def`
-//! without decorators or with one of `@property` and functools'
-//! `@cached_property`, `@classmethod` or `@staticmethod`. The kind is known in
-//! all four versions, changed on exactly one side, and merged as that side
-//! wrote it.
+//! `K` is a top-level class, `size` its only binding of that name (but for the
+//! setter of a property that loses it), a `def` without decorators or with one
+//! of `@property` and functools' `@cached_property`, `@classmethod` or
+//! `@staticmethod`. The kind is known in all four versions, changed on exactly
+//! one side, and merged as that side wrote it.
 //!
 //! A use counts if its receiver surely is a `K`: a name with one binding in
 //! its function, which is a parameter annotated `K`, an assignment `k = K(..)`
@@ -50,6 +55,13 @@
 //! parameter of the merged one unfilled, so `K.run(k)` is fine where the
 //! instance is all that `run` needs.
 //!
+//! For a removed setter the receiver is an instance, as for a method that
+//! became a property. The getter is a plain `@property` and the class has no
+//! base but `object` and no decorator, not even `@dataclass`, and its file
+//! doesn't mention `__setattr__`, in all four versions. A use is anything that
+//! stores the attribute: `k.x = 2`, `k.x += 1`, or `k.x` as a target of a `for`,
+//! a `with` or an unpacking, but not `del k.x`, `k.x: int` or `k.x[0] = 1`.
+//!
 //! It must also be new. Misuses of `.size` on any receiver are counted in all
 //! four versions, because a type hint, a removed guard or another import can
 //! make the receiver of an old use readable without adding one. The merge must
@@ -73,6 +85,11 @@
 //! - a class with a metaclass or an unknown decorator, a `Protocol`, and a
 //!   file that mentions `setattr`, `__getattribute__` or `__new__`;
 //! - a member that a subclass may override, or that any file assigns to;
+//! - for a removed setter, where the use is such an assignment itself: any
+//!   other store of an `.x` on an unsure receiver, even of an unrelated class,
+//!   or a guarded one; a `del` of an `.x`; a file that mentions `K` or `x`
+//!   beside `setattr`, `__setattr__`, `patch` or `__dict__`; and a setter that
+//!   raises as a statement of its own body, since the use never worked;
 //! - a use in a file with a star import, or that mentions `setattr` or
 //!   `patch`;
 //! - a use in a `try` with an `except`, in a `with` for an expected error, in a
@@ -104,12 +121,19 @@
 //!   `K.make()`: it counts as an old use;
 //! - the reverse, a method that became a class or static method.
 //!
+//! Also missed, for a removed setter:
+//!
+//! - a class with any base but `object`, which may define `__setattr__`, and a
+//!   property whose name starts with `__`;
+//! - a property that also has a deleter, or is built with `property(get, set)`;
+//! - `k = a.K(); k.x = 2`, as above.
+//!
 //! # Cost
 //!
 //! The entities say whether a side changed the decorators of a method to or
-//! from a property, or dropped a `@classmethod` or `@staticmethod`. Without
-//! that no tree is read, let alone parsed again, nor when no file that the
-//! other side changed mentions the member once merged.
+//! from a property, dropped a `@classmethod` or `@staticmethod`, or removed the
+//! setter of a property. Without that no tree is read, let alone parsed again,
+//! nor when no file that the other side changed mentions the member once merged.
 
 use super::arity::{py_module_paths, py_param_list, ParamRole};
 use super::{
@@ -144,6 +168,11 @@ struct Member<'a> {
     /// `K(..).size` surely is this member: the class has no base but `object`
     /// and no decorator, and its file doesn't mention `__getattr__`.
     bare: bool,
+    /// A property with a `@size.setter`.
+    setter: bool,
+    /// An assignment to `K(..).size` surely fails if there is no setter, and
+    /// nothing says that it already did with the one there is.
+    locked: bool,
     /// Where the class is.
     class: Range<usize>,
 }
@@ -190,6 +219,8 @@ enum Became<'a> {
         implicit: usize,
         new: Params<'a>,
     },
+    /// A property without the setter that it had.
+    ReadOnly,
 }
 
 /// The member that changed its kind.
@@ -238,7 +269,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
 
 /// The (class, member) pairs of `home` whose decorators version `x` changed
 /// to or from something like a property, or from something like a class or
-/// static method. Reads no tree.
+/// static method, or whose setter it removed. Reads no tree.
 fn candidates<'a>(home: &FileAnalysis<'a>, x: usize) -> Vec<(&'a str, &'a str)> {
     if home.src[x] == home.src[BASE] {
         return Vec::new();
@@ -250,8 +281,9 @@ fn candidates<'a>(home: &FileAnalysis<'a>, x: usize) -> Vec<(&'a str, &'a str)> 
     let new = member_kinds(home, x);
     base.into_iter()
         .filter(|(member, old)| {
-            new.get(member)
-                .is_some_and(|n| n.property != old.property || old.on_class && !n.on_class)
+            new.get(member).is_some_and(|n| {
+                n.property != old.property || old.on_class && !n.on_class || old.setter && !n.setter
+            })
         })
         .filter_map(|(member, _)| {
             // The names as slices of the source, which outlives the entities.
@@ -268,12 +300,14 @@ struct Looks {
     property: bool,
     /// `@classmethod` or `@staticmethod`.
     on_class: bool,
+    /// A later definition of the name is its `@size.setter`.
+    setter: bool,
 }
 
 /// Each `Class.member` method of version `v`, and what it looks like.
 fn member_kinds<'f>(home: &'f FileAnalysis, v: usize) -> BTreeMap<&'f str, Looks> {
     let src = home.src[v];
-    let mut out = BTreeMap::new();
+    let mut out: BTreeMap<&str, Looks> = BTreeMap::new();
     for e in home.entities[v].iter() {
         if e.kind != EntityKind::Method {
             continue;
@@ -281,21 +315,30 @@ fn member_kinds<'f>(home: &'f FileAnalysis, v: usize) -> BTreeMap<&'f str, Looks
         let Some((_, name)) = e.name.split_once('.') else {
             continue;
         };
-        if name.contains('.') || e.name.contains(['/', '#']) {
+        if name.contains('.') || e.name.contains('/') {
             continue;
         }
         let Some(span) = src.get(e.span.clone()) else {
             continue;
         };
+        let mut head = span
+            .lines()
+            .map(str::trim)
+            .take_while(|l| !l.starts_with("def ") && !l.starts_with("async "))
+            .filter(|l| l.starts_with('@'));
+        // `K.size#2` is the second definition of `K.size`.
+        if let Some((first, _)) = e.name.split_once('#') {
+            if let Some(looks) = out.get_mut(first) {
+                looks.setter |= head.any(|l| l.contains(".setter"));
+            }
+            continue;
+        }
         let mut looks = Looks {
             property: false,
             on_class: false,
+            setter: false,
         };
-        let head = span
-            .lines()
-            .map(str::trim)
-            .take_while(|l| !l.starts_with("def ") && !l.starts_with("async "));
-        for l in head.filter(|l| l.starts_with('@')) {
+        for l in head {
             looks.property |= l.contains("property");
             looks.on_class |= l.contains("classmethod") || l.contains("staticmethod");
         }
@@ -326,7 +369,11 @@ fn check_member<'a>(
     let (Some(new), Some(base)) = (read(x), read(BASE)) else {
         return;
     };
+    let read_only =
+        (base.kind, new.kind) == (Kind::Property, Kind::Property) && base.setter && !new.setter;
     let instance = match (base.kind, new.kind) {
+        _ if read_only => false,
+        _ if base.setter || new.setter => return,
         (Kind::Method, Kind::Property) | (Kind::Property, Kind::Method) => false,
         (Kind::Class | Kind::Static, Kind::Method) => true,
         _ => return,
@@ -334,7 +381,9 @@ fn check_member<'a>(
     let (Some(other), Some(merged)) = (read(y), read(MERGED)) else {
         return;
     };
-    if other.kind != base.kind || merged.kind != new.kind {
+    if (other.kind, other.setter) != (base.kind, base.setter)
+        || (merged.kind, merged.setter) != (new.kind, new.setter)
+    {
         return;
     }
     let mut constructs = [false; 4];
@@ -344,7 +393,13 @@ fn check_member<'a>(
     let direct =
         new.kind == Kind::Property && [&base, &new, &other, &merged].iter().all(|m| m.bare);
     let mut trusted = Vec::new();
-    let became = if instance {
+    let became = if read_only {
+        // `__x` has another name outside the class.
+        if name.starts_with("__") || ![&base, &new, &other, &merged].iter().all(|m| m.locked) {
+            return;
+        }
+        Became::ReadOnly
+    } else if instance {
         // `__init_subclass__` is a class method without the decorator, and
         // `__x` has another name outside the class. A base may bring a
         // metaclass, which decides what `K.make` is.
@@ -402,6 +457,11 @@ fn check_member<'a>(
     if !after.iter().flatten().any(|u| u.sure) {
         return;
     }
+    // Each use is a store of the name: an unsure one may be `K.x = ..`, which
+    // replaces the property.
+    if read_only && after.iter().flatten().any(|u| !u.sure) {
+        return;
+    }
     let (Some(in_x), Some(in_y), Some(in_base)) = (files_uses(x), files_uses(y), files_uses(BASE))
     else {
         return;
@@ -437,7 +497,10 @@ fn check_member<'a>(
         || opaque
             .iter()
             .any(|t| mentions(t, class) && mentions(t, name))
-        || files.iter().any(|f| may_store(f, name))
+        || files.iter().any(|f| match changed.became {
+            Became::ReadOnly => may_replace(f, class, name),
+            _ => may_store(f, name),
+        })
         || overridden(files, home, &merged.class, class, name)
         || trusted.iter().any(|trusted| {
             opaque.iter().any(|t| mentions(t, trusted))
@@ -452,21 +515,29 @@ fn check_member<'a>(
     }
     for (f, named, new) in broken {
         let receiver = named.receiver;
-        let (kind, what) = match changed.became {
+        let (kind, did, what) = match changed.became {
             Became::Property => (
-                "a property",
+                FindingKind::ArityMismatch,
+                format!("made `{class}.{name}` a property"),
                 format!("`{}.{name}()`", without_arguments(receiver)),
             ),
             Became::Method => (
-                "a method",
+                FindingKind::ArityMismatch,
+                format!("made `{class}.{name}` a method"),
                 format!("a read of `{receiver}.{name}` without calling it"),
             ),
             Became::Instance { .. } => (
-                "an instance method",
+                FindingKind::ArityMismatch,
+                format!("made `{class}.{name}` an instance method"),
                 format!(
                     "`{receiver}.{name}(..)` on the class (line {}), which lacks the argument `{}`",
                     named.line, named.lacks
                 ),
+            ),
+            Became::ReadOnly => (
+                FindingKind::MissingField,
+                format!("removed the setter of `{class}.{name}`"),
+                format!("an assignment to `{}.{name}`", without_arguments(receiver)),
             ),
         };
         let times = match new {
@@ -475,11 +546,11 @@ fn check_member<'a>(
         };
         out.push(Finding {
             path: f.path.map(str::to_string),
-            kind: FindingKind::ArityMismatch,
+            kind,
             symbol: name.to_string(),
             side: Some(side),
             message: format!(
-                "{} made `{class}.{name}` {kind}, but {} added {what}{times}",
+                "{} {did}, but {} added {what}{times}",
                 side.name(),
                 side.other().name(),
             ),
@@ -620,6 +691,7 @@ fn member<'a>(tree: &Tree, src: &'a str, class: &str, name: &str) -> Option<Memb
     }
 
     let mut found = None;
+    let mut setter = None;
     for stmt in children(def.child_by_field_name("body")?) {
         let inner = undecorated(stmt);
         if inner.kind() != "function_definition" {
@@ -627,8 +699,12 @@ fn member<'a>(tree: &Tree, src: &'a str, class: &str, name: &str) -> Option<Memb
                 return None; // It may bind the name too.
             }
         } else if def_name(inner, src)? == name {
-            if found.replace((stmt, inner)).is_some() {
-                return None; // A `@size.setter`, or an overload.
+            if found.is_none() {
+                found = Some((stmt, inner));
+            } else if setter.is_some() || !is_setter(stmt, src, name) {
+                return None; // A `@size.deleter`, or an overload.
+            } else {
+                setter = Some(inner);
             }
         } else if decorators(stmt, src).iter().any(|d| mentions(d, name)) {
             return None;
@@ -662,6 +738,12 @@ fn member<'a>(tree: &Tree, src: &'a str, class: &str, name: &str) -> Option<Memb
         kind = is;
     }
     let constructs = bases.iter().all(|b| text(*b, src) == Some("object"));
+    // `@cached_property` lets an instance store its own value.
+    let locked = constructs
+        && decorators(outer, src).is_empty()
+        && !mentions(src, "__setattr__")
+        && decorators(stmt, src).contains(&"property")
+        && !setter.is_some_and(raises);
     let plain = || {
         let body = PropertyBody {
             root,
@@ -680,7 +762,21 @@ fn member<'a>(tree: &Tree, src: &'a str, class: &str, name: &str) -> Option<Memb
         plain: (kind == Kind::Property).then(plain).flatten(),
         constructs,
         bare: constructs && decorators(outer, src).is_empty() && !mentions(src, "__getattr__"),
+        setter: setter.is_some(),
+        locked,
         class: def.byte_range(),
+    })
+}
+
+/// Whether the only decorator of the method `stmt` is `@name.setter`.
+fn is_setter(stmt: Node, src: &str, name: &str) -> bool {
+    matches!(decorators(stmt, src).as_slice(), [only] if only.strip_suffix(".setter") == Some(name))
+}
+
+/// Whether a statement directly in the body of `function` raises.
+fn raises(function: Node) -> bool {
+    function.child_by_field_name("body").map_or(true, |body| {
+        children(body).iter().any(|s| s.kind() == "raise_statement")
     })
 }
 
@@ -1119,7 +1215,7 @@ fn uses<'a>(
         let call = called(n);
         let mut lacks = "";
         let sure = scope.as_mut().is_some_and(|s| match &changed.became {
-            Became::Property | Became::Method => s.is_instance(object),
+            Became::Property | Became::Method | Became::ReadOnly => s.is_instance(object),
             Became::Instance { old, implicit, new } => call.is_some_and(|call| {
                 let Some(Fit::Lacks(parameter)) = fit(new, call, 0, src) else {
                     return false;
@@ -1165,8 +1261,9 @@ fn called(attribute: Node) -> Option<Node> {
 
 /// Whether the use at the `attribute` node doesn't fit what the member
 /// became: a call of a property, a read of a method as if it was a property,
-/// or a call that leaves an instance method short of an argument if its
-/// receiver is the class. In doubt about the arguments, it doesn't.
+/// a store to a property without a setter, or a call that leaves an instance
+/// method short of an argument if its receiver is the class. In doubt about the
+/// arguments, it doesn't.
 fn misused(attribute: Node, became: &Became, src: &str) -> bool {
     let call = called(attribute);
     match became {
@@ -1182,6 +1279,12 @@ fn misused(attribute: Node, became: &Became, src: &str) -> bool {
         Became::Instance { new, .. } => {
             call.is_some_and(|call| fit(new, call, 0, src) != Some(Fit::Fits))
         }
+        Became::ReadOnly => binder(attribute).is_some_and(|by| match by.kind() {
+            "delete_statement" => false,
+            // `k.x: int` stores nothing.
+            "assignment" => by.child_by_field_name("right").is_some(),
+            _ => true,
+        }),
     }
 }
 
@@ -1610,6 +1713,37 @@ fn may_store(f: &FileAnalysis, name: &str) -> bool {
     })
 }
 
+/// Whether the merged text of `f` may replace the property `name` of `class`,
+/// or the class, other than by a store that [`uses`] finds.
+fn may_replace(f: &FileAnalysis, class: &str, name: &str) -> bool {
+    let src = f.src[MERGED];
+    let named = mentions(src, name);
+    if f.lang != Language::Python || !named && !mentions(src, class) {
+        return false;
+    }
+    if ["setattr", "__setattr__", "patch", "__dict__"]
+        .iter()
+        .any(|word| mentions(src, word))
+        || may_store(f, class)
+        || !readable(f) && may_store(f, name)
+    {
+        return true;
+    }
+    if !named {
+        return false;
+    }
+    let Some(tree) = f.tree(MERGED).filter(|_| f.tree_ok(MERGED)) else {
+        return true;
+    };
+    any_under(tree.root_node(), |n| {
+        n.kind() == "attribute"
+            && n.child_by_field_name("attribute")
+                .and_then(|a| text(a, src))
+                == Some(name)
+            && binder(n).is_some_and(|by| by.kind() == "delete_statement")
+    })
+}
+
 /// Whether the merged text of `f` may set an attribute called `name`, also on
 /// one instance through `object.__setattr__(k, ..)` or `vars(k)`.
 fn may_store_unseen(f: &FileAnalysis, name: &str) -> bool {
@@ -1708,6 +1842,12 @@ fn any_under<'t>(node: Node<'t>, mut found: impl FnMut(Node<'t>) -> bool) -> boo
 
 /// Whether a statement assigns to `node` or deletes it.
 fn is_target(node: Node) -> bool {
+    binder(node).is_some()
+}
+
+/// The statement or clause that assigns to `node` or deletes it.
+fn binder(node: Node) -> Option<Node> {
+    // `Node::parent` ties the result to the tree, not to `node`.
     let mut at = node;
     while let Some(parent) = at.parent() {
         match parent.kind() {
@@ -1722,13 +1862,14 @@ fn is_target(node: Node) -> bool {
             "assignment" | "augmented_assignment" | "for_statement" | "for_in_clause" => {
                 return parent
                     .child_by_field_name("left")
-                    .is_some_and(|left| left.id() == at.id());
+                    .is_some_and(|left| left.id() == at.id())
+                    .then_some(parent);
             }
-            "delete_statement" | "as_pattern_target" => return true,
-            _ => return false,
+            "delete_statement" | "as_pattern_target" => return Some(parent),
+            _ => return None,
         }
     }
-    false
+    None
 }
 
 /// Whether the `identifier` node `name` is bound there: by a statement, as a
@@ -1857,5 +1998,17 @@ mod tests {
         assert_eq!(cost_of(method, property, user, user), (0, 0));
         let found = (property.len(), 1);
         assert_eq!(cost_of(method, property, "", user), found);
+    }
+
+    #[test]
+    fn reads_one_tree_at_a_time_for_a_removed_setter() {
+        let user = "from a import K\n\nk = K()\nk.x = 2\n";
+        let new = "class K:\n    @property\n    def x(self):\n        return 1\n";
+        let old = format!("{new}\n    @x.setter\n    def x(self, v):\n        pass\n");
+        // Only the getter's body.
+        assert_eq!(cost_of(&old, &old.replace('1', "2"), "", user), (0, 0));
+        // The other side changed no file with a use.
+        assert_eq!(cost_of(&old, new, user, user), (0, 0));
+        assert_eq!(cost_of(&old, new, "", user), (old.len(), 1));
     }
 }
