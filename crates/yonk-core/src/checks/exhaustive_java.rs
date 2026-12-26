@@ -15,7 +15,9 @@
 //! one side added.
 //!
 //! The selector is `k` or `this.k`: a parameter, local, `for` variable or own
-//! field written with the enum's name, in a method or constructor.
+//! field written with the enum's name, in a method or constructor. It may also be
+//! `F.get()`: a static method of a type `F` of the merge, the only `get` there,
+//! whose written return type is the enum. The same for a sealed interface.
 //!
 //! For a sealed interface, the names in `permits` are the constants. Three things
 //! differ. A pattern `switch` must cover them all as a statement too. The old
@@ -26,11 +28,12 @@
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out: a `switch` that may be a statement, which may leave constants out; one
 //! with a `default`, a guard, a record pattern or a `null`; a selector whose
-//! type is not written (`var`, a call, a lambda parameter) or that is bound
-//! more than once in the method; an enum name that may mean another type
-//! (declared twice, a type parameter, imported from elsewhere, or in a type
-//! with a supertype not seen, whose member types are in scope); a file with a
-//! syntax error.
+//! type is not written (`var`, any other call, a lambda parameter) or that is
+//! bound more than once in the method; a call of an overloaded method, also when
+//! a supertype has the other one or is not seen, or on a name that may be a
+//! variable; an enum name that may mean another type (declared twice, a type
+//! parameter, imported from elsewhere, or in a type with a supertype not seen,
+//! whose member types are in scope); a file with a syntax error.
 //!
 //! A type in another file is found as in the `results_java` module.
 //!
@@ -42,6 +45,11 @@
 //!   anonymous or local class.
 //! - A selector that is a record component, an inherited field, a typed lambda
 //!   parameter, or written with a qualified type.
+//! - A call written `get()`, `p.F.get()`, `k.get()` or `F.get().other()`; one of
+//!   a private or inherited method, of one with a qualified return type or
+//!   variable arguments, or of an enum's own `valueOf`; one in a file with
+//!   `import static x.*`; one of a type whose file is not in the merge, or of a
+//!   nested type from another file.
 //! - An enum from `import q.*`, and a nested one used in another file, also
 //!   with `import p.Outer.K`.
 //! - A `switch` that also has a constant the first side removed or renamed.
@@ -55,7 +63,8 @@
 //!
 //! No tree is read unless the texts show that one side added a word to the
 //! constants of an enum or the `permits` of an interface, and that the other
-//! changed a `switch` in a Java file with that type's name. Then one walk of
+//! changed a `switch` in a Java file with that type's name, or in one with
+//! `switch (F.get(`, where some Java file has `K get(`. Then one walk of
 //! each Java file of the merged text, and of the input versions only when a
 //! `switch` there is bad.
 
@@ -223,8 +232,9 @@ fn candidates<'a>(files: &[&FileAnalysis<'a>]) -> BTreeSet<EnumId<'a>> {
     let mut out = BTreeSet::new();
     for side in [MergeSide::Ours, MergeSide::Theirs] {
         let (s, o) = (side.version(), side.other().version());
-        // The other side's texts with a new `switch`, once they are needed.
-        let mut texts: Option<Vec<&str>> = None;
+        // The other side's texts with a new `switch`, and the methods those
+        // switch on, once they are needed.
+        let mut changed: Option<(Vec<&str>, HashSet<&str>)> = None;
         for (file, f) in files.iter().enumerate() {
             let [base, new, other] = [BASE, s, o].map(|v| f.src[v]);
             let both = |word: &str| base.contains(word) && new.contains(word);
@@ -245,19 +255,44 @@ fn candidates<'a>(files: &[&FileAnalysis<'a>]) -> BTreeSet<EnumId<'a>> {
                 if words.iter().all(|w| old.contains(w) || other.contains(w)) {
                     continue;
                 }
-                let texts = texts.get_or_insert_with(|| {
-                    let changed = files
+                let (texts, methods) = changed.get_or_insert_with(|| {
+                    let texts: Vec<&str> = files
                         .iter()
-                        .filter(|f| has_new_switch(f.src[BASE], f.src[o]));
-                    changed.map(|f| f.src[o]).collect()
+                        .filter(|f| has_new_switch(f.src[BASE], f.src[o]))
+                        .map(|f| f.src[o])
+                        .collect();
+                    let methods = texts.iter().flat_map(|text| switched_calls(text));
+                    let methods = methods.collect();
+                    (texts, methods)
                 });
-                if texts.iter().any(|text| text.contains(name)) {
+                if texts.iter().any(|text| text.contains(name))
+                    || files.iter().any(|f| returns(f.src[o], name, methods))
+                {
                     out.insert((file, name));
                 }
             }
         }
     }
     out
+}
+
+/// The `m` of each `switch (F.m(` in `text`.
+fn switched_calls(text: &str) -> Vec<&str> {
+    let tokens = tokens(text);
+    let calls = tokens.windows(6).filter_map(|w| match *w {
+        ["switch", "(", _, ".", method, "("] => Some(method),
+        _ => None,
+    });
+    calls.collect()
+}
+
+/// Whether `text` seems to declare one of `methods` with the return type `name`.
+fn returns(text: &str, name: &str, methods: &HashSet<&str>) -> bool {
+    text.contains(name)
+        && methods.iter().any(|m| text.contains(m))
+        && tokens(text)
+            .windows(3)
+            .any(|w| w[0] == name && methods.contains(w[1]) && w[2] == "(")
 }
 
 /// Whether `new` has a `switch` that `old` lacks, by its tokens and the one
@@ -457,14 +492,33 @@ struct Type<'a> {
     outer: Option<usize>,
     superclass: Option<Option<TypeRef<'a>>>,
     interfaces: Vec<Option<TypeRef<'a>>>,
-    /// The type of each field it declares itself; `None` for a form not read.
+    /// The type of each field it declares itself; `None` for a form not read,
+    /// an enum constant, a constant of an interface and a record component.
     fields: HashMap<&'a str, Option<TypeRef<'a>>>,
+    /// The methods it declares itself, by name; `None` for an overloaded one
+    /// and one that [`method`] doesn't follow.
+    methods: HashMap<&'a str, Option<Method<'a>>>,
     /// Those of an enum, or the names a [`Kind::Sealed`] permits.
     constants: BTreeSet<&'a str>,
     /// The types a [`Kind::Sealed`] permits.
     permits: Vec<TypeRef<'a>>,
     /// Whether it has the modifier `sealed`, of any kind.
     sealed: bool,
+}
+
+/// A static method that is not private.
+#[derive(Clone, Copy)]
+struct Method<'a> {
+    returns: TypeRef<'a>,
+    argc: usize,
+}
+
+/// A call `F.m(..)` that a `switch` selects on.
+struct Call<'a> {
+    /// `F`.
+    receiver: TypeRef<'a>,
+    method: &'a str,
+    argc: usize,
 }
 
 /// A `switch` whose labels are all constants, and that is an expression, or
@@ -492,6 +546,10 @@ struct Names<'a> {
     imports: Vec<(&'a str, &'a str)>,
     /// `p` of each `import p.*`.
     globs: Vec<&'a str>,
+    /// The simple names of single static imports.
+    static_names: Vec<&'a str>,
+    /// Whether there is an `import static p.K.*`.
+    static_glob: bool,
     type_params: HashSet<&'a str>,
 }
 
@@ -520,6 +578,9 @@ struct Version<'a, 'o> {
     by_name: HashMap<&'a str, Vec<usize>>,
     /// Each with the type of what it switches on.
     switches: Vec<(Switch<'a>, TypeRef<'a>)>,
+    /// Those on a call, until all files are read: then in `switches`, if the
+    /// call's type is known.
+    calls: Vec<(Switch<'a>, Call<'a>)>,
     /// The answers of [`may_be_opaque`](Self::may_be_opaque), by name.
     looked_up: RefCell<HashMap<String, bool>>,
 }
@@ -533,6 +594,7 @@ impl<'a, 'o> Version<'a, 'o> {
             types: Vec::new(),
             by_name: HashMap::new(),
             switches: Vec::new(),
+            calls: Vec::new(),
             looked_up: RefCell::default(),
         };
         for (file, f) in files.iter().enumerate() {
@@ -544,6 +606,11 @@ impl<'a, 'o> Version<'a, 'o> {
         for (t, ty) in out.types.iter().enumerate() {
             if !ty.name.is_empty() {
                 out.by_name.entry(ty.name).or_default().push(t);
+            }
+        }
+        for (switch, call) in std::mem::take(&mut out.calls) {
+            if let Some(ty) = out.returned(&call) {
+                out.switches.push((switch, ty));
             }
         }
         Some(out)
@@ -675,6 +742,44 @@ impl<'a, 'o> Version<'a, 'o> {
             }
         }
         out
+    }
+
+    /// The written return type of the method that `call` surely calls.
+    fn returned(&self, call: &Call<'a>) -> Option<TypeRef<'a>> {
+        let f = self.resolve(&call.receiver)?;
+        if self.may_be_variable(&call.receiver) {
+            return None;
+        }
+        let ty = self.types.get(f)?;
+        // Java adds a `valueOf` to every enum.
+        if ty.kind == Kind::Enum && call.method == "valueOf" {
+            return None;
+        }
+        let method = (*ty.methods.get(call.method)?)?;
+        let overloads = |t: usize| {
+            let up = self.types.get(t);
+            t != f && up.map_or(true, |up| up.methods.contains_key(call.method))
+        };
+        let clear = !self.around(Some(f))?.into_iter().any(overloads);
+        (clear && method.argc == call.argc).then_some(method.returns)
+    }
+
+    /// Whether a field or static import in scope at `of` may have its name:
+    /// Java then takes the name for the variable, not the type.
+    fn may_be_variable(&self, of: &TypeRef) -> bool {
+        let Some(here) = self.files.get(of.file) else {
+            return true;
+        };
+        if here.static_glob || here.static_names.contains(&of.text) {
+            return true;
+        }
+        let Some(around) = self.around(of.within) else {
+            return true;
+        };
+        around
+            .into_iter()
+            .filter_map(|t| self.types.get(t))
+            .any(|ty| ty.fields.contains_key(of.text))
     }
 
     /// The names of the type and those around it, innermost first.
@@ -849,10 +954,31 @@ impl<'a, 'o> Version<'a, 'o> {
                         }
                     }
                 }
+                // Only their names count: they hide a type.
+                "constant_declaration" => {
+                    if let Some(ty) = within.and_then(|t| self.types.get_mut(t)) {
+                        for d in children(node) {
+                            if let Some(name) = declared_name(d, "variable_declarator", src) {
+                                ty.fields.insert(name, None);
+                            }
+                        }
+                    }
+                }
+                "method_declaration" => {
+                    let name = declared_name(node, "method_declaration", src);
+                    let ty = within.and_then(|t| self.types.get_mut(t));
+                    if let (Some(name), Some(ty)) = (name, ty) {
+                        ty.methods
+                            .entry(name)
+                            .and_modify(|m| *m = None)
+                            .or_insert_with(|| method(node, &place));
+                    }
+                }
                 "enum_constant" => {
                     if let Some(ty) = within.and_then(|t| self.types.get_mut(t)) {
-                        // One that can't be read must not go unnoticed.
                         let name = declared_name(node, "enum_constant", src);
+                        ty.fields.extend(name.map(|name| (name, None)));
+                        // One that can't be read must not go unnoticed.
                         ty.constants.insert(name.unwrap_or("?"));
                     }
                 }
@@ -872,6 +998,11 @@ impl<'a, 'o> Version<'a, 'o> {
                 On::Field(name) => {
                     let ty = self.types.get(switch.ty);
                     ty.and_then(|ty| ty.fields.get(name).copied().flatten())
+                }
+                On::Call(call) => {
+                    // The method's type may be in a file not read yet.
+                    self.calls.push((switch, call));
+                    continue;
                 }
             };
             self.switches.extend(ty.map(|ty| (switch, ty)));
@@ -959,6 +1090,7 @@ fn declared<'a>(node: Node, parent: Option<Node>, place: &Place<'a>) -> Option<T
         superclass: None,
         interfaces: Vec::new(),
         fields: HashMap::new(),
+        methods: HashMap::new(),
         constants: BTreeSet::new(),
         permits: Vec::new(),
         sealed: false,
@@ -987,6 +1119,18 @@ fn declared<'a>(node: Node, parent: Option<Node>, place: &Place<'a>) -> Option<T
                     }
                 }
             }
+            // The components of a record.
+            "formal_parameters" => {
+                for param in children(child) {
+                    let name = match param.kind() {
+                        "spread_parameter" => children(param)
+                            .into_iter()
+                            .find_map(|d| declared_name(d, "variable_declarator", place.src)),
+                        _ => declared_name(param, "formal_parameter", place.src),
+                    };
+                    ty.fields.extend(name.map(|name| (name, None)));
+                }
+            }
             _ => {}
         }
     }
@@ -999,6 +1143,26 @@ fn declared<'a>(node: Node, parent: Option<Node>, place: &Place<'a>) -> Option<T
         }
     }
     Some(ty)
+}
+
+/// The method `node` declares, if it is static, not private and without variable
+/// arguments, and its return type is a simple name.
+fn method<'a>(node: Node, place: &Place<'a>) -> Option<Method<'a>> {
+    if !has_modifier(node, "static")
+        || has_modifier(node, "private")
+        || node.child_by_field_name("dimensions").is_some()
+    {
+        return None;
+    }
+    let mut params = children(node.child_by_field_name("parameters")?);
+    params.retain(|n| n.is_named());
+    if params.iter().any(|p| p.kind() != "formal_parameter") {
+        return None;
+    }
+    Some(Method {
+        returns: place.simple_type(node.child_by_field_name("type")?)?,
+        argc: params.len(),
+    })
 }
 
 /// The types the sealed interface at `node` permits. `None` if it has type
@@ -1034,6 +1198,18 @@ enum On<'a> {
     Typed(TypeRef<'a>),
     /// The field of the type around it with this name, not looked up yet.
     Field(&'a str),
+    /// What this call returns, not looked up yet.
+    Call(Call<'a>),
+}
+
+/// The selector of a `switch` as written.
+enum Selector<'a> {
+    /// `k`
+    Name(&'a str),
+    /// `this.k`
+    Own(&'a str),
+    /// `F.m(..)`, with this many arguments.
+    Call(&'a str, &'a str, usize),
 }
 
 /// The `switch` at `node` in the type `t`, if it is in a method or constructor,
@@ -1070,7 +1246,7 @@ fn switch<'t, 'a>(
         patterns,
         qualifiers,
     } = labels(body, place, is_value)?;
-    let (name, is_field) = selector(node.child_by_field_name("condition")?, src)?;
+    let selector = selector(node.child_by_field_name("condition")?, src)?;
 
     let mut callable = None;
     for &up in parents.iter().rev() {
@@ -1086,19 +1262,35 @@ fn switch<'t, 'a>(
         }
     }
     let callable = callable?;
-    let on = if is_field {
-        On::Field(name)
-    } else {
-        let binders = callables
+    let binders = move || {
+        let callables = callables;
+        callables
             .entry(callable.id())
-            .or_insert_with(|| binders(callable, src));
-        match binders.get(name).map(Vec::as_slice) {
+            .or_insert_with(|| binders(callable, src))
+    };
+    let on = match selector {
+        Selector::Own(name) => On::Field(name),
+        Selector::Name(name) => match binders().get(name).map(Vec::as_slice) {
             None => On::Field(name),
             Some([one]) if one.scope.contains(&node.start_byte()) => {
                 let (declaration, declarator) = one.typed?;
                 On::Typed(place.variable(declaration, declarator)?)
             }
             Some(_) => return None,
+        },
+        // Java prefers a variable of the name to the type.
+        Selector::Call(receiver, method, argc) => {
+            (!binders().contains_key(receiver)).then_some(())?;
+            On::Call(Call {
+                receiver: TypeRef {
+                    text: receiver,
+                    file: place.file,
+                    at: node.start_byte(),
+                    within: Some(t),
+                },
+                method,
+                argc,
+            })
         }
     };
     let switch = Switch {
@@ -1112,19 +1304,32 @@ fn switch<'t, 'a>(
     Some((switch, on))
 }
 
-/// The variable in the parentheses `condition`, and whether it is written
-/// `this.k`.
-fn selector<'a>(condition: Node, src: &'a str) -> Option<(&'a str, bool)> {
+/// The variable or call in the parentheses `condition`.
+fn selector<'a>(condition: Node, src: &'a str) -> Option<Selector<'a>> {
     let parts = children(condition);
     let [_, node, _] = parts.as_slice() else {
         return None;
     };
     match node.kind() {
-        "identifier" => Some((text(*node, src)?, false)),
+        "identifier" => Some(Selector::Name(text(*node, src)?)),
         "field_access" if node.child_by_field_name("object")?.kind() == "this" => {
             // `K.this.k` and the like have more parts.
             (children(*node).len() == 3).then_some(())?;
-            Some((text(node.child_by_field_name("field")?, src)?, true))
+            let field = node.child_by_field_name("field")?;
+            Some(Selector::Own(text(field, src)?))
+        }
+        "method_invocation" => {
+            let object = node.child_by_field_name("object")?;
+            // `F.<T>m()` and the like have more parts.
+            (object.kind() == "identifier" && children(*node).len() == 4).then_some(())?;
+            let mut args = children(node.child_by_field_name("arguments")?);
+            args.retain(|n| n.is_named());
+            let method = node.child_by_field_name("name")?;
+            Some(Selector::Call(
+                text(object, src)?,
+                text(method, src)?,
+                args.len(),
+            ))
         }
         _ => None,
     }
@@ -1332,12 +1537,15 @@ fn import<'a>(node: Node, src: &'a str, names: &mut Names<'a>) {
         return;
     };
     let parts = children(node);
+    let is_static = parts.iter().any(|c| c.kind() == "static");
     if parts.iter().any(|c| c.kind() == "asterisk") {
         names.globs.push(full);
+        names.static_glob |= is_static;
         return;
     }
     let name = text(path.child_by_field_name("name").unwrap_or(path), src);
     names.imports.extend(name.map(|n| (n, full)));
+    names.static_names.extend(name.filter(|_| is_static));
 }
 
 /// The name in a `package` or `import` declaration.
@@ -1532,6 +1740,47 @@ mod tests {
             ("a switch without the name", [k, [U, U, OTHER, OTHER]]),
         ] {
             assert_eq!(cost(&files), (0, false), "{name}");
+        }
+        // The file with the `switch` need not name the enum.
+        let get = |text: &str| text.replace("}\n}", "}\n    static K get() { return A; }\n}");
+        let [with, grown] = [K, C].map(get);
+        let call = |on: &str| {
+            format!("class U {{\n    int g() {{\n        return switch ({on}.get()) {{ case A -> 1; }};\n    }}\n}}\n")
+        };
+        let used = call("K");
+        let get = [&*with, &*grown, &*with, &*grown];
+        assert_eq!(cost(&[get, [U, U, &used, &used]]), (1, true));
+        let used = call("J");
+        assert_eq!(cost(&[k, [U, U, &used, &used]]), (0, false));
+    }
+
+    #[test]
+    fn the_method_of_a_switch_is_seen_in_the_text() {
+        for (text, want) in [
+            ("switch (F.get()) {", "get"),
+            ("switch /* a */ (F . get (1", "get"),
+            (
+                "switch (F.a()) { } switch (k) { } switch (F.b()) { }",
+                "a b",
+            ),
+            ("switch (get()) {", ""),
+            ("switch (p.F.get()) {", ""),
+            ("switch (F.k) {", ""),
+            ("switch (F.", ""),
+        ] {
+            assert_eq!(switched_calls(text).join(" "), want, "{text:?}");
+        }
+        for (text, want) in [
+            ("enum K { A; static K get() { } }", true),
+            ("K /* a */ get(", true),
+            ("K get;", false),
+            ("K[] get()", false),
+            ("KK get()", false),
+            ("K other() { get(); }", false),
+            ("K get", false),
+        ] {
+            assert_eq!(returns(text, "K", &["get"].into()), want, "{text:?}");
+            assert!(!returns(text, "K", &HashSet::new()), "{text:?}");
         }
     }
 
