@@ -26,11 +26,15 @@
 //! `transform` pattern like `"^.+\\.(t|j)s$"`).
 //!
 //! Two keys of one object that decode to the same string are ambiguous, so
-//! they make the merge [`Structured::Unsupported`], with one exception: old
-//! duplicates. When every copy is in base and both sides kept all of them,
+//! they make the merge [`Structured::Unsupported`], with two exceptions. Old
+//! duplicates: when every copy is in base and both sides kept all of them,
 //! unchanged and in the same order, they are printed back as they are and
 //! the rest of the file still merges by key (see `old_duplicates_kept`,
 //! which checks the three versions and then the merged result).
+//! New copies, in [`merge_config`] and its strict layout only: one side added copies of a key base
+//! has, and the other side kept every base copy as it was. All copies stay as
+//! the first side has them, and a line on stderr names the key (see
+//! `new_copies_kept`).
 //!
 //! Merge rules, value by value: equal on both sides, or changed on one side
 //! only, takes that value; objects changed on both sides (or added on both
@@ -93,6 +97,7 @@ use crate::line;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::io::Write as _;
 
 /// Deepest nesting parsed; deeper input is left to the line merge.
 const MAX_DEPTH: usize = 128;
@@ -180,7 +185,14 @@ pub fn merge_with(
     resolve_bumps(&b.root, &mut o.root, &mut t.root);
     resolve_scripts(&b, &mut o, &mut t);
     let lines = ArrayLines::package_json(o.indent, diff_algorithm, add_items);
-    merge_docs(&b, &o, &t, ours.len() + theirs.len() / 8, Some(lines))
+    merge_docs(
+        &b,
+        &o,
+        &t,
+        &b.root,
+        ours.len() + theirs.len() / 8,
+        Some(lines),
+    )
 }
 
 /// Merge three versions of a JSON config file with no rule of its own
@@ -196,7 +208,9 @@ pub fn merge_with(
 /// place, all of them are kept, ours first, when each object of the list is
 /// told apart by its `author_id`, `name` or `url` (see `keep_both_added`).
 /// A duplicate key elsewhere is kept as it is when neither side touched any
-/// of its copies.
+/// of its copies, or when one side only added copies and the other side
+/// touched none (in the strict layout only); a line on stderr then names the
+/// key.
 ///
 /// A file with one member per line but irregular blanks on those lines merges
 /// by key too, each line kept as written; an array changed on both sides is a
@@ -205,8 +219,10 @@ pub fn merge_with(
 ///
 /// Anything this merge cannot read (comments, as `tsconfig.json` allows;
 /// trailing commas; blank lines, CRLF or two members on a line; a
-/// duplicate key a side added, removed, moved or edited) is
-/// [`Structured::Unsupported`], so the caller runs the line merge.
+/// duplicate key a side removed, moved or edited, that both sides added
+/// copies to, or that base does not have; in the looser layout, any copy a
+/// side added) is [`Structured::Unsupported`], so the caller runs the line
+/// merge.
 pub fn merge_config(base: &str, ours: &str, theirs: &str) -> Structured {
     merge_config_with(base, ours, theirs, crate::line::DiffAlgorithm::default())
 }
@@ -219,9 +235,17 @@ pub fn merge_config_with(
     theirs: &str,
     diff_algorithm: crate::line::DiffAlgorithm,
 ) -> Structured {
-    let Some((b, o, t)) = parse_all(base, ours, theirs) else {
+    let (Some(b), Some(o), Some(t)) = (parse_doc(base), parse_doc(ours), parse_doc(theirs)) else {
         return merge_loose(base, ours, theirs);
     };
+    let Some(copies) = config_copies(&b, &o, &t) else {
+        return Structured::Unsupported;
+    };
+    // The caller's own check for split version parts does not read a file
+    // with new copies.
+    if !copies.added.is_empty() && version_parts_split_in(&b.root, &o.root, &t.root, None) {
+        return Structured::Unsupported;
+    }
     let lines = ArrayLines {
         indent: o.indent,
         alg: diff_algorithm,
@@ -229,7 +253,54 @@ pub fn merge_config_with(
         add_items: !same_new_count(Some(&b.root), &o.root, &t.root),
         refused: None,
     };
-    merge_docs(&b, &o, &t, ours.len() + theirs.len() / 8, Some(lines))
+    let cap = ours.len() + theirs.len() / 8;
+    let merged = merge_docs(&b, &o, &t, copies.like, cap, Some(lines));
+    if matches!(merged, Structured::Clean(_)) {
+        report_added_copies(&copies.added);
+    }
+    merged
+}
+
+/// The duplicate keys [`merge_config`] may keep in one merge.
+struct Copies<'v, 'a> {
+    /// The version whose copies the merged result must hold.
+    like: &'v Value<'a>,
+    /// The dotted path of every copy one side added.
+    added: Vec<String>,
+}
+
+/// What [`merge_config`] does with the duplicate keys of three versions: keep
+/// old ones neither side touched, or else also the copies that one side, the
+/// same for the whole document, added. `None` when neither rule holds.
+fn config_copies<'v, 'a>(b: &'v Doc<'a>, o: &'v Doc<'a>, t: &'v Doc<'a>) -> Option<Copies<'v, 'a>> {
+    let has_dups = b.has_dups || o.has_dups || t.has_dups;
+    if !has_dups || old_duplicates_kept(&b.root, &o.root, &t.root) {
+        let like = &b.root;
+        let added = Vec::new();
+        return Some(Copies { like, added });
+    }
+    [(&o.root, &t.root), (&t.root, &o.root)]
+        .into_iter()
+        .find_map(|(like, k)| {
+            let mut added = Vec::new();
+            new_copies_kept(&b.root, like, k, &mut Vec::new(), &mut added)
+                .then_some(Copies { like, added })
+        })
+}
+
+/// Say on stderr, once per key, that the merged file holds it more than once.
+/// The path of the file is not known here.
+fn report_added_copies(added: &[String]) {
+    let mut seen = HashSet::new();
+    for key in added.iter().filter(|k| seen.insert(k.as_str())) {
+        let key = key.replace(char::is_control, "?");
+        // `eprintln!` panics when stderr is closed.
+        let _ = writeln!(
+            std::io::stderr(),
+            "yonk: JSON key `{key}` is there more than once: one side added another copy, \
+             and parsers keep only the last"
+        );
+    }
 }
 
 /// [`merge_config`] for three versions of which at least one is outside the
@@ -239,25 +310,19 @@ fn merge_loose(base: &str, ours: &str, theirs: &str) -> Structured {
     else {
         return Structured::Unsupported;
     };
-    // The strict merge refuses three strict versions only for a duplicate key
-    // a side touched. That answer stands.
-    if [&b, &o, &t].iter().any(|d| d.has_dups)
-        && [base, ours, theirs].iter().all(|s| parse_doc(s).is_some())
-    {
-        return Structured::Unsupported;
-    }
     match super::jsonc::merge(base, ours, theirs) {
         Structured::Unsupported => {}
         answer => return answer,
     }
-    // The caller's own check for split version parts reads the strict layout
-    // only.
+    // A copy a side added is refused in this layout. The caller's own check
+    // for split version parts reads the strict layout only.
     if !old_duplicates_kept(&b.root, &o.root, &t.root)
         || version_parts_split_in(&b.root, &o.root, &t.root, None)
     {
         return Structured::Unsupported;
     }
-    let merged = merge_docs(&b, &o, &t, ours.len() + theirs.len() / 8, None);
+    let cap = ours.len() + theirs.len() / 8;
+    let merged = merge_docs(&b, &o, &t, &b.root, cap, None);
     if let Structured::Clean(text) = &merged {
         let sound =
             parse_loose(text).is_some_and(|m| old_duplicates_kept(&b.root, &m.root, &m.root));
@@ -1081,7 +1146,7 @@ pub fn merge_lock(base: &str, ours: &str, theirs: &str) -> Structured {
     ] {
         reconcile_version(&b.root, &mut o.root, &mut t.root, path);
     }
-    merge_docs(&b, &o, &t, ours.len() + theirs.len() / 8, None)
+    merge_docs(&b, &o, &t, &b.root, ours.len() + theirs.len() / 8, None)
 }
 
 /// How an array changed on both sides merges as lines.
@@ -1159,7 +1224,7 @@ pub(super) fn merge_marking_arrays(
         ..ArrayLines::package_json(o.indent, opts.diff_algorithm, add_items)
     };
     let cap = ours.len() + theirs.len() / 8;
-    let Structured::Clean(text) = merge_docs(&b, &o, &t, cap, Some(lines)) else {
+    let Structured::Clean(text) = merge_docs(&b, &o, &t, &b.root, cap, Some(lines)) else {
         return None;
     };
     let refused = refused.take();
@@ -1187,11 +1252,13 @@ pub(super) fn merge_marking_arrays(
 
 /// Merge three parsed versions; with `lines`, merge arrays changed on both
 /// sides as lines (see [`merge`] and [`merge_config`]) instead of
-/// conflicting on them.
+/// conflicting on them. The result must hold the duplicate keys of `like`,
+/// each copy as it is there, and no others.
 fn merge_docs(
     b: &Doc<'_>,
     o: &Doc<'_>,
     t: &Doc<'_>,
+    like: &Value<'_>,
     cap: usize,
     lines: Option<ArrayLines<'_>>,
 ) -> Structured {
@@ -1200,9 +1267,10 @@ fn merge_docs(
             // Keys match by their spelling, so two spellings of one key
             // (`"a"` and `"\u0061"`) from different sides could both land in
             // one object: a new duplicate key, which is not a clean merge.
-            // Base's own untouched duplicates must all still be there.
+            // The duplicates of `like` (base, or the side that added copies)
+            // must all still be there, in the same order.
             let check = [b, o, t].iter().any(|d| d.escaped_keys || d.has_dups);
-            if check && !old_duplicates_kept(&b.root, &root, &root) {
+            if check && !old_duplicates_kept(like, &root, &root) {
                 return Structured::Unsupported;
             }
             let mut out = String::with_capacity(cap);
@@ -1469,21 +1537,7 @@ fn old_duplicates_kept(b: &Value<'_>, o: &Value<'_>, t: &Value<'_>) -> bool {
     let [bk, ok, tk] = &by_key;
     if !dups.is_empty() {
         for (s, sk) in [(om, ok), (tm, tk)] {
-            let copies = |m| members_where(m, &is_dup);
-            let (bc, sc) = (copies(bm), copies(s));
-            let same = bc.len() == sc.len()
-                && bc
-                    .iter()
-                    .zip(&sc)
-                    .all(|((bk, bv), (sk, sv))| bk == sk && same_text(bv, sv));
-            // A copy moved past another key.
-            let in_order = || {
-                bm.iter()
-                    .map(|(k, _)| *k)
-                    .filter(|k| sk.contains_key(k))
-                    .eq(s.iter().map(|(k, _)| *k).filter(|k| bk.contains_key(k)))
-            };
-            if !same || !in_order() {
+            if !copies_kept((bm, bk), (s, sk), &is_dup) {
                 return false;
             }
         }
@@ -1500,6 +1554,195 @@ fn old_duplicates_kept(b: &Value<'_>, o: &Value<'_>, t: &Value<'_>) -> bool {
             }
             _ => !has_duplicate_keys(v),
         })
+}
+
+/// Whether side `s` holds base's copies of the keys that `is_dup` picks: the
+/// same ones, with the same text, in the same order, also relative to the
+/// other keys the two share. Each version comes with its members by key.
+fn copies_kept<'m, 'a>(
+    (b, bk): (&'m Members<'a>, &HashMap<&str, &Value<'_>>),
+    (s, sk): (&'m Members<'a>, &HashMap<&str, &Value<'_>>),
+    is_dup: &dyn Fn(&str) -> bool,
+) -> bool {
+    let (bc, sc) = (members_where(b, is_dup), members_where(s, is_dup));
+    let same = bc.len() == sc.len()
+        && bc
+            .iter()
+            .zip(&sc)
+            .all(|((bk, bv), (sk, sv))| bk == sk && same_text(bv, sv));
+    // A copy moved past another key.
+    let in_order = || {
+        b.iter()
+            .map(|(k, _)| *k)
+            .filter(|k| sk.contains_key(k))
+            .eq(s.iter().map(|(k, _)| *k).filter(|k| bk.contains_key(k)))
+    };
+    same && in_order()
+}
+
+/// Whether every duplicate key in the three values is an old one that neither
+/// side touched (see [`old_duplicates_kept`]) or one that side `a` only added
+/// copies to: base has the key, `a` still holds every base copy, unedited and
+/// in place, and side `k` holds exactly base's copies. Every copy must be
+/// spelled the same way. Pushes the dotted path of each added copy to `added`;
+/// `path` is where the values are. Anything less certain is `false`.
+fn new_copies_kept<'a>(
+    b: &Value<'a>,
+    a: &Value<'a>,
+    k: &Value<'a>,
+    path: &mut Vec<&'a str>,
+    added: &mut Vec<String>,
+) -> bool {
+    if ![b, a, k].into_iter().any(has_duplicate_keys) {
+        return true;
+    }
+    if same_text(b, a) && same_text(b, k) {
+        return true;
+    }
+    if [b, a, k].iter().any(|v| v.inline.is_some()) {
+        return false;
+    }
+    let (Kind::Object(bm), Kind::Object(am), Kind::Object(km)) = (&b.kind, &a.kind, &k.kind) else {
+        return false;
+    };
+    // The decoded keys repeated in any version, with their one spelling.
+    let mut dups: HashMap<Cow<'_, str>, Option<&str>> = HashMap::new();
+    for m in [bm, am, km] {
+        let Some(keys) = repeated_keys(m) else {
+            return false;
+        };
+        dups.extend(keys.into_iter().map(|key| (key, None)));
+    }
+    if !dups.is_empty() {
+        for (key, _) in [bm, am, km].into_iter().flatten() {
+            let Some(spelling) = decode_key(key).and_then(|d| dups.get_mut(&d)) else {
+                continue;
+            };
+            if *spelling.get_or_insert(key) != *key {
+                return false;
+            }
+        }
+    }
+    let is_dup = |key: &str| decode_key(key).is_some_and(|d| dups.contains_key(&d));
+    let by_key = [bm, am, km]
+        .map(|m| -> HashMap<&str, &Value<'a>> { m.iter().map(|(k, v)| (*k, v)).collect() });
+    let [bk, ak, kk] = &by_key;
+    if !dups.is_empty() {
+        if !copies_kept((bm, bk), (km, kk), &is_dup) {
+            return false;
+        }
+        // `copy_numbers` passes over a key that `a` removed altogether.
+        if bm
+            .iter()
+            .any(|(key, _)| is_dup(key) && !ak.contains_key(key))
+        {
+            return false;
+        }
+        let Some(numbers) = copy_numbers(bm, am) else {
+            return false;
+        };
+        let mut old: HashMap<&str, usize> = HashMap::new();
+        for (key, _) in bm {
+            *old.entry(key).or_default() += 1;
+        }
+        let parent = path.last().and_then(|p| decode_key(p));
+        for ((key, v), n) in am.iter().zip(numbers) {
+            let count = old.get(key).copied().unwrap_or(0);
+            if !is_dup(key) || n < count {
+                continue;
+            }
+            // `version_parts_split_in` reads the first copy only, so it would
+            // miss a version part changed by a new copy.
+            let Some(name) = decode_key(key) else {
+                return false;
+            };
+            let version_part = crate::merge::version_parts::is_part_in(&name, parent.as_deref());
+            if count == 0 || version_part || has_duplicate_keys(v) {
+                return false;
+            }
+            path.push(key);
+            added.push(key_path(path));
+            path.pop();
+        }
+    }
+    // The other keys, each once per version: look inside their values.
+    for (key, v) in [bm, am, km].into_iter().flatten() {
+        if is_dup(key) {
+            continue;
+        }
+        let kept = match (bk.get(key), ak.get(key), kk.get(key)) {
+            // Once per key: every key all three have is in `b`.
+            (Some(bv), Some(av), Some(kv)) => {
+                !std::ptr::eq(*bv, v) || {
+                    path.push(key);
+                    let kept = new_copies_kept(bv, av, kv, path, added);
+                    path.pop();
+                    kept
+                }
+            }
+            _ => !has_duplicate_keys(v),
+        };
+        if !kept {
+            return false;
+        }
+    }
+    true
+}
+
+/// Which copy of its key each member of `m` is: the number of the base copy
+/// it stands for, or, for a copy base does not have, base's count and up. 0
+/// for a key that neither version repeats. `None` when `m` does not hold every
+/// base copy of the keys the two share, unedited and in base's order.
+///
+/// The members are matched as one sequence, not key by key: of base's `s, d`
+/// against `d, s, d`, the second `d` is the old one.
+fn copy_numbers<'a>(b: &Members<'a>, m: &Members<'a>) -> Option<Vec<usize>> {
+    let (bn, mn) = (occurrences(b), occurrences(m));
+    if bn.iter().chain(&mn).all(|n| *n == 0) {
+        return Some(mn);
+    }
+    let count = |m: &Members<'a>| {
+        let mut counts: HashMap<&'a str, usize> = HashMap::new();
+        for (k, _) in m {
+            *counts.entry(k).or_default() += 1;
+        }
+        counts
+    };
+    let (in_b, in_m) = (count(b), count(m));
+    let mut old = b
+        .iter()
+        .zip(bn)
+        .filter(|((k, _), _)| in_m.contains_key(k))
+        .peekable();
+    let mut new: HashMap<&str, usize> = HashMap::new();
+    let mut numbers = Vec::with_capacity(m.len());
+    for (k, v) in m {
+        let in_base = in_b.get(k).copied().unwrap_or(0);
+        let repeated = in_base > 1 || in_m.get(k).is_some_and(|n| *n > 1);
+        let same = old.next_if(|((bk, bv), _)| bk == k && (!repeated || same_text(bv, v)));
+        numbers.push(match same {
+            Some((_, n)) => n,
+            None if repeated => {
+                let n = new.entry(k).or_default();
+                *n += 1;
+                in_base + *n - 1
+            }
+            None => 0,
+        });
+    }
+    old.peek().is_none().then_some(numbers)
+}
+
+/// For each member of `m`, how many members before it have the same key.
+fn occurrences(m: &Members<'_>) -> Vec<usize> {
+    let mut seen: HashMap<&str, usize> = HashMap::with_capacity(m.len());
+    m.iter()
+        .map(|(k, _)| {
+            let n = seen.entry(k).or_default();
+            *n += 1;
+            *n - 1
+        })
+        .collect()
 }
 
 /// The members of `m` whose key passes `keep`, in order.
@@ -2288,40 +2531,52 @@ fn merge_members<'a>(
     depth: usize,
     lines: Option<ArrayLines<'_>>,
 ) -> Result<Members<'a>, Conflict<'a>> {
-    let index = |m: &'_ Members<'a>| -> HashMap<&'a str, usize> {
-        m.iter().enumerate().map(|(i, (k, _))| (*k, i)).collect()
+    // Members match by key and, of a duplicate key, by copy. Duplicates only
+    // get here when `old_duplicates_kept` or `new_copies_kept` allows them, so
+    // `copy_numbers` answers; a new copy has a number the other side lacks.
+    type Index<'a> = HashMap<(&'a str, usize), usize>;
+    let index = |m: &Members<'a>, copy: &[usize]| -> Index<'a> {
+        let keys = m.iter().zip(copy).enumerate();
+        keys.map(|(i, ((k, _), n))| ((*k, *n), i)).collect()
     };
-    let (bi, oi, ti) = (index(b), index(o), index(t));
-    let get = |m: &'_ Members<'a>, idx: &HashMap<&'a str, usize>, k: &str| -> Option<Value<'a>> {
-        idx.get(k).map(|&i| m[i].1.clone())
+    let zeros = |m: &Members<'a>| vec![0; m.len()];
+    let (mut on, mut tn) = (zeros(o), zeros(t));
+    let (mut bi, mut oi, mut ti) = (index(b, &zeros(b)), index(o, &on), index(t, &tn));
+    if bi.len() < b.len() || oi.len() < o.len() || ti.len() < t.len() {
+        on = copy_numbers(b, o).unwrap_or_else(|| occurrences(o));
+        tn = copy_numbers(b, t).unwrap_or_else(|| occurrences(t));
+        (bi, oi, ti) = (index(b, &occurrences(b)), index(o, &on), index(t, &tn));
+    }
+    let get = |m: &Members<'a>, idx: &Index<'a>, id: &(&'a str, usize)| -> Option<Value<'a>> {
+        idx.get(id).map(|&i| m[i].1.clone())
     };
 
-    let mut out: Members<'a> = Vec::with_capacity(o.len().max(t.len()));
-    // `index` finds the last copy of a duplicate key. Duplicates only get
-    // here untouched (see `parse_all`), so that copy is the same in base and
-    // theirs, and each copy in ours is pushed as it is.
-    for (k, ov) in o {
-        let (bv, tv) = (get(b, &bi, k), get(t, &ti, k));
+    // Each merged member under its key and copy number.
+    let mut out: Vec<((&'a str, usize), Value<'a>)> = Vec::with_capacity(o.len().max(t.len()));
+    for ((k, ov), n) in o.iter().zip(on) {
+        let id = (*k, n);
+        let (bv, tv) = (get(b, &bi, &id), get(t, &ti, &id));
         let merged =
             merge_value(bv.as_ref(), Some(ov), tv.as_ref(), depth, lines).map_err(|mut c| {
                 c.0.push(k);
                 c
             })?;
         if let Some(v) = merged {
-            out.push((k, v));
+            out.push((id, v));
         }
     }
     let sorted = |m: &Members<'_>| m.windows(2).all(|w| w[0].0 < w[1].0);
     let keep_sorted = sorted(o) && sorted(t) && sorted(b);
 
-    // Keys only theirs has: added by theirs, or removed by ours.
-    let mut prev: Option<usize> = None;
-    for (i, (k, tv)) in t.iter().enumerate() {
-        if oi.contains_key(k) {
-            prev = Some(i);
+    // Members only theirs has: added by theirs, or removed by ours.
+    let mut prev: Option<(&'a str, usize)> = None;
+    for ((k, tv), n) in t.iter().zip(tn) {
+        let id = (*k, n);
+        if oi.contains_key(&id) {
+            prev = Some(id);
             continue;
         }
-        let bv = get(b, &bi, k);
+        let bv = get(b, &bi, &id);
         let merged = merge_value(bv.as_ref(), None, Some(tv), depth, lines).map_err(|mut c| {
             c.0.push(k);
             c
@@ -2330,32 +2585,23 @@ fn merge_members<'a>(
             continue;
         };
         if keep_sorted {
-            out.push((k, v));
+            out.push((id, v));
         } else {
-            // After the key before it in theirs, then past keys only ours
-            // added there. Of a duplicate key, after the same copy as in
-            // theirs.
-            let anchor = prev.and_then(|p| {
-                let key = t[p].0;
-                let copy = t[..p].iter().filter(|(tk, _)| *tk == key).count();
-                let mut copies = out.iter().enumerate().filter(|(_, (ok, _))| *ok == key);
-                copies.nth(copy).map(|(at, _)| at)
-            });
-            let mut at = match anchor {
-                Some(i) => i + 1,
-                None => 0,
-            };
-            while at < out.len() && !ti.contains_key(out[at].0) && !bi.contains_key(out[at].0) {
+            // After the member before it in theirs, then past members only
+            // ours added there.
+            let anchor = prev.and_then(|p| out.iter().position(|(id, _)| *id == p));
+            let mut at = anchor.map_or(0, |i| i + 1);
+            while at < out.len() && !ti.contains_key(&out[at].0) && !bi.contains_key(&out[at].0) {
                 at += 1;
             }
-            out.insert(at, (k, v));
+            out.insert(at, (id, v));
         }
-        prev = Some(i);
+        prev = Some(id);
     }
     if keep_sorted {
-        out.sort_by(|x, y| x.0.cmp(y.0));
+        out.sort_by_key(|(id, _)| *id);
     }
-    Ok(out)
+    Ok(out.into_iter().map(|((k, _), v)| (k, v)).collect())
 }
 
 pub(super) fn version_parts_split(base: &str, ours: &str, theirs: &str) -> bool {
