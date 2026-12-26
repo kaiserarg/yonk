@@ -175,6 +175,49 @@
 //! broken to analyze, may declare `T.Lock`, and the module of the use may pin
 //! an older release of the struct's package.
 //!
+//! # Lost promoted names (Go)
+//!
+//! The same happens to the fields and methods of any embedded struct (bead
+//! yonk-1lp83.397): one side turns the embedded `O` of `K` into a named field
+//! (`P O`), or removes it, and the other side uses `k.N` or `k.Run()`, which
+//! `K` only had from `O`. That is a [`FindingKind::BrokenReference`] (`K.N`),
+//! one for each file, `K` and `O`. It needs all of these:
+//!
+//! - `k` is a parameter or the receiver, a local (`var k K`) or a package
+//!   variable of the use's own package, declared `K`, `*K`, `pkg.K` or
+//!   `*pkg.K`. Its function has no type parameters, and binds the name only
+//!   once, or never for a package variable. A local is only followed after its
+//!   declaration and in its block, and its type's name must not be bound in
+//!   the function;
+//! - `pkg` is imported from a module's path and then the directory of exactly
+//!   one package of the merge, as for "Named container types", and `K` and the
+//!   used name are exported;
+//! - `K` and `O` are in one package, and each is declared once in every
+//!   version, as a struct that is not generic;
+//! - `O` has the field or the method itself, in the version of the use's side
+//!   and in the merged result;
+//! - `K` has no field or method of that name in any version, and no method of
+//!   that name has a receiver that could be `K` under another name;
+//! - whatever else `K` embeds is known to lack the name: a struct of the
+//!   package that embeds nothing, `sync.Mutex` or `sync.RWMutex`;
+//! - the side that changed `K` has no use of a name of `O` on `K` left;
+//! - the files of `K`, `O` and the use parse, no build constraint applies to
+//!   the files involved, and a declaration in a `_test.go` file only counts for
+//!   a use in one.
+//!
+//! As for a lock, a file outside the merge (one that neither side changed), or
+//! one too large or broken to analyze, may declare a method `K.N` unseen. The
+//! use is then fine and the finding wrong.
+//!
+//! These are still missed: an `O` of another package (`b.O`) or that is not a
+//! struct; names promoted through two embedded structs; values whose type is
+//! not written (`k := a.K{}`), named results and parameters of closures;
+//! operands other than a plain name (`x.k.N`, `a.Z.N`, `(*k).N`); method
+//! expressions (`K.Run`); the name of the embedded field itself (`k.O`); uses
+//! outside functions; packages in the root directory of the repository, from
+//! another package; and a `K`, `O` or variable declared in a file that is not
+//! part of the merge.
+//!
 //! # Cost
 //!
 //! Base, ours and theirs are walked once each, on the trees the checks
@@ -183,7 +226,10 @@
 //! their literals at every depth, are recorded in those walks and only
 //! followed when such a shape is a Go one. The lock check walks base only when
 //! a base file has `sync.` and a merged one `ock`, and the rest only when the
-//! merge lost a lock.
+//! merge lost a lock. The check of promoted names compares the embedded types
+//! recorded in the first walks, and only walks the Go files again when one side
+//! alone lost one: the merged version first, and the rest when that has a use
+//! on such a struct.
 
 use super::{mentions, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
 use crate::Language;
@@ -346,6 +392,9 @@ struct Collected<'a> {
     /// Go: the elements without a type in the literals of a named type (see
     /// [`go_follow_containers`]).
     elided: Vec<GoElided<'a>>,
+    /// Go: each struct with a type of its package that it embeds (`O` or
+    /// `*O`), at any depth.
+    embeds: Vec<(&'a str, &'a str)>,
 }
 
 /// Go: an element without a type, in a literal of a type `Ts` or `pkg.Ts`.
@@ -463,8 +512,9 @@ pub(super) fn missing_fields(files: &[FileAnalysis], out: &mut Vec<Finding>) {
     if scanned.is_empty() {
         return;
     }
-    // TypeScript files by path, to type the literals passed to functions
-    // imported from another file of the merge.
+    let _ = go_lost_promotions(&scanned, out); // `None`: nothing to report.
+                                               // TypeScript files by path, to type the literals passed to functions
+                                               // imported from another file of the merge.
     let ts_paths: Vec<Option<&str>> = scanned
         .iter()
         .map(|(f, fam, _)| if *fam == Family::Ts { f.path } else { None })
@@ -1944,6 +1994,9 @@ fn go_node<'a>(node: Node, src: &'a str, out: &mut Collected<'a>) {
                     continue;
                 }
                 for f in go_struct_members(list, src) {
+                    if let (true, Some((None, embedded))) = (f.embedded, go_field_type(&f, src)) {
+                        out.embeds.push((name, embedded));
+                    }
                     match f.name {
                         Some(n) => fields.push(n),
                         None => {
@@ -2804,15 +2857,38 @@ fn go_embedded_lock(spec: Node, has_sync: bool, src: &str) -> Option<GoLock> {
 /// parameter or the receiver and nothing else in the function has that name:
 /// the type of `v`, and the method.
 fn go_lock_uses<'a>(function: Node, src: &'a str) -> Vec<(GoParamType<'a>, &'a str)> {
-    // Type parameters (`func f[T any]`, `func (s *S[T]) f`) may hide a type.
-    let generic = function.child_by_field_name("type_parameters").is_some()
+    if go_generic(function, src) || !text(function, src).is_some_and(|t| t.contains("ock")) {
+        return Vec::new();
+    }
+    let types = go_param_types(function, src);
+    if types.is_empty() {
+        return Vec::new();
+    }
+    let mut uses = Vec::new();
+    let bound = go_bound(function, src, |node| {
+        if node.kind() == "selector_expression" {
+            uses.extend(go_lock_selector(node, src));
+        }
+    });
+    uses.into_iter()
+        .filter(|(v, _)| bound.get(v) == Some(&1))
+        .filter_map(|(v, method)| Some((*types.get(v)?, method)))
+        .collect()
+}
+
+/// Whether a top-level function has type parameters (`func f[T any]`,
+/// `func (s *S[T]) f`), which may hide a type.
+fn go_generic(function: Node, src: &str) -> bool {
+    function.child_by_field_name("type_parameters").is_some()
         || function
             .child_by_field_name("receiver")
             .and_then(|r| text(r, src))
-            .is_some_and(|r| r.contains('['));
-    if generic || !text(function, src).is_some_and(|t| t.contains("ock")) {
-        return Vec::new();
-    }
+            .is_some_and(|r| r.contains('['))
+}
+
+/// The receiver and the parameters of a top-level function, by name, with
+/// their types where [`go_param_type`] reads them.
+fn go_param_types<'a>(function: Node, src: &'a str) -> HashMap<&'a str, GoParamType<'a>> {
     let mut types: HashMap<&str, GoParamType> = HashMap::new();
     for list in ["receiver", "parameters"] {
         let Some(list) = function.child_by_field_name(list) else {
@@ -2832,16 +2908,22 @@ fn go_lock_uses<'a>(function: Node, src: &'a str) -> Vec<(GoParamType<'a>, &'a s
             }
         }
     }
-    if types.is_empty() {
-        return Vec::new();
-    }
+    types
+}
 
+/// How often a top-level function binds each name, at any depth. `visit` gets
+/// every node of the function.
+fn go_bound<'t, 'a>(
+    function: Node<'t>,
+    src: &'a str,
+    mut visit: impl FnMut(Node<'t>),
+) -> HashMap<&'a str, usize> {
     let mut bound: HashMap<&str, usize> = HashMap::new();
-    let mut uses = Vec::new();
     // Iterative walk: deep trees must not overflow the stack.
     let mut cursor = function.walk();
-    'walk: loop {
+    loop {
         let node = cursor.node();
+        visit(node);
         // What the node binds: identifiers in one of its fields.
         let binder = match node.kind() {
             "parameter_declaration"
@@ -2852,10 +2934,6 @@ fn go_lock_uses<'a>(function: Node, src: &'a str) -> Vec<(GoParamType<'a>, &'a s
             | "type_alias" => Some("name"),
             "short_var_declaration" | "range_clause" | "receive_statement" => Some("left"),
             "type_switch_statement" => Some("alias"),
-            "selector_expression" => {
-                uses.extend(go_lock_selector(node, src));
-                None
-            }
             _ => None,
         };
         if let Some(field) = binder {
@@ -2875,17 +2953,13 @@ fn go_lock_uses<'a>(function: Node, src: &'a str) -> Vec<(GoParamType<'a>, &'a s
         }
         loop {
             if !cursor.goto_parent() {
-                break 'walk;
+                return bound;
             }
             if cursor.goto_next_sibling() {
                 break;
             }
         }
     }
-    uses.into_iter()
-        .filter(|(v, _)| bound.get(v) == Some(&1))
-        .filter_map(|(v, method)| Some((*types.get(v)?, method)))
-        .collect()
 }
 
 /// `v` and the method of a selector `v.Lock`.
@@ -2911,6 +2985,549 @@ fn go_param_type<'a>(ty: Node, src: &'a str) -> Option<GoParamType<'a>> {
         )),
         _ => None,
     }
+}
+
+// ------------------------------------------------ Go: lost promoted names
+
+/// The type of a struct's field, if [`go_param_type`] reads it.
+fn go_field_type<'a>(field: &GoField, src: &'a str) -> Option<GoParamType<'a>> {
+    go_param_type(field.node.child_by_field_name("type")?, src)
+}
+
+/// An embedded struct that one side alone no longer embeds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct GoUnembedded<'a> {
+    /// `K`.
+    outer: GoType<'a>,
+    /// `O`, a type of the same package.
+    embedded: &'a str,
+    side: MergeSide,
+}
+
+/// The structs that embed a type of their package in base and on one side,
+/// but not on the other, from the path and the collected base, ours and
+/// theirs of each Go file.
+fn go_unembedded<'a: 'r, 'r>(
+    files: impl Iterator<Item = (&'a str, &'r [Collected<'a>; 3])>,
+) -> Vec<GoUnembedded<'a>> {
+    // By package, not by file: a struct may move between its files.
+    let mut embeds: [BTreeSet<(GoType, &str)>; 3] = Default::default();
+    for (path, row) in files {
+        for (c, set) in row.iter().zip(embeds.iter_mut()) {
+            let Some(package) = c.package else { continue };
+            let package = (go_dir(path), package);
+            set.extend(c.embeds.iter().map(|&(k, o)| ((package, k), o)));
+        }
+    }
+    let [base, ours, theirs] = &embeds;
+    base.iter()
+        .filter_map(|key| {
+            let side = match (ours.contains(key), theirs.contains(key)) {
+                (false, true) => MergeSide::Ours,
+                (true, false) => MergeSide::Theirs,
+                _ => return None,
+            };
+            Some(GoUnembedded {
+                outer: key.0,
+                embedded: key.1,
+                side,
+            })
+        })
+        .collect()
+}
+
+/// What a struct embeds.
+#[derive(Debug, PartialEq, Eq)]
+enum GoEmbed<'a> {
+    /// `O` or `*O`, of the struct's package.
+    Own(&'a str),
+    /// `sync.Mutex` or `sync.RWMutex`.
+    Lock,
+    Unknown,
+}
+
+/// A struct declared at the top level and not generic.
+#[derive(Debug, Default)]
+struct GoStruct<'a> {
+    /// The names of all fields, embedded ones too.
+    members: BTreeSet<&'a str>,
+    embeds: Vec<GoEmbed<'a>>,
+    /// The other fields declared `T` or `*T`, with `T`.
+    named: Vec<(&'a str, &'a str)>,
+}
+
+/// What a top-level declaration of a type declares.
+#[derive(Debug)]
+enum GoTypeDecl<'a> {
+    Struct(GoStruct<'a>),
+    /// `type A = B`.
+    Alias,
+    Other,
+}
+
+/// What a plain name means where a function selects from it.
+#[derive(Debug, Clone, Copy)]
+enum GoOperand<'a> {
+    /// A parameter, the receiver or a local, declared with this type.
+    Typed(GoParamType<'a>),
+    /// Not bound in the function: a package variable, if there is one.
+    Free(&'a str),
+}
+
+/// A use `v.member` in a function, where `v` has a written type.
+#[derive(Debug)]
+struct GoPromotedUse<'a> {
+    file: usize,
+    /// The package of `file`.
+    own: GoPackage<'a>,
+    /// The file that declares `v`, if it is a package variable.
+    var_file: Option<usize>,
+    /// The type of `v`.
+    ty: GoType<'a>,
+    member: &'a str,
+}
+
+/// What one version of the merge's Go files says about promoted names. Files
+/// are indices.
+#[derive(Debug, Default)]
+struct GoPromotions<'a> {
+    /// Every top-level declaration of a type.
+    types: BTreeMap<GoType<'a>, Vec<(usize, GoTypeDecl<'a>)>>,
+    /// Every method: its file, its package, the type of its receiver (`None`
+    /// if not readable) and its name.
+    methods: Vec<(usize, GoPackage<'a>, Option<&'a str>, &'a str)>,
+    uses: Vec<GoPromotedUse<'a>>,
+}
+
+impl<'a> GoPromotions<'a> {
+    /// Version `v` of `files`, with the uses on the structs in `lost`; `None`
+    /// if a file can't be read.
+    fn collect(files: &[&FileAnalysis<'a>], v: usize, lost: &[GoUnembedded<'a>]) -> Option<Self> {
+        let mut out = Self::default();
+        let mut packages: BTreeSet<GoPackage> = BTreeSet::new();
+        // By file: its package, its imports and whether one is a dot import.
+        let mut read: BTreeMap<usize, (GoPackage, Vec<GoImport>, bool)> = BTreeMap::new();
+        // Package variables; `None`: no written type, or declared twice.
+        let mut vars: HashMap<(GoPackage, &str), Option<(usize, GoParamType)>> = HashMap::new();
+        // Resolved once every file is read.
+        let mut uses: Vec<(usize, GoOperand, &str)> = Vec::new();
+        for (i, f) in files.iter().enumerate() {
+            let (path, src) = (f.path?, f.src[v]);
+            let tree = f.tree(v)?;
+            let decls = go_children(tree.root_node());
+            let Some(name) = decls
+                .iter()
+                .find(|n| n.kind() == "package_clause")
+                .and_then(|&n| text(go_inner(n)?, src))
+            else {
+                continue; // No such file in this version.
+            };
+            let package = (go_dir(path), name);
+            if !name.ends_with("_test") {
+                packages.insert(package); // Nothing can import the others.
+            }
+            let imports = go_imports(&decls, src);
+            let has_sync = imports.contains(&(None, "sync"));
+            for decl in decls {
+                match decl.kind() {
+                    "type_declaration" => {
+                        for spec in go_children(decl) {
+                            let name = spec.child_by_field_name("name");
+                            if let Some(name) = name.and_then(|n| text(n, src)) {
+                                let declared = go_type_decl(spec, has_sync, src);
+                                out.types
+                                    .entry((package, name))
+                                    .or_default()
+                                    .push((i, declared));
+                            }
+                        }
+                    }
+                    "var_declaration" => {
+                        for spec in go_var_specs(decl) {
+                            let ty = spec.child_by_field_name("type");
+                            let ty = ty.and_then(|t| go_param_type(t, src)).map(|t| (i, t));
+                            let mut c = spec.walk();
+                            for name in spec.children_by_field_name("name", &mut c) {
+                                let Some(name) = text(name, src) else {
+                                    continue;
+                                };
+                                vars.entry((package, name))
+                                    .and_modify(|known| *known = None)
+                                    .or_insert(ty);
+                            }
+                        }
+                    }
+                    "function_declaration" | "method_declaration" => {
+                        if let Some(receiver) = decl.child_by_field_name("receiver") {
+                            let ty = go_children(receiver)
+                                .first()
+                                .and_then(|p| p.child_by_field_name("type"))
+                                .and_then(|t| go_param_type(t, src))
+                                .map(|(_, name)| name);
+                            let name = decl.child_by_field_name("name");
+                            let name = name.and_then(|n| text(n, src))?;
+                            out.methods.push((i, package, ty, name));
+                        }
+                        let found = go_selections(decl, src);
+                        uses.extend(found.into_iter().map(|(v, member)| (i, v, member)));
+                    }
+                    _ => {}
+                }
+            }
+            let dot = imports.iter().any(|(alias, _)| *alias == Some("."));
+            read.insert(i, (package, imports, dot));
+        }
+        for (file, operand, member) in uses {
+            let Some(&(own, ..)) = read.get(&file) else {
+                continue;
+            };
+            let (var_file, (qualifier, name)) = match operand {
+                GoOperand::Typed(ty) => (None, ty),
+                GoOperand::Free(v) => match vars.get(&(own, v)) {
+                    Some(Some((declared, ty))) => (Some(*declared), *ty),
+                    _ => continue,
+                },
+            };
+            // The type is written in the variable's file.
+            let Some((_, imports, dot)) = read.get(&var_file.unwrap_or(file)) else {
+                continue;
+            };
+            let package = match qualifier {
+                // A dot import may bring in any type name.
+                None => (!dot).then_some(own),
+                Some(q) => go_import_target(&packages, imports, q),
+            };
+            let Some(ty) = package.map(|p| (p, name)) else {
+                continue;
+            };
+            if lost.iter().any(|l| l.outer == ty) {
+                out.uses.push(GoPromotedUse {
+                    file,
+                    own,
+                    var_file,
+                    ty,
+                    member,
+                });
+            }
+        }
+        Some(out)
+    }
+
+    /// The only declaration of `ty`, if it is a plain struct, and its file.
+    fn structure(&self, ty: &GoType<'a>) -> Option<(usize, &GoStruct<'a>)> {
+        match self.types.get(ty)?.as_slice() {
+            [(file, GoTypeDecl::Struct(s))] => Some((*file, s)),
+            _ => None,
+        }
+    }
+
+    /// The files that declare the method `name` on the struct `ty`.
+    fn method_files<'s>(
+        &'s self,
+        ty: GoType<'a>,
+        name: &'s str,
+    ) -> impl Iterator<Item = usize> + 's {
+        self.methods
+            .iter()
+            .filter(move |(_, package, receiver, method)| {
+                *package == ty.0 && *receiver == Some(ty.1) && *method == name
+            })
+            .map(|(file, ..)| *file)
+    }
+
+    /// Whether the struct `ty` itself declares the field or method `name`.
+    fn declares(&self, ty: GoType<'a>, name: &str) -> bool {
+        self.structure(&ty)
+            .is_some_and(|(_, s)| s.members.contains(name))
+            || self.method_files(ty, name).next().is_some()
+    }
+
+    /// Whether the struct `ty` may have a field or method `name` of its own:
+    /// also through a receiver that can't be read, or that may be an alias.
+    fn may_declare(&self, ty: GoType<'a>, name: &str) -> bool {
+        let unclear = |receiver: Option<&'a str>| {
+            let Some(receiver) = receiver else {
+                return true;
+            };
+            let decls = self.types.get(&(ty.0, receiver)).map(Vec::as_slice);
+            !matches!(
+                decls,
+                Some([(_, GoTypeDecl::Struct(_) | GoTypeDecl::Other)])
+            )
+        };
+        self.declares(ty, name)
+            || self.methods.iter().any(|(_, package, receiver, method)| {
+                *package == ty.0 && *method == name && unclear(*receiver)
+            })
+    }
+
+    /// The files of what the struct `outer` embeds besides `embedded`, if all
+    /// of it is known to lack `name`.
+    fn other_embeds(&self, outer: GoType<'a>, embedded: &str, name: &str) -> Option<Vec<usize>> {
+        let mut files = Vec::new();
+        for embed in &self.structure(&outer)?.1.embeds {
+            match embed {
+                GoEmbed::Own(o) if *o == embedded => {}
+                GoEmbed::Own(o) => {
+                    let ty = (outer.0, *o);
+                    let (file, s) = self.structure(&ty)?;
+                    if !s.embeds.is_empty() || self.may_declare(ty, name) {
+                        return None;
+                    }
+                    files.push(file);
+                }
+                GoEmbed::Lock if !GO_LOCKS.contains(&name) => {}
+                GoEmbed::Lock | GoEmbed::Unknown => return None,
+            }
+        }
+        Some(files)
+    }
+}
+
+/// Report uses of a name that a Go struct only had from an embedded struct,
+/// which the other side turned into a named field or removed (see the module
+/// docs). `None`: nothing to report.
+fn go_lost_promotions<'a>(
+    scanned: &[(&FileAnalysis<'a>, Family, [Collected<'a>; 3])],
+    out: &mut Vec<Finding>,
+) -> Option<()> {
+    let go = || {
+        scanned
+            .iter()
+            .filter(|(_, fam, _)| *fam == Family::Go)
+            .filter_map(|(f, _, row)| Some((f.path?, *f, row)))
+    };
+    let mut lost = go_unembedded(go().map(|(path, _, row)| (path, row)));
+    if lost.is_empty() {
+        return None;
+    }
+    let files: Vec<&FileAnalysis> = go().map(|(_, f, _)| f).collect();
+    // A file that can't be read may declare anything.
+    if !files.iter().all(|f| (0..4).all(|v| f.tree_ok(v))) {
+        return None;
+    }
+    let merged = GoPromotions::collect(&files, MERGED, &lost)?;
+    lost.retain(|l| merged.uses.iter().any(|u| u.ty == l.outer));
+    if lost.is_empty() {
+        return None;
+    }
+    let base = GoPromotions::collect(&files, BASE, &lost)?;
+    let ours = GoPromotions::collect(&files, OURS, &lost)?;
+    let theirs = GoPromotions::collect(&files, THEIRS, &lost)?;
+    for l in &lost {
+        let (remover, user) = match l.side {
+            MergeSide::Ours => (&ours, &theirs),
+            MergeSide::Theirs => (&theirs, &ours),
+        };
+        go_lost_promotion(&files, l, [&base, remover, user, &merged], out);
+    }
+    Some(())
+}
+
+/// Report the uses that lost `lost.embedded`, one finding for each file.
+/// `versions`: base, the side that changed the struct, the other side and
+/// the merged result. `None`: unknown, nothing more to report.
+fn go_lost_promotion<'a>(
+    files: &[&FileAnalysis<'a>],
+    lost: &GoUnembedded<'a>,
+    versions: [&GoPromotions<'a>; 4],
+    out: &mut Vec<Finding>,
+) -> Option<()> {
+    let [base, remover, user, merged] = versions;
+    let outer = lost.outer;
+    let embedded: GoType = (outer.0, lost.embedded);
+    // The files that declare either struct in any version.
+    let mut declaring = BTreeSet::new();
+    for (v, embeds) in versions.into_iter().zip([true, false, true, false]) {
+        let (file, k) = v.structure(&outer)?;
+        if k.embeds.contains(&GoEmbed::Own(lost.embedded)) != embeds {
+            return None;
+        }
+        declaring.extend([file, v.structure(&embedded)?.0]);
+    }
+    // A remover that still uses such a name has it from somewhere unseen.
+    if remover
+        .uses
+        .iter()
+        .any(|u| u.ty == outer && versions.iter().any(|v| v.declares(embedded, u.member)))
+    {
+        return None;
+    }
+    let constrained = |i: usize| files.get(i).map_or(true, |f| go_constrained(f));
+    if declaring.iter().any(|&i| constrained(i)) {
+        return None;
+    }
+    let in_test = |i: usize| {
+        let path = files.get(i).and_then(|f| f.path);
+        path.map_or(true, |p| p.ends_with("_test.go"))
+    };
+    // Whether `u` compiles in version `v` thanks to the embedded struct alone,
+    // or would if the struct were still embedded.
+    let promoted = |v: &GoPromotions<'a>, u: &GoPromotedUse<'a>| -> Option<bool> {
+        let local = u.own == outer.0;
+        if !v.declares(embedded, u.member)
+            || !(local || go_exported(outer.1) && go_exported(u.member))
+        {
+            return None;
+        }
+        let mut needs = v.other_embeds(outer, lost.embedded, u.member)?;
+        needs.extend(v.method_files(embedded, u.member));
+        // Only the tests of a package see what its test files declare.
+        let test = in_test(u.file);
+        let mut declared = declaring.iter().chain(&needs);
+        let visible = declared.all(|&i| !in_test(i) || test && local)
+            && u.var_file.map_or(true, |i| !in_test(i) || test);
+        needs.extend(u.var_file);
+        Some(visible && !needs.into_iter().any(constrained))
+    };
+    let name = outer.1;
+    // By file, the lost names used in it.
+    let mut broken: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();
+    for u in merged.uses.iter().filter(|u| u.ty == outer) {
+        let known = broken.get(&u.file).is_some_and(|b| b.contains(u.member));
+        if known
+            || versions.iter().any(|v| v.may_declare(outer, u.member))
+            || promoted(merged, u) != Some(true)
+        {
+            continue;
+        }
+        let kept = user.uses.iter().any(|w| {
+            (w.file, w.ty, w.member) == (u.file, u.ty, u.member) && promoted(user, w) == Some(true)
+        });
+        if kept {
+            broken.entry(u.file).or_default().insert(u.member);
+        }
+    }
+    broken.retain(|&i, _| !constrained(i));
+    // The field that took the place of the embedded one.
+    let old = &base.structure(&outer)?.1.members;
+    let new = remover.structure(&outer)?.1.named.iter();
+    let field = new
+        .filter(|(n, ty)| *ty == lost.embedded && !old.contains(n))
+        .map(|(n, _)| *n)
+        .next();
+    let (o, side, other) = (lost.embedded, lost.side.name(), lost.side.other().name());
+    let did = match field {
+        Some(p) => format!("{side} turned the embedded `{o}` of `{name}` into the field `{p}`"),
+        None => format!("{side} removed the embedded `{o}` of `{name}`"),
+    };
+    for (i, names) in broken {
+        let list: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+        out.push(Finding {
+            path: files.get(i)?.path.map(str::to_string),
+            kind: FindingKind::BrokenReference,
+            symbol: format!("{name}.{}", names.first()?),
+            side: Some(lost.side),
+            message: format!(
+                "{did}, but {other} uses {} on it, which the merge kept",
+                list.join(", ")
+            ),
+        });
+    }
+    Some(())
+}
+
+/// What the `type_spec` or `type_alias` at `spec`, at the top level, declares.
+/// `has_sync`: the file imports `sync` under its own name.
+fn go_type_decl<'a>(spec: Node, has_sync: bool, src: &'a str) -> GoTypeDecl<'a> {
+    if spec.kind() != "type_spec" {
+        return GoTypeDecl::Alias;
+    }
+    let generic = spec.child_by_field_name("type_parameters").is_some();
+    let ty = spec.child_by_field_name("type");
+    let Some(ty) = ty.filter(|t| t.kind() == "struct_type" && !generic) else {
+        return GoTypeDecl::Other;
+    };
+    let mut out = GoStruct::default();
+    for list in go_children(ty) {
+        for member in go_struct_members(list, src) {
+            let Some(name) = member.name else {
+                return GoTypeDecl::Other;
+            };
+            out.members.insert(name);
+            let ty = go_field_type(&member, src);
+            if member.embedded {
+                out.embeds.push(match ty {
+                    Some((None, o)) => GoEmbed::Own(o),
+                    Some((Some("sync"), "Mutex" | "RWMutex")) if has_sync => GoEmbed::Lock,
+                    _ => GoEmbed::Unknown,
+                });
+            } else if let Some((None, ty)) = ty {
+                out.named.push((name, ty));
+            }
+        }
+    }
+    GoTypeDecl::Struct(out)
+}
+
+/// The `var_spec`s of a `var_declaration`, also those in parentheses.
+fn go_var_specs(decl: Node) -> Vec<Node> {
+    go_children(decl)
+        .into_iter()
+        .flat_map(|n| match n.kind() {
+            "var_spec_list" => go_children(n),
+            _ => vec![n],
+        })
+        .filter(|n| n.kind() == "var_spec")
+        .collect()
+}
+
+/// The selectors `v.member` in a top-level function, where it is clear which
+/// `v` is meant: a parameter, the receiver or a local with a written type
+/// whose name the function binds once, or a name it does not bind.
+fn go_selections<'a>(function: Node, src: &'a str) -> Vec<(GoOperand<'a>, &'a str)> {
+    if go_generic(function, src) {
+        return Vec::new();
+    }
+    let params = go_param_types(function, src);
+    // Locals with a written type, and where each one is known.
+    let mut locals: HashMap<&str, (GoParamType, Range<usize>)> = HashMap::new();
+    let mut found = Vec::new();
+    let bound = go_bound(function, src, |node| match node.kind() {
+        "var_declaration" => {
+            let Some(end) = node.parent().map(|block| block.end_byte()) else {
+                return;
+            };
+            for spec in go_var_specs(node) {
+                let ty = spec.child_by_field_name("type");
+                let Some(ty) = ty.and_then(|t| go_param_type(t, src)) else {
+                    continue;
+                };
+                let mut c = spec.walk();
+                for name in spec.children_by_field_name("name", &mut c) {
+                    let known = spec.end_byte()..end;
+                    locals.extend(text(name, src).map(|n| (n, (ty, known))));
+                }
+            }
+        }
+        "selector_expression" => {
+            let field = |name| node.child_by_field_name(name);
+            let operand = field("operand").filter(|o| o.kind() == "identifier");
+            let names = operand.and_then(|o| Some((text(o, src)?, text(field("field")?, src)?)));
+            found.extend(names.map(|(v, member)| (node.start_byte(), v, member)));
+        }
+        _ => {}
+    });
+    found
+        .into_iter()
+        .filter_map(|(at, v, member)| {
+            let operand = match bound.get(v) {
+                None => GoOperand::Free(v),
+                Some(1) => GoOperand::Typed(match (params.get(v), locals.get(v)) {
+                    (Some(ty), _) => *ty,
+                    // A local type or variable may hide the type's name.
+                    (None, Some((ty, known)))
+                        if known.contains(&at) && !bound.contains_key(ty.0.unwrap_or(ty.1)) =>
+                    {
+                        *ty
+                    }
+                    _ => return None,
+                }),
+                Some(_) => return None,
+            };
+            Some((operand, member))
+        })
+        .collect()
 }
 
 // ------------------------------------------------------------ TypeScript
@@ -5563,6 +6180,82 @@ mod tests {
     }
 
     /// The first node of `kind` in `src`, parsed as `lang`, handed to `f`.
+    #[test]
+    fn go_unembedded_only_names_an_embedded_type_one_side_lost() {
+        let k = |fields: &str| format!("package a\n\ntype K struct {{\n{fields}\n}}\n");
+        let none = || "package a\n".to_string();
+        // Base and the changed side, each as the texts of two files.
+        let cases = [
+            ("named", [k("\tO"), none()], [k("\tP O"), none()], true),
+            ("pointer", [k("\t*O"), none()], [k("\tP *O"), none()], true),
+            (
+                "removed",
+                [k("\tO\n\tA int"), none()],
+                [k("\tA int"), none()],
+                true,
+            ),
+            (
+                "added field",
+                [k("\tO"), none()],
+                [k("\tO\n\tA int"), none()],
+                false,
+            ),
+            (
+                "renamed field",
+                [k("\tO\n\tA O"), none()],
+                [k("\tO\n\tB O"), none()],
+                false,
+            ),
+            (
+                "now a pointer",
+                [k("\tO"), none()],
+                [k("\t*O"), none()],
+                false,
+            ),
+            ("moved", [k("\tO"), none()], [none(), k("\tO")], false),
+            (
+                "other package",
+                [k("\tb.O"), none()],
+                [k("\tP b.O"), none()],
+                false,
+            ),
+            (
+                "generic",
+                [k("\tO[int]"), none()],
+                [k("\tP O[int]"), none()],
+                false,
+            ),
+        ];
+        for (name, base, changed, expect) in &cases {
+            for side in [MergeSide::Ours, MergeSide::Theirs] {
+                let (ours, theirs) = match side {
+                    MergeSide::Ours => (changed, base),
+                    MergeSide::Theirs => (base, changed),
+                };
+                let read = |src| {
+                    let parsed = crate::parse::parse_with_tree(Language::Go, src).unwrap();
+                    collect(Family::Go, &parsed.tree, src).unwrap()
+                };
+                let rows = [0, 1].map(|i| [base, ours, theirs].map(|v| read(&v[i])));
+                let found = go_unembedded(["a/a.go", "a/b.go"].into_iter().zip(&rows));
+                let want = GoUnembedded {
+                    outer: (("a", "a"), "K"),
+                    embedded: "O",
+                    side,
+                };
+                let want = if *expect { vec![want] } else { Vec::new() };
+                assert_eq!(found, want, "{name} ({side:?})");
+            }
+            let read = |src| {
+                let parsed = crate::parse::parse_with_tree(Language::Go, src).unwrap();
+                collect(Family::Go, &parsed.tree, src).unwrap()
+            };
+            let rows = [0, 1].map(|i| [base, changed, changed].map(|v| read(&v[i])));
+            let found = go_unembedded(["a/a.go", "a/b.go"].into_iter().zip(&rows));
+            assert_eq!(found, [], "{name}: both sides");
+        }
+    }
+
     fn with_first<R>(lang: Language, src: &str, kind: &str, f: impl FnOnce(Node) -> R) -> R {
         let parsed = crate::parse::parse_with_tree(lang, src).expect("parses");
         let mut stack = vec![parsed.tree.root_node()];
