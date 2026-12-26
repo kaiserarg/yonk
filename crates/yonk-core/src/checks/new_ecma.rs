@@ -1,7 +1,9 @@
 //! Part of check 5, [`FindingKind::MissingField`]: one side makes a
 //! TypeScript class abstract, or its constructor private or protected, and the
 //! other side adds a `new K()` of it (bead yonk-45ji2). Git merges this clean
-//! and the result does not compile.
+//! and the result does not compile. After a constructor became private, that
+//! also goes for a new class that extends exactly `K` outside `K` itself (bead
+//! yonk-1lp83.369); what is said of a `new` below holds for its `extends` too.
 //!
 //! The `new` is in the file that declares the class or in one that imports it
 //! by name, as the default, or as a member of a namespace (`import * as a`,
@@ -35,6 +37,10 @@
 //! namespace that the file also uses as a whole (`f(a)`) or shadows, or a
 //! protected class's `new` inside a class that extends something else.
 //! JavaScript callers are not reported: the modifiers are gone at run time.
+//! Of the classes that extend `K`, those of a class that is abstract as well
+//! are not seen, nor `extends (K)`, `extends mixin(K)` and declaration files,
+//! which `skipLibCheck` leaves unchecked. A file that adds both a `new` and a
+//! subclass gets one finding, which names only the `new`.
 //!
 //! Which class changed is read from the entities, so a merge without such a
 //! change walks no tree and parses nothing again.
@@ -46,6 +52,7 @@ use super::{
 };
 use crate::{EntityKind, Language};
 use std::collections::BTreeSet;
+use std::ops::AddAssign;
 use tree_sitter::{Node, Tree};
 
 /// The entity name of a default export without a name of its own, and the name
@@ -70,7 +77,7 @@ fn is_typed(lang: Language) -> bool {
 }
 
 /// The classes of `f` that `side` may have closed while the other side added
-/// a `new` of them, judged by the texts alone.
+/// a `new` or a subclass of them, judged by the texts alone.
 fn candidates<'a>(files: &[FileAnalysis], f: &FileAnalysis<'a>, side: MergeSide) -> Vec<&'a str> {
     let (x, y) = (side.version(), side.other().version());
     let closes = |v: usize| {
@@ -86,7 +93,8 @@ fn candidates<'a>(files: &[FileAnalysis], f: &FileAnalysis<'a>, side: MergeSide)
     {
         return Vec::new();
     }
-    let may_add = |name: &str| {
+    // `private` is whether a class may extend it no more.
+    let may_add = |name: &str, private: bool| {
         // A default import can give the class any name.
         let default = mentions(f.src[MERGED], DEFAULT);
         // So can `export { K as L }`.
@@ -95,7 +103,7 @@ fn candidates<'a>(files: &[FileAnalysis], f: &FileAnalysis<'a>, side: MergeSide)
             let both = |word: &str| mentions(g.src[y], word) && mentions(g.src[MERGED], word);
             is_typed(g.lang)
                 && g.src[y] != g.src[BASE]
-                && both("new")
+                && (both("new") || (private && both("extends")))
                 && (both(name) || (any_name && both("import")))
         })
     };
@@ -123,7 +131,12 @@ fn candidates<'a>(files: &[FileAnalysis], f: &FileAnalysis<'a>, side: MergeSide)
                             || has_words(t, &["protected", "constructor"])
                     })
             };
-            closed(x) && !closed(BASE) && may_add(name)
+            let private = || {
+                def_texts(f, x, &format!("{name}.constructor"))
+                    .iter()
+                    .any(|t| has_words(t, &["private", "constructor"]))
+            };
+            closed(x) && !closed(BASE) && may_add(name, private())
         })
         .collect()
 }
@@ -154,6 +167,28 @@ enum State {
     Private,
     /// Only the class and its subclasses.
     Protected,
+}
+
+/// The uses of a class that its [`State`] does not allow.
+#[derive(Clone, Copy, Default)]
+struct Uses {
+    /// `new K()`.
+    new: usize,
+    /// `class S extends K`, only of a [`State::Private`] class.
+    extends: usize,
+}
+
+impl Uses {
+    fn total(self) -> usize {
+        self.new + self.extends
+    }
+}
+
+impl AddAssign for Uses {
+    fn add_assign(&mut self, other: Self) {
+        self.new += other.new;
+        self.extends += other.extends;
+    }
 }
 
 /// The state of the top-level class `name`, or of the default class without a
@@ -231,8 +266,8 @@ struct Target<'f, 'a> {
 }
 
 impl<'a> Target<'_, 'a> {
-    /// Report each file with a `new` that the other side added, if `side`
-    /// closed the class.
+    /// Report each file with a `new` or a subclass that the other side added, if
+    /// `side` closed the class.
     fn check(&self, side: MergeSide, out: &mut Vec<Finding>) -> Option<()> {
         let (x, y) = (side.version(), side.other().version());
         let f = self.files.get(self.home)?;
@@ -274,29 +309,39 @@ impl<'a> Target<'_, 'a> {
                 continue;
             }
             let uses = |v: usize| self.uses(i, v, closed, &exported);
-            // Without this count, a `new` that moved out of the file looks new.
+            // Without this count, a use that moved out of the file looks new.
             let breaking = uses(x)?;
             let Some(merged) = uses(MERGED) else {
                 continue;
             };
-            before += breaking;
-            after += merged;
-            let added = merged.saturating_sub(breaking);
+            before += breaking.total();
+            after += merged.total();
+            // Of both kinds: a subclass in place of a `new` is as broken.
+            let added = merged.total().saturating_sub(breaking.total());
             if added == 0 {
                 continue;
             }
             if let (Some(using), Some(base)) = (uses(y), uses(BASE)) {
-                if using > base {
+                if using.total() > base.total() {
                     // Then no other file can use the class's own name.
                     let renamed = merged_names.first().filter(|_| i != self.home);
-                    found.push((g.path, *renamed.unwrap_or(&self.name), added));
+                    let new = merged.new.saturating_sub(breaking.new).min(added);
+                    let uses = if new > 0 {
+                        Uses { new, extends: 0 }
+                    } else {
+                        Uses {
+                            new: 0,
+                            extends: added,
+                        }
+                    };
+                    found.push((g.path, *renamed.unwrap_or(&self.name), uses));
                 }
             }
         }
         if after <= before {
             return None;
         }
-        for (path, called, count) in found {
+        for (path, called, uses) in found {
             // A closed constructor that also takes other arguments now.
             let reported = out.iter().any(|o| {
                 o.kind == FindingKind::ArityMismatch
@@ -305,20 +350,21 @@ impl<'a> Target<'_, 'a> {
                     && o.side == Some(side)
             });
             if !reported {
-                out.push(self.finding(path, side, closed, called, count));
+                out.push(self.finding(path, side, closed, called, uses));
             }
         }
         Some(())
     }
 
     /// The finding for the file at `path`, which knows the class as `called`.
+    /// It names the added `uses` of one kind.
     fn finding(
         &self,
         path: Option<&str>,
         side: MergeSide,
         closed: State,
         called: &str,
-        count: usize,
+        uses: Uses,
     ) -> Finding {
         let class = match self.name {
             DEFAULT => "the default class".to_string(),
@@ -329,11 +375,15 @@ impl<'a> Target<'_, 'a> {
             State::Protected => format!("the constructor of {class} protected"),
             _ => format!("{class} abstract"),
         };
-        let uses = match (called, count) {
-            (DEFAULT, 1) => "a `new` of it".to_string(),
-            (DEFAULT, n) => format!("{n} `new` expressions of it"),
-            (_, 1) => format!("`new {called}()`"),
-            (_, n) => format!("{n} uses of `new {called}()`"),
+        let uses = match (called, uses) {
+            (DEFAULT, Uses { new: 0, extends: 1 }) => "a class that extends it".to_string(),
+            (DEFAULT, Uses { new: 0, extends: n }) => format!("{n} classes that extend it"),
+            (_, Uses { new: 0, extends: 1 }) => format!("a class that extends `{called}`"),
+            (_, Uses { new: 0, extends: n }) => format!("{n} classes that extend `{called}`"),
+            (DEFAULT, Uses { new: 1, .. }) => "a `new` of it".to_string(),
+            (DEFAULT, Uses { new: n, .. }) => format!("{n} `new` expressions of it"),
+            (_, Uses { new: 1, .. }) => format!("`new {called}()`"),
+            (_, Uses { new: n, .. }) => format!("{n} uses of `new {called}()`"),
         };
         Finding {
             path: path.map(str::to_string),
@@ -348,9 +398,9 @@ impl<'a> Target<'_, 'a> {
         }
     }
 
-    /// How often version `v` of file `i` creates the class where a `closed`
-    /// one can't be; `None` if the file can't be judged.
-    fn uses(&self, i: usize, v: usize, closed: State, exported: &Exported) -> Option<usize> {
+    /// How often version `v` of file `i` creates or extends the class where a
+    /// `closed` one can't be; `None` if the file can't be judged.
+    fn uses(&self, i: usize, v: usize, closed: State, exported: &Exported) -> Option<Uses> {
         let f = self.files.get(i)?;
         let src = f.src[v];
         let (named, default) = (exported.named[v], exported.default[v]);
@@ -359,11 +409,13 @@ impl<'a> Target<'_, 'a> {
         let unnamed = self.name == DEFAULT;
         let named_here = !unnamed && mentions(src, self.name);
         let imported = default || renamed.iter().any(|name| mentions(src, name));
+        let used = mentions(src, "new") || (closed == State::Private && mentions(src, "extends"));
         if !is_typed(f.lang)
             || (unnamed && i == self.home)
-            || !(named_here || (imported && mentions(src, "new")))
+            || !(named_here || (imported && used))
+            || f.path.is_some_and(is_declaration_file)
         {
-            return Some(0);
+            return Some(Uses::default());
         }
         if !f.tree_ok(v) {
             return None;
@@ -379,7 +431,7 @@ impl<'a> Target<'_, 'a> {
             return count_new(tree, src, self.name, true, closed);
         }
         let is_import = |m: &str| (named && m == self.name) || renamed.contains(&m);
-        let mut count = 0;
+        let mut count = Uses::default();
         for (local, source) in imports(tree, src, is_import, default) {
             if self.is_home(f.path, source) {
                 if silenced {
@@ -388,7 +440,7 @@ impl<'a> Target<'_, 'a> {
                 count += count_new(tree, src, local, false, closed)?;
             }
         }
-        if src.contains('*') && mentions(src, "new") {
+        if src.contains('*') && used {
             // `new a.L()` is not reported, but it is there before a `new L()`.
             let before = v == BASE || v == exported.closing;
             let is_member = |m: &str| {
@@ -419,12 +471,20 @@ impl<'a> Target<'_, 'a> {
     }
 }
 
-/// The `new local()` in one file that a `closed` class does not allow; `None`
+/// Whether the file at `path` only declares types. It has no `new`.
+fn is_declaration_file(path: &str) -> bool {
+    [".d.ts", ".d.mts", ".d.cts"]
+        .iter()
+        .any(|end| path.ends_with(end))
+}
+
+/// The `new local()` in one file that a `closed` class does not allow, and the
+/// classes that extend it if it is [`State::Private`]; `None`
 /// if the name may mean something else somewhere in it, such as when two
 /// imports bind it. `home` is whether the file declares the class. Iterative:
 /// deep trees must not overflow the stack.
-fn count_new(tree: &Tree, src: &str, local: &str, home: bool, closed: State) -> Option<usize> {
-    let mut count = 0;
+fn count_new(tree: &Tree, src: &str, local: &str, home: bool, closed: State) -> Option<Uses> {
+    let mut count = Uses::default();
     // The class itself binds the name in its own file.
     let mut bound = home;
     let mut cursor = tree.walk();
@@ -434,7 +494,11 @@ fn count_new(tree: &Tree, src: &str, local: &str, home: bool, closed: State) -> 
             let parent = node.parent()?;
             if parent.kind() == "new_expression" && is_field(parent, "constructor", node) {
                 let allowed = is_allowed(parent, src, closed, home.then_some(local))?;
-                count += usize::from(!allowed);
+                count.new += usize::from(!allowed);
+            } else if closed == State::Private && is_extended(parent, node) {
+                // A class inside a private one may extend it.
+                let allowed = home && is_inside(parent, src, local);
+                count.extends += usize::from(!allowed);
             } else if !is_harmless(node, parent, home) {
                 return None;
             } else if is_import_binding(node, parent) {
@@ -455,23 +519,24 @@ fn count_new(tree: &Tree, src: &str, local: &str, home: bool, closed: State) -> 
     }
 }
 
-/// The `new space.K()` in one file that a `closed` class does not allow, where
+/// The `new space.K()` in one file that a `closed` class does not allow, and
+/// the classes that extend `space.K` if it is [`State::Private`], where
 /// `space` is an `import * as` of the declaring file and `is_member` tells
 /// which of its members are the class. If `space` may mean something else
 /// somewhere in the file, or is used as a whole, that is `None` when the file
-/// has any `new` through it, and otherwise 0: the namespace then says nothing
-/// against a `new K()` by name. Iterative, like [`count_new`].
+/// has any such use through it, and otherwise none: the namespace then says
+/// nothing against a use by name. Iterative, like [`count_new`].
 fn count_new_in(
     tree: &Tree,
     src: &str,
     space: &str,
     is_member: impl Fn(&str) -> bool,
     closed: State,
-) -> Option<usize> {
-    let mut count = 0;
+) -> Option<Uses> {
+    let mut count = Uses::default();
     let mut bound = false;
     // Whether `space` has a use that isn't understood, and whether anything
-    // may be created through it, as in `new a["K"]()`.
+    // may be created or extended through it, as in `new a["K"]()`.
     let (mut unclear, mut created) = (false, false);
     let mut cursor = tree.walk();
     loop {
@@ -479,18 +544,25 @@ fn count_new_in(
         if node.kind() == "new_expression" {
             created |= node_field(node, "constructor", src).is_some_and(|c| mentions(c, space));
         }
+        if closed == State::Private && node.kind() == "extends_clause" {
+            created |= node_field(node, "value", src).is_some_and(|c| mentions(c, space));
+        }
         if is_name(node, src, space) {
             let parent = node.parent()?;
             match parent.kind() {
                 "namespace_import" if !bound => bound = true,
                 "member_expression" if is_field(parent, "object", node) => {
                     let around = parent.parent()?;
+                    let of_class = || node_field(parent, "property", src).is_some_and(&is_member);
                     if around.kind() == "new_expression"
                         && is_field(around, "constructor", parent)
-                        && node_field(parent, "property", src).is_some_and(&is_member)
+                        && of_class()
                     {
                         let allowed = is_allowed(around, src, closed, None)?;
-                        count += usize::from(!allowed);
+                        count.new += usize::from(!allowed);
+                    } else if closed == State::Private && is_extended(around, parent) && of_class()
+                    {
+                        count.extends += 1;
                     }
                 }
                 // The types `a.K` and `a.b.K`.
@@ -505,7 +577,7 @@ fn count_new_in(
         while !cursor.goto_next_sibling() {
             if !cursor.goto_parent() {
                 if unclear || !bound {
-                    return (!created).then_some(0);
+                    return (!created).then_some(Uses::default());
                 }
                 return Some(count);
             }
@@ -541,6 +613,11 @@ fn is_allowed(new: Node, src: &str, closed: State, home: Option<&str>) -> Option
         }
     }
     sure.then_some(false)
+}
+
+/// Whether `node` is exactly what a class with the clause `parent` extends.
+fn is_extended(parent: Node, node: Node) -> bool {
+    parent.kind() == "extends_clause" && is_field(parent, "value", node)
 }
 
 /// What `class` extends, as it is written there.
@@ -831,9 +908,8 @@ mod tests {
     use super::run;
 
     /// The findings of a merge in which theirs edits `k.ts` from `base` to
-    /// `theirs` and ours adds a `new K()`, and how many parses they took.
-    fn check(base: &str, theirs: &str) -> (usize, usize) {
-        let user = "import { K } from \"./k\";\n\nexport const k = new K();\n";
+    /// `theirs` and ours adds the file `user`, and how many parses they took.
+    fn check(base: &str, theirs: &str, user: &str) -> (usize, usize) {
         let versions = [
             FileVersions {
                 path: "k.ts",
@@ -860,6 +936,26 @@ mod tests {
         let mut out = Vec::new();
         run(&files, &mut out);
         (out.len(), parses() - before)
+    }
+
+    const NEW: &str = "import { K } from \"./k\";\n\nexport const k = new K();\n";
+    const EXTENDS: &str = "import { K } from \"./k\";\n\nexport class S extends K {}\n";
+
+    #[test]
+    fn a_subclass_parses_nothing_unless_a_constructor_became_private() {
+        let open = "export class K {\n  constructor() {}\n  a = 1;\n}\n";
+        let private = open.replace("constructor", "private constructor");
+        for (name, base, theirs) in [
+            ("a method body", open, open.replace("{}", "{ go(); }")),
+            ("abstract", open, open.replace("class", "abstract class")),
+            ("protected", open, private.replace("private", "protected")),
+            ("private before", &private, private.replace('1', "2")),
+        ] {
+            assert_eq!(check(base, &theirs, EXTENDS), (0, 0), "{name}");
+        }
+        let (found, parses) = check(open, &private, EXTENDS);
+        assert_eq!(found, 1);
+        assert!(parses > 0, "the count above would miss a parse");
     }
 
     #[test]
@@ -942,9 +1038,9 @@ mod tests {
                 open.replace("return", "// abstract, private\n    return"),
             ),
         ] {
-            assert_eq!(check(base, &theirs), (0, 0), "{name}");
+            assert_eq!(check(base, &theirs, NEW), (0, 0), "{name}");
         }
-        let (found, parses) = check(open, &closed);
+        let (found, parses) = check(open, &closed, NEW);
         assert_eq!(found, 1);
         assert!(parses > 0, "the count above would miss a parse");
     }
