@@ -29,6 +29,12 @@
 //! `k: &K` for `&self`, `k: &mut K` for `&mut self` and `k: K` for `self`.
 //! Rust then tries the type's own method before any trait's.
 //!
+//! So is a method of a generic type, when its `impl` is for every `K`: as many
+//! type parameters as `K` has, each an argument of `K` once, and no bound or
+//! `where` on either (`struct K<T>` with `impl<T> K<T>`). No other `impl` can
+//! then have a method of that name. The receiver's type must be written with
+//! arguments (`k: &K<u8>`), and the message names the lines of the calls.
+//!
 //! # What is left out
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
@@ -63,8 +69,11 @@
 //!   `&self`), or that a macro in the function also uses;
 //! - a macro redefined in a file that is not part of the merge is not seen, so
 //!   its arguments are read as the standard one's;
-//! - a method of a generic type, or of an `impl` in another file or module
-//!   than its type;
+//! - a method of an `impl` in another file or module than its type;
+//! - a method of a generic type whose `impl` is for particular arguments
+//!   (`impl K<u8>`, `impl<T> K<Vec<T>>`), or where the type or the `impl` has a
+//!   bound, a `where`, or a lifetime or const parameter; and a call on a
+//!   receiver of a generic type written without arguments (`k: &K`);
 //! - a function under `#[cfg]`.
 //!
 //! # Cost
@@ -81,7 +90,7 @@ use super::paths_rust::{
 use super::{
     mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
 };
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::Node;
 
 /// Attributes that change neither whether a function exists nor what it is.
@@ -160,12 +169,13 @@ fn findings(files: &[RustFile], names: &[HashSet<&str>], opaque: &[&str]) -> Opt
     // The targets' names that are also a trait's method in some version.
     let mut in_traits = HashSet::new();
     let merged = misuses(files, &targets, &macros, MERGED, &mut in_traits)?;
-    let mut called = merged.iter().map(|c| c.iter().any(|&n| n > 0));
+    let any = |lines: &[Vec<usize>]| lines.iter().any(|l| !l.is_empty());
+    let mut called = merged.iter().map(|c| any(c));
     targets.retain(|_| called.next().unwrap_or(false));
     if targets.is_empty() {
         return Some(Vec::new());
     }
-    let merged = merged.iter().filter(|c| c.iter().any(|&n| n > 0));
+    let merged = merged.iter().filter(|c| any(c));
     let base = misuses(files, &targets, &macros, BASE, &mut in_traits)?;
     let ours = misuses(files, &targets, &macros, OURS, &mut in_traits)?;
     let theirs = misuses(files, &targets, &macros, THEIRS, &mut in_traits)?;
@@ -177,7 +187,7 @@ fn findings(files: &[RustFile], names: &[HashSet<&str>], opaque: &[&str]) -> Opt
             MergeSide::Ours => (ours, theirs),
             MergeSide::Theirs => (theirs, ours),
         };
-        if side.iter().any(|&n| n > 0) {
+        if any(side) {
             continue; // Broken before the merge.
         }
         if t.method.is_some() && in_traits.contains(t.name) {
@@ -188,8 +198,12 @@ fn findings(files: &[RustFile], names: &[HashSet<&str>], opaque: &[&str]) -> Opt
             None => t.name.to_string(),
         };
         let counts = merged.iter().zip(other.iter().zip(base));
-        for (f, (&merged, (other, base))) in files.iter().zip(counts) {
-            if merged > 0 && other > base {
+        for (f, (merged, (other, base))) in files.iter().zip(counts) {
+            if !merged.is_empty() && other.len() > base.len() {
+                let place = match t.arity() {
+                    0 => String::new(),
+                    _ => at_lines(merged),
+                };
                 out.push(Finding {
                     path: f.path.map(str::to_string),
                     kind: FindingKind::ArityMismatch,
@@ -197,7 +211,7 @@ fn findings(files: &[RustFile], names: &[HashSet<&str>], opaque: &[&str]) -> Opt
                     side: Some(t.side),
                     message: format!(
                         "{} made `{label}` async, but {} added a call that uses its result \
-                         without `.await`",
+                         without `.await`{place}",
                         t.side.name(),
                         t.side.other().name(),
                     ),
@@ -206,6 +220,16 @@ fn findings(files: &[RustFile], names: &[HashSet<&str>], opaque: &[&str]) -> Opt
         }
     }
     Some(out)
+}
+
+/// ` (line 2)` or ` (lines 2, 5)`.
+fn at_lines(lines: &[usize]) -> String {
+    let lines: Vec<String> = BTreeSet::from_iter(lines)
+        .into_iter()
+        .map(usize::to_string)
+        .collect();
+    let noun = if lines.len() == 1 { "line" } else { "lines" };
+    format!(" ({noun} {})", lines.join(", "))
 }
 
 /// Whether a module may not be where its file's path says.
@@ -292,6 +316,8 @@ enum Via {
 struct Method<'a> {
     owner: &'a str,
     via: Via,
+    /// How many type parameters the owner has.
+    arity: usize,
 }
 
 /// A function or method that one side made `async`.
@@ -318,14 +344,17 @@ struct Definition {
     returns: Returns,
     /// `None` for a free function.
     via: Option<Via>,
+    /// How many type parameters the type it is a method of has.
+    arity: usize,
 }
 
 /// One declaration of a type in a file.
 struct Declared<'a> {
     scope: Vec<&'a str>,
     name: &'a str,
-    /// Whether it is a plain struct, enum or union that is always there.
-    plain: bool,
+    /// How many type parameters it has. `None` unless it is a struct, enum or
+    /// union that is always there and takes any types (see [`type_params`]).
+    arity: Option<usize>,
 }
 
 /// What a function's declared return type says about its result.
@@ -356,6 +385,11 @@ impl<'a> Target<'a> {
 
     fn via(&self) -> Option<Via> {
         self.method.as_ref().map(|m| m.via)
+    }
+
+    /// How many type parameters a method's type has.
+    fn arity(&self) -> usize {
+        self.method.as_ref().map_or(0, |m| m.arity)
     }
 }
 
@@ -412,14 +446,17 @@ fn made_async<'a>(
             let method = match (owner, base.via) {
                 (None, None) => None,
                 (Some(owner), Some(via)) => {
-                    let same = [ours, theirs, merged].iter().all(|d| d.via == Some(via));
+                    let arity = base.arity;
+                    let same = [ours, theirs, merged]
+                        .iter()
+                        .all(|d| d.via == Some(via) && d.arity == arity);
                     if !same
-                        || !types.iter().all(|t| is_plain_type(t, &scope, owner))
+                        || !types.iter().all(|t| is_plain_type(t, &scope, owner, arity))
                         || may_deref(files, opaque, owner)
                     {
                         continue;
                     }
-                    Some(Method { owner, via })
+                    Some(Method { owner, via, arity })
                 }
                 _ => continue,
             };
@@ -439,8 +476,9 @@ fn made_async<'a>(
 }
 
 /// The inline modules around the function `item`, the type it is a method of,
-/// and what it is there. `None` when it is neither a free function nor in a
-/// plain `impl K`.
+/// and what it is there: `None` when we can't use it, such as in an `impl` for
+/// some arguments of `K` only. `None` for all when it is neither a free
+/// function nor in an `impl K` or `impl K<..>`.
 #[allow(clippy::type_complexity)]
 fn definition<'a>(
     item: Node,
@@ -454,6 +492,7 @@ fn definition<'a>(
             is_async,
             returns,
             via: None,
+            arity: 0,
         };
         return Some((scope, None, there.then_some(free)));
     }
@@ -463,21 +502,66 @@ fn definition<'a>(
         .parent()
         .filter(|p| p.kind() == "impl_item")?;
     let has = |field| block.child_by_field_name(field).is_some();
-    if has("trait")
-        || has("type_parameters")
-        || block.child_by_field_name("type")?.kind() != "type_identifier"
-    {
+    if has("trait") {
         return None;
     }
+    let ty = block.child_by_field_name("type")?;
+    let (owner, arity) = match ty.kind() {
+        "type_identifier" if !has("type_parameters") => (name(block, "type", src)?, Some(0)),
+        "generic_type" if ty.child_by_field_name("type")?.kind() == "type_identifier" => {
+            (name(ty, "type", src)?, general_arity(block, ty, src))
+        }
+        _ => return None,
+    };
     let (scope, false) = scope(block, src)? else {
         return None;
     };
-    let method = self_via(item).filter(|_| there).map(|via| Definition {
-        is_async,
-        returns,
-        via: Some(via),
-    });
-    Some((scope, Some(name(block, "type", src)?), method))
+    let method = self_via(item)
+        .zip(arity)
+        .filter(|_| there)
+        .map(|(via, arity)| Definition {
+            is_async,
+            returns,
+            via: Some(via),
+            arity,
+        });
+    Some((scope, Some(owner), method))
+}
+
+/// The names of the type parameters of `item`, a type or an `impl`. `None` when
+/// it may not take every type, or has parameters of another kind.
+fn type_params<'a>(item: Node, src: &'a str) -> Option<Vec<&'a str>> {
+    let Some(params) = item.child_by_field_name("type_parameters") else {
+        return Some(Vec::new());
+    };
+    if children(item).iter().any(|n| n.kind() == "where_clause") {
+        return None;
+    }
+    children(params)
+        .into_iter()
+        .filter(Node::is_named)
+        .map(|p| {
+            let any = p.kind() == "type_parameter" && p.child_by_field_name("bounds").is_none();
+            name(p, "name", src).filter(|_| any)
+        })
+        .collect()
+}
+
+/// How many arguments the type `ty` of the `impl` `block` has, if they are the
+/// parameters of `block`, each once: `impl<A, B> K<B, A>`.
+fn general_arity(block: Node, ty: Node, src: &str) -> Option<usize> {
+    let params = type_params(block, src)?;
+    let arguments = children(ty.child_by_field_name("type_arguments")?);
+    let arguments: Vec<&str> = arguments
+        .into_iter()
+        .filter(Node::is_named)
+        .map(|a| text(a, src).filter(|_| a.kind() == "type_identifier"))
+        .map(|a| a.map(|a| a.strip_prefix("r#").unwrap_or(a)))
+        .collect::<Option<_>>()?;
+    let each_once = !params.is_empty()
+        && arguments.len() == params.len()
+        && params.iter().all(|p| arguments.contains(p));
+    each_once.then_some(params.len())
 }
 
 /// How the function `item` takes `self`; `None` for `self: T` or no `self`.
@@ -498,19 +582,19 @@ fn declared<'a>(item: Node, src: &'a str) -> Option<Declared<'a>> {
     let (scope, false) = scope(item, src)? else {
         return None;
     };
+    let usable = item.kind() != "type_item" && always_there(item, src, HARMLESS_ON_TYPES);
     Some(Declared {
         scope,
         name: name(item, "name", src)?,
-        plain: item.kind() != "type_item"
-            && item.child_by_field_name("type_parameters").is_none()
-            && always_there(item, src, HARMLESS_ON_TYPES),
+        arity: type_params(item, src).filter(|_| usable).map(|p| p.len()),
     })
 }
 
-/// Whether `types` declares `name` in `scope` once, as a plain type.
-fn is_plain_type(types: &[Declared], scope: &[&str], name: &str) -> bool {
+/// Whether `types` declares `name` in `scope` once, as a type with `arity` type
+/// parameters that take any type.
+fn is_plain_type(types: &[Declared], scope: &[&str], name: &str, arity: usize) -> bool {
     let mut same = types.iter().filter(|t| t.name == name && t.scope == scope);
-    same.next().is_some_and(|t| t.plain) && same.next().is_none()
+    same.next().is_some_and(|t| t.arity == Some(arity)) && same.next().is_none()
 }
 
 /// Whether some text of the merge may implement `Deref` for the type `owner`.
@@ -640,6 +724,10 @@ struct Call<'a> {
     path: Vec<&'a str>,
     /// How the receiver of a method call has that type.
     via: Option<Via>,
+    /// Whether that type is written with arguments: `K<u8>`.
+    generic: bool,
+    /// Its line in the file, from 1.
+    line: usize,
     misuse: Misuse,
     /// The one of [`MACROS`] it is an argument of.
     in_macro: Option<&'a str>,
@@ -823,17 +911,20 @@ impl<'a> Facts<'a> {
             return;
         };
         let mut via = None;
+        let mut generic = false;
         if callee.kind() == "field_expression" {
-            let Some((held, ty)) = receiver(callee, src) else {
+            let Some((held, ty, with_arguments)) = receiver(callee, src) else {
                 return;
             };
-            (via, path) = (Some(held), ty);
+            (via, path, generic) = (Some(held), ty, with_arguments);
         }
         if let Some((scope, nested)) = scope(node, src) {
             self.calls.push(Call {
                 name,
                 path,
                 via,
+                generic,
+                line: callee.end_position().row + 1,
                 misuse,
                 in_macro: None,
                 scope,
@@ -888,6 +979,8 @@ impl<'a> Facts<'a> {
                     name,
                     path,
                     via: None,
+                    generic: false,
+                    line: node.start_position().row + 1,
                     misuse: Misuse::Value,
                     in_macro: Some(in_macro),
                     scope: scope.clone(),
@@ -938,7 +1031,7 @@ impl<'a> Facts<'a> {
     }
 }
 
-/// How many misused calls version `v` has, by target and file. `None`
+/// The lines of the misused calls version `v` has, by target and file. `None`
 /// when a file can't be parsed again. Adds the names that a trait has a method
 /// of to `in_traits`.
 fn misuses<'a>(
@@ -947,7 +1040,7 @@ fn misuses<'a>(
     redefined: &[&str],
     v: usize,
     in_traits: &mut HashSet<&'a str>,
-) -> Option<Vec<Vec<usize>>> {
+) -> Option<Vec<Vec<Vec<usize>>>> {
     let names: HashSet<&str> = targets.iter().map(|t| t.name).collect();
     let items: Vec<BTreeMap<&str, Place>> = targets
         .iter()
@@ -960,7 +1053,7 @@ fn misuses<'a>(
         })
         .collect();
     let resolvers: Vec<_> = items.iter().map(|i| Resolver::new(files, i)).collect();
-    let mut out = vec![vec![0; files.len()]; targets.len()];
+    let mut out = vec![vec![Vec::new(); files.len()]; targets.len()];
     for (file, f) in files.iter().enumerate() {
         let src = f.src[v];
         if !names.iter().any(|n| mentions(src, n)) {
@@ -992,14 +1085,15 @@ fn misuses<'a>(
             let Some(path) = path else {
                 continue;
             };
-            for ((t, resolver), counts) in targets.iter().zip(&resolvers).zip(&mut out) {
+            for ((t, resolver), lines) in targets.iter().zip(&resolvers).zip(&mut out) {
                 let is_target = call.name == t.name
                     && call.via == t.via()
+                    && call.generic == (t.arity() > 0)
                     && (call.misuse == Misuse::Value || t.bare_ok)
                     && !(bare && facts.shadowed(call, t, file))
                     && resolver.resolve(&path, &at).is_some();
-                if let Some(n) = counts.get_mut(file).filter(|_| is_target) {
-                    *n += 1;
+                if let Some(lines) = lines.get_mut(file).filter(|_| is_target) {
+                    lines.push(call.line);
                 }
             }
         }
@@ -1013,9 +1107,10 @@ fn module_scope<'a>(item: Node, src: &'a str) -> Option<Vec<&'a str>> {
 }
 
 /// The written type of the receiver of `callee` (`k.load`): how it holds the
-/// type, and the type's path. `None` unless it is a parameter or a `let` with a
-/// type of the function around it, and nothing in there may bind it again.
-fn receiver<'a>(callee: Node, src: &'a str) -> Option<(Via, Vec<&'a str>)> {
+/// type, the type's path, and whether it has type arguments. `None` unless it
+/// is a parameter or a `let` with a type of the function around it, and nothing
+/// in there may bind it again.
+fn receiver<'a>(callee: Node, src: &'a str) -> Option<(Via, Vec<&'a str>, bool)> {
     let value = callee.child_by_field_name("value")?;
     if value.kind() != "identifier" {
         return None;
@@ -1065,8 +1160,12 @@ fn receiver<'a>(callee: Node, src: &'a str) -> Option<(Via, Vec<&'a str>)> {
         via = if is_mut { Via::Mut } else { Via::Ref };
         ty = ty.child_by_field_name("type")?;
     }
+    let generic = ty.kind() == "generic_type";
+    if generic {
+        ty = ty.child_by_field_name("type")?;
+    }
     matches!(ty.kind(), "type_identifier" | "scoped_type_identifier")
-        .then(|| text(ty, src).map(|t| (via, segments(t))))?
+        .then(|| text(ty, src).map(|t| (via, segments(t), generic)))?
 }
 
 /// Those of [`MACROS`] that some text of the merge may define itself.
