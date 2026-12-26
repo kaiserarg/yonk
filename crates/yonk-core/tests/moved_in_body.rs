@@ -502,15 +502,17 @@ fn a_statement_does_not_pass_new_code_that_reaches_its_module() {
         );
     }
     // What an `except` line catches is only read, unless it takes a call.
-    let x = edit(BUILD, down);
-    let caught = |what: &str| {
-        let new = format!("    except {what}:\n        job.stop()\n    except ValueError:\n");
-        edit(BUILD, &[all, ("    except ValueError:\n", &new)])
+    let build = edit(BUILD, &[("job.fail()", "state = \"failed\"")]);
+    let x = edit(&build, down);
+    let handler = |what: &str, body: &str| {
+        let new = format!("    except {what}:\n        {body}\n    except ValueError:\n");
+        edit(&build, &[all, ("    except ValueError:\n", &new)])
     };
+    let caught = |what: &str| handler(what, "state = \"stopped\"");
     let y = caught("(os.error, KeyError)");
     both(
         "caught",
-        [BUILD, &x, &y],
+        [&build, &x, &y],
         Some(&edit(
             &y,
             &[
@@ -524,9 +526,14 @@ fn a_statement_does_not_pass_new_code_that_reaches_its_module() {
     );
     both(
         "a call in `except`",
-        [BUILD, &x, &caught("os.errors()")],
+        [&build, &x, &caught("os.errors()")],
         None,
     );
+    // A handler that does more than another one of that `try`.
+    for body in ["job.stop()", "other = 1", "state = job.state", "state = f\"{job}\""] {
+        let y = handler("KeyError", body);
+        both(body, [&build, &x, &y], None);
+    }
 }
 
 #[test]
@@ -780,11 +787,200 @@ fn edits_a_statement_that_moved_into_a_block_the_other_side_left_alone() {
     // The other side changes the header of a block that nothing went into.
     let change = [
         ("first, 1", "first, 2"),
-        ("if job.big:", "if not job.big:"),
+        ("if job.big:", "if job.big and room.near:"),
     ];
+    let base = base.replacen("(job, out)", "(job, out, room)", 1);
     let x = edit(&base, &DOWN);
     let (y, want) = (edit(&base, &change), edit(&x, &change));
     both("not into it", [&base, &x, &y], Some(&want));
+    // With any other condition its calls run when the mover didn't expect it.
+    let change = [change[0], ("if job.big:", "if not job.big:")];
+    both("negated", [&base, &x, &edit(&base, &change)], None);
+}
+
+// New code on the way that shares no name with the moved statement.
+
+const WRITE: &str = "\
+def write(path, row, job):
+    f = open(path, \"w\")
+    writer = csv.writer(f)
+    writer.writerow(row)
+    job.mark()
+    job.sweep()
+    job.tidy()
+    return job
+";
+const ROW: &str = "    writer.writerow(row)\n";
+const MARK: &str = "    job.mark()\n";
+const ROW_DOWN: [(&str, &str); 2] = [
+    (ROW, ""),
+    ("    job.tidy()\n", "    job.tidy()\n    writer.writerow(row)\n"),
+];
+const NEW_ROW: (&str, &str) = ("writerow(row)", "writerow(row[1:])");
+
+#[test]
+fn a_statement_does_not_pass_new_code_that_may_depend_on_it() {
+    // Alone, both the edit and the added call follow the move.
+    let x = edit(WRITE, &ROW_DOWN);
+    let noted = [ROW, "    audit.note()\n"].concat();
+    let before = ["    audit.note()\n", ROW].concat();
+    let beside = (ROW, before.as_str());
+    let y = edit(WRITE, &[NEW_ROW]);
+    both("edit", [WRITE, &x, &y], Some(&edit(&x, &[NEW_ROW])));
+    let y = edit(WRITE, &[beside]);
+    let want = edit(&x, &[(MARK, "    audit.note()\n    job.mark()\n")]);
+    both("call", [WRITE, &x, &y], Some(&want));
+
+    let alias: Edits = &[("csv.writer(f)", "f"), ("writerow(row)", "write(row)")];
+    let alias_down: Edits = &[
+        ("    writer.write(row)\n", ""),
+        ("    job.tidy()\n", "    job.tidy()\n    writer.write(row)\n"),
+    ];
+    let alias_before = "    audit.note()\n    writer.write(row)\n";
+    for line in [
+        "    f.close()\n",
+        "    if job.bad:\n        sys.exit(1)\n",
+        "    sys.exit(1)\n",
+        "    del f\n",
+        "    limit = 1\n",
+        "    with job.lock():\n        pass\n",
+    ] {
+        let added = [MARK, line].concat();
+        let on_the_way = (MARK, added.as_str());
+        stays(
+            WRITE,
+            &[
+                (line, &[], &ROW_DOWN, &[NEW_ROW, on_the_way]),
+                (line, &[], &ROW_DOWN, &[beside, on_the_way]),
+                (
+                    line,
+                    alias,
+                    alias_down,
+                    &[("write(row)", "write(row[1:])"), on_the_way],
+                ),
+                (
+                    line,
+                    alias,
+                    alias_down,
+                    &[("    writer.write(row)\n", alias_before), on_the_way],
+                ),
+                // The other side takes it away.
+                (
+                    line,
+                    &[on_the_way],
+                    &ROW_DOWN,
+                    &[NEW_ROW, (added.as_str(), MARK)],
+                ),
+            ],
+        );
+    }
+    // Moved up, past code that the other side added above it.
+    let last = [("    writer.writerow(row)\n", ""), ("    job.tidy()\n", noted.as_str())];
+    let base = edit(WRITE, &last);
+    let up = [(ROW, ""), (MARK, "    writer.writerow(row)\n    job.mark()\n")];
+    let stop = ("    job.sweep()\n", "    job.sweep()\n    sys.exit(1)\n");
+    let base = edit(&base, &[(ROW, "    job.tidy()\n    writer.writerow(row)\n")]);
+    stays(&base, &[("up", &[], &up, &[NEW_ROW, stop])]);
+    let (x, y) = (edit(&base, &up), edit(&base, &[NEW_ROW]));
+    both("only up", [&base, &x, &y], Some(&edit(&x, &[NEW_ROW])));
+}
+
+#[test]
+fn a_changed_call_or_function_on_the_way_stays_a_conflict() {
+    let helper = (
+        "    writer = csv.writer(f)\n",
+        "    def done():\n        job.stop()\n    writer = csv.writer(f)\n    job.open()\n",
+    );
+    let calls = ("    job.tidy()\n", "    done()\n    job.tidy()\n");
+    let lambda = (
+        "    writer = csv.writer(f)\n",
+        "    done = lambda: job.stop()\n    writer = csv.writer(f)\n    job.open()\n",
+    );
+    let in_block = (
+        "    writer.writerow(row)\n    job.mark()\n",
+        "    if job.big:\n        job.warm()\n        writer.writerow(row)\n    job.mark()\n",
+    );
+    let closed = [
+        "    if job.big:\n        job.warm()\n        writer.writerow(row[1:])\n",
+        "    f.close()\n    job.mark()\n",
+    ]
+    .concat();
+    let warm = [
+        "    if job.big:\n        job.warm()\n        writer.writerow(row)\n",
+        "    job.mark()\n",
+    ]
+    .concat();
+    stays(
+        WRITE,
+        &[
+            (
+                "a call changed",
+                &[],
+                &ROW_DOWN,
+                &[NEW_ROW, ("job.sweep()", "job.sweep(1)")],
+            ),
+            (
+                "a function called on the way",
+                &[helper, calls],
+                &ROW_DOWN,
+                &[NEW_ROW, ("job.stop()", "f.close()")],
+            ),
+            (
+                "a lambda called on the way",
+                &[lambda, calls],
+                &ROW_DOWN,
+                &[NEW_ROW, ("job.stop()", "f.close()")],
+            ),
+            (
+                "right after the block that it ended",
+                &[in_block],
+                &[
+                    ("        writer.writerow(row)\n", ""),
+                    ("    job.tidy()\n", "    job.tidy()\n    writer.writerow(row)\n"),
+                ],
+                &[(&warm, &closed)],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_condition_that_the_moved_statement_may_change_stays_a_conflict() {
+    let base = with_block("    if job.big:\n").replacen("(job, out)", "(job, out, room)", 1);
+    let grown = |x: &str| format!("if job.big and {x}:");
+    let first = "    first = job.first\n";
+    let tied = "    first = job.first\n    link = Link(first, room)\n";
+    let rebound = "    first = job.first\n    room = job.room\n";
+    let with_else = "        job.load()\n    else:\n        job.skip()\n";
+    stays(
+        &base,
+        &[
+            (
+                "a local name",
+                &[(first, "    first = job.first\n    near = first.near\n")],
+                &DOWN,
+                &[("first, 1", "first, 2"), ("if job.big:", &grown("near.by"))],
+            ),
+            (
+                "tied by an assignment",
+                &[(first, tied)],
+                &DOWN,
+                &[("first, 1", "first, 2"), ("if job.big:", &grown("room.near"))],
+            ),
+            (
+                "bound in the function",
+                &[(first, rebound)],
+                &DOWN,
+                &[("first, 1", "first, 2"), ("if job.big:", &grown("room.near"))],
+            ),
+            (
+                "an `else` would run more often",
+                &[("        job.load()\n", with_else)],
+                &DOWN,
+                &[("first, 1", "first, 2"), ("if job.big:", &grown("room.near"))],
+            ),
+        ],
+    );
 }
 
 #[test]

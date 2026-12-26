@@ -26,6 +26,11 @@
 //! - the other side's edits share no names with the moved statement where it
 //!   passed them, and never one that is bound on the way ([`independent`]). The
 //!   one exception is an imported name in an `except` line ([`is_caught`]);
+//! - sharing no names proves little: `writer` may write to the `f` that new
+//!   code closes, and any call may exit. So the statement only passes edits
+//!   that can't matter to it ([`harmless`]): comments, a new `except` that sets
+//!   a constant, and a condition added to an `if`. An edit in a nested function
+//!   counts as passed wherever it is, as code on the way may call it;
 //! - every line the mover added, the moved statement too, is in the same blocks
 //!   in the result as in the mover's text ([`same_blocks`]): code never goes
 //!   into a block whose header the other side changed. The one exception is the
@@ -511,6 +516,51 @@ impl<'a> Version<'a> {
         Some(scope)
     }
 
+    /// Whether `rows` are only comments and blank lines, or no lines at all.
+    fn only_comments(&self, rows: &Rows) -> bool {
+        let quiet = |l: &&str| l.trim().is_empty() || l.trim_start().starts_with('#');
+        self.text(rows.clone())
+            .is_some_and(|lines| lines.iter().all(quiet))
+            // Such a line in a long string is text.
+            && !self
+                .nodes()
+                .into_iter()
+                .any(|n| n.kind() == "string" && overlap(&self.rows(n), rows))
+    }
+
+    /// The names of the parameters of the unit's own function.
+    fn parameters(&self) -> Names<'a> {
+        let nodes = self.nodes().into_iter();
+        let list = nodes.filter(|n| n.kind() == "parameters").take(1);
+        list.flat_map(named_children)
+            .filter_map(|p| match p.kind() {
+                "identifier" => Some(p),
+                "typed_parameter" => p.named_child(0).filter(|n| n.kind() == "identifier"),
+                _ => p.child_by_field_name("name"),
+            })
+            .map(|n| self.src(n))
+            .collect()
+    }
+
+    /// Whether some of `rows` is in another function than the statement on the
+    /// lines `at`, so that its place doesn't say when it runs.
+    fn runs_elsewhere(&self, at: &Rows, rows: &Rows) -> bool {
+        let around = |r: &Rows| r.start <= at.start && r.end >= at.end;
+        let functions = self.nodes().into_iter().filter(|n| {
+            matches!(
+                n.kind(),
+                "function_definition" | "class_definition" | "lambda"
+            )
+        });
+        let (outer, others): (Vec<Rows>, Vec<Rows>) = functions
+            .map(|n| self.rows(n))
+            .partition(|r| around(r) && r != at);
+        let innermost = outer.iter().max_by_key(|r| r.start);
+        !rows.is_empty()
+            && (others.iter().any(|r| overlap(r, rows))
+                || innermost.map_or(true, |f| rows.start < f.start || rows.end > f.end))
+    }
+
     /// Whether code that can leave the function or loop is on `rows`.
     fn jumps(&self, rows: &[Rows]) -> bool {
         self.nodes()
@@ -877,20 +927,35 @@ fn independent(
     };
     let all = split(edits.other.iter().collect());
     let rest = split(edits.other.iter().filter(|h| !is_edit(h)).collect());
-    let passed = split(
-        edits
-            .other
-            .iter()
-            .filter(|h| !is_edit(h))
-            .filter(|(a, _)| {
-                if moved.down {
-                    a.end > was.end || a.start >= was.end
-                } else {
-                    a.start < moved.before.rows.end
-                }
-            })
-            .collect(),
-    );
+    // Where the other side has the statement.
+    let others = other.statements();
+    let here = edited.or_else(|| {
+        let same = others.iter().find(|s| s.key == moved.old.key);
+        same.map(|s| &s.rows)
+    });
+    let Some(here) = here else {
+        return false;
+    };
+    let passed: Vec<&(Rows, Rows)> = edits
+        .other
+        .iter()
+        .filter(|h| !is_edit(h))
+        .filter(|(a, b)| {
+            let on_the_way = if moved.down {
+                a.end > was.end || a.start >= was.end || b.end > here.end
+            } else {
+                a.start < moved.before.rows.end || b.start < here.start
+            };
+            on_the_way || base.runs_elsewhere(was, a) || other.runs_elsewhere(here, b)
+        })
+        .collect();
+    if !passed
+        .iter()
+        .all(|(a, b)| harmless(base, undone, other, moved, a, b))
+    {
+        return false;
+    }
+    let passed = split(passed);
     let names = |(a, b): &(Vec<Rows>, Vec<Rows>)| -> Names {
         let mut names = base.names(a);
         names.extend(other.names(b));
@@ -976,6 +1041,108 @@ fn independent(
         && names(&all).is_disjoint(&mover_binds)
         && apart(base, &passed.0)
         && apart(other, &passed.1)
+}
+
+/// Whether the moved statement may pass the other side's edit `old` to `new`:
+/// it runs the same before and after it, whatever the two reach by other names.
+/// Only shapes that are known to be safe; no call is.
+fn harmless(
+    base: &Version,
+    undone: &Version,
+    other: &Version,
+    moved: &Move,
+    old: &Rows,
+    new: &Rows,
+) -> bool {
+    if base.only_comments(old) {
+        let handlers: Vec<Rows> = other
+            .nodes()
+            .into_iter()
+            .filter(|&n| sets_a_constant(base, other, n))
+            .map(|n| other.rows(n))
+            .filter(|r| r.start >= new.start && r.end <= new.end)
+            .collect();
+        return new.clone().all(|row| {
+            handlers.iter().any(|r| r.contains(&row)) || other.only_comments(&(row..row + 1))
+        });
+    }
+    added_condition(base, other, old, new)
+        .is_some_and(|grown| grown.asks_apart([base, undone, other], moved))
+}
+
+/// Whether `node` is an `except` clause that only does what another handler of
+/// that `try` does in base: set the same thing to a constant.
+fn sets_a_constant(base: &Version, other: &Version, node: Node) -> bool {
+    // The targets, if there is nothing but such assignments.
+    fn targets<'a>(version: &Version<'a>, clause: Node) -> Option<Vec<&'a str>> {
+        let body = named_children(clause)
+            .into_iter()
+            .find(|n| n.kind() == "block")?;
+        let mut found = Vec::new();
+        for statement in named_children(body) {
+            if statement.kind() == "comment" {
+                continue;
+            }
+            found.extend(constant_target(version, statement).map(Some)?);
+        }
+        Some(found)
+    }
+    let caught_only = named_children(node).into_iter().all(|n| {
+        matches!(n.kind(), "block" | "comment")
+            || descendants(n)
+                .iter()
+                .all(|n| matches!(n.kind(), "identifier" | "attribute" | "tuple" | "comment"))
+    });
+    if node.kind() != "except_clause" || !caught_only {
+        return false;
+    }
+    let Some(new) = targets(other, node).filter(|t| !t.is_empty()) else {
+        return false;
+    };
+    // The same `try` in base: one of its handlers is beside `node` too.
+    let Some(tried) = node.parent() else {
+        return false;
+    };
+    let beside: Vec<&str> = named_children(tried)
+        .into_iter()
+        .filter(|n| n.kind() == "except_clause" && n.id() != node.id())
+        .map(|n| other.src(n))
+        .collect();
+    let known: Vec<&str> = base
+        .nodes()
+        .into_iter()
+        .filter(|&n| n.kind() == "except_clause" && beside.contains(&base.src(n)))
+        .filter_map(|n| named_children(n).into_iter().find(|c| c.kind() == "block"))
+        .flat_map(named_children)
+        .filter_map(|n| constant_target(base, n))
+        .collect();
+    new.iter().all(|target| known.contains(target))
+}
+
+/// The target of `target = constant`, if that calls nothing by its looks.
+fn constant_target<'a>(version: &Version<'a>, statement: Node) -> Option<&'a str> {
+    let node = statement
+        .named_child(0)
+        .filter(|_| statement.kind() == "expression_statement")?;
+    if statement.named_child_count() != 1 || node.kind() != "assignment" {
+        return None;
+    }
+    let (left, right) = (
+        node.child_by_field_name("left")?,
+        node.child_by_field_name("right")?,
+    );
+    let constant = matches!(
+        right.kind(),
+        "string" | "none" | "true" | "false" | "integer" | "float"
+    ) && only_reads(right);
+    let plain = match left.kind() {
+        "identifier" => true,
+        "subscript" => named_children(left)
+            .into_iter()
+            .all(|n| n.kind() == "identifier" || (n.kind() == "string" && only_reads(n))),
+        _ => false,
+    };
+    (constant && plain && node.child_by_field_name("type").is_none()).then(|| version.src(left))
 }
 
 /// Whether the other side, which has a changed statement at the old place, may
@@ -1138,16 +1305,89 @@ fn with_condition(
     Some([head, new, tail].concat().concat())
 }
 
-/// The line `if H:` of base, if the hunk `old` to `new` only adds `and X` to
-/// it, and comments above.
-fn grown_condition<'a>(
-    base: &Version<'a>,
-    undone: &Version,
-    other: &Version,
+/// An `if H:` of base to which the other side added `and X`.
+struct Grown<'b, 'o> {
+    line: &'b str,
+    was: Node<'b>,
+    is: Node<'o>,
+    /// Each `X`.
+    added: Vec<Node<'o>>,
+}
+
+impl Grown<'_, '_> {
+    /// Whether the moved statement can't change what `X` reads: only parameters
+    /// that nothing in the function binds, and no assignment ties one of them to
+    /// a name in the statement.
+    fn asks_apart(&self, versions: [&Version; 3], moved: &Move) -> bool {
+        let [base, _, other] = versions;
+        let is_root = |n: &Node| {
+            n.kind() == "identifier"
+                && n.parent().map_or(true, |p| {
+                    p.kind() != "attribute"
+                        || p.child_by_field_name("object")
+                            .is_some_and(|object| object.id() == n.id())
+                })
+        };
+        let roots = |version: &Version, node: Node| -> HashSet<String> {
+            let nodes = descendants(node).into_iter();
+            nodes
+                .filter(|n| is_name(*n) && is_root(n))
+                .map(|n| version.src(n).to_owned())
+                .collect()
+        };
+        let asked: HashSet<String> = self.added.iter().flat_map(|&x| roots(other, x)).collect();
+        let all_parameters = versions.iter().all(|v| {
+            let whole = 0..v.lines.len();
+            let (parameters, bound) = (v.parameters(), v.binds(std::slice::from_ref(&whole)));
+            asked
+                .iter()
+                .all(|n| parameters.contains(n.as_str()) && !bound.contains(n.as_str()))
+        });
+        if !all_parameters {
+            return false;
+        }
+        // Each binding ties all the names in it to each other.
+        let mut ties: Vec<HashSet<String>> = Vec::new();
+        for version in versions {
+            for node in version.nodes() {
+                let part = match node.kind() {
+                    "assignment" | "augmented_assignment" | "named_expression" | "as_pattern" => {
+                        roots(version, node)
+                    }
+                    "for_statement" | "for_in_clause" => ["left", "right"]
+                        .iter()
+                        .filter_map(|field| node.child_by_field_name(field))
+                        .flat_map(|n| roots(version, n))
+                        .collect(),
+                    _ => continue,
+                };
+                ties.push(part);
+            }
+        }
+        let mut reached = asked;
+        loop {
+            let before = reached.len();
+            for tie in &ties {
+                if !tie.is_disjoint(&reached) {
+                    reached.extend(tie.iter().cloned());
+                }
+            }
+            if reached.len() == before {
+                break;
+            }
+        }
+        reached.is_disjoint(&roots(base, moved.old.node))
+    }
+}
+
+/// The `if` that grew, if the hunk `old` to `new` only adds `and X` to its
+/// line, and comments above.
+fn added_condition<'b, 'o>(
+    base: &'b Version,
+    other: &'o Version,
     old: &Rows,
     new: &Rows,
-    mover_hunks: &Hunks,
-) -> Option<&'a str> {
+) -> Option<Grown<'b, 'o>> {
     let [line] = base.text(old.clone())? else {
         return None;
     };
@@ -1157,22 +1397,9 @@ fn grown_condition<'a>(
     let comments = other.text(new.start..last)?;
     if was.start_position().column != is.start_position().column
         || !comments.iter().all(|l| l.trim_start().starts_with('#'))
-        || base
-            .lines
-            .iter()
-            .filter(|l| l.trim() == line.trim())
-            .count()
-            != 1
     {
         return None;
     }
-    let mut same = (0..undone.lines.len())
-        .filter(|&i| undone.lines.get(i).is_some_and(|l| l.trim() == line.trim()));
-    let row = same.next()?;
-    if same.next().is_some() || undone.lines.get(row) != Some(line) {
-        return None;
-    }
-    let (kept, _) = one_line_if(undone, row)?;
     if descendants(condition).iter().any(|n| {
         matches!(
             n.kind(),
@@ -1194,9 +1421,37 @@ fn grown_condition<'a>(
         added.push(left.child_by_field_name("right")?);
         left = left.child_by_field_name("left")?;
     }
-    if added.is_empty() || !added.iter().all(|&x| only_reads(x)) {
+    (!added.is_empty() && added.iter().all(|&x| only_reads(x))).then_some(Grown {
+        line,
+        was,
+        is,
+        added,
+    })
+}
+
+/// The line `if H:` of base, if the hunk `old` to `new` only adds `and X` to
+/// it, and the mover's body can go under the new condition.
+fn grown_condition<'a>(
+    base: &'a Version,
+    undone: &Version,
+    other: &Version,
+    old: &Rows,
+    new: &Rows,
+    mover_hunks: &Hunks,
+) -> Option<&'a str> {
+    let Grown {
+        line,
+        was,
+        is,
+        added,
+    } = added_condition(base, other, old, new)?;
+    let same = |l: &&&str| l.trim() == line.trim();
+    if base.lines.iter().filter(same).count() != 1 || undone.lines.iter().filter(same).count() != 1
+    {
         return None;
     }
+    let row = undone.lines.iter().position(|l| *l == line)?;
+    let (kept, _) = one_line_if(undone, row)?;
 
     // The moved statement doesn't go into this `if`. That it wasn't in it
     // before is known: `beside` found the same headers around its old place.
