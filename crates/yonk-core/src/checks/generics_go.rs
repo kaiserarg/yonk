@@ -786,18 +786,19 @@ fn narrowed<'a>(
                 .filter(|(name, text)| old.iter().any(|(n, t)| n == name && !same_text(t, text)))
                 .map(|(name, _)| name)
                 .collect();
-            let mut import = None;
+            let mut known = None;
             for f in own().filter(|f| changed(f) || !interfaces.is_empty()) {
                 for (name, list) in parameter_lists(f, v) {
                     let named = interfaces.iter().any(|i| mentions(list, i));
-                    let mut before = own()
-                        .flat_map(|f| parameter_lists(f, BASE))
-                        .filter(|(n, _)| *n == name);
-                    let differs = match named {
-                        true => before.next().is_some(),
-                        false => before.any(|(_, old)| !same_text(old, list)),
-                    };
-                    let import = import.get_or_insert_with(|| sure_import(dir, modules));
+                    let (before, import) = known.get_or_insert_with(|| {
+                        let mut before: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+                        for (name, list) in own().flat_map(|f| parameter_lists(f, BASE)) {
+                            before.entry(name).or_default().push(list);
+                        }
+                        (before, sure_import(dir, modules))
+                    });
+                    let before = before.get(name).map_or(&[][..], Vec::as_slice);
+                    let differs = before.iter().any(|old| named || !same_text(old, list));
                     if differs && may_use(files, dir, name, user, import.as_ref()) {
                         found.entry(dir).or_default().insert((name, side));
                     }
