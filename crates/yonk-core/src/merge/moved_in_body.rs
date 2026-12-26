@@ -31,6 +31,10 @@
 //!   that can't matter to it ([`harmless`]): comments, a new `except` that sets
 //!   a constant, and a condition added to an `if`. An edit in a nested function
 //!   counts as passed wherever it is, as code on the way may call it;
+//! - a condition the statement passed only reads parameters that nothing may
+//!   have tied to a name in the statement ([`Grown::asks_apart`]): no
+//!   assignment, no nested function that uses both, and no call that may run
+//!   before the `if` ([`may_run_before`]);
 //! - every line the mover added, the moved statement too, is in the same blocks
 //!   in the result as in the mover's text ([`same_blocks`]): code never goes
 //!   into a block whose header the other side changed. The one exception is the
@@ -526,6 +530,12 @@ impl<'a> Version<'a> {
                 .nodes()
                 .into_iter()
                 .any(|n| n.kind() == "string" && overlap(&self.rows(n), rows))
+    }
+
+    /// The unit's own function, not one nested in it.
+    fn own_function(&self) -> Option<Node<'_>> {
+        let mut nodes = self.nodes().into_iter();
+        nodes.find(|n| n.kind() == "function_definition")
     }
 
     /// The names of the parameters of the unit's own function.
@@ -1316,8 +1326,12 @@ struct Grown<'b, 'o> {
 
 impl Grown<'_, '_> {
     /// Whether the moved statement can't change what `X` reads: only parameters
-    /// that nothing in the function binds, and no assignment ties one of them to
-    /// a name in the statement.
+    /// that nothing in the function binds, and nothing ties one of them to a
+    /// name in the statement, in one step or several. These tie all their names
+    /// to each other: an assignment; a call, an operator or a `yield` that may
+    /// run before the `if` (`batch.append(order)` puts `order` in `batch`); a
+    /// `match` with its patterns; and a nested function or class, whose body can
+    /// reach whatever it names.
     fn asks_apart(&self, versions: [&Version; 3], moved: &Move) -> bool {
         let [base, _, other] = versions;
         let is_root = |n: &Node| {
@@ -1346,11 +1360,41 @@ impl Grown<'_, '_> {
         if !all_parameters {
             return false;
         }
-        // Each binding ties all the names in it to each other.
+        // The grown `if` in the mover's text, whose body may have changed.
+        let kept = || {
+            let same = |l: &&str| l.trim() == self.line.trim();
+            let undone = versions[1];
+            let row = undone.lines.iter().position(same)?;
+            let once = undone.lines.iter().filter(|l| same(l)).count() == 1;
+            one_line_if(undone, row).filter(|_| once).map(|(n, _)| n)
+        };
+        // The names in each of these are tied to each other.
         let mut ties: Vec<HashSet<String>> = Vec::new();
-        for version in versions {
+        for (version, asking) in versions
+            .into_iter()
+            .zip([Some(self.was), kept(), Some(self.is)])
+        {
+            let own = version.own_function();
             for node in version.nodes() {
                 let part = match node.kind() {
+                    // Not the unit's own function: it names everything.
+                    "function_definition" | "class_definition" | "decorated_definition"
+                        if own.map_or(true, |own| node.start_byte() > own.start_byte()) =>
+                    {
+                        roots(version, node)
+                    }
+                    "call" | "binary_operator" | "yield" if may_run_before(node, asking, own) => {
+                        roots(version, node)
+                    }
+                    "match_statement" => descendants(node)
+                        .into_iter()
+                        .filter(|n| {
+                            n.kind() == "case_pattern"
+                                || (n.kind() != "block"
+                                    && n.parent().is_some_and(|p| p.id() == node.id()))
+                        })
+                        .flat_map(|n| roots(version, n))
+                        .collect(),
                     "assignment" | "augmented_assignment" | "named_expression" | "as_pattern" => {
                         roots(version, node)
                     }
@@ -1378,6 +1422,64 @@ impl Grown<'_, '_> {
         }
         reached.is_disjoint(&roots(base, moved.old.node))
     }
+}
+
+/// Whether `node` may run before the condition of `asking`, an `if` in the
+/// function `own`. Any doubt is `true`.
+fn may_run_before(node: Node, asking: Option<Node>, own: Option<Node>) -> bool {
+    let (Some(asking), Some(own)) = (asking, own) else {
+        return true;
+    };
+    let mut at = asking;
+    while at.id() != own.id() {
+        // In a loop, or in a function that can be called again, what comes
+        // after the `if` also runs before it.
+        match at.parent() {
+            Some(parent)
+                if parent.id() == own.id()
+                    || !matches!(
+                        parent.kind(),
+                        "for_statement"
+                            | "while_statement"
+                            | "function_definition"
+                            | "class_definition"
+                    ) =>
+            {
+                at = parent;
+            }
+            _ => return true,
+        }
+    }
+    let Some(body) = asking.child_by_field_name("consequence") else {
+        return true;
+    };
+    node.start_byte() < body.start_byte() && !leaves_first(node, asking, own)
+}
+
+/// Whether the function `own` always ends between `node` and the later `asking`:
+/// `node` is in a branch that ends in `return` or `raise`.
+fn leaves_first(node: Node, asking: Node, own: Node) -> bool {
+    let mut leaving = false;
+    let mut at = node;
+    while let Some(parent) = at.parent() {
+        if parent.id() == own.id() {
+            return leaving;
+        }
+        match parent.kind() {
+            "block" if parent.end_byte() <= asking.start_byte() => {
+                let mut children = named_children(parent).into_iter().rev();
+                let last = children.find(|n| n.kind() != "comment");
+                leaving |= last
+                    .is_some_and(|n| matches!(n.kind(), "return_statement" | "raise_statement"));
+            }
+            "block" | "if_statement" | "elif_clause" | "else_clause" => {}
+            // A `try` or a `with` may swallow an exception. A block further out
+            // can still say that it leaves.
+            _ => leaving = false,
+        }
+        at = parent;
+    }
+    false
 }
 
 /// The `if` that grew, if the hunk `old` to `new` only adds `and X` to its

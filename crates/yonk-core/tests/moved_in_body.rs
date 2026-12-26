@@ -983,6 +983,151 @@ fn a_condition_that_the_moved_statement_may_change_stays_a_conflict() {
     );
 }
 
+/// `REPORT` with an `if` that asks about something the moved call doesn't use.
+fn with_room() -> String {
+    with_block("    if job.big:\n").replacen("(job, out)", "(job, out, room)", 1)
+}
+const FIRST: &str = "    first = job.first\n";
+const TAIL: &str = "    job.tail()\n";
+/// The moved call goes below that `if`.
+const PAST: [(&str, &str); 2] = [(SEND, ""), (TAIL, "    job.tail()\n    out.send(first, 1)\n")];
+const ASKS: [(&str, &str); 2] = [
+    ("first, 1", "first, 2"),
+    ("if job.big:", "if job.big and room.near:"),
+];
+
+#[test]
+fn a_call_that_may_tie_the_condition_to_the_moved_statement_stays_a_conflict() {
+    // Each is put above the function's first statement.
+    for (why, link) in [
+        ("an argument", "    out.append(room)\n"),
+        ("a keyword argument", "    out.open(target=room)\n"),
+        ("the object of a method", "    room.attach(out)\n"),
+        (
+            "a `with` without `as`",
+            "    with out.using(room):\n        job.wait()\n",
+        ),
+        ("an operator", "    out >> room\n"),
+        ("two steps", "    out.open(job)\n    job.keep(room)\n"),
+        ("a `yield`", "    yield out, room\n"),
+        (
+            "a `match`",
+            "    match room:\n        case Hall(line=out):\n            job.wait()\n",
+        ),
+        ("a lambda", "    job.each(lambda n: out.fill(room, n))\n"),
+    ] {
+        let linked = [link, FIRST].concat();
+        stays(&with_room(), &[(why, &[(FIRST, &linked)], &PAST, &ASKS)]);
+    }
+    let spooled = ["    out.open(spool)\n", FIRST].concat();
+    stays(
+        &with_room(),
+        &[
+            (
+                "between the old place and the `if`",
+                &[("    job.sweep()\n", "    out.fill(room)\n")],
+                &PAST,
+                &ASKS,
+            ),
+            (
+                "in the old condition",
+                &[(FIRST, &spooled), ("if job.big:", "if job.big(spool, room):")],
+                &PAST,
+                &[
+                    ASKS[0],
+                    (
+                        "if job.big(spool, room):",
+                        "if job.big(spool, room) and room.near:",
+                    ),
+                ],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_nested_function_that_uses_what_is_asked_stays_a_conflict() {
+    let marks = "    mark(first, 1)\n";
+    let past = [
+        (marks, ""),
+        (TAIL, "    job.tail()\n    mark(first, 1)\n"),
+    ];
+    for (why, defs) in [
+        (
+            "its body uses it",
+            "    def mark(a, b):\n        room.sweep(a)\n\n",
+        ),
+        (
+            "it calls another that does",
+            "    def clear(a):\n        room.sweep(a)\n\n    def mark(a, b):\n        clear(a)\n\n",
+        ),
+        (
+            "decorated",
+            "    @job.once\n    def mark(a, b):\n        room.sweep(a)\n\n",
+        ),
+        (
+            "a class",
+            "    class mark:\n        def __init__(self, a, b):\n            room.sweep(a)\n\n",
+        ),
+    ] {
+        let first = [defs, FIRST].concat();
+        let all = [(SEND, marks), (FIRST, first.as_str())];
+        stays(&with_room(), &[(why, &all, &past, &ASKS)]);
+    }
+}
+
+#[test]
+fn a_call_after_the_condition_ties_nothing_unless_it_runs_again() {
+    let filled = "    out.fill(room)\n";
+    let base = edit(&with_room(), &[(TAIL, filled)]);
+    let past = [
+        (SEND, ""),
+        (filled, "    out.fill(room)\n    out.send(first, 1)\n"),
+    ];
+    let x = edit(&base, &past);
+    let (y, want) = (edit(&base, &ASKS), edit(&x, &ASKS));
+    both("after it", [&base, &x, &y], Some(&want));
+
+    let looped = |text: &str| {
+        let (def, body) = text.split_once('\n').expect("a body");
+        let body: String = body.lines().map(|l| format!("    {l}\n")).collect();
+        format!("{def}\n    for _ in job.all:\n{body}")
+    };
+    let [base, x, y] = [&base, &x, &y].map(|text| looped(text));
+    both("in a loop", [&base, &x, &y], None);
+}
+
+#[test]
+fn a_call_in_a_branch_that_leaves_first_ties_nothing() {
+    let def = "def start(room, ask):\n";
+    let grown: Edits = &[(IF, GROWN)];
+    let again = "    if room.again:\n        room.add(Line(ask.text))\n";
+    let leaves = [def, again, "        return room\n"].concat();
+    let base = edit(START, &[(def, &leaves)]);
+    let x = edit(&base, &BELOW);
+    let (y, want) = (edit(&base, grown), edit(&x, grown));
+    both("it returns", [&base, &x, &y], Some(&want));
+
+    let inner = "        if room.again:\n            room.add(Line(ask.text))\n            return room\n";
+    let goes_on = [def, again].concat();
+    let quiet = [def, "    with quiet(Odd):\n", inner].concat();
+    let tried = [
+        def,
+        "    try:\n",
+        inner,
+        "    except Odd:\n        room.wait()\n",
+    ]
+    .concat();
+    stays(
+        START,
+        &[
+            ("it goes on", &[(def, &goes_on)], &BELOW, grown),
+            ("a `with` may swallow it", &[(def, &quiet)], &BELOW, grown),
+            ("an `except` may catch it", &[(def, &tried)], &BELOW, grown),
+        ],
+    );
+}
+
 #[test]
 fn a_statement_moved_into_a_block_with_a_changed_header_stays_a_conflict() {
     let tried = "    try:\n        job.start()\n    except ValueError:\n";
