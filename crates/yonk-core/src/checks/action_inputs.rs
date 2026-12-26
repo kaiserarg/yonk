@@ -34,6 +34,12 @@
 //! changed the action still reads the old name somewhere in the workflow, or
 //! if the job has an `id` twice or a templated one.
 //!
+//! GitHub also expands an expression after what looks like a comment (`#`,
+//! `//`, `/*`, `<#`, `<!--`) in a script or another text, and it may not be a
+//! comment at all (`echo "Build # ${{ .. }}"`, a Markdown heading). Such a
+//! read is never reported, but if base or the side that changed the action
+//! has one of the old name, nothing is: the read may be an old one, reworded.
+//!
 //! Still missed for outputs: `toJSON(steps.q.outputs)` and `outputs.*`; an
 //! expression over several lines (unless it is an `if:`), in a flow map or in
 //! a plain or quoted value of several lines, which also silences the other
@@ -118,7 +124,12 @@ struct Job<'a> {
 }
 
 /// The reads of step outputs by lowercase step `id` and output name.
-type Reads<'a> = BTreeMap<(String, String), Read<'a>>;
+#[derive(Default)]
+struct Reads<'a> {
+    sure: BTreeMap<(String, String), Read<'a>>,
+    /// The output names read in or after what may be a comment.
+    doubtful: BTreeSet<String>,
+}
 
 struct Read<'a> {
     /// The `id` of the step as written there.
@@ -358,7 +369,7 @@ impl Action<'_, '_> {
                         let Some(decl) = self.lost_output(name) else {
                             continue;
                         };
-                        let ids = stale_reads(name, job, [old, added], &own).unwrap_or_default();
+                        let ids = stale_reads(name, job, added, &base, &own).unwrap_or_default();
                         found.extend(ids.into_iter().map(|id| {
                             let message = self.stale(decl.name, job.name, id);
                             self.finding(c, FindingKind::BrokenReference, decl.name, message)
@@ -437,28 +448,36 @@ fn named<'j, 'a>(jobs: &'j [Job<'a>], name: &str) -> Option<&'j Job<'a>> {
 }
 
 /// The ids of the steps in the merged `job` whose output `name` one side
-/// started to read. `old` and `added` are the job in base and on that side,
-/// `own` the jobs of the side that lost the output. `None` if a version can't
-/// be read with certainty, or if `own` still reads the output somewhere: that
-/// was broken before the merge, also if the other side renamed the job or `id`.
+/// started to read. `added` is the job on that side, `base` the jobs of base,
+/// `own` those of the side that lost the output. `None` if a version can't be
+/// read with certainty, if base may read the output in a comment, or if `own`
+/// still reads it somewhere: that was broken before the merge, also if the
+/// other side reworded the read or renamed the job or `id`.
 fn stale_reads<'j>(
     name: &str,
     job: &'j Job,
-    [old, added]: [Option<&Job>; 2],
+    added: Option<&Job>,
+    base: &[Job],
     own: &[Job],
 ) -> Option<Vec<&'j str>> {
     for j in own.iter().filter(|j| !j.foreign) {
-        if j.reads.as_ref()?.keys().any(|(_, output)| output == name) {
+        let reads = j.reads.as_ref()?;
+        if reads.doubtful.contains(name) || reads.sure.keys().any(|(_, output)| output == name) {
             return None;
         }
     }
+    let mut old_reads = base.iter().filter_map(|j| j.reads.as_ref());
+    if old_reads.any(|r| r.doubtful.contains(name)) {
+        return None;
+    }
+    let old = named(base, job.name);
     // A job that isn't there reads nothing; one in doubt ends the search.
     let count = |j: Option<&Job>, key| match j {
         None => Some(0),
-        Some(j) => Some(j.reads.as_ref()?.get(key).map_or(0, |r| r.count)),
+        Some(j) => Some(j.reads.as_ref()?.sure.get(key).map_or(0, |r| r.count)),
     };
     let mut found = Vec::new();
-    for (key, read) in job.reads.as_ref()? {
+    for (key, read) in &job.reads.as_ref()?.sure {
         if key.1 == name && count(added, key)? > count(old, key)? {
             found.push(read.id);
         }
@@ -609,7 +628,7 @@ fn jobs<'a>(text: &'a str, dir: &str, want_reads: bool) -> Option<Vec<Job<'a>>> 
             name: job.key,
             foreign: false,
             calls: Vec::new(),
-            reads: Some(Reads::new()),
+            reads: Some(Reads::default()),
         };
         let steps = items(list.body)?;
         let steps: Vec<_> = steps.iter().map(|s| entries(s)).collect::<Option<_>>()?;
@@ -666,17 +685,22 @@ fn reads<'a>(
             ids.push((lower, name, i));
         }
     }
-    let mut found = Reads::new();
+    let mut found = Reads::default();
     let Some(first) = ids.iter().map(|(.., i)| *i).min() else {
         return Some(found);
     };
 
     // Count what `field` reads of the steps before the position `at`.
     let mut count = |field: &Entry, at: usize, condition: bool| -> Option<()> {
-        for (id, output) in outputs_read(field, condition)? {
-            if let Some((lower, id, _)) = ids.iter().find(|(l, _, i)| *l == id && *i < at) {
-                let read = found.entry((lower.clone(), output));
+        for OutputRead { id, output, sure } in outputs_read(field, condition)? {
+            let Some((lower, id, _)) = ids.iter().find(|(l, _, i)| *l == id && *i < at) else {
+                continue;
+            };
+            if sure {
+                let read = found.sure.entry((lower.clone(), output));
                 read.or_insert(Read { id, count: 0 }).count += 1;
+            } else {
+                found.doubtful.insert(output);
             }
         }
         Some(())
@@ -727,10 +751,19 @@ fn mentions_steps(field: &Entry) -> bool {
     has(field.value) || field.body.iter().any(|(_, line)| has(line))
 }
 
-/// The lowercase step ids and output names of every `steps.<id>.outputs.<name>`
-/// in the scalar `field`, which is a `condition` if it is the `if:` of a step.
-/// `None` if it mentions steps but can't be read with certainty.
-fn outputs_read(field: &Entry, condition: bool) -> Option<Vec<(String, String)>> {
+/// One `steps.<id>.outputs.<name>` in an expression.
+struct OutputRead {
+    /// Lowercase, as is `output`.
+    id: String,
+    output: String,
+    /// Whether it is certainly not in a comment.
+    sure: bool,
+}
+
+/// Every read of a step output in the scalar `field`, which is a `condition`
+/// if it is the `if:` of a step. `None` if it mentions steps but can't be read
+/// with certainty.
+fn outputs_read(field: &Entry, condition: bool) -> Option<Vec<OutputRead>> {
     let mut found = Vec::new();
     if !mentions_steps(field) {
         return Some(found);
@@ -752,12 +785,12 @@ fn outputs_read(field: &Entry, condition: bool) -> Option<Vec<(String, String)>>
     let whole = condition && !lines.iter().any(|(_, line)| line.contains("${{"));
     // The lines of a folded scalar are one, and so is a comment in them.
     let folded = header && field.value.starts_with('>');
+    let mut comment = Comment::No;
     for (_, line) in lines {
-        match scan(line, whole, &mut found)? {
-            End::Line => {}
-            End::Comment if !folded => {}
-            End::Comment | End::Field => break,
-        }
+        comment = match scan(line, whole, comment, &mut found)? {
+            Comment::Line if !folded => Comment::No,
+            comment => comment,
+        };
     }
     Some(found)
 }
@@ -779,19 +812,26 @@ fn line_text(value: &str) -> Option<Cow<'_, str>> {
     (!text.contains('\\')).then_some(Cow::Owned(text))
 }
 
-/// Why the scanner stopped.
-enum End {
+/// Whether the text at some place may be in a comment of a script.
+#[derive(Clone, Copy, PartialEq)]
+enum Comment {
+    No,
+    /// One that ends with the line.
     Line,
-    /// At what may be a comment up to the end of the line.
-    Comment,
-    /// At what may be a comment over several lines.
-    Field,
+    /// One that may go on over several lines.
+    Block,
 }
 
 /// Push onto `found` what the expressions in `line` read: inside `${{ }}`, or
-/// anywhere if the `whole` text is one. String literals don't count. `None` if
-/// an expression or literal doesn't end on the line.
-fn scan(line: &str, whole: bool, found: &mut Vec<(String, String)>) -> Option<End> {
+/// anywhere if the `whole` text is one. String literals don't count. Takes the
+/// state at the start of the line and returns the one at its end. `None` if an
+/// expression or literal doesn't end on the line, or an expression has a `#`.
+fn scan(
+    line: &str,
+    whole: bool,
+    mut comment: Comment,
+    found: &mut Vec<OutputRead>,
+) -> Option<Comment> {
     let (mut inside, mut quoted) = (whole, false);
     // The character before, and in an expression the last one but spaces.
     let mut previous = ' ';
@@ -800,28 +840,33 @@ fn scan(line: &str, whole: bool, found: &mut Vec<(String, String)>) -> Option<En
         if !inside {
             if rest.starts_with("${{") {
                 inside = true;
-            } else if previous.is_whitespace() {
+            } else if comment == Comment::No && previous.is_whitespace() {
                 if ["/*", "<#", "<!--"].iter().any(|m| rest.starts_with(m)) {
-                    return Some(End::Field);
-                }
-                if c == '#' || rest.starts_with("//") {
-                    return Some(End::Comment);
+                    comment = Comment::Block;
+                } else if c == '#' || rest.starts_with("//") {
+                    comment = Comment::Line;
                 }
             }
         } else if c == '\'' {
             quoted = !quoted; // `''` in a literal toggles twice
         } else if !quoted {
-            if !whole && rest.starts_with("}}") {
+            if c == '#' {
+                return None;
+            } else if !whole && rest.starts_with("}}") {
                 inside = false;
             } else if !is_name_char(previous) && previous != '.' {
-                found.extend(output_at(rest));
+                found.extend(output_at(rest).map(|(id, output)| OutputRead {
+                    id,
+                    output,
+                    sure: comment == Comment::No,
+                }));
             }
         }
         if !inside || !c.is_whitespace() {
             previous = c;
         }
     }
-    (!quoted && inside == whole).then_some(End::Line)
+    (!quoted && inside == whole).then_some(comment)
 }
 
 /// The lowercase id and name of the `steps.<id>.outputs.<name>` that `text`
@@ -932,22 +977,52 @@ fn is_item(text: &str) -> bool {
     text == "-" || text.starts_with("- ")
 }
 
-/// The lines of a file, or `None` for a template. A `#` line of a block
-/// scalar is dropped too; nothing here reads those.
+/// The lines of a file, or `None` for a template. A `#` line is a comment and
+/// left out, except below the header of a block scalar: there it is text, in
+/// which GitHub expands expressions.
 fn lines(text: &str) -> Option<Vec<Line<'_>>> {
     if text.contains("{%") {
         return None;
     }
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let lines = text.lines().map(|l| {
-        let own = l.trim_start_matches(' ');
-        (l.len() - own.len(), own.trim_end())
-    });
-    let mut lines = lines
-        .filter(|(_, l)| !l.is_empty() && !l.starts_with('#'))
-        .peekable();
-    lines.next_if_eq(&(0, "---"));
-    Some(lines.collect())
+    let mut found: Vec<Line> = Vec::new();
+    // The column of the last key, and that of the key whose block scalar the
+    // line may be in.
+    let (mut key_column, mut block) = (0, None);
+    for line in text.lines() {
+        let own = line.trim_start_matches(' ');
+        let (column, own) = (line.len() - own.len(), own.trim_end());
+        if own.is_empty() {
+            continue;
+        }
+        if !block.is_some_and(|key| column > key) {
+            if own.starts_with('#') {
+                continue;
+            }
+            let mut node = own;
+            while let Some(item) = node.strip_prefix("- ") {
+                node = item.trim_start_matches(' ');
+            }
+            let (key, value) = yaml_split_key(node);
+            if key.is_some() {
+                key_column = column + own.len() - node.len();
+            }
+            block = is_block_scalar(value).then_some(key_column);
+        }
+        if !(found.is_empty() && (column, own) == (0, "---")) {
+            found.push((column, own));
+        }
+    }
+    Some(found)
+}
+
+/// Whether `value` is the header of a block scalar, maybe after a tag.
+fn is_block_scalar(mut value: &str) -> bool {
+    while value.starts_with('!') {
+        let after_tag = value.split_once(' ').map_or("", |(_, rest)| rest);
+        value = after_tag.trim_start();
+    }
+    is_yaml_block_header(value)
 }
 
 /// The entries of the block map that `lines` are; `None` if they are not

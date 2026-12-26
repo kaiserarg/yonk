@@ -280,6 +280,61 @@ fn a_break_of_one_side_is_not_reported() {
     }
 }
 
+/// GitHub expands an expression after a `#` too, and it may be no comment: a
+/// read that base has there was broken by the changer alone, so the other
+/// side's rewording of it is not reported.
+#[test]
+fn a_reworded_read_after_a_possible_comment_is_not_reported() {
+    const V: &str = "${{ steps.q.outputs.ver }}";
+    let body = |line: &str| {
+        format!("      - uses: b/c@v1\n        with:\n          body: |\n            Hi\n            {line}\n")
+    };
+    let run = |text: &str| format!("      - run: {text}\n");
+    for (from, into) in [
+        (run(&format!("echo {V}")), run(&format!("echo v {V}"))),
+        (body(&format!("# Release {V}")), body(&format!("Release {V}"))),
+        (run(&format!("\"echo 'Build # {V}'\"")), run(&format!("\"echo 'Build {V}'\""))),
+        (run(&format!("|\n          echo \"Build # {V}\"")), run(&format!("|\n          echo \"Build {V}\""))),
+        (body(&format!("a // {V}")), body(&format!("a {V}"))),
+        (body(&format!("/* a\n            {V} */")), body(&format!("a\n            {V}"))),
+        (body(&format!("<!-- {V} -->")), body(V)),
+        (body(&format!("<# {V} #>")), body(V)),
+        (run(&format!(">\n          a # b\n          {V}")), run(&format!("a {V}"))),
+        // Only `#` lines, and a header with a tag, a comment or its own line.
+        (run(&format!("|\n          # {V}")), run(&format!("echo {V}"))),
+        (run(&format!("|- # why\n          # {V}")), run(&format!("echo {V}"))),
+        (run(&format!("!!str |\n          # {V}")), run(&format!("echo {V}"))),
+        (run(&format!("\n          |\n          # {V}")), run(&format!("echo {V}"))),
+    ] {
+        let (base, reworded) = (call(&from), call(&into));
+        let files = [(X, OLD, NEW, OLD), (W, &*base, &*base, &*reworded)];
+        silent(&from, &files);
+
+        // The changer alone has the doubtful read.
+        let bare = call("");
+        let both = [NEW.to_string(), reworded.clone()];
+        for side in SIDES {
+            let files = [(X, OLD, NEW, OLD), (W, &*bare, &*base, &*reworded)];
+            assert_eq!(check(&files, &both, side), [], "{from}, {side:?}");
+            // Or base alone has it.
+            let files = [(X, OLD, NEW, OLD), (W, &*base, &*bare, &*reworded)];
+            assert_eq!(check(&files, &both, side), [], "{from}, {side:?}");
+        }
+    }
+
+    // Another output there, or a comment of the YAML itself, is no doubt.
+    for more in [
+        body("# Release ${{ steps.q.outputs.version }}"),
+        format!("      # - run: echo {V}\n      - run: a # {V}\n"),
+        format!("      - run: |\n          a\n      # {V}\n"),
+    ] {
+        let base = call(&more);
+        let to = call(&format!("{READ}{more}"));
+        let files = [(X, OLD, NEW, OLD), (W, &*base, &*base, &*to)];
+        reports(&more, &files, RENAMED);
+    }
+}
+
 #[test]
 fn what_cannot_be_read_is_not_reported() {
     let to = call(READ);
@@ -334,6 +389,8 @@ fn what_reads_no_lost_output_is_not_reported() {
         ("no expression", "      - run: echo steps.q.outputs.ver\n"),
         ("a comment", "      - run: |\n          a # ${{ steps.q.outputs.ver }}\n"),
         ("a folded comment", "      - run: >\n          a # b\n          ${{ steps.q.outputs.ver }}\n"),
+        ("a folded first line", "      - run: >\n          # note\n          echo ${{ steps.q.outputs.ver }}\n"),
+        ("a `#` line", "      - run: |\n          # ${{ steps.q.outputs.ver }}\n"),
         ("a script comment", "      - uses: b/c@v1\n        with:\n          script: |\n            /* a\n            ${{ steps.q.outputs.ver }} */\n"),
         ("an input `if`", "      - uses: b/c@v1\n        with:\n          if: steps.q.outputs.ver\n"),
         ("text in an `if`", "      - if: ${{ always() }} && steps.q.outputs.ver\n        run: a\n"),
