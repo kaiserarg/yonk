@@ -112,6 +112,33 @@
 //! the other side when that lets a condition and its body merge
 //! ([`fold_signature`]).
 //!
+//! In Python, one more pair of touching edits merges when all of the above
+//! refused ([`dropped_term_and_new_argument`], bead yonk-cw5k9.61): one side
+//! drops one term of the `and` condition of an `if`, and the other only adds
+//! keyword arguments to the call right below it, each a literal or a name
+//! that its own new lines above the `if` set. This path has its own proof:
+//!
+//! - Check 2a (one reading) is replaced by unique anchors: the old and the
+//!   new header and the old call each occur once where they should, so the
+//!   edits can't belong to another `if` or call. The other edits go through
+//!   the plain line merge with the call as it was, which must be clean, and
+//!   the inserted code can't slide: it sets names nobody else has.
+//! - Check 5 (no interaction) is asked, more strictly, of everything the
+//!   call's side *added* and of the path of the function called (`log`,
+//!   `record`), which must be the one the new argument was written for. No
+//!   name of it is in either condition or in a statement the other side
+//!   changed, `cls` or `func` included ([`python_names`]), and no literal of
+//!   it is in the other side's hunks. The unit may not define a function or
+//!   class of such a name, whose body could change without naming it, and the
+//!   other side may not change the header of a block that sets one
+//!   ([`OtherSide::may_change`]). It is not asked of the arguments the call already had.
+//!   They are the same in all versions, so the call reads what the side that
+//!   dropped the term already made it read.
+//! - Two changed statements may still name what the added code reads, never
+//!   the function called: an `if` that only loses a term and tests other
+//!   members (`request.user`, not the `request.data` that is read), and the
+//!   unit's own signature when the parameter is the same in both versions.
+//!
 //! TS/JS with JSX lines and languages other than TS/JS, Python and Go are
 //! never merged here. The result still goes through the caller's result
 //! validation (a re-parse and the semantic checks).
@@ -891,7 +918,8 @@ struct Hunk {
 /// hunks both sides made identically are folded into base
 /// ([`fold_identical`]) and the checks run once more from there; last, the
 /// same with a changed Go result list ([`fold_signature`]), only for an `if`
-/// condition and its body.
+/// condition and its body, and in Python
+/// [`dropped_term_and_new_argument`].
 pub(super) fn merge(texts: [&str; 3], lang: Language, opts: &line::MergeOptions) -> Option<String> {
     merge_once(texts, lang, opts)
         .or_else(|| {
@@ -905,6 +933,778 @@ pub(super) fn merge(texts: [&str; 3], lang: Language, opts: &line::MergeOptions)
             let [b, o, t] = fold_signature(texts, opts.diff_algorithm)?;
             merge_checked([&b, &o, &t], lang, opts, true)
         })
+        .or_else(|| dropped_term_and_new_argument(texts, lang, opts))
+}
+
+/// Python (bead yonk-cw5k9.61): one side drops a term of an `and` condition,
+/// the other adds keyword arguments to the call right below it. See the
+/// module doc; `None` when anything is in doubt.
+fn dropped_term_and_new_argument(
+    texts: [&str; 3],
+    lang: Language,
+    opts: &line::MergeOptions,
+) -> Option<String> {
+    if lang != Language::Python {
+        return None;
+    }
+    let fam = Family::Python;
+    let versions = [
+        Version::new(texts[0], fam)?,
+        Version::new(texts[1], fam)?,
+        Version::new(texts[2], fam)?,
+    ];
+    let hunks = |side: usize| -> Vec<Hunk> {
+        line::diff_ranges(texts[0], texts[side], opts.diff_algorithm)
+            .into_iter()
+            .map(|(base, new)| Hunk { side, base, new })
+            .collect()
+    };
+    let sides = [hunks(1), hunks(2)];
+    add_argument([&sides[0], &sides[1]], &versions, texts, opts)
+        .or_else(|| add_argument([&sides[1], &sides[0]], &versions, texts, opts))
+}
+
+/// [`dropped_term_and_new_argument`] with the hunks of the side that drops
+/// the term (`a`) and of the side that adds the arguments (`c`).
+fn add_argument(
+    [a, c]: [&[Hunk]; 2],
+    versions: &[Version; 3],
+    texts: [&str; 3],
+    opts: &line::MergeOptions,
+) -> Option<String> {
+    let fam = Family::Python;
+    // One pair of hunks touches: the header's, then the call's.
+    let mut near = a.iter().flat_map(|x| {
+        c.iter()
+            .filter(|y| x.base.start <= y.base.end && y.base.start <= x.base.end)
+            .map(move |y| (x, y))
+    });
+    let (p, q) = near.next()?;
+    if near.next().is_some()
+        || p.base.end != q.base.start
+        || [&p.base, &p.new, &q.base, &q.new]
+            .iter()
+            .any(|r| r.is_empty())
+    {
+        return None;
+    }
+    let (base, av, cv) = (&versions[0], versions.get(p.side)?, versions.get(q.side)?);
+
+    // The header: each line of `p` is rewritten in place, the `if` last.
+    if p.base.len() != p.new.len() {
+        return None;
+    }
+    let complete = |v: &Version, i: usize| {
+        v.stack_at(i).is_some_and(<[u8]>::is_empty)
+            && !i.checked_sub(1).is_some_and(|i| v.lexed[i].cont)
+            && v.lexed
+                .get(i)
+                .is_some_and(|l| l.stack.is_empty() && !l.open && !l.cont && !l.code.is_empty())
+    };
+    let in_place = |(i, j): (usize, usize)| {
+        complete(base, i)
+            && complete(av, j)
+            && indent_of(base.lines[i]) == indent_of(av.lines[j])
+            && first_word(&base.lexed[i].code) == first_word(&av.lexed[j].code)
+    };
+    if !p.base.clone().zip(p.new.clone()).all(in_place) {
+        return None;
+    }
+    let (h0, h1) = (p.base.end.checked_sub(1)?, p.new.end.checked_sub(1)?);
+    if_header(base, h0, fam)?;
+    if_header(av, h1, fam)?;
+    let (old_header, new_header) = (*base.lines.get(h0)?, *av.lines.get(h1)?);
+    let headers = [pieces(old_header)?, pieces(new_header)?];
+    if !drops_a_term(&headers[0], &headers[1]) {
+        return None;
+    }
+
+    // The call, the first statement of the block.
+    let (old_call, new_call) = (
+        base.lines.get(q.base.clone())?,
+        cv.lines.get(q.new.clone())?,
+    );
+    let whole = |v: &Version, r: &Range<usize>| {
+        let code = |i: usize| v.lexed.get(i).is_some_and(|l| !l.code.is_empty());
+        code(r.start) && code(r.end - 1) && v.split(r, fam).is_some_and(|s| s.len() == 1)
+    };
+    let indent = indent_of(old_call.first()?);
+    if !whole(base, &q.base)
+        || !whole(cv, &q.new)
+        || indent != indent_of(new_call.first()?)
+        || indent.len() <= indent_of(old_header).len()
+        || !indent.starts_with(indent_of(old_header))
+    {
+        return None;
+    }
+    let (old_code, new_code) = (old_call.concat(), new_call.concat());
+    let added = added_arguments(&pieces(&old_code)?, &pieces(&new_code)?)?;
+
+    // Everything else the call's side did: new lines above the `if` that only
+    // set new names.
+    let known: HashSet<&str> = [base, av]
+        .iter()
+        .flat_map(|v| &v.lexed)
+        .flat_map(python_names)
+        .collect();
+    let mut set: Vec<(&str, usize)> = Vec::new();
+    let mut names: HashSet<&str> = HashSet::new();
+    let mut new_paths: HashSet<String> = HashSet::new();
+    let mut values: Vec<String> = added.iter().flat_map(|(_, v)| literals(v)).collect();
+    for h in c.iter().filter(|h| !std::ptr::eq(*h, q)) {
+        if !h.base.is_empty() || h.base.start >= p.base.start {
+            return None;
+        }
+        set.extend(only_sets_names(cv, &h.new, &known)?);
+        // The other side leaves the code on either side of them alone.
+        let next = (h.base.start..base.lexed.len()).find(|&i| !base.lexed[i].code.is_empty())?;
+        let prev = base.code_before(h.base.start).unwrap_or(0);
+        if a.iter().any(|x| x.base.end > prev && x.base.start <= next) {
+            return None;
+        }
+        new_paths.extend(paths(cv, h.new.clone()));
+        for i in h.new.clone() {
+            names.extend(python_names(&cv.lexed[i]));
+            values.extend(literals(cv.lines[i]));
+        }
+    }
+    let mut used: Vec<&str> = Vec::new();
+    for &(name, value) in &added {
+        names.insert(name);
+        let literal =
+            value.starts_with(['"', '\'']) || value.starts_with(|c: char| c.is_ascii_digit());
+        if literal || matches!(value, "True" | "False" | "None") {
+            let compares = headers.iter().flatten().any(|w| matches!(*w, "<" | ">"));
+            if headers.iter().any(|h| h.contains(&value))
+                || (compares && !value.starts_with(['"', '\'']))
+            {
+                return None;
+            }
+        } else if set.iter().any(|(n, _)| *n == value) {
+            names.insert(value);
+            used.push(value);
+        } else {
+            return None;
+        }
+    }
+
+    // None of it depends on what the other side changed or the `if` tests.
+    if python_names(&base.lexed[h0])
+        .chain(python_names(&av.lexed[h1]))
+        .any(|w| names.contains(w))
+    {
+        return None;
+    }
+    let given = added.iter().map(|(name, _)| name).chain(&used);
+    new_paths.extend(given.map(|n| (*n).to_owned()));
+    let call = &base.lexed[q.base.clone()];
+    let callee: HashSet<&str> = python_words(call.first()?.code.split('(').next()?).collect();
+    names.extend(&callee);
+    let added = Added {
+        names,
+        callee,
+        paths: new_paths,
+    };
+    let theirs = OtherSide {
+        hunks: a,
+        versions: [base, av],
+        ifs: [h0, h1],
+    };
+    if theirs.may_change(&added)? {
+        return None;
+    }
+    for h in a {
+        let lines = base.lines[h.base.clone()].iter();
+        let mut theirs = lines
+            .chain(&av.lines[h.new.clone()])
+            .flat_map(|l| literals(l));
+        if theirs.any(|l| values.contains(&l)) {
+            return None;
+        }
+    }
+
+    // The block is the same but for its condition.
+    let (chain, end) = else_chain(base, &(h0..h0 + 1), fam)?;
+    if else_chain(av, &(h1..h1 + 1), fam)?.0 != chain
+        || a.iter()
+            .any(|h| !std::ptr::eq(h, p) && h.base.end > h0 && h.base.start <= end + 1)
+    {
+        return None;
+    }
+
+    // Each line the proof hangs on is there once.
+    let count = |v: &Version, want: &[&str]| {
+        let same = |w: &&[&str]| w.iter().zip(want).all(|(a, b)| a.trim() == b.trim());
+        v.lines.windows(want.len()).filter(same).count()
+    };
+    if count(base, &[old_header]) != 1
+        || count(cv, &[old_header]) != 1
+        || count(av, &[old_header]) != 0
+        || count(av, &[new_header]) != 1
+        || count(base, old_call) != 1
+        || count(av, old_call) != 1
+    {
+        return None;
+    }
+
+    // Merge all but the call, then put the new call in.
+    let mut without = cv.lines.get(..q.new.start)?.concat();
+    without.push_str(&old_code);
+    without.push_str(&cv.lines.get(q.new.end..)?.concat());
+    let merged = line::merge_lines_with_options(
+        texts[0],
+        &without,
+        texts[p.side],
+        &line::Labels::default(),
+        opts,
+    );
+    if !merged.is_clean() {
+        return None;
+    }
+    let lines: Vec<&str> = merged.text.split_inclusive('\n').collect();
+    let mut found = lines
+        .windows(old_call.len() + 1)
+        .enumerate()
+        .filter(|(_, w)| w[0] == new_header && w[1..] == *old_call);
+    let (at, _) = found.next()?;
+    if found.next().is_some() {
+        return None;
+    }
+    let mut out = lines[..=at].concat();
+    out.push_str(&new_code);
+    out.push_str(&lines[at + 1 + old_call.len()..].concat());
+
+    // The names are set on every way to the `if` in the result, too.
+    let result = Version::new(&out, fam)?;
+    if else_chain(&result, &(at..at + 1), fam)?.0 != chain {
+        return None;
+    }
+    for name in used {
+        let reaches = |&(n, line): &(&str, usize)| {
+            n == name && set_until(&result, cv.lines[line], at) == Some(())
+        };
+        if !set.iter().any(reaches) {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+/// What the side that adds the arguments relies on.
+struct Added<'a> {
+    /// Every name of its new code and of the path of the call.
+    names: HashSet<&'a str>,
+    /// Those of the path of the call.
+    callee: HashSet<&'a str>,
+    /// The member paths of the new code (see [`paths`]).
+    paths: HashSet<String>,
+}
+
+impl Added<'_> {
+    /// Whether `code`, which holds the names `hit` of [`Added::names`], may
+    /// still leave alone all that is relied on: it names nothing of the call,
+    /// and reads or passes on other members only. `request.user` is not
+    /// `request.data`, but a function given `request` may change both.
+    fn apart<'w>(&self, code: &str, mut hit: impl Iterator<Item = &'w str>) -> bool {
+        // `paths_in` hides the ignored ones.
+        !hit.any(|w| self.callee.contains(w) || IGNORED.contains(&w))
+            && !paths_in(code)
+                .iter()
+                .any(|p| self.paths.iter().any(|q| same_value(p, q)))
+    }
+}
+
+/// What the side that drops the term did, for [`OtherSide::may_change`]: its
+/// hunks, base and its version, and the line of the `if` in each.
+struct OtherSide<'v, 'a> {
+    hunks: &'v [Hunk],
+    versions: [&'v Version<'a>; 2],
+    ifs: [usize; 2],
+}
+
+impl OtherSide<'_, '_> {
+    /// Whether this side may have changed what a name of `added` stands for or
+    /// holds. `None` is a yes, too.
+    fn may_change(&self, added: &Added) -> Option<bool> {
+        let fam = Family::Python;
+        let [base, av] = self.versions;
+        let names = &added.names;
+        let defines = |l: &Line| {
+            let words: Vec<&str> = tokens(&l.code).collect();
+            words
+                .windows(2)
+                .any(|w| matches!(w[0], "def" | "class") && names.contains(w[1]))
+        };
+        if base.lexed.iter().chain(&av.lexed).any(defines) {
+            return Some(true);
+        }
+        for h in self.hunks {
+            let old = python_statements(base, base.whole(&h.base, fam));
+            let new = python_statements(av, av.whole(&h.new, fam));
+            for (v, at, list) in [(base, self.ifs[0], &old), (av, self.ifs[1], &new)] {
+                for r in list {
+                    let lines = v.lexed.get(r.clone())?;
+                    let star = |l: &Line| l.code.ends_with('*') && l.code.contains("import");
+                    if lines.iter().any(star) || block_touches(v, r, at, added)? {
+                        return Some(true);
+                    }
+                }
+            }
+            let hits = |v: &Version, r: &Range<usize>| -> HashSet<String> {
+                let lines = v.lexed.get(r.clone()).unwrap_or(&[]).iter();
+                let hit = lines.flat_map(python_names).filter(|w| names.contains(w));
+                hit.map(str::to_owned).collect()
+            };
+            // Statement by statement; when they don't pair up, none may hit.
+            let paired = old.len() == new.len();
+            for (i, r) in old.iter().enumerate() {
+                let mut hit = hits(base, r);
+                let pair = new.get(i).filter(|_| paired);
+                hit.extend(pair.iter().flat_map(|n| hits(av, n)));
+                if hit.is_empty() {
+                    continue;
+                }
+                if hit.iter().any(|w| added.callee.contains(w.as_str())) {
+                    return Some(true);
+                }
+                let n = pair?;
+                if !self.only_drops_a_term(r, n, &hit, added) && !self.keeps_parameters(r, n, &hit)
+                {
+                    return Some(true);
+                }
+            }
+            if !paired && new.iter().any(|r| !hits(av, r).is_empty()) {
+                return Some(true);
+            }
+        }
+        Some(false)
+    }
+
+    /// Statement `old` of base and `new` of this side as [`pieces`]. `None`
+    /// with an f-string, a comment or anything else that is not plain.
+    fn plain(&self, old: &Range<usize>, new: &Range<usize>) -> Option<[String; 2]> {
+        let text = |v: &Version, r: &Range<usize>| {
+            let interp = v
+                .lexed
+                .get(r.clone())?
+                .iter()
+                .any(|l| !l.interp.trim().is_empty());
+            (!interp).then(|| v.lines.get(r.clone()).map(<[&str]>::concat))?
+        };
+        Some([text(self.versions[0], old)?, text(self.versions[1], new)?])
+    }
+
+    /// Whether the statement is the header of an `if` that only loses a term
+    /// and is [`Added::apart`].
+    fn only_drops_a_term(
+        &self,
+        old: &Range<usize>,
+        new: &Range<usize>,
+        hit: &HashSet<String>,
+        added: &Added,
+    ) -> bool {
+        let Some([old, new]) = self.plain(old, new) else {
+            return false;
+        };
+        let (Some(o), Some(n)) = (pieces(&old), pieces(&new)) else {
+            return false;
+        };
+        drops_a_term(&o, &n) && added.apart(&old, hit.iter().map(String::as_str))
+    }
+
+    /// Whether the statement is the signature of the function that is the
+    /// unit, and each parameter with a name of `hit` is in both versions,
+    /// token for token.
+    fn keeps_parameters(
+        &self,
+        old: &Range<usize>,
+        new: &Range<usize>,
+        hit: &HashSet<String>,
+    ) -> bool {
+        let own = |v: &Version, r: &Range<usize>, at: usize| {
+            let lead = python_statements(v, 0..r.start);
+            let decorator = |d: &Range<usize>| v.lexed[d.start].code.starts_with('@');
+            let indent = indent_of(v.lines[r.start]);
+            // The `if` is in it.
+            lead.iter().all(decorator)
+                && python_statements(v, r.end..at + 1).iter().all(|s| {
+                    let own = indent_of(v.lines[s.start]);
+                    own.len() > indent.len() && own.starts_with(indent)
+                })
+        };
+        if !own(self.versions[0], old, self.ifs[0]) || !own(self.versions[1], new, self.ifs[1]) {
+            return false;
+        }
+        let Some([old, new]) = self.plain(old, new) else {
+            return false;
+        };
+        let (Some(o), Some(n)) = (pieces(&old), pieces(&new)) else {
+            return false;
+        };
+        let names_one = |words: &[&str]| words.iter().any(|w| hit.contains(*w));
+        let parameters = |words: &[&str]| -> Option<Vec<String>> {
+            let from = if words.first() == Some(&"async") {
+                1
+            } else {
+                0
+            };
+            let ["def", _, "(", rest @ ..] = words.get(from..)? else {
+                return None;
+            };
+            let mut depth = 1usize;
+            let close = rest.iter().position(|w| {
+                match *w {
+                    "(" | "[" | "{" => depth += 1,
+                    ")" | "]" | "}" => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+                depth == 0
+            })?;
+            if rest.last() != Some(&":") || names_one(&rest[close..]) {
+                return None;
+            }
+            let list = &rest[..close];
+            let mut out = Vec::new();
+            let mut start = 0;
+            let commas = top_level(list, |w| w[0] == ",");
+            for end in commas.into_iter().chain([list.len()]) {
+                if names_one(&list[start..end]) {
+                    out.push(list[start..end].join(" "));
+                }
+                start = end + 1;
+            }
+            out.sort_unstable();
+            Some(out)
+        };
+        parameters(&o).is_some_and(|o| parameters(&n) == Some(o))
+    }
+}
+
+/// Whether statement `r` of `v` is a block header, not a `def`'s, whose block
+/// or a later clause of it (`else`, `except`, `case`) binds a name of `added`
+/// or is not [`Added::apart`]: whether that runs may have changed. When the
+/// header is above line `at`, the `if`, only up to there; the `if` itself is
+/// checked elsewhere. `None` when the lines are not there.
+fn block_touches(v: &Version, r: &Range<usize>, at: usize, added: &Added) -> Option<bool> {
+    const BINDS: &[&str] = &[
+        "for", "with", "import", "from", "def", "class", "del", "global", "nonlocal", "async",
+        "except", "case",
+    ];
+    let first = first_word(&v.lexed.get(r.start)?.code);
+    let last = v.lexed.get(r.end.checked_sub(1)?)?;
+    // An `async def` counts as any other block.
+    if !last.code.ends_with(':') || first == "def" || r.start == at {
+        return Some(false);
+    }
+    let indent = indent_of(v.lines.get(r.start)?);
+    let end = if r.start < at { at } else { v.lexed.len() };
+    for s in python_statements(v, r.end..end.max(r.end)) {
+        let l = v.lexed.get(s.start)?;
+        let own = indent_of(v.lines.get(s.start)?);
+        let clause = matches!(
+            first_word(&l.code),
+            "else" | "elif" | "except" | "finally" | "case"
+        );
+        let inside = own.len() > indent.len() && own.starts_with(indent);
+        if !inside && !(clause && own == indent) {
+            break;
+        }
+        let mut code = String::new();
+        for l in v.lexed.get(s)? {
+            // What an f-string reads, apart from the code around it.
+            for part in [&l.code, &l.interp] {
+                code.push_str(part);
+                code.push(' ');
+            }
+        }
+        let ours = |text: &str| python_words(text).any(|w| added.names.contains(w));
+        let binds = if BINDS.contains(&first_word(&code)) || code.contains(":=") {
+            ours(&code)
+        } else {
+            let mut sets = assignments(&code).filter(|(_, depth)| *depth == 0);
+            sets.any(|(at, _)| ours(&code[..at]))
+        };
+        let hit = python_words(&code).filter(|w| added.names.contains(w));
+        if binds || (ours(&code) && !added.apart(&code, hit)) {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// Lines `r` of `v`, which start at a statement, split into Python statements
+/// (a block's header is one of its own) without the blank and comment lines
+/// between them.
+fn python_statements(v: &Version, r: Range<usize>) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut start = None;
+    for i in r.clone() {
+        let Some(l) = v.lexed.get(i) else { break };
+        if l.code.is_empty() && !l.open && start.is_none() {
+            continue;
+        }
+        let from = *start.get_or_insert(i);
+        if !l.open && !l.cont && l.stack.is_empty() {
+            out.push(from..i + 1);
+            start = None;
+        }
+    }
+    out.extend(start.map(|from| from..r.end));
+    out
+}
+
+/// Every name in line `l` of Python source, f-strings included: all words but
+/// numbers and Python's own keywords. Unlike [`idents`] it hides no word that
+/// another language reserves (`func`, `new`) and no receiver (`self`, `cls`).
+fn python_names(l: &Line) -> impl Iterator<Item = &str> {
+    python_words(&l.code).chain(python_words(&l.interp))
+}
+
+/// The names in `code` (see [`python_names`]).
+fn python_words(code: &str) -> impl Iterator<Item = &str> {
+    code.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|w| w.chars().next().is_some_and(|c| !c.is_ascii_digit()))
+        .filter(|w| !PYTHON_KEYWORDS.contains(w))
+}
+
+/// `Some` when the assignment `line` of `v`, there once, has run whenever the
+/// code of line `at` runs: no line between them leaves its block or starts a
+/// scope.
+fn set_until(v: &Version, line: &str, at: usize) -> Option<()> {
+    let mut places = (0..v.lines.len()).filter(|&i| v.lines[i] == line);
+    let from = places.next()?;
+    if places.next().is_some() || from >= at {
+        return None;
+    }
+    let indent = indent_of(line);
+    for i in from + 1..=at {
+        let code = v.lexed[i].code.as_str();
+        // Blank, or the middle of a statement.
+        if code.is_empty() || !v.stack_at(i).is_some_and(<[u8]>::is_empty) {
+            continue;
+        }
+        if !indent_of(v.lines[i]).starts_with(indent)
+            || code.starts_with('@')
+            || matches!(first_word(code), "def" | "class" | "async")
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+
+/// Python's keywords: never the name of a function, an argument or a variable.
+const PYTHON_KEYWORDS: &[&str] = &[
+    "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue",
+    "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import",
+    "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while",
+    "with", "yield",
+];
+
+/// The tokens of Python source: as [`tokens`], but a string (without its
+/// prefix) is one token with its quotes, and so is `1.5`. `None` at a comment,
+/// a backslash, triple quotes or a string that doesn't close on its line.
+fn pieces(raw: &str) -> Option<Vec<&str>> {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = Vec::new();
+    let mut rest = raw.trim_start();
+    while let Some(c) = rest.chars().next() {
+        let len = match c {
+            '#' | '\\' => return None,
+            '"' | '\'' => {
+                let end = rest[1..].find([c, '\\', '\n'])? + 1;
+                if !rest[end..].starts_with(c) || (end == 1 && rest[2..].starts_with(c)) {
+                    return None;
+                }
+                end + 1
+            }
+            _ if word(c) => {
+                let number = c.is_ascii_digit();
+                rest.find(|d: char| !(word(d) || (number && d == '.')))
+                    .unwrap_or(rest.len())
+            }
+            _ => c.len_utf8(),
+        };
+        out.push(&rest[..len]);
+        rest = rest[len..].trim_start();
+    }
+    Some(out)
+}
+
+/// Whether the `if` header `new` is `old` without exactly one term of its
+/// `and`, the others as they were and in order.
+fn drops_a_term(old: &[&str], new: &[&str]) -> bool {
+    fn operands<'w, 'a>(header: &'w [&'a str]) -> Option<Vec<&'w [&'a str]>> {
+        let ["if", test @ .., ":"] = header else {
+            return None;
+        };
+        let other = |w: &[&str]| matches!(w[0], "or" | "," | ":");
+        if test.iter().any(|w| matches!(*w, "if" | "else" | "lambda"))
+            || test.windows(2).any(|w| w == [":", "="])
+            || !top_level(test, other).is_empty()
+        {
+            return None;
+        }
+        let mut out = Vec::new();
+        let mut from = 0;
+        for at in top_level(test, |w| w[0] == "and") {
+            out.push(&test[from..at]);
+            from = at + 1;
+        }
+        out.push(&test[from..]);
+        out.iter().all(|o| !o.is_empty()).then_some(out)
+    }
+    let (Some(old), Some(new)) = (operands(old), operands(new)) else {
+        return false;
+    };
+    old.len() == new.len() + 1
+        && (0..old.len()).any(|i| old[..i] == new[..i] && old[i + 1..] == new[i..])
+}
+
+/// The keyword arguments (name and one-token value) that the call statement
+/// `new` has on top of `old`, at least one. `None` when anything else differs,
+/// or when either is not one bare call without `*`, `**` and `lambda`.
+fn added_arguments<'a>(old: &[&str], new: &[&'a str]) -> Option<Vec<(&'a str, &'a str)>> {
+    fn call<'w, 'a>(words: &'w [&'a str]) -> Option<(&'w [&'a str], Vec<&'w [&'a str]>)> {
+        let open = words.iter().position(|w| *w == "(")?;
+        let (path, args) = (&words[..open], words[open + 1..].strip_suffix(&[")"])?);
+        // `f(a)(b)`: the first `(` closes before the end.
+        let one = unwrapped(&words[open..]).len() < words.len() - open;
+        if !one
+            || !is_path(path)
+            || path.iter().any(|w| PYTHON_KEYWORDS.contains(w))
+            || args.contains(&"lambda")
+        {
+            return None;
+        }
+        let mut out = Vec::new();
+        let mut from = 0;
+        for at in top_level(args, |w| w[0] == ",") {
+            out.push(&args[from..at]);
+            from = at + 1;
+        }
+        // Nothing after a trailing comma.
+        if from < args.len() {
+            out.push(&args[from..]);
+        }
+        let plain = |a: &&[&str]| a.first().is_some_and(|w| *w != "*");
+        out.iter().all(plain).then_some((path, out))
+    }
+    let ((old_path, old), (new_path, new)) = (call(old)?, call(new)?);
+    if old_path != new_path {
+        return None;
+    }
+    let keyword = |a: &[&str]| a.len() > 1 && a[1] == "=";
+    let mut taken: HashSet<&str> = old.iter().filter(|a| keyword(a)).map(|a| a[0]).collect();
+    let mut kept = old.iter().peekable();
+    let mut out = Vec::new();
+    for arg in new {
+        if kept.next_if(|o| **o == arg).is_some() {
+            continue;
+        }
+        let [name, "=", value] = *arg else {
+            return None;
+        };
+        if !is_name(name) || PYTHON_KEYWORDS.contains(&name) || !taken.insert(name) {
+            return None;
+        }
+        out.push((name, value));
+    }
+    (kept.next().is_none() && !out.is_empty()).then_some(out)
+}
+
+/// The lines `r` that a side inserted, when they hold nothing but blank and
+/// comment lines, `name = value` of names not in `known`, and `if`s whose body
+/// is only that: the names set whatever happens, each with its line. The code
+/// after them must go on in the same block, so that they capture nothing.
+fn only_sets_names<'v>(
+    v: &'v Version,
+    r: &Range<usize>,
+    known: &HashSet<&str>,
+) -> Option<Vec<(&'v str, usize)>> {
+    if !v.stack_at(r.start)?.is_empty() || !v.stack_at(r.end)?.is_empty() {
+        return None;
+    }
+    if v.code_before(r.start).is_some_and(|i| v.lexed[i].cont) {
+        return None;
+    }
+    let next = (r.end..v.lexed.len()).find(|&i| !v.lexed[i].code.is_empty())?;
+    let outer = indent_of(v.lines[next]);
+    if matches!(
+        first_word(&v.lexed[next].code),
+        "else" | "elif" | "except" | "finally" | "case"
+    ) {
+        return None;
+    }
+    let mut out = Vec::new();
+    // Inside an inserted `if`: the indentation of its body, once known.
+    let mut body: Option<Option<&str>> = None;
+    let mut i = r.start;
+    while i < r.end {
+        let start = i;
+        let mut code = String::new();
+        loop {
+            let l = v.lexed.get(i).filter(|_| i < r.end)?;
+            if l.open || l.cont {
+                return None;
+            }
+            code.push_str(&l.code);
+            code.push(' ');
+            i += 1;
+            if l.stack.is_empty() {
+                break;
+            }
+        }
+        let code = code.trim_end();
+        if code.is_empty() {
+            continue;
+        }
+        let words: Vec<&str> = tokens(code).collect();
+        if words
+            .iter()
+            .any(|w| matches!(*w, ";" | "await" | "yield" | "lambda"))
+            || words.windows(2).any(|w| w == [":", "="])
+        {
+            return None;
+        }
+        let indent = indent_of(v.lines[start]);
+        let top = indent == outer;
+        if top {
+            if body == Some(None) {
+                return None;
+            }
+            body = None;
+        } else {
+            // A line of the body of the `if` above.
+            let deeper = indent.len() > outer.len() && indent.starts_with(outer);
+            match body? {
+                None if deeper => body = Some(Some(indent)),
+                Some(own) if own == indent => {}
+                _ => return None,
+            }
+        }
+        if top && words[0] == "if" && code.ends_with(':') {
+            body = Some(None);
+            continue;
+        }
+        let name = first_word(&v.lexed[start].code);
+        // One `=`, right after the name.
+        let mut set = assignments(code).filter(|(_, depth)| *depth == 0);
+        let (at, _) = set.next()?;
+        if set.next().is_some()
+            || code[..at].trim_end() != name
+            || !is_name(name)
+            || PYTHON_KEYWORDS.contains(&name)
+            || IGNORED.contains(&name)
+            || known.contains(name)
+        {
+            return None;
+        }
+        if top {
+            out.push((name, start));
+        }
+    }
+    (body != Some(None)).then_some(out)
 }
 
 /// Bead yonk-8pj0 (Chart.js 148c66f, `core.title.js`): base with every

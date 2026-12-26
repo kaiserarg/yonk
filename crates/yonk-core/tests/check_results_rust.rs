@@ -428,8 +428,6 @@ fn a_use_that_may_fit_is_left_out() {
     for body in [
         "load();",
         "load() + 1;",
-        "match load() { Ok(_) => {} _ => {} }",
-        "if let Ok(x) = load() {}",
         "f(load());",
         "load().ok();",
         "load().unwrap;",

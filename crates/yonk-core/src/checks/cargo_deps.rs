@@ -21,6 +21,11 @@
 //! [`FindingKind::BrokenReference`] to the crate, blaming the side that removed
 //! it. Names are compared with `-` as `_`.
 //!
+//! A crate whose only entry in base and on the adding side was a plain one in
+//! `[dev-dependencies]` (bead yonk-1lp83.394) follows the same rule, but only for
+//! uses in the targets of `tests/`, `benches/` and `examples/`: nothing in `src/`
+//! can use it in a normal build.
+//!
 //! Nothing is reported when it is not certain that the path means that crate:
 //! the package's files of the merge bind the name otherwise (a module, an
 //! `extern crate`, a type, a `use`), the using file has a glob import that may
@@ -40,6 +45,13 @@
 //! extern crate` brings in, and a `cfg` on the `mod b;` line in another file.
 //! Only files where Cargo looks by default are checked: `src/`, and the
 //! targets in `tests/`, `examples/` and `benches/`.
+//!
+//! Still missed for a dev-dependency: uses in `src/` under `cfg(test)`, and in
+//! modules below `tests/` such as `tests/common/mod.rs`; the old table
+//! `dev_dependencies`; a crate that another table lists too; an example with any
+//! `cfg`, as Cargo builds examples without `cfg(test)`; and every use in a package
+//! that sets `autotests`, `autobenches` or `autoexamples` to `false`, or has a
+//! target with `required-features`: the file may not be built.
 //!
 //! # In a member's `Cargo.toml`
 //!
@@ -91,6 +103,8 @@ struct Dep {
     package: Option<String>,
     /// In `[dependencies]`, not in the dev or build table nor under `target`.
     plain: bool,
+    /// In `[dev-dependencies]`, not under `target`.
+    dev: bool,
     optional: bool,
     /// The line of its `workspace = true`.
     inherits: Option<usize>,
@@ -127,6 +141,9 @@ struct Manifest {
     exclude: String,
     /// It has a `package.workspace`: its root may be anywhere.
     elsewhere: bool,
+    /// Some test, benchmark or example may not be built: the package turns off
+    /// finding them, or one has `required-features`.
+    manual_targets: bool,
 }
 
 impl Manifest {
@@ -135,13 +152,18 @@ impl Manifest {
         let mut out = Manifest::default();
         // The table the line is in; `None` in an array of tables.
         let mut table: Option<Vec<String>> = Some(Vec::new());
+        // The line is in a `[[test]]`, `[[bench]]` or `[[example]]`.
+        let mut in_built = false;
         for (line, statement) in statements(text)? {
             out.line = line;
             let statement = statement.trim();
             if let Some(header) = statement.strip_prefix("[[") {
                 let path = key_path(header.strip_suffix("]]")?);
                 // `[[workspace.metadata.x]]` makes a `[workspace]` too.
-                out.workspace |= path.is_some_and(|p| p.first().is_some_and(|k| k == "workspace"));
+                let first = path.as_deref().and_then(|p| p.first());
+                let first = first.map_or("", String::as_str);
+                out.workspace |= first == "workspace";
+                in_built = matches!(first, "test" | "bench" | "example");
                 table = None;
             } else if let Some(header) = statement.strip_prefix('[') {
                 let path = key_path(header.strip_suffix(']')?)?;
@@ -152,6 +174,8 @@ impl Manifest {
                 let key = key_path(key)?;
                 if let Some(table) = &table {
                     out.value([table.as_slice(), &key].concat(), value.trim(), 0)?;
+                } else if in_built {
+                    out.manual_targets |= key.first().is_some_and(|k| k == "required-features");
                 }
             }
         }
@@ -195,6 +219,7 @@ impl Manifest {
                 let dep = self.deps.entry((table, key.to_string())).or_default();
                 dep.key = key.to_string();
                 dep.plain = !in_target && keys[0] == "dependencies";
+                dep.dev = !in_target && keys[0] == "dev-dependencies";
                 match field {
                     ["package"] => dep.package = Some(string(value)?),
                     ["optional"] => dep.optional = value != "false",
@@ -210,6 +235,9 @@ impl Manifest {
                 self.edition = Some("workspace".to_string());
             }
             ["package", "workspace", ..] if !in_target => self.elsewhere = true,
+            ["package", "autotests" | "autobenches" | "autoexamples"] if !in_target => {
+                self.manual_targets |= value == "false";
+            }
             ["workspace", rest @ ..] if !in_target => {
                 self.workspace = true;
                 match rest {
@@ -231,6 +259,14 @@ impl Manifest {
         let mut deps = self.deps.values();
         deps.find(|d| d.plain && !d.optional && crate_name(&d.key) == name)
             .map(|d| d.key.as_str())
+    }
+
+    /// The key as written of the dependency `name` when its only entry is a
+    /// plain one in `[dev-dependencies]`.
+    fn dev_only(&self, name: &str) -> Option<&str> {
+        let mut deps = self.deps.values().filter(|d| d.is(name));
+        let dep = deps.next().filter(|_| deps.next().is_none())?;
+        (dep.dev && !dep.optional && crate_name(&dep.key) == name).then_some(dep.key.as_str())
     }
 
     fn lists(&self, name: &str) -> bool {
@@ -428,9 +464,18 @@ fn squashed(name: &str) -> String {
     name.replace(['-', '_'], "")
 }
 
-/// The crates `y` may newly use that `x` removed: each name in Rust code and
-/// the key as written.
-fn removed(mods: &[Manifest; 4], y: usize, x: usize) -> Vec<(String, &str)> {
+/// A crate that one side removed from a `Cargo.toml`.
+struct Removed<'k> {
+    /// Its name in Rust code.
+    name: String,
+    /// Its key as written.
+    key: &'k str,
+    /// It was only a dev-dependency.
+    dev: bool,
+}
+
+/// The crates `y` may newly use that `x` removed.
+fn removed(mods: &[Manifest; 4], y: usize, x: usize) -> Vec<Removed<'_>> {
     let merged = &mods[MERGED];
     let similar_is_new = |name: &str| {
         merged
@@ -447,15 +492,22 @@ fn removed(mods: &[Manifest; 4], y: usize, x: usize) -> Vec<(String, &str)> {
     names
         .into_iter()
         .filter_map(|name| {
-            let key = mods[BASE].plain(&name)?;
-            let gone = mods[y].plain(&name).is_some()
+            let (key, dev) = match mods[BASE].plain(&name) {
+                Some(key) => (key, false),
+                None => (mods[BASE].dev_only(&name)?, true),
+            };
+            let kept = match dev {
+                true => mods[y].dev_only(&name).is_some() && !merged.manual_targets,
+                false => mods[y].plain(&name).is_some(),
+            };
+            let gone = kept
                 && !mods[x].lists(&name)
                 && !merged.lists(&name)
                 && !mods.iter().flat_map(|m| &m.own).any(|o| crate_name(o) == name)
                 // Always there, whatever the manifest says.
                 && !matches!(name.as_str(), "" | "std" | "core" | "alloc" | "proc_macro" | "test")
                 && !similar_is_new(&name);
-            gone.then_some((name, key))
+            gone.then_some(Removed { name, key, dev })
         })
         .collect()
 }
@@ -1054,8 +1106,8 @@ pub(super) fn run<'a>(
             let removed = removed(mods, side.version(), side.other().version());
             if !removed.is_empty() {
                 let members = members(dir, versions, files);
-                for (name, key) in removed {
-                    new_uses(dir, &members, &name, key, side, old, &mut found);
+                for gone in &removed {
+                    new_uses(dir, &members, gone, side, old, &mut found);
                 }
             }
         }
@@ -1192,22 +1244,25 @@ fn members<'m, 'a>(
         .collect()
 }
 
-/// The files where `side` added uses of the crate `name`, which the other
-/// side removed as `key`. In an `old` edition, or an unknown one, only a derive
+/// The files where `side` added uses of the crate `gone`, which the other
+/// side removed. In an `old` edition, or an unknown one, only a derive
 /// is sure to mean the crate.
 fn new_uses<'a>(
     dir: &'a str,
     members: &[Member<'_, 'a>],
-    name: &str,
-    key: &str,
+    gone: &Removed,
     side: MergeSide,
     old: bool,
     out: &mut Vec<Candidate<'a>>,
 ) {
+    let Removed { name, key, dev } = gone;
+    let (name, dev) = (name.as_str(), *dev);
     let (y, x) = (side.version(), side.other().version());
     // The file, the use, and whether that is in a macro's arguments.
     let mut new: Vec<(&str, String, bool)> = members
         .iter()
+        // A dev-dependency is not there for a normal build of `src/`.
+        .filter(|m| !dev || !m.rel.starts_with("src/"))
         .filter(|m| is_source(m.rel) && [y, MERGED].iter().all(|&v| m.src[v].contains(name)))
         .filter(|m| !old || m.src[y].contains("derive"))
         .filter_map(|m| {
@@ -1226,6 +1281,10 @@ fn new_uses<'a>(
             }
             let merged = m.scan(MERGED, name)?;
             if merged.glob || has_cfg(m.src[MERGED]) {
+                return None;
+            }
+            // Cargo builds examples without `cfg(test)`.
+            if dev && m.rel.starts_with("examples/") && m.src[MERGED].contains("cfg(") {
                 return None;
             }
             if path_new && merged.uses > 0 {
@@ -1255,6 +1314,7 @@ fn new_uses<'a>(
         return;
     }
     let (remover, adder) = (side.other().name(), side.name());
+    let table = if dev { "[dev-dependencies] in " } else { "" };
     out.extend(new.into_iter().map(|(path, used, in_args)| Candidate {
         dir,
         name: name.to_string(),
@@ -1267,7 +1327,7 @@ fn new_uses<'a>(
             symbol: key.to_string(),
             side: Some(side.other()),
             message: format!(
-                "{remover} removed `{key}` from Cargo.toml, but {adder} added `{used}`."
+                "{remover} removed `{key}` from {table}Cargo.toml, but {adder} added `{used}`."
             ),
         },
     }));

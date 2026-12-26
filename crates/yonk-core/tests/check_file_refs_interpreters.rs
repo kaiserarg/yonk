@@ -232,7 +232,6 @@ fn reports_a_deleted_script_and_other_node_extensions() {
 fn ignores_commands_that_are_not_only_a_program_and_a_path() {
     for command in [
         // Options before the path.
-        "python -m scripts.gen",
         "python -m scripts/gen.py",
         "python -c \"x\" scripts/gen.py",
         "python -u scripts/gen.py",

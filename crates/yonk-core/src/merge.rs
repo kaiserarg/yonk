@@ -2547,6 +2547,7 @@ fn whole_file_rules(
             let text = both_added_statements::merge(texts, parses, opts, lang, left);
             offered("both_added_statements", text)
         })
+        .or_else(|| offered("renamed_beside", renamed_beside::merge(texts, opts, lang)))
     else {
         return r;
     };
@@ -4882,8 +4883,8 @@ fn unit_rules(
     })
     .or_else(|| {
         offered(
-            "object_keys",
-            object_keys::named_additions(texts, kind, opts, lang, files),
+            "moved_in_body",
+            moved_in_body::merge(texts, kind, opts, lang, files),
         )
     })
 }
@@ -5673,12 +5674,14 @@ mod local_cases_rust; // bead yonk-dmeoz
 mod local_literal; // bead yonk-a1pyn
 mod localized; // bead yonk-pbxqb
 mod moved;
+mod moved_in_body; // bead yonk-cw5k9.45
 mod name_list_items; // bead yonk-cw5k9.41
 mod narrow; // bead yonk-h5zr
 mod object_keys; // bead yonk-slg.23
 mod realigned_literal; // bead yonk-cw5k9.2
 mod reflowed; // bead yonk-cw5k9.2
 mod reindent;
+mod renamed_beside; // bead yonk-cw5k9.43
 mod same_edit; // bead yonk-cw5k9.2
 mod same_statement; // bead yonk-ba6r
 mod shared_line;
@@ -12560,10 +12563,11 @@ function defineGetter(obj, name, getter) {
             ("trailing_comment", false),
             ("keyword_args_python", false),
             ("name_list_items", false),
-            ("object_keys", false),
+            ("moved_in_body", false),
             ("line_endings", true),
             ("same_edit", true),
             ("both_added_statements", true),
+            ("renamed_beside", true),
         ] {
             let at = usize::from(whole);
             let good = merge(Some((module, GOOD[at])), &calls);

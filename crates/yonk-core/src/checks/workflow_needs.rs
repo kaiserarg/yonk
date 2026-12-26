@@ -19,6 +19,14 @@
 //! can't be read with certainty (`- {id: build}`, `id: ${{ … }}`) give no
 //! finding.
 //!
+//! The steps of a composite action are read the same way (bead
+//! yonk-1lp83.388): in any `action.yml` or `action.yaml` whose `runs.using` is
+//! `composite` in all four versions, its `runs:` counts as one job, `runs`. A
+//! use counts only in a later step. Nothing is reported if the removing side
+//! still mentions the id anywhere in the file, such as in the action's own
+//! `outputs:`. An `action.yaml` is checked even beside an `action.yml`, which
+//! GitHub prefers.
+//!
 //! And for a job output (bead yonk-1lp83.115): one side renames or removes
 //! `ver` in the `outputs:` of the job `a`, the other adds
 //! `${{ needs.a.outputs.ver }}` to a job that needs `a`. The expression is
@@ -40,10 +48,10 @@
 //! still mentions `matrix.os` in that job, even in a comment.
 //!
 //! Still missed: `steps['build']`, a bare `steps.build`, an expression split
-//! over several plain lines, a job that was renamed in the same merge, and
-//! the steps of a composite `action.yml`. So is a use after a `#` or `//`, or
-//! in a `/* … */`, `<# … #>` or `<!-- … -->`: any input of an action may be a
-//! script (`command:`, `inlineScript:`), where that is a comment. Only in
+//! over several plain lines, a job that was renamed in the same merge, and a
+//! use of a step that was added in the top-level `outputs:` of a composite
+//! action. So is a use after a `#` or `//`, or in a `/* … */`,
+//! `<# … #>` or `<!-- … -->`: any input of an action may be a script (`command:`, `inlineScript:`), where that is a comment. Only in
 //! `body:` is a `#` text, such as a Markdown heading. Of the job outputs,
 //! `needs['a']`, `outputs['ver']`, `needs.*`, `toJSON(needs)` and the
 //! `jobs.a.outputs.ver` of `on: workflow_call` are missed too. Of the matrix,
@@ -51,12 +59,13 @@
 //! sets in base, and a `[…]` over several lines that closes at the column of
 //! its key are missed.
 //!
-//! Only files directly in `.github/workflows/` count, and only when both
-//! sides changed them. A line scanner finds the jobs; whatever it can't read
-//! with certainty (a templated job id, `needs: ${{ … }}`, an inline map)
-//! gives no finding. Before anything is reported, all four versions must
-//! also be YAML that the structural reader (`structured/yaml.rs`) accepts.
-//! Job ids are compared without case, as GitHub does.
+//! Only files directly in `.github/workflows/` and composite actions count,
+//! and only when both sides changed them. A line scanner finds the jobs;
+//! whatever it can't read with certainty (a templated job id,
+//! `needs: ${{ … }}`, an inline map) gives no finding. Before anything is
+//! reported, all four versions must also be YAML that the structural reader
+//! (`structured/yaml.rs`) accepts. Job ids are compared without case, as
+//! GitHub does.
 
 use super::{
     is_yaml_block_header, yaml_quoted, yaml_split_key, yaml_uncommented, FileVersions, Finding,
@@ -87,9 +96,21 @@ type Jobs<'a> = HashMap<String, Job<'a>>;
 
 /// Push a finding onto `out` for each job of a merged workflow that needs a
 /// job one side removed, where the other side added that need, and for each
-/// step id, job output and matrix key that was lost the same way.
+/// step id, job output and matrix key that was lost the same way. In a
+/// composite action, only step ids are checked.
 pub(super) fn removed_needs(files: &[FileVersions], out: &mut Vec<Finding>) {
     for f in files {
+        if is_action(f.path) {
+            if f.merged.contains("steps.")
+                && both_changed(f)
+                && lines_changed(f, "steps.")
+                && lines_changed(f, "id:")
+            {
+                // `None`: not a composite action, or not read with certainty.
+                let _ = check_action(f, out);
+            }
+            continue;
+        }
         let reads = f.merged.contains("needs") || f.merged.contains("steps.");
         let matrix = f.merged.contains("matrix.");
         if !(reads || matrix) || !is_workflow(f.path) || !both_changed(f) {
@@ -105,13 +126,21 @@ pub(super) fn removed_needs(files: &[FileVersions], out: &mut Vec<Finding>) {
 
 /// Whether a side changed, added or removed a line with a `matrix.<key>`.
 fn matrix_use_changed(f: &FileVersions) -> bool {
-    fn lines(text: &str) -> impl Iterator<Item = &str> {
-        text.lines().filter(|l| l.contains("matrix."))
-    }
-    f.base.contains("matrix")
-        && [f.ours, f.theirs]
-            .iter()
-            .any(|side| lines(side).ne(lines(f.base)))
+    f.base.contains("matrix") && lines_changed(f, "matrix.")
+}
+
+/// Whether a side changed, added or removed a line with `word`.
+fn lines_changed(f: &FileVersions, word: &str) -> bool {
+    let lines = |text| str::lines(text).filter(|l| l.contains(word));
+    [f.ours, f.theirs]
+        .into_iter()
+        .any(|side| lines(side).ne(lines(f.base)))
+}
+
+/// Whether `path` is the metadata file of an action, in any directory.
+fn is_action(path: &str) -> bool {
+    let name = path.rsplit('/').next();
+    matches!(name, Some("action.yml" | "action.yaml")) && !is_workflow(path)
 }
 
 fn is_workflow(path: &str) -> bool {
@@ -148,6 +177,36 @@ fn check_file(f: &FileVersions, matrix: bool, out: &mut Vec<Finding>) -> Option<
     }
     // The strict reader costs a parse, so it runs only for a file with
     // something to report.
+    if !found.is_empty() && texts.into_iter().all(is_readable) {
+        out.append(&mut found);
+    }
+    Some(())
+}
+
+/// Check the step ids of one composite action.
+fn check_action(f: &FileVersions, out: &mut Vec<Finding>) -> Option<()> {
+    let texts = [f.base, f.ours, f.theirs, f.merged];
+    let versions = [
+        composite(f.base)?,
+        composite(f.ours)?,
+        composite(f.theirs)?,
+        composite(f.merged)?,
+    ];
+    let mut found = Vec::new();
+    lost_steps(f.path, &versions, &mut found);
+    // The action's own `outputs:` are outside `runs:`. A removing side that
+    // still reads the step there was broken before the merge.
+    found.retain(|finding| {
+        let Some(side) = finding.side else {
+            return false;
+        };
+        let whole = Job {
+            id: "",
+            body: texts[side.version()].lines().collect(),
+            at: Vec::new(),
+        };
+        !mentions_step(&whole, &finding.symbol)
+    });
     if !found.is_empty() && texts.into_iter().all(is_readable) {
         out.append(&mut found);
     }
@@ -298,6 +357,52 @@ fn jobs(text: &str) -> Option<Jobs<'_>> {
     }
     add_job(&mut jobs, current)?;
     Some(jobs)
+}
+
+/// The `runs:` of a composite action, as the one job `runs`. `None` if the
+/// action is of another kind or can't be read with certainty.
+fn composite(text: &str) -> Option<Jobs<'_>> {
+    if text.contains("{%") {
+        return None; // a template: a step may be conditional
+    }
+    let mut runs: Option<Job> = None;
+    let mut inside = false;
+    for (index, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
+        if indent(line) > 0 {
+            if let Some(job) = runs.as_mut().filter(|_| inside) {
+                job.push(index, line);
+            }
+            continue;
+        }
+        if is_trivia(line) {
+            continue;
+        }
+        let (key, value) = yaml_split_key(line);
+        inside = key == Some("runs");
+        if !inside {
+            continue;
+        }
+        let job = Job {
+            id: "runs",
+            body: Vec::new(),
+            at: Vec::new(),
+        };
+        if !yaml_uncommented(value).is_empty() || runs.replace(job).is_some() {
+            return None;
+        }
+    }
+    let job = runs?;
+    let level = job_level(&job)?;
+    let using = (job.body.iter())
+        .filter(|l| !is_trivia(l) && indent(l) == level)
+        .find_map(|l| match yaml_split_key(l.trim_start()) {
+            (Some("using"), value) => Some(value),
+            _ => None,
+        })?;
+    if plain_id(yaml_uncommented(using)) != Some("composite") {
+        return None;
+    }
+    Some(Jobs::from([("runs".to_string(), job)]))
 }
 
 /// Add `job`; `None` if its id is taken.

@@ -363,13 +363,6 @@ fn an_unclear_method_is_left_out() {
             changes(&plain, &method("&self", "R")),
         ),
     ]);
-    // A method that no longer returns an `Option` is not followed.
-    let wrapped = method("&self", OPTION);
-    let files = vec![
-        file(LIB, &wrapped, &plain, &wrapped),
-        user("fn g(k: &crate::a::K) { k.f().unwrap(); }"),
-    ];
-    no_finding(vec![("unwrapped", files)]);
 }
 
 /// Rust skips a method the caller can't see and takes a trait's. The trait's

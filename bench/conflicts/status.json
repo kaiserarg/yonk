@@ -1,11 +1,12 @@
 {
  "yonk": {
   "version": "yonk 0.0.1",
-  "commit": "2d5e417975b878c94a75d7e297cec18afa13e480"
+  "commit": "11bca268eb822b2772e829c0313a179266779939"
  },
  "counts": {
-  "right": 32,
-  "conflict": 70,
+  "right": 40,
+  "conflict": 60,
+  "needs a check": 2,
   "wrong": 1
  },
  "files": [
@@ -43,10 +44,10 @@
    "repo": "home-assistant/core+pairs",
    "merge": "af84e123fd680a0f5dbd9fa19b748ed1731f4029",
    "path": "homeassistant/components/bluetti_modbus/__init__.py",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -63,30 +64,30 @@
    "repo": "home-assistant/core+pairs",
    "merge": "cf2d96beb88daddc4310cd763e8a977707ace757",
    "path": "tests/helpers/test_config_entry_flow.py",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
    "repo": "home-assistant/core+pairs",
    "merge": "cf2d96beb88daddc4310cd763e8a977707ace757",
    "path": "tests/test_config_entries.py",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
    "repo": "home-assistant/core+pairs",
    "merge": "d2925f21909aacc369fec2eb5fdc0a711a413b40",
    "path": "requirements_all.txt",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -153,20 +154,20 @@
    "repo": "supabase/supabase+pairs",
    "merge": "33b1077624c428d4c7f51eba08659f5364933327",
    "path": "apps/studio/components/layouts/OrganizationLayout.tsx",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
    "repo": "supabase/supabase+pairs",
    "merge": "33b1077624c428d4c7f51eba08659f5364933327",
    "path": "apps/studio/data/organizations/organizations-query.ts",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -313,20 +314,20 @@
    "repo": "calcom/cal.com+pairs",
    "merge": "54f1d3e95f199bb924f7bf012b644fd406f26019",
    "path": "packages/features/ee/billing/service/billingProvider/IBillingProviderService.ts",
-   "state": "conflict",
+   "state": "needs a check",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "needs a check",
+    "theirs<-ours": "needs a check"
    }
   },
   {
    "repo": "calcom/cal.com+pairs",
    "merge": "54f1d3e95f199bb924f7bf012b644fd406f26019",
    "path": "packages/features/ee/billing/service/billingProvider/StripeBillingService.ts",
-   "state": "conflict",
+   "state": "needs a check",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "needs a check",
+    "theirs<-ours": "needs a check"
    }
   },
   {
@@ -473,10 +474,10 @@
    "repo": "calcom/cal.com+pairs",
    "merge": "fb53fa4c3068a6c5457d7712b306dc3169873278",
    "path": "apps/web/lib/apps/installation/[[...step]]/getServerSideProps.ts",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -573,10 +574,10 @@
    "repo": "getsentry/sentry+pairs",
    "merge": "6ae80657268cc28d349c5740a74eaa1a0ed58a1a",
    "path": "src/sentry/options/defaults.py",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
