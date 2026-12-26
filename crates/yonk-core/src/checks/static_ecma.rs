@@ -20,6 +20,9 @@
 //! - For `new K(..)`, nothing in the file may narrow `K` itself either, and
 //!   the class is neither abstract nor has a private or protected constructor
 //!   ([`is_constructible`]).
+//! - In TypeScript, a call directly on `new K(..)`, or on `new a.K(..)`
+//!   through a namespace import, counts too, under the same rules for `K` or
+//!   `a.K` ([`Target::made_on`]). Its message has the line of the `new`.
 //! - In a TypeScript class, `this` in the body of one of its instance methods
 //!   is a receiver too, also through arrow functions ([`instance_method`]),
 //!   unless something in that method may narrow it.
@@ -40,17 +43,20 @@
 //!   with a type added on the way, is not new ([`Target::lost`]).
 //!
 //! Limits: other receivers without a written type are not reported: `let k =
-//! new K()`, `new K().run()`, `new a.K()`, `const self = this`, and any instance
+//! new K()`, `const k = new a.K()`, `const self = this`, and any instance
 //! call in plain JavaScript, where `k.run = f` may add the method. Nor is
 //! `new K()` in a file that passes `K` to a function, compares it (`x instanceof
-//! K` too) or calls another method on it, or `this` in a method that does so
-//! with `this` (one other `this.x()` is enough), in a subclass, a parameter's
-//! default or a field initializer. Receivers annotated `K<T>`, calls through a
-//! subclass, barrel files, default imports and path aliases are not reported,
-//! nor is anything in a file with a `@ts-ignore` or the like. Through a
-//! namespace import, `a` or `a.K` used as a value, `import a = require()` and two
-//! such imports of one file are still missed. Files the merge did not change are
-//! not seen.
+//! K` too) or calls another method on it (the same goes for `new a.K()` and
+//! `a.K`), or `this` in a method that does so with `this` (one other `this.x()`
+//! is enough), in a subclass, a parameter's default or a field initializer. Of
+//! the calls on a new instance, these are missed: the bare statement
+//! `new K().run();`, `new K<T>().run()`, `(new K).run()`, `new (K)().run()`,
+//! `new K()!.run()` and `(new K() as T).run()`. Receivers annotated `K<T>`,
+//! calls through a subclass, barrel files, default imports and path aliases are
+//! not reported, nor is anything in a file with a `@ts-ignore` or the like.
+//! Through a namespace import, `a` or `a.K` used as a value, `import a =
+//! require()` and two such imports of one file are still missed. Files the
+//! merge did not change are not seen.
 //!
 //! The kind is [`FindingKind::ArityMismatch`], the one for a call that no
 //! longer fits what it calls: the merge acts on a `BrokenReference` as if the
@@ -272,19 +278,46 @@ struct Target<'f, 'a> {
     constructible: bool,
 }
 
+/// What a call that doesn't fit the method's new kind is made on.
+#[derive(Clone, Copy)]
+struct Call<'a> {
+    /// The receiver, or the class as written after `new`.
+    on: &'a str,
+    /// The line of the `new` of a call on `new K(..)`; `None` for any other.
+    line: Option<usize>,
+}
+
+impl<'a> Call<'a> {
+    fn on(on: &'a str) -> Self {
+        Call { on, line: None }
+    }
+}
+
+/// A call of the method directly on a `new ..K`.
+enum Made<'a> {
+    /// On `new K(..)`.
+    ByName(Call<'a>),
+    /// On `new a.K(..)`, with `a` the namespace import.
+    Qualified(Call<'a>),
+    /// On a form that is not reported.
+    Skipped,
+}
+
 /// What one version of a file does with the method.
 #[derive(Default)]
 struct Uses<'a> {
-    /// What each call that doesn't fit the method's new kind is made on.
-    broken: Vec<&'a str>,
+    /// The calls that don't fit the method's new kind.
+    broken: Vec<Call<'a>>,
+    /// Calls on a `new ..K` that may be broken too, but are not reported.
+    skipped: usize,
     /// Every access to a member of that name, on anything.
     all: usize,
 }
 
 /// The broken calls one side added to a file.
 struct Added<'a> {
-    /// What one of them is made on.
-    receiver: &'a str,
+    /// One of them.
+    receiver: Call<'a>,
     calls: usize,
     /// How many more accesses to a member of that name, on anything, the
     /// merged file has than the changing side's.
@@ -321,6 +354,8 @@ struct Certain {
     class: bool,
     /// Every use of the namespace import's name is of the import.
     namespace: bool,
+    /// `a.K` in `new a.K()` is a value, and never narrowed to a subclass.
+    qualified: bool,
 }
 
 /// A variable or parameter that holds an instance of the class.
@@ -387,7 +422,10 @@ impl<'a> Target<'_, 'a> {
                 continue;
             }
             let after = self.uses(i, x);
-            if after.as_ref().is_some_and(|u| !u.broken.is_empty()) {
+            if after
+                .as_ref()
+                .is_some_and(|u| !u.broken.is_empty() || u.skipped > 0)
+            {
                 return; // Broken before the merge, or misread.
             }
             if was_user {
@@ -430,16 +468,21 @@ impl<'a> Target<'_, 'a> {
         }
     }
 
-    fn finding(&self, path: Option<&str>, side: MergeSide, receiver: &str, n: usize) -> Finding {
+    fn finding(&self, path: Option<&str>, side: MergeSide, receiver: Call, n: usize) -> Finding {
         let Changed { class, member, now } = self.changed;
         let kind = match now {
             Kind::Static => "static",
             Kind::Instance => "an instance method",
         };
+        let on = receiver.on;
+        let call = match receiver.line {
+            Some(line) => format!("`new {on}().{member}()` (line {line})"),
+            None => format!("`{on}.{member}()`"),
+        };
         let added = if n == 1 {
-            format!("`{receiver}.{member}()`")
+            call
         } else {
-            format!("{n} calls of it, such as `{receiver}.{member}()`")
+            format!("{n} calls of it, such as {call}")
         };
         Finding {
             path: path.map(str::to_string),
@@ -500,7 +543,9 @@ impl<'a> Target<'_, 'a> {
         // An annotation added to an old call doesn't make the call new.
         let accesses = merged.all.checked_sub(after.all).filter(|&n| n > 0)?;
         let (base, calling) = (self.uses(i, BASE)?, self.uses(i, y)?);
-        let added = calling.broken.len().checked_sub(base.broken.len())?;
+        // A call that only took a form that is reported is not new either.
+        let calls = |u: &Uses| u.broken.len() + u.skipped;
+        let added = calls(&calling).checked_sub(calls(&base))?;
         if added == 0 || calling.all <= base.all {
             return None;
         }
@@ -534,6 +579,7 @@ impl<'a> Target<'_, 'a> {
         let mut certain = Certain {
             class: true,
             namespace: true,
+            qualified: false,
         };
         // What the class is called here, and the id of the import that says so.
         let (local, import) = if i == self.home {
@@ -568,6 +614,7 @@ impl<'a> Target<'_, 'a> {
                 (first, None) => first,
             }
         };
+        certain.qualified = namespace.as_ref().is_some_and(|n| !n.only_type);
         let names = Names {
             local,
             class,
@@ -578,6 +625,9 @@ impl<'a> Target<'_, 'a> {
         let mut known = true;
         let mut receivers: Vec<Receiver<'a>> = Vec::new();
         let mut broken = Vec::new();
+        // The calls on `new K()` or `new a.K()`, and what they rely on.
+        let mut made = Vec::new();
+        let (mut by_name, mut qualified, mut skipped) = (false, false, 0);
         // The methods that use `this`: whether it is certainly the class
         // there, and the calls on it.
         let mut on_this: HashMap<usize, (bool, usize)> = HashMap::new();
@@ -590,6 +640,18 @@ impl<'a> Target<'_, 'a> {
             {
                 receivers.extend(receiver(node, src, &names));
             }
+            "new_expression" if names.constructed => match self.made_on(node, src, &names) {
+                Some(Made::ByName(call)) => {
+                    by_name = true;
+                    made.push(call);
+                }
+                Some(Made::Qualified(call)) => {
+                    qualified = true;
+                    made.push(call);
+                }
+                Some(Made::Skipped) => skipped += 1,
+                None => {}
+            },
             "this" if typed && i == self.home => {
                 if let Some(method) = instance_method(node, src, class) {
                     let (known, calls) = on_this.entry(method).or_insert((true, 0));
@@ -620,7 +682,8 @@ impl<'a> Target<'_, 'a> {
                 } else {
                     broken.extend(
                         src.get(node.byte_range())
-                            .filter(|_| self.is_call(node, src)),
+                            .filter(|_| self.is_call(node, src))
+                            .map(Call::on),
                     );
                 }
             }
@@ -647,12 +710,17 @@ impl<'a> Target<'_, 'a> {
                 match namespace_use(node, src, namespace.id, class) {
                     NamespaceUse::Unknown => certain.namespace = false,
                     NamespaceUse::Other => {}
-                    // Nothing done to the class changes its instances' type.
-                    NamespaceUse::Class(_) if now == Kind::Static => {}
+                    // Nothing done to the class changes its instances' type,
+                    // but after `if (isSub(a.K))`, `new a.K()` may be another.
+                    NamespaceUse::Class(access) if now == Kind::Static => {
+                        certain.qualified = certain.qualified
+                            && !self.may_narrow(access, src)
+                            && !is_switched(access);
+                    }
                     NamespaceUse::Class(access) => {
                         known = is_plain_use(access, src) && !self.may_gain(access, src);
                         if self.is_call(access, src) {
-                            broken.extend(shown(access, src));
+                            broken.extend(shown(access, src).map(Call::on));
                         }
                     }
                 }
@@ -662,13 +730,65 @@ impl<'a> Target<'_, 'a> {
         if !known || (now == Kind::Instance && !certain.namespace) {
             return None;
         }
+        // Leaving such a call out of base would make it look added.
+        if (by_name && !certain.class) || (qualified && !(certain.namespace && certain.qualified)) {
+            return None;
+        }
         if !receivers.is_empty() {
             broken = self.broken(tree, src, receivers, certain)?;
         }
+        // First, as the message names the first one and these have a line.
+        made.append(&mut broken);
+        let mut broken = made;
         let calls = on_this.values().filter(|(known, _)| *known);
         let calls = calls.map(|(_, calls)| calls).sum();
-        broken.extend(std::iter::repeat("this").take(calls));
-        Some(Uses { broken, all })
+        broken.extend(std::iter::repeat(Call::on("this")).take(calls));
+        Some(Uses {
+            broken,
+            skipped,
+            all,
+        })
+    }
+
+    /// The call of the method that is made directly on `node`, a `new ..`, if
+    /// that may construct the class of `names`.
+    fn made_on(&self, node: Node, src: &'a str, names: &Names) -> Option<Made<'a>> {
+        // `(new K() as T).run()`
+        let cast = outermost(node)
+            .1
+            .filter(|p| matches!(p.kind(), "as_expression" | "satisfies_expression"));
+        if !self.is_call(cast.unwrap_or(node), src) {
+            return None;
+        }
+        let written = node.child_by_field_name("constructor")?;
+        let constructor = unwrapped(written);
+        let line = Some(node.start_position().row + 1);
+        let made = match constructor.kind() {
+            "identifier" => {
+                let on = src
+                    .get(constructor.byte_range())
+                    .filter(|name| *name == names.local)?;
+                Made::ByName(Call { on, line })
+            }
+            "member_expression"
+                if node_field(constructor, "property", src) == Some(names.class) =>
+            {
+                let through_import = names.namespace.is_some()
+                    && node_field(constructor, "object", src) == names.namespace;
+                if !through_import {
+                    return Some(Made::Skipped);
+                }
+                let on = shown(constructor, src)?;
+                Made::Qualified(Call { on, line })
+            }
+            _ => return None,
+        };
+        let is_plain = cast.is_none()
+            && written.id() == constructor.id()
+            && node.child_by_field_name("arguments").is_some()
+            && node.child_by_field_name("type_arguments").is_none()
+            && !is_bare_statement(node);
+        Some(if is_plain { made } else { Made::Skipped })
     }
 
     /// Whether `source`, imported in the file at `importer`, is the declaring
@@ -690,7 +810,7 @@ impl<'a> Target<'_, 'a> {
         src: &'a str,
         mut receivers: Vec<Receiver<'a>>,
         certain: Certain,
-    ) -> Option<Vec<&'a str>> {
+    ) -> Option<Vec<Call<'a>>> {
         // Nodes come in the order they start in, so the receivers in scope are
         // a stack, the innermost last.
         receivers.sort_by_key(|r| (r.scope.start, Reverse(r.scope.end)));
@@ -740,7 +860,7 @@ impl<'a> Target<'_, 'a> {
         receivers.iter().all(is_certain).then(|| {
             receivers
                 .iter()
-                .flat_map(|r| std::iter::repeat(r.name).take(r.broken))
+                .flat_map(|r| std::iter::repeat(Call::on(r.name)).take(r.broken))
                 .collect()
         })
     }
@@ -1103,6 +1223,16 @@ fn assigns_to_this(node: Node, src: &str, member: &str) -> bool {
 fn called_by(node: Node) -> Option<Node> {
     let (node, parent) = outermost(node);
     parent.filter(|p| p.kind() == "call_expression" && is_field(*p, "function", node))
+}
+
+/// Whether the call of a method on `object` is a statement of its own, as in
+/// `new K().run();`.
+fn is_bare_statement(object: Node) -> bool {
+    outermost(object)
+        .1
+        .and_then(called_by)
+        .and_then(|call| outermost(call).1)
+        .is_some_and(|p| p.kind() == "expression_statement")
 }
 
 /// An `import { class }` or `import { class as local }`.
