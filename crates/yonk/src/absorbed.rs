@@ -639,6 +639,12 @@ const MAX_RUNS: usize = 64;
 /// - No run closes a JSX tag that it did not open ([`closes_foreign_tag`]).
 /// - No run ends in something that takes the next line ([`loose_end`]) or
 ///   stands before a line that continues it ([`continues`]).
+/// - No run above the added line can end the code before it ([`exits`]), shift
+///   its number or position ([`numbered`], [`positional`]), or stand before a
+///   directive or docstring, which has to come first.
+///
+/// What the extra lines do to the values that an added line reads is not
+/// checked: that is what any longer version of the code does.
 fn same_place(path: &str, [short, long]: [&Version; 2], held: &More) -> Result<(), String> {
     let lang = Language::from_path(Path::new(path))
         .filter(|lang| PLACED.contains(lang))
@@ -682,6 +688,21 @@ fn same_place(path: &str, [short, long]: [&Version; 2], held: &More) -> Result<(
         let named = !matches!(found.kind, EntityKind::Import | EntityKind::Interstitial);
         Some((found.kind, named.then_some(found.name.as_str())))
     };
+    // For each run, the entities it has a line in, and whether that line may
+    // leave the code around it.
+    let mut touched = Vec::with_capacity(held.runs.len());
+    for (gone, new) in &held.runs {
+        let mut places = Vec::new();
+        for (side, version, run) in [(0, short, gone), (1, long, new)] {
+            for at in run
+                .clone()
+                .filter(|&at| !version.lines[at].trim().is_empty())
+            {
+                places.push((entity(side, at), exits(version.lines[at])));
+            }
+        }
+        touched.push(places);
+    }
     for (s, line) in short.lines.iter().enumerate() {
         if line.trim().is_empty() || !held.added.get(s).is_some_and(|added| *added) {
             continue;
@@ -694,6 +715,49 @@ fn same_place(path: &str, [short, long]: [&Version; 2], held: &More) -> Result<(
         let place = entity(0, s);
         if place.is_none() || place != entity(1, l) {
             return Err("a line the other side added is in another definition".into());
+        }
+
+        let above = || held.runs.iter().zip(&touched).filter(|(r, _)| r.1.end <= l);
+        if above().next().is_none() {
+            continue;
+        }
+        // A `return` in another definition ends only that one.
+        let leaves = |(of, exits): &(Option<(EntityKind, _)>, bool)| {
+            let own = of.is_some_and(|(kind, _)| {
+                !matches!(
+                    kind,
+                    EntityKind::Import | EntityKind::Interstitial | EntityKind::Statement
+                )
+            });
+            *exits && (!own || *of == place)
+        };
+        if above().any(|(_, places)| places.iter().any(leaves)) {
+            return Err(
+                "its extra lines may end the code before a line the other side added".into(),
+            );
+        }
+        // Python's `auto()` counts whole members, each an entity of its own.
+        let counts = lang == Language::Python && numbered(lang, line);
+        let shifts = above().any(|(_, places)| places.iter().any(|(of, _)| *of == place));
+        let in_list = || {
+            (0..=l)
+                .rev()
+                .take_while(|&at| long.lines[at].trim().is_empty() || entity(1, at) == place)
+                .any(|at| numbered(lang, long.lines[at]))
+        };
+        if counts || (shifts && in_list()) {
+            return Err(
+                "its extra lines may change the number of a line the other side added".into(),
+            );
+        }
+        let list = positional(lang, &long.lines, l);
+        if list.is_some_and(|open| above().any(|(run, _)| run.1.end > open)) {
+            return Err(
+                "its extra lines may shift the position of a line the other side added".into(),
+            );
+        }
+        if lone_string(line) {
+            return Err("its extra lines stand before a directive or docstring".into());
         }
     }
     Ok(())
@@ -940,6 +1004,125 @@ fn continues(lines: &[&str], next: &str) -> bool {
     next.starts_with(|c| "([`.?:=&|+-*/%^,".contains(c))
         || ["else", "elif", "catch", "except", "finally"].contains(&first_word(next))
         || (last.ends_with(quote) && string.starts_with(quote))
+}
+
+/// Words that leave a block, and the usual names of calls that never return.
+const EXITS: &[&str] = &[
+    "return",
+    "throw",
+    "raise",
+    "break",
+    "continue",
+    "goto",
+    "fallthrough",
+    "panic",
+    "exit",
+    "_exit",
+    "quit",
+    "abort",
+    "Exit",
+    "Goexit",
+    "Fatal",
+    "Fatalf",
+    "Fatalln",
+];
+
+/// Whether `line` has a word of [`EXITS`]. A conditional exit counts too: the
+/// line after it runs less often than it did.
+fn exits(line: &str) -> bool {
+    line.split(|c| !in_word(c))
+        .any(|word| EXITS.contains(&word))
+}
+
+/// Whether `line` may open a list whose members get their value from the ones
+/// above them, or be such a member: a TypeScript `enum`, a Go `const` group
+/// or Python's `auto()`. A Go `const` with a name opens none.
+fn numbered(lang: Language, line: &str) -> bool {
+    let has = |word: &str| line.split(|c| !in_word(c)).any(|w| w == word);
+    match lang {
+        Language::Go => {
+            has("iota")
+                || (has("const")
+                    && !line
+                        .trim_start()
+                        .strip_prefix("const ")
+                        .is_some_and(|rest| rest.trim_start().starts_with(in_word)))
+        }
+        Language::Python => has("auto"),
+        _ => has("enum"),
+    }
+}
+
+/// The line that opens the list which line `at` is a member of, if a member's
+/// position in it matters: arguments, parameters, arrays and tuples. A `(`
+/// that only groups, as in `return (`, opens none. Brackets in strings and
+/// comments count too, so the line that encloses `at` is looked at as well.
+fn positional(lang: Language, lines: &[&str], at: usize) -> Option<usize> {
+    let opens_list = |line: usize, byte: usize| {
+        let (before, rest) = lines[line].split_at(byte);
+        let before = before.trim_end();
+        let word = last_word(before);
+        match rest.as_bytes().first() {
+            Some(b'[') => true,
+            Some(b'(') if lang == Language::Python => word != "import",
+            Some(b'(') => {
+                !GROUPS.contains(&word)
+                    && !before.ends_with("=>")
+                    && before.ends_with(|c| in_word(c) || ")]>".contains(c))
+            }
+            // An element of a Go slice; a field or a map entry has its key.
+            Some(b'{') if lang == Language::Go => {
+                let line = lines[at].trim();
+                let key = first_word(line);
+                line.ends_with(',')
+                    && (key.is_empty() || !line[key.len()..].trim_start().starts_with(':'))
+            }
+            _ => false,
+        }
+    };
+    if let Ok(Some(parent)) = parent(lines, at) {
+        let last = lines[parent].trim_end().len().saturating_sub(1);
+        if lines[parent].trim_end().ends_with(['(', '[']) && opens_list(parent, last) {
+            return Some(parent);
+        }
+    }
+    let mut closed = Vec::new();
+    for (i, line) in lines[..at].iter().enumerate().rev() {
+        for (byte, c) in line.char_indices().rev() {
+            let open = match c {
+                ')' | ']' | '}' => {
+                    closed.push(c);
+                    continue;
+                }
+                '(' => ')',
+                '[' => ']',
+                '{' => '}',
+                _ => continue,
+            };
+            match closed.pop() {
+                None => return opens_list(i, byte).then_some(i),
+                Some(close) if close == open => {}
+                // Some bracket is in a string: no telling, so any run counts.
+                Some(_) => return Some(0),
+            }
+        }
+    }
+    None
+}
+
+/// Words before a `(` that opens no list of arguments.
+const GROUPS: &[&str] = &[
+    "return", "await", "yield", "throw", "typeof", "void", "default", "case", "in", "of", "import",
+    "var", "type", "const",
+];
+
+/// Whether `line` is, or starts, a statement that is only a string.
+fn lone_string(line: &str) -> bool {
+    let line = line.trim().trim_end_matches(';').trim_end();
+    let text = line.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+    let quote = |c| c == '"' || c == '\'';
+    ["\"\"\"", "'''"].iter().any(|q| text.starts_with(q))
+        || (text.starts_with(quote) && line.ends_with(quote))
 }
 
 fn first_word(text: &str) -> &str {
@@ -2003,7 +2186,7 @@ export function ShareMenu({
 
         fn stays(&self, file: &str, why: &str) {
             self.both(file, |_, got| {
-                let said = got.expect_err("stays a conflict");
+                let said = got.expect_err(&format!("{file} at {:?} stays", self.0.path()));
                 assert!(said.contains(why), "want {why:?} in {said:?}");
             });
         }
@@ -2404,6 +2587,243 @@ export function ShareMenu({
         let short = "switch (kind) {\n  case 'a':\n    a()\n    b()\n}\n";
         let long = "switch (kind) {\n  case 'a':\n    a()\n    case 'b':\n    b()\n}\n";
         file("case", "a.ts", [base, short, long]).stays("a.ts", "take over the line after");
+    }
+
+    /// Versions of `head`, some lines and `tail`: the shorter side adds `shared`
+    /// after `last`, the longer one `extra` and `shared`.
+    fn grown(tag: &str, name: &str, [head, extra, shared, tail]: [&str; 4]) -> Repo {
+        let versions =
+            ["", shared, &format!("{extra}{shared}")].map(|added| format!("{head}{added}{tail}"));
+        file(tag, name, [&versions[0], &versions[1], &versions[2]])
+    }
+
+    #[test]
+    fn an_extra_member_that_renumbers_a_shared_one_stays() {
+        let go = "package a\n\nconst (\n\tA = iota\n\tB\n";
+        let go_func = "package a\n\nfunc f() {\n\tconst (\n\t\tA = iota\n\t\tB\n";
+        let py = "class E(Enum):\n    A = auto()\n    B = auto()\n";
+        for (i, (name, parts)) in [
+            (
+                "a.ts",
+                ["enum E {\n  A,\n  B,\n", "  X = 9,\n", "  C,\n", "}\n"],
+            ),
+            (
+                "a.ts",
+                ["enum E {\n  A,\n  B,\n", "  X,\n", "  C,\n", "}\n"],
+            ),
+            (
+                "a.tsx",
+                [
+                    "export const enum E {\n  A,\n",
+                    "  X,\n",
+                    "  C = A | 4,\n",
+                    "}\n",
+                ],
+            ),
+            (
+                "a.ts",
+                [
+                    "namespace N {\n  export enum E {\n    A,\n",
+                    "    X,\n",
+                    "    C,\n",
+                    "  }\n}\n",
+                ],
+            ),
+            ("a.go", [go, "\tX = 9\n", "\tC\n", ")\n"]),
+            ("a.go", [go, "\tX\n", "\tC\n", ")\n"]),
+            ("a.go", [go, "\t_\n", "\tC\n", ")\n"]),
+            (
+                "a.go",
+                [
+                    "package a\n\nconst (\n\tA = 1\n",
+                    "\tX = 9\n",
+                    "\tC\n",
+                    ")\n",
+                ],
+            ),
+            (
+                "a.go",
+                [go_func, "\t\tX = 9\n", "\t\tC\n", "\t)\n\tg(A, B)\n}\n"],
+            ),
+            ("a.py", [py, "    X = auto()\n", "    C = auto()\n", ""]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            grown(&format!("number-{i}"), name, parts).stays(name, "may change the number");
+        }
+        // The extra member is further up than the shared one.
+        let base = "enum E {\n  A,\n  B,\n}\n";
+        let short = "enum E {\n  A,\n  B,\n  C,\n}\n";
+        let long = "enum E {\n  A,\n  X,\n  B,\n  C,\n  D,\n}\n";
+        file("number-up", "a.ts", [base, short, long]).stays("a.ts", "may change the number");
+    }
+
+    #[test]
+    fn an_exit_above_a_shared_statement_stays() {
+        let ts = "function f(x: number) {\n  a()\n";
+        let ts_loop = "function f(x: number[]) {\n  for (const y of x) {\n    a()\n";
+        let py = "def f(x):\n    a()\n";
+        let py_loop = "def f(x):\n    for y in x:\n        a()\n";
+        let go = "package a\n\nfunc f(x int) {\n\ta()\n";
+        let go_loop = "package a\n\nfunc f() {\n\tfor {\n\t\ta()\n";
+        for (i, (name, parts)) in [
+            ("a.ts", [ts, "  return 1\n", "  b()\n", "}\n"]),
+            ("a.tsx", [ts, "  throw new E()\n", "  b()\n", "}\n"]),
+            (
+                "a.js",
+                ["function f(x) {\n  a()\n", "  return\n", "  b()\n", "}\n"],
+            ),
+            ("a.ts", [ts, "  if (x) return\n", "  b()\n", "}\n"]),
+            (
+                "a.ts",
+                [ts, "  if (x) {\n    return 1\n  }\n", "  b()\n", "}\n"],
+            ),
+            ("a.ts", [ts, "  process.exit(1)\n", "  b()\n", "}\n"]),
+            ("a.ts", [ts_loop, "    break\n", "    b()\n", "  }\n}\n"]),
+            ("a.ts", [ts_loop, "    continue\n", "    b()\n", "  }\n}\n"]),
+            ("a.ts", ["a()\n", "throw new E()\n", "b()\n", ""]),
+            ("a.py", [py, "    return 1\n", "    b()\n", ""]),
+            ("a.py", [py, "    raise E()\n", "    b()\n", ""]),
+            ("a.py", [py_loop, "        break\n", "        b()\n", ""]),
+            ("a.py", [py_loop, "        continue\n", "        b()\n", ""]),
+            ("a.py", ["a()\n", "raise E()\n", "b()\n", ""]),
+            ("a.go", [go, "\treturn\n", "\tb()\n", "}\n"]),
+            ("a.go", [go, "\tpanic(x)\n", "\tb()\n", "}\n"]),
+            ("a.go", [go_loop, "\t\tbreak\n", "\t\tb()\n", "\t}\n}\n"]),
+            ("a.go", [go_loop, "\t\tcontinue\n", "\t\tb()\n", "\t}\n}\n"]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            // A bare `return` is refused as a word that takes the next line.
+            let why = if parts[1].trim().ends_with("return") {
+                "may take over the line after"
+            } else {
+                "may end the code"
+            };
+            grown(&format!("exit-{i}"), name, parts).stays(name, why);
+        }
+        // The exit is further up than the shared line.
+        let base = "def f(x):\n    a()\n    c()\n";
+        let short = "def f(x):\n    a()\n    c()\n    b()\n";
+        let long = "def f(x):\n    a()\n    return 1\n    c()\n    b()\n    d()\n";
+        file("exit-up", "a.py", [base, short, long]).stays("a.py", "may end the code");
+    }
+
+    #[test]
+    fn an_extra_line_that_shifts_a_shared_argument_stays() {
+        for (i, (name, parts)) in [
+            (
+                "a.ts",
+                ["function f(\n  a: A,\n", "  x: X,\n", "  c: C,\n", ") {}\n"],
+            ),
+            ("a.ts", ["go(\n  a,\n", "  x,\n", "  c,\n", ")\n"]),
+            ("a.ts", ["const l = [\n  a,\n", "  x,\n", "  c,\n", "]\n"]),
+            ("a.ts", ["go(\n  '{',\n", "  x,\n", "  c,\n", ")\n"]),
+            (
+                "a.py",
+                ["def f(\n    a,\n", "    x,\n", "    c,\n", "):\n    pass\n"],
+            ),
+            ("a.py", ["t = (\n    a,\n", "    x,\n", "    c,\n", ")\n"]),
+            (
+                "a.go",
+                [
+                    "package a\n\nvar l = []T{\n\ta,\n",
+                    "\tx,\n",
+                    "\tc,\n",
+                    "}\n",
+                ],
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            grown(&format!("shift-{i}"), name, parts).stays(name, "may shift the position");
+        }
+    }
+
+    #[test]
+    fn an_extra_line_before_a_directive_or_docstring_stays() {
+        for (i, (name, parts)) in [
+            (
+                "a.tsx",
+                ["", "import a from 'a';\n", "'use client'\n", "b()\n"],
+            ),
+            (
+                "a.py",
+                [
+                    "def f():\n",
+                    "    a()\n",
+                    "    \"\"\"Doc.\"\"\"\n",
+                    "    b()\n",
+                ],
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            grown(&format!("first-{i}"), name, parts).stays(name, "directive or docstring");
+        }
+    }
+
+    /// What looks like the cases above but does not change the shared line.
+    #[test]
+    fn extra_lines_that_change_no_shared_line_are_kept() {
+        for (i, (name, parts)) in [
+            // The exit is below the shared line, or in another function.
+            (
+                "a.ts",
+                [
+                    "function f() {\n  a()\n",
+                    "  c()\n",
+                    "  b()\n",
+                    "  return 1\n}\n",
+                ],
+            ),
+            (
+                "a.ts",
+                [
+                    "a()\n",
+                    "function g() {\n  return 1\n}\n",
+                    "function f() {\n  b()\n}\n",
+                    "",
+                ],
+            ),
+            // Names, not positions.
+            (
+                "a.ts",
+                ["const o = {\n  a: 1,\n", "  x: 2,\n", "  c: 3,\n", "}\n"],
+            ),
+            (
+                "a.py",
+                ["from m import (\n    a,\n", "    x,\n", "    c,\n", ")\n"],
+            ),
+            (
+                "a.go",
+                [
+                    "package a\n\nvar t = T{\n\tA: 1,\n",
+                    "\tX: 2,\n",
+                    "\tC: 3,\n",
+                    "}\n",
+                ],
+            ),
+            // Each constant has its own value.
+            (
+                "a.go",
+                [
+                    "package a\n\nconst (\n\tA = 1\n",
+                    "\tX = 9\n",
+                    "\tC = 3\n",
+                    ")\n",
+                ],
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            grown(&format!("fine-{i}"), name, parts).keeps_long(name);
+        }
     }
 
     #[test]
