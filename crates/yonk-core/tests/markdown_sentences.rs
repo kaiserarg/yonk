@@ -353,6 +353,74 @@ fn a_dot_after_an_abbreviation_ends_no_sentence() {
 }
 
 #[test]
+fn a_dot_after_an_unlisted_abbreviation_ends_no_sentence() {
+    let cite = "The scoring follows Proc. Natl. Acad. Sci. USA and is on by default.";
+    conflicts_on(
+        "two words of one sentence",
+        [cite, &cite.replace("scoring", "scoring loosely"), &cite.replace("is on", "is off")],
+    );
+    for name in ["Conf. Europe", "Symp. Berlin", "Sept. Monday", "conf. Europe", "(Conf.) Europe"] {
+        let line = |a: &str, b: &str| format!("The {a} was given at {name} last year. Slides are {b} now.");
+        conflicts_on(
+            name,
+            [&line("talk", "online"), &line("speech", "online"), &line("talk", "public")],
+        );
+    }
+}
+
+/// Were the titles sentences, one would stand between the two edits.
+#[test]
+fn a_title_that_ends_like_a_sentence_ends_none() {
+    for name in ["\"Need help?\" Button", "*Need help?* Button", "\"Read it first.\" Button", "Stop? Yes button"] {
+        let line = |a: &str, b: &str| format!("The {a} shows a {name}, a {name} and all {b} users see it.");
+        conflicts_on(name, [&line("page", "the"), &line("site", "the"), &line("page", "new")]);
+    }
+}
+
+#[test]
+fn marks_that_span_sentences_conflict() {
+    // Ours drops the outer marks and theirs takes one word out of them, or
+    // changes a word between them.
+    let line = |mark: &str, middle: &str| {
+        format!("{mark}The queue keeps every task. Workers poll it often. {middle} Nothing else is stored. A failed job runs again later.{mark}")
+    };
+    let middle = "Logs stay for one full week here.";
+    for mark in ["**", "__", "*", "_"] {
+        for theirs in [
+            &format!("Logs stay for one{mark} full {mark}week here."),
+            "Logs stay for one whole week here.",
+        ] {
+            conflicts_on(mark, [&line(mark, middle), &line("", middle), &line(mark, theirs)]);
+        }
+    }
+    // `~~` and `"` can't start the paragraph, so a word goes before them.
+    for mark in ["~~", "\""] {
+        let after = |line: String| format!("Old: {line}");
+        for theirs in [
+            &format!("Logs stay for one{mark} full {mark}week here."),
+            "Logs stay for one whole week here.",
+        ] {
+            conflicts_on(
+                mark,
+                [&after(line(mark, middle)), &after(line("", middle)), &after(line(mark, theirs))],
+            );
+        }
+    }
+    clean_on("no marks", [&line("", middle), &line("", middle).replace("every", "each"),
+        &line("", "Logs stay for one whole week here.")],
+        &line("", "Logs stay for one whole week here.").replace("every", "each"));
+}
+
+#[test]
+fn marks_that_close_in_their_sentence_merge() {
+    for word in ["**queue**", "~~queue~~", "__queue__", "*queue*", "**one *big* queue**", "\"queue\"", "(**queue**)"] {
+        let [base, ours, theirs, want] =
+            &[BASE, OURS, THEIRS, WANT].map(|line| line.replacen("queue", word, 1));
+        clean_on(word, [base, ours, theirs], want);
+    }
+}
+
+#[test]
 fn one_word_that_both_sides_add_conflicts() {
     conflicts_on(
         "added",

@@ -24,12 +24,18 @@ use std::ops::Range;
 const CLOSERS: [char; 5] = [')', '"', '\'', '*', '_'];
 
 /// Abbreviations of four letters and more: the `.` after one ends no sentence.
-/// Shorter words never end one.
+/// Shorter words and words with a capital (`Proc.`, `Sept.`) never end one either,
+/// so this is for those written in small letters.
 const ABBREVIATIONS: &[&str] = &[
-    "approx", "appt", "assn", "assoc", "asst", "blvd", "bros", "capt", "chap", "cmdr", "corp",
-    "dept", "dist", "elec", "engr", "equiv", "excl", "figs", "govt", "incl", "intl", "messrs",
-    "mins", "misc", "natl", "orig", "paras", "pres", "prof", "refs", "resp", "secs", "sect",
-    "supt", "univ", "vols",
+    "abbr", "abbrev", "acad", "addl", "admin", "approx", "appt", "assn", "assoc", "asst", "attn",
+    "auth", "biol", "blvd", "bros", "calc", "capt", "cert", "chap", "chem", "cmdr", "coll", "comp",
+    "conf", "config", "const", "cont", "coop", "corp", "decl", "dept", "diff", "dist", "econ",
+    "elec", "elem", "encl", "engr", "equiv", "exec", "excl", "expt", "figs", "govt", "hist",
+    "hosp", "illus", "impl", "incl", "inst", "intl", "intro", "lang", "math", "mech", "messrs",
+    "mgmt", "mins", "misc", "natl", "oper", "orig", "paras", "pharm", "phys", "prelim", "pres",
+    "prev", "prob", "proc", "prod", "prof", "prov", "psych", "publ", "refs", "repr", "resp",
+    "sched", "secs", "sect", "sept", "spec", "stat", "subj", "supp", "suppl", "supt", "symp",
+    "tech", "temp", "trans", "transl", "univ", "vers", "vols",
 ];
 
 /// Merge three versions that git's line merge leaves in conflict. `None` on
@@ -298,7 +304,7 @@ struct Paragraph<'a> {
 }
 
 impl<'a> Paragraph<'a> {
-    /// `None` when brackets or emphasis go over the end of a sentence.
+    /// `None` when brackets, quotes or emphasis go over the end of a sentence.
     fn read(line: &'a str) -> Option<Self> {
         let (mask, code) = mask_code(line)?;
         let mut sentences = Vec::new();
@@ -341,33 +347,66 @@ fn may_end_sentence(text: &str) -> bool {
 
 /// Does a sentence surely end with `text`, given that a new one may start next?
 fn ends_sentence(text: &str) -> bool {
-    let text = text.trim_end_matches(CLOSERS);
-    if text.ends_with('?') {
-        return true;
+    if let Some(text) = text.strip_suffix('?') {
+        return !last_word(text).contains(char::is_uppercase);
     }
-    let Some(text) = text.strip_suffix('.') else {
+    // A `?` before a closer, or any mark before a quote, may only end a title:
+    // `the "Need help?" Button`.
+    let Some(text) = text.trim_end_matches([')', '*', '_']).strip_suffix('.') else {
         return false;
     };
-    let word = &text[text.trim_end_matches(char::is_alphabetic).len()..];
+    let word = last_word(text);
     text.ends_with([')', ']', '`'])
-        || (word.chars().count() >= 4 && !ABBREVIATIONS.contains(&word.to_lowercase().as_str()))
+        || (word.chars().count() >= 4
+            && !word.contains(char::is_uppercase)
+            && !ABBREVIATIONS.contains(&word))
 }
 
-/// Do the brackets and the emphasis marks of a sentence close in it?
+/// The letters that `text` ends with.
+fn last_word(text: &str) -> &str {
+    &text[text.trim_end_matches(char::is_alphabetic).len()..]
+}
+
+/// Do the brackets, quotes and emphasis marks of a sentence close in it?
+///
+/// A run such as `**` is one mark, which only an equal run closes. That is
+/// stricter than Markdown, where `***a** b*` is fine.
 fn is_balanced(mask: &str) -> bool {
-    let mut open = Vec::new();
-    for c in mask.chars() {
-        match c {
-            '(' | '[' => open.push(c),
-            ')' if open.pop() != Some('(') => return false,
-            ']' if open.pop() != Some('[') => return false,
-            _ => {}
+    let mut open: Vec<&str> = Vec::new();
+    let mut before = "";
+    let mut rest = mask;
+    while let Some(at) = rest.find(['(', ')', '[', ']', '*', '_', '~']) {
+        if at > 0 {
+            before = &rest[..at];
         }
+        rest = &rest[at..];
+        // Every mark is one byte.
+        let len = match rest.chars().next() {
+            Some(c @ ('*' | '_' | '~')) => rest.len() - rest.trim_start_matches(c).len(),
+            _ => 1,
+        };
+        let (mark, after) = rest.split_at(len);
+        let opened_by = match mark {
+            ")" => "(",
+            "]" => "[",
+            run => run,
+        };
+        let is_run = opened_by == mark && !matches!(mark, "(" | "[");
+        if opened_by != mark || (is_run && open.last() == Some(&mark)) {
+            // A run after a blank closes nothing.
+            if open.pop() != Some(opened_by) || (is_run && before.ends_with(' ')) {
+                return false;
+            }
+        } else if is_run && (after.is_empty() || after.starts_with(' ')) {
+            // A run before a blank opens nothing.
+            return false;
+        } else {
+            open.push(mark);
+        }
+        before = mark;
+        rest = after;
     }
-    open.is_empty()
-        && ['*', '_', '~']
-            .iter()
-            .all(|m| mask.matches(*m).count() % 2 == 0)
+    open.is_empty() && mask.matches('"').count() % 2 == 0
 }
 
 /// The three versions without the line being merged.
