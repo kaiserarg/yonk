@@ -133,9 +133,16 @@ fn step<'a>(md: &'a str, title: &str) -> &'a str {
 }
 
 /// Patterns `yonk setup` routes that docs/HOW_IT_WORKS.md does not name yet
-/// (yonk-cw5k9.15 could not change the docs). Remove this list once step 2
-/// names them.
-const NOT_IN_THE_DOC_YET: [&str; 5] = ["*.txt", "*.prisma", ".env.example", "*.yml", "*.yaml"];
+/// (yonk-cw5k9.15 and yonk-cw5k9.76 could not change the docs). Remove this
+/// list once step 2 names them.
+const NOT_IN_THE_DOC_YET: [&str; 6] = [
+    "*.txt",
+    "*.prisma",
+    ".env.example",
+    "*.yml",
+    "*.yaml",
+    "go.work.sum",
+];
 
 /// yonk-h6ve: the structured-driver step names every file `yonk setup`
 /// routes to a structured merge (`pom.xml` and `*.csproj` included), and
