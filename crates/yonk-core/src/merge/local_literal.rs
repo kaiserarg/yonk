@@ -5,7 +5,8 @@
 //! of one JSX element (bead yonk-6eepw), or a field that both added to one Go
 //! struct type (bead yonk-6l8tz), which is read as a literal whose keys are
 //! its fields. The entries of a JavaScript `new Map([...])` are read the same
-//! way, also at the top level (bead yonk-8n4tp).
+//! way, also at the top level (bead yonk-8n4tp), and so are the pairs of a Java
+//! `Map.of(...)` and the entries of a `Map.ofEntries(...)` (bead yonk-hp5sc).
 //!
 //! ```ts
 //! export function f() {
@@ -21,6 +22,7 @@
 //! TypeScript doesn't compile. Python also uses the last entry of a dict, and
 //! can't load a file that repeats a keyword argument. Go doesn't compile
 //! either repeat. A repeated JSX attribute behaves like a repeated object key.
+//! Java's `Map.of` and `Map.ofEntries` throw when they run.
 //!
 //! `object_keys` compares the entries of top-level literals only, as those can
 //! be matched by name. [`doubled`] matches no literals between versions: it looks at a clean result and asks whether more
@@ -31,8 +33,8 @@
 //! It can only refuse a clean result, never make one. Text that doesn't parse
 //! is not judged.
 //!
-//! A language needs [`Rules`]: a module like [`ecma`], [`jsx`], [`python`] or
-//! [`go`] and an arm in [`rules`].
+//! A language needs [`Rules`]: a module like [`ecma`], [`jsx`], [`python`],
+//! [`go`] or [`java`] and an arm in [`rules`].
 
 use crate::parse::{named_children, parse_with_tree};
 use crate::Language;
@@ -42,6 +44,8 @@ use tree_sitter::Node;
 // Declared by path: next to this file, not in a directory of its own.
 #[path = "local_literal_go.rs"]
 mod go;
+#[path = "local_literal_java.rs"]
+mod java;
 #[path = "local_literal_jsx.rs"]
 mod jsx;
 #[path = "local_literal_map.rs"]
@@ -94,6 +98,7 @@ fn rules(lang: Language) -> Option<&'static Rules> {
         Language::Tsx | Language::JavaScript => Some(&JSX),
         Language::Python => Some(&python::RULES),
         Language::Go => Some(&go::RULES),
+        _ if lang.name() == "java" => Some(&java::RULES),
         _ => None,
     }
 }
@@ -105,6 +110,10 @@ pub(super) fn doubled(lang: Language, texts: [&str; 3], merged: &str) -> bool {
         return false;
     };
     if !merged.contains(rules.open) {
+        return false;
+    }
+    // Every other call has a `(` too: save the parse.
+    if lang.name() == "java" && !merged.contains("Map") {
         return false;
     }
     // The inputs are parsed only when there is a repeat to explain.
