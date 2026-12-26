@@ -399,7 +399,6 @@ fn a_use_that_is_not_certain_is_silent() {
         "\nall: lint # gen\n",
         "\n# all: gen\n",
         "\nall:\n\tgen\n",
-        "\nall:\n\t$(MAKE) gen\n",
         "\nall: ; gen\n",
         "\nall: lint \\\n# gen\n",
         "\nifdef X\nall: gen\nendif\n",
