@@ -4880,6 +4880,12 @@ fn unit_rules(
             name_list_items::merge(texts, kind, lang, files),
         )
     })
+    .or_else(|| {
+        offered(
+            "object_keys",
+            object_keys::named_additions(texts, kind, opts, lang, files),
+        )
+    })
 }
 
 /// A clean [`unit_merge`] result that holds a definition both sides added
@@ -12554,6 +12560,7 @@ function defineGetter(obj, name, getter) {
             ("trailing_comment", false),
             ("keyword_args_python", false),
             ("name_list_items", false),
+            ("object_keys", false),
             ("line_endings", true),
             ("same_edit", true),
             ("both_added_statements", true),
