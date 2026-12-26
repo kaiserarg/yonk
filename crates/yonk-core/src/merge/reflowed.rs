@@ -5,9 +5,10 @@
 //! only white space between tokens and trailing commas may differ, and no line
 //! break may come or go where it can change the meaning. The other side, the
 //! editor, must not. The editor's token edits are then written into the
-//! formatter's text. An edit may span lines only when it adds whole statements
-//! before another one: they get the formatter's indentation (see
-//! [`added_statements`]).
+//! formatter's text. An edit may span lines only when it adds whole code (see
+//! [`added_lines`]): statements before another one or a JSX element between two
+//! others, which get the formatter's indentation, or arguments of a call after
+//! another one, which go on its line.
 //!
 //! Tokens come from the parser. Strings, templates, regular expressions,
 //! comments and JSX text are one token each, spaces included. The one
@@ -146,7 +147,7 @@ fn finish(
     if base.loose && !untouched(base, formatter, editor, &edits)? {
         return None;
     }
-    let body = apply(formatter, editor, &edits, Lines::Statements)?;
+    let body = apply(formatter, editor, &edits, Lines::Whole)?;
     let merged = enclose(base, formatter, editor, &body, wrap)?;
     if !same(&Code::read(&merged, wrap, lang, base.loose)?, editor) {
         return None;
@@ -690,8 +691,8 @@ fn token_hunks(a: &[Token], b: &[Token]) -> Vec<Hunk> {
 enum Lines {
     /// None.
     One,
-    /// Those that [`added_statements`] can lay out.
-    Statements,
+    /// Those that [`added_lines`] can lay out.
+    Whole,
     Any,
 }
 
@@ -718,7 +719,7 @@ fn apply(target: &Code, source: &Code, hunks: &[Hunk], lines: Lines) -> Option<S
             if lines == Lines::One {
                 return None;
             }
-            let (at, new) = added_statements(target, source, hunks, i)?;
+            let (at, new) = added_lines(target, source, hunks, i)?;
             text.get(at..at)?;
             text.insert_str(at, &new);
             continue;
@@ -730,23 +731,36 @@ fn apply(target: &Code, source: &Code, hunks: &[Hunk], lines: Lines) -> Option<S
     text.get(start..).map(str::to_owned)
 }
 
-/// Where in `target` to add the new tokens of `hunks[i]`, and their text in the
-/// indentation of `target`. `None` unless they are whole statements on lines
-/// of their own, before another statement of the same block.
+/// Where in `target` to add the new tokens of `hunks[i]`, which span lines, and
+/// their text there. `None` unless they are whole statements, arguments of a
+/// call or a JSX child, each where it is safe to lay them out anew.
+fn added_lines(target: &Code, source: &Code, hunks: &[Hunk], i: usize) -> Option<(usize, String)> {
+    [statements_at, arguments_at, child_at]
+        .into_iter()
+        .find_map(|place| {
+            slid(target, source, hunks, i, |at, new| {
+                place(target, source, at, new)
+            })
+        })
+}
+
+/// The first answer of `place` for the tokens that `hunks[i]` adds: it is asked
+/// for the token of `target` they come before, and for the new tokens.
 ///
 /// The diff of `a(); b();` and `a(); new(); b();` may as well say that
 /// `; new()` was added as `new();`, so every such place is tried.
-fn added_statements(
+fn slid(
     target: &Code,
     source: &Code,
     hunks: &[Hunk],
     i: usize,
+    place: impl Fn(usize, &Range<usize>) -> Option<(usize, String)>,
 ) -> Option<(usize, String)> {
     let (from, to) = hunks.get(i)?;
     if !from.is_empty() || to.is_empty() {
         return None;
     }
-    if let Some(found) = statements_at(target, source, from.start, to) {
+    if let Some(found) = place(from.start, to) {
         return Some(found);
     }
     let equal = |a: usize, b: usize| {
@@ -764,30 +778,150 @@ fn added_statements(
             equal(start, to.end - by)?;
             Some((from.start - by, start..to.end - by))
         })
-        .find_map(|(at, new)| statements_at(target, source, at, &new));
+        .find_map(|(at, new)| place(at, &new));
     let later = || {
         (1..high.saturating_sub(from.start))
             .map_while(|by| {
                 equal(to.start + by - 1, to.end + by - 1)?;
                 Some((from.start + by, to.start + by..to.end + by))
             })
-            .find_map(|(at, new)| statements_at(target, source, at, &new))
+            .find_map(|(at, new)| place(at, &new))
     };
     earlier.or_else(later)
 }
 
-/// [`added_statements`] for the tokens `new` of `source`, added before the
-/// token `at` of `target`.
+/// [`added_lines`] for the tokens `new` of `source`, added before the token
+/// `at` of `target`, when they are whole statements on lines of their own,
+/// before another statement of the same block.
 fn statements_at(
     target: &Code,
     source: &Code,
     at: usize,
     new: &Range<usize>,
 ) -> Option<(usize, String)> {
-    let bytes = span(source, new)?;
-    if !are_statements(source, &bytes) {
+    if !are_statements(source, &span(source, new)?) {
         return None;
     }
+    on_own_lines(target, source, at, new)
+}
+
+/// [`added_lines`] for whole new arguments of a call, after another argument:
+/// they go on the line where that one ends.
+fn arguments_at(
+    target: &Code,
+    source: &Code,
+    at: usize,
+    new: &Range<usize>,
+) -> Option<(usize, String)> {
+    let tokens = source.tokens.get(new.clone())?;
+    let (comma, args) = tokens.split_first()?;
+    let (first, last) = (args.first()?, args.last()?);
+    let prev = target.tokens.get(at.checked_sub(1)?)?;
+    // A line break in JSX can mean something, and so can one in a token. After
+    // a comment the rest of the line can be part of it.
+    let fixed =
+        |t: &Token| t.is_comment() || t.jsx || t.kind == "jsx_text" || t.text.contains(LINE_BREAK);
+    if comma.kind != "," || prev.is_comment() || tokens.iter().any(fixed) {
+        return None;
+    }
+    let root = source.tree.root_node();
+    let comma = root.descendant_for_byte_range(comma.range.start, comma.range.end)?;
+    let call = comma.parent().filter(|n| n.kind() == "arguments")?;
+    let (mut starts, mut ends) = (false, false);
+    let mut cursor = call.walk();
+    for node in call.named_children(&mut cursor) {
+        if node.kind() == "comment" {
+            return None;
+        }
+        starts |= node.start_byte() == first.range.start;
+        ends |= node.end_byte() == last.range.end;
+        let added = node.start_byte() >= first.range.start && node.end_byte() <= last.range.end;
+        if added && holds_body(node) {
+            return None;
+        }
+    }
+    if !(starts && ends) {
+        return None;
+    }
+    let mut text = String::new();
+    for pair in tokens.windows(2) {
+        let [token, next] = pair else { return None };
+        text.push_str(token.text);
+        let gap = source.text.get(token.range.end..next.range.start)?;
+        if gap.contains(LINE_BREAK) {
+            // It can hold a trailing comma, which goes with the line break.
+            let space = gap.trim_start();
+            blank(space.strip_prefix(',').unwrap_or(space))?;
+            text.push(' ');
+        } else {
+            text.push_str(gap);
+        }
+    }
+    text.push_str(last.text);
+    Some((prev.range.end, text))
+}
+
+/// Whether there is a function or a class in `node`.
+fn holds_body(node: Node) -> bool {
+    let mut todo = vec![node];
+    while let Some(node) = todo.pop() {
+        if matches!(
+            node.kind(),
+            "arrow_function"
+                | "function_expression"
+                | "generator_function"
+                | "method_definition"
+                | "class"
+                | "class_body"
+                | "statement_block"
+        ) {
+            return true;
+        }
+        let mut cursor = node.walk();
+        todo.extend(node.named_children(&mut cursor));
+    }
+    false
+}
+
+/// [`added_lines`] for one whole new JSX child on lines of its own, between two
+/// elements. Beside text or `{...}` a line break can be a space on the page.
+fn child_at(
+    target: &Code,
+    source: &Code,
+    at: usize,
+    new: &Range<usize>,
+) -> Option<(usize, String)> {
+    if target.tokens.get(at)?.kind != "<" {
+        return None;
+    }
+    let bytes = span(source, new)?;
+    let root = source.tree.root_node();
+    let element = |n: Node| matches!(n.kind(), "jsx_element" | "jsx_self_closing_element");
+    let inner = root.descendant_for_byte_range(bytes.start, bytes.end)?;
+    let child = std::iter::successors(Some(inner), |n| n.parent())
+        .take_while(|n| n.byte_range() == bytes)
+        .find(|n| element(*n) || n.kind() == "jsx_expression")?;
+    let within = child.parent().is_some_and(|n| n.kind() == "jsx_element");
+    if !within
+        || ![child.prev_sibling()?, child.next_sibling()?]
+            .into_iter()
+            .all(element)
+    {
+        return None;
+    }
+    on_own_lines(target, source, at, new)
+}
+
+/// Where in `target` to add the tokens `new` of `source` before the token `at`,
+/// and their text in the indentation of `target`. `None` unless they are on
+/// lines of their own, and there is a line break at that place in `target`.
+fn on_own_lines(
+    target: &Code,
+    source: &Code,
+    at: usize,
+    new: &Range<usize>,
+) -> Option<(usize, String)> {
+    let bytes = span(source, new)?;
     // Another indentation would change what a line break inside a token means,
     // and can break up what a comment draws.
     let tokens = source.tokens.get(new.clone())?;
