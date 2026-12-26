@@ -485,7 +485,12 @@ fn block(body: Node, scope: &str, src: &str, items: &mut Vec<Item>, depth: usize
 /// the type must stay one [`EntityKind::Type`] entity:
 ///
 /// - it has no members, or a member shares a line with another node;
-/// - a member name holds `.`, `/` or `#` (the key separators);
+/// - a member name holds `.`, `/` or `#` (the key separators), unless it is a
+///   plain dotted string ([`dotted_name`]) and another member stands beside it;
+/// - a dotted string stands beside a name that may be the same one: a computed
+///   name or index signature (`[KEY]` could be `'a.b'`), or a name with an
+///   escape (`'a\x2eb'` is `'a.b'`). The merge parses its result too, so this
+///   also holds when each side adds one of the two;
 /// - an enum member has no initializer: its value is implicit, so members
 ///   added by both sides would shift each other's values. Kept whole, both
 ///   sides adding members conflicts as a line merge does.
@@ -511,6 +516,9 @@ fn push_type_members(
     };
     let members = named_children(body);
     let mut split = 0;
+    // Whether a member is named by a dotted string, and whether one has a name
+    // that may turn out to be such a string.
+    let (mut dotted, mut unclear) = (false, false);
     for m in &members {
         if m.kind() == "comment" {
             continue;
@@ -524,9 +532,16 @@ fn push_type_members(
         if !owns_member_lines(src, m.start_byte(), m.end_byte()) {
             return false;
         }
+        let bare = m_name
+            .strip_prefix("get ")
+            .or_else(|| m_name.strip_prefix("set "))
+            .unwrap_or(&m_name);
+        // Only a [`dotted_name`] key holds a `%` outside quotes and brackets.
+        dotted |= bare.contains('%') && !bare.starts_with(['\'', '"', '[']);
+        unclear |= bare.starts_with('[') || bare.contains('\\');
         split += 1;
     }
-    if split == 0 {
+    if split == 0 || (dotted && (unclear || split == 1)) {
         return false;
     }
     let before = items.len();
@@ -545,10 +560,23 @@ fn push_type_members(
 /// enum member without an initializer. Signatures without a name get a stable synthetic one: `()`
 /// for a call signature, `new()` for a construct signature, `[K]` for an
 /// index signature with key type `K` (`[mapped]` for a mapped type clause).
+/// A property or method named by a dotted string has its [`dotted_name`]; any
+/// other name is kept as written, quotes and brackets too.
 fn type_member_name(member: Node, src: &str) -> Option<String> {
     match member.kind() {
-        "property_signature" => field_text(member, "name", src).map(str::to_string),
-        "method_signature" => member_name(member, src),
+        "property_signature" => {
+            let name = member.child_by_field_name("name")?;
+            Some(dotted_name(name, src).unwrap_or_else(|| text(name, src).to_string()))
+        }
+        "method_signature" => {
+            let key = member_name(member, src)?;
+            let name = member.child_by_field_name("name")?;
+            // `key` is the name after an optional `get ` or `set `.
+            match (dotted_name(name, src), key.strip_suffix(text(name, src))) {
+                (Some(dotted), Some(accessor)) => Some(format!("{accessor}{dotted}")),
+                _ => Some(key),
+            }
+        }
         "call_signature" => Some("()".to_string()),
         "construct_signature" => Some("new()".to_string()),
         "index_signature" => {
@@ -564,6 +592,26 @@ fn type_member_name(member: Node, src: &str) -> Option<String> {
         "enum_assignment" => field_text(member, "name", src).map(str::to_string),
         _ => None,
     }
+}
+
+/// The key of a member named by a plain string with a dot in it: `a%2Eb` for
+/// `'a.b'`, `"a.b"` and `['a.b']`, which are one name to TypeScript. The dot is
+/// escaped because it separates the parts of a key. `None` for any other name,
+/// and for a string with anything but ASCII letters, digits, `_`, `$`, `-` and
+/// `.` (an escape, a key separator).
+fn dotted_name(name: Node, src: &str) -> Option<String> {
+    let string = match name.kind() {
+        "string" => name,
+        "computed_property_name" => match named_children(name)[..] {
+            [only] if only.kind() == "string" => only,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let quoted = text(string, src);
+    let content = quoted.get(1..quoted.len().checked_sub(1)?)?;
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '-' | '.');
+    (content.contains('.') && content.chars().all(plain)).then(|| content.replace('.', "%2E"))
 }
 
 /// Whether `start..end` starts its line and only whitespace, after an
@@ -745,10 +793,17 @@ fn test_call_label(text: &str) -> Option<&'static str> {
 /// ([`LanguagePack::display_name`]): a split suite or case's key with the
 /// [`test_key`] escapes undone (a statement's `%23` and `%25` too) (`describe('%2Esend(body)')` reads
 /// `describe('.send(body)')`). Every part of such a key is a test key, so
-/// the whole name unescapes. `None` for any other entity or a name with
-/// nothing escaped.
+/// the whole name unescapes. So does a type member's [`dotted_name`]
+/// (`Flags.a%2Eb` reads `Flags.a.b`), but not a key with a quote or bracket: it
+/// holds a name as written. `None` for any other entity or a name with nothing
+/// escaped.
 fn display_name(label: &str, name: &str) -> Option<String> {
-    if !matches!(label, "suite" | "case" | "stmt") || !name.contains('%') {
+    let escaped = match label {
+        "suite" | "case" | "stmt" => true,
+        "field" | "method" | "member" => !name.contains(['\'', '"', '`', '[']),
+        _ => false,
+    };
+    if !escaped || !name.contains('%') {
         return None;
     }
     Some(super::unescape_key(name))
@@ -1292,6 +1347,76 @@ declare enum E {
             ("const enum A {\n  X = 'x',\n  Y\n}\n", "A"),
         ] {
             assert_eq!(names(src), keys(&[(Type, name)]), "{src}");
+        }
+    }
+
+    /// The three spellings of one dotted name share a key.
+    #[test]
+    fn a_dotted_string_name_is_a_key() {
+        for name in ["'a.b'", "\"a.b\"", "['a.b']", "[\"a.b\"]", "[ 'a.b' ]"] {
+            for (member, key) in [
+                (format!("{name}?: string;"), "A.a%2Eb"),
+                (format!("readonly {name}: string,"), "A.a%2Eb"),
+                (format!("{name}(): void;"), "A.a%2Eb"),
+                (format!("get {name}(): string;"), "A.get a%2Eb"),
+                (format!("set {name}(v: string);"), "A.set a%2Eb"),
+            ] {
+                let src = format!("interface A {{\n  x: string;\n  {member}\n}}\n");
+                assert_eq!(
+                    names(&src),
+                    keys(&[(Class, "A"), (Method, "A.x"), (Method, key)]),
+                    "{src}"
+                );
+            }
+        }
+        // An undotted name keeps its quotes and brackets.
+        assert_eq!(
+            names("type A = {\n  'x': string;\n  ['y']: string;\n};\n"),
+            keys(&[(Class, "A"), (Method, "A.'x'"), (Method, "A.['y']")])
+        );
+    }
+
+    #[test]
+    fn an_unclear_dotted_name_keeps_the_type_whole() {
+        for members in [
+            // Not a plain string.
+            "x: string;\n  [`a.b`]: string;",
+            "x: string;\n  [A.b]: string;",
+            "x: string;\n  ['a' + '.b']: string;",
+            "x: string;\n  ['a.b' as const]: string;",
+            "x: string;\n  ['a.b' /* c */]: string;",
+            // Another separator, an escape or a `%` in the string.
+            "x: string;\n  ['a/b']: string;",
+            "x: string;\n  ['a.b/c']: string;",
+            "x: string;\n  ['a.b#c']: string;",
+            "x: string;\n  ['a.b\\x2ec']: string;",
+            "x: string;\n  ['a.b%2Ec']: string;",
+            // Another member may have the same name.
+            "'a.b': string;\n  [KEY]: string;",
+            "'a.b': string;\n  get [KEY](): string;",
+            "'a.b': string;\n  [key: string]: string;",
+            "'a.b': string;\n  'a\\x2eb': string;",
+            // The only member.
+            "['a.b']: string;",
+        ] {
+            let src = format!("interface A {{\n  {members}\n}}\n");
+            assert_eq!(names(&src), keys(&[(Type, "A")]), "{src}");
+        }
+    }
+
+    #[test]
+    fn dotted_member_display_names() {
+        for (label, name, want) in [
+            ("field", "A.a%2Eb", Some("A.a.b")),
+            ("method", "A.get a%2Eb", Some("A.get a.b")),
+            ("member", "A.a%2Eb", Some("A.a.b")),
+            // Names as written.
+            ("field", "A.'a%2Eb'", None),
+            ("field", "A.\"a%2Eb\"", None),
+            ("field", "A.['a%2Eb']", None),
+            ("field", "A.x", None),
+        ] {
+            assert_eq!(TS.display_name(label, name).as_deref(), want, "{label} {name}");
         }
     }
 
