@@ -1,20 +1,24 @@
 //! A new entry point in `pyproject.toml` of a function the other side renamed
-//! or removed (bead yonk-1lp83.226).
+//! or removed (bead yonk-1lp83.226), or whose module it moved or deleted (bead
+//! yonk-1lp83.389).
 //!
 //! One side adds `p = "p.cli:main"` to `[project.scripts]`; the other renames
 //! `main` in `p/cli.py` to `run`. Each file merges on its own, and the
 //! installed command `p`, which does `from p.cli import main`, stops with an
-//! `ImportError`.
+//! `ImportError`. So it does if the other side moves `p/cli.py` to `p/app.py`,
+//! or deletes it.
 //!
 //! The rule: an entry `module:name` of `[project.scripts]`,
-//! `[project.gui-scripts]` or an `[project.entry-points.*]` is in the merge and
-//! on the side that added it, not under that key in base, and nowhere on the
-//! other side, which would have broken it alone. The module is one file of the
-//! merge: `a/b.py` or `a/b/__init__.py`, beside the `pyproject.toml` or in its
-//! `src/`. A statement of the module itself binds the name in base and on the
-//! adding side; the other side and the merge don't mention it any more. The
-//! finding is a [`FindingKind::BrokenReference`] in the `pyproject.toml`,
-//! blaming the side that took the name away.
+//! `[project.gui-scripts]`, an `[project.entry-points.*]` or
+//! `[tool.poetry.scripts]` is in the merge and on the side that added it, not
+//! under that key in base, and nowhere on the other side, which would have
+//! broken it alone. The module is one file of the merge: `a/b.py` or
+//! `a/b/__init__.py`, beside the `pyproject.toml` or in its `src/`. A statement
+//! of the module itself binds the name in base and on the adding side. The
+//! other side and the merge don't mention it any more, or don't have the file,
+//! which the adding side left as it was. The finding is a
+//! [`FindingKind::BrokenReference`] in the `pyproject.toml`, blaming the side
+//! that took the name away.
 //!
 //! A wrong finding can refuse a clean merge, so the check says nothing when
 //!
@@ -29,19 +33,39 @@
 //!   `pyproject.toml` or in `src/` ([`LAYOUT`]);
 //! - a version of either file can't be read with certainty.
 //!
-//! Known limits. Missed are a module that was deleted, moved or emptied; an
-//! entry in `[tool.poetry.scripts]`, `setup.py` or `setup.cfg`; an entry without
-//! `:name`; a later part of `module:a.b`; and a name the module still mentions,
-//! if only as a local variable. Reported by mistake is a name that another file
+//! For a module that is gone it also says nothing when
+//!
+//! - a file of the merge may take its place: one at that import path below any
+//!   directory or with any extension (`lib/p/cli.py`, `p/cli.pyx`), one in a
+//!   directory of its name (`p/cli/x.py`), or a link or submodule above it;
+//! - the repository has another `cli.*` beside it, or the name as a submodule
+//!   (`p/cli/main.py`);
+//! - a file of the merge has `sys.modules` or `__path__`;
+//! - the side that took it away also changed the `setup.py` or `setup.cfg`
+//!   beside the `pyproject.toml`, or a `.gitignore` above the module without
+//!   moving it: the file may be generated now;
+//! - the file is only empty, or there is no repository to ask, or it can't list
+//!   the directory.
+//!
+//! Known limits. Missed are a module that was emptied; one that was deleted or
+//! moved, if there is no repository or listing, or if the merge has any other
+//! file at such a path (for a top-level module `cli`, any `cli.*` or `cli/`); an
+//! entry of `[tool.poetry.scripts]` that is a table, one of
+//! `[tool.poetry.plugins]`, `setup.py` or `setup.cfg`; an entry without `:name`;
+//! a later part of `module:a.b`; and a name the module still mentions, if only
+//! as a local variable. Reported by mistake is a name that another file
 //! sets on the module, and one in a project whose layout only a `setup.py`, a
 //! `setup.cfg` or another build file changes.
 //!
 //! Cost: a `pyproject.toml` is read, as text, only when a side changed it, it
 //! has such a table and the other side changed a Python file. A syntax tree is
 //! looked at only for the module of a new entry, if the other side changed it,
-//! and the repository is read only for what would otherwise be a finding.
+//! and the repository is read only for what would otherwise be a finding: once,
+//! or for a module that is gone up to four times, one of them a listing.
 
-use super::{walk, FileAnalysis, FileVersions, Finding, FindingKind, MergeSide, RepoFiles};
+use super::{
+    is_under_dir, walk, FileAnalysis, FileVersions, Finding, FindingKind, MergeSide, RepoFiles,
+};
 use super::{BASE, MAX_FILE_BYTES, MERGED, OURS, THEIRS};
 use crate::Language;
 use std::collections::{BTreeMap, HashSet};
@@ -136,7 +160,11 @@ fn check(
     for ((table, key), entry) in &added {
         let kept = merged.entries.get(&(table.clone(), key.clone()));
         if !kept.is_some_and(|e| e.same(entry))
-            || old.entries.values().any(|e| e.same(entry))
+            || old
+                .entries
+                .values()
+                .chain(&old.tables)
+                .any(|e| e.same(entry))
             || table
                 .iter()
                 .chain([key])
@@ -153,8 +181,23 @@ fn check(
         let Some(f) = analyses.iter().find(|f| f.path == Some(home.path)) else {
             continue;
         };
-        if !lost(f, &entry.name, (x, y)) || elsewhere(home.path, &places, &entry.name, files, repo)
-        {
+        let change = if lost(f, &entry.name, (x, y)) {
+            format!("renamed or removed `{}` in `{}`", entry.name, home.path)
+        } else if gone(f, &entry.name, (x, y)) {
+            let moved = moved_to(files, home.base, x);
+            if replaced(files, home.path, &places, entry, dir, x, moved.is_some())
+                || !surely_absent(home.path, &places, &entry.name, files, repo)
+            {
+                continue;
+            }
+            match moved {
+                Some(to) => format!("moved `{}` to `{to}`", home.path),
+                None => format!("deleted `{}`", home.path),
+            }
+        } else {
+            continue;
+        };
+        if elsewhere(home.path, &places, &entry.name, files, repo) {
             continue;
         }
         let table: Vec<String> = table.iter().map(|k| written(k)).collect();
@@ -164,10 +207,8 @@ fn check(
             symbol: entry.name.clone(),
             side: Some(side),
             message: format!(
-                "{} renamed or removed `{}` in `{}`, but {} added `{} = \"{}:{}\"` to `[{}]`",
+                "{} {change}, but {} added `{} = \"{}:{}\"` to `[{}]`",
                 side.name(),
-                entry.name,
-                home.path,
                 side.other().name(),
                 written(key),
                 entry.module,
@@ -215,6 +256,127 @@ fn lost(f: &FileAnalysis, name: &str, (x, y): (usize, usize)) -> bool {
         && lacks(f, MERGED, name)
         && binds(f, BASE, name) == Some(true)
         && (f.src[y] == f.src[BASE] || binds(f, y, name) == Some(true))
+}
+
+/// Whether the module `f` surely had `name` in base and in version `y`, and is
+/// a missing or an empty file in version `x` and in the merge.
+fn gone(f: &FileAnalysis, name: &str, (x, y): (usize, usize)) -> bool {
+    f.lang == Language::Python
+        && f.src[x].is_empty()
+        && f.src[MERGED].is_empty()
+        && !f.src[BASE].is_empty()
+        && f.src[y] == f.src[BASE]
+        && f.tree_ok(BASE)
+        && binds(f, BASE, name) == Some(true)
+}
+
+/// The only new file to which version `x` gave the text `lost`.
+fn moved_to<'a>(files: &[FileVersions<'a>], lost: &str, x: usize) -> Option<&'a str> {
+    let mut new = files
+        .iter()
+        .filter(|f| f.base.is_empty() && !f.merged.is_empty() && version(f, x) == lost);
+    match (new.next(), new.next()) {
+        (Some(f), None) => Some(f.path),
+        _ => None,
+    }
+}
+
+/// The text of the side `x` of `f`.
+fn version<'a>(f: &FileVersions<'a>, x: usize) -> &'a str {
+    if x == OURS {
+        f.ours
+    } else {
+        f.theirs
+    }
+}
+
+/// Whether the merge's own files leave doubt that the module of `entry`, which
+/// was `home` in the project at `dir`, is gone: another file may be it, or the
+/// side `x` may have changed where it comes from.
+fn replaced(
+    files: &[FileVersions],
+    home: &str,
+    places: &[String; 4],
+    entry: &Entry,
+    dir: &str,
+    x: usize,
+    moved: bool,
+) -> bool {
+    let module = format!("/{}", entry.module.replace('.', "/"));
+    let is_module = |path: &str| {
+        let path = format!("/{path}");
+        let mut found = path.match_indices(&module);
+        found.any(|(at, m)| {
+            path.get(at + m.len()..)
+                .is_some_and(|rest| rest.starts_with(['.', '/']))
+        })
+    };
+    files.iter().any(|f| {
+        let may_be_there = f.path != home && (f.base.is_empty() || !f.merged.is_empty());
+        let (parent, name) = f.path.rsplit_once('/').unwrap_or(("", f.path));
+        // A file above the module is a link or a submodule.
+        (may_be_there
+            && (is_module(f.path) || places.iter().any(|place| is_under_dir(place, f.path))))
+            || f.merged.contains("sys.modules")
+            || f.merged.contains("__path__")
+            || (version(f, x) != f.base
+                && match name {
+                    "setup.py" | "setup.cfg" => parent == dir,
+                    // The file may be generated now.
+                    ".gitignore" => !moved && is_under_dir(home, parent),
+                    _ => false,
+                })
+    })
+}
+
+/// Whether the repository says that `home` is not just empty, and has nothing
+/// else that `from module import name` finds. `false` if that is unknown.
+fn surely_absent(
+    home: &str,
+    places: &[String; 4],
+    name: &str,
+    files: &[FileVersions],
+    repo: Option<&dyn RepoFiles>,
+) -> bool {
+    let Some(repo) = repo else { return false };
+    // `None` is no answer: only some callers know the merge's tree.
+    let kept = repo.in_merged_tree(&[home.to_string()]);
+    if kept.is_some_and(|kept| kept.iter().any(|p| p == home)) {
+        return false;
+    }
+    let Some(module) = home
+        .strip_suffix("/__init__.py")
+        .or_else(|| home.strip_suffix(".py"))
+    else {
+        return false;
+    };
+    let dir = module.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let Some(listed) = repo.files_in(dir) else {
+        return false;
+    };
+    // `cli.so` and the like. The listing may be of a tree before the merge.
+    let is_module = |path: &str| {
+        path.strip_prefix(module)
+            .is_some_and(|rest| rest.starts_with('.'))
+    };
+    if listed
+        .iter()
+        .any(|p| is_module(p) && !files.iter().any(|f| f.path == p))
+    {
+        return false;
+    }
+    // Without its file, the module may still be a namespace package.
+    let submodules: Vec<String> = places
+        .iter()
+        .filter_map(|place| place.strip_suffix("__init__.py"))
+        .flat_map(|package| {
+            [
+                format!("{package}{name}.py"),
+                format!("{package}{name}/__init__.py"),
+            ]
+        })
+        .collect();
+    repo.read(&submodules).iter().all(Option::is_none)
 }
 
 /// Whether `name` may come from another file than `home`: one of the other
@@ -361,6 +523,9 @@ impl Entry {
 struct Pyproject {
     /// The entry points by table and key.
     entries: BTreeMap<(Vec<String>, String), Entry>,
+    /// What the entries of `[tool.poetry.scripts]` that are tables refer to.
+    /// Never reported, but a side that has one needs the name already.
+    tables: Vec<Entry>,
     /// Packages may be elsewhere than beside the file or in `src/`.
     odd_layout: bool,
 }
@@ -389,14 +554,15 @@ impl Pyproject {
     }
 
     /// Reads `path = value`: inline tables entry by entry, and the elements of
-    /// the arrays of tools as if each was the value.
+    /// the arrays of tools as if each was the value, but not of an entry point.
     fn value(&mut self, path: &[String], value: &str, depth: usize) -> Option<()> {
         // Nothing read here is deeper; stops at pathological nesting.
         const MAX_DEPTH: usize = 8;
         if value.is_empty() || depth > MAX_DEPTH {
             return None;
         }
-        let of_tool = path.first().is_some_and(|k| k == "tool");
+        let of_tool = path.first().is_some_and(|k| k == "tool")
+            && !path.iter().take(3).eq(["tool", "poetry", "scripts"]);
         let (inner, is_table) = if let Some(inner) = value.strip_prefix('{') {
             (inner.strip_suffix('}')?, true)
         } else if let Some(inner) = value.strip_prefix('[').filter(|_| of_tool) {
@@ -423,7 +589,11 @@ impl Pyproject {
     fn item(&mut self, path: &[String], value: &str) -> Option<()> {
         let keys: Vec<&str> = path.iter().map(String::as_str).collect();
         match keys.as_slice() {
-            ["project", "scripts" | "gui-scripts", _] | ["project", "entry-points", _, _] => {
+            // No entry point.
+            ["tool", "poetry", "scripts", _] if value.starts_with('[') => {}
+            ["project", "scripts" | "gui-scripts", _]
+            | ["project", "entry-points", _, _]
+            | ["tool", "poetry", "scripts", _] => {
                 let (key, table) = path.split_last()?;
                 if let Some(entry) = Entry::parse(&string(value)?) {
                     let at = (table.to_vec(), key.clone());
@@ -432,6 +602,11 @@ impl Pyproject {
                     }
                 }
             }
+            ["tool", "poetry", "scripts", _, "callable" | "reference"] => {
+                let entry = string(value).and_then(|value| Entry::parse(&value));
+                self.tables.extend(entry);
+            }
+            ["tool", "poetry", "scripts", ..] => {}
             ["tool", keys @ ..] => self.odd_layout |= is_odd_layout(keys, value),
             _ => {}
         }
