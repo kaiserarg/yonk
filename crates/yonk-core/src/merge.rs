@@ -4865,8 +4865,8 @@ fn unit_rules(
     })
     .or_else(|| {
         offered(
-            "moved_in_body",
-            moved_in_body::merge(texts, kind, opts, lang, files),
+            "keyword_args_python",
+            keyword_args_python::merge(texts, kind, opts, lang, files),
         )
     })
 }
@@ -5641,6 +5641,7 @@ mod go_struct_fields; // bead yonk-jdlih
 mod groups;
 mod import_edits; // bead yonk-cw5k9.2
 mod keyed_list_items; // bead yonk-cw5k9.39
+mod keyword_args_python; // bead yonk-cw5k9.42
 mod line_endings; // bead yonk-cw5k9.2
 mod list_append; // bead yonk-slg.24
 mod list_removals; // bead yonk-cw5k9.2
@@ -5652,7 +5653,6 @@ mod local_cases_rust; // bead yonk-dmeoz
 mod local_literal; // bead yonk-a1pyn
 mod localized; // bead yonk-pbxqb
 mod moved;
-mod moved_in_body; // bead yonk-cw5k9.45
 mod narrow; // bead yonk-h5zr
 mod object_keys; // bead yonk-slg.23
 mod realigned_literal; // bead yonk-cw5k9.2
@@ -12537,7 +12537,7 @@ function defineGetter(obj, name, getter) {
             ("insert_before_reworded", false),
             ("keyed_list_items", false),
             ("trailing_comment", false),
-            ("moved_in_body", false),
+            ("keyword_args_python", false),
             ("line_endings", true),
             ("same_edit", true),
         ] {

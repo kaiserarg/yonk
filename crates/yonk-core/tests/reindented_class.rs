@@ -261,17 +261,61 @@ fn class(bodies: &[Vec<(usize, u8)>], step: usize) -> String {
     out + "}\n"
 }
 
+/// Whether the right merge, `want`, looks as if it lost a line nobody touched:
+/// some whole line, indentation included, is in all three versions equally
+/// often and in `want` less often. Mirrors `untouched_lines_kept` in
+/// `validate.rs` (private to the crate), which refuses such a merge.
+fn looks_lost(base: &str, layout: &str, edit: &str, want: &str) -> bool {
+    let count = |text: &str, line: &str| text.lines().filter(|l| *l == line).count();
+    base.lines().filter(|l| !l.trim().is_empty()).any(|l| {
+        let n = count(base, l);
+        n == count(layout, l) && n == count(edit, l) && count(want, l) < n
+    })
+}
+
+/// A known missed merge (bead yonk-7es0b). `m0`'s `call3(a, 211);`, two steps
+/// of 3 deep in the new layout, is the same line as `m1`'s in the old one,
+/// three steps of 2 deep. All three versions hold that line once and the right
+/// merge does not, so the untouched-line check refuses it. With another number
+/// in `m1` no line coincides, and the same edit merges clean. If the check
+/// learns about re-indented units, expect `Some(want)` for both.
+#[test]
+fn a_new_line_equal_to_an_old_one_at_another_depth_stays_a_conflict() {
+    for (v, coincides) in [(211, true), (212, false)] {
+        let m0 = vec![(0, 0), (0, 0), (0, 0), (0, 211)];
+        let m1 = vec![(0, 0), (0, 0), (0, 0), (1, v)];
+        let mut edited = vec![m0, m1];
+        let (base, layout) = (class(&edited, 2), class(&edited, 3));
+        edited[0][3] = (0, 0);
+        let (edit, want) = (class(&edited, 2), class(&edited, 3));
+        assert_eq!(looks_lost(&base, &layout, &edit, &want), coincides, "{v}");
+        let got = both_ways("same line", "x.ts", &base, &layout, &edit);
+        assert_eq!(got, (!coincides).then_some(want), "{v}");
+    }
+}
+
 fn trimmed(s: &str) -> Vec<&str> {
     s.lines().map(str::trim).collect()
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+    // `prop_assume!` rejects a few percent of the cases, so a long run
+    // (PROPTEST_CASES=100000) would hit the default limit of 1024 rejects.
+    #![proptest_config(ProptestConfig {
+        failure_persistence: None,
+        max_global_rejects: u32::MAX,
+        ..ProptestConfig::default()
+    })]
 
     /// A clean merge is the edited version in the new layout, and an edit
     /// of one statement that keeps its depth merges clean. Other edits may
     /// conflict: re-indented lines can look like insertions both sides made
     /// at one place (`slid_insert`), and that check has the last word.
+    /// The one exception for an edit that keeps its depth is `looks_lost`: a
+    /// line in the new step equals an old line at another depth, the
+    /// untouched-line check can't tell the two apart, and it refuses the merge.
+    /// That is a missed merge, never a wrong one: what a clean merge must be
+    /// has no exception.
     #[test]
     fn a_clean_merge_is_the_edited_version(
         bodies in prop::collection::vec(body(), 1..4),
@@ -291,15 +335,20 @@ proptest! {
         }
         prop_assume!(!edited[m].is_empty() && edited != bodies);
         let (base, layout) = (class(&bodies, from), class(&bodies, to));
-        let edit = class(&edited, from);
+        let (edit, want) = (class(&edited, from), class(&edited, to));
         for (o, t) in [(&layout, &edit), (&edit, &layout)] {
             let got = merge("x.ts", &base, o, t);
             let Some(got) = got else {
-                prop_assert!(kind != 0 || new.0 != bodies[m][i].0, "conflict:\n{base}\n{edit}");
+                prop_assert!(
+                    kind != 0
+                        || new.0 != bodies[m][i].0
+                        || looks_lost(&base, &layout, &edit, &want),
+                    "conflict:\n{base}\n{edit}"
+                );
                 continue;
             };
             prop_assert_eq!(trimmed(&got), trimmed(&edit));
-            prop_assert_eq!(got, class(&edited, to));
+            prop_assert_eq!(&got, &want);
         }
     }
 }
