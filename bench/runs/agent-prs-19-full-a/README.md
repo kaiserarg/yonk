@@ -11,11 +11,11 @@ Finished, for all three tools and with 0 entries skipped:
 
 - calcom/cal.com: 80 pairs (the corpus has no landed merges of it).
 - airbytehq/airbyte: 41 pairs (the corpus has no landed merges of it).
+- temporalio/temporal: 18 landed merges and 80 pairs.
 
-Not finished, so none of their entries are reported:
+Not finished, so none of its entries are reported:
 
-- temporalio/temporal: time limit. Its 18 landed merges finished for all three tools and Yonk finished the 80 pairs, but weave was stopped during the pairs and Mergiraf did not start on them.
-- microsoft/typescript-go: time limit. It is last in the order and the bench did not start on it.
+- microsoft/typescript-go: time limit. It is last in the order.
 
 ## Results
 
@@ -24,18 +24,18 @@ with each other, `code` is TS/JS, Python and Go.
 
 | Files | Tool | Git conflicts | Removed | Added over git | Caught breaks | Flagged by `yonk check` |
 |---|---|--:|--:|--:|--:|--:|
-| all | yonk | 111 | 37 | 0 | 0 | 0 |
-| all | weave | 111 | 25 | 3 | 0 | 0 |
-| all | mergiraf | 111 | 37 | 0 | 0 | 3 |
+| all | yonk | 167 | 61 | 0 | 0 | 0 |
+| all | weave | 167 | 43 | 12 | 0 | 0 |
+| all | mergiraf | 167 | 60 | 0 | 0 | 3 |
 | merges | yonk | 0 | 0 | 0 | 0 | 0 |
 | merges | weave | 0 | 0 | 0 | 0 | 0 |
 | merges | mergiraf | 0 | 0 | 0 | 0 | 0 |
-| pairs | yonk | 111 | 37 | 0 | 0 | 0 |
-| pairs | weave | 111 | 25 | 3 | 0 | 0 |
-| pairs | mergiraf | 111 | 37 | 0 | 0 | 3 |
-| code | yonk | 43 | 18 | 0 | 0 | 0 |
-| code | weave | 43 | 19 | 1 | 0 | 0 |
-| code | mergiraf | 43 | 33 | 0 | 0 | 3 |
+| pairs | yonk | 167 | 61 | 0 | 0 | 0 |
+| pairs | weave | 167 | 43 | 12 | 0 | 0 |
+| pairs | mergiraf | 167 | 60 | 0 | 0 | 3 |
+| code | yonk | 90 | 37 | 0 | 0 | 0 |
+| code | weave | 90 | 32 | 10 | 0 | 0 |
+| code | mergiraf | 90 | 51 | 0 | 0 | 3 |
 
 The removed files were not all read by hand here, so "removed" does not mean "right". The
 19-repo run has the hand checks, in its `checks.json`.
@@ -55,6 +55,20 @@ file clean then, with the same weave version. Run alone on the saved base, ours 
 conflicts it every time (6 of 6), so it is not a matter of load. A likely cause, not
 proven, is that the older bench did not send plain `*.yaml` files to the driver.
 
+temporalio/temporal, all weave, the same nine files as in the 2026-12-24 run. In each, one side
+renames a function and weave conflicts the whole function; git's result has the new name and
+nothing left of the old one:
+
+- temporalio/temporal `576984dc7ddb`, `service/history/history_engine2_test.go`, weave: ours renames two tests (`..._RejectsCompletedSnapshot`, `..._RejectsRunningSnapshot`, now `Ignores`) and their assertions. theirs doesn't touch either.
+- temporalio/temporal `7724b7312e8c`, `service/history/workflow/mutable_state_impl.go`, weave: ours renames `closeTransactionInvalidateChasmTasksOnClose`. theirs changes the continue-as-new code far above it.
+- temporalio/temporal `7724b7312e8c`, `service/history/workflow/mutable_state_impl_test.go`, weave: the test of that method, renamed by ours with its seven calls. theirs changes another test.
+- temporalio/temporal `f7f48805d3a2`, `service/history/workflow/mutable_state_impl.go`, weave: the same rename against the same theirs, with another PR as ours.
+- temporalio/temporal `f7f48805d3a2`, `service/history/workflow/mutable_state_impl_test.go`, weave: the same renamed test again.
+- temporalio/temporal `7beab7ea495c`, `service/worker/workerdeployment/version_workflow_test.go`, weave: ours renames `Test_RegisterWorker_IncrementsRevisionNumber_WhenRevivingDeletedVersion` and changes what it expects, theirs changes the two lines of the same test that mock an activity. The only one where both sides edit the function, on different lines; git has both edits.
+- temporalio/temporal `a0612b2b61d7`, `service/worker/workerdeployment/version_workflow_test.go`, weave: the same three versions of the file as in the line above, with another PR as ours.
+- temporalio/temporal `af6d399a195f`, `service/matching/matching_engine_test.go`, weave: theirs renames `TestQueryWorkflowStickyWithoutExclusiveDirective` and rewrites it. ours doesn't touch it.
+- temporalio/temporal `f74dc6185b05`, `common/worker_versioning/worker_versioning.go`, weave: theirs renames `checkTaskQueueVersionMembership` and `validatePinnedVersionInTaskQueue` and has them return more. ours changes only `StampFromCapabilities`, and calls neither anywhere else.
+
 ## Caught breaks
 
 0 caught breaks, for every tool: no tool left a conflict in a file where git's clean result is broken.
@@ -63,7 +77,7 @@ git does have one broken clean merge here, which Yonk repairs without a conflict
 not counted: in calcom/cal.com `34b030efe76e`,
 `packages/app-store/_utils/payments/handlePaymentSuccess.ts`, both sides add the same
 import of `safeStringify` in different places. git keeps it twice (a duplicate
-identifier), Yonk once. That is Yonk's only clean result that differs from git's in the two repos.
+identifier), Yonk once. That is Yonk's only clean result that differs from git's in these repos.
 
 ## Clean merges `yonk check` flags
 

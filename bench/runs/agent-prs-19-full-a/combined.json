@@ -1,7 +1,558 @@
 {
-  "generated_at": "2026-12-26T04:06:35+00:00",
+  "generated_at": "2026-12-26T04:30:14+00:00",
   "jobs": 2,
   "repos": [
+    {
+      "added": 0,
+      "caught_breaks": 0,
+      "clean_merges_refused": 0,
+      "code": {
+        "caught_breaks": 0,
+        "clean_merges_refused": 0,
+        "conflicts_added": 0,
+        "conflicts_removed": 0,
+        "git_conflicts": 0,
+        "yonk_conflicts": 0
+      },
+      "commit": "5ae82cbf8dd816591a2249ba1f425133eff93c13",
+      "differs_from_human_commits": [],
+      "git_conflicts": 0,
+      "head": "5ae82cbf8d",
+      "human": {
+        "differences": {
+          "content": 0,
+          "human_only_edit": 0,
+          "order_only": 0,
+          "whitespace_only": 0
+        },
+        "differs_from_human": 0,
+        "false_clean_candidates": [],
+        "files_compared": 0,
+        "matches_human": 0,
+        "matches_human_ws": 0
+      },
+      "language": "go",
+      "max_merges": 18,
+      "merges": 18,
+      "name": "temporalio/temporal",
+      "removed": 0,
+      "removed_by_bump": 0,
+      "repo": "temporalio/temporal",
+      "seconds": 11.1,
+      "status": "ok",
+      "summary": {
+        "by_file": {
+          "changelog": [],
+          "code": [],
+          "config": [],
+          "docs": [],
+          "generated": [],
+          "lockfile": [],
+          "other": []
+        },
+        "by_kind": {
+          "changelog": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "code": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "config": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "docs": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "generated": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "lockfile": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "other": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          }
+        },
+        "caught_breaks": 0,
+        "clean_diffs": 0,
+        "clean_diffs_git_matches_human": 0,
+        "clean_diffs_yonk_matches_human": 0,
+        "clean_merges_refused": 0,
+        "conflicts_added": 0,
+        "conflicts_removed": 0,
+        "conflicts_removed_percent": null,
+        "crossfile_caught": 0,
+        "crossfile_findings": 0,
+        "crossfile_flagged": 0,
+        "differs_from_human": 0,
+        "git_conflict_lines": 0,
+        "git_conflicted_merges": 0,
+        "git_conflicts": 0,
+        "git_hunks": 0,
+        "matches_human": 0,
+        "merges": 18,
+        "removed_by_bump": 0,
+        "removed_differ_human": 0,
+        "removed_flagged": 0,
+        "removed_match_human": 0,
+        "skipped": 0,
+        "validation_rejected": 0,
+        "yonk_conflict_lines": 0,
+        "yonk_conflict_lines_git_markerless": 0,
+        "yonk_conflicted_merges": 0,
+        "yonk_conflicts": 0,
+        "yonk_hunks": 0,
+        "yonk_hunks_git_markerless": 0
+      },
+      "url": "https://github.com/temporalio/temporal",
+      "why": {
+        "code": {
+          "counts": {
+            "caught_break": 0,
+            "crossfile_kept": 0,
+            "delete_vs_change": 0,
+            "delete_vs_edit": 0,
+            "other": 0,
+            "overridden_attribute": 0,
+            "parse_error": 0,
+            "repo_attribute": 0,
+            "same_entity_both_sides": 0,
+            "structured_clash": 0,
+            "toplevel_region": 0,
+            "unsupported_file": 0
+          },
+          "examples": {
+            "caught_break": [],
+            "crossfile_kept": [],
+            "delete_vs_change": [],
+            "delete_vs_edit": [],
+            "other": [],
+            "overridden_attribute": [],
+            "parse_error": [],
+            "repo_attribute": [],
+            "same_entity_both_sides": [],
+            "structured_clash": [],
+            "toplevel_region": [],
+            "unsupported_file": []
+          },
+          "files": 0
+        },
+        "counts": {
+          "caught_break": 0,
+          "crossfile_kept": 0,
+          "delete_vs_change": 0,
+          "delete_vs_edit": 0,
+          "other": 0,
+          "overridden_attribute": 0,
+          "parse_error": 0,
+          "repo_attribute": 0,
+          "same_entity_both_sides": 0,
+          "structured_clash": 0,
+          "toplevel_region": 0,
+          "unsupported_file": 0
+        },
+        "files": 0
+      }
+    },
+    {
+      "added": 0,
+      "caught_breaks": 0,
+      "clean_merges_refused": 0,
+      "code": {
+        "caught_breaks": 0,
+        "clean_merges_refused": 0,
+        "conflicts_added": 0,
+        "conflicts_removed": 19,
+        "git_conflicts": 47,
+        "yonk_conflicts": 28
+      },
+      "commit": "7d9a9c94209c7581ad4c72558022a7225fd4ad7e",
+      "differs_from_human_commits": [],
+      "git_conflicts": 56,
+      "head": "7d9a9c9420",
+      "human": null,
+      "language": "go",
+      "max_merges": 80,
+      "merges": 80,
+      "name": "temporalio/temporal+pairs",
+      "removed": 24,
+      "removed_by_bump": 0,
+      "repo": "temporalio/temporal+pairs",
+      "seconds": 827.3,
+      "status": "ok",
+      "summary": {
+        "by_file": {
+          "changelog": [],
+          "code": [
+            {
+              "added": 0,
+              "file": "physical_task_queue_manager.go",
+              "git_conflicts": 5,
+              "removed": 5
+            },
+            {
+              "added": 0,
+              "file": "fx.go",
+              "git_conflicts": 3,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "library.go",
+              "git_conflicts": 3,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "worker_deployment_version_test.go",
+              "git_conflicts": 3,
+              "removed": 2
+            },
+            {
+              "added": 0,
+              "file": "api_test.go",
+              "git_conflicts": 2,
+              "removed": 2
+            },
+            {
+              "added": 0,
+              "file": "client.go",
+              "git_conflicts": 2,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "handler.go",
+              "git_conflicts": 2,
+              "removed": 2
+            },
+            {
+              "added": 0,
+              "file": "invocable_internal.go",
+              "git_conflicts": 2,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "operation_tasks.go",
+              "git_conflicts": 2,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "replication_events.go",
+              "git_conflicts": 2,
+              "removed": 1
+            },
+            {
+              "added": 0,
+              "file": "request_response.pb.go",
+              "git_conflicts": 2,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "service.pb.go",
+              "git_conflicts": 2,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "task_generator_test.go",
+              "git_conflicts": 2,
+              "removed": 2
+            },
+            {
+              "added": 0,
+              "file": "component.go",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "component_test.go",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "config.go",
+              "git_conflicts": 1,
+              "removed": 1
+            },
+            {
+              "added": 0,
+              "file": "message.go-helpers.pb.go",
+              "git_conflicts": 1,
+              "removed": 1
+            },
+            {
+              "added": 0,
+              "file": "message.pb.go",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "message.proto",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "namespace_handler.go",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "peer_applier.go",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "replication_events_test.go",
+              "git_conflicts": 1,
+              "removed": 1
+            },
+            {
+              "added": 0,
+              "file": "scheduler_nexus_completion_test.go",
+              "git_conflicts": 1,
+              "removed": 1
+            },
+            {
+              "added": 0,
+              "file": "simple_partition_scaler.go",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "simple_partition_scaler_test.go",
+              "git_conflicts": 1,
+              "removed": 1
+            },
+            {
+              "added": 0,
+              "file": "statemachine.go",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "statemachine_test.go",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "tasks.go",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "tasks_test.go",
+              "git_conflicts": 1,
+              "removed": 0
+            }
+          ],
+          "config": [
+            {
+              "added": 0,
+              "file": "go.mod",
+              "git_conflicts": 3,
+              "removed": 0
+            }
+          ],
+          "docs": [],
+          "generated": [],
+          "lockfile": [
+            {
+              "added": 0,
+              "file": "go.sum",
+              "git_conflicts": 5,
+              "removed": 5
+            }
+          ],
+          "other": []
+        },
+        "by_kind": {
+          "changelog": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "code": {
+            "added": 0,
+            "git_conflicts": 48,
+            "removed": 19,
+            "removed_by_bump": 0
+          },
+          "config": {
+            "added": 0,
+            "git_conflicts": 3,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "docs": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "generated": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "lockfile": {
+            "added": 0,
+            "git_conflicts": 5,
+            "removed": 5,
+            "removed_by_bump": 0
+          },
+          "other": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          }
+        },
+        "caught_breaks": 0,
+        "clean_diffs": 0,
+        "clean_diffs_git_matches_human": 0,
+        "clean_diffs_yonk_matches_human": 0,
+        "clean_merges_refused": 0,
+        "conflicts_added": 0,
+        "conflicts_removed": 24,
+        "conflicts_removed_percent": 42.8,
+        "crossfile_caught": 1,
+        "crossfile_findings": 0,
+        "crossfile_flagged": 2,
+        "differs_from_human": 0,
+        "git_conflict_lines": 4241,
+        "git_conflicted_merges": 24,
+        "git_conflicts": 56,
+        "git_hunks": 153,
+        "matches_human": 0,
+        "merges": 80,
+        "removed_by_bump": 0,
+        "removed_differ_human": 0,
+        "removed_flagged": 0,
+        "removed_match_human": 0,
+        "skipped": 0,
+        "validation_rejected": 0,
+        "yonk_conflict_lines": 2108,
+        "yonk_conflict_lines_git_markerless": 0,
+        "yonk_conflicted_merges": 16,
+        "yonk_conflicts": 32,
+        "yonk_hunks": 113,
+        "yonk_hunks_git_markerless": 0
+      },
+      "url": "https://github.com/temporalio/temporal",
+      "why": {
+        "code": {
+          "counts": {
+            "caught_break": 0,
+            "crossfile_kept": 1,
+            "delete_vs_change": 0,
+            "delete_vs_edit": 1,
+            "other": 0,
+            "overridden_attribute": 0,
+            "parse_error": 0,
+            "repo_attribute": 0,
+            "same_entity_both_sides": 26,
+            "structured_clash": 0,
+            "toplevel_region": 0,
+            "unsupported_file": 0
+          },
+          "examples": {
+            "caught_break": [],
+            "crossfile_kept": [
+              {
+                "commit": "8b7fe00d20c16c880876e303289a704305b5ffc3",
+                "detail": "chasm/lib/namespacereplication/tasks.go::applyLocalTaskHandler.Execute",
+                "path": "chasm/lib/namespacereplication/statemachine_test.go"
+              }
+            ],
+            "delete_vs_change": [],
+            "delete_vs_edit": [
+              {
+                "commit": "ef15159a4141110c7bd73bc0220578b943b14a14",
+                "detail": null,
+                "path": "tests/worker_deployment_version_test.go"
+              }
+            ],
+            "other": [],
+            "overridden_attribute": [],
+            "parse_error": [],
+            "repo_attribute": [],
+            "same_entity_both_sides": [
+              {
+                "commit": "7d9a9c94209c7581ad4c72558022a7225fd4ad7e",
+                "detail": null,
+                "path": "chasm/lib/callback/invocable_internal.go"
+              },
+              {
+                "commit": "064b4a513c2bc2bc80b285338a3d367b5e9634ed",
+                "detail": "both_inserted",
+                "path": "service/frontend/namespace_handler.go"
+              },
+              {
+                "commit": "a0612b2b61d7dfd419253c7afc261a78d539ceeb",
+                "detail": null,
+                "path": "service/worker/workerdeployment/client.go"
+              }
+            ],
+            "structured_clash": [],
+            "toplevel_region": [],
+            "unsupported_file": []
+          },
+          "files": 28
+        },
+        "counts": {
+          "caught_break": 0,
+          "crossfile_kept": 1,
+          "delete_vs_change": 0,
+          "delete_vs_edit": 1,
+          "other": 0,
+          "overridden_attribute": 0,
+          "parse_error": 0,
+          "repo_attribute": 0,
+          "same_entity_both_sides": 26,
+          "structured_clash": 3,
+          "toplevel_region": 0,
+          "unsupported_file": 1
+        },
+        "files": 32
+      }
+    },
     {
       "added": 0,
       "caught_breaks": 0,
@@ -853,6 +1404,102 @@
   "tools": {
     "repos": [
       {
+        "name": "temporalio/temporal",
+        "runs": {
+          "mergiraf": {
+            "counts": {
+              "conflicts_added": 0,
+              "conflicts_removed": 0,
+              "differs_from_human": 0,
+              "driver_errors": 0,
+              "false_clean_merges": 0,
+              "git_conflicts": 0,
+              "merges": 18
+            },
+            "error": null,
+            "seconds": 12.6,
+            "status": "ok"
+          },
+          "weave": {
+            "counts": {
+              "conflicts_added": 0,
+              "conflicts_removed": 0,
+              "differs_from_human": 0,
+              "driver_errors": 0,
+              "false_clean_merges": 0,
+              "git_conflicts": 0,
+              "merges": 18
+            },
+            "error": null,
+            "seconds": 12.6,
+            "status": "ok"
+          },
+          "yonk": {
+            "counts": {
+              "conflicts_added": 0,
+              "conflicts_removed": 0,
+              "differs_from_human": 0,
+              "driver_errors": 0,
+              "false_clean_merges": 0,
+              "git_conflicts": 0,
+              "merges": 18
+            },
+            "error": null,
+            "seconds": 11.1,
+            "status": "ok"
+          }
+        },
+        "url": "https://github.com/temporalio/temporal"
+      },
+      {
+        "name": "temporalio/temporal+pairs",
+        "runs": {
+          "mergiraf": {
+            "counts": {
+              "conflicts_added": 0,
+              "conflicts_removed": 23,
+              "differs_from_human": 0,
+              "driver_errors": 0,
+              "false_clean_merges": 0,
+              "git_conflicts": 56,
+              "merges": 80
+            },
+            "error": null,
+            "seconds": 643.3,
+            "status": "ok"
+          },
+          "weave": {
+            "counts": {
+              "conflicts_added": 9,
+              "conflicts_removed": 18,
+              "differs_from_human": 0,
+              "driver_errors": 0,
+              "false_clean_merges": 0,
+              "git_conflicts": 56,
+              "merges": 80
+            },
+            "error": null,
+            "seconds": 831.9,
+            "status": "ok"
+          },
+          "yonk": {
+            "counts": {
+              "conflicts_added": 0,
+              "conflicts_removed": 24,
+              "differs_from_human": 0,
+              "driver_errors": 0,
+              "false_clean_merges": 0,
+              "git_conflicts": 56,
+              "merges": 80
+            },
+            "error": null,
+            "seconds": 827.3,
+            "status": "ok"
+          }
+        },
+        "url": "https://github.com/temporalio/temporal"
+      },
+      {
         "name": "calcom/cal.com+pairs",
         "runs": {
           "mergiraf": {
@@ -982,36 +1629,36 @@
     "totals": {
       "mergiraf": {
         "conflicts_added": 0,
-        "conflicts_removed": 37,
+        "conflicts_removed": 60,
         "differs_from_human": 0,
         "driver_errors": 0,
         "false_clean_merges": 3,
-        "git_conflicts": 111,
-        "merges": 121,
-        "repos_run": 2,
-        "seconds": 500.3
+        "git_conflicts": 167,
+        "merges": 219,
+        "repos_run": 4,
+        "seconds": 1156.2
       },
       "weave": {
-        "conflicts_added": 3,
-        "conflicts_removed": 25,
+        "conflicts_added": 12,
+        "conflicts_removed": 43,
         "differs_from_human": 0,
         "driver_errors": 0,
         "false_clean_merges": 0,
-        "git_conflicts": 111,
-        "merges": 121,
-        "repos_run": 2,
-        "seconds": 372.9
+        "git_conflicts": 167,
+        "merges": 219,
+        "repos_run": 4,
+        "seconds": 1217.4
       },
       "yonk": {
         "conflicts_added": 0,
-        "conflicts_removed": 37,
+        "conflicts_removed": 61,
         "differs_from_human": 0,
         "driver_errors": 0,
         "false_clean_merges": 0,
-        "git_conflicts": 111,
-        "merges": 121,
-        "repos_run": 2,
-        "seconds": 365.9
+        "git_conflicts": 167,
+        "merges": 219,
+        "repos_run": 4,
+        "seconds": 1204.3
       }
     }
   },
@@ -1021,15 +1668,15 @@
     "code_caught_breaks": 0,
     "code_clean_merges_refused": 0,
     "code_conflicts_added": 0,
-    "code_conflicts_removed": 18,
-    "code_conflicts_removed_percent": 41.8,
-    "code_git_conflicts": 43,
-    "code_yonk_conflicts": 25,
-    "conflicts_removed": 37,
-    "conflicts_removed_percent": 33.3,
+    "code_conflicts_removed": 37,
+    "code_conflicts_removed_percent": 41.1,
+    "code_git_conflicts": 90,
+    "code_yonk_conflicts": 53,
+    "conflicts_removed": 61,
+    "conflicts_removed_percent": 36.5,
     "differs_from_human": 0,
-    "git_conflicted_merges": 58,
-    "git_conflicts": 111,
+    "git_conflicted_merges": 82,
+    "git_conflicts": 167,
     "human": {
       "differences": {
         "content": 0,
@@ -1037,38 +1684,45 @@
         "order_only": 0,
         "whitespace_only": 0
       },
-      "differences_repos": 0,
+      "differences_repos": 1,
       "differs_from_human": 0,
       "files_compared": 0,
       "matches_human": 0,
       "matches_human_ws": 0,
-      "repos": 0
+      "repos": 1
     },
     "matches_human": 0,
-    "merges": 121,
-    "repos_run": 2,
-    "repos_selected": 2,
-    "seconds": 365.9,
+    "merges": 219,
+    "repos_run": 4,
+    "repos_selected": 4,
+    "seconds": 1204.3,
     "skipped": 0,
     "why": {
       "code": {
         "counts": {
           "caught_break": 0,
-          "crossfile_kept": 0,
+          "crossfile_kept": 1,
           "delete_vs_change": 1,
-          "delete_vs_edit": 0,
+          "delete_vs_edit": 1,
           "other": 0,
           "overridden_attribute": 0,
           "parse_error": 1,
           "repo_attribute": 0,
-          "same_entity_both_sides": 19,
+          "same_entity_both_sides": 45,
           "structured_clash": 0,
           "toplevel_region": 4,
           "unsupported_file": 0
         },
         "examples": {
           "caught_break": [],
-          "crossfile_kept": [],
+          "crossfile_kept": [
+            {
+              "commit": "8b7fe00d20c16c880876e303289a704305b5ffc3",
+              "detail": "chasm/lib/namespacereplication/tasks.go::applyLocalTaskHandler.Execute",
+              "path": "chasm/lib/namespacereplication/statemachine_test.go",
+              "repo": "temporalio/temporal+pairs"
+            }
+          ],
           "delete_vs_change": [
             {
               "commit": "5a057c038da1d96d55893d5f9ad39238072d63c5",
@@ -1077,7 +1731,14 @@
               "repo": "calcom/cal.com+pairs"
             }
           ],
-          "delete_vs_edit": [],
+          "delete_vs_edit": [
+            {
+              "commit": "ef15159a4141110c7bd73bc0220578b943b14a14",
+              "detail": null,
+              "path": "tests/worker_deployment_version_test.go",
+              "repo": "temporalio/temporal+pairs"
+            }
+          ],
           "other": [],
           "overridden_attribute": [],
           "parse_error": [
@@ -1091,6 +1752,12 @@
           "repo_attribute": [],
           "same_entity_both_sides": [
             {
+              "commit": "7d9a9c94209c7581ad4c72558022a7225fd4ad7e",
+              "detail": null,
+              "path": "chasm/lib/callback/invocable_internal.go",
+              "repo": "temporalio/temporal+pairs"
+            },
+            {
               "commit": "fb53fa4c3068a6c5457d7712b306dc3169873278",
               "detail": null,
               "path": "apps/web/lib/apps/installation/[[...step]]/getServerSideProps.ts",
@@ -1101,12 +1768,6 @@
               "detail": null,
               "path": "airbyte-integrations/connectors/source-granola/unit_tests/mock_server/test_notes.py",
               "repo": "airbytehq/airbyte+pairs"
-            },
-            {
-              "commit": "fb53fa4c3068a6c5457d7712b306dc3169873278",
-              "detail": null,
-              "path": "apps/web/modules/ee/workflows/components/WorkflowStepContainer.tsx",
-              "repo": "calcom/cal.com+pairs"
             }
           ],
           "structured_clash": [],
@@ -1132,29 +1793,29 @@
           ],
           "unsupported_file": []
         },
-        "files": 25,
-        "fixable": 24,
-        "real": 1
+        "files": 53,
+        "fixable": 50,
+        "real": 2
       },
       "counts": {
         "caught_break": 0,
-        "crossfile_kept": 0,
+        "crossfile_kept": 1,
         "delete_vs_change": 1,
-        "delete_vs_edit": 0,
+        "delete_vs_edit": 1,
         "other": 0,
         "overridden_attribute": 0,
         "parse_error": 1,
         "repo_attribute": 0,
-        "same_entity_both_sides": 19,
-        "structured_clash": 31,
+        "same_entity_both_sides": 45,
+        "structured_clash": 34,
         "toplevel_region": 4,
-        "unsupported_file": 18
+        "unsupported_file": 19
       },
-      "files": 74,
-      "repos": 2
+      "files": 106,
+      "repos": 4
     },
-    "yonk_conflicted_merges": 46,
-    "yonk_conflicts": 74
+    "yonk_conflicted_merges": 62,
+    "yonk_conflicts": 106
   },
   "version": 1,
   "yonk_version": "yonk 0.0.1"
