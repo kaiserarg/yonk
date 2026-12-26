@@ -33,10 +33,16 @@
 //! - separate edits adding the same value conflict when moves or changed
 //!   delimiter counts make a shared insertion ambiguous.
 //!
+//! One pair of edits that touch merges all the same: a TypeScript field one
+//! side makes optional (`a?: T`) and the other `readonly`, on the field
+//! (`readonly a: T`) or on its type (`a: readonly T[]`), when neither changes
+//! anything else on the line (`optional_readonly`, bead yonk-veuqj).
+//!
 //! Anything that does not qualify returns `None`, and the caller keeps its
 //! line merge with the conflict.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use tree_sitter::Node;
 
@@ -105,6 +111,8 @@ pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language)
     let mut lines = m.text.split_inclusive('\n');
     let is = |l: &str, c: usize| l.starts_with(size_markers[c].as_str());
     let mut merged = 0;
+    // The name and the line, in `out`, of each field `optional_readonly` merged.
+    let mut fields: Vec<(Range<usize>, Range<usize>)> = Vec::new();
     while let Some(l) = lines.next() {
         if !is(l, 0) {
             if is(l, 1) || is(l, 2) || is(l, 3) {
@@ -151,7 +159,13 @@ pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language)
         let (pb, po, pt) = (pb.concat(), po.concat(), pt.concat());
         // Items both sides inserted into a list in one string (`string_list`).
         let text = merge_tokens(&pb, &po, &pt, lang, &out)
-            .or_else(|| string_list::merge(&pb, &po, &pt, lang))?;
+            .or_else(|| string_list::merge(&pb, &po, &pt, lang))
+            .or_else(|| {
+                let (text, name) = optional_readonly(&pb, &po, &pt, lang)?;
+                let at = out.len();
+                fields.push((at + name.start..at + name.end, at..at + text.len()));
+                Some(text)
+            })?;
         out.push_str(&text);
         merged += 1;
     }
@@ -164,7 +178,135 @@ pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language)
     if loses_name(texts, &out, lang) {
         return None;
     }
+    if !fields.is_empty() && !are_fields(&out, &fields, lang) {
+        return None;
+    }
     Some(out)
+}
+
+/// The line `base` of a TypeScript field that one side only made optional
+/// (`a?: T`) and the other only `readonly` (`readonly a: T`, or
+/// `a: readonly T[]`), with both edits, and where the field's name is in it.
+/// The tokens alone can't tell a field from, say, a parameter: see
+/// [`are_fields`].
+fn optional_readonly(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    lang: Language,
+) -> Option<(String, Range<usize>)> {
+    if !matches!(lang, Language::TypeScript | Language::Tsx) {
+        return None;
+    }
+    let b = tokens(base, lang)?;
+    // A field that has a `readonly` already, or one named so.
+    if b.iter().any(|tok| tok.0 == "readonly") {
+        return None;
+    }
+    let colon = b.iter().position(|tok| tok.0 == ":")?;
+    let (name, before) = b.get(..colon)?.split_last()?;
+    if name.1 != Kind::Word && !name.0.starts_with(['"', '\'']) {
+        return None;
+    }
+    // Only modifiers stand before the name.
+    if before
+        .iter()
+        .any(|tok| !matches!(tok.1, Kind::Space | Kind::Word))
+    {
+        return None;
+    }
+    let o = tokens(ours, lang)?;
+    let t = tokens(theirs, lang)?;
+    let is_optional = |side: &[(&str, Kind)]| {
+        side.len() == b.len()
+            && side
+                .iter()
+                .zip(&b)
+                .enumerate()
+                .all(|(i, (x, y))| x.0 == if i == colon { "?:" } else { y.0 })
+    };
+    let readonly = if is_optional(&o) {
+        t
+    } else if is_optional(&t) {
+        o
+    } else {
+        return None;
+    };
+    // The only new tokens are `readonly` and the space after it, before a
+    // modifier, the name or the type.
+    let at = readonly.iter().position(|tok| tok.0 == "readonly")?;
+    let (head, rest) = readonly.split_at(at);
+    let [_, space, tail @ ..] = rest else {
+        return None;
+    };
+    if space.1 != Kind::Space || space.0.contains(['\n', '\r']) {
+        return None;
+    }
+    let after_colon = b.get(colon + 1..)?;
+    let of_type = colon + 1 + after_colon.iter().position(|tok| tok.1 != Kind::Space)?;
+    if (at >= colon && at != of_type) || !head.iter().chain(tail).eq(&b) {
+        return None;
+    }
+    let colon = if at < colon { colon + 2 } else { colon };
+    let mut text = String::with_capacity(base.len() + "readonly ?".len());
+    let mut name = 0..0;
+    for (i, tok) in readonly.iter().enumerate() {
+        if i == colon {
+            text.push('?');
+        }
+        let start = text.len();
+        text.push_str(tok.0);
+        if i + 1 == colon {
+            name = start..text.len();
+        }
+    }
+    Some((text, name))
+}
+
+/// Whether each of `fields`, a name and its line in the unit `merged`, is a
+/// field of an interface, an object type or a class, without an initializer,
+/// that ends on that line with nothing but a `//` comment after it.
+fn are_fields(merged: &str, fields: &[(Range<usize>, Range<usize>)], lang: Language) -> bool {
+    // A unit can be a field without what it is in.
+    let wraps = [
+        ("", ""),
+        ("class _ {\n", "\n}\n"),
+        ("interface _ {\n", "\n}\n"),
+    ];
+    wraps.iter().any(|(before, after)| {
+        let src = [before, merged, after].concat();
+        let Ok(parsed) = parse_with_tree(lang, &src) else {
+            return false;
+        };
+        let root = parsed.tree.root_node();
+        let shift = before.len();
+        fields.iter().all(|(name, line)| {
+            let name = name.start + shift..name.end + shift;
+            // The unit may have lost its final newline since.
+            let line_end = (line.end + shift).min(shift + merged.len());
+            let mut node = root.descendant_for_byte_range(name.start, name.end);
+            while let Some(n) = node {
+                if matches!(n.kind(), "property_signature" | "public_field_definition") {
+                    break;
+                }
+                node = n.parent();
+            }
+            let Some(field) = node else {
+                return false;
+            };
+            let named = field.child_by_field_name("name");
+            if named.map(|n| n.byte_range()) != Some(name)
+                || field.child_by_field_name("value").is_some()
+            {
+                return false;
+            }
+            // `None` when the field ends on a later line.
+            src.get(field.end_byte()..line_end).is_some_and(|rest| {
+                let rest = rest.strip_prefix([';', ',']).unwrap_or(rest).trim();
+                rest.is_empty() || rest.starts_with("//")
+            })
+        })
+    })
 }
 
 /// How one text uses a name.
