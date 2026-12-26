@@ -20,11 +20,18 @@
 //! Only methods declared by name count. Embedded interfaces and type unions
 //! never do: two embedded interfaces may share a method.
 //!
-//! It can only refuse a clean result, never make one. Text that doesn't parse
-//! is not judged.
+//! [`doubled`] can only refuse a clean result, never make one. Text that
+//! doesn't parse is not judged.
+//!
+//! [`replaced_embeds_once`] is about embedded interfaces instead (bead
+//! yonk-f3q74): one side replaces `b.Reader` with `b.Writer`, the other adds
+//! `b.Writer` elsewhere. The matcher takes the first for a rename, so the
+//! second looks like another member under the same name. Matching the two
+//! `b.Writer` with each other instead keeps one.
 
+use crate::matching::{Change, EntityChange, Side};
 use crate::parse::{named_children, parse_with_tree};
-use crate::Language;
+use crate::{Entity, EntityKind, Language};
 use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
 
@@ -98,9 +105,137 @@ fn repeated<'a>(members: &[Node], src: &'a str) -> HashSet<&'a str> {
         .collect()
 }
 
+/// `changes` with each embedded interface that one side put in the place of
+/// another, and the other side added elsewhere, as one member both sides
+/// added; the one it replaced is deleted. `sides` are the units and sources
+/// of `.ours` and `.theirs`, in the order given to the matcher.
+///
+/// Only where the other side left the replaced one alone and both wrote the
+/// new one the same way: `b.List[int]` and `b.List[string]` share a key but
+/// are two interfaces.
+pub(super) fn replaced_embeds_once(
+    lang: Language,
+    changes: Vec<EntityChange>,
+    sides: [(&[Entity], &str); 2],
+) -> Vec<EntityChange> {
+    if lang != Language::Go {
+        return changes;
+    }
+    let embed = |side: usize, index: Option<usize>| -> Option<(&str, &str)> {
+        let (units, src) = sides[side];
+        let unit = units.get(index?).filter(|e| is_qualified_embed(e))?;
+        Some((&unit.name, src.get(unit.span.clone())?.trim()))
+    };
+    // By the replacement's position: the addition's, and which side replaced.
+    let mut pairs: HashMap<usize, (usize, usize)> = HashMap::new();
+    let mut used = HashSet::new();
+    for (i, c) in changes.iter().enumerate() {
+        let replacer = match (&c.ours.change, &c.theirs.change) {
+            (Change::Renamed { .. }, Change::Unchanged) => 0,
+            (Change::Unchanged, Change::Renamed { .. }) => 1,
+            _ => continue,
+        };
+        let new = embed(replacer, side(c, replacer).index);
+        if c.base.is_none() || new.is_none() {
+            continue;
+        }
+        let added = changes.iter().enumerate().position(|(j, a)| {
+            a.base.is_none()
+                && side(a, replacer).index.is_none()
+                && !used.contains(&j)
+                && embed(1 - replacer, side(a, 1 - replacer).index) == new
+        });
+        if let Some(j) = added {
+            used.insert(j);
+            pairs.insert(i, (j, replacer));
+        }
+    }
+    if pairs.is_empty() {
+        return changes;
+    }
+
+    // What stands at a position instead of the change that was there. The
+    // first side drives the layout, so the shared member goes where it has it.
+    let mut instead: HashMap<usize, Vec<EntityChange>> = HashMap::new();
+    for (&i, &(j, replacer)) in &pairs {
+        let (Some(replaced), Some(added)) = (changes.get(i), changes.get(j)) else {
+            continue;
+        };
+        let keeper = side(replaced, 1 - replacer);
+        let old = keeper.index.and_then(|k| sides[1 - replacer].0.get(k));
+        let deleted = Side {
+            index: None,
+            change: Change::Deleted,
+        };
+        let new = |from: &Side| Side {
+            index: from.index,
+            change: Change::Added,
+        };
+        let [gone_sides, both_sides] = if replacer == 0 {
+            [
+                [deleted, keeper.clone()],
+                [new(&replaced.ours), new(&added.theirs)],
+            ]
+        } else {
+            [
+                [keeper.clone(), deleted],
+                [new(&added.ours), new(&replaced.theirs)],
+            ]
+        };
+        let change = |name: &str, base, [ours, theirs]: [Side; 2]| EntityChange {
+            kind: EntityKind::Type,
+            name: name.to_owned(),
+            base,
+            ours,
+            theirs,
+        };
+        let gone = change(
+            old.map_or(&replaced.name, |e| &e.name),
+            replaced.base,
+            gone_sides,
+        );
+        let both = change(&added.name, None, both_sides);
+        if replacer == 0 {
+            instead.insert(i, vec![gone, both]);
+            instead.insert(j, Vec::new());
+        } else {
+            instead.insert(i, vec![gone]);
+            instead.insert(j, vec![both]);
+        }
+    }
+    let mut out = Vec::with_capacity(changes.len());
+    for (at, change) in changes.into_iter().enumerate() {
+        match instead.remove(&at) {
+            Some(new) => out.extend(new),
+            None => out.push(change),
+        }
+    }
+    out
+}
+
+/// `.ours` (0) or `.theirs` (1) of a change.
+fn side(change: &EntityChange, which: usize) -> &Side {
+    if which == 0 {
+        &change.ours
+    } else {
+        &change.theirs
+    }
+}
+
+/// Whether `unit` is an interface of another package embedded in a type
+/// (`S.b.Writer`), and the only one of that name in it. Methods and struct
+/// fields have two parts (`S.New`).
+fn is_qualified_embed(unit: &Entity) -> bool {
+    unit.kind == EntityKind::Type
+        && !unit.name.contains('#')
+        && unit.name.split('.').count() == 3
+        && unit.name.split('.').all(|part| !part.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::matching::{match_entities, Sources};
 
     const GO: Language = Language::Go;
 
@@ -201,6 +336,119 @@ mod tests {
             ("interface", true),
         ] {
             assert_eq!(may_declare_methods(text), want, "{text}");
+        }
+    }
+
+    /// The units of `src`, one a line: `S.` and the line up to its `[`.
+    fn units(src: &str) -> Vec<Entity> {
+        let mut at = 0;
+        src.split_inclusive('\n')
+            .map(|line| {
+                let span = at..at + line.len();
+                at = span.end;
+                let name = line.trim().split('[').next().unwrap_or_default();
+                Entity {
+                    kind: EntityKind::Type,
+                    name: format!("S.{name}"),
+                    span,
+                }
+            })
+            .collect()
+    }
+
+    /// The changes of `texts` before and after [`replaced_embeds_once`].
+    fn before_and_after(lang: Language, [base, ours, theirs]: [&str; 3]) -> [Vec<EntityChange>; 2] {
+        let [b, o, t] = [base, ours, theirs].map(units);
+        let src = Sources { base, ours, theirs };
+        let changes = match_entities(&b, &o, &t, src);
+        let after = replaced_embeds_once(lang, changes.clone(), [(&o, ours), (&t, theirs)]);
+        [changes, after]
+    }
+
+    type Row<'a> = (&'a str, [Option<usize>; 3]);
+
+    fn rows(changes: &[EntityChange]) -> Vec<Row<'_>> {
+        changes
+            .iter()
+            .map(|c| (c.name.as_str(), [c.base, c.ours.index, c.theirs.index]))
+            .collect()
+    }
+
+    const BASE: &str = "b.Reader\nb.X\n";
+    const REPLACED: &str = "b.Writer\nb.X\n";
+    const ADDED: &str = "b.Reader\nb.X\nb.Writer\n";
+
+    #[test]
+    fn a_replaced_embed_is_matched_with_the_added_one() {
+        for (texts, want) in [
+            (
+                [BASE, REPLACED, ADDED],
+                [
+                    ("S.b.Reader", [Some(0), None, Some(0)]),
+                    ("S.b.Writer", [None, Some(0), Some(2)]),
+                    ("S.b.X", [Some(1), Some(1), Some(1)]),
+                ],
+            ),
+            (
+                [BASE, ADDED, REPLACED],
+                [
+                    ("S.b.Reader", [Some(0), Some(0), None]),
+                    ("S.b.X", [Some(1), Some(1), Some(1)]),
+                    ("S.b.Writer", [None, Some(2), Some(0)]),
+                ],
+            ),
+        ] {
+            let [_, after] = before_and_after(GO, texts);
+            assert_eq!(rows(&after), want, "{texts:?}");
+            for c in &after {
+                let changes = [&c.ours.change, &c.theirs.change];
+                match c.name.as_str() {
+                    "S.b.Writer" => assert_eq!(changes, [&Change::Added; 2]),
+                    "S.b.Reader" => {
+                        assert!(changes.contains(&&Change::Deleted), "{changes:?}");
+                        assert!(changes.contains(&&Change::Unchanged), "{changes:?}");
+                    }
+                    _ => assert_eq!(changes, [&Change::Unchanged; 2]),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn other_changes_are_left_alone() {
+        for (lang, texts) in [
+            (Language::TypeScript, [BASE, REPLACED, ADDED]),
+            // The other side edited the replaced one too.
+            (
+                GO,
+                [
+                    "b.Set[int]\nb.X\n",
+                    "b.List[int]\nb.X\n",
+                    "b.Set[any]\nb.X\nb.List[int]\n",
+                ],
+            ),
+            // Two interfaces under one key.
+            (
+                GO,
+                [
+                    "b.Set[int]\nb.X\n",
+                    "b.List[int]\nb.X\n",
+                    "b.Set[int]\nb.X\nb.List[string]\n",
+                ],
+            ),
+            // Another one was added.
+            (GO, [BASE, REPLACED, "b.Reader\nb.X\nb.Closer\n"]),
+        ] {
+            for [b, o, t] in [texts, [texts[0], texts[2], texts[1]]] {
+                let [before, after] = before_and_after(lang, [b, o, t]);
+                let renamed = |c: &EntityChange| {
+                    [&c.ours, &c.theirs]
+                        .iter()
+                        .any(|s| matches!(s.change, Change::Renamed { .. }))
+                };
+                assert!(before.iter().any(renamed), "no rename: {texts:?}");
+                assert_eq!(before, after, "{texts:?}");
+            }
         }
     }
 }

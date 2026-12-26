@@ -554,7 +554,11 @@ fn entity_merge(
     let joined =
         shared_line::join([&mut b, &mut o, &mut t], [base, ours, theirs]).unwrap_or_default();
     let match_opts = MatchOptions::for_language(lang);
-    let changes = match_entities_with(&b, &o, &t, src, &match_opts);
+    let changes = go_interface_methods::replaced_embeds_once(
+        lang,
+        match_entities_with(&b, &o, &t, src, &match_opts),
+        [(&o, ours), (&t, theirs)],
+    );
     // Whether `text` holds the code outside every definition as a 3-way
     // merge would. Class closers are left out: they move with a rename.
     let loose_kept = |text: &str| {
@@ -799,7 +803,11 @@ fn entity_merge(
             theirs: ours,
         };
         swap_sides(
-            match_entities_with(&b, &t, &o, swapped, &match_opts),
+            go_interface_methods::replaced_embeds_once(
+                lang,
+                match_entities_with(&b, &t, &o, swapped, &match_opts),
+                [(&t, theirs), (&o, ours)],
+            ),
             &b,
             &o,
             &t,
