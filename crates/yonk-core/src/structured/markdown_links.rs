@@ -10,7 +10,8 @@
 //! `None`, and the caller keeps git's conflict: a changed word, a link removed or
 //! moved, one URL changed on both sides (also in two places of the file), new
 //! links that overlap or touch, a new link to a URL the other side replaced, and
-//! everything the scan can't read with certainty.
+//! everything the scan can't read with certainty. Lines in a `$$` math block, and
+//! lines that continue an HTML block, are not prose: Markdown reads no links there.
 //!
 //! [`super::markdown`] refuses some files on purpose: both sides added one text,
 //! table row, list item or heading, or moved one text. This merge must not
@@ -437,7 +438,8 @@ fn is_definition(line: &str) -> bool {
 }
 
 /// Which lines are plain prose: outside front matter, code fences, comments, tags
-/// and elements, `{expressions}` and `import`/`export` blocks. Markdown and MDX
+/// and elements, `{expressions}`, `import`/`export` blocks, `$$` math blocks and
+/// the lines that continue an HTML block (see [`mark_blocks`]). Markdown and MDX
 /// read some of these differently; a line that is code in either is not prose.
 /// `None` when something is left open or can't be read.
 fn prose_lines(text: &str) -> Option<Vec<bool>> {
@@ -446,20 +448,26 @@ fn prose_lines(text: &str) -> Option<Vec<bool>> {
     }
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let mut prose = vec![true; lines.len()];
+    // Front matter and code fences. Not `import`/`export` blocks: plain Markdown
+    // reads those as text.
+    let mut code = vec![false; lines.len()];
     let mut i = 0;
     if let Some(mark @ ("---" | "+++")) = lines.first().map(|l| l.trim_end()) {
         let end = 1 + lines.iter().skip(1).position(|l| l.trim_end() == mark)?;
         i = end + 1;
         prose[..i].fill(false);
+        code[..i].fill(true);
     }
     // Where line `i` starts, and where it ends.
     let mut start: usize = lines[..i].iter().map(|l| l.len()).sum();
     let mut open: Vec<&str> = Vec::new();
     while i < lines.len() {
-        if let Some(n) = match fence(&lines[i..])? {
+        let fenced = fence(&lines[i..])?;
+        if let Some(n) = match fenced {
             Some(n) => Some(n),
             None => module_code(&lines[i..])?,
         } {
+            code[i..i + n].fill(fenced.is_some());
             prose[i..i + n].fill(false);
             start += lines[i..i + n].iter().map(|l| l.len()).sum::<usize>();
             i += n;
@@ -502,7 +510,91 @@ fn prose_lines(text: &str) -> Option<Vec<bool>> {
         start = end;
         i += 1;
     }
-    open.is_empty().then_some(prose)
+    if !open.is_empty() {
+        return None;
+    }
+    mark_blocks(&lines, &code, &mut prose);
+    Some(prose)
+}
+
+/// An open `$$` block.
+struct Math {
+    /// How many `$` opened it.
+    dollars: usize,
+    /// What comes before its `$$`: the length, and the number of `>`.
+    column: usize,
+    quotes: usize,
+    /// The opener is on a line that is prose otherwise, so it surely is one.
+    certain: bool,
+}
+
+/// Take the lines of `$$` math blocks, and those that continue an HTML block (up
+/// to the next blank line), out of `prose`. This never adds a line to it.
+///
+/// A `$$` paired wrongly would turn math into prose, so on any doubt about where
+/// a block starts or ends, every line from there on is taken out.
+fn mark_blocks(lines: &[&str], code: &[bool], prose: &mut [bool]) {
+    // What Markdown calls blank; `trim` would also strip a no-break space.
+    const SPACE: [char; 4] = [' ', '\t', '\r', '\n'];
+    let mut html = false;
+    let mut math: Option<Math> = None;
+    for (i, line) in lines.iter().enumerate() {
+        if code[i] && math.is_none() {
+            continue;
+        }
+        let outer = containers(line);
+        let own = &line[outer.len..];
+        if !code[i] {
+            if line.trim_matches(SPACE).is_empty() {
+                html = false;
+            } else if let Some(tag) = own.strip_prefix('<') {
+                // A comment ends on the line of its `-->`.
+                html |= !tag.starts_with("!--") && !tag.starts_with(char::is_whitespace);
+            }
+        }
+        let certain = prose[i] && !html;
+        prose[i] = certain;
+
+        if let Some(block) = &math {
+            prose[i] = false;
+            let text = line.trim_start_matches([' ', '\t', '>']);
+            let prefix = &line[..line.len() - text.len()];
+            let text = text.trim_end_matches(SPACE);
+            // The opener was in a comment or an element that has ended, or the
+            // quote or list item of the block has.
+            let left = (certain && !block.certain)
+                || prefix.matches('>').count() != block.quotes
+                || (!text.is_empty() && prefix.len() < block.column);
+            let closes = text.len() == block.dollars
+                && text.bytes().all(|b| b == b'$')
+                && prefix.len() == block.column
+                && !prefix.contains('\t')
+                && !code[i];
+            if left || (!closes && text.contains("$$")) {
+                prose[i..].fill(false);
+                return;
+            }
+            if closes {
+                math = None;
+            }
+        } else if own.starts_with("$$") {
+            prose[i] = false;
+            let rest = own.trim_start_matches('$');
+            let (mark, others) = (&own[..own.len() - rest.len()], rest.matches('$').count());
+            if !outer.deep && others == 0 {
+                math = Some(Math {
+                    dollars: mark.len(),
+                    column: outer.len,
+                    quotes: line[..outer.len].matches('>').count(),
+                    certain,
+                });
+            } else if outer.deep || others != mark.len() || !rest.contains(mark) {
+                // Not math on one line (`$$x$$`) either.
+                prose[i..].fill(false);
+                return;
+            }
+        }
+    }
 }
 
 /// How many lines the fenced code block takes that the first line opens, if it
