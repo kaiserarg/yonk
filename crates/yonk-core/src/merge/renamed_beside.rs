@@ -25,7 +25,8 @@
 //! - every name in base and in the other side is ASCII, as Python reads some
 //!   other letters as the ASCII ones;
 //! - that class has no use for the new name as an attribute, method or
-//!   class-level name, and the file doesn't look attributes up by name;
+//!   class-level name, and the file doesn't look attributes up by name, list
+//!   them, match on the new one (`case Any(link=x)`) or define a protocol;
 //! - what the other side added beside the renamed statement is plain
 //!   assignments that share no name with it;
 //! - no old name is left in the merged text: not in new code of the other
@@ -43,8 +44,9 @@ use super::{line, list_removals};
 use crate::parse::named_children;
 use crate::Language;
 
-/// Ways to reach an attribute or a class by a name this rule can't follow, or
-/// to change what an attribute is.
+/// Ways to reach an attribute or a class by a name this rule can't follow, to
+/// list or save the attributes by name, to ask whether an object has one
+/// (a protocol), or to change what an attribute is.
 const DYNAMIC: &[&str] = &[
     "getattr",
     "setattr",
@@ -67,6 +69,17 @@ const DYNAMIC: &[&str] = &[
     "__annotations__",
     "get_type_hints",
     "get_annotations",
+    "dir",
+    "getmembers",
+    "getmembers_static",
+    "getattr_static",
+    "__dir__",
+    "__getstate__",
+    "__setstate__",
+    "__reduce__",
+    "__reduce_ex__",
+    "Protocol",
+    "runtime_checkable",
     "cls",
 ];
 
@@ -255,7 +268,10 @@ impl<'a> Rename<'a> {
                         .child_by_field_name(field)
                         .is_some_and(|n| n.id() == node.id())
                 };
-                if parent.kind() == "attribute" && is("attribute") {
+                if parent.kind() == "keyword_pattern" {
+                    // `case Any(link=x)` reads the attribute of any object.
+                    false
+                } else if parent.kind() == "attribute" && is("attribute") {
                     !inside && of_self(node, src) && nearest.is_some_and(top_level)
                 } else if inside {
                     let defines =

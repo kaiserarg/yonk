@@ -376,6 +376,64 @@ fn attributes_looked_up_by_name_conflict() {
     conflict_beside("\n\nFIELDS = [\"link\"]\n");
 }
 
+/// `case Any(link=found)` reads the attribute without writing `item.link`.
+#[test]
+fn a_class_pattern_with_the_new_name_conflicts() {
+    for pattern in ["object(link=found)", "[object(limit=_, link=found)]"] {
+        let body = [
+            "match item:\n            case ",
+            pattern,
+            ":\n                return found\n",
+        ]
+        .concat();
+        let inside = ["\n    def find(self, item):\n        ", &body].concat();
+        let outside = ["\n\ndef find(item):\n    if item:\n        ", &body].concat();
+        conflict_in_base_or_added(&inside);
+        conflict_in_base_or_added(&outside);
+        // Another attribute is fine.
+        clean(with_method(&outside.replace("link=", "size=")));
+    }
+}
+
+/// `isinstance(item, HasLink)` asks whether `item` has the new name.
+#[test]
+fn a_protocol_with_the_new_name_conflicts() {
+    for head in [
+        "@runtime_checkable\nclass HasLink(Protocol):\n",
+        "@runtime_checkable\nclass HasLink(Sized, Protocol[T]):\n",
+        // The old name of `runtime_checkable` in typing_extensions.
+        "@runtime\nclass HasLink(Protocol):\n",
+        // The base may be a protocol of another file.
+        "@runtime_checkable\nclass HasLink(Linked):\n",
+    ] {
+        for member in ["link: object", "def link(self): ..."] {
+            let class = ["\n\n", head, "    ", member, "\n"].concat();
+            let ask = "\n\ndef has(item):\n    return isinstance(item, HasLink)\n";
+            conflict_in_base_or_added(&[&class, ask].concat());
+        }
+    }
+}
+
+/// These list or save the attributes by name, or look one up.
+#[test]
+fn attributes_listed_by_name_conflict() {
+    for value in [
+        "dir(item)",
+        "inspect.getmembers(item)",
+        "inspect.getmembers_static(item)",
+        "inspect.getattr_static(item, name)",
+        "item.__dir__()",
+        "item.__getstate__()",
+        "item.__setstate__(name)",
+        "item.__reduce__()",
+        "item.__reduce_ex__(2)",
+    ] {
+        conflict_in_base_or_added(
+            &["\n\ndef dump(item, name):\n    return ", value, "\n"].concat(),
+        );
+    }
+}
+
 #[test]
 fn a_public_old_name_conflicts() {
     let public = |text: String| text.replace("self._link", "self.wire");
