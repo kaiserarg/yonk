@@ -1,0 +1,886 @@
+{
+ "notes": [
+  "Bead yonk-5yb3j: grafana/grafana of the agent-PR corpus, landed merges and pairs, with git 2.43.0, Yonk main 63c3e3010619583603805b1a288eecc1c944b7d9 (release build, 0.0.1, the build of the 2026-12-24 run and of bead yonk-rk03r's), weave-driver 0.7.1 and mergiraf 0.20.0. bench/run.sh, the two repo halves at once, --jobs 2, --why.",
+  "The second merge left the same files conflicted every time."
+ ],
+ "generated_at": "2026-12-25T19:10:09+00:00",
+ "jobs": 2,
+ "repos": [
+  {
+   "added": 0,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 1,
+    "git_conflicts": 7,
+    "yonk_conflicts": 6
+   },
+   "commit": "e850fd351013af79a8e03c8b48e039b8f962202a",
+   "differs_from_human_commits": [],
+   "git_conflicts": 7,
+   "head": "e850fd3510",
+   "human": {
+    "differences": {
+     "content": 0,
+     "human_only_edit": 0,
+     "order_only": 0,
+     "whitespace_only": 0
+    },
+    "differs_from_human": 0,
+    "false_clean_candidates": [],
+    "files_compared": 1,
+    "matches_human": 1,
+    "matches_human_ws": 0
+   },
+   "language": "go",
+   "max_merges": 18,
+   "merges": 18,
+   "name": "grafana/grafana",
+   "removed": 1,
+   "removed_by_bump": 0,
+   "repo": "grafana/grafana",
+   "seconds": 137.7,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [
+      {
+       "added": 0,
+       "file": "AdaptiveLogsIncludeDroppedLogs.tsx",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "Logs.tsx",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "AdaptiveLogsIncludeDroppedLogs.test.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "InfiniteScroll.test.tsx",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "Logs.test.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      }
+     ],
+     "config": [],
+     "docs": [],
+     "generated": [],
+     "lockfile": [],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 7,
+      "removed": 1,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 1,
+    "conflicts_removed_percent": 14.2,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 214,
+    "git_conflicted_merges": 2,
+    "git_conflicts": 7,
+    "git_hunks": 13,
+    "matches_human": 0,
+    "merges": 18,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 1,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 63,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 2,
+    "yonk_conflicts": 6,
+    "yonk_hunks": 12,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/grafana/grafana",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 6,
+      "structured_clash": 0,
+      "toplevel_region": 0,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [
+       {
+        "commit": "f25f78ec7bc3a90affb802f6ecd5e85ea19c4bb8",
+        "detail": null,
+        "path": "public/app/features/explore/Logs/AdaptiveLogsIncludeDroppedLogs.tsx"
+       },
+       {
+        "commit": "f25f78ec7bc3a90affb802f6ecd5e85ea19c4bb8",
+        "detail": "nested_insert",
+        "path": "public/app/features/explore/Logs/Logs.test.tsx"
+       },
+       {
+        "commit": "f25f78ec7bc3a90affb802f6ecd5e85ea19c4bb8",
+        "detail": "both_inserted",
+        "path": "public/app/features/explore/Logs/Logs.tsx"
+       }
+      ],
+      "structured_clash": [],
+      "toplevel_region": [],
+      "unsupported_file": []
+     },
+     "files": 6
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 6,
+     "structured_clash": 0,
+     "toplevel_region": 0,
+     "unsupported_file": 0
+    },
+    "files": 6
+   }
+  },
+  {
+   "added": 1,
+   "caught_breaks": 1,
+   "clean_merges_refused": 1,
+   "code": {
+    "caught_breaks": 1,
+    "clean_merges_refused": 1,
+    "conflicts_added": 1,
+    "conflicts_removed": 7,
+    "git_conflicts": 33,
+    "yonk_conflicts": 28
+   },
+   "commit": "8075679e568fea44f70e320beb3aef0ad93f5e05",
+   "differs_from_human_commits": [],
+   "git_conflicts": 40,
+   "head": "8075679e56",
+   "human": null,
+   "language": "go",
+   "max_merges": 80,
+   "merges": 80,
+   "name": "grafana/grafana+pairs",
+   "removed": 7,
+   "removed_by_bump": 0,
+   "repo": "grafana/grafana+pairs",
+   "seconds": 645.1,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [
+      {
+       "added": 0,
+       "file": "registry.go",
+       "git_conflicts": 4,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "SaveDashboardDrawer.test.tsx",
+       "git_conflicts": 3,
+       "removed": 3
+      },
+      {
+       "added": 0,
+       "file": "openfeature-types.gen.d.ts",
+       "git_conflicts": 3,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "wire_gen.go",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "wireset.go",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "AppChrome.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "DashboardModePicker.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "DashboardScene.tsx",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "DashboardScenePage.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "FolderRepo.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "ReadOnlyBadge.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "RestrictedGrafanaApisProvider.test.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "RestrictedGrafanaApisProvider.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "background_services.go",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "client.go",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "dependencies.go",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "dependencies_test.go",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "extensionSidebarLayout.test.ts",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "featureToggles.gen.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "openfeature.gen.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "restrictedGrafanaApis.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "server.go",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "setup.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "toggles_gen.go",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 1,
+       "file": "driver.go",
+       "git_conflicts": 0,
+       "removed": 0
+      }
+     ],
+     "config": [
+      {
+       "added": 0,
+       "file": "toggles_gen.json",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "defaults.ini",
+       "git_conflicts": 1,
+       "removed": 0
+      }
+     ],
+     "docs": [],
+     "generated": [],
+     "lockfile": [
+      {
+       "added": 0,
+       "file": "go.work.sum",
+       "git_conflicts": 1,
+       "removed": 0
+      }
+     ],
+     "other": [
+      {
+       "added": 0,
+       "file": "toggles_gen.csv",
+       "git_conflicts": 3,
+       "removed": 0
+      }
+     ]
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 1,
+      "git_conflicts": 33,
+      "removed": 7,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 3,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 1,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 3,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 1,
+    "clean_diffs": 2,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 1,
+    "conflicts_added": 1,
+    "conflicts_removed": 7,
+    "conflicts_removed_percent": 17.5,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 761,
+    "git_conflicted_merges": 16,
+    "git_conflicts": 40,
+    "git_hunks": 60,
+    "matches_human": 0,
+    "merges": 80,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 701,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 14,
+    "yonk_conflicts": 35,
+    "yonk_hunks": 49,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/grafana/grafana",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 1,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 1,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 26,
+      "structured_clash": 0,
+      "toplevel_region": 0,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [
+       {
+        "commit": "9fd8f4c91a496844a80978a3e65ba7d452cd09ef",
+        "detail": null,
+        "path": "public/app/features/provisioning/hooks/useGetResourceRepositoryView.ts"
+       }
+      ],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [
+       {
+        "commit": "07986fdf4f5dd1b55bedc61c011934886ca7cb98",
+        "detail": null,
+        "path": "pkg/registry/apis/provisioning/jobs/driver.go"
+       }
+      ],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [
+       {
+        "commit": "def47dd6142252fc73f7091d262d59601768a7c3",
+        "detail": null,
+        "path": "packages/grafana-runtime/src/internal/openFeature/openfeature-types.gen.d.ts"
+       },
+       {
+        "commit": "def47dd6142252fc73f7091d262d59601768a7c3",
+        "detail": null,
+        "path": "pkg/services/featuremgmt/registry.go"
+       },
+       {
+        "commit": "def47dd6142252fc73f7091d262d59601768a7c3",
+        "detail": null,
+        "path": "public/app/features/dashboard-scene/scene/DashboardModePicker.tsx"
+       }
+      ],
+      "structured_clash": [],
+      "toplevel_region": [],
+      "unsupported_file": []
+     },
+     "files": 28
+    },
+    "counts": {
+     "caught_break": 1,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 1,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 26,
+     "structured_clash": 2,
+     "toplevel_region": 0,
+     "unsupported_file": 5
+    },
+    "files": 35
+   }
+  }
+ ],
+ "tools": {
+  "repos": [
+   {
+    "name": "grafana/grafana",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 1,
+       "differs_from_human": 1,
+       "driver_errors": 0,
+       "false_clean_merges": 1,
+       "git_conflicts": 7,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 135.9,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 3,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 7,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 235.5,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 1,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 7,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 137.7,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/grafana/grafana"
+   },
+   {
+    "name": "grafana/grafana+pairs",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 12,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 40,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 735.4,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 4,
+       "conflicts_removed": 11,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 1,
+       "git_conflicts": 40,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 694.1,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 1,
+       "conflicts_removed": 7,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 40,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 645.1,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/grafana/grafana"
+   }
+  ],
+  "tools": [
+   {
+    "driver": null,
+    "name": "git",
+    "note": null,
+    "status": "ok",
+    "version": "git version 2.43.0"
+   },
+   {
+    "driver": null,
+    "name": "yonk",
+    "note": null,
+    "status": "ok",
+    "version": "yonk 0.0.1"
+   },
+   {
+    "driver": "'weave-driver' %O %A %B %L %P",
+    "name": "weave",
+    "note": null,
+    "status": "ok",
+    "version": "weave-driver 0.7.1"
+   },
+   {
+    "driver": "'mergiraf' merge --git %O %A %B -p %P -l %L",
+    "name": "mergiraf",
+    "note": null,
+    "status": "ok",
+    "version": "mergiraf 0.20.0"
+   }
+  ],
+  "totals": {
+   "mergiraf": {
+    "conflicts_added": 0,
+    "conflicts_removed": 13,
+    "differs_from_human": 1,
+    "driver_errors": 0,
+    "false_clean_merges": 1,
+    "git_conflicts": 47,
+    "merges": 98,
+    "repos_run": 2,
+    "seconds": 871.3
+   },
+   "weave": {
+    "conflicts_added": 4,
+    "conflicts_removed": 14,
+    "differs_from_human": 0,
+    "driver_errors": 0,
+    "false_clean_merges": 1,
+    "git_conflicts": 47,
+    "merges": 98,
+    "repos_run": 2,
+    "seconds": 929.6
+   },
+   "yonk": {
+    "conflicts_added": 1,
+    "conflicts_removed": 8,
+    "differs_from_human": 0,
+    "driver_errors": 0,
+    "false_clean_merges": 0,
+    "git_conflicts": 47,
+    "merges": 98,
+    "repos_run": 2,
+    "seconds": 782.8
+   }
+  }
+ },
+ "totals": {
+  "caught_breaks": 1,
+  "clean_merges_refused": 1,
+  "code_caught_breaks": 1,
+  "code_clean_merges_refused": 1,
+  "code_conflicts_added": 1,
+  "code_conflicts_removed": 8,
+  "code_conflicts_removed_percent": 20.0,
+  "code_git_conflicts": 40,
+  "code_yonk_conflicts": 34,
+  "conflicts_removed": 8,
+  "conflicts_removed_percent": 17.0,
+  "differs_from_human": 0,
+  "git_conflicted_merges": 18,
+  "git_conflicts": 47,
+  "human": {
+   "differences": {
+    "content": 0,
+    "human_only_edit": 0,
+    "order_only": 0,
+    "whitespace_only": 0
+   },
+   "differences_repos": 1,
+   "differs_from_human": 0,
+   "files_compared": 1,
+   "matches_human": 1,
+   "matches_human_ws": 0,
+   "repos": 1
+  },
+  "matches_human": 0,
+  "merges": 98,
+  "repos_run": 2,
+  "repos_selected": 2,
+  "seconds": 782.8,
+  "skipped": 0,
+  "why": {
+   "code": {
+    "counts": {
+     "caught_break": 1,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 1,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 32,
+     "structured_clash": 0,
+     "toplevel_region": 0,
+     "unsupported_file": 0
+    },
+    "examples": {
+     "caught_break": [
+      {
+       "commit": "9fd8f4c91a496844a80978a3e65ba7d452cd09ef",
+       "detail": null,
+       "path": "public/app/features/provisioning/hooks/useGetResourceRepositoryView.ts",
+       "repo": "grafana/grafana+pairs"
+      }
+     ],
+     "crossfile_kept": [],
+     "delete_vs_change": [],
+     "delete_vs_edit": [
+      {
+       "commit": "07986fdf4f5dd1b55bedc61c011934886ca7cb98",
+       "detail": null,
+       "path": "pkg/registry/apis/provisioning/jobs/driver.go",
+       "repo": "grafana/grafana+pairs"
+      }
+     ],
+     "other": [],
+     "overridden_attribute": [],
+     "parse_error": [],
+     "repo_attribute": [],
+     "same_entity_both_sides": [
+      {
+       "commit": "f25f78ec7bc3a90affb802f6ecd5e85ea19c4bb8",
+       "detail": null,
+       "path": "public/app/features/explore/Logs/AdaptiveLogsIncludeDroppedLogs.tsx",
+       "repo": "grafana/grafana"
+      },
+      {
+       "commit": "def47dd6142252fc73f7091d262d59601768a7c3",
+       "detail": null,
+       "path": "packages/grafana-runtime/src/internal/openFeature/openfeature-types.gen.d.ts",
+       "repo": "grafana/grafana+pairs"
+      },
+      {
+       "commit": "f25f78ec7bc3a90affb802f6ecd5e85ea19c4bb8",
+       "detail": "nested_insert",
+       "path": "public/app/features/explore/Logs/Logs.test.tsx",
+       "repo": "grafana/grafana"
+      }
+     ],
+     "structured_clash": [],
+     "toplevel_region": [],
+     "unsupported_file": []
+    },
+    "files": 34,
+    "fixable": 32,
+    "real": 1
+   },
+   "counts": {
+    "caught_break": 1,
+    "crossfile_kept": 0,
+    "delete_vs_change": 0,
+    "delete_vs_edit": 1,
+    "other": 0,
+    "overridden_attribute": 0,
+    "parse_error": 0,
+    "repo_attribute": 0,
+    "same_entity_both_sides": 32,
+    "structured_clash": 2,
+    "toplevel_region": 0,
+    "unsupported_file": 5
+   },
+   "files": 41,
+   "repos": 2
+  },
+  "yonk_conflicted_merges": 16,
+  "yonk_conflicts": 41
+ },
+ "version": 1,
+ "yonk_version": "yonk 0.0.1"
+}

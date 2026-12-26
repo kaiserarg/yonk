@@ -15,7 +15,11 @@
 //! - an argument of a function of the same package, where the parameter is `I`;
 //! - a value in a map, slice or array literal whose element type is `I`;
 //! - a field of a struct literal, by name or by position, where a struct of the
-//!   same package declares the field as `I`.
+//!   same package declares the field as `I`;
+//! - an assignment `x = C{}` to a variable that the function around it declares
+//!   as `var x I`, also as one of several names or with a value. It must come
+//!   after the declaration and inside its block, which includes nested blocks
+//!   and closures.
 //!
 //! The type and the interface must both be declared, in full, by the merge's
 //! files of one package (a directory and a package name).
@@ -30,7 +34,17 @@
 //! The check can't see the files of the package that the merge left alone, and
 //! one of them may define the method. So the type must be new: base declares
 //! no `T` in the merge's files, and an unchanged file can't have a method of a
-//! type that base lacks.
+//! type that base lacks. A use that one side adds of a type from base is
+//! therefore silent, with one exception.
+//!
+//! That is an assignment `x = C{}`, if the check is given the repository:
+//! [`super::check_merge_in`], which the CLI uses, gives it, and
+//! [`super::check_merge`] has none, so it stays silent. All versions must then
+//! declare `C` once, in full, in the merge's files, and neither base nor the
+//! side that changed the interface may have a use of `C` as `I` that the check
+//! sees. The unchanged Go files of the directory are read last. Nothing is
+//! reported if they can't be listed or read, or if one has `//go:generate`, an
+//! alias of `C`, or both `C` and the name of a gained method.
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out: embedded fields and interfaces, type parameters, aliases of the type,
@@ -40,7 +54,9 @@
 //! left out in a file that uses cgo and in a directory that the `go` command
 //! ignores. An argument or a value in a literal is left out when the function
 //! or method around it declares one of the names, or has type parameters, and
-//! when the called function or the struct is generic. A type and an interface
+//! when the called function or the struct is generic. An assignment is left out
+//! for the same names and type parameters, and when anything else in the
+//! function, also in an inner scope, declares `x` too. A type and an interface
 //! give one finding: for the assertion if there is one, else for the first use.
 //!
 //! # An interface of another package
@@ -76,8 +92,15 @@
 //! # Still missed
 //!
 //! In either package: a return inside a closure, generic functions and methods
-//! of generic types, a variable in a function (`var x a.I = C{}`), several names
-//! in one `var`, `return x` and assignments. Also dot imports.
+//! of generic types, the value of a variable in a function (`var x I = C{}`),
+//! several names in one `var` with values, and `return x`. Also dot imports, and
+//! every use of a type that base has: without a repository all of them, with
+//! one all but the assignments above. Of those, still a type with a method for
+//! the old interface in an unchanged file.
+//!
+//! Of the assignments: to a variable `a.I`, a package-level variable, a
+//! parameter or a field, several at once (`x, y = C{}, D{}`), and to an `x` whose
+//! name the function declares twice.
 //!
 //! For an interface of the same package: a result in parentheses or one of
 //! several, a variable with a name (`var x I = C{}`), and calls of methods.
@@ -109,8 +132,10 @@
 //! For the other uses as an interface of the same package, the entities and
 //! texts are enough to see that one side changed the methods of an interface
 //! and the other added a type in its directory and something that may use it
-//! ([`grown_interfaces`]). Only then are the declarations of the directory read
-//! for it, with the bodies of its functions.
+//! ([`grown_interfaces`]). With a repository, a new line that assigns a value of
+//! a type of base also counts. Only then are the declarations of the directory
+//! read for it, with the bodies of its functions. The repository is asked only
+//! about an assignment that would otherwise be reported.
 //!
 //! In the same way, a variable with a name, one of several results and an
 //! argument of a method are read only if one side changed the methods of an
@@ -121,12 +146,13 @@
 use super::arity::{go_param_list, GoModules, ParamRole};
 use super::fields::go_struct_members;
 use super::{
-    go_dir, mentions, strip_dup_suffix, FileAnalysis, Finding, FindingKind, MergeSide, BASE,
-    MERGED, OURS, THEIRS,
+    go_dir, mentions, strip_dup_suffix, FileAnalysis, Finding, FindingKind, MergeSide, RepoFiles,
+    BASE, MERGED, OURS, THEIRS,
 };
 use crate::entity::EntityKind;
 use crate::Language;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 use tree_sitter::Node;
 
 /// `GOOS` and `GOARCH` values that constrain a file by its name
@@ -201,11 +227,14 @@ const BASIC: &[&str] = &[
     "uintptr",
 ];
 
-/// Run this check over the analyzed files (see [`super::run`]).
+/// Run this check over the analyzed files (see [`super::run`]). `repo`, if there
+/// is one, is asked for the methods that files the merge left alone give a type
+/// of base.
 pub(super) fn run(
     files: &[FileAnalysis],
     opaque: &[&str],
     modules: &GoModules,
+    repo: Option<&dyn RepoFiles>,
     out: &mut Vec<Finding>,
 ) {
     let files: Vec<&FileAnalysis> = files
@@ -217,7 +246,7 @@ pub(super) fn run(
     if !any_has("interface") {
         return;
     }
-    let grown = grown_interfaces(&files);
+    let grown = grown_interfaces(&files, repo.is_some());
     let abroad = match resolves {
         true => grown_abroad(&files),
         false => BTreeSet::new(),
@@ -253,6 +282,7 @@ pub(super) fn run(
         files: &files,
         versions: &versions,
         modules,
+        repo,
     }
     .called();
     for (v, key, used) in called {
@@ -264,6 +294,7 @@ pub(super) fn run(
         files: &files,
         versions: &versions,
         modules,
+        repo,
     };
     let may_change = |key: PkgKey, pkg: &Pkg| {
         let generates = |&i: &usize| files[i].src[MERGED].contains("//go:generate");
@@ -318,9 +349,10 @@ type Names<'f> = BTreeSet<(&'f str, &'f str)>;
 
 /// The interfaces of base whose methods one side may have added to or changed
 /// while the other side added a type to the directory and changed a file there
-/// that has a `return` or a value of the type. Reads no tree, so what it finds
-/// is only worth a closer look.
-fn grown_interfaces<'f>(files: &[&'f FileAnalysis]) -> Names<'f> {
+/// that has a `return` or a value of the type; if `with_base`, also while the
+/// other side added an assignment of a type of base there. Reads no tree, so
+/// what it finds is only worth a closer look.
+fn grown_interfaces<'f>(files: &[&'f FileAnalysis], with_base: bool) -> Names<'f> {
     let dirs = |v: usize| {
         let dirs = changed(files, v).map(|(dir, _)| dir);
         dirs.collect::<HashSet<_>>()
@@ -339,10 +371,12 @@ fn grown_interfaces<'f>(files: &[&'f FileAnalysis]) -> Names<'f> {
         let typed: HashSet<&str> = changed(files, user)
             .filter(|&(dir, f)| {
                 let is_new = |name| is_plain(name) && !base.contains_key(&(dir, name));
-                types(f, user).any(|(name, _)| {
+                let adds_type = types(f, user).any(|(name, _)| {
                     let has_value = || has_value(files, user, (dir, name), "");
                     is_new(name) && (returning.contains(dir) || has_value())
-                })
+                });
+                adds_type
+                    || with_base && adds_assignment(f, user, |ty| base.contains_key(&(dir, ty)))
             })
             .map(|(dir, _)| dir)
             .collect();
@@ -418,6 +452,43 @@ fn has_value(files: &[&FileAnalysis], v: usize, (dir, name): (&str, &str), word:
         .any(|(_, f)| forms.iter().any(|form| f.src[v].contains(form)))
 }
 
+/// Whether version `v` of `f` has a `var`, and a line that base lacks with an
+/// assignment like `x = T{}`, `x = &T{}` or `x = (*T)(nil)` of a type `T` that
+/// `is_type` accepts.
+fn adds_assignment(f: &FileAnalysis, v: usize, is_type: impl Fn(&str) -> bool) -> bool {
+    let assigns = |line: &&str| {
+        line.match_indices('=').any(|(i, _)| {
+            let value = line[i + 1..].trim_start();
+            let value = value.trim_start_matches(['&', '(', '*', ' ']);
+            let (name, rest) = first_name(value);
+            !line[..i].ends_with(':') && rest.starts_with(['{', ')', ' ']) && is_type(name)
+        })
+    };
+    let mut added = f.src[v].lines().filter(assigns).peekable();
+    if added.peek().is_none() || !f.src[v].contains("var") {
+        return false;
+    }
+    let old: HashSet<&str> = f.src[BASE].lines().collect();
+    added.any(|line| !old.contains(line))
+}
+
+/// The name that `text` starts with, which may be empty, and the rest.
+fn first_name(text: &str) -> (&str, &str) {
+    let end = text.find(|c: char| !c.is_alphanumeric() && c != '_');
+    text.split_at(end.unwrap_or(text.len()))
+}
+
+/// Whether the text of a Go file may declare an alias of type `ty` or `*ty`
+/// (`type D = C`), whose methods are those of `ty`.
+fn may_alias(text: &str, ty: &str) -> bool {
+    text.match_indices('=').any(|(i, _)| {
+        let of = text[i + 1..].trim_start_matches(|c: char| c.is_whitespace() || "(*".contains(c));
+        let (name, rest) = first_name(of);
+        let rest = rest.trim_start_matches([' ', '\t', '\r', ')']);
+        name == ty && (rest.is_empty() || rest.starts_with(['\n', ';', '/']))
+    })
+}
+
 /// The interfaces in the directories `within` that base has and version `v`
 /// may have given other methods.
 fn edited_interfaces<'f>(
@@ -488,6 +559,7 @@ struct Merge<'m, 'a> {
     files: &'m [&'m FileAnalysis<'a>],
     versions: &'m [Pkgs<'a>; 4],
     modules: &'m GoModules<'m>,
+    repo: Option<&'m dyn RepoFiles>,
 }
 
 /// One package in the four versions.
@@ -503,6 +575,8 @@ struct Broken<'m> {
     changed: Vec<&'m str>,
     /// The files that declare the interface and the type.
     declared: Vec<usize>,
+    /// Base has the type: the other side only added a use of it.
+    of_base: bool,
 }
 
 impl<'m, 'a> Merge<'m, 'a> {
@@ -593,7 +667,20 @@ impl<'m, 'a> Merge<'m, 'a> {
         uses: &[&Foreign<'a>],
     ) -> Option<Finding> {
         let &Foreign { ty, iface, .. } = *uses.first()?;
-        let broken = broken(pkgs, pkgs, ty, iface)?;
+        let mut uses = uses.to_vec();
+        let of_base = pkgs[BASE].types.contains_key(ty);
+        let broken = match of_base {
+            true => {
+                uses.retain(|u| u.assigned);
+                let side = assigning_side(pkgs, ty, iface)?;
+                let mut broken = broken_by(side, pkgs, pkgs, ty, iface)?;
+                for pkg in pkgs {
+                    broken.declared.push(pkg.concrete(ty)?);
+                }
+                broken
+            }
+            false => broken(pkgs, pkgs, ty, iface)?,
+        };
         if ignored_dir(key.0) || broken.declared.iter().any(|&i| self.in_some_builds(i)) {
             return None;
         }
@@ -601,19 +688,39 @@ impl<'m, 'a> Merge<'m, 'a> {
         let (_, kept) = author.interface(iface)?;
         // Other files can't see what a test file declares.
         let only_tests = broken.declared.iter().any(|&i| self.is_test(i));
-        let mut uses = uses.to_vec();
         uses.retain(|u| {
             let via_test = u.via.is_some_and(|i| self.is_test(i));
             !(only_tests || via_test) || self.is_test(u.file)
         });
-        let before = author.uses.iter().collect();
-        self.used(&uses, before, author, kept, &broken)
+        let before = author.uses.iter().filter(|u| !of_base || u.assigned);
+        let finding = self.used(&uses, before.collect(), author, kept, &broken)?;
+        (!of_base || self.all_known(key.0, ty, &broken.missing)).then_some(finding)
+    }
+
+    /// Whether the files of `dir` that the merge left alone can all be read, and
+    /// none of them may give type `ty` one of `methods`.
+    fn all_known(&self, dir: &str, ty: &str, methods: &[&str]) -> bool {
+        let Some((repo, mut paths)) = self.repo.and_then(|r| Some((r, r.files_in(dir)?))) else {
+            return false;
+        };
+        paths.retain(|p| p.ends_with(".go"));
+        if paths.is_empty() {
+            return true;
+        }
+        let texts = repo.read(&paths);
+        texts.len() == paths.len()
+            && texts.iter().all(|text| {
+                text.as_deref().is_some_and(|text| {
+                    let defines = mentions(text, ty) && methods.iter().any(|m| mentions(text, m));
+                    !defines && !text.contains("//go:generate") && !may_alias(text, ty)
+                })
+            })
     }
 
     /// The finding for the first of `uses`, all of one type as one interface,
     /// that is in every build and compiled in `author`, the version that added
-    /// the type. That one has the uses `before`, and `kept` are the methods the
-    /// interface has there.
+    /// the type or its assignment. That one has the uses `before`, and `kept` are
+    /// the methods the interface has there.
     fn used(
         &self,
         uses: &[&Foreign<'a>],
@@ -643,17 +750,23 @@ impl<'m, 'a> Merge<'m, 'a> {
             "" => first.iface.to_string(),
             qualifier => format!("{qualifier}.{}", first.iface),
         };
+        let (ty, line) = (first.ty, first.line);
+        let side = broken.grower.other().name();
+        let message = match broken.of_base {
+            true => format!(
+                "`{iface}` {grew}, but {side} assigns `{ty}` to a variable of it (line {line}) \
+                 and `{ty}` {but}"
+            ),
+            false => format!(
+                "`{iface}` {grew}, but `{ty}` from {side} is used as it (line {line}) and {but}"
+            ),
+        };
         Some(Finding {
             path: self.files[first.file].path.map(str::to_string),
             kind: FindingKind::MissingField,
-            symbol: first.ty.to_string(),
+            symbol: ty.to_string(),
             side: Some(broken.grower),
-            message: format!(
-                "`{iface}` {grew}, but `{}` from {} is used as it (line {}) and {but}",
-                first.ty,
-                broken.grower.other().name(),
-                first.line,
-            ),
+            message,
         })
     }
 
@@ -802,15 +915,46 @@ fn broken<'m>(
     ty: &str,
     iface: &str,
 ) -> Option<Broken<'m>> {
-    let [base, ours, theirs, merged] = types;
+    let [base, ours, theirs, _] = types;
     let side = match (ours.types.get(ty), theirs.types.get(ty)) {
         (Some(_), None) => MergeSide::Ours,
         (None, Some(_)) => MergeSide::Theirs,
         _ => return None,
     };
+    if base.types.contains_key(ty) {
+        return None;
+    }
+    broken_by(side, types, ifaces, ty, iface)
+}
+
+/// The side that assigns `ty`, a type of base, to a variable of type `iface`,
+/// if neither base nor the other side has any use of the one as the other.
+fn assigning_side(pkgs: Versions, ty: &str, iface: &str) -> Option<MergeSide> {
+    let uses = |p: &Pkg| {
+        let mut uses = p.uses.iter();
+        p.asserts.contains_key(&(ty, iface)) || uses.any(|u| (u.ty, u.iface) == (ty, iface))
+    };
+    let [base, ours, theirs, _] = pkgs;
+    match (uses(base), uses(ours), uses(theirs)) {
+        (false, true, false) => Some(MergeSide::Ours),
+        (false, false, true) => Some(MergeSide::Theirs),
+        _ => None,
+    }
+}
+
+/// [`broken`], when `side` is known to be the one that added the type or a use
+/// of it.
+fn broken_by<'m>(
+    side: MergeSide,
+    types: Versions<'m, '_>,
+    ifaces: Versions<'m, '_>,
+    ty: &str,
+    iface: &str,
+) -> Option<Broken<'m>> {
     let grower = side.other();
     let author = types[side.version()];
-    if base.types.contains_key(ty) || merged.aliases.iter().any(|a| mentions(a, ty)) {
+    let merged = types[MERGED];
+    if merged.aliases.iter().any(|a| mentions(a, ty)) {
         return None;
     }
     let mut declared = vec![author.concrete(ty)?, merged.concrete(ty)?];
@@ -869,6 +1013,7 @@ fn broken<'m>(
         missing,
         changed,
         declared,
+        of_base: types[BASE].types.contains_key(ty),
     })
 }
 
@@ -1178,6 +1323,8 @@ struct Struct<'a> {
 enum Slot<'a> {
     /// `[]I{C{}}`: the type.
     Element(&'a str),
+    /// `x = C{}` after `var x I`: the type.
+    Assigned(&'a str),
     /// `Use(C{})`: the function, which argument, and how many there are.
     Argument(&'a str, usize, usize),
     /// `S{f: C{}}`: the struct and the field.
@@ -1203,6 +1350,8 @@ struct Foreign<'a> {
     /// The file of the function, method or struct that says that an `I` is needed, if
     /// that is not the use itself.
     via: Option<usize>,
+    /// It is an assignment to a variable of a function.
+    assigned: bool,
 }
 
 struct Import<'a> {
@@ -1310,6 +1459,7 @@ fn collect<'a>(
                 pkg.uses.push(Foreign {
                     iface,
                     via,
+                    assigned: matches!(slot, Slot::Assigned(_)),
                     ..value
                 });
             }
@@ -1393,7 +1543,7 @@ impl<'a> Pkg<'a> {
             _ => None,
         };
         match slot {
-            Slot::Element(ty) => Some((ty, None)),
+            Slot::Element(ty) | Slot::Assigned(ty) => Some((ty, None)),
             Slot::Argument(name, index, count) => {
                 let [f] = self.funcs.get(name)?.as_slice() else {
                     return None;
@@ -1551,6 +1701,7 @@ fn foreign<'a>(
         qualifier,
         iface,
         via: None,
+        assigned: false,
     })
 }
 
@@ -1743,8 +1894,9 @@ fn method_call<'a>(
     Some(args.collect())
 }
 
-/// Each argument and each value in a literal like `C{}` in a function, method
-/// or `var` declaration, and where it goes; the interface is not known yet.
+/// Each argument, each value in a literal and each assigned value like `C{}` in
+/// a function, method or `var` declaration, and where it goes; the interface is
+/// not known yet.
 fn values<'a>(file: usize, decl: Node, src: &'a str) -> Vec<(Slot<'a>, Foreign<'a>)> {
     let field = |name| decl.child_by_field_name(name);
     let receiver = field("receiver").and_then(|r| text(r, src));
@@ -1758,27 +1910,79 @@ fn values<'a>(file: usize, decl: Node, src: &'a str) -> Vec<(Slot<'a>, Foreign<'
         return Vec::new();
     }
     let mut found = Vec::new();
-    // The names declared anywhere in it, which may hide the ones used.
-    let mut locals = BTreeSet::new();
+    // How often each name is declared anywhere in it, which may hide the ones
+    // used.
+    let mut locals: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut variables: BTreeMap<&str, Variable> = BTreeMap::new();
+    let mut assigned = Vec::new();
     let mut stack = vec![decl];
     while let Some(node) = stack.pop() {
         match node.kind() {
             "call_expression" => found.extend(arguments(node, src).unwrap_or_default()),
             "composite_literal" => found.extend(elements(node, src).unwrap_or_default()),
-            _ => locals.extend(declared_names(node, src)),
+            "assignment_statement" => assigned.extend(assignment(node, src)),
+            "var_declaration" if node != decl => variables.extend(local_variables(node, src)),
+            _ => {
+                for name in declared_names(node, src) {
+                    *locals.entry(name).or_default() += 1;
+                }
+            }
         }
         stack.extend(children(node));
     }
+    found.extend(assigned.into_iter().filter_map(|(name, value)| {
+        let x = variables.get(name)?;
+        let in_scope = x.scope.start <= value.start_byte() && value.end_byte() <= x.scope.end;
+        (in_scope && locals.get(name) == Some(&1)).then_some((Slot::Assigned(x.ty), value))
+    }));
     let known = found.into_iter().filter_map(|(slot, value)| {
         let used = foreign(file, value, ("", ""), src)?;
         let (Slot::Element(name)
+        | Slot::Assigned(name)
         | Slot::Argument(name, ..)
         | Slot::Field(name, _)
         | Slot::Position(name, ..)) = slot;
-        let hidden = locals.contains(name) || locals.contains(used.ty);
+        let hidden = locals.contains_key(name) || locals.contains_key(used.ty);
         (!hidden).then_some((slot, used))
     });
     known.collect()
+}
+
+/// A variable that a function declares with `var x I`.
+struct Variable<'a> {
+    /// `I`.
+    ty: &'a str,
+    /// The bytes from the end of the declaration to the end of its block.
+    scope: Range<usize>,
+}
+
+/// The variables that a `var` declaration in a function gives a type that is a
+/// plain name, by their names.
+fn local_variables<'a>(decl: Node, src: &'a str) -> Vec<(&'a str, Variable<'a>)> {
+    let Some(block) = decl.parent() else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for spec in decl_specs(decl, "var_spec_list") {
+        let Some(ty) = plain_type(spec, src) else {
+            continue;
+        };
+        found.extend(declared_names(spec, src).into_iter().map(|name| {
+            let scope = decl.end_byte()..block.end_byte();
+            (name, Variable { ty, scope })
+        }));
+    }
+    found
+}
+
+/// `x` and the value of an assignment like `x = C{}`. Anything can be assigned
+/// to `_`, whatever its declaration says.
+fn assignment<'t, 'a>(node: Node<'t>, src: &'a str) -> Option<(&'a str, Node<'t>)> {
+    let field = |name| node.child_by_field_name(name);
+    let name = text(of_kind(only(field("left")?)?, "identifier")?, src)?;
+    let value = only(field("right")?)?;
+    asserted(value, src)?;
+    (text(field("operator")?, src)? == "=" && name != "_").then_some((name, value))
 }
 
 /// The arguments of a call like `Use(x, y)`.
@@ -1938,7 +2142,7 @@ mod tests {
             })
             .collect();
         let mut out = Vec::new();
-        let peak = reparsed::peak_of(|| run(&files, &[], modules, &mut out));
+        let peak = reparsed::peak_of(|| run(&files, &[], modules, None, &mut out));
         (out.len(), peak)
     }
 
@@ -1989,6 +2193,277 @@ mod tests {
             ("one side does both", [grows, [USER, &used, USER, &used]]),
         ] {
             assert_eq!(cost(&files), (0, false), "{name}");
+        }
+    }
+
+    #[test]
+    fn assignments_are_read_only_after_both_changes() {
+        const IFACE: &str = "package a\n\ntype I interface {\n\tRun()\n}\n";
+        const USER: &str = "package a\n";
+        const USED: &str = "package a\n\ntype C struct{}\n\nfunc (C) Run() {}\n\n\
+                            func G() {\n\tvar x I\n\tx = C{}\n\tx.Run()\n}\n";
+        // The merged files are read for any `var`. Only base has the padding,
+        // so a longer text means that the others were read too.
+        let padding = format!("\n// {}\n", "x".repeat(1000));
+        let cost = |files: [[&str; 4]; 2]| {
+            let base = files.map(|f| format!("{}{padding}", f[0]));
+            let mut files = files;
+            for (f, base) in files.iter_mut().zip(&base) {
+                f[0] = base;
+            }
+            let (found, longest) = cost_in(["a/i.go", "a/u.go"], &Default::default(), &files);
+            (found, longest > padding.len(), longest > 0)
+        };
+        let grown = IFACE.replace("Run()\n", "Run()\n\tStop()\n");
+        let grows = [IFACE, &grown, IFACE, &grown];
+        let adds = [USER, USER, USED, USED];
+        assert_eq!(cost([grows, adds]), (1, true, true));
+        for (name, files, reads_merged) in [
+            ("only the interface grows", [grows, [USER; 4]], false),
+            ("only the assignment is added", [[IFACE; 4], adds], true),
+            (
+                "one side does both",
+                [grows, [USER, USED, USER, USED]],
+                true,
+            ),
+        ] {
+            assert_eq!(cost(files), (0, false, reads_merged), "{name}");
+        }
+    }
+
+    /// The unchanged files of the repository. A file without a text can't be
+    /// read, and without files the directory can't be listed.
+    struct Repo<'r>(Option<&'r [(&'r str, Option<&'r str>)]>);
+
+    impl RepoFiles for Repo<'_> {
+        fn files_in(&self, dir: &str) -> Option<Vec<String>> {
+            let paths = self.0?.iter().map(|(path, _)| path.to_string());
+            Some(paths.filter(|p| go_dir(p) == dir).collect())
+        }
+
+        fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+            let files = self.0.unwrap_or_default();
+            let text = |p: &String| files.iter().find(|(path, _)| path == p)?.1;
+            paths.iter().map(|p| text(p).map(str::to_string)).collect()
+        }
+    }
+
+    /// The messages when one side changes the first text of each file to the
+    /// second and the other to the third, and whether a dropped tree was parsed
+    /// again.
+    fn found_in(
+        files: &[(&str, [&str; 3])],
+        grower: MergeSide,
+        repo: Option<&dyn RepoFiles>,
+    ) -> (Vec<String>, bool) {
+        let merge = |&(_, [base, grown, used]): &(&str, [&str; 3])| {
+            let m = crate::line::merge_lines(base, grown, used, &Default::default());
+            assert!(m.is_clean(), "{}", m.text);
+            m.text
+        };
+        let merged: Vec<String> = files.iter().map(merge).collect();
+        let versions = files.iter().zip(&merged);
+        let analyzed: Vec<FileAnalysis> = versions
+            .map(|(&(path, [base, grown, used]), merged)| {
+                let (ours, theirs) = match grower {
+                    MergeSide::Ours => (grown, used),
+                    MergeSide::Theirs => (used, grown),
+                };
+                let f = FileVersions {
+                    path,
+                    base,
+                    ours,
+                    theirs,
+                    merged,
+                };
+                analyze_file(&f, false).unwrap()
+            })
+            .collect();
+        let mut out = Vec::new();
+        let peak = reparsed::peak_of(|| {
+            run(&analyzed, &[], &Default::default(), repo, &mut out);
+        });
+        assert!(out.iter().all(|f| f.side == Some(grower)));
+        (out.into_iter().map(|f| f.message).collect(), peak > 0)
+    }
+
+    const SIDES: [(MergeSide, &str, &str); 2] = [
+        (MergeSide::Ours, "ours", "theirs"),
+        (MergeSide::Theirs, "theirs", "ours"),
+    ];
+    const H: &str = "package b\n\ntype I interface {\n\tA()\n}\n";
+    const H_GROWN: &str = "package b\n\ntype I interface {\n\tA()\n\tB()\n}\n";
+    const B: &str = "package b\n\ntype C struct{}\n\nfunc (C) A() {}\n\n\
+                     func Z() int { return 0 }\n";
+    const Z: &str = "func Z() int {\n\tvar x I\n\tx = C{}\n\tx.A()\n\treturn 0\n}\n";
+
+    /// [`B`] after `edit`, and the same with the assignment `z` in `Z`.
+    fn user(edit: (&str, &str), z: &str) -> [String; 2] {
+        let base = B.replace(edit.0, edit.1);
+        let used = base.replace("func Z() int { return 0 }\n", z);
+        [base, used]
+    }
+
+    #[test]
+    fn an_assignment_of_a_type_of_base_is_reported_with_a_repository() {
+        let other = "package b\n\nvar _ = (*C)(nil)\n\nfunc (C) Other() {}\n";
+        let unchanged = [
+            ("b/x.go", Some(other)),
+            ("b/notes.txt", None),
+            (
+                "c/c.go",
+                Some("package c\n\ntype C struct{}\n\nfunc (C) B() {}\n"),
+            ),
+        ];
+        let pointer = Z.replace("C{}", "&C{}");
+        let nil = Z.replace("C{}", "(*C)(nil)");
+        let tight = Z.replace("x = C{}", "x=C{}");
+        for z in [Z, &pointer, &nil, &tight] {
+            let [base, used] = user(("", ""), z);
+            let files = [
+                ("b/h.go", [H, H_GROWN, H]),
+                ("b/b.go", [&*base, &*base, &*used]),
+            ];
+            for repo in [Repo(Some(&[])), Repo(Some(&unchanged))] {
+                for (side, grower, author) in SIDES {
+                    let want = format!(
+                        "`I` gained method `B` in {grower}, but {author} assigns `C` to a \
+                         variable of it (line 9) and `C` lacks it"
+                    );
+                    let (found, _) = found_in(&files, side, Some(&repo));
+                    assert_eq!(found, [want], "{z}");
+                }
+            }
+        }
+        let resigned = H.replace("A()", "A(n int)");
+        let [base, used] = user(("", ""), &Z.replace("\tx.A()\n", "\t_ = x\n"));
+        let files = [
+            ("b/h.go", [H, &*resigned, H]),
+            ("b/b.go", [&*base, &*base, &*used]),
+        ];
+        for (side, grower, author) in SIDES {
+            let want = format!(
+                "`I` changed the signature of `A` in {grower}, but {author} assigns `C` to a \
+                 variable of it (line 9) and `C` has the old one"
+            );
+            let (found, _) = found_in(&files, side, Some(&Repo(Some(&[]))));
+            assert_eq!(found, [want]);
+        }
+    }
+
+    #[test]
+    fn a_type_of_base_whose_methods_are_not_all_known_is_not_reported() {
+        let [base, used] = user(("", ""), Z);
+        let files = [
+            ("b/h.go", [H, H_GROWN, H]),
+            ("b/b.go", [&*base, &*base, &*used]),
+        ];
+        let silent = |name: &str, repo: Option<&dyn RepoFiles>| {
+            for (side, ..) in SIDES {
+                assert_eq!(found_in(&files, side, repo).0, [""; 0], "{name}");
+            }
+        };
+        silent("no repository", None);
+        silent("no listing", Some(&Repo(None)));
+        silent("unreadable", Some(&Repo(Some(&[("b/x.go", None)]))));
+        for text in [
+            "package b\n\nfunc (C) B() {}\n",
+            "package b\n\nfunc (c *C) B() {}\n",
+            "package b\n\ntype D = C\n",
+            "package b\n\ntype (\n\tD = *C // An alias.\n)\n",
+            "package b\n\ntype D =\n\t(C)",
+            "package b\n\n//go:generate stringer\n",
+        ] {
+            silent(text, Some(&Repo(Some(&[("b/x.go", Some(text))]))));
+        }
+    }
+
+    #[test]
+    fn an_unclear_assignment_of_a_type_of_base_is_not_reported() {
+        let inner = "func Z() int {\n\tvar x I\n\t{\n\t\tvar x any\n\t\tx = C{}\n\t\t_ = x\n\t}\n\
+                     \t_ = x\n\treturn 0\n}\n";
+        let returned = "func Z() int { return 0 }\n\nfunc Y() I { return C{} }\n";
+        let embeds = ("C struct{}", "C struct{ D }");
+        let same = ("", "");
+        for (name, path, edit, z) in [
+            ("`x` declared again", "b/b.go", same, inner),
+            ("another use", "b/b.go", same, returned),
+            ("embedded type", "b/b.go", embeds, Z),
+            (
+                "build constraint",
+                "b/b.go",
+                ("package", "//go:build linux\n\npackage"),
+                Z,
+            ),
+            ("file for Linux", "b/b_linux.go", same, Z),
+            ("alias", "b/b.go", ("func (C)", "type D = C\n\nfunc (C)"), Z),
+            ("pointer receiver", "b/b.go", ("(C) A", "(c *C) A"), Z),
+            ("never implemented it", "b/b.go", (") A()", ") Other()"), Z),
+            (
+                "has the method",
+                "b/b.go",
+                ("func Z", "func (C) B() {}\n\nfunc Z"),
+                Z,
+            ),
+            (
+                "used before",
+                "b/b.go",
+                ("func Z", "var _ I = C{}\n\nfunc Z"),
+                Z,
+            ),
+        ] {
+            let [base, used] = user(edit, z);
+            assert_ne!(base, used, "{name}");
+            let files = [
+                ("b/h.go", [H, H_GROWN, H]),
+                (path, [&*base, &*base, &*used]),
+            ];
+            for (side, ..) in SIDES {
+                let (found, _) = found_in(&files, side, Some(&Repo(Some(&[]))));
+                assert_eq!(found, [""; 0], "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_type_of_base_costs_nothing_without_both_changes() {
+        let [base, used] = user(("", ""), Z);
+        let (base, used) = (&*base, &*used);
+        // No `var` in the merged files, so that only the new line can be a
+        // reason to read them.
+        let commented = base.replace("func Z", "// Z is 0.\nfunc Z");
+        for (name, h, b, reads) in [
+            ("both", [H, H_GROWN, H], [base, base, used], true),
+            (
+                "only the interface grows",
+                [H, H_GROWN, H],
+                [base; 3],
+                false,
+            ),
+            (
+                "another change",
+                [H, H_GROWN, H],
+                [base, base, &commented],
+                false,
+            ),
+        ] {
+            let files = [("b/h.go", h), ("b/b.go", b)];
+            for (side, ..) in SIDES {
+                let (found, parsed) = found_in(&files, side, Some(&Repo(Some(&[]))));
+                assert_eq!((found.len(), parsed), (reads as usize, reads), "{name}");
+            }
+        }
+        for (name, h, b) in [
+            ("only the assignment is added", [H; 3], [base, base, used]),
+            ("one side does both", [H, H_GROWN, H], [base, used, base]),
+            ("already in base", [H, H_GROWN, H], [used; 3]),
+        ] {
+            // The merged files are read for any `var`, as without a repository.
+            let files = [("b/h.go", h), ("b/b.go", b)];
+            for (side, ..) in SIDES {
+                let (found, _) = found_in(&files, side, Some(&Repo(Some(&[]))));
+                assert_eq!(found, [""; 0], "{name}");
+            }
         }
     }
 
