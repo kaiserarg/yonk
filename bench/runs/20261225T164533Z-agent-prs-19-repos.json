@@ -1,0 +1,3557 @@
+{
+ "notes": [
+  "Bead yonk-2f8rn: the full bench of 7 of the 19 repos of the agent-PR corpus with git 2.43.0, Yonk 961aa46d3f64d098d5ff956f8b651c2f39d0d884 (release build, 0.0.1), weave-driver 0.7.1 and mergiraf 0.20.0. bench/run.sh, up to three repo halves at once on 4 CPUs that also ran builds, --jobs 2, --why.",
+  "The second merge left the same files conflicted every time.",
+  "replay.json in the run directory has every conflicted file of all 19 repos.",
+  "Left out whole: BerriAI/litellm (time limit: not started. One of its merges takes over 4 minutes to check); airbytehq/airbyte (time limit: stopped during the first tool); calcom/cal.com (time limit: Yonk finished, weave was stopped at pair 24 of 80); getsentry/sentry (time limit: the full bench did not start on it); grafana/grafana (time limit: the full bench did not start on it); home-assistant/core (time limit: the full bench did not start on it); microsoft/typescript-go (time limit: the full bench did not start on it); microsoft/vscode (time limit: the full bench did not start on it); mlflow/mlflow (time limit: the full bench did not start on it); supabase/supabase (time limit: the full bench did not start on it); temporalio/temporal (time limit: the full bench did not start on it); vercel/next.js (time limit: the full bench did not start on it)."
+ ],
+ "generated_at": "2026-12-25T17:30:22+00:00",
+ "jobs": 2,
+ "repos": [
+  {
+   "added": 0,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "git_conflicts": 0,
+    "yonk_conflicts": 0
+   },
+   "commit": "6f45f1395233be0465b66c8f231e1f600e9e33a4",
+   "differs_from_human_commits": [],
+   "git_conflicts": 0,
+   "head": "6f45f13952",
+   "human": {
+    "differences": {
+     "content": 0,
+     "human_only_edit": 0,
+     "order_only": 0,
+     "whitespace_only": 0
+    },
+    "differs_from_human": 0,
+    "false_clean_candidates": [],
+    "files_compared": 0,
+    "matches_human": 0,
+    "matches_human_ws": 0
+   },
+   "language": "python",
+   "max_merges": 18,
+   "merges": 18,
+   "name": "langchain-ai/langgraph",
+   "removed": 0,
+   "removed_by_bump": 0,
+   "repo": "langchain-ai/langgraph",
+   "seconds": 7.8,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [],
+     "config": [],
+     "docs": [],
+     "generated": [],
+     "lockfile": [],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "conflicts_removed_percent": null,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 0,
+    "git_conflicted_merges": 0,
+    "git_conflicts": 0,
+    "git_hunks": 0,
+    "matches_human": 0,
+    "merges": 18,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 0,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 0,
+    "yonk_conflicts": 0,
+    "yonk_hunks": 0,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/langchain-ai/langgraph",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 0,
+      "structured_clash": 0,
+      "toplevel_region": 0,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [],
+      "structured_clash": [],
+      "toplevel_region": [],
+      "unsupported_file": []
+     },
+     "files": 0
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 0,
+     "structured_clash": 0,
+     "toplevel_region": 0,
+     "unsupported_file": 0
+    },
+    "files": 0
+   }
+  },
+  {
+   "added": 0,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "git_conflicts": 0,
+    "yonk_conflicts": 0
+   },
+   "commit": "200d58e2c662a7910a9f47449e2a60ff4388f3ab",
+   "differs_from_human_commits": [],
+   "git_conflicts": 0,
+   "head": "200d58e2c6",
+   "human": {
+    "differences": {
+     "content": 0,
+     "human_only_edit": 0,
+     "order_only": 0,
+     "whitespace_only": 0
+    },
+    "differs_from_human": 0,
+    "false_clean_candidates": [],
+    "files_compared": 0,
+    "matches_human": 0,
+    "matches_human_ws": 0
+   },
+   "language": "ts",
+   "max_merges": 18,
+   "merges": 18,
+   "name": "cline/cline",
+   "removed": 0,
+   "removed_by_bump": 0,
+   "repo": "cline/cline",
+   "seconds": 19.9,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [],
+     "config": [],
+     "docs": [],
+     "generated": [],
+     "lockfile": [],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "conflicts_removed_percent": null,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 0,
+    "git_conflicted_merges": 0,
+    "git_conflicts": 0,
+    "git_hunks": 0,
+    "matches_human": 0,
+    "merges": 18,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 0,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 0,
+    "yonk_conflicts": 0,
+    "yonk_hunks": 0,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/cline/cline",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 0,
+      "structured_clash": 0,
+      "toplevel_region": 0,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [],
+      "structured_clash": [],
+      "toplevel_region": [],
+      "unsupported_file": []
+     },
+     "files": 0
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 0,
+     "structured_clash": 0,
+     "toplevel_region": 0,
+     "unsupported_file": 0
+    },
+    "files": 0
+   }
+  },
+  {
+   "added": 0,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "git_conflicts": 0,
+    "yonk_conflicts": 0
+   },
+   "commit": "ccc185db31044fea04090ecbf18572c73dd6f2a9",
+   "differs_from_human_commits": [],
+   "git_conflicts": 0,
+   "head": "ccc185db31",
+   "human": {
+    "differences": {
+     "content": 0,
+     "human_only_edit": 0,
+     "order_only": 0,
+     "whitespace_only": 0
+    },
+    "differs_from_human": 0,
+    "false_clean_candidates": [],
+    "files_compared": 0,
+    "matches_human": 0,
+    "matches_human_ws": 0
+   },
+   "language": "ts",
+   "max_merges": 18,
+   "merges": 18,
+   "name": "microsoft/vscode-pull-request-github",
+   "removed": 0,
+   "removed_by_bump": 0,
+   "repo": "microsoft/vscode-pull-request-github",
+   "seconds": 10.1,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [],
+     "config": [],
+     "docs": [],
+     "generated": [],
+     "lockfile": [],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "conflicts_removed_percent": null,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 0,
+    "git_conflicted_merges": 0,
+    "git_conflicts": 0,
+    "git_hunks": 0,
+    "matches_human": 0,
+    "merges": 18,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 0,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 0,
+    "yonk_conflicts": 0,
+    "yonk_hunks": 0,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/microsoft/vscode-pull-request-github",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 0,
+      "structured_clash": 0,
+      "toplevel_region": 0,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [],
+      "structured_clash": [],
+      "toplevel_region": [],
+      "unsupported_file": []
+     },
+     "files": 0
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 0,
+     "structured_clash": 0,
+     "toplevel_region": 0,
+     "unsupported_file": 0
+    },
+    "files": 0
+   }
+  },
+  {
+   "added": 0,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "git_conflicts": 0,
+    "yonk_conflicts": 0
+   },
+   "commit": "8e84799f37d42f24e0ebae41205346879bdcab5a",
+   "differs_from_human_commits": [],
+   "git_conflicts": 0,
+   "head": "8e84799f37",
+   "human": {
+    "differences": {
+     "content": 0,
+     "human_only_edit": 0,
+     "order_only": 0,
+     "whitespace_only": 0
+    },
+    "differs_from_human": 0,
+    "false_clean_candidates": [],
+    "files_compared": 0,
+    "matches_human": 0,
+    "matches_human_ws": 0
+   },
+   "language": "ts",
+   "max_merges": 18,
+   "merges": 18,
+   "name": "anthropics/claude-code-action",
+   "removed": 0,
+   "removed_by_bump": 0,
+   "repo": "anthropics/claude-code-action",
+   "seconds": 3.1,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [],
+     "config": [],
+     "docs": [],
+     "generated": [],
+     "lockfile": [],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "conflicts_removed_percent": null,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 0,
+    "git_conflicted_merges": 0,
+    "git_conflicts": 0,
+    "git_hunks": 0,
+    "matches_human": 0,
+    "merges": 18,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 0,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 0,
+    "yonk_conflicts": 0,
+    "yonk_hunks": 0,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/anthropics/claude-code-action",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 0,
+      "structured_clash": 0,
+      "toplevel_region": 0,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [],
+      "structured_clash": [],
+      "toplevel_region": [],
+      "unsupported_file": []
+     },
+     "files": 0
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 0,
+     "structured_clash": 0,
+     "toplevel_region": 0,
+     "unsupported_file": 0
+    },
+    "files": 0
+   }
+  },
+  {
+   "added": 0,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "git_conflicts": 0,
+    "yonk_conflicts": 0
+   },
+   "commit": "89efec77305a8179850e1e636e58af90cfdc6f16",
+   "differs_from_human_commits": [],
+   "git_conflicts": 0,
+   "head": "89efec7730",
+   "human": {
+    "differences": {
+     "content": 0,
+     "human_only_edit": 0,
+     "order_only": 0,
+     "whitespace_only": 0
+    },
+    "differs_from_human": 0,
+    "false_clean_candidates": [],
+    "files_compared": 0,
+    "matches_human": 0,
+    "matches_human_ws": 0
+   },
+   "language": "python",
+   "max_merges": 18,
+   "merges": 18,
+   "name": "apache/airflow",
+   "removed": 0,
+   "removed_by_bump": 0,
+   "repo": "apache/airflow",
+   "seconds": 63.0,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [],
+     "config": [],
+     "docs": [],
+     "generated": [],
+     "lockfile": [],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "conflicts_removed_percent": null,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 0,
+    "git_conflicted_merges": 0,
+    "git_conflicts": 0,
+    "git_hunks": 0,
+    "matches_human": 0,
+    "merges": 18,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 0,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 0,
+    "yonk_conflicts": 0,
+    "yonk_hunks": 0,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/apache/airflow",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 0,
+      "structured_clash": 0,
+      "toplevel_region": 0,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [],
+      "structured_clash": [],
+      "toplevel_region": [],
+      "unsupported_file": []
+     },
+     "files": 0
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 0,
+     "structured_clash": 0,
+     "toplevel_region": 0,
+     "unsupported_file": 0
+    },
+    "files": 0
+   }
+  },
+  {
+   "added": 0,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "git_conflicts": 0,
+    "yonk_conflicts": 0
+   },
+   "commit": "21b0d7eae184c9cf5558f01ce4c63399b54ccd32",
+   "differs_from_human_commits": [],
+   "git_conflicts": 0,
+   "head": "21b0d7eae1",
+   "human": {
+    "differences": {
+     "content": 0,
+     "human_only_edit": 0,
+     "order_only": 0,
+     "whitespace_only": 0
+    },
+    "differs_from_human": 0,
+    "false_clean_candidates": [],
+    "files_compared": 0,
+    "matches_human": 0,
+    "matches_human_ws": 0
+   },
+   "language": "go",
+   "max_merges": 18,
+   "merges": 18,
+   "name": "prometheus/prometheus",
+   "removed": 0,
+   "removed_by_bump": 0,
+   "repo": "prometheus/prometheus",
+   "seconds": 12.9,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [],
+     "config": [],
+     "docs": [],
+     "generated": [],
+     "lockfile": [],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "conflicts_removed_percent": null,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 0,
+    "git_conflicted_merges": 0,
+    "git_conflicts": 0,
+    "git_hunks": 0,
+    "matches_human": 0,
+    "merges": 18,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 0,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 0,
+    "yonk_conflicts": 0,
+    "yonk_hunks": 0,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/prometheus/prometheus",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 0,
+      "structured_clash": 0,
+      "toplevel_region": 0,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [],
+      "structured_clash": [],
+      "toplevel_region": [],
+      "unsupported_file": []
+     },
+     "files": 0
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 0,
+     "structured_clash": 0,
+     "toplevel_region": 0,
+     "unsupported_file": 0
+    },
+    "files": 0
+   }
+  },
+  {
+   "added": 0,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "git_conflicts": 0,
+    "yonk_conflicts": 0
+   },
+   "commit": "ce194876397a918e4ebecba4086fcd8c40df441f",
+   "differs_from_human_commits": [],
+   "git_conflicts": 0,
+   "head": "ce19487639",
+   "human": {
+    "differences": {
+     "content": 0,
+     "human_only_edit": 0,
+     "order_only": 0,
+     "whitespace_only": 0
+    },
+    "differs_from_human": 0,
+    "false_clean_candidates": [],
+    "files_compared": 0,
+    "matches_human": 0,
+    "matches_human_ws": 0
+   },
+   "language": "ts",
+   "max_merges": 18,
+   "merges": 18,
+   "name": "continuedev/continue",
+   "removed": 0,
+   "removed_by_bump": 0,
+   "repo": "continuedev/continue",
+   "seconds": 31.4,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [],
+     "config": [],
+     "docs": [],
+     "generated": [],
+     "lockfile": [],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "conflicts_removed_percent": null,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 0,
+    "git_conflicted_merges": 0,
+    "git_conflicts": 0,
+    "git_hunks": 0,
+    "matches_human": 0,
+    "merges": 18,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 0,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 0,
+    "yonk_conflicts": 0,
+    "yonk_hunks": 0,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/continuedev/continue",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 0,
+      "structured_clash": 0,
+      "toplevel_region": 0,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [],
+      "structured_clash": [],
+      "toplevel_region": [],
+      "unsupported_file": []
+     },
+     "files": 0
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 0,
+     "structured_clash": 0,
+     "toplevel_region": 0,
+     "unsupported_file": 0
+    },
+    "files": 0
+   }
+  },
+  {
+   "added": 0,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 1,
+    "git_conflicts": 1,
+    "yonk_conflicts": 0
+   },
+   "commit": "dee0f4bb4b4bb20805a49ead040095f9afc4c4fc",
+   "differs_from_human_commits": [],
+   "git_conflicts": 4,
+   "head": "dee0f4bb4b",
+   "human": null,
+   "language": "python",
+   "max_merges": 4,
+   "merges": 4,
+   "name": "langchain-ai/langgraph+pairs",
+   "removed": 1,
+   "removed_by_bump": 0,
+   "repo": "langchain-ai/langgraph+pairs",
+   "seconds": 4.6,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [
+      {
+       "added": 0,
+       "file": "test_channels.py",
+       "git_conflicts": 1,
+       "removed": 1
+      }
+     ],
+     "config": [
+      {
+       "added": 0,
+       "file": "pyproject.toml",
+       "git_conflicts": 2,
+       "removed": 0
+      }
+     ],
+     "docs": [],
+     "generated": [],
+     "lockfile": [
+      {
+       "added": 0,
+       "file": "uv.lock",
+       "git_conflicts": 1,
+       "removed": 0
+      }
+     ],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 1,
+      "removed": 1,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 2,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 1,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 1,
+    "conflicts_removed_percent": 25.0,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 67,
+    "git_conflicted_merges": 3,
+    "git_conflicts": 4,
+    "git_hunks": 4,
+    "matches_human": 0,
+    "merges": 4,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 6,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 2,
+    "yonk_conflicts": 3,
+    "yonk_hunks": 3,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/langchain-ai/langgraph",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 0,
+      "structured_clash": 0,
+      "toplevel_region": 0,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [],
+      "structured_clash": [],
+      "toplevel_region": [],
+      "unsupported_file": []
+     },
+     "files": 0
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 0,
+     "structured_clash": 3,
+     "toplevel_region": 0,
+     "unsupported_file": 0
+    },
+    "files": 3
+   }
+  },
+  {
+   "added": 0,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 1,
+    "git_conflicts": 2,
+    "yonk_conflicts": 1
+   },
+   "commit": "a9cc8be696b356d9027725211c8db2c86e27a08d",
+   "differs_from_human_commits": [],
+   "git_conflicts": 5,
+   "head": "a9cc8be696",
+   "human": null,
+   "language": "ts",
+   "max_merges": 15,
+   "merges": 15,
+   "name": "cline/cline+pairs",
+   "removed": 3,
+   "removed_by_bump": 0,
+   "repo": "cline/cline+pairs",
+   "seconds": 22.5,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [
+      {
+       "added": 0,
+       "file": "chat-session.ts",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "page.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      }
+     ],
+     "config": [
+      {
+       "added": 0,
+       "file": "package.json",
+       "git_conflicts": 2,
+       "removed": 2
+      }
+     ],
+     "docs": [],
+     "generated": [],
+     "lockfile": [
+      {
+       "added": 0,
+       "file": "package-lock.json",
+       "git_conflicts": 1,
+       "removed": 0
+      }
+     ],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 2,
+      "removed": 1,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 2,
+      "removed": 2,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 1,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 3,
+    "conflicts_removed_percent": 60.0,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 159,
+    "git_conflicted_merges": 4,
+    "git_conflicts": 5,
+    "git_hunks": 11,
+    "matches_human": 0,
+    "merges": 15,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 1896,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 2,
+    "yonk_conflicts": 2,
+    "yonk_hunks": 8,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/cline/cline",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 1,
+      "structured_clash": 0,
+      "toplevel_region": 0,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [
+       {
+        "commit": "edd5a6498e46094ca48c44eec16ed29820e34ed5",
+        "detail": null,
+        "path": "apps/examples/desktop-app/webview/app/page.tsx"
+       }
+      ],
+      "structured_clash": [],
+      "toplevel_region": [],
+      "unsupported_file": []
+     },
+     "files": 1
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 1,
+     "structured_clash": 1,
+     "toplevel_region": 0,
+     "unsupported_file": 0
+    },
+    "files": 2
+   }
+  },
+  {
+   "added": 0,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 9,
+    "git_conflicts": 22,
+    "yonk_conflicts": 13
+   },
+   "commit": "1ddfbc5055ad65565ed97105a56889731b518985",
+   "differs_from_human_commits": [],
+   "git_conflicts": 23,
+   "head": "1ddfbc5055",
+   "human": null,
+   "language": "ts",
+   "max_merges": 80,
+   "merges": 80,
+   "name": "microsoft/vscode-pull-request-github+pairs",
+   "removed": 10,
+   "removed_by_bump": 0,
+   "repo": "microsoft/vscode-pull-request-github+pairs",
+   "seconds": 69.6,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [
+      {
+       "added": 0,
+       "file": "activityBarViewProvider.ts",
+       "git_conflicts": 3,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "pullRequestOverview.ts",
+       "git_conflicts": 3,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "settingKeys.ts",
+       "git_conflicts": 3,
+       "removed": 3
+      },
+      {
+       "added": 0,
+       "file": "folderRepositoryManager.test.ts",
+       "git_conflicts": 2,
+       "removed": 2
+      },
+      {
+       "added": 0,
+       "file": "pullRequestReviewCommon.ts",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "vscode.proposed.chatParticipantPrivate.d.ts",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "vscode.proposed.chatSessionsProvider.d.ts",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "api.d.ts",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "copilotRemoteAgent.ts",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "copilotRemoteAgentTool.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "createPRViewProvider.ts",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "vscode.proposed.chatParticipantAdditions.d.ts",
+       "git_conflicts": 1,
+       "removed": 1
+      }
+     ],
+     "config": [
+      {
+       "added": 0,
+       "file": "package.nls.json",
+       "git_conflicts": 1,
+       "removed": 1
+      }
+     ],
+     "docs": [],
+     "generated": [],
+     "lockfile": [],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 22,
+      "removed": 9,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 1,
+      "removed": 1,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 10,
+    "conflicts_removed_percent": 43.4,
+    "crossfile_caught": 4,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 6382,
+    "git_conflicted_merges": 12,
+    "git_conflicts": 23,
+    "git_hunks": 32,
+    "matches_human": 0,
+    "merges": 80,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 2,
+    "yonk_conflict_lines": 5376,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 6,
+    "yonk_conflicts": 13,
+    "yonk_hunks": 22,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/microsoft/vscode-pull-request-github",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 4,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 7,
+      "structured_clash": 0,
+      "toplevel_region": 2,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [
+       {
+        "commit": "5569a802f3d5b535ed19d08d2a860ed1df628d68",
+        "detail": "src/github/pullRequestReviewCommon.ts::PullRequestReviewCommon",
+        "path": "src/github/activityBarViewProvider.ts"
+       },
+       {
+        "commit": "5569a802f3d5b535ed19d08d2a860ed1df628d68",
+        "detail": "src/github/pullRequestReviewCommon.ts::PullRequestReviewCommon",
+        "path": "src/github/pullRequestOverview.ts"
+       },
+       {
+        "commit": "c00fd6ed48b819e38f8be051a7ced0b47c1293ba",
+        "detail": "src/github/pullRequestReviewCommon.ts::PullRequestReviewCommon",
+        "path": "src/github/activityBarViewProvider.ts"
+       }
+      ],
+      "delete_vs_change": [],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [
+       {
+        "commit": "5569a802f3d5b535ed19d08d2a860ed1df628d68",
+        "detail": null,
+        "path": "src/github/pullRequestReviewCommon.ts"
+       },
+       {
+        "commit": "c00fd6ed48b819e38f8be051a7ced0b47c1293ba",
+        "detail": null,
+        "path": "src/github/pullRequestReviewCommon.ts"
+       },
+       {
+        "commit": "8c74baf98ccf1b2a1719572a5d1c76207d4ea232",
+        "detail": null,
+        "path": "src/@types/vscode.proposed.chatParticipantPrivate.d.ts"
+       }
+      ],
+      "structured_clash": [],
+      "toplevel_region": [
+       {
+        "commit": "b635b2f1f14b2f04a4a1ed922ff2dc7695f77034",
+        "detail": null,
+        "path": "src/github/activityBarViewProvider.ts"
+       },
+       {
+        "commit": "b635b2f1f14b2f04a4a1ed922ff2dc7695f77034",
+        "detail": null,
+        "path": "src/github/pullRequestOverview.ts"
+       }
+      ],
+      "unsupported_file": []
+     },
+     "files": 13
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 4,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 7,
+     "structured_clash": 0,
+     "toplevel_region": 2,
+     "unsupported_file": 0
+    },
+    "files": 13
+   }
+  },
+  {
+   "added": 1,
+   "caught_breaks": 0,
+   "clean_merges_refused": 1,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 1,
+    "conflicts_added": 1,
+    "conflicts_removed": 9,
+    "git_conflicts": 11,
+    "yonk_conflicts": 3
+   },
+   "commit": "345dbe977cd5b7e3f4eb6576dceb3de733714230",
+   "differs_from_human_commits": [],
+   "git_conflicts": 15,
+   "head": "345dbe977c",
+   "human": null,
+   "language": "ts",
+   "max_merges": 35,
+   "merges": 35,
+   "name": "anthropics/claude-code-action+pairs",
+   "removed": 12,
+   "removed_by_bump": 1,
+   "repo": "anthropics/claude-code-action+pairs",
+   "seconds": 11.0,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [
+      {
+       "added": 0,
+       "file": "context.ts",
+       "git_conflicts": 2,
+       "removed": 2
+      },
+      {
+       "added": 0,
+       "file": "index.ts",
+       "git_conflicts": 2,
+       "removed": 2
+      },
+      {
+       "added": 0,
+       "file": "prepare.ts",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "run.ts",
+       "git_conflicts": 2,
+       "removed": 2
+      },
+      {
+       "added": 0,
+       "file": "session-guard.ts",
+       "git_conflicts": 2,
+       "removed": 2
+      },
+      {
+       "added": 0,
+       "file": "run-claude.ts",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 1,
+       "file": "trigger-validation.test.ts",
+       "git_conflicts": 0,
+       "removed": 0
+      }
+     ],
+     "config": [
+      {
+       "added": 0,
+       "file": "action.yml",
+       "git_conflicts": 1,
+       "removed": 1
+      }
+     ],
+     "docs": [
+      {
+       "added": 0,
+       "file": "CONTRIBUTING.md",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "README.md",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "security.md",
+       "git_conflicts": 1,
+       "removed": 0
+      }
+     ],
+     "generated": [],
+     "lockfile": [],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 1,
+      "git_conflicts": 11,
+      "removed": 9,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 1,
+      "removed": 1,
+      "removed_by_bump": 1
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 3,
+      "removed": 2,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 1,
+    "conflicts_added": 1,
+    "conflicts_removed": 12,
+    "conflicts_removed_percent": 80.0,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 249,
+    "git_conflicted_merges": 11,
+    "git_conflicts": 15,
+    "git_hunks": 15,
+    "matches_human": 0,
+    "merges": 35,
+    "removed_by_bump": 1,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 166,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 4,
+    "yonk_conflicts": 4,
+    "yonk_hunks": 7,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/anthropics/claude-code-action",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 3,
+      "structured_clash": 0,
+      "toplevel_region": 0,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [
+       {
+        "commit": "414662af4d6398f4554b793980160c96a891dd47",
+        "detail": null,
+        "path": "src/entrypoints/prepare.ts"
+       },
+       {
+        "commit": "8be48c87cdc17b994a68cc3c1da648fb255c340e",
+        "detail": null,
+        "path": "test/trigger-validation.test.ts"
+       },
+       {
+        "commit": "49b890aa195fa5d353d2e87b8f8c33e77a1aba59",
+        "detail": null,
+        "path": "src/entrypoints/prepare.ts"
+       }
+      ],
+      "structured_clash": [],
+      "toplevel_region": [],
+      "unsupported_file": []
+     },
+     "files": 3
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 3,
+     "structured_clash": 1,
+     "toplevel_region": 0,
+     "unsupported_file": 0
+    },
+    "files": 4
+   }
+  },
+  {
+   "added": 2,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "git_conflicts": 0,
+    "yonk_conflicts": 0
+   },
+   "commit": "c68b4f17cf0b8155fa2d40c32107045c9acf708c",
+   "differs_from_human_commits": [],
+   "git_conflicts": 2,
+   "head": "c68b4f17cf",
+   "human": null,
+   "language": "python",
+   "max_merges": 28,
+   "merges": 28,
+   "name": "apache/airflow+pairs",
+   "removed": 1,
+   "removed_by_bump": 1,
+   "repo": "apache/airflow+pairs",
+   "seconds": 291.6,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [],
+     "config": [
+      {
+       "added": 0,
+       "file": ".github/workflows/*",
+       "git_conflicts": 1,
+       "removed": 0
+      }
+     ],
+     "docs": [],
+     "generated": [],
+     "lockfile": [
+      {
+       "added": 2,
+       "file": "uv.lock",
+       "git_conflicts": 1,
+       "removed": 1
+      }
+     ],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 1,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 2,
+      "git_conflicts": 1,
+      "removed": 1,
+      "removed_by_bump": 1
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 2,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 2,
+    "conflicts_removed": 1,
+    "conflicts_removed_percent": 50.0,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 28,
+    "git_conflicted_merges": 1,
+    "git_conflicts": 2,
+    "git_hunks": 5,
+    "matches_human": 0,
+    "merges": 28,
+    "removed_by_bump": 1,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 97296,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 3,
+    "yonk_conflicts": 3,
+    "yonk_hunks": 5,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/apache/airflow",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 0,
+      "structured_clash": 0,
+      "toplevel_region": 0,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [],
+      "structured_clash": [],
+      "toplevel_region": [],
+      "unsupported_file": []
+     },
+     "files": 0
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 0,
+     "structured_clash": 3,
+     "toplevel_region": 0,
+     "unsupported_file": 0
+    },
+    "files": 3
+   }
+  },
+  {
+   "added": 0,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "git_conflicts": 0,
+    "yonk_conflicts": 0
+   },
+   "commit": "dd68c355937e31e9bce6c2d5b2d3ad8305d0cfd0",
+   "differs_from_human_commits": [],
+   "git_conflicts": 0,
+   "head": "dd68c35593",
+   "human": null,
+   "language": "go",
+   "max_merges": 3,
+   "merges": 3,
+   "name": "prometheus/prometheus+pairs",
+   "removed": 0,
+   "removed_by_bump": 0,
+   "repo": "prometheus/prometheus+pairs",
+   "seconds": 3.4,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [],
+     "config": [],
+     "docs": [],
+     "generated": [],
+     "lockfile": [],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "conflicts_removed_percent": null,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 0,
+    "git_conflicted_merges": 0,
+    "git_conflicts": 0,
+    "git_hunks": 0,
+    "matches_human": 0,
+    "merges": 3,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 0,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 0,
+    "yonk_conflicts": 0,
+    "yonk_hunks": 0,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/prometheus/prometheus",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 0,
+      "structured_clash": 0,
+      "toplevel_region": 0,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [],
+      "structured_clash": [],
+      "toplevel_region": [],
+      "unsupported_file": []
+     },
+     "files": 0
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 0,
+     "structured_clash": 0,
+     "toplevel_region": 0,
+     "unsupported_file": 0
+    },
+    "files": 0
+   }
+  },
+  {
+   "added": 0,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 1,
+    "git_conflicts": 4,
+    "yonk_conflicts": 3
+   },
+   "commit": "6304b5590566fa4472cc10e42f6b95680e405d52",
+   "differs_from_human_commits": [],
+   "git_conflicts": 4,
+   "head": "6304b55905",
+   "human": null,
+   "language": "ts",
+   "max_merges": 9,
+   "merges": 9,
+   "name": "continuedev/continue+pairs",
+   "removed": 1,
+   "removed_by_bump": 0,
+   "repo": "continuedev/continue+pairs",
+   "seconds": 14.6,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [
+      {
+       "added": 0,
+       "file": "chat.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "index.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "onboarding.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "sessionSlice.ts",
+       "git_conflicts": 1,
+       "removed": 1
+      }
+     ],
+     "config": [],
+     "docs": [],
+     "generated": [],
+     "lockfile": [],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 4,
+      "removed": 1,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 1,
+    "conflicts_removed_percent": 25.0,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 195,
+    "git_conflicted_merges": 3,
+    "git_conflicts": 4,
+    "git_hunks": 5,
+    "matches_human": 0,
+    "merges": 9,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 34,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 2,
+    "yonk_conflicts": 3,
+    "yonk_hunks": 3,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/continuedev/continue",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 1,
+      "structured_clash": 0,
+      "toplevel_region": 2,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [
+       {
+        "commit": "13339aa4ee2852e99cba290e4303e26e844f055c",
+        "detail": null,
+        "path": "src/onboarding.ts"
+       }
+      ],
+      "structured_clash": [],
+      "toplevel_region": [
+       {
+        "commit": "49754406b3d237a4b637c4cf5ed45fd2c5659a2a",
+        "detail": null,
+        "path": "src/commands/chat.ts"
+       },
+       {
+        "commit": "49754406b3d237a4b637c4cf5ed45fd2c5659a2a",
+        "detail": null,
+        "path": "src/index.ts"
+       }
+      ],
+      "unsupported_file": []
+     },
+     "files": 3
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 1,
+     "structured_clash": 0,
+     "toplevel_region": 2,
+     "unsupported_file": 0
+    },
+    "files": 3
+   }
+  }
+ ],
+ "tools": {
+  "repos": [
+   {
+    "name": "langchain-ai/langgraph",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 8.0,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 8.3,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 7.8,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/langchain-ai/langgraph"
+   },
+   {
+    "name": "cline/cline",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 14.6,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 15.3,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 19.9,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/cline/cline"
+   },
+   {
+    "name": "microsoft/vscode-pull-request-github",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 13.1,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 10.2,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 10.1,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/microsoft/vscode-pull-request-github"
+   },
+   {
+    "name": "anthropics/claude-code-action",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 4.6,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 3.3,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 3.1,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/anthropics/claude-code-action"
+   },
+   {
+    "name": "apache/airflow",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 44.2,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 59.9,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 63.0,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/apache/airflow"
+   },
+   {
+    "name": "prometheus/prometheus",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 9.7,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 14.0,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 12.9,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/prometheus/prometheus"
+   },
+   {
+    "name": "continuedev/continue",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 26.9,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 26.0,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 31.4,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/continuedev/continue"
+   },
+   {
+    "name": "langchain-ai/langgraph+pairs",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 2,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 4,
+       "merges": 4
+      },
+      "error": null,
+      "seconds": 6.5,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 1,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 4,
+       "merges": 4
+      },
+      "error": null,
+      "seconds": 4.3,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 1,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 4,
+       "merges": 4
+      },
+      "error": null,
+      "seconds": 4.6,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/langchain-ai/langgraph"
+   },
+   {
+    "name": "cline/cline+pairs",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 1,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 5,
+       "merges": 15
+      },
+      "error": null,
+      "seconds": 34.6,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 1,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 5,
+       "merges": 15
+      },
+      "error": null,
+      "seconds": 32.0,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 3,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 5,
+       "merges": 15
+      },
+      "error": null,
+      "seconds": 22.5,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/cline/cline"
+   },
+   {
+    "name": "microsoft/vscode-pull-request-github+pairs",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 15,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 1,
+       "git_conflicts": 23,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 58.0,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 3,
+       "conflicts_removed": 8,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 2,
+       "git_conflicts": 23,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 70.0,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 10,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 23,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 69.6,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/microsoft/vscode-pull-request-github"
+   },
+   {
+    "name": "anthropics/claude-code-action+pairs",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 9,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 15,
+       "merges": 35
+      },
+      "error": null,
+      "seconds": 10.6,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 5,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 15,
+       "merges": 35
+      },
+      "error": null,
+      "seconds": 12.9,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 1,
+       "conflicts_removed": 12,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 15,
+       "merges": 35
+      },
+      "error": null,
+      "seconds": 11.0,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/anthropics/claude-code-action"
+   },
+   {
+    "name": "apache/airflow+pairs",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 2,
+       "merges": 28
+      },
+      "error": null,
+      "seconds": 508.2,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 4,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 2,
+       "merges": 28
+      },
+      "error": null,
+      "seconds": 407.5,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 2,
+       "conflicts_removed": 1,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 2,
+       "merges": 28
+      },
+      "error": null,
+      "seconds": 291.6,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/apache/airflow"
+   },
+   {
+    "name": "prometheus/prometheus+pairs",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 3
+      },
+      "error": null,
+      "seconds": 2.2,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 3
+      },
+      "error": null,
+      "seconds": 4.5,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 3
+      },
+      "error": null,
+      "seconds": 3.4,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/prometheus/prometheus"
+   },
+   {
+    "name": "continuedev/continue+pairs",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 2,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 4,
+       "merges": 9
+      },
+      "error": null,
+      "seconds": 11.6,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 1,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 4,
+       "merges": 9
+      },
+      "error": null,
+      "seconds": 11.9,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 1,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 4,
+       "merges": 9
+      },
+      "error": null,
+      "seconds": 14.6,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/continuedev/continue"
+   }
+  ],
+  "tools": [
+   {
+    "driver": null,
+    "name": "git",
+    "note": null,
+    "status": "ok",
+    "version": "git version 2.43.0"
+   },
+   {
+    "driver": null,
+    "name": "yonk",
+    "note": null,
+    "status": "ok",
+    "version": "yonk 0.0.1"
+   },
+   {
+    "driver": "'/tmp/bench2f/tools/bin/weave-driver' %O %A %B %L %P",
+    "name": "weave",
+    "note": null,
+    "status": "ok",
+    "version": "weave-driver 0.7.1"
+   },
+   {
+    "driver": "'/tmp/bench2f/tools/bin/mergiraf' merge --git %O %A %B -p %P -l %L",
+    "name": "mergiraf",
+    "note": null,
+    "status": "ok",
+    "version": "mergiraf 0.20.0"
+   }
+  ],
+  "totals": {
+   "mergiraf": {
+    "conflicts_added": 0,
+    "conflicts_removed": 29,
+    "differs_from_human": 0,
+    "driver_errors": 0,
+    "false_clean_merges": 1,
+    "git_conflicts": 53,
+    "merges": 300,
+    "repos_run": 14,
+    "seconds": 752.8
+   },
+   "weave": {
+    "conflicts_added": 8,
+    "conflicts_removed": 15,
+    "differs_from_human": 0,
+    "driver_errors": 0,
+    "false_clean_merges": 2,
+    "git_conflicts": 53,
+    "merges": 300,
+    "repos_run": 14,
+    "seconds": 680.1
+   },
+   "yonk": {
+    "conflicts_added": 3,
+    "conflicts_removed": 28,
+    "differs_from_human": 0,
+    "driver_errors": 0,
+    "false_clean_merges": 0,
+    "git_conflicts": 53,
+    "merges": 300,
+    "repos_run": 14,
+    "seconds": 565.5
+   }
+  }
+ },
+ "totals": {
+  "caught_breaks": 0,
+  "clean_merges_refused": 1,
+  "code_caught_breaks": 0,
+  "code_clean_merges_refused": 1,
+  "code_conflicts_added": 1,
+  "code_conflicts_removed": 21,
+  "code_conflicts_removed_percent": 52.5,
+  "code_git_conflicts": 40,
+  "code_yonk_conflicts": 20,
+  "conflicts_removed": 28,
+  "conflicts_removed_percent": 52.8,
+  "differs_from_human": 0,
+  "git_conflicted_merges": 34,
+  "git_conflicts": 53,
+  "human": {
+   "differences": {
+    "content": 0,
+    "human_only_edit": 0,
+    "order_only": 0,
+    "whitespace_only": 0
+   },
+   "differences_repos": 7,
+   "differs_from_human": 0,
+   "files_compared": 0,
+   "matches_human": 0,
+   "matches_human_ws": 0,
+   "repos": 7
+  },
+  "matches_human": 0,
+  "merges": 300,
+  "repos_run": 14,
+  "repos_selected": 14,
+  "seconds": 565.5,
+  "skipped": 0,
+  "why": {
+   "code": {
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 4,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 12,
+     "structured_clash": 0,
+     "toplevel_region": 4,
+     "unsupported_file": 0
+    },
+    "examples": {
+     "caught_break": [],
+     "crossfile_kept": [
+      {
+       "commit": "5569a802f3d5b535ed19d08d2a860ed1df628d68",
+       "detail": "src/github/pullRequestReviewCommon.ts::PullRequestReviewCommon",
+       "path": "src/github/activityBarViewProvider.ts",
+       "repo": "microsoft/vscode-pull-request-github+pairs"
+      },
+      {
+       "commit": "5569a802f3d5b535ed19d08d2a860ed1df628d68",
+       "detail": "src/github/pullRequestReviewCommon.ts::PullRequestReviewCommon",
+       "path": "src/github/pullRequestOverview.ts",
+       "repo": "microsoft/vscode-pull-request-github+pairs"
+      },
+      {
+       "commit": "c00fd6ed48b819e38f8be051a7ced0b47c1293ba",
+       "detail": "src/github/pullRequestReviewCommon.ts::PullRequestReviewCommon",
+       "path": "src/github/activityBarViewProvider.ts",
+       "repo": "microsoft/vscode-pull-request-github+pairs"
+      }
+     ],
+     "delete_vs_change": [],
+     "delete_vs_edit": [],
+     "other": [],
+     "overridden_attribute": [],
+     "parse_error": [],
+     "repo_attribute": [],
+     "same_entity_both_sides": [
+      {
+       "commit": "edd5a6498e46094ca48c44eec16ed29820e34ed5",
+       "detail": null,
+       "path": "apps/examples/desktop-app/webview/app/page.tsx",
+       "repo": "cline/cline+pairs"
+      },
+      {
+       "commit": "5569a802f3d5b535ed19d08d2a860ed1df628d68",
+       "detail": null,
+       "path": "src/github/pullRequestReviewCommon.ts",
+       "repo": "microsoft/vscode-pull-request-github+pairs"
+      },
+      {
+       "commit": "414662af4d6398f4554b793980160c96a891dd47",
+       "detail": null,
+       "path": "src/entrypoints/prepare.ts",
+       "repo": "anthropics/claude-code-action+pairs"
+      }
+     ],
+     "structured_clash": [],
+     "toplevel_region": [
+      {
+       "commit": "b635b2f1f14b2f04a4a1ed922ff2dc7695f77034",
+       "detail": null,
+       "path": "src/github/activityBarViewProvider.ts",
+       "repo": "microsoft/vscode-pull-request-github+pairs"
+      },
+      {
+       "commit": "49754406b3d237a4b637c4cf5ed45fd2c5659a2a",
+       "detail": null,
+       "path": "src/commands/chat.ts",
+       "repo": "continuedev/continue+pairs"
+      },
+      {
+       "commit": "b635b2f1f14b2f04a4a1ed922ff2dc7695f77034",
+       "detail": null,
+       "path": "src/github/pullRequestOverview.ts",
+       "repo": "microsoft/vscode-pull-request-github+pairs"
+      }
+     ],
+     "unsupported_file": []
+    },
+    "files": 20,
+    "fixable": 16,
+    "real": 0
+   },
+   "counts": {
+    "caught_break": 0,
+    "crossfile_kept": 4,
+    "delete_vs_change": 0,
+    "delete_vs_edit": 0,
+    "other": 0,
+    "overridden_attribute": 0,
+    "parse_error": 0,
+    "repo_attribute": 0,
+    "same_entity_both_sides": 12,
+    "structured_clash": 8,
+    "toplevel_region": 4,
+    "unsupported_file": 0
+   },
+   "files": 28,
+   "repos": 14
+  },
+  "yonk_conflicted_merges": 19,
+  "yonk_conflicts": 28
+ },
+ "version": 1,
+ "yonk_version": "yonk 0.0.1"
+}
