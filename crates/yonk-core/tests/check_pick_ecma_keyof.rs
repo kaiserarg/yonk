@@ -226,6 +226,8 @@ fn another_type_or_value() {
         // Another value.
         "const key: keyof K = 'a' as keyof K",
         "const key = 'a' as keyof K",
+        "const key: keyof K = 'a' satisfies string",
+        "const key: keyof K = ('a')",
         "const key: keyof K = `a`",
         "const key: keyof K = '\\x61'",
         "let key: keyof K",

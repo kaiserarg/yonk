@@ -43,7 +43,8 @@
 //!
 //! No syntax tree is read before the entities and texts show that one side may
 //! have taken a property from a type and the other side changed a file that
-//! names it and `Pick` or `keyof`; those of the using files only when a property is gone.
+//! names it and `Pick` or `keyof`; those of the using files only when a
+//! property is gone.
 
 use super::keys_ecma::resolves_to;
 use super::moved_import_ecma::{before_index, not_shadowed};
