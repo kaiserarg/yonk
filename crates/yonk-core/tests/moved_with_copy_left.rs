@@ -83,6 +83,9 @@ struct Split {
     /// The lines of the new `helper`, which goes above `f` or below it.
     moved: &'static [&'static str],
     above: bool,
+    /// The body of a function `g` above `f`, in base and in the mover's
+    /// version. The other side leaves it alone.
+    g: Option<[&'static [&'static str]; 2]>,
 }
 
 /// `f(x)` keeps `s0 s1 s2` and `helper` gets `s1` to `s5`.
@@ -93,6 +96,7 @@ const START_KEPT: Split = Split {
     call_first: false,
     moved: &["s1", "s2", "s3", "s4", "s5"],
     above: true,
+    g: None,
 };
 
 /// `f(x)` keeps `s3 s4 s5` and `helper` gets `s0` to `s4`.
@@ -107,6 +111,12 @@ const END_KEPT: Split = Split {
 /// Base, the mover's version, the other side's version with `edit` in `f`,
 /// and the split with `edit` in every copy.
 fn versions(path: &str, split: Split, edit: Edit) -> [String; 4] {
+    let with_g = |side: usize, mut defs: Vec<Def>| {
+        if let Some(bodies) = split.g {
+            defs.insert(0, ("g", "", bodies[side].to_vec()));
+        }
+        file(path, &defs)
+    };
     let mover = |kept: Vec<&'static str>, moved: Vec<&'static str>| {
         let body = if split.call_first {
             [vec!["helper()"], kept].concat()
@@ -117,12 +127,12 @@ fn versions(path: &str, split: Split, edit: Edit) -> [String; 4] {
         if split.above {
             defs.reverse();
         }
-        file(path, &defs)
+        with_g(1, defs)
     };
     [
-        file(path, &[("f", "", S.to_vec())]),
+        with_g(0, vec![("f", "", S.to_vec())]),
         mover(split.kept.to_vec(), split.moved.to_vec()),
-        file(path, &[("f", "", edit.apply(&S))]),
+        with_g(0, vec![("f", "", edit.apply(&S))]),
         mover(edit.apply(split.kept), edit.apply(split.moved)),
     ]
 }
@@ -164,6 +174,31 @@ fn edit_to_a_line_left_as_a_copy_conflicts() {
     for path in ["m.ts", "m.go"] {
         assert_conflict(path, END_KEPT, Edit::Replace("s3"));
         assert_conflict(path, END_KEPT, Edit::Delete("s3"));
+    }
+}
+
+#[test]
+fn a_copy_conflicts_when_the_mover_deletes_the_line_elsewhere() {
+    // The file holds `s2` as often as base does: the copy in `f` is new, the
+    // one in `g` is gone.
+    let split = Split {
+        g: Some([&["g0", "s2", "g1"], &["g0", "g1"]]),
+        ..START_KEPT
+    };
+    for path in PATHS {
+        assert_conflict(path, split, Edit::After("s2"));
+    }
+}
+
+#[test]
+fn edit_to_moved_code_merges_beside_an_untouched_look_alike() {
+    let g: &[&str] = &["g0", "s2", "s3", "g1"];
+    let split = Split {
+        g: Some([g, g]),
+        ..START_KEPT
+    };
+    for path in PATHS {
+        assert_clean(path, split, Edit::Replace("s3"));
     }
 }
 
@@ -221,5 +256,6 @@ fn edit_to_a_copy_conflicts_when_the_old_function_merges_alone() {
         check(path, renamed, Edit::After("s1"));
     }
     check("m.py", END_KEPT, Edit::Replace("s3"));
+    check("m.py", END_KEPT, Edit::Delete("s3"));
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

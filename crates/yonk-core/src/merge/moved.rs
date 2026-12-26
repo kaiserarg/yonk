@@ -67,14 +67,33 @@ fn changed(a: &[&str], b: &[&str]) -> std::ops::Range<usize> {
     lo..a.len() - tail
 }
 
-/// Whether `mover` holds a code line that the edit `core` to `other_core`
-/// touches more often than `base` does: it moved the code but left a copy of
-/// that line behind. The edit can reach only one of the two, so the other
+/// The code lines of `text`, each with the one before it (`""` before the
+/// first), counted.
+fn pairs(text: &str) -> HashMap<(&str, &str), usize> {
+    let mut m = HashMap::new();
+    let mut before = "";
+    for l in text.lines().filter_map(super::code_line) {
+        *m.entry((before, l)).or_insert(0) += 1;
+        before = l;
+    }
+    m
+}
+
+/// Whether `mover` left a copy of a code line that the edit `core` to
+/// `other_core` touches: the edit can reach only one of the two, so the other
 /// keeps the old behaviour. An insertion touches the lines on either side.
 ///
-/// Lines are counted over the whole file, so a `mover` that also deletes the
-/// same line elsewhere hides its copy.
-fn copy_left(core: &str, other_core: &str, base: &str, mover: &str) -> bool {
+/// Either `mover` holds the line more often than `base` does, or its version
+/// of the definition (`mover_core`) still holds the line and, with the copies
+/// that are new outside it, there are more than `core` had. The second catches
+/// a `mover` that also deletes the same line elsewhere. A copy outside the
+/// definition is new unless `base` has it there too, after the same line. If
+/// `core` has that pair of lines as well, a copy that stayed can't be told
+/// from the moved code, so it counts as new, which keeps the conflict.
+///
+/// Not caught: a definition that keeps no copy, moved to two places by a
+/// `mover` that deletes the same line elsewhere.
+fn copy_left(core: &str, mover_core: &str, other_core: &str, base: &str, mover: &str) -> bool {
     let (a, b) = (code(core), code(other_core));
     let range = changed(&a, &b);
     let touched = if range.is_empty() {
@@ -82,9 +101,37 @@ fn copy_left(core: &str, other_core: &str, base: &str, mover: &str) -> bool {
     } else {
         range
     };
-    a[touched]
+    let touched = &a[touched];
+    if touched
         .iter()
         .any(|l| count_in(mover, l) > count_in(base, l))
+    {
+        return true;
+    }
+    let kept = counts(mover_core);
+    if !touched.iter().any(|l| kept.contains_key(l)) {
+        return false;
+    }
+    let (base_rest, mover_rest) = (
+        base.replacen(core, "", 1),
+        mover.replacen(mover_core, "", 1),
+    );
+    let (had, in_core) = (counts(core), pairs(core));
+    let (base_out, mover_out) = (pairs(&base_rest), pairs(&mover_rest));
+    touched.iter().any(|l| {
+        let Some(kept) = kept.get(l) else {
+            return false;
+        };
+        let fresh: usize = mover_out
+            .iter()
+            .filter(|((_, line), _)| line == l)
+            .map(|(pair, n)| match base_out.get(pair) {
+                Some(old) if !in_core.contains_key(pair) => n.saturating_sub(*old),
+                _ => *n,
+            })
+            .sum();
+        kept + fresh > had[l]
+    })
 }
 
 /// Whether the edit `core` to `other_core` sits in `merged` in the code
@@ -176,7 +223,7 @@ pub(super) fn moved_edit(
         .map(|(l, _)| *l)
         .chain(o.keys().filter(|l| !b.contains_key(*l)).copied())
         .collect();
-    if edited.is_empty() || copy_left(core, other_core, base, mover) {
+    if edited.is_empty() || copy_left(core, mover_core, other_core, base, mover) {
         return false;
     }
     edited.sort_unstable();
@@ -344,11 +391,35 @@ func Lint(x int) {
             ("inserted last, moved", "x", "x y y new", false),
         ] {
             let mover = format!("{}{}{g}", f(kept), core.replace("f()", "h()"));
-            let got = copy_left(&core, &f(edited), &format!("{core}{g}"), &mover);
+            let got = copy_left(&core, &f(kept), &f(edited), &format!("{core}{g}"), &mover);
             assert_eq!(got, want, "{name}");
         }
         // No code at all, on either side.
-        assert!(!copy_left("", "", "", ""));
-        assert!(!copy_left("", "x()\n", "", "x()\n"));
+        assert!(!copy_left("", "", "", "", ""));
+        assert!(!copy_left("", "", "x()\n", "", "x()\n"));
+    }
+
+    #[test]
+    fn copy_left_behind_beside_a_look_alike() {
+        // `g` holds lines of `f` (`x y y` in base) too, and the mover may cut
+        // it. `f` keeps `kept`, `h` gets `moved`.
+        let def = |name: &str, calls: &str| {
+            format!(
+                "func {name}() {{\n\t{}()\n}}\n",
+                calls.replace(' ', "()\n\t")
+            )
+        };
+        let core = def("f", "x y y");
+        for (name, g, kept, moved, edited, want) in [
+            ("cut from g", ["x w", "w"], "x", "x y y", "new y y", true),
+            ("cut pair", ["x y", "x"], "y", "x y y", "x y new", true),
+            ("g unchanged", ["x", "x"], "x", "y y", "new y y", false),
+        ] {
+            let base = format!("{core}{}", def("g", g[0]));
+            let kept = def("f", kept);
+            let mover = format!("{kept}{}{}", def("h", moved), def("g", g[1]));
+            let got = copy_left(&core, &kept, &def("f", edited), &base, &mover);
+            assert_eq!(got, want, "{name}");
+        }
     }
 }
