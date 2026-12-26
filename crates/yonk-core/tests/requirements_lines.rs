@@ -85,15 +85,9 @@ fn different_packages_at_one_place_are_both_kept() {
 #[test]
 fn bumps_and_removals_elsewhere_are_kept_too() {
     let base = side(&[], &[]);
-    let bump = (
-        "birch==2.1.0",
-        "# hub.components.birch\nbirch==2.2.0",
-    );
+    let bump = ("birch==2.1.0", "# hub.components.birch\nbirch==2.2.0");
     let gone = ("poplar==6.2.0", "");
-    let theirs_bump = (
-        "vaultar==7.0.0",
-        "# hub.components.vault\nvaultar==7.1.0",
-    );
+    let theirs_bump = ("vaultar==7.0.0", "# hub.components.vault\nvaultar==7.1.0");
     let ours = side(&[ELDER], &[bump, gone]);
     let theirs = side(&[FERN], &[theirs_bump]);
     let want = side(&[ELDER, FERN], &[bump, gone, theirs_bump]);
@@ -144,6 +138,43 @@ fn one_package_changed_in_two_ways_conflicts() {
     }
 }
 
+/// Both sides took `birch` out, so its own block agrees, but at least one of
+/// them put something in its place.
+#[test]
+fn a_package_replaced_on_one_side_and_gone_on_the_other_conflicts() {
+    let base = side(&[], &[]);
+    let birch = "birch==2.1.0";
+    let replaced = "# hub.components.birch\nbirchng==1.0";
+    let other_user = "# hub.components.bark\nbirchlib==3.0";
+    let cedar = "cedar[fast]==0.4";
+    let cedar_for_birch =
+        "# hub.components.birch\n# hub.components.cedar\n# hub.components.cone\ncedar[fast]==0.4";
+    for (what, ours, theirs) in [
+        (
+            "replaced and deleted",
+            side(&[], &[(birch, replaced)]),
+            side(&[], &[(birch, "")]),
+        ),
+        (
+            "replaced, and deleted with an unrelated addition",
+            side(&[], &[(birch, replaced)]),
+            side(&[FERN], &[(birch, "")]),
+        ),
+        (
+            "replaced in two ways under different comments",
+            side(&[], &[(birch, replaced)]),
+            side(&[], &[(birch, other_user)]),
+        ),
+        (
+            "replaced by a kept package, and deleted",
+            side(&[], &[(birch, ""), (cedar, cedar_for_birch)]),
+            side(&[], &[(birch, "")]),
+        ),
+    ] {
+        assert_conflict(what, [&base, &ours, &theirs]);
+    }
+}
+
 #[test]
 fn option_lines_conflict() {
     let base = side(&[], &[]);
@@ -177,9 +208,7 @@ fn doubtful_files_conflict() {
         assert_conflict("commented-out pin", [&base, &ours, &theirs]);
     }
 
-    let unsorted = |text: &str| {
-        text.replace("amber-api", "zinnia")
-    };
+    let unsorted = |text: &str| text.replace("amber-api", "zinnia");
     assert_conflict(
         "unsorted",
         [&unsorted(&base), &unsorted(&ours), &unsorted(&theirs)],

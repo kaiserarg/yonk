@@ -54,7 +54,9 @@
 //! changed or added a package differently, anything above the first block
 //! (such as an option line) or a commented-out pin changed, both sides added
 //! or removed the same comment line in different blocks, or the order is in
-//! doubt.
+//! doubt. It also does when both sides removed the same package and one of
+//! them added a package of its own, or put a comment line of the removed one
+//! in another block: it may be the same package replaced in two ways.
 //!
 //! Any other `*.txt` file may be a sorted list with no repeats (skipped
 //! tests, known failures), one entry a line. It has no [`Flavor`], since only
@@ -799,14 +801,21 @@ fn merge_commented_blocks(base: &str, ours: &str, theirs: &str) -> Option<String
     // The comment lines each side added or removed.
     let mut ours_comments = HashSet::new();
     let mut theirs_comments = HashSet::new();
+    // The comment lines of the packages both sides removed.
+    let mut gone_comments = HashSet::new();
+    let mut one_side_added = false;
     for name in names {
         let [was, our, their] = [&b, &o, &t].map(|v| v.by_name.get(name).copied());
         // A package both sides changed is a conflict; the higher version is
         // not picked, as its comment may have changed with it.
         merged.extend(three_way(was, our, their)?);
         if our == their {
+            if our.is_none() {
+                gone_comments.extend(comment_lines(was));
+            }
             continue;
         }
+        one_side_added |= was.is_none();
         if [was, our, their].iter().flatten().any(|v| v.disabled) {
             return None;
         }
@@ -816,6 +825,15 @@ fn merge_commented_blocks(base: &str, ours: &str, theirs: &str) -> Option<String
     }
     // Both sides may have chosen a package for the same user of it.
     if !ours_comments.is_disjoint(&theirs_comments) {
+        return None;
+    }
+    // One side may have replaced a package that the other only removed, or
+    // replaced with something else.
+    if !gone_comments.is_empty()
+        && (one_side_added
+            || !gone_comments.is_disjoint(&ours_comments)
+            || !gone_comments.is_disjoint(&theirs_comments))
+    {
         return None;
     }
 
