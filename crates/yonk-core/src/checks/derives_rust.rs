@@ -1,7 +1,9 @@
 //! Part of check 1, [`FindingKind::BrokenReference`]: one side removes a
 //! standard trait from the `#[derive(..)]` of a Rust struct or enum, the other
 //! adds code that needs it. Git merges this cleanly, but the result does not
-//! compile (`E0599`, `E0277` or `E0308`).
+//! compile (`E0599`, `E0277` or `E0308`). Also the reverse: one side adds a
+//! trait to the derives, the other implements it by hand (`E0119`); see
+//! [below](#a-derive-and-an-impl).
 //!
 //! # What counts
 //!
@@ -115,16 +117,53 @@
 //! under a name that such a file gives it. A `#[cfg]` on the `mod x;` line of
 //! an enum's file is not looked at either.
 //!
+//! # A derive and an impl
+//!
+//! A struct or enum `P` *gained* a trait when one side and the merged text
+//! derive it, and base and the other side don't. An `impl Default for P` that
+//! the other side added is reported when it is the only one in the merged text
+//! and on that side, and the side with the derive has none. `P` may be written
+//! as a path, the trait as `Debug`, `std::fmt::Debug` or (after a `use
+//! std::fmt`) `fmt::Debug`, and `PartialEq<P>` and `PartialEq<Self>` are
+//! `PartialEq`. Left out:
+//!
+//! - an impl for `&P`, for `P<u32>`, or of a trait with another argument
+//!   (`PartialEq<Other>`);
+//! - a `P` that is generic, defined twice or in another place in some version,
+//!   or that has a new attribute besides the derive;
+//! - a `P` or an impl that a `cfg` may take out: its own, that of a module
+//!   around it or of the file, or that of a `mod x;` line in the merge's files;
+//! - an impl with an attribute that may change it, with generic parameters or a
+//!   `where`, or in a function;
+//! - a trait name that the merge defines, imports from outside `std` or gives
+//!   to another trait (`use std::fmt::Display as Debug`), or that a `use x::*`
+//!   from outside `std` in either file, or a `#[macro_use] extern crate`, may
+//!   bring in;
+//! - a path that does not surely lead to `P`, and a type and trait that a file
+//!   we can't parse names together.
+//!
+//! Known misses: all of the above that do clash, impls from a macro, a trait
+//! under another name (`use std::fmt::Debug as D`), an argument written
+//! otherwise than the type (`PartialEq<crate::a::P> for P`), an impl that takes
+//! the place of another of the same trait in its file, and a type that is new
+//! on both sides. A `#[cfg]` on a `mod x;` line in a file outside the merge
+//! can't be seen, so an impl that it takes out is reported wrongly.
+//!
 //! # Cost
 //!
 //! A comparison of the texts of entities with a derive that a side changed.
 //! Only when one lost a trait: a walk of every version of the files that
 //! define types. Only when a struct surely lost it: a walk of every merged
 //! file, and of the other versions of files with a use.
+//!
+//! When one gained a trait, a count of the `impl .. for` of that trait in the
+//! texts the other side changed. Only when it has more of them: the same walk
+//! for types. Only when a type surely gained it: a walk of the files that name
+//! the type and have an `impl`, and, if one was added, of every merged file.
 
 use super::paths_rust::{
-    children, field_text, name, scope, segments, text, At, Home, Names, Resolver, RustFile, Target,
-    Versions,
+    children, field_text, may_define, name, scope, segments, text, At, Home, Names, Resolver,
+    RustFile, Target, Versions,
 };
 use super::{
     mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
@@ -202,15 +241,19 @@ const SIDES: [MergeSide; 2] = [MergeSide::Ours, MergeSide::Theirs];
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     let rust = || files.iter().filter(|f| f.lang.name() == "rust");
-    if !rust().any(may_drop) {
+    let (drops, clashes) = (rust().any(may_drop), may_clash(rust));
+    if !drops && !clashes {
         return;
     }
     let Some(files) = rust().map(RustFile::new).collect::<Option<Vec<_>>>() else {
         return;
     };
     // `None`: a file can't be parsed again, so it may hold anything.
-    if let Some(found) = findings(&files, opaque) {
-        out.extend(found);
+    if drops {
+        out.extend(findings(&files, opaque).unwrap_or_default());
+    }
+    if clashes {
+        out.extend(conflicting_impls(&files, opaque).unwrap_or_default());
     }
 }
 
@@ -221,22 +264,82 @@ fn may_drop(f: &FileAnalysis) -> bool {
         if f.src[v] == f.src[BASE] || !f.src[BASE].contains("derive(") {
             return false;
         }
-        let side: HashMap<(EntityKind, &str), &str> = f.entities[v]
-            .iter()
-            .filter_map(|e| Some((e.key(), f.src[v].get(e.span.clone())?)))
-            .collect();
-        f.entities[BASE].iter().any(|e| {
-            let base = f.src[BASE].get(e.span.clone()).unwrap_or_default();
-            side.get(&e.key()).is_some_and(|now| {
-                base != *now
-                    && base.contains("derive(")
-                    && derive_counts(base)
-                        .iter()
-                        .zip(derive_counts(now))
-                        .any(|(was, is)| is < *was)
-            })
+        changed_entities(f, v).into_iter().any(|(base, now)| {
+            base.contains("derive(")
+                && derive_counts(base)
+                    .iter()
+                    .zip(derive_counts(now))
+                    .any(|(was, is)| is < *was)
         })
     })
+}
+
+/// The texts, in base and in version `v`, of the entities that differ.
+fn changed_entities<'f>(f: &'f FileAnalysis, v: usize) -> Vec<(&'f str, &'f str)> {
+    let side: HashMap<(EntityKind, &str), &str> = f.entities[v]
+        .iter()
+        .filter_map(|e| Some((e.key(), f.src[v].get(e.span.clone())?)))
+        .collect();
+    let changed = f.entities[BASE].iter().filter_map(|e| {
+        let base = f.src[BASE].get(e.span.clone()).unwrap_or_default();
+        let now = *side.get(&e.key())?;
+        (base != now).then_some((base, now))
+    });
+    changed.collect()
+}
+
+/// Whether one side may have added one of [`TRAITS`] to a derive, and the other
+/// an impl of it, by the texts alone.
+fn may_clash<'f, 'a: 'f, I>(files: impl Fn() -> I) -> bool
+where
+    I: Iterator<Item = &'f FileAnalysis<'a>>,
+{
+    SIDES.into_iter().any(|side| {
+        let mut gained = [false; TRAITS.len()];
+        for f in files() {
+            let v = side.version();
+            if f.src[v] == f.src[BASE] || !f.src[v].contains("derive(") {
+                continue;
+            }
+            for (base, now) in changed_entities(f, v) {
+                let counts = derive_counts(base).into_iter().zip(derive_counts(now));
+                for (gained, (was, is)) in gained.iter_mut().zip(counts) {
+                    *gained |= is > was;
+                }
+            }
+        }
+        let v = side.other().version();
+        gained.contains(&true)
+            && files()
+                .filter(|f| f.src[v] != f.src[BASE] && f.src[v].contains("impl"))
+                .any(|f| {
+                    let counts = impl_counts(f.src[BASE])
+                        .into_iter()
+                        .zip(impl_counts(f.src[v]));
+                    gained
+                        .iter()
+                        .zip(counts)
+                        .any(|(g, (was, is))| *g && is > was)
+                })
+    })
+}
+
+/// How often a text has each of [`TRAITS`] between an `impl` and its `for`.
+fn impl_counts(text: &str) -> [usize; TRAITS.len()] {
+    let mut counts = [0; TRAITS.len()];
+    for head in text.split("impl").skip(1) {
+        let head = head.split(['{', ';']).next().unwrap_or_default();
+        let words = || head.split(|c: char| !c.is_alphanumeric() && c != '_');
+        if !words().any(|w| w == "for") {
+            continue;
+        }
+        for word in words().take_while(|w| *w != "for") {
+            for (count, t) in counts.iter_mut().zip(TRAITS) {
+                *count += usize::from(word == t);
+            }
+        }
+    }
+    counts
 }
 
 /// How often the text of an entity has each of [`TRAITS`] in a `derive(..)`.
@@ -449,11 +552,12 @@ struct Def<'a> {
 
 type Items<'a> = BTreeMap<&'a str, Dropped<'a>>;
 
-/// The structs and enums that every version defines once, in the same place, and
-/// that lost a trait; and the name of every type in base.
-fn dropped<'a>(files: &[RustFile<'_, 'a>]) -> Option<(Items<'a>, BTreeSet<&'a str>)> {
-    // Every definition by name and version; `None` for one we can't use.
-    let mut found: BTreeMap<&str, [Vec<Option<Def>>; 4]> = BTreeMap::new();
+/// Every definition by name and version; `None` for one we can't use.
+type Definitions<'a> = BTreeMap<&'a str, [Vec<Option<Def<'a>>>; 4]>;
+
+/// The definitions of types in every version.
+fn definitions<'a>(files: &[RustFile<'_, 'a>]) -> Option<Definitions<'a>> {
+    let mut found = Definitions::new();
     for (file, f) in files.iter().enumerate() {
         for v in [BASE, OURS, THEIRS, MERGED] {
             let src = f.src[v];
@@ -475,6 +579,13 @@ fn dropped<'a>(files: &[RustFile<'_, 'a>]) -> Option<(Items<'a>, BTreeSet<&'a st
             });
         }
     }
+    Some(found)
+}
+
+/// The structs and enums that every version defines once, in the same place, and
+/// that lost a trait; and the name of every type in base.
+fn dropped<'a>(files: &[RustFile<'_, 'a>]) -> Option<(Items<'a>, BTreeSet<&'a str>)> {
+    let found = definitions(files)?;
     let old = found
         .iter()
         .filter(|(_, defs)| !defs[BASE].is_empty())
@@ -718,6 +829,320 @@ fn defines(item: Node, src: &str, function: &str) -> bool {
 
 fn in_block(node: Node) -> bool {
     std::iter::successors(node.parent(), Node::parent).any(|n| n.kind() == "block")
+}
+
+// ---------------------------------------------------------------- Impls
+
+/// A struct or enum that gained a derived trait on one side.
+struct Gained<'a> {
+    /// Where every version defines it.
+    home: Home<'a>,
+    /// The traits ours, and theirs, added.
+    by: [BTreeSet<&'static str>; 2],
+}
+
+impl<'a> Versions<'a> for Gained<'a> {
+    fn home(&self, _: usize) -> &Home<'a> {
+        &self.home
+    }
+}
+
+/// An `impl t for p` that one side added to a file.
+struct Added<'a> {
+    p: &'a str,
+    t: &'static str,
+    file: usize,
+    /// The side that added `t` to the derives, not the impl.
+    side: MergeSide,
+}
+
+/// Each impl that one side added of a trait that the other added to the derives.
+/// `None` when a file can't be parsed again.
+fn conflicting_impls(files: &[RustFile], opaque: &[&str]) -> Option<Vec<Finding>> {
+    let gained = gained(files)?;
+    let mut added = added_impls(files, &gained)?;
+    if added.is_empty() {
+        return Some(Vec::new());
+    }
+    drop_unclear(files, opaque, &gained, &mut added)?;
+    let paths = Resolver::new(files, &gained);
+    let mut out = Vec::new();
+    for a in &added {
+        if !surely_implements(&paths, a)? {
+            continue;
+        }
+        let Added { p, t, side, .. } = a;
+        out.push(Finding {
+            path: files.get(a.file)?.path.map(str::to_string),
+            kind: FindingKind::BrokenReference,
+            symbol: p.to_string(),
+            side: Some(*side),
+            message: format!(
+                "{} added `{t}` to the derives of `{p}`, but {} added `impl {t} for {p}`",
+                side.name(),
+                side.other().name(),
+            ),
+        });
+    }
+    Some(out)
+}
+
+/// The structs and enums that every version defines once, in the same place, and
+/// that gained a trait.
+fn gained<'a>(files: &[RustFile<'_, 'a>]) -> Option<BTreeMap<&'a str, Gained<'a>>> {
+    let mut out = BTreeMap::new();
+    for (name, defs) in definitions(files)? {
+        let [Some(base), Some(ours), Some(theirs), Some(merged)] = defs.map(only) else {
+            continue;
+        };
+        let all = [&base, &ours, &theirs, &merged];
+        let same = |d: &&Def| d.home.file == base.home.file && d.home.scope == base.home.scope;
+        if !all.iter().all(same)
+            || all.iter().any(|d| d.generic)
+            || !merged.attrs.others.is_subset(&base.attrs.others)
+        {
+            continue;
+        }
+        // `#[cfg_attr(.., derive(Default))]`, or a `cfg` on the type itself.
+        let maybe = |t: &str| {
+            let mut others = all.iter().flat_map(|d| &d.attrs.others);
+            others.any(|a| ["cfg", "cfg_attr", t].iter().any(|w| mentions(a, w)))
+        };
+        let [was, is] = [&base, &merged].map(|d| d.attrs.traits());
+        let sides = [&ours, &theirs].map(|d| d.attrs.traits());
+        let by = [(0, 1), (1, 0)].map(|(x, y): (usize, usize)| {
+            is.iter()
+                .filter(|t| sides[x].contains(*t) && !sides[y].contains(*t) && !was.contains(*t))
+                .filter(|t| !maybe(t))
+                .copied()
+                .collect::<BTreeSet<_>>()
+        });
+        if by.iter().any(|traits| !traits.is_empty()) {
+            let home = merged.home;
+            out.insert(name, Gained { home, by });
+        }
+    }
+    Some(out)
+}
+
+/// The files with an impl of one of [`TRAITS`] for one of `gained`, by the
+/// names alone; a file is there once for each impl.
+type Impls<'a> = BTreeMap<(&'a str, &'static str), Vec<usize>>;
+
+fn impls<'a>(
+    files: &[RustFile<'_, 'a>],
+    gained: &BTreeMap<&'a str, Gained<'a>>,
+    v: usize,
+) -> Option<Impls<'a>> {
+    let mut out = Impls::new();
+    for (file, f) in files.iter().enumerate() {
+        let src = f.src[v];
+        if !src.contains("impl") || !gained.keys().any(|p| src.contains(p)) {
+            continue;
+        }
+        walk(&*f.trees[v].get()?, |node| {
+            let Some((p, t)) = own_impl(node, src) else {
+                return;
+            };
+            if let Some((p, _)) = gained.get_key_value(p) {
+                out.entry((*p, t)).or_default().push(file);
+            }
+        });
+    }
+    Some(out)
+}
+
+/// The one impl in the merged text of each gained trait, if the other side
+/// added it and the side with the derive has none.
+fn added_impls<'a>(
+    files: &[RustFile<'_, 'a>],
+    gained: &BTreeMap<&'a str, Gained<'a>>,
+) -> Option<Vec<Added<'a>>> {
+    let mut out = Vec::new();
+    if gained.is_empty() {
+        return Some(out);
+    }
+    for ((p, t), at) in impls(files, gained, MERGED)? {
+        let by = gained.get(p).map(|g| &g.by).into_iter().flatten();
+        let side = SIDES.into_iter().zip(by).find(|(_, by)| by.contains(t));
+        if let (Some((side, _)), [file]) = (side, &at[..]) {
+            let file = *file;
+            out.push(Added { p, t, file, side });
+        }
+    }
+    if out.is_empty() {
+        return Some(out);
+    }
+    let base = impls(files, gained, BASE)?;
+    let sides = [impls(files, gained, OURS)?, impls(files, gained, THEIRS)?];
+    out.retain(|a| {
+        let key = (a.p, a.t);
+        let [ours, theirs] = &sides;
+        let (own, other) = match a.side {
+            MergeSide::Ours => (ours, theirs),
+            MergeSide::Theirs => (theirs, ours),
+        };
+        !own.contains_key(&key)
+            && other.get(&key).is_some_and(|at| at[..] == [a.file])
+            && !base.get(&key).is_some_and(|at| at.contains(&a.file))
+    });
+    Some(out)
+}
+
+/// `P` and the trait of an `impl Trait for P`, by their last names. `None` for
+/// one that a derive on `P` can't clash with, or may not.
+fn own_impl<'a>(node: Node, src: &'a str) -> Option<(&'a str, &'static str)> {
+    if node.kind() != "impl_item" {
+        return None;
+    }
+    let path = node.child_by_field_name("trait")?;
+    let named = last(text(path, src)?);
+    let t = TRAITS.into_iter().find(|t| *t == named)?;
+    let ty = node.child_by_field_name("type").filter(|ty| is_path(*ty))?;
+    // `impl !Clone for P {}`.
+    if children(node).iter().any(|n| n.kind() == "!") {
+        return None;
+    }
+    let ty = text(ty, src)?;
+    if let Some(arguments) = path.child_by_field_name("type_arguments") {
+        let mut arguments = children(arguments);
+        arguments.retain(Node::is_named);
+        let [one] = arguments[..] else {
+            return None;
+        };
+        text(one, src).filter(|a| *a == "Self" || *a == ty)?;
+    }
+    Some((last(ty), t))
+}
+
+/// Take out each impl whose trait's name may mean another trait, and each that
+/// may not be compiled together with its type.
+fn drop_unclear<'a>(
+    files: &[RustFile<'_, 'a>],
+    opaque: &[&str],
+    gained: &BTreeMap<&'a str, Gained<'a>>,
+    added: &mut Vec<Added<'a>>,
+) -> Option<()> {
+    let mut traits = BTreeSet::new();
+    let mut types = BTreeSet::new();
+    // The files with a glob, and the names of modules under a `cfg`.
+    let mut globs = BTreeSet::new();
+    let mut modules = BTreeSet::new();
+    let mut any_derive = false;
+    for (file, f) in files.iter().enumerate() {
+        let src = f.src[MERGED];
+        walk(&*f.trees[MERGED].get()?, |node| match node.kind() {
+            "trait_item" => traits.extend(name(node, "name", src)),
+            "use_as_clause" => traits.extend(name(node, "alias", src)),
+            "use_declaration" => {
+                let path = field_text(node, "argument", src).unwrap_or_default();
+                if !from_std(path) {
+                    traits.extend(TRAITS.into_iter().filter(|t| mentions(path, t)));
+                }
+                if foreign_glob(node, src) {
+                    globs.insert(file);
+                }
+            }
+            "extern_crate_declaration" => {
+                let attrs = attributes(node, src);
+                any_derive |= attrs.iter().any(|a| mentions(a, "macro_use"));
+            }
+            "mod_item" if node.child_by_field_name("body").is_none() => {
+                let attrs = attributes(node, src);
+                if under_cfg(node, src) || attrs.iter().any(|a| mentions(a, "cfg_attr")) {
+                    modules.extend(name(node, "name", src));
+                }
+            }
+            "struct_item" | "enum_item" => {
+                let own = name(node, "name", src).filter(|n| gained.contains_key(n));
+                types.extend(own.filter(|_| under_cfg(node, src)));
+            }
+            _ => {}
+        });
+    }
+    let gated = |file: usize| {
+        let path = files.get(file).and_then(|f| f.path).unwrap_or_default();
+        path.split(['/', '\\'])
+            .any(|c| modules.contains(c.strip_suffix(".rs").unwrap_or(c)))
+    };
+    added.retain(|Added { p, t, file, .. }| {
+        let Some(home) = gained.get(p).map(|g| g.home.file) else {
+            return false;
+        };
+        !any_derive
+            && !traits.contains(t)
+            && !types.contains(p)
+            && ![*file, home].iter().any(|f| globs.contains(f) || gated(*f))
+            && !opaque.iter().any(|o| mentions(o, p) && mentions(o, t))
+            && !may_define(opaque, "trait", t)
+    });
+    Some(())
+}
+
+/// Whether the merged impl is surely of the standard library's trait, for the
+/// type that gained it, and always compiled. `None` when its file can't be
+/// parsed again.
+fn surely_implements<'a>(
+    paths: &Resolver<'_, '_, 'a, Gained<'a>>,
+    added: &Added<'a>,
+) -> Option<bool> {
+    let f = paths.files.get(added.file)?;
+    let src = f.src[MERGED];
+    let tree = f.trees[MERGED].get()?;
+    let mut names = Names::new(Target::Enum);
+    let (mut imports, mut modules) = (Vec::new(), BTreeSet::new());
+    let mut item = None;
+    walk(&tree, |node| {
+        match node.kind() {
+            "impl_item" if own_impl(node, src) == Some((added.p, added.t)) => item = Some(node),
+            "use_declaration" => imports.extend(field_text(node, "argument", src)),
+            "mod_item" => modules.extend(name(node, "name", src)),
+            // The type itself: nothing would resolve to it.
+            "struct_item"
+                if name(node, "name", src).is_some_and(|n| paths.items.contains_key(n)) =>
+            {
+                return;
+            }
+            _ => {}
+        }
+        names.add(node, src);
+    });
+    // Whether `m` in `m::Debug` is the module of the standard library.
+    let of_std = |m: &str| {
+        let mut named = imports.iter().filter(|path| mentions(path, m)).peekable();
+        matches!(m, "clone" | "cmp" | "default" | "fmt" | "hash" | "marker")
+            && !modules.contains(m)
+            && named.peek().is_some()
+            && named.all(|path| from_std(path) && !mentions(path, "as"))
+    };
+    let sure = || {
+        let item: Node = item?;
+        let conditional = children(item)
+            .iter()
+            .any(|n| matches!(n.kind(), "type_parameters" | "where_clause"));
+        Attrs::of(item, src).filter(Attrs::harmless)?;
+        if conditional || under_cfg(item, src) {
+            return None;
+        }
+        let path = field_text(item, "trait", src)?;
+        let path = path.split('<').next()?;
+        let known = match segments(path)[..] {
+            [_] => true,
+            [m, _] => of_std(m),
+            _ => from_std(path),
+        };
+        let ty = field_text(item, "type", src)?;
+        let (scope, nested) = scope(item, src)?;
+        let at = At {
+            v: MERGED,
+            file: added.file,
+            names: &names,
+            scope,
+            nested,
+        };
+        (known && !nested && paths.resolve(&segments(ty), &at)? == added.p).then_some(())
+    };
+    Some(sure().is_some())
 }
 
 // ---------------------------------------------------------------- Uses
@@ -1933,6 +2358,46 @@ mod tests {
             ("{99999999999999999999999:?}", None),
         ] {
             assert_eq!(debug_slots(format), want, "{format}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_parsed_unless_a_derive_meets_an_impl() {
+        let plain = "pub struct P {\n    pub x: i32,\n}\n";
+        let derived = format!("#[derive(Default)]\n{plain}");
+        let imp = "impl Default for crate::a::P {\n    fn default() -> Self {\n        Self { x: 1 }\n    }\n}\n";
+        let clone = "impl Clone for crate::a::P {\n    fn clone(&self) -> Self {\n        Self { x: 1 }\n    }\n}\n";
+        let field = plain.replace("i32,\n", "i32,\n    pub y: i32,\n");
+        for (name, user, ours) in [
+            ("only a derive", "fn b() {}\n", &derived),
+            ("only an impl", imp, &field),
+            ("another trait", clone, &derived),
+            (
+                "a use",
+                "fn b() -> impl Fn() {\n    crate::a::P::default;\n    || ()\n}\n",
+                &derived,
+            ),
+        ] {
+            assert_eq!(cost_of(user, plain, ours), (false, 0, 0), "{name}");
+        }
+        let (gate, peak, found) = cost_of(imp, plain, &derived);
+        assert!(!gate && peak > 0, "{gate} {peak}");
+        assert_eq!(found, 1);
+    }
+
+    #[test]
+    fn the_traits_an_impl_is_of() {
+        for (text, want) in [
+            ("impl Default for P {}", vec!["Default"]),
+            ("impl std::cmp::PartialEq<P> for P {}", vec!["PartialEq"]),
+            ("impl P { fn f(x: Default) { for y in x {} } }", vec![]),
+            ("impl From<P> for Default {}", vec![]),
+            ("impl", vec![]),
+            ("é impl Clone for é", vec!["Clone"]),
+        ] {
+            let counts = impl_counts(text);
+            let found = TRAITS.iter().zip(counts).filter(|(_, n)| *n > 0);
+            assert_eq!(found.map(|(t, _)| *t).collect::<Vec<_>>(), want, "{text}");
         }
     }
 
