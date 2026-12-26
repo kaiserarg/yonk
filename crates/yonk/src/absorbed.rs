@@ -776,8 +776,12 @@ const MAX_RUNS: usize = 64;
 /// - The lines that enclose the added line, by indentation, are the same, and
 ///   so is its top-level entity.
 /// - No run closes a JSX tag that it did not open ([`closes_foreign_tag`]).
+/// - No run closes a tag or a type argument list with a `>` whose `<` it does
+///   not have, or the other way round ([`splits_angles`]).
 /// - No run ends in something that takes the next line ([`loose_end`]) or
 ///   stands before a line that continues it ([`continues`]).
+/// - No run comes between a line that takes the next one and that next line,
+///   when the shorter side added either of them ([`governs`]).
 /// - No run above the added line can end the code before it ([`exits`]), shift
 ///   its number or position ([`numbered`], [`positional`]), or stand before a
 ///   directive or docstring, which has to come first.
@@ -793,17 +797,34 @@ fn same_place(path: &str, [short, long]: [&Version; 2], held: &More) -> Result<(
     }
 
     let jsx = lang == Language::Tsx || lang == Language::JavaScript;
+    let angles = jsx || lang == Language::TypeScript;
+    let filled = |line: &&str| !line.trim().is_empty();
     for (gone, new) in &held.runs {
         for (version, run) in [(short, gone), (long, new)] {
             let lines = version.lines.get(run.clone()).ok_or("its lines are lost")?;
             if jsx && closes_foreign_tag(&lines.join("\n")) {
                 return Err("its extra lines close a JSX tag that they do not open".into());
             }
+            if angles && splits_angles(&lines.join("\n")) {
+                return Err("its extra lines have only one end of a tag or type".into());
+            }
             let rest = version.lines.get(run.end..).unwrap_or_default();
-            let next = rest.iter().find(|l| !l.trim().is_empty());
+            let next = rest.iter().find(|l| filled(l));
             if loose_end(lang, lines) || next.is_some_and(|next| continues(lines, next)) {
                 return Err("its extra lines may take over the line after them".into());
             }
+        }
+        // The lines that the run comes between on the shorter side.
+        let (above, below) = (&short.lines[..gone.start], &short.lines[gone.end..]);
+        let last = above.iter().rposition(&filled);
+        let next = below.iter().position(&filled).map(|i| gone.end + i);
+        let theirs = [last, next]
+            .into_iter()
+            .flatten()
+            .any(|at| held.added.get(at).is_some_and(|added| *added));
+        let first = long.lines[new.clone()].iter().find(|l| filled(l));
+        if theirs && governs(lang, above, first.unwrap_or(&"")) {
+            return Err("its extra lines come between a line and the one it applies to".into());
         }
     }
 
@@ -1028,6 +1049,53 @@ fn stays_open(text: &str) -> bool {
     false
 }
 
+/// Whether `text` has a `>` or `/>` without its `<`, or a `<` without its `>`:
+/// the lines around it are then in another tag, or type argument list, than
+/// they were. A `<` or `>` with a space on both sides, or in `<=`, `>=`, `<<`
+/// or `>>` after a space, compares or shifts. Text in strings and comments
+/// counts too: that can only refuse more.
+fn splits_angles(text: &str) -> bool {
+    let mut open = Vec::new();
+    let mut quote = None;
+    let mut before = '\n';
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let next = chars.peek().copied().unwrap_or('\n');
+        let in_tag = open.last() == Some(&'>');
+        if quote.is_some() {
+            if quote == Some(c) {
+                quote = None;
+            }
+            before = c;
+            continue;
+        }
+        match c {
+            // Elsewhere an apostrophe may be JSX text.
+            '"' | '\'' | '`' if in_tag => quote = Some(c),
+            '(' => open.push(')'),
+            '[' => open.push(']'),
+            '{' => open.push('}'),
+            ')' | ']' | '}' if open.pop() != Some(c) => return true,
+            '>' if before == '=' => {}
+            '>' if in_tag => {
+                open.pop();
+            }
+            '<' | '>' if before == ' ' && matches!(next, ' ' | '=') => {}
+            '<' | '>' if before == ' ' && next == c => while chars.next_if_eq(&c).is_some() {},
+            '<' => open.push('>'),
+            '>' => return true,
+            _ => {}
+        }
+        // A `<` at the start of a line opens a tag, however it is spaced.
+        before = match c {
+            ' ' | '\t' if before == '\n' => '\n',
+            '\t' => ' ',
+            _ => c,
+        };
+    }
+    quote.is_some() || open.contains(&'>')
+}
+
 /// Words that need what comes after them.
 const OPEN_WORDS: &[&str] = &[
     "abstract",
@@ -1145,6 +1213,49 @@ fn continues(lines: &[&str], next: &str) -> bool {
         || (last.ends_with(quote) && string.starts_with(quote))
 }
 
+/// Whether the last of the lines `above` applies to the line right after it,
+/// such as a comment, a decorator or an `if` without braces, or `next` would
+/// continue its statement. A line that opens a block applies to all of it.
+fn governs(lang: Language, above: &[&str], next: &str) -> bool {
+    let Some(end) = above.iter().rposition(|l| !l.trim().is_empty()) else {
+        return false;
+    };
+    let last = above[end].trim();
+    let python = lang == Language::Python;
+    let comment =
+        ["//", "/*", "*/"].iter().any(|mark| last.contains(mark)) || (python && last.contains('#'));
+    if !comment && (last.ends_with(['{', '(', '[']) || (python && last.ends_with(':'))) {
+        return false;
+    }
+    // Up to the line that opens the last `)`.
+    let mut start = end;
+    let mut unopened = 0usize;
+    loop {
+        for c in above[start].chars().rev() {
+            match c {
+                ')' => unopened += 1,
+                '(' => unopened = unopened.saturating_sub(1),
+                _ => {}
+            }
+        }
+        if unopened == 0 || start == 0 {
+            break;
+        }
+        start -= 1;
+    }
+    let lines = &above[start..=end];
+    // A bracket in a string may pair the last `)` with the wrong `(`.
+    let head = |line: &&str| {
+        indent(line).len() <= indent(above[end]).len()
+            && HEADS.contains(&first_word(
+                line.trim_start().trim_start_matches('}').trim_start(),
+            ))
+    };
+    loose_end(lang, lines)
+        || continues(lines, next)
+        || (last.ends_with(')') && lines.iter().any(head))
+}
+
 /// Words that leave a block, and the usual names of calls that never return.
 const EXITS: &[&str] = &[
     "return",
@@ -1193,7 +1304,8 @@ fn numbered(lang: Language, line: &str) -> bool {
 }
 
 /// The line that opens the list which line `at` is a member of, if a member's
-/// position in it matters: arguments, parameters, arrays and tuples. A `(`
+/// position in it matters: arguments, also of types, parameters, arrays and
+/// tuples. A `(`
 /// that only groups, as in `return (`, opens none. Brackets in strings and
 /// comments count too, so the line that encloses `at` is looked at as well.
 fn positional(lang: Language, lines: &[&str], at: usize) -> Option<usize> {
@@ -1202,7 +1314,7 @@ fn positional(lang: Language, lines: &[&str], at: usize) -> Option<usize> {
         let before = before.trim_end();
         let word = last_word(before);
         match rest.as_bytes().first() {
-            Some(b'[') => true,
+            Some(b'[' | b'<') => true,
             Some(b'(') if lang == Language::Python => word != "import",
             Some(b'(') => {
                 !GROUPS.contains(&word)
@@ -1221,7 +1333,7 @@ fn positional(lang: Language, lines: &[&str], at: usize) -> Option<usize> {
     };
     if let Ok(Some(parent)) = parent(lines, at) {
         let last = lines[parent].trim_end().len().saturating_sub(1);
-        if lines[parent].trim_end().ends_with(['(', '[']) && opens_list(parent, last) {
+        if lines[parent].trim_end().ends_with(['(', '[', '<']) && opens_list(parent, last) {
             return Some(parent);
         }
     }
@@ -2884,6 +2996,128 @@ export function ShareMenu({
         file("case", "a.ts", [base, short, long]).stays("a.ts", "take over the line after");
     }
 
+    /// The shorter side adds a line that applies to the next one, and the
+    /// longer side has another line between the two.
+    #[test]
+    fn an_extra_line_after_one_that_applies_to_the_next_stays() {
+        let ts = "function f(x: number) {\n  z()\n";
+        let js = "function f(x) {\n  z()\n";
+        let py = "def f(x):\n    z()\n";
+        let go = "package a\n\nfunc f(x int) {\n\tz()\n}\n\n";
+        for (i, (name, head, governor, extra, governed, tail)) in [
+            ("a.ts", ts, "  if (x)\n", "  b()\n", "  a()\n", "}\n"),
+            ("a.js", js, "  if (x)\n", "  b()\n", "  a()\n", "}\n"),
+            ("a.ts", ts, "  if (x)\n\n", "  b()\n", "  a()\n", "}\n"),
+            (
+                "a.ts",
+                ts,
+                "  if (\n    x\n  )\n",
+                "  b()\n",
+                "  a()\n",
+                "}\n",
+            ),
+            ("a.ts", ts, "  while (x)\n", "  b()\n", "  a()\n", "}\n"),
+            (
+                "a.ts",
+                ts,
+                "  for (const y of x)\n",
+                "  b()\n",
+                "  a()\n",
+                "}\n",
+            ),
+            (
+                "a.ts",
+                ts,
+                "  if (x) {\n    c()\n  } else\n",
+                "  b()\n",
+                "  a()\n",
+                "}\n",
+            ),
+            (
+                "a.ts",
+                ts,
+                "  // @ts-expect-error\n",
+                "  b()\n",
+                "  a()\n",
+                "}\n",
+            ),
+            (
+                "a.ts",
+                ts,
+                "  /* eslint-disable-next-line */\n",
+                "  b()\n",
+                "  a()\n",
+                "}\n",
+            ),
+            ("a.ts", ts, "  const y =\n", "  b()\n", "  a()\n", "}\n"),
+            // The extra line goes on with the shared statement.
+            ("a.ts", ts, "  c()\n", "  .b()\n", "  a()\n", "}\n"),
+            (
+                "a.py",
+                py,
+                "    # noqa: F821\n",
+                "    b()\n",
+                "    a()\n",
+                "",
+            ),
+            (
+                "a.go",
+                go,
+                "//go:noinline\n",
+                "func b() {}\n\n",
+                "func a() {}\n",
+                "",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let base = format!("{head}{tail}");
+            let short = format!("{head}{governor}{governed}{tail}");
+            let long = format!("{head}{governor}{extra}{governed}{tail}");
+            let r = file(&format!("applies-{i}"), name, [&base, &short, &long]);
+            r.stays(name, "the one it applies to");
+        }
+        // The comment is in the base, and only the line under it is new.
+        let base = "// @ts-expect-error\nz()\n";
+        let short = "// @ts-expect-error\na()\nz()\n";
+        let long = "// @ts-expect-error\nb()\na()\nz()\n";
+        file("applies-base", "a.ts", [base, short, long]).stays("a.ts", "the one it applies to");
+    }
+
+    /// `c` is a prop of `Menu` on the shorter side and of `Foo` on the longer.
+    #[test]
+    fn a_jsx_tag_split_around_a_shared_attribute_stays() {
+        let head = "export const m = (\n  <>\n    <Menu\n      a\n";
+        for (i, (extra, tail)) in [
+            ("      />\n      <Foo\n", "    />\n  </>\n)\n"),
+            ("      b />\n      <Foo\n", "    />\n  </>\n)\n"),
+            ("      /><Foo\n", "    />\n  </>\n)\n"),
+            ("      ></Menu>\n      <Menu\n", "    ></Menu>\n  </>\n)\n"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for name in ["a.tsx", "a.jsx"] {
+                let parts = [head, extra, "      c\n", tail];
+                let r = grown(&format!("split-{i}-{name}"), name, parts);
+                r.both(name, |_, got| {
+                    let said = got.expect_err(extra);
+                    let split = said.contains("only one end of a tag");
+                    assert!(split || said.contains("close a JSX tag"), "{said}");
+                });
+            }
+        }
+        // The same with type arguments.
+        let parts = [
+            "type T = P<\n  Q<\n    A\n",
+            "    >,\n    Q<\n",
+            "    | C\n",
+            "  >\n>\n",
+        ];
+        grown("split-type", "a.ts", parts).stays("a.ts", "only one end of a tag");
+    }
+
     /// Versions of `head`, some lines and `tail`: the shorter side adds `shared`
     /// after `last`, the longer one `extra` and `shared`.
     fn grown(tag: &str, name: &str, [head, extra, shared, tail]: [&str; 4]) -> Repo {
@@ -3017,6 +3251,10 @@ export function ShareMenu({
             ("a.ts", ["const l = [\n  a,\n", "  x,\n", "  c,\n", "]\n"]),
             ("a.ts", ["go(\n  '{',\n", "  x,\n", "  c,\n", ")\n"]),
             (
+                "a.ts",
+                ["type T = P<\n  A,\n", "  X,\n", "  C,\n", "  D\n>\n"],
+            ),
+            (
                 "a.py",
                 ["def f(\n    a,\n", "    x,\n", "    c,\n", "):\n    pass\n"],
             ),
@@ -3085,6 +3323,16 @@ export function ShareMenu({
                     "",
                 ],
             ),
+            // Another prop of the same tag.
+            (
+                "a.tsx",
+                [
+                    "const m = (\n  <Menu\n    a\n",
+                    "    b={(x) => x > 1}\n",
+                    "    c\n",
+                    "  />\n)\n",
+                ],
+            ),
             // Names, not positions.
             (
                 "a.ts",
@@ -3118,6 +3366,17 @@ export function ShareMenu({
         .enumerate()
         {
             grown(&format!("fine-{i}"), name, parts).keeps_long(name);
+        }
+        // The shared line above opens a block, or is a whole call.
+        for (tag, above) in [
+            ("opens", "  g(() => {\n"),
+            ("call", "  g(() => {\n    h(\n      1\n    )\n"),
+        ] {
+            let base = "function f() {\n  a()\n}\n";
+            let with =
+                |extra: &str| format!("function f() {{\n  a()\n{above}{extra}    b()\n  }})\n}}\n");
+            let (short, long) = (with(""), with("    c()\n"));
+            file(&format!("fine-{tag}"), "a.ts", [base, &short, &long]).keeps_long("a.ts");
         }
     }
 
@@ -3197,6 +3456,57 @@ export function ShareMenu({
             ("a <", false),
         ] {
             assert_eq!(closes_foreign_tag(text), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn split_angles() {
+        for (text, want) in [
+            ("", false),
+            ("é <Ünit a=\">\">ß</Ünit>", false),
+            ("<A x={y > 1} f={() => 1} />", false),
+            ("<>Don't</>", false),
+            ("const m = new Map<string, () => void>()", false),
+            ("const b = a > 1 && c < 2 || d >= 3 || e <= 4", false),
+            ("const b = (a << 2) + (a >> 1) + (a >>> 1)", false),
+            ("b={(x) => x}", false),
+            ("/>", true),
+            (">", true),
+            ("b />", true),
+            ("b={1}>", true),
+            ("<Foo", true),
+            ("  < Foo", true),
+            ("/>\n<Foo", true),
+            ("<A />\n/>\n<A", true),
+            ("<A b=\"", true),
+            ("(<A)", true),
+        ] {
+            assert_eq!(splits_angles(text), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn governing_lines() {
+        let (ts, py) = (Language::TypeScript, Language::Python);
+        for (lang, above, next, want) in [
+            (ts, "", "b()", false),
+            (ts, "a()\n\n", "b()", false),
+            (ts, "f(\n  a\n)", "b()", false),
+            (ts, "f(() => {\n  if (a) b()\n})", "b()", false),
+            (ts, "if (x)\n  a()", "b()", false),
+            (ts, "if (x) {", "b()", false),
+            (ts, "a,", "b,", false),
+            (ts, "if (x)", "b()", true),
+            (ts, "f(() => {\n  if (\n    s === ')'\n  )", "b()", true),
+            (ts, "f(() => {\n  if (a &&\n    s === ')')", "b()", true),
+            (ts, "@Component({\n  a: 1,\n})", "b()", true),
+            (ts, "// see {", "b()", true),
+            (ts, "a", ".b()", true),
+            (py, "if x:", "b()", false),
+            (py, "# note:", "b()", true),
+        ] {
+            let lines: Vec<&str> = above.lines().collect();
+            assert_eq!(governs(lang, &lines, next), want, "{above} | {next}");
         }
     }
 
