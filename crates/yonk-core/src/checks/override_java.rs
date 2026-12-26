@@ -1,9 +1,10 @@
 //! Part of check 1, [`FindingKind::BrokenReference`]: one side removes a
-//! method from a Java class or interface, or changes its parameters or its
-//! return type, and the other adds an `@Override` of it as it was. Git merges
-//! this cleanly, but the result does not compile (`method does not override or
-//! implement a method from a supertype`, or `return type int is not compatible
-//! with long`).
+//! method from a Java class or interface, changes its parameters or its return
+//! type, or makes it static or more visible, and the other adds an `@Override`
+//! of it as it was. Git merges this cleanly, but the result does not compile
+//! (`method does not override or implement a method from a supertype`, `return
+//! type int is not compatible with long`, `overridden method is static`, or
+//! `attempting to assign weaker access privileges; was public`).
 //!
 //! # A removed method
 //!
@@ -53,14 +54,35 @@
 //! method of the same name whose return type was already wrong before the
 //! merge, with or without `@Override`, keeps the check silent.
 //!
-//! Known misses: two reference types, arrays included, as the new one may be a
-//! subtype; a type parameter as the return type or that of a parameter; an
-//! override without `@Override`; the accessors of a record, and methods named
-//! like those of `Object` or of every enum; an override that another supertype
-//! still agrees with; `[]` added or removed after the parameters
-//! (`int size()[]`); a method of a type nested more than one level deep.
+//! A public method without `@Override` counts too when its class, enum or
+//! record names the interface with the method in its own `implements`: it can
+//! only be the implementation.
 //!
-//! # Both
+//! Known misses: two reference types, arrays included, as the new one may be a
+//! subtype; a type parameter as the return type or that of a parameter; any
+//! other override without `@Override`, as one of a superclass's method, under
+//! an indirect interface or in an anonymous class; a method that was there
+//! before its class got the `implements`; the accessors of a record, and
+//! methods named like those of `Object` or of every enum; an override that
+//! another supertype still agrees with; `[]` added or removed after the
+//! parameters (`int size()[]`); a method of a type nested more than one level
+//! deep.
+//!
+//! # A method made static or more visible
+//!
+//! An `@Override` that one side added, when the other side made the method
+//! `static`, or gave it an access (package-private, `protected`, `public`)
+//! above that of the override, and the merge kept both. A method of an
+//! interface is public with or without the word. The supertype must be the
+//! same kind of type in every version, and have only that method for the
+//! override to match, as for a return type; the rules for doubt are the same.
+//!
+//! Known misses: an override without `@Override`; one that was there before
+//! and whose access the other side lowered; a method made `static final`; an
+//! override that another supertype's method still fits; a method of a type
+//! nested more than one level deep.
+//!
+//! # All of them
 //!
 //! A type in another file is found as in the `impls_java` module: by package,
 //! in the same source tree or, from a test tree, the main tree of its module.
@@ -73,10 +95,12 @@
 //!
 //! Nothing but a look at the entities' names and headers unless a side removed
 //! a method from a Java type, changed the types or number of a method's
-//! parameters, or changed a return type to or from a primitive or `void`, and
-//! the other changed a Java file that has the word `Override` and that
-//! method's name. Then one walk of each Java file per version, and of the
-//! input versions only when the merged text has such an `@Override`.
+//! parameters, changed a return type to or from a primitive or `void`, or
+//! added `static` or a wider access to a method, and the other changed a Java
+//! file that has the word `Override` and that method's name. For a return type
+//! in a file with an interface, `implements` does instead of `Override`. Then
+//! one walk of each Java file per version, and of the input versions only when
+//! the merged text has such an override.
 
 use super::{
     strip_dup_suffix, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS,
@@ -121,15 +145,24 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     let mut names = candidates(&files);
     names.extend(reparametered(&files));
     let retyped = retyped(&files);
-    if names.is_empty() && retyped.is_empty() {
+    let remodified = remodified(&files);
+    if names.is_empty() && retyped.is_empty() && remodified.is_empty() {
         return;
     }
+    let changes = [
+        (Change::Returns, &retyped),
+        (Change::Static, &remodified),
+        (Change::Weaker, &remodified),
+    ];
     let Some(merged) = Version::new(&files, MERGED) else {
         return;
     };
     let mut dangling = merged.dangling(&names);
-    let mut clashing = merged.clashing(&retyped);
-    clashing.retain(|c| c.method.is_override);
+    let mut clashing: Vec<Clashing> = changes
+        .iter()
+        .flat_map(|(change, names)| merged.clashing(names, *change))
+        .collect();
+    clashing.retain_mut(|c| c.method.is_override || merged.implements(c));
     if dangling.is_empty() && clashing.is_empty() {
         return;
     }
@@ -144,9 +177,12 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
         // Without a target before the merge.
         let old: HashSet<&str> = v.dangling(&names).iter().map(|d| d.method.name).collect();
         dangling.retain(|d| !old.contains(d.method.name));
-        // With a wrong return type before the merge.
-        let old: HashSet<&str> = v.clashing(&retyped).iter().map(|c| c.method.name).collect();
-        clashing.retain(|c| !old.contains(c.method.name));
+        // Wrong in the same way before the merge.
+        for (change, names) in changes {
+            let old = v.clashing(names, change);
+            let old: HashSet<&str> = old.iter().map(|c| c.method.name).collect();
+            clashing.retain(|c| c.change != change || !old.contains(c.method.name));
+        }
     }
 
     // The name of the supertype the method was in.
@@ -190,7 +226,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     }
     for (key, target) in broken {
         let did = format!("removed `{target}.{}`", key.1);
-        report(&files, &merged, key, &did, "", out);
+        report(&files, &merged, key, &did, "an `@Override` of it", out);
     }
     for (key, [up, old, new]) in moved {
         let did = format!(
@@ -198,15 +234,15 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
             key.1
         );
         // The override has exactly the old ones.
-        let how = format!(" with `{old}`");
-        report(&files, &merged, key, &did, &how, out);
+        let what = format!("an `@Override` of it with `{old}`");
+        report(&files, &merged, key, &did, &what, out);
     }
 
-    // The supertype's name, its method's return type before and after, and
-    // that of the override.
-    let mut wrong: BTreeMap<Key, [String; 4]> = BTreeMap::new();
+    // The supertype's name, its method's return type or access before and
+    // after, and that of the override; and whether that has an `@Override`.
+    let mut wrong: BTreeMap<(Change, Key), ([String; 4], bool)> = BTreeMap::new();
     for c in &clashing {
-        let (Some(ty), Some(returns)) = (merged.types.get(c.ty), c.method.returns) else {
+        let Some(ty) = merged.types.get(c.ty) else {
             continue;
         };
         let reached = || c.chain.iter().filter_map(|&t| merged.types.get(t));
@@ -227,7 +263,14 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
             added.retain(|&t| {
                 adder.types.get(t).is_some_and(|t| {
                     t.methods.iter().any(|m| {
-                        m.is_override && m.surely_matches(c.method) && m.returns == c.method.returns
+                        (m.is_override || !c.method.is_override)
+                            && m.surely_matches(c.method)
+                            && match c.change {
+                                Change::Returns => m.returns == c.method.returns,
+                                Change::Static | Change::Weaker => {
+                                    m.is_static == c.method.is_static && m.access == c.method.access
+                                }
+                            }
                     })
                 })
             });
@@ -238,24 +281,60 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
                 .filter(|up| added.iter().any(|&t| adder.reaches(t, up)))
                 .filter_map(|up| {
                     let versions = [&base, changer, adder, &merged];
-                    let (old, new) = changed_return(up, c.method, ty, versions)?;
-                    Some([up.name.to_string(), old.text(), new.text(), returns.text()])
+                    let [old, new, own] = match c.change {
+                        Change::Returns => {
+                            if !c.method.is_override && !same_kind(up, versions) {
+                                return None;
+                            }
+                            let (old, new) = changed_return(up, c.method, ty, versions)?;
+                            [old.text(), new.text(), c.method.returns?.text()]
+                        }
+                        Change::Static | Change::Weaker => {
+                            let of = changed_modifier(up, c.method, ty, c.change, versions)?;
+                            [of.0, of.1, c.method.access_in(ty.kind)].map(|a| a.text().to_string())
+                        }
+                    };
+                    Some(([up.name.to_string(), old, new, own], c.method.is_override))
                 })
                 .min();
-            keep_least(&mut wrong, (c.ty, c.method.name, side), target);
+            let key = (c.change, (c.ty, c.method.name, side));
+            keep_least(&mut wrong, key, target);
         }
     }
-    for (key, [up, old, new, returns]) in wrong {
-        let did = format!(
-            "changed the return type of `{up}.{}` from `{old}` to `{new}`",
-            key.1
-        );
-        let how = format!(" that returns `{returns}`");
-        report(&files, &merged, key, &did, &how, out);
+    for ((change, key), ([up, old, new, own], is_override)) in wrong {
+        let method = format!("`{up}.{}`", key.1);
+        let added = if is_override {
+            "an `@Override` of it"
+        } else {
+            "an implementation of it"
+        };
+        let (did, what) = match change {
+            Change::Returns => (
+                format!("changed the return type of {method} from `{old}` to `{new}`"),
+                format!("{added} that returns `{own}`"),
+            ),
+            Change::Static => (format!("made {method} static"), added.to_string()),
+            Change::Weaker => (
+                format!("made {method} {new}"),
+                format!("{added} that is {own}"),
+            ),
+        };
+        report(&files, &merged, key, &did, &what, out);
     }
 }
 
-/// What a finding is about: the merged type with the `@Override`, the method's
+/// How a supertype's method stops fitting a method that overrides it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Change {
+    /// Its return type is another.
+    Returns,
+    /// It is static.
+    Static,
+    /// It is more visible than the override.
+    Weaker,
+}
+
+/// What a finding is about: the merged type with the override, the method's
 /// name, and the side that changed the supertype.
 type Key<'a> = (usize, &'a str, MergeSide);
 
@@ -273,15 +352,15 @@ fn keep_least<K: Ord, V: Ord>(map: &mut BTreeMap<K, V>, key: K, value: Option<V>
     }
 }
 
-/// Add the finding for the `@Override` of `method` in the merged type `t`:
-/// what `side` `did`, and what else there is to say of the override. Nothing
-/// when the file already has one for that method and side.
+/// Add the finding for the override of `method` in the merged type `t`: what
+/// `side` `did`, and `what` the other side added. Nothing when the file already
+/// has one for that method and side.
 fn report(
     files: &[&FileAnalysis],
     merged: &Version,
     (t, method, side): Key,
     did: &str,
-    how: &str,
+    what: &str,
     out: &mut Vec<Finding>,
 ) {
     let Some(ty) = merged.types.get(t) else {
@@ -308,7 +387,7 @@ fn report(
         symbol: method.to_string(),
         side: Some(side),
         message: format!(
-            "{} {did}, but {} added an `@Override` of it{how} in {place}",
+            "{} {did}, but {} added {what} in {place}",
             side.name(),
             side.other().name(),
         ),
@@ -351,9 +430,10 @@ fn candidates<'f>(files: &[&'f FileAnalysis]) -> HashSet<&'f str> {
 
 /// The names of the methods whose return type one side changed to or from one
 /// of [`EXACT`], when the other side changed a file that may have an
-/// `@Override` of it. Reads no tree.
+/// `@Override` of it, or the implementation of an interface's method. Reads no
+/// tree.
 fn retyped<'f>(files: &[&'f FileAnalysis]) -> HashSet<&'f str> {
-    changed_headers(files, |_, base, new| {
+    changed_headers(files, true, returned, |_, base, new| {
         // Any two may be the same method: a parameter's name may have changed
         // too. An overload only added or removed has no pair.
         base.iter().any(|(old, _)| {
@@ -367,10 +447,8 @@ fn retyped<'f>(files: &[&'f FileAnalysis]) -> HashSet<&'f str> {
 /// of the parameters, when the other side changed a file that may have an
 /// `@Override` of it. Reads no tree.
 fn reparametered<'f>(files: &[&'f FileAnalysis]) -> HashSet<&'f str> {
-    changed_headers(files, |full, base, new| {
-        let mut parts = full.rsplit('.');
-        if parts.next() == parts.next() {
-            // A constructor.
+    changed_headers(files, false, returned, |full, base, new| {
+        if is_constructor(full) {
             return false;
         }
         let mut old: Vec<_> = base.iter().map(|(_, p)| written_types(p)).collect();
@@ -388,27 +466,59 @@ fn reparametered<'f>(files: &[&'f FileAnalysis]) -> HashSet<&'f str> {
     })
 }
 
+/// The names of the methods one side made static or more visible, when the
+/// other side changed a file that may have an `@Override` of it. Reads no tree.
+fn remodified<'f>(files: &[&'f FileAnalysis]) -> HashSet<&'f str> {
+    changed_headers(files, false, scanned, |full, base, new| {
+        let raised = |old: &Scanned, new: &Scanned| {
+            // Nothing overrides a private method.
+            old.access != Access::Private
+                && ((new.is_static && !old.is_static) || new.access > old.access)
+                && written_types(old.params) == written_types(new.params)
+        };
+        !is_constructor(full)
+            && base
+                .iter()
+                .any(|old| new.iter().any(|new| raised(old, new)))
+    })
+}
+
+/// Whether the entity `full` is named like the type it is in.
+fn is_constructor(full: &str) -> bool {
+    let mut parts = full.rsplit('.');
+    parts.next() == parts.next()
+}
+
 /// The names of the methods one side changed, when the other side changed a
-/// file that may have an `@Override` of it. `is` gets the full name, the
-/// headers of the methods of that name that only base has, and those only that
-/// side has. Reads no tree.
-fn changed_headers<'f>(
+/// file that may have an `@Override` of it or, with `plain` and for a file with
+/// an interface, a class that implements one. `read` gets the text of a method
+/// and its name. `is` gets the full name, what was read of the methods of that
+/// name that only base has, and of those only that side has. Reads no tree.
+fn changed_headers<'f, H: PartialEq>(
     files: &[&'f FileAnalysis],
-    is: impl Fn(&str, &[Header], &[Header]) -> bool,
+    plain: bool,
+    read: impl Fn(&'f str, &str) -> Option<H>,
+    is: impl Fn(&str, &[H], &[H]) -> bool,
 ) -> HashSet<&'f str> {
     let mut out = HashSet::new();
     for side in [MergeSide::Ours, MergeSide::Theirs] {
         let (s, o) = (side.version(), side.other().version());
-        let texts: Vec<&str> = files
+        // Each text, and whether it has the word `Override`.
+        let texts: Vec<(&str, bool)> = files
             .iter()
-            .filter(|f| f.src[o] != f.src[BASE] && f.src[o].contains("Override"))
-            .map(|f| f.src[o])
+            .filter(|f| f.src[o] != f.src[BASE])
+            .map(|f| (f.src[o], f.src[o].contains("Override")))
+            .filter(|(text, marked)| *marked || (plain && text.contains("implements")))
             .collect();
         if texts.is_empty() {
             continue;
         }
         for f in files.iter().filter(|f| f.src[s] != f.src[BASE]) {
-            let mut changed: HashMap<&'f str, [Vec<Header>; 2]> = HashMap::new();
+            let plain = plain && f.src[BASE].contains("interface");
+            if !plain && !texts.iter().any(|(_, marked)| *marked) {
+                continue;
+            }
+            let mut changed: HashMap<&'f str, [Vec<H>; 2]> = HashMap::new();
             for (v, i) in [(BASE, 0), (s, 1)] {
                 for e in f.entities[v].iter() {
                     let full = strip_dup_suffix(&e.name);
@@ -416,7 +526,7 @@ fn changed_headers<'f>(
                         continue;
                     };
                     let text = f.src[v].get(e.span.clone());
-                    let Some(header) = text.and_then(|text| returned(text, method)) else {
+                    let Some(header) = text.and_then(|text| read(text, method)) else {
                         continue;
                     };
                     let [base, new] = changed.entry(full).or_default();
@@ -431,7 +541,8 @@ fn changed_headers<'f>(
             }
             out.extend(changed.into_iter().filter_map(|(full, [base, new])| {
                 let (_, method) = full.rsplit_once('.')?;
-                let found = is(full, &base, &new) && texts.iter().any(|text| text.contains(method));
+                let mut texts = texts.iter().filter(|(_, marked)| plain || *marked);
+                let found = is(full, &base, &new) && texts.any(|(text, _)| text.contains(method));
                 found.then_some(method)
             }));
         }
@@ -443,10 +554,27 @@ fn changed_headers<'f>(
 /// and the text of its parameters.
 type Header<'a> = (&'a str, &'a str);
 
-/// The [`Header`] of the method `name` that `text` declares: the word before
-/// `name (`, and what the parentheses hold. `None` for anything but a method.
-/// Only a first look: the syntax trees decide.
+/// The [`Header`] of the method `name` that `text` declares.
 fn returned<'a>(text: &'a str, name: &str) -> Option<Header<'a>> {
+    scanned(text, name).map(|s| (s.returns, s.params))
+}
+
+/// What the text of a method says before its body.
+#[derive(Debug, PartialEq)]
+struct Scanned<'a> {
+    /// See [`Header`].
+    returns: &'a str,
+    params: &'a str,
+    is_static: bool,
+    /// As written: a method of an interface may say nothing and be public.
+    access: Access,
+}
+
+/// What `text` says of the method `name` that it declares: the word before
+/// `name (`, what the parentheses hold, and the modifiers. `None` for anything
+/// but a method. Only a first look: the syntax trees decide.
+fn scanned<'a>(text: &'a str, name: &str) -> Option<Scanned<'a>> {
+    let (mut is_static, mut access) = (false, Access::Package);
     let mut depth = 0usize;
     // The last two tokens outside parentheses, empty unless a word.
     let (mut before, mut last) = ("", "");
@@ -460,6 +588,8 @@ fn returned<'a>(text: &'a str, name: &str) -> Option<Header<'a>> {
                 let len = rest.find(|c| !in_word(c)).unwrap_or(rest.len());
                 if depth == 0 {
                     (before, last) = (last, rest.get(..len)?);
+                    is_static |= last == "static";
+                    access = Access::from_word(last).unwrap_or(access);
                 }
                 len
             }
@@ -475,7 +605,12 @@ fn returned<'a>(text: &'a str, name: &str) -> Option<Header<'a>> {
                         depth = depth.saturating_sub(1);
                         if let (0, Some(params)) = (depth, params) {
                             let len = params.len().checked_sub(rest.len())?;
-                            return Some((before, params.get(..len)?));
+                            return Some(Scanned {
+                                returns: before,
+                                params: params.get(..len)?,
+                                is_static,
+                                access,
+                            });
                         }
                     }
                     '{' | ';' | '=' if depth == 0 => return None,
@@ -597,8 +732,8 @@ fn removed(
     let same_package = merged.same_package(up, ty)?;
     let has = |t: &Type| {
         t.methods.iter().any(|m| {
-            let visible = m.is_open || t.kind == Kind::Interface || same_package;
-            !m.is_fixed && visible && m.may_match(method)
+            let visible = m.is_open() || t.kind == Kind::Interface || same_package;
+            !m.is_fixed() && visible && m.may_match(method)
         })
     };
     let count = |t: &Type| t.methods.iter().filter(|m| m.name == method.name).count();
@@ -653,6 +788,43 @@ fn changed_return<'a>(
     (changed && returns(adder)? == old && returns(merged)? == new).then_some((old, new))
 }
 
+/// The access, before and after, of the method of `up` that `method` of the
+/// merged type `ty` overrides, when only `changer` made it static or raised its
+/// access, as `change` says, and the merge kept that. `up` is found as in
+/// [`removed`].
+fn changed_modifier(
+    up: &Type,
+    method: &Method,
+    ty: &Type,
+    change: Change,
+    versions: [&Version; 4],
+) -> Option<(Access, Access)> {
+    if !same_kind(up, versions) {
+        return None;
+    }
+    let [base, changer, adder, merged] = versions;
+    let same_package = merged.same_package(up, ty)?;
+    let old = |v: &Version| {
+        let target = v.same(up)?.target(method, same_package)?;
+        Some(target.access_in(up.kind))
+    };
+    let new = |v: &Version| {
+        let target = v.same(up)?.pick(method, same_package, change)?;
+        (change != Change::Static || target.hides()).then(|| target.access_in(up.kind))
+    };
+    let (before, after) = (old(base)?, new(changer)?);
+    let changed = change == Change::Static || after > before;
+    (changed && old(adder)? == before && new(merged)? == after).then_some((before, after))
+}
+
+/// Whether `up` is a class in all the versions, or an interface in all, and so
+/// on.
+fn same_kind(up: &Type, versions: [&Version; 4]) -> bool {
+    versions
+        .iter()
+        .all(|v| v.same(up).is_some_and(|t| t.kind == up.kind))
+}
+
 /// An `@Override` method of a type, none of whose supertypes has it.
 struct Dangling<'v, 'a> {
     ty: usize,
@@ -661,13 +833,15 @@ struct Dangling<'v, 'a> {
     chain: Vec<usize>,
 }
 
-/// A method of a type whose return type does not fit a supertype's.
+/// A method of a type that does not fit the one it overrides.
 struct Clashing<'v, 'a> {
+    /// What does not fit.
+    change: Change,
     ty: usize,
     method: &'v Method<'a>,
     /// Every supertype.
     chain: Vec<usize>,
-    /// Those with a method whose return type clashes.
+    /// Those with the method that does not fit.
     targets: Vec<usize>,
 }
 
@@ -708,6 +882,36 @@ impl Param<'_> {
     }
 }
 
+/// Who may use a method, from the fewest on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Access {
+    Private,
+    Package,
+    Protected,
+    Public,
+}
+
+impl Access {
+    /// The access a modifier gives.
+    fn from_word(word: &str) -> Option<Self> {
+        match word {
+            "private" => Some(Access::Private),
+            "protected" => Some(Access::Protected),
+            "public" => Some(Access::Public),
+            _ => None,
+        }
+    }
+
+    fn text(self) -> &'static str {
+        match self {
+            Access::Private => "private",
+            Access::Package => "package-private",
+            Access::Protected => "protected",
+            Access::Public => "public",
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Method<'a> {
     name: &'a str,
@@ -718,13 +922,37 @@ struct Method<'a> {
     /// A parameter may have type arguments.
     is_generic: bool,
     is_override: bool,
-    /// Private, static or final: nothing overrides it.
-    is_fixed: bool,
-    /// Public or protected.
-    is_open: bool,
+    is_static: bool,
+    is_final: bool,
+    /// As written; see [`access_in`](Self::access_in).
+    access: Access,
 }
 
 impl Method<'_> {
+    /// Private, static or final: nothing overrides it.
+    fn is_fixed(&self) -> bool {
+        self.is_static || self.is_final || self.access == Access::Private
+    }
+
+    /// Public or protected.
+    fn is_open(&self) -> bool {
+        self.access >= Access::Protected
+    }
+
+    /// The access of the method in a type of this kind.
+    fn access_in(&self, kind: Kind) -> Access {
+        match (kind, self.access) {
+            (Kind::Interface, Access::Package) => Access::Public,
+            (_, access) => access,
+        }
+    }
+
+    /// Whether it is static, so that a subtype can't have an instance method
+    /// like it. One that is final too is left out.
+    fn hides(&self) -> bool {
+        self.is_static && !self.is_final && self.access != Access::Private
+    }
+
     /// Whether one of the two may override the other, by name and parameters.
     fn may_match(&self, other: &Method) -> bool {
         self.name == other.name
@@ -805,10 +1033,25 @@ impl<'a> Type<'a> {
     /// The method that `method` of a subtype surely overrides: the only one it
     /// may match.
     fn target(&self, method: &Method, same_package: bool) -> Option<&Method<'a>> {
+        self.found(method, same_package).filter(|m| !m.is_fixed())
+    }
+
+    /// The method `change` is about, for `method` of a subtype: its
+    /// [`target`](Self::target), or what that was before it became static.
+    fn pick(&self, method: &Method, same_package: bool, change: Change) -> Option<&Method<'a>> {
+        match change {
+            Change::Static => self.found(method, same_package),
+            Change::Returns | Change::Weaker => self.target(method, same_package),
+        }
+    }
+
+    /// The only method that `method` of a subtype may match, if it surely does
+    /// and is visible there.
+    fn found(&self, method: &Method, same_package: bool) -> Option<&Method<'a>> {
         let mut found = self.methods.iter().filter(|m| m.may_match(method));
         let target = found.next().filter(|_| found.next().is_none())?;
-        let visible = target.is_open || self.kind == Kind::Interface || same_package;
-        (visible && !target.is_fixed && target.surely_matches(method)).then_some(target)
+        let visible = target.is_open() || self.kind == Kind::Interface || same_package;
+        (visible && target.surely_matches(method)).then_some(target)
     }
 
     /// What tells the type from others of its file: its name, or for an
@@ -993,9 +1236,9 @@ impl<'a> Version<'a> {
         out
     }
 
-    /// The methods called one of `names`, with or without `@Override`, whose
-    /// return type surely does not fit any of the methods they may override.
-    fn clashing(&self, names: &HashSet<&str>) -> Vec<Clashing<'_, 'a>> {
+    /// The methods called one of `names`, with or without `@Override`, that in
+    /// the way of `change` surely do not fit any of those they may override.
+    fn clashing(&self, names: &HashSet<&str>, change: Change) -> Vec<Clashing<'_, 'a>> {
         let mut out = Vec::new();
         if names.is_empty() {
             return out;
@@ -1018,19 +1261,33 @@ impl<'a> Version<'a> {
                     .filter_map(|&up| Some((up, self.types.get(up)?)))
             };
             for method in methods {
-                let fits = |m: &Method| m.may_match(method) && !m.clashes(method);
-                if ups().any(|(_, up)| up.methods.iter().any(fits)) {
+                if change != Change::Returns
+                    && (method.is_static || method.access == Access::Private)
+                {
+                    // It overrides nothing.
+                    continue;
+                }
+                let misfit = |up: &Type, m: &Method| match change {
+                    Change::Returns => m.clashes(method),
+                    Change::Static => m.hides(),
+                    Change::Weaker => {
+                        !m.is_fixed() && m.access_in(up.kind) > method.access_in(ty.kind)
+                    }
+                };
+                let fits = |up: &Type, m: &Method| m.may_match(method) && !misfit(up, m);
+                if ups().any(|(_, up)| up.methods.iter().any(|m| fits(up, m))) {
                     continue;
                 }
                 let targets: Vec<usize> = ups()
                     .filter(|(_, up)| {
                         self.same_package(up, ty)
-                            .is_some_and(|same| up.target(method, same).is_some())
+                            .is_some_and(|same| up.pick(method, same, change).is_some())
                     })
                     .map(|(up, _)| up)
                     .collect();
                 if !targets.is_empty() {
                     out.push(Clashing {
+                        change,
                         ty: t,
                         method,
                         chain: chain.clone(),
@@ -1042,19 +1299,42 @@ impl<'a> Version<'a> {
         out
     }
 
+    /// Whether the method of `c`, without `@Override`, surely implements one
+    /// whose return type changed: it is in a class that names the interface
+    /// itself. Keeps only such interfaces as targets.
+    fn implements(&self, c: &mut Clashing) -> bool {
+        let Some(ty) = self.types.get(c.ty) else {
+            return false;
+        };
+        if c.change != Change::Returns
+            || !matches!(ty.kind, Kind::Class | Kind::Enum | Kind::Record)
+            || c.method.is_static
+            || c.method.access != Access::Public
+        {
+            return false;
+        }
+        c.targets.retain(|&up| {
+            self.types
+                .get(up)
+                .is_some_and(|up| up.kind == Kind::Interface && ty.supers.contains(&Some(up.name)))
+        });
+        !c.targets.is_empty()
+    }
+
     /// Whether the files of two types are in the same package.
     fn same_package(&self, a: &Type, b: &Type) -> Option<bool> {
         Some(self.files.get(a.file)?.package == self.files.get(b.file)?.package)
     }
 
     /// The types that are `ty`, of any version, once per `@Override` of
-    /// `method` they have.
+    /// `method` they have; when `method` has none, once per method like it.
     fn overrides(&self, ty: &Type, method: &Method) -> Vec<usize> {
         let types = self.types.iter().enumerate();
         types
             .filter(|(_, t)| t.file == ty.file && t.key() == ty.key())
             .flat_map(|(i, t)| t.methods.iter().map(move |m| (i, m)))
-            .filter(|(_, m)| m.is_override && m.name == method.name && m.params == method.params)
+            .filter(|(_, m)| m.is_override || !method.is_override)
+            .filter(|(_, m)| m.name == method.name && m.params == method.params)
             .map(|(i, _)| i)
             .collect()
     }
@@ -1282,8 +1562,13 @@ fn method<'a>(node: Node, src: &'a str) -> Option<Method<'a>> {
             .into_iter()
             .filter(|c| c.kind() == "modifiers")
             .any(|m| children(m).iter().any(is_override)),
-        is_fixed: has_modifier(node, |m| matches!(m, "private" | "static" | "final")),
-        is_open: has_modifier(node, |m| matches!(m, "public" | "protected")),
+        is_static: has_modifier(node, |m| m == "static"),
+        is_final: has_modifier(node, |m| m == "final"),
+        access: ["private", "protected", "public"]
+            .into_iter()
+            .find(|word| has_modifier(node, |m| m == *word))
+            .and_then(Access::from_word)
+            .unwrap_or(Access::Package),
     })
 }
 
@@ -1611,6 +1896,74 @@ mod tests {
         ] {
             assert!(of(base, k, sub).is_empty(), "{what}");
         }
+    }
+
+    /// Without a name here either, the check reads no tree.
+    #[test]
+    fn only_static_or_a_raised_access_is_remodified() {
+        let class = |methods: &str| format!("class K {{\n    {methods}\n}}\n");
+        let sub = "class B extends K {\n    @Override\n    void run(int x) {\n    }\n}\n";
+        let plain = "class B implements K {\n    void run(int x) {\n    }\n}\n";
+        let of = |base: &str, k: &str, b: &str| names_of(remodified, &class(base), &class(k), b);
+        let old = "void run(int x) {}";
+        for (base, k) in [
+            (old, "static void run(int x) {}"),
+            (old, "@A(1) static /* a */ <T> void run(int y) {}"),
+            (old, "protected void run(int x) {}"),
+            (old, "public void run(int x) {}"),
+            ("protected void run(int x) {}", "public void run(int x) {}"),
+            // One of two overloads.
+            (
+                "void run(int x) {}\n\n    public void run() {}",
+                "public void run() {}\n\n    public void run(int x) {}",
+            ),
+        ] {
+            assert_eq!(of(base, k, sub), ["run"], "{base} -> {k}");
+            assert!(of(base, k, plain).is_empty(), "no Override: {base} -> {k}");
+            assert!(of(base, k, "").is_empty(), "alone: {base} -> {k}");
+        }
+        for (what, base, k) in [
+            ("nothing", old, old),
+            ("a body edit", old, "void run(int x) { go(); }"),
+            (
+                "the word in a comment",
+                old,
+                "/* static */ void run(int x) {}",
+            ),
+            (
+                "the word in the body",
+                old,
+                "void run(int x) { class A { public static int a; } }",
+            ),
+            ("lowered access", "public void run(int x) {}", old),
+            ("no longer static", "static void run(int x) {}", old),
+            ("a private method", "private void run(int x) {}", old),
+            ("final", old, "final void run(int x) {}"),
+            (
+                "an overload",
+                old,
+                "void run(int x) { go(); }\n\n    public static void run() {}",
+            ),
+            ("a constructor", "K(int run) {}", "public K(int run) {}"),
+            ("a field", "int run = 1;", "public static int run = 1;"),
+        ] {
+            assert!(of(base, k, sub).is_empty(), "{what}");
+        }
+    }
+
+    /// Only the method of an interface needs no `@Override`.
+    #[test]
+    fn a_class_that_implements_is_enough_for_an_interface() {
+        let plain =
+            "class B implements K {\n    public int size() {\n        return 2;\n    }\n}\n";
+        let of = |kind: &str, b: &str| {
+            let k = |ty: &str| format!("{kind} K {{\n    {ty} size();\n}}\n");
+            names_of(retyped, &k("int"), &k("long"), b)
+        };
+        assert_eq!(of("interface", plain), ["size"]);
+        assert!(of("abstract class", plain).is_empty());
+        assert!(of("interface", &plain.replace("implements", "extends")).is_empty());
+        assert!(of("interface", &plain.replace("size", "go")).is_empty());
     }
 
     #[test]
