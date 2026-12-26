@@ -8,7 +8,7 @@
 //! [`longer_side`] is the answer for such a file when neither side ever held
 //! the other's, but one holds every change of the other (bead yonk-cw5k9.46).
 //!
-//! Both only read refs; `git merge-tree --write-tree` writes loose objects but
+//! They only read refs; `git merge-tree --write-tree` writes loose objects but
 //! never touches the worktree, the index, the config or a ref.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -321,7 +321,7 @@ pub struct Longer {
 /// conflict; in doubt, or when git can't read something, it does.
 ///
 /// `top` is the top of the work tree and `path` is relative to it. Nothing is
-/// read from the worktree, and nothing is fetched into a partial clone.
+/// read from the worktree.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn longer_side(top: &Path, path: &str) -> Result<Longer, String> {
     let merge = merge_in_progress(top, path).map_err(|e| format!("{e:#}"))??;
@@ -717,8 +717,9 @@ fn text(top: &Path, id: &str) -> Result<String, String> {
     String::from_utf8(body).map_err(|_| "a version of it is not UTF-8".into())
 }
 
-/// Runs git and returns its stdout as it is. A partial clone does not fetch
-/// what it lacks: that is an error, as in a clone with missing history.
+/// Runs git and returns its stdout as it is. Git 2.45 and newer then fetch
+/// nothing that a partial clone lacks: that is an error, as in a clone with
+/// missing history. An older git may fetch it.
 fn raw(top: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let out = Command::new("git")
         .arg("-C")
