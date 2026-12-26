@@ -32,6 +32,32 @@
 //! `Map[a.Set](x)` where it is parsed as an index, dot imports, and uses from
 //! other packages when no `go.mod` is known.
 //!
+//! # Narrowed constraints
+//!
+//! The same break with a type parameter's constraint (bead yonk-1lp83.327):
+//! one side narrows it (`~int | ~string` to `~int`, or `any` to
+//! `comparable`), the other adds a use with a type argument that only the old
+//! one allows. The argument is written (`a.Sum[string]`, `a.Set[[]string]`) or
+//! follows from a literal (`a.Sum("x")`), in the package itself or in one that
+//! imports it.
+//!
+//! Only constraints that are surely known count: `any`, `comparable`, and
+//! unions of predeclared basic types, written in the list or as the only
+//! element of a plain interface of the package. So do only arguments that are
+//! predeclared basic types, or slices, maps, functions and arrays of these,
+//! which no `comparable` and no such union allows. The type or function must be
+//! declared once in every version, with as many type parameters, and no file of
+//! its directory may have a build constraint. The side that narrowed the
+//! constraint must have no such use left in any file.
+//!
+//! Missed on purpose: constraints with methods, several elements or embedded
+//! interfaces, or from outside the merge or the package; named types, aliases,
+//! type parameters, structs, interfaces, pointers and channels as arguments;
+//! dot imports. In calls without type arguments also: variables and other
+//! expressions as arguments, functions with several type parameters, variadic
+//! ones or ones with a parameter like `[]T`, and a number where one exact type
+//! is left (`interface{ float64 }`), as Go then infers that type.
+//!
 //! # Cost
 //!
 //! A look at the text of the type declarations in changed Go files. Trees are
@@ -40,10 +66,16 @@
 //! has its import path; then only those of the files in the type's directory
 //! that have the name and, for an exported type, of the files that have both
 //! the name and the import path.
+//!
+//! For constraints, a look at the type parameter lists in changed Go files, and
+//! at the package's other lists when an interface without methods changed.
+//! Trees are read only when a list, or such an interface that it names,
+//! changed, under the same condition on the other side's files. The uses are
+//! looked for only when a known constraint surely changed.
 
 use super::{
-    arity::GoModules, go_dir, mentions, node_field, walk, FileAnalysis, Finding, FindingKind,
-    GoUses, MergeSide, BASE, MERGED, OURS, THEIRS,
+    arity::GoModules, go_dir, mentions, node_field, strip_dup_suffix, walk, FileAnalysis, Finding,
+    FindingKind, GoUses, MergeSide, BASE, MERGED, OURS, THEIRS,
 };
 use crate::entity::EntityKind;
 use crate::Language;
@@ -96,6 +128,25 @@ pub(super) fn run(
             judge(&own, &facts, opaque, name, side, others.as_ref(), out);
         }
     }
+    for (dir, names) in narrowed(files, modules) {
+        let own: Vec<&FileAnalysis> = go_files(files)
+            .filter(|(d, _)| *d == dir)
+            .map(|(_, f)| f)
+            .collect();
+        let sure = |f: &&FileAnalysis| (0..4).all(|v| f.tree_ok(v)) && !constrained(f);
+        if skipped_dir(dir) || !own.iter().all(sure) {
+            continue;
+        }
+        let others = sure_import(dir, modules).map(|(module, path)| Others {
+            files,
+            modules,
+            module,
+            path,
+        });
+        for (name, side) in names {
+            judge_narrowed(files, &own, opaque, name, side, others.as_ref(), out);
+        }
+    }
 }
 
 /// The Go files with a path, and their directories.
@@ -131,7 +182,6 @@ fn candidates<'a>(
         let import = sure_import(dir, modules);
         types.retain(|&(name, side)| {
             let mut in_base = false;
-            let mut used = false;
             for (_, f) in go_files(files).filter(|(d, _)| d == dir) {
                 for text in type_texts(f, BASE) {
                     if generic_names(text).any(|n| n == name) {
@@ -139,19 +189,30 @@ fn candidates<'a>(
                     }
                     in_base |= mentions(text, name);
                 }
-                let user = f.src[side.other().version()];
-                used |= user != f.src[BASE] && user.contains(name);
             }
-            if let (true, false, true, Some((_, path))) = (in_base, used, exported(name), &import) {
-                let user = side.other().version();
-                used = go_files(files)
-                    .any(|(_, f)| f.src[user] != f.src[BASE] && has_both(f.src[user], name, path));
-            }
-            in_base && used
+            in_base && may_use(files, dir, name, side.other().version(), import.as_ref())
         });
         !types.is_empty()
     });
     found
+}
+
+/// Whether version `user` changed a file that has the name and is in `dir` or
+/// has its import path, by their texts.
+fn may_use(
+    files: &[FileAnalysis],
+    dir: &str,
+    name: &str,
+    user: usize,
+    import: Option<&(&str, String)>,
+) -> bool {
+    let path = import.filter(|_| exported(name)).map(|(_, path)| path);
+    go_files(files).any(|(d, f)| {
+        let text = f.src[user];
+        text != f.src[BASE]
+            && ((d == dir && text.contains(name))
+                || path.is_some_and(|path| has_both(text, name, path)))
+    })
 }
 
 /// The texts of the type declarations in version `v`, without the members the
@@ -176,11 +237,17 @@ fn generic_names(text: &str) -> impl Iterator<Item = &str> {
             _ => rest,
         };
         let (name, rest) = identifier(rest)?;
-        let params = rest.trim_start_matches([' ', '\t']).strip_prefix('[')?;
-        let (_, rest) = identifier(params.trim_start())?;
-        rest.starts_with(|c: char| c.is_whitespace() || c == ',')
-            .then_some(name)
+        type_parameters(rest).map(|_| name)
     })
+}
+
+/// The text from the type parameters on, if `rest`, what follows a declared
+/// name, seems to start with a list of them.
+fn type_parameters(rest: &str) -> Option<&str> {
+    let params = rest.trim_start_matches([' ', '\t']).strip_prefix('[')?;
+    let (_, rest) = identifier(params.trim_start())?;
+    rest.starts_with(|c: char| c.is_whitespace() || c == ',')
+        .then_some(params)
 }
 
 /// The identifier `text` starts with, and what follows it.
@@ -320,11 +387,7 @@ impl Others<'_, '_> {
             }
         }
         for (dir, f) in importers {
-            // The package itself can't import its own path, its `_test` can.
-            let own = sure_import(dir, self.modules).map_or(true, |(at, path)| {
-                at != self.module || (path == self.path && in_package(f.src[MERGED], package))
-            });
-            if own || !added(f) || constrained(f) {
+            if !self.can_import(dir, f, package) || !added(f) || constrained(f) {
                 continue;
             }
             let types = |v: usize| -> Option<Vec<String>> {
@@ -354,6 +417,16 @@ impl Others<'_, '_> {
                 ),
             });
         }
+    }
+}
+
+impl Others<'_, '_> {
+    /// Whether `f` in `dir` surely gets this module's `package` by the import
+    /// path. The package itself can't import its own path, its `_test` can.
+    fn can_import(&self, dir: &str, f: &FileAnalysis, package: &str) -> bool {
+        sure_import(dir, self.modules).is_some_and(|(at, path)| {
+            at == self.module && (path != self.path || !in_package(f.src[MERGED], package))
+        })
     }
 }
 
@@ -683,6 +756,863 @@ fn receiver<'a>(method: Node, src: &'a str) -> Option<&'a str> {
     }
 }
 
+// ----------------------------------------------------------- Constraints
+
+/// By directory, the generic types and functions whose constraints one side
+/// seems to have changed, with that side, when the other side may use them
+/// (see [`may_use`]). Reads no tree.
+fn narrowed<'a>(
+    files: &[FileAnalysis<'a>],
+    modules: &GoModules,
+) -> BTreeMap<&'a str, BTreeSet<(&'a str, MergeSide)>> {
+    let mut found: BTreeMap<&str, BTreeSet<(&str, MergeSide)>> = BTreeMap::new();
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        let (v, user) = (side.version(), side.other().version());
+        let changed = |f: &FileAnalysis| f.src[v] != f.src[BASE];
+        if !go_files(files).any(|(_, f)| f.src[user] != f.src[BASE]) {
+            continue;
+        }
+        let dirs: BTreeSet<&str> = go_files(files)
+            .filter(|(_, f)| changed(f))
+            .map(|(dir, _)| dir)
+            .collect();
+        for dir in dirs {
+            let own = || go_files(files).filter(|(d, _)| *d == dir).map(|(_, f)| f);
+            let old: Vec<_> = own().filter(|f| changed(f)).collect();
+            let old: Vec<_> = old.iter().flat_map(|f| interfaces(f, BASE)).collect();
+            let interfaces: Vec<&str> = own()
+                .filter(|f| changed(f))
+                .flat_map(|f| interfaces(f, v))
+                .filter(|(name, text)| old.iter().any(|(n, t)| n == name && !same_text(t, text)))
+                .map(|(name, _)| name)
+                .collect();
+            let mut import = None;
+            for f in own().filter(|f| changed(f) || !interfaces.is_empty()) {
+                for (name, list) in parameter_lists(f, v) {
+                    let named = interfaces.iter().any(|i| mentions(list, i));
+                    let mut before = own()
+                        .flat_map(|f| parameter_lists(f, BASE))
+                        .filter(|(n, _)| *n == name);
+                    let differs = match named {
+                        true => before.next().is_some(),
+                        false => before.any(|(_, old)| !same_text(old, list)),
+                    };
+                    let import = import.get_or_insert_with(|| sure_import(dir, modules));
+                    if differs && may_use(files, dir, name, user, import.as_ref()) {
+                        found.entry(dir).or_default().insert((name, side));
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The names and texts of the top-level declarations of `kinds` in version
+/// `v`, from the declaration on: without the comment lines above it and the
+/// keyword.
+fn declared_texts<'f, 'a>(
+    f: &'f FileAnalysis<'a>,
+    v: usize,
+    kinds: &'static [EntityKind],
+) -> impl Iterator<Item = (&'a str, &'a str)> + 'f {
+    let src = f.src[v];
+    f.entities[v]
+        .iter()
+        .filter(move |e| kinds.contains(&e.kind) && !e.name.contains('.'))
+        .filter_map(move |e| {
+            let mut text = src.get(e.span.clone())?.trim_start();
+            while text.starts_with("//") {
+                text = text.split_once('\n')?.1.trim_start();
+            }
+            for keyword in ["type", "func"] {
+                let spec = text.strip_prefix(keyword);
+                text = spec
+                    .filter(|t| t.starts_with([' ', '\t']))
+                    .unwrap_or(text)
+                    .trim_start();
+            }
+            let (name, rest) = identifier(text)?;
+            (name == strip_dup_suffix(&e.name)).then_some((name, rest))
+        })
+}
+
+/// The type parameter lists of the types and functions in version `v`, by name.
+fn parameter_lists<'f, 'a>(
+    f: &'f FileAnalysis<'a>,
+    v: usize,
+) -> impl Iterator<Item = (&'a str, &'a str)> + 'f {
+    declared_texts(f, v, &[EntityKind::Type, EntityKind::Function]).filter_map(|(name, rest)| {
+        let list = type_parameters(rest)?;
+        let mut depth = 1usize;
+        let end = list.find(|c| {
+            match c {
+                '[' => depth += 1,
+                ']' => depth -= 1,
+                _ => {}
+            }
+            depth == 0
+        })?;
+        Some((name, list.get(..end)?))
+    })
+}
+
+/// The interfaces without methods in version `v`: their names and texts.
+fn interfaces<'f, 'a>(
+    f: &'f FileAnalysis<'a>,
+    v: usize,
+) -> impl Iterator<Item = (&'a str, &'a str)> + 'f {
+    declared_texts(f, v, &[EntityKind::Type])
+        .filter(|(_, text)| text.trim_start().starts_with("interface") && !text.contains('('))
+}
+
+/// Whether the texts differ at most in whitespace.
+fn same_text(a: &str, b: &str) -> bool {
+    let dense = |c: &char| !c.is_whitespace();
+    a == b || a.chars().filter(dense).eq(b.chars().filter(dense))
+}
+
+/// What a constraint allows, where that is surely known.
+#[derive(Clone, PartialEq, Eq)]
+enum Set {
+    Any,
+    Comparable,
+    /// A union of basic types, and whether each has a `~`.
+    Terms(Vec<(bool, &'static str)>),
+}
+
+impl Set {
+    fn allows(&self, arg: &Arg) -> bool {
+        match (self, arg.basic) {
+            (Set::Any, _) | (Set::Comparable, Some(_)) => true,
+            (Set::Comparable | Set::Terms(_), None) => false,
+            (Set::Terms(terms), Some(basic)) => terms.iter().any(|(_, t)| *t == basic),
+        }
+    }
+
+    /// Whether it is one exact type, which Go infers for an untyped number.
+    fn is_exact(&self) -> bool {
+        matches!(self, Set::Terms(terms) if matches!(terms[..], [(false, _)]))
+    }
+}
+
+/// A constraint as written.
+#[derive(Clone)]
+enum Constraint<'a> {
+    Known(Set),
+    /// The name of a type, to be looked up in the package.
+    Named(&'a str),
+    Unclear,
+}
+
+/// The type of one value parameter.
+#[derive(PartialEq, Eq)]
+enum Value {
+    /// Exactly the type parameter.
+    Param,
+    /// A type without it.
+    Other(String),
+}
+
+/// A generic declaration in one version, with constraints of the type `C`.
+struct Params<'a, C> {
+    function: bool,
+    names: Vec<&'a str>,
+    constraints: Vec<C>,
+    /// The value parameters, if a call's literals can decide the only type
+    /// parameter.
+    values: Option<Vec<Value>>,
+}
+
+/// The predeclared basic type of that name, `byte` and `rune` by their other
+/// names.
+fn basic(name: &str) -> Option<&'static str> {
+    const BASIC: [&str; 17] = [
+        "bool",
+        "string",
+        "int",
+        "int8",
+        "int16",
+        "int32",
+        "int64",
+        "uint",
+        "uint8",
+        "uint16",
+        "uint32",
+        "uint64",
+        "uintptr",
+        "float32",
+        "float64",
+        "complex64",
+        "complex128",
+    ];
+    match name {
+        "byte" => Some("uint8"),
+        "rune" => Some("int32"),
+        _ => BASIC.into_iter().find(|b| *b == name),
+    }
+}
+
+/// The name of the package that a file's tree declares.
+fn package_name<'a>(root: Node, src: &'a str) -> Option<&'a str> {
+    let clause = children(root)
+        .into_iter()
+        .find(|n| n.kind() == "package_clause")?;
+    src.get(children(clause).first()?.byte_range())
+}
+
+/// The package of version `v` of `f`, and its top-level declarations of
+/// `name`: `None` for one that is not a generic type or function. `None` in
+/// all if the version can't be read.
+#[allow(clippy::type_complexity)]
+fn generic_declarations<'a>(
+    f: &FileAnalysis<'a>,
+    v: usize,
+    name: &str,
+    own: &[&FileAnalysis],
+) -> Option<(&'a str, Vec<Option<Params<'a, Constraint<'a>>>>)> {
+    let src = f.src[v];
+    if !mentions(src, name) {
+        return Some(("", Vec::new()));
+    }
+    let tree = f.tree(v)?;
+    let root = tree.root_node();
+    let mut found = Vec::new();
+    for decl in children(root) {
+        match decl.kind() {
+            "function_declaration" => found.push(decl),
+            "type_declaration" => found.extend(children(decl)),
+            _ => {}
+        }
+    }
+    found.retain(|d| node_field(*d, "name", src) == Some(name));
+    let package = package_name(root, src)?;
+    if found.is_empty() {
+        return Some((package, Vec::new()));
+    }
+    let imports = GoUses::new(&tree, src, "").imports;
+    let hidden = |n: &str| imports.contains_key(n) || defines(own, v, n);
+    let read = |d: Node| generic_params(d, src, &hidden);
+    Some((package, found.into_iter().map(read).collect()))
+}
+
+/// Whether one of `files` defines `name` in version `v`.
+fn defines(files: &[&FileAnalysis], v: usize, name: &str) -> bool {
+    files.iter().any(|f| f.simple[v].contains(name))
+}
+
+/// Read a generic declaration. `hidden` tells whether a predeclared name means
+/// something else in the file.
+fn generic_params<'a>(
+    decl: Node,
+    src: &'a str,
+    hidden: &dyn Fn(&str) -> bool,
+) -> Option<Params<'a, Constraint<'a>>> {
+    let function = decl.kind() == "function_declaration";
+    if !function && decl.kind() != "type_spec" {
+        return None;
+    }
+    let list = children(decl.child_by_field_name("type_parameters")?);
+    let mut names = Vec::new();
+    let mut nodes = Vec::new();
+    for group in list {
+        let ty = group.child_by_field_name("type")?;
+        let mut c = group.walk();
+        for name in group.children_by_field_name("name", &mut c) {
+            names.push(src.get(name.byte_range())?);
+            nodes.push(ty);
+        }
+    }
+    let hidden = |n: &str| names.contains(&n) || hidden(n);
+    let constraints = nodes
+        .into_iter()
+        .map(|n| match constraint(n, src, &hidden) {
+            Constraint::Named(n) if names.contains(&n) => Constraint::Unclear,
+            c => c,
+        })
+        .collect();
+    let values = match names[..] {
+        [only] if function => value_params(decl, src, only),
+        _ => None,
+    };
+    Some(Params {
+        function,
+        names,
+        constraints,
+        values,
+    })
+}
+
+/// The value parameters of a function, unless one is variadic or has a type
+/// that only mentions the type parameter `param`.
+fn value_params(function: Node, src: &str, param: &str) -> Option<Vec<Value>> {
+    let mut out = Vec::new();
+    for p in children(function.child_by_field_name("parameters")?) {
+        if p.kind() != "parameter_declaration" {
+            return None;
+        }
+        let ty = node_field(p, "type", src)?;
+        let mut c = p.walk();
+        let names = p.children_by_field_name("name", &mut c).count();
+        for _ in 0..names.max(1) {
+            out.push(match ty == param {
+                true => Value::Param,
+                false if mentions(ty, param) => return None,
+                false => Value::Other(one_line(ty)),
+            });
+        }
+    }
+    Some(out)
+}
+
+/// What a `type_constraint` allows.
+fn constraint<'a>(node: Node, src: &'a str, hidden: &dyn Fn(&str) -> bool) -> Constraint<'a> {
+    let elements = children(node);
+    if let [only] = elements[..] {
+        if only.kind() == "interface_type" {
+            return interface(only, src, hidden).map_or(Constraint::Unclear, Constraint::Known);
+        }
+        if only.kind() == "type_identifier" {
+            match src.get(only.byte_range()) {
+                Some("any") if !hidden("any") => return Constraint::Known(Set::Any),
+                Some("comparable") if !hidden("comparable") => {
+                    return Constraint::Known(Set::Comparable)
+                }
+                Some(name) if basic(name).is_none() => return Constraint::Named(name),
+                _ => {}
+            }
+        }
+    }
+    terms(&elements, src, hidden).map_or(Constraint::Unclear, Constraint::Known)
+}
+
+/// What an `interface_type` allows: empty, or one union of basic types.
+fn interface(node: Node, src: &str, hidden: &dyn Fn(&str) -> bool) -> Option<Set> {
+    match children(node)[..] {
+        [] => Some(Set::Any),
+        [only] if only.kind() == "type_elem" => terms(&children(only), src, hidden),
+        _ => None,
+    }
+}
+
+/// The union of `elements`, if all are basic types.
+fn terms(elements: &[Node], src: &str, hidden: &dyn Fn(&str) -> bool) -> Option<Set> {
+    let term = |node: &Node| {
+        let tilde = node.kind() == "negated_type";
+        let ty = match tilde {
+            true => *children(*node).first()?,
+            false => *node,
+        };
+        let name = src.get(ty.byte_range())?;
+        (ty.kind() == "type_identifier" && !hidden(name)).then_some((tilde, basic(name)?))
+    };
+    let all: Option<Vec<_>> = elements.iter().map(term).collect();
+    all.filter(|all| !all.is_empty()).map(Set::Terms)
+}
+
+/// What the interface `name` of `package` allows in version `v`, if it is
+/// declared once in the files `own` of its directory.
+fn named_set(own: &[&FileAnalysis], v: usize, package: &str, name: &str) -> Option<Set> {
+    let mut found = Vec::new();
+    for f in own.iter().filter(|f| mentions(f.src[v], name)) {
+        let src = f.src[v];
+        let tree = f.tree(v)?;
+        let root = tree.root_node();
+        if package_name(root, src)? != package {
+            continue;
+        }
+        let specs = children(root)
+            .into_iter()
+            .filter(|d| d.kind() == "type_declaration")
+            .flat_map(children)
+            .filter(|s| node_field(*s, "name", src) == Some(name));
+        for spec in specs {
+            let ty = spec
+                .child_by_field_name("type")
+                .filter(|t| t.kind() == "interface_type" && declaration(spec) == Decl::Plain);
+            let imports = GoUses::new(&tree, src, "").imports;
+            let hidden = |n: &str| imports.contains_key(n) || defines(own, v, n);
+            found.push(ty.and_then(|t| interface(t, src, &hidden)));
+        }
+    }
+    match found.len() {
+        1 => found.pop()?,
+        _ => None,
+    }
+}
+
+/// The only declaration of `name` in `package` in version `v`, with what its
+/// constraints allow. `None` if it is not one generic type or function.
+fn resolved<'a>(
+    own: &[&FileAnalysis<'a>],
+    v: usize,
+    package: &str,
+    name: &str,
+) -> Option<Params<'a, Option<Set>>> {
+    let mut found = Vec::new();
+    for f in own {
+        let (at, all) = generic_declarations(f, v, name, own)?;
+        if at == package {
+            found.extend(all);
+        }
+    }
+    let only = found.pop().filter(|_| found.is_empty())??;
+    let constraints = only.constraints.into_iter().map(|c| match c {
+        Constraint::Known(set) => Some(set),
+        Constraint::Named(n) => named_set(own, v, package, n),
+        Constraint::Unclear => None,
+    });
+    Some(Params {
+        function: only.function,
+        constraints: constraints.collect(),
+        names: only.names,
+        values: only.values,
+    })
+}
+
+/// A type argument: a basic type, or one that is surely neither comparable
+/// nor in a union of basic types.
+struct Arg {
+    basic: Option<&'static str>,
+    /// How it is reported.
+    text: String,
+    /// Whether it is the default type of an untyped number.
+    number: bool,
+}
+
+/// One type argument of a use.
+struct ArgUse<'a> {
+    /// The name of the used type's package in the file, if it is imported.
+    package: Option<&'a str>,
+    /// Which type parameter it is for.
+    index: usize,
+    arg: Arg,
+}
+
+/// How a file gets the generic type or function.
+#[derive(Clone, Copy)]
+enum Source<'x> {
+    /// It is in the package.
+    Own,
+    /// It imports the package of that path and name.
+    Import(&'x str, &'x str),
+}
+
+/// What the uses are matched with: the same in every version.
+struct Shape<'x> {
+    name: &'x str,
+    function: bool,
+    /// The number of type parameters.
+    count: usize,
+    /// See [`Params::values`].
+    values: Option<&'x [Value]>,
+}
+
+/// The text on one line.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The clear type arguments of the uses in version `v` of `f`, a file of
+/// `files`. `None` if the version can't be read or the package's file also
+/// gives the name to something else.
+fn argument_uses<'a>(
+    files: &[FileAnalysis],
+    f: &FileAnalysis<'a>,
+    v: usize,
+    shape: &Shape,
+    source: Source,
+) -> Option<Vec<ArgUse<'a>>> {
+    let src = f.src[v];
+    let name = shape.name;
+    let present = match source {
+        Source::Own => mentions(src, name),
+        Source::Import(path, _) => has_both(src, name, path),
+    };
+    if !present {
+        return Some(Vec::new());
+    }
+    let tree = f.tree(v).filter(|_| f.tree_ok(v))?;
+    let mut locals = BTreeSet::new();
+    let mut parameters = BTreeSet::new();
+    let mut declared = 0;
+    // Where a use starts, its package, and its arguments: their type
+    // parameter, themselves and the predeclared name they rely on.
+    let mut found = Vec::new();
+    walk(&tree, |node| match node.kind() {
+        "import_spec" => {
+            let imported = node_field(node, "path", src).map(|p| p.trim_matches(['"', '`']));
+            if let Source::Import(path, package) = source {
+                if imported == Some(path) {
+                    locals.insert(node_field(node, "name", src).unwrap_or(package));
+                }
+            }
+        }
+        "type_declaration" if node.parent() == Some(tree.root_node()) => {
+            let specs = children(node).into_iter();
+            declared += specs
+                .filter(|s| node_field(*s, "name", src) == Some(name))
+                .count();
+        }
+        "type_parameter_declaration" => {
+            let mut c = node.walk();
+            let names = node.children_by_field_name("name", &mut c);
+            parameters.extend(names.filter_map(|n| src.get(n.byte_range())));
+        }
+        "method_declaration" => parameters.extend(receiver_parameters(node, src)),
+        "generic_type"
+        | "type_instantiation_expression"
+        | "index_expression"
+        | "call_expression" => {
+            let Some((callee, package)) = callee(node, name, src) else {
+                return;
+            };
+            let args = match written(node, callee) {
+                Some(args) => {
+                    let fits = match shape.function {
+                        true => args.len() <= shape.count,
+                        false => args.len() == shape.count,
+                    };
+                    let args = args.into_iter().filter(|_| fits).enumerate();
+                    args.filter_map(|(i, a)| Some((i, type_argument(a, src)?)))
+                        .collect()
+                }
+                None => {
+                    let arg = shape.values.and_then(|v| inferred(node, v, src));
+                    Vec::from_iter(arg.map(|a| (0, a)))
+                }
+            };
+            found.push((callee.start_byte(), package, args));
+        }
+        _ => {}
+    });
+    found.retain(|(_, package, _)| match (package, source) {
+        (None, Source::Own) => true,
+        (Some(p), Source::Import(..)) => locals.contains(p) && !parameters.contains(p),
+        _ => false,
+    });
+    if found.is_empty() {
+        return Some(Vec::new());
+    }
+    let bound = GoUses::new(&tree, src, "");
+    if matches!(source, Source::Own)
+        && (bound.bindings.get(name).map_or(0, Vec::len) > declared
+            || bound.imports.contains_key(name)
+            || parameters.contains(name))
+    {
+        return None;
+    }
+    let dir = f.path.map(go_dir);
+    let hidden = |n: &str| {
+        bound.bindings.contains_key(n)
+            || bound.imports.contains_key(n)
+            || parameters.contains(n)
+            || go_files(files).any(|(d, f)| Some(d) == dir && f.simple[v].contains(n))
+    };
+    let mut uses = Vec::new();
+    for (at, package, args) in found {
+        let all = package.and_then(|p| bound.bindings.get(p));
+        if all.is_some_and(|all| all.iter().any(|b| b.range.contains(&at))) {
+            continue;
+        }
+        for (index, (arg, relies)) in args {
+            if !relies.is_some_and(hidden) {
+                uses.push(ArgUse {
+                    package,
+                    index,
+                    arg,
+                });
+            }
+        }
+    }
+    Some(uses)
+}
+
+/// The names a method's receiver gives to the type parameters.
+fn receiver_parameters<'a>(method: Node, src: &'a str) -> Vec<&'a str> {
+    let list = method.child_by_field_name("receiver").map(children);
+    let mut ty = list.and_then(|l| l.first()?.child_by_field_name("type"));
+    while let Some(node) = ty {
+        ty = match node.kind() {
+            "pointer_type" | "parenthesized_type" => children(node).first().copied(),
+            "generic_type" => {
+                let args = node.child_by_field_name("type_arguments").map(children);
+                let names = args.unwrap_or_default().into_iter();
+                return names.filter_map(|n| src.get(n.byte_range())).collect();
+            }
+            _ => None,
+        };
+    }
+    Vec::new()
+}
+
+/// What `node` instantiates or calls, if it is `name` or `package.name`, and
+/// that package.
+fn callee<'t, 'a>(node: Node<'t>, name: &str, src: &'a str) -> Option<(Node<'t>, Option<&'a str>)> {
+    let field = match node.kind() {
+        "index_expression" => "operand",
+        "call_expression" => "function",
+        _ => "type",
+    };
+    let callee = node.child_by_field_name(field)?;
+    let (left, right) = match callee.kind() {
+        "identifier" | "type_identifier" => {
+            return (src.get(callee.byte_range()) == Some(name)).then_some((callee, None));
+        }
+        "qualified_type" => ("package", "name"),
+        "selector_expression" => ("operand", "field"),
+        _ => return None,
+    };
+    let package = node_field(callee, left, src)?;
+    (node_field(callee, right, src) == Some(name)).then_some((callee, Some(package)))
+}
+
+/// The type arguments written after `callee` in `node`, if it has any.
+fn written<'t>(node: Node<'t>, callee: Node<'t>) -> Option<Vec<Node<'t>>> {
+    match node.kind() {
+        "index_expression" => Some(vec![node.child_by_field_name("index")?]),
+        "type_instantiation_expression" => {
+            let all = children(node).into_iter();
+            Some(all.filter(|n| *n != callee).collect())
+        }
+        _ => node.child_by_field_name("type_arguments").map(children),
+    }
+}
+
+/// A written type argument, and the predeclared name it relies on.
+fn type_argument<'a>(mut node: Node, src: &'a str) -> Option<(Arg, Option<&'a str>)> {
+    if node.kind() == "type_elem" {
+        node = match children(node)[..] {
+            [only] => only,
+            _ => return None,
+        };
+    }
+    let text = src.get(node.byte_range())?;
+    let arg = |basic| Arg {
+        basic,
+        text: one_line(text),
+        number: false,
+    };
+    if matches!(node.kind(), "identifier" | "type_identifier") {
+        return Some((arg(Some(basic(text)?)), Some(text)));
+    }
+    while node.kind() == "array_type" {
+        node = node.child_by_field_name("element")?;
+    }
+    matches!(node.kind(), "slice_type" | "map_type" | "function_type").then(|| (arg(None), None))
+}
+
+/// The type argument that the literals of a call without type arguments
+/// decide, for a function with the value parameters `values`.
+fn inferred<'a>(call: Node, values: &[Value], src: &'a str) -> Option<(Arg, Option<&'a str>)> {
+    let args = children(call.child_by_field_name("arguments")?);
+    if args.len() != values.len() {
+        return None;
+    }
+    let mut decided: Option<(Arg, Option<&str>)> = None;
+    for (node, _) in args.iter().zip(values).filter(|(_, v)| **v == Value::Param) {
+        let next = literal(*node, src)?;
+        match &decided {
+            Some((arg, _)) if arg.text != next.0.text => return None,
+            Some(_) => {}
+            None => decided = Some(next),
+        }
+    }
+    decided
+}
+
+/// The type of a literal, and the predeclared name it relies on.
+fn literal<'a>(node: Node, src: &'a str) -> Option<(Arg, Option<&'a str>)> {
+    let known = |name: &'static str, number| Arg {
+        basic: basic(name),
+        text: name.to_string(),
+        number,
+    };
+    let incomparable = |text: &str| Arg {
+        basic: None,
+        text: one_line(text),
+        number: false,
+    };
+    let arg = match node.kind() {
+        "interpreted_string_literal" | "raw_string_literal" => known("string", false),
+        "int_literal" => known("int", true),
+        "float_literal" => known("float64", true),
+        "rune_literal" => known("rune", true),
+        "imaginary_literal" => known("complex128", true),
+        "true" | "false" => return Some((known("bool", false), src.get(node.byte_range()))),
+        "composite_literal" => {
+            let ty = node.child_by_field_name("type")?;
+            if !matches!(ty.kind(), "slice_type" | "map_type") {
+                return None;
+            }
+            incomparable(src.get(ty.byte_range())?)
+        }
+        "func_literal" => {
+            let body = node.child_by_field_name("body")?;
+            incomparable(src.get(node.start_byte()..body.start_byte())?)
+        }
+        _ => return None,
+    };
+    Some((arg, None))
+}
+
+/// Report the added uses of `name` with a type argument that only the
+/// constraint before `side`'s change allows, once per file. `own` are the files
+/// of the declaration's directory.
+fn judge_narrowed<'a>(
+    files: &[FileAnalysis<'a>],
+    own: &[&FileAnalysis<'a>],
+    opaque: &[&str],
+    name: &str,
+    side: MergeSide,
+    others: Option<&Others>,
+    out: &mut Vec<Finding>,
+) {
+    let mut packages = BTreeMap::new();
+    for f in own {
+        match generic_declarations(f, MERGED, name, own) {
+            Some((_, all)) if all.is_empty() => {}
+            Some((package, _)) => {
+                let in_test = f.path.map_or(true, |p| p.ends_with("_test.go"));
+                *packages.entry(package).or_insert(false) |= in_test;
+            }
+            None => return,
+        }
+    }
+    let path = others.map(|o| o.path.as_str()).filter(|_| exported(name));
+    for (package, in_test) in packages {
+        // Other packages can't import `main`, nor what a test file declares.
+        let others = others.filter(|_| exported(name) && package != "main" && !in_test);
+        let hides = |t: &&str| in_package(t, package) || path.is_some_and(|p| has_both(t, name, p));
+        if !opaque.iter().any(hides) {
+            // `None` is a doubt: no finding.
+            let _ = report_narrowed(files, own, (package, name), side, others, out);
+        }
+    }
+}
+
+/// [`judge_narrowed`] for the declaration in one package. `None` if anything
+/// about it is unclear.
+fn report_narrowed<'a>(
+    files: &[FileAnalysis<'a>],
+    own: &[&FileAnalysis<'a>],
+    (package, name): (&str, &str),
+    side: MergeSide,
+    others: Option<&Others>,
+    out: &mut Vec<Finding>,
+) -> Option<()> {
+    let user = side.other().version();
+    let base = resolved(own, BASE, package, name)?;
+    let added = resolved(own, user, package, name)?;
+    let changed = resolved(own, side.version(), package, name)?;
+    let merged = resolved(own, MERGED, package, name)?;
+    let all = [&base, &added, &changed, &merged];
+    let alike = |p: &&Params<_>| p.function == base.function && p.names.len() == base.names.len();
+    if !all.iter().all(alike) {
+        return None;
+    }
+    let shape = Shape {
+        name,
+        function: base.function,
+        count: base.names.len(),
+        values: base
+            .values
+            .as_deref()
+            .filter(|_| all.iter().all(|p| p.values == base.values)),
+    };
+    let set = |p: &Params<'_, Option<Set>>, i: usize| p.constraints.get(i).cloned().flatten();
+    // Per type parameter, the constraints that must allow an argument to be
+    // reported, and those that must not.
+    let sets: Vec<Option<[Set; 4]>> = (0..shape.count)
+        .map(|i| {
+            let sets = [
+                set(&base, i)?,
+                set(&added, i)?,
+                set(&changed, i)?,
+                set(&merged, i)?,
+            ];
+            (sets[0] != sets[2]).then_some(sets)
+        })
+        .collect();
+    if sets.iter().all(Option::is_none) {
+        return None;
+    }
+    let is_bad = |u: &ArgUse| {
+        let Some(Some([base, added, changed, merged])) = sets.get(u.index) else {
+            return false;
+        };
+        let refuses = |s: &Set| !s.allows(&u.arg) && !(u.arg.number && s.is_exact());
+        base.allows(&u.arg) && added.allows(&u.arg) && refuses(changed) && refuses(merged)
+    };
+    let mut places: Vec<(&FileAnalysis, Source)> = own
+        .iter()
+        .filter(|f| f.src.iter().any(|t| in_package(t, package)))
+        .map(|f| (*f, Source::Own))
+        .collect();
+    if let Some(others) = others {
+        let has = |f: &FileAnalysis| f.src.iter().any(|t| has_both(t, name, &others.path));
+        for (_, f) in go_files(files).filter(|(_, f)| has(f)) {
+            // One that can't be read may be broken already.
+            if !(0..4).all(|v| f.tree_ok(v)) {
+                return None;
+            }
+            places.push((f, Source::Import(&others.path, package)));
+        }
+    }
+    let bad = |f, source, v| -> Option<Vec<ArgUse>> {
+        let mut all = argument_uses(files, f, v, &shape, source)?;
+        all.retain(is_bad);
+        Some(all)
+    };
+    for (f, source) in &places {
+        if !bad(f, *source, side.version())?.is_empty() {
+            return None;
+        }
+    }
+    for (f, source) in places {
+        let reachable = match (source, others) {
+            (Source::Own, _) => in_package(f.src[MERGED], package),
+            (_, Some(others)) => others.can_import(go_dir(f.path?), f, package),
+            _ => false,
+        };
+        if !reachable || f.src[user] == f.src[BASE] || constrained(f) {
+            continue;
+        }
+        let Some(added) = bad(f, source, user).filter(|all| !all.is_empty()) else {
+            continue;
+        };
+        let (Some(before), Some(merged)) = (bad(f, source, BASE), bad(f, source, MERGED)) else {
+            continue;
+        };
+        let count = |all: &[ArgUse], u: &ArgUse| {
+            let same = |o: &&ArgUse| o.index == u.index && o.arg.text == u.arg.text;
+            all.iter().filter(same).count()
+        };
+        let Some(found) = merged.iter().find(|u| count(&added, u) > count(&before, u)) else {
+            continue;
+        };
+        let param = changed.names.get(found.index)?;
+        let used = match found.package {
+            Some(local) => format!("{local}.{name}"),
+            None => name.to_string(),
+        };
+        let arg = &found.arg.text;
+        out.push(Finding {
+            path: f.path.map(str::to_string),
+            kind: FindingKind::BrokenReference,
+            symbol: name.to_string(),
+            side: Some(side),
+            message: format!(
+                "{} narrowed the constraint of `{param}` in `{name}`, which no longer allows \
+                 `{arg}`, but {} added a use of `{used}` with `{arg}`",
+                side.name(),
+                side.other().name(),
+            ),
+        });
+    }
+    Some(())
+}
+
 /// The named children, without comments.
 fn children(node: Node) -> Vec<Node> {
     let mut c = node.walk();
@@ -783,6 +1713,66 @@ mod tests {
             ("a use on the same side", [set, ["", USE, "", USE]], &module),
         ] {
             assert_eq!(cost(&files, modules), (0, false), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_type_parameter_list_is_read_from_the_text() {
+        for (text, want) in [
+            ("func Sum[T Num](x T) {}", Some(("Sum", "T Num"))),
+            (
+                "// Sum is\n// a sum.\nfunc Sum[T any]() {}",
+                Some(("Sum", "T any")),
+            ),
+            (
+                "type Set[K [2]int, V any] int",
+                Some(("Set", "K [2]int, V any")),
+            ),
+            ("type (\n\tSet[T any] int\n)", Some(("Set", "T any"))),
+            ("type Set [4]int", None),
+            ("func Sum(x [4]int) {}", None),
+        ] {
+            let text = format!("package a\n\n{text}\n");
+            let f = FileVersions {
+                path: "a/a.go",
+                base: &text,
+                ours: &text,
+                theirs: &text,
+                merged: &text,
+            };
+            let f = analyze_file(&f, true).unwrap();
+            let all: Vec<_> = parameter_lists(&f, BASE).collect();
+            assert_eq!(all, Vec::from_iter(want), "{text}");
+        }
+    }
+
+    #[test]
+    fn trees_are_read_only_after_a_constraint_changed() {
+        const OLD: &str = "package a\n\n// Num is.\ntype Num interface{ ~int | ~string }\n\n\
+             type M interface{ Len() int }\n\nfunc Sum[T Num](x T) T { return x }\n\n\
+             func Len[T M](x T) {}\n";
+        const USE: &str = "package b\n\nimport \"m/a\"\n\nvar B = a.Sum(\"x\")\n";
+        const LEN: &str = "package b\n\nimport \"m/a\"\n\nvar B = a.Len\n";
+        const OTHER: &str = "package b\n\nimport \"m/a\"\n\nvar B = a.Max(\"x\")\n";
+        const NO_PATH: &str = "package b\n\nimport \"x/a\"\n\nvar B = a.Sum(\"x\")\n";
+        let module: GoModules = std::array::from_fn(|_| vec![("", "m")]);
+        let cost = |old: &str, new: &str, user: &str| {
+            let new = OLD.replace(old, new);
+            assert_ne!(new, OLD);
+            let files = [[OLD, &new, OLD, &new], ["", "", user, user]];
+            cost(&files, ["a/a.go", "b/b.go"], &module)
+        };
+        assert_eq!(cost("~int | ~string", "~int", USE), (1, true));
+        assert_eq!(cost("T Num", "T ~int", USE), (1, true));
+        for (name, old, new, user) in [
+            ("a function body", "return x", "return (x)", USE),
+            ("a doc comment", "Num is.", "Num is a number.", USE),
+            ("an interface's method", "Len() int", "Len() uint", LEN),
+            ("whitespace", "~int | ~string", "~int  |  ~string", USE),
+            ("no use", "~int | ~string", "~int", OTHER),
+            ("another path", "~int | ~string", "~int", NO_PATH),
+        ] {
+            assert_eq!(cost(old, new, user), (0, false), "{name}");
         }
     }
 }
