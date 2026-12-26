@@ -1,5 +1,6 @@
 //! A Go type one side makes generic, and a use without type arguments that the
-//! other side adds (bead yonk-maii8).
+//! other side adds, in its package (bead yonk-maii8) and in another one (bead
+//! yonk-1lp83.76).
 use std::path::Path;
 use yonk_core::checks::{check, check_merge, FileVersions, Finding, FindingKind, MergeSide};
 use yonk_core::line::{merge_lines, Labels};
@@ -490,4 +491,330 @@ fn a_file_without_a_path_is_quiet() {
         check(Language::Go, &f.base, &f.generic, &f.user, &merged),
         []
     );
+}
+
+const MOD: &str = "module ex.com/m\n\ngo 1.22\n";
+
+/// A `go.mod` that neither side changes.
+fn go_mod(path: &'static str, text: &str) -> File {
+    file(path, text, text, text)
+}
+
+/// `b/b.go`, which the side that adds the use fills with `body` after an
+/// import of the type's package.
+fn importer(body: &str) -> File {
+    let base = "package b\n\nvar B = 0\n";
+    let user = format!("package b\n\nimport \"ex.com/m/a\"\n\n{body}\n");
+    file("b/b.go", base, base, &user)
+}
+
+/// The module, `a/a.go` with the type and `b/b.go` with `body`.
+fn two_packages(body: &str) -> [File; 3] {
+    [go_mod("go.mod", MOD), set(), importer(body)]
+}
+
+/// Exactly one finding, on `used` (like `a.Set`) in `path`, in both side
+/// orders.
+fn found_other(name: &str, files: &[File], path: &str, used: &str) {
+    let merged = merged_all(name, files);
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        let mut want = finding(path, "Set", side);
+        want.message = want
+            .message
+            .replace("use of `Set`", &format!("use of `{used}`"));
+        assert_eq!(findings(files, &merged, side), [want], "{name} ({side:?})");
+    }
+}
+
+#[test]
+fn the_other_package_case_is_reported_once() {
+    let plain = "package a\n\ntype Set struct{ n int }\n";
+    let base = "package b\n\nvar B = 0\n";
+    let files = [
+        go_mod("go.mod", MOD),
+        file(
+            "a/a.go",
+            plain,
+            "package a\n\ntype Set[T any] struct{ n T }\n",
+            plain,
+        ),
+        file(
+            "b/b.go",
+            base,
+            base,
+            "package b\n\nimport \"ex.com/m/a\"\n\nvar B a.Set\n",
+        ),
+    ];
+    found_other("bead", &files, "b/b.go", "a.Set");
+    let all = findings(&files, &merged_all("bead", &files), MergeSide::Ours);
+    assert_eq!(
+        all[0].message,
+        "ours made `Set` generic, but theirs added a use of `a.Set` with no type arguments"
+    );
+    // `yonk check` exits 2 on every kind but this one.
+    assert_ne!(all[0].kind, FindingKind::BothEdited);
+}
+
+#[test]
+fn every_kind_of_type_use_in_another_package_is_reported() {
+    for body in [
+        "var B *a.Set",
+        "var B []a.Set",
+        "var B map[string]a.Set",
+        "var B map[a.Set]int",
+        "func use(s a.Set) {}",
+        "func use(s ...a.Set) {}",
+        "func use() a.Set { panic(1) }",
+        "func use() { _ = a.Set{} }",
+        "func use() { _ = &a.Set{M: nil} }",
+        "func use() { _ = new(a.Set) }",
+        "func use(x any) { _ = x.(a.Set) }",
+        "func use(x any) {\n\tswitch x.(type) {\n\tcase *a.Set:\n\t}\n}",
+        "type Use struct{ a.Set }",
+        "type Use struct {\n\tall a.Set\n}",
+        "type Use = a.Set",
+        "type Use a.Set",
+        // The scope of a parameter is the body.
+        "func use(a int, s a.Set) {}",
+        // A local hides the package only in its own scope.
+        "func use() { a := 1; _ = a }\n\nvar B a.Set",
+        // Two uses in one file are one finding.
+        "var B a.Set\n\nvar C a.Set",
+    ] {
+        found_other(body, &two_packages(body), "b/b.go", "a.Set");
+    }
+}
+
+#[test]
+fn the_package_is_found_by_its_import_path() {
+    let add = |path, text: &str| file(path, "", "", text);
+    let root = || go_mod("go.mod", MOD);
+    let alias = add(
+        "b/b.go",
+        "package b\n\nimport s \"ex.com/m/a\"\n\nvar B s.Set\n",
+    );
+    found_other("alias", &[root(), set(), alias], "b/b.go", "s.Set");
+
+    let sets = |f: File| File {
+        base: f.base.replace("package a", "package sets"),
+        generic: f.generic.replace("package a", "package sets"),
+        user: f.user.replace("package a", "package sets"),
+        ..f
+    };
+    let files = [root(), sets(set()), importer("var B sets.Set")];
+    found_other("package name", &files, "b/b.go", "sets.Set");
+
+    let at_root = File {
+        path: "a.go",
+        ..set()
+    };
+    let user = add(
+        "b/b.go",
+        "package b\n\nimport \"ex.com/m\"\n\nvar B a.Set\n",
+    );
+    found_other("module root", &[root(), at_root, user], "b/b.go", "a.Set");
+
+    let nested = [
+        go_mod("sub/go.mod", MOD),
+        File {
+            path: "sub/a/a.go",
+            ..set()
+        },
+        File {
+            path: "sub/b/b.go",
+            ..importer("var B a.Set")
+        },
+    ];
+    found_other("module in a directory", &nested, "sub/b/b.go", "a.Set");
+
+    let test = add(
+        "a/x_test.go",
+        "package a_test\n\nimport \"ex.com/m/a\"\n\nvar B a.Set\n",
+    );
+    found_other("test package", &[root(), set(), test], "a/x_test.go", "a.Set");
+}
+
+#[test]
+fn another_import_path_is_quiet() {
+    let with_path = |path: &str| {
+        let f = importer("var B a.Set");
+        File {
+            user: f.user.replace("ex.com/m/a", path),
+            ..f
+        }
+    };
+    for path in ["x.io/m/a", "ex.com/m/a/v2", "x.io/ex.com/m/a", "a"] {
+        quiet(path, &[go_mod("go.mod", MOD), set(), with_path(path)]);
+    }
+    quiet("no go.mod", &[set(), importer("var B a.Set")]);
+    let mut nested = two_packages("var B a.Set").to_vec();
+    nested.push(go_mod("b/go.mod", "module ex.com/b\n"));
+    quiet("the user's own module", &nested);
+    let mut nested = two_packages("var B a.Set").to_vec();
+    nested.push(go_mod("a/go.mod", "module ex.com/other\n"));
+    quiet("the type's own module", &nested);
+    let moved = MOD.replace("ex.com/m", "ex.com/new");
+    for (name, generic, user) in [
+        ("generic side renames the module", moved.as_str(), MOD),
+        ("user side renames the module", MOD, moved.as_str()),
+    ] {
+        let go_mod = file("go.mod", MOD, generic, user);
+        quiet(name, &[go_mod, set(), importer("var B a.Set")]);
+    }
+}
+
+#[test]
+fn a_hidden_package_name_is_quiet() {
+    for body in [
+        "func use() {\n\ttype a struct{ Set int }\n\tvar s a.Set\n\t_ = s\n}",
+        "func use(a int) { var s a.Set; _ = s }",
+        "func use() {\n\ta := 1\n\tvar s a.Set\n\t_, _ = a, s\n}",
+        "func use[a any](s a.Set) {}",
+    ] {
+        quiet(body, &two_packages(body));
+    }
+}
+
+#[test]
+fn a_build_constraint_is_quiet_for_other_packages() {
+    let tagged = |f: File| File {
+        base: format!("//go:build linux\n\n{}", f.base),
+        generic: format!("//go:build linux\n\n{}", f.generic),
+        user: format!("//go:build linux\n\n{}", f.user),
+        ..f
+    };
+    let at = |path, f: File| File { path, ..f };
+    let root = || go_mod("go.mod", MOD);
+    let user = || importer("var B a.Set");
+    quiet("tagged type", &[root(), tagged(set()), user()]);
+    let linux = at("a/a_linux.go", set());
+    quiet("type for one system", &[root(), linux, user()]);
+    let other = same("a/c.go", "var C = 1");
+    quiet("tagged file", &[root(), set(), tagged(other), user()]);
+    let other = same("a/c_linux.go", "var C = 1");
+    quiet("file for one system", &[root(), set(), other, user()]);
+    quiet("tagged use", &[root(), set(), tagged(user())]);
+    let linux = at("b/b_linux.go", user());
+    quiet("use for one system", &[root(), set(), linux]);
+}
+
+#[test]
+fn a_possible_value_is_quiet() {
+    for body in [
+        "func use(v int) { _ = a.Set(v) }",
+        "func use(v int) { f(a.Set(v)) }",
+        "var B = a.Set",
+        "// a.Set is a set.\nvar B = \"a.Set\" + a.Name",
+        "var B a.SetX",
+    ] {
+        quiet(body, &two_packages(body));
+    }
+}
+
+#[test]
+fn a_qualified_use_with_type_arguments_is_quiet() {
+    for body in [
+        "func use(s a.Set[string]) {}",
+        "func use(s *a.Set[string]) {}",
+        "func use(a.Set[string]) {}",
+        "func use(s ...a.Set[string]) {}",
+        "func use() a.Set[string] { panic(1) }",
+        "func use() (*a.Set[string], error) { panic(1) }",
+        "func use() { _ = a.Set[string]{} }",
+        "func use() { _ = &a.Set[string]{} }",
+        "func use() { _ = []a.Set[string]{} }",
+        "func use() { _ = []*a.Set[string]{} }",
+        "func use() { _ = map[string]a.Set[string]{} }",
+        "func use() { _ = new(a.Set[string]) }",
+        "func use() { _ = make(chan a.Set[string]) }",
+        "func use() { _ = make([]*a.Set[string], 1) }",
+        "func use() { _ = Map[a.Set[string]](nil) }",
+        "func use(x any) { _ = x.(a.Set[string]) }",
+        "func use(x any) { _ = x.(*a.Set[string]) }",
+        "func use(x any) { _ = a.Set[string](x) }",
+        "func use(x any) { _ = (*a.Set[string])(nil) }",
+        "func use(x any) {\n\tswitch x.(type) {\n\tcase *a.Set[string], a.Set[int]:\n\t}\n}",
+        "var use func(a.Set[string]) *a.Set[int]",
+        "var use a.Set[a.Set[string]]",
+        "var use a.Set[b.Key]",
+        "var use a.Set[[4]int]",
+        "type Use struct{ a.Set[string] }",
+        "type Use struct{ *a.Set[string] }",
+        "type Use struct {\n\ta.Set[string]\n\tn int\n}",
+        "type Use[T comparable] struct{ s *a.Set[T] }",
+        "type Use interface{ a.Set[int] | *a.Set[string] }",
+        "type Use = a.Set[string]",
+    ] {
+        quiet(body, &two_packages(body));
+    }
+}
+
+#[test]
+fn a_break_in_another_package_the_merge_did_not_make_is_quiet() {
+    let root = || go_mod("go.mod", MOD);
+    let user = || importer("var B a.Set");
+    let swapped = |f: File| File {
+        generic: f.user,
+        user: f.generic,
+        ..f
+    };
+    quiet("one side did both", &[root(), set(), swapped(user())]);
+    let both = file("a/a.go", PLAIN, GENERIC, GENERIC);
+    quiet("both made it generic", &[root(), both, user()]);
+    let before = file("a/a.go", GENERIC, GENERIC, GENERIC);
+    quiet("generic in base", &[root(), before, user()]);
+    for left in ["var C a.Set", "func c(v int) { _ = a.Set(v) }"] {
+        let text = format!("package c\n\nimport \"ex.com/m/a\"\n\n{left}\n");
+        let left = go_mod("c/c.go", &text);
+        quiet("already broken", &[root(), set(), left, user()]);
+    }
+    let base = format!("package b\n\nimport \"ex.com/m/a\"\n\nvar old a.Set\n{PAD}");
+    let edited = file(
+        "b/b.go",
+        &base,
+        &base.replace("a.Set", "a.Set[string]"),
+        &format!("{base}\nfunc more() {{}}\n"),
+    );
+    quiet("no use added", &[root(), set(), edited]);
+    // The use in base got its argument; the added one did not.
+    let more = file(
+        "b/b.go",
+        &base,
+        &base.replace("a.Set", "a.Set[string]"),
+        &format!("{base}\nvar more a.Set\n"),
+    );
+    found_other("one more use", &[root(), set(), more], "b/b.go", "a.Set");
+}
+
+#[test]
+fn a_package_that_cannot_be_imported_or_read_is_quiet() {
+    let root = || go_mod("go.mod", MOD);
+    let main = |text: &str| text.replace("package a", "package main");
+    let program = file("a/a.go", &main(PLAIN), &main(GENERIC), &main(PLAIN));
+    quiet("main", &[root(), program, importer("var B main.Set")]);
+    let test = File {
+        path: "a/a_test.go",
+        ..set()
+    };
+    quiet("a test's type", &[root(), test, importer("var B a.Set")]);
+    let dot = file(
+        "b/b.go",
+        "",
+        "",
+        "package b\n\nimport . \"ex.com/m/a\"\n\nvar B Set\n",
+    );
+    quiet("dot import", &[root(), set(), dot]);
+    let template = go_mod(
+        "c/c.go.tmpl",
+        "package {{.Name}}\n\nimport \"ex.com/m/a\"\n\nvar C a.Set\n",
+    );
+    let [root, set, user] = two_packages("var B a.Set");
+    quiet("template", &[root, set, user, template]);
+
+    let files = two_packages("var B a.Set");
+    let mut merged = merged_all("unparsable", &files);
+    merged[2].push_str("func (\n");
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        assert_eq!(findings(&files, &merged, side), [], "{side:?}");
+    }
 }
