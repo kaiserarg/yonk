@@ -28,15 +28,33 @@
 //! out: an exception whose parents neither the merge nor [`JDK`] shows; a name
 //! that may mean another type (declared twice, a type parameter, imported from
 //! elsewhere, or in a type with a supertype not seen, whose member types are
-//! in scope); overloads, also those a supertype or Lombok may add; a call in a
-//! lambda, initializer or anonymous or local class; the constructor of a class
-//! with a Lombok annotation that may add others; a `finally` that may drop
-//! the exception; an annotation such as `@SneakyThrows` on the caller. Nothing
+//! in scope); overloads, also those a supertype or Lombok may add; a call in an
+//! initializer, in an anonymous or local class, or in a lambda other than those
+//! below; the constructor of a class with a Lombok annotation that may add
+//! others; a `finally` that may drop the exception; an annotation such as `@SneakyThrows` on the caller. Nothing
 //! is reported when the side that changed `throws` already has a call that
 //! ignores the exception: it was broken before the merge.
 //!
 //! A type in another file is found as in the `override_java` module. Two files
 //! without a package see each other when they are in the same directory.
+//!
+//! # A lambda or method reference
+//!
+//! The method of `Runnable` and of every interface of `java.util.function`
+//! ([`FUNCTIONAL`]) declares no exception. So one side makes `m` throw, and the
+//! other adds one of these for such an interface:
+//!
+//! - a lambda with a call in one of the forms above that nothing inside the
+//!   lambda catches (`Runnable r = () -> K.m();`);
+//! - a method reference `K::m`, `k::m`, `this.k::m` or `new K(..)::m`.
+//!
+//! What is around the lambda or reference does not matter: a `try` or the
+//! `throws` of the method there does not handle what runs later. The interface
+//! must be certain: the lambda or reference is the whole initial value of a
+//! local variable written with that type, or what a `return` gives in a method
+//! that returns it, and the name means the JDK's. Any other interface, such as
+//! `Callable` or one of the project, may declare the exception. Of nested
+//! lambdas the innermost decides.
 //!
 //! # A dropped exception
 //!
@@ -66,11 +84,19 @@
 //!
 //! Inherited calls, a bare call in a nested class of a method of
 //! the class around it, `this.m()`, `this(..)`, `super(..)` and the `super()`
-//! Java adds itself, `new K() { .. }`, `new p.K()`, `var`, lambdas,
+//! Java adds itself, `new K() { .. }`, `new p.K()`, `var`,
 //! `(new K()).m()`, `p.K.m()`, `new p.K().m()`, and `K.m()` in a file with an
 //! `import static a.B.*`, which may bring a variable `K`. A class of the
 //! package that the merge does not show and that has the name of a JDK
 //! exception is taken for the JDK's.
+//!
+//! For lambdas and method references also: one that is an argument, a field's
+//! value, assigned, cast, in parentheses or in a `?:`; one in an initializer;
+//! `this::m`, `K::new`, and `K::m` of an instance method; a generic interface
+//! written with its package (`java.util.function.Supplier<T>`); and JDK
+//! interfaces outside [`FUNCTIONAL`], such as `Comparator`. A `Runnable` or
+//! `Supplier` of the package that the merge does not show is taken for the
+//! JDK's, as for exceptions.
 //!
 //! For a dropped exception also: a `try` with a second call or `new`, even of
 //! something known to throw nothing; nested `try`s and `try` with resources;
@@ -188,6 +214,56 @@ const PLAIN: &[(&str, &str)] = &[
     ("java.util.concurrent", "Callable"),
 ];
 
+/// JDK functional interfaces whose method declares no exception: package, name,
+/// how many parameters the method has.
+#[rustfmt::skip]
+const FUNCTIONAL: &[(&str, &str, usize)] = &[
+    ("java.lang", "Runnable", 0),
+    ("java.util.function", "BooleanSupplier", 0),
+    ("java.util.function", "DoubleSupplier", 0),
+    ("java.util.function", "IntSupplier", 0),
+    ("java.util.function", "LongSupplier", 0),
+    ("java.util.function", "Supplier", 0),
+    ("java.util.function", "Consumer", 1),
+    ("java.util.function", "DoubleConsumer", 1),
+    ("java.util.function", "DoubleFunction", 1),
+    ("java.util.function", "DoublePredicate", 1),
+    ("java.util.function", "DoubleToIntFunction", 1),
+    ("java.util.function", "DoubleToLongFunction", 1),
+    ("java.util.function", "DoubleUnaryOperator", 1),
+    ("java.util.function", "Function", 1),
+    ("java.util.function", "IntConsumer", 1),
+    ("java.util.function", "IntFunction", 1),
+    ("java.util.function", "IntPredicate", 1),
+    ("java.util.function", "IntToDoubleFunction", 1),
+    ("java.util.function", "IntToLongFunction", 1),
+    ("java.util.function", "IntUnaryOperator", 1),
+    ("java.util.function", "LongConsumer", 1),
+    ("java.util.function", "LongFunction", 1),
+    ("java.util.function", "LongPredicate", 1),
+    ("java.util.function", "LongToDoubleFunction", 1),
+    ("java.util.function", "LongToIntFunction", 1),
+    ("java.util.function", "LongUnaryOperator", 1),
+    ("java.util.function", "Predicate", 1),
+    ("java.util.function", "ToDoubleFunction", 1),
+    ("java.util.function", "ToIntFunction", 1),
+    ("java.util.function", "ToLongFunction", 1),
+    ("java.util.function", "UnaryOperator", 1),
+    ("java.util.function", "BiConsumer", 2),
+    ("java.util.function", "BiFunction", 2),
+    ("java.util.function", "BiPredicate", 2),
+    ("java.util.function", "BinaryOperator", 2),
+    ("java.util.function", "DoubleBinaryOperator", 2),
+    ("java.util.function", "IntBinaryOperator", 2),
+    ("java.util.function", "LongBinaryOperator", 2),
+    ("java.util.function", "ObjDoubleConsumer", 2),
+    ("java.util.function", "ObjIntConsumer", 2),
+    ("java.util.function", "ObjLongConsumer", 2),
+    ("java.util.function", "ToDoubleBiFunction", 2),
+    ("java.util.function", "ToIntBiFunction", 2),
+    ("java.util.function", "ToLongBiFunction", 2),
+];
+
 /// Annotations on a caller that leave its checked exceptions alone.
 const HARMLESS: &[&str] = &[
     "Override",
@@ -230,9 +306,33 @@ type Caller = (usize, String, String);
 /// and each checked exception with the calls that ignore it.
 type Ignored = (bool, Vec<(Chain, Calls)>);
 
-/// How many calls a caller has, and how many of them surely ignore an
-/// exception.
-type Calls = BTreeMap<Caller, (usize, usize)>;
+/// The calls of each caller, by how they are used.
+type Calls = BTreeMap<(Caller, Use), Count>;
+
+/// How a method is used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Use {
+    /// A call that the caller itself runs, or one in an unclear lambda.
+    Call,
+    /// A call in a lambda for one of [`FUNCTIONAL`].
+    Lambda,
+    /// A method reference for one of [`FUNCTIONAL`].
+    Reference,
+}
+
+/// How many calls there are, and how many of them surely ignore an exception.
+#[derive(Debug, Clone, Copy, Default)]
+struct Count {
+    total: usize,
+    ignoring: usize,
+    /// The first line that ignores it in a lambda or method reference, and the
+    /// interface that is for.
+    first: Option<(usize, &'static str)>,
+}
+
+/// By file and use: the simple names of the new exceptions ignored there, and
+/// [`Count::first`].
+type Broken = BTreeMap<(usize, Use), (BTreeSet<String>, Option<(usize, &'static str)>)>;
 
 /// Code that needs an exception its method may no longer throw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -287,7 +387,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
                 let calls = merged.calls(&target, &chain);
                 (chain, calls)
             })
-            .filter(|(_, calls)| calls.values().any(|n| n.1 > 0))
+            .filter(|(_, calls)| calls.values().any(|n| n.ignoring > 0))
             .collect();
         if !bad.is_empty() {
             ignored.push((c, (target.method.is_constructor, bad)));
@@ -322,8 +422,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     };
     for (c, (is_constructor, bad)) in ignored {
         let found = broken(&c, bad, versions(&c));
-        for (file, exceptions) in found.unwrap_or_default() {
-            let names: Vec<String> = exceptions.iter().map(|e| format!("`{e}`")).collect();
+        for ((file, using), (exceptions, first)) in found.unwrap_or_default() {
             let (what, call) = if is_constructor {
                 (
                     format!("the constructor of `{}`", c.class),
@@ -332,22 +431,30 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
             } else {
                 (format!("`{}.{}`", c.class, c.method), "call".to_string())
             };
+            let it = if exceptions.len() == 1 {
+                "it"
+            } else {
+                "any of them"
+            };
+            let added = match (using, first) {
+                (Use::Lambda, Some((line, name))) => format!(
+                    "a lambda for `{name}` that calls it and does not catch {it} (line {line})"
+                ),
+                (Use::Reference, Some((line, name))) => format!(
+                    "a method reference to it for `{name}`, which may not throw {it} (line {line})"
+                ),
+                _ => format!("a {call} that neither catches nor declares {it}"),
+            };
             out.push(Finding {
                 path: files.get(file).and_then(|f| f.path).map(str::to_string),
                 kind: FindingKind::BrokenReference,
                 symbol: c.method.to_string(),
                 side: Some(c.side),
                 message: format!(
-                    "{} made {what} throw {}, but {} added a {call} that neither catches nor \
-                     declares {}",
+                    "{} made {what} throw {}, but {} added {added}",
                     c.side.name(),
-                    names.join(", "),
+                    quote(&exceptions),
                     c.side.other().name(),
-                    if names.len() == 1 {
-                        "it"
-                    } else {
-                        "any of them"
-                    },
                 ),
             });
         }
@@ -458,13 +565,9 @@ fn unthrown(c: &Candidate, form: Form, sites: Sites, versions: [&Version; 4]) ->
 }
 
 /// The files where `caller` added a call that ignores a new exception of the
-/// candidate, with the simple names of those exceptions. `bad` holds the
+/// candidate, by use, with the simple names of those exceptions. `bad` holds the
 /// exceptions that merged calls ignore, and those calls. `None` when unclear.
-fn broken(
-    c: &Candidate,
-    bad: Vec<(Chain, Calls)>,
-    versions: [&Version; 4],
-) -> Option<BTreeMap<usize, BTreeSet<String>>> {
+fn broken(c: &Candidate, bad: Vec<(Chain, Calls)>, versions: [&Version; 4]) -> Option<Broken> {
     let [in_base, in_thrower, in_caller, _] = &targets(c, versions)?;
     let [base, thrower, caller, _] = versions;
     let old = base.thrown(in_base.method)?;
@@ -474,7 +577,7 @@ fn broken(
         .filter(|chain| is_checked(chain))
         .map(|chain| caller.calls(in_caller, chain))
         .collect();
-    let mut out: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
+    let mut out = Broken::new();
     for (chain, merged_calls) in bad {
         let is_new = !old
             .iter()
@@ -482,23 +585,30 @@ fn broken(
         if !is_new {
             continue;
         }
-        if thrower.calls(in_thrower, &chain).values().any(|n| n.1 > 0) {
+        if thrower
+            .calls(in_thrower, &chain)
+            .values()
+            .any(|n| n.ignoring > 0)
+        {
             return None;
         }
         let before = base.calls(in_base, &chain);
         let added = caller.calls(in_caller, &chain);
-        for (key, (_, n)) in merged_calls {
+        for (key, n) in merged_calls {
             let count = |calls: &Calls| calls.get(&key).copied().unwrap_or_default();
             let (was, now) = (count(&before), count(&added));
-            if n == 0
-                || now.0 <= was.0
-                || now.1 <= was.1
-                || old_calls.iter().any(|calls| count(calls).1 > 0)
+            if n.ignoring == 0
+                || now.total <= was.total
+                || now.ignoring <= was.ignoring
+                || old_calls.iter().any(|calls| count(calls).ignoring > 0)
             {
                 continue;
             }
             let simple = simple_name(&chain)?;
-            out.entry(key.0).or_default().insert(simple);
+            let ((file, ..), using) = key;
+            let (exceptions, first) = out.entry((file, using)).or_default();
+            exceptions.insert(simple);
+            *first = first.iter().copied().chain(n.first).min();
         }
     }
     Some(out)
@@ -753,7 +863,16 @@ enum On {
     Constructor,
 }
 
-/// A call of a method or constructor with a candidate's name.
+/// The functional interface a lambda or method reference is for.
+struct Asked<'a> {
+    ty: TypeRef<'a>,
+    /// The entry of [`FUNCTIONAL`] that has its name.
+    package: &'static str,
+    name: &'static str,
+}
+
+/// A call of a method or constructor with a candidate's name, or a method
+/// reference to one.
 struct Call<'a> {
     file: usize,
     /// The type of the caller.
@@ -762,12 +881,18 @@ struct Call<'a> {
     name: &'a str,
     argc: usize,
     on: On,
+    using: Use,
+    /// Of the innermost lambda around it or of the reference, if known. Always
+    /// there unless `using` is [`Use::Call`].
+    asked: Option<Asked<'a>>,
+    line: usize,
     /// It has no `this`: in a static method, or in the arguments of
     /// `this(..)` or `super(..)`.
     static_context: bool,
     /// The type it is called on, or that a constructor makes.
     receiver: TypeRef<'a>,
-    /// Every type caught around it or declared by the caller.
+    /// Every type caught around it or declared by the caller, or only those
+    /// caught inside the lambda when `asked` is known.
     handled: Vec<TypeRef<'a>>,
     /// Something around it is not read: it may handle any exception.
     unclear: bool,
@@ -880,15 +1005,23 @@ impl<'a, 'o> Version<'a, 'o> {
     fn calls(&self, target: &Target, chain: &[String]) -> Calls {
         let mut out = Calls::new();
         for call in self.calls_of(target) {
+            let throws_nothing = call.asked.as_ref().map_or(true, |a| {
+                self.is_jdk(&a.ty, a.package, a.name) && self.shows_supertypes(a.ty.within)
+            });
             let ignores = !call.unclear
+                && throws_nothing
                 && call.handled.iter().all(|h| {
                     let caught = self.chain(h);
                     let caught = caught.as_ref().and_then(|c| c.first());
                     caught.is_some_and(|name| !chain.contains(name))
                 });
-            let count = out.entry(self.caller(call)).or_default();
-            count.0 += 1;
-            count.1 += usize::from(ignores);
+            let count = out.entry((self.caller(call), call.using)).or_default();
+            count.total += 1;
+            if ignores {
+                count.ignoring += 1;
+                let here = call.asked.as_ref().map(|a| (call.line, a.name));
+                count.first = count.first.into_iter().chain(here).min();
+            }
         }
         out
     }
@@ -927,10 +1060,14 @@ impl<'a, 'o> Version<'a, 'o> {
         // By `try`: a call in it, how many there are, whether one is unclear.
         let mut guarded: BTreeMap<usize, (&Call, usize, bool)> = BTreeMap::new();
         for call in self.calls_of(target) {
+            // It calls nothing in the `try`.
+            if call.using == Use::Reference {
+                continue;
+            }
             if let Some(guard) = call.guard {
                 let entry = guarded.entry(guard).or_insert((call, 0, false));
                 entry.1 += 1;
-                entry.2 |= call.unclear;
+                entry.2 |= call.unclear || call.using == Use::Lambda;
             }
         }
         let mut out = Sites::new();
@@ -1042,6 +1179,10 @@ impl<'a, 'o> Version<'a, 'o> {
         let Some(ty) = self.types.get(target.ty) else {
             return false;
         };
+        // Java allows a reference to a static method only through its type.
+        if call.using == Use::Reference && method.is_static && call.on != On::Type {
+            return false;
+        }
         let creates = ty.kind == Kind::Class && !ty.is_abstract;
         match call.on {
             On::Variable => true,
@@ -1326,7 +1467,7 @@ impl<'a, 'o> Version<'a, 'o> {
                         }
                     }
                 }
-                "method_invocation" | "object_creation_expression" => {
+                "method_invocation" | "object_creation_expression" | "method_reference" => {
                     let owner = within.and_then(|t| Some((t, self.types.get(t)?)));
                     if let Some((t, ty)) = owner.filter(|(_, ty)| ty.named) {
                         let call = call(node, parents, names, &place, (t, ty), &mut callables);
@@ -1586,8 +1727,40 @@ fn created(node: Node) -> Option<Node> {
     node.child_by_field_name("type").filter(|_| plain)
 }
 
+/// The interface that the lambda or method reference `node`, with the parents
+/// `above`, is for, and how many parameters its method has. `None` unless the
+/// place gives the type and it has the name of one of [`FUNCTIONAL`].
+fn asked<'a>(node: Node, above: &[Node], place: &Place<'a>) -> Option<(Asked<'a>, usize)> {
+    let mut up = above.iter().rev().copied();
+    let parent = up.next()?;
+    let ty = match parent.kind() {
+        "variable_declarator" if parent.child_by_field_name("value") == Some(node) => {
+            let declaration = up.next()?;
+            (declaration.kind() == "local_variable_declaration").then_some(())?;
+            place.variable(declaration, parent)?
+        }
+        "return_statement" => {
+            let from = up.find(|n| {
+                matches!(
+                    n.kind(),
+                    "lambda_expression" | "method_declaration" | "constructor_declaration"
+                )
+            })?;
+            let plain = from.kind() == "method_declaration"
+                && from.child_by_field_name("dimensions").is_none();
+            plain.then_some(())?;
+            place.type_ref(from.child_by_field_name("type")?, true)?
+        }
+        _ => return None,
+    };
+    let simple = ty.text.rsplit('.').next()?;
+    let &(package, name, argc) = FUNCTIONAL.iter().find(|(_, name, _)| *name == simple)?;
+    Some((Asked { ty, package, name }, argc))
+}
+
 /// The call `node` of a method called one of `names`, on a variable, a type, a
-/// new object or nothing, or of the constructor of a class called one of them.
+/// new object or nothing, or of the constructor of a class called one of them;
+/// or the reference `node` to such a method, if [`asked`] knows its interface.
 /// A receiver that is a field or a type has no `within`: which of them it is,
 /// and the field's type, are not known yet.
 fn call<'t, 'a>(
@@ -1605,11 +1778,25 @@ fn call<'t, 'a>(
         at: node.start_byte(),
         within: None,
     };
+    let is_reference = node.kind() == "method_reference";
     let (name, receiver, on) = if node.kind() == "object_creation_expression" {
         let class = place.type_ref(created(node)?, true)?;
         (class.text, class, On::Constructor)
     } else {
-        let name = text(node.child_by_field_name("name")?, src)?;
+        // A reference has no field names. `K::<T>m` has more parts, and the
+        // name in `K::new` is no identifier.
+        let (object, name) = if is_reference {
+            let parts = children(node);
+            let &[object, _, name] = parts.as_slice() else {
+                return None;
+            };
+            (name.kind() == "identifier").then_some(())?;
+            (Some(object), name)
+        } else {
+            let object = node.child_by_field_name("object");
+            (object, node.child_by_field_name("name")?)
+        };
+        let name = text(name, src)?;
         if !names.contains(name) {
             return None;
         }
@@ -1617,7 +1804,7 @@ fn call<'t, 'a>(
         if children(node).iter().any(|c| c.kind() == "super") {
             return None;
         }
-        let (receiver, on) = match node.child_by_field_name("object") {
+        let (receiver, on) = match object {
             None => {
                 let own = TypeRef {
                     within: Some(t),
@@ -1627,7 +1814,7 @@ fn call<'t, 'a>(
             }
             Some(object) => match object.kind() {
                 // Unless a variable of the name is found.
-                "identifier" => (unknown(text(object, src)?), On::Type),
+                "identifier" | "type_identifier" => (unknown(text(object, src)?), On::Type),
                 "field_access" if object.child_by_field_name("object")?.kind() == "this" => {
                     let parts = children(object);
                     (parts.len() == 3).then_some(())?;
@@ -1643,10 +1830,18 @@ fn call<'t, 'a>(
     if !names.contains(name) {
         return None;
     }
-    let argc = children(node.child_by_field_name("arguments")?)
-        .iter()
-        .filter(|n| n.is_named())
-        .count();
+    let mut using = Use::Call;
+    let mut interface = None;
+    let argc = if is_reference {
+        let (of, argc) = asked(node, parents, place)?;
+        (using, interface) = (Use::Reference, Some(of));
+        argc
+    } else {
+        children(node.child_by_field_name("arguments")?)
+            .iter()
+            .filter(|n| n.is_named())
+            .count()
+    };
 
     let mut handled = Vec::new();
     let mut unclear = false;
@@ -1657,14 +1852,24 @@ fn call<'t, 'a>(
     let mut static_context = false;
     let mut callable = None;
     let mut below = node;
-    for &up in parents.iter().rev() {
+    // Only the innermost lambda decides, and nothing around it or a reference
+    // handles what is thrown in there.
+    let mut in_lambda = is_reference;
+    for (i, &up) in parents.iter().enumerate().rev() {
         match up.kind() {
             "method_declaration" | "constructor_declaration" => {
                 callable = Some(up);
                 break;
             }
             "explicit_constructor_invocation" => static_context = true,
-            "lambda_expression" => unclear = true,
+            "lambda_expression" if !in_lambda => {
+                in_lambda = true;
+                match parents.get(..i).and_then(|above| asked(up, above, place)) {
+                    Some((of, _)) => (using, interface) = (Use::Lambda, Some(of)),
+                    None => unclear = true,
+                }
+            }
+            "try_statement" | "try_with_resources_statement" if in_lambda => {}
             "try_statement" | "try_with_resources_statement" => {
                 let is = |field: &str| up.child_by_field_name(field) == Some(below);
                 let guarded = is("body") || is("resources");
@@ -1696,7 +1901,7 @@ fn call<'t, 'a>(
     static_context |= has_modifier(callable, "static");
     for part in children(callable) {
         match part.kind() {
-            "throws" => take(place.types(part, false), &mut unclear),
+            "throws" if !in_lambda => take(place.types(part, false), &mut unclear),
             "modifiers" => {
                 unclear |= children(part).iter().any(|a| {
                     let name = || text(a.child_by_field_name("name")?, src);
@@ -1732,6 +1937,9 @@ fn call<'t, 'a>(
         name,
         argc,
         on,
+        using,
+        asked: interface,
+        line: node.start_position().row + 1,
         static_context,
         receiver,
         handled,

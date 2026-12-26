@@ -3,6 +3,8 @@
 //! `| undefined` or `| null` to the written return type of the function `load`,
 //! or made the property `s` of an interface optional. With `strictNullChecks`
 //! the merge no longer compiles. Any member that is read or called counts.
+//! Likewise a new `k.run()` after the other side turned the method `run(): T` of
+//! an interface into `run?(): T` (bead yonk-1lp83.306, `TS2722`).
 //!
 //! Whether `strictNullChecks` is on is only known with a repository, so this is
 //! a finding of `yonk check` alone: [`super::check_merge`] and the merge driver
@@ -14,11 +16,12 @@
 //!   `undefined` or `null` and changed in no other way.
 //! - The interface is the only thing of its name in its file, neither generic
 //!   nor extending or extended, and never says `this`. The property has the
-//!   same written type in every version.
-//! - The old type is certainly not `any`, which would swallow the `undefined`:
-//!   only `string`, `number`, `boolean`, `symbol`, literals, arrays, tuples, an
-//!   interface or class of the same file, and unions of these
-//!   ([`is_known_type`]).
+//!   same written type in every version. A method is declared once, is not
+//!   generic, and has the same parameters and return type in every version.
+//! - The old type of a property or function is certainly not `any`, which would
+//!   swallow the `undefined`: only `string`, `number`, `boolean`, `symbol`,
+//!   literals, arrays, tuples, an interface or class of the same file, and
+//!   unions of these ([`is_known_type`]). What a method returns doesn't matter.
 //! - The using file declares the name or imports it by name through a relative
 //!   path that fits no other file, and the name has no other meaning in it. The
 //!   receiver `k` is a parameter (not `k?: K`) or a `const` or `let` variable
@@ -26,18 +29,21 @@
 //! - The use has no `?.` or `!`, is not written to, and is not in a condition
 //!   nor under `!`, `&&`, `||` or `??` ([`in_condition`]). Before `k.s.length`,
 //!   `k` is mentioned only as `k.other` or in another such use: anything else
-//!   may be a guard. Before `load().length`, no `load()` is a condition,
-//!   compared or passed to a call.
+//!   may be a guard. The same goes for `k.run()`, where any other mention of
+//!   `k.run` may be a guard too. Before `load().length`, no `load()` is a
+//!   condition, compared or passed to a call.
 //! - The side that changed the type has no such use itself, and the using file
 //!   has no `@ts-ignore` or the like.
 //! - The nearest `tsconfig.json` above the using file turns on `strict` or
 //!   `strictNullChecks`, itself or through `extends`. It and all it extends can
 //!   be read, and the merge changes no such config ([`Configs`]).
 //!
-//! Missed: `load()[0]`, `k.s()`, `k.s[0]`, a value that goes through a variable
-//! (`const v = load(); v.length`) or a destructuring, methods, classes, type
-//! aliases, `s: T | undefined`, a type that changed in another way too, other
-//! old types (`Date`, `bigint`, imported ones), namespace and default imports,
+//! Missed: `load()[0]`, `k.s[0]`, `k.s()` of a property with a function type,
+//! `k.run.call(o)`, overloaded and generic methods, a method whose signature
+//! changed too or that became a property, a value that goes through a variable
+//! (`const v = load(); v.length`) or a destructuring, classes and their methods,
+//! type aliases, `s: T | undefined`, a type that changed in another way too,
+//! other old types (`Date`, `bigint`, imported ones), namespace and default imports,
 //! barrel files, path aliases, JavaScript, a config that extends a package that
 //! is not checked in, and files the merge did not change.
 //!
@@ -123,8 +129,9 @@ fn is_typescript(f: &FileAnalysis) -> bool {
 }
 
 /// What `side` may have let be `undefined` or `null` in `files[home]`: the name
-/// of a function, or of an interface and its property. Judged by the entities
-/// (and two trees for an interface on one line); [`Target::confirm`] makes sure.
+/// of a function, or of an interface and its property or method. Judged by the
+/// entities (and two trees for an interface on one line); [`Target::confirm`]
+/// makes sure.
 fn candidates<'f>(
     files: &'f [FileAnalysis],
     home: usize,
@@ -188,7 +195,9 @@ fn candidates<'f>(
             files.iter().any(uses)
         };
         if let Some(member) = member {
-            let optional = [text, merged, base, using].map(|t| is_optional_text(t, member));
+            let optional = [text, merged, base, using].map(|t| {
+                is_optional_text(t, member).or_else(|| is_optional_method_text(t, member))
+            });
             if optional == [Some(true), Some(true), Some(false), Some(false)] && used(Some(member))
             {
                 out.push((owner, Some(member)));
@@ -237,8 +246,8 @@ fn uses_name(f: &FileAnalysis, name: &str) -> bool {
     mentions(f.src[MERGED], name)
 }
 
-/// The properties of the interface `name` in version `v` that are optional, or
-/// those that are not.
+/// The properties and methods of the interface `name` in version `v` that are
+/// optional, or those that are not.
 fn properties<'a>(
     f: &FileAnalysis<'a>,
     v: usize,
@@ -255,7 +264,8 @@ fn properties<'a>(
     let mut c = body.walk();
     let found = body
         .named_children(&mut c)
-        .filter(|m| m.kind() == "property_signature" && has_child(*m, "?") == optional)
+        .filter(|m| matches!(m.kind(), "property_signature" | "method_signature"))
+        .filter(|m| has_child(*m, "?") == optional)
         .filter_map(|m| node_field(m, "name", src))
         .collect();
     Some(found)
@@ -271,6 +281,20 @@ fn nullish_words(text: &str) -> usize {
 /// Whether the interface property whose source is `text` has a `?`. `None` for
 /// anything else than a property `member` with a type.
 fn is_optional_text(text: &str, member: &str) -> Option<bool> {
+    let (optional, rest) = optional_mark(text, member)?;
+    rest.starts_with(':').then_some(optional)
+}
+
+/// Whether the interface method whose source is `text` has a `?`. `None` for
+/// anything else than a method `member` that is not generic.
+fn is_optional_method_text(text: &str, member: &str) -> Option<bool> {
+    let (optional, rest) = optional_mark(text, member)?;
+    rest.starts_with('(').then_some(optional)
+}
+
+/// Whether a `?` follows the name `member` that `text` starts with, and the
+/// text after both.
+fn optional_mark<'t>(text: &'t str, member: &str) -> Option<(bool, &'t str)> {
     let mut rest = skip_comments(text)?;
     if let Some(after) = rest.strip_prefix("readonly") {
         // A modifier only if a name follows: `readonly: 1` is a name.
@@ -280,11 +304,10 @@ fn is_optional_text(text: &str, member: &str) -> Option<bool> {
         }
     }
     let rest = skip_comments(rest.strip_prefix(member)?)?;
-    let (optional, rest) = match rest.strip_prefix('?') {
+    Some(match rest.strip_prefix('?') {
         Some(after) => (true, skip_comments(after)?),
         None => (false, rest),
-    };
-    rest.starts_with(':').then_some(optional)
+    })
 }
 
 /// What stands between the parameters and the body of the function whose source
@@ -349,8 +372,8 @@ fn return_text(text: &str) -> Option<&str> {
     None
 }
 
-/// The function `name`, or the property `member` of the interface `name`, which
-/// `files[home]` declares.
+/// The function `name`, or the property or method `member` of the interface
+/// `name`, which `files[home]` declares.
 struct Target<'f, 'a> {
     files: &'f [FileAnalysis<'a>],
     home: usize,
@@ -364,17 +387,23 @@ struct Confirmed<'a> {
     exported: bool,
     /// The function's return type in the merge.
     returns: Option<&'a str>,
+    /// The member is a method, not a property.
+    method: bool,
 }
+
+/// Where a use starts, and its source.
+type Use<'a> = (usize, &'a str);
 
 /// What one version of a file does with the value.
 #[derive(Default)]
 struct Uses<'a> {
-    /// Each member access that certainly breaks when the value is `undefined`.
-    bad: Vec<&'a str>,
+    /// Each member access, or call of the method, that certainly breaks when
+    /// the value is `undefined`.
+    bad: Vec<Use<'a>>,
     /// Whether there is one in a condition, which is broken too, but not
     /// reported.
     in_condition: bool,
-    /// How many accesses of that shape there are, on anything.
+    /// How many accesses or calls of that shape there are, on anything.
     all: usize,
     /// The module the name is imported from.
     source: Option<&'a str>,
@@ -390,7 +419,7 @@ struct Receiver<'a> {
     known: bool,
     /// Something before this point may have checked the property.
     guarded: bool,
-    uses: Vec<&'a str>,
+    uses: Vec<Use<'a>>,
 }
 
 /// A finding, and the paths of which none may exist ([`not_shadowed`]).
@@ -428,7 +457,7 @@ impl<'a> Target<'_, 'a> {
             if i != self.home && !confirmed.exported {
                 continue;
             }
-            if let Some((access, source)) = self.added(i, x, y) {
+            if let Some((access, source)) = self.added(i, x, y, confirmed.method) {
                 found.push(self.finding(i, side, &confirmed, access, source)?);
             }
         }
@@ -437,7 +466,7 @@ impl<'a> Target<'_, 'a> {
             !is_typescript(f)
                 || !names_it(f.src[x])
                 || self
-                    .uses(i, x)
+                    .uses(i, x, confirmed.method)
                     .is_some_and(|u| u.bad.is_empty() && !u.in_condition)
         };
         (!found.is_empty() && self.files.iter().enumerate().all(clean)).then_some(found)
@@ -448,7 +477,7 @@ impl<'a> Target<'_, 'a> {
         i: usize,
         side: MergeSide,
         confirmed: &Confirmed,
-        access: &str,
+        (at, access): Use,
         source: Option<&str>,
     ) -> Option<Found> {
         let (symbol, made) = match self.member {
@@ -462,14 +491,21 @@ impl<'a> Target<'_, 'a> {
                 format!("`{}` return `{}`", self.name, snippet(confirmed.returns?)),
             ),
         };
-        let path = self.files.get(i)?.path;
+        let file = self.files.get(i)?;
+        let path = file.path;
+        let line = if confirmed.method {
+            let before = file.src[MERGED].get(..at)?;
+            format!(" (line {})", before.matches('\n').count() + 1)
+        } else {
+            String::new()
+        };
         let home = self.files.get(self.home)?.path;
         let finding = Finding {
             path: path.map(str::to_string),
             kind: FindingKind::MissingField,
             side: Some(side),
             message: format!(
-                "{} made {made}, but {} added `{}`",
+                "{} made {made}, but {} added `{}`{line}",
                 side.name(),
                 side.other().name(),
                 snippet(access),
@@ -488,6 +524,8 @@ impl<'a> Target<'_, 'a> {
         }
         let mut confirmed = None;
         let mut old: Option<BTreeSet<String>> = None;
+        // The parameters and return type of a method.
+        let mut signature: Option<String> = None;
         // The last one is the merged file.
         for v in [BASE, y, x, MERGED] {
             let tree = &*f.tree(v)?;
@@ -500,6 +538,29 @@ impl<'a> Target<'_, 'a> {
                         return None;
                     }
                     let property = declared(node, src, member)?;
+                    let method = property.kind() == "method_signature";
+                    if confirmed
+                        .as_ref()
+                        .is_some_and(|c: &Confirmed| c.method != method)
+                    {
+                        return None;
+                    }
+                    if method {
+                        // The call breaks whatever the method returns.
+                        let from = property.child_by_field_name("parameters")?.start_byte();
+                        let text = one_line(src.get(from..property.end_byte())?);
+                        if has_child(property, "?") != changed
+                            || signature.get_or_insert_with(|| text.clone()) != &text
+                        {
+                            return None;
+                        }
+                        confirmed = Some(Confirmed {
+                            exported,
+                            returns: None,
+                            method,
+                        });
+                        continue;
+                    }
                     let written = annotated(property, "type")?;
                     (written, has_child(property, "?"), exported)
                 }
@@ -532,6 +593,7 @@ impl<'a> Target<'_, 'a> {
             confirmed = Some(Confirmed {
                 exported,
                 returns: src.get(written.byte_range()),
+                method: false,
             });
         }
         confirmed
@@ -540,26 +602,33 @@ impl<'a> Target<'_, 'a> {
     /// A use that version `y` added to file `i` and the merge has, and the
     /// module that file imports the name from. `None` if there is none or it is
     /// unknown.
-    fn added(&self, i: usize, x: usize, y: usize) -> Option<(&'a str, Option<&'a str>)> {
-        let merged = self.uses(i, MERGED).filter(|u| !u.bad.is_empty())?;
+    fn added(
+        &self,
+        i: usize,
+        x: usize,
+        y: usize,
+        method: bool,
+    ) -> Option<(Use<'a>, Option<&'a str>)> {
+        let merged = self.uses(i, MERGED, method).filter(|u| !u.bad.is_empty())?;
         // An annotation added to an old use doesn't make the use new.
-        let old = self.uses(i, x)?;
+        let old = self.uses(i, x, method)?;
         if merged.all <= old.all {
             return None;
         }
-        let (base, using) = (self.uses(i, BASE)?, self.uses(i, y)?);
+        let (base, using) = (self.uses(i, BASE, method)?, self.uses(i, y, method)?);
         if using.all <= base.all {
             return None;
         }
-        let times = |uses: &Uses, text: &str| uses.bad.iter().filter(|u| **u == text).count();
-        let new = merged.bad.iter().find(|text| {
+        let times = |uses: &Uses, text: &str| uses.bad.iter().filter(|(_, u)| *u == text).count();
+        let new = merged.bad.iter().find(|(_, text)| {
             times(&using, text) > times(&base, text) && times(&merged, text) > times(&old, text)
         })?;
         Some((*new, merged.source))
     }
 
-    /// The uses in version `v` of file `i`; `None` if it can't be judged.
-    fn uses(&self, i: usize, v: usize) -> Option<Uses<'a>> {
+    /// The uses in version `v` of file `i`; `None` if it can't be judged. For
+    /// a `method` these are its calls.
+    fn uses(&self, i: usize, v: usize, method: bool) -> Option<Uses<'a>> {
         let f = self.files.get(i)?;
         let src: &'a str = f.src[v];
         if !mentions(src, self.member.unwrap_or(self.name)) {
@@ -583,7 +652,7 @@ impl<'a> Target<'_, 'a> {
             import
         };
         let mut uses = match self.member {
-            Some(member) => self.property_uses(tree, src, i, member, import)?,
+            Some(member) => self.property_uses(tree, src, i, (member, method), import)?,
             None => self.function_uses(tree, src, i, import)?,
         };
         uses.source = import.map(|(_, _, source)| source);
@@ -642,7 +711,7 @@ impl<'a> Target<'_, 'a> {
                             if in_condition(access, src) {
                                 uses.in_condition = true;
                             } else if !guarded {
-                                uses.bad.extend(src.get(access.byte_range()));
+                                uses.bad.extend(use_at(access, src));
                             }
                         }
                     }
@@ -691,14 +760,14 @@ impl<'a> Target<'_, 'a> {
         name.is_some() && (name == Some(self.name) || name == local)
     }
 
-    /// The uses `k.s.length`; `None` if the interface's name may mean something
-    /// else somewhere in the file.
+    /// The uses `k.s.length`, or `k.run()` of a method; `None` if the
+    /// interface's name may mean something else somewhere in the file.
     fn property_uses(
         &self,
         tree: &Tree,
         src: &'a str,
         i: usize,
-        member: &str,
+        (member, method): (&str, bool),
         import: Option<(usize, &str, &str)>,
     ) -> Option<Uses<'a>> {
         let (local, import) = match import {
@@ -709,7 +778,19 @@ impl<'a> Target<'_, 'a> {
         let mut known = true;
         let mut receivers: Vec<Receiver<'a>> = Vec::new();
         walk(tree, |node| match node.kind() {
-            "member_expression" => {
+            "call_expression" if method => {
+                let on_member = is_call(node)
+                    && node
+                        .child_by_field_name("function")
+                        .map(inside)
+                        .is_some_and(|f| {
+                            f.kind() == "member_expression"
+                                && !is_optional(f)
+                                && node_field(f, "property", src) == Some(member)
+                        });
+                uses.all += usize::from(on_member);
+            }
+            "member_expression" if !method => {
                 let on_member = !is_optional(node)
                     && node
                         .child_by_field_name("object")
@@ -740,19 +821,23 @@ impl<'a> Target<'_, 'a> {
             return None;
         }
         if !receivers.is_empty() && uses.all > 0 {
-            uses.bad = bad_reads(tree, src, member, receivers);
+            uses.bad = bad_reads(tree, src, (member, method), receivers);
         }
         Some(uses)
     }
 }
 
-/// The uses of the property `member` of one of `receivers`.
+fn use_at<'a>(node: Node, src: &'a str) -> Option<Use<'a>> {
+    Some((node.start_byte(), src.get(node.byte_range())?))
+}
+
+/// The uses of the property or method `member` of one of `receivers`.
 fn bad_reads<'a>(
     tree: &Tree,
     src: &'a str,
-    member: &str,
+    member: (&str, bool),
     mut receivers: Vec<Receiver<'a>>,
-) -> Vec<&'a str> {
+) -> Vec<Use<'a>> {
     // Nodes come in the order they start in, so the receivers in scope are a
     // stack, the innermost last.
     receivers.sort_by_key(|r| (r.scope.start, Reverse(r.scope.end)));
@@ -787,7 +872,7 @@ fn bad_reads<'a>(
                 match read_of(node, src, member) {
                     Read::Other => {}
                     Read::Bad(access) if innermost && !r.guarded => {
-                        r.uses.extend(src.get(access.byte_range()));
+                        r.uses.extend(use_at(access, src));
                     }
                     _ => r.guarded = true,
                 }
@@ -806,13 +891,13 @@ fn bad_reads<'a>(
 enum Read<'t> {
     /// It reads another member.
     Other,
-    /// It is the `k` of this `k.s.length`.
+    /// It is the `k` of this `k.s.length`, or of this `k.run()` of a method.
     Bad(Node<'t>),
     /// Anything else, which may check the property.
     Unknown,
 }
 
-fn read_of<'t>(node: Node<'t>, src: &str, member: &str) -> Read<'t> {
+fn read_of<'t>(node: Node<'t>, src: &str, (member, method): (&str, bool)) -> Read<'t> {
     let (object, Some(property)) = parenthesized(node) else {
         return Read::Unknown;
     };
@@ -822,7 +907,12 @@ fn read_of<'t>(node: Node<'t>, src: &str, member: &str) -> Read<'t> {
     if node_field(property, "property", src) != Some(member) {
         return Read::Other;
     }
-    match accessed(property) {
+    let access = if method {
+        called(property)
+    } else {
+        accessed(property)
+    };
+    match access {
         Some(access) if !is_optional(property) && !in_condition(access, src) => Read::Bad(access),
         _ => Read::Unknown,
     }
@@ -847,6 +937,16 @@ fn inside(mut node: Node) -> Node {
         node = inner;
     }
     node
+}
+
+/// The plain call `value()`, without `?.`, `!` or type arguments.
+fn called(value: Node) -> Option<Node> {
+    let (value, parent) = parenthesized(value);
+    parent.filter(|p| {
+        is_call(*p)
+            && is_field(*p, "function", value)
+            && p.child_by_field_name("type_arguments").is_none()
+    })
 }
 
 /// The `value.length` that reads or calls a member of `value`, without `?.` or
@@ -931,8 +1031,8 @@ fn is_top_level(node: Node) -> bool {
     around.is_some_and(|p| p.kind() == "program")
 }
 
-/// The declaration of the property `name` in `interface`. `None` unless it is
-/// declared exactly once, as a property.
+/// The declaration of the property or method `name` in `interface`. `None`
+/// unless it is declared exactly once, and for an accessor or a generic method.
 fn declared<'t>(interface: Node<'t>, src: &str, name: &str) -> Option<Node<'t>> {
     let body = interface.child_by_field_name("body")?;
     let mut c = body.walk();
@@ -940,7 +1040,16 @@ fn declared<'t>(interface: Node<'t>, src: &str, name: &str) -> Option<Node<'t>> 
         .named_children(&mut c)
         .filter(|m| node_field(*m, "name", src) == Some(name));
     let found = named.next()?;
-    (named.next().is_none() && found.kind() == "property_signature").then_some(found)
+    let known = match found.kind() {
+        "property_signature" => true,
+        // `get` and `set` stand before the name.
+        "method_signature" => {
+            found.child_by_field_name("type_parameters").is_none()
+                && found.child(0).is_some_and(|c| is_field(found, "name", c))
+        }
+        _ => false,
+    };
+    (named.next().is_none() && known).then_some(found)
 }
 
 /// The function `name` at the top level of a file: a `function`, or the one a
@@ -1673,6 +1782,31 @@ mod tests {
         }
         assert_eq!(is_optional_text("readonly?: 1", "readonly"), Some(true));
         assert_eq!(is_optional_text("readonly: 1", "readonly"), Some(false));
+    }
+
+    #[test]
+    fn optional_methods_are_read_from_the_text() {
+        for (text, want) in [
+            ("run(): string;", Some(false)),
+            ("run?(): string;", Some(true)),
+            ("run(a?: string): void", Some(false)),
+            ("run /* ? */ (): string", Some(false)),
+            ("// run:\n  run ? (): string", Some(true)),
+            ("run", None),
+            ("run?", None),
+            ("run: () => string", None),
+            ("run?: () => string", None),
+            ("run<T>(): T", None),
+            ("run?<T>(): T", None),
+            ("run2?(): string", None),
+            ("get run(): string", None),
+            ("run /* never closed", None),
+            ("run? /* never closed", None),
+            ("/* never closed", None),
+            ("", None),
+        ] {
+            assert_eq!(is_optional_method_text(text, "run"), want, "{text}");
+        }
     }
 
     /// A strict project that counts how often it is asked.

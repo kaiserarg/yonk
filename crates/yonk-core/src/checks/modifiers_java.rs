@@ -1,10 +1,12 @@
 //! Part of check 1, [`FindingKind::BrokenReference`]: one side makes a Java
 //! class or method `final`, or a class `abstract`, and the other adds an
 //! `extends`, an override or a `new` that this forbids; or one side drops the
-//! `static` of a method and the other adds a call `K.run()`. Git merges this
-//! cleanly, but the result does not compile (`cannot inherit from final K`,
-//! `K is abstract; cannot be instantiated`, `non-static method run() cannot be
-//! referenced from a static context`).
+//! `static` of a method and the other adds a call `K.run()`; or one side turns
+//! a class into an interface, or back, and the other adds an `extends K`, a
+//! `new K()` or an `implements K`. Git merges this cleanly, but the result does
+//! not compile (`cannot inherit from final K`, `K is abstract; cannot be
+//! instantiated`, `non-static method run() cannot be referenced from a static
+//! context`, `no interface expected here`, `interface expected here`).
 //!
 //! # What counts
 //!
@@ -18,7 +20,10 @@
 //! - for a method now `final`: a method with the same name and parameter types
 //!   in a class, named or anonymous, that inherits from `K`;
 //! - for a method no longer `static`: outside `K`, a call `K.run(..)` with a
-//!   fitting number of arguments, or a `K::run` that is assigned or cast.
+//!   fitting number of arguments, or a `K::run` that is assigned or cast;
+//! - for a class now an interface: `class U extends K` and `new K(..)` without
+//!   a body;
+//! - for an interface now a class: `implements K` of a class, enum or record.
 //!
 //! A file is reported when the other side added such a use to one of its types
 //! and the merged text has one. The restricting side must have none at all:
@@ -37,6 +42,10 @@
 //! nothing, nor does a method in another package when `K`'s is
 //! package-private.
 //!
+//! For a class that became an interface, or back, so is a use that did not
+//! compile before either: of a package-private `K` in another package, `extends
+//! K` where `K` was `final`, and `new K()` where it was `abstract`.
+//!
 //! For a dropped `static`, so is a call that an overload still `static` may
 //! take, or an instance overload on the side that adds the call; a `K` that is
 //! a variable anywhere in the merge, or has Lombok's `@UtilityClass`; a file
@@ -50,19 +59,28 @@
 //! and a `static` on another line than the method's name and its `(`, unless
 //! that line has only modifiers or starts with an annotation.
 //!
-//! Known misses for the others: `K::new`, qualified names (`extends p.K`),
-//! types imported with `.*`, a method or class that is new or whose parameter
-//! types changed too, parameters whose type is a type parameter, a static
-//! method that hides a `final` one, and a declaration whose line the
-//! restricting side also changed before its name.
+//! Known misses for a class that became an interface, or back: `new K(1) { .. }`,
+//! as an interface has no constructor; an `interface J extends K` or a lambda
+//! for a `K` that became a class; and a change from or to an enum, a record or
+//! an annotation.
+//!
+//! Known misses for all but a dropped `static`: `K::new`, qualified names
+//! (`extends p.K`) and types imported with `.*`.
+//!
+//! Known misses for `final` and `abstract`: a method or class that is new or
+//! whose parameter types changed too, parameters whose type is a type
+//! parameter, a static method that hides a `final` one, and a declaration whose
+//! line the restricting side also changed before its name.
 //!
 //! # Cost
 //!
 //! A comparison of the changed lines of each Java file a side changed. Only
-//! when a declaration there may have gained a modifier or lost `static`: one
-//! walk of that file's four versions. Only when one did: one walk of every
-//! merged Java file, and then, only if one has a forbidden use, of the other
-//! versions that differ from it.
+//! when a declaration there may have gained a modifier or lost `static`, or a
+//! `class K` may have become an `interface K` or back (the words are compared,
+//! so one with a comment before its name is missed): one walk of that file's
+//! four versions. Only when one did: one walk of every merged Java file, and
+//! then, only if one has a forbidden use, of the other versions that differ
+//! from it.
 
 use super::paths_rust::{children, text};
 use super::{walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
@@ -134,9 +152,9 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
         .iter()
         .enumerate()
         .filter(|(_, f)| {
-            [OURS, THEIRS]
-                .iter()
-                .any(|&v| may_restrict(f.src[BASE], f.src[v]))
+            [OURS, THEIRS].iter().any(|&v| {
+                may_restrict(f.src[BASE], f.src[v]) || may_change_kind(f.src[BASE], f.src[v])
+            })
         })
         .map(|(file, _)| file)
         .collect();
@@ -253,6 +271,35 @@ fn may_restrict(base: &str, side: &str) -> bool {
     })
 }
 
+/// Whether `side` may have made a class of `base` an interface, or an interface
+/// a class: it has a `class K` or `interface K` where `base` has the other.
+fn may_change_kind(base: &str, side: &str) -> bool {
+    if base == side || !(base.contains("interface") || side.contains("interface")) {
+        return false;
+    }
+    let old: HashSet<(bool, &str)> = kinds(base).collect();
+    kinds(side).any(|(is_interface, name)| old.contains(&(!is_interface, name)))
+}
+
+/// The name after each word `class` or `interface` of `text`, and whether it is
+/// the latter.
+fn kinds(text: &str) -> impl Iterator<Item = (bool, &str)> {
+    let mut words = text.split_whitespace();
+    std::iter::from_fn(move || loop {
+        let is_interface = match words.next()? {
+            "interface" => true,
+            "class" => false,
+            _ => continue,
+        };
+        let next = words.clone().next()?;
+        let is_name = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+        let name = next.split(|c| !is_name(c)).next().unwrap_or(next);
+        if !name.is_empty() {
+            return Some((is_interface, name));
+        }
+    })
+}
+
 /// How many words of a line matter here.
 #[derive(Debug, Clone, Copy, Default)]
 struct Words {
@@ -341,7 +388,7 @@ fn looks_like_java(text: &str) -> bool {
 
 // ---------------------------------------------------------------- Targets
 
-/// How a use breaks the changed modifier.
+/// How a use breaks the changed declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Form {
     /// `class B extends K`
@@ -355,6 +402,8 @@ enum Form {
     Call,
     /// `K::run`
     Reference,
+    /// `class U implements K`
+    Implements,
 }
 
 /// The added uses in one file: the form and the type each is in, and its lines
@@ -367,6 +416,15 @@ enum Change {
     Abstract,
     /// No longer `static`.
     Instance(Dropped),
+    /// A class became an interface. Which uses compiled on the other side:
+    Interface {
+        /// `extends K`, as `K` is not `final` there.
+        extends: bool,
+        /// `new K()`, as `K` is not `abstract` there.
+        new: bool,
+    },
+    /// An interface became a class.
+    Class,
 }
 
 /// What a call of a method that lost its `static` depends on.
@@ -409,7 +467,7 @@ impl Arity {
 }
 
 /// A class or method that one side made `final` or `abstract`, or whose
-/// `static` it dropped.
+/// `static` it dropped, or a type it made an interface or a class.
 struct Target<'a> {
     file: usize,
     /// The class, or that of the method: its name, and `Outer.Inner`.
@@ -441,29 +499,37 @@ impl Target<'_> {
             let types: Vec<String> = types.iter().map(|ty| format!("`{ty}`")).collect();
             types.join(", ")
         };
-        let mut uses: Vec<String> = of(Form::Subclass)
-            .into_iter()
-            .map(|ty| {
-                let name = ty.rsplit('.').next().unwrap_or(ty);
-                format!("`class {name} extends {}`", self.name)
-            })
-            .collect();
-        for (form, what) in [
-            (Form::Anonymous, "an anonymous subclass of it".to_string()),
-            (Form::New, format!("`new {}()`", self.name)),
-            (Form::Override, "an override of it".to_string()),
-        ] {
-            let types = of(form);
-            if !types.is_empty() {
-                uses.push(format!("{what} in {}", places(types)));
-            }
-        }
         let method = self.method.as_ref();
         let called = method.map_or("", |m| m.name);
-        for (form, what) in [
-            (Form::Call, format!("`{}.{called}()`", self.name)),
-            (Form::Reference, format!("`{}::{called}`", self.name)),
-        ] {
+        let mut uses: Vec<String> = Vec::new();
+        // The forms that are reported with their lines.
+        let with_lines = if matches!(self.change, Change::Interface { .. } | Change::Class) {
+            vec![
+                (Form::Subclass, format!("`extends {}`", self.name)),
+                (Form::New, format!("`new {}()`", self.name)),
+                (Form::Implements, format!("`implements {}`", self.name)),
+            ]
+        } else {
+            uses.extend(of(Form::Subclass).into_iter().map(|ty| {
+                let name = ty.rsplit('.').next().unwrap_or(ty);
+                format!("`class {name} extends {}`", self.name)
+            }));
+            for (form, what) in [
+                (Form::Anonymous, "an anonymous subclass of it".to_string()),
+                (Form::New, format!("`new {}()`", self.name)),
+                (Form::Override, "an override of it".to_string()),
+            ] {
+                let types = of(form);
+                if !types.is_empty() {
+                    uses.push(format!("{what} in {}", places(types)));
+                }
+            }
+            vec![
+                (Form::Call, format!("`{}.{called}()`", self.name)),
+                (Form::Reference, format!("`{}::{called}`", self.name)),
+            ]
+        };
+        for (form, what) in with_lines {
             let added = added.iter().filter(|((f, _), _)| *f == form);
             let places: Vec<String> = added
                 .map(|((_, ty), lines)| {
@@ -485,6 +551,8 @@ impl Target<'_> {
                 Change::Final => "final",
                 Change::Abstract => "abstract",
                 Change::Instance(_) => "an instance method",
+                Change::Interface { .. } => "an interface",
+                Change::Class => "a class",
             },
             self.side.other().name(),
             uses.join(", "),
@@ -493,7 +561,8 @@ impl Target<'_> {
 }
 
 /// The classes and methods of `f` that exactly one side made `final` or
-/// `abstract`, or whose `static` it dropped. `None` if a version can't be read.
+/// `abstract`, or whose `static` it dropped, and the types it made an interface
+/// or a class. `None` if a version can't be read.
 fn restricted<'a>(file: usize, f: &FileAnalysis<'a>) -> Option<Vec<Target<'a>>> {
     let versions = [
         JavaFile::read(f, BASE)?,
@@ -556,6 +625,40 @@ fn restricted<'a>(file: usize, f: &FileAnalysis<'a>) -> Option<Vec<Target<'a>>> 
             };
             out.push(target(side, Change::Final, Some(method)));
         }
+    }
+    let is_either = |ty: &Type| ty.is_class || ty.is_interface;
+    for ty in versions[MERGED].types.iter().filter(|ty| is_either(ty)) {
+        let [Some(b), Some(o), Some(t), Some(m)] = versions.each_ref().map(|v| v.only(&ty.path))
+        else {
+            continue;
+        };
+        let all = [b, o, t, m];
+        if !all.iter().all(|ty| is_either(ty)) {
+            continue;
+        }
+        let (side, change) = if let Some(side) = added_by(all.map(|ty| ty.is_interface)) {
+            let user = match side {
+                MergeSide::Ours => t,
+                MergeSide::Theirs => o,
+            };
+            let change = Change::Interface {
+                extends: !user.is_final,
+                new: !user.is_abstract,
+            };
+            (side, change)
+        } else if let Some(side) = added_by(all.map(|ty| ty.is_class)) {
+            (side, Change::Class)
+        } else {
+            continue;
+        };
+        out.push(Target {
+            file,
+            name: m.name,
+            path: m.path.clone(),
+            method: None,
+            change,
+            side,
+        });
     }
     Some(out)
 }
@@ -672,6 +775,8 @@ struct Type<'a> {
     path: String,
     /// Declared with `class`.
     is_class: bool,
+    /// Declared with `interface`, not `@interface`.
+    is_interface: bool,
     is_final: bool,
     is_abstract: bool,
     is_public: bool,
@@ -686,6 +791,10 @@ struct Type<'a> {
     /// What a class `extends`, or an anonymous one is made from, if that can be
     /// read.
     superclass: Option<&'a str>,
+    /// Where the type that a class `extends` starts.
+    superclass_at: usize,
+    /// The types after `implements` that can be read, and where each starts.
+    interfaces: Vec<(&'a str, usize)>,
     /// The simple names of all its supertypes; `None` for a form not read.
     supers: Vec<Option<&'a str>>,
     methods: Vec<Method<'a>>,
@@ -871,14 +980,18 @@ impl<'a> JavaFile<'a> {
         self.vars.extend(name.and_then(|n| text(n, src)));
     }
 
-    /// The only type at `path`, if it is a class.
-    fn class(&self, path: &str) -> Option<&Type<'a>> {
+    /// The only type at `path`.
+    fn only(&self, path: &str) -> Option<&Type<'a>> {
         let mut found = self
             .types
             .iter()
             .filter(|ty| !ty.name.is_empty() && ty.path == path);
-        let only = found.next().filter(|_| found.next().is_none());
-        only.filter(|ty| ty.is_class)
+        found.next().filter(|_| found.next().is_none())
+    }
+
+    /// The only type at `path`, if it is a class.
+    fn class(&self, path: &str) -> Option<&Type<'a>> {
+        self.only(path).filter(|ty| ty.is_class)
     }
 
     /// The path of the innermost type with a name that type `t` is in.
@@ -961,6 +1074,8 @@ fn declared<'a>(
         None => name.to_string(),
     };
     let mut superclass = None;
+    let mut superclass_at = node.start_byte();
+    let mut interfaces = Vec::new();
     let mut supers = Vec::new();
     // The supertype of an enum constant's body is the enum around it.
     if parent.kind() == "object_creation_expression" {
@@ -980,9 +1095,12 @@ fn declared<'a>(
             };
             for ty in lists.into_iter().flat_map(children) {
                 if ty.is_named() {
+                    let at = ty.start_byte();
                     let ty = simple_type(ty, src);
-                    if child.kind() == "superclass" {
-                        superclass = ty;
+                    match child.kind() {
+                        "superclass" => (superclass, superclass_at) = (ty, at),
+                        "super_interfaces" => interfaces.extend(ty.map(|ty| (ty, at))),
+                        _ => {}
                     }
                     supers.push(ty);
                 }
@@ -995,6 +1113,7 @@ fn declared<'a>(
         name,
         path,
         is_class: node.kind() == "class_declaration",
+        is_interface: node.kind() == "interface_declaration",
         is_final: has("final"),
         is_abstract: has("abstract"),
         is_public: has("public"),
@@ -1015,6 +1134,8 @@ fn declared<'a>(
             _ => node.start_byte()..parent.end_byte(),
         },
         superclass,
+        superclass_at,
+        interfaces,
         supers,
         methods: Vec::new(),
     })
@@ -1246,19 +1367,25 @@ impl<'a, 'o> Version<'a, 'o> {
         Some(())
     }
 
-    /// The superclass of `t`, if that is certain. What `t` itself inherits is
-    /// not in scope there.
+    /// The superclass of `t`, if that is certain.
     fn superclass(&self, t: At) -> Option<At> {
+        self.supertype(t, self.get(t)?.superclass?)
+    }
+
+    /// The type that `name` means after the `extends` or `implements` of `t`, if
+    /// that is certain. What `t` itself inherits is not in scope there.
+    fn supertype(&self, t: At, name: &str) -> Option<At> {
         let ty = self.get(t)?;
-        let found = self.lookup(t.0, ty.superclass?, ty.range.start)?;
+        let found = self.lookup(t.0, name, ty.range.start)?;
         if let Some(outer) = ty.outer {
             self.shows_supers((t.0, outer))?;
         }
         Some(found)
     }
 
-    /// The uses that the change of `t` forbids. Unless `surely`, also calls
-    /// that may mean another class or be allowed.
+    /// The uses that the change of `t` forbids. Unless `surely`, also calls,
+    /// and uses of a type that became an interface or a class, that may mean
+    /// another type or be allowed.
     fn uses(&self, t: &Target, surely: bool) -> Uses {
         let mut out = Uses::new();
         let mut add = |file: usize, form: Form, within: usize, at: usize| {
@@ -1282,6 +1409,49 @@ impl<'a, 'o> Version<'a, 'o> {
                             None => Form::Reference,
                         };
                         add(file, form, call.within, call.at);
+                    }
+                }
+            }
+            return out;
+        }
+        if let Change::Interface { .. } | Change::Class = t.change {
+            let class = self.class(t);
+            let is_sure = |file: usize, found: Option<At>| {
+                found.is_some() && found == class && class.is_some_and(|k| self.can_see(file, k))
+            };
+            for (file, here) in self.files.iter().enumerate() {
+                for (i, ty) in here.types.iter().enumerate() {
+                    let named = || self.supertype((file, i), t.name);
+                    match t.change {
+                        // Not `new K() { .. }`, which is no `class`.
+                        Change::Interface { extends: true, .. }
+                            if ty.is_class
+                                && ty.superclass == Some(t.name)
+                                && (!surely || is_sure(file, named())) =>
+                        {
+                            add(file, Form::Subclass, i, ty.superclass_at);
+                        }
+                        Change::Class => {
+                            for (_, at) in ty.interfaces.iter().filter(|(name, _)| *name == t.name)
+                            {
+                                if !surely || is_sure(file, named()) {
+                                    add(file, Form::Implements, i, *at);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if !matches!(t.change, Change::Interface { new: true, .. }) {
+                    continue;
+                }
+                for new in here.news.iter().filter(|new| new.name == t.name) {
+                    let named = || {
+                        self.shows_supers((file, new.within))?;
+                        self.lookup(file, t.name, new.at)
+                    };
+                    if !surely || is_sure(file, named()) {
+                        add(file, Form::New, new.within, new.at);
                     }
                 }
             }
@@ -1321,6 +1491,15 @@ impl<'a, 'o> Version<'a, 'o> {
             }
         }
         out
+    }
+
+    /// Whether code in `file` may use the type `t`, which is not nested in one
+    /// of another file.
+    fn can_see(&self, file: usize, t: At) -> bool {
+        let package = |file: usize| self.files.get(file).and_then(|f| f.package);
+        file == t.0
+            || (package(file).is_some() && package(file) == package(t.0))
+            || self.get(t).is_some_and(|ty| ty.is_public)
     }
 
     /// Whether any file has a variable `name`, which hides a type of that name.
@@ -1439,7 +1618,48 @@ impl<'a, 'o> Version<'a, 'o> {
 
 #[cfg(test)]
 mod tests {
-    use super::may_restrict;
+    use super::{may_change_kind, may_restrict};
+
+    #[test]
+    fn only_a_class_that_became_an_interface_or_back_opens_the_gate() {
+        for (name, base, side, want) in [
+            ("to interface", "class K {}", "interface K {}", true),
+            ("to class", "interface K {}", "class K {}", true),
+            (
+                "modifiers",
+                "public final class K {}",
+                "public interface K {}",
+                true,
+            ),
+            ("type parameter", "class K<T> {}", "interface K<T> {}", true),
+            ("no space", "class K{}", "interface K{}", true),
+            ("own line", "class\nK {}", "interface\nK {}", true),
+            (
+                "unchanged",
+                "class K {} interface J {}",
+                "class K {} interface J {}",
+                false,
+            ),
+            (
+                "body",
+                "interface K { int A = 1; }",
+                "interface K { int A = 2; }",
+                false,
+            ),
+            ("annotation", "class K {}", "@interface K {}", false),
+            (
+                "new interface",
+                "class K {}",
+                "class K {} interface J {}",
+                false,
+            ),
+            ("longer name", "class K {}", "interface K2 {}", false),
+            ("no name", "class", "interface", false),
+            ("enum", "interface K {}", "enum K {}", false),
+        ] {
+            assert_eq!(may_change_kind(base, side), want, "{name}");
+        }
+    }
 
     #[test]
     fn only_a_new_modifier_on_a_declaration_opens_the_gate() {

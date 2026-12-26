@@ -229,6 +229,35 @@
 //! ([`py_calls_to`]). Not judged: a call with `*` or `**`, one in a `try` or
 //! `with`, methods, constructors, and calls through a module (`m.f(..)`).
 //!
+//! # Python calls through a module
+//!
+//! `a.run(1)` after `import a`, or `m.run(1)` after `import a as m`, is
+//! matched to the top-level `run` of that module's file, not just to a name
+//! ([`python_module_mismatches`]). Exactly one side changed the parameters,
+//! and the merge has them as that side wrote them. Reported are the merged
+//! calls whose number of arguments fits the old ones and not the new ones,
+//! with their lines. It reports nothing when in doubt:
+//!
+//! - `run` has a decorator, `*args` or `**kwargs`, or may be something else
+//!   in its own file ([`py_calls_to`]), or a file of the merge assigns to
+//!   `x.run` or mentions both `run` and `setattr`;
+//! - the import is not a single statement of the module itself, or `a` may be
+//!   another file of the merge or a module of the standard library
+//!   ([`PY_STDLIB`]);
+//! - the calling file uses `a` as anything but `a.x`, as a parameter, a local
+//!   or a second binding does, has a star import, or mentions `TypeError` or
+//!   what may replace `a.run` ([`PY_REPLACES`], `patch`);
+//! - the call is in a `try` or `with`, or has a `*` or `**` argument;
+//! - a call through the module in base, ours or theirs did not fit its own
+//!   version, or a file that the merge changed on the side with the new
+//!   parameters had such a call of `run` by name, or an unclear one: the call
+//!   may only have moved, already broken.
+//!
+//! Still missed: `import pkg.a`, `from pkg import a`, an import in a function
+//! or `try`, decorated functions, keyword-only parameters, classes and
+//! methods, `f = a.run`, and functions whose parameters both sides changed.
+//! Calls with keyword arguments belong to `kwargs_python`.
+//!
 //! # Cost
 //!
 //! Base, ours and theirs are walked once each, on the trees the checks
@@ -237,6 +266,9 @@
 //! walked again for locals and imports only when it calls a function or class
 //! whose signature did, or defines such a class, or assigns or uses as an
 //! operand the results of a Go method of a name whose results did.
+//! Calls through a Python module are looked for only when a function no longer
+//! takes some count it took, in the merged files that name it, and in the other
+//! versions only if such a call is found.
 
 use super::{
     mentions, walk, FileAnalysis, Finding, FindingKind, LazyTree, MergeSide, BASE, MERGED, OURS,
@@ -378,11 +410,13 @@ pub(super) fn arity_mismatches(
     py_repo: &[(&str, &str)],
     out: &mut Vec<Finding>,
 ) {
+    let earlier = out.len();
     java_mismatches(files, out);
     rust_mismatches(files, out);
     python_super_mismatches(files, out);
     counted_mismatches(files, go_mods, py_repo, out);
     python_required_mismatches(files, out);
+    python_module_mismatches(files, earlier, out);
 }
 
 /// [`arity_mismatches`] for the calls and definitions [`collect`] reads:
@@ -3848,9 +3882,19 @@ fn py_reaches<'a>(
 /// The arguments of a `call`; `None` if their number or names are unknown,
 /// or it is in a `try` or `with`, which may handle the `TypeError`.
 fn py_call_args<'a>(call: Node, src: &'a str) -> Option<PyArgs<'a>> {
-    if ancestor(call, &["try_statement", "with_statement"]).is_some() {
+    if py_is_guarded(call) {
         return None;
     }
+    py_known_args(call, src)
+}
+
+/// Whether `call` is in a `try` or `with`, which may handle its `TypeError`.
+fn py_is_guarded(call: Node) -> bool {
+    ancestor(call, &["try_statement", "with_statement"]).is_some()
+}
+
+/// The arguments of a `call`; `None` if their number or names are unknown.
+fn py_known_args<'a>(call: Node, src: &'a str) -> Option<PyArgs<'a>> {
     // `f(x for x in xs)` has a `generator_expression` instead.
     let args = call
         .child_by_field_name("arguments")
@@ -3871,6 +3915,488 @@ fn py_call_args<'a>(call: Node, src: &'a str) -> Option<PyArgs<'a>> {
     }
     out.keywords.sort_unstable();
     Some(out)
+}
+
+// ----------------------------------------- Python calls through a module
+
+/// Words that hint at code replacing what a module holds.
+const PY_REPLACES: &[&str] = &[
+    "setattr",
+    "globals",
+    "sys.modules",
+    "__dict__",
+    "vars",
+    "exec",
+];
+
+/// Standard library modules: `import json` may well not mean a `json.py` of
+/// the merge.
+#[rustfmt::skip]
+const PY_STDLIB: &[&str] = &[
+    "abc", "aifc", "annotationlib", "antigravity", "argparse", "array", "ast",
+    "asynchat", "asyncio", "asyncore", "atexit", "audioop", "base64", "bdb",
+    "binascii", "binhex", "bisect", "builtins", "bz2", "calendar", "cgi", "cgitb",
+    "chunk", "cmath", "cmd", "code", "codecs", "codeop", "collections", "colorsys",
+    "compileall", "compression", "concurrent", "configparser", "contextlib",
+    "contextvars", "copy", "copyreg", "crypt", "csv", "ctypes", "curses",
+    "dataclasses", "datetime", "dbm", "decimal", "difflib", "dis", "distutils",
+    "doctest", "dummy_threading", "email", "encodings", "ensurepip", "enum",
+    "errno", "faulthandler", "fcntl", "filecmp", "fileinput", "fnmatch",
+    "formatter", "fractions", "ftplib", "functools", "gc", "genericpath", "getopt",
+    "getpass", "gettext", "glob", "graphlib", "grp", "gzip", "hashlib", "heapq",
+    "hmac", "html", "http", "idlelib", "imaplib", "imghdr", "imp", "importlib",
+    "inspect", "io", "ipaddress", "itertools", "json", "keyword", "lib2to3",
+    "linecache", "locale", "logging", "lzma", "macpath", "mailbox", "mailcap",
+    "marshal", "math", "mimetypes", "mmap", "modulefinder", "msilib", "msvcrt",
+    "multiprocessing", "netrc", "nis", "nntplib", "nt", "ntpath", "nturl2path",
+    "numbers", "opcode", "operator", "optparse", "os", "ossaudiodev", "parser",
+    "pathlib", "pdb", "pickle", "pickletools", "pip", "pipes", "pkg_resources",
+    "pkgutil", "platform", "plistlib", "poplib", "posix", "posixpath", "pprint",
+    "profile", "pstats", "pty", "pwd", "py_compile", "pyclbr", "pydoc",
+    "pydoc_data", "pyexpat", "queue", "quopri", "random", "re", "readline",
+    "reprlib", "resource", "rlcompleter", "runpy", "sched", "secrets", "select",
+    "selectors", "setuptools", "shelve", "shlex", "shutil", "signal", "site",
+    "smtpd", "smtplib", "sndhdr", "socket", "socketserver", "spwd", "sqlite3",
+    "sre_compile", "sre_constants", "sre_parse", "ssl", "stat", "statistics",
+    "string", "stringprep", "struct", "subprocess", "sunau", "symbol", "symtable",
+    "sys", "sysconfig", "syslog", "tabnanny", "tarfile", "telnetlib", "tempfile",
+    "termios", "test", "textwrap", "this", "threading", "time", "timeit", "tkinter",
+    "token", "tokenize", "tomllib", "trace", "traceback", "tracemalloc", "tty",
+    "turtle", "turtledemo", "types", "typing", "unicodedata", "unittest", "urllib",
+    "uu", "uuid", "venv", "warnings", "wave", "weakref", "webbrowser", "wheel",
+    "winreg", "winsound", "wsgiref", "xdrlib", "xml", "xmlrpc", "zipapp", "zipfile",
+    "zipimport", "zlib", "zoneinfo",
+];
+
+/// A top-level function whose parameters only `side` changed, as the merge
+/// has them.
+#[derive(Debug)]
+struct PyModuleChange<'a> {
+    name: &'a str,
+    side: MergeSide,
+    old: Vec<PyArg<'a>>,
+    new: Vec<PyArg<'a>>,
+}
+
+impl<'a> PyModuleChange<'a> {
+    /// The version index of the side that changed the parameters.
+    fn changer(&self) -> usize {
+        match self.side {
+            MergeSide::Ours => OURS,
+            MergeSide::Theirs => THEIRS,
+        }
+    }
+
+    /// The parameters in version `v`.
+    fn params(&self, v: usize) -> &[PyArg<'a>] {
+        if v == MERGED || v == self.changer() {
+            &self.new
+        } else {
+            &self.old
+        }
+    }
+
+    /// Whether `call` fits the old parameters and has too few or too many
+    /// arguments for the new ones.
+    fn breaks(&self, call: &PyArgs) -> bool {
+        call.keywords.is_empty()
+            && py_fits(&self.old, call)
+            && py_count(&self.old).accepts(call.positional)
+            && !py_count(&self.new).accepts(call.positional)
+    }
+}
+
+/// A call `a.run(..)` through a module.
+#[derive(Debug)]
+struct PyModuleCall<'a> {
+    args: PyArgs<'a>,
+    /// The start byte of `run`.
+    at: usize,
+    /// In a `try` or `with`.
+    guarded: bool,
+}
+
+/// [`arity_mismatches`] for calls `a.run(1)` of a Python function through its
+/// module. `out` holds this check's own findings from `earlier` on.
+fn python_module_mismatches(files: &[FileAnalysis], earlier: usize, out: &mut Vec<Finding>) {
+    for home in files.iter().filter(|f| py_readable(f)) {
+        for change in py_module_changes(home).unwrap_or_default() {
+            let (name, side) = (change.name, change.side);
+            for (f, at) in py_stale_module_calls(files, home, &change).unwrap_or_default() {
+                let repeated = out.iter().skip(earlier).any(|x| {
+                    x.kind == FindingKind::ArityMismatch
+                        && x.path.as_deref() == f.path
+                        && x.symbol == name
+                });
+                if repeated {
+                    continue;
+                }
+                out.push(Finding {
+                    path: f.path.map(str::to_string),
+                    kind: FindingKind::ArityMismatch,
+                    symbol: name.to_string(),
+                    side: Some(side),
+                    message: format!(
+                        "{} changed `{name}` to take {}, but {} added {} call{} with {} that \
+                         the merge kept{}",
+                        side.name(),
+                        py_count(&change.new).describe("argument"),
+                        side.other().name(),
+                        at.len(),
+                        plural(at.len()),
+                        py_count(&change.old).describe("argument"),
+                        line_list(f.src[MERGED], at.iter().copied()),
+                    ),
+                });
+            }
+        }
+    }
+}
+
+/// The positional argument counts `params` accept.
+fn py_count(params: &[PyArg]) -> Sig {
+    let positional = || params.iter().filter(|p| p.positional);
+    Sig::Known {
+        min: positional().filter(|p| p.required).count(),
+        max: Some(positional().count()),
+    }
+}
+
+/// The undecorated top-level functions of `home` that no longer take some
+/// number of arguments, after a change of exactly one side that the merge
+/// kept. `None` if a version is unknown.
+fn py_module_changes<'a>(home: &FileAnalysis<'a>) -> Option<Vec<PyModuleChange<'a>>> {
+    let [base, ours, theirs, _] = home.src;
+    if ours == base && theirs == base {
+        return Some(Vec::new());
+    }
+    // Dropped before any other file is read.
+    let trees = [
+        home.tree(BASE)?,
+        home.tree(OURS)?,
+        home.tree(THEIRS)?,
+        home.tree(MERGED)?,
+    ];
+    let [base, ours, theirs, merged] = &trees;
+    let base = py_defs(base, home.src[BASE]);
+    let ours = py_defs(ours, home.src[OURS]);
+    let theirs = py_defs(theirs, home.src[THEIRS]);
+    let merged = py_defs(merged, home.src[MERGED]);
+    let mut out = Vec::new();
+    for (&name, b) in &base {
+        let (Some(o), Some(t), Some(m)) = (ours.get(name), theirs.get(name), merged.get(name))
+        else {
+            continue;
+        };
+        let (side, new) = match (o.params == b.params, t.params == b.params) {
+            (false, true) => (MergeSide::Ours, o),
+            (true, false) => (MergeSide::Theirs, t),
+            _ => continue,
+        };
+        let decorated = [b, o, t, m]
+            .iter()
+            .any(|d| d.outer.kind() == "decorated_definition");
+        let (old_count, new_count) = (py_count(&b.params), py_count(&new.params));
+        let lost = (0..=b.params.len()).any(|n| old_count.accepts(n) && !new_count.accepts(n));
+        if m.params == new.params && !decorated && lost {
+            out.push(PyModuleChange {
+                name,
+                side,
+                old: b.params.clone(),
+                new: new.params.clone(),
+            });
+        }
+    }
+    Some(out)
+}
+
+/// The merged calls through the module `home` that `change` breaks: each file
+/// with the start bytes of the names called. `None` if there are none, or if
+/// the function may be something else or was already called wrongly.
+fn py_stale_module_calls<'f, 'a>(
+    files: &'f [FileAnalysis<'a>],
+    home: &FileAnalysis<'a>,
+    change: &PyModuleChange<'a>,
+) -> Option<Vec<(&'f FileAnalysis<'a>, Vec<usize>)>> {
+    let name = change.name;
+    let python = || files.iter().filter(|f| f.lang == Language::Python);
+    let mut stale = Vec::new();
+    for f in python() {
+        // Unknown calls silence only `f`.
+        let calls = py_module_calls(files, f, home, MERGED, name).unwrap_or_default();
+        let at: Vec<usize> = calls
+            .iter()
+            .filter(|c| !c.guarded && change.breaks(&c.args))
+            .map(|c| c.at)
+            .collect();
+        if !at.is_empty() {
+            stale.push((f, at));
+        }
+    }
+    // Before the other versions are read.
+    if stale.is_empty() || py_may_be_replaced(files, home, name) {
+        return None;
+    }
+    for v in [BASE, OURS, THEIRS, MERGED] {
+        py_calls_to(files, home, home, v, name)?;
+    }
+    for f in python() {
+        for v in [BASE, OURS, THEIRS] {
+            let fits = |args: &PyArgs| py_fits(change.params(v), args);
+            let calls = py_module_calls(files, f, home, v, name);
+            // The changing side may have the call elsewhere or by name.
+            let compared = v == change.changer() && f.src[v] != f.src[MERGED];
+            if compared && !py_calls_to(files, f, home, v, name)?.iter().all(fits) {
+                return None;
+            }
+            match calls {
+                Some(calls) if calls.iter().all(|c| fits(&c.args)) => {}
+                None if !compared => stale.retain(|(s, _)| !std::ptr::eq(*s, f)),
+                _ => return None,
+            }
+        }
+    }
+    Some(stale)
+}
+
+/// Whether a merged Python file may put something else in the place of the
+/// function `name` of the module `home`: by `x.name = ..` or `setattr`, or as
+/// a submodule of that name. Reads one tree at a time.
+fn py_may_be_replaced(files: &[FileAnalysis], home: &FileAnalysis, name: &str) -> bool {
+    let package = home.path.and_then(|p| p.strip_suffix("__init__.py"));
+    files.iter().any(|f| {
+        let src = f.src[MERGED];
+        if f.lang != Language::Python || src.is_empty() {
+            return false;
+        }
+        let below = package.and_then(|dir| f.path?.strip_prefix(dir));
+        if below.is_some_and(|p| py_is_module_file(p, name)) {
+            return true;
+        }
+        if !mentions(src, name) {
+            return false;
+        }
+        if !f.tree_ok(MERGED) || mentions(src, "setattr") {
+            return true;
+        }
+        let Some(tree) = f.tree(MERGED) else {
+            return true;
+        };
+        let mut replaced = false;
+        walk(&tree, |n| {
+            replaced = replaced || py_replaces_member(n, name, src);
+        });
+        replaced
+    })
+}
+
+/// Whether `path` is `module.py` or `module/__init__.py`.
+fn py_is_module_file(path: &str, module: &str) -> bool {
+    path.strip_prefix(module)
+        .is_some_and(|rest| matches!(rest, ".py" | "/__init__.py"))
+}
+
+/// Whether `n` is an `x.name` that is assigned or deleted, for any `x` but
+/// `self`.
+fn py_replaces_member(n: Node, name: &str, src: &str) -> bool {
+    let field = |field: &str| n.child_by_field_name(field).and_then(|c| text(c, src));
+    n.kind() == "attribute"
+        && field("attribute") == Some(name)
+        && field("object") != Some("self")
+        && py_is_target(n)
+}
+
+/// Whether a Python expression is assigned or deleted: the target of an
+/// assignment, `for`, `with .. as` or `del`, also within a tuple or list.
+/// The rules of `async_python`.
+fn py_is_target(node: Node) -> bool {
+    let mut at = node;
+    while let Some(parent) = at.parent() {
+        match parent.kind() {
+            "pattern_list"
+            | "tuple_pattern"
+            | "list_pattern"
+            | "list_splat_pattern"
+            | "expression_list"
+            | "tuple"
+            | "list"
+            | "parenthesized_expression"
+            | "type" => at = parent,
+            // `type(x).name: T = f` is read as a type alias with a constraint.
+            "constrained_type" if parent.named_child(0).is_some_and(|n| n.id() == at.id()) => {
+                at = parent;
+            }
+            "assignment"
+            | "augmented_assignment"
+            | "for_statement"
+            | "for_in_clause"
+            | "type_alias_statement" => return is_field(parent, "left", at),
+            "delete_statement" | "as_pattern_target" => return true,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// The import of a module by `import a` or `import a as m`.
+struct PyModuleImport<'t, 'a> {
+    /// `a` or `a as m`.
+    item: Node<'t>,
+    module: &'a str,
+    /// The name it binds.
+    local: &'a str,
+    top_level: bool,
+}
+
+/// The imports of `home` as a module of one part in version `v` of `f`, whose
+/// tree is `tree`. `None` if an import may or may not reach it.
+fn py_module_imports<'t, 'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    home: &FileAnalysis<'a>,
+    v: usize,
+    tree: &'t Tree,
+) -> Option<Vec<PyModuleImport<'t, 'a>>> {
+    let src = f.src[v];
+    let (path, home_path) = (f.path?, home.path?);
+    let mut unsure = false;
+    let mut out = Vec::new();
+    walk(tree, |statement| {
+        if statement.kind() != "import_statement" {
+            return;
+        }
+        let mut c = statement.walk();
+        for item in statement.children_by_field_name("name", &mut c) {
+            let (module, local) = match item.kind() {
+                "aliased_import" => (
+                    item.child_by_field_name("name"),
+                    item.child_by_field_name("alias"),
+                ),
+                _ => (Some(item), item.named_child(0)),
+            };
+            let (Some(module), Some(local)) = (module, local.and_then(|n| text(n, src))) else {
+                unsure = true;
+                continue;
+            };
+            let paths = py_module_paths(module, path, src).unwrap_or_default();
+            if !paths.iter().any(|p| p == home_path) {
+                continue;
+            }
+            match text(module, src) {
+                Some(name)
+                    if module.named_child_count() == 1 && py_reaches(files, f, home, v, module) =>
+                {
+                    out.push(PyModuleImport {
+                        item,
+                        module: name,
+                        local,
+                        top_level: statement.parent().is_some_and(|p| p.kind() == "module"),
+                    });
+                }
+                _ => unsure = true,
+            }
+        }
+    });
+    (!unsure).then_some(out)
+}
+
+/// The calls in version `v` of `f` to the top-level function `name` of `home`
+/// through its module, without those whose arguments are unknown. `None` when
+/// the module's name or its `name` may mean something else there.
+fn py_module_calls<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    home: &FileAnalysis<'a>,
+    v: usize,
+    name: &str,
+) -> Option<Vec<PyModuleCall<'a>>> {
+    let src = f.src[v];
+    if std::ptr::eq(f, home) || f.lang != Language::Python || !mentions(src, name) {
+        return Some(Vec::new());
+    }
+    if !f.tree_ok(v) {
+        return None;
+    }
+    let tree = f.tree(v)?;
+    let imports = py_module_imports(files, f, home, v, &tree)?;
+    let import = match imports.as_slice() {
+        [] => return Some(Vec::new()),
+        [only] if only.top_level => only,
+        _ => return None,
+    };
+    // `import a` may also mean an `a.py` next to a script.
+    let another = files.iter().any(|m| {
+        let is_module = |p: &str| {
+            let mut starts = std::iter::once(0).chain(p.match_indices('/').map(|(i, _)| i + 1));
+            starts.any(|i| {
+                p.get(i..)
+                    .is_some_and(|p| py_is_module_file(p, import.module))
+            })
+        };
+        m.lang == Language::Python
+            && !std::ptr::eq(m, home)
+            && !m.src[v].is_empty()
+            && m.path.is_some_and(is_module)
+    });
+    let replaces = |src: &str| PY_REPLACES.iter().any(|word| mentions(src, word));
+    if another
+        || PY_STDLIB.contains(&import.module)
+        || replaces(src)
+        || replaces(home.src[v])
+        || mentions(src, "patch")
+        || mentions(src, "TypeError")
+    {
+        return None;
+    }
+    let mut unsure = false;
+    let mut found = Vec::new();
+    walk(&tree, |n| match n.kind() {
+        "wildcard_import" => unsure = true,
+        "identifier" => {
+            unsure = unsure
+                || text(n, src) == Some(import.local)
+                    && !import.item.byte_range().contains(&n.start_byte())
+                    && !py_leaves_name(n);
+        }
+        "attribute" => {
+            unsure = unsure || py_replaces_member(n, name, src);
+            let (Some(object), Some(member), Some(call)) = (
+                n.child_by_field_name("object"),
+                n.child_by_field_name("attribute"),
+                n.parent(),
+            ) else {
+                return;
+            };
+            let through = object.kind() == "identifier"
+                && text(object, src) == Some(import.local)
+                && text(member, src) == Some(name);
+            if through && call.kind() == "call" && is_field(call, "function", n) {
+                found.extend(py_known_args(call, src).map(|args| PyModuleCall {
+                    args,
+                    at: member.start_byte(),
+                    guarded: py_is_guarded(call),
+                }));
+            }
+        }
+        _ => {}
+    });
+    (!unsure).then_some(found)
+}
+
+/// Whether the identifier `n` neither binds a variable of its name nor passes
+/// it on: in `a.x`, `x.a`, `f(a=1)` and `from a import x`.
+fn py_leaves_name(n: Node) -> bool {
+    let Some(parent) = n.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        "attribute" => true,
+        "keyword_argument" => is_field(parent, "name", n),
+        "dotted_name" => parent.parent().is_some_and(|s| {
+            s.kind() == "import_from_statement" && is_field(s, "module_name", parent)
+        }),
+        _ => false,
+    }
 }
 
 // ------------------------------------------------------------------- Go
