@@ -48,7 +48,9 @@
 //!   under another name, ...), or that has a star import;
 //! - for a call through a module, a file where the module's name may mean
 //!   something else or that may replace what the module holds: any use of
-//!   that name but `x.attr`, an import of the module that isn't a top-level
+//!   that name but `x.attr`, or a top-level `Z = x` where nothing else in the
+//!   file uses `Z` and no other Python file of the merge mentions it (see
+//!   [`module_alias`]), an import of the module that isn't a top-level
 //!   statement, an assignment to `x.k`, or a mention of `setattr`, `patch` or
 //!   `sys.modules`. For `import a.b`, also an `__init__.py` of the merge that
 //!   mentions `b`;
@@ -93,7 +95,8 @@
 //! `K[T]().m(..)`, `x.m(..)` or `K(..).m(..)` for a method with any decorator
 //! (`@staticmethod` too) or one that a subclass may override, the constructor
 //! a dataclass generates, calls through a module imported with `from pkg import mod`
-//! (`pkg/__init__.py` may bind `mod` to something else), `partial` or
+//! (`pkg/__init__.py` may bind `mod` to something else), `Z.k(..)` after
+//! `Z = x` for a module `x` (it silences the file), `partial` or
 //! `functools` under an alias, a partial of a method (`self.m`, `x.m`) or with
 //! positional arguments only, `partialmethod`, and the arguments passed later
 //! to a partial.
@@ -109,7 +112,8 @@
 //! longer fits. The classes of all merged files are read once, if a subclass
 //! passes a keyword to a changed constructor, and those that mention a changed
 //! method are walked for an assignment to it, if a call on a parameter or a
-//! new instance passes a keyword. Only when a call no longer fits are the
+//! new instance passes a keyword. A file that calls through a module and has a
+//! `Z = x` of that module is walked once more. Only when a call no longer fits are the
 //! unchanged decorator modules of the repository parsed, once each.
 
 use super::arity::{
@@ -1793,11 +1797,26 @@ fn module_calls<'a>(
         })
     };
     let mut found = Vec::new();
+    let mut aliases: Vec<&str> = Vec::new();
     let unsure = any_under(tree.root_node(), |n| match n.kind() {
         "wildcard_import" => true,
         "identifier" => {
             let id = text(n, src);
-            kept.iter().any(|k| k.chain.first().copied() == id) && !keeps_module(n)
+            let mut named = kept
+                .iter()
+                .filter(|k| k.chain.first().copied() == id)
+                .peekable();
+            if named.peek().is_none() || keeps_module(n) {
+                return false;
+            }
+            match module_alias(n, src) {
+                // For `import a.b`, `a` is the package.
+                Some(alias) if named.all(|k| k.chain.len() == 1) => {
+                    aliases.push(alias);
+                    false
+                }
+                _ => true,
+            }
         }
         "attribute" => is_target(n) && dotted(n, src).is_some_and(|t| replaces(&t)),
         "call" => {
@@ -1816,7 +1835,7 @@ fn module_calls<'a>(
         }
         _ => false,
     });
-    if unsure {
+    if unsure || !aliases.is_empty() && !unused(files, f, v, &tree, &aliases) {
         return None;
     }
     if partial {
@@ -1981,6 +2000,52 @@ fn keeps_module(name: Node) -> bool {
         }),
         _ => false,
     }
+}
+
+/// The `Z` of a top-level statement `Z = x`, where `name` is that `x`. Such a
+/// second name for a module is harmless while it is [`unused`]. `None` for any
+/// other use of `name`.
+fn module_alias<'a>(name: Node, src: &'a str) -> Option<&'a str> {
+    let assignment = name.parent().filter(|p| p.kind() == "assignment")?;
+    let statement = assignment
+        .parent()
+        .filter(|p| p.kind() == "expression_statement")?;
+    let right = assignment.child_by_field_name("right")?;
+    let left = assignment.child_by_field_name("left")?;
+    let plain = right.id() == name.id()
+        && left.kind() == "identifier"
+        && assignment.child_by_field_name("type").is_none()
+        && statement.parent().is_some_and(|p| p.kind() == "module");
+    if plain {
+        text(left, src)
+    } else {
+        None
+    }
+}
+
+/// Whether nothing in version `v` uses the `aliases` that `f`, whose tree is
+/// `tree`, gives a module: neither `f` itself, but for the assignments
+/// [`module_alias`] found, nor another Python file of the merge. `Z.k = g`
+/// would replace what `x.k(..)` calls, and `Z.k(..)` may be the same call.
+fn unused<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    v: usize,
+    tree: &Tree,
+    aliases: &[&str],
+) -> bool {
+    let mut uses = 0;
+    walk(tree, |n| {
+        if n.kind() == "identifier" && text(n, f.src[v]).is_some_and(|t| aliases.contains(&t)) {
+            uses += 1;
+        }
+    });
+    uses == aliases.len()
+        && !files.iter().any(|m| {
+            m.lang == Language::Python
+                && !std::ptr::eq(m, f)
+                && aliases.iter().any(|alias| mentions(m.src[v], alias))
+        })
 }
 
 /// The `self.name(..)` calls in the methods of the top-level class `class` of

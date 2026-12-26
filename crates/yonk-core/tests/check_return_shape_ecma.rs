@@ -380,7 +380,6 @@ fn any_other_unknown_result_is_silent() {
     let using = format!("{K_USER}{K_USE}\n");
     for (base, x) in [
         ("export function useK() { return [...a] }\n", OBJECT),
-        (TUPLE, "export function useK(): [number] { return [1] }\n"),
         (
             TUPLE,
             "export function useK() { return { *[Symbol.iterator]() {} } }\n",

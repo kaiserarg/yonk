@@ -75,7 +75,8 @@
 //!   In `*.mdx`, more stays a conflict, because of its JSX and imports.
 //!   What is still a conflict then goes to the private `markdown_links` module:
 //!   on lines whose visible text no side changed, links one side added and URLs
-//!   one side changed merge.
+//!   one side changed merge. Last comes the private `markdown_sentences` module:
+//!   where the sides changed different sentences of a one-line paragraph, both stay.
 //! - **Line sets** ([`line_set`]: `requirements*.txt`, `constraints*.txt`,
 //!   `*.txt` and `*.in` in `requirements/` and `constraints/` directories
 //!   (routed by [`ATTR_PATH_PATTERNS`]),
@@ -191,6 +192,7 @@ mod keyed;
 pub mod line_set;
 pub mod markdown;
 mod markdown_links;
+mod markdown_sentences;
 pub mod pnpm_lock;
 pub mod precommit;
 // Fields both sides added to a `*.prisma` block: still empty.
@@ -510,7 +512,8 @@ pub fn merge_with(
 }
 
 /// The Markdown merge's `result`, or where that is not clean, the merge of lines
-/// on which only links changed, if there is one.
+/// on which only links changed or, failing that, of lines on which the sides
+/// changed different sentences, if there is one.
 fn or_links(
     result: Structured,
     base: &str,
@@ -521,7 +524,9 @@ fn or_links(
     if matches!(result, Structured::Clean(_)) {
         return result;
     }
-    markdown_links::merge(base, ours, theirs, diff_algorithm).map_or(result, Structured::Clean)
+    markdown_links::merge(base, ours, theirs, diff_algorithm)
+        .or_else(|| markdown_sentences::merge(base, ours, theirs, diff_algorithm))
+        .map_or(result, Structured::Clean)
 }
 
 /// [`merge_with`] under `policy`, with the bumps it resolved by taking the

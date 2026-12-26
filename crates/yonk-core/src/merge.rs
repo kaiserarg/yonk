@@ -2542,6 +2542,11 @@ fn whole_file_rules(
     let texts = [src.base, src.ours, src.theirs];
     let Some(text) = offered("line_endings", line_endings::merge(texts, opts, lang))
         .or_else(|| offered("same_edit", same_edit::merge(texts, opts, lang)))
+        .or_else(|| {
+            let left = r.outcome.text();
+            let text = both_added_statements::merge(texts, parses, opts, lang, left);
+            offered("both_added_statements", text)
+        })
     else {
         return r;
     };
@@ -5636,6 +5641,7 @@ fn whole_conflict(
 mod header;
 
 mod beside_statement; // bead yonk-cw5k9.2
+mod both_added_statements; // bead yonk-bmcju
 mod comments;
 pub(crate) use comments::COMMENT;
 mod decorators;
@@ -12556,6 +12562,7 @@ function defineGetter(obj, name, getter) {
             ("moved_in_body", false),
             ("line_endings", true),
             ("same_edit", true),
+            ("both_added_statements", true),
         ] {
             let at = usize::from(whole);
             let good = merge(Some((module, GOOD[at])), &calls);

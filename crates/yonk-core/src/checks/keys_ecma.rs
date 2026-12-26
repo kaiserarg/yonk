@@ -1,10 +1,11 @@
 //! A key one side removes from a TypeScript or JavaScript constant object while
-//! the other side adds a use of it (bead yonk-99f0u): `K.b` or `K['b']`, in the
-//! file that declares `K`, in one that imports it by name, or as `m.K.b` in one
-//! with `import * as m`. The import may lead to `K` through barrel files that
-//! re-export it under its own name (`export { K } from`, `export * from`, or an
-//! import and `export { K }`): any barrels of the merge, or one that the merge
-//! did not change, which [`spread_from_repo`] reads (bead yonk-g9pbc).
+//! the other side adds a use of it (bead yonk-99f0u): `K.b`, `K['b']` or
+//! `const { b } = K` (bead yonk-xgur0), in the file that declares `K`, in one
+//! that imports it by name, or with `m.K` in one with `import * as m`. The
+//! import may lead to `K` through barrel files that re-export it under its own
+//! name (`export { K } from`, `export * from`, or an import and `export { K }`):
+//! any barrels of the merge, or one that the merge did not change, which
+//! [`spread_from_repo`] reads (bead yonk-g9pbc).
 //!
 //! `K` is a top-level `const` without a type annotation whose value is an
 //! object literal, also `{..} as const`, `{..} satisfies T` or
@@ -27,20 +28,23 @@
 //! - a spread (but for `Outer` above), computed, numeric or escaped key in any
 //!   version of the object, or `this` inside it;
 //! - in a file that has `K`, any use of the name but reading a member,
-//!   `typeof K` in a type, `{ ...K }`, and `Object.keys`, `values` or
-//!   `entries`: an alias, an argument, a write, a second binding (a shadow),
-//!   `{ K }`, `'b' in K`;
-//! - in any file of the merge, `export { K as Z }`, a destructured `K`, or an
-//!   `m.K` that is more than read.
+//!   `typeof K` in a type, `{ ...K }`, `Object.keys`, `values` or `entries`, and
+//!   a declaration that destructures it by plain names (`const { b } = K`): an
+//!   alias, an argument, a write, a second binding (a shadow), `{ K }`,
+//!   `'b' in K`;
+//! - in any file of the merge, `export { K as Z }`, a `K` destructured with a
+//!   renamed, nested or computed key, or an `m.K` that is more than read.
 //!
 //! In a file that does more with the namespace `m` than read a named member (an
 //! alias, an argument, a shadow, `m[x]`), only that file's `m.K.b` are not
 //! reported: other uses of the key still are.
 //!
-//! Limits: uses through a package or path alias, destructuring
-//! (`const { b } = K`, which drops the key) or the type `(typeof K)['b']` are
-//! not reported, and neither is a use that copes with a missing key (`K?.b`,
-//! `K.b ?? x`, `K.b || x`, `K.b?.x`, `typeof K.b === ..`). Neither is a key
+//! Limits: uses through a package or path alias, destructuring with a
+//! renamed, nested or computed key (`const { b: x } = K`, which drops the key), in
+//! an assignment or a parameter, or the type `(typeof K)['b']` are not
+//! reported, and neither is a use that copes with a missing key (`K?.b`,
+//! `K.b ?? x`, `K.b || x`, `K.b?.x`, `typeof K.b === ..`,
+//! `const { b = 1 } = K`). Neither is a key
 //! lost through a spread of a spread. Nor are uses through a barrel that
 //! renames the object, `export * as ns`, `m = require(..)`, or an unchanged
 //! barrel behind another barrel; nor uses of an `Outer` that is reached through
@@ -421,20 +425,33 @@ fn spreading_reads<'f>(files: &[File<'f, '_>], lost: &[Lost]) -> SpreadingReads<
         };
         let mut reads: BTreeSet<(&str, &str)> = BTreeSet::new();
         let mut spaces: HashSet<&str> = HashSet::new();
-        walk(&tree, |node| {
-            let Some(key) = member(node, src).filter(|k| keys.contains(k)) else {
-                return;
-            };
-            if let Some(name) = object_name(node, src) {
-                reads.insert((name, key));
+        // `key` is read off `object`.
+        let mut add = |object: Node, key| {
+            let object = unwrapped(object);
+            if object.kind() == "identifier" {
+                reads.extend(src.get(object.byte_range()).map(|name| (name, key)));
                 return;
             }
-            let Some(object) = node.child_by_field_name("object").map(unwrapped) else {
-                return;
-            };
             if let (Some(space), Some(name)) = (object_name(object, src), member(object, src)) {
                 if lost.iter().any(|l| (l.name, l.key) == (name, key)) {
                     spaces.insert(space);
+                }
+            }
+        };
+        walk(&tree, |node| {
+            if node.kind() == "variable_declarator" {
+                let Some(value) = node.child_by_field_name("value") else {
+                    return;
+                };
+                let needed = destructured(value).and_then(|p| pattern_keys(p, src));
+                for key in needed.into_iter().flatten() {
+                    if keys.contains(key) {
+                        add(value, key);
+                    }
+                }
+            } else if let Some(key) = member(node, src).filter(|k| keys.contains(k)) {
+                if let Some(object) = node.child_by_field_name("object") {
+                    add(object, key);
                 }
             }
         });
@@ -994,6 +1011,9 @@ impl Target<'_, '_> {
     /// Whether `object`, an identifier of the object or an `m.K`, has the key
     /// read off it in a way that needs the key.
     fn is_use(&self, object: Node, src: &str) -> bool {
+        if let Some(pattern) = destructured(object) {
+            return pattern_keys(pattern, src).is_some_and(|keys| keys.contains(&self.key));
+        }
         outermost(object, false).1.is_some_and(|access| {
             member(access, src) == Some(self.key)
                 && !is_optional(access)
@@ -1102,8 +1122,8 @@ fn is_binding(node: Node, src: &str) -> bool {
 }
 
 /// Whether the object `node` is only read there: a member of it that is not
-/// written to, `typeof K` in a type, a copy `{ ...K }`, or a listing of its
-/// keys or values.
+/// written to, `typeof K` in a type, a copy `{ ...K }`, a listing of its keys
+/// or values, or a declaration that takes known keys from it.
 fn only_read(node: Node, src: &str) -> bool {
     let (node, Some(parent)) = outermost(node, false) else {
         return false;
@@ -1123,8 +1143,58 @@ fn only_read(node: Node, src: &str) -> bool {
         "member_expression" | "subscript_expression" => {
             is_field(parent, "object", node) && !is_written(parent, src)
         }
+        "variable_declarator" => {
+            destructured(node).is_some_and(|pattern| pattern_keys(pattern, src).is_some())
+        }
         _ => false,
     }
+}
+
+/// The pattern of the declaration that destructures `object`: `{ b }` in
+/// `const { b } = K`. `None` with a type annotation, which may allow a missing
+/// key.
+fn destructured(object: Node<'_>) -> Option<Node<'_>> {
+    let (node, parent) = outermost(object, false);
+    let declarator = parent.filter(|p| {
+        p.kind() == "variable_declarator"
+            && is_field(*p, "value", node)
+            && p.child_by_field_name("type").is_none()
+    })?;
+    declarator
+        .child_by_field_name("name")
+        .filter(|n| n.kind() == "object_pattern")
+}
+
+/// The keys the object pattern `pattern` needs, so none that has a default.
+/// `None` if it has more than plain names, defaults and a `...rest`.
+fn pattern_keys<'a>(pattern: Node, src: &'a str) -> Option<Vec<&'a str>> {
+    const NAME: &str = "shorthand_property_identifier_pattern";
+    let mut keys = Vec::new();
+    let mut c = pattern.walk();
+    for entry in pattern.named_children(&mut c) {
+        match entry.kind() {
+            "comment" => {}
+            NAME => {
+                let key = src.get(entry.byte_range())?;
+                if key.contains('\\') {
+                    return None;
+                }
+                keys.push(key);
+            }
+            "object_assignment_pattern"
+                if entry
+                    .child_by_field_name("left")
+                    .is_some_and(|left| left.kind() == NAME) => {}
+            // A copy, like `{ ...K }`.
+            "rest_pattern"
+                if entry.named_child_count() == 1
+                    && entry
+                        .named_child(0)
+                        .is_some_and(|n| n.kind() == "identifier") => {}
+            _ => return None,
+        }
+    }
+    Some(keys)
 }
 
 /// Whether the member access `node` is assigned to or deleted.

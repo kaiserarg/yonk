@@ -7,7 +7,8 @@
 //! The function is called in the file that defines it, or in one that imports
 //! it with `from M import load`, `from M import load as l`, `import M` or
 //! `import M as m`. A method is called on an instance: `await k.load()` after
-//! `k = K()` in the same function (bead yonk-1lp83.278).
+//! `k = K()` in the same function (bead yonk-1lp83.278), or `await self.load()`
+//! in another method of the class (bead yonk-1lp83.338).
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
@@ -49,29 +50,41 @@
 //!   `from M import K` as above ([`Target::class_scope`]).
 //! - `k` is bound once in the function the call is in, by a statement
 //!   `k = K(..)` above the call ([`is_on_instance`]).
+//! - Or the call is on the `self` of an undecorated method directly in `K`,
+//!   whose first parameter is a plain `self` that it never binds again
+//!   ([`is_on_self`]). That may be an instance of a subclass, where another
+//!   base can come first: no file of the merge that names `K` has a class with
+//!   two bases, or anything else that hides one ([`may_be_mixed_in`]).
 //! - No other class in the merge defines a `load`, and nothing assigns to a
 //!   `load`, a `K` or a `__class__` of anything ([`method_may_differ`]).
 //! - No file of the merge names `K` or `load` along with a way to replace it
 //!   or a mock ([`MOCKS`]), and the file of the class names none of
 //!   [`SPECIAL`].
 //!
-//! Limits: not reported are a method called in another way (`self.load()`,
-//! `K().load()`, `k = a.K()`, `k: K = K()`, a `K` imported under another name,
-//! a `k` of the module or of a function around this one, or one that is bound
-//! twice or used in a way [`is_read`] doesn't know); a method that is a
-//! generator, or of a class with bases or decorators, or whose name any other
-//! class in the merge defines too; a result that is awaited later
+//! Limits: not reported are a method called in another way (`K().load()`,
+//! `k = a.K()`, `k: K = K()`, a `K` imported under another name, a `k` of the
+//! module or of a function around this one, or one that is bound twice or used
+//! in a way [`is_read`] doesn't know); `self.load()` in a decorated method, in
+//! a function inside the method, in a method of a subclass, where the first
+//! parameter has a type or another name, where `self` is used in a way
+//! [`is_read`] doesn't know (`async with self`), or while a file that names
+//! `K` has any class with two bases; a method that is a generator, or of a
+//! class with bases or decorators, or whose name any other class in the merge
+//! defines too; a result that is awaited later
 //! (`t = load()`, then `await t`) or handed to something that awaits it
 //! (`asyncio.run`, `gather`, `create_task`); `async with load()`;
 //! `anext(rows())`; a function that stopped being a generator or became one;
 //! one with an `await` that the other side added to its body; one that returns
 //! a variable or a call that is in fact plain; a module in a package
 //! (`import pkg.a`, `from pkg import a`), and an alias or module imported
-//! inside a function. Files the merge did not change are not seen.
+//! inside a function. Files the merge did not change are not seen, so neither
+//! is a subclass there that has its own `load`; nor is a class with two bases
+//! in a file that names only a subclass of `K`.
 //!
 //! Cost: no tree is read until the texts show a dropped `async` and a file the
 //! other side changed that has the name and `async`, with `await` or `for`;
-//! then one at a time.
+//! then one at a time. For a method, that file must also have `K(`, or be the
+//! one of the class and have more `self.load` than base ([`adds_self_call`]).
 //!
 //! The kind is [`FindingKind::ArityMismatch`], as in
 //! [`async_python`](super::async_python).
@@ -173,7 +186,10 @@ fn check_home(
             || is_async(f, BASE, full) != Some(true)
             || is_async(f, y, full) != Some(true)
             || is_async(f, MERGED, full) != Some(false)
-            || !files.iter().any(|c| may_use(c, y, class, name))
+            || !files
+                .iter()
+                .enumerate()
+                .any(|(i, c)| may_use(c, y, class, name, i == home))
             || match class {
                 None => opaque.iter().any(|text| may_replace(text, name)),
                 Some(class) => {
@@ -195,6 +211,9 @@ fn check_home(
         if class.is_some() && kind != Kind::Plain {
             continue;
         }
+        let on_self = class.is_some_and(|class| {
+            adds_self_call(f, y, name) && !may_be_mixed_in(files, opaque, class)
+        });
         let target = Target {
             files,
             home,
@@ -202,10 +221,11 @@ fn check_home(
             class,
             name,
             kind,
+            on_self,
         };
         let mut added = Vec::new();
         for (i, user) in files.iter().enumerate() {
-            if !may_use(user, y, class, name) {
+            if !may_use(user, y, class, name, i == home) {
                 continue;
             }
             if let Some(lines) = target.added(i, x, y) {
@@ -231,8 +251,9 @@ fn check_home(
 }
 
 /// Whether version `y` of `f` may add a use of the function `name`, or of the
-/// method `name` of `class`, as far as the merged text shows.
-fn may_use(f: &FileAnalysis, y: usize, class: Option<&str>, name: &str) -> bool {
+/// method `name` of `class`, as far as the texts show. `home` tells whether `f`
+/// defines it.
+fn may_use(f: &FileAnalysis, y: usize, class: Option<&str>, name: &str, home: bool) -> bool {
     let merged = f.src[MERGED];
     f.lang == Language::Python
         && f.src[y] != f.src[BASE]
@@ -242,10 +263,27 @@ fn may_use(f: &FileAnalysis, y: usize, class: Option<&str>, name: &str) -> bool 
             None => mentions(merged, "await") || mentions(merged, "for"),
             Some(class) => {
                 mentions(merged, "await")
-                    && merged.contains(&format!("{class}("))
-                    && merged.contains(&format!(".{name}"))
+                    && ((merged.contains(&format!("{class}("))
+                        && merged.contains(&format!(".{name}")))
+                        || (home && adds_self_call(f, y, name)))
             }
         }
+}
+
+/// Whether the text of version `y` of `f` has more `self.name` than base.
+fn adds_self_call(f: &FileAnalysis, y: usize, name: &str) -> bool {
+    let member = format!("self.{name}");
+    let count = |src: &str| {
+        src.match_indices(member.as_str())
+            .filter(|(at, found)| {
+                let next = src
+                    .get(at + found.len()..)
+                    .and_then(|rest| rest.chars().next());
+                !next.is_some_and(|c| c.is_alphanumeric() || c == '_')
+            })
+            .count()
+    };
+    count(f.src[y]) > count(f.src[BASE])
 }
 
 /// What the function gives, before and after it lost its `async`.
@@ -545,6 +583,8 @@ struct Target<'f, 'a> {
     class: Option<&'f str>,
     name: &'f str,
     kind: Kind,
+    /// Whether `self.name()` in a method of the class certainly calls this one.
+    on_self: bool,
 }
 
 impl<'a> Target<'_, 'a> {
@@ -655,7 +695,9 @@ impl<'a> Target<'_, 'a> {
     ) -> Vec<(Node<'t>, bool)> {
         let src = f.src[v];
         let within = self.class_scope(f, i, v, tree.root_node(), class);
+        let on_self = self.on_self && i == self.home;
         let mut known = Vec::new();
+        let mut methods = Vec::new();
         let mut calls = Vec::new();
         walk(tree, |node| {
             if node.kind() != "attribute" || node_field(node, "attribute", src) != Some(self.name) {
@@ -664,12 +706,15 @@ impl<'a> Target<'_, 'a> {
             let call = node
                 .parent()
                 .filter(|p| p.kind() == "call" && is_field(*p, "function", node));
-            calls.push(match (call, &within) {
-                (Some(call), Some(within)) => {
-                    let certain = is_on_instance(call, node, src, class, within, &mut known);
+            calls.push(match call {
+                Some(call) => {
+                    let certain = (on_self && is_on_self(call, node, src, class, &mut methods))
+                        || within.as_ref().is_some_and(|within| {
+                            is_on_instance(call, node, src, class, within, &mut known)
+                        });
                     (call, certain)
                 }
-                _ => (call.unwrap_or(node), false),
+                None => (node, false),
             });
         });
         calls
@@ -959,6 +1004,103 @@ fn method_may_differ(files: &[FileAnalysis], home: usize, class: &str, name: &st
             false
         })
     })
+}
+
+/// Whether the `self` of a method of `class` may be an instance of a subclass
+/// that finds another method first, from a base the merge doesn't show: a file
+/// that names the class can't be read, has a class with more than one base or
+/// with bases that are computed, or changes how attributes are looked up.
+/// [`method_may_differ`] finds the methods the merge shows. Reads one tree at
+/// a time.
+fn may_be_mixed_in(files: &[FileAnalysis], opaque: &[&str], class: &str) -> bool {
+    opaque
+        .iter()
+        .any(|text| mentions(text, class) && mentions(text, "class"))
+        || files.iter().any(|f| {
+            let src = f.src[MERGED];
+            if f.lang != Language::Python || !mentions(src, class) {
+                return false;
+            }
+            if !f.tree_ok(MERGED) || mentions(src, "__getattribute__") {
+                return true;
+            }
+            let Some(tree) = f.tree(MERGED) else {
+                return true;
+            };
+            any_under(tree.root_node(), |n| {
+                n.kind() == "class_definition"
+                    && n.child_by_field_name("superclasses")
+                        .is_some_and(|bases| may_mix(bases, src, class))
+            })
+        })
+}
+
+/// Whether the `bases` of a class are more than one, or may be: `*B`, or a
+/// call that is given `class`.
+fn may_mix(bases: Node, src: &str, class: &str) -> bool {
+    let mut c = bases.walk();
+    let mut count = 0;
+    let unclear = bases.named_children(&mut c).any(|n| match n.kind() {
+        "comment" | "keyword_argument" => false,
+        "list_splat" => true,
+        kind => {
+            count += 1;
+            count > 1
+                || (kind == "call"
+                    && src
+                        .get(n.byte_range())
+                        .map_or(true, |text| mentions(text, class)))
+        }
+    });
+    unclear
+}
+
+/// Whether `call`, of the `attribute` `self.load`, is on the `self` of an
+/// undecorated method directly in the top-level `class`, which never binds
+/// that name again. `known` keeps that last answer for the methods searched so
+/// far, by their ids, so that many calls don't search one again.
+fn is_on_self(
+    call: Node,
+    attribute: Node,
+    src: &str,
+    class: &str,
+    known: &mut Vec<(usize, bool)>,
+) -> bool {
+    if receiver(attribute, src) != Some("self") {
+        return false;
+    }
+    let Some(method) = scope_of(call).filter(|scope| scope.kind() == "function_definition") else {
+        return false;
+    };
+    // The parent of a decorated method is no `block`.
+    let in_class = method
+        .parent()
+        .filter(|body| body.kind() == "block")
+        .and_then(|body| body.parent())
+        .is_some_and(|c| {
+            c.kind() == "class_definition"
+                && node_field(c, "name", src) == Some(class)
+                && is_top_level(c)
+        });
+    if !in_class {
+        return false;
+    }
+    let own = method
+        .child_by_field_name("parameters")
+        .and_then(only_child)
+        .filter(|first| is_named(*first, src, "self"));
+    let Some(own) = own else {
+        return false;
+    };
+    let id = method.id();
+    if let Some((_, keeps)) = known.iter().find(|(method, _)| *method == id) {
+        return *keeps;
+    }
+    let keeps = !any_under(method, |n| {
+        is_variable(n, src, "self") && n.id() != own.id() && !is_read(n)
+    });
+    known.push((id, keeps));
+    keeps
 }
 
 /// What a function binds a variable to.
@@ -1500,6 +1642,41 @@ mod tests {
             assert_eq!(run_without_trees([dropped, ("b.py", b)]), (0, 0), "{b:?}");
         }
         assert_eq!(run_without_trees([dropped, user]), (1, USE.len()));
+    }
+
+    #[test]
+    fn no_tree_is_read_unless_a_method_lost_its_async_and_self_calls_it() {
+        const ASYNC: &str = "class K:\n    async def load(self):\n        return 1\n";
+        const SYNC: &str = "class K:\n    def load(self):\n        return 1\n";
+        const USE: &str = "\n    async def total(self):\n        return await self.load()\n";
+        const OTHER: &str = "\n    async def total(self):\n        return await self.loader()\n";
+        let text = |parts: &[&str]| -> &'static str { parts.concat().leak() };
+        let none = ("b.py", [""; 4]);
+        let used = [ASYNC, SYNC, text(&[ASYNC, USE]), text(&[SYNC, USE])];
+        for a in [
+            // No new `self.load`, also when base has one.
+            [ASYNC, SYNC, text(&[ASYNC, OTHER]), text(&[SYNC, OTHER])],
+            [
+                text(&[ASYNC, USE]),
+                text(&[SYNC, USE]),
+                text(&[ASYNC, USE, "\nx = 1\n"]),
+                text(&[SYNC, USE, "\nx = 1\n"]),
+            ],
+            // Still async.
+            [ASYNC, ASYNC, text(&[ASYNC, USE]), text(&[ASYNC, USE])],
+            [
+                ASYNC,
+                text(&["x = 1\n", ASYNC]),
+                text(&[ASYNC, USE]),
+                text(&["x = 1\n", ASYNC, USE]),
+            ],
+        ] {
+            assert_eq!(run_without_trees([("a.py", a), none]), (0, 0), "{a:?}");
+        }
+        let longest = used.iter().map(|src| src.len()).max().unwrap();
+        let (found, peak) = run_without_trees([("a.py", used), none]);
+        assert_eq!(found, 1);
+        assert!(0 < peak && peak <= longest, "{peak}");
     }
 
     #[test]

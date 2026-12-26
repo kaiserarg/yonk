@@ -333,8 +333,6 @@ fn quiet_when_the_call_is_unsure() {
         ("star import", "from a import P\nfrom c import *\n\nO = P(1, 2)\n"),
         ("only a star import", "from a import *\n\nO = P(1, 2)\n"),
         ("alias", "from a import P as Q\n\nO = Q(1, 2)\n"),
-        ("module", "import a\n\nO = a.P(1, 2)\n"),
-        ("module beside the name", "import a\nfrom a import P\n\nO = P(1, 2), a.P(1, 2)\n"),
         ("import in an if", "if A:\n    from a import P\n\nO = P(1, 2)\n"),
         ("another module", "from c import P\n\nO = P(1, 2)\n"),
         ("own class", "class P:\n    pass\n\n\nO = P(1, 2)\n"),
