@@ -442,3 +442,85 @@ fn a_comment_inside_the_braces_conflicts() {
     let base = with(BASE);
     assert_conflict([&base, &edit(&base, &[PICKER]), &with(SORTED)]);
 }
+
+/// Two sides that made the same edit to the imports and differ in blank lines
+/// only.
+const PLAIN: &str = "\
+import type Client from \"client\";
+
+import { State } from \"./store/State\";
+
+export interface Service {
+  start(id: string): State;
+}
+
+export function first(client: Client) {
+  return client;
+}
+
+export function last() {
+  return 1;
+}
+";
+const STATE: (&str, &str) = ("import { State }", "import type { State }");
+const NO_BLANK: (&str, &str) = ("\"client\";\n\n", "\"client\";\n");
+const FIRST: (&str, &str) = ("return client;", "return [client];");
+const LAST: (&str, &str) = ("return 1;", "return 2;");
+
+#[test]
+fn one_edit_on_both_sides_merges_when_one_also_dropped_a_blank_line() {
+    let ours = edit(PLAIN, &[STATE, FIRST]);
+    let theirs = edit(PLAIN, &[STATE, NO_BLANK, LAST]);
+    assert_clean([PLAIN, &ours, &theirs], &edit(&theirs, &[FIRST]));
+}
+
+#[test]
+fn one_new_order_on_both_sides_merges_when_the_blank_lines_differ() {
+    let body = "\
+export function first(client: Client) {
+  return [client, log, State];
+}
+
+export function last(): Service {
+  return 1;
+}
+";
+    let client = "import type Client from \"client\";\n";
+    let log = "import log from \"@app/log\";\n";
+    let state = "import { State } from \"./store/State\";\n";
+    let service = "import type { Service } from \"./Service\";\n";
+    let base = format!("{client}\n{log}\n{state}{service}\n{body}");
+    let logger = "const logger = log.child();\n\n";
+    let ours = format!("{log}{client}\n{state}{service}\n{logger}{body}");
+    let theirs = format!("{log}{client}{state}{service}\n{body}");
+    let theirs = edit(&theirs, &[LAST]);
+    let want = format!("{log}{client}{state}{service}\n{logger}{body}");
+    assert_clean([&base, &ours, &theirs], &edit(&want, &[LAST]));
+}
+
+/// The nearest case: one side's statement also has another name.
+#[test]
+fn nearly_one_edit_with_different_blank_lines_conflicts() {
+    let ours = edit(PLAIN, &[("import { State }", "import type { Mode, State }")]);
+    let theirs = edit(PLAIN, &[STATE, NO_BLANK]);
+    assert_conflict([PLAIN, &ours, &theirs]);
+}
+
+#[test]
+fn blank_lines_that_both_sides_changed_conflict() {
+    let ours = edit(PLAIN, &[STATE, ("\"client\";\n\n", "\"client\";\n\n\n")]);
+    let theirs = edit(PLAIN, &[STATE, NO_BLANK]);
+    assert_conflict([PLAIN, &ours, &theirs]);
+}
+
+/// One side put a blank line between the directive and its statement: both
+/// edits of blank lines together must not be taken.
+#[test]
+fn blank_lines_around_a_directive_conflict() {
+    let directive = "// eslint-disable-next-line import/no-cycle\n";
+    let base = edit(PLAIN, &[(STATE.0, &format!("{directive}{}", STATE.0))]);
+    let ours = edit(&base, &[STATE, NO_BLANK]);
+    let apart = format!("{directive}\n");
+    let theirs = edit(&base, &[STATE, (directive, &apart)]);
+    assert_conflict([&base, &ours, &theirs]);
+}

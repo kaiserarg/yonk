@@ -1,11 +1,13 @@
-//! A new `s.btn` in TypeScript or JavaScript after the other side renamed or
-//! removed `.btn` in the CSS module (bead yonk-1lp83.229). `s` is the default
-//! or namespace import of a relative `*.module.css` file. That import is an
-//! object with only the names the file itself has, so a class that is gone
-//! reads as `undefined`, without an error: git merges this clean.
+//! A new `s.btn`, `s["btn"]` or `const { btn } = s` in TypeScript or JavaScript
+//! after the other side renamed or removed `.btn` in the CSS module (beads
+//! yonk-1lp83.229 and yonk-1lp83.387). `s` is the default or namespace import
+//! of a relative `*.module.css` file. That import is an object with only the
+//! names the file itself has, so a class that is gone reads as `undefined`,
+//! without an error: git merges this clean.
 //!
 //! Reported is a key that the using side reads more often than base did, that
 //! the merge still reads, and whose class base and the using side have. The
+//! forms count together: `s.btn` rewritten as `s["btn"]` is no new use. The
 //! removing side must not use it any more: it was broken before the merge.
 //!
 //! Every doubt means no finding:
@@ -18,16 +20,22 @@
 //!   whatever its case, `-` and `_`: a loader may export `.btn-primary` as
 //!   `btnPrimary`, and `@keyframes btn` and `#btn` are exported too.
 //! - In a file that imports the CSS ([`uses`]), every use of the name `s` must
-//!   be the import, a type, or the read of a member.
+//!   be the import, a type, the read of a member, or the value of a `const`
+//!   pattern without a type whose keys are all plain names.
 //! - A use that copes with `undefined` (`s.btn ?? ""`, `s?.btn`,
-//!   `if (s.btn)`) hides the others of that key in its file.
+//!   `if (s.btn)`, `const { btn = "" } = s`) hides the others of that key in
+//!   its file. After `const { btn } = s`, so does any `btn ?? ""` in the file,
+//!   whatever its scope.
 //! - Tests are skipped, as CSS is often mocked there.
 //!
-//! Still missed: `s["btn"]`, which also hides the `s.btn` in its file;
-//! destructuring, named imports, path aliases and `require`; `.vue` and
-//! `.svelte` importers; files that pass `s` on, as in `classNames.bind(s)`; a
-//! deleted CSS file; a rename that only changes case, `-` or `_`; and a name
-//! that is still anywhere in the CSS, even in a comment or a value.
+//! Still missed: a computed or template key (`` s[`btn`] ``) and one with a
+//! `-` (`s["btn-x"]`); every use in a file that destructures `s` in another
+//! way: a renamed key (`{ btn: b }`), a rest element, `let` or `var`, a type
+//! annotation, or an assignment (`({ btn } = s)`); named imports, path aliases
+//! and `require`; `.vue` and `.svelte` importers; files that pass `s` on, as in
+//! `classNames.bind(s)`; a deleted CSS file; a rename that only changes case,
+//! `-` or `_`; and a name that is still anywhere in the CSS, even in a comment
+//! or a value.
 //!
 //! The CSS is compared as text first, so a merge in which no side removed a
 //! class that a changed importer names costs no parse and no tree walk.
@@ -244,11 +252,12 @@ fn report(
     side: MergeSide,
     out: &mut Vec<Finding>,
 ) {
-    let mut added: Vec<(&str, &str, &str)> = Vec::new();
+    let mut added: Vec<(&str, &str, String)> = Vec::new();
     for f in analyses {
         if let Some(path) = f.path {
             let keys = added_keys(f, path, css, lost, side.other().version());
-            added.extend(keys.unwrap_or_default().iter().map(|(k, s)| (path, *k, *s)));
+            let keys = keys.unwrap_or_default().into_iter();
+            added.extend(keys.map(|(key, text)| (path, key, text)));
         }
     }
     if added.is_empty() {
@@ -257,7 +266,7 @@ fn report(
     let keys: HashSet<&str> = added.iter().map(|(_, key, _)| *key).collect();
     let kept = still_used(files, analyses, css, &keys, side.version());
     let (by, other, name) = (side.name(), side.other().name(), file_name(css));
-    for (path, key, local) in added {
+    for (path, key, text) in added {
         if kept.contains(key) {
             continue;
         }
@@ -268,21 +277,21 @@ fn report(
             side: Some(side),
             message: format!(
                 "{by} renamed or removed the class `.{key}` in `{name}`, but {other} added a use \
-                 of it (`{local}.{key}`) that the merge kept, which is now `undefined`"
+                 of it (`{text}`) that the merge kept, which is now `undefined`"
             ),
         });
     }
 }
 
 /// The keys in `lost` that version `y` of `f` uses more often than base and
-/// the merge still uses, each with the name of the import. `None` if unknown.
-fn added_keys<'a, 'k>(
-    f: &FileAnalysis<'a>,
+/// the merge still uses, each with the text of such a use. `None` if unknown.
+fn added_keys<'k>(
+    f: &FileAnalysis,
     path: &str,
     css: &str,
     lost: &[&'k str],
     y: usize,
-) -> Option<Vec<(&'k str, &'a str)>> {
+) -> Option<Vec<(&'k str, String)>> {
     if !uses_ts(f.lang) || f.src[y] == f.src[BASE] || is_skipped(path) {
         return None;
     }
@@ -295,15 +304,15 @@ fn added_keys<'a, 'k>(
         return None;
     }
     let merged = uses(f, MERGED, css)?;
-    let mut added: Vec<(&str, &str)> = lost
+    let mut added: Vec<(&str, &Reads)> = lost
         .iter()
         .filter(|k| !merged.unclear.contains(*k))
-        .filter_map(|k| Some((*k, merged.reads.get(k)?.1)))
+        .filter_map(|k| Some((*k, merged.reads.get(k)?)))
         .collect();
     if added.is_empty() {
         return None;
     }
-    let count = |uses: &Uses, key: &str| uses.reads.get(key).map_or(0, |(n, _)| *n);
+    let count = |uses: &Uses, key: &str| uses.reads.get(key).map_or(0, Reads::total);
     let before = uses(f, BASE, css)?;
     if f.src[y] == f.src[MERGED] {
         added.retain(|(k, _)| count(&merged, k) > count(&before, k));
@@ -311,7 +320,8 @@ fn added_keys<'a, 'k>(
         let using = uses(f, y, css)?;
         added.retain(|(k, _)| count(&using, k) > count(&before, k));
     }
-    Some(added)
+    let text = |(key, reads): (&'k str, &Reads)| (key, reads.text(key, before.reads.get(key)));
+    Some(added.into_iter().map(text).collect())
 }
 
 /// Which of `keys` version `x` of any file uses, or may use.
@@ -363,13 +373,64 @@ fn is_skipped(path: &str) -> bool {
             .any(|part| matches!(part, "__tests__" | "__mocks__"))
 }
 
+/// How a use is written.
+#[derive(Clone, Copy)]
+enum Form {
+    /// `s.btn`
+    Dot,
+    /// `s["btn"]`
+    Bracket,
+    /// `const { btn } = s`
+    Pattern,
+}
+
+/// The reads of one key in one version of a file.
+struct Reads<'a> {
+    /// The name of the import.
+    local: &'a str,
+    /// How often in each [`Form`].
+    counts: [usize; 3],
+}
+
+impl Reads<'_> {
+    fn total(&self) -> usize {
+        self.counts.iter().sum()
+    }
+
+    /// A read of `key` as written here, in a form more frequent than `before`
+    /// if there is one.
+    fn text(&self, key: &str, before: Option<&Reads>) -> String {
+        let forms = [Form::Dot, Form::Bracket, Form::Pattern];
+        let now = |form: &Form| self.counts[*form as usize];
+        let old = |form: &Form| before.map_or(0, |b| b.counts[*form as usize]);
+        let form = forms
+            .iter()
+            .find(|f| now(f) > old(f))
+            .or_else(|| forms.iter().find(|f| now(f) > 0));
+        let local = self.local;
+        match form {
+            Some(Form::Bracket) => format!("{local}[\"{key}\"]"),
+            Some(Form::Pattern) => format!("const {{ {key} }} = {local}"),
+            Some(Form::Dot) | None => format!("{local}.{key}"),
+        }
+    }
+}
+
 /// How one version of a file uses a CSS module.
 #[derive(Default)]
 struct Uses<'a> {
-    /// The keys it reads as `s.btn`: how often, and the name of the import.
-    reads: HashMap<&'a str, (usize, &'a str)>,
-    /// The keys it reads as `s["btn"]` or where `undefined` does no harm.
+    /// The keys it reads, in any [`Form`].
+    reads: HashMap<&'a str, Reads<'a>>,
+    /// The keys it reads where `undefined` does no harm.
     unclear: HashSet<&'a str>,
+}
+
+impl<'a> Uses<'a> {
+    fn read(&mut self, key: &'a str, local: &'a str, form: Form) {
+        let counts = [0; 3];
+        let reads = self.reads.entry(key).or_insert(Reads { local, counts });
+        reads.counts[form as usize] += 1;
+    }
 }
 
 /// The uses of the CSS module at `css` in version `v` of `f`. `None` if the
@@ -389,6 +450,8 @@ fn uses<'a>(f: &FileAnalysis<'a>, v: usize, css: &str) -> Option<Uses<'a>> {
         return Some(out);
     }
     let mut understood = true;
+    // The names that a pattern such as `const { btn } = s` declares.
+    let mut destructured: HashSet<&str> = HashSet::new();
     walk(&tree, |node| {
         let is_class = || node.parent().is_some_and(|p| p.kind().contains("class"));
         let is_named = match node.kind() {
@@ -411,29 +474,84 @@ fn uses<'a>(f: &FileAnalysis<'a>, v: usize, css: &str) -> Option<Uses<'a>> {
         if bindings.iter().any(|(id, _)| *id == node.id()) || is_in_type_query(node) {
             return;
         }
-        let access = match outermost(node, false) {
-            (object, Some(p))
-                if matches!(p.kind(), "member_expression" | "subscript_expression")
-                    && is_field(p, "object", object)
-                    && !is_written(p, src) =>
-            {
-                p
-            }
-            _ => {
-                understood = false;
-                return;
-            }
-        };
-        let Some((key, is_plain)) = member(access, src) else {
+        let (object, Some(p)) = outermost(node, false) else {
+            understood = false;
             return;
         };
-        if is_plain && !is_optional(access) && !copes(access, src) {
-            out.reads.entry(key).or_insert((0, local)).0 += 1;
-        } else {
-            out.unclear.insert(key);
+        match p.kind() {
+            "member_expression" | "subscript_expression"
+                if is_field(p, "object", object) && !is_written(p, src) =>
+            {
+                let Some((key, form)) = member(p, src) else {
+                    return;
+                };
+                if is_optional(p) || copes(p, src) {
+                    out.unclear.insert(key);
+                } else {
+                    out.read(key, local, form);
+                }
+            }
+            "variable_declarator" if is_field(p, "value", object) => {
+                let Some(keys) = pattern_keys(p, src) else {
+                    understood = false;
+                    return;
+                };
+                for (key, has_default) in keys {
+                    if has_default {
+                        out.unclear.insert(key);
+                    } else {
+                        out.read(key, local, Form::Pattern);
+                        destructured.insert(key);
+                    }
+                }
+            }
+            _ => understood = false,
         }
     });
-    understood.then_some(out)
+    if !understood {
+        return None;
+    }
+    if !destructured.is_empty() {
+        walk(&tree, |node| {
+            if node.kind() != "identifier" {
+                return;
+            }
+            let name = src.get(node.byte_range());
+            if let Some(name) = name.filter(|n| destructured.contains(n) && copes(node, src)) {
+                out.unclear.insert(name);
+            }
+        });
+    }
+    Some(out)
+}
+
+/// The keys that a declaration such as `const { btn, z = "" } = s` reads, and
+/// whether each has a default value. `None` unless it is a `const` without a
+/// type and all its keys are plain names.
+fn pattern_keys<'a>(declarator: Node, src: &'a str) -> Option<Vec<(&'a str, bool)>> {
+    let declaration = declarator.parent()?;
+    let pattern = declarator.child_by_field_name("name")?;
+    if declaration.kind() != "lexical_declaration"
+        || node_field(declaration, "kind", src) != Some("const")
+        || declarator.child_by_field_name("type").is_some()
+        || pattern.kind() != "object_pattern"
+    {
+        return None;
+    }
+    let mut keys = Vec::new();
+    let mut c = pattern.walk();
+    for part in pattern.named_children(&mut c) {
+        let (name, has_default) = match part.kind() {
+            "comment" => continue,
+            "object_assignment_pattern" => (part.child_by_field_name("left")?, true),
+            _ => (part, false),
+        };
+        if name.kind() != "shorthand_property_identifier_pattern" {
+            return None;
+        }
+        keys.push((src.get(name.byte_range())?, has_default));
+    }
+    Some(keys)
 }
 
 /// The default and namespace imports of the CSS module at `css`: the id of
@@ -493,16 +611,16 @@ fn target(importer: &str, source: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-/// The key that a member access names, and whether as `s.btn`.
-fn member<'a>(access: Node, src: &'a str) -> Option<(&'a str, bool)> {
+/// The key that a member access names, and how. `None` for a computed key.
+fn member<'a>(access: Node, src: &'a str) -> Option<(&'a str, Form)> {
     if access.kind() == "subscript_expression" {
         let index = access.child_by_field_name("index")?;
-        return Some((plain_string(index, src)?, false));
+        return Some((plain_string(index, src)?, Form::Bracket));
     }
     let property = access
         .child_by_field_name("property")
         .filter(|p| p.kind() == "property_identifier")?;
-    Some((src.get(property.byte_range())?, true))
+    Some((src.get(property.byte_range())?, Form::Dot))
 }
 
 /// Whether `node` is in the `s.btn` of a type `typeof s.btn`.
@@ -632,11 +750,25 @@ mod tests {
 
     #[test]
     fn it_parses_nothing_unless_an_importer_names_a_lost_class() {
-        let used = format!("{BASE}export const b = s.btn\n");
+        for line in [
+            "export const b = s.btn",
+            "export const b = s[\"btn\"]",
+            "export const { btn } = s",
+        ] {
+            it_parses_only_for_a_lost_class(&format!("{BASE}{line}\n"));
+        }
+    }
+
+    /// `used` is `BASE` with a use of `.btn`.
+    fn it_parses_only_for_a_lost_class(used: &str) {
         let renamed = CSS.replace(".btn", ".button");
         for (name, css, importer) in [
-            ("only a color", CSS.replace("red", "green"), used.clone()),
-            ("a class added", format!("{CSS}.y {{}}\n"), used.clone()),
+            (
+                "only a color",
+                CSS.replace("red", "green"),
+                used.to_string(),
+            ),
+            ("a class added", format!("{CSS}.y {{}}\n"), used.to_string()),
             ("no new use", renamed.clone(), BASE.to_string()),
             (
                 "another key",
@@ -651,8 +783,8 @@ mod tests {
         ] {
             assert_eq!(check(&css, &importer), (0, 0), "{name}");
         }
-        let (found, parses) = check(&renamed, &used);
-        assert_eq!(found, 1);
+        let (found, parses) = check(&renamed, used);
+        assert_eq!(found, 1, "{used}");
         assert!(parses > 0, "the counts above would miss a parse");
     }
 

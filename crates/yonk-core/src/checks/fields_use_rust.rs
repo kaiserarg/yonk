@@ -19,6 +19,11 @@
 //! with a written type `K`, `&K` or `&mut K`. `K` is found through the file's
 //! own modules, a full path, or one plain `use`, also with `as`.
 //!
+//! `k` may also be a call `mk()` or `a::mk(x)` of a free function, found in the
+//! same ways. The merge's files must define its name once, outside any
+//! function, with a return type written as exactly `K`. Each version is looked
+//! up on its own, as `mk` may return another type there.
+//!
 //! A field counts as wrapped when base and one side write its type as a number
 //! type `t`, and the other side and the merged text as `Option<t>`. Then only
 //! `+`, `-`, `*`, `/` and `%` between `k.n` itself and a number literal count
@@ -43,6 +48,10 @@
 //!   mentions, as the macro may bind it again;
 //! - a type name that a type parameter, a glob import, an import inside the
 //!   function or a macro call as a statement may bind;
+//! - an `async` function, and one that is, or is in a module that is, under
+//!   `#[cfg]` or an attribute not known to leave it alone;
+//! - a call `mk()` where a local, an item inside a function, an import there or
+//!   a macro may bind `mk`;
 //! - a wrapped field when `Option` or `t` may not be the standard one: the
 //!   struct's file declares or imports the name (even from `std`), a macro
 //!   there names `Option`, or the struct's module has a glob import;
@@ -54,9 +63,13 @@
 //! # Known misses
 //!
 //! A macro's arguments (`println!("{}", k.n)`); a longer chain (`a.b.n`) and
-//! any other value (`(*k).n`, `f().n`); a local without a written type; a
-//! parameter of type `Self`, and `self` with a written type; generic structs,
-//! `Box<K>` and `&&K`; a type reached through a glob import (`use super::*`
+//! any other value (`(*k).n`, `(mk()).n`, `mk()?.n`); a local without a written
+//! type; a call of a method or an associated function (`x.k().n`,
+//! `K::new().n`), with written type arguments (`mk::<T>().n`), or of a function
+//! that returns `&K` or an alias, is imported with `as`, is defined in an
+//! unchanged file, or whose name the merge's files define twice; a parameter
+//! of type `Self`, and `self` with a written type; generic structs, `Box<K>`
+//! and `&&K`; a type reached through a glob import (`use super::*`
 //! included), an alias or a re-export; a name that two crates of the merge
 //! define; tuple fields, unions, and a struct that lost its braces; patterns
 //! and literals (`K { n }`), which other checks look at.
@@ -71,9 +84,10 @@
 //! seems gone or wrapped on one side, and the other side changed a file with its name:
 //! one walk of each version of the files with the struct's name for the
 //! definitions, then of the merged files with the field's name for the uses,
-//! and then, only if there is one, of the other versions. Unchanged files are
-//! listed and read only when a finding is ready, and then those that name the
-//! struct and have a macro are parsed.
+//! and then, only if there is one, of the other versions. A version with a use
+//! on a call has a second walk, of the files with the function's name.
+//! Unchanged files are listed and read only when a finding is ready, and then
+//! those that name the struct and have a macro are parsed.
 
 use super::imports::any_binder;
 use super::paths_rust::{
@@ -87,6 +101,7 @@ use super::{
 use crate::entity::EntityKind;
 use crate::parse::parse_with_tree;
 use crate::Language;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::Node;
 
@@ -109,6 +124,9 @@ const HARMLESS: &[&str] = &[
     "strum",
     "warn",
 ];
+
+/// More attributes that leave a function's signature alone.
+const HARMLESS_ON_FN: &[&str] = &["cold", "inline", "no_mangle", "track_caller"];
 
 /// Macros of the standard library that define no item where they are called.
 const NO_ITEMS: &[&str] = &[
@@ -215,13 +233,13 @@ fn findings<'a>(
     if targets.is_empty() {
         return Some(out);
     }
-    let merged = uses(files, &targets, MERGED)?;
+    let merged = uses(files, opaque, &targets, MERGED)?;
     if merged.is_empty() {
         return Some(out);
     }
-    let base = uses(files, &targets, BASE)?;
-    let ours = uses(files, &targets, OURS)?;
-    let theirs = uses(files, &targets, THEIRS)?;
+    let base = uses(files, opaque, &targets, BASE)?;
+    let ours = uses(files, opaque, &targets, OURS)?;
+    let theirs = uses(files, opaque, &targets, THEIRS)?;
 
     for (&owner, target) in &targets {
         for (&field, &Change { by, how }) in &target.lost {
@@ -681,7 +699,7 @@ fn definition<'a>(item: Node, src: &'a str, file: usize) -> Option<Definition<'a
     let (scope, false) = scope(item, src)? else {
         return None; // Inside a function.
     };
-    if !always_there(item, src) {
+    if !always_there(item, src, &[]) {
         return None;
     }
     Some((file, scope, fields(item.child_by_field_name("body")?, src)?))
@@ -742,14 +760,17 @@ fn is_cfg(n: Node, src: &str) -> bool {
 }
 
 /// Whether `item` and the modules around it have only [`HARMLESS`]
-/// attributes: no `#[cfg]`, and no macro that may rewrite it.
-fn always_there(item: Node, src: &str) -> bool {
+/// attributes, or on `item` itself ones of `also`: no `#[cfg]`, and no macro
+/// that may rewrite it.
+fn always_there(item: Node, src: &str, also: &[&str]) -> bool {
     let mut next = Some(item);
     while let Some(n) = next {
         let mut above = n.prev_sibling();
         while let Some(a) = above.filter(|a| a.is_extra() || a.kind() == "attribute_item") {
             if a.kind() == "attribute_item"
-                && !attribute(a, src).is_some_and(|path| HARMLESS.contains(&path))
+                && !attribute(a, src).is_some_and(|path| {
+                    HARMLESS.contains(&path) || (n == item && also.contains(&path))
+                })
             {
                 return false;
             }
@@ -776,16 +797,121 @@ struct Use<'a> {
     /// The struct's name.
     owner: &'a str,
     field: &'a str,
-    /// `self` or the local.
-    value: &'a str,
+    /// `self`, the local or the call, without its arguments.
+    value: Cow<'a, str>,
     /// From 1.
     line: usize,
+}
+
+/// A field of a call, `mk().n`, before it is known what `mk` returns.
+struct Pending<'a> {
+    file: usize,
+    /// The path of the function.
+    callee: Vec<&'a str>,
+    /// The inline modules around the call.
+    scope: Vec<&'a str>,
+    /// Whether it is inside an item of the innermost one.
+    nested: bool,
+    field: &'a str,
+    is_arithmetic: bool,
+    value: Cow<'a, str>,
+    line: usize,
+}
+
+/// What one version of a file binds.
+struct Bindings<'a> {
+    names: Names<'a>,
+    /// `Names` leaves enums out, but one may hide an import's `as` name.
+    enums: HashSet<&'a str>,
+    /// The `use` declarations inside functions.
+    local_uses: Vec<&'a str>,
+    /// The functions, constants and statics that are no item of a module, nor
+    /// a member of an `impl` or a trait.
+    nested_values: HashSet<&'a str>,
+}
+
+impl<'a> Bindings<'a> {
+    fn new() -> Self {
+        Bindings {
+            names: Names::new(Strict::Enum),
+            enums: HashSet::new(),
+            local_uses: Vec::new(),
+            nested_values: HashSet::new(),
+        }
+    }
+
+    fn add(&mut self, node: Node, src: &'a str, targets: &BTreeMap<&'a str, Target<'a>>) {
+        let in_module = || matches!(scope(node, src), Some((_, false)));
+        match node.kind() {
+            // Every struct with a target's name is the target ([`targets`]).
+            "struct_item" if name(node, "name", src).is_some_and(|n| targets.contains_key(n)) => {
+                return;
+            }
+            "enum_item" => self.enums.extend(name(node, "name", src)),
+            "function_item" | "function_signature_item" | "const_item" | "static_item"
+                if !is_member(node) && !in_module() =>
+            {
+                self.nested_values.extend(name(node, "name", src));
+            }
+            "use_declaration" if !in_module() => self.local_uses.extend(text(node, src)),
+            // `Names` would follow `use super::*`.
+            "use_declaration"
+                if text(node, src).is_some_and(|u| u.contains('*') && mentions(u, "super")) =>
+            {
+                return;
+            }
+            _ => {}
+        }
+        self.names.add(node, src);
+    }
+
+    /// The place of `from`, in version `v` of `file`, to look up `path`;
+    /// `None` when something there may hide what the module binds.
+    fn at(
+        &self,
+        path: &[&'a str],
+        from: Node,
+        src: &'a str,
+        v: usize,
+        file: usize,
+    ) -> Option<At<'_, 'a>> {
+        let (scope, nested) = scope(from, src)?;
+        let rooted = matches!(path.first(), Some(&("crate" | "self" | "super")));
+        let mut local_uses = self.local_uses.iter();
+        // Something in a function may take the path's first name, which
+        // `Names` does not tell for a module.
+        let hidden = match path {
+            [one] => self.enums.contains(one) || (nested && local_uses.any(|u| u.contains('*'))),
+            [first, ..] => {
+                nested && !rooted && local_uses.any(|u| u.contains('*') || mentions(u, first))
+            }
+            [] => true,
+        };
+        if hidden || (nested && !rooted && macro_may_define(from, src)) {
+            return None;
+        }
+        Some(At {
+            v,
+            file,
+            names: &self.names,
+            scope,
+            nested,
+        })
+    }
+}
+
+/// The path of the type `ty`, if it is written as nothing but one.
+fn type_path<'a>(ty: Node, src: &'a str) -> Option<Vec<&'a str>> {
+    matches!(ty.kind(), "type_identifier" | "scoped_type_identifier")
+        .then(|| text(ty, src).map(segments))
+        .flatten()
 }
 
 /// The uses of the lost fields of `targets` in version `v`, in source order by
 /// file; `None` when a file can't be parsed again.
 fn uses<'a>(
     files: &[RustFile<'_, 'a>],
+    opaque: &[&str],
     targets: &BTreeMap<&'a str, Target<'a>>,
     v: usize,
 ) -> Option<Vec<Use<'a>>> {
@@ -794,45 +920,26 @@ fn uses<'a>(
         .values()
         .flat_map(|t| t.lost.keys().copied())
         .collect();
+    let change = |owner, field| targets.get(owner)?.lost.get(field);
     let mut out = Vec::new();
+    let mut calls: Vec<Pending> = Vec::new();
+    // Of the files with one of `calls`.
+    let mut bound: BTreeMap<usize, Bindings> = BTreeMap::new();
     for (file, f) in files.iter().enumerate() {
         let src = f.src[v];
         if !lost.iter().any(|n| mentions(src, n)) {
             continue;
         }
-        let mut names = Names::new(Strict::Enum);
-        // `Names` leaves enums out, but one may hide an import's `as` name.
-        let mut enums = HashSet::new();
-        // The `use` declarations inside functions.
-        let mut local_uses = Vec::new();
+        let mut bindings = Bindings::new();
         let mut found = Vec::new();
         let tree = f.trees[v].get()?;
         walk(&tree, |node| {
-            match node.kind() {
-                // Every struct with a target's name is the target ([`targets`]).
-                "struct_item"
-                    if name(node, "name", src).is_some_and(|n| targets.contains_key(n)) =>
-                {
-                    return;
+            if node.kind() == "field_expression" {
+                if let Some(field) = name(node, "field", src).filter(|n| lost.contains(n)) {
+                    found.push((node, field));
                 }
-                "enum_item" => enums.extend(name(node, "name", src)),
-                "field_expression" => {
-                    if let Some(field) = name(node, "field", src).filter(|n| lost.contains(n)) {
-                        found.push((node, field));
-                    }
-                }
-                "use_declaration" if !matches!(scope(node, src), Some((_, false))) => {
-                    local_uses.extend(text(node, src));
-                }
-                // `Names` would follow `use super::*`.
-                "use_declaration"
-                    if text(node, src).is_some_and(|u| u.contains('*') && mentions(u, "super")) =>
-                {
-                    return;
-                }
-                _ => {}
             }
-            names.add(node, src);
+            bindings.add(node, src, targets);
         });
         let mut locals = Locals {
             src,
@@ -845,39 +952,10 @@ fn uses<'a>(
                 "reference_type" => ty.child_by_field_name("type")?,
                 _ => ty,
             };
-            if !matches!(ty.kind(), "type_identifier" | "scoped_type_identifier") {
-                return None;
-            }
-            let path = segments(text(ty, src)?);
-            let (scope, nested) = scope(from, src)?;
-            let rooted = matches!(path.first(), Some(&("crate" | "self" | "super")));
-            // Something in a function may take the path's first name, which
-            // `Names` does not tell for a module.
-            let hidden = match path.as_slice() {
-                [one] => {
-                    enums.contains(one) || (nested && local_uses.iter().any(|u| u.contains('*')))
-                }
-                [first, ..] => {
-                    nested
-                        && !rooted
-                        && local_uses
-                            .iter()
-                            .any(|u| u.contains('*') || mentions(u, first))
-                }
-                [] => true,
-            };
-            if hidden || (nested && !rooted && macro_may_define(from, src)) {
-                return None;
-            }
-            let at = At {
-                v,
-                file,
-                names: &names,
-                scope,
-                nested,
-            };
-            resolver.resolve(&path, &at)
+            let path = type_path(ty, src)?;
+            resolver.resolve(&path, &bindings.at(&path, from, src, v, file)?)
         };
+        let calls_before = calls.len();
         for (node, field) in found {
             if is_called(node) {
                 continue;
@@ -885,14 +963,19 @@ fn uses<'a>(
             let Some(value) = node.child_by_field_name("value") else {
                 continue;
             };
+            if value.kind() == "call_expression" {
+                if !may_be_compiled_out(node, src) {
+                    calls.extend(pending(node, value, field, &bindings, src, v, file));
+                }
+                continue;
+            }
             let typed = match value.kind() {
                 "self" => self_type(node),
                 "identifier" => locals.type_of(value),
                 _ => None,
             };
             let owner = typed.and_then(|(ty, from)| struct_of(ty, from));
-            let change = |o| targets.get(o)?.lost.get(field);
-            let Some((owner, change)) = owner.and_then(|o| Some((o, change(o)?))) else {
+            let Some((owner, change)) = owner.and_then(|o| Some((o, change(o, field)?))) else {
                 continue;
             };
             if matches!(change.how, How::Wrapped(_)) && !is_arithmetic(node, src) {
@@ -906,13 +989,174 @@ fn uses<'a>(
                     file,
                     owner,
                     field,
-                    value,
+                    value: value.into(),
                     line: node.start_position().row + 1,
                 });
             }
         }
+        if calls.len() > calls_before {
+            bound.insert(file, bindings);
+        }
     }
+    if calls.is_empty() {
+        return Some(out);
+    }
+    let wanted = calls.iter().filter_map(|c| c.callee.last().copied());
+    let functions = functions(files, opaque, targets, &wanted.collect(), v)?;
+    let resolver = Resolver::new(files, &functions);
+    for call in calls {
+        let Some(bindings) = bound.get(&call.file) else {
+            continue;
+        };
+        let at = At {
+            v,
+            file: call.file,
+            names: &bindings.names,
+            scope: call.scope,
+            nested: call.nested,
+        };
+        let function = resolver.resolve(&call.callee, &at);
+        let Some(owner) = function.and_then(|f| functions.get(f)).map(|f| f.owner) else {
+            continue;
+        };
+        let Some(change) = change(owner, call.field) else {
+            continue;
+        };
+        if matches!(change.how, How::Wrapped(_)) && !call.is_arithmetic {
+            continue;
+        }
+        out.push(Use {
+            file: call.file,
+            owner,
+            field: call.field,
+            value: call.value,
+            line: call.line,
+        });
+    }
+    out.sort_by_key(|u| (u.file, u.line));
     Some(out)
+}
+
+/// The use `node` of `field` on the call `value`; `None` when that is no plain
+/// path, or something in a function may bind its name.
+fn pending<'a>(
+    node: Node,
+    value: Node,
+    field: &'a str,
+    bindings: &Bindings<'a>,
+    src: &'a str,
+    v: usize,
+    file: usize,
+) -> Option<Pending<'a>> {
+    let function = value.child_by_field_name("function")?;
+    if !matches!(function.kind(), "identifier" | "scoped_identifier") {
+        return None;
+    }
+    let written = text(function, src)?;
+    let callee = segments(written);
+    if let [one] = callee.as_slice() {
+        let around = function_around(node)?;
+        if bindings.nested_values.contains(one)
+            || !matches!(binders(around, one, src), Some((0, _)))
+        {
+            return None;
+        }
+    }
+    let At { scope, nested, .. } = bindings.at(&callee, node, src, v, file)?;
+    let arguments = children(value.child_by_field_name("arguments")?);
+    let dots = if arguments.iter().any(|a| a.is_named()) {
+        ".."
+    } else {
+        ""
+    };
+    Some(Pending {
+        file,
+        callee,
+        scope,
+        nested,
+        field,
+        is_arithmetic: is_arithmetic(node, src),
+        value: format!("{written}({dots})").into(),
+        line: node.start_position().row + 1,
+    })
+}
+
+/// A free function that one version defines once, and that returns a target.
+struct Function<'a> {
+    home: Home<'a>,
+    /// The struct's name.
+    owner: &'a str,
+}
+
+impl<'a> Versions<'a> for Function<'a> {
+    /// The map with this function is of one version, the only one asked for.
+    fn home(&self, _: usize) -> &Home<'a> {
+        &self.home
+    }
+}
+
+/// The functions out of `wanted` that version `v` defines once and that return
+/// one of `targets`; `None` when a file can't be parsed again.
+fn functions<'a>(
+    files: &[RustFile<'_, 'a>],
+    opaque: &[&str],
+    targets: &BTreeMap<&'a str, Target<'a>>,
+    wanted: &BTreeSet<&'a str>,
+    v: usize,
+) -> Option<BTreeMap<&'a str, Function<'a>>> {
+    let resolver = Resolver::new(files, targets);
+    // `None` for a definition we can't use.
+    let mut found: BTreeMap<&'a str, Vec<Option<Function<'a>>>> = BTreeMap::new();
+    for (file, f) in files.iter().enumerate() {
+        let src = f.src[v];
+        if !src.contains("fn") || !wanted.iter().any(|n| mentions(src, n)) {
+            continue;
+        }
+        let mut bindings = Bindings::new();
+        let mut items = Vec::new();
+        let tree = f.trees[v].get()?;
+        walk(&tree, |node| {
+            bindings.add(node, src, targets);
+            if node.kind() == "function_item" && !is_member(node) {
+                let name = name(node, "name", src).filter(|n| wanted.contains(n));
+                items.extend(name.map(|name| (name, node)));
+            }
+        });
+        let function = |item: Node| {
+            let (scope, false) = scope(item, src)? else {
+                return None; // Inside a function.
+            };
+            if is_async(item) || !always_there(item, src, HARMLESS_ON_FN) {
+                return None;
+            }
+            let path = type_path(item.child_by_field_name("return_type")?, src)?;
+            let owner = resolver.resolve(&path, &bindings.at(&path, item, src, v, file)?)?;
+            let home = Home { file, scope };
+            Some(Function { home, owner })
+        };
+        for (name, item) in items {
+            found.entry(name).or_default().push(function(item));
+        }
+    }
+    let usable = found.into_iter().filter_map(|(name, mut definitions)| {
+        let one = definitions.pop()?.filter(|_| definitions.is_empty())?;
+        (!may_define(opaque, "fn", name)).then_some((name, one))
+    });
+    Some(usable.collect())
+}
+
+fn is_async(item: Node) -> bool {
+    children(item)
+        .into_iter()
+        .filter(|n| n.kind() == "function_modifiers")
+        .any(|n| children(n).iter().any(|m| m.kind() == "async"))
+}
+
+/// Whether `item` is a member of an `impl` or a trait.
+fn is_member(item: Node) -> bool {
+    item.parent()
+        .and_then(|list| list.parent())
+        .is_some_and(|p| matches!(p.kind(), "impl_item" | "trait_item"))
 }
 
 /// Whether the field expression `node` is the method of a call.
@@ -1005,6 +1249,14 @@ impl<'t> Locals<'t, '_> {
 /// The parameter or `let` of `func` that binds `local` as a whole, if nothing
 /// else in it binds that name or may do so.
 fn only_binder<'t>(func: Node<'t>, local: &str, src: &str) -> Option<Node<'t>> {
+    let (count, only) = binders(func, local, src)?;
+    only.filter(|_| count == 1)
+}
+
+/// How often the patterns in `func` bind `local`, and the last parameter or
+/// `let` found that binds it as a whole; `None` when something else in `func`
+/// may bind it.
+fn binders<'t>(func: Node<'t>, local: &str, src: &str) -> Option<(usize, Option<Node<'t>>)> {
     let plain = local.strip_prefix("r#").unwrap_or(local);
     let is_local =
         |n: Node| text(n, src).is_some_and(|t| t.strip_prefix("r#").unwrap_or(t) == plain);
@@ -1058,7 +1310,7 @@ fn only_binder<'t>(func: Node<'t>, local: &str, src: &str) -> Option<Node<'t>> {
         let mut c = n.walk();
         stack.extend(n.named_children(&mut c));
     }
-    only.filter(|_| count == 1)
+    Some((count, only))
 }
 
 /// Whether `node` or something around it is under a `#[cfg]` other than
@@ -1215,6 +1467,21 @@ mod tests {
             ("an old use", [changed, [USE; 4]]),
         ] {
             assert_eq!(cost(&files), (0, false), "{name}");
+        }
+    }
+
+    #[test]
+    fn trees_are_read_for_a_call_only_after_a_struct_lost_a_field() {
+        const OLD: &str = "pub struct K { pub n: i32, pub m: i32 }\npub fn mk() -> K { todo!() }\n";
+        const NEW: &str = "pub struct K { pub m: i32 }\npub fn mk() -> K { todo!() }\n";
+        const USE: &str = "pub fn u() -> i32 { crate::a::mk().n }\n";
+        let used = ["", "", USE, USE];
+        for (name, a, want) in [
+            ("a lost field", [OLD, NEW, OLD, NEW], (1, true)),
+            ("an unchanged struct", [OLD; 4], (0, false)),
+            ("an added field", [NEW, OLD, NEW, OLD], (0, false)),
+        ] {
+            assert_eq!(cost(&[a, used]), want, "{name}");
         }
     }
 

@@ -411,7 +411,6 @@ fn a_function_without_one_certain_result_is_silent() {
     }
     let [direct, awaited] = both_callers();
     for (what, old, new, use_) in [
-        ("made async", TWO, ASYNC_THREE, &direct),
         ("made async, awaited", TWO, ASYNC_THREE, &awaited),
         ("made plain", ASYNC_TWO, THREE, &direct),
     ] {

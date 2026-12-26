@@ -19,7 +19,10 @@
 //! a field as the target of a `for` or `with`. It counts if its receiver is
 //! surely a `P`: a name with one binding in its function, which is a parameter
 //! `p: P`, an assignment `p: P = ..`, or an earlier `p = P(..)` whose block
-//! contains the write. At module level it is a name with one binding in the
+//! contains the write. After a top-level `import a` or `import a as m`, that
+//! may also be `p = a.P(..)` or `p = m.P(..)`, if the file binds the module's
+//! name nowhere else; the message then names the line of the write. At module
+//! level it is a name with one binding in the
 //! whole file, an earlier `p = P(..)` or `p: P = P(..)`, and both statements
 //! stand directly in the module.
 //!
@@ -45,7 +48,7 @@
 //!   fields, plain assignments and functions;
 //! - for writes only: a class that a merged file subclasses, or whose name a
 //!   merged file mentions beside a `__setattr__` or `__delattr__` other than
-//!   `object`'s;
+//!   `object`'s, or that a merged file replaces (`a.P = Fake`, `del a.P`);
 //! - a subclass that is itself frozen or no dataclass, or that has a second
 //!   decorator, a metaclass, type parameters or a decorator argument that isn't
 //!   readable;
@@ -71,8 +74,11 @@
 //!   function or a class, and an old subclass with bases and another decorator
 //!   that becomes a dataclass or gets the base `P`;
 //! - a quoted annotation, `Optional[P]`, `P | None` and the like;
-//! - a class imported under `if TYPE_CHECKING` or inside a function, as
-//!   `import a` with `a.P`, or through a module that re-exports it;
+//! - a class imported under `if TYPE_CHECKING`, inside a function or another
+//!   block, or through a module that re-exports it;
+//! - a class of a module imported with `import pkg.a` or `from pkg import a`,
+//!   and after `import a` the annotation `p: a.P` and a module-level
+//!   `p = a.P(1)`;
 //! - `from dataclasses import dataclass as d`, and other libraries' classes
 //!   (`attrs`, pydantic);
 //! - a write in a nested function to a name of the outer one;
@@ -114,6 +120,17 @@ struct Write<'a> {
     sure: bool,
     /// The statement, or only the attribute when that is too long to show.
     text: &'a str,
+    /// The line, from 1, if the instance is made through the module.
+    line: Option<usize>,
+}
+
+/// How a file names the class where it makes an instance.
+#[derive(Clone, Copy)]
+enum Made<'a> {
+    /// `P(..)`: the local name of the class.
+    Name(&'a str),
+    /// `a.P(..)`: the local name of the module, and the class.
+    Member(&'a str, &'a str),
 }
 
 /// Run this check over the analyzed files (see [`super::run`]).
@@ -252,13 +269,16 @@ fn check_class<'a>(
             1 => " and 1 more such write".to_string(),
             n => format!(" and {n} more such writes"),
         };
+        let line = named
+            .line
+            .map_or(String::new(), |n| format!(" on line {n}"));
         Finding {
             path: f.path.map(str::to_string),
             kind: FindingKind::MissingField,
             symbol: class.to_string(),
             side: Some(side),
             message: format!(
-                "{} made the dataclass `{class}` frozen, but {} added the write `{}`{more}",
+                "{} made the dataclass `{class}` frozen, but {} added the write `{}`{line}{more}",
                 side.name(),
                 side.other().name(),
                 named.text,
@@ -456,8 +476,8 @@ fn thaws(text: &str) -> bool {
     })
 }
 
-/// Whether a merged Python file may subclass `class` or replace its
-/// `__setattr__`.
+/// Whether a merged Python file may subclass `class`, replace its
+/// `__setattr__`, or replace the class itself in its module.
 fn may_thaw(files: &[FileAnalysis], class: &str) -> bool {
     files.iter().any(|f| {
         let src = f.src[MERGED];
@@ -472,7 +492,16 @@ fn may_thaw(files: &[FileAnalysis], class: &str) -> bool {
         };
         let mut names = vec![class];
         let mut bases = Vec::new();
+        let mut replaced = false;
         walk(&tree, |n| match n.kind() {
+            // `a.P = Fake`: `a.P(..)` looks the class up when it runs.
+            "attribute" => {
+                replaced |= n
+                    .child_by_field_name("attribute")
+                    .and_then(|a| text(a, src))
+                    == Some(class)
+                    && is_write(n);
+            }
             "class_definition" => bases.extend(
                 n.child_by_field_name("superclasses")
                     .and_then(|b| text(b, src)),
@@ -482,7 +511,7 @@ fn may_thaw(files: &[FileAnalysis], class: &str) -> bool {
             }
             _ => {}
         });
-        bases.iter().any(|b| names.iter().any(|n| mentions(b, n)))
+        replaced || bases.iter().any(|b| names.iter().any(|n| mentions(b, n)))
     })
 }
 
@@ -674,15 +703,25 @@ fn writes<'a>(
     } else {
         imported_as(files, f, v, root, home, class)
     };
+    // What it calls the module, if another file has the class.
+    let module = if unsure || std::ptr::eq(f, home) {
+        None
+    } else {
+        module_as(files, f, v, root, home, class)
+    };
     let mut out = Vec::new();
     for (n, field) in found {
         let object = n.child_by_field_name("object")?;
+        let is = |made: Made| is_instance(object, made, src);
+        let member = module.is_some_and(|module| is(Made::Member(module, class)));
+        let instance = member || local.is_some_and(|local| is(Made::Name(local)));
         out.push(Write {
             place: place(n, src),
             receiver: text(object, src)?,
             field,
-            sure: local.is_some_and(|local| is_instance(object, local, src)) && !guarded(n, src),
+            sure: instance && !guarded(n, src),
             text: shown(n, src)?,
+            line: member.then(|| n.start_position().row + 1),
         });
     }
     Some(out)
@@ -712,16 +751,19 @@ fn shown<'a>(attribute: Node, src: &'a str) -> Option<&'a str> {
 }
 
 /// Whether the expression `object` surely is an instance of the class that the
-/// file calls `local`: a name whose one binding in its function is annotated
-/// with exactly that or is a call of it (see [`constructed`]), or at module
-/// level as [`is_module_instance`] says.
-fn is_instance(object: Node, local: &str, src: &str) -> bool {
+/// file names as `made` says: a name whose one binding in its function is a call
+/// of it (see [`constructed`]). For a [`Made::Name`] it may also be annotated
+/// with exactly that, or at module level be as [`is_module_instance`] says.
+fn is_instance(object: Node, made: Made, src: &str) -> bool {
     if object.kind() != "identifier" {
         return false;
     }
     // Not just outside a running function: a default value is, too.
     if !ancestors(object).any(|n| matches!(n.kind(), "function_definition" | "class_definition")) {
-        return is_module_instance(object, local, src).unwrap_or(false);
+        return match made {
+            Made::Name(local) => is_module_instance(object, local, src).unwrap_or(false),
+            Made::Member(..) => false,
+        };
     }
     let (Some(name), Some(function)) = (text(object, src), running_function(object)) else {
         return false;
@@ -737,10 +779,13 @@ fn is_instance(object: Node, local: &str, src: &str) -> bool {
         return false;
     };
     if parent.child_by_field_name("type").is_none()
-        && constructed(parent, object, function, local, src)
+        && constructed(parent, object, function, made, src)
     {
         return true;
     }
+    let Made::Name(local) = made else {
+        return false;
+    };
     let annotated = parent.child_by_field_name("type").is_some_and(|t| {
         matches!(children(t).as_slice(), [only] if only.kind() == "identifier")
             && text(t, src) == Some(local)
@@ -765,10 +810,10 @@ fn is_instance(object: Node, local: &str, src: &str) -> bool {
 }
 
 /// Whether `assignment`, the parent of the one binding in `function` of the name
-/// `object`, is a plain `p = P(..)` of the class that the file calls `local`,
-/// and surely ran before `object` is read: it is an earlier statement of a block
+/// `object`, is a plain `p = P(..)` of the class, named as `made` says, and
+/// surely ran before `object` is read: it is an earlier statement of a block
 /// around `object`.
-fn constructed(assignment: Node, object: Node, function: Node, local: &str, src: &str) -> bool {
+fn constructed(assignment: Node, object: Node, function: Node, made: Made, src: &str) -> bool {
     if assignment.kind() != "assignment" {
         return false;
     }
@@ -791,14 +836,28 @@ fn constructed(assignment: Node, object: Node, function: Node, local: &str, src:
     };
     left.kind() == "identifier"
         && right.kind() == "call"
-        && callee.kind() == "identifier"
-        && text(callee, src) == Some(local)
+        && calls(callee, made, src)
         // Not in the body of a class inside the function.
         && ancestors(assignment)
             .find(|n| matches!(n.kind(), "function_definition" | "class_definition"))
             .is_some_and(|n| n.id() == function.id())
         && statement.end_byte() <= object.start_byte()
         && ancestors(object).any(|n| n.id() == block.id())
+}
+
+/// Whether `callee`, the function of a call, is the class named as `made` says.
+fn calls(callee: Node, made: Made, src: &str) -> bool {
+    let is = |n: Option<Node>, name: &str| {
+        n.is_some_and(|n| n.kind() == "identifier" && text(n, src) == Some(name))
+    };
+    match made {
+        Made::Name(local) => is(Some(callee), local),
+        Made::Member(module, class) => {
+            callee.kind() == "attribute"
+                && is(callee.child_by_field_name("object"), module)
+                && is(callee.child_by_field_name("attribute"), class)
+        }
+    }
 }
 
 /// Whether the name `object`, in a statement directly in the module, surely is
@@ -872,6 +931,46 @@ fn imported_as<'a>(
                 _ => (name, name),
             };
             if text(original, src) == Some(class) && reaches(files, f, home, v, module) {
+                locals.push(text(local, src)?);
+            }
+        }
+    }
+    match locals.as_slice() {
+        [local] if bindings(root, local, src) == 1 => Some(local),
+        _ => None,
+    }
+}
+
+/// What version `v` of `f` calls the module `home`, after a top-level
+/// `import a` or `import a as m`: `None` if it doesn't import it so, or when
+/// that name may mean something else.
+fn module_as<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    v: usize,
+    root: Node,
+    home: &FileAnalysis<'a>,
+    class: &str,
+) -> Option<&'a str> {
+    let src = f.src[v];
+    if !mentions(src, class) || src.contains("sys.modules") {
+        return None;
+    }
+    let mut locals = Vec::new();
+    for stmt in children(root) {
+        if stmt.kind() != "import_statement" {
+            continue;
+        }
+        for name in stmt.children_by_field_name("name", &mut stmt.walk()) {
+            let (module, local) = match name.kind() {
+                "aliased_import" => (
+                    name.child_by_field_name("name")?,
+                    name.child_by_field_name("alias")?,
+                ),
+                _ => (name, name),
+            };
+            // `import pkg.a` binds `pkg`.
+            if children(module).len() == 1 && reaches(files, f, home, v, module) {
                 locals.push(text(local, src)?);
             }
         }

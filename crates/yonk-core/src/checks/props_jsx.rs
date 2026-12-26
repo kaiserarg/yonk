@@ -5,6 +5,12 @@
 //! file that declares the component or in one that imports it by name, as the
 //! default, or as the member `N.B` of `import * as N`.
 //!
+//! Also reported: one side changes the written type of a prop between
+//! `string`, `number` and `boolean`, and the other adds an element that passes
+//! a literal only the old type takes (bead yonk-1lp83.372). The literals are
+//! `x="s"`, `x={"s"}`, a template without `${..}`, `x={1}`, `x={-1}`,
+//! `x={true}`, `x={false}` and `x` alone, which is `true`.
+//!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
 //!
@@ -29,6 +35,8 @@
 //!   a file with a `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck`.
 //! - `key`, `ref`, `children`, `css`, names with a `-` or `:`, and props with
 //!   a default in the parameter's pattern don't count.
+//! - A type counts only if it is that one word in all four versions, and a
+//!   value only if the element writes the attribute once.
 //! - The side that changed the props has no such element left itself.
 //!
 //! Limits: only `.tsx` files are read. Barrel files, `export * as N`, packages
@@ -37,7 +45,9 @@
 //! export without a name is not read if it is wrapped in a call, a cast or
 //! parentheses, or if one of the versions names it. A change inside a declared
 //! props type with each member on its own line is not noticed. Files the merge
-//! did not change are not seen.
+//! did not change are not seen. A changed type is missed if either side of the
+//! change is a union, an alias, a literal type or a type parameter, and so is a
+//! value that is no literal, is in parentheses or a cast, or is a bigint.
 
 use super::fields::ts_object_members;
 use super::keys_ecma::resolves_to;
@@ -47,7 +57,7 @@ use super::{
 };
 use crate::entity::EntityKind;
 use crate::Language;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::{Node, Tree};
 
 /// The name here of a default export without one. It is a reserved word, so no
@@ -87,7 +97,7 @@ fn check_home(
     let mut changed: Vec<&str> = after
         .iter()
         .filter(
-            |(name, shape)| matches!((shape, base.get(*name)), (Some(a), Some(Some(b))) if a != b),
+            |(name, shape)| matches!((shape, base.get(*name)), (Some(a), Some(Some(b))) if a.differs(b)),
         )
         .map(|(&name, _)| name)
         .filter(|name| {
@@ -113,27 +123,45 @@ fn check_home(
             continue;
         };
         let (missing, removed) = changes(b, a, u, m);
-        if missing.is_empty() && removed.is_empty() {
+        let retyped = retyped(b, a, u, m);
+        // Judged apart: a break of one kind on `side` itself says nothing
+        // about the other kind.
+        let groups = [
+            (missing, removed, Retyped::new()),
+            (Names::new(), Names::new(), retyped),
+        ];
+        let is_empty =
+            |(m, r, t): &(Names, Names, Retyped)| m.is_empty() && r.is_empty() && t.is_empty();
+        if groups.iter().all(is_empty) {
             continue;
         }
-        let target = Target {
-            files,
-            home,
-            name,
-            exported: exports(&*d.tree(MERGED)?, d.src[MERGED], name),
-            default: exports_default(&*d.tree(y)?, d.src[y], name)
-                && exports_default(&*d.tree(MERGED)?, d.src[MERGED], name),
-            missing,
-            removed,
-        };
-        // An element that breaks on `side` itself: it was broken before.
-        if !(0..files.len()).all(|i| target.broken(i, x).is_some_and(|b| b.count == 0)) {
-            continue;
-        }
-        for (i, f) in files.iter().enumerate() {
-            if may_add_element(f, y) {
-                if let Some(broken) = target.added(i, y) {
-                    out.push(finding(f.path, d.path, name, side, &broken));
+        let exported = exports(&*d.tree(MERGED)?, d.src[MERGED], name);
+        let default = exports_default(&*d.tree(y)?, d.src[y], name)
+            && exports_default(&*d.tree(MERGED)?, d.src[MERGED], name);
+        for group in groups {
+            if is_empty(&group) {
+                continue;
+            }
+            let (missing, removed, retyped) = group;
+            let target = Target {
+                files,
+                home,
+                name,
+                exported,
+                default,
+                missing,
+                removed,
+                retyped,
+            };
+            // An element that breaks on `side` itself: it was broken before.
+            if !(0..files.len()).all(|i| target.broken(i, x).is_some_and(|b| b.count == 0)) {
+                continue;
+            }
+            for (i, f) in files.iter().enumerate() {
+                if may_add_element(f, y) {
+                    if let Some(broken) = target.added(i, y) {
+                        out.push(finding(f.path, d.path, name, side, &broken));
+                    }
                 }
             }
         }
@@ -199,6 +227,27 @@ fn has_inline_type(text: &str) -> bool {
 
 type Names<'a> = BTreeSet<&'a str>;
 
+/// A type that a prop's annotation names, or that a literal has.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Primitive {
+    String,
+    Number,
+    Boolean,
+}
+
+impl Primitive {
+    fn name(self) -> &'static str {
+        match self {
+            Self::String => "string",
+            Self::Number => "number",
+            Self::Boolean => "boolean",
+        }
+    }
+}
+
+/// Props whose type changed, with the old and the new one.
+type Retyped<'a> = BTreeMap<&'a str, (Primitive, Primitive)>;
+
 /// The components of one version by name; `None` if the props are unknown.
 type Shapes<'a> = HashMap<&'a str, Option<Shape<'a>>>;
 
@@ -208,12 +257,41 @@ fn known<'s, 'a>(shapes: &'s Shapes<'a>, name: &str) -> Option<&'s Shape<'a>> {
 }
 
 /// The props of a component.
-#[derive(Default, PartialEq, Eq)]
+#[derive(Default)]
 struct Shape<'a> {
     all: Names<'a>,
     required: Names<'a>,
     /// Those with a default in the parameter's pattern.
     defaulted: Names<'a>,
+    /// The types of those declared once, as just `string`, `number` or
+    /// `boolean`.
+    types: BTreeMap<&'a str, Primitive>,
+}
+
+impl Shape<'_> {
+    /// Whether a change from `base` to this can break an element. A type that
+    /// is unknown on one side can't.
+    fn differs(&self, base: &Shape) -> bool {
+        self.all != base.all
+            || self.required != base.required
+            || self.defaulted != base.defaulted
+            || self
+                .types
+                .iter()
+                .any(|(prop, new)| base.types.get(prop).is_some_and(|old| old != new))
+    }
+}
+
+/// The props that `x` gave another type, in the merge too.
+fn retyped<'a>(base: &Shape<'a>, x: &Shape, y: &Shape, merged: &Shape) -> Retyped<'a> {
+    base.types
+        .iter()
+        .filter_map(|(&prop, &old)| {
+            let new = *x.types.get(prop)?;
+            let kept = y.types.get(prop) == Some(&old) && merged.types.get(prop) == Some(&new);
+            (kept && old != new).then_some((prop, (old, new)))
+        })
+        .collect()
 }
 
 /// The props that `x` made required, and those it removed, in the merge too.
@@ -350,12 +428,78 @@ fn props<'a>(function: Node, types: &[Node], src: &'a str) -> Option<Shape<'a>> 
         if matches!(name, "key" | "ref" | "children" | "css") || name.contains(['-', ':']) {
             continue;
         }
-        shape.all.insert(name);
+        if !shape.all.insert(name) {
+            shape.types.remove(name);
+        } else if let Some(primitive) = written_type(member.node, src) {
+            shape.types.insert(name, primitive);
+        }
         if member.required {
             shape.required.insert(name);
         }
     }
     Some(shape)
+}
+
+/// The type of the property `member`, if it is just `string`, `number` or
+/// `boolean`.
+fn written_type(member: Node, src: &str) -> Option<Primitive> {
+    if member.kind() != "property_signature" {
+        return None;
+    }
+    let written = only_child(member.child_by_field_name("type")?)?;
+    if written.kind() != "predefined_type" {
+        return None;
+    }
+    match src.get(written.byte_range())? {
+        "string" => Some(Primitive::String),
+        "number" => Some(Primitive::Number),
+        "boolean" => Some(Primitive::Boolean),
+        _ => None,
+    }
+}
+
+/// The one named child of `node` that is not a comment.
+fn only_child(node: Node) -> Option<Node> {
+    let mut c = node.walk();
+    let mut children = node
+        .named_children(&mut c)
+        .filter(|n| n.kind() != "comment");
+    let child = children.next()?;
+    children.next().is_none().then_some(child)
+}
+
+/// The type of the literal that a JSX attribute passes; `None` for any other
+/// value.
+fn literal(attribute: Node, src: &str) -> Option<Primitive> {
+    let mut c = attribute.walk();
+    let value = attribute
+        .named_children(&mut c)
+        .filter(|n| n.kind() != "comment")
+        .nth(1);
+    let Some(value) = value else {
+        // `<A x />` passes `true`.
+        return (!has_child(attribute, "=")).then_some(Primitive::Boolean);
+    };
+    let value = match value.kind() {
+        "string" => return Some(Primitive::String),
+        "jsx_expression" => only_child(value)?,
+        _ => return None,
+    };
+    let is_number = |n: Node| {
+        // `1n` is a bigint.
+        n.kind() == "number" && src.get(n.byte_range()).is_some_and(|t| !t.ends_with('n'))
+    };
+    match value.kind() {
+        "string" => Some(Primitive::String),
+        "template_string" if !has_child(value, "template_substitution") => Some(Primitive::String),
+        "true" | "false" => Some(Primitive::Boolean),
+        "number" if is_number(value) => Some(Primitive::Number),
+        "unary_expression" if node_field(value, "operator", src) == Some("-") => value
+            .child_by_field_name("argument")
+            .filter(|n| is_number(*n))
+            .map(|_| Primitive::Number),
+        _ => None,
+    }
 }
 
 /// The body of the one interface or object type alias called `name`.
@@ -418,6 +562,8 @@ struct Broken<'a> {
     without: Names<'a>,
     /// Removed props that some of them pass.
     with: Names<'a>,
+    /// Props that some of them pass a literal of the old type.
+    retyped: Retyped<'a>,
     /// The tag of the first of them, as written.
     tag: Option<&'a str>,
 }
@@ -433,6 +579,7 @@ struct Target<'f, 'a> {
     default: bool,
     missing: Names<'f>,
     removed: Names<'f>,
+    retyped: Retyped<'f>,
 }
 
 impl<'f> Target<'f, '_> {
@@ -560,25 +707,39 @@ impl<'f> Target<'f, '_> {
             return;
         }
         let tag = tag.map(|n| n.id());
-        let mut passed = HashSet::new();
+        let mut passed: HashMap<&str, Option<Primitive>> = HashMap::new();
         let mut c = element.walk();
         for child in element.named_children(&mut c) {
             match child.kind() {
                 "jsx_attribute" => {
-                    passed.extend(child.named_child(0).and_then(|n| src.get(n.byte_range())));
+                    let name = child.named_child(0).and_then(|n| src.get(n.byte_range()));
+                    if let Some(name) = name {
+                        // Of two values for one prop, neither is certain.
+                        passed
+                            .entry(name)
+                            .and_modify(|value| *value = None)
+                            .or_insert_with(|| literal(child, src));
+                    }
                 }
                 "comment" => {}
                 _ if Some(child.id()) == tag => {}
                 _ => return, // A spread may pass anything.
             }
         }
-        let without = self.missing.iter().filter(|p| !passed.contains(*p));
-        let with = self.removed.iter().filter(|p| passed.contains(*p));
-        if without.clone().chain(with.clone()).next().is_some() {
+        let without = self.missing.iter().filter(|p| !passed.contains_key(*p));
+        let with = self.removed.iter().filter(|p| passed.contains_key(*p));
+        let mut wrong = self
+            .retyped
+            .iter()
+            .filter(|(p, (old, _))| passed.get(*p) == Some(&Some(*old)))
+            .map(|(&p, &types)| (p, types))
+            .peekable();
+        if without.clone().chain(with.clone()).next().is_some() || wrong.peek().is_some() {
             out.count += 1;
             out.tag = out.tag.or(node_field(element, "name", src));
             out.without.extend(without);
             out.with.extend(with);
+            out.retyped.extend(wrong);
         }
     }
 
@@ -858,6 +1019,38 @@ fn finding(
     } else {
         (format!("`{name}`"), name)
     };
+    let report = |change: String, element: String| Finding {
+        path: path.map(str::to_string),
+        kind: FindingKind::MissingField,
+        symbol: name.to_string(),
+        side: Some(side),
+        message: format!(
+            "{} {change}, but {} added `<{tag}>` {element}",
+            side.name(),
+            side.other().name(),
+        ),
+    };
+    if !broken.retyped.is_empty() {
+        let props = if broken.retyped.len() == 1 {
+            "prop"
+        } else {
+            "props"
+        };
+        let changes = broken.retyped.iter().map(|(prop, (old, new))| {
+            format!("`{prop}` from `{}` to `{}`", old.name(), new.name())
+        });
+        let values = broken
+            .retyped
+            .iter()
+            .map(|(prop, (old, _))| format!("a {} as `{prop}`", old.name()));
+        return report(
+            format!(
+                "changed the type of {props} {} in {component}",
+                joined(changes)
+            ),
+            format!("with {}", joined(values)),
+        );
+    }
     let (without, with) = (listed(&broken.without), listed(&broken.with));
     let required = if broken.without.len() == 1 {
         format!("made {without} a required prop of {component}")
@@ -881,29 +1074,23 @@ fn finding(
             format!("without {without} and with {with}"),
         ),
     };
-    Finding {
-        path: path.map(str::to_string),
-        kind: FindingKind::MissingField,
-        symbol: name.to_string(),
-        side: Some(side),
-        message: format!(
-            "{} {change}, but {} added `<{tag}>` {element}",
-            side.name(),
-            side.other().name(),
-        ),
-    }
+    report(change, element)
 }
 
 /// `` `a`, `b` and `c` ``.
 fn listed(names: &Names) -> String {
+    joined(names.iter().map(|name| format!("`{name}`")))
+}
+
+/// `a, b and c`.
+fn joined(parts: impl ExactSizeIterator<Item = String>) -> String {
+    let last = parts.len().saturating_sub(1);
     let mut out = String::new();
-    for (i, name) in names.iter().enumerate() {
+    for (i, part) in parts.enumerate() {
         if i > 0 {
-            out.push_str(if i + 1 == names.len() { " and " } else { ", " });
+            out.push_str(if i == last { " and " } else { ", " });
         }
-        out.push('`');
-        out.push_str(name);
-        out.push('`');
+        out.push_str(&part);
     }
     out
 }
@@ -964,6 +1151,41 @@ mod tests {
         assert_eq!(found.len(), 0);
         // The counter does see the user's tree when there is something to find.
         let (peak, found) = cost(&[a(BASE_A, REQUIRED), u]);
+        assert_eq!(found.len(), 1);
+        assert!(peak >= user.len());
+    }
+
+    #[test]
+    fn a_type_that_gets_wider_costs_no_more() {
+        const NUMBER: &str = "export function B(p: { a: number }) {\n  return null;\n}\n";
+        const UNION: &str = "export function B(p: { a: number | string }) {\n  return null;\n}\n";
+        const STRING: &str = "export function B(p: { a: string }) {\n  return null;\n}\n";
+        let user = format!(
+            "import {{ B }} from './a';\nexport const u = () => <B a={{1}} />;\n{}",
+            "// A line that makes this file larger than the others.\n".repeat(20)
+        );
+        assert!(user.len() > 4 * UNION.len());
+        let versions = |ours: &'static str| {
+            let a = FileVersions {
+                path: "a.tsx",
+                base: NUMBER,
+                ours,
+                theirs: NUMBER,
+                merged: ours,
+            };
+            let u = FileVersions {
+                path: "u.tsx",
+                base: "",
+                ours: "",
+                theirs: &user,
+                merged: &user,
+            };
+            cost(&[a, u])
+        };
+        let (peak, found) = versions(UNION);
+        assert!(peak < user.len(), "the user's tree was read");
+        assert_eq!(found.len(), 0);
+        let (peak, found) = versions(STRING);
         assert_eq!(found.len(), 1);
         assert!(peak >= user.len());
     }

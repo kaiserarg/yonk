@@ -1,7 +1,8 @@
 //! A new write to a TypeScript property the other side made `readonly` (bead
 //! yonk-jls5j): `k.n = 2`, `k.n += 1`, `k.n++`, `[k.n] = a` or `delete k.n`,
-//! which no longer compiles. The property is one of a class or an interface, and
-//! the receiver a variable or, in a method of the class, `this`.
+//! which no longer compiles. The property is one of a class or an interface,
+//! which may be written on one line (bead yonk-1lp83.392), and the receiver a
+//! variable or, in a method of the class, `this`.
 //!
 //! Also a new write to the elements of such a property after the other side
 //! changed its written type from `T[]` or `Array<T>` to `readonly T[]` or
@@ -25,8 +26,15 @@
 //!   instance method of the class or an arrow function in a field, where no
 //!   `function` or other class gives `this` another meaning ([`this_member`]).
 //! - The class's name means the class everywhere in the using file
-//!   ([`is_class_use`]), which declares it or imports it by name through a
-//!   relative path that fits no other file of the merge.
+//!   ([`is_class_use`]), which declares it or imports it through a relative
+//!   path that fits no other file of the merge: by name, as the default export
+//!   (`import L from './a'`, then `k: L`) or in a namespace (`import * as a`,
+//!   then `k: a.K`; bead yonk-1lp83.317).
+//! - A default import counts only if every version of the declaring file surely
+//!   has the class as its default export ([`is_default`]).
+//! - With a receiver written `a.K`, every mention of `a` in the using file is
+//!   its import, a type `a.x` or an access `a.x` ([`is_namespace_use`]), so
+//!   nothing can shadow it.
 //! - An array property has one of those four types in every version
 //!   ([`array_type`]), and is not optional for the side that added the write.
 //!   The names `Array` and `ReadonlyArray` mean the built-in types
@@ -39,10 +47,17 @@
 //! a field, receivers without a written type, `for (k.n of a)`, `delete` of a
 //! property without `?` (also `n: T | undefined`, or where `strictNullChecks`
 //! is off), `delete k?.n`, `delete k["n"]`, variables of a generic class,
-//! interfaces that are generic, extending or extended, a property that became
-//! `readonly` in an interface written on one line, a field that became a
-//! parameter property, barrel files, namespace and default imports and path
-//! aliases are not reported. Files the merge did not change are not seen.
+//! interfaces that are generic, extending or extended, object type aliases, a
+//! field that became a parameter property, barrel files and path aliases are not
+//! reported. Nor is an interface that is on one line in one version and split
+//! over lines in another, or one on one line that lost another `readonly` in the
+//! same change, as only their number is compared before a tree is read, or a
+//! property whose name is in quotes. Nor are
+//! `k: a.default`, `export { K as default }`, `export =`, a default export that
+//! is new or changed in the merge, a file that imports the class both by name
+//! and as the default, and a namespace that is also passed on as a value or
+//! whose name is declared again anywhere in the file. Files the merge did not
+//! change are not seen.
 //!
 //! Of arrays, these are missed too: optional properties, unions, tuples,
 //! `Readonly<T[]>` and type aliases as the property's type, properties of an
@@ -57,7 +72,8 @@
 //!
 //! Cost: candidates come from the entities alone. Only when a side did add a
 //! `readonly` or a `ReadonlyArray`, and the other side changed a file that
-//! names the class, is a syntax tree read, one at a time.
+//! names the class, or that has an import while the class may be a default
+//! export, is a syntax tree read, one at a time.
 
 use super::keys_ecma::resolves_to;
 use super::{
@@ -204,9 +220,13 @@ fn changed_members<'f>(
             let grew = |words: fn(&str) -> usize| {
                 words(text) > words(base) && words(merged) > words(using)
             };
-            let property = !whole && grew(|text| text.matches("readonly").count());
+            let property = grew(|text| text.matches("readonly").count());
             let array = grew(array_words);
-            if (property || array) && files.iter().any(|f| may_use(f, x, y, class)) {
+            let used = || {
+                let default = may_be_default(f);
+                files.iter().any(|f| may_use(f, x, y, class, default))
+            };
+            if (property || array) && used() {
                 let found = readonly_members(f, x, class).unwrap_or_default();
                 out.extend(
                     found
@@ -237,17 +257,29 @@ fn changed_members<'f>(
 }
 
 /// Whether version `y` may have added a use of `class` to `f` that the merge
-/// has and `x` has not.
-fn may_use(f: &FileAnalysis, x: usize, y: usize, class: &str) -> bool {
+/// has and `x` has not. `default`: the class may be a default export.
+fn may_use(f: &FileAnalysis, x: usize, y: usize, class: &str, default: bool) -> bool {
     is_typescript(f)
         && f.src[y] != f.src[BASE]
         && f.src[MERGED] != f.src[x]
-        && mentions(f.src[MERGED], class)
+        && may_name(f.src[MERGED], class, default)
+}
+
+/// Whether a file with this text may name the class: a default import can give
+/// it any name.
+fn may_name(text: &str, class: &str, default: bool) -> bool {
+    mentions(text, class) || (default && text.contains("import"))
+}
+
+/// Whether the merged file may have a default export, judged by its text.
+fn may_be_default(f: &FileAnalysis) -> bool {
+    f.src[MERGED].contains("default")
 }
 
 /// The parameter properties of the class `class` in version `v`, or the
 /// properties of the interface, that are `readonly` or a readonly array, one
-/// item for each. Of an interface only the arrays.
+/// item for each. Some may have been so in base. Of an interface, a name that
+/// is declared twice, also once in quotes, is left out.
 fn readonly_members<'a>(
     f: &FileAnalysis<'a>,
     v: usize,
@@ -263,9 +295,29 @@ fn readonly_members<'a>(
     if is_interface(class) {
         let body = class.child_by_field_name("body")?;
         let mut c = body.walk();
+        // `n`, `'n'` and `['n']` are one property, but [`declared`] compares
+        // the names as written.
+        let bare = |c: char| matches!(c, '[' | ']' | '\'' | '"') || c.is_whitespace();
+        let names: Vec<&str> = body
+            .named_children(&mut c)
+            .filter_map(|m| node_field(m, "name", src))
+            .map(|name| name.trim_matches(bare))
+            .collect();
         for m in body.named_children(&mut c) {
-            if m.kind() == "property_signature" && array_type(m, src) == Some(true) {
-                out.extend(node_field(m, "name", src).map(|name| (name, Change::Array)));
+            if m.kind() != "property_signature" {
+                continue;
+            }
+            let Some(name) = node_field(m, "name", src).filter(|n| is_identifier(n)) else {
+                continue;
+            };
+            if names.iter().filter(|other| **other == name).count() != 1 {
+                continue;
+            }
+            if has_child(m, "readonly") {
+                out.push((name, Change::Property));
+            }
+            if array_type(m, src) == Some(true) {
+                out.push((name, Change::Array));
             }
         }
         return Some(out);
@@ -383,6 +435,8 @@ struct Target<'f, 'a> {
 struct Confirmed {
     /// The merged file exports the class by name.
     exported: bool,
+    /// It is the default export in every version.
+    default: bool,
     /// A method of the class may be a type guard (`this is L`).
     guards: bool,
     /// It is an interface.
@@ -406,6 +460,8 @@ struct Receiver<'a> {
     name: &'a str,
     /// The id of the node that declares it.
     declared: usize,
+    /// Its type is written `a.K`, with a namespace import `a`.
+    qualified: bool,
     scope: Range<usize>,
     /// Nothing in its scope may rebind the name.
     known: bool,
@@ -419,10 +475,11 @@ impl<'a> Target<'_, 'a> {
     fn check(&self, opaque: &[&str], side: MergeSide) -> Option<Vec<Finding>> {
         let (class, member) = (self.class, self.member);
         let (x, y) = (side.version(), side.other().version());
+        let default = self.files.get(self.home).is_some_and(may_be_default);
         let users: Vec<usize> = (0..self.files.len())
             .filter(|&i| {
                 self.files.get(i).is_some_and(|f| {
-                    may_use(f, x, y, class)
+                    may_use(f, x, y, class, default)
                         && mentions(f.src[MERGED], member)
                         && !["@ts-ignore", "@ts-expect-error", "@ts-nocheck"]
                             .iter()
@@ -445,7 +502,7 @@ impl<'a> Target<'_, 'a> {
         let confirmed = self.confirm(x, y)?;
         let mut found = Vec::new();
         for i in users {
-            if i != self.home && !confirmed.exported {
+            if i != self.home && !confirmed.exported && !confirmed.default {
                 continue;
             }
             if let Some(write) = self.added(i, x, y, confirmed) {
@@ -455,7 +512,7 @@ impl<'a> Target<'_, 'a> {
         // With such a write of its own, that side was broken before the merge.
         let clean = |(i, f): (usize, &FileAnalysis)| {
             !is_typescript(f)
-                || !mentions(f.src[x], class)
+                || !may_name(f.src[x], class, confirmed.default)
                 || !mentions(f.src[x], member)
                 || self.uses(i, x, confirmed).is_some_and(|u| u.bad.is_empty())
         };
@@ -491,6 +548,7 @@ impl<'a> Target<'_, 'a> {
         }
         let mut confirmed: Option<Confirmed> = None;
         let mut optional = false;
+        let mut default = true;
         // The last one is the merged file.
         for v in [BASE, y, x, MERGED] {
             let tree = &*f.tree(v)?;
@@ -517,12 +575,14 @@ impl<'a> Target<'_, 'a> {
             if v == y {
                 optional = question;
             }
+            default = default && is_default(tree, src, self.class);
             let interface = !is_class(node);
             if confirmed.is_some_and(|c| c.interface != interface) {
                 return None;
             }
             confirmed = Some(Confirmed {
                 exported,
+                default,
                 guards: may_guard(node, src),
                 interface,
                 optional,
@@ -565,15 +625,26 @@ impl<'a> Target<'_, 'a> {
         let (local, import) = if i == self.home {
             (class, None)
         } else {
-            let mut imports = imports(tree, src, class)
-                .into_iter()
-                .filter(|(_, _, source)| self.is_home(f.path, source));
+            let mut imports = imports(tree, src, class).into_iter().filter(|import| {
+                (target.default || !import.default) && self.is_home(f.path, import.source)
+            });
             match (imports.next(), imports.next()) {
-                (Some((id, local, _)), None) => (local, Some(id)),
+                // `{ K }` of a class that is only the default export is an error.
+                (Some(one), None) if !one.default && !target.exported => return None,
+                (Some(one), None) => (one.local, Some(one.id)),
                 (None, _) => (class, None),
                 _ => return None,
             }
         };
+        let namespaces: Vec<Namespace> = if i == self.home || !target.exported {
+            Vec::new()
+        } else {
+            let mut found = namespaces(tree, src);
+            found.retain(|n| self.is_home(f.path, n.source));
+            found
+        };
+        // Every mention of a namespace's name is of that namespace.
+        let mut clear = true;
         let mut all = 0;
         let mut known = true;
         let mut receivers: Vec<Receiver<'a>> = Vec::new();
@@ -585,7 +656,7 @@ impl<'a> Target<'_, 'a> {
                 all += usize::from(self.write_of(node, src).is_some());
             }
             "required_parameter" | "optional_parameter" | "variable_declarator" => {
-                receivers.extend(receiver(node, src, local));
+                receivers.extend(receiver(node, src, local, &namespaces, class));
             }
             "this" if i == self.home && !target.interface => {
                 // Most are neither, and need no look at what is around them.
@@ -608,17 +679,36 @@ impl<'a> Target<'_, 'a> {
             | "type_identifier"
             | "shorthand_property_identifier"
             | "shorthand_property_identifier_pattern"
-                if known && src.get(node.byte_range()) == Some(local) =>
+            | "property_identifier"
+                if known =>
             {
-                known = match import {
-                    // Without an import any mention is of something unknown.
-                    None if i != self.home => false,
-                    _ => is_class_use(node, import) && !(target.interface && is_extended(node)),
-                };
+                let name = src.get(node.byte_range());
+                if let Some(namespace) = namespaces.iter().find(|n| name == Some(n.local)) {
+                    clear = clear && is_namespace_use(node, namespace.id);
+                    let extended = target.interface
+                        && node.parent().is_some_and(|p| {
+                            p.kind() == "nested_type_identifier"
+                                && node_field(p, "name", src) == Some(class)
+                                && is_extended(p)
+                        });
+                    known = !extended;
+                }
+                if known
+                    && name == Some(local)
+                    && node.kind() != "property_identifier"
+                    && !is_qualified(node, src, &namespaces)
+                {
+                    known = match import {
+                        // Without an import any mention is of something unknown.
+                        None if i != self.home => false,
+                        _ => is_class_use(node, import) && !(target.interface && is_extended(node)),
+                    };
+                }
             }
             _ => {}
         });
-        if !known {
+        // Not just without those receivers: an old write would then look new.
+        if !known || (!clear && receivers.iter().any(|r| r.qualified)) {
             return None;
         }
         let mut bad = if receivers.is_empty() || all == 0 {
@@ -1046,6 +1136,27 @@ fn is_interface(node: Node) -> bool {
     node.kind() == "interface_declaration"
 }
 
+/// Whether the class or interface `name` is surely the module's default export.
+fn is_default(tree: &Tree, src: &str, name: &str) -> bool {
+    let root = tree.root_node();
+    let mut c = root.walk();
+    let mut defaults = root
+        .named_children(&mut c)
+        .filter(|n| n.kind() == "export_statement" && has_child(*n, "default"));
+    let (Some(one), None) = (defaults.next(), defaults.next()) else {
+        return false;
+    };
+    if one.child_by_field_name("source").is_some() {
+        return false;
+    }
+    if let Some(declaration) = one.child_by_field_name("declaration") {
+        return (is_class(declaration) || is_interface(declaration))
+            && node_field(declaration, "name", src) == Some(name);
+    }
+    one.child_by_field_name("value")
+        .is_some_and(|v| v.kind() == "identifier" && src.get(v.byte_range()) == Some(name))
+}
+
 /// Whether `node`, the name of an interface, is what another one extends.
 fn is_extended(node: Node) -> bool {
     node.parent()
@@ -1110,9 +1221,10 @@ fn this_member<'t>(node: Node<'t>, src: &str, class: &str) -> Option<Node<'t>> {
 }
 
 /// Whether `node`, spelled like the class, is the class: its import (the
-/// specifier with id `import`), its declaration at the top level when it is not
-/// imported, or a place that can only use the name. Anything else, such as a
-/// type parameter, may give the name another meaning.
+/// specifier or, of a default import, the clause with id `import`), its
+/// declaration at the top level when it is not imported, or a place that can
+/// only use the name. Anything else, such as a type parameter, may give the
+/// name another meaning.
 fn is_class_use(node: Node, import: Option<usize>) -> bool {
     let Some(parent) = node.parent() else {
         return false;
@@ -1161,6 +1273,7 @@ fn is_class_use(node: Node, import: Option<usize>) -> bool {
                     || (is_field(parent, "name", node)
                         && parent.child_by_field_name("alias").is_some())
             }
+            "import_clause" => import == Some(parent.id()),
             // JavaScript's grammar names a class with an identifier.
             "class_declaration" => {
                 let around = match parent.parent() {
@@ -1198,9 +1311,28 @@ fn annotated<'t>(node: Node<'t>, field: &str) -> Option<Node<'t>> {
         .and_then(|a| a.named_child(0))
 }
 
-/// Each `import { class }` or `import { class as local }`: the specifier's id,
-/// the local name and the module.
-fn imports<'a>(tree: &Tree, src: &'a str, class: &str) -> Vec<(usize, &'a str, &'a str)> {
+/// One import that may be of the class.
+struct Import<'a> {
+    /// The id of the node that binds the name: the specifier, or the clause of
+    /// `import K from`.
+    id: usize,
+    local: &'a str,
+    source: &'a str,
+    /// It imports the default export.
+    default: bool,
+}
+
+/// An `import * as local`.
+struct Namespace<'a> {
+    /// The id of the name it declares.
+    id: usize,
+    local: &'a str,
+    source: &'a str,
+}
+
+/// The parts of each import clause at the top level, with the clause and the
+/// module it imports from.
+fn import_parts<'t, 'a>(tree: &'t Tree, src: &'a str) -> Vec<(Node<'t>, Node<'t>, &'a str)> {
     let mut out = Vec::new();
     let root = tree.root_node();
     let mut c = root.walk();
@@ -1216,31 +1348,142 @@ fn imports<'a>(tree: &Tree, src: &'a str, class: &str) -> Vec<(usize, &'a str, &
         };
         let mut c = statement.walk();
         for clause in statement.named_children(&mut c) {
-            let mut c = clause.walk();
-            for named in clause.named_children(&mut c) {
-                let mut c = named.walk();
-                for spec in named.named_children(&mut c) {
-                    if spec.kind() != "import_specifier"
-                        || node_field(spec, "name", src) != Some(class)
-                    {
-                        continue;
-                    }
-                    let local =
-                        node_field(spec, "alias", src).or_else(|| node_field(spec, "name", src));
-                    out.extend(local.map(|l| (spec.id(), l, source)));
-                }
+            if clause.kind() == "import_clause" {
+                let mut c = clause.walk();
+                out.extend(clause.named_children(&mut c).map(|p| (p, clause, source)));
             }
         }
     }
     out
 }
 
+/// Each `import { class }`, `import { class as local }`, `import local from`
+/// and `import { default as local }`.
+fn imports<'a>(tree: &Tree, src: &'a str, class: &str) -> Vec<Import<'a>> {
+    let mut out = Vec::new();
+    for (part, clause, source) in import_parts(tree, src) {
+        if part.kind() == "identifier" {
+            out.extend(src.get(part.byte_range()).map(|local| Import {
+                id: clause.id(),
+                local,
+                source,
+                default: true,
+            }));
+            continue;
+        }
+        let mut c = part.walk();
+        for spec in part.named_children(&mut c) {
+            if spec.kind() != "import_specifier" {
+                continue;
+            }
+            let name = node_field(spec, "name", src);
+            let default = name == Some("default");
+            if !default && name != Some(class) {
+                continue;
+            }
+            let local = node_field(spec, "alias", src).or(name);
+            out.extend(local.map(|local| Import {
+                id: spec.id(),
+                local,
+                source,
+                default,
+            }));
+        }
+    }
+    out
+}
+
+/// Every namespace import.
+fn namespaces<'a>(tree: &Tree, src: &'a str) -> Vec<Namespace<'a>> {
+    let mut out = Vec::new();
+    for (part, _, source) in import_parts(tree, src) {
+        if part.kind() != "namespace_import" {
+            continue;
+        }
+        let mut c = part.walk();
+        let name = part
+            .named_children(&mut c)
+            .find(|n| n.kind() == "identifier");
+        out.extend(name.and_then(|name| {
+            Some(Namespace {
+                id: name.id(),
+                local: src.get(name.byte_range())?,
+                source,
+            })
+        }));
+    }
+    out
+}
+
+/// Whether `node`, spelled like the namespace import whose name has the id
+/// `import`, leaves that name its meaning: it is the import, the `a` of a type
+/// or an access `a.x`, or the name of a property.
+fn is_namespace_use(node: Node, import: usize) -> bool {
+    if node.id() == import {
+        return true;
+    }
+    if names_a_namespace(node) {
+        return false;
+    }
+    match node.kind() {
+        "property_identifier" => true,
+        "identifier" => node.parent().is_some_and(|p| match p.kind() {
+            "nested_type_identifier" => is_field(p, "module", node),
+            "member_expression" => is_field(p, "object", node),
+            _ => false,
+        }),
+        _ => false,
+    }
+}
+
+/// Whether `node` is in the name of a `namespace N.a {}`, which declares both
+/// `N` and, in it, `a`.
+fn names_a_namespace(mut node: Node) -> bool {
+    while let Some(parent) = node.parent() {
+        match parent.kind() {
+            "nested_identifier" | "member_expression" => node = parent,
+            kind => return matches!(kind, "internal_module" | "module"),
+        }
+    }
+    false
+}
+
+/// Whether `node` is the `K` of a type `a.K`, with one of `namespaces` as `a`.
+fn is_qualified(node: Node, src: &str, namespaces: &[Namespace]) -> bool {
+    node.parent().is_some_and(|p| {
+        p.kind() == "nested_type_identifier"
+            && is_field(p, "name", node)
+            && in_namespace(p, src, namespaces)
+    })
+}
+
+/// Whether the type `a.K` that is `node` is of one of `namespaces`.
+fn in_namespace(node: Node, src: &str, namespaces: &[Namespace]) -> bool {
+    let module = node_field(node, "module", src);
+    namespaces.iter().any(|n| module == Some(n.local))
+}
+
 /// The receiver that the parameter or declarator `node` declares, if it is a
-/// plain name annotated with exactly `class`.
-fn receiver<'a>(node: Node, src: &'a str, class: &str) -> Option<Receiver<'a>> {
-    let class = annotated(node, "type")
-        .filter(|t| t.kind() == "type_identifier" && src.get(t.byte_range()) == Some(class));
-    class?;
+/// plain name annotated with exactly the class: `local`, or `class` in one of
+/// `namespaces`.
+fn receiver<'a>(
+    node: Node,
+    src: &'a str,
+    local: &str,
+    namespaces: &[Namespace],
+    class: &str,
+) -> Option<Receiver<'a>> {
+    let written = annotated(node, "type")?;
+    let qualified = match written.kind() {
+        "type_identifier" if src.get(written.byte_range()) == Some(local) => false,
+        "nested_type_identifier"
+            if node_field(written, "name", src) == Some(class)
+                && in_namespace(written, src, namespaces) =>
+        {
+            true
+        }
+        _ => return None,
+    };
     let (name, scope) = if node.kind() == "variable_declarator" {
         // Not `var`, which outlives its block.
         let declaration = node
@@ -1272,6 +1515,7 @@ fn receiver<'a>(node: Node, src: &'a str, class: &str) -> Option<Receiver<'a>> {
     Some(Receiver {
         name: src.get(name.byte_range())?,
         declared: name.id(),
+        qualified,
         scope: scope.byte_range(),
         known: true,
         narrowed: false,
@@ -1599,25 +1843,36 @@ mod tests {
                 assert_eq!((peak, found.len()), (0, 0), "{after}");
             }
         }
-        // On one line, a property made `readonly` is not looked at.
-        let (before, after) = (line("a: number"), line("readonly a: number"));
-        let (peak, found) = cost(&[
-            FileVersions {
-                path: "k.ts",
-                base: &before,
-                ours: &after,
-                theirs: &before,
-                merged: &after,
-            },
-            FileVersions {
-                path: "b.ts",
-                base: "",
-                ours: "",
-                theirs: USER,
-                merged: USER,
-            },
-        ]);
-        assert_eq!((peak, found.len()), (0, 0));
+    }
+
+    #[test]
+    fn no_tree_is_read_for_an_interface_on_one_line_without_a_new_readonly() {
+        const BEFORE: &str = "export interface K { n: number }\n";
+        const WIDER: &str = "export interface K { n: number | string }\n";
+        const READONLY: &str = "export interface K { readonly n: number }\n";
+        const USER: &str = "import { K } from './k';\n\nexport function f(k: K) {\n  k.n = 2;\n}\n";
+        // The other side may also add nothing that names the interface.
+        const OTHER: &str = "export const g = 1;\n";
+        for (after, added, want) in [(WIDER, USER, 0), (READONLY, USER, 1), (READONLY, OTHER, 0)] {
+            let (peak, found) = cost(&[
+                FileVersions {
+                    path: "k.ts",
+                    base: BEFORE,
+                    ours: after,
+                    theirs: BEFORE,
+                    merged: after,
+                },
+                FileVersions {
+                    path: "b.ts",
+                    base: "",
+                    ours: "",
+                    theirs: added,
+                    merged: added,
+                },
+            ]);
+            assert_eq!(found.len(), want, "{after}{added}");
+            assert_eq!(peak, want * after.len().max(added.len()), "{after}{added}");
+        }
     }
 
     #[test]

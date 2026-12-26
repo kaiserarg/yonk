@@ -1,6 +1,7 @@
 //! A Docker Compose `depends_on`, network or volume the other side removed
-//! (bead yonk-qwbww), and a workflow step that names a service the other side
-//! renamed or removed (bead yonk-1lp83.201).
+//! (bead yonk-qwbww), and a workflow step (bead yonk-1lp83.201) or an `extends`
+//! in another file (bead yonk-1lp83.378) that names a service the other side
+//! renamed or removed.
 //!
 //! # Inside a Compose file
 //!
@@ -62,6 +63,38 @@
 //! `services` key. Compose doesn't read either for a command at the root unless
 //! `COMPOSE_FILE` names it outside the workflow and the root `.env`. Nor is it
 //! known what an earlier step's script or action writes.
+//!
+//! # In `extends` of another file
+//!
+//! One side renames the service `db` of `compose.yml`, the other adds
+//! `extends: {file: compose.yml, service: db}` to a service in `c2.yml`. The
+//! merge is clean, but Compose stops with "service "db" not found in
+//! compose.yml". `extends` reads that one file, so the target is certain
+//! whatever either file is called, and no other file can define the service.
+//! Reported, in the file with the `extends`, when all of this holds:
+//!
+//! - `file` is a plain relative path to another file of the merge, and the
+//!   service was removed there by one side only ([`lost_services`]).
+//! - The other side added the `extends`, and the merge still has it.
+//! - The removing side has no `extends` of the service in a file of the merge,
+//!   and none that can't be read: that side was broken already.
+//! - Both files can be read with certainty in every version: no anchor, no
+//!   template (`{{`, `{%`), and no `include` in the target.
+//!
+//! A relative path starts at the file's own directory, or at the project's if
+//! the file is one of several `-f` options. So a file in a subdirectory counts
+//! only with the name of a main Compose file, which is a project of its own.
+//! One at the root is taken to belong to a project at the root.
+//!
+//! Still missed, always on the side of silence:
+//!
+//! - `extends` of a service in the same file, with or without `file`.
+//! - A target that one side deleted, or that is left with `services: {}`.
+//! - A lost service without `image` or `build`, and a target where a service
+//!   has `extends` itself or is in flow style.
+//! - Files such as `a/dev.yml` that extend a service from a subdirectory.
+//! - A file with an `extends` that can't be read, such as one with a variable
+//!   as `service`, a flow map over several lines, or `{{`.
 
 use super::{
     is_yaml_block_header, is_yaml_path, yaml_quoted, yaml_split_key, yaml_uncommented,
@@ -158,10 +191,11 @@ struct Pending<'f> {
 
 /// Push a finding onto `out` for each service, network or volume that one
 /// side removed from a Compose file while the other side added a use of it,
-/// there or in a workflow.
+/// there, in a workflow or in `extends` of another file.
 pub(super) fn run(files: &[FileVersions], repo: Option<&dyn RepoFiles>, out: &mut Vec<Finding>) {
     uses_in_compose(files, repo, out);
     uses_in_workflows(files, repo, out);
+    uses_in_extends(files, out);
 }
 
 fn uses_in_compose(files: &[FileVersions], repo: Option<&dyn RepoFiles>, out: &mut Vec<Finding>) {
@@ -662,6 +696,17 @@ struct Lost<'a> {
     renamed_to: Option<&'a str>,
 }
 
+impl Lost<'_> {
+    /// What the remover did to the Compose file `compose`, for a message.
+    fn change(&self, compose: &str) -> String {
+        let name = self.name;
+        match self.renamed_to {
+            Some(new) => format!("renamed the service `{name}` to `{new}` in {compose}"),
+            None => format!("removed the service `{name}` from {compose}"),
+        }
+    }
+}
+
 /// Push a finding for each service of the root Compose file that one side
 /// lost while the other added a workflow step that names it.
 fn uses_in_workflows(files: &[FileVersions], repo: Option<&dyn RepoFiles>, out: &mut Vec<Finding>) {
@@ -730,10 +775,7 @@ fn uses_in_workflows(files: &[FileVersions], repo: Option<&dyn RepoFiles>, out: 
 
 fn broken_step(path: &str, compose: &str, lost: &Lost, user: &Use) -> Finding {
     let (name, side) = (lost.name, lost.remover);
-    let change = match lost.renamed_to {
-        Some(new) => format!("renamed the service `{name}` to `{new}` in {compose}"),
-        None => format!("removed the service `{name}` from {compose}"),
-    };
+    let change = lost.change(compose);
     Finding {
         path: Some(path.to_string()),
         kind: FindingKind::BrokenReference,
@@ -748,6 +790,231 @@ fn broken_step(path: &str, compose: &str, lost: &Lost, user: &Use) -> Finding {
             user.job,
         ),
     }
+}
+
+/// An `extends` with a `file`.
+#[derive(PartialEq)]
+struct Extends<'a> {
+    /// The service that has it.
+    user: &'a str,
+    /// The path of the file in the repository; `None` if that isn't certain.
+    target: Option<String>,
+    service: &'a str,
+}
+
+/// Push a finding for each service that one side lost from a file while the
+/// other added an `extends` of it to another file.
+fn uses_in_extends(files: &[FileVersions], out: &mut Vec<Finding>) {
+    let mut lost: HashMap<&str, Vec<Lost>> = HashMap::new();
+    let mut certain: HashMap<&str, bool> = HashMap::new();
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        // Only the text is looked at until both kinds of change are there.
+        let adder = |f: &FileVersions| versions(f)[side.other().version()].contains("extends");
+        let changed = |f: &FileVersions, by: MergeSide| versions(f)[by.version()] != f.base;
+        let users: Vec<&FileVersions> = files
+            .iter()
+            .filter(|f| is_yaml_path(f.path) && !is_workflow(f.path) && changed(f, side.other()))
+            .filter(|f| adder(f) && f.merged.contains("extends"))
+            .collect();
+        if users.is_empty() {
+            continue;
+        }
+        let targets: HashMap<&str, &FileVersions> = files
+            .iter()
+            .filter(|f| is_yaml_path(f.path) && changed(f, side) && f.base.contains("services"))
+            .map(|f| (f.path, f))
+            .collect();
+        for f in users {
+            if !targets.keys().any(|path| *path != f.path) {
+                continue;
+            }
+            for (target, user, name) in added_extends(f, side.other()) {
+                let Some(compose) = targets.get(target.as_str()).filter(|t| t.path != f.path)
+                else {
+                    continue;
+                };
+                let lost = lost
+                    .entry(compose.path)
+                    .or_insert_with(|| lost_services(compose).unwrap_or_default());
+                let is_it = |l: &&Lost| l.name == name && l.remover == side;
+                let Some(l) = lost.iter().find(is_it) else {
+                    continue;
+                };
+                let broken = |g: &FileVersions| {
+                    let text = versions(g)[side.version()];
+                    g.path != compose.path
+                        && is_yaml_path(g.path)
+                        && still_extended(g.path, text, compose.path, name)
+                };
+                if files.iter().any(broken) {
+                    continue;
+                }
+                // The strict reader costs a parse, so it comes last.
+                let is_certain = |f: &FileVersions| {
+                    let plain = |t: &str| {
+                        t.is_empty()
+                            || (t.len() <= MAX_FILE_BYTES && !t.contains("{{") && is_readable(t))
+                    };
+                    versions(f).into_iter().all(plain)
+                };
+                let both = [*compose, f];
+                if !both
+                    .into_iter()
+                    .all(|f| *certain.entry(f.path).or_insert_with(|| is_certain(f)))
+                {
+                    continue;
+                }
+                out.push(Finding {
+                    path: Some(f.path.to_string()),
+                    kind: FindingKind::BrokenReference,
+                    symbol: name.to_string(),
+                    side: Some(side),
+                    message: format!(
+                        "{} {}, but {} added an `extends` of it to `{user}`",
+                        side.name(),
+                        l.change(compose.path),
+                        side.other().name(),
+                    ),
+                });
+            }
+        }
+    }
+}
+
+/// The target, user and service of each `extends` in the merged `f` that
+/// `adder` added: one for each target and service. None if `f` can't be read.
+fn added_extends<'a>(f: &FileVersions<'a>, adder: MergeSide) -> Vec<(String, &'a str, &'a str)> {
+    let texts = [f.base, versions(f)[adder.version()], f.merged];
+    let [Some(old), Some(new), Some(now)] = texts.map(|t| extends_of(f.path, t)) else {
+        return Vec::new();
+    };
+    let count = |uses: &[Extends], u: &Extends| {
+        let same = |x: &&Extends| x.target == u.target && x.service == u.service;
+        uses.iter().filter(same).count()
+    };
+    let mut seen = HashSet::new();
+    now.into_iter()
+        .filter(|u| new.contains(u) && !old.contains(u) && count(&new, u) > count(&old, u))
+        .filter_map(|u| Some((u.target?, u.user, u.service)))
+        .filter(|(target, _, service)| seen.insert((target.clone(), *service)))
+        .collect()
+}
+
+/// Whether the file `path` may have an `extends` of `service` in `target`.
+fn still_extended(path: &str, text: &str, target: &str, service: &str) -> bool {
+    let is_it = |u: &Extends| {
+        u.service == service && u.target.as_deref().map_or(true, |found| found == target)
+    };
+    text.contains("extends")
+        && text.contains(service)
+        && extends_of(path, text).map_or(true, |uses| uses.iter().any(is_it))
+}
+
+/// Every `extends` with a `file` in the Compose file `path`; `None` if they
+/// can't all be read.
+fn extends_of<'a>(path: &str, text: &'a str) -> Option<Vec<Extends<'a>>> {
+    let mut found = Vec::new();
+    if text.trim().is_empty() {
+        return Some(found);
+    }
+    if text.len() > MAX_FILE_BYTES || text.contains("{{") {
+        return None;
+    }
+    let lines = lines(text)?;
+    let doc = document(&lines)?;
+    let Some(services) = field(&doc, "services") else {
+        return Some(found);
+    };
+    match services.inline() {
+        "" => {}
+        "{}" | "null" | "~" if services.body.is_empty() => return Some(found),
+        _ => return None,
+    }
+    for service in entries(services.body)? {
+        if !service.inline().is_empty() || !is_name(service.key) {
+            return None;
+        }
+        let fields = entries(service.body)?;
+        if field(&fields, "<<").is_some() {
+            return None;
+        }
+        let Some(extends) = field(&fields, "extends") else {
+            continue;
+        };
+        if let Some((file, name)) = extends_value(extends)? {
+            found.push(Extends {
+                user: service.key,
+                target: extends_target(path, file),
+                service: name,
+            });
+        }
+    }
+    Some(found)
+}
+
+/// The `file` and `service` of an `extends`: `Some(None)` without a `file`,
+/// `None` if it can't be read.
+fn extends_value<'a>(extends: &Entry<'_, 'a>) -> Option<Option<(&'a str, &'a str)>> {
+    let inline = yaml_uncommented(extends.value);
+    let pairs: Vec<(&str, &str)> = if inline.is_empty() {
+        let fields = entries(extends.body)?;
+        if fields.iter().any(|e| !e.body.is_empty()) {
+            return None;
+        }
+        fields.iter().map(|e| (e.key, e.value)).collect()
+    } else if !extends.body.is_empty() {
+        return None;
+    } else if let Some(map) = inline.strip_prefix('{') {
+        let pair = |piece: &'a str| match yaml_split_key(piece.trim()) {
+            (Some(key), value) => Some((key, value)),
+            _ => None,
+        };
+        let pieces = map.strip_suffix('}')?.split(',');
+        pieces.map(pair).collect::<Option<_>>()?
+    } else {
+        // `extends: db`, a service of the same file.
+        return is_name(scalar(inline)?).then_some(None);
+    };
+    let (mut file, mut service) = (None, None);
+    for (key, value) in pairs {
+        let slot = match key {
+            "file" => &mut file,
+            "service" => &mut service,
+            _ => return None,
+        };
+        if slot.replace(scalar(value)?).is_some() {
+            return None;
+        }
+    }
+    let service = service.filter(|name| is_name(name))?;
+    Some(file.map(|file| (file, service)))
+}
+
+/// The path in the repository that `file` in an `extends` of the file `user`
+/// means; `None` unless that is certain.
+fn extends_target(user: &str, file: &str) -> Option<String> {
+    let (dir, name) = split_path(user);
+    let plain = file.chars().all(|c| is_name_char(c) || c == '/') && is_yaml_path(file);
+    if !plain || !(dir.is_empty() || NAMES.contains(&name)) {
+        return None;
+    }
+    let mut parts: Vec<&str> = dir.split_terminator('/').collect();
+    let mut named = false;
+    for part in file.split('/') {
+        match part {
+            "" => return None,
+            "." => {}
+            ".." if named => return None,
+            ".." => {
+                parts.pop()?;
+            }
+            _ => {
+                named = true;
+                parts.push(part);
+            }
+        }
+    }
+    Some(parts.join("/"))
 }
 
 fn is_workflow(path: &str) -> bool {

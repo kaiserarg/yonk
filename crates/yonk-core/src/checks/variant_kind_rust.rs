@@ -17,7 +17,9 @@
 //! `use E::A` or `use E::*` in a block around it, or in its module. As in Rust,
 //! the innermost glob import wins, and one by name wins over the globs next to
 //! it. Only the places where such a name is surely a value or a pattern are
-//! read ([`bare_kind`]).
+//! read ([`bare_kind`]). A variant imported under another name (`use E::A as X`)
+//! counts like one imported by name, under the rules below for the name `X`;
+//! the finding then gives that name and the line of its first such use.
 //!
 //! A macro's arguments are only tokens in the tree. They are read for the
 //! standard macros that take a pattern (`matches!`) or plain expressions
@@ -48,12 +50,13 @@
 //!   imports its own macro of that name. One from outside the merge that comes
 //!   in without its name (`#[macro_use]`, a glob import) can't be seen.
 //!
-//! These breaks are missed: a renamed variant (`use E::A as X`), an enum
-//! reached through a type alias, a re-export, a glob import or generics
-//! (`E::<u8>::A`), and most of what is in a macro's arguments:
+//! These breaks are missed: an enum reached through a type alias, a re-export,
+//! a glob import or generics (`E::<u8>::A`); an imported variant in a cast
+//! (`X as u8`), behind a path (`self::X`) or imported from another file's
+//! `pub use E::A as X`; and most of what is in a macro's arguments:
 //!
 //! - all of any other macro (`dbg!(E::A)`), and a variant without its enum
-//!   (`vec![A]`, `matches!(e, A)`);
+//!   (`vec![A]`, `matches!(e, A)`, `vec![X]`);
 //! - of a `matches!`, its value and guard, and all of it inside another macro
 //!   (`assert!(matches!(e, E::A))`);
 //! - of the macros with plain expressions, anything in braces (a block, a
@@ -160,8 +163,8 @@ fn findings(
         let resolver = Resolver::new(files, &enums);
         let read = |v: usize, file: usize| old_uses(&resolver, side, &wanted, &standard, v, file);
 
-        // By variant and file: how many old uses the other side has more than
-        // base has there.
+        // By variant and file: whether the other side has more old uses than
+        // base there, and the merged file's first one under another name.
         let mut broken = BTreeMap::new();
         for (file, f) in files.iter().enumerate() {
             // Without a change by the other side, the text is `side`'s own.
@@ -173,10 +176,10 @@ fn findings(
                 continue;
             }
             let (other, base) = (read(o, file)?, read(BASE, file)?);
-            for key in merged.into_keys() {
-                if let Some(&n) = other.get(&key) {
-                    let added = n > base.get(&key).copied().unwrap_or(0);
-                    broken.insert((key, file), added);
+            for (key, Count { renamed, .. }) in merged {
+                if let Some(other) = other.get(&key) {
+                    let added = other.n > base.get(&key).map_or(0, |c| c.n);
+                    broken.insert((key, file), (added, renamed));
                 }
             }
         }
@@ -189,7 +192,7 @@ fn findings(
             broken.retain(|(key, _), _| !stale.contains_key(key));
         }
 
-        for (((name, variant), file), added) in broken {
+        for (((name, variant), file), (added, renamed)) in broken {
             let Some(c) = enums.get(name).and_then(|e| e.changed.get(variant)) else {
                 continue;
             };
@@ -197,7 +200,7 @@ fn findings(
             out.push(Finding {
                 path: files[file].path.map(str::to_string),
                 kind: FindingKind::BrokenReference,
-                message: message(&symbol, side, c, added),
+                message: message(&symbol, side, c, added, renamed),
                 symbol,
                 side: Some(side),
             });
@@ -206,7 +209,14 @@ fn findings(
     Some(out)
 }
 
-fn message(symbol: &str, side: MergeSide, c: &Changed, added: bool) -> String {
+/// `renamed` is the name and line of a use under another name.
+fn message(
+    symbol: &str,
+    side: MergeSide,
+    c: &Changed,
+    added: bool,
+    renamed: Option<(&str, usize)>,
+) -> String {
     let change = match c.new {
         Kind::Unit => format!("took the data away from `{symbol}`"),
         Kind::Tuple => format!("made `{symbol}` hold a value"),
@@ -218,8 +228,11 @@ fn message(symbol: &str, side: MergeSide, c: &Changed, added: bool) -> String {
         Kind::Tuple => format!("an `{symbol}(..)`"),
         Kind::Struct => format!("an `{symbol} {{ .. }}`"),
     };
+    let renamed = renamed.map_or(String::new(), |(name, line)| {
+        format!(" (imported as `{name}`, line {line})")
+    });
     format!(
-        "{} {change}, but {} {verb} {old}",
+        "{} {change}, but {} {verb} {old}{renamed}",
         side.name(),
         side.other().name()
     )
@@ -339,6 +352,31 @@ fn own_macros(src: &str) -> BTreeSet<&str> {
         before = [before[1], Some(token)];
     }
     own
+}
+
+/// The other names that the `use`s of `src` give to something called one of
+/// `wanted` (`X` in `use E::A as X`).
+fn aliases<'a>(src: &'a str, wanted: &BTreeSet<&str>) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut before = [None; 2];
+    let mut in_use = false;
+    for token in (Tokens { src, at: 0 }) {
+        match (before, token) {
+            ([Some(Token::Word(name)), Some(Token::Word("as"))], Token::Word(alias))
+                if in_use && alias != "_" && wanted.contains(name) =>
+            {
+                out.push(alias);
+            }
+            _ => {}
+        }
+        match token {
+            Token::Word("use") => in_use = true,
+            Token::Mark(b';') => in_use = false,
+            _ => {}
+        }
+        before = [before[1], Some(token)];
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -668,7 +706,15 @@ fn own_attributes_harmless(n: Node, src: &str) -> bool {
 // ---------------------------------------------------------------- Uses
 
 /// How often one version of a file uses each variant, by enum and variant.
-type Uses<'a> = BTreeMap<(&'a str, &'a str), usize>;
+type Uses<'a> = BTreeMap<(&'a str, &'a str), Count<'a>>;
+
+#[derive(Default)]
+struct Count<'a> {
+    n: usize,
+    /// The first use under another name (`use E::A as X`): the name, and the
+    /// line it is on.
+    renamed: Option<(&'a str, usize)>,
+}
 
 /// A use of a variant, without its syntax tree.
 struct Use<'a> {
@@ -700,13 +746,17 @@ fn old_uses<'a>(
     if !names_any(src, wanted) {
         return Some(out);
     }
+    // The names a variant may have here. Read before the walk: a `use` may come
+    // after the use of its name.
+    let mut bound = wanted.clone();
+    bound.extend(aliases(src, wanted));
     let mut names = Names::new(Target::Enum);
     let mut uses = Vec::new();
     let mut bare = Bare::default();
     walk(&*f.trees[v].get()?, |node| {
         names.add(node, src);
         uses.extend(read_use(node, src, wanted));
-        bare.add(node, src, wanted);
+        bare.add(node, src, &bound);
         if node.kind() == "macro_invocation" {
             if standard.contains("matches") {
                 uses.extend(matches_uses(node, src, wanted).into_iter().flatten());
@@ -718,7 +768,11 @@ fn old_uses<'a>(
             );
         }
     });
-    let mut count = |name: &'a str, variant: &'a str, kind: Kind, argument: bool| {
+    let mut count = |name: &'a str,
+                     variant: &'a str,
+                     kind: Kind,
+                     argument: bool,
+                     renamed: Option<(&'a str, usize)>| {
         let changed = resolver
             .items
             .get(name)
@@ -726,7 +780,9 @@ fn old_uses<'a>(
         if changed
             .is_some_and(|c| c.side == side && c.old == kind && !(argument && c.new == Kind::Tuple))
         {
-            *out.entry((name, variant)).or_default() += 1;
+            let count = out.entry((name, variant)).or_default();
+            count.n += 1;
+            count.renamed = count.renamed.or(renamed);
         }
     };
     for u in uses {
@@ -738,11 +794,11 @@ fn old_uses<'a>(
             nested: u.nested,
         };
         if let Some(name) = resolver.resolve(&segments(u.path), &at) {
-            count(name, u.variant, u.kind, u.argument);
+            count(name, u.variant, u.kind, u.argument, None);
         }
     }
     for u in &bare.uses {
-        let Some((path, import)) = bare.binding(u) else {
+        let Some((path, variant, import)) = bare.binding(u) else {
             continue;
         };
         let at = At {
@@ -753,7 +809,8 @@ fn old_uses<'a>(
             nested: import.block.is_some(),
         };
         if let Some(name) = resolver.resolve(path, &at) {
-            count(name, u.variant, u.kind, u.argument);
+            let renamed = (u.name != variant).then_some((u.name, u.line));
+            count(name, variant, u.kind, u.argument, renamed);
         }
     }
     Some(out)
@@ -1144,8 +1201,8 @@ fn self_type<'a>(node: Node, src: &'a str) -> Option<&'a str> {
 #[derive(Default)]
 struct Bare<'a> {
     imports: Vec<Import<'a>>,
-    /// The wanted names that something other than an import may bind, wherever
-    /// it is in the file.
+    /// The names of wanted variants, also those a `use` gives them, that
+    /// something other than an import may bind, wherever it is in the file.
     shadowed: BTreeSet<&'a str>,
     /// The same for a macro called as a statement, with the bytes of its block:
     /// an item it makes is seen in all of that block, and only there.
@@ -1167,15 +1224,19 @@ struct Import<'a> {
     clear: bool,
 }
 
-/// A variant's name where a value or a pattern of the old form may stand.
+/// A variant's name, or another one a `use` gives it, where a value or a
+/// pattern of the old form may stand.
 struct BareUse<'a> {
-    variant: &'a str,
+    /// As written, which may not be the variant's own.
+    name: &'a str,
     kind: Kind,
     /// It may be meant as a function ([`may_be_function`]).
     argument: bool,
     /// A plain `A` that is no pattern.
     expression: bool,
     at: usize,
+    /// Counted from 1.
+    line: usize,
     scope: Vec<&'a str>,
 }
 
@@ -1242,11 +1303,12 @@ impl<'a> Bare<'a> {
                         return;
                     };
                     self.uses.push(BareUse {
-                        variant: name,
+                        name,
                         kind,
                         argument: expression && may_be_function(node, src),
                         expression,
                         at: node.start_byte(),
+                        line: node.start_position().row + 1,
                         scope,
                     });
                 }
@@ -1308,36 +1370,34 @@ impl<'a> Bare<'a> {
         Some(())
     }
 
-    /// The import that surely binds the name of `u`, and its path to the enum.
-    fn binding(&self, u: &BareUse) -> Option<(&[&'a str], &Import<'a>)> {
+    /// The import that surely binds the name of `u`, with its path to the enum
+    /// and the variant's own name.
+    fn binding(&self, u: &BareUse<'a>) -> Option<(&[&'a str], &'a str, &Import<'a>)> {
         let by_macro =
-            |(name, block): &(&str, Range<usize>)| *name == u.variant && block.contains(&u.at);
-        if self.shadowed.contains(u.variant) || self.shadowed_in.iter().any(by_macro) {
+            |(name, block): &(&str, Range<usize>)| *name == u.name && block.contains(&u.at);
+        if self.shadowed.contains(u.name) || self.shadowed_in.iter().any(by_macro) {
             return None;
         }
         let visible = || self.imports.iter().filter(|i| i.reaches(u));
         let globs = || visible().filter(|i| i.name.is_none());
         let innermost = globs().map(Import::reach).min();
-        let mut named = visible().filter(|i| i.name == Some(u.variant));
-        let (path, import) = if let Some(import) = named.next() {
+        let mut named = visible().filter(|i| i.name == Some(u.name));
+        let (path, variant, import) = if let Some(import) = named.next() {
             let hidden = innermost.is_some_and(|reach| reach < import.reach());
             if hidden || named.next().is_some() {
                 return None;
             }
             let (last, path) = import.path.split_last()?;
-            if *last != u.variant {
-                return None; // `use E::B as A`
-            }
-            (path, import)
+            (path, *last, import)
         } else {
             let mut nearest = globs().filter(|i| Some(i.reach()) == innermost);
             let import = nearest.next()?;
             if nearest.next().is_some() || (u.expression && import.block.is_none()) {
                 return None;
             }
-            (import.path.as_slice(), import)
+            (import.path.as_slice(), u.name, import)
         };
-        import.clear.then_some((path, import))
+        import.clear.then_some((path, variant, import))
     }
 }
 
@@ -1523,6 +1583,26 @@ mod tests {
         ];
         for (src, want) in cases {
             assert_eq!(own_macros(src), want.iter().copied().collect(), "{src}");
+        }
+    }
+
+    #[test]
+    fn the_other_names_of_a_variant_are_read_from_its_imports() {
+        let cases: &[(&str, &[&str])] = &[
+            ("use E::A as X;", &["X"]),
+            ("pub(crate) use a::{E::{B as Y, r#A as r#X}, c};", &["X"]),
+            ("use E::A /* as Z */ as // Z\n X;", &["X"]),
+            ("use E::A as X; use F::A as Y;", &["X", "Y"]),
+            ("fn f() { X; use E::A as X; }", &["X"]),
+            ("use E::A as _;", &[]),
+            ("use E::B as A;", &[]),
+            ("use E::A; fn f() { A as u8; }", &[]),
+            ("// use E::A as X;", &[]),
+            ("use E::A as", &[]),
+            ("", &[]),
+        ];
+        for (src, want) in cases {
+            assert_eq!(aliases(src, &BTreeSet::from(["A"])), *want, "{src}");
         }
     }
 

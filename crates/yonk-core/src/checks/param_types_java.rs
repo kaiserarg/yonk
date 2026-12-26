@@ -18,6 +18,8 @@
 //! - a bare `m(..)` right in a method or constructor of `K`, not in a type
 //!   inside it, and for an instance method not from a static context;
 //! - `new K(..)` itself, for the constructor of a class that is not abstract.
+//!   This one also counts as the value of a field or anywhere inside that
+//!   value: an argument of another call, a lambda, an array.
 //!
 //! An argument is wrong when it is a literal, also in parentheses or with a sign,
 //! that the old type takes and the new one can't (see [`takes`]). The types
@@ -51,8 +53,9 @@
 //! - methods and constructors of nested classes, records and enums;
 //! - a call through an inherited method, a static import, a chain
 //!   (`a.b().m(1)`) or a qualified name (`p.K.m(1)`);
-//! - a call in a field initializer, an initializer block, or an anonymous or
-//!   local class, and `this(..)` and `super(..)`;
+//! - a method call in a field initializer (`int a = K.m(1);`);
+//! - any call in an initializer block, in the arguments of an enum constant, or
+//!   in an anonymous or local class, and `this(..)` and `super(..)`;
 //! - an argument that is no literal: a variable, a cast, `1 + 2`;
 //! - other types, such as an enum, a `List` or an array.
 //!
@@ -257,7 +260,8 @@ struct Candidate<'f> {
     new: Vec<String>,
 }
 
-/// A caller: the file, its type with the types around it, its name.
+/// A caller: the file, its type with the types around it, its name; that of a
+/// field ends in ` =`, as a method may have the same one.
 type Caller = (usize, String, String);
 
 /// A call with an argument the new type refuses: its caller, the index of the
@@ -717,7 +721,10 @@ struct Call<'a> {
     file: usize,
     /// The type of the caller.
     ty: usize,
+    /// The method, constructor or field.
     caller: &'a str,
+    /// The caller is a field, whose value has the call.
+    in_field: bool,
     name: &'a str,
     /// The literals it passes; `None` for any other argument.
     args: Vec<Option<Lit>>,
@@ -878,7 +885,11 @@ impl<'a, 'o> Version<'a, 'o> {
     }
 
     fn caller(&self, call: &Call) -> Caller {
-        (call.file, self.path(call.ty), call.caller.to_string())
+        let name = match call.in_field {
+            true => format!("{} =", call.caller),
+            false => call.caller.to_string(),
+        };
+        (call.file, self.path(call.ty), name)
     }
 
     /// Whether `call` surely means `target`, whose type its receiver names,
@@ -1445,6 +1456,9 @@ fn call<'t, 'a>(
 
     let mut static_context = false;
     let mut callable = None;
+    let mut field = None;
+    // The parent visited before `up`.
+    let mut below: Option<Node> = None;
     for &up in parents.iter().rev() {
         match up.kind() {
             "method_declaration" | "constructor_declaration" => {
@@ -1454,9 +1468,31 @@ fn call<'t, 'a>(
             "explicit_constructor_invocation" => static_context = true,
             // An initializer, or a compact constructor.
             "compact_constructor_declaration" | "static_initializer" => return None,
+            "field_declaration" | "constant_declaration" => {
+                if on != On::Constructor {
+                    return None;
+                }
+                // Not the first declarator met: a lambda may have local ones.
+                field = Some(below.filter(|d| d.kind() == "variable_declarator")?);
+                break;
+            }
             kind if is_type_body(kind) || kind == "enum_body" => return None,
             _ => {}
         }
+        below = Some(up);
+    }
+    if let Some(declarator) = field {
+        return Some(Call {
+            file: place.file,
+            ty: t,
+            caller: text(declarator.child_by_field_name("name")?, src)?,
+            in_field: true,
+            name,
+            args,
+            on,
+            static_context: false,
+            receiver,
+        });
     }
     let callable = callable?;
     static_context |= has_modifier(callable, "static");
@@ -1479,6 +1515,7 @@ fn call<'t, 'a>(
         file: place.file,
         ty: t,
         caller: text(callable.child_by_field_name("name")?, src)?,
+        in_field: false,
         name,
         args,
         on,
@@ -1793,5 +1830,21 @@ mod tests {
         let new = k("static void f(String n) {");
         let same_side = [[&*int, &new, &int, &new], ["", &used, "", &used]];
         assert_eq!(cost(&same_side), (0, false), "a call on the same side");
+    }
+
+    #[test]
+    fn trees_are_read_for_a_field_only_after_a_parameter_type_changed() {
+        let k = |head: &str| format!("package p;\n\nclass K {{\n    {head}\n    }}\n}}\n");
+        let int = k("K(int n) {");
+        let u = "package p;\n\nclass U {\n    K k = new K(1);\n}\n";
+        for (head, want) in [
+            ("K(String n) {", (1, true)),
+            ("K(long n) {", (0, false)),
+            ("K(int n) { g(\"K(String n)\");", (0, false)),
+        ] {
+            let new = k(head);
+            let files = [[&*int, &new, &int, &new], ["", "", u, u]];
+            assert_eq!(cost(&files), want, "{head}");
+        }
     }
 }

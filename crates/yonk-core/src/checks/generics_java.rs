@@ -4,6 +4,11 @@
 //! cleanly, but the result does not compile (`wrong number of type arguments;
 //! required 2`, or `type K does not take parameters` when none is left).
 //!
+//! The same goes for a side that bounds a type parameter, or narrows its bound
+//! (`K<T>` to `K<T extends Number>`), and a use the other side adds with a type
+//! argument outside the new bound (`K<String>`: `type argument String is not
+//! within bounds of type-variable T`).
+//!
 //! # What counts
 //!
 //! A type is followed when every version of the merge declares its name once,
@@ -19,6 +24,19 @@
 //! the merged text has one. The side that changed the type must have none at
 //! all, not even one that may mean another type: otherwise it was broken before
 //! the merge, or misread here.
+//!
+//! # Bounds
+//!
+//! When all versions agree on the number of type parameters, each parameter whose
+//! bounds exactly one side changed, and the merge kept, is compared with the
+//! arguments in its place. Both types must be known: one of [`JDK`], or a type
+//! the merge declares and shows all supertypes of. An argument is outside the
+//! bounds if it is surely no subtype of one of them.
+//!
+//! A file is reported, once for each parameter, when the other side added a use
+//! with such an argument to it, and that argument surely fits the bounds that
+//! side has. The side that changed the bounds must have no use at all with that
+//! argument, or with another one outside its bounds.
 //!
 //! # What is left out
 //!
@@ -40,7 +58,11 @@
 //! import or a variable of the file, and in a file with a `.*` import.
 //!
 //! A type `p` in a file that is not part of the merge is not seen, so a use
-//! that means a member of it is taken for one of the package's type.
+//! that means a member of it is taken for one of the package's type. In the same
+//! way, a class named like a type of [`JDK`] (`p.Number`) in a file that is not
+//! part of the merge is not seen, so its name is taken for the JDK's type.
+//!
+//! Wildcards and type variables are never outside a bound here.
 //!
 //! Known misses: a type that was not generic before; a type that was deleted,
 //! renamed or moved to another file; member types by a longer name
@@ -50,19 +72,27 @@
 //! what is left out above, most often a use inside a type that extends or
 //! implements an unseen one.
 //!
+//! Known misses for bounds: a bound with type arguments (`Comparable<T>`,
+//! `A<String>`) or that is a type parameter; an argument that is an array or a
+//! wildcard, or is annotated; a bound or an argument by its full name
+//! (`java.lang.String`, `p.A`); types of the JDK outside [`JDK`]; a bound changed
+//! together with the number of type parameters; and an argument that no longer
+//! fits because its class lost a supertype.
+//!
 //! # Cost
 //!
 //! A text scan for generic declarations in each Java file a side changed. Only
 //! when a type parameter list differs there, or is gone from a type the file still
 //! declares, and a file the other side changed has the type's name: one walk of
 //! every merged Java file, and then, only if one has a use with the wrong number
-//! of arguments, of the other versions that differ from it.
+//! of arguments or with one outside its bound, of the other versions that differ
+//! from it.
 
 use super::paths_rust::{children, text};
 use super::{
     mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
 };
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use tree_sitter::{Node, Tree};
@@ -72,6 +102,22 @@ const GENERIC_KINDS: &[&str] = &["class", "interface", "record"];
 
 /// The words that declare a type.
 const KINDS: &[&str] = &["class", "interface", "record", "enum"];
+
+/// The types of `java.lang` whose supertypes are known here (see [`jdk_fits`]).
+const JDK: &[&str] = &[
+    "Object",
+    "String",
+    "CharSequence",
+    "Number",
+    "Integer",
+    "Long",
+    "Short",
+    "Byte",
+    "Double",
+    "Float",
+    "Character",
+    "Boolean",
+];
 
 /// The most characters a type parameter list is read for, so that text with
 /// many unclosed `<` is not scanned to its end for each.
@@ -97,7 +143,7 @@ fn findings(
 ) -> Option<Vec<Finding>> {
     let merged = Version::new(files, MERGED, opaque, None)?;
     let mut names: Vec<&str> = names.iter().copied().collect();
-    names.retain(|name| merged.has_wrong_use(name));
+    names.retain(|name| merged.has_wrong_use(name) || merged.has_refused_use(name));
     if names.is_empty() {
         return Some(Vec::new());
     }
@@ -107,7 +153,9 @@ fn findings(
 
     let mut out = Vec::new();
     for name in names {
-        let Some(t) = Target::new(name, [&base, &ours, &theirs, &merged]) else {
+        let versions = [&base, &ours, &theirs, &merged];
+        let Some(t) = Target::new(name, versions) else {
+            out.extend(bound_findings(files, name, versions).unwrap_or_default());
             continue;
         };
         let (side, other) = match t.side {
@@ -122,10 +170,9 @@ fn findings(
             if other.sure(file, name, t.old).count() <= before {
                 continue;
             }
-            let line = |at: usize| Some(f.src[MERGED].get(..at)?.matches('\n').count() + 1);
             let lines: BTreeSet<usize> = merged
                 .sure(file, name, t.old)
-                .map(|u| line(u.at))
+                .map(|u| line(f.src[MERGED], u.at))
                 .collect::<Option<_>>()?;
             if !lines.is_empty() {
                 out.push(Finding {
@@ -139,6 +186,113 @@ fn findings(
         }
     }
     Some(out)
+}
+
+/// The line of the byte `at` of `src`.
+fn line(src: &str, at: usize) -> Option<usize> {
+    Some(src.get(..at)?.matches('\n').count() + 1)
+}
+
+/// The uses of the type `name` with an argument outside a bound that one side
+/// changed, given base, ours, theirs and the merge. `None` if they don't all
+/// declare the type once, in the same place and with as many type parameters.
+fn bound_findings(
+    files: &[&FileAnalysis],
+    name: &str,
+    versions: [&Version; 4],
+) -> Option<Vec<Finding>> {
+    let [base, ours, theirs, merged] = versions;
+    let types = declared_once(name, versions)?;
+    let count = types[3].params.len();
+    if types.iter().any(|ty| ty.params.len() != count) {
+        return None;
+    }
+    let mut out = Vec::new();
+    for (index, param) in types[3].params.iter().enumerate() {
+        let [b, o, t, m] = types.map(|ty| ty.params.get(index).map(|p| &p.bounds));
+        let (side, changing, other) = if m == b {
+            continue;
+        } else if o == m && t == b {
+            (MergeSide::Ours, ours, theirs)
+        } else if t == m && o == b {
+            (MergeSide::Theirs, theirs, ours)
+        } else {
+            continue;
+        };
+        // The arguments outside the bounds, by file, with the lines they are at.
+        let mut refused: Vec<BTreeMap<&str, BTreeSet<usize>>> = Vec::new();
+        for (file, f) in files.iter().enumerate() {
+            let mut here: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+            for u in merged.sure(file, name, count) {
+                if merged.fits(file, u, index) == Some(false) {
+                    let at = line(f.src[MERGED], u.at)?;
+                    here.entry(u.arg(index)?).or_default().insert(at);
+                }
+            }
+            refused.push(here);
+        }
+        let was_broken = |file: usize, u: &Use| {
+            u.arg(index)
+                .is_some_and(|a| refused.iter().any(|here| here.contains_key(a)))
+                || changing.fits(file, u, index) == Some(false)
+        };
+        if (0..files.len()).any(|file| {
+            let mut uses = changing.named(file, name, count);
+            uses.any(|u| was_broken(file, u))
+        }) {
+            continue; // Broken before the merge, or the name is unclear.
+        }
+        for (file, (f, mut here)) in files.iter().zip(refused).enumerate() {
+            // Keep what the other side added, and its own bounds allow.
+            here.retain(|a, _| {
+                let before = base.named(file, name, count);
+                let before = before.filter(|u| u.arg(index) == Some(*a)).count();
+                let now = other.sure(file, name, count);
+                let now = now.filter(|u| u.arg(index) == Some(*a));
+                now.filter(|u| other.fits(file, u, index) == Some(true))
+                    .count()
+                    > before
+            });
+            if !here.is_empty() {
+                out.push(Finding {
+                    path: f.path.map(str::to_string),
+                    kind: FindingKind::BrokenReference,
+                    symbol: name.to_string(),
+                    side: Some(side),
+                    message: bound_message(side, &types[3].path, param, &here),
+                });
+            }
+        }
+    }
+    Some(out)
+}
+
+/// `uses`: the refused arguments, and the lines they are at in the merged text.
+fn bound_message(
+    side: MergeSide,
+    path: &str,
+    param: &Param,
+    uses: &BTreeMap<&str, BTreeSet<usize>>,
+) -> String {
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let bounds: Vec<String> = param.bounds.iter().map(|b| words(b)).collect();
+    let args: Vec<String> = uses.keys().map(|a| format!("`{a}`")).collect();
+    let lines: BTreeSet<usize> = uses.values().flatten().copied().collect();
+    let at: Vec<String> = lines.iter().map(usize::to_string).collect();
+    let s = |n: usize| if n == 1 { "" } else { "s" };
+    let one = args.len() == 1 && lines.len() == 1;
+    format!(
+        "{} bounded type parameter `{}` of `{path}` by `{}`, but {} added {} with type argument{} {} at line{} {}",
+        side.name(),
+        param.name,
+        bounds.join(" & "),
+        side.other().name(),
+        if one { "a use" } else { "uses" },
+        s(args.len()),
+        args.join(", "),
+        s(lines.len()),
+        at.join(", "),
+    )
 }
 
 // ------------------------------------------------------------------- Gate
@@ -250,6 +404,22 @@ fn looks_like_java(text: &str) -> bool {
 
 // ----------------------------------------------------------------- Target
 
+/// The type `name` in each version; `None` if they don't all declare it once
+/// and in the same place.
+fn declared_once<'v, 'a>(
+    name: &str,
+    versions: [&'v Version<'a, '_>; 4],
+) -> Option<[&'v Type<'a>; 4]> {
+    let [Some(b), Some(o), Some(t), Some(m)] = versions.map(|v| v.only(name)) else {
+        return None;
+    };
+    let same = |((file, _), ty): (At, &Type)| file == m.0 .0 && ty.path == m.1.path;
+    [b, o, t]
+        .into_iter()
+        .all(same)
+        .then_some([b.1, o.1, t.1, m.1])
+}
+
 /// A generic type that one side gave another number of type parameters.
 struct Target<'v> {
     /// `Outer.Inner`
@@ -265,21 +435,15 @@ impl<'v> Target<'v> {
     /// don't all declare it once and in the same place, or no single side changed
     /// the number of parameters of a type that had some.
     fn new(name: &str, versions: [&'v Version; 4]) -> Option<Self> {
-        let [Some(b), Some(o), Some(t), Some(m)] = versions.map(|v| v.only(name)) else {
-            return None;
-        };
-        let place = |((file, _), ty): (At, &'v Type)| (file, ty.path.as_str());
-        if [b, o, t].iter().any(|ty| place(*ty) != place(m)) {
-            return None;
-        }
-        let (old, new) = (b.1.params, m.1.params);
-        let side = match (o.1.params, t.1.params) {
+        let types = declared_once(name, versions)?;
+        let [old, ours, theirs, new] = types.map(|ty| ty.params.len());
+        let side = match (ours, theirs) {
             (o, t) if o == new && t == old => MergeSide::Ours,
             (o, t) if o == old && t == new => MergeSide::Theirs,
             _ => return None,
         };
         (old >= 1 && new != old).then_some(Target {
-            path: place(m).1,
+            path: &types[3].path,
             old,
             new,
             side,
@@ -309,14 +473,21 @@ impl<'v> Target<'v> {
 
 // --------------------------------------------------------------- One file
 
+/// A type parameter: `T extends A & B`.
+struct Param<'a> {
+    name: &'a str,
+    /// The texts `A` and `B`.
+    bounds: Vec<&'a str>,
+}
+
 /// A type one version of a file declares.
 struct Type<'a> {
     /// Empty for a body without a name.
     name: &'a str,
     /// `Outer.Inner`
     path: String,
-    /// How many type parameters it has; 0 for a kind that can't have any.
-    params: usize,
+    /// Its type parameters; empty for a kind that can't have any.
+    params: Vec<Param<'a>>,
     is_public: bool,
     top_level: bool,
     /// The type whose body it is in.
@@ -336,10 +507,19 @@ struct Use<'a> {
     name: &'a str,
     /// What is before the last dot: `p` in `p.K<..>`. It may be a type, too.
     package: Option<&'a str>,
-    args: usize,
+    /// The simple name of each argument; `None` for a form not read, such as a
+    /// wildcard, an array or `p.A`.
+    args: Vec<Option<&'a str>>,
     at: usize,
     /// The type it is in, or in whose header.
     within: Option<usize>,
+}
+
+impl<'a> Use<'a> {
+    /// The simple name of the argument `index`, if it has one.
+    fn arg(&self, index: usize) -> Option<&'a str> {
+        *self.args.get(index)?
+    }
 }
 
 /// What one version of a file declares and uses.
@@ -422,18 +602,16 @@ impl<'a> JavaFile<'a> {
                 }
             }
             "type_parameter" => {
-                let name = children(node)
-                    .into_iter()
-                    .find(|c| c.kind() == "type_identifier")?;
-                self.type_params.insert(text(name, src)?);
+                self.type_params.insert(type_param(node, src)?.name);
             }
             "generic_type" => {
                 let parts = children(node);
                 let args = parts.iter().find(|c| c.kind() == "type_arguments")?;
-                let args = children(*args).iter().filter(|a| a.is_named()).count();
+                let args = children(*args).into_iter().filter(Node::is_named);
+                let args: Vec<_> = args.map(|a| simple_type(a, src)).collect();
                 // The diamond has no arguments.
                 let name = parts.first().and_then(|n| type_name(*n, src));
-                if let (Some((package, name)), true) = (name, args > 0) {
+                if let (Some((package, name)), true) = (name, !args.is_empty()) {
                     self.uses.push(Use {
                         name,
                         package,
@@ -540,13 +718,13 @@ fn declared<'a>(
         node.kind(),
         "class_declaration" | "interface_declaration" | "record_declaration"
     );
-    let params = node.child_by_field_name("type_parameters").map_or(0, |l| {
-        let params = children(l);
-        params
-            .iter()
-            .filter(|p| p.kind() == "type_parameter")
-            .count()
-    });
+    let list = node.child_by_field_name("type_parameters");
+    let params = list.filter(|_| is_generic_kind).map(children);
+    let params = params.into_iter().flatten();
+    let params = params
+        .filter(|p| p.kind() == "type_parameter")
+        .map(|p| type_param(p, src))
+        .collect::<Option<_>>()?;
     // The components of a record also see the types it inherits.
     let body = match node.kind() {
         "class_body" => node,
@@ -556,7 +734,7 @@ fn declared<'a>(
     Some(Type {
         name,
         path,
-        params: if is_generic_kind { params } else { 0 },
+        params,
         is_public: children(node)
             .into_iter()
             .filter(|c| c.kind() == "modifiers")
@@ -575,6 +753,18 @@ fn declared<'a>(
             _ => node.start_byte()..parent.end_byte(),
         },
         supers,
+    })
+}
+
+/// The type parameter `node`.
+fn type_param<'a>(node: Node, src: &'a str) -> Option<Param<'a>> {
+    let parts = children(node);
+    let name = parts.iter().find(|c| c.kind() == "type_identifier")?;
+    let bounds = parts.iter().filter(|c| c.kind() == "type_bound");
+    let bounds = bounds.flat_map(|b| children(*b)).filter(Node::is_named);
+    Some(Param {
+        name: text(*name, src)?,
+        bounds: bounds.map(|b| text(b, src)).collect::<Option<_>>()?,
     })
 }
 
@@ -634,6 +824,35 @@ fn path(node: Node) -> Option<Node> {
 
 /// A type: its file, its index there.
 type At = (usize, usize);
+
+/// A type whose supertypes are known.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Known {
+    /// One of [`JDK`].
+    Jdk(&'static str),
+    /// One the merge declares.
+    Own(At),
+}
+
+/// Whether the type `arg` of [`JDK`] is a subtype of `bound`. All of them are
+/// final or implement only types of the JDK, so never one of the merge.
+fn jdk_fits(arg: &str, bound: Known) -> bool {
+    let Known::Jdk(bound) = bound else {
+        return false;
+    };
+    let is_number = || {
+        matches!(
+            arg,
+            "Integer" | "Long" | "Short" | "Byte" | "Double" | "Float"
+        )
+    };
+    match bound {
+        "Object" => true,
+        "CharSequence" if arg == "String" => true,
+        "Number" if is_number() => true,
+        _ => arg == bound,
+    }
+}
 
 /// One version of all Java files of the merge.
 struct Version<'a, 'o> {
@@ -794,7 +1013,7 @@ impl<'a, 'o> Version<'a, 'o> {
         let package = declaring.and_then(|f| f.package);
         let uses = self.files.get(file).into_iter().flat_map(|f| &f.uses);
         uses.filter(move |u| {
-            u.args == args && u.name == name && (u.package.is_none() || u.package == package)
+            u.args.len() == args && u.name == name && (u.package.is_none() || u.package == package)
         })
     }
 
@@ -831,11 +1050,99 @@ impl<'a, 'o> Version<'a, 'o> {
     /// Whether some use surely has another number of type arguments than the
     /// type `name` has parameters.
     fn has_wrong_use(&self, name: &str) -> bool {
-        let params = self.only(name).map_or(0, |(_, ty)| ty.params);
+        let params = self.only(name).map_or(0, |(_, ty)| ty.params.len());
         self.files.iter().enumerate().any(|(file, f)| {
-            let mut wrong = f.uses.iter().filter(|u| u.name == name && u.args != params);
+            let mut wrong = f
+                .uses
+                .iter()
+                .filter(|u| u.name == name && u.args.len() != params);
             wrong.any(|u| self.is_sure(file, u).is_some())
         })
+    }
+
+    /// Whether some use surely has a type argument outside its bounds.
+    fn has_refused_use(&self, name: &str) -> bool {
+        let params = self.only(name).map_or(0, |(_, ty)| ty.params.len());
+        (0..self.files.len()).any(|file| {
+            self.named(file, name, params).any(|u| {
+                (0..params).any(|index| self.fits(file, u, index) == Some(false))
+                    && self.is_sure(file, u).is_some()
+            })
+        })
+    }
+
+    /// Whether the argument `index` of `u` is within the bounds that the only
+    /// type with that name has for it; `None` if that is unclear.
+    fn fits(&self, file: usize, u: &Use, index: usize) -> Option<bool> {
+        let arg = self.resolve(file, u.arg(index)?, u.at)?;
+        let ((to, _), ty) = self.only(u.name)?;
+        if let Some(outer) = ty.outer {
+            // It may inherit a member type with the name of a bound.
+            self.shows_supers((to, outer))?;
+        }
+        let mut all = Some(true);
+        for bound in &ty.params.get(index)?.bounds {
+            let bound = self.resolve(to, bound, ty.range.start);
+            match bound.and_then(|bound| self.is_subtype(arg, bound)) {
+                Some(true) => {}
+                Some(false) => return Some(false),
+                None => all = None,
+            }
+        }
+        all
+    }
+
+    /// The type that `name` means at `at` in `file`, if that is certain once no
+    /// type around `at` inherits another one.
+    fn resolve(&self, file: usize, name: &str, at: usize) -> Option<Known> {
+        let Some(jdk) = JDK.iter().find(|jdk| **jdk == name) else {
+            return self.lookup(file, name, at).map(Known::Own);
+        };
+        let here = self.files.get(file)?;
+        let elsewhere =
+            |i: &(&str, &str)| i.0 == name && i.1.strip_prefix("java.lang.") != Some(name);
+        let unclear = self.by_name.contains_key(name)
+            || here.type_params.contains(name)
+            || self.may_hide(name)
+            || here.imports.iter().any(elsewhere);
+        (!unclear).then_some(Known::Jdk(jdk))
+    }
+
+    /// Whether `arg` is `bound` or a subtype of it; `None` if it has supertypes
+    /// the merge doesn't show.
+    fn is_subtype(&self, arg: Known, bound: Known) -> Option<bool> {
+        let start = match arg {
+            Known::Jdk(arg) => return Some(jdk_fits(arg, bound)),
+            Known::Own(_) if bound == Known::Jdk("Object") => return Some(true),
+            Known::Own(at) => at,
+        };
+        let mut unclear = false;
+        let mut todo = vec![start];
+        let mut seen = HashSet::from([start]);
+        while let Some(at) = todo.pop() {
+            if Known::Own(at) == bound {
+                return Some(true);
+            }
+            let ty = self.get(at)?;
+            let outer = ty.outer.map(|o| self.shows_supers((at.0, o)));
+            if outer == Some(None) {
+                unclear = true; // Its supertypes may be inherited member types.
+                continue;
+            }
+            for sup in &ty.supers {
+                match sup.and_then(|sup| self.resolve(at.0, sup, ty.range.start)) {
+                    Some(Known::Jdk(sup)) if jdk_fits(sup, bound) => return Some(true),
+                    Some(Known::Jdk(_)) => {}
+                    Some(Known::Own(sup)) => {
+                        if seen.insert(sup) {
+                            todo.push(sup);
+                        }
+                    }
+                    None => unclear = true,
+                }
+            }
+        }
+        (!unclear).then_some(false)
     }
 }
 
@@ -928,6 +1235,30 @@ mod tests {
             ("a renamed type", [[ONE, RENAMED, ONE, RENAMED], used]),
             ("removed, no use", [removed, ["", "", OTHER, OTHER]]),
             ("removed, same side", [removed, ["", USE, "", USE]]),
+        ] {
+            assert_eq!(cost(&files), (0, false), "{name}");
+        }
+    }
+
+    #[test]
+    fn trees_are_read_only_after_a_bound_changed() {
+        const FREE: &str = "package p;\n\nclass K<T> {\n}\n";
+        const BOUND: &str = "package p;\n\nclass K<T extends Number> {\n}\n";
+        const EDITED: &str = "package p;\n\nclass K<T extends Number> {\n    int n;\n}\n";
+        const USE: &str = "package p;\n\nclass U {\n    K<String> k;\n}\n";
+        const FITS: &str = "package p;\n\nclass U {\n    K<Integer> k;\n}\n";
+        const OTHER: &str = "package p;\n\nclass U {\n    int k;\n}\n";
+        let k = [FREE, BOUND, FREE, BOUND];
+        assert_eq!(cost(&[k, ["", "", USE, USE]]), (1, true));
+        // Only the merge is read when no argument is outside the bound.
+        assert_eq!(cost(&[k, ["", "", FITS, FITS]]).0, 0);
+        for (name, files) in [
+            (
+                "an edited body",
+                [[BOUND, EDITED, BOUND, EDITED], ["", "", USE, USE]],
+            ),
+            ("no use of the name", [k, ["", "", OTHER, OTHER]]),
+            ("a use on the same side", [k, ["", USE, "", USE]]),
         ] {
             assert_eq!(cost(&files), (0, false), "{name}");
         }

@@ -3,11 +3,15 @@
 //! then awaits the result itself, which raises a `TypeError`. The reverse of
 //! [`async_python`](super::async_python). For a function that was an async
 //! generator and is now a sync one, it is a new `async for` over the call.
+//! `asyncio.run(load())`, `asyncio.create_task(load())` and
+//! `asyncio.gather(load(), ..)` need an awaitable too, and count like an
+//! `await` (bead yonk-1lp83.398).
 //!
 //! The function is called in the file that defines it, or in one that imports
 //! it with `from M import load`, `from M import load as l`, `import M` or
 //! `import M as m`. A method is called on an instance: `await k.load()` after
-//! `k = K()` in the same function (bead yonk-1lp83.278).
+//! `k = K()` in the same function (bead yonk-1lp83.278), or `await self.load()`
+//! in another method of the class (bead yonk-1lp83.338).
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
@@ -27,8 +31,14 @@
 //! - The call is awaited, or iterated over, right where it is, in the body of
 //!   an `async def` ([`breaks`]). Elsewhere that is a syntax error, so its side
 //!   was broken before the merge.
-//! - No `try` or `with` around it names the error ([`guarded`]), and its file
-//!   doesn't ask whether something is awaitable ([`ASKS`]).
+//! - Or the call is itself a positional argument of one of [`CONSUMERS`], where
+//!   that worked before ([`consumer`]): `run` in a plain `def` or the module's
+//!   own code, the other two in any `def`. The file imports `asyncio` once, as
+//!   the module, and no file of the merge may replace it or one of the three
+//!   ([`Target::asyncio_is_module`]).
+//! - No `try` or `with` around it names the error ([`guarded`]), which for
+//!   `asyncio.run` may also be a `ValueError`, and its file doesn't ask whether
+//!   something is awaitable ([`ASKS`]).
 //! - The name has no other meaning in the calling file or the defining one
 //!   ([`Target::function_calls`]), and no file of the merge may replace the
 //!   function at run time ([`REPLACES`], [`Target::may_be_replaced`]).
@@ -49,29 +59,47 @@
 //!   `from M import K` as above ([`Target::class_scope`]).
 //! - `k` is bound once in the function the call is in, by a statement
 //!   `k = K(..)` above the call ([`is_on_instance`]).
+//! - Or the call is on the `self` of an undecorated method directly in `K`,
+//!   whose first parameter is a plain `self` that it never binds again
+//!   ([`is_on_self`]). That may be an instance of a subclass, where another
+//!   base can come first: no file of the merge that names `K` has a class with
+//!   two bases, or anything else that hides one ([`may_be_mixed_in`]).
 //! - No other class in the merge defines a `load`, and nothing assigns to a
 //!   `load`, a `K` or a `__class__` of anything ([`method_may_differ`]).
 //! - No file of the merge names `K` or `load` along with a way to replace it
 //!   or a mock ([`MOCKS`]), and the file of the class names none of
 //!   [`SPECIAL`].
 //!
-//! Limits: not reported are a method called in another way (`self.load()`,
-//! `K().load()`, `k = a.K()`, `k: K = K()`, a `K` imported under another name,
-//! a `k` of the module or of a function around this one, or one that is bound
-//! twice or used in a way [`is_read`] doesn't know); a method that is a
-//! generator, or of a class with bases or decorators, or whose name any other
-//! class in the merge defines too; a result that is awaited later
-//! (`t = load()`, then `await t`) or handed to something that awaits it
-//! (`asyncio.run`, `gather`, `create_task`); `async with load()`;
-//! `anext(rows())`; a function that stopped being a generator or became one;
+//! Limits: not reported are a method called in another way (`K().load()`,
+//! `k = a.K()`, `k: K = K()`, a `K` imported under another name, a `k` of the
+//! module or of a function around this one, or one that is bound twice or used
+//! in a way [`is_read`] doesn't know); `self.load()` in a decorated method, in
+//! a function inside the method, in a method of a subclass, where the first
+//! parameter has a type or another name, where `self` is used in a way
+//! [`is_read`] doesn't know (`async with self`), or while a file that names
+//! `K` has any class with two bases; a method that is a generator, or of a
+//! class with bases or decorators, or whose name any other class in the merge
+//! defines too; a result that is awaited later (`t = load()`, then `await t`)
+//! or handed to anything else that awaits it (`ensure_future`, `wait_for`, a `TaskGroup`, `loop.run_until_complete`);
+//! one handed to `asyncio.run`, `create_task` or `gather` as `*[load()]` or
+//! `coro=load()`, in a lambda, a class body or the default of a parameter, by
+//! `run` in an `async def` or by the other two in the module's own code (both
+//! raise anyway), or after `from asyncio import run`, `import asyncio as aio`
+//! or an `import asyncio` that is not a statement of the module;
+//! `async with load()`; `anext(rows())`; a function that stopped being a generator or became one;
 //! one with an `await` that the other side added to its body; one that returns
 //! a variable or a call that is in fact plain; a module in a package
 //! (`import pkg.a`, `from pkg import a`), and an alias or module imported
-//! inside a function. Files the merge did not change are not seen.
+//! inside a function. Files the merge did not change are not seen, so neither
+//! is a subclass there that has its own `load`; nor is a class with two bases
+//! in a file that names only a subclass of `K`.
 //!
 //! Cost: no tree is read until the texts show a dropped `async` and a file the
-//! other side changed that has the name and `async`, with `await` or `for`;
-//! then one at a time.
+//! other side changed that has the name, and `async` with `await` or `for` or
+//! one of [`CONSUMERS`]; then one at a time. What `asyncio` means is looked up
+//! only for a file that hands the call to one of those, once for each version.
+//! For a method, that file must also have `K(`, or be the one of the class and
+//! have more `self.load` than base ([`adds_self_call`]).
 //!
 //! The kind is [`FindingKind::ArityMismatch`], as in
 //! [`async_python`](super::async_python).
@@ -84,6 +112,9 @@ use super::{
 use crate::{EntityKind, Language};
 use std::ops::Range;
 use tree_sitter::{Node, Tree};
+
+/// Functions that raise when they are given something that can't be awaited.
+const CONSUMERS: [&str; 3] = ["asyncio.run", "asyncio.create_task", "asyncio.gather"];
 
 /// Words of a file that may bind a name to something else at run time.
 const REPLACES: [&str; 7] = [
@@ -173,7 +204,10 @@ fn check_home(
             || is_async(f, BASE, full) != Some(true)
             || is_async(f, y, full) != Some(true)
             || is_async(f, MERGED, full) != Some(false)
-            || !files.iter().any(|c| may_use(c, y, class, name))
+            || !files
+                .iter()
+                .enumerate()
+                .any(|(i, c)| may_use(c, y, class, name, i == home))
             || match class {
                 None => opaque.iter().any(|text| may_replace(text, name)),
                 Some(class) => {
@@ -195,21 +229,26 @@ fn check_home(
         if class.is_some() && kind != Kind::Plain {
             continue;
         }
+        let on_self = class.is_some_and(|class| {
+            adds_self_call(f, y, name) && !may_be_mixed_in(files, opaque, class)
+        });
         let target = Target {
             files,
+            opaque,
             home,
             full,
             class,
             name,
             kind,
+            on_self,
         };
         let mut added = Vec::new();
         for (i, user) in files.iter().enumerate() {
-            if !may_use(user, y, class, name) {
+            if !may_use(user, y, class, name, i == home) {
                 continue;
             }
-            if let Some(lines) = target.added(i, x, y) {
-                added.push((user.path, lines));
+            if let Some(uses) = target.added(i, x, y) {
+                added.push((user.path, uses));
             }
         }
         if added.is_empty()
@@ -224,28 +263,46 @@ fn check_home(
         {
             continue;
         }
-        for (path, lines) in added {
-            out.push(finding(path, &target, side, &lines));
+        for (path, uses) in added {
+            out.push(finding(path, &target, side, uses));
         }
     }
 }
 
 /// Whether version `y` of `f` may add a use of the function `name`, or of the
-/// method `name` of `class`, as far as the merged text shows.
-fn may_use(f: &FileAnalysis, y: usize, class: Option<&str>, name: &str) -> bool {
+/// method `name` of `class`, as far as the texts show. `home` tells whether `f`
+/// defines it.
+fn may_use(f: &FileAnalysis, y: usize, class: Option<&str>, name: &str, home: bool) -> bool {
     let merged = f.src[MERGED];
-    f.lang == Language::Python
-        && f.src[y] != f.src[BASE]
-        && mentions(merged, name)
-        && mentions(merged, "async")
-        && match class {
-            None => mentions(merged, "await") || mentions(merged, "for"),
-            Some(class) => {
-                mentions(merged, "await")
-                    && merged.contains(&format!("{class}("))
-                    && merged.contains(&format!(".{name}"))
-            }
+    if f.lang != Language::Python || f.src[y] == f.src[BASE] || !mentions(merged, name) {
+        return false;
+    }
+    let syntax = |word| mentions(merged, "async") && mentions(merged, word);
+    let consumed = || CONSUMERS.iter().any(|form| merged.contains(form));
+    match class {
+        None => syntax("await") || syntax("for") || consumed(),
+        Some(class) => {
+            (syntax("await") || consumed())
+                && ((merged.contains(&format!("{class}(")) && merged.contains(&format!(".{name}")))
+                    || (home && adds_self_call(f, y, name)))
         }
+    }
+}
+
+/// Whether the text of version `y` of `f` has more `self.name` than base.
+fn adds_self_call(f: &FileAnalysis, y: usize, name: &str) -> bool {
+    let member = format!("self.{name}");
+    let count = |src: &str| {
+        src.match_indices(member.as_str())
+            .filter(|(at, found)| {
+                let next = src
+                    .get(at + found.len()..)
+                    .and_then(|rest| rest.chars().next());
+                !next.is_some_and(|c| c.is_alphanumeric() || c == '_')
+            })
+            .count()
+    };
+    count(f.src[y]) > count(f.src[BASE])
 }
 
 /// What the function gives, before and after it lost its `async`.
@@ -425,9 +482,23 @@ fn any_block(statement: Node, src: &str) -> bool {
     found
 }
 
-/// `lines` are those of the new uses.
-fn finding(path: Option<&str>, target: &Target, side: MergeSide, lines: &[usize]) -> Finding {
+/// `uses` are the lines and forms ([`breaks`]) of the new uses.
+fn finding(
+    path: Option<&str>,
+    target: &Target,
+    side: MergeSide,
+    uses: Vec<(usize, &'static str)>,
+) -> Finding {
     let name = target.name;
+    let mut lines = Vec::new();
+    let mut forms = Vec::new();
+    for (line, form) in uses {
+        lines.push(line);
+        if !forms.contains(&form) {
+            forms.push(form);
+        }
+    }
+    lines.dedup();
     let shown: Vec<String> = lines.iter().map(usize::to_string).collect();
     let place = match shown.split_last() {
         Some((last, before)) if !before.is_empty() => {
@@ -435,20 +506,21 @@ fn finding(path: Option<&str>, target: &Target, side: MergeSide, lines: &[usize]
         }
         _ => format!("line {}", shown.concat()),
     };
-    let (made, added) = match (target.kind, target.class) {
-        (Kind::Plain, Some(class)) => (
-            format!("`{}` a plain method", target.full),
-            format!("`await` of `{name}()` on a `{class}`"),
-        ),
-        (Kind::Plain, None) => (
-            format!("`{name}` a plain function"),
-            format!("`await {name}()`"),
-        ),
-        (Kind::Generator, _) => (
-            format!("the generator `{name}` sync"),
-            format!("`async for` over `{name}()`"),
-        ),
+    let made = match (target.kind, target.class) {
+        (Kind::Plain, Some(_)) => format!("`{}` a plain method", target.full),
+        (Kind::Plain, None) => format!("`{name}` a plain function"),
+        (Kind::Generator, _) => format!("the generator `{name}` sync"),
     };
+    let added: Vec<String> = forms
+        .into_iter()
+        .map(|form| match (target.kind, target.class) {
+            (Kind::Generator, _) => format!("`{form}` over `{name}()`"),
+            (Kind::Plain, Some(class)) => format!("`{form}` of `{name}()` on a `{class}`"),
+            (Kind::Plain, None) if form == "await" => format!("`await {name}()`"),
+            (Kind::Plain, None) => format!("`{form}({name}())`"),
+        })
+        .collect();
+    let added = added.join(" and ");
     Finding {
         path: path.map(str::to_string),
         kind: FindingKind::ArityMismatch,
@@ -462,25 +534,85 @@ fn finding(path: Option<&str>, target: &Target, side: MergeSide, lines: &[usize]
     }
 }
 
-/// Whether `call`, which gives what `kind` says, is used in a way that only
-/// works on what the `async def` gave, where the syntax allows that.
-fn breaks(call: Node, kind: Kind) -> bool {
+/// How `call`, which gives what `kind` says, is used in a way that only works
+/// on what the `async def` gave, where the syntax allows that: `await`,
+/// `async for` or one of [`CONSUMERS`].
+fn breaks(call: Node, kind: Kind, src: &str) -> Option<&'static str> {
     let value = outside_parentheses(call);
-    let used = value.parent().is_some_and(|p| match kind {
-        Kind::Plain => p.kind() == "await",
+    let parent = value.parent()?;
+    let form = match kind {
+        Kind::Plain if parent.kind() == "await" => "await",
+        Kind::Plain => return consumer(call, src),
         Kind::Generator => {
-            matches!(p.kind(), "for_statement" | "for_in_clause")
-                && is_field(p, "right", value)
-                && has_async(p)
+            let iterates = matches!(parent.kind(), "for_statement" | "for_in_clause")
+                && is_field(parent, "right", value)
+                && has_async(parent);
+            if !iterates {
+                return None;
+            }
+            "async for"
         }
-    });
-    used && scope_of(call).is_some_and(|scope| {
-        scope.kind() == "function_definition"
-            && has_async(scope)
-            && scope
-                .child_by_field_name("body")
-                .is_some_and(|body| body.start_byte() <= call.start_byte())
+    };
+    let scope = scope_of(call)?;
+    (has_async(scope) && in_body(call, scope)).then_some(form)
+}
+
+/// Which of [`CONSUMERS`] `call` is itself a positional argument of, in a place
+/// where that function accepts a coroutine. Whether `asyncio` is the module is
+/// for [`Target::asyncio_is_module`] to tell.
+fn consumer(call: Node, src: &str) -> Option<&'static str> {
+    let value = outside_parentheses(call);
+    let arguments = value.parent().filter(|p| p.kind() == "argument_list")?;
+    let outer = arguments.parent().filter(|p| p.kind() == "call")?;
+    let form = consumer_name(outer.child_by_field_name("function")?, src)?;
+    if form != "asyncio.gather" {
+        // They take one positional argument.
+        let mut c = arguments.walk();
+        let other = arguments
+            .named_children(&mut c)
+            .any(|n| n.id() != value.id() && !n.is_extra() && n.kind() != "keyword_argument");
+        if other {
+            return None;
+        }
+    }
+    let works = match scope_of(call) {
+        // Only `run` needs no running event loop, and allows none.
+        None => form == "asyncio.run",
+        Some(scope) => in_body(call, scope) && !(form == "asyncio.run" && has_async(scope)),
+    };
+    works.then_some(form)
+}
+
+/// Which of [`CONSUMERS`] the expression `node` spells.
+fn consumer_name(node: Node, src: &str) -> Option<&'static str> {
+    if node.kind() != "attribute" || receiver(node, src) != Some("asyncio") {
+        return None;
+    }
+    let name = node_field(node, "attribute", src)?;
+    CONSUMERS
+        .into_iter()
+        .find(|form| form.strip_prefix("asyncio.") == Some(name))
+}
+
+/// Whether `text` seems to assign to one of [`CONSUMERS`]: `asyncio.run = f`.
+fn sets_consumer(text: &str) -> bool {
+    CONSUMERS.iter().any(|form| {
+        text.match_indices(form).any(|(at, found)| {
+            text.get(at + found.len()..).is_some_and(|rest| {
+                let rest = rest.trim_start();
+                rest.starts_with('=') && !rest.starts_with("==")
+            })
+        })
     })
+}
+
+/// Whether `scope`, which `node` is in, is a function with `node` in its body,
+/// not in the default of a parameter.
+fn in_body(node: Node, scope: Node) -> bool {
+    scope.kind() == "function_definition"
+        && scope
+            .child_by_field_name("body")
+            .is_some_and(|body| body.start_byte() <= node.start_byte())
 }
 
 /// Whether a `def` or `for` has `async` in front.
@@ -494,13 +626,15 @@ fn has_async(node: Node) -> bool {
 struct Use<'s> {
     /// The line of the call, from 1.
     line: usize,
+    /// How it is used ([`breaks`]).
+    form: &'static str,
     /// The name of the function it is in, and the text of the line, which
     /// tell it from other uses in another version of the file.
     key: (&'s str, &'s str),
 }
 
 impl<'s> Use<'s> {
-    fn of(node: Node, src: &'s str) -> Use<'s> {
+    fn of(node: Node, src: &'s str, form: &'static str) -> Use<'s> {
         let function = scope_of(node).and_then(|scope| node_field(scope, "name", src));
         let at = node.start_byte();
         let before = src.get(..at).and_then(|text| text.rfind('\n'));
@@ -509,6 +643,7 @@ impl<'s> Use<'s> {
             .and_then(|rest| rest.lines().next());
         Use {
             line: node.start_position().row + 1,
+            form,
             key: (
                 function.unwrap_or_default(),
                 text.unwrap_or_default().trim(),
@@ -539,19 +674,23 @@ impl Uses<'_> {
 /// A function that `files[home]` defines, or a method of its class.
 struct Target<'f, 'a> {
     files: &'f [FileAnalysis<'a>],
+    /// The texts of files that can't be read.
+    opaque: &'f [&'f str],
     home: usize,
     /// The name of the entity: `name`, or `class.name`.
     full: &'f str,
     class: Option<&'f str>,
     name: &'f str,
     kind: Kind,
+    /// Whether `self.name()` in a method of the class certainly calls this one.
+    on_self: bool,
 }
 
 impl<'a> Target<'_, 'a> {
-    /// The lines of the uses in the merged file `i` that version `y` added and
-    /// version `x`, with the sync function, does not have. `None` if there are
-    /// none or that is unknown.
-    fn added(&self, i: usize, x: usize, y: usize) -> Option<Vec<usize>> {
+    /// The lines and forms of the uses in the merged file `i` that version `y`
+    /// added and version `x`, with the sync function, does not have. `None` if
+    /// there are none or that is unknown.
+    fn added(&self, i: usize, x: usize, y: usize) -> Option<Vec<(usize, &'static str)>> {
         let f = self.files.get(i)?;
         if f.src[y] == f.src[BASE] {
             return None;
@@ -562,9 +701,8 @@ impl<'a> Target<'_, 'a> {
         if count == 0 || self.uses(i, y)?.growth(&self.uses(i, BASE)?) == 0 {
             return None;
         }
-        let mut lines = new_lines(merged.sure, &before.sure, count);
-        lines.dedup();
-        (!lines.is_empty()).then_some(lines)
+        let new = new_lines(merged.sure, &before.sure, count);
+        (!new.is_empty()).then_some(new)
     }
 
     /// Whether the merged files together have more such uses than version `x`:
@@ -622,7 +760,9 @@ impl<'a> Target<'_, 'a> {
         if !f.tree_ok(v) || may_replace(src, self.name) {
             return None;
         }
-        let guards = mentions(src, "TypeError") || mentions(src, "AttributeError");
+        let guards = ["TypeError", "AttributeError", "ValueError"]
+            .iter()
+            .any(|error| mentions(src, error));
         let asks = ASKS.iter().any(|word| mentions(src, word));
         let tree = f.tree(v)?;
         let calls = match self.class {
@@ -633,12 +773,66 @@ impl<'a> Target<'_, 'a> {
             calls: calls.len(),
             ..Uses::default()
         };
+        let mut is_module = None;
         for (call, certain) in calls {
-            if certain && !asks && breaks(call, self.kind) && !(guards && guarded(call, src)) {
-                uses.sure.push(Use::of(call, src));
+            if !certain || asks {
+                continue;
+            }
+            let Some(form) = breaks(call, self.kind, src) else {
+                continue;
+            };
+            if guards && guarded(call, src, form) {
+                continue;
+            }
+            // Otherwise the use is only uncertain: `calls` has it.
+            if !CONSUMERS.contains(&form)
+                || *is_module.get_or_insert_with(|| self.asyncio_is_module(tree.root_node(), src))
+            {
+                uses.sure.push(Use::of(call, src, form));
             }
         }
         Some(uses)
+    }
+
+    /// Whether `asyncio` certainly means the module of the standard library all
+    /// over the file `src` with the root `root`, with its own [`CONSUMERS`]:
+    /// the file binds the name once, by an `import asyncio` that is a statement
+    /// of the module, and no merged file is a module of that name or may
+    /// replace it or one of them.
+    fn asyncio_is_module(&self, root: Node, src: &str) -> bool {
+        let shadows = |path: &str| {
+            ["asyncio.py", "asyncio/__init__.py"].iter().any(|name| {
+                path.strip_suffix(name)
+                    .is_some_and(|dir| dir.is_empty() || dir.ends_with('/'))
+            })
+        };
+        let replaced = self
+            .files
+            .iter()
+            .filter(|f| f.lang == Language::Python)
+            .map(|f| f.src[MERGED])
+            .chain(self.opaque.iter().copied())
+            .chain([src])
+            .any(|text| may_replace(text, "asyncio") || sets_consumer(text));
+        if replaced || self.files.iter().filter_map(|f| f.path).any(shadows) {
+            return false;
+        }
+        let mut import = None;
+        let unsure = any_under(root, |n| match n.kind() {
+            "wildcard_import" => true,
+            "attribute" => is_target(n) && consumer_name(n, src).is_some(),
+            "identifier" if is_variable(n, src, "asyncio") && !only_names_module(n) => {
+                match module_import(n) {
+                    Some(bound) => import.replace(bound).is_some(),
+                    None => !is_read(n),
+                }
+            }
+            _ => false,
+        });
+        !unsure
+            && import.is_some_and(|(module, statement)| {
+                src.get(module.byte_range()) == Some("asyncio") && is_top_level(statement)
+            })
     }
 
     /// Every `x.load` in version `v` of `f`, which is file `i`, in the order of
@@ -655,7 +849,9 @@ impl<'a> Target<'_, 'a> {
     ) -> Vec<(Node<'t>, bool)> {
         let src = f.src[v];
         let within = self.class_scope(f, i, v, tree.root_node(), class);
+        let on_self = self.on_self && i == self.home;
         let mut known = Vec::new();
+        let mut methods = Vec::new();
         let mut calls = Vec::new();
         walk(tree, |node| {
             if node.kind() != "attribute" || node_field(node, "attribute", src) != Some(self.name) {
@@ -664,12 +860,15 @@ impl<'a> Target<'_, 'a> {
             let call = node
                 .parent()
                 .filter(|p| p.kind() == "call" && is_field(*p, "function", node));
-            calls.push(match (call, &within) {
-                (Some(call), Some(within)) => {
-                    let certain = is_on_instance(call, node, src, class, within, &mut known);
+            calls.push(match call {
+                Some(call) => {
+                    let certain = (on_self && is_on_self(call, node, src, class, &mut methods))
+                        || within.as_ref().is_some_and(|within| {
+                            is_on_instance(call, node, src, class, within, &mut known)
+                        });
                     (call, certain)
                 }
-                _ => (call.unwrap_or(node), false),
+                None => (node, false),
             });
         });
         calls
@@ -961,6 +1160,103 @@ fn method_may_differ(files: &[FileAnalysis], home: usize, class: &str, name: &st
     })
 }
 
+/// Whether the `self` of a method of `class` may be an instance of a subclass
+/// that finds another method first, from a base the merge doesn't show: a file
+/// that names the class can't be read, has a class with more than one base or
+/// with bases that are computed, or changes how attributes are looked up.
+/// [`method_may_differ`] finds the methods the merge shows. Reads one tree at
+/// a time.
+fn may_be_mixed_in(files: &[FileAnalysis], opaque: &[&str], class: &str) -> bool {
+    opaque
+        .iter()
+        .any(|text| mentions(text, class) && mentions(text, "class"))
+        || files.iter().any(|f| {
+            let src = f.src[MERGED];
+            if f.lang != Language::Python || !mentions(src, class) {
+                return false;
+            }
+            if !f.tree_ok(MERGED) || mentions(src, "__getattribute__") {
+                return true;
+            }
+            let Some(tree) = f.tree(MERGED) else {
+                return true;
+            };
+            any_under(tree.root_node(), |n| {
+                n.kind() == "class_definition"
+                    && n.child_by_field_name("superclasses")
+                        .is_some_and(|bases| may_mix(bases, src, class))
+            })
+        })
+}
+
+/// Whether the `bases` of a class are more than one, or may be: `*B`, or a
+/// call that is given `class`.
+fn may_mix(bases: Node, src: &str, class: &str) -> bool {
+    let mut c = bases.walk();
+    let mut count = 0;
+    let unclear = bases.named_children(&mut c).any(|n| match n.kind() {
+        "comment" | "keyword_argument" => false,
+        "list_splat" => true,
+        kind => {
+            count += 1;
+            count > 1
+                || (kind == "call"
+                    && src
+                        .get(n.byte_range())
+                        .map_or(true, |text| mentions(text, class)))
+        }
+    });
+    unclear
+}
+
+/// Whether `call`, of the `attribute` `self.load`, is on the `self` of an
+/// undecorated method directly in the top-level `class`, which never binds
+/// that name again. `known` keeps that last answer for the methods searched so
+/// far, by their ids, so that many calls don't search one again.
+fn is_on_self(
+    call: Node,
+    attribute: Node,
+    src: &str,
+    class: &str,
+    known: &mut Vec<(usize, bool)>,
+) -> bool {
+    if receiver(attribute, src) != Some("self") {
+        return false;
+    }
+    let Some(method) = scope_of(call).filter(|scope| scope.kind() == "function_definition") else {
+        return false;
+    };
+    // The parent of a decorated method is no `block`.
+    let in_class = method
+        .parent()
+        .filter(|body| body.kind() == "block")
+        .and_then(|body| body.parent())
+        .is_some_and(|c| {
+            c.kind() == "class_definition"
+                && node_field(c, "name", src) == Some(class)
+                && is_top_level(c)
+        });
+    if !in_class {
+        return false;
+    }
+    let own = method
+        .child_by_field_name("parameters")
+        .and_then(only_child)
+        .filter(|first| is_named(*first, src, "self"));
+    let Some(own) = own else {
+        return false;
+    };
+    let id = method.id();
+    if let Some((_, keeps)) = known.iter().find(|(method, _)| *method == id) {
+        return *keeps;
+    }
+    let keeps = !any_under(method, |n| {
+        is_variable(n, src, "self") && n.id() != own.id() && !is_read(n)
+    });
+    known.push((id, keeps));
+    keeps
+}
+
 /// What a function binds a variable to.
 #[derive(Debug, Clone, Copy)]
 enum Bound {
@@ -1123,9 +1419,9 @@ fn is_async(f: &FileAnalysis, v: usize, name: &str) -> Option<bool> {
     }
 }
 
-/// The lines of the first `count` of the `merged` uses that are not among
-/// `before`, those of the version with the async function.
-fn new_lines(merged: Vec<Use>, before: &[Use], count: usize) -> Vec<usize> {
+/// The lines and forms of the first `count` of the `merged` uses that are not
+/// among `before`, those of the version with the async function.
+fn new_lines(merged: Vec<Use>, before: &[Use], count: usize) -> Vec<(usize, &'static str)> {
     let mut old: Vec<_> = before.iter().map(|u| u.key).collect();
     let mut new = merged;
     new.retain(|u| match old.iter().position(|key| *key == u.key) {
@@ -1135,7 +1431,7 @@ fn new_lines(merged: Vec<Use>, before: &[Use], count: usize) -> Vec<usize> {
         }
         None => true,
     });
-    new.iter().take(count).map(|u| u.line).collect()
+    new.iter().take(count).map(|u| (u.line, u.form)).collect()
 }
 
 /// Whether `node` is an identifier spelled `name`.
@@ -1405,13 +1701,16 @@ fn binding_scope(statement: Node) -> Option<Node> {
     whole.then_some(scope)
 }
 
-/// Whether `call` is in a `try` or `with` statement that names the error of an
-/// `await` or `async for` over something else.
-fn guarded(call: Node, src: &str) -> bool {
+/// Whether `call`, used in `form`, is in a `try` or `with` statement that names
+/// the error of that use of something else. `asyncio.run(1)` raises a
+/// `ValueError` up to Python 3.13, and a `TypeError` in later versions.
+fn guarded(call: Node, src: &str, form: &str) -> bool {
     std::iter::successors(call.parent(), |n| n.parent()).any(|n| {
         matches!(n.kind(), "try_statement" | "with_statement")
             && src.get(n.byte_range()).map_or(true, |t| {
-                mentions(t, "TypeError") || mentions(t, "AttributeError")
+                mentions(t, "TypeError")
+                    || mentions(t, "AttributeError")
+                    || (form == "asyncio.run" && mentions(t, "ValueError"))
             })
     })
 }
@@ -1469,6 +1768,26 @@ mod tests {
     }
 
     #[test]
+    fn no_tree_is_read_unless_asyncio_is_given_a_call_that_lost_its_async() {
+        const ASYNC: &str = "async def load():\n    return 1\n";
+        const SYNC: &str = "def load():\n    return 1\n";
+        const EDITED: &str = "async def load():\n    return 2  # not sync\n";
+        const USE: &str =
+            "import asyncio\nimport a\n\n\ndef use():\n    return asyncio.run(a.load())\n";
+        const SLEEP: &str =
+            "import asyncio\nimport a\n\n\ndef use():\n    return asyncio.sleep(a.load())\n";
+        let user = ("b.py", ["", "", USE, USE]);
+        for a in [[ASYNC; 4], [ASYNC, EDITED, ASYNC, EDITED]] {
+            assert_eq!(run_without_trees([("a.py", a), user]), (0, 0), "{a:?}");
+        }
+        let dropped = ("a.py", [ASYNC, SYNC, ASYNC, SYNC]);
+        for b in [["", "", SLEEP, SLEEP], [USE; 4], ["", USE, "", USE]] {
+            assert_eq!(run_without_trees([dropped, ("b.py", b)]), (0, 0), "{b:?}");
+        }
+        assert_eq!(run_without_trees([dropped, user]), (1, USE.len()));
+    }
+
+    #[test]
     fn no_tree_is_read_unless_a_method_lost_its_async() {
         const ASYNC: &str = "class K:\n    async def load(self):\n        return 1\n";
         const SYNC: &str = "class K:\n    def load(self):\n        return 1\n";
@@ -1500,6 +1819,41 @@ mod tests {
             assert_eq!(run_without_trees([dropped, ("b.py", b)]), (0, 0), "{b:?}");
         }
         assert_eq!(run_without_trees([dropped, user]), (1, USE.len()));
+    }
+
+    #[test]
+    fn no_tree_is_read_unless_a_method_lost_its_async_and_self_calls_it() {
+        const ASYNC: &str = "class K:\n    async def load(self):\n        return 1\n";
+        const SYNC: &str = "class K:\n    def load(self):\n        return 1\n";
+        const USE: &str = "\n    async def total(self):\n        return await self.load()\n";
+        const OTHER: &str = "\n    async def total(self):\n        return await self.loader()\n";
+        let text = |parts: &[&str]| -> &'static str { parts.concat().leak() };
+        let none = ("b.py", [""; 4]);
+        let used = [ASYNC, SYNC, text(&[ASYNC, USE]), text(&[SYNC, USE])];
+        for a in [
+            // No new `self.load`, also when base has one.
+            [ASYNC, SYNC, text(&[ASYNC, OTHER]), text(&[SYNC, OTHER])],
+            [
+                text(&[ASYNC, USE]),
+                text(&[SYNC, USE]),
+                text(&[ASYNC, USE, "\nx = 1\n"]),
+                text(&[SYNC, USE, "\nx = 1\n"]),
+            ],
+            // Still async.
+            [ASYNC, ASYNC, text(&[ASYNC, USE]), text(&[ASYNC, USE])],
+            [
+                ASYNC,
+                text(&["x = 1\n", ASYNC]),
+                text(&[ASYNC, USE]),
+                text(&["x = 1\n", ASYNC, USE]),
+            ],
+        ] {
+            assert_eq!(run_without_trees([("a.py", a), none]), (0, 0), "{a:?}");
+        }
+        let longest = used.iter().map(|src| src.len()).max().unwrap();
+        let (found, peak) = run_without_trees([("a.py", used), none]);
+        assert_eq!(found, 1);
+        assert!(0 < peak && peak <= longest, "{peak}");
     }
 
     #[test]

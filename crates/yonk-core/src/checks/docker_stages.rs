@@ -1,5 +1,6 @@
 //! A Dockerfile build stage or variable that one side renamed or removed, where
-//! the other side added a use of it (beads yonk-1lp83.109 and yonk-1lp83.202).
+//! the other side added a use of it (beads yonk-1lp83.109, yonk-1lp83.202 and
+//! yonk-1lp83.377).
 //!
 //! # Stages
 //!
@@ -24,10 +25,46 @@
 //! - `ONBUILD` instructions;
 //! - a stage that was only moved below its use, or whose name the merge still
 //!   declares elsewhere;
-//! - stages named outside the Dockerfile (`--target`, bake and Compose files).
+//! - stages named outside the Dockerfile, but for the targets below.
 //!
 //! An image or directory that `--build-context` supplies under the lost name
 //! can't be seen, so such a use would be reported although it builds.
+//!
+//! # Targets
+//!
+//! One side turns `FROM a AS build` into `AS compile`, the other adds
+//! `docker build --target build .` to a workflow, or `target: build` to a
+//! service of a Compose file. The build stops with "target stage "build" could
+//! not be found". Reported in the workflow or Compose file, once per file and
+//! lost name, for `docker build`, `docker buildx build` and
+//! `services.<name>.build.target`, when all of this holds:
+//!
+//! - The stage is lost as above, from the `Dockerfile` at the root.
+//! - The build certainly reads that file: its context is `.`, the step runs at
+//!   the root, and the Compose file is a main one at the root. Any option that
+//!   isn't known to be harmless means doubt.
+//! - The adding side and the merge have the use, and that side has more of them
+//!   than base.
+//! - No YAML file of the merge has the name as a target on the removing side:
+//!   that side was broken already.
+//!
+//! Missed:
+//! - `-f` and `dockerfile:`, even for the `Dockerfile` at the root, and any
+//!   other directory or spelling of the context (`./`);
+//! - commands with a quote or a variable (`-t "$TAG"`), a redirection, a pipe
+//!   or a word before `docker` (`sudo`, `DOCKER_BUILDKIT=1`), and scripts with
+//!   control flow, `cd`, `||` or a word such as `test` ([`targets::GIVE_UP`]),
+//!   even as an argument, unless it is the target;
+//! - jobs that mention a Dockerfile or fetch other files, and steps that may be
+//!   skipped or fail without failing the job;
+//! - Compose services with flow maps, no `context`, or `extends`, and Compose
+//!   files with an `include`, an anchor, or a second main or an override file
+//!   in the merge;
+//! - bake files, `docker/build-push-action`, and scripts and Makefiles.
+//!
+//! This check gets only the files of the merge. So it doesn't see an unchanged
+//! workflow that names the lost stage already, nor an unchanged override file
+//! that sets another `target` or `dockerfile`.
 //!
 //! # Variables
 //!
@@ -143,6 +180,9 @@ const KNOWN: [&str; 33] = [
     "PGDATA",
 ];
 
+/// The file that a build reads without `-f`, for the check of targets.
+const ROOT: &str = "Dockerfile";
+
 /// A `FROM`, with its name in lower case.
 struct Stage {
     name: Option<String>,
@@ -204,10 +244,15 @@ struct Dockerfile {
 /// Push a finding onto `out` for each stage or variable that one side renamed or
 /// removed while the other side added a use of it.
 pub(super) fn run(files: &[FileVersions], out: &mut Vec<Finding>) {
-    for f in files {
-        if is_dockerfile(f.path) && both_changed(f) {
+    for f in files.iter().filter(|f| is_dockerfile(f.path)) {
+        let targets = if f.path == ROOT && is_usable(f) && f.ours != f.theirs {
+            targets::Targets::new(files)
+        } else {
+            None
+        };
+        if both_changed(f) || targets.is_some() {
             // `None`: something in the file can't be read with certainty.
-            out.extend(check_file(f).unwrap_or_default());
+            out.extend(check_file(f, targets.as_ref()).unwrap_or_default());
         }
     }
 }
@@ -221,28 +266,42 @@ fn is_dockerfile(path: &str) -> bool {
         || name.ends_with(".dockerfile")
 }
 
-fn both_changed(f: &FileVersions) -> bool {
+fn is_usable(f: &FileVersions) -> bool {
     [f.base, f.ours, f.theirs, f.merged]
         .iter()
         .all(|t| !t.is_empty() && t.len() <= MAX_FILE_BYTES)
-        && f.ours != f.base
-        && f.theirs != f.base
-        && f.ours != f.theirs
 }
 
-fn check_file(f: &FileVersions) -> Option<Vec<Finding>> {
+fn both_changed(f: &FileVersions) -> bool {
+    is_usable(f) && f.ours != f.base && f.theirs != f.base && f.ours != f.theirs
+}
+
+/// The findings for one Dockerfile, and for the `targets` that name its stages.
+fn check_file(f: &FileVersions, targets: Option<&targets::Targets>) -> Option<Vec<Finding>> {
     let base = parse(f.base)?;
-    let ours = parse(f.ours)?;
-    let theirs = parse(f.theirs)?;
+    // A side that is as base isn't parsed again.
+    let changed = |text: &str| match text == f.base {
+        true => Some(None),
+        false => parse(text).map(Some),
+    };
+    let (ours, theirs) = (changed(f.ours)?, changed(f.theirs)?);
+    let (ours, theirs) = (
+        ours.as_ref().unwrap_or(&base),
+        theirs.as_ref().unwrap_or(&base),
+    );
     let sides = [
-        (MergeSide::Ours, &ours, &theirs),
-        (MergeSide::Theirs, &theirs, &ours),
+        (MergeSide::Ours, ours, theirs),
+        (MergeSide::Theirs, theirs, ours),
     ]
     .map(|(side, remover, adder)| (side, remover, adder, lost(&base, remover, adder)));
-    let vars = [
-        lost_vars(&base, &ours, &theirs),
-        lost_vars(&base, &theirs, &ours),
-    ];
+    let vars = if both_changed(f) {
+        [
+            lost_vars(&base, ours, theirs),
+            lost_vars(&base, theirs, ours),
+        ]
+    } else {
+        Default::default()
+    };
     if sides.iter().all(|(.., names)| names.is_empty()) && vars.iter().all(BTreeSet::is_empty) {
         return None;
     }
@@ -254,11 +313,15 @@ fn check_file(f: &FileVersions) -> Option<Vec<Finding>> {
             if merged.declares(name) || remover.uses.iter().any(|u| u.name == name) {
                 continue;
             }
+            let new = new_name(name, &base, remover);
+            if let Some(targets) = targets {
+                targets.check(name, new, side, &mut found);
+            }
             let mut uses = merged.uses.iter().filter(|u| u.name == name);
             let Some(used) = uses.find(|u| is_added(u, &base, adder)) else {
                 continue;
             };
-            let change = match new_name(name, &base, remover) {
+            let change = match new {
                 Some(new) => format!("renamed the stage `{name}` to `{new}`"),
                 None => format!("removed the stage `{name}`"),
             };
@@ -277,7 +340,7 @@ fn check_file(f: &FileVersions) -> Option<Vec<Finding>> {
         }
     }
     // Doubt about the variables says nothing about the stages.
-    let files = [&base, &ours, &theirs, &merged];
+    let files = [&base, ours, theirs, &merged];
     found.extend(check_vars(f, files, vars).unwrap_or_default());
     Some(found)
 }
@@ -918,4 +981,616 @@ fn each_instruction(text: &str, mut read: impl FnMut(&str) -> Option<()>) -> Opt
         return Some(());
     }
     read(&open)
+}
+
+/// The builds outside the Dockerfile that name a stage: `docker build --target`
+/// in a workflow and `target:` in a Compose file. The readers of YAML and shell
+/// follow those of `compose_refs.rs`.
+mod targets {
+    use super::{is_stage_name, ROOT};
+    use crate::checks::{
+        is_yaml_block_header, is_yaml_path, yaml_quoted, yaml_split_key, yaml_uncommented,
+        FileVersions, Finding, FindingKind, MergeSide, BASE, MAX_FILE_BYTES,
+    };
+    use crate::structured::{yaml, Structured};
+    use std::borrow::Cow;
+    use std::collections::HashSet;
+
+    /// The Compose files that Compose reads by itself at the root.
+    const COMPOSE: [&str; 4] = [
+        "compose.yml",
+        "compose.yaml",
+        "docker-compose.yml",
+        "docker-compose.yaml",
+    ];
+    const OVERRIDES: [&str; 4] = [
+        "compose.override.yml",
+        "compose.override.yaml",
+        "docker-compose.override.yml",
+        "docker-compose.override.yaml",
+    ];
+
+    /// The keys of a `build` that change neither the Dockerfile nor its stages.
+    const BUILD_KEYS: [&str; 15] = [
+        "context",
+        "target",
+        "args",
+        "labels",
+        "cache_from",
+        "cache_to",
+        "platforms",
+        "tags",
+        "network",
+        "no_cache",
+        "pull",
+        "shm_size",
+        "secrets",
+        "ssh",
+        "extra_hosts",
+    ];
+
+    /// The options of `docker build` that change neither, with a value.
+    const WITH_VALUE: [&str; 9] = [
+        "-t",
+        "--tag",
+        "--build-arg",
+        "--label",
+        "--platform",
+        "--cache-from",
+        "--cache-to",
+        "--network",
+        "--progress",
+    ];
+    /// And without one.
+    const WITHOUT_VALUE: [&str; 6] = ["--no-cache", "--pull", "--push", "--load", "-q", "--quiet"];
+
+    /// Text in a job that may give it another Dockerfile or commit.
+    const REPLACES_FILES: [&str; 13] = [
+        "ockerfile",
+        "git checkout",
+        "git switch",
+        "git clone",
+        "git pull",
+        "git reset",
+        "git apply",
+        "git merge",
+        "git restore",
+        "git -C",
+        "gh pr checkout",
+        "gh repo clone",
+        "download-artifact",
+    ];
+
+    /// Words that may change the directory, skip commands or ignore a failure.
+    /// So may `.`, but only as the first word of a command.
+    pub(super) const GIVE_UP: [&str; 34] = [
+        "cd", "pushd", "popd", "chdir", "if", "for", "while", "until", "case", "select",
+        "function", "test", "[", "[[", "{", "!", "exit", "return", "trap", "eval", "source",
+        "alias", "then", "do", "else", "command", "which", "type", "hash", "grep", "pgrep", "diff",
+        "cmp", "false",
+    ];
+
+    /// A line that is neither blank nor a comment: its column and its text from
+    /// there, without trailing space.
+    type Line<'a> = (usize, &'a str);
+
+    /// A key of a block map, the rest of its line, and the lines below it.
+    struct Entry<'l, 'a> {
+        key: &'a str,
+        value: &'a str,
+        body: &'l [Line<'a>],
+    }
+
+    impl<'l, 'a> Entry<'l, 'a> {
+        /// The value on the key's own line, without a comment.
+        fn inline(&self) -> &'a str {
+            yaml_uncommented(self.value)
+        }
+
+        /// The entries of the block map that is the value; `None` if it isn't one.
+        fn map(&self) -> Option<Vec<Entry<'l, 'a>>> {
+            self.inline().is_empty().then(|| entries(self.body))?
+        }
+
+        /// The value, if it is a scalar on the key's own line.
+        fn scalar(&self) -> Option<&'a str> {
+            scalar(self.value).filter(|_| self.body.is_empty())
+        }
+    }
+
+    /// A build that certainly reads the Dockerfile at the root.
+    #[derive(PartialEq)]
+    struct Use {
+        /// The job or service, for the message.
+        owner: String,
+        /// The stage, as written.
+        target: String,
+        /// The part that names the stage, for the message.
+        shown: String,
+    }
+
+    /// The files whose new builds are checked, and all files of the merge.
+    pub(super) struct Targets<'f, 'a> {
+        users: Vec<&'f FileVersions<'a>>,
+        files: &'f [FileVersions<'a>],
+    }
+
+    impl<'f, 'a> Targets<'f, 'a> {
+        /// `None` if no side changed a workflow or root Compose file that has a
+        /// target.
+        pub(super) fn new(files: &'f [FileVersions<'a>]) -> Option<Self> {
+            let named = |names: [&str; 4]| {
+                let named = files.iter().filter(move |f| names.contains(&f.path));
+                named.filter(|f| !f.merged.is_empty()).count()
+            };
+            // With two main files, Compose picks one.
+            let compose = named(COMPOSE) == 1 && named(OVERRIDES) == 0;
+            let users: Vec<_> = files
+                .iter()
+                .filter(|f| is_workflow(f.path) || (compose && COMPOSE.contains(&f.path)))
+                .filter(|f| {
+                    let is_new = |side: &str| side != f.base && side.contains("target");
+                    f.merged.contains("target")
+                        && (is_new(f.ours) || is_new(f.theirs))
+                        && versions(f).iter().all(|t| t.len() <= MAX_FILE_BYTES)
+                })
+                .collect();
+            (!users.is_empty()).then_some(Targets { users, files })
+        }
+
+        /// Push a finding for each file in which the other side than `remover`
+        /// added a build of the lost stage `name`, now called `new`.
+        pub(super) fn check(
+            &self,
+            name: &str,
+            new: Option<&str>,
+            remover: MergeSide,
+            found: &mut Vec<Finding>,
+        ) {
+            let adder = remover.other();
+            let mut added = self
+                .users
+                .iter()
+                .filter(|f| {
+                    let [before, now] = [BASE, adder.version()].map(|v| versions(f)[v]);
+                    now != before && names_target(now, name) > names_target(before, name)
+                })
+                .peekable();
+            if added.peek().is_none() {
+                return;
+            }
+            // That side was broken already.
+            let mut yaml = self.files.iter().filter(|f| is_yaml_path(f.path));
+            if yaml.any(|f| names_target(versions(f)[remover.version()], name) > 0) {
+                return;
+            }
+            let change = match new {
+                Some(new) => format!("renamed the stage `{name}` to `{new}` in {ROOT}"),
+                None => format!("removed the stage `{name}` from {ROOT}"),
+            };
+            for f in added {
+                let Some(user) = added_use(f, name, adder) else {
+                    continue;
+                };
+                found.push(Finding {
+                    path: Some(f.path.to_string()),
+                    kind: FindingKind::BrokenReference,
+                    symbol: name.to_string(),
+                    side: Some(remover),
+                    message: format!(
+                        "{} {change}, but {} added `{}` to {}",
+                        remover.name(),
+                        adder.name(),
+                        user.shown,
+                        user.owner,
+                    ),
+                });
+            }
+        }
+    }
+
+    fn versions<'a>(f: &FileVersions<'a>) -> [&'a str; 4] {
+        [f.base, f.ours, f.theirs, f.merged]
+    }
+
+    fn is_workflow(path: &str) -> bool {
+        path.strip_prefix(".github/workflows/")
+            .is_some_and(|name| !name.contains('/') && is_yaml_path(name))
+    }
+
+    /// The first build of the stage `name` in the merge that `adder` added.
+    /// `None` without one, or if a version can't be read with certainty.
+    fn added_use(f: &FileVersions, name: &str, adder: MergeSide) -> Option<Use> {
+        let read = |text: &str| match is_workflow(f.path) {
+            true => workflow_uses(text),
+            false => compose_uses(text),
+        };
+        let before = read(f.base)?;
+        let added = read(versions(f)[adder.version()])?;
+        let count = |uses: &[Use], u: &Use| uses.iter().filter(|x| *x == u).count();
+        let user = read(f.merged)?.into_iter().find(|u| {
+            u.target.eq_ignore_ascii_case(name) && count(&added, u) > count(&before, u)
+        })?;
+        // The strict reader costs a parse, so it comes last.
+        let readable = |t: &str| t.is_empty() || (is_readable(t) && !t.contains("BUILDKIT_SYNTAX"));
+        versions(f).into_iter().all(readable).then_some(user)
+    }
+
+    /// How often `text` has `target`, then `name` as a whole word, with only
+    /// what may stand between a key or option and its value. `name` is in lower
+    /// case.
+    fn names_target(text: &str, name: &str) -> usize {
+        let text = text.to_ascii_lowercase();
+        let is_part = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.');
+        text.match_indices("target")
+            .filter_map(|(i, word)| text.get(i + word.len()..))
+            .filter(|after| {
+                let value =
+                    after.trim_start_matches([' ', '\t', '\r', '\n', '=', ':', '"', '\'', '\\']);
+                value.len() < after.len()
+                    && value
+                        .strip_prefix(name)
+                        .is_some_and(|rest| !rest.starts_with(is_part))
+            })
+            .count()
+    }
+
+    /// Whether `text` is in the subset of YAML that the structural merge reads:
+    /// no anchors, duplicate keys, tabs or conflict markers.
+    fn is_readable(text: &str) -> bool {
+        let text = match text.ends_with('\n') {
+            true => Cow::Borrowed(text),
+            false => Cow::Owned(format!("{text}\n")),
+        };
+        matches!(yaml::merge(&text, &text, &text), Structured::Clean(_))
+    }
+
+    /// The certain builds of a Compose file with a `target`; `None` if it can't
+    /// be read or includes others.
+    fn compose_uses(text: &str) -> Option<Vec<Use>> {
+        let lines = lines(text)?;
+        let doc = entries(&lines)?;
+        if field(&doc, "include").is_some() {
+            return None;
+        }
+        let Some(services) = field(&doc, "services") else {
+            return Some(Vec::new());
+        };
+        let services = services.map()?;
+        Some(services.iter().filter_map(service_use).collect())
+    }
+
+    fn service_use(service: &Entry) -> Option<Use> {
+        let fields = service.map()?;
+        if field(&fields, "extends").is_some() {
+            return None;
+        }
+        let build = field(&fields, "build")?.map()?;
+        let target = field(&build, "target")?.scalar()?;
+        let certain = field(&build, "context")?.scalar()? == "."
+            && build.iter().all(|e| BUILD_KEYS.contains(&e.key))
+            && is_stage_name(target);
+        certain.then(|| Use {
+            owner: format!("the service `{}`", service.key),
+            target: target.to_string(),
+            shown: format!("target: {target}"),
+        })
+    }
+
+    /// The certain builds of a workflow with a `--target`; `None` if it can't be
+    /// read with certainty.
+    fn workflow_uses(text: &str) -> Option<Vec<Use>> {
+        let mut uses = Vec::new();
+        if text.is_empty() {
+            return Some(uses);
+        }
+        let lines = lines(text)?;
+        let doc = entries(&lines)?;
+        // A called workflow may run in another repository.
+        let plain = !text.contains("workflow_call") && runs_at_root(&doc);
+        for job in field(&doc, "jobs")?.map()? {
+            let fields = job.map()?;
+            let Some(steps) = field(&fields, "steps") else {
+                continue; // calls a workflow
+            };
+            if !steps.inline().is_empty() {
+                return None;
+            }
+            let items = block_items(steps.body)?;
+            let steps: Option<Vec<_>> = items.iter().map(|item| entries(item)).collect();
+            let steps = steps?;
+            if steps.iter().flatten().any(|e| e.key.starts_with('{')) {
+                return None; // a step in flow style
+            }
+            let replaced = |(_, l): &Line| REPLACES_FILES.iter().any(|r| l.contains(r));
+            let windows = field(&fields, "runs-on").is_some_and(|e| e.inline().contains("windows"));
+            if !plain
+                || windows
+                || !must_pass(&fields)
+                || !runs_at_root(&fields)
+                || job.body.iter().any(replaced)
+                || steps.iter().any(|s| checks_out_other(s))
+            {
+                continue;
+            }
+            for step in &steps {
+                let shell = shell_of(step).unwrap_or_default();
+                if !shell.iter().any(|l| l.contains("target")) {
+                    continue;
+                }
+                let commands = commands(&shell).unwrap_or_default();
+                let builds = commands.iter().filter_map(|c| build_command(c));
+                uses.extend(builds.map(|(program, target)| Use {
+                    owner: format!("the job `{}`", job.key),
+                    target: target.to_string(),
+                    shown: format!("{program} --target {target}"),
+                }));
+            }
+        }
+        Some(uses)
+    }
+
+    /// The shell lines of a step, if they certainly run at the root and their
+    /// failure fails the job.
+    fn shell_of<'a>(step: &[Entry<'_, 'a>]) -> Option<Vec<&'a str>> {
+        let run = field(step, "run").filter(|_| must_pass(step) && is_plain_shell(step))?;
+        if is_yaml_block_header(run.value) {
+            let below = run.body.iter().map(|&(_, text)| text);
+            return run.value.starts_with('|').then(|| below.collect());
+        }
+        run.scalar().map(|line| vec![line])
+    }
+
+    /// The program and target of a `docker build` whose context is certainly the
+    /// root, and its Dockerfile the one there.
+    fn build_command(command: &str) -> Option<(&'static str, &str)> {
+        let (program, args) = [
+            ("docker build", &["docker", "build"][..]),
+            ("docker buildx build", &["docker", "buildx", "build"]),
+        ]
+        .into_iter()
+        .find_map(|(program, start)| {
+            let mut words = command.split_whitespace();
+            start
+                .iter()
+                .all(|w| words.next() == Some(w))
+                .then_some((program, words))
+        })?;
+        let mut args = args;
+        let mut target = None;
+        let mut contexts = 0;
+        while let Some(word) = args.next() {
+            if WITHOUT_VALUE.contains(&word) {
+                continue;
+            }
+            if !word.starts_with('-') {
+                contexts += 1;
+                if word != "." {
+                    return None;
+                }
+                continue;
+            }
+            let (option, value) = match word.split_once('=') {
+                Some((option, value)) => (option, value),
+                None => (word, args.next()?),
+            };
+            if option == "--target" {
+                if target.replace(value).is_some() {
+                    return None;
+                }
+            } else if !WITH_VALUE.contains(&option) {
+                return None;
+            }
+        }
+        let target = target.filter(|t| contexts == 1 && is_stage_name(t))?;
+        Some((program, target))
+    }
+
+    /// The simple commands of a script that can be read whole: the one that a
+    /// quote, expansion or redirection is in, and those after it on the line, are
+    /// left out. `None` if it isn't certain that each command runs, at the root,
+    /// and fails the script.
+    fn commands(lines: &[&str]) -> Option<Vec<String>> {
+        let mut found = Vec::new();
+        let mut lines = lines.iter();
+        while let Some(first) = lines.next() {
+            let mut line = first.to_string();
+            while let Some(part) = line.strip_suffix('\\') {
+                let Some(next) = lines.next() else { break };
+                // Else the backslash stays, so that the line is cut there.
+                if part.ends_with(char::is_whitespace) {
+                    line.truncate(part.len());
+                }
+                line.push(' ');
+                line.push_str(next);
+            }
+            let count = |c: char| line.matches(c).count();
+            if ["||", "<<", "$'"].iter().any(|s| line.contains(s))
+                || line.trim_start().starts_with("${{") // any text at all
+                || count('(') != count(')')
+                || count('`') % 2 == 1
+                || ends_in_quote(&line)
+            {
+                return None;
+            }
+            for command in line.split(|c: char| ";&|()".contains(c)) {
+                let mut before = "";
+                for (i, word) in command.split_whitespace().enumerate() {
+                    // `test` is a common name of a stage.
+                    let is_target = before == "--target";
+                    if (GIVE_UP.contains(&word) && !is_target)
+                        || word.starts_with('+')
+                        || (i == 0 && matches!(word, "." | "exec"))
+                    {
+                        return None;
+                    }
+                    before = word;
+                }
+            }
+            if line.replace("&&", "").contains(['|', '&']) {
+                continue;
+            }
+            let code = yaml_uncommented(&line);
+            let cut = code.split_once(|c| "\"'`$(){}<>\\*?[]~!".contains(c));
+            let whole = cut.map_or(code, |(whole, _)| whole);
+            let commands = whole.split("&&").flat_map(|c| c.split(';'));
+            found.extend(commands.map(|c| c.trim().to_string()));
+            if cut.is_some() {
+                found.pop();
+            }
+        }
+        Some(found)
+    }
+
+    /// Whether a shell quote that opens on `line` is still open at its end.
+    fn ends_in_quote(line: &str) -> bool {
+        let mut open = None;
+        let mut chars = line.chars();
+        while let Some(c) = chars.next() {
+            match open {
+                _ if c == '\\' && open != Some('\'') => {
+                    chars.next();
+                }
+                Some(quote) if c == quote => open = None,
+                None if matches!(c, '"' | '\'') => open = Some(c),
+                _ => {}
+            }
+        }
+        open.is_some()
+    }
+
+    /// Whether a job or step certainly runs in some build, and fails it.
+    fn must_pass(fields: &[Entry]) -> bool {
+        let ignored = field(fields, "continue-on-error")
+            .is_some_and(|e| e.inline() != "false" || !e.body.is_empty());
+        let skipped = field(fields, "if").is_some_and(|e| {
+            let text = e.inline().trim_matches(['"', '\'']);
+            let text = text.strip_prefix("${{").unwrap_or(text).trim_start();
+            !e.body.is_empty()
+                || text.is_empty()
+                || text.starts_with("false")
+                || text.contains("failure()")
+                || text.contains("cancelled()")
+        });
+        !ignored && !skipped
+    }
+
+    /// Whether a step, or a `defaults.run`, keeps the root as the directory and
+    /// a POSIX shell.
+    fn is_plain_shell(fields: &[Entry]) -> bool {
+        let is_in = |key: &str, allowed: [&str; 2]| {
+            field(fields, key).map_or(true, |e| e.scalar().is_some_and(|v| allowed.contains(&v)))
+        };
+        is_in("working-directory", [".", "./"]) && is_in("shell", ["bash", "sh"])
+    }
+
+    /// [`is_plain_shell`] for the `defaults` of a workflow or job.
+    fn runs_at_root(fields: &[Entry]) -> bool {
+        let Some(defaults) = field(fields, "defaults") else {
+            return true;
+        };
+        let read = || {
+            let defaults = defaults.map()?;
+            let Some(run) = field(&defaults, "run") else {
+                return Some(true);
+            };
+            Some(is_plain_shell(&run.map()?))
+        };
+        read().unwrap_or(false)
+    }
+
+    /// Whether a step checks out another repository, commit or directory.
+    fn checks_out_other(step: &[Entry]) -> bool {
+        let checkout = field(step, "uses").is_some_and(|e| e.value.contains("checkout"));
+        let Some(with) = field(step, "with").filter(|_| checkout) else {
+            return false;
+        };
+        with.map().map_or(true, |inputs| {
+            ["path", "repository", "ref"]
+                .iter()
+                .any(|key| field(&inputs, key).is_some())
+        })
+    }
+
+    fn is_item(text: &str) -> bool {
+        text == "-" || text.starts_with("- ")
+    }
+
+    /// The lines of a YAML file, or `None` for a template. A `#` line of a block
+    /// scalar is dropped too: there it is a comment of the shell.
+    fn lines(text: &str) -> Option<Vec<Line<'_>>> {
+        if text.contains("{%") {
+            return None;
+        }
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let lines = text.lines().map(|l| {
+            let own = l.trim_start_matches(' ');
+            (l.len() - own.len(), own.trim_end())
+        });
+        let mut lines = lines
+            .filter(|(_, l)| !l.is_empty() && !l.starts_with('#'))
+            .peekable();
+        lines.next_if_eq(&(0, "---"));
+        Some(lines.collect())
+    }
+
+    /// The entries of the block map that `lines` are; `None` if they are not
+    /// one, or repeat a key.
+    fn entries<'l, 'a>(lines: &'l [Line<'a>]) -> Option<Vec<Entry<'l, 'a>>> {
+        let mut found = Vec::new();
+        let Some(&(level, _)) = lines.first() else {
+            return Some(found);
+        };
+        let mut seen = HashSet::new();
+        let mut rest = lines;
+        while let Some((&(column, text), after)) = rest.split_first() {
+            let (Some(key), value) = yaml_split_key(text) else {
+                return None;
+            };
+            if column != level || is_item(text) || !seen.insert(key) {
+                return None;
+            }
+            // A list may start in the column of its key.
+            let below = after
+                .iter()
+                .take_while(|(c, t)| *c > level || (*c == level && is_item(t)))
+                .count();
+            let (body, next) = after.split_at(below);
+            found.push(Entry { key, value, body });
+            rest = next;
+        }
+        Some(found)
+    }
+
+    fn field<'e, 'l, 'a>(entries: &'e [Entry<'l, 'a>], key: &str) -> Option<&'e Entry<'l, 'a>> {
+        entries.iter().find(|e| e.key == key)
+    }
+
+    /// The items of the block list that `lines` are, each without its dash.
+    fn block_items<'a>(lines: &[Line<'a>]) -> Option<Vec<Vec<Line<'a>>>> {
+        let &(level, _) = lines.first()?;
+        let mut items: Vec<Vec<Line>> = Vec::new();
+        for &(column, text) in lines {
+            if column > level {
+                items.last_mut()?.push((column, text));
+                continue;
+            }
+            let item = text.strip_prefix("- ").filter(|_| column == level)?;
+            let item = item.trim_start();
+            items.push(vec![(column + text.len() - item.len(), item)]);
+        }
+        Some(items)
+    }
+
+    /// The text of a scalar on one line, quoted or not; `None` for an escape,
+    /// an alias, a tag or a flow collection.
+    fn scalar(text: &str) -> Option<&str> {
+        let Some((content, after)) = yaml_quoted(text) else {
+            let text = yaml_uncommented(text);
+            return (!text.starts_with(|c| "&*!|>{}[]%@`".contains(c))).then_some(text);
+        };
+        let closed = text.len() >= content.len() + 2;
+        let plain = !content.contains(['\\', '\'']);
+        (closed && plain && yaml_uncommented(after).is_empty()).then_some(content)
+    }
 }

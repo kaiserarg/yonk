@@ -1,6 +1,7 @@
 //! Old duplicate keys in a JSON file: a key base already holds twice, and
 //! that neither side touched, does not stop the key-by-key merge of the rest
-//! of the file. Any change to a copy keeps today's line merge.
+//! of the file. Any change to a copy keeps today's line merge, except a copy
+//! that one side adds in a config file (see `json_new_duplicate_key.rs`).
 
 use std::path::Path;
 
@@ -202,21 +203,35 @@ fn a_touched_duplicate_stays_as_today() {
         let b = with(base, &[]);
         let o = with(ours, &[PLAN]);
         let t = with(theirs, &[REPORT]);
+        // A copy only one side adds: `merge_config` keeps it, and every other
+        // key merges.
+        let kept: Option<&[&str]> = match name {
+            "add a third copy" | "duplicate a unique key" => Some(ours),
+            "edit an array that holds copies" => Some(list_edit),
+            _ => None,
+        };
+        let by_config = kept.is_some_and(|k| k != list_edit);
         let mut clean = Vec::new();
         for (o, t) in [(&o, &t), (&t, &o)] {
-            for driver in [merge as Driver, merge_config, merge_lock] {
+            for driver in [merge as Driver, merge_lock] {
                 assert_eq!(driver(&b, o, t), Structured::Unsupported, "{name}");
             }
+            let extra = if o.contains(PLAN) {
+                [PLAN, REPORT]
+            } else {
+                [REPORT, PLAN]
+            };
+            let kept = kept.map(|members| with(members, &extra));
+            let config = match &kept {
+                Some(text) if by_config => Structured::Clean(text.clone()),
+                _ => Structured::Unsupported,
+            };
+            assert_eq!(merge_config(&b, o, t), config, "{name}");
             // The file merge then goes on as it did before: the JSONC merge,
             // which reads only the array case (one side changed the array,
             // whole), then the line merge.
-            let (want, is_clean) = if name == "edit an array that holds copies" {
-                let extra = if o.contains(PLAN) {
-                    [PLAN, REPORT]
-                } else {
-                    [REPORT, PLAN]
-                };
-                (with(list_edit, &extra), true)
+            let (want, is_clean) = if let Some(text) = kept {
+                (text, true)
             } else {
                 let line = merge_lines(&b, o, t, &Labels::default());
                 let is_clean = line.is_clean();

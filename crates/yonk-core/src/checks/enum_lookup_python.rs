@@ -4,22 +4,32 @@
 //! raises a `KeyError` or a `ValueError`. The name-only check says nothing, as
 //! nothing in the lookup is an identifier of the member.
 //!
+//! A changed value counts too, for a lookup by value only: one side turns
+//! `A = "a"` into `A = "first"`, the other adds `E("a")`, which raises a
+//! `ValueError` in the merge. `E["A"]` still works there.
+//!
 //! # What counts
 //!
 //! The enum is a top-level class whose bases are `Enum`, `StrEnum` or
 //! `IntEnum` of the module `enum`, or `str`, `int`, `float` or `bytes` and then
 //! `Enum`. The member is in it in base and on the side that adds the lookup,
-//! and neither on the removing side nor in the merge. The lookup is in the
+//! and neither on the removing side nor in the merge. Or it is in all four
+//! versions, with one value in base and on the side that adds the lookup, and
+//! with another on the changing side and in the merge. The lookup is in the
 //! enum's file, the *home*, or in another Python file of the merge with one
-//! top-level `from M import E`, where only the home can be `M`. Its key is one
-//! plain string, or for a value also a decimal number. It is reported when the
-//! removing side has no such lookup, and the other side and the merge have more
-//! of them than base. There is one finding per member and file.
+//! top-level `from M import E`, where only the home can be `M`. Or it goes
+//! through the module, `a.E["A"]` or `a.E("a")`, in a file with one top-level
+//! `import a` in the directory of the home `a.py`; that message names the line,
+//! as the file may not name the enum anywhere else. The key is one plain
+//! string, or for a value also a decimal number. The lookup is reported when the
+//! side that changed the enum has no such lookup, and the other side and the
+//! merge have more of them than base. There is one finding per member and file,
+//! and one for a value that several members lost.
 //!
-//! A lookup by value is broken only if no member of the merge or of the
-//! removing side has an equal value, as Python counts `1`, `1.0` and `True` as
-//! equal. So `E("a")` still works after a rename of the member, and while an
-//! alias is left.
+//! A lookup by value is broken only if no member of the merge or of the side
+//! that changed the enum has an equal value, as Python counts `1`, `1.0` and
+//! `True` as equal. So `E("a")` still works after a rename of the member, and
+//! while an alias is left.
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out:
@@ -34,6 +44,9 @@
 //!   alias or a test `in E` or `in [m.name for m in E]`, names the enum in a
 //!   string (`patch("b.E")`), or passes it to a function that is not known to
 //!   only read it;
+//! - a file with `import a` that may bind `a` in another way, sets an attribute
+//!   of it, passes it on (`f(a)`, `m = a`) or names it in a string
+//!   (`patch("u.a")`);
 //! - a lookup in a `try`, a lambda, an annotation, a `with` that expects an
 //!   exception, or a test that is skipped or expected to fail;
 //! - a merge that mentions `setattr`, `__members__` or the like, or that has a
@@ -41,25 +54,28 @@
 //!
 //! # Limits
 //!
-//! Not seen: a lookup through the module (`a.E["A"]`), through an import with an
-//! alias or inside a function, or through a file that exports the enum again;
-//! `from a import E` in another directory than `a.py`; a member that only got
-//! another value; and files the merge did not change. A lookup is reported even
-//! if a caller of its function catches the error, or if the code first looks for
-//! the key in a variable that holds the names or values. If two enums lose
-//! members of one name, a file that looks up both gets one finding.
+//! Not seen: a lookup through an import with an alias (`import a as m`) or
+//! inside a function, `if` or `try`, or through a file that exports the enum
+//! again; one through a module of a package (`import p.a`, `from p import a`,
+//! or `import a` for `a/__init__.py`), or in a file that has both `import a` and
+//! `from a import E`; an import in another directory than `a.py`; and files
+//! the merge did not change. A lookup is reported even if a caller of its
+//! function catches the error, or if the code first looks for the key in a
+//! variable that holds the names or values. If two enums lose members of one
+//! name, or their values, a file that looks up both gets one finding.
 //!
 //! # Cost
 //!
 //! No tree is read, and so none is parsed again, until the entities show that
-//! a class lost a member and the text of a file the other side changed has the
-//! class's name with a literal key or argument after it.
+//! a class lost a member or that the text of one changed, and the text of a file
+//! the other side changed has the class's name with a literal key or argument
+//! after it.
 
 use super::arity::py_module_paths;
 use super::{
     count, mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, RepoFiles, BASE, MERGED,
 };
-use crate::Language;
+use crate::{Entity, Language};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use tree_sitter::{Node, Tree};
@@ -80,6 +96,7 @@ const DYNAMIC: &[&str] = &[
     "_member_map_",
     "_value2member_map_",
     "_add_alias_",
+    "_add_value_alias_",
     "_missing_",
 ];
 
@@ -96,8 +113,15 @@ pub(super) fn run(
     for home in files.iter().filter(|f| is_module(f)) {
         for side in [MergeSide::Ours, MergeSide::Theirs] {
             let (x, y) = (side.version(), side.other().version());
+            let mut lost: BTreeMap<&str, Lost> = BTreeMap::new();
             for (class, members) in removed_members(&home.src, &home.defs, x, y) {
-                check_class(files, opaque, home, side, (class, &members), out);
+                lost.entry(class).or_default().removed = members;
+            }
+            for (class, members) in changed_members(&home.src, &home.entities, &home.defs, x, y) {
+                lost.entry(class).or_default().changed = members;
+            }
+            for (class, lost) in &lost {
+                check_class(files, opaque, home, side, (class, lost), out);
             }
         }
     }
@@ -106,6 +130,15 @@ pub(super) fn run(
 /// Whether `f` is Python code, not a stub.
 fn is_module(f: &FileAnalysis) -> bool {
     f.lang == Language::Python && f.path.map_or(true, |p| p.ends_with(".py"))
+}
+
+/// The members of one class whose name or value may be gone.
+#[derive(Default)]
+struct Lost<'e> {
+    /// See [`removed_members`].
+    removed: Vec<&'e str>,
+    /// See [`changed_members`].
+    changed: Vec<&'e str>,
 }
 
 /// The members of each top-level class, enum or not, that version `x` removed
@@ -143,6 +176,57 @@ fn removed_members<'e>(
     out
 }
 
+/// The members of each top-level class, enum or not, that all versions have,
+/// but with another text in `x` than in base, and in the merge than in `y`. In
+/// the order of base. It gets no tree either.
+fn changed_members<'e>(
+    src: &[&str; 4],
+    entities: &'e [Cow<[Entity]>; 4],
+    defs: &[HashMap<String, usize>; 4],
+    x: usize,
+    y: usize,
+) -> BTreeMap<&'e str, Vec<&'e str>> {
+    let mut out: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    if src[x] == src[BASE] || src[MERGED] == src[y] {
+        return out;
+    }
+    let texts = |v: usize| -> HashMap<&str, &str> {
+        entities[v]
+            .iter()
+            .filter(|e| e.name.contains('.'))
+            .filter_map(|e| Some((e.name.as_str(), src[v].get(e.span.clone())?.trim())))
+            .collect()
+    };
+    let [new, kept, merged] = [x, y, MERGED].map(texts);
+    for entity in entities[BASE].iter() {
+        let name = entity.name.as_str();
+        let Some((class, member)) = name.split_once('.') else {
+            continue;
+        };
+        if class.contains('/') || member.contains(['.', '#']) {
+            continue;
+        }
+        let (Some(before), Some(new), Some(kept), Some(merged)) = (
+            src[BASE].get(entity.span.clone()).map(str::trim),
+            new.get(name),
+            kept.get(name),
+            merged.get(name),
+        ) else {
+            continue;
+        };
+        // Not a method: the text of an attribute has a line that starts with it.
+        let is_attribute = || before.lines().any(|l| l.trim_start().starts_with(member));
+        if *new != before
+            && merged != kept
+            && is_attribute()
+            && (0..4).all(|v| count(&defs[v], class) == 1 && count(&defs[v], name) == 1)
+        {
+            out.entry(class).or_default().push(member);
+        }
+    }
+    out
+}
+
 /// Whether `text` seems to have `class["..`, `class("..` or `class(1`.
 fn may_look_up(text: &str, class: &str) -> bool {
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
@@ -166,14 +250,14 @@ struct Reader<'f, 'a> {
     merged: Vec<Lookup<'a>>,
 }
 
-/// Report the files where the merge kept a lookup of one of `members`, which
-/// `side` removed from `class`, that the other side added.
+/// Report the files where the merge kept a lookup that the other side added, of
+/// a member that `side` removed from `class` or of a value that it changed.
 fn check_class<'a>(
     files: &[FileAnalysis<'a>],
     opaque: &[&str],
     home: &FileAnalysis<'a>,
     side: MergeSide,
-    (class, members): (&str, &[&str]),
+    (class, lost): (&str, &Lost),
     out: &mut Vec<Finding>,
 ) {
     let (x, y) = (side.version(), side.other().version());
@@ -224,30 +308,10 @@ fn check_class<'a>(
         }
     }
 
-    for &member in members {
-        let (Some(value), Some(kept)) = (base.value(member), new.value(member)) else {
-            continue;
-        };
-        if removed.value(member).is_some() || merged.value(member).is_some() {
-            continue;
-        }
-        let has = |e: &Enum| e.members.iter().any(|(_, v)| *v == value);
-        // Of two removed members with the value, the first one is what it finds.
-        let first = base
-            .members
-            .iter()
-            .find(|(name, v)| *v == value && removed.value(name).is_none());
-        let value_is_lost = by_value
-            && value == kept
-            && !has(&removed)
-            && !has(&merged)
-            && first.is_some_and(|(name, _)| *name == member);
-        let is_broken = |l: &Lookup| match l.key {
-            Key::Name(name) => name == member,
-            Key::Value(v) => value_is_lost && v == value,
-        };
+    // `what` is what `side` did to the member.
+    let mut report = |member: &str, what: &str, is_broken: &dyn Fn(&Lookup) -> bool| {
         if before.iter().any(is_broken) {
-            continue;
+            return;
         }
         for reader in &readers {
             let path = reader.file.path;
@@ -266,13 +330,68 @@ fn check_class<'a>(
                 symbol: member.to_string(),
                 side: Some(side),
                 message: format!(
-                    "{} removed `{member}` from enum `{class}`, but {} added `{}`.",
+                    "{} {what} enum `{class}`, but {} added `{}`{}.",
                     side.name(),
                     side.other().name(),
                     shortened(&lookup.text),
+                    lookup
+                        .line
+                        .map(|line| format!(" (line {line})"))
+                        .unwrap_or_default(),
                 ),
             });
         }
+    };
+    let has = |e: &Enum, value: Value| e.members.iter().any(|(_, v)| *v == value);
+
+    for &member in &lost.removed {
+        let (Some(value), Some(kept)) = (base.value(member), new.value(member)) else {
+            continue;
+        };
+        if removed.value(member).is_some() || merged.value(member).is_some() {
+            continue;
+        }
+        // Of two removed members with the value, the first one is what it finds.
+        let first = base
+            .members
+            .iter()
+            .find(|(name, v)| *v == value && removed.value(name).is_none());
+        let value_is_lost = by_value
+            && value == kept
+            && !has(&removed, value)
+            && !has(&merged, value)
+            && first.is_some_and(|(name, _)| *name == member);
+        report(
+            member,
+            &format!("removed `{member}` from"),
+            &|l| match l.key {
+                Key::Name(name) => name == member,
+                Key::Value(v) => value_is_lost && v == value,
+            },
+        );
+    }
+
+    if !by_value {
+        return;
+    }
+    for &member in &lost.changed {
+        let Some(value) = base.value(member) else {
+            continue;
+        };
+        if new.value(member) != Some(value) || has(&removed, value) || has(&merged, value) {
+            continue;
+        }
+        let had = |name: &&str| base.value(name) == Some(value);
+        // The loop above reports a value that a removed member had, and of two
+        // changed members with the value, the first one is what it finds.
+        if lost.removed.iter().any(had) || lost.changed.iter().find(|n| had(n)) != Some(&member) {
+            continue;
+        }
+        report(
+            member,
+            &format!("changed the value of `{member}` in"),
+            &|l| matches!(l.key, Key::Value(v) if v == value),
+        );
     }
 }
 
@@ -595,11 +714,13 @@ enum Key<'a> {
     Value(Value<'a>),
 }
 
-/// `E["A"]` or `E("a")`.
+/// `E["A"]` or `E("a")`, or one of them through the module, `a.E["A"]`.
 struct Lookup<'a> {
     key: Key<'a>,
     /// Its text, without the space around the key.
     text: String,
+    /// The line it starts on, only for one through the module.
+    line: Option<usize>,
 }
 
 /// The lookups with a literal key in the enum `class` of `home`, in version `v`
@@ -641,7 +762,7 @@ fn lookups<'a>(
     match (defs, imports.as_slice()) {
         (1, []) if is_home => {}
         // A name of its own, or `m.E`.
-        (_, []) if !is_home => return Some(Vec::new()),
+        (_, []) if !is_home => return module_lookups(files, f, home, v, class, &tree),
         (0, [module]) if !is_home => {
             if !reaches(files, f, home, v, *module)? {
                 return Some(Vec::new());
@@ -652,15 +773,109 @@ fn lookups<'a>(
     if unsure {
         return None;
     }
-    let skipped = mentions(src, "pytestmark") && (src.contains("xfail") || src.contains("skip"));
-    if skipped {
+    if is_skipped(src) {
         found.clear();
     }
     Some(found)
 }
 
-/// The lookup in the enum that the identifier `node` names, if it is one that
-/// should work.
+/// Whether all tests of a file may be skipped or expected to fail.
+fn is_skipped(src: &str) -> bool {
+    mentions(src, "pytestmark") && (src.contains("xfail") || src.contains("skip"))
+}
+
+/// The [`lookups`] through the module, `a.E["A"]`, in a file that imports no
+/// name `class`. `None` when `a` may mean something else, or the file does
+/// something unclear with the module or the enum.
+fn module_lookups<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    home: &FileAnalysis<'a>,
+    v: usize,
+    class: &str,
+    tree: &Tree,
+) -> Option<Vec<Lookup<'a>>> {
+    let src = f.src[v];
+    let file = home
+        .path
+        .map(|p| p.rsplit_once('/').map_or(p, |(_, file)| file));
+    let Some(module) = file.and_then(|file| file.strip_suffix(".py")) else {
+        return Some(Vec::new());
+    };
+    let import = children(tree.root_node())
+        .into_iter()
+        .filter(|statement| statement.kind() == "import_statement")
+        .flat_map(children)
+        .find(|name| {
+            name.kind() == "dotted_name"
+                && name.named_child_count() == 1
+                && src.get(name.byte_range()) == Some(module)
+        });
+    let Some(import) = import else {
+        return Some(Vec::new());
+    };
+    if !reaches(files, f, home, v, import)? {
+        return Some(Vec::new());
+    }
+    let quoted = format!("{module}.{class}");
+    let mut unsure = false;
+    let mut found = Vec::new();
+    walk(tree, |node| match node.kind() {
+        "string_content" => {
+            let names_module = src
+                .get(node.byte_range())
+                .and_then(|text| text.strip_suffix(module))
+                .is_some_and(|before| before.ends_with('.'));
+            unsure |= names_module || names_class(node, class, src);
+        }
+        // Another import of the module is unsure too.
+        "identifier" if src.get(node.byte_range()) == Some(module) => {
+            unsure |= node.parent() != Some(import) && !only_reads_module(node);
+        }
+        "attribute"
+            if field(node, "attribute", src) == Some(class)
+                && node
+                    .child_by_field_name("object")
+                    .is_some_and(|o| o.kind() == "identifier")
+                && field(node, "object", src) == Some(module) =>
+        {
+            match role(node, src) {
+                Role::Read => found.extend(lookup(node, &quoted, src).map(|found| Lookup {
+                    line: Some(node.start_position().row + 1),
+                    ..found
+                })),
+                _ => unsure = true,
+            }
+        }
+        _ => {}
+    });
+    if unsure {
+        return None;
+    }
+    if is_skipped(src) {
+        found.clear();
+    }
+    Some(found)
+}
+
+/// Whether an identifier spelled like an imported module leaves the name and
+/// the module as they are, and passes the module to nothing.
+fn only_reads_module(node: Node) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    let is = |field: &str| parent.child_by_field_name(field) == Some(node);
+    match parent.kind() {
+        "attribute" => is("attribute") || !is_written(parent),
+        "keyword_argument" => is("name"),
+        // `from a import B` and `case a.E.B:`
+        "dotted_name" => !binds(node),
+        _ => false,
+    }
+}
+
+/// The lookup in the enum that `node`, an identifier or `a.E`, names, if it is
+/// one that should work. The text of the lookup calls the enum `class`.
 fn lookup<'a>(node: Node, class: &str, src: &'a str) -> Option<Lookup<'a>> {
     let parent = node.parent()?;
     let is = |field: &str| parent.child_by_field_name(field) == Some(node);
@@ -706,6 +921,7 @@ fn lookup<'a>(node: Node, class: &str, src: &'a str) -> Option<Lookup<'a>> {
     Some(Lookup {
         key,
         text: format!("{class}{open}{literal}{close}"),
+        line: None,
     })
 }
 
@@ -972,6 +1188,52 @@ mod tests {
             [BOTH, ONE, BOTH, BOTH],
         ] {
             assert!(found(src).iter().all(Vec::is_empty), "{src:?}");
+        }
+    }
+
+    /// What [`changed_members`] finds, which can't reach a tree.
+    fn edited(src: [&str; 4]) -> [Vec<String>; 2] {
+        let f = analyze(Language::Python, None, src).unwrap();
+        [(OURS, THEIRS), (THEIRS, OURS)].map(|(x, y)| {
+            changed_members(&f.src, &f.entities, &f.defs, x, y)
+                .into_iter()
+                .flat_map(|(class, all)| all.into_iter().map(move |m| format!("{class}.{m}")))
+                .collect()
+        })
+    }
+
+    #[test]
+    fn a_changed_value_is_found_on_its_side() {
+        let seven = BOTH.replace('1', "7");
+        let a = vec!["E.A".to_string()];
+        assert_eq!(edited([BOTH, &seven, BOTH, &seven]), [a.clone(), vec![]]);
+        assert_eq!(edited([BOTH, BOTH, &seven, &seven]), [vec![], a.clone()]);
+        // The other side edits another member.
+        let eight = BOTH.replace('2', "8");
+        let merged = seven.replace('2', "8");
+        let b = vec!["E.B".to_string()];
+        assert_eq!(edited([BOTH, &seven, &eight, &merged]), [a, b]);
+    }
+
+    #[test]
+    fn no_changed_value_is_found_without_one() {
+        let added = format!("{BOTH}    C = 3\n");
+        let method = format!("{BOTH}\n    def f(self):\n        return 1\n");
+        let method_edited = method.replace("return 1", "return 7");
+        let twice = format!("{BOTH}    A = 3\n");
+        let twice_edited = twice.replace("A = 1", "A = 7");
+        let seven = BOTH.replace('1', "7");
+        for src in [
+            [BOTH; 4],
+            [BOTH, &added, BOTH, &added],
+            [BOTH, ONE, BOTH, ONE],
+            [&method, &method_edited, &method, &method_edited],
+            [&twice, &twice_edited, &twice, &twice_edited],
+            [BOTH, "", BOTH, ""],
+            [BOTH, &seven, &seven, &seven],
+            [BOTH, &seven, BOTH, BOTH],
+        ] {
+            assert!(edited(src).iter().all(Vec::is_empty), "{src:?}");
         }
     }
 

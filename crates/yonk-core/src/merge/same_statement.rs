@@ -26,15 +26,28 @@
 //!   unless both sides made the very same edit;
 //! - a word or literal one side removed must not be one the other side added
 //!   (a rename on one side and a new use of the old name on the other);
+//! - over the whole unit, a name one side removed, or no longer binds, must
+//!   not be one the other side newly uses, in whichever statement; nor a
+//!   field or key one side has nowhere any more (`loses_name`, bead
+//!   yonk-7wgvu);
 //! - separate edits adding the same value conflict when moves or changed
 //!   delimiter counts make a shared insertion ambiguous.
+//!
+//! One pair of edits that touch merges all the same: a TypeScript field one
+//! side makes optional (`a?: T`) and the other `readonly`, on the field
+//! (`readonly a: T`) or on its type (`a: readonly T[]`), when neither changes
+//! anything else on the line (`optional_readonly`, bead yonk-veuqj).
 //!
 //! Anything that does not qualify returns `None`, and the caller keeps its
 //! line merge with the conflict.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+
+use tree_sitter::Node;
 
 use super::line;
+use crate::parse::parse_with_tree;
 use crate::Language;
 
 mod string_list; // bead yonk-bfca
@@ -98,6 +111,8 @@ pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language)
     let mut lines = m.text.split_inclusive('\n');
     let is = |l: &str, c: usize| l.starts_with(size_markers[c].as_str());
     let mut merged = 0;
+    // The name and the line, in `out`, of each field `optional_readonly` merged.
+    let mut fields: Vec<(Range<usize>, Range<usize>)> = Vec::new();
     while let Some(l) = lines.next() {
         if !is(l, 0) {
             if is(l, 1) || is(l, 2) || is(l, 3) {
@@ -144,7 +159,13 @@ pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language)
         let (pb, po, pt) = (pb.concat(), po.concat(), pt.concat());
         // Items both sides inserted into a list in one string (`string_list`).
         let text = merge_tokens(&pb, &po, &pt, lang, &out)
-            .or_else(|| string_list::merge(&pb, &po, &pt, lang))?;
+            .or_else(|| string_list::merge(&pb, &po, &pt, lang))
+            .or_else(|| {
+                let (text, name) = optional_readonly(&pb, &po, &pt, lang)?;
+                let at = out.len();
+                fields.push((at + name.start..at + name.end, at..at + text.len()));
+                Some(text)
+            })?;
         out.push_str(&text);
         merged += 1;
     }
@@ -154,7 +175,515 @@ pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language)
     if !ends[0] {
         out.pop()?;
     }
+    if loses_name(texts, &out, lang) {
+        return None;
+    }
+    if !fields.is_empty() && !are_fields(&out, &fields, lang) {
+        return None;
+    }
     Some(out)
+}
+
+/// The line `base` of a TypeScript field that one side only made optional
+/// (`a?: T`) and the other only `readonly` (`readonly a: T`, or
+/// `a: readonly T[]`), with both edits, and where the field's name is in it.
+/// The tokens alone can't tell a field from, say, a parameter: see
+/// [`are_fields`].
+fn optional_readonly(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    lang: Language,
+) -> Option<(String, Range<usize>)> {
+    if !matches!(lang, Language::TypeScript | Language::Tsx) {
+        return None;
+    }
+    let b = tokens(base, lang)?;
+    // A field that has a `readonly` already, or one named so.
+    if b.iter().any(|tok| tok.0 == "readonly") {
+        return None;
+    }
+    let colon = b.iter().position(|tok| tok.0 == ":")?;
+    let (name, before) = b.get(..colon)?.split_last()?;
+    if name.1 != Kind::Word && !name.0.starts_with(['"', '\'']) {
+        return None;
+    }
+    // Only modifiers stand before the name.
+    if before
+        .iter()
+        .any(|tok| !matches!(tok.1, Kind::Space | Kind::Word))
+    {
+        return None;
+    }
+    let o = tokens(ours, lang)?;
+    let t = tokens(theirs, lang)?;
+    let is_optional = |side: &[(&str, Kind)]| {
+        side.len() == b.len()
+            && side
+                .iter()
+                .zip(&b)
+                .enumerate()
+                .all(|(i, (x, y))| x.0 == if i == colon { "?:" } else { y.0 })
+    };
+    let readonly = if is_optional(&o) {
+        t
+    } else if is_optional(&t) {
+        o
+    } else {
+        return None;
+    };
+    // The only new tokens are `readonly` and the space after it, before a
+    // modifier, the name or the type.
+    let at = readonly.iter().position(|tok| tok.0 == "readonly")?;
+    let (head, rest) = readonly.split_at(at);
+    let [_, space, tail @ ..] = rest else {
+        return None;
+    };
+    if space.1 != Kind::Space || space.0.contains(['\n', '\r']) {
+        return None;
+    }
+    let after_colon = b.get(colon + 1..)?;
+    let of_type = colon + 1 + after_colon.iter().position(|tok| tok.1 != Kind::Space)?;
+    if (at >= colon && at != of_type) || !head.iter().chain(tail).eq(&b) {
+        return None;
+    }
+    let colon = if at < colon { colon + 2 } else { colon };
+    let mut text = String::with_capacity(base.len() + "readonly ?".len());
+    let mut name = 0..0;
+    for (i, tok) in readonly.iter().enumerate() {
+        if i == colon {
+            text.push('?');
+        }
+        let start = text.len();
+        text.push_str(tok.0);
+        if i + 1 == colon {
+            name = start..text.len();
+        }
+    }
+    Some((text, name))
+}
+
+/// Whether each of `fields`, a name and its line in the unit `merged`, is a
+/// field of an interface, an object type or a class, without an initializer,
+/// that ends on that line with nothing but a `//` comment after it.
+fn are_fields(merged: &str, fields: &[(Range<usize>, Range<usize>)], lang: Language) -> bool {
+    // A unit can be a field without what it is in.
+    let wraps = [
+        ("", ""),
+        ("class _ {\n", "\n}\n"),
+        ("interface _ {\n", "\n}\n"),
+    ];
+    wraps.iter().any(|(before, after)| {
+        let src = [before, merged, after].concat();
+        let Ok(parsed) = parse_with_tree(lang, &src) else {
+            return false;
+        };
+        let root = parsed.tree.root_node();
+        let shift = before.len();
+        fields.iter().all(|(name, line)| {
+            let name = name.start + shift..name.end + shift;
+            // The unit may have lost its final newline since.
+            let line_end = (line.end + shift).min(shift + merged.len());
+            let mut node = root.descendant_for_byte_range(name.start, name.end);
+            while let Some(n) = node {
+                if matches!(n.kind(), "property_signature" | "public_field_definition") {
+                    break;
+                }
+                node = n.parent();
+            }
+            let Some(field) = node else {
+                return false;
+            };
+            let named = field.child_by_field_name("name");
+            if named.map(|n| n.byte_range()) != Some(name)
+                || field.child_by_field_name("value").is_some()
+            {
+                return false;
+            }
+            // `None` when the field ends on a later line.
+            src.get(field.end_byte()..line_end).is_some_and(|rest| {
+                let rest = rest.strip_prefix([';', ',']).unwrap_or(rest).trim();
+                rest.is_empty() || rest.starts_with("//")
+            })
+        })
+    })
+}
+
+/// How one text uses a name.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+struct Uses {
+    /// Every place it is written, bindings included.
+    count: usize,
+    /// Whether any of them binds it. Never said of a member.
+    bound: bool,
+    /// The places that no scope around them binds. 0 for a member.
+    free: usize,
+}
+
+/// What a name names. The same word in two spaces is two names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Space {
+    /// A variable, function, type or package.
+    Name,
+    Label,
+    /// A field, method, object key or argument name, of any object.
+    Member,
+}
+
+/// The names of one text.
+type Names<'a> = HashMap<(Space, &'a str), Uses>;
+
+/// What a word names where it stands, as far as its parent says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Name,
+    Member,
+    /// A name that is a member too, or may be one.
+    Both,
+    /// An expression that names a member if it is a string: `o["name"]`.
+    Quoted,
+}
+
+/// Whether the merge `merged` of `texts` (base, ours, theirs) newly uses a
+/// name of base that one side removed or renamed, or that is still bound but
+/// no longer around the new use. The line merge takes edits of different
+/// statements without comparing them, so the check is over the whole unit. In
+/// doubt yes. Which object a member belongs to is unknown and what sets it may
+/// be elsewhere, so a member is lost when the side has it nowhere. Where in its
+/// scope a name is bound is not looked at.
+fn loses_name(texts: [&str; 3], merged: &str, lang: Language) -> bool {
+    // A unit can be a method without its class.
+    let wraps: &[(&str, &str)] = match lang {
+        Language::Go => &[("", "")],
+        Language::Python => &[("", ""), ("class _:\n", "")],
+        _ => &[("", ""), ("class _ {\n", "\n}\n")],
+    };
+    let all = [texts[0], texts[1], texts[2], merged];
+    for (before, after) in wraps {
+        let wrapped = all.map(|text| [before, text, after].concat());
+        let [Some(base), Some(ours), Some(theirs), Some(out)] =
+            wrapped.each_ref().map(|text| names(text, lang))
+        else {
+            continue;
+        };
+        return base.iter().any(|(name, was)| {
+            let of = |names: &Names| names.get(name).copied().unwrap_or_default();
+            let (ours, theirs, out) = (of(&ours), of(&theirs), of(&out));
+            let lost = |side: Uses| {
+                out.count > side.count && !side.bound && (was.bound || side.count == 0)
+            };
+            // More places without a binding than the two sides' edits explain.
+            let unbound = out.free + was.free > ours.free + theirs.free;
+            lost(ours) || lost(theirs) || (was.bound && unbound)
+        });
+    }
+    // Not parsed: every word counts, those in strings and comments too.
+    let [base, ours, theirs, out] = all.map(words);
+    base.intersection(&out)
+        .any(|word| !ours.contains(word) || !theirs.contains(word))
+}
+
+/// The words of `text`, numbers left out.
+fn words(text: &str) -> HashSet<&str> {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .filter(|word| !word.is_empty() && !word.starts_with(|c: char| c.is_ascii_digit()))
+        .collect()
+}
+
+/// The names `src` uses, `_` left out. `None` when it doesn't parse.
+fn names(src: &str, lang: Language) -> Option<Names<'_>> {
+    let parsed = parse_with_tree(lang, src).ok()?;
+    let mut out = Names::new();
+    let mut cursor = parsed.tree.walk();
+    // Each scope's parent, and whether it is a Python class, whose names the
+    // scopes inside it don't see. The first scope is its own parent.
+    let mut scopes = vec![(0, false)];
+    let mut bound = HashSet::new();
+    let mut places = Vec::new();
+    // Each node with its scope, whether it stands where a name is bound, and
+    // its role.
+    let mut work = vec![(parsed.tree.root_node(), 0, false, Role::Name)];
+    while let Some((node, scope, binds, role)) = work.pop() {
+        let kind = node.kind();
+        if let Some((space, member)) = spaces(kind, role) {
+            let text = src.get(node.byte_range())?;
+            if text == "_" {
+                continue;
+            }
+            // What a Python class binds is a member of it.
+            if member || (binds && scopes[scope].1) {
+                out.entry((Space::Member, text)).or_default().count += 1;
+            }
+            if let Some(space) = space {
+                places.push((scope, (space, text)));
+                if binds {
+                    bound.insert((scope, (space, text)));
+                }
+            }
+            continue;
+        }
+        if role != Role::Name && is_string(kind) {
+            let text = src.get(node.byte_range())?;
+            let text = text.trim_matches(['"', '\'', '`']);
+            out.entry((Space::Member, text)).or_default().count += 1;
+        }
+        let mut inner = scope;
+        if opens_scope(node, lang) {
+            inner = scopes.len();
+            scopes.push((scope, kind == "class_definition"));
+        }
+        let declares = declares(node);
+        cursor.reset(node);
+        if !cursor.goto_first_child() {
+            continue;
+        }
+        loop {
+            let (kid, field) = (cursor.node(), cursor.field_name());
+            if kid.is_named() {
+                // A declaration's own name is bound around it.
+                let own = field == Some("name")
+                    && (kind.ends_with("_declaration") || kind.ends_with("_definition"));
+                let scope = if own { scope } else { inner };
+                let binds = binds_at(kind, field, kid, binds, declares);
+                work.push((kid, scope, binds, role_at(node, field, kid, role)));
+            }
+            if !cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+    for &(_, name) in &bound {
+        out.entry(name).or_default().bound = true;
+    }
+    for (scope, name) in places {
+        let mut at = scope;
+        let free = loop {
+            let (parent, class) = scopes[at];
+            if (at == scope || !class) && bound.contains(&(at, name)) {
+                break false;
+            }
+            if at == 0 {
+                break true;
+            }
+            at = parent;
+        };
+        let uses = out.entry(name).or_default();
+        uses.count += 1;
+        uses.free += usize::from(free);
+    }
+    Some(out)
+}
+
+/// For a node that is one word: the space it is a name in, if it is no mere
+/// member, and whether it names a member.
+fn spaces(kind: &str, role: Role) -> Option<(Option<Space>, bool)> {
+    Some(match kind {
+        "label_name" | "statement_identifier" => (Some(Space::Label), false),
+        "property_identifier" | "private_property_identifier" | "field_identifier" => (None, true),
+        // `{ name }` is the variable and the key.
+        "shorthand_property_identifier" | "shorthand_property_identifier_pattern" => {
+            (Some(Space::Name), true)
+        }
+        "identifier" | "type_identifier" | "package_identifier" => match role {
+            Role::Member => (None, true),
+            Role::Both => (Some(Space::Name), true),
+            Role::Name | Role::Quoted => (Some(Space::Name), false),
+        },
+        _ => return None,
+    })
+}
+
+fn is_string(kind: &str) -> bool {
+    matches!(
+        kind,
+        "string" | "template_string" | "interpreted_string_literal" | "raw_string_literal"
+    )
+}
+
+/// The [`Role`] of the child `kid` of `node` in `field`. `role`: the node's
+/// own. What an import calls a name in its own module counts as a member.
+fn role_at(node: Node, field: Option<&str>, kid: Node, role: Role) -> Role {
+    let when = |yes: bool, then: Role| if yes { then } else { Role::Name };
+    match node.kind() {
+        "attribute" => when(field == Some("attribute"), Role::Member),
+        "keyword_argument" | "nested_type_identifier" | "qualified_type" => {
+            when(field == Some("name"), Role::Member)
+        }
+        "keyword_pattern" => when(node.named_child(0) == Some(kid), Role::Member),
+        "import_specifier" | "aliased_import" => when(
+            field == Some("name") && node.child_by_field_name("alias").is_some(),
+            Role::Member,
+        ),
+        "import_from_statement" => when(field == Some("module_name"), Role::Member),
+        // `a.b`
+        "dotted_name" if node.named_child(0) == Some(kid) => role,
+        "dotted_name" => Role::Member,
+        "relative_import" => role,
+        // Go: a field of a struct, or a variable in a map.
+        "keyed_element" => when(field == Some("key"), Role::Both),
+        "literal_element" => role,
+        // TS: `private name: T` in a constructor is a field too.
+        "required_parameter" | "optional_parameter" => when(
+            field == Some("pattern") && kid.prev_sibling().is_some(),
+            Role::Both,
+        ),
+        "pair" | "pair_pattern" => when(field == Some("key"), Role::Quoted),
+        "subscript_expression" | "index_expression" => when(field == Some("index"), Role::Quoted),
+        "subscript" => when(field == Some("subscript"), Role::Quoted),
+        "computed_property_name" => Role::Quoted,
+        _ => Role::Name,
+    }
+}
+
+/// Whether the left side of `node` is new names, not assigned ones, where
+/// the syntax has both: `for (const x of y)`, `for x := range y`.
+fn declares(node: Node) -> bool {
+    match node.kind() {
+        "for_in_statement" => node.child_by_field_name("kind").is_some(),
+        "range_clause" | "receive_statement" => {
+            let mut cursor = node.walk();
+            let found = node.children(&mut cursor).any(|kid| kid.kind() == ":=");
+            found
+        }
+        _ => false,
+    }
+}
+
+/// Whether a name standing at the child `kid` of a node of kind `kind`, in
+/// `field`, is bound there. `binds`: whether the node itself stands where
+/// names are bound. A form left out here counts as a use only.
+fn binds_at(kind: &str, field: Option<&str>, kid: Node, binds: bool, declares: bool) -> bool {
+    match kind {
+        "variable_declarator"
+        | "function_declaration"
+        | "generator_function_declaration"
+        | "function_expression"
+        | "generator_function"
+        | "function_signature"
+        | "class_declaration"
+        | "abstract_class_declaration"
+        | "class"
+        | "interface_declaration"
+        | "type_alias_declaration"
+        | "enum_declaration"
+        | "internal_module"
+        | "type_parameter"
+        | "var_spec"
+        | "const_spec"
+        | "parameter_declaration"
+        | "variadic_parameter_declaration"
+        | "type_parameter_declaration"
+        | "type_spec"
+        | "type_alias"
+        | "import_spec"
+        | "import_statement"
+        | "import_from_statement"
+        | "function_definition"
+        | "class_definition"
+        | "default_parameter"
+        | "typed_default_parameter"
+        | "named_expression" => field == Some("name"),
+        "required_parameter" | "optional_parameter" => field == Some("pattern"),
+        "arrow_function" | "catch_clause" => field == Some("parameter"),
+        "for_in_statement" | "range_clause" | "receive_statement" => {
+            declares && field == Some("left")
+        }
+        "short_var_declaration" | "assignment" | "for_statement" | "for_in_clause" => {
+            field == Some("left")
+        }
+        "type_switch_statement" | "as_pattern" | "except_clause" => field == Some("alias"),
+        "labeled_statement" => field == Some("label"),
+        "import_specifier" => field == Some("alias") || field == Some("name"),
+        "aliased_import" => field == Some("alias"),
+        "formal_parameters" | "parameters" | "lambda_parameters" | "import_clause"
+        | "named_imports" | "namespace_import" => true,
+        // A lone name captures; `a.b` and a class compare.
+        "case_pattern" => match kid.kind() {
+            "dotted_name" => kid.named_child_count() == 1,
+            kind => matches!(kind, "splat_pattern" | "list_pattern" | "tuple_pattern"),
+        },
+        // What a pattern holds is bound if the pattern is.
+        "pair_pattern" => binds && field == Some("value"),
+        "assignment_pattern" | "object_assignment_pattern" => binds && field == Some("left"),
+        "typed_parameter" => binds && field != Some("type"),
+        "object_pattern"
+        | "array_pattern"
+        | "rest_pattern"
+        | "expression_list"
+        | "pattern_list"
+        | "tuple_pattern"
+        | "list_pattern"
+        | "list_splat_pattern"
+        | "dictionary_splat_pattern"
+        | "splat_pattern"
+        | "as_pattern_target"
+        | "dotted_name" => binds,
+        _ => false,
+    }
+}
+
+/// Whether names bound in `node` are unknown around it. The block that is a
+/// function's body shares the scope of its parameters.
+fn opens_scope(node: Node, lang: Language) -> bool {
+    let kind = node.kind();
+    match lang {
+        Language::Python => matches!(
+            kind,
+            "function_definition"
+                | "lambda"
+                | "class_definition"
+                | "list_comprehension"
+                | "set_comprehension"
+                | "dictionary_comprehension"
+                | "generator_expression"
+        ),
+        Language::Go => match kind {
+            "block" => !node.parent().is_some_and(|p| is_function(p.kind())),
+            "if_statement"
+            | "for_statement"
+            | "expression_switch_statement"
+            | "type_switch_statement"
+            | "expression_case"
+            | "type_case"
+            | "default_case"
+            | "communication_case"
+            | "function_type" => true,
+            _ => is_function(kind),
+        },
+        _ => match kind {
+            "statement_block" => !node.parent().is_some_and(|p| is_function(p.kind())),
+            "for_statement"
+            | "for_in_statement"
+            | "catch_clause"
+            | "switch_body"
+            | "class"
+            | "class_declaration"
+            | "abstract_class_declaration"
+            | "function_type"
+            | "constructor_type"
+            | "function_signature"
+            | "method_signature"
+            | "abstract_method_signature"
+            | "call_signature"
+            | "construct_signature" => true,
+            _ => is_function(kind),
+        },
+    }
+}
+
+/// Whether a JS, TS or Go node of this kind is a function with a body.
+fn is_function(kind: &str) -> bool {
+    matches!(
+        kind,
+        "function_declaration"
+            | "generator_function_declaration"
+            | "function_expression"
+            | "generator_function"
+            | "arrow_function"
+            | "method_definition"
+            | "method_declaration"
+            | "func_literal"
+    )
 }
 
 /// Whether `lines` (two or more) are one statement spread over them: no
@@ -1140,5 +1669,209 @@ mod tests {
         assert!(tokens("/* open", Language::Go).is_none());
         let py = tokens("x = 1  # note\n", Language::Python).unwrap();
         assert!(py.iter().any(|t| t.0 == "# note"));
+    }
+
+    /// [`merge`] of an edit and a formatting, in both side orders.
+    fn both(lang: Language, [b, o, t]: [&str; 3]) -> Option<String> {
+        let got = run(lang, b, o, t);
+        assert_eq!(got, run(lang, b, t, o), "{o} / {t}");
+        got
+    }
+
+    /// One side renames `lost` in a first statement and both sides edit the
+    /// last one, the other side with a new use of `lost` or of another name.
+    #[test]
+    fn a_name_lost_elsewhere_in_the_unit_conflicts() {
+        for (lang, unit) in [
+            // A method, as the merge hands it over: without its class.
+            (
+                Language::TypeScript,
+                "  async m(x: X): Y {\n    const [NAME] = x;\n    k();\n    k();\n    f(A, b, C);\n  }\n",
+            ),
+            (
+                Language::Python,
+                "    def m(self, x):\n        NAME = x\n        k()\n        k()\n        f(A, b, C)\n",
+            ),
+            (
+                Language::Go,
+                "func (r *R) m(x int) {\n\tNAME := x\n\tk()\n\tk()\n\tf(A, b, C)\n}\n",
+            ),
+            // Does not parse: judged by its words.
+            (
+                Language::JavaScript,
+                "m( {\n  NAME = x;\n  k();\n  k();\n  f(A, b, C);\n",
+            ),
+        ] {
+            let fill = |name: &str, a: &str, c: &str| {
+                unit.replace("NAME", name).replace('A', a).replace('C', c)
+            };
+            let base = fill("lost", "a", "c");
+            let side = fill("kept", "a2", "c");
+            let texts = |c: &str| both(lang, [&base, &side, &fill("lost", "a", c)]);
+            assert_eq!(texts("lost"), None, "{lang:?}");
+            assert_eq!(texts("other"), Some(fill("kept", "a2", "other")), "{lang:?}");
+        }
+    }
+
+    /// Another function still binds the name, but not the one with the new use.
+    #[test]
+    fn a_name_bound_only_in_a_sibling_function_conflicts() {
+        for (lang, unit) in [
+            (
+                Language::TypeScript,
+                "suite(() => {\n  it(() => {\n    const NAME = x;\n    k();\n    k();\n    \
+                 f(A, b, C);\n  });\n  it(() => {\n    const lost = 1;\n    g(lost);\n  });\n});\n",
+            ),
+            (
+                Language::Python,
+                "def m(x):\n    def one():\n        NAME = x\n        k()\n        k()\n        \
+                 f(A, b, C)\n    def two():\n        lost = 1\n        g(lost)\n",
+            ),
+            (
+                Language::Go,
+                "func m(x int) {\n\tit(func() {\n\t\tNAME := x\n\t\tk()\n\t\tk()\n\t\t\
+                 f(A, b, C)\n\t})\n\tit(func() {\n\t\tlost := 1\n\t\tg(lost)\n\t})\n}\n",
+            ),
+        ] {
+            let fill = |name: &str, a: &str, c: &str| {
+                unit.replace("NAME", name)
+                    .replace("(A,", &format!("({a},"))
+                    .replace('C', c)
+            };
+            let base = fill("lost", "a", "c");
+            let texts = |name: &str, c: &str| {
+                both(lang, [&base, &fill(name, "a2", "c"), &fill("lost", "a", c)])
+            };
+            assert_eq!(texts("kept", "lost"), None, "{lang:?}");
+            assert_eq!(
+                texts("kept", "other"),
+                Some(fill("kept", "a2", "other")),
+                "{lang:?}"
+            );
+            // Still bound around the new use.
+            assert_eq!(
+                texts("lost", "lost"),
+                Some(fill("lost", "a2", "lost")),
+                "{lang:?}"
+            );
+        }
+    }
+
+    /// Every way to bind a name, and what only looks like one: how often `n`
+    /// is written, and how often without a binding around it.
+    #[test]
+    fn names_and_bindings() {
+        let ts = Language::TypeScript;
+        let (go, py) = (Language::Go, Language::Python);
+        let uses = |lang, text: &str| {
+            let names = names(text, lang).unwrap_or_else(|| panic!("{text} does not parse"));
+            let labels = names.get(&(Space::Label, "n"));
+            names
+                .get(&(Space::Name, "n"))
+                .or(labels)
+                .map(|u| (u.count, u.free))
+        };
+        for (lang, text, want) in [
+            (ts, "const n = 1;", Some((1, 0))),
+            (ts, "const { n, a } = o;", Some((1, 0))),
+            (ts, "const { a: [n = 1], ...b } = o;", Some((1, 0))),
+            (ts, "const { a, ...n } = o;", Some((1, 0))),
+            (ts, "const { a = n } = o;", Some((1, 1))),
+            (ts, "const { n: a } = o;", None),
+            (ts, "function f(n: A) {}", Some((1, 0))),
+            (ts, "function f(a: n) { const n = 1; }", Some((2, 0))),
+            (ts, "function f() { if (a) { const n = 1; } }", Some((1, 0))),
+            (ts, "function n() {}", Some((1, 0))),
+            (ts, "function f() { const n = 1; } n;", Some((2, 1))),
+            (ts, "n => { if (n) { n; } }", Some((3, 0))),
+            (ts, "class n {}", Some((1, 0))),
+            (ts, "const f = n => 1;", Some((1, 0))),
+            (ts, "try {} catch (n) {}", Some((1, 0))),
+            (ts, "for (const n of o) {}", Some((1, 0))),
+            (ts, "for (n of o) {}", Some((1, 1))),
+            (ts, "n: for (;;) {}", Some((1, 0))),
+            (ts, "import { a as n } from 'x';", Some((1, 0))),
+            (ts, "import { n as a } from 'x';", None),
+            (ts, "[n] = o; n = 1;", Some((2, 2))),
+            (ts, "f(a.n, { n: 1 }, `n`);", None),
+            (ts, "f({ n }, `${n}`);", Some((2, 2))),
+            (go, "func f() { a, n := g() }", Some((1, 0))),
+            (go, "func f() { a, n = g() }", Some((1, 1))),
+            (go, "func f() { var a, n int }", Some((1, 0))),
+            (go, "func f(a, n int) {}", Some((1, 0))),
+            (go, "func f() { for _, n := range a {} }", Some((1, 0))),
+            (go, "func f() { for _, n = range a {} }", Some((1, 1))),
+            (go, "func f() { switch n := a.(type) {} }", Some((1, 0))),
+            (go, "func f() { select { case n := <-c: } }", Some((1, 0))),
+            (go, "func f() { a.n(b.n) }", None),
+            (go, "func f() {\nn:\n\tfor {}\n}", Some((1, 0))),
+            (py, "a, (n, b) = o\n", Some((1, 0))),
+            (py, "a.n = o\nn[0] = 1\n", Some((1, 1))),
+            (py, "for a, n in o:\n    pass\n", Some((1, 0))),
+            (py, "a = [1 for n in o]\n", Some((1, 0))),
+            (py, "f(a := 1, (n := 2))\n", Some((1, 0))),
+            (py, "f(n=1)\n", None),
+            (py, "f(f'{n}', 'n')\n", Some((1, 1))),
+            (py, "with a as n:\n    pass\n", Some((1, 0))),
+            (
+                py,
+                "try:\n    pass\nexcept A as n:\n    pass\n",
+                Some((1, 0)),
+            ),
+            (
+                py,
+                "class A:\n    n = 1\n    def f(self): return n\n",
+                Some((2, 1)),
+            ),
+            (py, "import n.a\n", Some((1, 0))),
+            (py, "import a.n\n", None),
+            (py, "match a:\n    case n.b:\n        pass\n", Some((1, 1))),
+            (py, "from n import n as a\n", None),
+            (py, "from a import b as n\n", Some((1, 0))),
+            (py, "def f(a: n, b=n, *c): pass\n", Some((2, 2))),
+            (py, "def f(a, n: int = 1): pass\n", Some((1, 0))),
+            (py, "def f(*n): pass\n", Some((1, 0))),
+            (py, "a = lambda n: 1\n", Some((1, 0))),
+            (py, "match a:\n    case n:\n        pass\n", Some((1, 0))),
+            (py, "match a:\n    case n():\n        pass\n", Some((1, 1))),
+        ] {
+            assert_eq!(uses(lang, text), want, "{text}");
+        }
+    }
+
+    /// How often `n` is written as a member or key.
+    #[test]
+    fn members_and_keys() {
+        let ts = Language::TypeScript;
+        let (go, py) = (Language::Go, Language::Python);
+        for (lang, text, want) in [
+            (ts, "a.n = b?.n;", 2),
+            (ts, "f({ n: 1, 'n': 2, ['n']: 3 });", 3),
+            (ts, "f({ n }); const { n: a } = o;", 2),
+            (ts, "const { n } = o;", 1),
+            (ts, "o['n'] = o[`n`];", 2),
+            (ts, "f({ [n]: n }, o[n], 'n');", 0),
+            (ts, "class A { n = 1; #n = 2; m() {} }", 1),
+            (ts, "class A { n() {} }", 1),
+            (ts, "class A { constructor(private n: B, a: C) {} }", 1),
+            (ts, "class A { constructor(n: B) {} }", 0),
+            (ts, "const n = 1; f(n);", 0),
+            (go, "func f() { a.n(b.n) }", 2),
+            (go, "func f() { g(o{n: 1}, o{a: n}) }", 1),
+            (go, "func f() { g(m{\"n\": 1}, a[\"n\"], a[n]) }", 2),
+            (go, "type A struct { n int }", 1),
+            (go, "func f(a p.n) {}", 1),
+            (py, "a.n = b.n\n", 2),
+            (py, "f(n=1)\n", 1),
+            (py, "f({'n': 1, n: 2}, a[\"n\"], a[n], 'n')\n", 2),
+            (py, "class A:\n    n = 1\n    def f(self): n = 2\n", 1),
+            (py, "class A:\n    def n(self): pass\n", 1),
+            (py, "match a:\n    case B(n=c): pass\n", 1),
+            (py, "n = 1\nf(n)\n", 0),
+        ] {
+            let names = names(text, lang).unwrap_or_else(|| panic!("{text} does not parse"));
+            let got = names.get(&(Space::Member, "n")).map_or(0, |u| u.count);
+            assert_eq!(got, want, "{text}");
+        }
     }
 }

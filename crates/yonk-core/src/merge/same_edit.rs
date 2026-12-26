@@ -8,11 +8,18 @@
 //! compare (a line only one side has may be one the other removed), so a file
 //! both sides added stays a conflict. So does everything in doubt, and a longer
 //! insertion inside a function ([`longer_insert_in_body`]).
+//!
+//! Where neither side holds the other, TypeScript and JavaScript have a second
+//! chance ([`by_token`], bead yonk-cw5k9.27): the edit both sides made is put
+//! into base, and the ordinary merge judges what is left on each side.
 
-use super::{code_line, line};
+use super::{code_line, line, MergeOptions, MergeOutcome, MergeStrategy};
 use crate::{EntityKind, Language};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ops::Range;
+use std::path::Path;
+use tree_sitter::Node;
 
 pub(super) fn merge(
     [base, ours, theirs]: [&str; 3],
@@ -22,6 +29,7 @@ pub(super) fn merge(
     if base.trim().is_empty() {
         return None;
     }
+    let texts = [base, ours, theirs];
     let base_lines: Vec<&str> = base.split_inclusive('\n').collect();
     let ours = Side::new(base, ours, opts);
     let theirs = Side::new(base, theirs, opts);
@@ -30,9 +38,459 @@ pub(super) fn merge(
     } else if holds(&base_lines, &theirs, &ours, lang) {
         (theirs, ours)
     } else {
-        return None;
+        return by_token(texts, [&ours.hunks, &theirs.hunks], opts, lang);
     };
     (!longer_insert_in_body(lang, base, &base_lines, &small, &large)).then(|| large.text.to_owned())
+}
+
+thread_local! {
+    /// Whether [`by_token`] is asking for a merge, which then doesn't ask it
+    /// again.
+    static ASKING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Sets [`ASKING`] until it is dropped, also by a panic.
+struct Asking;
+
+impl Asking {
+    fn start() -> Self {
+        ASKING.set(true);
+        Asking
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        ASKING.set(false);
+    }
+}
+
+/// One change of a side: base lines, and their new lines.
+type Hunk = (Range<usize>, Range<usize>);
+
+/// Merge after counting once an edit that both sides made where they
+/// conflict: new quotes around the same strings ([`requoted`]), or a first
+/// `module.exports = { … }` with other names in each ([`export_union`]).
+///
+/// That edit is written into base, and [`super::merge_files_report`] merges
+/// what is left with every rule and check it has. So this never decides that
+/// two edits go together, and a conflict Yonk keeps elsewhere in the file stays.
+fn by_token(
+    texts: [&str; 3],
+    hunks: [&[Hunk]; 2],
+    opts: &line::MergeOptions,
+    lang: Language,
+) -> Option<String> {
+    let path = match lang {
+        Language::TypeScript => "f.ts",
+        Language::Tsx => "f.tsx",
+        Language::JavaScript => "f.js",
+        _ => return None,
+    };
+    if ASKING.get() {
+        return None;
+    }
+    let blocks = shared_blocks(texts, hunks);
+    if blocks.is_empty() {
+        return None;
+    }
+    let mut trees = Vec::with_capacity(3);
+    for text in texts {
+        trees.push(crate::parse::parse_with_tree(lang, text).ok()?.tree);
+    }
+    let roots = [
+        trees[0].root_node(),
+        trees[1].root_node(),
+        trees[2].root_node(),
+    ];
+    let strings = [
+        plain_strings(roots[0], texts[0]),
+        plain_strings(roots[1], texts[1]),
+        plain_strings(roots[2], texts[2]),
+    ];
+    let mut edits: [Vec<(Range<usize>, String)>; 3] = Default::default();
+    let mut exported = Vec::new();
+    for block in &blocks {
+        if let Some((text, names)) = export_union(texts, roots, block) {
+            for (edits, at) in edits.iter_mut().zip(block) {
+                edits.push((at.clone(), text.clone()));
+            }
+            exported = names;
+        } else {
+            edits[0].extend(requoted(&strings, block));
+        }
+    }
+    if edits[0].is_empty() {
+        return None;
+    }
+    let [base, ours, theirs] = [0, 1, 2].map(|i| replaced(texts[i], &edits[i]));
+    let (base, ours, theirs) = (base?, ours?, theirs?);
+    let opts = MergeOptions {
+        line: *opts,
+        ..Default::default()
+    };
+    let asking = Asking::start();
+    let report = super::merge_files_report(Path::new(path), &base, &ours, &theirs, &opts);
+    drop(asking);
+    let report = report.ok()?;
+    // A line merge taken because the entities were in doubt is no proof.
+    if report.breaks > 0 || matches!(report.strategy, MergeStrategy::Line(_)) {
+        return None;
+    }
+    let MergeOutcome::Clean(text) = report.outcome else {
+        return None;
+    };
+    // The other side may have deleted or renamed what one side exports.
+    if !exported.is_empty() {
+        let units = crate::parse::parse_entities(lang, &text).ok()?;
+        let defined = |name: &String| {
+            units.iter().any(|u| {
+                matches!(
+                    u.kind,
+                    EntityKind::Function | EntityKind::Class | EntityKind::Constant
+                ) && u.name == *name
+            })
+        };
+        if !exported.iter().all(defined) {
+            return None;
+        }
+    }
+    Some(text)
+}
+
+/// Where both sides changed base differently, at lines that overlap or touch:
+/// the bytes of each such block in base, ours and theirs.
+fn shared_blocks(texts: [&str; 3], hunks: [&[Hunk]; 2]) -> Vec<[Range<usize>; 3]> {
+    let starts = texts.map(|text| {
+        let mut at = 0;
+        let mut starts = vec![0];
+        starts.extend(text.split_inclusive('\n').map(|l| {
+            at += l.len();
+            at
+        }));
+        starts
+    });
+    let mut all: Vec<(usize, &Hunk)> = Vec::new();
+    for (side, hunks) in hunks.into_iter().enumerate() {
+        all.extend(hunks.iter().map(|h| (side, h)));
+    }
+    all.sort_by_key(|(_, (at, _))| (at.start, at.end));
+    // The base lines of each block, and each side's first and last hunk in it.
+    type Ends<'a> = Option<[&'a Hunk; 2]>;
+    let mut groups: Vec<(Range<usize>, [Ends; 2])> = Vec::new();
+    for (side, hunk) in all {
+        let at = &hunk.0;
+        if !groups
+            .last()
+            .is_some_and(|(lines, _)| at.start <= lines.end)
+        {
+            groups.push((at.clone(), [None, None]));
+        }
+        if let Some((lines, ends)) = groups.last_mut() {
+            lines.end = lines.end.max(at.end);
+            let first = ends[side].map_or(hunk, |[first, _]| first);
+            ends[side] = Some([first, hunk]);
+        }
+    }
+    let block = |(lines, ends): (Range<usize>, [Ends; 2])| {
+        let bytes = |i: usize, lines: Range<usize>| {
+            let starts: &Vec<usize> = &starts[i];
+            Some(*starts.get(lines.start)?..*starts.get(lines.end)?)
+        };
+        // Lines of the block before the first hunk and after the last one
+        // are the same in base.
+        let side = |i: usize| {
+            let [first, last] = ends[i]?;
+            let start = first.1.start.checked_sub(first.0.start - lines.start)?;
+            bytes(i + 1, start..last.1.end + (lines.end - last.0.end))
+        };
+        let (ours, theirs) = (side(0)?, side(1)?);
+        (texts[1].get(ours.clone())? != texts[2].get(theirs.clone())?).then_some([
+            bytes(0, lines.clone())?,
+            ours,
+            theirs,
+        ])
+    };
+    groups.into_iter().filter_map(block).collect()
+}
+
+/// `text` with each range, in order, replaced.
+fn replaced(text: &str, edits: &[(Range<usize>, String)]) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    for (at, new) in edits {
+        out.push_str(text.get(done..at.start)?);
+        out.push_str(new);
+        done = at.end;
+    }
+    out.push_str(text.get(done..)?);
+    Some(out)
+}
+
+/// A string literal: its bytes, its quote, and the text between the quotes.
+type Quoted<'a> = (Range<usize>, char, &'a str);
+
+/// The string literals that mean the same in either kind of quotes, in order.
+/// Not one with an escape or a quote in it, nor a JSX attribute, where
+/// `&quot;` is an escape and formatters have a quote style of their own.
+fn plain_strings<'a>(root: Node, text: &'a str) -> Vec<Quoted<'a>> {
+    let mut found = Vec::new();
+    let mut cursor = root.walk();
+    loop {
+        let node = cursor.node();
+        let is_string = node.kind() == "string";
+        let attribute = node.parent().is_some_and(|p| p.kind() == "jsx_attribute");
+        if is_string && !attribute {
+            let literal = text.get(node.byte_range()).unwrap_or_default();
+            let inside = ['"', '\'']
+                .into_iter()
+                .find_map(|q| Some((q, literal.strip_prefix(q)?.strip_suffix(q)?)));
+            if let Some((quote, inside)) = inside {
+                if !inside.contains(['"', '\'', '\\', '\n', '\r']) {
+                    found.push((node.byte_range(), quote, inside));
+                }
+            }
+        }
+        if !is_string && cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return found;
+            }
+        }
+    }
+}
+
+/// The edits that give base's strings in `block` the quotes that all strings
+/// have there on both sides. None unless both sides have one there.
+fn requoted(strings: &[Vec<Quoted>; 3], block: &[Range<usize>; 3]) -> Vec<(Range<usize>, String)> {
+    let inside = |i: usize| {
+        let at = &block[i];
+        strings[i]
+            .iter()
+            .filter(move |(s, _, _)| at.start <= s.start && s.end <= at.end)
+    };
+    let quote = |i: usize| {
+        let (_, first, _) = inside(i).next()?;
+        inside(i).all(|(_, q, _)| q == first).then_some(*first)
+    };
+    let Some(quote) = quote(1).filter(|q| quote(2) == Some(*q)) else {
+        return Vec::new();
+    };
+    inside(0)
+        .filter(|(_, q, _)| *q != quote)
+        .map(|(at, _, text)| (at.clone(), format!("{quote}{text}{quote}")))
+        .collect()
+}
+
+const EXPORTS: &str = "module.exports";
+
+/// The text of `block` where both sides added the file's first
+/// `module.exports = { a, b }`, each with a name the other lacks, and nothing
+/// else in the block differs: with the names of both, and those names.
+///
+/// Only plain names, in sorted lists: they are a set, and the place of each is
+/// known. If one list holds the other, its author may have removed a name. So
+/// may the author of either, if base offered names in some other way: not if
+/// base [`may_export`], if a name is in the lines the block replaces, or if the
+/// side that doesn't list a name mentions it less often than base.
+fn export_union(
+    texts: [&str; 3],
+    roots: [Node; 3],
+    block: &[Range<usize>; 3],
+) -> Option<(String, Vec<String>)> {
+    let ours = ExportList::find(texts[1], roots[1], &block[1])?;
+    let theirs = ExportList::find(texts[2], roots[2], &block[2])?;
+    if ours.around != theirs.around {
+        return None;
+    }
+    let lacks = |a: &[&str], b: &[&str]| a.iter().any(|name| !b.contains(name));
+    if !lacks(&ours.names, &theirs.names) || !lacks(&theirs.names, &ours.names) {
+        return None;
+    }
+    let replaces = texts[0].get(block[0].clone())?;
+    let dropped = |names: &[&str], other: &ExportList, text: &str| {
+        names.iter().any(|name| {
+            mentions(replaces, name) > 0
+                || !other.names.contains(name) && mentions(text, name) < mentions(texts[0], name)
+        })
+    };
+    if dropped(&ours.names, &theirs, texts[2])
+        || dropped(&theirs.names, &ours, texts[1])
+        || may_export(roots[0], texts[0])
+    {
+        return None;
+    }
+    let layout = match (ours.layout, theirs.layout) {
+        (Some(a), Some(b)) if a != b => return None,
+        (a, b) => a.or(b),
+    };
+    let mut names = [ours.names, theirs.names].concat();
+    names.sort_unstable();
+    names.dedup();
+    let [before, after] = ours.around;
+    let text = [before, &list_text(&names, layout), after].concat();
+    Some((text, names.into_iter().map(str::to_owned).collect()))
+}
+
+/// How often `name` is a whole word of `text`, comments and strings included.
+fn mentions(text: &str, name: &str) -> usize {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .filter(|word| *word == name)
+        .count()
+}
+
+/// Whether a file may export something, in any form: an `export`, a mention of
+/// `exports` that isn't a block's own variable, `module` other than compared
+/// (`require.main === module`), or the `this` of the file, which is its
+/// `exports`. In doubt (it doesn't parse), it may.
+fn may_export(root: Node, text: &str) -> bool {
+    if root.has_error() {
+        return true;
+    }
+    let mut cursor = root.walk();
+    loop {
+        let node = cursor.node();
+        let exports = match node.kind() {
+            "export" => true,
+            "this" => !std::iter::successors(node.parent(), Node::parent).any(|n| {
+                matches!(
+                    n.kind(),
+                    "function_declaration"
+                        | "function_expression"
+                        | "generator_function_declaration"
+                        | "generator_function"
+                        | "method_definition"
+                        | "class_body"
+                )
+            }),
+            "identifier"
+            | "property_identifier"
+            | "shorthand_property_identifier"
+            | "shorthand_property_identifier_pattern"
+            | "string_fragment" => match text.get(node.byte_range()) {
+                Some("exports") => node.kind() != "identifier" || !is_block_variable(node, text),
+                Some("module") => node.kind() == "identifier" && !is_compared(node),
+                Some(_) => false,
+                None => true,
+            },
+            _ => false,
+        };
+        if exports {
+            return true;
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return false;
+            }
+        }
+    }
+}
+
+/// Whether `node` is a side of a comparison, which can't pass it on as
+/// `module || {}` does.
+fn is_compared(node: Node) -> bool {
+    node.parent()
+        .filter(|p| p.kind() == "binary_expression")
+        .and_then(|p| p.child_by_field_name("operator"))
+        .is_some_and(|op| matches!(op.kind(), "===" | "!==" | "==" | "!="))
+}
+
+/// Whether a `{ }` block around `name` declares it with `const` or `let`, so
+/// that it can't be the module's.
+fn is_block_variable(name: Node, text: &str) -> bool {
+    let named = |n: Node| text.get(n.byte_range()) == text.get(name.byte_range());
+    std::iter::successors(name.parent(), Node::parent)
+        .filter(|n| n.kind() == "statement_block")
+        .any(|block| {
+            block
+                .named_children(&mut block.walk())
+                .filter(|n| n.kind() == "lexical_declaration")
+                .any(|n| {
+                    n.named_children(&mut n.walk())
+                        .filter_map(|d| d.child_by_field_name("name"))
+                        .any(named)
+                })
+        })
+}
+
+/// The one `module.exports = { a, b }` of a side.
+struct ExportList<'a> {
+    /// The text of its block before the `{` and after the `}`.
+    around: [&'a str; 2],
+    names: Vec<&'a str>,
+    layout: Layout<'a>,
+}
+
+/// How a list with one name per line is written: what is before each name
+/// (line break and indentation), and what is before the `}`. `None` for
+/// `{ a, b }`.
+type Layout<'a> = Option<(&'a str, &'a str)>;
+
+/// The list in one of the two layouts that [`export_union`] knows.
+fn list_text(names: &[&str], layout: Layout) -> String {
+    let Some((before, end)) = layout else {
+        return format!("{{ {} }}", names.join(", "));
+    };
+    let lines: String = names.iter().map(|n| format!("{before}{n},")).collect();
+    format!("{{{lines}{end}}}")
+}
+
+impl<'a> ExportList<'a> {
+    fn find(text: &'a str, root: Node, block: &Range<usize>) -> Option<Self> {
+        let mut found = text.match_indices(EXPORTS);
+        let (Some((at, _)), None) = (found.next(), found.next()) else {
+            return None;
+        };
+        if at < block.start {
+            return None;
+        }
+        let statement = root
+            .children(&mut root.walk())
+            .find(|n| n.start_byte() == at && n.kind() == "expression_statement")?;
+        let list = statement.named_child(0)?.child_by_field_name("right")?;
+        if statement.end_byte() > block.end
+            || list.kind() != "object"
+            || text.get(at..list.start_byte())? != "module.exports = "
+            || !matches!(text.get(list.end_byte()..statement.end_byte())?, "" | ";")
+        {
+            return None;
+        }
+        let mut names = Vec::new();
+        for name in list.named_children(&mut list.walk()) {
+            if name.kind() != "shorthand_property_identifier" {
+                return None;
+            }
+            names.push(text.get(name.byte_range())?);
+        }
+        let written = text.get(list.byte_range())?;
+        let (_, inside) = written.split_once('{')?;
+        let before = inside.get(..inside.find(names.first()?)?)?;
+        let layout = before
+            .contains('\n')
+            .then(|| {
+                let (_, end) = inside.strip_suffix('}')?.rsplit_once(',')?;
+                Some((before, end))
+            })
+            .flatten();
+        // Sorted, without a repeated name, a comment or another layout.
+        let sorted = names.windows(2).all(|pair| pair[0] < pair[1]);
+        if !sorted || list_text(&names, layout) != written {
+            return None;
+        }
+        Some(ExportList {
+            around: [
+                text.get(block.start..list.start_byte())?,
+                text.get(list.end_byte()..block.end)?,
+            ],
+            names,
+            layout,
+        })
+    }
 }
 
 /// Whether both sides only inserted lines at one place inside a function, one
@@ -83,7 +541,7 @@ fn longer_insert_in_body(
 struct Side<'a> {
     text: &'a str,
     lines: Vec<&'a str>,
-    hunks: Vec<(Range<usize>, Range<usize>)>,
+    hunks: Vec<Hunk>,
 }
 
 impl<'a> Side<'a> {
@@ -573,6 +1031,54 @@ mod tests {
             ),
         ] {
             assert_eq!(ask(base, small, large).as_deref(), Some(large), "{name}");
+        }
+    }
+
+    /// Parse errors, empty sides and text outside ASCII: an answer or none, but
+    /// never a panic, and the same in both orders.
+    #[test]
+    fn odd_input_by_token() {
+        for (name, base, small, large, want) in [
+            (
+                "not ASCII",
+                "f(\"é\", \"ü\");\n",
+                "f('é', 'ü');\n",
+                "f('é', 'ö');\n",
+                Some("f('é', 'ö');\n"),
+            ),
+            (
+                "no final newline",
+                "f(\"a\", \"b\");",
+                "f('a', 'b');",
+                "f('a', 'c');",
+                Some("f('a', 'c');"),
+            ),
+            ("an empty side", "f(\"a\");\n", "", "f('a');\n", None),
+            ("a parse error", "f(\"a\";\n", "f('a';\n", "f('b';\n", None),
+            ("half a string", "f(\"a);\n", "f('a);\n", "f('b');\n", None),
+            (
+                "empty exports",
+                "a();\n",
+                "a();\nmodule.exports = {}\n",
+                "a();\nmodule.exports = { a }\n",
+                None,
+            ),
+            (
+                "exports without a list",
+                "a();\n",
+                "a();\nmodule.exports = a\n",
+                "a();\nmodule.exports =\n",
+                None,
+            ),
+            (
+                "exports in a comment",
+                "a();\n",
+                "a();\n// module.exports = { a }\n",
+                "a();\n// module.exports = { b }\n",
+                None,
+            ),
+        ] {
+            assert_eq!(ask(base, small, large).as_deref(), want, "{name}");
         }
     }
 
@@ -1099,6 +1605,34 @@ mod tests {
         // Replaced lines are not an insertion.
         let large = f("  b();\n  c();\n");
         assert_eq!(ask(&f("  q();\n"), &f(x), &large), Some(large));
+    }
+
+    #[test]
+    fn only_a_compared_module_exports_nothing() {
+        for (text, want) in [
+            ("if (require.main === module) {\n  main();\n}\n", false),
+            ("if (module !== require.main) stop();\n", false),
+            ("if (require.main == module) main();\n", false),
+            ("if (module != require.main) stop();\n", false),
+            ("const m = module || {};\nm.count = count;\n", true),
+            ("const m = module ?? {};\n", true),
+            ("const m = ready && module;\n", true),
+            ("fill(module);\n", true),
+            ("const m = module;\n", true),
+        ] {
+            let parsed = crate::parse::parse_with_tree(Language::JavaScript, text).unwrap();
+            assert_eq!(may_export(parsed.tree.root_node(), text), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_panic_does_not_leave_the_rule_off() {
+        let panicked = std::panic::catch_unwind(|| {
+            let _asking = Asking::start();
+            assert!(!ASKING.get(), "on purpose");
+        });
+        assert!(panicked.is_err());
+        assert!(!ASKING.get());
     }
 
     #[test]

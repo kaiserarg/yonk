@@ -16,6 +16,18 @@
 //!   `String`;
 //! - a struct declared beside the function, in the same file and module.
 //!
+//! A function in a plain `impl K` is followed the same way when `K` is a
+//! struct, enum or union without type parameters, declared beside the `impl`:
+//!
+//! - an associated function, by the path of its type: `crate::a::K::new(1)`,
+//!   or `K::new(1)` where `K` is imported or declared;
+//! - a method, on a parameter whose written type is exactly what the method
+//!   takes: `k: &K` for `&self`, `k: &mut K` for `&mut self` and `k: K` for
+//!   `self`. Rust then tries the type's own method before any trait's. `k: K`
+//!   for `&self` counts too when no text of the merge may implement a trait
+//!   for `K` and it derives only [`BY_REF_DERIVES`]: a trait's method that
+//!   takes `self` by value would come first.
+//!
 //! An argument proves its type when it is a number, string, `char` or `bool`
 //! literal, a struct literal (`T { .. }`), or the name of a unit struct (`T`);
 //! also in parentheses, and a number after `-`. A call is wrong when such an
@@ -26,7 +38,7 @@
 //! to it and the merged text has one. The side that changed the type must have
 //! none at all: otherwise it was broken before the merge, or misread here. The
 //! path of the function or struct may start with a module the file imports
-//! (`use crate::a; a::f(1)`).
+//! (`use crate::a; a::f(1)`). So may the path of a type.
 //!
 //! # What is left out
 //!
@@ -46,11 +58,24 @@
 //!   `a/mod.rs`, or an inline `mod a { .. }` in another file);
 //! - a call under such an attribute (`#[test]` and `#[cfg(test)]` are fine) or
 //!   with one on an argument, and one in a file or item that gives a name in it
-//!   another meaning.
+//!   another meaning;
+//! - a method or associated function when a file of the merge names both its
+//!   type and `Deref`, when a trait, a trait's `impl` or a macro has a function
+//!   of that name or an enum such a variant, when its `impl` or type has an
+//!   attribute as above, when it takes `self: T`, and when a side changed how
+//!   it takes `self`.
 //!
 //! Known misses:
 //!
-//! - methods and associated functions;
+//! - `self.f(1)`, `Self::new(1)`, `<K>::new(1)`, and a method called by its
+//!   path (`K::f(&k, 1)`);
+//! - a method called on anything but a parameter (a `let`, a closure's
+//!   parameter, a field, a call), or on one that the function binds again or
+//!   uses in a macro;
+//! - `k: &K` for `self`, and `k: K` or `k: &mut K` where the method takes
+//!   another form of it, other than the one above;
+//! - a function of a generic type, or of an `impl` in another file or module
+//!   than its type, and a type reached by `super::*`;
 //! - any call in the arguments of a macro;
 //! - `T(1)`, `None`, `Some(1)`, and tuple, array and pointer types;
 //! - a struct declared elsewhere than the function, and its bare name in a
@@ -58,14 +83,16 @@
 //! - an import of the function itself with `as`, any import inside a function,
 //!   a glob import other than `super::*`, and a re-export.
 //!
-//! A type that a macro declares is not seen.
+//! A type that a macro declares is not seen, and neither is a trait or a `Deref`
+//! in a file outside the merge.
 //!
 //! # Cost
 //!
 //! One text scan for `fn` in the changed files. Only when a side changed the
 //! type of a parameter, and not the number of them: one walk of each version of
 //! its file, then of the merged files with that name, and then, only if one has
-//! such a call, of the other versions.
+//! such a call, of the other versions. For a method, also a text scan of the
+//! merge for its type.
 
 use super::paths_rust::{
     children, may_define, name, scope, segments, text, At, Home, Names, Resolver, RustFile,
@@ -98,6 +125,18 @@ const HARMLESS: &[&str] = &[
 
 /// More of them, for a struct.
 const HARMLESS_ON_TYPES: &[&str] = &["derive", "non_exhaustive", "repr", "serde"];
+
+/// Derived traits without a method that takes `self` by value (`Ord::max`).
+const BY_REF_DERIVES: &[&str] = &[
+    "Clone",
+    "Copy",
+    "Debug",
+    "Default",
+    "Eq",
+    "Hash",
+    "PartialEq",
+    "PartialOrd",
+];
 
 const INTEGERS: &[&str] = &[
     "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize",
@@ -134,16 +173,18 @@ fn findings(files: &[RustFile], names: &[HashSet<&str>], opaque: &[&str]) -> Opt
         return Some(Vec::new());
     }
     let any = |c: &Counts| c.iter().flatten().any(|&n| n > 0);
-    let mut merged = wrong_calls(files, &targets, MERGED)?;
+    // The targets' names that may also be a trait's or a variant's.
+    let mut in_traits = HashSet::new();
+    let mut merged = wrong_calls(files, &targets, MERGED, &mut in_traits)?;
     let mut called = merged.iter().map(any);
     targets.retain(|_| called.next().unwrap_or(false));
     if targets.is_empty() {
         return Some(Vec::new());
     }
     merged.retain(any);
-    let base = wrong_calls(files, &targets, BASE)?;
-    let ours = wrong_calls(files, &targets, OURS)?;
-    let theirs = wrong_calls(files, &targets, THEIRS)?;
+    let base = wrong_calls(files, &targets, BASE, &mut in_traits)?;
+    let ours = wrong_calls(files, &targets, OURS, &mut in_traits)?;
+    let theirs = wrong_calls(files, &targets, THEIRS, &mut in_traits)?;
 
     let mut out = Vec::new();
     let counts = merged.iter().zip(&base).zip(ours.iter().zip(&theirs));
@@ -154,6 +195,9 @@ fn findings(files: &[RustFile], names: &[HashSet<&str>], opaque: &[&str]) -> Opt
         };
         if any(side) {
             continue; // Broken before the merge.
+        }
+        if t.owner.is_some() && in_traits.contains(t.name) {
+            continue; // The call may be of the trait's.
         }
         let counts = merged.iter().zip(other.iter().zip(base));
         for (f, (merged, (other, base))) in files.iter().zip(counts) {
@@ -184,7 +228,7 @@ fn message(t: &Target, i: usize) -> Option<String> {
          call that passes a `{old}`",
         t.side.name(),
         i + 1,
-        t.name,
+        t.label(),
         t.side.other().name(),
     ))
 }
@@ -336,9 +380,38 @@ fn is_word(c: char) -> bool {
 
 // ---------------------------------------------------------------- Functions
 
-/// A free function with a parameter whose type one side changed.
+/// How a method takes `self`, or a parameter its type.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Via {
+    Value,
+    Ref,
+    Mut,
+}
+
+/// The type whose `impl` has a target.
+struct Owner<'a> {
+    name: &'a str,
+    /// `None` for an associated function.
+    via: Option<Via>,
+    /// Whether a call on a `K` finds a `&self` method. Rust first tries the
+    /// methods that take a `K` by value, also a trait's (`Iterator::skip`).
+    by_value_ok: bool,
+}
+
+impl Owner<'_> {
+    /// Whether a call on a value held as `held` is of this method, or a call
+    /// by path (`None`) of this associated function.
+    fn is_called_via(&self, held: Option<Via>) -> bool {
+        held == self.via
+            || (self.by_value_ok && self.via == Some(Via::Ref) && held == Some(Via::Value))
+    }
+}
+
+/// A function or method with a parameter whose type one side changed.
 struct Target<'a> {
     name: &'a str,
+    /// `None` for a free function.
+    owner: Option<Owner<'a>>,
     /// The file that defines it, and the inline modules around it there.
     file: usize,
     scope: Vec<&'a str>,
@@ -348,7 +421,43 @@ struct Target<'a> {
     new: Vec<Param<'a>>,
 }
 
+/// Where a function is defined in a file: the inline modules around it, the
+/// type whose `impl` has it, and its name.
+type Key<'a> = (Vec<&'a str>, Option<&'a str>, &'a str);
+
+/// One definition of a candidate function.
+#[derive(PartialEq)]
+struct Definition<'a> {
+    /// `None` without a `self`.
+    via: Option<Via>,
+    /// Without the `self`.
+    params: Vec<Param<'a>>,
+}
+
+/// One declaration of a type in a file.
+struct Declared<'a> {
+    scope: Vec<&'a str>,
+    name: &'a str,
+    /// Whether it is a struct, enum or union without type parameters that is
+    /// always there.
+    plain: bool,
+    /// Whether it derives only [`BY_REF_DERIVES`].
+    by_ref_derives: bool,
+}
+
 impl<'a> Target<'a> {
+    /// The item a path leads to: the type whose `impl` has it, or itself.
+    fn item(&self) -> &'a str {
+        self.owner.as_ref().map_or(self.name, |o| o.name)
+    }
+
+    fn label(&self) -> String {
+        match &self.owner {
+            Some(o) => format!("{}::{}", o.name, self.name),
+            None => self.name.to_string(),
+        }
+    }
+
     /// The structs its parameters had as types, declared beside it.
     fn structs(&self) -> impl Iterator<Item = &'a str> + '_ {
         self.old.iter().filter_map(|p| match p.ty {
@@ -419,8 +528,9 @@ fn changed<'a>(
             continue;
         }
         // By version; `None` for a definition we can't use.
-        type Found<'a> = [Vec<Option<Vec<Param<'a>>>>; 4];
-        let mut found: BTreeMap<(Vec<&'a str>, &'a str), Found<'a>> = BTreeMap::new();
+        type Found<'a> = [Vec<Option<Definition<'a>>>; 4];
+        let mut found: BTreeMap<Key<'a>, Found<'a>> = BTreeMap::new();
+        let mut types: [Vec<Declared<'a>>; 4] = Default::default();
         for v in [BASE, OURS, THEIRS, MERGED] {
             let src = f.src[v];
             let mut facts = Facts::new();
@@ -435,25 +545,28 @@ fn changed<'a>(
                         clear: always_there(node, src, is_harmless_on_types),
                     }));
                 }
-                if node.kind() != "function_item" {
-                    return;
-                }
-                let Some(name) = name(node, "name", src).filter(|n| names.contains(n)) else {
-                    return;
-                };
-                if let Some((scope, false)) = scope(node, src) {
-                    let usable = always_there(node, src, |_| false);
-                    here.push((scope, name, parameters(node, src).filter(|_| usable)));
+                match node.kind() {
+                    "struct_item" | "enum_item" | "union_item" | "type_item" => {
+                        types[v].extend(declared(node, src));
+                    }
+                    "function_item" => {
+                        let name = name(node, "name", src).filter(|n| names.contains(n));
+                        here.extend(name.and_then(|name| {
+                            let (scope, owner, definition) = definition(node, src)?;
+                            Some(((scope, owner, name), definition))
+                        }));
+                    }
+                    _ => {}
                 }
             });
-            for (scope, name, mut parameters) in here {
-                for p in parameters.iter_mut().flatten() {
-                    p.ty = facts.known(p.ty, &scope, &structs);
+            for (key, mut definition) in here {
+                for p in definition.iter_mut().flat_map(|d| &mut d.params) {
+                    p.ty = facts.known(p.ty, &key.0, &structs);
                 }
-                found.entry((scope, name)).or_default()[v].push(parameters);
+                found.entry(key).or_default()[v].push(definition);
             }
         }
-        for ((scope, name), mut definitions) in found {
+        for ((scope, owner, name), mut definitions) in found {
             let [[Some(base)], [Some(ours)], [Some(theirs)], [Some(merged)]] =
                 definitions.each_mut().map(Vec::as_mut_slice)
             else {
@@ -464,28 +577,198 @@ fn changed<'a>(
                 (true, false) => (MergeSide::Theirs, theirs),
                 _ => continue,
             };
-            if merged == new
-                && new.len() == base.len()
-                && !may_define(opaque, "fn", name)
-                && !module_unclear(files, opaque, file)
+            if merged != new
+                || new.via != base.via
+                || new.params.len() != base.params.len()
+                || may_define(opaque, "fn", name)
+                || module_unclear(files, opaque, file)
             {
-                out.push(Target {
-                    name,
-                    file,
-                    scope,
-                    side,
-                    old: std::mem::take(base),
-                    new: std::mem::take(new),
-                });
+                continue;
             }
+            let owner = match owner {
+                Some(owner) => {
+                    if !types.iter().all(|t| is_plain_type(t, &scope, owner))
+                        || may_deref(files, opaque, owner)
+                    {
+                        continue;
+                    }
+                    let by_ref = types
+                        .iter()
+                        .flatten()
+                        .all(|t| t.by_ref_derives || t.name != owner || t.scope != scope);
+                    Some(Owner {
+                        name: owner,
+                        via: base.via,
+                        by_value_ok: base.via == Some(Via::Ref)
+                            && by_ref
+                            && !may_have_traits(files, opaque, owner),
+                    })
+                }
+                None => None,
+            };
+            out.push(Target {
+                name,
+                owner,
+                file,
+                scope,
+                side,
+                old: std::mem::take(&mut base.params),
+                new: std::mem::take(&mut new.params),
+            });
         }
     }
     Some(out)
 }
 
-/// The parameters of the function `item`; `None` when one has an attribute or
-/// is no plain `pattern: type`.
-fn parameters<'a>(item: Node, src: &'a str) -> Option<Vec<Param<'a>>> {
+/// The inline modules around the function `item`, the type whose `impl` has it,
+/// and what it is there (`None` when that is unclear). `None` when it is neither
+/// a free function nor in a plain `impl K`.
+#[allow(clippy::type_complexity)]
+fn definition<'a>(
+    item: Node,
+    src: &'a str,
+) -> Option<(Vec<&'a str>, Option<&'a str>, Option<Definition<'a>>)> {
+    let usable = always_there(item, src, |_| false);
+    if let (scope, false) = scope(item, src)? {
+        let params = parameters(item, src, false).filter(|_| usable);
+        return Some((
+            scope,
+            None,
+            params.map(|params| Definition { via: None, params }),
+        ));
+    }
+    let block = item
+        .parent()
+        .filter(|p| p.kind() == "declaration_list")?
+        .parent()
+        .filter(|p| p.kind() == "impl_item")?;
+    let has = |field| block.child_by_field_name(field).is_some();
+    if has("trait")
+        || has("type_parameters")
+        || block.child_by_field_name("type")?.kind() != "type_identifier"
+    {
+        return None;
+    }
+    let (scope, false) = scope(block, src)? else {
+        return None;
+    };
+    let params = parameters(item, src, true).filter(|_| usable);
+    let definition = params.map(|params| Definition {
+        via: self_via(item),
+        params,
+    });
+    Some((scope, Some(name(block, "type", src)?), definition))
+}
+
+/// How the function `item` takes `self`; `None` without a plain `self`.
+fn self_via(item: Node) -> Option<Via> {
+    let params = children(item.child_by_field_name("parameters")?);
+    let this = params.into_iter().find(|p| p.kind() == "self_parameter")?;
+    let parts = children(this);
+    let has = |kind| parts.iter().any(|p| p.kind() == kind);
+    Some(match (has("&"), has("mutable_specifier")) {
+        (false, _) => Via::Value,
+        (true, false) => Via::Ref,
+        (true, true) => Via::Mut,
+    })
+}
+
+/// The type that `item` declares, unless it is inside a function.
+fn declared<'a>(item: Node, src: &'a str) -> Option<Declared<'a>> {
+    let scope = module_scope(item, src)?;
+    Some(Declared {
+        scope,
+        name: name(item, "name", src)?,
+        plain: item.kind() != "type_item"
+            && item.child_by_field_name("type_parameters").is_none()
+            && always_there(item, src, is_harmless_on_types),
+        by_ref_derives: has_by_ref_derives(item, src),
+    })
+}
+
+/// Whether every trait that the type `item` derives is in [`BY_REF_DERIVES`].
+fn has_by_ref_derives(item: Node, src: &str) -> bool {
+    let mut above = item.prev_sibling();
+    while let Some(a) = above.filter(|a| a.is_extra() || a.kind() == "attribute_item") {
+        let attribute = a.named_child(0).filter(|_| !a.is_extra());
+        let derived = attribute
+            .and_then(|a| text(a, src))
+            .and_then(|a| keyword(a, "derive"));
+        let mut words = derived.unwrap_or_default().split(|c| !is_word(c));
+        if words.any(|w| !w.is_empty() && !BY_REF_DERIVES.contains(&w)) {
+            return false;
+        }
+        above = a.prev_sibling();
+    }
+    true
+}
+
+/// Whether `types` declares `name` in `scope` once, as a plain type.
+fn is_plain_type(types: &[Declared], scope: &[&str], name: &str) -> bool {
+    let mut same = types.iter().filter(|t| t.name == name && t.scope == scope);
+    same.next().is_some_and(|t| t.plain) && same.next().is_none()
+}
+
+/// Every text of the merge.
+fn texts<'s>(files: &'s [RustFile], opaque: &'s [&str]) -> impl Iterator<Item = &'s str> {
+    let parsed = files.iter().flat_map(|f| f.src);
+    parsed.chain(opaque.iter().copied())
+}
+
+/// Whether some text of the merge may implement `Deref` for the type `owner`.
+fn may_deref(files: &[RustFile], opaque: &[&str], owner: &str) -> bool {
+    texts(files, opaque).any(|t| t.contains("Deref") && mentions(t, owner))
+}
+
+/// Whether some text of the merge may implement a trait for the type `owner`,
+/// also by another name of it or in a macro.
+fn may_have_traits(files: &[RustFile], opaque: &[&str], owner: &str) -> bool {
+    texts(files, opaque).any(|t| {
+        mentions(t, owner) && (is_implemented_or_renamed(t, owner) || is_in_macro(t, owner))
+    })
+}
+
+/// Whether `src` has the text `for path::NAME`, `NAME as` or `= path::NAME;`.
+fn is_implemented_or_renamed(src: &str, name: &str) -> bool {
+    src.match_indices(name).any(|(i, _)| {
+        let (before, rest) = src.split_at(i);
+        let after = rest.strip_prefix(name).unwrap_or(rest);
+        if before.ends_with(is_word) || after.starts_with(is_word) {
+            return false;
+        }
+        let mut before = without_raw(before);
+        while let Some(path) = before.strip_suffix("::") {
+            before = without_raw(path.trim_end().trim_end_matches(is_word));
+        }
+        let after = after.trim_start();
+        let implemented = before
+            .strip_suffix("for")
+            .is_some_and(|b| !b.ends_with(is_word));
+        implemented
+            || keyword(after, "as").is_some()
+            || (before.ends_with('=') && after.starts_with(';'))
+    })
+}
+
+/// `before`, the text before a name, without the name's `r#`.
+fn without_raw(before: &str) -> &str {
+    before.strip_suffix("r#").unwrap_or(before).trim_end()
+}
+
+/// Whether `name` is in the arguments of a macro in `src`.
+fn is_in_macro(src: &str, name: &str) -> bool {
+    src.match_indices('!').any(|(i, _)| {
+        let rest = src.get(i + 1..).unwrap_or_default().trim_start();
+        let arguments = [('(', ')'), ('[', ']'), ('{', '}')]
+            .into_iter()
+            .find_map(|(open, close)| group(rest, open, close));
+        arguments.is_some_and(|(inner, _)| mentions(inner, name))
+    })
+}
+
+/// The parameters of the function `item`, for a `member` of an `impl` without
+/// its `self`; `None` when one has an attribute or is no plain `pattern: type`.
+fn parameters<'a>(item: Node, src: &'a str, member: bool) -> Option<Vec<Param<'a>>> {
     let generics: HashSet<&str> = item
         .child_by_field_name("type_parameters")
         .map(children)
@@ -495,9 +778,13 @@ fn parameters<'a>(item: Node, src: &'a str) -> Option<Vec<Param<'a>>> {
         .collect();
     children(item.child_by_field_name("parameters")?)
         .into_iter()
-        .filter(Node::is_named)
+        .filter(|p| p.is_named() && !(member && p.kind() == "self_parameter"))
         .map(|p| {
-            let ty = (p.kind() == "parameter").then(|| p.child_by_field_name("type"))??;
+            let pattern = p.child_by_field_name("pattern")?;
+            if p.kind() != "parameter" || pattern.kind() == "self" {
+                return None; // `self: &Self`
+            }
+            let ty = p.child_by_field_name("type")?;
             Some(Param {
                 ty: written_type(ty, src, &generics),
                 text: text(ty, src)?,
@@ -776,8 +1063,10 @@ struct Site<'a> {
 /// A call of something with a target's name.
 struct Call<'a> {
     name: &'a str,
-    /// The written path of the function.
+    /// The written path of the function, or of the type a method is called on.
     path: Vec<&'a str>,
+    /// How the receiver of a method call has that type.
+    via: Option<Via>,
     arguments: Vec<Arg<'a>>,
     site: Site<'a>,
 }
@@ -809,6 +1098,9 @@ struct Facts<'a> {
     /// Modules and types: the name, and the inline modules around it (`None`
     /// inside a function, and for a type parameter).
     types: Vec<(&'a str, Option<Vec<&'a str>>)>,
+    /// The targets' names that a trait or a trait's `impl` has a function of,
+    /// or an enum a variant; also a function in a macro, which may be one.
+    in_traits: HashSet<&'a str>,
 }
 
 impl<'a> Facts<'a> {
@@ -823,6 +1115,7 @@ impl<'a> Facts<'a> {
             globs: Vec::new(),
             local_glob: false,
             types: Vec::new(),
+            in_traits: HashSet::new(),
         }
     }
 
@@ -831,16 +1124,31 @@ impl<'a> Facts<'a> {
         match node.kind() {
             "call_expression" => self.add_call(node, src, targets),
             "function_item" | "function_signature_item" | "const_item" | "static_item" => {
-                let name = name(node, "name", src).filter(|n| targets.contains(n));
-                if let Some(name) = name.filter(|_| !is_member(node)) {
+                let Some(name) = name(node, "name", src).filter(|n| targets.contains(n)) else {
+                    return;
+                };
+                if is_member(node) {
+                    if node.kind().starts_with("function") && is_trait_member(node) {
+                        self.in_traits.insert(name);
+                    }
+                } else {
                     let free = scope(node, src)
                         .filter(|(_, nested)| !nested && node.kind() == "function_item");
                     self.values.push((name, free.map(|(scope, _)| scope)));
                 }
             }
+            "enum_variant" => {
+                let name = name(node, "name", src).filter(|n| targets.contains(n));
+                self.in_traits.extend(name);
+            }
             "identifier" | "shorthand_field_identifier" => {
                 let name = text(node, src).map(|n| n.strip_prefix("r#").unwrap_or(n));
                 if let Some(name) = name.filter(|n| targets.contains(n)) {
+                    if is_in_tokens(node)
+                        && node.prev_sibling().and_then(|p| text(p, src)) == Some("fn")
+                    {
+                        self.in_traits.insert(name);
+                    }
                     if is_binding(node) {
                         self.bound.insert((outermost(node), name));
                     }
@@ -923,11 +1231,15 @@ impl<'a> Facts<'a> {
         if let Some(generic) = callee.filter(|n| n.kind() == "generic_function") {
             callee = generic.child_by_field_name("function");
         }
-        let path = callee
-            .filter(|n| matches!(n.kind(), "identifier" | "scoped_identifier"))
-            .and_then(|n| text(n, src))
-            .map(segments)
-            .unwrap_or_default();
+        let Some(callee) = callee else {
+            return;
+        };
+        let path = match callee.kind() {
+            "identifier" | "scoped_identifier" => text(callee, src).map(segments),
+            "field_expression" => name(callee, "field", src).map(|n| vec![n]),
+            _ => None,
+        };
+        let mut path = path.unwrap_or_default();
         let Some(name) = path.last().copied().filter(|n| targets.contains(n)) else {
             return;
         };
@@ -939,10 +1251,18 @@ impl<'a> Facts<'a> {
         {
             return;
         }
+        let mut via = None;
+        if callee.kind() == "field_expression" {
+            let Some((held, ty)) = receiver(callee, src) else {
+                return;
+            };
+            (via, path) = (Some(held), ty);
+        }
         if let Some((scope, nested)) = scope(node, src) {
             self.calls.push(Call {
                 name,
                 path,
+                via,
                 arguments,
                 site: Site {
                     scope,
@@ -994,8 +1314,17 @@ impl<'a> Facts<'a> {
     /// `path`, written at `site`, with an imported first name written out, as
     /// [`Resolver`] needs it. `None` when that name's meaning is unclear.
     fn expand(&self, path: &[&'a str], site: &Site<'a>) -> Option<Vec<&'a str>> {
+        if path.len() == 1 {
+            return Some(path.to_vec());
+        }
+        self.expand_type(path, site)
+    }
+
+    /// [`expand`](Self::expand) for the path of a type, which may be just a
+    /// name.
+    fn expand_type(&self, path: &[&'a str], site: &Site<'a>) -> Option<Vec<&'a str>> {
         let (first, rest) = path.split_first()?;
-        if rest.is_empty() || matches!(*first, "crate" | "self" | "super") {
+        if matches!(*first, "crate" | "self" | "super") {
             return Some(path.to_vec());
         }
         let here = Some(&site.scope);
@@ -1012,7 +1341,10 @@ impl<'a> Facts<'a> {
             let only = bound.next().is_none() && !types().any(|(_, s)| s.as_ref() == here);
             return (only && import.clear).then(|| [import.path.as_slice(), rest].concat());
         }
-        Some(path.to_vec())
+        Some(match rest {
+            [] => vec!["self", first],
+            _ => path.to_vec(),
+        })
     }
 
     /// Whether a bare `name` at `site` may be of something that [`Resolver`]
@@ -1048,13 +1380,15 @@ impl<'a> Facts<'a> {
 type Counts = Vec<Vec<usize>>;
 
 /// The [`Counts`] of version `v`, by target. `None` when a file can't be parsed
-/// again.
+/// again. Adds [`Facts::in_traits`] to `in_traits`.
 fn wrong_calls<'a>(
     files: &[RustFile<'_, 'a>],
     targets: &[Target<'a>],
     v: usize,
+    in_traits: &mut HashSet<&'a str>,
 ) -> Option<Vec<Counts>> {
     let functions: HashSet<&str> = targets.iter().map(|t| t.name).collect();
+    let has_owner = targets.iter().any(|t| t.owner.is_some());
     let mut names = functions.clone();
     names.extend(targets.iter().flat_map(Target::structs));
     let items: Vec<BTreeMap<&str, Place>> = targets
@@ -1067,7 +1401,7 @@ fn wrong_calls<'a>(
                 };
                 (name, Place(home))
             };
-            t.structs().chain([t.name]).map(place).collect()
+            t.structs().chain([t.item()]).map(place).collect()
         })
         .collect();
     let resolvers: Vec<_> = items.iter().map(|i| Resolver::new(files, i)).collect();
@@ -1077,11 +1411,17 @@ fn wrong_calls<'a>(
         .collect();
     for (file, f) in files.iter().enumerate() {
         let src = f.src[v];
-        if src.contains("#![cfg") || !functions.iter().any(|n| mentions(src, n)) {
+        // Its calls don't count, but it may have a trait.
+        let unclear = src.contains("#![cfg");
+        if (unclear && !has_owner) || !functions.iter().any(|n| mentions(src, n)) {
             continue;
         }
         let mut facts = Facts::new();
         walk(&*f.trees[v].get()?, |node| facts.add(node, src, &names));
+        in_traits.extend(&facts.in_traits);
+        if unclear {
+            continue;
+        }
         for call in &facts.calls {
             let at = At {
                 v,
@@ -1090,17 +1430,28 @@ fn wrong_calls<'a>(
                 scope: call.site.scope.clone(),
                 nested: call.site.nested,
             };
-            let Some(path) = facts.expand(&call.path, &call.site) else {
-                continue;
+            let bare = call.via.is_none() && call.path.len() == 1;
+            // What the call leads to if it is of a free function, and the type
+            // if it is of a member.
+            let (function, ty) = match call.via {
+                Some(_) => (None, Some(call.path.as_slice())),
+                None => (
+                    facts.expand(&call.path, &call.site),
+                    call.path.split_last().map(|(_, ty)| ty),
+                ),
             };
+            let ty = ty.and_then(|ty| facts.expand_type(ty, &call.site));
             for ((t, resolver), counts) in targets.iter().zip(&resolvers).zip(&mut out) {
                 let home = (file == t.file).then_some(&t.scope);
-                let bare = call.path.len() == 1;
-                if call.name != t.name
-                    || call.arguments.len() != t.old.len()
-                    || (bare && facts.shadowed(t.name, &call.site, home))
-                    || resolver.resolve(&path, &at) != Some(t.name)
-                {
+                if call.name != t.name || call.arguments.len() != t.old.len() {
+                    continue;
+                }
+                let path = match &t.owner {
+                    None if bare && facts.shadowed(t.name, &call.site, home) => None,
+                    None => function.as_ref(),
+                    Some(owner) => ty.as_ref().filter(|_| owner.is_called_via(call.via)),
+                };
+                if path.and_then(|p| resolver.resolve(p, &at)) != Some(t.item()) {
                     continue;
                 }
                 // The struct of the merge that a path leads to.
@@ -1160,6 +1511,70 @@ fn is_member(item: Node) -> bool {
         .filter(|p| p.kind() == "declaration_list")
         .and_then(|p| p.parent())
         .is_some_and(|p| matches!(p.kind(), "impl_item" | "trait_item"))
+}
+
+/// Whether the member `item` is a trait's, or in a trait's `impl`.
+fn is_trait_member(item: Node) -> bool {
+    item.parent()
+        .and_then(|p| p.parent())
+        .is_some_and(|p| p.kind() == "trait_item" || p.child_by_field_name("trait").is_some())
+}
+
+/// Whether `node` is directly among the tokens of a macro.
+fn is_in_tokens(node: Node) -> bool {
+    node.parent().is_some_and(|p| p.kind() == "token_tree")
+}
+
+/// The written type of the receiver of `callee` (`k.f`): how it holds the type,
+/// and the type's path. `None` unless it is a parameter of the function around
+/// it, and nothing in there may bind it again.
+fn receiver<'a>(callee: Node, src: &'a str) -> Option<(Via, Vec<&'a str>)> {
+    let value = callee.child_by_field_name("value")?;
+    if value.kind() != "identifier" {
+        return None;
+    }
+    let plain = |n: Node| text(n, src).map(|t| t.strip_prefix("r#").unwrap_or(t));
+    let var = plain(value)?;
+    let mut function = callee.parent()?;
+    while function.kind() != "function_item" {
+        if matches!(function.kind(), "const_item" | "static_item" | "mod_item") {
+            return None;
+        }
+        function = function.parent()?;
+    }
+    // The one parameter that binds it, once `bindings` is 1.
+    let mut held = None;
+    let mut bindings = 0;
+    let mut todo = vec![function];
+    while let Some(n) = todo.pop() {
+        if matches!(n.kind(), "identifier" | "shorthand_field_identifier")
+            && plain(n) == Some(var)
+            && (is_binding(n) || is_in_tokens(n))
+        {
+            bindings += 1;
+            held = n
+                .parent()
+                .filter(|p| p.child_by_field_name("pattern") == Some(n));
+        }
+        todo.extend(children(n));
+    }
+    let held = held.filter(|h| {
+        bindings == 1
+            && h.kind() == "parameter"
+            && h.parent() == function.child_by_field_name("parameters")
+    })?;
+
+    let mut ty = held.child_by_field_name("type")?;
+    let mut via = Via::Value;
+    if ty.kind() == "reference_type" {
+        let is_mut = children(ty).iter().any(|c| c.kind() == "mutable_specifier");
+        via = if is_mut { Via::Mut } else { Via::Ref };
+        ty = ty.child_by_field_name("type")?;
+    }
+    if !matches!(ty.kind(), "type_identifier" | "scoped_type_identifier") {
+        return None;
+    }
+    Some((via, segments(text(ty, src)?)))
 }
 
 /// Whether the name `node` is part of a pattern, and so may be a new variable.
@@ -1251,6 +1666,18 @@ mod tests {
                 "fn a(x: u8, y: u8) {}",
                 "fn a(x: u8, y: i8) {}",
                 &["a"],
+            ),
+            (
+                "method",
+                "impl K { fn a(&self, x: u8) {} }",
+                "impl K { fn a(&self, x: &str) {} }",
+                &["a"],
+            ),
+            (
+                "method body edit",
+                "impl K { fn a(&self, x: u8) {} }",
+                "impl K { fn a(&self, x: u8) { b() } }",
+                &[],
             ),
             ("nothing changed", base, base, &[]),
             ("body edit", base, "fn a(x: u8) { let y: u16 = c(1); }", &[]),

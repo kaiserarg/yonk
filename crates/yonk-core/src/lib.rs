@@ -23,6 +23,7 @@ pub mod entity_diff; // bead yonk-5ns.2
 pub mod env; // phase 4: per-branch environments (`yonk env`), bead yonk-a80.1.1
 pub mod failure; // bead yonk-1lp83.11
 pub mod file_lock; // bead yonk-5359: one lock for claims, audit, headsup, env
+pub mod gitread; // bead yonk-2t9ra.2
 pub mod headsup; // epic yonk-dff.28
 pub mod imports; // bead yonk-mla
 pub mod language;

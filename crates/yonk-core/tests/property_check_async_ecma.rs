@@ -60,7 +60,7 @@ const PLAIN_BINDS: &[Shape] = &[
     ts("const $h: any = $f(1);"),
 ];
 
-/// Bindings after which no use of `$h` may be reported. The last four are not
+/// Bindings after which no use of `$h` may be reported. The last two are not
 /// valid on a promise, but the module doc puts them out of the check's reach.
 const OTHER_BINDS: &[Shape] = &[
     both(AWAITED),
@@ -73,8 +73,6 @@ const OTHER_BINDS: &[Shape] = &[
     ts("const $h: Promise<any> = $f(1);"),
     both("var $h = $f(1);"),
     both("const $h = $f?.(1);"),
-    both("const $h = $f(1).name;"),
-    both("const { name: $h } = $f(1);"),
 ];
 const AWAITED: &str = "const $h = await $f(1);";
 

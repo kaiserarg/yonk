@@ -1,5 +1,7 @@
 //! A new `$ref: '#/components/schemas/K'` in an OpenAPI file after the other
-//! side renamed or removed `K` (bead yonk-1lp83.225).
+//! side renamed or removed `K` (bead yonk-1lp83.225), and a new
+//! `security: [{key: []}]` after it renamed or removed the security scheme
+//! `key` (bead yonk-1lp83.383).
 //!
 //! One side renames the schema `K`, the other adds an endpoint that refers to
 //! it. The two edits don't touch, so the merge is clean, but the `$ref` leads
@@ -13,6 +15,13 @@
 //! `/` and `~`), must exist in base and on that side, and be missing on the
 //! other side and in the merged file. The side that lost the target must not
 //! mention it any more, or it was broken before the merge.
+//!
+//! A name in a `security` list, at the top or in an operation (also of a
+//! webhook or a callback), refers to an entry of `components.securitySchemes`,
+//! or `securityDefinitions` in version 2. One side must have more uses of the
+//! name than base; the scheme must exist and be lost as above, and the side
+//! that lost it must not use or mention it any more. Each lost scheme is one
+//! finding.
 //!
 //! Whatever can't be read with certainty gives no finding. All four versions
 //! must parse; for YAML, the structural reader (`structured/yaml.rs`) must
@@ -28,6 +37,10 @@
 //!   header;
 //! - a `$ref` that was only moved, and a target that was lost by inserting
 //!   lines alone;
+//! - a `security` requirement that was only moved, is in a flow map with
+//!   several keys or over several lines (also when the whole operation is a
+//!   flow map), or is inside `x-*` or `additionalOperations`, and a scheme in
+//!   another file;
 //! - any YAML file with an anchor, a quoted string over several lines or
 //!   another construct the structural reader refuses, such as an unquoted
 //!   `**bold**` at the start of a line.
@@ -50,18 +63,27 @@ const MERGED: usize = 3;
 /// The deepest nesting read from YAML; `serde_json` has the same limit.
 const MAX_DEPTH: usize = 128;
 
+/// The operations of a path item.
+const METHODS: [&str; 9] = [
+    "get", "put", "post", "delete", "options", "head", "patch", "trace", "query",
+];
+
 /// Push a finding onto `out` for each target in an OpenAPI file that one side
-/// renamed or removed while the other side added a `$ref` to it.
+/// renamed or removed while the other side added a `$ref` to it, and for each
+/// security scheme that the other side added a requirement for.
 pub(super) fn run(files: &[FileVersions], _repo: Option<&dyn RepoFiles>, out: &mut Vec<Finding>) {
     for f in files {
-        let removers = removers(f);
-        if removers.is_empty() {
+        let (removers, scheme_removers) = (removers(f), scheme_removers(f));
+        if removers.is_empty() && scheme_removers.is_empty() {
             continue;
         }
         let file = File::new(f);
         let mut found = Vec::new();
         for side in removers {
             found.extend(check_side(&file, side).unwrap_or_default());
+        }
+        for side in scheme_removers {
+            found.extend(check_schemes(&file, side).unwrap_or_default());
         }
         // The strict reader costs a parse, so it runs only for a file with
         // something to report.
@@ -84,33 +106,93 @@ fn both_changed(f: &FileVersions) -> bool {
         && f.ours != f.theirs
 }
 
+/// Whether `f` may be an OpenAPI file that both sides changed.
+fn is_candidate(f: &FileVersions) -> bool {
+    let is_openapi = |t: &str| t.contains("openapi") || t.contains("swagger");
+    (is_yaml_path(f.path) || has_extension(f.path, &["json"]))
+        && both_changed(f)
+        && versions(f).into_iter().all(is_openapi)
+}
+
 /// The sides that may have lost the target of a `$ref` the other side added,
 /// by the text alone: nothing is parsed for a file without any.
 fn removers(f: &FileVersions) -> Vec<MergeSide> {
-    let is_openapi = |t: &str| t.contains("openapi") || t.contains("swagger");
-    if !(is_yaml_path(f.path) || has_extension(f.path, &["json"]))
-        || !both_changed(f)
-        || !versions(f).into_iter().all(is_openapi)
-    {
+    if !is_candidate(f) {
         return Vec::new();
     }
     let texts = versions(f);
     let mut sides = vec![MergeSide::Ours, MergeSide::Theirs];
     sides.retain(|side| {
-        adds_ref_line(f.base, texts[side.other().version()])
-            && drops_line(f.base, texts[side.version()])
+        adds_line(f.base, texts[side.other().version()], |l| {
+            l.contains("$ref")
+        }) && drops_line(f.base, texts[side.version()])
     });
     sides
 }
 
-/// Whether `text` has more of some line with `$ref` than `base`.
-fn adds_ref_line(base: &str, text: &str) -> bool {
-    let ref_lines = |t| str::lines(t).map(str::trim).filter(|l| l.contains("$ref"));
+/// The sides that may have lost a security scheme the other side added a
+/// requirement for, by the text alone like [`removers`].
+fn scheme_removers(f: &FileVersions) -> Vec<MergeSide> {
+    if !is_candidate(f) {
+        return Vec::new();
+    }
+    let base = scheme_keys(f.base);
+    if base.is_empty() {
+        return Vec::new();
+    }
+    let texts = versions(f);
+    let mut sides = vec![MergeSide::Ours, MergeSide::Theirs];
+    sides.retain(|side| {
+        let kept = scheme_keys(texts[side.version()]);
+        let lost: HashSet<&str> = base.difference(&kept).copied().collect();
+        !lost.is_empty()
+            && adds_line(f.base, texts[side.other().version()], |l| {
+                keys(l).any(|key| lost.contains(key))
+            })
+    });
+    sides
+}
+
+/// The keys on a line of YAML or JSON whose value is a collection or is not
+/// on that line: `key` in `- key: []`, `[{key: []}]`, `"key": [` and `key:`.
+fn keys(line: &str) -> impl Iterator<Item = &str> {
+    line.split(['{', '[', ',']).filter_map(|piece| {
+        let mut piece = piece.trim_start();
+        while let Some(item) = piece.strip_prefix("- ") {
+            piece = item.trim_start();
+        }
+        let (key, value) = yaml_split_key(piece);
+        key.filter(|_| yaml_uncommented(value).is_empty())
+            .map(str::trim_end)
+    })
+}
+
+/// The [`keys`] of the map of security schemes, at any depth.
+fn scheme_keys(text: &str) -> HashSet<&str> {
+    let is_map = |l: &str| {
+        (l.contains("securitySchemes") || l.contains("securityDefinitions"))
+            && keys(l).any(|k| matches!(k, "securitySchemes" | "securityDefinitions"))
+    };
+    let column = |l: &str| l.len() - l.trim_start().len();
+    let mut lines = text
+        .lines()
+        .filter(|l| !l.trim_start().is_empty() && !l.trim_start().starts_with('#'))
+        .skip_while(|l| !is_map(l));
+    let Some(first) = lines.next() else {
+        return HashSet::new();
+    };
+    let below = lines.take_while(|l| column(l) > column(first));
+    std::iter::once(first).chain(below).flat_map(keys).collect()
+}
+
+/// Whether `text` has more of some line that `counts` than `base`.
+fn adds_line(base: &str, text: &str, counts: impl Fn(&str) -> bool) -> bool {
+    let matching = |t| str::lines(t).map(str::trim).filter(|l| counts(l));
     let mut left: HashMap<&str, usize> = HashMap::new();
-    for line in ref_lines(base) {
+    for line in matching(base) {
         *left.entry(line).or_default() += 1;
     }
-    let mut lines = ref_lines(text);
+    let mut lines = matching(text);
     lines.any(|line| match left.get_mut(line) {
         Some(n) if *n > 0 => {
             *n -= 1;
@@ -239,6 +321,240 @@ fn check_side(file: &File, remover: MergeSide) -> Option<Vec<Finding>> {
         });
     }
     Some(found)
+}
+
+/// The security schemes that `remover` lost and the other side added a
+/// requirement for.
+fn check_schemes(file: &File, remover: MergeSide) -> Option<Vec<Finding>> {
+    let base = file.root(BASE)?;
+    let removing = file.root(remover.version())?;
+    let at = scheme_path(base)?;
+    let parent: Vec<String> = at.iter().map(|key| key.to_string()).collect();
+    let path = |name: &str| [&parent[..], &[name.to_string()]].concat();
+    let is_lost = |name: &&String| matches!(resolve(removing, &path(name)), Target::Missing(_));
+    let schemes = base.at(&parent)?.map()?;
+    let lost: Vec<&String> = schemes.keys().filter(is_lost).collect();
+    if lost.is_empty() || scheme_path(removing) != Some(at) {
+        return None;
+    }
+    let adding = file.root(remover.other().version())?;
+    let merged = file.root(MERGED)?;
+    if scheme_path(adding) != Some(at) || scheme_path(merged) != Some(at) {
+        return None;
+    }
+
+    let [before, left, added, now] = [base, removing, adding, merged].map(Uses::of);
+    let mut found = Vec::new();
+    for name in lost {
+        let old = before.places.get(name).map_or(&[][..], Vec::as_slice);
+        let Some(places) = added.places.get(name).filter(|p| p.len() > old.len()) else {
+            continue;
+        };
+        let path = path(name);
+        if !now.places.contains_key(name)
+            || resolve(base, &path) != Target::Exists
+            || resolve(adding, &path) != Target::Exists
+            || !matches!(resolve(merged, &path), Target::Missing(_))
+        {
+            continue;
+        }
+        let mut unread = before.unread.iter().chain(&left.unread);
+        let pointer = format!("#/{}/{name}", at.join("/"));
+        if left.places.contains_key(name)
+            || unread.any(|text| text.contains(name.as_str()))
+            || mentions(file.texts[remover.version()], &pointer)
+        {
+            continue; // that side was broken already, or may have been
+        }
+        let place = places.iter().find(|p| !old.contains(p));
+        let place = place.or(places.first())?;
+        let scheme = printable(name);
+        let change = match renamed_to(base, removing, &path) {
+            Some(new) => format!(
+                "renamed the security scheme `{scheme}` to `{}`",
+                printable(new)
+            ),
+            None => format!("removed the security scheme `{scheme}`"),
+        };
+        found.push(Finding {
+            path: Some(file.path.to_string()),
+            kind: FindingKind::BrokenReference,
+            symbol: scheme,
+            side: Some(remover),
+            message: format!(
+                "{} {change}, but {} added a `security` requirement for it at `{}`",
+                remover.name(),
+                remover.other().name(),
+                printable(place),
+            ),
+        });
+    }
+    Some(found)
+}
+
+/// Where a document has its security schemes; `None` if its version is not
+/// clear.
+fn scheme_path(root: &Node) -> Option<&'static [&'static str]> {
+    match (root.get("openapi"), root.get("swagger")) {
+        (Some(Node::Text(v)), None) if v.starts_with('3') => {
+            Some(&["components", "securitySchemes"])
+        }
+        (None, Some(Node::Text(v))) if v.starts_with('2') => Some(&["securityDefinitions"]),
+        _ => None,
+    }
+}
+
+/// The security requirements of a document.
+#[derive(Default)]
+struct Uses {
+    /// The places that require each scheme.
+    places: BTreeMap<String, Vec<String>>,
+    /// The source of each value that may hold requirements but is not read.
+    unread: Vec<String>,
+}
+
+impl Uses {
+    /// Only the places the specification has: a schema or an example may have
+    /// a `security` key of its own.
+    fn of(root: &Node) -> Self {
+        let mut uses = Self::default();
+        uses.security(root.get("security"), "security");
+        uses.path_items(root.get("paths"), "paths");
+        if root.get("openapi").is_some() {
+            uses.path_items(root.get("webhooks"), "webhooks");
+            if let Some(components) = uses.entries(root.get("components")) {
+                uses.path_items(components.get("pathItems"), "components.pathItems");
+                uses.callbacks(components.get("callbacks"), "components.callbacks");
+            }
+        }
+        uses
+    }
+
+    /// The map that `node` is. One that is not read goes to `unread`.
+    fn entries<'n>(&mut self, node: Option<&'n Node>) -> Option<&'n BTreeMap<String, Node>> {
+        if let Some(Node::Opaque(text)) = node {
+            self.unread.push(text.clone());
+        }
+        node?.map()
+    }
+
+    /// A map of path items, the value at the place `at`.
+    fn path_items(&mut self, node: Option<&Node>, at: &str) {
+        for (path, item) in self.entries(node).into_iter().flatten() {
+            if path.starts_with("x-") {
+                continue;
+            }
+            let Some(item) = self.entries(Some(item)) else {
+                continue;
+            };
+            for method in METHODS {
+                if let Some(operation) = self.entries(item.get(method)) {
+                    let at = format!("{at}.{path}.{method}");
+                    self.security(operation.get("security"), &format!("{at}.security"));
+                    self.callbacks(operation.get("callbacks"), &format!("{at}.callbacks"));
+                }
+            }
+        }
+    }
+
+    fn callbacks(&mut self, node: Option<&Node>, at: &str) {
+        for (name, callback) in self.entries(node).into_iter().flatten() {
+            self.path_items(Some(callback), &format!("{at}.{name}"));
+        }
+    }
+
+    /// The value of `security` at the place `at`.
+    fn security(&mut self, node: Option<&Node>, at: &str) {
+        match node {
+            Some(Node::List(items)) => {
+                for (i, item) in items.iter().enumerate() {
+                    self.requirement(item, &format!("{at}[{i}]"));
+                }
+            }
+            Some(Node::Opaque(text)) => match flow_requirements(text) {
+                Some(names) if text.starts_with('[') => {
+                    for (i, name) in names.into_iter().enumerate() {
+                        self.add(name, format!("{at}[{i}]"));
+                    }
+                }
+                _ => self.unread.push(text.clone()),
+            },
+            _ => {}
+        }
+    }
+
+    /// One item of a `security` list.
+    fn requirement(&mut self, item: &Node, at: &str) {
+        match item {
+            Node::Map(map) => {
+                for (name, scopes) in map {
+                    let is_list = match scopes {
+                        Node::List(_) => true,
+                        Node::Opaque(text) => text.starts_with('['),
+                        _ => false,
+                    };
+                    self.add(is_list.then_some(name), at.to_string());
+                }
+            }
+            Node::Opaque(text) => match flow_requirements(text) {
+                Some(names) if text.starts_with('{') => {
+                    for name in names {
+                        self.add(name, at.to_string());
+                    }
+                }
+                _ => self.unread.push(text.clone()),
+            },
+            _ => {}
+        }
+    }
+
+    fn add(&mut self, name: Option<impl Into<String>>, place: String) {
+        if let Some(name) = name {
+            self.places.entry(name.into()).or_default().push(place);
+        }
+    }
+}
+
+/// The scheme of each requirement in `[{key: []}, {b: [x]}]` or `{key: []}`,
+/// on one line and with at most one key in each map (`None` for `{}`).
+/// Anything else is not read.
+fn flow_requirements(text: &str) -> Option<Vec<Option<&str>>> {
+    let end = flow_end(text)?;
+    let after = text.get(end + 1..)?;
+    if text.contains('\n') || !yaml_uncommented(after).is_empty() {
+        return None;
+    }
+    let mut rest = match text.starts_with('[') {
+        true => text.get(1..end)?.trim(),
+        false => text.get(..=end)?,
+    };
+    let mut names = Vec::new();
+    while !rest.is_empty() {
+        if !rest.starts_with('{') {
+            return None;
+        }
+        let end = flow_end(rest)?;
+        names.push(match rest.get(1..end)?.trim() {
+            "" => None,
+            entry => Some(flow_requirement(entry)?),
+        });
+        let after = rest.get(end + 1..)?.trim_start();
+        rest = match after.strip_prefix(',') {
+            Some(next) => next.trim_start(),
+            None if after.is_empty() => after,
+            None => return None,
+        };
+    }
+    Some(names)
+}
+
+/// The key of `key: [..]`, if that is all of `entry`.
+fn flow_requirement(entry: &str) -> Option<&str> {
+    let (key, value) = yaml_split_key(entry);
+    let key = key?.trim_end();
+    let plain = !is_special(entry) && !key.contains(['\\', '\'', ',']);
+    let single = value.starts_with('[') && flow_end(value)? + 1 == value.len();
+    (plain && single).then_some(key)
 }
 
 /// Whether some map of `base` has a key that `side` lacks.
@@ -754,6 +1070,102 @@ mod tests {
         assert_eq!(check_side(&file, MergeSide::Ours), None);
         let parsed = file.roots.each_ref().map(|r| r.get().is_some());
         assert_eq!(parsed, [true, true, false, false]);
+    }
+
+    const SCHEMES: &str = "openapi: 3.0.0\npaths: {}\ncomponents:\n  securitySchemes:\n    \
+         key:\n      type: http\n      description: a\n  schemas:\n    A:\n      type: object\n";
+
+    #[test]
+    fn the_text_alone_rules_out_edits_without_a_lost_scheme() {
+        let used = format!("{SCHEMES}security:\n  - key: []\n");
+        let renamed = SCHEMES.replace("key:", "token:");
+        let endpoint = SCHEMES.replace("paths: {}", "paths:\n  /a:\n    get: {}");
+        let described = SCHEMES.replace("description: a", "description: b");
+        let schema = SCHEMES.replace("    A:", "    B:");
+        for (path, ours, theirs, want) in [
+            ("a.yaml", &renamed, &used, vec![MergeSide::Ours]),
+            ("a.json", &used, &renamed, vec![MergeSide::Theirs]),
+            ("a.txt", &renamed, &used, vec![]),
+            ("a.yaml", &endpoint, &used, vec![]),
+            ("a.yaml", &described, &used, vec![]),
+            ("a.yaml", &schema, &used, vec![]),
+            ("a.yaml", &renamed, &endpoint, vec![]),
+            ("a.yaml", &renamed, &described, vec![]),
+        ] {
+            let f = FileVersions {
+                path,
+                base: SCHEMES,
+                ours,
+                theirs,
+                merged: &used,
+            };
+            assert_eq!(scheme_removers(&f), want, "{path}\n{ours}\n{theirs}");
+        }
+    }
+
+    #[test]
+    fn adder_and_merged_are_parsed_only_after_a_lost_scheme() {
+        let used = format!("{SCHEMES}security:\n  - key: []\n");
+        let described = SCHEMES.replace("description: a", "description: b");
+        let f = FileVersions {
+            path: "a.yaml",
+            base: SCHEMES,
+            ours: &described,
+            theirs: &used,
+            merged: &used,
+        };
+        let file = File::new(&f);
+        assert_eq!(check_schemes(&file, MergeSide::Ours), None);
+        let parsed = file.roots.each_ref().map(|r| r.get().is_some());
+        assert_eq!(parsed, [true, true, false, false]);
+    }
+
+    #[test]
+    fn keys_of_a_line_are_found_in_every_style() {
+        for (line, want) in [
+            ("  - key: []", vec!["key"]),
+            (
+                "security: [{key: []}, {\"b\": [x]}]",
+                vec!["security", "key", "b"],
+            ),
+            ("  \"key\": [", vec!["key"]),
+            ("- - key: # c", vec!["key"]),
+            ("type: http", vec![]),
+            ("- key", vec![]),
+            ("", vec![]),
+        ] {
+            assert_eq!(keys(line).collect::<Vec<_>>(), want, "{line}");
+        }
+    }
+
+    #[test]
+    fn flow_requirements_are_read_or_refused() {
+        for (text, want) in [
+            ("[{key: []}, {b: [x, y]}]", vec![Some("key"), Some("b")]),
+            ("[{}, { \"key\": [] },] # c", vec![None, Some("key")]),
+            ("{key: []}", vec![Some("key")]),
+        ] {
+            assert_eq!(flow_requirements(text), Some(want), "{text}");
+        }
+        for bad in [
+            "",
+            "x",
+            "[",
+            "[{",
+            "[{key: [}]",
+            "[{key: []}\n]",
+            "[key]",
+            "[{key: []} {b: []}]",
+            "[{key: x}]",
+            "[{key: [], b: []}]",
+            "[{a, key: []}]",
+            "[{'a''b': []}]",
+            "[{\"\\n\": []}]",
+            "[{&a key: []}]",
+            "[{key: []}] x",
+        ] {
+            assert_eq!(flow_requirements(bad), None, "{bad}");
+        }
     }
 
     #[test]

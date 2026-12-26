@@ -1,8 +1,9 @@
 //! Part of check 1, [`FindingKind::BrokenReference`]: one side makes a Java
 //! method return `void` or a `java.util.Optional`, the other adds a call that
-//! uses the old result, such as `A.load() + 1` or `A.load().length()`. Git
-//! merges this cleanly, but the result does not compile (`'void' type not
-//! allowed here`, `cannot find symbol`).
+//! uses the old result, such as `A.load() + 1`, `A.load().length()` or
+//! `int n = A.load();`. Git merges this cleanly, but the result does not
+//! compile (`'void' type not allowed here`, `cannot find symbol`,
+//! `incompatible types`).
 //!
 //! # What counts
 //!
@@ -25,7 +26,9 @@
 //!   value of a variable, assignment, array initializer or `return`; an
 //!   argument; the condition of an `if`, `while`, `do`, `for` or `switch`. A
 //!   call that is a statement of its own is fine, also in the head of a `for`.
-//! - `Optional`: a call of a method on the result that is not in [`OPTIONAL`].
+//! - `Optional`: a call of a method on the result that is not in [`OPTIONAL`];
+//!   a local variable set directly from the call, as in `int n = K.m();`, whose
+//!   type is written exactly as the old return type and is not `Object`.
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out: overloads, also those a supertype or Lombok may add; a name that may
@@ -53,8 +56,11 @@
 //! - Uses: through a variable, as in `var x = K.m(); x.length()`; a method
 //!   reference `K.m()::f`; for `void` also `for (T x : K.m())`, `throw`,
 //!   `yield`, `assert` and `synchronized`; for an `Optional` also a field, as
-//!   in `K.m().length`, a value of the old type, as in `String s = K.m()`, and
-//!   a method that `Optional` has with other parameters, as in `K.m().get(0)`.
+//!   in `K.m().length`, a method that `Optional` has with other parameters, as
+//!   in `K.m().get(0)`, and as a value of the old type: a field, assignment,
+//!   `return`, argument, operand or `try` resource, a local whose type is
+//!   another one that does not fit (`long n` for an old `int`) or is spelled in
+//!   another way, and `int n[]`.
 //! - Types: `OptionalInt` and the like, and any other change of the type.
 //!
 //! # Cost
@@ -129,11 +135,15 @@ enum Now {
     Optional,
 }
 
-/// How a call's result is used.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How a call's result is used. In a file with several uses, the first in this
+/// order is the one reported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Usage<'a> {
     /// This method is called on it.
     Method(&'a str),
+    /// The value of a local written with this type, which is not one an
+    /// `Optional` fits.
+    Local(&'a str),
     /// Any other way that needs a value.
     Value,
 }
@@ -141,9 +151,9 @@ enum Usage<'a> {
 /// A caller: the file, its type with the types around it, its name.
 type Caller = (usize, String, String);
 
-/// How many uses the new type does not allow, by caller and by the method
-/// called on the result; that is empty for `void`.
-type Stale<'a> = BTreeMap<(Caller, &'a str), usize>;
+/// How many uses the new type does not allow, by caller and by how the result
+/// is used; that is always [`Usage::Value`] for `void`.
+type Stale<'a> = BTreeMap<(Caller, Usage<'a>), usize>;
 
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(
@@ -206,37 +216,39 @@ pub(super) fn run(
         }
         let (side, other) = (c.side.name(), c.side.other().name());
         let what = format!("`{}.{}`", c.class, c.method);
-        for (file, method) in added {
+        let to = match now {
+            Now::Void => "`void`",
+            Now::Optional => "an `Optional`",
+        };
+        for (file, usage) in added {
+            let used = match usage {
+                Usage::Value => "a call that uses its result".to_string(),
+                Usage::Method(method) => {
+                    format!("a call of `{method}` on its result, which `Optional` does not have")
+                }
+                Usage::Local(ty) => format!("a variable of type `{ty}` set to its result"),
+            };
             out.push(Finding {
                 path: files.get(file).and_then(|f| f.path).map(str::to_string),
                 kind: FindingKind::BrokenReference,
                 symbol: c.method.to_string(),
                 side: Some(c.side),
-                message: match now {
-                    Now::Void => format!(
-                        "{side} made {what} return `void`, but {other} added a call that uses its \
-                         result"
-                    ),
-                    Now::Optional => format!(
-                        "{side} made {what} return an `Optional`, but {other} added a call of \
-                         `{method}` on its result, which `Optional` does not have"
-                    ),
-                },
+                message: format!("{side} made {what} return {to}, but {other} added {used}"),
             });
         }
     }
 }
 
 /// The files where the other side added a use of the candidate that its new
-/// type does not allow, each with a method called on the result, and whether
-/// the type has its name from an `import p.*`. `stale` holds those uses of the
+/// type does not allow, each with how the result is used, and whether the type
+/// has its name from an `import p.*`. `stale` holds those uses of the
 /// merged text. `None` when unclear, or broken before the merge.
 fn added<'a>(
     c: &Candidate,
     now: Now,
     stale: Stale<'a>,
     [base, changer, caller, merged]: [&Version<'a, '_>; 4],
-) -> Option<(BTreeMap<usize, &'a str>, bool)> {
+) -> Option<(BTreeMap<usize, Usage<'a>>, bool)> {
     let in_base = base.target(c)?;
     let in_changer = changer.target(c)?;
     let in_caller = caller.target(c)?;
@@ -255,11 +267,16 @@ fn added<'a>(
     let before = base.stale(&in_base, now);
     let after = caller.stale(&in_caller, now);
     let mut out = BTreeMap::new();
+    let is_array = old.is_array || kept.is_array;
     for key in stale.into_keys() {
+        // Only the old type itself surely fitted before the merge.
+        if matches!(key.1, Usage::Local(ty) if is_array || ty != old.returns) {
+            continue;
+        }
         let count = |uses: &Stale| uses.get(&key).copied().unwrap_or_default();
         if count(&after) > count(&before) {
-            let ((file, ..), method) = key;
-            out.entry(file).or_insert(method);
+            let ((file, ..), usage) = key;
+            out.entry(file).or_insert(usage);
         }
     }
     Some((out, merged.is_by_glob(result)))
@@ -403,8 +420,10 @@ struct Method<'a> {
     argc: usize,
     varargs: bool,
     is_static: bool,
-    /// The return type as written.
+    /// The return type as written, without `[]` after the parameters.
     returns: &'a str,
+    /// It has `[]` after the parameters.
+    is_array: bool,
     /// The same without type arguments; `None` for a form not read, such as an
     /// array.
     result: Option<TypeRef<'a>>,
@@ -592,17 +611,18 @@ impl<'a, 'o> Version<'a, 'o> {
     fn stale(&self, target: &Target<'_, 'a>, now: Now) -> Stale<'a> {
         let mut out = Stale::new();
         for call in self.calls_of(target) {
-            let method = match (now, call.usage) {
-                (Now::Void, _) => "",
-                (Now::Optional, Usage::Method(name))
-                    if !OPTIONAL.contains(&name)
-                        && self.files.get(call.file).is_some_and(|f| !f.extends_types) =>
-                {
-                    name
+            let usage = match (now, call.usage) {
+                (Now::Void, _) => Usage::Value,
+                (Now::Optional, Usage::Method(name)) if OPTIONAL.contains(&name) => continue,
+                (Now::Optional, Usage::Value) => continue,
+                (Now::Optional, usage) => {
+                    if self.files.get(call.file).map_or(true, |f| f.extends_types) {
+                        continue;
+                    }
+                    usage
                 }
-                (Now::Optional, _) => continue,
             };
-            *out.entry((self.caller(call), method)).or_default() += 1;
+            *out.entry((self.caller(call), usage)).or_default() += 1;
         }
         out
     }
@@ -1046,6 +1066,7 @@ fn method<'a>(node: Node, place: &Place<'a>) -> Option<Method<'a>> {
         varargs: params.iter().any(|p| p.kind() != "formal_parameter"),
         is_static: has_modifier(node, "static"),
         returns: text(returns, place.src)?,
+        is_array,
         result: place.type_ref(returns).filter(|_| !is_array),
     })
 }
@@ -1072,7 +1093,7 @@ fn created(node: Node) -> Option<Node> {
 
 /// How the result of the call `node` is used. `None` for a statement of its
 /// own and for a form not read.
-fn usage<'a>(node: Node, parents: &[Node], src: &'a str) -> Option<Usage<'a>> {
+fn usage<'a>(node: Node, parents: &[Node], place: &Place<'a>) -> Option<Usage<'a>> {
     let mut below = node;
     for &up in parents.iter().rev() {
         let is = |field: &str| up.child_by_field_name(field) == Some(below);
@@ -1082,8 +1103,9 @@ fn usage<'a>(node: Node, parents: &[Node], src: &'a str) -> Option<Usage<'a>> {
                 continue;
             }
             "method_invocation" if is("object") => {
-                text(up.child_by_field_name("name")?, src).map(Usage::Method)
+                text(up.child_by_field_name("name")?, place.src).map(Usage::Method)
             }
+            "variable_declarator" => Some(local_type(up, place).map_or(Usage::Value, Usage::Local)),
             // Its other parts are statements.
             "for_statement" if is("condition") => Some(Usage::Value),
             "binary_expression"
@@ -1091,7 +1113,6 @@ fn usage<'a>(node: Node, parents: &[Node], src: &'a str) -> Option<Usage<'a>> {
             | "ternary_expression"
             | "cast_expression"
             | "instanceof_expression"
-            | "variable_declarator"
             | "assignment_expression"
             | "argument_list"
             | "array_initializer"
@@ -1106,6 +1127,29 @@ fn usage<'a>(node: Node, parents: &[Node], src: &'a str) -> Option<Usage<'a>> {
         };
     }
     None
+}
+
+/// The type the local variable of `declarator` is written with. `None` for a
+/// field, for a type an `Optional` fits or that is not written (`var`, Lombok's
+/// `val`), and for a form not read, such as `int n[]`.
+fn local_type<'a>(declarator: Node, place: &Place<'a>) -> Option<&'a str> {
+    if declarator.child_by_field_name("dimensions").is_some() {
+        return None;
+    }
+    let declaration = declarator.parent()?;
+    if declaration.kind() != "local_variable_declaration" {
+        return None;
+    }
+    let ty = declaration.child_by_field_name("type")?;
+    let known = match ty.kind() {
+        "integral_type" | "floating_point_type" | "boolean_type" | "array_type" => true,
+        _ => {
+            let name = place.type_ref(ty)?.text;
+            let name = name.rsplit('.').next().unwrap_or(name);
+            !matches!(name, "Object" | "Optional" | "var" | "val")
+        }
+    };
+    known.then(|| text(ty, place.src))?
 }
 
 /// The call `node` of a method called one of `names`, on a variable, a type, a
@@ -1125,7 +1169,7 @@ fn call<'t, 'a>(
     if !names.contains(name) {
         return None;
     }
-    let usage = usage(node, parents, src)?;
+    let usage = usage(node, parents, place)?;
     // `k.super.m()` and the like have more parts.
     if children(node).iter().any(|c| c.kind() == "super") {
         return None;

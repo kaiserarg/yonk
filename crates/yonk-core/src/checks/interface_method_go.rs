@@ -5,6 +5,9 @@
 //! methods on an interface type, has no literals of one, and gives a pointer
 //! to one no methods, so the result does not compile.
 //!
+//! Or one side removes a method from an interface, and the other adds a call
+//! of it on a value of that type ("Removed methods" below).
+//!
 //! # What counts
 //!
 //! The type must be declared exactly once in every version of the merge's
@@ -43,6 +46,32 @@
 //!   in a part of its scope, also when it is written as `*a.K`.
 //! - The side with the interface has no use left in any file of the merge.
 //!
+//! # Removed methods
+//!
+//! One side removes the method `Stop` from the interface `I`, and the other
+//! adds the call `i.Stop()` in the same package. The broken-reference check
+//! reports that only if nothing else is named `Stop`; this one reads the types:
+//!
+//! - `i` is a parameter, named result or variable that the file declares with
+//!   exactly the type `I`, and no inner `i` (of a type switch, `:=`, ...) hides
+//!   it at the call; or
+//! - the call is `Get(..).Stop()`, where `Get` is a function of the package,
+//!   declared once, whose one written result is `I`.
+//!
+//! `I` must be declared exactly once in every version, as an interface that
+//! embeds nothing, and list `Stop` in base and on the side that adds the call,
+//! but not on the other side and in the merge. The side without the method must
+//! have no such call left, or it was broken before the merge. One finding per
+//! file and method, and none where another check reported the method.
+//!
+//! Missed on purpose: calls in other packages; an interface that embeds another
+//! one; method values (`i.Stop` without a call); calls on a field, on `(i)`, on
+//! a `:=` variable, on a package-level variable of another file, and on the
+//! result of a method or a generic function; and an `I` or `Get` declared in a
+//! file outside the merge.
+//!
+//! # Left out
+//!
 //! Anything unclear is left out: aliases, types named after other types, type
 //! parameters, build constraints (another file may declare the type again), a
 //! side that already had a method on its own interface, a file that gives the
@@ -68,6 +97,11 @@
 //! with the package's import path. In that last case the files the other side
 //! changed are walked too, if they have the name (and the path), and after a
 //! new literal or call those of the first side.
+//!
+//! For a removed method: nothing but the entities and the text, unless an
+//! interface lost a method and the other side changed a file of the directory
+//! that selects the name (`.Stop`). Then the merged files of the directory are
+//! walked, one tree at a time, and after a call the other versions too.
 
 use super::{
     arity::GoModules, go_dir, mentions, node_field, strip_dup_suffix, walk, FileAnalysis, Finding,
@@ -104,6 +138,9 @@ pub(super) fn run(
     if !files.iter().all(|f| (0..4).all(|v| f.tree_ok(v))) {
         return;
     }
+    // `None` means something is unclear: report nothing.
+    let removed = removed_methods(&files, opaque, out).unwrap_or_default();
+    out.extend(removed);
     let Some(merged) = collect(&files, MERGED) else {
         return;
     };
@@ -214,8 +251,7 @@ fn may_use(f: &FileAnalysis, y: usize, dir: &str, path: &str, ty: &str) -> bool 
 /// package in `dir`, if all versions agree on them and the `go` command does
 /// not ignore it.
 fn proven<'m>(dir: &str, modules: &GoModules<'m>) -> Option<(&'m str, String)> {
-    let ignored = |d: &str| matches!(d, "testdata" | "vendor") || d.starts_with(['_', '.']);
-    if dir.split('/').any(ignored) {
+    if ignored(dir) {
         return None;
     }
     let first = import_path(dir, &modules[MERGED])?;
@@ -223,6 +259,12 @@ fn proven<'m>(dir: &str, modules: &GoModules<'m>) -> Option<(&'m str, String)> {
         .into_iter()
         .all(|v| import_path(dir, &modules[v]).as_ref() == Some(&first))
         .then_some(first)
+}
+
+/// Whether the `go` command ignores the directory.
+fn ignored(dir: &str) -> bool {
+    dir.split('/')
+        .any(|d| matches!(d, "testdata" | "vendor") || d.starts_with(['_', '.']))
 }
 
 /// The directory of the module that holds `dir`, the innermost of `modules`
@@ -400,8 +442,8 @@ impl<'m, 'a> Merge<'m, 'a> {
             .collect();
         let for_every_build = |dir: &str| !self.in_dir(dir).any(constrained);
         let in_test = |file: usize| {
-            let path = self.files.get(file).and_then(|f| f.path);
-            path.map_or(true, |p| p.ends_with("_test.go"))
+            let file = self.files.get(file);
+            file.map_or(true, |f| is_test(f))
         };
         let mut types = self.pkgs.iter().filter_map(|p| p.only_type(ty));
         if importers.is_empty()
@@ -524,6 +566,19 @@ impl<'m, 'a> Merge<'m, 'a> {
 /// Longer literals and calls are not shown whole.
 const SHOWN_MAX: usize = 40;
 
+/// The expression as a message shows it: whole, or `short` if it is long.
+fn shown(whole: &str, short: impl FnOnce() -> String) -> String {
+    if whole.len() > SHOWN_MAX || whole.contains(['\n', '`']) {
+        short()
+    } else {
+        whole.to_string()
+    }
+}
+
+fn single_spaced(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// A literal of a type, or a call on a variable that is a pointer to it.
 struct Use<'a> {
     /// The called method; `None` for a literal.
@@ -549,15 +604,10 @@ impl<'a> Use<'a> {
         names: &Names<'_, 'a>,
     ) -> Option<Self> {
         let whole = text(node, names.src)?;
-        let shown = if whole.len() > SHOWN_MAX || whole.contains(['\n', '`']) {
-            format!("{head}{short}")
-        } else {
-            whole.to_string()
-        };
         Some(Self {
             method,
-            text: whole.split_whitespace().collect::<Vec<_>>().join(" "),
-            shown,
+            text: single_spaced(whole),
+            shown: shown(whole, || format!("{head}{short}")),
             written: names.written(),
             unsure: false,
         })
@@ -891,6 +941,11 @@ fn in_package(text: &str, name: &str) -> bool {
     })
 }
 
+/// Whether only tests are built with the file, or its path is unknown.
+fn is_test(f: &FileAnalysis) -> bool {
+    f.path.map_or(true, |p| p.ends_with("_test.go"))
+}
+
 /// Whether some builds leave the file out, in any version: by a build
 /// constraint, or by its name (`x_linux.go`, `_x.go`).
 fn constrained(f: &FileAnalysis) -> bool {
@@ -907,6 +962,481 @@ fn constrained(f: &FileAnalysis) -> bool {
                 .strip_prefix("//")
                 .is_some_and(|l| l.starts_with("go:build") || l.trim_start().starts_with("+build"))
         })
+}
+
+// ------------------------------------------------------- Removed methods
+
+/// A method that one side seems to have removed from an interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Lost<'f> {
+    dir: &'f str,
+    ty: &'f str,
+    method: &'f str,
+    side: MergeSide,
+}
+
+/// The findings for calls that one side added of a method that the other
+/// removed from an interface. `out` has what other checks found. `None` if a
+/// file can't be read.
+fn removed_methods(
+    files: &[&FileAnalysis],
+    opaque: &[&str],
+    out: &[Finding],
+) -> Option<Vec<Finding>> {
+    let lost = lost_methods(files);
+    if lost.is_empty() {
+        return Some(Vec::new());
+    }
+    let merged = read_facts(files, MERGED, &lost)?;
+    let called = |l: &Lost| {
+        let mut pkgs = merged.iter().filter(|((dir, _), _)| *dir == l.dir);
+        pkgs.any(|(_, pkg)| !calls_of(files, pkg, l).is_empty())
+    };
+    if !lost.iter().any(called) {
+        return Some(Vec::new());
+    }
+    let base = read_facts(files, BASE, &lost)?;
+    let ours = read_facts(files, OURS, &lost)?;
+    let theirs = read_facts(files, THEIRS, &lost)?;
+    let mut found = Vec::new();
+    for l in &lost {
+        for (key, merged) in merged.iter().filter(|((dir, _), _)| *dir == l.dir) {
+            if opaque.iter().any(|t| in_package(t, key.1)) {
+                continue;
+            }
+            if let (Some(base), Some(ours), Some(theirs)) =
+                (base.get(key), ours.get(key), theirs.get(key))
+            {
+                let pkgs = [base, ours, theirs, merged].map(Vec::as_slice);
+                found.extend(judge_removed(files, pkgs, l, out).unwrap_or_default());
+            }
+        }
+    }
+    Some(found)
+}
+
+/// The methods that no file of the directory lists any more on one side, while
+/// the other changed a file there that selects the name. Reads no tree.
+fn lost_methods<'f>(files: &[&'f FileAnalysis]) -> BTreeSet<Lost<'f>> {
+    let mut lost = BTreeSet::new();
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        let (x, y) = (side.version(), side.other().version());
+        for f in files.iter().filter(|f| f.src[x] != f.src[BASE]) {
+            let Some(dir) = f.path.map(go_dir) else {
+                continue;
+            };
+            let mut gone = interface_methods(f, BASE);
+            if gone.is_empty() || ignored(dir) {
+                continue;
+            }
+            for kept in interface_methods(f, x) {
+                gone.remove(&kept);
+            }
+            let in_dir = || files.iter().filter(|g| g.path.map(go_dir) == Some(dir));
+            gone.retain(|(_, method)| {
+                in_dir().any(|g| {
+                    g.src[y] != g.src[BASE]
+                        && [y, MERGED].iter().all(|&v| selects(g.src[v], method))
+                })
+            });
+            // The interface may have moved to another file.
+            gone.retain(|pair| {
+                in_dir().any(|g| type_entities(g, x).any(|t| t == (pair.0, true)))
+                    && !in_dir().any(|g| interface_methods(g, x).contains(pair))
+            });
+            lost.extend(gone.into_iter().map(|(ty, method)| Lost {
+                dir,
+                ty,
+                method,
+                side,
+            }));
+        }
+    }
+    lost
+}
+
+/// The interfaces that are entities in version `v`, each with the names that
+/// look like its methods.
+fn interface_methods<'f>(f: &'f FileAnalysis, v: usize) -> BTreeSet<(&'f str, &'f str)> {
+    let interfaces: BTreeSet<&str> = type_entities(f, v)
+        .filter_map(|(name, interface)| interface.then_some(name))
+        .collect();
+    let mut found = BTreeSet::new();
+    if interfaces.is_empty() {
+        return found;
+    }
+    for e in f.entities[v].iter() {
+        let name = strip_dup_suffix(&e.name);
+        let text = f.src[v].get(e.span.clone()).unwrap_or_default();
+        if let Some(&ty) = interfaces.get(name) {
+            // An interface on one line is one entity.
+            let code = text.lines().filter_map(|l| l.split("//").next());
+            for line in code {
+                let mut before: Vec<&str> = line.split('(').collect();
+                before.pop();
+                let words = before.into_iter().filter_map(|b| b.rsplit(not_word).next());
+                found.extend(words.filter(|w| !w.is_empty()).map(|w| (ty, w)));
+            }
+        } else if let Some((ty, method)) = name.split_once('.') {
+            if interfaces.contains(ty) && !method.contains('.') && text.contains('(') {
+                found.insert((ty, method));
+            }
+        }
+    }
+    found
+}
+
+fn not_word(c: char) -> bool {
+    !(c.is_alphanumeric() || c == '_')
+}
+
+/// Whether the text has `.name`, also with white space after the dot.
+fn selects(text: &str, name: &str) -> bool {
+    text.match_indices(name).any(|(i, _)| {
+        let before = text.get(..i).unwrap_or_default();
+        let after = text.get(i + name.len()..).unwrap_or_default();
+        before.trim_end().ends_with('.') && (after.is_empty() || after.starts_with(not_word))
+    })
+}
+
+/// What one version of a file says about interfaces and calls on them.
+struct Facts<'a> {
+    /// The index of the file.
+    file: usize,
+    /// The top-level types; `None` for any that is not an interface.
+    types: Vec<(&'a str, Option<Interface<'a>>)>,
+    /// The functions, with the name of their only result's type.
+    functions: Vec<(&'a str, Option<&'a str>)>,
+    calls: Vec<Call<'a>>,
+    /// Names that may be something else than the package's in a part of the
+    /// file. Only read for a file with calls or functions that return a type.
+    hidden: HashSet<&'a str>,
+}
+
+struct Interface<'a> {
+    methods: Vec<&'a str>,
+    /// It has an element that is not a method.
+    embeds: bool,
+}
+
+/// What a method is called on.
+enum Operand<'a> {
+    /// A variable written with this type.
+    Variable(&'a str),
+    /// The result of this function.
+    Function(&'a str),
+}
+
+struct Call<'a> {
+    on: Operand<'a>,
+    method: &'a str,
+    /// The whole call, with single spaces.
+    text: String,
+    /// The call as a message shows it.
+    shown: String,
+}
+
+/// The [`Facts`] of a version's files, by directory and package name.
+type PkgFacts<'a> = BTreeMap<(&'a str, &'a str), Vec<Facts<'a>>>;
+
+/// The facts of version `v` of the files in the directories of `lost`; `None`
+/// if one can't be read. Holds one tree at a time.
+fn read_facts<'a>(
+    files: &[&FileAnalysis<'a>],
+    v: usize,
+    lost: &BTreeSet<Lost>,
+) -> Option<PkgFacts<'a>> {
+    let mut pkgs = PkgFacts::new();
+    for (i, f) in files.iter().enumerate() {
+        let Some(dir) = f.path.map(go_dir) else {
+            continue;
+        };
+        let here: Vec<&Lost> = lost.iter().filter(|l| l.dir == dir).collect();
+        if here.is_empty() {
+            continue;
+        }
+        let tree = f.tree(v)?;
+        let src = f.src[v];
+        let decls = children(tree.root_node());
+        let Some(package) = package_name(&decls, src) else {
+            continue; // No such file in this version.
+        };
+        let mut facts = Facts {
+            file: i,
+            types: Vec::new(),
+            functions: Vec::new(),
+            calls: Vec::new(),
+            hidden: HashSet::new(),
+        };
+        for decl in decls {
+            match decl.kind() {
+                "type_declaration" => {
+                    let specs = children(decl).into_iter();
+                    let named = specs.filter_map(|s| Some((node_field(s, "name", src)?, s)));
+                    facts
+                        .types
+                        .extend(named.map(|(name, s)| (name, interface(s, src))));
+                }
+                "function_declaration" => {
+                    let name = node_field(decl, "name", src);
+                    facts
+                        .functions
+                        .extend(name.map(|name| (name, only_result(decl, src))));
+                }
+                _ => {}
+            }
+        }
+        let returns = |l: &&Lost| facts.functions.iter().any(|(_, ty)| *ty == Some(l.ty));
+        if here.iter().any(|l| selects(src, l.method)) || here.iter().any(returns) {
+            read_calls(&tree, src, &here, &mut facts);
+        }
+        pkgs.entry((dir, package)).or_default().push(facts);
+    }
+    Some(pkgs)
+}
+
+/// The methods of the interface that a `type_spec` declares.
+fn interface<'a>(spec: Node, src: &'a str) -> Option<Interface<'a>> {
+    if def(spec) != Def::Interface {
+        return None;
+    }
+    let elements = children(spec.child_by_field_name("type")?);
+    let named = elements.iter().filter(|e| e.kind() == "method_elem");
+    let methods: Vec<&str> = named.filter_map(|e| node_field(*e, "name", src)).collect();
+    Some(Interface {
+        embeds: methods.len() != elements.len(),
+        methods,
+    })
+}
+
+/// The type of a function's only result, if that is a plain name and the
+/// function is not generic.
+fn only_result<'a>(function: Node, src: &'a str) -> Option<&'a str> {
+    if function.child_by_field_name("type_parameters").is_some() {
+        return None;
+    }
+    let mut result = function.child_by_field_name("result")?;
+    if result.kind() == "parameter_list" {
+        let param = only(result)?;
+        let mut c = param.walk();
+        if param.kind() != "parameter_declaration"
+            || param.children_by_field_name("name", &mut c).count() > 1
+        {
+            return None;
+        }
+        result = param.child_by_field_name("type")?;
+    }
+    (result.kind() == "type_identifier").then(|| text(result, src))?
+}
+
+/// Add the calls of the methods in `lost`, and the hidden names.
+fn read_calls<'a>(tree: &tree_sitter::Tree, src: &'a str, lost: &[&Lost], facts: &mut Facts<'a>) {
+    let scan = GoUses::new(tree, src, "");
+    let hidden = &mut facts.hidden;
+    hidden.extend(scan.imports.keys());
+    let inner = scan.bindings.iter();
+    let inner = inner.filter(|(_, all)| all.iter().any(|b| b.range.start != 0));
+    hidden.extend(inner.map(|(name, _)| name));
+    let mut type_params: HashSet<&str> = HashSet::new();
+    // The variables written with a plain type name, by name and start of
+    // their binding.
+    let mut typed: BTreeMap<(&str, usize), &str> = BTreeMap::new();
+    let mut note = |node: Node, start: usize| {
+        let ty = node.child_by_field_name("type");
+        let ty = ty.filter(|t| t.kind() == "type_identifier");
+        if let Some(ty) = ty.and_then(|t| text(t, src)) {
+            let mut c = node.walk();
+            let vars = node.children_by_field_name("name", &mut c);
+            typed.extend(vars.filter_map(|n| Some(((text(n, src)?, start), ty))));
+        }
+    };
+    // The calls, with the called identifier. Resolved after the walk, as a
+    // package-level variable may be declared below its use.
+    let mut calls: Vec<(Node, Node, &str)> = Vec::new();
+    walk(tree, |node| match node.kind() {
+        "function_declaration" | "method_declaration" | "func_literal" => {
+            // `[K, V]` of `func (m *Map[K, V])` binds names too.
+            let receiver = node_field(node, "receiver", src);
+            if let Some((_, args)) = receiver.and_then(|r| r.split_once('[')) {
+                type_params.extend(args.split(not_word));
+            }
+            if let Some(body) = node.child_by_field_name("body") {
+                for list in ["parameters", "result"] {
+                    let list = node.child_by_field_name(list);
+                    for p in list.map(children).unwrap_or_default() {
+                        if p.kind() == "parameter_declaration" {
+                            note(p, body.start_byte());
+                        }
+                    }
+                }
+            }
+        }
+        "var_spec" => {
+            let start = if package_level(node) {
+                0
+            } else {
+                node.end_byte()
+            };
+            note(node, start);
+        }
+        "type_parameter_declaration" => {
+            let mut c = node.walk();
+            let names = node.children_by_field_name("name", &mut c);
+            type_params.extend(names.filter_map(|n| text(n, src)));
+        }
+        "call_expression" => {
+            let function = node.child_by_field_name("function");
+            if let Some(function) = function.filter(|f| f.kind() == "selector_expression") {
+                let method = node_field(function, "field", src);
+                let method = method.filter(|m| lost.iter().any(|l| l.method == *m));
+                let on = function.child_by_field_name("operand");
+                calls.extend(on.zip(method).map(|(on, method)| (node, on, method)));
+            }
+        }
+        _ => {}
+    });
+    let around = |name: &str, at: usize| {
+        let all = scan.bindings.get(name).map_or(&[][..], Vec::as_slice);
+        let around = all.iter().filter(move |b| b.range.contains(&at));
+        around.map(|b| b.range.start).max()
+    };
+    let read = |(node, on, method): (Node, Node, &'a str)| {
+        let at = node.start_byte();
+        let (on, head) = match on.kind() {
+            "identifier" => {
+                let name = text(on, src)?;
+                let ty = typed.get(&(name, around(name, at)?))?;
+                (Operand::Variable(ty), name.to_string())
+            }
+            "call_expression" => {
+                let callee = on.child_by_field_name("function")?;
+                let name = text(callee, src)?;
+                if callee.kind() != "identifier"
+                    || on.child_by_field_name("type_arguments").is_some()
+                    || around(name, at).is_some()
+                    || scan.imports.contains_key(name)
+                    || type_params.contains(name)
+                {
+                    return None;
+                }
+                (Operand::Function(name), format!("{name}(...)"))
+            }
+            _ => return None,
+        };
+        let whole = text(node, src)?;
+        Some(Call {
+            on,
+            method,
+            text: single_spaced(whole),
+            shown: shown(whole, || format!("{head}.{method}(...)")),
+        })
+    };
+    facts.calls = calls.into_iter().filter_map(read).collect();
+    facts.hidden.extend(type_params);
+}
+
+/// The calls of the lost method on a value of its interface in one version of
+/// a package: the index of the file, the call, and whether that is certain.
+fn calls_of<'p, 'a>(
+    files: &[&FileAnalysis],
+    pkg: &'p [Facts<'a>],
+    lost: &Lost,
+) -> Vec<(usize, &'p Call<'a>, bool)> {
+    let mut found = Vec::new();
+    for facts in pkg {
+        for call in facts.calls.iter().filter(|c| c.method == lost.method) {
+            let sure = !facts.hidden.contains(lost.ty);
+            let sure = match call.on {
+                Operand::Variable(ty) if ty == lost.ty => sure,
+                Operand::Variable(_) => continue,
+                Operand::Function(name) => {
+                    let all = pkg
+                        .iter()
+                        .flat_map(|p| p.functions.iter().map(move |f| (p, f)));
+                    let mut all = all.filter(|(_, (n, _))| *n == name);
+                    let (Some((at, (_, result))), None) = (all.next(), all.next()) else {
+                        continue;
+                    };
+                    if *result != Some(lost.ty) {
+                        continue;
+                    }
+                    sure && !at.hidden.contains(lost.ty)
+                        && files.get(at.file).is_some_and(|f| !constrained(f))
+                }
+            };
+            found.push((facts.file, call, sure));
+        }
+    }
+    found
+}
+
+/// The findings, one per file, for the calls of a lost method that the merge
+/// broke. `pkgs` is one package in the four versions.
+fn judge_removed(
+    files: &[&FileAnalysis],
+    pkgs: [&[Facts]; 4],
+    lost: &Lost,
+    out: &[Finding],
+) -> Option<Vec<Finding>> {
+    let &Lost {
+        ty, method, side, ..
+    } = lost;
+    let (x, y) = (side.version(), side.other().version());
+    let mut only_tests = false;
+    for (v, pkg) in pkgs.iter().enumerate() {
+        let all = pkg.iter().flat_map(|p| p.types.iter().map(|t| (p.file, t)));
+        let mut all = all.filter(|(_, (name, _))| *name == ty);
+        let (Some((file, (_, Some(interface)))), None) = (all.next(), all.next()) else {
+            return None;
+        };
+        let file = files.get(file)?;
+        let listed = interface.methods.contains(&method);
+        if interface.embeds || listed != (v == BASE || v == y) || constrained(file) {
+            return None;
+        }
+        only_tests |= is_test(file);
+    }
+    // A call on the side without the method was broken before the merge.
+    if !calls_of(files, pkgs[x], lost).is_empty() {
+        return None;
+    }
+    let [base, added, merged] = [BASE, y, MERGED].map(|v| calls_of(files, pkgs[v], lost));
+    let symbol = format!("{ty}.{method}");
+    let mut found: Vec<Finding> = Vec::new();
+    let mut done = BTreeSet::new();
+    for (i, call, sure) in merged {
+        let times = |all: &[(usize, &Call, bool)]| {
+            let same = all
+                .iter()
+                .filter(|(j, c, _)| *j == i && c.text == call.text);
+            same.count()
+        };
+        if !sure || done.contains(&i) || times(&added) <= times(&base) {
+            continue;
+        }
+        done.insert(i);
+        let f = files.get(i)?;
+        let reported = out
+            .iter()
+            .any(|o| o.path.as_deref() == f.path && (o.symbol == method || o.symbol == symbol));
+        if reported || constrained(f) || (only_tests && !is_test(f)) {
+            continue;
+        }
+        found.push(Finding {
+            path: f.path.map(str::to_string),
+            kind: FindingKind::MissingField,
+            symbol: symbol.clone(),
+            side: Some(side),
+            message: format!(
+                "{} removed the method `{method}` from the interface `{ty}`, \
+                 but {} added the call `{}` on a value of that type",
+                side.name(),
+                side.other().name(),
+                call.shown,
+            ),
+        });
+    }
+    Some(found)
 }
 
 // -------------------------------------------------------------- Packages
@@ -1226,5 +1756,74 @@ mod tests {
         }
         let edited = [[K, &edited, K, &edited], used];
         assert_eq!(cost_in(&edited, APART, &known), (0, 0));
+    }
+
+    const STOPS: &str = "package a\n\ntype I interface {\n\tRun()\n\tStop()\n}\n\n\
+                         type D struct{}\n\nfunc (D) Stop() {}\n";
+    const CALL: &str = "package a\n\nfunc G(i I) { i.Stop() }\n";
+
+    /// What `removed_methods` finds, and the most bytes parsed again at once.
+    fn removal_cost(files: &[[&str; 4]]) -> (usize, usize) {
+        let files = analyzed(files, OWN);
+        let files: Vec<&FileAnalysis> = files.iter().collect();
+        let mut found = None;
+        let peak = reparsed::peak_of(|| found = removed_methods(&files, &[], &[]));
+        (found.unwrap().len(), peak)
+    }
+
+    #[test]
+    fn no_tree_is_read_unless_an_interface_lost_a_method_that_is_selected() {
+        let gone = STOPS.replace("\tStop()\n", "");
+        let added = STOPS.replace("\tStop()\n", "\tStop()\n\tHalt()\n");
+        let commented = STOPS.replace("\tStop()\n", "\t// Stop() stops.\n\tStop()\n");
+        let doc = STOPS.replace("type I", "// I has Old() too.\ntype I");
+        let of_type = STOPS.replace("func (D) Stop() {}\n", "");
+        let one_line = "package a\n\ntype I interface{ Run(); Stop() }\n";
+        let one_line_gone = "package a\n\n// Not Stop().\ntype I interface{ Run() }\n";
+        let mention = CALL.replace("i.Stop()", "Stop(); i.Stopped()");
+        for (name, base, x, used, want) in [
+            ("removed", STOPS, gone.as_str(), CALL, true),
+            ("removed from one line", one_line, one_line_gone, CALL, true),
+            ("only added", STOPS, &added, CALL, false),
+            ("only commented", STOPS, &commented, CALL, false),
+            ("only another doc comment", &doc, STOPS, CALL, false),
+            ("only the method of a type", STOPS, &of_type, CALL, false),
+            ("no selection", STOPS, &gone, OTHER, false),
+            ("another name", STOPS, &gone, &mention, false),
+            ("no interface any more", STOPS, K, CALL, false),
+        ] {
+            let (found, peak) = removal_cost(&[[base, x, base, x], ["", "", used, used]]);
+            assert_eq!((found, peak > 0), (usize::from(want), want), "{name}");
+            let longest = base.len().max(x.len()).max(used.len());
+            assert!(peak <= longest, "{name}: {peak}");
+        }
+        let one_side = [[STOPS, &gone, STOPS, &gone], ["", CALL, "", CALL]];
+        assert_eq!(removal_cost(&one_side), (0, 0), "one side");
+    }
+
+    #[test]
+    fn only_the_merge_is_read_without_a_call_on_the_interface() {
+        let gone = STOPS.replace("\tStop()\n", "");
+        let padded = format!("{STOPS}\n// {}\n", "x".repeat(500));
+        let used = CALL.replace("i I", "i D");
+        let (found, peak) =
+            removal_cost(&[[&padded, &gone, &padded, &gone], ["", "", &used, &used]]);
+        assert_eq!(found, 0);
+        assert!(peak > 0 && peak <= gone.len().max(used.len()), "{peak}");
+    }
+
+    #[test]
+    fn a_selected_name_is_a_whole_word_after_a_dot() {
+        for (text, want) in [
+            ("i.Stop()", true),
+            ("i.\n\tStop()", true),
+            ("i.Stop", true),
+            ("Stop()", false),
+            ("i.Stopped()", false),
+            ("i.NonStop()", false),
+            ("é.Stopé", false),
+        ] {
+            assert_eq!(selects(text, "Stop"), want, "{text}");
+        }
     }
 }

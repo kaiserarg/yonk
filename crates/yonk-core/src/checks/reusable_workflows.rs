@@ -1,5 +1,6 @@
 //! A call of a reusable GitHub workflow that no longer fits it, because the
-//! other side changed its inputs or secrets (bead yonk-1lp83.108).
+//! other side changed its inputs, secrets or outputs (beads yonk-1lp83.108
+//! and yonk-1lp83.379).
 //!
 //! One side renames the input `ver` under `on.workflow_call` of `r.yml`, the
 //! other adds a job with `uses: ./.github/workflows/r.yml` and `with: {ver}`
@@ -8,18 +9,28 @@
 //!
 //! - an input or secret that one side renamed or removed, while the other
 //!   side started to pass it: a [`FindingKind::BrokenReference`];
-//! - an input that one side added as required, or made required, while the
-//!   other side added a call without it: a [`FindingKind::ArityMismatch`].
+//! - an input or secret that one side added as required, or made required,
+//!   while the other side added a call without it: a
+//!   [`FindingKind::ArityMismatch`];
+//! - an output that one side renamed or removed, while the other side added
+//!   `${{ needs.r.outputs.ver }}` to a job that needs the calling job `r`: a
+//!   [`FindingKind::BrokenReference`], once per output and reading job. GitHub
+//!   runs that workflow, with an empty string as the value.
 //!
 //! Nothing is reported if a call in the same file was already broken on
 //! either side, for a workflow of another repository, for a secret under
-//! `secrets: inherit`, or for a step's `uses:`.
+//! `secrets: inherit`, or for a step's `uses:`. Nor is a lost output if the
+//! side that lost it still mentions it in the calling file, even in a comment.
 //!
-//! Still missed: a new required *secret*; a required input that has a
-//! `default` (GitHub's documentation doesn't say that it must be passed); a
-//! lost entry of `outputs:`; an input of a new type; a removed
-//! `workflow_call` trigger; a `uses:` written in any other way than
+//! Still missed: a required input that has a `default` (GitHub's
+//! documentation doesn't say that it must be passed); an input of a new type;
+//! a removed `workflow_call` trigger; a `uses:` written in any other way than
 //! `./.github/workflows/<file>`; and a call in a file the merge didn't change.
+//! Of the outputs: a read as `needs['r']`, `outputs['ver']` or
+//! `toJSON(needs)`; one in an expression over several lines, or after what may
+//! start a comment in a script (`#`, `//`, `/*`, `<#`, `<!--`); one in a job
+//! that already read the output in base; and any output of a workflow whose
+//! `outputs:` can't be read with certainty.
 //!
 //! Only files directly in `.github/workflows/` count. A line scanner reads
 //! them; whatever it can't read with certainty (a flow map, a template, an
@@ -78,11 +89,11 @@ impl Kind {
     }
 }
 
-/// An input or secret that a reusable workflow declares.
+/// An input, secret or output that a reusable workflow declares.
 struct Decl<'a> {
     /// The name as written.
     name: &'a str,
-    /// Whether a call must pass it.
+    /// Whether a call must pass it; never for an output.
     required: bool,
     body: Vec<Line<'a>>,
 }
@@ -90,11 +101,23 @@ struct Decl<'a> {
 /// Declarations by lowercase name.
 type Decls<'a> = BTreeMap<String, Decl<'a>>;
 
-/// What a reusable workflow accepts.
-#[derive(Default)]
+/// What a reusable workflow accepts and returns.
 struct Contract<'a> {
     inputs: Decls<'a>,
     secrets: Decls<'a>,
+    /// `None` if they can't be read with certainty.
+    outputs: Option<Decls<'a>>,
+}
+
+impl Default for Contract<'_> {
+    /// A trigger that declares nothing.
+    fn default() -> Self {
+        Self {
+            inputs: Decls::new(),
+            secrets: Decls::new(),
+            outputs: Some(Decls::new()),
+        }
+    }
 }
 
 impl<'a> Contract<'a> {
@@ -105,8 +128,8 @@ impl<'a> Contract<'a> {
         }
     }
 
-    fn requires_input(&self, name: &str) -> bool {
-        self.inputs.get(name).is_some_and(|d| d.required)
+    fn requires(&self, kind: Kind, name: &str) -> bool {
+        self.get(kind).get(name).is_some_and(|d| d.required)
     }
 }
 
@@ -122,6 +145,11 @@ impl Passed {
     /// Whether `name` is passed by name.
     fn names(&self, name: &str) -> bool {
         matches!(self, Self::Names(names) if names.contains(name))
+    }
+
+    /// Whether `name` is certainly not passed; `inherit` may pass it.
+    fn lacks(&self, name: &str) -> bool {
+        matches!(self, Self::Names(names) if !names.contains(name))
     }
 
     fn fits(&self, declared: &Decls) -> bool {
@@ -157,12 +185,14 @@ impl Call<'_> {
 enum Change<'c> {
     /// It renamed or removed this name.
     Lost(Kind, &'c str),
-    /// It added this input as required, or made it required.
-    Required(&'c str),
+    /// It added this name as required, or made it required.
+    Required(Kind, &'c str),
+    /// It renamed or removed this output.
+    LostOutput(&'c str),
 }
 
-/// Push a finding onto `out` for each input or secret of a reusable workflow
-/// that one side changed so that a call added by the other side is rejected.
+/// Push a finding onto `out` for each input, secret or output of a reusable
+/// workflow that one side changed so that a use added by the other side breaks.
 pub(super) fn run(files: &[FileVersions], out: &mut Vec<Finding>) {
     for f in files {
         let changed = f.ours != f.base || f.theirs != f.base;
@@ -258,8 +288,15 @@ fn changes<'c>(base: &'c Contract, own: &'c Contract) -> Vec<Change<'c>> {
         let lost = (base.get(kind).keys()).filter(|n| !own.get(kind).contains_key(*n));
         found.extend(lost.map(|n| Change::Lost(kind, n)));
     }
-    let required = (own.inputs.iter()).filter(|(n, d)| d.required && !base.requires_input(n));
-    found.extend(required.map(|(n, _)| Change::Required(n)));
+    for kind in [Kind::Input, Kind::Secret] {
+        let required =
+            (own.get(kind).iter()).filter(|(n, d)| d.required && !base.requires(kind, n));
+        found.extend(required.map(|(n, _)| Change::Required(kind, n)));
+    }
+    if let (Some(before), Some(after)) = (&base.outputs, &own.outputs) {
+        let lost = before.keys().filter(|n| !after.contains_key(*n));
+        found.extend(lost.map(|n| Change::LostOutput(n)));
+    }
     found
 }
 
@@ -300,7 +337,8 @@ impl Pair<'_, '_> {
                 continue;
             };
             let old = [base.iter().find(in_job), own.iter().find(in_job)];
-            let mut lost_input = false;
+            // The kinds with a lost name that is reported for this call.
+            let mut lost = Vec::new();
             for change in changes {
                 let (kind, symbol, message) = match *change {
                     Change::Lost(kind, name) => {
@@ -315,29 +353,30 @@ impl Pair<'_, '_> {
                         let Some(decl) = self.other.get(kind).get(name) else {
                             continue;
                         };
-                        lost_input |= kind == Kind::Input;
+                        lost.push(kind);
                         let message = self.lost(kind, decl.name, call.job);
                         (FindingKind::BrokenReference, decl.name, message)
                     }
-                    // Lost inputs come first: a renamed required input is
+                    // Lost names come first: a renamed required input is
                     // one finding, not two.
-                    Change::Required(name) => {
-                        if lost_input
-                            || !self.merged.requires_input(name)
-                            || self.other.requires_input(name)
-                            || call.with.names(name)
-                            || added.with.names(name)
+                    Change::Required(kind, name) => {
+                        if lost.contains(&kind)
+                            || !self.merged.requires(kind, name)
+                            || self.other.requires(kind, name)
+                            || !call.get(kind).lacks(name)
+                            || !added.get(kind).lacks(name)
                             || old.iter().any(Option::is_some)
                         {
                             continue;
                         }
-                        let Some(decl) = self.own.inputs.get(name) else {
+                        let Some(decl) = self.own.get(kind).get(name) else {
                             continue;
                         };
-                        let new = !self.base.inputs.contains_key(name);
-                        let message = self.required(decl.name, new, call.job);
+                        let new = !self.base.get(kind).contains_key(name);
+                        let message = self.required(kind, decl.name, new, call.job);
                         (FindingKind::ArityMismatch, decl.name, message)
                     }
+                    Change::LostOutput(_) => continue,
                 };
                 found.push(Finding {
                     path: Some(c.path.to_string()),
@@ -348,7 +387,89 @@ impl Pair<'_, '_> {
                 });
             }
         }
+        let outputs = changes.iter().filter_map(|change| match *change {
+            Change::LostOutput(name) => Some(name),
+            _ => None,
+        });
+        let outputs: Vec<&str> = outputs.collect();
+        if !outputs.is_empty() {
+            let lost = self.lost_outputs(c, &outputs, &adder, &merged);
+            found.extend(lost.unwrap_or_default());
+        }
         Some(found)
+    }
+
+    /// The findings for reads of the outputs `lost` that the other side added
+    /// to `c`, whose calls there and in the merge are `adder` and `merged`.
+    fn lost_outputs(
+        &self,
+        c: &FileVersions,
+        lost: &[&str],
+        adder: &[Call],
+        merged: &[Call],
+    ) -> Option<Vec<Finding>> {
+        let (before, after) = (self.other.outputs.as_ref()?, self.merged.outputs.as_ref()?);
+        let texts = versions(c);
+        let base_lines = lines(texts[BASE])?;
+        let adder_lines = lines(texts[self.side.other().version()])?;
+        let merged_lines = lines(texts[MERGED])?;
+        let base_jobs = match base_lines.is_empty() {
+            true => Vec::new(), // a new file
+            false => jobs(&base_lines)?,
+        };
+        let (adder_jobs, merged_jobs) = (jobs(&adder_lines)?, jobs(&merged_lines)?);
+        let own = texts[self.side.version()].to_ascii_lowercase();
+
+        let mut found = Vec::new();
+        for call in merged {
+            if !adder.iter().any(|a| a.job == call.job) {
+                continue;
+            }
+            let id = call.job.to_ascii_lowercase();
+            for name in lost.iter().filter(|n| !after.contains_key(**n)) {
+                let Some(decl) = before.get(*name) else {
+                    continue;
+                };
+                // The side that lost the output was broken already.
+                if mentions(&own, &id, name) {
+                    continue;
+                }
+                let read = format!("needs.{id}.outputs.{name}");
+                let reads = |job: &Entry| needs(job, &id) && has_read(job, &read);
+                for job in merged_jobs.iter().filter(|j| reads(j)) {
+                    let same = |j: &&Entry| j.key.eq_ignore_ascii_case(job.key);
+                    let old = base_jobs.iter().find(same).is_some_and(|j| {
+                        let mut lines = j.body.iter().map(|(_, l)| *l).chain([j.value]);
+                        lines.any(|l| mentions(&l.to_ascii_lowercase(), &id, name))
+                    });
+                    if old || !adder_jobs.iter().find(same).is_some_and(reads) {
+                        continue;
+                    }
+                    found.push(Finding {
+                        path: Some(c.path.to_string()),
+                        kind: FindingKind::BrokenReference,
+                        symbol: decl.name.to_string(),
+                        side: Some(self.side),
+                        message: self.lost_output(decl.name, call.job, job.key),
+                    });
+                }
+            }
+        }
+        Some(found)
+    }
+
+    fn lost_output(&self, name: &str, call: &str, job: &str) -> String {
+        let path = self.path;
+        let (before, after) = (self.base.outputs.as_ref(), self.own.outputs.as_ref());
+        let change = match before.zip(after).and_then(|(b, a)| renamed_to(b, a)) {
+            Some(new) => format!("renamed the output `{name}` of `{path}` to `{new}`"),
+            None => format!("removed the output `{name}` of `{path}`"),
+        };
+        format!(
+            "{} {change}, but {} added `needs.{call}.outputs.{name}` to `{job}`, where `{call}` calls it",
+            self.side.name(),
+            self.side.other().name(),
+        )
     }
 
     fn lost(&self, kind: Kind, name: &str, job: &str) -> String {
@@ -365,12 +486,12 @@ impl Pair<'_, '_> {
         )
     }
 
-    fn required(&self, name: &str, new: bool, job: &str) -> String {
-        let path = self.path;
+    fn required(&self, kind: Kind, name: &str, new: bool, job: &str) -> String {
+        let (noun, path) = (kind.noun(), self.path);
         let change = if new {
-            format!("added the required input `{name}` to `{path}`")
+            format!("added the required {noun} `{name}` to `{path}`")
         } else {
-            format!("made the input `{name}` of `{path}` required")
+            format!("made the {noun} `{name}` of `{path}` required")
         };
         format!(
             "{} {change}, but {} added a call of it to `{job}` without `{name}`",
@@ -390,8 +511,8 @@ fn renamed_to<'a>(before: &Decls, after: &Decls<'a>) -> Option<&'a str> {
     (only && old.body == new.body).then_some(new.name)
 }
 
-/// What the workflow `text` accepts when it is called. `None` if it can't be
-/// called, or if that can't be read with certainty.
+/// What the workflow `text` accepts and returns when it is called. `None` if
+/// it can't be called, or if what it accepts can't be read with certainty.
 fn contract(text: &str) -> Option<Contract<'_>> {
     let lines = lines(text)?;
     let doc = entries(&lines)?;
@@ -422,7 +543,35 @@ fn contract(text: &str) -> Option<Contract<'_>> {
     Some(Contract {
         inputs: section(Kind::Input, "inputs")?,
         secrets: section(Kind::Secret, "secrets")?,
+        outputs: match fields.iter().find(|e| e.key == "outputs") {
+            Some(e) => outputs(e),
+            None => Some(Decls::new()),
+        },
     })
+}
+
+/// The declarations below `outputs:`, each with a value.
+fn outputs<'a>(section: &Entry<'_, 'a>) -> Option<Decls<'a>> {
+    let mut found = Decls::new();
+    for e in map(section)? {
+        if !is_name(e.key) || !e.inline().is_empty() {
+            return None;
+        }
+        let fields = entries(e.body)?;
+        let value = fields.iter().find(|f| f.key == "value")?;
+        if value.body.is_empty() && scalar(value.value) == Some("") {
+            return None;
+        }
+        let decl = Decl {
+            name: e.key,
+            required: false,
+            body: e.body.to_vec(),
+        };
+        if found.insert(e.key.to_ascii_lowercase(), decl).is_some() {
+            return None;
+        }
+    }
+    Some(found)
 }
 
 /// The declarations below `inputs:` or `secrets:`.
@@ -467,9 +616,7 @@ fn calls<'a>(text: &'a str, uses: &str) -> Option<Vec<Call<'a>>> {
         return Some(found);
     }
     let lines = lines(text)?;
-    let doc = entries(&lines)?;
-    let jobs = doc.iter().find(|e| e.key == "jobs")?;
-    for job in map(jobs)? {
+    for job in jobs(&lines)? {
         if !is_name(job.key) {
             return None;
         }
@@ -494,6 +641,153 @@ fn calls<'a>(text: &'a str, uses: &str) -> Option<Vec<Call<'a>>> {
         });
     }
     Some(found)
+}
+
+/// The jobs of the workflow with these lines.
+fn jobs<'l, 'a>(lines: &'l [Line<'a>]) -> Option<Vec<Entry<'l, 'a>>> {
+    let doc = entries(lines)?;
+    map(doc.iter().find(|e| e.key == "jobs")?)
+}
+
+/// Whether the `needs:` of `job` certainly lists the lowercase `id`.
+fn needs(job: &Entry, id: &str) -> bool {
+    let is_id = |text: &str| scalar(text.trim()).is_some_and(|t| t.eq_ignore_ascii_case(id));
+    let Some(fields) = map(job) else {
+        return false;
+    };
+    let Some(field) = fields.iter().find(|e| e.key == "needs") else {
+        return false;
+    };
+    let value = field.inline();
+    if value.is_empty() {
+        let mut items = field.body.iter().map(|(_, l)| l.strip_prefix("- "));
+        return items.clone().all(|i| i.is_some()) && items.any(|i| i.is_some_and(is_id));
+    }
+    if !field.body.is_empty() {
+        return false;
+    }
+    match value.strip_prefix('[') {
+        Some(list) => (list.strip_suffix(']')).is_some_and(|l| l.split(',').any(is_id)),
+        None => is_id(value),
+    }
+}
+
+/// Whether the lowercase `text` has the output `name` of the job `id` in it
+/// anywhere, and not just as the start of a longer name.
+fn mentions(text: &str, id: &str, name: &str) -> bool {
+    let job = [
+        format!("needs.{id}.outputs"),
+        format!("needs['{id}'].outputs"),
+    ];
+    job.iter().any(|outputs| {
+        text.match_indices(outputs.as_str()).any(|(i, m)| {
+            let rest = text.get(i + m.len()..).unwrap_or_default();
+            let dotted = rest.strip_prefix('.').and_then(|r| r.strip_prefix(name));
+            dotted.is_some_and(|r| !r.starts_with(is_name_char))
+                || (rest.strip_prefix("['"))
+                    .and_then(|r| r.strip_prefix(name))
+                    .is_some_and(|r| r.starts_with("']"))
+        })
+    })
+}
+
+/// Whether an expression in `job` certainly reads the lowercase `read`
+/// (`needs.r.outputs.ver`).
+fn has_read(job: &Entry, read: &str) -> bool {
+    let Some(&(level, _)) = job.body.first() else {
+        return false;
+    };
+    let mut in_steps = false;
+    // The columns of the list `steps:` and of the keys of the current step.
+    let (mut list, mut step) = (None, None);
+    for &(column, text) in job.body {
+        let mut own = text;
+        let mut is_field = false;
+        if column == level && !is_item(text) {
+            in_steps = yaml_split_key(text).0 == Some("steps");
+            (list, step) = (None, None);
+            is_field = true;
+        } else if in_steps {
+            if is_item(text) && column == *list.get_or_insert(column) {
+                own = text.get(1..).unwrap_or_default().trim_start();
+                // After a bare `-`, the next line has the first key.
+                step = (!own.is_empty()).then(|| column + text.len() - own.len());
+                is_field = true;
+            } else {
+                is_field = column == *step.get_or_insert(column);
+            }
+        }
+        if is_field {
+            if let (Some("if"), value) = yaml_split_key(own) {
+                // All of it is an expression, with or without `${{ }}`.
+                if scalar(value).is_some_and(|v| reads(v, true, v.len(), read)) {
+                    return true;
+                }
+            }
+        }
+
+        // What may be a comment in a script starts at a word.
+        let starts = |marks: &[&str]| {
+            let mut previous = ' ';
+            text.char_indices().find_map(|(i, c)| {
+                let first = previous.is_whitespace() && !c.is_whitespace();
+                previous = c;
+                let word = text.get(i..)?.trim_start_matches(['"', '\'']);
+                (first && marks.iter().any(|m| word.starts_with(m))).then_some(i)
+            })
+        };
+        let block = starts(&["/*", "<#", "<!--"]);
+        let line = starts(&["#", "//"]);
+        let end = block.into_iter().chain(line).min().unwrap_or(text.len());
+        if !has_doubled_quotes(text) && reads(text, false, end, read) {
+            return true;
+        }
+        if block.is_some() {
+            return false; // where it ends is not certain
+        }
+    }
+    false
+}
+
+/// Whether the YAML value on this line is quoted with `'` and may have a `''`
+/// in it, which stands for the one `'` that an expression sees.
+fn has_doubled_quotes(text: &str) -> bool {
+    let mut own = text;
+    while let Some(item) = own.strip_prefix("- ") {
+        own = item.trim_start();
+    }
+    let (_, value) = yaml_split_key(own);
+    value.starts_with(['\'', '[', '{']) && value.contains("''")
+}
+
+/// Whether an expression in `text` reads the lowercase `read` before the
+/// offset `end`: in a `${{ }}` that also closes in `text`, or anywhere if the
+/// `whole` text is one. A string literal doesn't count.
+fn reads(text: &str, whole: bool, end: usize, read: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    let (mut inside, mut quoted, mut found) = (whole, false, false);
+    let mut previous = ' ';
+    for (i, c) in text.char_indices() {
+        let rest = text.get(i..).unwrap_or_default();
+        if !inside {
+            inside = rest.starts_with("${{");
+            quoted = false;
+        } else if c == '\'' {
+            quoted = !quoted; // `''` in a literal toggles twice
+        } else if !quoted {
+            if !whole && rest.starts_with("}}") {
+                if found {
+                    return true;
+                }
+                inside = false;
+            } else if i < end && !is_name_char(previous) && previous != '.' {
+                found |= (rest.strip_prefix(read))
+                    .is_some_and(|r| !r.starts_with(|c| is_name_char(c) || c == '.' || c == '['));
+            }
+        }
+        previous = c;
+    }
+    whole && found
 }
 
 /// The names in the map `with:` or `secrets:`.
@@ -522,7 +816,11 @@ fn map<'l, 'a>(entry: &Entry<'l, 'a>) -> Option<Vec<Entry<'l, 'a>>> {
 /// Whether `text` is a name GitHub accepts; a templated one is not.
 fn is_name(text: &str) -> bool {
     text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        && (text.chars()).all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        && text.chars().all(is_name_char)
+}
+
+fn is_name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '-')
 }
 
 /// Whether `text` is in the subset of YAML that the structural merge reads:

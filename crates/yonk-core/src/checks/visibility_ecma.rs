@@ -15,6 +15,13 @@
 //!   its scope only reads it ([`is_read`]). Or it is `new K(..).member` itself.
 //!   For both forms of `new K(..)`, every mention of `K` in the file must be
 //!   the class too ([`Uses::class_is_certain`]).
+//! - The use may also be on `new S(..)`, directly or through such a `const`,
+//!   where `S` directly extends `K` ([`Target::subclasses`]): `S` is a
+//!   top-level class of a file of the merge that no interface adds to, says
+//!   exactly `extends K`, with `K` declared there or imported by name, and
+//!   declares nothing that is or may be called `member`. All that is said here
+//!   of the name `K` in the using file then holds for `S`, and a use inside any
+//!   class is none ([`Target::broken_subclasses`]).
 //! - The use of a static member is `K.member`, where every mention of `K` in
 //!   the file is the class or a read of it ([`Uses::class_is_certain`]).
 //! - The using file declares the class, or imports it by name, or for a written
@@ -33,16 +40,20 @@
 //! allows it. Neither is a use of a static member through a namespace
 //! (`a.K.member`), a subclass (`S.member`) or `this`, nor one of a `protected`
 //! member, on `K` or on `new K(..)`, in a file that passes `K` to a function,
-//! compares it or calls another method on it. The check only sees the files of
-//! the merge: it takes `./k` for a changed `k/index.ts` even when an unchanged
-//! `k.ts` beside it is what the import means.
+//! compares it or calls another method on it. Of subclasses, these are missed:
+//! a receiver with the written type `S`, `new a.S()`, `extends a.K`, a longer
+//! chain (`S extends M`, `M extends K`), and an `S` in a file the merge did not
+//! change. The check only sees the files of the merge: it takes `./k` for a
+//! changed `k/index.ts` even when an unchanged `k.ts` beside it is what the
+//! import means.
 //!
 //! The kind is not `BrokenReference`: the merge acts on that one as if the
 //! name were gone.
 //!
 //! Cost: a scan of the changed TypeScript texts ([`narrowed_names`]). Trees are
 //! only read once a side added a modifier to a name the other side mentions
-//! more often than base.
+//! more often than base. Subclasses are only looked for once a member is known
+//! to be narrowed, in files whose text has both `extends` and the class's name.
 
 use super::keys_ecma::resolves_to;
 use super::{
@@ -214,8 +225,16 @@ fn check_home<'a>(
             member: key.1,
             is_static: key.2,
             access,
+            subclass: false,
         };
-        for (path, used) in target.broken(x, y).unwrap_or_default() {
+        let mut found = target.broken(x, y).unwrap_or_default();
+        for (path, used) in target.broken_subclasses(x, y).unwrap_or_default() {
+            // One finding per file, whichever classes it uses the member on.
+            if !found.iter().any(|(known, _)| *known == path) {
+                found.push((path, used));
+            }
+        }
+        for (path, used) in found {
             let what = if used.calls == used.all {
                 "call"
             } else {
@@ -317,6 +336,44 @@ fn is_class_declaration(node: Node) -> bool {
     )
 }
 
+/// Whether the class `node` says `extends parent`, perhaps with type arguments.
+fn extends_exactly(node: Node, src: &str, parent: &str) -> bool {
+    let clause = child(node, "class_heritage").and_then(|h| child(h, "extends_clause"));
+    let parts = clause.map(children).unwrap_or_default();
+    let Some((value, rest)) = parts.split_first() else {
+        return false;
+    };
+    value.kind() == "identifier"
+        && src.get(value.byte_range()) == Some(parent)
+        && rest.iter().all(|n| n.kind() == "type_arguments")
+}
+
+/// Whether the class `node` certainly declares no `member` itself, static or
+/// not: every member it has is written with a plain other name.
+fn inherits(node: Node, src: &str, member: &str) -> bool {
+    let Some(body) = node.child_by_field_name("body") else {
+        return false;
+    };
+    children(body).into_iter().all(|m| {
+        if matches!(m.kind(), "decorator" | "class_static_block") {
+            return true;
+        }
+        let plain = m.child_by_field_name("name").is_some_and(|n| {
+            matches!(
+                n.kind(),
+                "property_identifier" | "private_property_identifier"
+            ) && src.get(n.byte_range()).is_some_and(|name| name != member)
+        });
+        // `constructor(public run)` declares `run`.
+        let mut parameters = m
+            .child_by_field_name("parameters")
+            .filter(|_| node_field(m, "name", src) == Some("constructor"))
+            .into_iter()
+            .flat_map(children);
+        plain && parameters.all(|p| node_field(p, "pattern", src) != Some(member))
+    })
+}
+
 /// How often the file declares something `name` could mean as a type, other
 /// than by an import.
 fn type_declarations(tree: &Tree, src: &str, name: &str) -> usize {
@@ -375,6 +432,9 @@ struct Target<'f, 'a> {
     member: &'f str,
     is_static: bool,
     access: Access,
+    /// Whether `class` only inherits the member, from the class that was
+    /// narrowed.
+    subclass: bool,
 }
 
 impl<'a> Target<'_, 'a> {
@@ -395,12 +455,122 @@ impl<'a> Target<'_, 'a> {
         if found.is_empty() {
             return None;
         }
+        self.unbroken(x)?;
+        Some(found)
+    }
+
+    /// `None` if version `x` has a use from outside, or a file can't be judged.
+    fn unbroken(&self, x: usize) -> Option<()> {
         for f in self.files {
             if self.uses(f, x)?.all > 0 {
                 return None;
             }
         }
+        Some(())
+    }
+
+    /// Like [`Target::broken`], for uses on a new instance of a class that
+    /// directly extends this one and inherits the member. `None` also if
+    /// version `x` already has a use on this class or on another subclass.
+    fn broken_subclasses(&self, x: usize, y: usize) -> Option<Vec<(Option<&'a str>, Used)>> {
+        if self.is_static {
+            return None;
+        }
+        let mut targets = Vec::new();
+        for f in self.files {
+            let Some(merged) = self.subclasses(f, MERGED).filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            let (Some(base), Some(narrowing), Some(using)) = (
+                self.subclasses(f, BASE),
+                self.subclasses(f, x),
+                self.subclasses(f, y),
+            ) else {
+                continue;
+            };
+            // The using side may add the subclass together with the use.
+            let same_or_new = |known: &BTreeSet<&str>, v: usize, class: &str| {
+                known.contains(class) || words(f.src[v], class) == 0
+            };
+            for class in merged {
+                if using.contains(class)
+                    && same_or_new(&base, BASE, class)
+                    && same_or_new(&narrowing, x, class)
+                {
+                    targets.push(Target {
+                        files: self.files,
+                        home: f,
+                        class,
+                        member: self.member,
+                        is_static: false,
+                        access: self.access,
+                        subclass: true,
+                    });
+                }
+            }
+        }
+        let mut found = Vec::new();
+        for target in &targets {
+            found.extend(target.broken(x, y).unwrap_or_default());
+        }
+        if found.is_empty() {
+            return None;
+        }
+        self.unbroken(x)?;
+        for target in &targets {
+            target.unbroken(x)?;
+        }
         Some(found)
+    }
+
+    /// The top-level classes in version `v` of `f` that extend exactly this
+    /// class and certainly inherit the member. `None` if the file can't be
+    /// judged.
+    fn subclasses(&self, f: &FileAnalysis<'a>, v: usize) -> Option<BTreeSet<&'a str>> {
+        let src = f.src[v];
+        let mut out = BTreeSet::new();
+        if !is_typescript(f.lang) || words(src, "extends") == 0 || words(src, self.class) == 0 {
+            return Some(out);
+        }
+        if !f.tree_ok(v) {
+            return None;
+        }
+        let is_home = std::ptr::eq(f, self.home);
+        // Read before `f`'s tree, so that only one is held at a time.
+        if !is_home && !exports(&*self.home.tree(v)?, self.home.src[v], self.class, true) {
+            return Some(out);
+        }
+        let tree = &*f.tree(v)?;
+        let parent = if is_home {
+            self.class
+        } else {
+            let mut locals = imports(tree, src, self.class);
+            locals.retain(|(_, source, _)| self.is_home(f.path, source));
+            match locals.as_slice() {
+                [(local, _, false)] => *local,
+                _ => return Some(out),
+            }
+        };
+        for statement in children(tree.root_node()) {
+            let class = match statement.kind() {
+                "export_statement" => statement.child_by_field_name("declaration"),
+                _ => Some(statement),
+            };
+            // `new S()` of an abstract class was broken before.
+            let Some(class) = class.filter(|c| c.kind() == "class_declaration") else {
+                continue;
+            };
+            let Some(name) = node_field(class, "name", src) else {
+                continue;
+            };
+            if extends_exactly(class, src, parent)
+                && inherits(class, src, self.member)
+                && type_declarations(tree, src, name) == 1
+            {
+                out.insert(name);
+            }
+        }
+        Some(out)
     }
 
     /// The uses of the member from outside its class in version `v` of `f`;
@@ -437,7 +607,7 @@ impl<'a> Target<'_, 'a> {
                 _ => return None,
             };
             let mut spaces = Vec::new();
-            if !self.is_static {
+            if !self.is_static && !self.subclass {
                 spaces = namespaces(tree, src);
                 spaces.retain(|(_, source)| self.is_home(f.path, source));
             }
@@ -470,6 +640,7 @@ impl<'a> Target<'_, 'a> {
             member: self.member,
             is_static: self.is_static,
             access: self.access,
+            subclass: self.subclass,
             bindings: HashMap::new(),
             constructed: false,
         };
@@ -527,6 +698,8 @@ struct Uses<'s> {
     member: &'s str,
     is_static: bool,
     access: Access,
+    /// [`Target::subclass`].
+    subclass: bool,
     /// [`Uses::binding`] by scope and name.
     bindings: HashMap<(usize, &'s str), Option<Receiver>>,
     /// Whether a use found so far is on a [`Receiver::Constructed`].
@@ -567,8 +740,12 @@ impl<'s> Uses<'s> {
                 // A decorator before `export class` is outside the class's node,
                 // but TypeScript counts it as inside the class.
                 "type_query" | "decorator" => return false,
+                // For a subclass, the class that declares the member may have
+                // any name here.
                 "class_declaration" | "abstract_class_declaration" | "class"
-                    if self.access == Access::Protected || self.is_named_as_class(scope) =>
+                    if self.subclass
+                        || self.access == Access::Protected
+                        || self.is_named_as_class(scope) =>
                 {
                     return false;
                 }
@@ -590,7 +767,8 @@ impl<'s> Uses<'s> {
             }
         }
         match certain {
-            Some(Receiver::Written) => true,
+            // Of a subclass, only new instances are judged so far.
+            Some(Receiver::Written) => !self.subclass,
             Some(Receiver::Constructed) => {
                 self.constructed = true;
                 true

@@ -1,5 +1,5 @@
 //! A Makefile target that one side renamed or removed, where the other side
-//! added a use of it (beads yonk-1lp83.110 and yonk-1lp83.207).
+//! added a use of it (beads yonk-1lp83.110, yonk-1lp83.207 and yonk-1lp83.386).
 //!
 //! One side renames the rule `gen` to `generate`, the other adds `all: gen`.
 //! The two edits don't touch, so the merge is clean, but `make all` stops with
@@ -7,6 +7,13 @@
 //! [`FindingKind::BrokenReference`], at the first rule of the merged file with
 //! a prerequisite the other side added. The files are `Makefile`,
 //! `GNUmakefile` and `*.mk`.
+//!
+//! The use may also be a recipe line that runs the same Makefile again: one
+//! side renames `build`, the other adds `deploy:` with the line
+//! `$(MAKE) build`. The line counts if it is exactly `$(MAKE)` or `${MAKE}` and
+//! plain target names, and nothing that runs before it names a path with
+//! `build` in it, which it may create. A name that is also a new prerequisite
+//! is reported once, as that.
 //!
 //! The use may also be a workflow step: one side renames `build` in the
 //! Makefile at the root, the other adds `run: make build` to a file in
@@ -46,6 +53,21 @@
 //!   repository, or a file it includes, has a variable or a glob in an
 //!   `include`, or includes a file that can't be read (a generated one, say).
 //!
+//! And for `$(MAKE)` in a recipe:
+//!
+//! - A line with an option (`-C`, `-f`), a variable, a `cd`, a comment or any
+//!   other shell syntax, with a prefix (`-`, `@`, `+`), or continued with a
+//!   backslash. `target: ; $(MAKE) build`, and a line in a conditional.
+//! - A file, or one that includes it, that mentions `MAKE`, `MAKEFLAGS` or the
+//!   like outside recipes, or has `.ONESHELL` or `.IGNORE`.
+//! - A target with more than one recipe, or that an including file has too.
+//! - A name in a path in a variable, or in an earlier command: of the recipe,
+//!   of a prerequisite, or of a target that an earlier `$(MAKE)` makes. For an
+//!   including file, in any of its recipes. The same if such an earlier command
+//!   may write a Makefile (`git checkout`, `configure`).
+//! - A name that the removing side still has on a recipe line with `make`.
+//! - The targets of another Makefile.
+//!
 //! And for workflow steps:
 //!
 //! - `make` with an option or a `NAME=value`, `$(MAKE)`, `gmake`, and `make`
@@ -65,7 +87,9 @@
 //! Known limits: a directory with only subdirectories looks absent, because
 //! [`RepoFiles::files_in`] lists files. An earlier step may create a file with
 //! the target's name without naming it (`make z build`, where `z` writes
-//! `build`).
+//! `build`), and so may an earlier command of a recipe. `$(MAKE) build` runs
+//! another Makefile if this one was started from elsewhere
+//! (`make -f sub/Makefile`).
 
 use super::{
     is_yaml_block_header, yaml_quoted, yaml_split_key, yaml_uncommented, FileVersions, Finding,
@@ -99,6 +123,27 @@ const SPECIAL: [&str; 16] = [
     ".WAIT",
 ];
 
+/// Commands after which another Makefile than this commit's may be there.
+const REPLACES_FILES: [&str; 8] = [
+    "git checkout",
+    "git switch",
+    "git clone",
+    "gh pr checkout",
+    "cmake",
+    "configure",
+    "Makefile",
+    "makefile",
+];
+
+/// A recipe line that certainly makes `names` with the same Makefile.
+struct Submake {
+    /// The line in the file, from 1.
+    line: usize,
+    /// Its index in the recipe.
+    at: usize,
+    names: Vec<String>,
+}
+
 struct Rule {
     /// The first line, from 1.
     line: usize,
@@ -110,6 +155,20 @@ struct Rule {
     /// Whether each target also certainly needs each of `needs`.
     certain: bool,
     recipe: Vec<String>,
+    submakes: Vec<Submake>,
+}
+
+impl Rule {
+    /// The first recipe line that certainly makes `name`.
+    fn submake(&self, name: &str) -> Option<&Submake> {
+        self.submakes.iter().find(|s| has(&s.names, name))
+    }
+
+    /// Whether a recipe line may make `name`, in whatever way.
+    fn may_run(&self, name: &str) -> bool {
+        let mut lines = self.recipe.iter();
+        lines.any(|l| runs_make(l) && has_word(l, name))
+    }
 }
 
 #[derive(Default)]
@@ -119,6 +178,8 @@ struct Makefile {
     values: Vec<String>,
     /// The files it includes.
     includes: Vec<String>,
+    /// Whether a line outside the recipes may change what `$(MAKE)` does.
+    alters_make: bool,
 }
 
 impl Makefile {
@@ -135,6 +196,30 @@ impl Makefile {
     fn mentions(&self, name: &str) -> bool {
         self.rules.iter().any(|r| has(&r.needs, name))
             || self.values.iter().any(|v| has_word(v, name))
+    }
+
+    /// Whether a recipe line `$(MAKE) name` may do something else than make
+    /// `name` in this directory and stop if that fails.
+    fn unclear_submake(&self) -> bool {
+        // With `.ONESHELL` a `cd` on an earlier line still holds.
+        self.alters_make || self.has_target(".ONESHELL") || self.has_target(".IGNORE")
+    }
+
+    /// Whether a variable has a path with `name` in it.
+    fn has_path_value(&self, name: &str) -> bool {
+        self.values.iter().any(|v| has_path(v, name))
+    }
+
+    /// Whether this file, which includes the one with `$(MAKE) name` in the
+    /// recipe of `user`, may be why that works.
+    fn may_help_submake(&self, user: &str, name: &str) -> bool {
+        self.unclear_submake()
+            || self.has_target(user)
+            || self.has_path_value(name)
+            || self.rules.iter().any(|r| {
+                let mut texts = r.targets.iter().chain(&r.recipe);
+                texts.any(|t| has_path(t, name))
+            })
     }
 
     /// Whether make may accept or build `name` because of this file.
@@ -159,8 +244,8 @@ impl Makefile {
 }
 
 /// Push a finding onto `out` for each target that one side removed from a
-/// Makefile while the other side added a rule that needs it, or a workflow
-/// step that makes it.
+/// Makefile while the other side added a rule that needs it, or a recipe line
+/// or workflow step that makes it.
 pub(super) fn run(files: &[FileVersions], repo: Option<&dyn RepoFiles>, out: &mut Vec<Finding>) {
     let Some(repo) = repo else { return };
     check_rules(files, repo, out);
@@ -179,7 +264,7 @@ fn check_rules(files: &[FileVersions], repo: &dyn RepoFiles, out: &mut Vec<Findi
             continue;
         }
         let dir = split_path(f.path).0;
-        found.retain(|x| !may_exist(dir, &x.symbol, files, repo));
+        found.retain(|(x, _)| !may_exist(dir, &x.symbol, files, repo));
         if found.is_empty() {
             continue;
         }
@@ -190,15 +275,18 @@ fn check_rules(files: &[FileVersions], repo: &dyn RepoFiles, out: &mut Vec<Findi
         if includers.is_empty() && !MAIN.contains(&split_path(f.path).1) {
             continue;
         }
-        found.retain(|x| {
+        found.retain(|(x, submake_of)| {
             let name = x.symbol.as_str();
             includers.iter().all(|(at, makefile)| {
                 !makefile.mentions(name)
                     && !makefile.may_make(name)
+                    && !submake_of
+                        .as_ref()
+                        .is_some_and(|user| makefile.may_help_submake(user, name))
                     && (*at == dir || !may_exist(at, name, files, repo))
             })
         });
-        out.append(&mut found);
+        out.extend(found.into_iter().map(|(x, _)| x));
     }
 }
 
@@ -258,8 +346,9 @@ fn lost_targets<'m>(
     lost
 }
 
-/// The findings of one file, before anything outside it is looked at.
-fn check_file(f: &FileVersions) -> Option<Vec<Finding>> {
+/// The findings of one file, before anything outside it is looked at. Each has
+/// the target with the recipe, if the use is a `$(MAKE)` in one.
+fn check_file(f: &FileVersions) -> Option<Vec<(Finding, Option<String>)>> {
     let versions = [read(f.base)?, read(f.ours)?, read(f.theirs)?];
     let base = versions.get(BASE)?;
     let [_, ours, theirs] = &versions;
@@ -271,7 +360,12 @@ fn check_file(f: &FileVersions) -> Option<Vec<Finding>> {
     let merged = read(f.merged)?;
     let certain = merged.rules.iter().filter(|r| r.certain);
     let needed: HashSet<&str> = certain
-        .flat_map(|r| r.needs.iter().map(String::as_str))
+        .flat_map(|r| {
+            r.needs
+                .iter()
+                .chain(r.submakes.iter().flat_map(|s| &s.names))
+        })
+        .map(String::as_str)
         .collect();
     lost.retain(|(_, _, name)| needed.contains(name));
     let mut found = Vec::new();
@@ -282,23 +376,29 @@ fn check_file(f: &FileVersions) -> Option<Vec<Finding>> {
         if removing.mentions(name) || merged.may_make(name) {
             continue;
         }
-        let Some((user, line)) = added_use(name, base, adding, &merged) else {
+        let (remover, adder) = (side.name(), side.other().name());
+        let (added, submake_of) = if let Some((user, line)) = added_use(name, base, adding, &merged)
+        {
+            let added = format!("added it as a prerequisite of `{user}` (line {line})");
+            (added, None)
+        } else if let Some((user, line)) = added_submake(name, base, removing, adding, &merged) {
+            let added = format!("added `$(MAKE) {name}` to the recipe of `{user}` (line {line})");
+            (added, Some(user.to_string()))
+        } else {
             continue;
         };
-        let (remover, adder) = (side.name(), side.other().name());
         let change = match new_name(rule, base, removing, &merged) {
             Some(new) => format!("{remover} renamed the target `{name}` to `{new}`"),
             None => format!("{remover} removed the target `{name}`"),
         };
-        found.push(Finding {
+        let finding = Finding {
             path: Some(f.path.to_string()),
             kind: FindingKind::BrokenReference,
             symbol: name.to_string(),
             side: Some(side),
-            message: format!(
-                "{change}, but {adder} added it as a prerequisite of `{user}` (line {line})"
-            ),
-        });
+            message: format!("{change}, but {adder} {added}"),
+        };
+        found.push((finding, submake_of));
     }
     Some(found)
 }
@@ -320,6 +420,105 @@ fn added_use<'m>(
     uses.filter(|r| r.certain && has(&r.needs, name))
         .flat_map(|r| r.targets.iter().map(|t| (t.as_str(), r.line)))
         .find(|(t, _)| needs(adding, t, true) && !needs(base, t, false))
+}
+
+/// The first merged target whose recipe certainly fails at a `$(MAKE) name`
+/// that the adding side added, and the line of that.
+fn added_submake<'m>(
+    name: &str,
+    base: &Makefile,
+    removing: &Makefile,
+    adding: &Makefile,
+    merged: &'m Makefile,
+) -> Option<(&'m str, usize)> {
+    // Still run by the side that removed it: that side was broken already.
+    if merged.unclear_submake()
+        || merged.has_path_value(name)
+        || removing.rules.iter().any(|r| r.may_run(name))
+    {
+        return None;
+    }
+    let any = |m: &Makefile, target: &str, test: &dyn Fn(&Rule) -> bool| {
+        let mut rules = m.rules.iter();
+        rules.any(|r| has(&r.targets, target) && test(r))
+    };
+    let is_added = |target: &str| {
+        any(adding, target, &|r| r.certain && r.submake(name).is_some())
+            && !any(base, target, &|r| r.may_run(name))
+    };
+    // Make runs only the last of several recipes.
+    let has_one_recipe = |target: &str| {
+        let rules = merged.rules.iter();
+        rules
+            .filter(|r| !r.recipe.is_empty() && has(&r.targets, target))
+            .count()
+            == 1
+    };
+    let uses = merged.rules.iter().filter(|r| r.certain);
+    uses.filter_map(|r| Some((r, r.submake(name)?)))
+        .flat_map(|(r, s)| r.targets.iter().map(move |t| (r, s, t.as_str())))
+        .find(|(r, s, t)| {
+            is_added(t) && has_one_recipe(t) && !may_create_before(merged, r, s, t, name)
+        })
+        .map(|(_, s, t)| (t, s.line))
+}
+
+/// Whether something that runs before the line `submake` in the recipe that
+/// `rule` has for `target` may create the file `name`, or another Makefile.
+fn may_create_before(
+    merged: &Makefile,
+    rule: &Rule,
+    submake: &Submake,
+    target: &str,
+    name: &str,
+) -> bool {
+    let is_suspicious = |line: &String| {
+        made_by_submake(line).is_none()
+            && (has_path(line, name) || REPLACES_FILES.iter().any(|c| line.contains(c)))
+    };
+    let earlier = rule.recipe.get(..submake.at).unwrap_or_default();
+    if earlier.iter().any(is_suspicious) {
+        return true;
+    }
+    // The targets that may be made before.
+    let own = merged.rules.iter().filter(|r| has(&r.targets, target));
+    let mut open: Vec<&str> = own.flat_map(|r| &r.needs).map(String::as_str).collect();
+    open.extend(made_names(earlier));
+    let same_line = submake.names.iter().map(String::as_str);
+    open.extend(same_line.take_while(|n| *n != name));
+    let mut seen = HashSet::new();
+    while let Some(made) = open.pop() {
+        if !seen.insert(made) {
+            continue;
+        }
+        if has_path(made, name) {
+            return true;
+        }
+        let last = split_path(made).1;
+        for rule in merged.rules.iter().filter(|r| {
+            let mut targets = r.targets.iter();
+            targets.any(|t| t == made || matches_pattern(t, made, last) || matches_suffix(t, made))
+        }) {
+            if rule.recipe.iter().any(is_suspicious) {
+                return true;
+            }
+            open.extend(rule.needs.iter().map(String::as_str));
+            open.extend(made_names(&rule.recipe));
+        }
+    }
+    false
+}
+
+/// Every word of the recipe lines with a `make`: the names it may make.
+fn made_names(recipe: &[String]) -> impl Iterator<Item = &str> {
+    recipe
+        .iter()
+        .filter(|l| runs_make(l))
+        .flat_map(|l| pieces(l))
+}
+
+fn runs_make(line: &str) -> bool {
+    line.contains("make") || line.contains("MAKE")
 }
 
 /// The one new target of the removing side with the recipe of the lost `rule`.
@@ -776,7 +975,17 @@ fn scan(text: &str) -> Option<Makefile> {
             }
             let recipe = line.trim();
             if !recipe.is_empty() {
-                found.rules.last_mut()?.recipe.push(recipe.to_string());
+                let rule = found.rules.last_mut()?;
+                // A conditional may be open inside a recipe too.
+                let is_plain = depth == 0 && matches!(line, Cow::Borrowed(_));
+                if let Some(names) = made_by_submake(recipe).filter(|_| is_plain) {
+                    rule.submakes.push(Submake {
+                        line: number,
+                        at: rule.recipe.len(),
+                        names: names.into_iter().map(String::from).collect(),
+                    });
+                }
+                rule.recipe.push(recipe.to_string());
             }
             continue;
         }
@@ -814,6 +1023,7 @@ fn scan(text: &str) -> Option<Makefile> {
             }
             _ => {}
         }
+        found.alters_make |= alters_make(code);
         in_rule = match statement(code)? {
             Statement::Value(value) => {
                 found.values.push(value.to_string());
@@ -827,6 +1037,22 @@ fn scan(text: &str) -> Option<Makefile> {
         };
     }
     (depth == 0).then_some(found)
+}
+
+/// Whether a line outside the recipes has a variable that says what `$(MAKE)`
+/// runs, or with which options.
+fn alters_make(code: &str) -> bool {
+    const NAMES: [&str; 6] = [
+        "MAKE",
+        "MAKEFLAGS",
+        "GNUMAKEFLAGS",
+        "MFLAGS",
+        "MAKEOVERRIDES",
+        "MAKEFILES",
+    ];
+    // `MAKEFLAGS+=-i` has the piece `MAKEFLAGS+`.
+    (code.contains("MAKE") || code.contains("MFLAGS"))
+        && pieces(code).any(|w| NAMES.contains(&w.trim_end_matches('+')))
 }
 
 enum Statement<'a> {
@@ -906,6 +1132,7 @@ fn rule(line: usize, targets: &str, rest: &str, certain: bool) -> Option<Rule> {
             .map(String::from)
             .into_iter()
             .collect(),
+        submakes: Vec::new(),
         targets,
     })
 }
@@ -1066,11 +1293,18 @@ fn changes_context(command: &str) -> bool {
 
 /// The targets of a `make` with nothing but plain target names.
 fn made_by(command: &str) -> Option<Vec<&str>> {
-    let names: Vec<&str> = command
-        .strip_prefix("make")?
-        .strip_prefix([' ', '\t'])?
-        .split_whitespace()
-        .collect();
+    plain_names(command.strip_prefix("make")?)
+}
+
+/// The same for a recipe line with `$(MAKE)`.
+fn made_by_submake(line: &str) -> Option<Vec<&str>> {
+    let rest = line.strip_prefix("$(MAKE)");
+    plain_names(rest.or_else(|| line.strip_prefix("${MAKE}"))?)
+}
+
+/// The words after a command, if all are plain target names.
+fn plain_names(rest: &str) -> Option<Vec<&str>> {
+    let names: Vec<&str> = rest.strip_prefix([' ', '\t'])?.split_whitespace().collect();
     let plain = |n: &&str| is_plain(n) && n.chars().all(is_name_char);
     names.iter().all(plain).then_some(names)
 }
@@ -1098,18 +1332,8 @@ struct Step {
 impl Step {
     /// Whether later steps may see another Makefile than this commit's.
     fn replaces_files(&self) -> bool {
-        const COMMANDS: [&str; 8] = [
-            "git checkout",
-            "git switch",
-            "git clone",
-            "gh pr checkout",
-            "cmake",
-            "configure",
-            "Makefile",
-            "makefile",
-        ];
         (self.checkout && self.placed)
-            || (self.run.as_ref()).is_some_and(|run| COMMANDS.iter().any(|c| run.contains(c)))
+            || (self.run.as_ref()).is_some_and(|run| REPLACES_FILES.iter().any(|c| run.contains(c)))
     }
 }
 
