@@ -271,6 +271,82 @@ fn every_kind_of_implementer_is_reported() {
     assert_found("two interfaces", &retyped(two, vec![i]), Some(PLAIN_SAYS));
 }
 
+/// `K.run` and the `run` of `U` with these parameters, `K`'s return type
+/// changed.
+fn with_params(k: &str, u: &str) -> Vec<File> {
+    let sub = PLAIN.replace("run()", &format!("run({u})"));
+    let k = |returns: &str| iface(&format!("{returns} run({k});"));
+    case(&k("int"), &k("String"), &sub, vec![])
+}
+
+/// `run(q.Item)` is another method than `K.run(p.Item)`, so it may return
+/// what it likes.
+#[test]
+fn an_overload_with_a_type_of_the_same_name_is_not_reported() {
+    let items = || {
+        vec![
+            same("p/Item.java", &p("public class Item {}")),
+            same("q/Item.java", "package q;\n\npublic class Item {}\n"),
+        ]
+    };
+    let in_abstract = |k: &str, u: &str| {
+        let mut files = with_params(k, u);
+        for file in &mut files {
+            file.adds = file.adds.replace("class U implements", "abstract class U implements");
+        }
+        files.extend(items());
+        files
+    };
+    let imported = |mut files: Vec<File>| {
+        for file in &mut files {
+            if file.path == "p/U.java" {
+                file.adds = file.adds.replace("package p;\n", "package p;\n\nimport q.Item;\n");
+            }
+        }
+        files
+    };
+    let under_default = |u: &str| {
+        case(
+            &iface("default int run(Item x) { return 1; }"),
+            &iface("default String run(Item x) { return null; }"),
+            &PLAIN.replace("run()", &format!("run({u})")),
+            items(),
+        )
+    };
+    no_finding(vec![
+        ("qualified", in_abstract("Item x", "q.Item x")),
+        ("imported", imported(in_abstract("Item x", "Item x"))),
+        ("default method, qualified", under_default("q.Item x")),
+        ("default method, imported", imported(under_default("Item x"))),
+        ("array", in_abstract("Item[] x", "q.Item[] x")),
+        ("mixed", in_abstract("int n, Item x", "int n, q.Item x")),
+    ]);
+}
+
+#[test]
+fn an_implementation_with_primitive_parameters_is_reported() {
+    for (k, u) in [
+        ("int x", "int x"),
+        ("int x", "int other"),
+        ("long[] a, boolean b", "long[] a, boolean b"),
+        ("int... xs", "int... xs"),
+    ] {
+        assert_found(&format!("({k}), ({u})"), &with_params(k, u), Some(PLAIN_SAYS));
+    }
+}
+
+/// `@Override` says that the method is no overload.
+#[test]
+fn a_class_as_a_parameter_needs_an_override() {
+    let mut files = with_params("String x", "String x");
+    assert_found("without", &files, None);
+    for file in &mut files {
+        file.adds = file.adds.replace("public int", "@Override public int");
+    }
+    let added = "an `@Override` of it that returns `int` in `U`";
+    assert_found("with", &files, Some((PLAIN_SAYS.0, added)));
+}
+
 #[test]
 fn a_subtype_as_the_return_type_is_not_reported() {
     let sub = "class U implements K { public Integer run() { return 2; } }";

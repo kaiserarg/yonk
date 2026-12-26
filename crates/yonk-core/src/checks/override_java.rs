@@ -57,18 +57,21 @@
 //! return type, its access or as that is static, even if it fit the others.
 //!
 //! A public method without `@Override` counts too when its class, enum or
-//! record names the interface with the method in its own `implements`: it can
-//! only be the implementation.
+//! record names the interface with the method in its own `implements`, and it
+//! has no parameters or only primitives and arrays of them. A class of the same
+//! simple name may be another type (`p.Item`, `q.Item`), and then the method is
+//! a legal overload.
 //!
 //! Known misses: two reference types, arrays included, as the new one may be a
-//! subtype; a type parameter as the return type or that of a parameter; any
-//! other override without `@Override`, as one of a superclass's method, under
-//! an indirect interface or in an anonymous class; a method that was there
-//! before its class got the `implements`; the accessors of a record, and
-//! methods named like those of `Object` or of every enum; an override that
-//! another supertype still agrees with; `[]` added or removed after the
-//! parameters (`int size()[]`); a method of a type nested more than one level
-//! deep.
+//! subtype; a type parameter as the return type or that of a parameter; an
+//! implementation without `@Override` that has a parameter of any class or
+//! interface type, even `String`; any other override without `@Override`, as
+//! one of a superclass's method, under an indirect interface or in an anonymous
+//! class; a method that was there before its class got the `implements`; the
+//! accessors of a record, and methods named like those of `Object` or of every
+//! enum; an override that another supertype still agrees with; `[]` added or
+//! removed after the parameters (`int size()[]`); a method of a type nested
+//! more than one level deep.
 //!
 //! # A method made static or more visible
 //!
@@ -1352,7 +1355,9 @@ impl<'a> Version<'a> {
 
     /// Whether the method of `c`, without `@Override`, surely implements one
     /// whose return type changed: it is in a class that names the interface
-    /// itself. Keeps only such interfaces as targets.
+    /// itself, and its parameters are primitives or arrays of them. A class of
+    /// the same simple name may be another type, which makes the method an
+    /// overload. Keeps only such interfaces as targets.
     fn implements(&self, c: &mut Clashing) -> bool {
         let Some(ty) = self.types.get(c.ty) else {
             return false;
@@ -1361,6 +1366,11 @@ impl<'a> Version<'a> {
             || !matches!(ty.kind, Kind::Class | Kind::Enum | Kind::Record)
             || c.method.is_static
             || c.method.access != Access::Public
+            || !c
+                .method
+                .params
+                .iter()
+                .all(|p| p.is_some_and(|p| p.primitive))
         {
             return false;
         }
