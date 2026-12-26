@@ -1,6 +1,6 @@
 //! A new entry of `[tool.poetry.scripts]`, and a new entry of a module the
 //! other side moved or deleted, in `pyproject.toml` (bead yonk-1lp83.389).
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use yonk_core::checks::{
     check_merge, check_merge_in, is_in_dir, FileVersions, Finding, FindingKind, MergeSide,
     RepoFiles,
@@ -82,6 +82,8 @@ struct Repo {
     kept: Option<Vec<&'static str>>,
     unlisted: bool,
     calls: Cell<usize>,
+    /// Every path `read` was asked for.
+    asked: RefCell<Vec<String>>,
 }
 
 impl Repo {
@@ -113,6 +115,7 @@ impl RepoFiles for Repo {
 
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {
         self.called();
+        self.asked.borrow_mut().extend(paths.iter().cloned());
         let has = |p: &String| self.unchanged.contains(&p.as_str());
         paths.iter().map(|p| has(p).then(String::new)).collect()
     }
@@ -419,6 +422,33 @@ fn silent_in_doubt() {
     let broken = "def main():\n    pass\n\ndef x(:\n";
     let cli = file(CLI, broken, "", broken);
     silent("syntax error", &[adds(PROJECT, ENTRY), cli]);
+}
+
+/// A pull request's check leaves out a `setup.py` that only the target changed,
+/// and adds it when a check reads it.
+#[test]
+fn asks_for_the_setup_py_beside_the_manifest() {
+    let cases = [
+        (TOML, CLI, "setup.py"),
+        ("sub/pyproject.toml", "sub/p/cli.py", "sub/setup.py"),
+    ];
+    for (manifest, home, setup) in cases {
+        let toml = File {
+            path: manifest,
+            ..adds(PROJECT, ENTRY)
+        };
+        let files = [toml, deleted(home)];
+        for (side, _, _) in SIDES {
+            // An unchanged one is no reason for silence.
+            let repo = Repo::with(&[setup]);
+            assert_eq!(findings(&files, side, Some(&repo)).len(), 1, "{setup}");
+            let asked = repo.asked.borrow();
+            assert!(asked.iter().any(|p| p == setup), "{setup}: {asked:?}");
+        }
+        let mut changed = files.to_vec();
+        changed.push(file(setup, "a = 1\n", "a = 2\n", "a = 1\n"));
+        silent(setup, &changed);
+    }
 }
 
 // ---------------------------------------------------------------------- Cost

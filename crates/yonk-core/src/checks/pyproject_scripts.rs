@@ -61,7 +61,9 @@
 //! has such a table and the other side changed a Python file. A syntax tree is
 //! looked at only for the module of a new entry, if the other side changed it,
 //! and the repository is read only for what would otherwise be a finding: once,
-//! or for a module that is gone up to four times, one of them a listing.
+//! or for a module that is gone up to four times, one of them a listing. One of
+//! those reads names the `setup.py` beside the `pyproject.toml`, so that a check
+//! of a pull request, which leaves out some changed files, looks at it.
 
 use super::{
     is_under_dir, walk, FileAnalysis, FileVersions, Finding, FindingKind, MergeSide, RepoFiles,
@@ -186,7 +188,7 @@ fn check(
         } else if gone(f, &entry.name, (x, y)) {
             let moved = moved_to(files, home.base, x);
             if replaced(files, home.path, &places, entry, dir, x, moved.is_some())
-                || !surely_absent(home.path, &places, &entry.name, files, repo)
+                || !surely_absent(home.path, &places, &entry.name, dir, files, repo)
             {
                 continue;
             }
@@ -331,10 +333,12 @@ fn replaced(
 
 /// Whether the repository says that `home` is not just empty, and has nothing
 /// else that `from module import name` finds. `false` if that is unknown.
+/// `dir` is the project's.
 fn surely_absent(
     home: &str,
     places: &[String; 4],
     name: &str,
+    dir: &str,
     files: &[FileVersions],
     repo: Option<&dyn RepoFiles>,
 ) -> bool {
@@ -350,8 +354,8 @@ fn surely_absent(
     else {
         return false;
     };
-    let dir = module.rsplit_once('/').map_or("", |(dir, _)| dir);
-    let Some(listed) = repo.files_in(dir) else {
+    let parent = module.rsplit_once('/').map_or("", |(parent, _)| parent);
+    let Some(listed) = repo.files_in(parent) else {
         return false;
     };
     // `cli.so` and the like. The listing may be of a tree before the merge.
@@ -366,7 +370,7 @@ fn surely_absent(
         return false;
     }
     // Without its file, the module may still be a namespace package.
-    let submodules: Vec<String> = places
+    let mut asked: Vec<String> = places
         .iter()
         .filter_map(|place| place.strip_suffix("__init__.py"))
         .flat_map(|package| {
@@ -376,7 +380,16 @@ fn surely_absent(
             ]
         })
         .collect();
-    repo.read(&submodules).iter().all(Option::is_none)
+    let submodules = asked.len();
+    // A pull request's check leaves out Python files that only the target
+    // changed, until one is read: then `replaced` sees it. What an unchanged
+    // `setup.py` says is no doubt, so its text is not looked at.
+    asked.push(match dir {
+        "" => "setup.py".to_string(),
+        _ => format!("{dir}/setup.py"),
+    });
+    let texts = repo.read(&asked);
+    texts.iter().take(submodules).all(Option::is_none)
 }
 
 /// Whether `name` may come from another file than `home`: one of the other
