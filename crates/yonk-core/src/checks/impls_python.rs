@@ -1,8 +1,15 @@
+//! Two breaks between a Python class and a subclass.
+//!
 //! Part of check 5, [`FindingKind::MissingField`]: one side adds an abstract
 //! method to a Python abstract base class, the other adds a subclass (or a
 //! call that creates one) without it. Git merges this cleanly, but creating
 //! the subclass raises a `TypeError`. The same goes for a new `K()`, in the file
 //! of `K` or another, once the other side made `K` itself abstract.
+//!
+//! Part of check 4, [`FindingKind::ArityMismatch`]: one side changes the
+//! parameters of a method `K.run` and a `self.run(..)` in `K` with them, the
+//! other adds a subclass that overrides `run` with the old ones. The call in `K`
+//! then raises a `TypeError` on the subclass.
 //!
 //! # What counts: a subclass that lacks a method
 //!
@@ -93,6 +100,43 @@
 //! something named `K`. As above, a `p/__init__.py` that the merge didn't change
 //! is not read, so one that binds `a` itself goes unnoticed.
 //!
+//! # What counts: an override that doesn't fit the call in its base
+//!
+//! One side, X, changes the parameters of `K.run`, and the other, Y, adds
+//! `S.run` in a subclass `S` of `K`, direct or not. `S.run` gets one finding,
+//! with the lines of the calls, when
+//!
+//! - a method `K.go` that X changed or added calls `self.run(..)` with more
+//!   positional arguments than `S.run` takes, or a keyword it can't take, and
+//!   `K.run` takes the same call;
+//! - the file of `S` creates it (`S()`), and it has no abstract method left;
+//! - `S` leads to that very `K` in the merged text and in Y, by the rules for
+//!   bases above, and no other class on the way binds `go`;
+//! - no `S.run` was in base or in X, in any Python file, and every `self.run`
+//!   in Y's `K` is a call that fits `S.run`.
+//!
+//! What may be there on purpose, or may run something else, is left out:
+//!
+//! - an `S.run` with `*args` or `**kwargs`, and any method (`K.run`, `S.run`,
+//!   `K.go`) that is decorated, bound twice or bound by an assignment;
+//! - a private `__run`, which is mangled, so that `S` doesn't override it;
+//! - a `K.go` with any `self.run` that is no such failing call, that is in a
+//!   `try`, a lambda, a nested `def` or class, or a `with` that expects an
+//!   exception, or that passes `*` or `**`;
+//! - a `K.go` that binds `self` again, or has one of [`INSPECTS`];
+//! - a merge that assigns to an attribute `run` or `go`, names one in a file
+//!   with `setattr` or `patch`, or has a file that can't be read and may do so;
+//! - a class whose file has `__getattribute__`, and an `S` whose file mentions
+//!   `TypeError`, `xfail` or `expectedFailure`;
+//! - a merge where a class with a method `run` that X still had is gone: `S` may
+//!   be that class under a new name.
+//!
+//! Still missed: an `S` that only other files create; a call that passes too few
+//! arguments; a call that changed while the parameters didn't; a class that had
+//! its `run` before and only gains the base `K`; a decorated or abstract `run`; a
+//! caller that `K` inherits; bases outside the merge; and `x.run(..)` on any
+//! receiver but `self`.
+//!
 //! # Standard names
 //!
 //! `ABC` and `abstractmethod` count as the ones from `abc` unless the file
@@ -100,8 +144,15 @@
 //!
 //! # Cost
 //!
-//! Nothing is walked unless both sides changed a Python file and a merged text
-//! has the word `abstractmethod`. Then the merged tree of each file with a class
+//! Nothing is walked unless both sides changed a Python file, and a merged text
+//! has the word `abstractmethod` or there is a candidate for an override that
+//! doesn't fit. Candidates come from the entities and their texts alone: a method
+//! whose parameters one side changed, in a file with `self.run`, and a new method
+//! of that name in another class on the other side. For one, the files of the
+//! classes are read in the merged text and in Y, and last, when all else says that
+//! the call is broken, the merged files that mention `run` or `go`.
+//!
+//! For abstract methods, the merged tree of each file with a class
 //! is walked once, and the other versions only if there is a bad class: of its
 //! file, and of the files its bases are in. A map from path to file, built once,
 //! finds the file of an imported base. A tree is dropped once its file is read.
@@ -111,11 +162,12 @@
 //! that the abstract side doesn't have. The Python files of that side that name it are walked last, when all
 //! else says that the call is broken.
 
-use super::arity::py_module_paths;
+use super::arity::{py_module_paths, py_param_list, ParamRole};
 use super::{
-    mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
+    def_texts, mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS,
+    THEIRS,
 };
-use crate::Language;
+use crate::{EntityKind, Language};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::{Node, Tree};
@@ -132,6 +184,20 @@ const EXCUSES: &[&str] = &["patch", "xfail", "expectedFailure"];
 /// Texts of a package that may bind names without writing them.
 const UNSEEN: &[&str] = &["*", "globals", "setattr", "sys.modules"];
 
+/// Names in a method that may choose the call by what `self` is.
+const INSPECTS: &[&str] = &[
+    "isinstance",
+    "issubclass",
+    "hasattr",
+    "getattr",
+    "signature",
+    "type",
+    "__class__",
+];
+
+/// Texts of a subclass's file that may expect its call to fail.
+const EXPECTS: &[&str] = &["TypeError", "xfail", "expectedFailure"];
+
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     let python: Vec<&FileAnalysis> = files
@@ -139,12 +205,14 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
         .filter(|f| f.lang == Language::Python)
         .collect();
     let changed = |v: usize| python.iter().any(|f| f.src[v] != f.src[BASE]);
-    if !python
+    if !changed(OURS) || !changed(THEIRS) {
+        return;
+    }
+    let has_abstract = python
         .iter()
-        .any(|f| f.src[MERGED].contains("abstractmethod"))
-        || !changed(OURS)
-        || !changed(THEIRS)
-    {
+        .any(|f| f.src[MERGED].contains("abstractmethod"));
+    let hooks = hook_candidates(&python);
+    if !has_abstract && hooks.is_empty() {
         return;
     }
     let mut homes = Homes::new();
@@ -156,9 +224,20 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
                 .or_insert(Some(file));
         }
     }
-    let mut found = Vec::new();
     let merged = Version::new(&python, &homes, opaque, MERGED);
     let before = [BASE, OURS, THEIRS].map(|v| Version::new(&python, &homes, opaque, v));
+    let [_, ours, theirs] = &before;
+    for hook in &hooks {
+        let y = match hook.side {
+            MergeSide::Ours => theirs,
+            MergeSide::Theirs => ours,
+        };
+        out.extend(check_hook(hook, &merged, y, opaque));
+    }
+    if !has_abstract {
+        return;
+    }
+    let mut found = Vec::new();
     for (file, f) in python.iter().enumerate() {
         if f.src[MERGED].contains("class ") {
             check_file(file, &merged, &before, &mut found);
@@ -371,6 +450,490 @@ fn method_names(file: usize, missing: &BTreeSet<Method>, merged: &Version) -> Ve
             _ => format!("`{class}.{method}`"),
         })
         .collect()
+}
+
+/// A method `K.run` whose parameters one side changed, and an `S.run` that the
+/// other side added.
+struct Hook<'f> {
+    /// The side that changed `K.run`.
+    side: MergeSide,
+    /// The file of `K`, and its name.
+    base: (usize, &'f str),
+    /// The file of `S`, and its name.
+    sub: (usize, &'f str),
+    /// `run`.
+    method: &'f str,
+}
+
+/// The pairs of methods that [`check_hook`] has to look at, from the entities
+/// and their texts alone.
+fn hook_candidates<'f>(files: &[&'f FileAnalysis]) -> Vec<Hook<'f>> {
+    let mut out = Vec::new();
+    for (side, x, y) in [
+        (MergeSide::Ours, OURS, THEIRS),
+        (MergeSide::Theirs, THEIRS, OURS),
+    ] {
+        for (home, f) in files.iter().enumerate() {
+            if f.src[x] == f.src[BASE] || !f.src[x].contains("self.") {
+                continue;
+            }
+            let base = headers(f, BASE);
+            let mut changed = headers(f, x);
+            changed.retain(|name, header| base.get(name).is_some_and(|old| old != header));
+            if changed.is_empty() {
+                continue;
+            }
+            let (other, merged) = (headers(f, y), headers(f, MERGED));
+            for (name, header) in &changed {
+                let Some((class, method)) = name.split_once('.') else {
+                    continue;
+                };
+                let is_private = method.starts_with("__") && !method.ends_with("__");
+                if is_private
+                    || other.get(name) != base.get(name)
+                    || merged.get(name) != Some(header)
+                    || !f.src[x].contains(&format!("self.{method}"))
+                    || lost_method(files, x, method)
+                {
+                    continue;
+                }
+                let subs = new_overrides(files, x, y, method);
+                out.extend(subs.into_iter().map(|sub| Hook {
+                    side,
+                    base: (home, class),
+                    sub,
+                    method,
+                }));
+            }
+        }
+    }
+    out
+}
+
+/// The text up to the end of the parameters of each undecorated method that
+/// version `v` defines once, in a top-level class, by its name `K.run`.
+fn headers<'f>(f: &'f FileAnalysis, v: usize) -> BTreeMap<&'f str, &'f str> {
+    f.entities[v]
+        .iter()
+        .filter(|e| e.kind == EntityKind::Method && f.defs[v].get(&e.name) == Some(&1))
+        .filter(|e| e.name.matches('.').count() == 1 && !e.name.contains(['/', '#']))
+        .filter_map(|e| Some((e.name.as_str(), header(f.src[v].get(e.span.clone())?)?)))
+        .collect()
+}
+
+/// `def run(self, x)` of a method's text. A bracket in a string may end it
+/// elsewhere, so this only picks candidates.
+fn header(entity: &str) -> Option<&str> {
+    let mut rest = entity.trim_start();
+    while rest.starts_with('#') {
+        rest = rest.split_once('\n')?.1.trim_start();
+    }
+    if !rest.starts_with("def ") && !rest.starts_with("async def ") {
+        return None;
+    }
+    let mut depth = 0usize;
+    for (i, c) in rest.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth <= 1 => return rest.get(..=i),
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether the merge lost a method `method` of any class that version `x` has.
+/// The other side may have renamed that class.
+fn lost_method(files: &[&FileAnalysis], x: usize, method: &str) -> bool {
+    files.iter().any(|f| {
+        f.defs[x].keys().any(|name| {
+            name.rsplit_once('.').is_some_and(|(_, m)| m == method)
+                && !f.defs[MERGED].contains_key(name)
+        })
+    })
+}
+
+/// The files and classes of each `method` that only version `y` added.
+fn new_overrides<'f>(
+    files: &[&'f FileAnalysis],
+    x: usize,
+    y: usize,
+    method: &str,
+) -> Vec<(usize, &'f str)> {
+    let mut out = Vec::new();
+    for (file, f) in files.iter().enumerate() {
+        if f.src[y] == f.src[BASE] {
+            continue;
+        }
+        for e in f.entities[y].iter() {
+            let class = match e.name.split_once('.') {
+                Some((class, m)) if m == method && !class.contains(['/', '#']) => class,
+                _ => continue,
+            };
+            let once = |v: usize| f.defs[v].get(&e.name) == Some(&1);
+            let is_old = |g: &&FileAnalysis| {
+                g.defs[BASE].contains_key(&e.name) || g.defs[x].contains_key(&e.name)
+            };
+            if once(y) && once(MERGED) && !files.iter().any(is_old) {
+                out.push((file, class));
+            }
+        }
+    }
+    out
+}
+
+/// The finding for a call of `self.run(..)` in `K` that `S.run` can't take.
+/// `None` when there is none, or anything is unclear.
+fn check_hook<'a>(
+    hook: &Hook,
+    merged: &Version<'_, 'a>,
+    y: &Version<'_, 'a>,
+    opaque: &[&str],
+) -> Option<Finding> {
+    let method = hook.method;
+    let class_id = |(file, name): (usize, &str)| -> Option<ClassId<'a>> {
+        let (name, _) = merged.module(file)?.classes.get_key_value(name)?;
+        Some((file, *name))
+    };
+    let (base, sub) = (class_id(hook.base)?, class_id(hook.sub)?);
+    let created = |v: &Version<'_, 'a>| Some(v.module(sub.0)?.created.contains(sub.1));
+    if !created(merged)? || !created(y)? || !merged.missing(sub)?.is_empty() {
+        return None;
+    }
+    let (family, _) = merged.ancestors(sub)?;
+    let (old_family, _) = y.ancestors(sub)?;
+    if !family.iter().any(|(id, _)| *id == base) || !old_family.iter().any(|(id, _)| *id == base) {
+        return None;
+    }
+
+    let (written, takes) = merged.signature(sub, method)?;
+    if takes.any_count || takes.any_keyword || y.signature(sub, method)?.0 != written {
+        return None;
+    }
+    // The candidates come from a reading of the text that brackets can mislead.
+    if merged.signature(base, method)?.0 == y.signature(base, method)?.0 {
+        return None;
+    }
+    let x = match hook.side {
+        MergeSide::Ours => OURS,
+        MergeSide::Theirs => THEIRS,
+    };
+    let is_replaced = |go: &str| {
+        family.iter().any(|(id, class)| {
+            *id != base && (class.concrete.contains(go) || class.methods.contains(go))
+        })
+    };
+    let calls: Vec<(&'a str, Vec<usize>)> = merged
+        .failing_calls(base, method, &takes)?
+        .into_iter()
+        .filter(|(go, _)| !is_replaced(go) && merged.is_text_of(base, go, x, y.v))
+        .collect();
+    if calls.is_empty() || !y.all_calls_fit(base, method, &takes)? {
+        return None;
+    }
+
+    let mut names: Vec<&str> = calls.iter().map(|(go, _)| *go).collect();
+    names.push(method);
+    let excused = |file: usize, words: &[&str]| {
+        merged
+            .files
+            .get(file)
+            .map_or(true, |f| words.iter().any(|w| f.src[MERGED].contains(w)))
+    };
+    let unread = |text: &&str| {
+        names.iter().any(|name| mentions(text, name))
+            && (mentions(text, base.1) || mentions(text, sub.1))
+    };
+    if excused(sub.0, EXPECTS)
+        || family
+            .iter()
+            .any(|((file, _), _)| excused(*file, &["__getattribute__"]))
+        || opaque.iter().any(unread)
+        || merged.may_replace(&names)
+    {
+        return None;
+    }
+    Some(Finding {
+        path: merged.path(sub.0).map(str::to_string),
+        kind: FindingKind::ArityMismatch,
+        symbol: format!("{}.{method}", sub.1),
+        side: Some(hook.side),
+        message: hook_message(hook, &calls, merged),
+    })
+}
+
+fn hook_message(hook: &Hook, calls: &[(&str, Vec<usize>)], merged: &Version) -> String {
+    let (home, class) = hook.base;
+    let method = hook.method;
+    let place = match merged.path(home) {
+        Some(path) if home != hook.sub.0 => format!(" (in {path})"),
+        _ => String::new(),
+    };
+    let callers: Vec<String> = calls
+        .iter()
+        .map(|(go, _)| format!("`{class}.{go}`"))
+        .collect();
+    let lines: BTreeSet<usize> = calls.iter().flat_map(|(_, l)| l.iter().copied()).collect();
+    let at: Vec<String> = lines.iter().map(usize::to_string).collect();
+    let (s, fails) = match at.len() {
+        1 => ("", "call raises"),
+        _ => ("s", "calls raise"),
+    };
+    format!(
+        "{} changed the parameters of `{class}.{method}`{place} and calls `self.{method}(..)` \
+         with them in {} at line{s} {}, but {} added `{}.{method}`, which doesn't take those \
+         arguments, so the {fails} a TypeError",
+        hook.side.name(),
+        callers.join(", "),
+        at.join(", "),
+        hook.side.other().name(),
+        hook.sub.1,
+    )
+}
+
+/// What a method takes after `self`.
+struct Takes<'a> {
+    /// The parameters that a position fills.
+    positional: Vec<Param<'a>>,
+    /// The ones after `*`.
+    keyword_only: Vec<Param<'a>>,
+    /// It has `*args`.
+    any_count: bool,
+    /// It has `**kwargs`.
+    any_keyword: bool,
+}
+
+struct Param<'a> {
+    name: &'a str,
+    required: bool,
+    /// A keyword may pass it: it is not before a `/`.
+    by_name: bool,
+}
+
+/// The arguments of a call without `*` and `**`.
+struct Args<'a> {
+    positional: usize,
+    keywords: Vec<&'a str>,
+}
+
+impl<'a> Takes<'a> {
+    /// Read a `parameters` node; `None` for a form that is not understood, or
+    /// without a `self`.
+    fn read(parameters: Node, src: &'a str) -> Option<Self> {
+        let mut takes = Takes {
+            positional: Vec::new(),
+            keyword_only: Vec::new(),
+            any_count: false,
+            any_keyword: false,
+        };
+        for p in py_param_list(parameters) {
+            match p.role {
+                ParamRole::Variadic => takes.any_count = true,
+                ParamRole::KeywordSplat => takes.any_keyword = true,
+                ParamRole::Separator => {
+                    if p.node.kind() == "positional_separator" {
+                        takes.positional.iter_mut().for_each(|p| p.by_name = false);
+                    }
+                }
+                ParamRole::Required | ParamRole::Optional | ParamRole::KeywordOnly => {
+                    let (name, required) = match p.node.kind() {
+                        "identifier" => (p.node, true),
+                        "typed_parameter" => (p.node.named_child(0)?, true),
+                        "default_parameter" | "typed_default_parameter" => {
+                            (p.node.child_by_field_name("name")?, false)
+                        }
+                        _ => return None,
+                    };
+                    if name.kind() != "identifier" {
+                        return None;
+                    }
+                    let param = Param {
+                        name: text(name, src)?,
+                        required,
+                        by_name: true,
+                    };
+                    match p.role {
+                        ParamRole::KeywordOnly => takes.keyword_only.push(param),
+                        _ => takes.positional.push(param),
+                    }
+                }
+                ParamRole::NotArgument | ParamRole::Unknown => return None,
+            }
+        }
+        if takes.positional.is_empty() {
+            return None;
+        }
+        takes.positional.remove(0);
+        Some(takes)
+    }
+
+    /// Whether a call passes too many arguments, or a keyword that is unknown or
+    /// already filled by position. One that only passes too few is not refused.
+    fn refuses(&self, args: &Args) -> bool {
+        let takes = |keyword: &str| {
+            self.keyword_only.iter().any(|p| p.name == keyword)
+                || match self
+                    .positional
+                    .iter()
+                    .position(|p| p.by_name && p.name == keyword)
+                {
+                    Some(at) => at >= args.positional,
+                    None => self.any_keyword,
+                }
+        };
+        (!self.any_count && args.positional > self.positional.len())
+            || !args.keywords.iter().all(|k| takes(k))
+    }
+
+    /// Whether a call passes all it has to, and nothing else.
+    fn fits(&self, args: &Args) -> bool {
+        let open = self.positional.iter().skip(args.positional);
+        !self.refuses(args)
+            && open
+                .chain(&self.keyword_only)
+                .all(|p| !p.required || (p.by_name && args.keywords.contains(&p.name)))
+    }
+}
+
+impl<'a> Args<'a> {
+    /// The arguments of the call that `function` is called in; `None` if it is
+    /// not called, or with arguments that can't be counted.
+    fn read(function: Node, src: &'a str) -> Option<Self> {
+        let call = function.parent().filter(|p| {
+            p.kind() == "call" && p.child_by_field_name("function") == Some(function)
+        })?;
+        let list = call
+            .child_by_field_name("arguments")
+            .filter(|a| a.kind() == "argument_list")?;
+        let mut args = Args {
+            positional: 0,
+            keywords: Vec::new(),
+        };
+        for argument in children(list) {
+            match argument.kind() {
+                "list_splat" | "dictionary_splat" => return None,
+                "keyword_argument" => {
+                    let name = argument.child_by_field_name("name")?;
+                    args.keywords.push(text(name, src)?);
+                }
+                _ => args.positional += 1,
+            }
+        }
+        Some(args)
+    }
+}
+
+/// The top-level, undecorated class `name`, which the file must bind only once.
+fn class_node<'t>(tree: &'t Tree, name: &str, src: &str) -> Option<Node<'t>> {
+    children(tree.root_node()).into_iter().find(|n| {
+        n.kind() == "class_definition"
+            && n.child_by_field_name("name").and_then(|n| text(n, src)) == Some(name)
+    })
+}
+
+/// The `def` of the method `name`, if it is undecorated and nothing else in the
+/// body of the class binds the name.
+fn own_method<'t>(class: Node<'t>, name: &str, src: &str) -> Option<Node<'t>> {
+    let mut found = None;
+    for statement in children(class.child_by_field_name("body")?) {
+        let bound = match statement.kind() {
+            "function_definition" | "class_definition" => statement.child_by_field_name("name"),
+            "decorated_definition" => statement
+                .child_by_field_name("definition")
+                .and_then(|d| d.child_by_field_name("name")),
+            "expression_statement" => statement
+                .named_child(0)
+                .and_then(|a| a.child_by_field_name("left")),
+            _ => None,
+        };
+        if bound.and_then(|n| text(n, src)) != Some(name) {
+            continue;
+        }
+        if found.is_some() || statement.kind() != "function_definition" {
+            return None;
+        }
+        found = Some(statement);
+    }
+    found
+}
+
+/// Visit `top` and every node below it, like [`walk`].
+fn walk_below<'t>(top: Node<'t>, mut visit: impl FnMut(Node<'t>)) {
+    let mut cursor = top.walk();
+    loop {
+        visit(cursor.node());
+        if cursor.goto_first_child() || cursor.goto_next_sibling() {
+            continue;
+        }
+        loop {
+            if !cursor.goto_parent() {
+                return;
+            }
+            if cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+}
+
+/// Every `self.name` in `scope`.
+fn self_attributes<'t>(scope: Node<'t>, name: &str, src: &str) -> Vec<Node<'t>> {
+    let mut out = Vec::new();
+    walk_below(scope, |node| {
+        let is = |field: &str, want: &str| {
+            node.child_by_field_name(field)
+                .is_some_and(|n| n.kind() == "identifier" && text(n, src) == Some(want))
+        };
+        if node.kind() == "attribute" && is("object", "self") && is("attribute", name) {
+            out.push(node);
+        }
+    });
+    out
+}
+
+/// The lines where the method `go` calls `self.name(..)`, if `own` takes each of
+/// these calls and `sub` refuses each. `None` when it has no such call, or may
+/// choose between calls, or expect one to fail.
+fn failing_lines(go: Node, name: &str, own: &Takes, sub: &Takes, src: &str) -> Option<Vec<usize>> {
+    let first = py_param_list(go.child_by_field_name("parameters")?)
+        .first()
+        .map(|p| p.node)?;
+    if first.kind() != "identifier" || text(first, src)? != "self" {
+        return None;
+    }
+    let uses = self_attributes(go, name, src);
+    if uses.is_empty() {
+        return None;
+    }
+    let body = text(go, src)?;
+    if INSPECTS.iter().any(|word| mentions(body, word)) {
+        return None;
+    }
+    let mut rebound = false;
+    walk_below(go, |node| {
+        if node.kind() == "identifier" && text(node, src) == Some("self") {
+            rebound |= is_target(node)
+                || node.parent().is_some_and(|p| {
+                    p.kind() == "named_expression" && p.child_by_field_name("name") == Some(node)
+                });
+        }
+    });
+    if rebound {
+        return None;
+    }
+    let mut lines = Vec::new();
+    for function in uses {
+        let nested = std::iter::successors(function.parent(), Node::parent)
+            .take_while(|n| *n != go)
+            .any(|n| matches!(n.kind(), "function_definition" | "class_definition"));
+        let args = Args::read(function, src)?;
+        if nested || may_fail(function, src) || !sub.refuses(&args) || !own.fits(&args) {
+            return None;
+        }
+        lines.push(function.start_position().row + 1);
+    }
+    Some(lines)
 }
 
 /// A top-level class: the index of its file in [`Version::files`], and its name.
@@ -790,6 +1353,97 @@ impl<'f, 'a> Version<'f, 'a> {
             called
                 .iter()
                 .any(|name| names.contains(name) || aliases.contains(name))
+        })
+    }
+
+    /// The parameters of the plain method `name` in the body of the class `id`,
+    /// as written and as read.
+    fn signature(&self, (file, class): ClassId<'a>, name: &str) -> Option<(&'a str, Takes<'a>)> {
+        let f = self.files.get(file)?;
+        let src = f.src[self.v];
+        let tree = f.tree(self.v)?;
+        let method = own_method(class_node(&tree, class, src)?, name, src)?;
+        let parameters = method.child_by_field_name("parameters")?;
+        Some((text(parameters, src)?, Takes::read(parameters, src)?))
+    }
+
+    /// The methods of the class `id` whose calls of `self.name(..)` fit its own
+    /// `name` but not `sub`, with the lines of the calls.
+    fn failing_calls(
+        &self,
+        (file, class): ClassId<'a>,
+        name: &str,
+        sub: &Takes,
+    ) -> Option<Vec<(&'a str, Vec<usize>)>> {
+        let f = self.files.get(file)?;
+        let src = f.src[self.v];
+        let tree = f.tree(self.v)?;
+        let class = class_node(&tree, class, src)?;
+        let parameters = own_method(class, name, src)?.child_by_field_name("parameters")?;
+        let own = Takes::read(parameters, src)?;
+        let mut out = Vec::new();
+        for statement in children(class.child_by_field_name("body")?) {
+            if statement.kind() != "function_definition" {
+                continue;
+            }
+            let go = text(statement.child_by_field_name("name")?, src)?;
+            if own_method(class, go, src).is_none() {
+                continue;
+            }
+            if let Some(lines) = failing_lines(statement, name, &own, sub, src) {
+                out.push((go, lines));
+            }
+        }
+        Some(out)
+    }
+
+    /// Whether every `self.name` in the class `id` is a call that `sub` takes.
+    fn all_calls_fit(&self, (file, class): ClassId, name: &str, sub: &Takes) -> Option<bool> {
+        let f = self.files.get(file)?;
+        let src = f.src[self.v];
+        let tree = f.tree(self.v)?;
+        let uses = self_attributes(class_node(&tree, class, src)?, name, src);
+        let fits = |function: Node| Args::read(function, src).is_some_and(|args| sub.fits(&args));
+        Some(uses.into_iter().all(fits))
+    }
+
+    /// Whether the method `go` of the class is as in version `x`, and not as in
+    /// version `y`.
+    fn is_text_of(&self, (file, class): ClassId, go: &str, x: usize, y: usize) -> bool {
+        let name = format!("{class}.{go}");
+        self.files.get(file).is_some_and(|f| {
+            let here = def_texts(f, self.v, &name);
+            here.len() == 1 && here == def_texts(f, x, &name) && here != def_texts(f, y, &name)
+        })
+    }
+
+    /// Whether any file may set one of the attributes `names`, on a class or an
+    /// object.
+    fn may_replace(&self, names: &[&str]) -> bool {
+        self.files.iter().any(|f| {
+            let src = f.src[self.v];
+            if !names.iter().any(|name| mentions(src, name)) {
+                return false;
+            }
+            let quoted = |name: &&str| {
+                src.contains(&format!("{name}\"")) || src.contains(&format!("{name}'"))
+            };
+            if (src.contains("setattr") || src.contains("patch")) && names.iter().any(quoted) {
+                return true;
+            }
+            let Some(tree) = f.tree(self.v).filter(|t| !t.root_node().has_error()) else {
+                return true;
+            };
+            let mut set = false;
+            walk(&tree, |node| {
+                set |= node.kind() == "attribute"
+                    && node
+                        .child_by_field_name("attribute")
+                        .and_then(|n| text(n, src))
+                        .is_some_and(|name| names.contains(&name))
+                    && is_target(node);
+            });
+            set
         })
     }
 
