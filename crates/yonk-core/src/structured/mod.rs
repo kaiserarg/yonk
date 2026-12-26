@@ -73,6 +73,9 @@
 //!   sections split at ATX headings and matched by heading path, each merged
 //!   with the line merge; sections added on both sides are kept, ours first.
 //!   In `*.mdx`, more stays a conflict, because of its JSX and imports.
+//!   What is still a conflict then goes to the private `markdown_links` module:
+//!   on lines whose visible text no side changed, links one side added and URLs
+//!   one side changed merge.
 //! - **Line sets** ([`line_set`]: `requirements*.txt`, `constraints*.txt`,
 //!   `*.txt` and `*.in` in `requirements/` and `constraints/` directories
 //!   (routed by [`ATTR_PATH_PATTERNS`]),
@@ -187,6 +190,7 @@ mod jsonc;
 mod keyed;
 pub mod line_set;
 pub mod markdown;
+mod markdown_links;
 pub mod pnpm_lock;
 pub mod precommit;
 // Fields both sides added to a `*.prisma` block: still empty.
@@ -477,7 +481,10 @@ pub fn merge_with(
         Format::TomlLock(flavor) => toml_lock::merge(flavor, base, ours, theirs),
         Format::Toml => toml::merge(base, ours, theirs),
         Format::YarnLock => yarn_lock::merge(base, ours, theirs),
-        Format::Markdown => markdown::merge_with(base, ours, theirs, diff_algorithm),
+        Format::Markdown => {
+            let result = markdown::merge_with(base, ours, theirs, diff_algorithm);
+            or_links(result, base, ours, theirs, diff_algorithm)
+        }
         Format::LineSet(flavor) => line_set::merge(flavor, base, ours, theirs),
         Format::XmlDeps => xml_deps::merge_with(base, ours, theirs, diff_algorithm),
         Format::GhaPins => yaml::merge_gha(base, ours, theirs, diff_algorithm),
@@ -500,6 +507,21 @@ pub fn merge_with(
         return Structured::Unsupported;
     }
     result
+}
+
+/// The Markdown merge's `result`, or where that is not clean, the merge of lines
+/// on which only links changed, if there is one.
+fn or_links(
+    result: Structured,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    diff_algorithm: line::DiffAlgorithm,
+) -> Structured {
+    if matches!(result, Structured::Clean(_)) {
+        return result;
+    }
+    markdown_links::merge(base, ours, theirs, diff_algorithm).map_or(result, Structured::Clean)
 }
 
 /// [`merge_with`] under `policy`, with the bumps it resolved by taking the
@@ -602,7 +624,9 @@ pub(crate) fn merge_report(
         return after_line_report(format, path, base, ours, theirs, opts);
     }
     let structured = if format == Format::Markdown && markdown::is_mdx_path(path) {
-        markdown::merge_mdx_with(base, ours, theirs, opts.line.diff_algorithm)
+        let diff_algorithm = opts.line.diff_algorithm;
+        let result = markdown::merge_mdx_with(base, ours, theirs, diff_algorithm);
+        or_links(result, base, ours, theirs, diff_algorithm)
     } else {
         merge_in_scope(format, base, ours, theirs, opts)
     };

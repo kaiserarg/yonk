@@ -23,6 +23,22 @@
 //! Not seen: a name that only a later target of a chain (`a = n = 1`) or a
 //! tuple (`a, n = 1, 2`) assigns, and the parameters of a `lambda`.
 //!
+//! It also sees a class that annotates a field which a class it extends, in
+//! the same file, annotates with another type (bead yonk-kwoef): type
+//! checkers reject that.
+//!
+//! ```python
+//! class Meta(TypedDict):  # theirs, which also made `Part` extend it
+//!     n: bytes
+//! class Part(Meta):
+//!     n: str  # ours
+//! ```
+//!
+//! Types are compared as text without its whitespace. Not seen: a base class
+//! from another file, written with a dot (`m.Meta`) or defined after the
+//! class; a field under an `if`; a class with its body on the header's line;
+//! and one type with two defaults.
+//!
 //! It can only refuse a clean result, never make one. Text that doesn't parse
 //! is not judged.
 
@@ -37,13 +53,16 @@ use tree_sitter::Node;
 enum What {
     Parameter,
     Attribute,
+    /// A field that an ancestor of the class annotates with another type.
+    Inherited,
 }
 
-/// How many lists repeat each name.
+/// How many lists repeat each name, or classes change an inherited field.
 type Repeats = HashMap<(What, String), usize>;
 
 /// Whether the clean merge `merged` of `texts` (`[base, ours, theirs]`: one
-/// unit or whole files) has a name twice in a list where no input does.
+/// unit or whole files) has a name twice in a list, or a class and its
+/// ancestor give a field two types, where no input does.
 pub(super) fn doubled(lang: Language, texts: [&str; 3], merged: &str) -> bool {
     #[cfg(test)]
     if super::stand_in("doubled_members_python", merged) {
@@ -128,7 +147,8 @@ fn may_repeat_attribute(text: &str) -> bool {
     })
 }
 
-/// For each name that a list of `text` has more than once, how many lists do.
+/// For each name that a list of `text` has more than once, how many lists do,
+/// and for each field with another type in an ancestor, how many classes.
 /// `None` if `text` parses in none of the wraps.
 fn repeats(text: &str) -> Option<Repeats> {
     // A unit can start with the end of the block above it.
@@ -137,6 +157,7 @@ fn repeats(text: &str) -> Option<Repeats> {
         let wrapped = [before, text, after].concat();
         let parsed = parse_with_tree(Language::Python, &wrapped).ok()?;
         let mut out = Repeats::new();
+        let mut classes = Vec::new();
         let mut work = vec![parsed.tree.root_node()];
         while let Some(node) = work.pop() {
             let children = named_children(node);
@@ -150,11 +171,13 @@ fn repeats(text: &str) -> Option<Repeats> {
                     let names = body.iter().flatten();
                     let names = names.filter_map(|&n| attribute(n, &wrapped));
                     record(What::Attribute, names, &mut out);
+                    classes.push(node);
                 }
                 _ => {}
             }
             work.extend(children);
         }
+        inherited(classes, &wrapped, &mut out);
         Some(out)
     })
 }
@@ -166,6 +189,112 @@ fn record<'a>(what: What, names: impl Iterator<Item = &'a str>, out: &mut Repeat
     for name in twice {
         *out.entry((what, name.to_owned())).or_insert(0) += 1;
     }
+}
+
+/// A class, as [`inherited`] reads it.
+struct Class<'a> {
+    /// The start of the class or function it stands in, if any.
+    scope: Option<usize>,
+    /// The scopes its bases are looked up in, innermost first.
+    scopes: Vec<Option<usize>>,
+    bases: Vec<&'a str>,
+    /// The type of each annotated field, without whitespace.
+    fields: HashMap<&'a str, String>,
+}
+
+impl<'a> Class<'a> {
+    fn read(node: Node, src: &'a str) -> Option<(&'a str, Self)> {
+        let name = identifier(node.child_by_field_name("name")?, src)?;
+        let bases = node.child_by_field_name("superclasses").map(named_children);
+        let bases = bases.into_iter().flatten().filter_map(|n| match n.kind() {
+            "subscript" => identifier(n.child_by_field_name("value")?, src),
+            _ => identifier(n, src),
+        });
+        let body = node.child_by_field_name("body").map(named_children);
+        let fields = body.into_iter().flatten();
+        let mut scope = None;
+        let mut scopes = Vec::new();
+        let mut outer = node.parent();
+        while let Some(at) = outer {
+            let is_class = at.kind() == "class_definition";
+            if is_class || at.kind() == "function_definition" {
+                scope = scope.or(Some(at.start_byte()));
+                // Python sees the names of a class only directly in its body.
+                if !is_class || scopes.is_empty() {
+                    scopes.push(Some(at.start_byte()));
+                }
+            }
+            outer = at.parent();
+        }
+        scopes.push(None);
+        let class = Self {
+            scope,
+            scopes,
+            bases: bases.collect(),
+            fields: fields.filter_map(|n| annotated(n, src)).collect(),
+        };
+        Some((name, class))
+    }
+}
+
+/// Count in `out`, for each class of `nodes`, the fields it annotates with
+/// another type than the nearest ancestor that annotates them.
+fn inherited(mut nodes: Vec<Node>, src: &str, out: &mut Repeats) {
+    if nodes
+        .iter()
+        .all(|n| n.child_by_field_name("superclasses").is_none())
+    {
+        return;
+    }
+    nodes.sort_unstable_by_key(Node::start_byte);
+    let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut classes: Vec<Class> = Vec::with_capacity(nodes.len());
+    // The classes that each class extends. They all come before it.
+    let mut parents: Vec<Vec<usize>> = Vec::with_capacity(nodes.len());
+    for (name, class) in nodes.into_iter().filter_map(|n| Class::read(n, src)) {
+        let find = |base: &&str| {
+            let named = by_name.get(base)?;
+            class.scopes.iter().find_map(|&scope| {
+                let mut last_first = named.iter().rev().copied();
+                last_first.find(|&at| classes.get(at).is_some_and(|c| c.scope == scope))
+            })
+        };
+        parents.push(class.bases.iter().filter_map(find).collect());
+        by_name.entry(name).or_default().push(classes.len());
+        classes.push(class);
+    }
+    for (class, direct) in classes.iter().zip(&parents) {
+        if direct.is_empty() {
+            continue;
+        }
+        for (&field, ty) in &class.fields {
+            let mut seen = HashSet::new();
+            let mut work = direct.clone();
+            while let Some(at) = work.pop() {
+                if !seen.insert(at) {
+                    continue;
+                }
+                match classes.get(at).and_then(|c| c.fields.get(field)) {
+                    Some(other) if other != ty => {
+                        let key = (What::Inherited, field.to_owned());
+                        *out.entry(key).or_insert(0) += 1;
+                        break;
+                    }
+                    Some(_) => {}
+                    None => work.extend(parents.get(at).into_iter().flatten()),
+                }
+            }
+        }
+    }
+}
+
+/// The name and the type, without whitespace, of a field that a statement of
+/// a class body annotates.
+fn annotated<'a>(node: Node, src: &'a str) -> Option<(&'a str, String)> {
+    let name = attribute(node, src)?;
+    let ty = first_child(node)?.child_by_field_name("type")?;
+    let ty = src.get(ty.byte_range())?;
+    Some((name, ty.split_whitespace().collect()))
 }
 
 /// The name a parameter binds. `_` counts: Python rejects it twice too.
@@ -354,6 +483,84 @@ mod tests {
         let attribute = "class S:\n    n = 1\n    n = 2\n";
         assert!(doubled(PY, [parameter; 3], attribute));
         assert!(doubled(PY, [attribute; 3], parameter));
+    }
+
+    #[test]
+    fn a_field_with_another_type_in_an_ancestor_is_seen() {
+        for merged in [
+            "class B:\n    n: int\nclass C(B):\n    n: str\n",
+            "class B:\n    n: int = 1\nclass C(A, B, k=1):\n    n: str = ''\n",
+            // Generic, on either side.
+            "class B(Generic[T]):\n    n: T\nclass C(B[int]):\n    n: str\n",
+            "class B[T]:\n    n: T\nclass C[T](B[T]):\n    n: str\n",
+            // Through a class without the field.
+            "class A:\n    n: int\nclass B(A): pass\nclass C(B):\n    n: str\n",
+            // One arm of a diamond.
+            "class A:\n    n: int\nclass L(A):\n    m: int\nclass R(A):\n    m: int\nclass C(L, R):\n    n: str\n",
+            // In a class, in a function, and from inside them.
+            "class O:\n    class B:\n        n: int\n    class C(B):\n        n: str\n",
+            "def f():\n    class B:\n        n: int\n    class C(B):\n        n: str\n",
+            "class B:\n    n: int\nclass O:\n    def f(self):\n        class C(B):\n            n: str\n",
+            // The last class of the name counts, and so does the last type.
+            "class B: pass\nclass B:\n    n: int\nclass C(B):\n    n: str\n",
+            // A class that extends the one it replaces.
+            "class C:\n    n: int\nclass C(C):\n    n: str\n",
+        ] {
+            assert!(doubled(PY, ["", "", ""], merged), "{merged}");
+            let crlf = merged.replace('\n', "\r\n");
+            assert!(doubled(PY, ["", "", ""], &crlf), "{crlf}");
+        }
+    }
+
+    #[test]
+    fn a_field_no_ancestor_gives_another_type_is_left_alone() {
+        for merged in [
+            "class B:\n    n: dict[str, int]\nclass C(B):\n    n: dict[str,int]\n",
+            "class B:\n    n: int\nclass C(B):\n    n = 1\n",
+            "class B:\n    n: int\nclass C:\n    n: str\n",
+            "class B:\n    _: int\nclass C(B):\n    _: str\n",
+            // The nearest type is the same: that override was there.
+            "class A:\n    m: int\nclass B(A):\n    n: str\nclass C(B):\n    n: str\n",
+            // No cycle to follow.
+            "class C(C):\n    n: int\n    m: int\nclass D:\n    n: str\n",
+            "class A(B):\n    n: int\nclass B(C):\n    m: str\nclass C(A):\n    n: int\n",
+            // Another class of the name is nearer, or not in sight.
+            "class B:\n    n: int\ndef f():\n    class B: pass\n    class C(B):\n        n: str\n",
+            "def f():\n    class B:\n        n: int\nclass C(B):\n    n: str\n",
+            "class O:\n    class B:\n        n: int\n    def f(self):\n        class C(B):\n            n: str\n",
+            // The documented gaps.
+            "class C(B):\n    n: str\nclass B:\n    n: int\n",
+            "class B:\n    n: int\nclass C(m.B):\n    n: str\n",
+            "class B:\n    n: int\nclass C(B):\n    if A:\n        n: str\n",
+            "class B: n: int\nclass C(B): n: str\n",
+            "class B:\n    n: int = 1\nclass C(B):\n    n: int = 2\n",
+        ] {
+            assert!(!doubled(PY, ["", "", ""], merged), "{merged}");
+        }
+    }
+
+    #[test]
+    fn overrides_of_the_inputs_are_explained() {
+        let none = "class B:\n    m: int\nclass C(B):\n    n: str\n";
+        let one = "class B:\n    n: int\nclass C(B):\n    n: str\n";
+        let two = &[one, "class D(B):\n    n: str\n"].concat();
+        for (texts, merged, want) in [
+            ([one, one, one], one, false),
+            ([none, one, none], one, false),
+            ([none, none, one], one, false),
+            // One side renamed the class.
+            ([one, &one.replace("C(", "E("), one], one, false),
+            ([none, none, none], one, true),
+            ([one, one, one], two, true),
+        ] {
+            assert_eq!(doubled(PY, texts, merged), want, "{texts:?} {merged}");
+        }
+        // A repeat in one class body explains no override.
+        let twice = "class S:\n    n: int\n    n: str\n";
+        assert!(doubled(PY, [twice; 3], one));
+        // What doesn't parse is not judged.
+        assert!(!doubled(PY, ["", "", ""], &[one, "def f(:\n"].concat()));
+        assert!(!doubled(PY, ["class B(", "", ""], one));
     }
 
     #[test]

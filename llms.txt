@@ -95,7 +95,7 @@ Every command:
 ## Integrations
 
 - [Claude Code plugin](https://github.com/kaiserarg/yonk/tree/main/integrations/claude-plugin): skill, MCP server and radar hook
-- [Codex](https://github.com/kaiserarg/yonk/tree/main/integrations/codex), [Cursor](https://github.com/kaiserarg/yonk/tree/main/integrations/cursor), [OpenCode](https://github.com/kaiserarg/yonk/tree/main/integrations/opencode), [any AGENTS.md agent](https://github.com/kaiserarg/yonk/blob/main/integrations/agents-md/AGENTS.snippet.md): `yonk init --orient-hook` also installs a session-start brief for Claude Code, Codex and Cursor
+- [Codex](https://github.com/kaiserarg/yonk/tree/main/integrations/codex), [Cursor](https://github.com/kaiserarg/yonk/tree/main/integrations/cursor), [OpenCode](https://github.com/kaiserarg/yonk/tree/main/integrations/opencode), [Gemini CLI](https://github.com/kaiserarg/yonk/tree/main/integrations/gemini-cli), [any AGENTS.md agent](https://github.com/kaiserarg/yonk/blob/main/integrations/agents-md/AGENTS.snippet.md): `yonk init --orient-hook` also installs a session-start brief for Claude Code, Codex, Cursor and Gemini CLI
 
 ## Optional
 
