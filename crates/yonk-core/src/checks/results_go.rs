@@ -1,8 +1,9 @@
 //! Part of check 1, [`FindingKind::BrokenReference`]: one side changes what a
 //! Go function returns, and the other adds a use written for the old results
-//! that is no assignment: `return Load()`, `g(Load())` or `Get() == nil`. Git
-//! merges this cleanly, but the result does not compile. The arity check
-//! ([`super::arity`]) covers `x, err := Load()` and `Load() + 1`.
+//! that is no plain assignment: `return Load()`, `g(Load())`, `Load()[0]`,
+//! `x += Load()` or `Get() == nil`. Git merges this cleanly, but the result
+//! does not compile. The arity check ([`super::arity`]) covers
+//! `x, err := Load()` and `Load() + 1`.
 //!
 //! # What counts
 //!
@@ -15,7 +16,10 @@
 //!   of results than `Load` has now. The nearest one around it counts.
 //! - *A use as a value* when `Load` now returns nothing: an argument, one of
 //!   several values in a list, `Load().N`, an element of a literal, the
-//!   condition of an `if`, and what a `for` ranges over.
+//!   condition of an `if`, what a `for` ranges over, and the forms below.
+//! - *A use as exactly one value* when `Load` now returns several: `Load()[0]`,
+//!   `Load()[1:]`, `Load().N` and `x += Load()` (or another such operator). The
+//!   message gives the line in the merge.
 //! - *`Get() == nil`* and `!=`, in either order, when the only result was a
 //!   pointer and is now a basic type, or a type that the merge's files declare
 //!   as a struct or a basic type.
@@ -36,8 +40,10 @@
 //!
 //! Missed on purpose: methods, calls from other packages (`a.Load()`), generic
 //! functions, one value among several (`return Load(), nil`) when `Load` still
-//! returns something, `x += Load()`, `Load()[0]`, `switch Get() { case nil: }`,
-//! and results whose number still fits but whose types don't.
+//! returns something, `switch Get() { case nil: }`, and results whose number
+//! still fits but whose types don't. When `Load` now returns several, also
+//! `xs[Load()]`, the bounds of a slice, `Load().(T)`, `Load()()`, `if Load()`,
+//! `range Load()` and an element of a literal.
 //!
 //! # Cost
 //!
@@ -302,6 +308,7 @@ impl<'a> Package<'_, 'a> {
         let broken = |u: &Use| match u.kind {
             UseKind::Return(n) => new.count == 0 || n != new.count,
             UseKind::Value { .. } => new.count == 0,
+            UseKind::Single => new.count > 1,
             UseKind::Nil => lost_nil,
         };
         for f in of(x) {
@@ -312,7 +319,7 @@ impl<'a> Package<'_, 'a> {
         let never_compiled = |u: &Use| match u.kind {
             UseKind::Return(n) => old.count == 0 || n != old.count,
             UseKind::Value { spreads } => old.count == 0 || (old.count > 1 && !spreads),
-            UseKind::Nil => old.count != 1,
+            UseKind::Single | UseKind::Nil => old.count != 1,
         };
         for f in of(BASE).chain(of(y)) {
             // A file that may mean something else by the name is judged below.
@@ -366,6 +373,14 @@ impl<'a> Package<'_, 'a> {
                 ),
                 UseKind::Value { .. } => {
                     ("nothing".to_string(), format!("`{text}` used as a value"))
+                }
+                UseKind::Single => {
+                    let before = f.src[MERGED].bytes().take(added.at);
+                    let line = 1 + before.filter(|&b| b == b'\n').count();
+                    (
+                        results(new.count),
+                        format!("`{text}` on line {line}, which takes one value"),
+                    )
                 }
             };
             out.push(Finding {
@@ -511,6 +526,9 @@ enum UseKind {
     Return(usize),
     /// As a value; `spreads` if it may be several, as in `g(Load())`.
     Value { spreads: bool },
+    /// Where Go takes exactly one value: `Load()[0]`, `Load()[1:]`, `Load().N`
+    /// or `x += Load()`. Each is also a `Value`, for when `Load` returns nothing.
+    Single,
     /// Compared with `nil`.
     Nil,
 }
@@ -523,7 +541,7 @@ struct Use<'a> {
     at: usize,
     /// The declared function it is in, empty at the top level.
     within: &'a str,
-    /// The statement, comparison or call, on one line.
+    /// The statement, comparison, call or expression around it, on one line.
     text: String,
 }
 
@@ -654,9 +672,26 @@ impl<'a> Facts<'a> {
                         add(v, value, None);
                     }
                 }
-                "selector_expression" | "if_statement" | "range_clause" => {
+                "selector_expression" | "index_expression" | "slice_expression" => {
+                    if let Some(v) = node.child_by_field_name("operand") {
+                        add(v, value, None);
+                        add(v, UseKind::Single, Some(node));
+                    }
+                }
+                "assignment_statement" => {
+                    let operator = node.child_by_field_name("operator");
+                    if !operator.is_some_and(|o| o.kind() != "=") {
+                        return;
+                    }
+                    let side = |field| node.child_by_field_name(field).map(children);
+                    let (left, right) = (side("left"), side("right"));
+                    if let (Some(&[_]), Some(&[v])) = (left.as_deref(), right.as_deref()) {
+                        add(v, value, None);
+                        add(v, UseKind::Single, Some(node));
+                    }
+                }
+                "if_statement" | "range_clause" => {
                     let field = match node.kind() {
-                        "selector_expression" => "operand",
                         "if_statement" => "condition",
                         _ => "right",
                     };

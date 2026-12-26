@@ -139,3 +139,299 @@ fn list_append_reorder_falls_back() {
         );
     }
 }
+
+/// A file's path, and the text before and after the list's items.
+type Frame<'a> = (&'a str, &'a str, &'a str);
+
+/// Writes a file that holds the given items.
+type Layout<'a> = &'a dyn Fn(&[&str]) -> String;
+
+/// One item a line, as a formatter lays out a list.
+fn rows(open: &str, items: &[&str], close: &str) -> String {
+    let rows: String = items.iter().map(|i| format!("  {i},\n")).collect();
+    format!("{open}\n{rows}{close}\n")
+}
+
+/// Both sides appended an object with the same `name` but other content: two
+/// versions of one entry, so never a clean merge with both (yonk-b99ap).
+#[test]
+fn list_append_same_name_conflicts() {
+    const TS: Frame = ("a.ts", "export const L = [", "];");
+    const JS: Frame = ("a.js", "const L = [", "];");
+    const LIST: Frame = ("a.py", "L = [", "]");
+    const TUPLE: Frame = ("a.py", "L = (", ")");
+    type Case<'a> = (
+        &'a str,
+        Frame<'a>,
+        &'a [&'a str],
+        &'a [&'a str],
+        &'a [&'a str],
+    );
+    let cases: &[Case] = &[
+        (
+            "ts",
+            TS,
+            &["a"],
+            &["{ name: \"x\", v: 1 }"],
+            &["{ name: \"x\", v: 2 }"],
+        ),
+        (
+            "js",
+            JS,
+            &["a"],
+            &["{ name: \"x\", v: 1 }"],
+            &["{ name: \"x\", v: 2 }"],
+        ),
+        (
+            "python list",
+            LIST,
+            &["a"],
+            &["{\"name\": \"x\", \"v\": 1}"],
+            &["{\"name\": \"x\", \"v\": 2}"],
+        ),
+        (
+            "python tuple",
+            TUPLE,
+            &["a"],
+            &["{\"name\": \"x\", \"v\": 1}"],
+            &["{\"name\": \"x\", \"v\": 2}"],
+        ),
+        (
+            "python quotes",
+            LIST,
+            &["a"],
+            &["{\"name\": \"x\", \"v\": 1}"],
+            &["{'name': 'x', 'v': 2}"],
+        ),
+        (
+            "python raw string may be the same name",
+            LIST,
+            &["a"],
+            &["{\"name\": \"x\", \"v\": 1}"],
+            &["{\"name\": r\"x\", \"v\": 2}"],
+        ),
+        (
+            "python joined strings may be the same name",
+            LIST,
+            &["a"],
+            &["{\"name\": \"xy\", \"v\": 1}"],
+            &["{\"name\": \"x\" \"y\", \"v\": 2}"],
+        ),
+        (
+            "quoted key, single quotes",
+            TS,
+            &["a"],
+            &["{ name: \"x\", v: 1 }"],
+            &["{ \"name\": 'x', v: 2 }"],
+        ),
+        (
+            "template string",
+            TS,
+            &["a"],
+            &["{ name: \"x\", v: 1 }"],
+            &["{ name: `x`, v: 2 }"],
+        ),
+        (
+            "template string with a substitution may be the same name",
+            TS,
+            &["a"],
+            &["{ name: \"x\", v: 1 }"],
+            &["{ name: `${p}`, v: 2 }"],
+        ),
+        (
+            "constant",
+            TS,
+            &["a"],
+            &["{ name: FOO, v: 1 }"],
+            &["{ name: FOO, v: 2 }"],
+        ),
+        (
+            "shorthand",
+            TS,
+            &["a"],
+            &["{ name, v: 1 }"],
+            &["{ name, v: 2 }"],
+        ),
+        (
+            "shorthand and the same variable",
+            TS,
+            &["a"],
+            &["{ name, v: 1 }"],
+            &["{ name: name, v: 2 }"],
+        ),
+        (
+            "spread inside",
+            TS,
+            &["a"],
+            &["{ ...base, name: \"x\" }"],
+            &["{ name: \"x\", v: 2 }"],
+        ),
+        (
+            "parentheses",
+            TS,
+            &["a"],
+            &["({ name: \"x\", v: 1 })"],
+            &["{ name: (\"x\"), v: 2 }"],
+        ),
+        (
+            "as const",
+            TS,
+            &["a"],
+            &["{ name: \"x\", v: 1 } as const"],
+            &["{ name: \"x\" as const, v: 2 }"],
+        ),
+        (
+            "escaped name may be the same",
+            TS,
+            &["a"],
+            &["{ name: \"\\x78\", v: 1 }"],
+            &["{ name: \"x\", v: 2 }"],
+        ),
+        (
+            "not the first new item",
+            TS,
+            &["a"],
+            &["{ name: \"y\" }", "{ name: \"x\", v: 1 }"],
+            &["{ name: \"z\" }", "{ name: \"x\", v: 2 }"],
+        ),
+        (
+            "empty base",
+            TS,
+            &[],
+            &["{ name: \"x\", v: 1 }"],
+            &["{ name: \"x\", v: 2 }"],
+        ),
+        (
+            "multi-line objects",
+            TS,
+            &["a"],
+            &["{\n    name: \"x\",\n    v: 1,\n  }"],
+            &["{\n    name: \"x\",\n    v: 2,\n  }"],
+        ),
+        (
+            "multi-line objects that end as the last base item",
+            TS,
+            &["{\n    name: \"a\",\n    v: 1,\n  }"],
+            &["{\n    name: \"x\",\n    w: 1,\n    v: 1,\n  }"],
+            &["{\n    name: \"x\",\n    w: 2,\n    v: 1,\n  }"],
+        ),
+    ];
+    for (name, (path, open, close), base, ours, theirs) in cases {
+        let inline = |items: &[&str]| {
+            // A tuple of one needs its comma.
+            let comma = if *open == "L = (" { "," } else { "" };
+            format!("{open}{}{comma}{close}\n", items.join(", "))
+        };
+        let lines = |items: &[&str]| rows(open, items, close);
+        let layouts: [Layout; 2] = [&lines, &inline];
+        for layout in layouts {
+            let b = layout(base);
+            let [o, t] = [ours, theirs].map(|new| layout(&[*base, *new].concat()));
+            for (o, t) in [(&o, &t), (&t, &o)] {
+                let got = merge(path, &b, o, t);
+                assert!(
+                    matches!(got, MergeOutcome::Conflict { .. }),
+                    "{name}: want a conflict, got {got:?}"
+                );
+                // Neither side's version is lost, whichever lines they share.
+                for line in o.lines().chain(t.lines()) {
+                    assert!(got.text().contains(line), "{name}: no {line:?} in {got:?}");
+                }
+            }
+        }
+    }
+}
+
+/// Only two different new objects with one `name` conflict.
+#[test]
+fn list_append_other_names_stay_clean() {
+    const TS: Frame = ("a.ts", "export const L = [", "];");
+    const PY: Frame = ("a.py", "L = [", "]");
+    // Base items, ours' and theirs' new ones, and the new ones wanted.
+    type Case<'a> = (
+        &'a str,
+        Frame<'a>,
+        [&'a str; 3],
+        &'a [&'a str],
+    );
+    let cases: &[Case] = &[
+        (
+            "different names",
+            TS,
+            ["a", "{ name: \"x\", v: 1 }", "{ name: \"y\", v: 1 }"],
+            &["{ name: \"x\", v: 1 }", "{ name: \"y\", v: 1 }"],
+        ),
+        (
+            "different names, python",
+            PY,
+            ["a", "{\"name\": \"x\"}", "{\"name\": \"y\"}"],
+            &["{\"name\": \"x\"}", "{\"name\": \"y\"}"],
+        ),
+        (
+            "different constants",
+            TS,
+            ["a", "{ name: FOO }", "{ name: BAR }"],
+            &["{ name: FOO }", "{ name: BAR }"],
+        ),
+        (
+            "the same object",
+            TS,
+            ["a", "{ name: \"x\", v: 1 }", "{ name: \"x\", v: 1 }"],
+            &["{ name: \"x\", v: 1 }"],
+        ),
+        (
+            "no name",
+            TS,
+            ["a", "{ id: 1 }", "{ id: 2 }"],
+            &["{ id: 1 }", "{ id: 2 }"],
+        ),
+        (
+            "a name in a nested object",
+            TS,
+            [
+                "a",
+                "{ id: 1, meta: { name: \"x\" } }",
+                "{ id: 2, meta: { name: \"x\" } }",
+            ],
+            &[
+                "{ id: 1, meta: { name: \"x\" } }",
+                "{ id: 2, meta: { name: \"x\" } }",
+            ],
+        ),
+        (
+            "a base item's name",
+            TS,
+            [
+                "{ name: \"a\" }",
+                "{ name: \"a\", v: 1 }",
+                "{ name: \"b\" }",
+            ],
+            &["{ name: \"a\", v: 1 }", "{ name: \"b\" }"],
+        ),
+        (
+            "calls",
+            TS,
+            ["a", "f({ name: \"x\" })", "g({ name: \"x\" })"],
+            &["f({ name: \"x\" })", "g({ name: \"x\" })"],
+        ),
+    ];
+    for (name, (path, open, close), [base, ours, theirs], want) in cases {
+        let inline = |items: &[&str]| format!("{open}{}{close}\n", items.join(", "));
+        let lines = |items: &[&str]| rows(open, items, close);
+        let layouts: [Layout; 2] = [&lines, &inline];
+        for layout in layouts {
+            let (b, o, t) = (
+                layout(&[base]),
+                layout(&[base, ours]),
+                layout(&[base, theirs]),
+            );
+            let mut want: Vec<&str> = want.to_vec();
+            for (o, t) in [(&o, &t), (&t, &o)] {
+                let full = layout(&[&[*base], want.as_slice()].concat());
+                assert_eq!(merge(path, &b, o, t), MergeOutcome::Clean(full), "{name}");
+                // Ours' new item comes first.
+                want.reverse();
+            }
+        }
+    }
+}

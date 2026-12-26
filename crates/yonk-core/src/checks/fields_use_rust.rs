@@ -2,6 +2,9 @@
 //! struct ([`FindingKind::BrokenReference`]). Git merges this cleanly, but the
 //! result does not compile (`E0609`, no field on type).
 //!
+//! Also `k.n + 1` after the other side changed the field's type from a built-in
+//! number type to an `Option` of it (`E0369`, or `E0277` for `1 + k.n`).
+//!
 //! # What counts
 //!
 //! A struct is followed when every version of the merge defines its name once,
@@ -15,6 +18,13 @@
 //! In `k.n`, `k` is `self` in a method of an `impl`, or a parameter or `let`
 //! with a written type `K`, `&K` or `&mut K`. `K` is found through the file's
 //! own modules, a full path, or one plain `use`, also with `as`.
+//!
+//! A field counts as wrapped when base and one side write its type as a number
+//! type `t`, and the other side and the merged text as `Option<t>`. Then only
+//! `+`, `-`, `*`, `/` and `%` between `k.n` itself and a number literal count
+//! as uses: a comparison, a match, a method call or an assignment may be valid.
+//! No crate can implement these operators for the standard `Option` and a
+//! number.
 //!
 //! # What is left out
 //!
@@ -33,6 +43,9 @@
 //!   mentions, as the macro may bind it again;
 //! - a type name that a type parameter, a glob import, an import inside the
 //!   function or a macro call as a statement may bind;
+//! - a wrapped field when `Option` or `t` may not be the standard one: the
+//!   struct's file declares or imports the name (even from `std`), a macro
+//!   there names `Option`, or the struct's module has a glob import;
 //! - any `#[path]` or `include!` in the crate's known files, and unchanged
 //!   files that can't be listed or read.
 //!
@@ -48,10 +61,14 @@
 //! define; tuple fields, unions, and a struct that lost its braces; patterns
 //! and literals (`K { n }`), which other checks look at.
 //!
+//! For a wrapped field: `+=`, comparisons and bit operators; an operand that is
+//! no plain literal (`k.n + x`, `k.n + -1`); `(k.n) + 1` and `-k.n`; the type
+//! written `std::option::Option<t>`; and an `Option` of any other type.
+//!
 //! # Cost
 //!
 //! A comparison of the entities of the files a side changed. Only when a field
-//! seems gone on one side, and the other side changed a file with its name:
+//! seems gone or wrapped on one side, and the other side changed a file with its name:
 //! one walk of each version of the files with the struct's name for the
 //! definitions, then of the merged files with the field's name for the uses,
 //! and then, only if there is one, of the other versions. Unchanged files are
@@ -115,6 +132,12 @@ const NO_ITEMS: &[&str] = &[
     "vec",
     "write",
     "writeln",
+];
+
+/// The built-in number types.
+const NUMBERS: &[&str] = &[
+    "f32", "f64", "i128", "i16", "i32", "i64", "i8", "isize", "u128", "u16", "u32", "u64", "u8",
+    "usize",
 ];
 
 const SIDES: [MergeSide; 2] = [MergeSide::Ours, MergeSide::Theirs];
@@ -201,8 +224,8 @@ fn findings<'a>(
     let theirs = uses(files, &targets, THEIRS)?;
 
     for (&owner, target) in &targets {
-        for (&field, &lost_by) in &target.lost {
-            let (side, other) = match lost_by {
+        for (&field, &Change { by, how }) in &target.lost {
+            let (side, other) = match by {
                 MergeSide::Ours => (&ours, &theirs),
                 MergeSide::Theirs => (&theirs, &ours),
             };
@@ -219,18 +242,25 @@ fn findings<'a>(
                     continue;
                 }
                 let home = files.get(target.home.file).and_then(|f| f.path);
+                let (by_name, other_name) = (by.name(), by.other().name());
+                let Use { value, line, .. } = added;
+                let message = match how {
+                    How::Gone => format!(
+                        "{by_name} renamed or removed the field `{field}` of `{owner}`, but \
+                         {other_name} added a use of it, `{value}.{field}`"
+                    ),
+                    How::Wrapped(t) => format!(
+                        "{by_name} changed the field `{field}` of `{owner}` from `{t}` to \
+                         `Option<{t}>`, but {other_name} added arithmetic with a number on it, \
+                         `{value}.{field}` (line {line})"
+                    ),
+                };
                 let finding = Finding {
                     path: f.path.map(str::to_string),
                     kind: FindingKind::BrokenReference,
                     symbol: field.to_string(),
-                    side: Some(lost_by),
-                    message: format!(
-                        "{} renamed or removed the field `{field}` of `{owner}`, but {} added a \
-                         use of it, `{}.{field}`",
-                        lost_by.name(),
-                        lost_by.other().name(),
-                        added.value,
-                    ),
+                    side: Some(by),
+                    message,
                 };
                 out.push(((home, owner), finding));
             }
@@ -316,13 +346,16 @@ fn source_dir(path: &str) -> String {
 
 // ---------------------------------------------------------------- Text
 
-/// The fields that `side` may have taken from a struct of `f`, by the texts of
-/// the entities alone. A guess that saves the walks: the trees decide.
+/// The fields that `side` may have taken from a struct of `f`, or wrapped in an
+/// `Option`, by the texts alone. A guess that saves the walks: the trees decide.
 fn candidates<'f>(f: &'f FileAnalysis, side: MergeSide) -> Vec<&'f str> {
     let v = side.version();
     let mut out = Vec::new();
     if f.src[v] == f.src[BASE] || !f.src[BASE].contains("struct") {
         return out;
+    }
+    if f.src[v].contains("Option") {
+        out.extend(wrapped(f.src[BASE], f.src[v]));
     }
     let mut texts: HashMap<(EntityKind, &str), &str> = HashMap::new();
     // A struct whose fields got a line each has another kind of entity.
@@ -356,31 +389,82 @@ fn candidates<'f>(f: &'f FileAnalysis, side: MergeSide) -> Vec<&'f str> {
     out
 }
 
+/// The labels that `old` has before a number type, and `new` before `Option`
+/// more often than `old`.
+fn wrapped<'s>(old: &'s str, new: &str) -> Vec<&'s str> {
+    let is_option = |after: &str| after.starts_with("Option");
+    let mut more: HashMap<&str, isize> = HashMap::new();
+    for (label, _) in typed_labels(new).filter(|(_, after)| is_option(after)) {
+        *more.entry(label).or_default() += 1;
+    }
+    let mut numbers = Vec::new();
+    for (label, after) in typed_labels(old) {
+        if is_option(after) {
+            *more.entry(label).or_default() -= 1;
+        } else if NUMBERS.iter().any(|t| after.starts_with(t)) {
+            numbers.push(label);
+        }
+    }
+    numbers.retain(|label| more.get(label).is_some_and(|n| *n > 0));
+    numbers
+}
+
 /// The words before a single `:`.
 fn labels(text: &str) -> HashSet<&str> {
+    typed_labels(text).map(|(word, _)| word).collect()
+}
+
+/// The words before a single `:`, each with the text after it.
+fn typed_labels(text: &str) -> impl Iterator<Item = (&str, &str)> {
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
     text.match_indices(':')
-        .filter_map(|(i, _)| {
+        .filter_map(move |(i, _)| {
             let (before, after) = (text.get(..i)?, text.get(i + 1..)?);
             if before.ends_with(':') || after.starts_with(':') {
                 return None;
             }
             let before = before.trim_end();
-            before.get(before.trim_end_matches(is_word).len()..)
+            let word = before.get(before.trim_end_matches(is_word).len()..)?;
+            Some((word, after.trim_start()))
         })
-        .filter(|word| !word.is_empty())
-        .collect()
+        .filter(|(word, _)| !word.is_empty())
 }
 
 // ---------------------------------------------------------------- Structs
 
-type Fields<'a> = BTreeSet<&'a str>;
+/// The fields of a struct, and their types.
+type Fields<'a> = BTreeMap<&'a str, Written<'a>>;
+
+/// The type of a field as it is written.
+#[derive(Clone, Copy, PartialEq)]
+enum Written<'a> {
+    /// One of [`NUMBERS`].
+    Number(&'a str),
+    /// `Option` of one of [`NUMBERS`].
+    Option(&'a str),
+    Other,
+}
+
+/// What one side did to a field.
+#[derive(Clone, Copy)]
+struct Change<'a> {
+    by: MergeSide,
+    how: How<'a>,
+}
+
+#[derive(Clone, Copy)]
+enum How<'a> {
+    /// Renamed or removed.
+    Gone,
+    /// Changed from this number type to an `Option` of it.
+    Wrapped(&'a str),
+}
 
 /// A struct that every version defines once, in the same place.
 struct Target<'a> {
     home: Home<'a>,
-    /// The fields that one side alone renamed or removed, and that side.
-    lost: BTreeMap<&'a str, MergeSide>,
+    /// The fields that one side alone renamed, removed or wrapped.
+    lost: BTreeMap<&'a str, Change<'a>>,
 }
 
 impl<'a> Versions<'a> for Target<'a> {
@@ -406,7 +490,7 @@ fn owners<'a>(files: &[RustFile<'_, 'a>], fields: &BTreeSet<&str>) -> Option<BTr
             let own = node
                 .child_by_field_name("body")
                 .and_then(|b| self::fields(b, src));
-            if own.is_some_and(|own| own.iter().any(|n| fields.contains(n))) {
+            if own.is_some_and(|own| own.keys().any(|n| fields.contains(n))) {
                 out.extend(name(node, "name", src));
             }
         });
@@ -418,8 +502,8 @@ fn owners<'a>(files: &[RustFile<'_, 'a>], fields: &BTreeSet<&str>) -> Option<BTr
 type Definition<'a> = (usize, Vec<&'a str>, Fields<'a>);
 
 /// The structs out of `names` that every version defines once, in the same
-/// place, and that lost one of `fields` on one side; `None` when a file can't
-/// be parsed again.
+/// place, and that lost one of `fields` on one side, or had it wrapped; `None`
+/// when a file can't be parsed again.
 fn targets<'a>(
     files: &[RustFile<'_, 'a>],
     names: &BTreeSet<&'a str>,
@@ -462,13 +546,37 @@ fn targets<'a>(
             continue;
         }
         let mut lost = BTreeMap::new();
-        for &field in base.2.iter().filter(|n| fields.contains(*n)) {
-            let gone = |d: &Definition| !d.2.contains(field);
-            match (gone(&ours), gone(&theirs), gone(&merged)) {
-                (true, false, true) => lost.insert(field, MergeSide::Ours),
-                (false, true, true) => lost.insert(field, MergeSide::Theirs),
+        for (&field, &old) in base.2.iter().filter(|(n, _)| fields.contains(*n)) {
+            let gone = |d: &Definition| !d.2.contains_key(field);
+            let by = match (gone(&ours), gone(&theirs), gone(&merged)) {
+                (true, false, true) => Some(MergeSide::Ours),
+                (false, true, true) => Some(MergeSide::Theirs),
                 _ => None,
             };
+            if let Some(by) = by {
+                let how = How::Gone;
+                lost.insert(field, Change { by, how });
+                continue;
+            }
+            let Written::Number(t) = old else {
+                continue;
+            };
+            let is = |d: &Definition, ty: Written| d.2.get(field) == Some(&ty);
+            let (kept, wrapped) = (Written::Number(t), Written::Option(t));
+            let by = match (is(&ours, wrapped), is(&theirs, wrapped)) {
+                (true, false) if is(&theirs, kept) => MergeSide::Ours,
+                (false, true) if is(&ours, kept) => MergeSide::Theirs,
+                _ => continue,
+            };
+            let Some(f) = files.get(base.0).filter(|_| is(&merged, wrapped)) else {
+                continue;
+            };
+            if standard_types(f, by.version(), &base.1, t)?
+                && standard_types(f, MERGED, &base.1, t)?
+            {
+                let how = How::Wrapped(t);
+                lost.insert(field, Change { by, how });
+            }
         }
         if !lost.is_empty() {
             let (file, scope, _) = base;
@@ -477,6 +585,35 @@ fn targets<'a>(
         }
     }
     Some(out)
+}
+
+/// Whether `Option` and the number type `number` mean the standard ones in the
+/// inline module `module` of version `v` of `f`; `None` when the file can't be
+/// parsed again.
+fn standard_types(f: &RustFile, v: usize, module: &[&str], number: &str) -> Option<bool> {
+    let src = f.src[v];
+    let is_either = |n: Option<&str>| n.is_some_and(|n| n == "Option" || n == number);
+    // An unreadable node may name anything.
+    let has = |n: Node, name: &str| text(n, src).map_or(true, |t| mentions(t, name));
+    let mut standard = true;
+    walk(&*f.trees[v].get()?, |node| {
+        let hides = match node.kind() {
+            "struct_item" | "enum_item" | "union_item" | "type_item" | "trait_item"
+            | "mod_item" | "type_parameter" => is_either(name(node, "name", src)),
+            "extern_crate_declaration" => has(node, "Option") || has(node, number),
+            "use_declaration" => {
+                let glob = text(node, src).map_or(true, |t| t.contains('*'));
+                has(node, "Option")
+                    || has(node, number)
+                    || (glob && matches!(scope(node, src), Some((at, false)) if at == module))
+            }
+            "macro_definition" => has(node, "Option"),
+            "macro_invocation" => has(node, "Option") && is_item(node, src),
+            _ => false,
+        };
+        standard &= !hides;
+    });
+    Some(standard)
 }
 
 /// What a file's macros may implement a trait for.
@@ -561,12 +698,37 @@ fn fields<'a>(body: Node, src: &'a str) -> Option<Fields<'a>> {
         match child.kind() {
             "attribute_item" if is_cfg(child, src) => return None,
             "field_declaration" => {
-                out.insert(name(child, "name", src)?);
+                let ty = child.child_by_field_name("type");
+                let ty = ty.map_or(Written::Other, |ty| written(ty, src));
+                out.insert(name(child, "name", src)?, ty);
             }
             _ => {}
         }
     }
     Some(out)
+}
+
+fn written<'a>(ty: Node, src: &'a str) -> Written<'a> {
+    if let Some(t) = number(ty, src) {
+        return Written::Number(t);
+    }
+    if ty.kind() != "generic_type" || field_text(ty, "type", src) != Some("Option") {
+        return Written::Other;
+    }
+    let args = ty.child_by_field_name("type_arguments").map(children);
+    let mut args = args.into_iter().flatten().filter(|a| a.is_named());
+    match (args.next().and_then(|a| number(a, src)), args.next()) {
+        (Some(t), None) => Written::Option(t),
+        _ => Written::Other,
+    }
+}
+
+/// The type `ty` if it is one of [`NUMBERS`].
+fn number<'a>(ty: Node, src: &'a str) -> Option<&'a str> {
+    if ty.kind() != "primitive_type" {
+        return None;
+    }
+    text(ty, src).filter(|t| NUMBERS.contains(t))
 }
 
 /// The path of an attribute (`serde`, `cxx::bridge`).
@@ -608,7 +770,7 @@ fn always_there(item: Node, src: &str) -> bool {
 
 // ---------------------------------------------------------------- Uses
 
-/// A use `value.field` of a lost field.
+/// A use `value.field` of a lost field; for a wrapped one, in arithmetic.
 struct Use<'a> {
     file: usize,
     /// The struct's name.
@@ -616,6 +778,8 @@ struct Use<'a> {
     field: &'a str,
     /// `self` or the local.
     value: &'a str,
+    /// From 1.
+    line: usize,
 }
 
 /// The uses of the lost fields of `targets` in version `v`, in source order by
@@ -727,11 +891,13 @@ fn uses<'a>(
                 _ => None,
             };
             let owner = typed.and_then(|(ty, from)| struct_of(ty, from));
-            let Some(owner) =
-                owner.filter(|o| targets.get(o).is_some_and(|t| t.lost.contains_key(field)))
-            else {
+            let change = |o| targets.get(o)?.lost.get(field);
+            let Some((owner, change)) = owner.and_then(|o| Some((o, change(o)?))) else {
                 continue;
             };
+            if matches!(change.how, How::Wrapped(_)) && !is_arithmetic(node, src) {
+                continue;
+            }
             if may_be_compiled_out(node, src) {
                 continue;
             }
@@ -741,6 +907,7 @@ fn uses<'a>(
                     owner,
                     field,
                     value,
+                    line: node.start_position().row + 1,
                 });
             }
         }
@@ -754,6 +921,26 @@ fn is_called(node: Node) -> bool {
         matches!(p.kind(), "call_expression" | "generic_function")
             && p.child_by_field_name("function") == Some(node)
     })
+}
+
+/// Whether `node` is an operand of arithmetic whose other one is a number
+/// literal.
+fn is_arithmetic(node: Node, src: &str) -> bool {
+    let Some(p) = node.parent().filter(|p| p.kind() == "binary_expression") else {
+        return false;
+    };
+    let (Some(left), Some(right)) = (
+        p.child_by_field_name("left"),
+        p.child_by_field_name("right"),
+    ) else {
+        return false;
+    };
+    let other = if left == node { right } else { left };
+    matches!(other.kind(), "integer_literal" | "float_literal")
+        && matches!(
+            field_text(p, "operator", src),
+            Some("+" | "-" | "*" | "/" | "%")
+        )
 }
 
 /// The type of the `impl` whose method, with a plain `self`, is the innermost
@@ -1028,6 +1215,42 @@ mod tests {
             ("an old use", [changed, [USE; 4]]),
         ] {
             assert_eq!(cost(&files), (0, false), "{name}");
+        }
+    }
+
+    #[test]
+    fn wrapped_labels_went_from_a_number_to_an_option() {
+        for (old, new, want) in [
+            ("n: u32", "n: Option<u32>", &["n"][..]),
+            ("r#n : u32", "r#n : Option<u32>", &["n"]),
+            ("n: u32", "n: u8", &[]),
+            ("n: u32", "m: Option<u32>", &[]),
+            ("n: String", "n: Option<String>", &[]),
+            ("n: u32, n: Option<u8>", "n: u32, n: Option<u8>", &[]),
+            (
+                "n: u32, n: Option<u8>",
+                "n: Option<u32>, n: Option<u8>",
+                &["n"],
+            ),
+        ] {
+            assert_eq!(wrapped(old, new), want, "{old} -> {new}");
+        }
+    }
+
+    #[test]
+    fn trees_are_read_after_a_field_became_an_option() {
+        const OLD: &str = "pub struct K { pub n: i32 }\n";
+        const NEW: &str = "pub struct K { pub n: Option<i32> }\n";
+        const LINES: &str = "pub struct K {\n    pub n: i32,\n}\n";
+        const LINES_NEW: &str = "pub struct K {\n    pub n: Option<i32>,\n}\n";
+        const USE: &str = "use crate::a::K;\n\npub fn u(k: &K) -> i32 { k.n + 1 }\n";
+        const OTHER: &str = "pub fn u(s: i32) {}\n";
+        for (name, a) in [
+            ("one line", [OLD, NEW, OLD, NEW]),
+            ("a line each", [LINES, LINES_NEW, LINES, LINES_NEW]),
+        ] {
+            assert_eq!(cost(&[a, ["", "", USE, USE]]), (1, true), "{name}");
+            assert_eq!(cost(&[a, ["", "", OTHER, OTHER]]), (0, false), "{name}");
         }
     }
 }

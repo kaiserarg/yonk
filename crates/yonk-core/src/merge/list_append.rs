@@ -12,8 +12,10 @@
 //! removal, a reorder or an insertion before the end returns `None`, and the
 //! caller keeps its line merge. So does a side that appended an item base
 //! already has, or one item twice: the copy is meant, and matching items by
-//! text would drop it. A result is parsed again and must hold exactly the
-//! items meant.
+//! text would drop it. So do two different objects with the same `name`, one
+//! appended by each side: they are two versions of one entry, and a list with
+//! both is wrong (bead yonk-b99ap). A result is parsed again and must hold
+//! exactly the items meant.
 //!
 //! With one item per line, a line merge can also be clean and wrong: when one
 //! side moves an item and the other removes it or moves it elsewhere, the
@@ -21,14 +23,15 @@
 //! unit and [`clashes`] in the line merges git may make; both make the unit
 //! a conflict (bead yonk-f9izb).
 
-use super::object_keys::{literal, merge3, Literal, Shape};
+use super::object_keys::{literal, merge3, Item, ItemName, Literal, Shape};
 use crate::line::{self, DiffAlgorithm};
 use crate::Language;
 use std::collections::{HashMap, HashSet};
 
 /// Merge the list literal in units `base`, `ours` and `theirs` when both
 /// sides only appended to it. Returns the merged unit (always clean), or
-/// `None` when the units don't qualify or anything is in doubt.
+/// `None` when the units don't qualify, when the sides appended different
+/// objects with the same `name`, or when anything is in doubt.
 pub(super) fn merge(lang: Language, base: &str, ours: &str, theirs: &str) -> Option<String> {
     let b = literal(lang, base, Shape::List)?;
     let o = literal(lang, ours, Shape::List)?;
@@ -56,6 +59,12 @@ pub(super) fn merge(lang: Language, base: &str, ours: &str, theirs: &str) -> Opt
             .all(|it| !base_items.contains(it.text) && new.insert(it.text))
     };
     if !appends_distinct(&o) || !appends_distinct(&t) {
+        return None;
+    }
+    // Only new against new: a name repeated within one side, or from base, is
+    // that side's own choice.
+    let clash = |a: &Item| t.items[n..].iter().any(|b| same_name(a, b));
+    if o.items[n..].iter().any(clash) {
         return None;
     }
     // Base, ours' new items, then theirs' new items not already present.
@@ -106,6 +115,14 @@ pub(super) fn merge(lang: Language, base: &str, ours: &str, theirs: &str) -> Opt
     let again = literal(lang, &s, Shape::List)?;
     let got: Vec<&str> = again.items.iter().map(|it| it.text).collect();
     (got == items && again.pre == pre && again.post == post).then_some(s)
+}
+
+/// Whether two items differ but have, or may have, the same `name`.
+fn same_name(a: &Item, b: &Item) -> bool {
+    let (Some(x), Some(y)) = (&a.name, &b.name) else {
+        return false;
+    };
+    a.text != b.text && (x == y || [x, y].contains(&&ItemName::Unsure))
 }
 
 /// Whether `merged`, a clean merge of the list literal in units `[base,
@@ -198,6 +215,22 @@ mod tests {
         let want = |s: String| [Some(s.clone()), Some(s)];
         assert_eq!(both(ts, Language::TypeScript, lists), want(ts("1, 2, 3")));
         assert_eq!(both(py, Language::Python, lists), want(py("1, 2, 3")));
+    }
+
+    #[test]
+    fn different_objects_with_one_name_are_refused() {
+        let ts = |l: &str| format!("export const X = [{l}];\n");
+        let py = |l: &str| format!("X = [{l}]\n");
+        let (a, b) = (r#"{"name": "x", "v": 1}"#, r#"{"name": "x", "v": 2}"#);
+        let (o, t) = (format!("1, {a}"), format!("1, {b}"));
+        let clash = ["1", o.as_str(), t.as_str()];
+        assert_eq!(both(ts, Language::TypeScript, clash), [None, None]);
+        assert_eq!(both(py, Language::Python, clash), [None, None]);
+        // The same object on both sides is one item.
+        let same = ["1", o.as_str(), o.as_str()];
+        let want = |s: String| [Some(s.clone()), Some(s)];
+        assert_eq!(both(ts, Language::TypeScript, same), want(ts(&o)));
+        assert_eq!(both(py, Language::Python, same), want(py(&o)));
     }
 
     const LANGS: [(Language, &str); 2] =

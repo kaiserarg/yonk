@@ -1,6 +1,7 @@
 //! A key both sides added to one JSON or YAML mapping or TOML table, and a
-//! TOML key one side added that clashes with a `[table]` the other side added
-//! (beads yonk-1lp83.43, yonk-1lp83.157 and yonk-1lp83.246).
+//! TOML key one side added that clashes with a `[table]`, an `[[array]]` or a
+//! dotted key the other side added (beads yonk-1lp83.43, yonk-1lp83.157,
+//! yonk-1lp83.246 and yonk-1lp83.299).
 //!
 //! Two pull requests that add the same key at different places of a mapping
 //! merge without a conflict in git, and the file then holds the key twice.
@@ -28,7 +29,14 @@
 //! or a table its dotted parts define: under `[tool]`, both `lint = 1` and
 //! `lint.c = 2` clash with `[tool.lint]`, in either order. That is one finding
 //! for each such header, with the header's path as the symbol, when none of
-//! the inputs has a clash or a repeat at that path.
+//! the inputs has a clash or a repeat at that path. An `[[array]]` header
+//! counts like a `[table]` one, by its first entry: `lint = 1` and `lint.c = 2`
+//! clash with `[[tool.lint]]` too.
+//!
+//! Last, a TOML key clashes with a dotted key of the same table, or of the
+//! same `[[x]]` entry, that goes through it: `a = 1` with `a.b = 2`, in either
+//! order. That is one finding for each such short key, with its path as the
+//! symbol, under the same condition. Two tables are never compared.
 //!
 //! The formats are read by small scanners that give up on a whole file rather
 //! than guess: a version with conflict markers, invalid JSON, or YAML with tab
@@ -42,9 +50,9 @@
 //! which is skipped.
 //!
 //! Still missed in TOML: keys repeated inside an inline table, a key that
-//! clashes with a dotted key (`a = 1` with `a.b = 2`), with only a deeper
-//! header (`a = 1` with `[a.b]`) or with an array of tables (`a = 1` with
-//! `[[a]]`), and, inside an `[[x]]` entry, any clash and `[x.y]` twice.
+//! clashes with only a deeper header (`a = 1` with `[a.b]` or `[[a.b]]`),
+//! `[a]` with `[[a]]`, and, for headers below an `[[x]]`, any clash and
+//! `[x.y]` twice.
 
 use super::{has_extension, FileVersions, Finding, FindingKind, MAX_FILE_BYTES};
 use std::borrow::Cow;
@@ -54,8 +62,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 /// file is not checked.
 const MAX_DEPTH: usize = 128;
 
-/// Most repeated keys, and TOML keys that clash with a table, read in one
-/// version; a file with more is not checked.
+/// Most repeated keys, and TOML keys that clash with a table, an array of
+/// tables or a dotted key, read in one version; a file with more is not
+/// checked.
 /// Each one holds a copy of its whole path, so without a cap a file with a
 /// huge parent key could use up the memory.
 const MAX_REPEATS: usize = 100;
@@ -114,10 +123,20 @@ fn check_file(f: &FileVersions, format: Format, out: &mut Vec<Finding>) {
     };
     for r in merged.iter().filter(|r| !before.contains(&r.path)) {
         let symbol = printable(&r.path);
-        let message = match (&r.key, &r.lines[..]) {
-            (Some(key), [key_line, table_line]) => format!(
+        let message = match (&r.clash, &r.lines[..]) {
+            (Some(Clash::Table(key)), [key_line, table_line]) => format!(
                 "the merged file has the key `{}` (line {key_line}) and the table `[{symbol}]` \
                  (line {table_line}); {effect}",
+                printable(key),
+            ),
+            (Some(Clash::Array(key)), [key_line, array_line]) => format!(
+                "the merged file has the key `{}` (line {key_line}) and the array of tables \
+                 `[[{symbol}]]` (line {array_line}); {effect}",
+                printable(key),
+            ),
+            (Some(Clash::Dotted(key)), [short_line, dotted_line]) => format!(
+                "the merged file has the key `{symbol}` (line {short_line}) and the key `{}` \
+                 (line {dotted_line}); {effect}",
                 printable(key),
             ),
             _ => format!(
@@ -164,16 +183,28 @@ fn list(lines: &[usize]) -> String {
 }
 
 /// A key that one mapping (or TOML table) has more than once, or a TOML
-/// `[table]` that a key clashes with.
+/// `[table]`, `[[array]]` or key that another key clashes with.
 #[derive(Debug, PartialEq, Eq)]
 struct Repeat {
     /// The keys down to it, joined by NULs.
     path: String,
     /// The line of every copy, from 1; for a clash, the key's line and the
-    /// header's.
+    /// header's, or the short key's and the dotted key's.
     lines: Vec<usize>,
-    /// For a clash, the whole path of the key, joined by NULs.
-    key: Option<String>,
+    /// `None` for a repeat.
+    clash: Option<Clash>,
+}
+
+/// What clashes at the path of a [`Repeat`], with the whole path of the key
+/// that isn't at that path itself, joined by NULs.
+#[derive(Debug, PartialEq, Eq)]
+enum Clash {
+    /// This key, with the `[table]` at the path.
+    Table(String),
+    /// This key, with the `[[array]]` at the path.
+    Array(String),
+    /// This dotted key, with the shorter key at the path.
+    Dotted(String),
 }
 
 /// The keys of one mapping: the line of the first copy and, once there is a
@@ -212,7 +243,7 @@ impl<'a> Keys<'a> {
         repeats.push(Repeat {
             path,
             lines: vec![*first, line],
-            key: None,
+            clash: None,
         });
         Some(())
     }
@@ -634,8 +665,9 @@ fn scan_toml(text: &str) -> Option<Vec<Repeat>> {
     let mut keys = Keys::default();
     // The tables before it that have keys.
     let mut sections: Vec<(Option<Cow<str>>, Keys)> = Vec::new();
-    // Every `[table]` header with its line, and every `[[array]]` header.
-    let mut tables: Vec<(Cow<str>, usize)> = Vec::new();
+    // Every `[table]` header and the first of each `[[array]]`, and the paths
+    // of the arrays.
+    let mut tables: Vec<Header> = Vec::new();
     let mut arrays: HashSet<Cow<str>> = HashSet::new();
     let (mut line, mut counted) = (1, 0);
     loop {
@@ -652,10 +684,12 @@ fn scan_toml(text: &str) -> Option<Vec<Repeat>> {
             if !p.eat(if array { "]]" } else { "]" }) {
                 return None;
             }
-            if array {
-                arrays.insert(path.clone());
-            } else {
-                tables.push((path.clone(), line));
+            if !array || arrays.insert(path.clone()) {
+                tables.push(Header {
+                    path: path.clone(),
+                    line,
+                    array,
+                });
             }
             let ended = (header.replace(path), std::mem::take(&mut keys));
             if !ended.1 .0.is_empty() {
@@ -674,19 +708,34 @@ fn scan_toml(text: &str) -> Option<Vec<Repeat>> {
     if !keys.0.is_empty() {
         sections.push((header, keys));
     }
-    tables.retain(|(path, _)| {
-        !arrays.contains(path)
+    // A header inside an array of tables may stand once in each entry.
+    tables.retain(|Header { path, array, .. }| {
+        (*array || !arrays.contains(path))
             && !path
                 .match_indices('\0')
                 .any(|(end, _)| path.get(..end).is_some_and(|p| arrays.contains(p)))
     });
     let mut headers = Keys::default();
-    for (path, line) in &tables {
-        let path = Cow::Borrowed(&**path);
-        headers.add(path, *line, std::iter::empty(), &mut repeats)?;
+    for table in tables.iter().filter(|t| !t.array) {
+        let path = Cow::Borrowed(&*table.path);
+        headers.add(path, table.line, std::iter::empty(), &mut repeats)?;
     }
     table_clashes(&tables, &sections, &mut repeats)?;
+    dotted_clashes(&sections, &mut repeats)?;
     Some(repeats)
+}
+
+/// A `[table]` or `[[array]]` header.
+struct Header<'a> {
+    /// Its parts, joined by NULs.
+    path: Cow<'a, str>,
+    line: usize,
+    array: bool,
+}
+
+/// The whole path of `key` in the table of `header`, joined by NULs.
+fn whole_path(header: Option<&str>, key: &str) -> String {
+    header.map_or_else(|| key.to_owned(), |h| format!("{h}\0{key}"))
 }
 
 /// Add each of `tables` that a key of `sections` clashes with: its header is
@@ -694,7 +743,7 @@ fn scan_toml(text: &str) -> Option<Vec<Repeat>> {
 /// header is no match, since `a.b = 1` and `[a.c]` may stand together. `None`
 /// when that makes more than [`MAX_REPEATS`] repeats.
 fn table_clashes(
-    tables: &[(Cow<str>, usize)],
+    tables: &[Header],
     sections: &[(Option<Cow<str>>, Keys)],
     repeats: &mut Vec<Repeat>,
 ) -> Option<()> {
@@ -704,7 +753,7 @@ fn table_clashes(
     // A table above each header (`None` is the root, as `[""]` is a header
     // too), then the rest of the header's path, then its index in `tables`.
     let mut below: HashMap<Option<&str>, HashMap<&str, usize>> = HashMap::new();
-    for (index, (path, _)) in tables.iter().enumerate() {
+    for (index, Header { path, .. }) in tables.iter().enumerate() {
         below.entry(None).or_default().entry(path).or_insert(index);
         for (nul, _) in path.match_indices('\0') {
             let (parent, rest) = (path.get(..nul)?, path.get(nul + 1..)?);
@@ -736,12 +785,51 @@ fn table_clashes(
         if repeats.len() >= MAX_REPEATS {
             return None;
         }
-        let (path, table_line) = tables.get(table)?;
+        let table = tables.get(table)?;
+        let key = whole_path(header, key);
         repeats.push(Repeat {
-            path: path.to_string(),
-            lines: vec![key_line, *table_line],
-            key: Some(header.map_or_else(|| key.to_owned(), |h| format!("{h}\0{key}"))),
+            path: table.path.to_string(),
+            lines: vec![key_line, table.line],
+            clash: Some(if table.array {
+                Clash::Array(key)
+            } else {
+                Clash::Table(key)
+            }),
         });
+    }
+    Some(())
+}
+
+/// Add each key that a dotted key of the same section goes through: `a = 1`
+/// with `a.b = 2`. Sections are not compared with each other, since two
+/// `[[x]]` entries may hold the same words. `None` when that makes more than
+/// [`MAX_REPEATS`] repeats.
+fn dotted_clashes(sections: &[(Option<Cow<str>>, Keys)], repeats: &mut Vec<Repeat>) -> Option<()> {
+    for (header, keys) in sections {
+        // By the line of the short key: the first dotted key's line, the short
+        // key and the dotted key.
+        let mut clashes: BTreeMap<usize, (usize, &str, &str)> = BTreeMap::new();
+        for (key, (line, _)) in &keys.0 {
+            let short = key
+                .match_indices('\0')
+                .find_map(|(nul, _)| keys.0.get_key_value(key.get(..nul)?));
+            if let Some((short, (short_line, _))) = short {
+                let clash = (*line, &**short, &**key);
+                let first = clashes.entry(*short_line).or_insert(clash);
+                *first = clash.min(*first);
+            }
+        }
+        for (short_line, (dotted_line, short, dotted)) in clashes {
+            if repeats.len() >= MAX_REPEATS {
+                return None;
+            }
+            let header = header.as_deref();
+            repeats.push(Repeat {
+                path: whole_path(header, short),
+                lines: vec![short_line, dotted_line],
+                clash: Some(Clash::Dotted(whole_path(header, dotted))),
+            });
+        }
     }
     Some(())
 }
@@ -1063,6 +1151,19 @@ mod tests {
             (Toml, "[\"\"]\na = 1\n[\"\".a]\n", &[(".a", &[2, 3])]),
             (Toml, "[t]\na.b = 1\n[t.a.c]\n", &[]),
             (Toml, "[[x]]\ny = 1\n[[x]]\n[x.y]\n", &[]),
+            // A dotted key: the first one, and the shortest key.
+            (Toml, "a = 1\na.b = 2\na.c = 3\n", &[("a", &[1, 2])]),
+            (Toml, "a.b = 1\na = 2\n", &[("a", &[2, 1])]),
+            (Toml, "a.b.c = 1\na.b = 1\n", &[("a.b", &[2, 1])]),
+            (Toml, "a.b.c = 1\na.b = 1\na = 1\n", &[("a", &[3, 1])]),
+            (Toml, "[[x]]\na = 1\na.b = 2\n", &[("x.a", &[2, 3])]),
+            (Toml, "[[x]]\na = 1\n[[x]]\na.b = 2\n", &[]),
+            // An array of tables, by its first entry.
+            (Toml, "a = 1\n[[a]]\n[[a]]\n", &[("a", &[1, 2])]),
+            (Toml, "[[t.a]]\n[t]\na.b = 1\n", &[("t.a", &[3, 1])]),
+            (Toml, "[[x]]\ny = 1\n[[x]]\n[[x.y]]\n", &[]),
+            (Toml, "a.b = 1\n[[a.c]]\n", &[]),
+            (Toml, "[[a]]\n[[a]]\n[a.b]\nc = 1\n", &[]),
         ];
         for (format, text, want) in cases {
             let want = want
@@ -1095,14 +1196,20 @@ mod tests {
 
     #[test]
     fn a_file_with_too_many_clashes_is_not_read() {
-        let toml = |n: usize| -> String {
-            let keys: String = (0..n).map(|i| format!("k{i} = 1\n")).collect();
-            let tables: String = (0..n).map(|i| format!("[k{i}]\n")).collect();
-            keys + &tables
-        };
-        let repeats = scan(Format::Toml, &toml(MAX_REPEATS)).map(|r| r.len());
-        assert_eq!(repeats, Some(MAX_REPEATS));
-        assert_eq!(scan(Format::Toml, &toml(MAX_REPEATS + 1)), None);
+        let table = |i: usize| format!("[k{i}]\n");
+        let array = |i: usize| format!("[[k{i}]]\n");
+        let dotted = |i: usize| format!("k{i}.a = 1\n");
+        let others: [(&str, &dyn Fn(usize) -> String); 3] =
+            [("table", &table), ("array", &array), ("dotted", &dotted)];
+        for (name, other) in others {
+            let toml = |n: usize| -> String {
+                let keys: String = (0..n).map(|i| format!("k{i} = 1\n")).collect();
+                keys + &(0..n).map(other).collect::<String>()
+            };
+            let repeats = scan(Format::Toml, &toml(MAX_REPEATS)).map(|r| r.len());
+            assert_eq!(repeats, Some(MAX_REPEATS), "{name}");
+            assert_eq!(scan(Format::Toml, &toml(MAX_REPEATS + 1)), None, "{name}");
+        }
     }
 
     #[test]
