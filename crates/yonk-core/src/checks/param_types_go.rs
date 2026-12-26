@@ -16,14 +16,16 @@
 //! package. A type is looked up in the merge's files of the package first, as
 //! Go lets a package declare its own `string`.
 //!
-//! Or the last parameter changed from `[]E` to `...E`, and the call passes a
+//! Or the last parameter changed from `[]E` to `...U`, and the call passes a
 //! slice literal without `...`: `a.Sum([]int{1, 2})` compiles for
 //! `func Sum(xs []int)`, but not for `func Sum(xs ...int)`, which takes an
-//! `[]int` only as `a.Sum([]int{1, 2}...)`. The literal must be of the type
-//! `[]E`, with `E` one of Go's own types, a type of the function's package, or
-//! a pointer to one of these. `E` must surely be no interface, which would take
-//! the slice as one value, and no slice, as `type T []T` takes a `[]T`. The
-//! message names the line of the call.
+//! `[]int` only as `a.Sum([]int{1, 2}...)`, and not at all for
+//! `func Sum(xs ...string)`. The literal must be of the type `[]E`, with `E` one
+//! of Go's own types, a type of the function's package, or a pointer to one of
+//! these. `U` is written like `E`, or is surely another type: not the same one
+//! by another name (`byte` and `uint8`, `rune` and `int32`). `U` must surely be
+//! no interface, which would take the slice as one value, and no slice, as
+//! `type T []T` takes a `[]T`. The message names the line of the call.
 //!
 //! The function must be declared exactly once in each version, by the merge's
 //! files of one package (a directory and a package name), without type
@@ -61,11 +63,11 @@
 //! change. Of several such calls to a function in one file, only the first is
 //! reported.
 //!
-//! A slice literal like `[]int{}` is looked at only for `[]E` to `...E`. Missed
-//! there: `[]int` to `...string`, a type written in two ways (`byte` and
-//! `uint8`), elements that are slices (also `type Row []int`), other unnamed
-//! types or types of another package, a variable that holds the slice, and the
-//! other parameters that changed with it.
+//! A slice literal like `[]int{}` is looked at only for `[]E` to `...U`. Missed
+//! there: a type written in two ways (`byte` and `uint8`), `E` a slice (also
+//! `type Row []int`), another unnamed type or a type of another package, `U` a
+//! slice of another type or a pointer to a type that isn't shown, a variable
+//! that holds the slice, and the other parameters that changed with it.
 //!
 //! # Cost
 //!
@@ -620,6 +622,43 @@ fn predeclared(name: &str) -> Option<Under> {
     })
 }
 
+/// `E` in the text `[]E` of a slice type, if that is a plain name or a pointer
+/// to one.
+fn element(slice: &str) -> Option<Ty<'_>> {
+    let text = slice.strip_prefix("[]")?.trim();
+    let pointee = text.strip_prefix('*').map(str::trim);
+    let name = pointee.unwrap_or(text);
+    let plain = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_');
+    plain.then_some(match pointee {
+        Some(name) => Ty::Pointer(Some(name)),
+        None => Ty::Named(name),
+    })
+}
+
+/// Whether `new` is surely another type than `old`, the element type of a slice,
+/// where `user` and `merged` are the package's types on the side that adds
+/// calls and in the merge.
+fn surely_other<'a>(old: Ty<'a>, new: Ty<'a>, user: &Types<'a>, merged: &Types<'a>) -> bool {
+    // Go's own aliases.
+    let real = |name| match name {
+        "byte" => "uint8",
+        "rune" => "int32",
+        _ => name,
+    };
+    let same = match (old, new) {
+        (Ty::Named(a), Ty::Named(b)) | (Ty::Pointer(Some(a)), Ty::Pointer(Some(b))) => {
+            real(a) == real(b)
+        }
+        _ => false,
+    };
+    // Whether the type is shown, also behind a pointer, and is no interface.
+    let clear = |ty, types: &Types<'a>| match ty {
+        Ty::Pointer(name) => name.is_some_and(|n| under(Ty::Named(n), types).is_some()),
+        _ => under(ty, types).is_some(),
+    };
+    !same && clear(new, merged) && clear(old, user) && clear(old, merged)
+}
+
 /// An argument, as far as its text says what it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Arg<'a> {
@@ -967,8 +1006,10 @@ struct Param<'p, 'a> {
     /// The text and the type before, and after.
     old: &'p (&'a str, Ty<'a>),
     new: &'p (&'a str, Ty<'a>),
-    /// Whether it changed from `[]T` to `...T`.
+    /// Whether it changed from `[]T` to `...U`.
     variadic: bool,
+    /// `T` for such a change.
+    element: Option<Ty<'a>>,
 }
 
 /// A function of which one side changed the types of some parameters.
@@ -1025,10 +1066,16 @@ impl<'p, 'r, 'f, 'a> Change<'p, 'r, 'f, 'a> {
         if [changer, user, merged].iter().any(|p| p.len() != count) {
             return None;
         }
-        // `[]T` to `...T`.
-        let spread = |old: &str, new: &str| {
-            let old = old.strip_prefix("[]").map(str::trim);
-            old.is_some() && old == new.strip_prefix("...").map(str::trim)
+        let user_types = &pkgs[side.other().version()].types;
+        let merged_types = &pkgs[MERGED].types;
+        // `T`, if the change is one from `[]T` to `...T`, or to `...U` with `U`
+        // surely another type.
+        let spread = |old: &(&'a str, Ty<'a>), new: &(&'a str, Ty<'a>)| {
+            let before = old.0.strip_prefix("[]")?.trim();
+            if before == new.0.strip_prefix("...")?.trim() {
+                return Some(new.1);
+            }
+            element(old.0).filter(|e| surely_other(*e, new.1, user_types, merged_types))
         };
         let types = base.iter().zip(changer).zip(user.iter().zip(merged));
         let params: Vec<Param> = types
@@ -1036,14 +1083,19 @@ impl<'p, 'r, 'f, 'a> Change<'p, 'r, 'f, 'a> {
             .filter(|(_, ((base, changer), (user, merged)))| {
                 base.0 == user.0 && changer.0 == merged.0 && base.0 != changer.0
             })
-            .filter(|(index, (_, (old, new)))| {
-                !variadic || (index + 1 == count && spread(old.0, new.0))
-            })
-            .map(|(index, (_, (old, new)))| Param {
-                index,
-                old,
-                new,
-                variadic,
+            .filter_map(|(index, (_, (old, new)))| {
+                let element = match variadic {
+                    true if index + 1 == count => Some(spread(old, new)?),
+                    true => return None,
+                    false => None,
+                };
+                Some(Param {
+                    index,
+                    old,
+                    new,
+                    variadic,
+                    element,
+                })
             })
             .collect();
         (!params.is_empty()).then_some(Change {
@@ -1053,9 +1105,9 @@ impl<'p, 'r, 'f, 'a> Change<'p, 'r, 'f, 'a> {
             side,
             count,
             params,
-            user: &pkgs[side.other().version()].types,
+            user: user_types,
             changer: &pkgs[side.version()].types,
-            merged: &pkgs[MERGED].types,
+            merged: merged_types,
             importable,
             imports,
         })
@@ -1132,7 +1184,9 @@ impl<'p, 'r, 'f, 'a> Change<'p, 'r, 'f, 'a> {
         self.params.iter().find(|p| {
             call.args.get(p.index).is_some_and(|&arg| {
                 let fitted = match arg {
-                    Arg::Slice(e) if p.variadic => e == p.new.1 && under(e, self.user).is_some(),
+                    Arg::Slice(e) if p.variadic => {
+                        Some(e) == p.element && under(e, self.user).is_some()
+                    }
                     _ => fits(arg, p.old.1, self.user) == Some(true),
                 };
                 fitted && Self::refuses(p, arg, self.merged)
@@ -1144,11 +1198,9 @@ impl<'p, 'r, 'f, 'a> Change<'p, 'r, 'f, 'a> {
     /// where `types` are those of the function's package.
     fn refuses(p: &Param<'p, 'a>, arg: Arg<'a>, types: &Types<'a>) -> bool {
         match arg {
-            // An interface takes the slice as one value, and `type T []T` is
-            // one itself.
-            Arg::Slice(e) if p.variadic => {
-                e == p.new.1 && under(e, types).is_some_and(|u| u != Under::Slice)
-            }
+            // An interface takes any slice as one value, and a slice type like
+            // `type T []T` may. Nothing else takes one, whatever its elements.
+            Arg::Slice(_) if p.variadic => under(p.new.1, types).is_some_and(|u| u != Under::Slice),
             _ => fits(arg, p.new.1, types) == Some(false),
         }
     }
