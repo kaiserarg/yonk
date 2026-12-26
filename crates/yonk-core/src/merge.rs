@@ -4888,6 +4888,12 @@ fn unit_rules(
             moved_in_body::merge(texts, kind, opts, lang, files),
         )
     })
+    .or_else(|| {
+        offered(
+            "object_keys",
+            object_keys::named_additions(texts, kind, opts, lang, files),
+        )
+    })
 }
 
 /// A clean [`unit_merge`] result that holds a definition both sides added
@@ -12565,6 +12571,7 @@ function defineGetter(obj, name, getter) {
             ("keyword_args_python", false),
             ("name_list_items", false),
             ("moved_in_body", false),
+            ("object_keys", false),
             ("line_endings", true),
             ("same_edit", true),
             ("moved", true),
