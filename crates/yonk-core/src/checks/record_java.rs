@@ -21,9 +21,11 @@
 //! The number of components is compared the same way: one side and the merge
 //! have the same new number, base and the other side the old one. A use is then
 //! a record pattern with the old number of parts, or a `new K(..)` with the old
-//! number of arguments. `new` is reported here only when the record is in the
-//! default package and the call in another file: `arity.rs` reports the calls in
-//! the record's own file and those in a named package.
+//! number of arguments. With the simple name, `new` is reported here only when
+//! the record is in the default package and the call in another file: `arity.rs`
+//! reports the calls in the record's own file and those in a named package. It
+//! doesn't read the full name, so a `new p.K(..)` of a top-level record of the
+//! package `p` is reported here in every file.
 //!
 //! # What is left out
 //!
@@ -44,14 +46,27 @@
 //! number of parameters or with varargs, a varargs component in any version, or
 //! a Lombok `@..ArgsConstructor`.
 //!
+//! For `new p.K(..)` it doesn't matter what `K` alone means in the file, but `p`
+//! must be the package. Left out are a file where the first part of `p` is also a
+//! variable, a type parameter or an import; a merge where a part of `p` is also
+//! a type, or starts with an uppercase letter; a file with a `.*` import, which
+//! may bring a type `p`; and a type with a supertype the merge doesn't show. So
+//! are a package that has two types `K`, a record that is not public and used
+//! from another package, a merge with any file that can't be parsed and has the
+//! record's name, and a changing side that has a `new K(..)` with the old
+//! number, by either name.
+//!
 //! Known misses: a receiver declared with `var` or by a lambda without types;
 //! `new K(..).a()` and chained receivers (`x.k().a()`); `K::a`; `a()` and
-//! `this.a()` inside the record; the types `p.K` and `Outer.K`, and types
-//! imported with `.*`; records with other interfaces; uses in a type that
+//! `this.a()` inside the record; the types `p.K` and `Outer.K` of variables and
+//! in patterns, and types imported with `.*`; records with other interfaces; uses in a type that
 //! extends or implements anything the merge doesn't show, the JDK included; an
 //! accessor that some version writes out; and a record that is renamed, moved
-//! or turned into a class. For the number of components also `K::new`, and a
-//! component whose type changes while the number stays.
+//! or turned into a class. For the number of components also `K::new`, a
+//! component whose type changes while the number stays, the nested
+//! `new Outer.K(..)` and `new p.Outer.K(..)`, and `new p.K(..)` in a file with a
+//! `.*` import. A type `p` that the merge doesn't show, in the package of the
+//! use, would be misread as the package.
 //!
 //! # Cost
 //!
@@ -107,9 +122,11 @@ fn findings(files: &[&FileAnalysis], gated: &[usize], opaque: &[&str]) -> Option
     if targets.is_empty() || opaque.iter().any(|text| looks_like_java(text)) {
         return Some(Vec::new());
     }
-    // Java without a `package`, which `looks_like_java` can't tell.
+    // Java without a `package`, which `looks_like_java` can't tell. It can use
+    // the full name of a record.
     targets.retain(|t| {
-        !t.default_package || !opaque.iter().any(|text| mentions(text, t.record_name()))
+        !(t.default_package || t.package.is_some())
+            || !opaque.iter().any(|text| mentions(text, t.record_name()))
     });
     if targets.is_empty() {
         return Some(Vec::new());
@@ -120,7 +137,8 @@ fn findings(files: &[&FileAnalysis], gated: &[usize], opaque: &[&str]) -> Option
     if INTERFACES.iter().any(|i| merged.by_name.contains_key(i)) {
         targets.retain(|t| !t.has_interfaces);
     }
-    let mut broken: Vec<(&Target, Uses)> = targets.iter().map(|t| (t, merged.uses(t))).collect();
+    let mut broken: Vec<(&Target, Uses)> =
+        targets.iter().map(|t| (t, merged.uses(t, false))).collect();
     broken.retain(|(_, uses)| !uses.is_empty());
     if broken.is_empty() {
         return Some(Vec::new());
@@ -135,10 +153,10 @@ fn findings(files: &[&FileAnalysis], gated: &[usize], opaque: &[&str]) -> Option
             MergeSide::Ours => (&ours, &theirs),
             MergeSide::Theirs => (&theirs, &ours),
         };
-        if !side.uses(t).is_empty() {
+        if !side.uses(t, true).is_empty() {
             continue; // Broken before the merge.
         }
-        let (before, after) = (base.uses(t), other.uses(t));
+        let (before, after) = (base.uses(t, false), other.uses(t, false));
         let mut by_file: BTreeMap<usize, Vec<String>> = BTreeMap::new();
         for (at, offsets) in uses {
             let count = |uses: &Uses| uses.get(&at).map_or(0, Vec::len);
@@ -146,7 +164,7 @@ fn findings(files: &[&FileAnalysis], gated: &[usize], opaque: &[&str]) -> Option
                 continue;
             }
             let (file, ty) = at;
-            if t.is_new() && file == t.file {
+            if t.is_new() && t.package.is_none() && file == t.file {
                 continue; // `arity.rs` reports it.
             }
             let text = files.get(file)?.src[MERGED];
@@ -222,6 +240,8 @@ struct Target<'a> {
     name: &'a str,
     what: What,
     side: MergeSide,
+    /// `p` if the uses are `new p.K(..)`, with the full name of the record.
+    package: Option<&'a str>,
     /// Whether some version of the file has no `package`.
     default_package: bool,
     /// Whether the record implements any of [`INTERFACES`] in some version.
@@ -259,7 +279,11 @@ impl Target<'_> {
                     s(old)
                 )
             } else {
-                format!("a call of `new {name}(..)` with {old} argument{}", s(old))
+                let package = self.package.map_or(String::new(), |p| format!("{p}."));
+                format!(
+                    "a call of `new {package}{name}(..)` with {old} argument{}",
+                    s(old)
+                )
             };
             return format!(
                 "{} changed the record `{}` from {old} to {new} component{}, but {} added {used} in {}",
@@ -313,9 +337,11 @@ fn removed<'a>(file: usize, files: &[&FileAnalysis<'a>]) -> Option<Vec<Target<'a
                 MergeSide::Ours => THEIRS,
                 MergeSide::Theirs => OURS,
             };
-            // `arity.rs` reports the calls when there is a package.
+            // `arity.rs` reports the calls when there is a package, but not
+            // those with the full name.
+            let package = versions[BASE].package;
             let is_followed = ty.top_level
-                && versions.iter().all(|v| v.package.is_none())
+                && versions.iter().all(|v| v.package == package)
                 && only_canonical(&records, old)
                 && !f.src.iter().any(|src| src.contains("ArgsConstructor"));
             let kinds: &[bool] = if is_followed { &[true, false] } else { &[true] };
@@ -330,6 +356,7 @@ fn removed<'a>(file: usize, files: &[&FileAnalysis<'a>]) -> Option<Vec<Target<'a
                         new,
                     },
                     side,
+                    package: package.filter(|_| !is_pattern),
                     default_package,
                     has_interfaces: false,
                 }));
@@ -356,6 +383,7 @@ fn removed<'a>(file: usize, files: &[&FileAnalysis<'a>]) -> Option<Vec<Target<'a
                 name,
                 what: What::Accessor,
                 side,
+                package: None,
                 default_package,
                 has_interfaces: records.iter().any(|(r, _)| !r.supers.is_empty()),
             });
@@ -397,6 +425,7 @@ struct Type<'a> {
     name: &'a str,
     /// `Outer.Inner`
     path: String,
+    is_public: bool,
     top_level: bool,
     outer: Option<usize>,
     range: Range<usize>,
@@ -438,8 +467,10 @@ struct Use<'a> {
 }
 
 /// A `new K(..)` or a record pattern `K(..)`.
-struct Shape {
+struct Shape<'a> {
     is_pattern: bool,
+    /// The `p` of a `new p.K(..)`, which may also be a type.
+    package: Option<&'a str>,
     /// How many arguments or parts it has.
     count: usize,
     at: usize,
@@ -454,13 +485,15 @@ struct JavaFile<'a> {
     package: Option<&'a str>,
     /// Single imports: the simple name, the full path.
     imports: Vec<(&'a str, &'a str)>,
+    /// Whether it has another import, `a.*`.
+    wildcard: bool,
     type_params: HashSet<&'a str>,
     types: Vec<Type<'a>>,
     bindings: HashMap<&'a str, Vec<Binding<'a>>>,
     /// By the name of the method.
     uses: HashMap<&'a str, Vec<Use<'a>>>,
     /// By the simple name of the type.
-    shapes: HashMap<&'a str, Vec<Shape>>,
+    shapes: HashMap<&'a str, Vec<Shape<'a>>>,
 }
 
 impl<'a> JavaFile<'a> {
@@ -548,9 +581,10 @@ impl<'a> JavaFile<'a> {
         };
         match node.kind() {
             "package_declaration" => self.package = Some(text(path(node)?, src)?),
-            "import_declaration" => {
-                self.imports.extend(import(node, src));
-            }
+            "import_declaration" => match import(node, src) {
+                Some(import) => self.imports.push(import),
+                None => self.wildcard = true,
+            },
             "type_parameter" => {
                 let name = children(node)
                     .into_iter()
@@ -661,10 +695,11 @@ impl<'a> JavaFile<'a> {
                 }
             }
             "object_creation_expression" | "record_pattern" => {
-                if let (Some(within), Some((name, count))) = (within, shape(node, src)) {
+                if let (Some(within), Some((package, name, count))) = (within, shape(node, src)) {
                     if wanted.contains(name) {
                         self.shapes.entry(name).or_default().push(Shape {
                             is_pattern: node.kind() == "record_pattern",
+                            package,
                             count,
                             at: node.start_byte(),
                             within,
@@ -753,6 +788,11 @@ fn declared<'a>(
     Some(Type {
         name,
         path: around.map_or(name.to_string(), |o| format!("{}.{name}", o.path)),
+        is_public: children(node)
+            .into_iter()
+            .filter(|c| c.kind() == "modifiers")
+            .flat_map(children)
+            .any(|m| m.kind() == "public"),
         top_level: parent.kind() == "program",
         outer,
         range: node.byte_range(),
@@ -797,9 +837,10 @@ fn parameters(list: Node) -> (usize, bool) {
     (count, varargs)
 }
 
-/// The simple name in a `new K(..)` or a record pattern `K(..)`, and how many
-/// arguments or parts it has; `None` for a form not followed.
-fn shape<'a>(node: Node, src: &'a str) -> Option<(&'a str, usize)> {
+/// The `p` of a `new p.K(..)`, the simple name in that, a `new K(..)` or a
+/// record pattern `K(..)`, and how many arguments or parts it has; `None` for a
+/// form not followed.
+fn shape<'a>(node: Node, src: &'a str) -> Option<(Option<&'a str>, &'a str, usize)> {
     let parts = children(node);
     let first = *parts.first()?;
     if node.kind() == "record_pattern" {
@@ -810,16 +851,39 @@ fn shape<'a>(node: Node, src: &'a str) -> Option<(&'a str, usize)> {
         };
         let body = parts.iter().find(|c| c.kind() == "record_pattern_body")?;
         let is_part = |c: &Node| matches!(c.kind(), "record_pattern_component" | "record_pattern");
-        return Some((name, children(*body).iter().filter(|c| is_part(c)).count()));
+        let count = children(*body).iter().filter(|c| is_part(c)).count();
+        return Some((None, name, count));
     }
     // `o.new K(..)` names a member of the type of `o`, `new K(..) {}` a
     // subclass, which a record can't have.
     if first.kind() != "new" || parts.iter().any(|c| c.kind() == "class_body") {
         return None;
     }
-    let name = simple_type(node.child_by_field_name("type")?, src)?;
+    let (package, name) = created(node.child_by_field_name("type")?, src)?;
     let arguments = children(node.child_by_field_name("arguments")?);
-    Some((name, arguments.iter().filter(|c| c.is_named()).count()))
+    Some((
+        package,
+        name,
+        arguments.iter().filter(|c| c.is_named()).count(),
+    ))
+}
+
+/// The `p`, if any, and the `K` of the type in a `new`: `K`, `p.K`, or one of
+/// them with `<..>`.
+fn created<'a>(node: Node, src: &'a str) -> Option<(Option<&'a str>, &'a str)> {
+    let named = match node.kind() {
+        "generic_type" => children(node).into_iter().next()?,
+        _ => node,
+    };
+    if named.kind() != "scoped_type_identifier" {
+        return Some((None, simple_type(named, src)?));
+    }
+    let parts = children(named);
+    let package = parts
+        .first()
+        .filter(|c| matches!(c.kind(), "type_identifier" | "scoped_type_identifier"))?;
+    let name = parts.last().filter(|c| c.kind() == "type_identifier")?;
+    Some((Some(text(*package, src)?), text(*name, src)?))
 }
 
 /// The supertypes that `node`, a type below `parent`, names. The body of an
@@ -993,12 +1057,19 @@ impl<'a> Version<'a> {
     /// type `within`, if that is certain.
     fn resolve(&self, file: usize, name: &str, at: usize, within: usize) -> Option<(usize, usize)> {
         let found = self.lookup(file, name, at)?;
+        self.shows_supers_around(file, within)?;
+        Some(found)
+    }
+
+    /// `None` unless the merge shows every supertype of type `within` of `file`
+    /// and of the types around it.
+    fn shows_supers_around(&self, file: usize, within: usize) -> Option<()> {
         let mut around = Some(within);
         while let Some(t) = around {
             self.shows_supers(file, t)?;
             around = self.files.get(file)?.types.get(t)?.outer;
         }
-        Some(found)
+        Some(())
     }
 
     /// `None` unless the merge shows every supertype of type `t` of `file`.
@@ -1055,8 +1126,9 @@ impl<'a> Version<'a> {
         found.then_some((to, t))
     }
 
-    /// The uses that the change `t` breaks.
-    fn uses(&self, t: &Target) -> Uses {
+    /// The uses that the change `t` breaks. For a target with a full name, with
+    /// `any_name` also the same `new` with the simple name.
+    fn uses(&self, t: &Target, any_name: bool) -> Uses {
         let mut out = Uses::new();
         for (file, here) in self.files.iter().enumerate() {
             let mut add = |at: usize, within: usize| {
@@ -1081,10 +1153,21 @@ impl<'a> Version<'a> {
                     is_pattern, old, ..
                 } => {
                     for s in here.shapes.get(t.name).into_iter().flatten() {
-                        if s.is_pattern == is_pattern
-                            && s.count == old
-                            && self.is_record(t, file, t.name, s.at, s.within)
-                        {
+                        if s.is_pattern != is_pattern || s.count != old {
+                            continue;
+                        }
+                        let is_broken = match (t.package, s.package) {
+                            (Some(p), Some(package)) => {
+                                p == package
+                                    && self.is_full_name(t, p, file, s.within) == Some(true)
+                            }
+                            (None, Some(_)) => false,
+                            (package, None) => {
+                                (package.is_none() || any_name)
+                                    && self.is_record(t, file, t.name, s.at, s.within)
+                            }
+                        };
+                        if is_broken {
                             add(s.at, s.within);
                         }
                     }
@@ -1102,5 +1185,49 @@ impl<'a> Version<'a> {
                 let ty = self.files.get(to).and_then(|f| f.types.get(index));
                 to == t.file && ty.is_some_and(|ty| ty.path == t.path)
             })
+    }
+    /// Whether `package.K`, written in `file` inside its type `within`, is
+    /// certain to be the record `K` of `t`, which is in that package; `None` if
+    /// something can't be told.
+    fn is_full_name(&self, t: &Target, package: &str, file: usize, within: usize) -> Option<bool> {
+        let here = self.files.get(file)?;
+        // The only type of that name in the package.
+        let mut found = None;
+        for &(to, index) in self.by_name.get(t.name)? {
+            let there = self.files.get(to)?;
+            let ty = there.types.get(index)?;
+            if ty.top_level && there.package == Some(package) {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some((to, there, ty));
+            }
+        }
+        let (to, there, ty) = found?;
+        if to != t.file || ty.path != t.path {
+            return Some(false);
+        }
+        let is_seen = to == file
+            || (sees(here.root?, there.root?) && (ty.is_public || here.package == Some(package)));
+        if !is_seen || here.wildcard {
+            return Some(false);
+        }
+        // Only the first part can be a name of the file; the others are members
+        // of what is before them.
+        let first = package.split('.').next()?;
+        let is_taken = here.type_params.contains(first)
+            || here.bindings.contains_key(first)
+            || here.imports.iter().any(|i| i.0 == first);
+        let is_package = |part: &str| {
+            part.chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
+                && !part.starts_with(char::is_uppercase)
+                && !self.by_name.contains_key(part)
+        };
+        if is_taken || !package.split('.').all(is_package) {
+            return Some(false);
+        }
+        self.shows_supers_around(file, within)?;
+        Some(true)
     }
 }
