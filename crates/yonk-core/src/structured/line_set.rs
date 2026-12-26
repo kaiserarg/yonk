@@ -45,6 +45,19 @@
 //! file name, or a new package would come to stand right under a comment it
 //! was not added under.
 //!
+//! Last, a requirements file may be a sorted list of blocks set apart by one
+//! blank line, each a package under the comment lines that say what needs it
+//! (Home Assistant's `requirements_all.txt`). Where git conflicts, such files
+//! merge block by block, by package name: a block only one side added, changed
+//! or removed is taken from that side, comments and all, and the blocks are
+//! written in the file's order. It stays git's conflict when both sides
+//! changed or added a package differently, anything above the first block
+//! (such as an option line) or a commented-out pin changed, both sides added
+//! or removed the same comment line in different blocks, or the order is in
+//! doubt. It also does when both sides removed the same package and one of
+//! them added a package of its own, or put a comment line of the removed one
+//! in another block: it may be the same package replaced in two ways.
+//!
 //! Any other `*.txt` file may be a sorted list with no repeats (skipped
 //! tests, known failures), one entry a line. It has no [`Flavor`], since only
 //! its content tells: at least 20 lines in base, and all three versions
@@ -114,7 +127,10 @@ pub fn merge(flavor: Flavor, base: &str, ours: &str, theirs: &str) -> Structured
     match merge_insertions(flavor, base, ours, theirs) {
         Structured::Unsupported if flavor == Flavor::Requirements => {
             match merge_pins(base, ours, theirs) {
-                Structured::Unsupported => merge_removals(base, ours, theirs),
+                Structured::Unsupported => match merge_removals(base, ours, theirs) {
+                    Structured::Unsupported => merge_blocks(base, ours, theirs),
+                    r => r,
+                },
                 r => r,
             }
         }
@@ -668,6 +684,167 @@ fn add_beside_removals(base: &str, adder: &str, remover: &str) -> Option<String>
     let new = a.places.keys().filter(|n| !b.places.contains_key(*n));
     let all_new = new.into_iter().all(|n| check.places.contains_key(n));
     (kept && all_new && check.places.len() == r.places.len() + added).then_some(text)
+}
+
+/// One package of a requirements file with a comment above each package.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Block<'a> {
+    /// The whole block, without the final newline.
+    text: &'a str,
+    /// The comment lines, without the final newline.
+    comments: &'a str,
+    /// The requirement line, without the `# ` of a commented-out one.
+    line: &'a str,
+    /// Whether the requirement is commented out (`# foo==1.0`).
+    disabled: bool,
+}
+
+impl<'a> Block<'a> {
+    /// The block and its normalized package name, or `None` when `text` is
+    /// not comment lines followed by one requirement.
+    fn parse(text: &'a str) -> Option<(String, Self)> {
+        let (comments, last) = text.rsplit_once('\n')?;
+        let commented_out = |l: &'a str| l.strip_prefix("# ").filter(|p| pin_span(p).is_some());
+        // A commented-out pin above another requirement: two packages.
+        if !comments
+            .split('\n')
+            .all(|l| l.starts_with('#') && commented_out(l).is_none())
+        {
+            return None;
+        }
+        let disabled = commented_out(last);
+        let line = disabled.unwrap_or(last);
+        let (name, _) = requirement(line)?;
+        let block = Block {
+            text,
+            comments,
+            line,
+            disabled: disabled.is_some(),
+        };
+        // `securetar==1.0` ends like an archive, but a pin has a name.
+        let named = pin_span(line).is_some() || !is_bare_file(line);
+        (line.trim() == line && named).then_some((name, block))
+    }
+}
+
+/// A requirements file as [`merge_blocks`] sees it.
+struct Blocks<'a> {
+    /// The paragraphs before the first block.
+    preamble: Vec<&'a str>,
+    by_name: HashMap<String, Block<'a>>,
+    /// The requirement lines, in the file's order.
+    lines: Vec<&'a str>,
+}
+
+impl<'a> Blocks<'a> {
+    /// `None` when a paragraph after the first block is not a block, a
+    /// package is listed twice, or the paragraphs are not set apart by
+    /// exactly one blank line.
+    fn new(text: &'a str) -> Option<Self> {
+        let body = text.strip_suffix('\n')?;
+        if text.contains('\r') || body.lines().any(|l| l.trim_end().ends_with('\\')) {
+            return None;
+        }
+        let mut blocks = Blocks {
+            preamble: Vec::new(),
+            by_name: HashMap::new(),
+            lines: Vec::new(),
+        };
+        for paragraph in body.split("\n\n") {
+            if paragraph.split('\n').any(str::is_empty) {
+                return None;
+            }
+            match Block::parse(paragraph) {
+                Some((name, block)) => {
+                    blocks.lines.push(block.line);
+                    if blocks.by_name.insert(name, block).is_some() {
+                        return None;
+                    }
+                }
+                None if blocks.lines.is_empty() => blocks.preamble.push(paragraph),
+                None => return None,
+            }
+        }
+        Some(blocks)
+    }
+}
+
+/// The merge for sorted requirement files with a comment above each package
+/// (see the module docs). Clean only where git's line merge conflicts, else
+/// [`Structured::Unsupported`].
+fn merge_blocks(base: &str, ours: &str, theirs: &str) -> Structured {
+    merge_commented_blocks(base, ours, theirs)
+        .filter(|_| !line::merge_lines(base, ours, theirs, &line::Labels::default()).is_clean())
+        .map_or(Structured::Unsupported, Structured::Clean)
+}
+
+/// The comment lines of a block, none when it is absent.
+fn comment_lines(block: Option<Block<'_>>) -> HashSet<&str> {
+    block.map_or_else(HashSet::new, |v| v.comments.split('\n').collect())
+}
+
+fn merge_commented_blocks(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    let b = Blocks::new(base)?;
+    if b.lines.len() < SORTED_SECTION_MIN {
+        return None;
+    }
+    let [o, t] = [Blocks::new(ours)?, Blocks::new(theirs)?];
+    if o.preamble != b.preamble || t.preamble != b.preamble {
+        return None;
+    }
+    let mut orders = Order::ALL.to_vec();
+    orders.retain(|order| [&b, &o, &t].iter().all(|v| order.holds(&v.lines)));
+    let order = *orders.first()?;
+
+    let names: HashSet<&String> = [&b, &o, &t].iter().flat_map(|v| v.by_name.keys()).collect();
+    let mut merged: Vec<Block> = Vec::with_capacity(names.len());
+    // The comment lines each side added or removed.
+    let mut ours_comments = HashSet::new();
+    let mut theirs_comments = HashSet::new();
+    // The comment lines of the packages both sides removed.
+    let mut gone_comments = HashSet::new();
+    let mut one_side_added = false;
+    for name in names {
+        let [was, our, their] = [&b, &o, &t].map(|v| v.by_name.get(name).copied());
+        // A package both sides changed is a conflict; the higher version is
+        // not picked, as its comment may have changed with it.
+        merged.extend(three_way(was, our, their)?);
+        if our == their {
+            if our.is_none() {
+                gone_comments.extend(comment_lines(was));
+            }
+            continue;
+        }
+        one_side_added |= was.is_none();
+        if [was, our, their].iter().flatten().any(|v| v.disabled) {
+            return None;
+        }
+        let old = comment_lines(was);
+        ours_comments.extend(old.symmetric_difference(&comment_lines(our)).copied());
+        theirs_comments.extend(old.symmetric_difference(&comment_lines(their)).copied());
+    }
+    // Both sides may have chosen a package for the same user of it.
+    if !ours_comments.is_disjoint(&theirs_comments) {
+        return None;
+    }
+    // One side may have replaced a package that the other only removed, or
+    // replaced with something else.
+    if !gone_comments.is_empty()
+        && (one_side_added
+            || !gone_comments.is_disjoint(&ours_comments)
+            || !gone_comments.is_disjoint(&theirs_comments))
+    {
+        return None;
+    }
+
+    merged.sort_unstable_by(|x, y| order.cmp(x.line, y.line));
+    let lines: Vec<&str> = merged.iter().map(|v| v.line).collect();
+    if !orders.iter().all(|order| order.holds(&lines)) {
+        return None;
+    }
+    let mut paragraphs = b.preamble;
+    paragraphs.extend(merged.iter().map(|v| v.text));
+    Some(paragraphs.join("\n\n") + "\n")
 }
 
 /// Whether a requirement line is a URL, a path or a file without a package
