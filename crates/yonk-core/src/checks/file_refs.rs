@@ -194,9 +194,12 @@ fn check_file(
     files: &[FileVersions],
     pending: &mut Vec<Pending>,
 ) {
-    let Some(uses) = uses(f.path, f.merged) else {
+    let Some(mut uses) = uses(f.path, f.merged) else {
         return;
     };
+    // Modules last: a module use is skipped if a path use names the same file,
+    // but one that turns out to be no break must not hide the path use.
+    uses.sort_by_key(|u| u.kind == Kind::Module);
     let mut readable = None;
     let mut seen = HashSet::new();
     for u in uses.iter().filter(|u| u.certain) {
@@ -214,10 +217,15 @@ fn check_file(
             Kind::Module => lost.path,
             Kind::File | Kind::Action => u.path,
         };
-        if u.kind == Kind::Module && may_be_module(files, u.path) {
+        if u.kind == Kind::Module
+            && (seen.contains(&(Kind::File, path)) || may_be_module(files, u.path))
+        {
             continue;
         }
-        if !seen.insert(path) || !is_new(f, users, u, lost.path, side) || is_left(files, path) {
+        if !seen.insert((u.kind, u.path))
+            || !is_new(f, users, u, lost.path, side)
+            || is_left(files, path)
+        {
             continue;
         }
         let new = moved_to(files, lost, side).and_then(|new| match u.kind {
@@ -665,9 +673,12 @@ fn is_package_gone(files: &[FileVersions], module: &str) -> bool {
 /// Whether the other side than `remover` added the use `u` of the file `lost`
 /// to `f`, and the remover's version has no such use left. The counts over all
 /// `users` keep quiet about a use that only moved to another file, and those
-/// of the lines with the path about one that was there in another form. A
-/// Python file and its module are one here, so a change from `python p/tool.py`
-/// to `python -m p.tool` is no new use.
+/// of the lines with the path about one that was there in another form.
+///
+/// A change between `python p/tool.py` and `python -m p.tool` is no new use.
+/// For a module, a call by path counts as the same use. For a path, only a
+/// certain call of the module that the remover left broken matters: a module's
+/// name is too short to look for in lines that say nothing about the file.
 fn is_new(
     f: &FileVersions,
     users: &[&FileVersions],
@@ -680,17 +691,20 @@ fn is_new(
         let total = |v| users.iter().map(|f| count(f, v)).sum::<usize>();
         count(f, added) > count(f, BASE) && total(added) > total(BASE)
     };
-    let module = module_name(lost);
-    let names = [u.path, lost, module.as_deref().unwrap_or(lost)];
+    // A single name is never a module use, and may be in any line.
+    let module = module_name(lost).filter(|m| m.contains('.'));
+    let is_module = u.kind == Kind::Module;
+    let runs_lost =
+        |o: &Use| o.kind == Kind::Module && module_files(o.path).iter().any(|file| file == lost);
+    let names = [
+        u.path,
+        lost,
+        module.as_deref().filter(|_| is_module).unwrap_or(lost),
+    ];
     let lines = |f: &FileVersions, v: usize| mentions(versions(f)[v], &names).count();
     let is_same = |o: &Use| {
         (o.kind, o.path) == (u.kind, u.path)
-            || module.is_some()
-                && match o.kind {
-                    Kind::File => o.path == lost,
-                    Kind::Module => module_files(o.path).iter().any(|file| file == lost),
-                    Kind::Action => false,
-                }
+            || is_module && (runs_lost(o) || o.kind == Kind::File && o.path == lost)
     };
     let same = |f: &FileVersions, v: usize| {
         if lines(f, v) == 0 {
@@ -701,7 +715,15 @@ fn is_new(
             None => lines(f, v),
         }
     };
-    grew(&lines) && grew(&same) && users.iter().all(|f| same(f, removed) == 0)
+    let left_module = |f: &FileVersions| {
+        let text = versions(f)[removed];
+        module.as_deref().is_some_and(|m| text.contains(m))
+            && uses(f.path, text).is_some_and(|uses| uses.iter().any(|o| o.certain && runs_lost(o)))
+    };
+    grew(&lines)
+        && grew(&same)
+        && users.iter().all(|f| same(f, removed) == 0)
+        && (is_module || !users.iter().any(|f| left_module(f)))
 }
 
 /// The numbers and texts of the lines of `text` that hold one of `names`,

@@ -246,15 +246,98 @@ fn reports_a_package_without_main() {
     assert_found("package", &files, TOOL, &change, line);
 }
 
-#[test]
-fn reports_both_spellings_once() {
+const BY_PATH_IN_B: &str = "`run: python p/tool.py` (line 11)";
+
+/// `p/tool.py` deleted, a new step that runs the module, and a later job that
+/// runs the file by its path.
+fn both_spellings() -> Vec<File> {
     let text = format!(
         "{}  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: python p/tool.py\n",
         workflow(&step(CALL))
     );
-    let files = [removed(TOOL, TEXT, ""), ci(&text)];
-    let line = "`run: python -m p.tool` (line 7)";
-    assert_found("both", &files, TOOL, "deleted `p/tool.py`", line);
+    vec![removed(TOOL, TEXT, ""), ci(&text)]
+}
+
+#[test]
+fn reports_both_spellings_once() {
+    let files = both_spellings();
+    assert_found("both", &files, TOOL, "deleted `p/tool.py`", BY_PATH_IN_B);
+}
+
+/// A module use that is no finding must not hide the broken call by path.
+#[test]
+fn reports_a_path_beside_a_module_that_may_run() {
+    let change = "deleted `p/tool.py`";
+    let files = both_spellings();
+    let mut package = files.clone();
+    package.push(removed("p/__init__.py", TEXT, ""));
+    assert_found("package", &package, TOOL, change, BY_PATH_IN_B);
+    let mut main_added = files.clone();
+    main_added.push(removed(MAIN, "", "print(2)\n"));
+    assert_found("main added", &main_added, TOOL, change, BY_PATH_IN_B);
+    // `p/tool/__main__.py` is unchanged in the repository.
+    let unchanged = [(MAIN, TEXT)];
+    for (remover, found) in run("main", &files, Some(&Repo::new(&unchanged))) {
+        assert_eq!(found.len(), 1, "{remover:?} removes: {found:?}");
+        assert!(found[0].message.ends_with(BY_PATH_IN_B), "{found:?}");
+    }
+}
+
+/// The name of a module says nothing in a line that doesn't run it.
+#[test]
+fn reports_a_path_that_replaces_an_unrelated_line() {
+    let line = "`COPY r.txt app.py /app/` (line 2)";
+    let docker = |copy: &str| format!("FROM python:3\nCOPY {copy} /app/\n");
+    let files = [
+        removed("app.py", TEXT, ""),
+        added("Dockerfile", &docker("r.txt"), &docker("r.txt app.py")),
+    ];
+    for (remover, found) in run("app.py", &files, None) {
+        assert_eq!(found.len(), 1, "{remover:?} removes: {found:?}");
+        assert_eq!(found[0].symbol, "app.py");
+        assert!(found[0].message.ends_with(line), "{found:?}");
+    }
+    for (path, before) in [
+        ("run.py", "echo hi"),
+        (TOOL, "pytest --cov p.tool"),
+        (TOOL, "cd app && python -m p.tool"),
+    ] {
+        let command = format!("python {path}");
+        let files = [
+            removed(path, TEXT, ""),
+            added(
+                CI,
+                &format!("{HEAD}{}", step(before)),
+                &format!("{HEAD}{}", step(&command)),
+            ),
+        ];
+        let line = format!("`run: {command}` (line 6)");
+        let change = format!("deleted `{path}`");
+        assert_found(before, &files, path, &change, &line);
+    }
+}
+
+/// The remover updated its call of the module, so the call by path is the only
+/// broken one.
+#[test]
+fn reports_a_path_after_the_module_call_was_updated() {
+    let tail = "      - run: echo a\n      - run: echo b\n";
+    let with = |module: &str, end: &str| {
+        format!("{HEAD}{}{tail}{end}", step(&format!("python -m {module}")))
+    };
+    let files = [
+        removed(TOOL, TEXT, ""),
+        removed(GEN, "", TEXT),
+        file(
+            CI,
+            &with("p.tool", ""),
+            &with("p.gen", ""),
+            &with("p.tool", &step("python p/tool.py")),
+        ),
+    ];
+    let change = "moved `p/tool.py` to `p/gen.py`";
+    let line = "`run: python p/tool.py` (line 9)";
+    assert_found("updated", &files, TOOL, change, line);
 }
 
 #[test]
