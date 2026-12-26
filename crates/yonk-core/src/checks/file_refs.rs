@@ -12,9 +12,11 @@
 //! is taken to be the root) and from the files directly in
 //! `.github/workflows/`: `uses: ./path`, and a `run:` that calls a script:
 //! `./path`, or `bash`, `sh`, `python`, `python3` or `node` and a path, with
-//! or without plain arguments after it. A `run: |` block is read up to the
-//! first line that may change the directory, create the file or skip the
-//! call, which is any but a comment, `true`, `:`, `pwd`, `ls`, `mkdir`,
+//! or without plain arguments after it. `python -m p.tool` (and `python3`)
+//! runs `p/tool.py` or `p/tool/__main__.py`, and is reported if the other side
+//! removed one of them and the other isn't there. A `run: |` block is read up
+//! to the first line that may change the directory, create the file or skip
+//! the call, which is any but a comment, `true`, `:`, `pwd`, `ls`, `mkdir`,
 //! `chmod`, `set` with the options `euxo`, and an `echo` of plain or quoted
 //! text. Line scanners read both kinds of file; a use they can't read with
 //! certainty is [doubtful](Use::certain). A doubtful use is never reported,
@@ -23,6 +25,12 @@
 //! Still missed in a `run:`:
 //! - an option before the path (`python -u path`, `bash -x path`);
 //! - a quoted or variable path or argument;
+//! - `-m` with a single name (`python -m tool` may run an installed module),
+//!   with an option before it or its name attached (`-mp.tool`), or in a
+//!   workflow that mentions `PYTHONPATH` or `PYTHONSAFEPATH`;
+//! - `-m` with a module that the merge also has below another directory
+//!   (`src/p/tool.py`), or one deleted together with the `__init__.py` of its
+//!   top package: it may be installed now;
 //! - `node` with a path that doesn't end in `.js`, `.mjs` or `.cjs` (Node may
 //!   add the extension), and other programs (`python3.12`, `ruby`);
 //! - in a block, a call with a comment or a `\` after it, and one after any
@@ -93,11 +101,14 @@ enum Kind {
     File,
     /// The directory of an action, which holds one of [`ACTION_FILES`].
     Action,
+    /// A dotted Python module, which is one of its [`module_files`].
+    Module,
 }
 
 /// One place that names a path of the repository.
 struct Use<'a> {
     kind: Kind,
+    /// The path, or the dotted name of a [`Kind::Module`].
     path: &'a str,
     /// The line it is on, from 0.
     line: usize,
@@ -183,9 +194,12 @@ fn check_file(
     files: &[FileVersions],
     pending: &mut Vec<Pending>,
 ) {
-    let Some(uses) = uses(f.path, f.merged) else {
+    let Some(mut uses) = uses(f.path, f.merged) else {
         return;
     };
+    // Modules last: a module use is skipped if a path use names the same file,
+    // but one that turns out to be no break must not hide the path use.
+    uses.sort_by_key(|u| u.kind == Kind::Module);
     let mut readable = None;
     let mut seen = HashSet::new();
     for u in uses.iter().filter(|u| u.certain) {
@@ -194,22 +208,40 @@ fn check_file(
             Kind::Action => ACTION_FILES
                 .iter()
                 .find_map(|name| gone.get(format!("{}/{name}", u.path).as_str())),
+            Kind::Module => module_files(u.path)
+                .iter()
+                .find_map(|file| gone.get(file.as_str())),
         };
         let Some(&(lost, side)) = lost else { continue };
-        if !seen.insert((u.kind, u.path)) || !is_new(f, users, u, side) || is_left(files, u.path) {
+        let path = match u.kind {
+            Kind::Module => lost.path,
+            Kind::File | Kind::Action => u.path,
+        };
+        if u.kind == Kind::Module
+            && (seen.contains(&(Kind::File, path)) || may_be_module(files, u.path))
+        {
+            continue;
+        }
+        if !seen.insert((u.kind, u.path))
+            || !is_new(f, users, u, lost.path, side)
+            || is_left(files, path)
+        {
             continue;
         }
         let new = moved_to(files, lost, side).and_then(|new| match u.kind {
-            Kind::File => Some(new),
+            Kind::File | Kind::Module => Some(new),
             Kind::Action => {
                 let (dir, name) = new.rsplit_once('/')?;
                 ACTION_FILES.contains(&name).then_some(dir)
             }
         });
-        if new.is_none() && is_ignored(files, lost.path, side) {
+        if new.is_none()
+            && (is_ignored(files, lost.path, side)
+                || (u.kind == Kind::Module && is_package_gone(files, u.path)))
+        {
             continue;
         }
-        if is_workflow(f.path) && may_be_compiled(files, u.path) {
+        if is_workflow(f.path) && may_be_compiled(files, path) {
             continue;
         }
         // The strict readers cost more, so they run only for a file with
@@ -218,8 +250,8 @@ fn check_file(
             return;
         }
         let change = match new {
-            Some(new) => format!("moved `{}` to `{new}`", u.path),
-            None => format!("deleted `{}`", u.path),
+            Some(new) => format!("moved `{path}` to `{new}`"),
+            None => format!("deleted `{path}`"),
         };
         let mut absent = Vec::new();
         if side == MergeSide::Ours {
@@ -232,11 +264,17 @@ fn check_file(
                     .filter(|p| !files.iter().any(|f| f.path == p)),
             );
         }
+        if u.kind == Kind::Module {
+            // The repository is our tree, which still has what theirs deleted.
+            let in_ours = |c: &str| files.iter().any(|f| f.path == c && !f.ours.is_empty());
+            let others = module_files(u.path).into_iter();
+            absent.extend(others.filter(|c| c != lost.path && !in_ours(c)));
+        }
         pending.push(Pending {
             finding: Finding {
                 path: Some(f.path.to_string()),
                 kind: FindingKind::BrokenReference,
-                symbol: u.path.to_string(),
+                symbol: path.to_string(),
                 side: Some(side),
                 message: format!(
                     "{} {change}, but {} added `{}` (line {})",
@@ -598,37 +636,102 @@ fn is_workflow(path: &str) -> bool {
     })
 }
 
-/// Whether the other side than `remover` added the use `u` to `f`, and the
-/// remover's version has no such use left. The counts over all `users` keep
-/// quiet about a use that only moved to another file, and those of the lines
-/// with the path about one that was there in another form.
-fn is_new(f: &FileVersions, users: &[&FileVersions], u: &Use, remover: MergeSide) -> bool {
+/// The files that `python -m module` may run.
+fn module_files(module: &str) -> [String; 2] {
+    let path = module.replace('.', "/");
+    [format!("{path}.py"), format!("{path}/__main__.py")]
+}
+
+/// The name that `python -m` has for the file `path`.
+fn module_name(path: &str) -> Option<String> {
+    let stem = path.strip_suffix(".py")?;
+    let stem = stem.strip_suffix("/__main__").unwrap_or(stem);
+    Some(stem.replace('/', "."))
+}
+
+/// Whether `module` may still run in the merge: one of its files is there, or
+/// is below another directory, from which a step may install it.
+fn may_be_module(files: &[FileVersions], module: &str) -> bool {
+    module_files(module).iter().any(|c| {
+        let is_it = |path: &str| {
+            path.strip_suffix(c.as_str())
+                .is_some_and(|dir| dir.is_empty() || dir.ends_with('/'))
+        };
+        is_left(files, c) || files.iter().any(|f| !f.merged.is_empty() && is_it(f.path))
+    })
+}
+
+/// Whether the merge has no `__init__.py` left of the top package of `module`,
+/// though a side changed it. An empty one that was deleted has no text in any
+/// version.
+fn is_package_gone(files: &[FileVersions], module: &str) -> bool {
+    let package = module.split('.').next().unwrap_or(module);
+    let init = format!("{package}/__init__.py");
+    files.iter().any(|f| f.path == init && f.merged.is_empty())
+}
+
+/// Whether the other side than `remover` added the use `u` of the file `lost`
+/// to `f`, and the remover's version has no such use left. The counts over all
+/// `users` keep quiet about a use that only moved to another file, and those
+/// of the lines with the path about one that was there in another form.
+///
+/// A change between `python p/tool.py` and `python -m p.tool` is no new use.
+/// For a module, a call by path counts as the same use. For a path, only a
+/// certain call of the module that the remover left broken matters: a module's
+/// name is too short to look for in lines that say nothing about the file.
+fn is_new(
+    f: &FileVersions,
+    users: &[&FileVersions],
+    u: &Use,
+    lost: &str,
+    remover: MergeSide,
+) -> bool {
     let (removed, added) = (remover.version(), remover.other().version());
     let grew = |count: &dyn Fn(&FileVersions, usize) -> usize| {
         let total = |v| users.iter().map(|f| count(f, v)).sum::<usize>();
         count(f, added) > count(f, BASE) && total(added) > total(BASE)
     };
-    let lines = |f: &FileVersions, v: usize| mentions(versions(f)[v], u.path).count();
+    // A single name is never a module use, and may be in any line.
+    let module = module_name(lost).filter(|m| m.contains('.'));
+    let is_module = u.kind == Kind::Module;
+    let runs_lost =
+        |o: &Use| o.kind == Kind::Module && module_files(o.path).iter().any(|file| file == lost);
+    let names = [
+        u.path,
+        lost,
+        module.as_deref().filter(|_| is_module).unwrap_or(lost),
+    ];
+    let lines = |f: &FileVersions, v: usize| mentions(versions(f)[v], &names).count();
+    let is_same = |o: &Use| {
+        (o.kind, o.path) == (u.kind, u.path)
+            || is_module && (runs_lost(o) || o.kind == Kind::File && o.path == lost)
+    };
     let same = |f: &FileVersions, v: usize| {
         if lines(f, v) == 0 {
             return 0;
         }
         match uses(f.path, versions(f)[v]) {
-            Some(uses) => (uses.iter())
-                .filter(|o| (o.kind, o.path) == (u.kind, u.path))
-                .count(),
+            Some(uses) => uses.iter().filter(|o| is_same(o)).count(),
             None => lines(f, v),
         }
     };
-    grew(&lines) && grew(&same) && users.iter().all(|f| same(f, removed) == 0)
+    let left_module = |f: &FileVersions| {
+        let text = versions(f)[removed];
+        module.as_deref().is_some_and(|m| text.contains(m))
+            && uses(f.path, text).is_some_and(|uses| uses.iter().any(|o| o.certain && runs_lost(o)))
+    };
+    grew(&lines)
+        && grew(&same)
+        && users.iter().all(|f| same(f, removed) == 0)
+        && (is_module || !users.iter().any(|f| left_module(f)))
 }
 
-/// The numbers and texts of the lines of `text` that hold `path`, without
-/// comments.
-fn mentions<'t>(text: &'t str, path: &'t str) -> impl Iterator<Item = (usize, &'t str)> {
+/// The numbers and texts of the lines of `text` that hold one of `names`,
+/// without comments.
+fn mentions<'t>(text: &'t str, names: &'t [&str]) -> impl Iterator<Item = (usize, &'t str)> {
     text.lines()
         .enumerate()
-        .filter(move |(_, l)| l.contains(path) && !l.trim_start().starts_with('#'))
+        .filter(|(_, l)| names.iter().any(|n| l.contains(n)) && !l.trim_start().starts_with('#'))
 }
 
 /// Whether the merge has something at `path` after all: files below it, or a
@@ -986,17 +1089,27 @@ fn workflow_uses(text: &str) -> Option<Vec<Use<'_>>> {
         let first = job.first().map_or(0, |e| e.line);
         for u in step_uses.iter_mut().chain(&mut step_runs) {
             // Another line with the path may create the file, or test for it.
-            u.certain &= certain
-                && mentions(text, u.path)
+            let is_safe = |name: &str, own: bool| {
+                mentions(text, &[name])
                     .skip_while(|(n, _)| *n < first)
                     .take_while(|(n, _)| !end.is_some_and(|end| *n >= end))
-                    .all(|(n, line)| own_lines.contains(&(n, u.path)) || is_chmod(line));
+                    .all(|(n, line)| own && own_lines.contains(&(n, u.path)) || is_chmod(line))
+            };
+            u.certain = u.certain
+                && certain
+                && is_safe(u.path, true)
+                && (u.kind != Kind::Module || is_safe(&u.path.replace('.', "/"), false));
         }
         uses.append(&mut step_uses);
         runs.append(&mut step_runs);
     }
+    // Python may look for modules elsewhere, or not in the current directory.
+    let modules_elsewhere = runs.iter().any(|u| u.kind == Kind::Module)
+        && mentions(text, &["PYTHONPATH", "PYTHONSAFEPATH"])
+            .next()
+            .is_some();
     for u in &mut runs {
-        u.certain &= !runs_elsewhere;
+        u.certain &= !runs_elsewhere && !(modules_elsewhere && u.kind == Kind::Module);
     }
     uses.append(&mut runs);
     uses.sort_by_key(|u| u.line);
@@ -1076,9 +1189,19 @@ fn is_plain_argument(word: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || "._-/+=,".contains(c))
 }
 
-/// The script that the command `line` runs with plain arguments, if that is
-/// all it does.
-fn called_script(line: &str) -> Option<&str> {
+/// `text` as the name of a Python module in a package.
+fn dotted_module(text: &str) -> Option<&str> {
+    let is_name = |part: &str| {
+        !part.is_empty()
+            && !part.starts_with(|c: char| c.is_ascii_digit())
+            && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    (text.contains('.') && text.split('.').all(is_name)).then_some(text)
+}
+
+/// The script or module that the command `line` runs with plain arguments, if
+/// that is all it does.
+fn called_script(line: &str) -> Option<(Kind, &str)> {
     let mut words = line.split_ascii_whitespace();
     let program = words.next()?;
     let script = match program {
@@ -1089,11 +1212,17 @@ fn called_script(line: &str) -> Option<&str> {
         })?,
         _ => program.strip_prefix("./").map(|_| program)?,
     };
+    if script == "-m" && program.starts_with("python") {
+        let module = dotted_module(words.next()?)?;
+        return words
+            .all(is_plain_argument)
+            .then_some((Kind::Module, module));
+    }
     let is_option = script.starts_with(['-', '+']);
     if is_option || !words.all(is_plain_argument) {
         return None;
     }
-    plain_path(script)
+    Some((Kind::File, plain_path(script)?))
 }
 
 /// Whether the step sets no directory or unknown shell for its `run:`.
@@ -1105,8 +1234,8 @@ fn runs_here(step: &[Entry]) -> bool {
 /// The scripts the step runs. One in a block is certain if no line before it
 /// may change the directory, create the file or skip the call.
 fn script_calls<'a>(step: &[Entry<'a>]) -> Vec<Use<'a>> {
-    let call = |path, line, text, certain| Use {
-        kind: Kind::File,
+    let call = |(kind, path), line, text, certain| Use {
+        kind,
         path,
         line,
         text,
@@ -1116,9 +1245,9 @@ fn script_calls<'a>(step: &[Entry<'a>]) -> Vec<Use<'a>> {
         return Vec::new();
     };
     if let Some((value, line, text)) = e.scalar() {
-        let path = called_script(value);
-        return path
-            .map(|p| call(p, line, text, true))
+        let script = called_script(value);
+        return script
+            .map(|s| call(s, line, text, true))
             .into_iter()
             .collect();
     }
@@ -1133,10 +1262,13 @@ fn script_calls<'a>(step: &[Entry<'a>]) -> Vec<Use<'a>> {
         if text.starts_with('#') {
             continue;
         }
-        if let Some(path) = called_script(text) {
+        if let Some(script) = called_script(text) {
             // The step already fails at an earlier call of the same script.
-            let certain = safe || calls.iter().any(|c| c.certain && c.path == path);
-            calls.push(call(path, line, text, certain));
+            let certain = safe
+                || calls
+                    .iter()
+                    .any(|c| c.certain && (c.kind, c.path) == script);
+            calls.push(call(script, line, text, certain));
             safe = false; // the script may create files
         } else {
             safe &= is_harmless(text);
