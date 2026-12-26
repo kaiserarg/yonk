@@ -223,9 +223,7 @@ fn ignores_an_unclear_receiver() {
         ("written in a nested function", "p = P(1)\ndef g():\n    p.x = 2\ng()"),
         ("object.__setattr__", "p = P(1)\nobject.__setattr__(p, 'x', 2)"),
     ]);
-    let dotted = WRITER.replace("from a import P", "import a").replace("P(1)", "a.P(1)");
     for (name, after) in [
-        ("a.P", dotted),
         ("class bound twice", format!("{WRITER}\nP = 1\n")),
         ("star import", format!("from c import *\n{WRITER}")),
         ("another module", WRITER.replace("from a", "from c")),

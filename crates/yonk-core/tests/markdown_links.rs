@@ -463,3 +463,108 @@ fn malformed_text_never_panics() {
         }
     }
 }
+
+/// The page with `block`, whose `L` stands for the control line, conflicts: when
+/// both sides change that line, and when one does and prose elsewhere merges.
+fn conflicts_in(block: &str) {
+    let [base, ours, theirs] = &[BASE, OURS, THEIRS].map(|l| block.replace('L', l));
+    conflicts_on(block, [base, ours, theirs]);
+    conflicts_beside(block, [base, ours, base]);
+}
+
+#[test]
+fn a_change_in_a_math_block_conflicts() {
+    for block in [
+        "$$\nL\n$$",
+        "$$\nx\n\nL\n$$",
+        "$$ x\nL\n$$",
+        "> $$\n> L\n> $$",
+        "- $$\n  L\n  $$",
+        // Markdown doesn't count a no-break space as a blank.
+        "$$\n$$\u{a0}\nL\n$$",
+    ] {
+        conflicts_in(block);
+    }
+}
+
+#[test]
+fn a_line_that_continues_an_html_block_conflicts() {
+    for block in [
+        "<br />\nL",
+        "<div>x</div>\nL",
+        "<br />\nText.\nL",
+        "<div>\n\nText.\n\n</div>\nL",
+        "<br\n/>\nL",
+        "> <br />\n> L",
+        "<br />\n\u{a0}\nL",
+    ] {
+        conflicts_in(block);
+    }
+}
+
+#[test]
+fn an_unclosed_math_block_is_open_to_the_end() {
+    conflicts_in("$$\nx\n\nL");
+    // The lines above it still merge.
+    let [base, ours, theirs] = &beside(["$$\nx"; 3]);
+    let want = format!("{}\n$$\nx\n", page(WANT));
+    clean("above", [base, ours, theirs], &want);
+}
+
+#[test]
+fn text_after_a_block_merges() {
+    for block in [
+        "$$\nx = \\frac{a}{b}\n$$\n\nL",
+        "> $$\n> x\n> $$\n\nL",
+        "- $$\n  x\n\n  y\n  $$\n\nL",
+        "$$x$$\n\nL",
+        "```\n$$\n```\n\nL",
+        "<br />\n\nL",
+        "<!-- more -->\nL",
+    ] {
+        let [base, ours, theirs, want] =
+            [BASE, OURS, THEIRS, WANT].map(|l| page(&block.replace('L', l)));
+        clean(block, [&base, &ours, &theirs], &want);
+        let crlf = |text: &str| text.replace('\n', "\r\n");
+        clean(block, [&crlf(&base), &crlf(&ours), &crlf(&theirs)], &crlf(&want));
+    }
+}
+
+#[test]
+fn a_dollar_line_that_opens_nothing_does_not_close_the_next_block() {
+    for block in [
+        "<!--\n$$\n-->\n\n$$\nL\n$$",
+        "```\n$$\n```\n\n$$\nL\n$$",
+        "<br />\n$$\n\n$$\nL\n$$",
+        "export const a = 1\n$$\n\n$$\nL\n$$",
+        "> $$\n> x\n\n> $$\n> L\n> $$",
+        "- $$\n  x\n\nText.\n\n- $$\n  L\n  $$",
+        "$$ x\ny $$\n\n$$\nL\n$$",
+        "$$$\n$$\nL\n$$$",
+        "    $$\n\n$$\nL\n$$",
+        // Three dollars don't end math that two began.
+        "$$x$$$\nL $$",
+    ] {
+        conflicts_in(block);
+    }
+}
+
+#[test]
+fn malformed_math_never_panics() {
+    let parts = ["", "$$", "$$$", "$$ é", "> $$", "- $$", "\t$$", "<é", "<br />", "```"];
+    for a in parts {
+        for b in parts {
+            for end in ["", "\n", "\r\n"] {
+                let [base, ours, theirs] = &["x [b](v)", "[x](u) [b](v)", "x [b](w)"]
+                    .map(|line| format!("{a}{end}{line}{end}{b}{end}"));
+                each([base, ours, theirs], |path, diff, sides| {
+                    let lines = git(diff, sides);
+                    let (text, is_clean) = merge(path, diff, sides);
+                    if lines.is_clean() || !is_clean {
+                        assert_eq!((text, is_clean), (lines.text.clone(), lines.is_clean()));
+                    }
+                });
+            }
+        }
+    }
+}

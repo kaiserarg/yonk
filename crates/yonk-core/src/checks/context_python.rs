@@ -3,7 +3,8 @@
 //! raises. The `with` is in the file that defines the function, in one that
 //! imports it with `from M import lock`, or in one that calls it through its
 //! module: `with M.lock():` after `import M`, or `with m.lock():` after
-//! `import M as m` (bead yonk-1lp83.280). The other side either
+//! `import M as m` (bead yonk-1lp83.280), or the same after `from pkg import M`
+//! or `from pkg import M as m` (bead yonk-1lp83.337). The other side either
 //!
 //! - dropped `@contextmanager` (bead yonk-1lp83.103), or
 //! - changed `@contextmanager` to `@asynccontextmanager`, which `with lock():`
@@ -36,18 +37,21 @@
 //!   function at run time ([`REPLACES`], [`Target::may_be_replaced`]).
 //! - The import is a statement of the module, or of the body of the function
 //!   the call is in, and can only mean the defining file ([`Target::reaches`]).
-//! - The `a` of `a.lock()` is bound once in the whole file, by an `import` that
-//!   is a statement of the module and can only mean the defining file. Any
-//!   other use that may bind it, even as a parameter elsewhere, is a doubt
-//!   ([`Target::modules`]). A package that only imports `lock` in its
-//!   `__init__.py` is not the defining file.
+//! - The `a` of `a.lock()` is bound once in the whole file, by an `import` or
+//!   `from pkg import` that is a statement of the module and can only mean the
+//!   defining file. Any other use that may bind it, even as a parameter
+//!   elsewhere, is a doubt ([`Target::modules`]). A package that only imports
+//!   `lock` in its `__init__.py` is not the defining file.
+//! - For `from pkg import a`, no file of the merge may give `pkg` an `a` that
+//!   is not the submodule: not its `__init__.py`, not `pkg.a = fake`, not a
+//!   second `pkg` or `pkg/a` ([`Target::package_may_bind`]).
 //! - The merge has more such `with`s than the side without the decorator
 //!   alone, in the file and over all files, and more calls of anything of that
 //!   name: a `with` that only moved, lost its `try` or took the place of
 //!   `cm = lock()` was broken before the merge ([`Uses::growth`]).
 //!
-//! Limits: not reported are `a.lock()` after `import pkg.a`, `from pkg import a`
-//! or an `import a` inside a function, an `if` or a `try`, or in a file that
+//! Limits: not reported are `a.lock()` after `import pkg.a`, `from . import a`
+//! or any import of `a` inside a function, an `if` or a `try`, or in a file that
 //! keeps `a.lock` in a variable. Neither are methods, aliases of the function,
 //! names imported from a file that only imports them itself, a manager held in
 //! a variable, functions with more decorators, `return`s of anything but a
@@ -55,7 +59,9 @@
 //! tuple. Neither are a dropped `@asynccontextmanager`, one on a plain `def`,
 //! `enter_async_context(lock())` and `enter_context(lock())`, and a `with`
 //! that takes the place of an `async with` or the reverse, as the number of
-//! calls stays the same. Files the merge did not change are not seen.
+//! calls stays the same. Files the merge did not change are not seen, so a
+//! finding after `from pkg import a` can be wrong if an unchanged
+//! `pkg/__init__.py` binds `a` to something else than the submodule.
 //!
 //! Cost: no tree is read until the texts show a dropped or changed decorator
 //! and a changed file that has both the name and `with` (and `async`, if that
@@ -192,6 +198,7 @@ fn check_home(
         }
         let target = Target {
             files,
+            opaque,
             home,
             name,
             old,
@@ -508,6 +515,8 @@ struct Modules<'s> {
 /// The function `name` that `files[home]` defines.
 struct Target<'f, 'a> {
     files: &'f [FileAnalysis<'a>],
+    /// The merged texts of the files that could not be read.
+    opaque: &'f [&'f str],
     home: usize,
     name: &'f str,
     /// The kind of manager it was: what the `with`s to look for enter.
@@ -750,17 +759,22 @@ impl Target<'_, '_> {
         });
         let mut modules = Modules::default();
         for (name, imports, rebound) in found {
-            let reaches = |module| self.reaches(f, v, module);
-            if let ([(module, statement)], false) = (imports.as_slice(), rebound) {
-                // A package may bind the name of its module again.
-                if module.named_child_count() == 1
-                    && statement.parent().is_some_and(|p| p.kind() == "module")
-                    && reaches(*module) == Some(true)
-                {
+            let reached: Vec<_> = imports
+                .iter()
+                .map(|import| self.import_reaches(f, v, import))
+                .collect();
+            if let ([import], [Some(true)], false) =
+                (imports.as_slice(), reached.as_slice(), rebound)
+            {
+                // After `import p.a as m`, the package may bind `a` again.
+                let whole = import.member.is_some() || import.module.named_child_count() == 1;
+                let parent = import.statement.parent();
+                if whole && parent.is_some_and(|p| p.kind() == "module") {
                     modules.certain.push(name);
                 }
             }
-            if imports.iter().any(|(m, _)| reaches(*m) != Some(false)) {
+            // A doubt counts: the use may have been broken before.
+            if reached.iter().any(|r| *r != Some(false)) {
                 modules.possible.push(name);
             }
         }
@@ -772,7 +786,103 @@ impl Target<'_, '_> {
     /// Python runs in, or more than one file of the merge may be meant.
     fn reaches(&self, f: &FileAnalysis, v: usize, module: Node) -> Option<bool> {
         let paths = py_module_paths(module, f.path?, f.src[v])?;
-        let absolute = module.kind() == "dotted_name";
+        self.is_home(&paths, module.kind() == "dotted_name", v)
+    }
+
+    /// Whether what `import` binds in version `v` of `f` is the defining file.
+    /// `None` if that is unknown.
+    fn import_reaches(&self, f: &FileAnalysis, v: usize, import: &Import) -> Option<bool> {
+        match import.member {
+            Some(member) => {
+                let member = f.src[v].get(member.byte_range())?;
+                self.member_reaches(f, v, import.module, member)
+            }
+            None => self.reaches(f, v, import.module),
+        }
+    }
+
+    /// Whether `from package import name` in version `v` of `f` gives the
+    /// defining file as a module. `None` if it may be something else that the
+    /// package binds, or for any reason of [`Target::reaches`].
+    fn member_reaches(
+        &self,
+        f: &FileAnalysis,
+        v: usize,
+        package: Node,
+        name: &str,
+    ) -> Option<bool> {
+        if package.kind() != "dotted_name" {
+            return None;
+        }
+        let packages = py_module_paths(package, f.path?, f.src[v])?;
+        let members: Vec<String> = packages
+            .iter()
+            .filter_map(|p| p.strip_suffix("__init__.py"))
+            .flat_map(|dir| {
+                [
+                    format!("{dir}{name}.py"),
+                    format!("{dir}{name}/__init__.py"),
+                ]
+            })
+            .collect();
+        let found = self.is_home(&members, true, v);
+        if found == Some(true) && self.package_may_bind(v, &packages, &members, name) {
+            return None;
+        }
+        found
+    }
+
+    /// Whether the `name` of a package may be something else than the defining
+    /// file in version `v`. `packages` are the paths the package itself may
+    /// have, `members` those of its module `name`. Broad on purpose, and reads
+    /// only texts and paths.
+    fn package_may_bind(
+        &self,
+        v: usize,
+        packages: &[String],
+        members: &[String],
+        name: &str,
+    ) -> bool {
+        let Some(home) = self.files.get(self.home) else {
+            return true;
+        };
+        // The `__init__.py` that runs before the defining file.
+        let own_init = home.path.and_then(|path| {
+            let dir = path
+                .strip_suffix(&format!("{name}.py"))
+                .or_else(|| path.strip_suffix(&format!("{name}/__init__.py")))?;
+            Some(format!("{dir}__init__.py"))
+        });
+        let Some(own_init) = own_init else {
+            return true;
+        };
+        // An `__init__.py` that the merge didn't change is not seen, but a
+        // module that has its own name in it may be imported there by it.
+        if mentions(home.src[v], name) || self.opaque.iter().any(|t| may_bind(t, name)) {
+            return true;
+        }
+        let python = self.files.iter().enumerate();
+        python
+            .filter(|(_, m)| m.lang == Language::Python)
+            .any(|(i, m)| {
+                let src = m.src[v];
+                if may_replace(src, name) || assigns_member(src, name) {
+                    return true;
+                }
+                let Some(path) = m.path.filter(|_| i != self.home) else {
+                    return false;
+                };
+                // `pkg/a/__init__.py` hides `pkg/a.py` even when it is empty.
+                is_or_ends_with(path, members)
+                    || (is_or_ends_with(path, packages)
+                        && (path != own_init || may_bind(src, name)))
+            })
+    }
+
+    /// Whether the one file of the merge that may be at one of `paths` in
+    /// version `v` is the defining file. `None` as for [`Target::reaches`].
+    /// `absolute` paths may also be below a directory Python runs in.
+    fn is_home(&self, paths: &[String], absolute: bool, v: usize) -> Option<bool> {
         let mut found = None;
         for (i, m) in self.files.iter().enumerate() {
             let Some(path) = m.path else {
@@ -947,19 +1057,89 @@ fn receiver<'s>(attribute: Node, src: &'s str) -> Option<&'s str> {
     (object.kind() == "identifier").then(|| src.get(object.byte_range()))?
 }
 
-/// The module that an `import M` or `import M as m` binds to the identifier
-/// `node`, and that statement. `None` for the `a` of `import a.b`.
-fn module_import(node: Node) -> Option<(Node, Node)> {
+/// Whether `path` is one of `paths`, or one of them below another directory.
+fn is_or_ends_with(path: &str, paths: &[String]) -> bool {
+    paths.iter().any(|p| {
+        path.strip_suffix(p.as_str())
+            .is_some_and(|dir| dir.is_empty() || dir.ends_with('/'))
+    })
+}
+
+/// Whether the `__init__.py` with this `text` may bind `name`, so that
+/// `from pkg import name` is not the module. Broad on purpose: any mention
+/// counts.
+fn may_bind(text: &str, name: &str) -> bool {
+    let unseen = [
+        "__getattr__",
+        "__path__",
+        "modules",
+        "globals",
+        "locals",
+        "vars",
+        "setattr",
+        "__dict__",
+        "exec",
+        "eval",
+    ];
+    mentions(text, name)
+        || unseen.iter().any(|word| mentions(text, word))
+        || text
+            .split("import")
+            .skip(1)
+            .any(|rest| rest.trim_start().starts_with('*'))
+}
+
+/// Whether `text` has an assignment like `pkg.name = fake`, but not to a
+/// member of `self` or `cls`. Read without a parse.
+fn assigns_member(text: &str, name: &str) -> bool {
+    let member = format!(".{name}");
+    text.match_indices(&member).any(|(at, _)| {
+        let (Some(before), Some(after)) = (text.get(..at), text.get(at + member.len()..)) else {
+            return true;
+        };
+        let object = before
+            .rsplit(|c: char| !c.is_alphanumeric() && c != '_' && c != '.')
+            .next();
+        let assigned = after
+            .trim_start()
+            .strip_prefix('=')
+            .is_some_and(|value| !value.starts_with('='));
+        assigned && !matches!(object, Some("self" | "cls"))
+    })
+}
+
+/// An import of a module, or of what may be one.
+struct Import<'t> {
+    /// The `M` of `import M`, or the `pkg` of `from pkg import a`.
+    module: Node<'t>,
+    /// The `a` of `from pkg import a` or `from pkg import a as m`.
+    member: Option<Node<'t>>,
+    statement: Node<'t>,
+}
+
+/// The import that binds the identifier `node`: an `import M` or
+/// `from pkg import a`, each also with an alias. `None` for the `a` of
+/// `import a.b`.
+fn module_import(node: Node) -> Option<Import> {
     let import = node.parent()?;
-    let module = match import.kind() {
+    let name = match import.kind() {
         "aliased_import" if is_field(import, "alias", node) => {
             import.child_by_field_name("name")?
         }
         "dotted_name" if import.named_child_count() == 1 => import,
         _ => return None,
     };
-    let statement = import.parent().filter(|s| s.kind() == "import_statement")?;
-    Some((module, statement))
+    let statement = import.parent()?;
+    let (module, member) = match statement.kind() {
+        "import_statement" => (name, None),
+        "import_from_statement" => (statement.child_by_field_name("module_name")?, Some(name)),
+        _ => return None,
+    };
+    Some(Import {
+        module,
+        member,
+        statement,
+    })
 }
 
 /// Whether the identifier `node` is part of the name of a module or member in
@@ -1089,6 +1269,25 @@ mod tests {
         let (found, peak) = run_without_trees([dropped, user]);
         assert_eq!(found, 1);
         assert_eq!(peak, MANAGER.len().max(PLAIN.len()).max(MODULE.len()));
+
+        const MEMBER: &str =
+            "from pkg import a\n\n\ndef use():\n    with a.lock():\n        pass\n";
+        const IN_PKG: &str = "from contextlib import contextmanager\n\n\
+            @contextmanager\ndef lock():\n    yield 1\n";
+        const IN_PKG_EDITED: &str = "from contextlib import contextmanager\n\n\
+            @contextmanager\ndef lock():\n    yield 2\n";
+        const IN_PKG_PLAIN: &str = "def lock():\n    return 1\n";
+        let user = ("b.py", ["", "", MEMBER, MEMBER]);
+        for a in [
+            [IN_PKG, IN_PKG, IN_PKG, IN_PKG],
+            [IN_PKG, IN_PKG_EDITED, IN_PKG, IN_PKG_EDITED],
+        ] {
+            assert_eq!(run_without_trees([("pkg/a.py", a), user]), (0, 0), "{a:?}");
+        }
+        let dropped = ("pkg/a.py", [IN_PKG, IN_PKG_PLAIN, IN_PKG, IN_PKG_PLAIN]);
+        let (found, peak) = run_without_trees([dropped, user]);
+        assert_eq!(found, 1);
+        assert_eq!(peak, IN_PKG.len().max(MEMBER.len()));
         let user = ("b.py", ["", "", USE, USE]);
 
         const ASYNC: &str = "from contextlib import asynccontextmanager\n\n\

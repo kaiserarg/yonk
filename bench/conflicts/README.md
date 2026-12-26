@@ -287,7 +287,7 @@ be tried.
 Never commit source from these repos: some are not under an open-source license. Only
 hashes, paths and commit ids belong here.
 
-Nobody has read any result for these 11 files, so a merge of one always needs a check:
+Nobody has read any result for these 10 files, so a merge of one always needs a check:
 
 - calcom/cal.com: `apps/web/modules/bookings/components/BookingDetailsSheet.tsx` (0abdfbd4bc)
 - calcom/cal.com: `.github/workflows/devin-conflict-resolver.yml` (195b320836)
@@ -297,7 +297,6 @@ Nobody has read any result for these 11 files, so a merge of one always needs a 
 - calcom/cal.com: `packages/features/booking-audit/client/components/BookingHistory.tsx` (83c9ab4ef9)
 - calcom/cal.com: `apps/web/modules/event-types/components/tabs/setup/EventSetupTab.tsx` (d6a5d430af)
 - calcom/cal.com: `packages/features/handleMarkNoShow.ts` (eccbfa00ff)
-- calcom/cal.com: `apps/web/lib/apps/installation/[[...step]]/getServerSideProps.ts` (fb53fa4c30)
 - calcom/cal.com: `apps/web/modules/ee/workflows/components/WorkflowStepContainer.tsx` (fb53fa4c30)
 - calcom/cal.com: `apps/web/modules/shell/navigation/NavigationItem.tsx` (fb53fa4c30)
 

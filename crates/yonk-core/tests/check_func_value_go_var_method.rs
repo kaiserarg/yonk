@@ -360,9 +360,6 @@ fn a_variable_whose_type_is_not_clear_is_quiet() {
     let elsewhere = [wider_method(), takes(), same("a/d.go", "var c C")];
     let body = added("// c is a C.\nfunc U() { Use(c.H) }");
     quiet("declared in another file", &[&elsewhere[..], &[body]].concat());
-    let decl = "func Use(f func(C, int) int) {}";
-    let files = [wider_method(), same("a/use.go", decl), added("func U() { Use(C.H) }")];
-    quiet("a method expression", &files);
 }
 
 #[test]

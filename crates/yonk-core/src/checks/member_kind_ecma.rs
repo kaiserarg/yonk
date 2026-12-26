@@ -1,8 +1,8 @@
 //! A use of a TypeScript class member that no longer fits because the other
 //! side changed what kind of member it is (beads yonk-dxf04, yonk-1lp83.60,
-//! yonk-1lp83.248, yonk-1lp83.296): a property or a getter became a method and
-//! the new code still computes with it (`u.size + 1`), or a method became a
-//! getter and the new code still calls it (`u.size()`).
+//! yonk-1lp83.248, yonk-1lp83.296, yonk-1lp83.367): a property or a getter
+//! became a method and the new code still computes with it (`u.size + 1`), or a
+//! method became a getter and the new code still calls it (`u.size()`).
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
@@ -32,30 +32,42 @@
 //!     class at the top level of its file that extends exactly the class, is
 //!     the only thing of its name there, and doesn't declare the member. The
 //!     class has no base class, and its file has no `this is L` type.
+//!   - a `k` imported by name through a relative path from the class's own
+//!     file, which says `export const k = new K()`, without a type or with
+//!     exactly `K` ([`exported_instances`]), in the merge and on the side that
+//!     adds the call. The class need not be exported, but has no base class,
+//!     and its file has no `this is L` type. For this receiver alone, the getter
+//!     may also have no written type if all it does is return a literal
+//!     ([`has_literal_getter`]).
 //!
 //!   A file that sets up mocks ([`has_mock`]) may have replaced the class, so
 //!   there `new K()`, also as the value of a `k`, and subclasses don't count.
+//!   An imported `k` doesn't count if any version of the file sets up mocks.
 //! - The class's name means the class everywhere in the using file
 //!   ([`is_class_use`]), which declares it or imports it by name through a
 //!   relative path that fits no other file of the merge.
 //! - A property use counts only where a function makes no sense
 //!   ([`needs_value`]): `g(u.size)` or `return u.size` may want the method.
 //!
-//! Limits: `?.`, a getter without a written type, barrel files, default imports
-//! and path aliases are not reported. Files the merge did not change are not
-//! seen. Of namespace imports, these are missed: `new a.K()`, `extends a.K`, a
-//! property read on a `k: a.K` after the member became a method, and a file that
-//! uses the name `a` for anything else, such as a parameter or `g(a)`. Of
-//! receivers without a written type, these are missed: `var k = new K()`, a `k`
-//! that another file imports, a parameter, the result of a call, and a property
-//! read on `new K()` or such a `k` after the member became a method. A
-//! `let k = new K()` and a `k: a.K` are also missed when the class has a base
-//! class, or its file a `this is L` type. Of `this`, these are missed: one read
-//! as a property after the member became a method; one in a class with a base
-//! class other than a subclass as above, so also in a subclass of a subclass; one
-//! in a class expression, a static member, or a `function` or an object literal's
-//! method; and one in a member that also compares `this` or passes it to a call,
-//! or in a file with a `this is L` type. `super.size()` is missed too.
+//! Limits: `?.`, barrel files, default imports and path aliases are not
+//! reported. Nor is a getter without a written type, but for an imported `k` as
+//! above, and there not in a JavaScript file or beside a setter. Files the
+//! merge did not change are not seen. Of namespace imports, these are missed:
+//! `new a.K()`, `extends a.K`, a property read on a `k: a.K` after the member
+//! became a method, and a file that uses the name `a` for anything else, such
+//! as a parameter or `g(a)`. Of receivers without a written type, these are
+//! missed: `var k = new K()`; an imported `k` that its file exports with
+//! `export { k }`, as the default or with `let`, that another file than the
+//! class's creates, or that is used through a namespace (`a.k.size()`); a
+//! parameter, the result of a call, and a property read on `new K()` or such a
+//! `k` after the member became a method. A `let k = new K()` and a `k: a.K` are
+//! also missed when the class has a base class, or its file a `this is L` type.
+//! Of `this`, these are missed: one read as a property after the member became
+//! a method; one in a class with a base class other than a subclass as above,
+//! so also in a subclass of a subclass; one in a class expression, a static
+//! member, or a `function` or an object literal's method; and one in a member
+//! that also compares `this` or passes it to a call, or in a file with a
+//! `this is L` type. `super.size()` is missed too.
 //!
 //! The kind is [`FindingKind::ArityMismatch`], the one for a call that no
 //! longer fits what it calls: the merge acts on a `BrokenReference` as if the
@@ -63,14 +75,16 @@
 //!
 //! Cost: candidates come from the entities alone. Only when a side did change a
 //! member's kind, and the other side changed a file that names the class and
-//! the member, is a syntax tree read, one at a time.
+//! the member, is a syntax tree read, one at a time. After a method became a
+//! getter, a file that names only the member also has the class's file read, if
+//! that has a `const`; its own trees are read only if it names an exported `k`.
 
 use super::keys_ecma::resolves_to;
 use super::{
     count, mentions, node_field, plain_string, unwrapped, uses_ts, walk, FileAnalysis, Finding,
     FindingKind, MergeSide, BASE, MERGED,
 };
-use crate::{Entity, EntityKind};
+use crate::{Entity, EntityKind, Language};
 use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -293,13 +307,36 @@ struct Receiver<'a> {
     by_space: bool,
     /// Nothing in its scope may rebind the name.
     known: bool,
+    /// It is an instance that the class's file exports.
+    imported: bool,
     broken: usize,
+}
+
+/// What the home file's trees say about the class.
+struct Home<'a> {
+    /// The merged file exports the class by name.
+    exported: bool,
+    /// `this` in a subclass is sure to have the class's members: the class has
+    /// no base class and the file no `this is L` type. A `let k = new K()`, a
+    /// `k: a.K` and an imported `k` count only then, too.
+    plain_base: bool,
+    /// The member's type is written, or plain from a field's value. If not, only
+    /// calls on `instances` count.
+    typed: bool,
+    /// The names of the [`exported_instances`] that count.
+    instances: Vec<&'a str>,
 }
 
 impl<'a> Target<'_, 'a> {
     fn check(&self, side: MergeSide, out: &mut Vec<Finding>) {
         let Changed { class, member, .. } = self.changed;
         let (x, y) = (side.version(), side.other().version());
+        // A file that uses an exported `k` need not name the class.
+        let may_export = self.changed.now == Kind::Getter
+            && self
+                .files
+                .get(self.home)
+                .is_some_and(|f| mentions(f.src[MERGED], "const"));
         let users: Vec<usize> = (0..self.files.len())
             .filter(|&i| {
                 let f = &self.files[i];
@@ -307,20 +344,26 @@ impl<'a> Target<'_, 'a> {
                     && f.src[y] != f.src[BASE]
                     && f.src[MERGED] != f.src[x]
                     && mentions(f.src[MERGED], member)
-                    && mentions(f.src[MERGED], class)
+                    && ((may_export && i != self.home) || mentions(f.src[MERGED], class))
             })
             .collect();
         if users.is_empty() || self.may_be_elsewhere(class) {
             return;
         }
-        let Some((exported, plain_base)) = self.confirm(x, y) else {
+        let Some(home) = self.confirm(x, y) else {
             return;
         };
         for i in users {
-            if i != self.home && !exported {
+            let text = self.files[i].src[MERGED];
+            let has_instance = home.instances.iter().any(|k| mentions(text, k));
+            if !has_instance && !mentions(text, class) {
                 continue;
             }
-            if let Some((receiver, n)) = self.added(i, x, y, plain_base) {
+            let only_instances = !(home.typed && (i == self.home || home.exported));
+            if only_instances && (i == self.home || !has_instance) {
+                continue;
+            }
+            if let Some((receiver, n)) = self.added(i, x, y, &home, only_instances) {
                 out.push(self.finding(self.files[i].path, side, &receiver, n));
             }
         }
@@ -370,11 +413,8 @@ impl<'a> Target<'_, 'a> {
     }
 
     /// Check the class and the member's type in the home file's trees: `None`
-    /// if in doubt, else whether the merged file exports the class by name, and
-    /// whether `this` in a subclass is sure to have the class's members: the
-    /// class has no base class and the file no `this is L` type. A
-    /// `let k = new K()` and a `k: a.K` count only then, too.
-    fn confirm(&self, x: usize, y: usize) -> Option<(bool, bool)> {
+    /// if in doubt.
+    fn confirm(&self, x: usize, y: usize) -> Option<Home<'a>> {
         let Changed {
             class,
             member,
@@ -386,25 +426,48 @@ impl<'a> Target<'_, 'a> {
         if !(0..4).all(|v| f.tree_ok(v)) {
             return None;
         }
-        let mut exported = false;
-        let mut plain_base = false;
+        let mut home = Home {
+            exported: false,
+            plain_base: false,
+            typed: true,
+            instances: Vec::new(),
+        };
         for v in [BASE, x, y, MERGED] {
             let tree = &*f.tree(v)?;
-            let src = f.src[v];
+            let src: &'a str = f.src[v];
             let (node, by_name) = top_level_class(tree, src, class)?;
             // The last one is the merged file.
-            exported = by_name;
+            home.exported = by_name;
             // Its type counts where the member is no method.
             let typed = (now == Kind::Getter) == (v == x || v == MERGED);
             if typed && !has_plain_member(node, src, member, getter) {
-                return None;
+                let literal = now == Kind::Getter
+                    && f.lang != Language::JavaScript
+                    && has_literal_getter(node, src, member);
+                if !literal {
+                    return None;
+                }
+                home.typed = false;
             }
-            if v == MERGED && now == Kind::Getter && !has_base(node) {
-                plain_base = true;
-                walk(tree, |n| plain_base &= !is_this_guard(n));
+            if now != Kind::Getter {
+                continue;
+            }
+            if v == y {
+                home.instances = exported_instances(tree, src, class);
+            } else if v == MERGED {
+                home.plain_base = !has_base(node);
+                if home.plain_base {
+                    walk(tree, |n| home.plain_base &= !is_this_guard(n));
+                }
+                if home.plain_base && !home.instances.is_empty() {
+                    let merged = exported_instances(tree, src, class);
+                    home.instances.retain(|k| merged.contains(k));
+                } else {
+                    home.instances.clear();
+                }
             }
         }
-        Some((exported, plain_base))
+        Some(home)
     }
 
     /// How many broken uses version `y` added to file `i` that the merge has
@@ -415,9 +478,10 @@ impl<'a> Target<'_, 'a> {
         i: usize,
         x: usize,
         y: usize,
-        plain_base: bool,
+        home: &Home<'a>,
+        only_instances: bool,
     ) -> Option<(Cow<'a, str>, usize)> {
-        let uses = |v| self.uses(i, v, plain_base);
+        let uses = |v| self.uses(i, v, home, only_instances);
         let merged = uses(MERGED).filter(|u| !u.broken.is_empty())?;
         let after = uses(x)?;
         let more = merged.broken.len().checked_sub(after.broken.len())?;
@@ -446,8 +510,10 @@ impl<'a> Target<'_, 'a> {
     }
 
     /// The uses in version `v` of file `i`; `None` if it can't be judged.
-    /// `plain_base` is from [`Self::confirm`].
-    fn uses(&self, i: usize, v: usize, plain_base: bool) -> Option<Uses<'a>> {
+    /// With `only_instances`, only calls on an imported one of
+    /// `home.instances` can be broken.
+    fn uses(&self, i: usize, v: usize, home: &Home<'a>, only_instances: bool) -> Option<Uses<'a>> {
+        let plain_base = home.plain_base;
         let Changed { class, member, .. } = self.changed;
         let f = self.files.get(i)?;
         let src: &'a str = f.src[v];
@@ -497,10 +563,16 @@ impl<'a> Target<'_, 'a> {
         let mut own: Vec<usize> = Vec::new();
         let mut narrowed: Vec<usize> = Vec::new();
         let mut guarded = false;
+        // Mocks in any version: without them there, an old use could look new.
+        if i != self.home && !home.instances.is_empty() && !f.src.iter().any(|text| has_mock(text))
+        {
+            let of_home = |source: &str| self.is_home(f.path, source);
+            receivers = imported_instances(tree, src, &home.instances, of_home);
+        }
         // The `new K()` of each broken use right on it.
         let mut created: Vec<Cow<'a, str>> = Vec::new();
         walk(tree, |node| match node.kind() {
-            "this" if getter => {
+            "this" if getter && !only_instances => {
                 // `isL(): this is L` narrows at any call of it.
                 guarded |= is_this_guard(node);
                 let broken = self.is_broken(node, src);
@@ -515,7 +587,7 @@ impl<'a> Target<'_, 'a> {
                     of.extend(member.map(|(id, _)| id));
                 }
             }
-            "new_expression" if real => {
+            "new_expression" if real && !only_instances => {
                 if is_new_of(node, src, local) && self.is_broken(outermost(node).0, src) {
                     let empty = node
                         .child_by_field_name("arguments")
@@ -528,7 +600,9 @@ impl<'a> Target<'_, 'a> {
             "member_expression" => {
                 all += usize::from(node_field(node, "property", src) == Some(member));
             }
-            "required_parameter" | "optional_parameter" | "variable_declarator" => {
+            "required_parameter" | "optional_parameter" | "variable_declarator"
+                if !only_instances =>
+            {
                 receivers.extend(receiver(
                     node,
                     src,
@@ -572,7 +646,7 @@ impl<'a> Target<'_, 'a> {
         let mut broken = if receivers.is_empty() {
             Vec::new()
         } else {
-            self.broken(tree, src, receivers)
+            self.broken(tree, src, receivers)?
         };
         if !guarded {
             own.retain(|member| !narrowed.contains(member));
@@ -609,12 +683,14 @@ impl<'a> Target<'_, 'a> {
     }
 
     /// The receiver of each broken use of the member on one of `receivers`.
+    /// `None` if the name of an imported one may be rebound: an old use of it
+    /// could look new.
     fn broken(
         &self,
         tree: &Tree,
         src: &'a str,
         mut receivers: Vec<Receiver<'a>>,
-    ) -> Vec<Cow<'a, str>> {
+    ) -> Option<Vec<Cow<'a, str>>> {
         // Nodes come in the order they start in, so the receivers in scope are
         // a stack, the innermost last.
         receivers.sort_by_key(|r| (r.scope.start, Reverse(r.scope.end)));
@@ -654,11 +730,15 @@ impl<'a> Target<'_, 'a> {
                 innermost = false;
             }
         });
-        receivers
+        if receivers.iter().any(|r| r.imported && !r.known) {
+            return None;
+        }
+        let broken = receivers
             .iter()
             .filter(|r| r.known)
             .flat_map(|r| std::iter::repeat(Cow::Borrowed(r.name)).take(r.broken))
-            .collect()
+            .collect();
+        Some(broken)
     }
 
     /// Whether `node`, a receiver, is the `u` of a use of the member that
@@ -841,17 +921,102 @@ fn has_plain_member(class: Node, src: &str, name: &str, getter: bool) -> bool {
     found
 }
 
+/// Whether `class` has a getter `name` without a written type that only returns
+/// a literal, so its type is a primitive. The type of a setter beside it could
+/// be the getter's instead.
+fn has_literal_getter(class: Node, src: &str, name: &str) -> bool {
+    let Some(body) = class.child_by_field_name("body") else {
+        return false;
+    };
+    let mut literal = false;
+    let mut c = body.walk();
+    for m in body.named_children(&mut c) {
+        if m.kind() != "method_definition" {
+            continue;
+        }
+        let Some(named) = m.child_by_field_name("name") else {
+            return false;
+        };
+        if has_child(m, "set") {
+            // `set 'size'(v)` and `set [size](v)` may be of that name too.
+            let other = matches!(
+                named.kind(),
+                "property_identifier" | "private_property_identifier"
+            ) && src.get(named.byte_range()) != Some(name);
+            if !other {
+                return false;
+            }
+        } else if has_child(m, "get") && src.get(named.byte_range()) == Some(name) {
+            literal = m.child_by_field_name("return_type").is_none()
+                && m.child_by_field_name("body")
+                    .and_then(only_child)
+                    .filter(|s| s.kind() == "return_statement")
+                    .and_then(only_child)
+                    .is_some_and(is_literal);
+        }
+    }
+    literal
+}
+
+/// The one named child of `node` that is no comment, if there is just one.
+fn only_child(node: Node) -> Option<Node> {
+    let mut c = node.walk();
+    let mut children = node
+        .named_children(&mut c)
+        .filter(|n| n.kind() != "comment");
+    let only = children.next()?;
+    children.next().is_none().then_some(only)
+}
+
+fn is_literal(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "number" | "string" | "template_string" | "true" | "false"
+    )
+}
+
+/// The name of each `export const k = new class(..)` at the top level, without
+/// a type or with exactly `class`.
+fn exported_instances<'a>(tree: &Tree, src: &'a str, class: &str) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let root = tree.root_node();
+    let mut c = root.walk();
+    for statement in root.named_children(&mut c) {
+        let Some(declaration) = Some(statement)
+            .filter(|s| s.kind() == "export_statement")
+            .and_then(|s| s.child_by_field_name("declaration"))
+            .filter(|d| {
+                d.kind() == "lexical_declaration" && node_field(*d, "kind", src) == Some("const")
+            })
+        else {
+            continue;
+        };
+        let mut c = declaration.walk();
+        for d in declaration.named_children(&mut c) {
+            let of_class = d.child_by_field_name("type").is_none()
+                || annotated(d, "type").is_some_and(|t| {
+                    t.kind() == "type_identifier" && src.get(t.byte_range()) == Some(class)
+                });
+            let created = d
+                .child_by_field_name("value")
+                .is_some_and(|v| is_new_of(v, src, class));
+            if of_class && created {
+                let name = d
+                    .child_by_field_name("name")
+                    .filter(|n| n.kind() == "identifier");
+                out.extend(name.and_then(|n| src.get(n.byte_range())));
+            }
+        }
+    }
+    out
+}
+
 /// Whether the type or else the value of field `node` is a plain one.
 fn plain_field(node: Node, src: &str) -> bool {
     if node.child_by_field_name("type").is_some() {
         return annotated(node, "type").is_some_and(|t| is_plain(t, src));
     }
-    node.child_by_field_name("value").is_some_and(|v| {
-        matches!(
-            v.kind(),
-            "number" | "string" | "template_string" | "true" | "false"
-        )
-    })
+    node.child_by_field_name("value").is_some_and(is_literal)
 }
 
 /// The type in the annotation that is `node`'s field `field`.
@@ -959,6 +1124,60 @@ fn imports<'a>(tree: &Tree, src: &'a str, class: &str) -> (Vec<Import<'a>>, Vec<
     (out, spaces)
 }
 
+/// A receiver for each of `instances` that the file imports by name, as a value,
+/// from a module that is `of_home`. Its scope is the whole file.
+fn imported_instances<'a>(
+    tree: &Tree,
+    src: &'a str,
+    instances: &[&str],
+    of_home: impl Fn(&str) -> bool,
+) -> Vec<Receiver<'a>> {
+    let mut out = Vec::new();
+    let root = tree.root_node();
+    let mut c = root.walk();
+    for statement in root.named_children(&mut c) {
+        if statement.kind() != "import_statement" || has_child(statement, "type") {
+            continue;
+        }
+        let source = statement
+            .child_by_field_name("source")
+            .and_then(|s| plain_string(s, src));
+        if !source.is_some_and(&of_home) {
+            continue;
+        }
+        let mut c = statement.walk();
+        for clause in statement.named_children(&mut c) {
+            let mut c = clause.walk();
+            for named in clause.named_children(&mut c) {
+                let mut c = named.walk();
+                for spec in named.named_children(&mut c) {
+                    if spec.kind() != "import_specifier"
+                        || has_child(spec, "type")
+                        || !node_field(spec, "name", src).is_some_and(|n| instances.contains(&n))
+                    {
+                        continue;
+                    }
+                    let local = spec
+                        .child_by_field_name("alias")
+                        .or_else(|| spec.child_by_field_name("name"));
+                    out.extend(local.and_then(|local| {
+                        Some(Receiver {
+                            name: src.get(local.byte_range())?,
+                            declared: local.id(),
+                            scope: root.byte_range(),
+                            by_space: false,
+                            known: true,
+                            imported: true,
+                            broken: 0,
+                        })
+                    }));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The receiver that the parameter or declarator `node` declares, if it is a
 /// plain name annotated with exactly `class` or a type that is `in_space`, or,
 /// with `own`, a `const` (or `let`, with `with_let`) that is a `new class(..)`.
@@ -1013,6 +1232,7 @@ fn receiver<'a>(
         scope: scope.byte_range(),
         by_space,
         known: true,
+        imported: false,
         broken: 0,
     })
 }
@@ -1459,6 +1679,43 @@ mod tests {
             // One tree at a time.
             assert!(peak <= getter.len().max(user.len()), "{peak}: {used}");
         }
+    }
+
+    #[test]
+    fn no_tree_is_read_for_an_exported_instance_unless_a_method_became_a_getter() {
+        let method = "export class U {\n  size() {\n    return 1;\n  }\n}\n\n\
+                      export const k = new U();\n";
+        let user = "import { k } from './u';\n\nexport const n = k.size();\n";
+        let cost_of = |after: &str, user: &str| {
+            cost(&[
+                FileVersions {
+                    path: "u.ts",
+                    base: method,
+                    ours: after,
+                    theirs: method,
+                    merged: after,
+                },
+                FileVersions {
+                    path: "b.ts",
+                    base: "",
+                    ours: "",
+                    theirs: user,
+                    merged: user,
+                },
+            ])
+        };
+        let (peak, found) = cost_of(&method.replace("return 1", "return 2"), user);
+        assert_eq!((peak, found.len()), (0, 0), "a method body edit");
+        let getter = method.replace("size()", "get size()");
+        let (peak, found) = cost_of(&getter, user);
+        assert_eq!(found.len(), 1);
+        // One tree at a time.
+        assert!(peak <= getter.len().max(user.len()), "{peak}");
+        // A file that names neither the class nor an instance is not read.
+        let other = format!("export const n = x.size();\n// {}\n", "-".repeat(500));
+        let (peak, found) = cost_of(&getter, &other);
+        assert!(found.is_empty());
+        assert!(peak <= getter.len(), "{peak}");
     }
 
     #[test]

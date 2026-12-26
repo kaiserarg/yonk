@@ -1143,6 +1143,94 @@ fn a_long_chain_of_barrels_is_silent() {
     }
 }
 
+// Bead yonk-xgur0: the use is `const { b } = K`.
+
+#[test]
+fn a_destructured_key_is_reported() {
+    for added in [
+        "const { b } = K;",
+        "const { a, b } = K;",
+        "let { b } = K;",
+        "var { b } = K;",
+        "export const { b } = K;",
+        "const { b } = (K)!;",
+        "const { b, ...rest } = K;",
+        "const { a = 1, /* n */ b } = K;",
+        "function h() {\n  const { b } = K;\n  return b;\n}",
+        // Destructuring another key does not hide a use.
+        "const { a } = K;\none(K.b);",
+        "const { b = 1 } = K;\none(K.b);",
+    ] {
+        assert_broken(added, &[object("x.ts", AB, A, added)], "x.ts");
+    }
+    let added = "const { b } = K;";
+    assert_broken("js", &[object("x.js", AB, A, added)], "x.js");
+
+    for (head, added) in [
+        ("import { K } from './k';", added),
+        ("import { K as L } from './k';", "const { b } = L;"),
+        (SPACE, "const { b } = m.K;"),
+        (SPACE, "const { b } = (m.K)!;"),
+    ] {
+        assert_broken(&format!("{head} {added}"), &k_and(head, added), "u.ts");
+    }
+}
+
+#[test]
+fn a_key_destructured_through_an_unchanged_barrel_is_reported() {
+    let repo = [("barrel.ts", "export { K } from './k';\n")];
+    for (head, added) in [
+        (FROM_BARREL, "const { b } = K;"),
+        (SPACE_BARREL, "const { b } = m.K;"),
+        (SPACE_BARREL, "const { b } = (m.K)!;"),
+    ] {
+        assert_broken_behind(added, &k_and(head, added), &repo);
+    }
+}
+
+#[test]
+fn a_key_destructured_from_a_spreading_object_is_reported() {
+    let using = || user("u.ts", "import { K } from './icons.js';\n", "const { b } = K;");
+    assert_broken("in the merge", &[lib(), icons(ICONS), using()], "u.ts");
+    assert_broken_in("unchanged", &[lib(), using()], &[("icons.ts", ICONS)]);
+}
+
+#[test]
+fn a_destructuring_that_is_not_certain_or_copes_is_silent() {
+    for added in [
+        // Copes, or takes another key.
+        "const { a } = K;",
+        "const { b = 1 } = K;",
+        "const { ...rest } = K;",
+        "const { b } = other;",
+        // Not certain.
+        "const { b: x } = K;",
+        "const { b: { c } } = K;",
+        "const { ['b']: x } = K;",
+        "const { b }: T = K;",
+        "const { b } = K as T;",
+        "const { b } = K || {};",
+        "let b;\n({ b } = K);",
+        "function h({ b } = K) {}",
+        "for (const { b } of K) one(b);",
+        // Shadowed.
+        "function h(K) {\n  const { b } = K;\n}",
+        "function h() {\n  const { K } = K;\n  const { b } = K;\n}",
+    ] {
+        assert_silent(added, &[object("x.ts", AB, A, added)]);
+    }
+    for added in ["const { b } = m?.K;", "const { b = 1 } = m.K;"] {
+        assert_silent(added, &k_and(SPACE, added));
+    }
+}
+
+#[test]
+fn a_destructured_key_that_was_broken_before_is_silent() {
+    let before = format!("{AB}const {{ b }} = K;\n");
+    let after = format!("{A}const {{ b }} = K;\n");
+    assert_silent("removing side", &[object("x.ts", &before, &after, USE)]);
+}
+
 /// Exactly one finding, for `K.b` in `u.ts`, with the barrel read from `repo`.
 fn assert_broken_behind(what: &str, files: &[File], repo: &[(&str, &str)]) {
     for side in SIDES {

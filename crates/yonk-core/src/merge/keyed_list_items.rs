@@ -20,7 +20,14 @@
 //! or a new object that uses a name the other side's list doesn't, is `None`:
 //! the unit stays a conflict. The result is parsed again and must hold exactly
 //! the items meant.
+//!
+//! When the two objects go to different places of the list, git's line merge
+//! is clean, also if they are two versions of one entry: the same `name`,
+//! another `url`. [`doubled`] finds that in a clean merge, in any list of a
+//! constant, and the unit becomes a conflict (bead yonk-cw5k9.53). It can only
+//! refuse a merge, never make one. Names are compared as `list_append` does.
 
+use super::object_keys::{literal, ItemName, Shape};
 use crate::parse::{named_children, parse_with_tree};
 use crate::{EntityKind, Language};
 use std::collections::{HashMap, HashSet};
@@ -110,6 +117,161 @@ pub(super) fn merge(texts: [&str; 3], kind: EntityKind, lang: Language) -> Optio
         .map(|it| it.text)
         .eq(want.into_iter().flatten().map(|it| it.text))
         .then(|| [before, &merged].concat())
+}
+
+/// Whether a list in `merged`, a clean merge of the units `texts` (base, ours
+/// and theirs), holds two different objects that have, or may have, one
+/// `name`, while that list repeats no `name` in any input.
+pub(super) fn doubled(lang: Language, kind: EntityKind, texts: [&str; 3], merged: &str) -> bool {
+    if kind != EntityKind::Constant
+        || !matches!(
+            lang,
+            Language::TypeScript | Language::Tsx | Language::JavaScript
+        )
+        || !merged.contains("name")
+    {
+        return false;
+    }
+    let [_, ours, theirs] = texts;
+    // A list that is one side's as it stands is that side's own choice.
+    let own = |list: &str| ours.contains(list) || theirs.contains(list);
+    let mut suspects = named_lists(lang, merged, own).unwrap_or_default();
+    suspects.retain(|list| list.repeats_differently() || list.has_unsure_pair());
+    if suspects.is_empty() {
+        return false;
+    }
+    // An input that can't be read explains no repeat.
+    let inputs = texts.map(|text| named_lists(lang, text, |_| false).unwrap_or_default());
+    suspects.iter().any(|list| {
+        let [b, o, t] = inputs.each_ref().map(|lists| list.closest(lists));
+        if [b, o, t].into_iter().flatten().any(NamedList::repeats) {
+            return false;
+        }
+        list.repeats_differently() || list.unsure_from_both([b, o, t])
+    })
+}
+
+/// The objects with a `name` in one list, in order: their text and `name`.
+struct NamedList(Vec<(String, ItemName)>);
+
+/// Every list in `unit` that holds objects with a `name`, at any depth, but
+/// for those whose source text `skip` accepts. Comments, spreads and other
+/// items in a list are passed over. `None` if `unit` doesn't parse.
+fn named_lists(lang: Language, unit: &str, skip: impl Fn(&str) -> bool) -> Option<Vec<NamedList>> {
+    let (_, src) = split_closers(unit);
+    let parsed = parse_with_tree(lang, src).ok()?;
+    let mut lists = Vec::new();
+    let mut todo = vec![parsed.tree.root_node()];
+    while let Some(node) = todo.pop() {
+        let children = named_children(node);
+        if node.kind() == "array" && !src.get(node.byte_range()).map_or(true, &skip) {
+            let items: Vec<&str> = children
+                .iter()
+                .filter(|n| !matches!(n.kind(), "comment" | "spread_element"))
+                .filter_map(|n| src.get(n.byte_range()))
+                .filter(|text| text.contains("name"))
+                .collect();
+            lists.extend(named_list(lang, &items));
+        }
+        todo.extend(children);
+    }
+    Some(lists)
+}
+
+/// Reads the `name`s of `items` with the reader `list_append` uses, which
+/// takes a constant that is one plain list.
+fn named_list(lang: Language, items: &[&str]) -> Option<NamedList> {
+    if items.is_empty() {
+        return None;
+    }
+    let unit = format!("const x = [\n{}\n];\n", items.join(",\n"));
+    let named: Vec<_> = literal(lang, &unit, Shape::List)?
+        .items
+        .into_iter()
+        .filter_map(|it| Some((it.text.to_owned(), it.name?)))
+        .collect();
+    (!named.is_empty()).then_some(NamedList(named))
+}
+
+/// A `name` that can be compared: whether it is a plain string, and its text.
+fn certain(name: &ItemName) -> Option<(bool, &str)> {
+    match name {
+        ItemName::Plain(text) => Some((true, text)),
+        ItemName::Code(text) => Some((false, text)),
+        ItemName::Unsure => None,
+    }
+}
+
+impl NamedList {
+    /// Whether two items have one `name`.
+    fn repeats(&self) -> bool {
+        let mut seen = HashSet::new();
+        let mut names = self.0.iter().filter_map(|(_, name)| certain(name));
+        names.any(|name| !seen.insert(name))
+    }
+
+    /// Whether two items with different text have one `name`.
+    fn repeats_differently(&self) -> bool {
+        let mut first = HashMap::new();
+        self.0.iter().any(|(text, name)| {
+            certain(name).is_some_and(|name| *first.entry(name).or_insert(text) != text)
+        })
+    }
+
+    /// Whether an item's `name` may equal that of another, different item.
+    fn has_unsure_pair(&self) -> bool {
+        self.0.iter().any(|(_, name)| *name == ItemName::Unsure)
+            && self.0.windows(2).any(|w| matches!(w, [a, b] if a.0 != b.0))
+    }
+
+    /// Whether ours and theirs each brought an item of this merged list, and
+    /// the `name`s of the two may be equal.
+    fn unsure_from_both(&self, inputs: [Option<&NamedList>; 3]) -> bool {
+        let [b, o, t] = inputs.map(|list| list.map(NamedList::texts).unwrap_or_default());
+        // The items only `side` has.
+        let brought = |side: &HashSet<&str>, other: &HashSet<&str>| -> Vec<&ItemName> {
+            self.0
+                .iter()
+                .filter(|(text, _)| {
+                    let text = text.as_str();
+                    side.contains(text) && !other.contains(text) && !b.contains(text)
+                })
+                .map(|(_, name)| name)
+                .collect()
+        };
+        let (ours, theirs) = (brought(&o, &t), brought(&t, &o));
+        let unsure = |names: &[&ItemName]| names.contains(&&ItemName::Unsure);
+        !ours.is_empty() && !theirs.is_empty() && (unsure(&ours) || unsure(&theirs))
+    }
+
+    fn texts(&self) -> HashSet<&str> {
+        self.0.iter().map(|(text, _)| text.as_str()).collect()
+    }
+
+    /// The list of `lists` that this merged one comes from: the one that
+    /// shares most items, where the same `name` alone counts half. Not found
+    /// by its place, which a list added above it shifts.
+    fn closest<'l>(&self, lists: &'l [NamedList]) -> Option<&'l NamedList> {
+        let mut best = (0, None);
+        for list in lists {
+            let texts = list.texts();
+            let names: HashSet<_> = list.0.iter().filter_map(|(_, n)| certain(n)).collect();
+            let points = self.0.iter().map(|(text, name)| {
+                if texts.contains(text.as_str()) {
+                    2
+                } else {
+                    usize::from(certain(name).is_some_and(|name| names.contains(&name)))
+                }
+            });
+            let score: usize = points.sum();
+            // Of two that fit alike, the one that explains no repeat.
+            let tie = score > 0 && score == best.0;
+            if score > best.0 || (tie && best.1.is_some_and(NamedList::repeats)) {
+                best = (score, Some(list));
+            }
+        }
+        best.1
+    }
 }
 
 /// `unit`, cut where its own code starts: after whitespace and the closers of

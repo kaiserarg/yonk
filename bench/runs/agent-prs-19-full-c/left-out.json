@@ -1,0 +1,5 @@
+{
+ "getsentry/sentry": "time limit: stopped during pairs, after about 9 minutes with all three tools running at once (Yonk, weave and Mergiraf had reached between pair 25 and pair 43 of 80); the 18 landed merges were not started",
+ "microsoft/vscode": "time limit: not started",
+ "BerriAI/litellm": "time limit: not started"
+}

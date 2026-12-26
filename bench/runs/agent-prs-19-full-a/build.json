@@ -1,0 +1,14 @@
+{
+ "yonk": {
+  "commit": "961aa46d3f64d098d5ff956f8b651c2f39d0d884",
+  "version": "yonk 0.0.1",
+  "sha256": "ade18a6a453ceb36a76d7a1bb27b3938bcb5da4742d110b5391f6a318aa6af7d",
+  "build": "cargo build --release -p yonk --locked",
+  "same_source": [
+   "2d5e417975b878c94a75d7e297cec18afa13e480"
+  ]
+ },
+ "weave": "weave-driver 0.7.1",
+ "mergiraf": "mergiraf 0.20.0",
+ "git": "git version 2.43.0"
+}
