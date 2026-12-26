@@ -87,12 +87,33 @@
 //! gave a method; and a supertype the merge doesn't show, of the interface or of
 //! a class around the lambda.
 //!
+//! # An interface that became a class
+//!
+//! Also here, as [`FindingKind::BrokenReference`]: one side turns an interface
+//! into a class, the other adds a lambda or method reference that initializes a
+//! field, an interface constant or a local of its type. An added `implements K`
+//! is reported by [`modifiers_java`](super::modifiers_java). `class U extends K`
+//! and `new K() { .. }` are right after the change and never reported.
+//!
+//! The interface is found by the rules above, and it must be the only type of
+//! its name, in one file, in every version. Nothing is reported when the side
+//! that made the class left any such use of the name itself, an `implements`
+//! included, or kept `@FunctionalInterface` on it; when the use was broken on its
+//! own side (an interface the file can't see, or one that is not surely
+//! functional); or when a file that can't be read may declare the type.
+//!
+//! Still missed: `interface J extends K`; a lambda that is returned, an argument,
+//! in a `var`, behind a cast or a ternary, or assigned after the declaration; an
+//! interface imported by `import p.*`, that became a record or an enum, or that
+//! was `sealed`; and a name declared twice.
+//!
 //! # Cost
 //!
 //! Nothing unless a side changed a Java file with the word `interface`, or
 //! wrote one with the word `permits`. Then one walk of each Java file in base,
 //! ours and theirs, and in the merged text only when an interface gained a
-//! method or a type became `sealed`.
+//! method, a type became `sealed`, or an interface became a class and the other
+//! side has such a lambda for it.
 
 use super::{walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -177,11 +198,26 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     } else {
         Vec::new()
     };
-    if grown.is_empty() && sealed.is_empty() {
+    let turned = if grows {
+        turned(&base, &ours, &theirs)
+    } else {
+        Vec::new()
+    };
+    if grown.is_empty() && sealed.is_empty() && turned.is_empty() {
         return;
     }
     let Some(merged) = Version::new(&files, MERGED) else {
         return;
+    };
+    let reference = |file: usize, name: &str, side, message| Finding {
+        path: files
+            .get(file)
+            .and_then(|f| f.path)
+            .map(|path| path.to_string()),
+        kind: FindingKind::BrokenReference,
+        symbol: name.to_string(),
+        side: Some(side),
+        message,
     };
     for (name, side) in sealed {
         let (sealer, other) = match side {
@@ -193,34 +229,27 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
             side,
             [&base, sealer, other, &merged],
             opaque,
-            |file, message| {
-                out.push(Finding {
-                    path: files
-                        .get(file)
-                        .and_then(|f| f.path)
-                        .map(|path| path.to_string()),
-                    kind: FindingKind::BrokenReference,
-                    symbol: name.to_string(),
-                    side: Some(side),
-                    message,
-                });
-            },
+            |file, message| out.push(reference(file, name, side, message)),
+        );
+    }
+    for (name, side) in turned {
+        let (maker, other) = match side {
+            MergeSide::Ours => (&ours, &theirs),
+            MergeSide::Theirs => (&theirs, &ours),
+        };
+        not_an_interface(
+            name,
+            side,
+            [&base, maker, other, &merged],
+            opaque,
+            |file, message| out.push(reference(file, name, side, message)),
         );
     }
     if grown.is_empty() {
         return;
     }
     for (site, side, message) in lambdas([&base, &ours, &theirs, &merged], &grown, opaque) {
-        out.push(Finding {
-            path: files
-                .get(site.file)
-                .and_then(|f| f.path)
-                .map(|path| path.to_string()),
-            kind: FindingKind::BrokenReference,
-            symbol: site.interface.to_string(),
-            side: Some(side),
-            message,
-        });
+        out.push(reference(site.file, site.interface, side, message));
     }
 
     let mut missing: Vec<(usize, Member)> = Vec::new();
@@ -369,6 +398,111 @@ fn sealed<'a>(
     out
 }
 
+/// The interfaces exactly one side turned into a class, and that side, where the
+/// other side has a lambda or method reference for one. Each is the only type of
+/// its name, in one file, in every version.
+fn turned<'a>(
+    base: &Version<'a>,
+    ours: &Version<'a>,
+    theirs: &Version<'a>,
+) -> Vec<(&'a str, MergeSide)> {
+    let mut out = Vec::new();
+    for name in base.by_name.keys() {
+        let (Some(b), Some(o), Some(t)) = (
+            base.interface(name),
+            ours.only_type(name),
+            theirs.only_type(name),
+        ) else {
+            continue;
+        };
+        if b.file != o.file || b.file != t.file {
+            continue;
+        }
+        let (side, class, interface, other) = match (o.kind, t.kind) {
+            (Kind::Class, Kind::Interface) => (MergeSide::Ours, o, t, theirs),
+            (Kind::Interface, Kind::Class) => (MergeSide::Theirs, t, o, ours),
+            _ => continue,
+        };
+        let has_site = || {
+            let mut sites = other.sites.iter();
+            sites.any(|s| s.interface == *name && !s.returned)
+        };
+        // A class marked so does not compile, and no lambda can stand for a
+        // `sealed` interface.
+        if !class.functional_annotation && !interface.is_sealed && has_site() {
+            out.push((*name, side));
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+/// Report, by file and message, each lambda or method reference for `name` that
+/// is new on the other side and wrong now that `side` made it a class.
+fn not_an_interface(
+    name: &str,
+    side: MergeSide,
+    [base, maker, other, merged]: [&Version; 4],
+    opaque: &[&str],
+    mut report: impl FnMut(usize, String),
+) {
+    let (Some(old), Some(new)) = (maker.only_type(name), merged.only_type(name)) else {
+        return;
+    };
+    if new.kind != Kind::Class || new.file != old.file || may_declare(opaque, name) {
+        return;
+    }
+    // Broken before the merge, by any use that may be of this type.
+    let names_it = |s: &Super| {
+        let last = s.path.and_then(|p| p.rsplit_once('.')).map(|(_, n)| n);
+        s.listed && (s.name == Some(name) || last == Some(name))
+    };
+    if maker.types.iter().flat_map(|ty| &ty.supers).any(names_it)
+        || maker.sites.iter().any(|s| s.interface == name)
+    {
+        return;
+    }
+
+    let was_functional = || {
+        let asked = other.asked(other.only(name)?)?;
+        Some(asked.len() == 1 && !asked.iter().any(|(_, i, _)| may_declare(opaque, i)))
+    };
+    let mut sites = merged
+        .sites
+        .iter()
+        .filter(|s| s.interface == name && !s.returned)
+        .peekable();
+    if sites.peek().is_none() || was_functional() != Some(true) {
+        return;
+    }
+    for site in sites {
+        let is_new = !base.sites.iter().any(|s| base.same_site(s, merged, site))
+            && other.sites.iter().any(|s| {
+                other.same_site(s, merged, site)
+                    && other
+                        .resolve(s.file, name, s.at)
+                        .is_some_and(|t| other.accessible(t, s.file))
+            });
+        if !is_new
+            || merged.resolve(site.file, name, site.at).is_none()
+            || !merged.known(site.within)
+        {
+            continue;
+        }
+        report(
+            site.file,
+            format!(
+                "`{name}` became a class in {} and is no longer an interface, but `{}` from {} is a {} (line {})",
+                side.name(),
+                site.name,
+                side.other().name(),
+                site.value(),
+                site.line,
+            ),
+        );
+    }
+}
+
 /// Report, by file and message, each subtype of `name` that is new on the other
 /// side and that the `permits` list `side` wrote does not name.
 fn not_permitted(
@@ -504,11 +638,7 @@ fn broken_lambda(
     let methods: Vec<String> = new.iter().map(|(m, _)| format!("`{m}`")).collect();
     let noun = if new.len() == 1 { "method" } else { "methods" };
     let verb = if site.returned { "returns" } else { "is" };
-    let value = if site.is_lambda {
-        "lambda"
-    } else {
-        "method reference"
-    };
+    let value = site.value();
     Some((
         side,
         format!(
@@ -541,8 +671,12 @@ struct Super<'a> {
     /// `None` for a form not read.
     name: Option<&'a str>,
     /// The text of a name written `p.K`, in an `implements` list or an
-    /// interface's `extends`. Only [`Version::missing`] reads it.
+    /// interface's `extends`. Only [`Version::missing`] and
+    /// [`not_an_interface`] read it.
     path: Option<&'a str>,
+    /// In an `implements` list or an interface's `extends`, where only an
+    /// interface may stand.
+    listed: bool,
     /// The line it is on, from 1.
     line: usize,
 }
@@ -572,9 +706,10 @@ struct Type<'a> {
     /// count each; without those every object has. `None` when a lambda may not
     /// stand for them, or that is unclear.
     asks: Option<Vec<Method<'a>>>,
-    /// Marked `@FunctionalInterface`.
+    /// A class or interface marked `@FunctionalInterface`.
     functional_annotation: bool,
     is_abstract: bool,
+    is_public: bool,
     /// It may have methods its text does not show.
     unclear: bool,
 }
@@ -625,6 +760,17 @@ struct Site<'a> {
     at: usize,
     /// The line it is on, from 1.
     line: usize,
+}
+
+impl Site<'_> {
+    /// What a message calls it.
+    fn value(&self) -> &'static str {
+        if self.is_lambda {
+            "lambda"
+        } else {
+            "method reference"
+        }
+    }
 }
 
 /// The names one version of a file binds, besides its types.
@@ -827,6 +973,16 @@ impl<'a> Version<'a> {
             _ => false,
         };
         (ty.top_level && found).then_some(t)
+    }
+
+    /// Whether `file` may use type `t`: it is `public`, or in the same file or
+    /// package.
+    fn accessible(&self, t: usize, file: usize) -> bool {
+        let Some(ty) = self.types.get(t) else {
+            return false;
+        };
+        let package = |file: usize| self.files.get(file).map(|names| names.package);
+        ty.is_public || ty.file == file || package(ty.file) == package(file)
     }
 
     /// The top-level interface of the merge that `path`, written `p.K` in `file`,
@@ -1102,6 +1258,7 @@ fn declared<'a>(node: Node, src: &'a str, outer: Option<usize>) -> Option<Type<'
         asks: Some(Vec::new()),
         functional_annotation: false,
         is_abstract: false,
+        is_public: false,
         unclear: kind == Kind::Annotation,
     };
     match kind {
@@ -1112,6 +1269,7 @@ fn declared<'a>(node: Node, src: &'a str, outer: Option<usize>) -> Option<Type<'
                     .child_by_field_name("type")
                     .and_then(|n| type_name(n, src)),
                 path: None,
+                listed: false,
                 line: node.start_position().row + 1,
             }];
             // `outer.new I() {}` names a member of the type of `outer`.
@@ -1132,9 +1290,11 @@ fn declared<'a>(node: Node, src: &'a str, outer: Option<usize>) -> Option<Type<'
         _ => node.start_byte()..parent.end_byte(),
     };
     ty.is_abstract = has_modifier(node, |m| m == "abstract");
+    ty.is_public = has_modifier(node, |m| m == "public");
     ty.is_sealed = has_modifier(node, |m| m == "sealed");
     ty.unclear |= kind != Kind::Interface && has_modifier(node, is_annotation);
-    ty.functional_annotation = kind == Kind::Interface && is_marked_functional(node, src);
+    ty.functional_annotation =
+        matches!(kind, Kind::Class | Kind::Interface) && is_marked_functional(node, src);
     for child in children(node) {
         match child.kind() {
             // A class is never one of `MARKERS`, so such a name is unclear.
@@ -1144,6 +1304,7 @@ fn declared<'a>(node: Node, src: &'a str, outer: Option<usize>) -> Option<Type<'
                         .name
                         .filter(|name| !MARKERS.iter().any(|(_, n, p)| n == name || p == name)),
                     path: None,
+                    listed: false,
                     ..s
                 }
             })),
@@ -1176,7 +1337,8 @@ fn declared<'a>(node: Node, src: &'a str, outer: Option<usize>) -> Option<Type<'
     Some(ty)
 }
 
-/// The types a `type_list` or `superclass` names.
+/// The types a `type_list` or `superclass` names, as in a list; a superclass
+/// is not [`listed`](Super::listed).
 fn types<'a>(list: Node, src: &'a str) -> Vec<Super<'a>> {
     children(list)
         .into_iter()
@@ -1186,6 +1348,7 @@ fn types<'a>(list: Node, src: &'a str) -> Vec<Super<'a>> {
             path: (n.kind() == "scoped_type_identifier")
                 .then(|| text(n, src))
                 .flatten(),
+            listed: true,
             line: n.start_position().row + 1,
         })
         .collect()
