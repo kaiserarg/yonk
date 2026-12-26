@@ -1,8 +1,8 @@
 //! Two shapes of real files where both sides edited one statement or one JSX
 //! tag and one side also moved line breaks (bead yonk-cw5k9.50). They stay a
 //! conflict, and so does a name one side lost and the other newly uses in
-//! another statement (bead yonk-7wgvu). The clean merges show how close they are to the rule of
-//! `reflowed_both_edit.rs`.
+//! another statement (bead yonk-7wgvu). The clean merges show how close they are
+//! to the rule of `reflowed_both_edit.rs`.
 
 use std::path::Path;
 use yonk_core::line::DiffAlgorithm;
@@ -305,6 +305,66 @@ fn a_lost_name_newly_used_conflicts_and_another_one_merges() {
             let want = using(formatted, "other");
             clean("other", path, [base, formatted, &using(base, "other")], &want);
         }
+    }
+}
+
+/// One side renames or removes a field or key and both edit a later call, the
+/// other side with a new use of that member, or of another one.
+#[test]
+fn a_lost_member_newly_used_conflicts_and_another_one_merges() {
+    let ts = |first: &str| {
+        format!("function setup(o, x) {{\n  {first}\n  k();\n  k();\n  g(A, b, C);\n}}\n")
+    };
+    let py = |first: &str| {
+        format!("def setup(self, o, x):\n    {first}\n    k()\n    k()\n    g(A, b, C)\n")
+    };
+    let go = |first: &str| {
+        format!("package a\n\nfunc setup(o opts, x int) {{\n\t{first}\n\tk()\n\tk()\n\tg(A, b, C)\n}}\n")
+    };
+    for (path, base, side, lost, other) in [
+        ("a.ts", ts("this.timer = x;"), ts("this.clock = x;"), "this.timer", "this.other"),
+        (
+            "a.ts",
+            ts("const p = { open: 1, read: x };"),
+            ts("const p = { open: 1 };"),
+            "p.read",
+            "p.other",
+        ),
+        (
+            "a.ts",
+            ts("const p = { open: 1, read: x };"),
+            ts("const p = { open: 1, scan: x };"),
+            "p[\"read\"]",
+            "p[\"other\"]",
+        ),
+        ("a.py", py("self.timer = x"), py("self.clock = x"), "self.timer", "self.other"),
+        (
+            "a.py",
+            py("p = {\"open\": 1, \"read\": x}"),
+            py("p = {\"open\": 1}"),
+            "p[\"read\"]",
+            "p[\"other\"]",
+        ),
+        ("a.py", py("p = Opts(read=x)"), py("p = Opts(scan=x)"), "p.read", "p.other"),
+        ("a.go", go("o.timer = x"), go("o.clock = x"), "o.timer", "o.other"),
+        ("a.go", go("p := opts{read: x}"), go("p := opts{scan: x}"), "p.read", "p.other"),
+        (
+            "a.go",
+            go("p := opts{open: 1, read: x}"),
+            go("p := opts{open: 1}"),
+            "p.read",
+            "p.other",
+        ),
+    ] {
+        let call = |text: &str, a: &str, c: &str| swap(text, "(A, b, C)", &format!("({a}, b, {c})"));
+        let (from, side_text) = (call(&base, "a", "c"), call(&side, "a2", "c"));
+        conflicts(lost, path, [&from, &side_text, &call(&base, "a", lost)]);
+        let edit = call(&base, "a", other);
+        clean(other, path, [&from, &side_text, &edit], &call(&side, "a2", other));
+        // The side still has the member.
+        let kept = call(&base, "a2", "c");
+        let edit = call(&base, "a", lost);
+        clean("kept", path, [&from, &kept, &edit], &call(&base, "a2", lost));
     }
 }
 

@@ -27,8 +27,9 @@
 //! - a word or literal one side removed must not be one the other side added
 //!   (a rename on one side and a new use of the old name on the other);
 //! - over the whole unit, a name one side removed, or no longer binds, must
-//!   not be one the other side newly uses, in whichever statement
-//!   (`loses_name`, bead yonk-7wgvu);
+//!   not be one the other side newly uses, in whichever statement; nor a
+//!   field or key one side has nowhere any more (`loses_name`, bead
+//!   yonk-7wgvu);
 //! - separate edits adding the same value conflict when moves or changed
 //!   delimiter counts make a shared insertion ambiguous.
 //!
@@ -169,22 +170,45 @@ pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language)
 /// How one text uses a name.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 struct Uses {
-    /// Every place it is written as a name of its own, bindings included.
+    /// Every place it is written, bindings included.
     count: usize,
-    /// Whether any of them binds it.
+    /// Whether any of them binds it. Never said of a member.
     bound: bool,
-    /// The places that no scope around them binds.
+    /// The places that no scope around them binds. 0 for a member.
     free: usize,
 }
 
-/// The names of one text. Labels (`true`) are apart from the other names.
-type Names<'a> = HashMap<(bool, &'a str), Uses>;
+/// What a name names. The same word in two spaces is two names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Space {
+    /// A variable, function, type or package.
+    Name,
+    Label,
+    /// A field, method, object key or argument name, of any object.
+    Member,
+}
+
+/// The names of one text.
+type Names<'a> = HashMap<(Space, &'a str), Uses>;
+
+/// What a word names where it stands, as far as its parent says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Name,
+    Member,
+    /// A name that is a member too, or may be one.
+    Both,
+    /// An expression that names a member if it is a string: `o["name"]`.
+    Quoted,
+}
 
 /// Whether the merge `merged` of `texts` (base, ours, theirs) newly uses a
 /// name of base that one side removed or renamed, or that is still bound but
 /// no longer around the new use. The line merge takes edits of different
 /// statements without comparing them, so the check is over the whole unit. In
-/// doubt yes. Where in its scope a name is bound is not looked at.
+/// doubt yes. Which object a member belongs to is unknown and what sets it may
+/// be elsewhere, so a member is lost when the side has it nowhere. Where in its
+/// scope a name is bound is not looked at.
 fn loses_name(texts: [&str; 3], merged: &str, lang: Language) -> bool {
     // A unit can be a method without its class.
     let wraps: &[(&str, &str)] = match lang {
@@ -224,8 +248,7 @@ fn words(text: &str) -> HashSet<&str> {
         .collect()
 }
 
-/// The names `src` uses, without members (`x.name`), keys and `_`. `None`
-/// when it doesn't parse.
+/// The names `src` uses, `_` left out. `None` when it doesn't parse.
 fn names(src: &str, lang: Language) -> Option<Names<'_>> {
     let parsed = parse_with_tree(lang, src).ok()?;
     let mut out = Names::new();
@@ -235,29 +258,32 @@ fn names(src: &str, lang: Language) -> Option<Names<'_>> {
     let mut scopes = vec![(0, false)];
     let mut bound = HashSet::new();
     let mut places = Vec::new();
-    // Each node with its scope, and whether it stands where a name is bound.
-    let mut work = vec![(parsed.tree.root_node(), 0, false)];
-    while let Some((node, scope, binds)) = work.pop() {
+    // Each node with its scope, whether it stands where a name is bound, and
+    // its role.
+    let mut work = vec![(parsed.tree.root_node(), 0, false, Role::Name)];
+    while let Some((node, scope, binds, role)) = work.pop() {
         let kind = node.kind();
-        let label = matches!(kind, "label_name" | "statement_identifier");
-        if label
-            || matches!(
-                kind,
-                "identifier"
-                    | "type_identifier"
-                    | "package_identifier"
-                    | "shorthand_property_identifier"
-                    | "shorthand_property_identifier_pattern"
-            )
-        {
-            let name = (label, src.get(node.byte_range())?);
-            if name.1 != "_" {
-                places.push((scope, name));
+        if let Some((space, member)) = spaces(kind, role) {
+            let text = src.get(node.byte_range())?;
+            if text == "_" {
+                continue;
+            }
+            // What a Python class binds is a member of it.
+            if member || (binds && scopes[scope].1) {
+                out.entry((Space::Member, text)).or_default().count += 1;
+            }
+            if let Some(space) = space {
+                places.push((scope, (space, text)));
                 if binds {
-                    bound.insert((scope, name));
+                    bound.insert((scope, (space, text)));
                 }
             }
             continue;
+        }
+        if role != Role::Name && is_string(kind) {
+            let text = src.get(node.byte_range())?;
+            let text = text.trim_matches(['"', '\'', '`']);
+            out.entry((Space::Member, text)).or_default().count += 1;
         }
         let mut inner = scope;
         if opens_scope(node, lang) {
@@ -271,12 +297,13 @@ fn names(src: &str, lang: Language) -> Option<Names<'_>> {
         }
         loop {
             let (kid, field) = (cursor.node(), cursor.field_name());
-            if kid.is_named() && !is_member(node, field, kid) {
+            if kid.is_named() {
                 // A declaration's own name is bound around it.
                 let own = field == Some("name")
                     && (kind.ends_with("_declaration") || kind.ends_with("_definition"));
                 let scope = if own { scope } else { inner };
-                work.push((kid, scope, binds_at(kind, field, kid, binds, declares)));
+                let binds = binds_at(kind, field, kid, binds, declares);
+                work.push((kid, scope, binds, role_at(node, field, kid, role)));
             }
             if !cursor.goto_next_sibling() {
                 break;
@@ -305,19 +332,64 @@ fn names(src: &str, lang: Language) -> Option<Names<'_>> {
     Some(out)
 }
 
-/// Whether the child of `node` in `field` names a member, a key or what an
-/// import calls it in its own module: no use of a name of this unit.
-fn is_member(node: Node, field: Option<&str>, kid: Node) -> bool {
-    match node.kind() {
-        "attribute" => field == Some("attribute"),
-        "keyword_argument" | "nested_type_identifier" | "qualified_type" => field == Some("name"),
-        "import_specifier" | "aliased_import" => {
-            field == Some("name") && node.child_by_field_name("alias").is_some()
+/// For a node that is one word: the space it is a name in, if it is no mere
+/// member, and whether it names a member.
+fn spaces(kind: &str, role: Role) -> Option<(Option<Space>, bool)> {
+    Some(match kind {
+        "label_name" | "statement_identifier" => (Some(Space::Label), false),
+        "property_identifier" | "private_property_identifier" | "field_identifier" => (None, true),
+        // `{ name }` is the variable and the key.
+        "shorthand_property_identifier" | "shorthand_property_identifier_pattern" => {
+            (Some(Space::Name), true)
         }
-        "import_from_statement" => field == Some("module_name"),
+        "identifier" | "type_identifier" | "package_identifier" => match role {
+            Role::Member => (None, true),
+            Role::Both => (Some(Space::Name), true),
+            Role::Name | Role::Quoted => (Some(Space::Name), false),
+        },
+        _ => return None,
+    })
+}
+
+fn is_string(kind: &str) -> bool {
+    matches!(
+        kind,
+        "string" | "template_string" | "interpreted_string_literal" | "raw_string_literal"
+    )
+}
+
+/// The [`Role`] of the child `kid` of `node` in `field`. `role`: the node's
+/// own. What an import calls a name in its own module counts as a member.
+fn role_at(node: Node, field: Option<&str>, kid: Node, role: Role) -> Role {
+    let when = |yes: bool, then: Role| if yes { then } else { Role::Name };
+    match node.kind() {
+        "attribute" => when(field == Some("attribute"), Role::Member),
+        "keyword_argument" | "nested_type_identifier" | "qualified_type" => {
+            when(field == Some("name"), Role::Member)
+        }
+        "keyword_pattern" => when(node.named_child(0) == Some(kid), Role::Member),
+        "import_specifier" | "aliased_import" => when(
+            field == Some("name") && node.child_by_field_name("alias").is_some(),
+            Role::Member,
+        ),
+        "import_from_statement" => when(field == Some("module_name"), Role::Member),
         // `a.b`
-        "dotted_name" => node.named_child(0) != Some(kid),
-        _ => false,
+        "dotted_name" if node.named_child(0) == Some(kid) => role,
+        "dotted_name" => Role::Member,
+        "relative_import" => role,
+        // Go: a field of a struct, or a variable in a map.
+        "keyed_element" => when(field == Some("key"), Role::Both),
+        "literal_element" => role,
+        // TS: `private name: T` in a constructor is a field too.
+        "required_parameter" | "optional_parameter" => when(
+            field == Some("pattern") && kid.prev_sibling().is_some(),
+            Role::Both,
+        ),
+        "pair" | "pair_pattern" => when(field == Some("key"), Role::Quoted),
+        "subscript_expression" | "index_expression" => when(field == Some("index"), Role::Quoted),
+        "subscript" => when(field == Some("subscript"), Role::Quoted),
+        "computed_property_name" => Role::Quoted,
+        _ => Role::Name,
     }
 }
 
@@ -1551,9 +1623,9 @@ mod tests {
         let (go, py) = (Language::Go, Language::Python);
         let uses = |lang, text: &str| {
             let names = names(text, lang).unwrap_or_else(|| panic!("{text} does not parse"));
-            let labels = names.get(&(true, "n"));
+            let labels = names.get(&(Space::Label, "n"));
             names
-                .get(&(false, "n"))
+                .get(&(Space::Name, "n"))
                 .or(labels)
                 .map(|u| (u.count, u.free))
         };
@@ -1622,6 +1694,42 @@ mod tests {
             (py, "match a:\n    case n():\n        pass\n", Some((1, 1))),
         ] {
             assert_eq!(uses(lang, text), want, "{text}");
+        }
+    }
+
+    /// How often `n` is written as a member or key.
+    #[test]
+    fn members_and_keys() {
+        let ts = Language::TypeScript;
+        let (go, py) = (Language::Go, Language::Python);
+        for (lang, text, want) in [
+            (ts, "a.n = b?.n;", 2),
+            (ts, "f({ n: 1, 'n': 2, ['n']: 3 });", 3),
+            (ts, "f({ n }); const { n: a } = o;", 2),
+            (ts, "const { n } = o;", 1),
+            (ts, "o['n'] = o[`n`];", 2),
+            (ts, "f({ [n]: n }, o[n], 'n');", 0),
+            (ts, "class A { n = 1; #n = 2; m() {} }", 1),
+            (ts, "class A { n() {} }", 1),
+            (ts, "class A { constructor(private n: B, a: C) {} }", 1),
+            (ts, "class A { constructor(n: B) {} }", 0),
+            (ts, "const n = 1; f(n);", 0),
+            (go, "func f() { a.n(b.n) }", 2),
+            (go, "func f() { g(o{n: 1}, o{a: n}) }", 1),
+            (go, "func f() { g(m{\"n\": 1}, a[\"n\"], a[n]) }", 2),
+            (go, "type A struct { n int }", 1),
+            (go, "func f(a p.n) {}", 1),
+            (py, "a.n = b.n\n", 2),
+            (py, "f(n=1)\n", 1),
+            (py, "f({'n': 1, n: 2}, a[\"n\"], a[n], 'n')\n", 2),
+            (py, "class A:\n    n = 1\n    def f(self): n = 2\n", 1),
+            (py, "class A:\n    def n(self): pass\n", 1),
+            (py, "match a:\n    case B(n=c): pass\n", 1),
+            (py, "n = 1\nf(n)\n", 0),
+        ] {
+            let names = names(text, lang).unwrap_or_else(|| panic!("{text} does not parse"));
+            let got = names.get(&(Space::Member, "n")).map_or(0, |u| u.count);
+            assert_eq!(got, want, "{text}");
         }
     }
 }
