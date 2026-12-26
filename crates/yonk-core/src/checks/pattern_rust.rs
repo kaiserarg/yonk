@@ -4,6 +4,11 @@
 //! `E::A { x } =>`). Git merges this cleanly, but the result does not compile
 //! (`E0027`, pattern does not mention field).
 //!
+//! Also part of [`FindingKind::ArityMismatch`]: one side changes the length of
+//! the tuple a function returns, or of an array, and the other adds a `let`
+//! with the old length (`let (a, b) = t();`, `let [a, b] = V;`). See [Tuples
+//! and arrays](#tuples-and-arrays); the sections before it are about fields.
+//!
 //! # What counts
 //!
 //! A struct or enum is followed when every version of the merge defines its
@@ -50,6 +55,36 @@
 //! macro, also a `matches!` in them (`assert!(matches!(e, E::A { x }))`); and a
 //! pattern that also names a field the other side removed or renamed.
 //!
+//! # Tuples and arrays
+//!
+//! A free function is followed when its written return type is a tuple, and a
+//! `const` or `static` when its written type is an array whose length is a
+//! decimal number. Every version must define the name once, in the same place,
+//! and only one side may change the length. A file is reported when its merged
+//! text has a `let` whose whole pattern is a tuple (or slice) of the old
+//! length and whose whole value is a call of the function (or the name of the
+//! array), and the other side has more of them there than base. The side that
+//! changed the length must have no such `let` of any length but the new one,
+//! in any file.
+//!
+//! The path may be a full one, start with a module the file declares or
+//! imports, or be the name itself: imported by a plain `use`, also with `as`,
+//! or defined in the same module.
+//!
+//! Left out as unclear: a pattern with a `..` or a macro; an `async fn`; a
+//! definition under an attribute not known to leave it alone, and a `let` under
+//! one (`#[test]` and `#[cfg(test)]` are fine there); a bare name that any
+//! pattern of the file binds; a first name that an item, `use`, glob import or
+//! macro call inside a function may give another meaning; any `#[path]`; and a
+//! name that an unreadable file mentions.
+//!
+//! Known misses: a `let` with a type or an `else`, `if let`, `match` and
+//! parameters; a tuple or slice inside another pattern; a value in parentheses
+//! or behind a `&`; methods and associated constants; a return type or length
+//! that is an alias, a constant or an expression; a re-export, a glob import
+//! (`use super::*` included) and an import inside a function; and any code in
+//! a macro's arguments.
+//!
 //! # Cost
 //!
 //! One text scan for the fields of structs and enums in the files a side
@@ -57,6 +92,10 @@
 //! other side changed a file with its name: one walk of each version of the
 //! files with that name for the definitions, then of the merged ones for the
 //! patterns, and then, only if one is stale, of the other versions.
+//!
+//! For tuples and arrays, one more text scan of those files. Only when a length
+//! in the base changed on one side, and the other side changed a file with that
+//! name: the same walks, for the definitions and then for the `let`s.
 
 use super::paths_rust::{
     children, field_text, name, scope, segments, text, At, Home, Names, Resolver, RustFile,
@@ -65,13 +104,14 @@ use super::paths_rust::{
 use super::{
     mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
 };
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::Node;
 
-/// Attributes that neither remove a type nor change its fields.
+/// Attributes that neither remove an item nor change its fields or type.
 const HARMLESS: &[&str] = &[
     "allow",
     "clap",
+    "cold",
     "deny",
     "deprecated",
     "derive",
@@ -79,12 +119,15 @@ const HARMLESS: &[&str] = &[
     "doc",
     "expect",
     "forbid",
+    "inline",
     "must_use",
+    "no_mangle",
     "non_exhaustive",
     "repr",
     "serde",
     "sqlx",
     "strum",
+    "track_caller",
     "warn",
 ];
 
@@ -116,22 +159,17 @@ const SIDES: [MergeSide; 2] = [MergeSide::Ours, MergeSide::Theirs];
 
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
-    let rust = || files.iter().filter(|f| f.lang.name() == "rust");
-    let mut names = BTreeSet::new();
-    for f in rust() {
-        for (name, side) in candidates(&f.src) {
-            let other = side.other().version();
-            if rust().any(|f| f.src[other] != f.src[BASE] && mentions(f.src[other], name)) {
-                names.insert(name);
-            }
-        }
-    }
-    // What a file that can't be parsed says about a name is unknown.
-    names.retain(|name| !opaque.iter().any(|t| mentions(t, name)));
-    if names.is_empty() {
+    let rust: Vec<_> = files.iter().filter(|f| f.lang.name() == "rust").collect();
+    let names = used(&rust, opaque, candidates);
+    let sized = used(&rust, opaque, length_candidates);
+    if names.is_empty() && sized.is_empty() {
         return;
     }
-    let Some(files) = rust().map(RustFile::new).collect::<Option<Vec<_>>>() else {
+    let Some(files) = rust
+        .into_iter()
+        .map(RustFile::new)
+        .collect::<Option<Vec<_>>>()
+    else {
         return;
     };
     let mut texts = files.iter().flat_map(|f| &f.src).chain(opaque);
@@ -139,9 +177,36 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
         return;
     }
     // `None`: a file can't be parsed again, so its patterns are unknown.
-    if let Some(found) = findings(&files, &names, opaque) {
-        out.extend(found);
+    if !names.is_empty() {
+        out.extend(findings(&files, &names, opaque).into_iter().flatten());
     }
+    if !sized.is_empty() {
+        out.extend(length_findings(&files, &sized).into_iter().flatten());
+    }
+}
+
+/// A look at a file's texts for the names a side changed.
+type Candidates = for<'a> fn(&[&'a str; 4]) -> Vec<(&'a str, MergeSide)>;
+
+/// The `candidates` of all files that the other side may have a new use of.
+fn used<'a>(
+    files: &[&FileAnalysis<'a>],
+    opaque: &[&str],
+    candidates: Candidates,
+) -> BTreeSet<&'a str> {
+    let mut names = BTreeSet::new();
+    for f in files {
+        for (name, side) in candidates(&f.src) {
+            let other = side.other().version();
+            let mut files = files.iter();
+            if files.any(|f| f.src[other] != f.src[BASE] && mentions(f.src[other], name)) {
+                names.insert(name);
+            }
+        }
+    }
+    // What a file that can't be parsed says about a name is unknown.
+    names.retain(|name| !opaque.iter().any(|t| mentions(t, name)));
+    names
 }
 
 fn findings(files: &[RustFile], names: &BTreeSet<&str>, opaque: &[&str]) -> Option<Vec<Finding>> {
@@ -200,6 +265,66 @@ fn findings(files: &[RustFile], names: &BTreeSet<&str>, opaque: &[&str]) -> Opti
                     added.text.split_whitespace().collect::<Vec<_>>().join(" "),
                 ),
                 symbol,
+            });
+        }
+    }
+    Some(out)
+}
+
+fn length_findings(files: &[RustFile], names: &BTreeSet<&str>) -> Option<Vec<Finding>> {
+    let mut targets = measured(files, names)?;
+    targets.retain(|_, t| t.change().is_some());
+    let mut out = Vec::new();
+    if targets.is_empty() {
+        return Some(out);
+    }
+    let merged = lets(files, &targets, MERGED)?;
+    let is_stale = |l: &Let| {
+        let change = targets.get(l.name).and_then(Measured::change);
+        change.is_some_and(|(_, old, _)| l.len == old)
+    };
+    if !merged.iter().any(is_stale) {
+        return Some(out);
+    }
+    let base = lets(files, &targets, BASE)?;
+    let ours = lets(files, &targets, OURS)?;
+    let theirs = lets(files, &targets, THEIRS)?;
+
+    for (&name, t) in &targets {
+        let Some((changed, old, new)) = t.change() else {
+            continue;
+        };
+        let (side, other) = match changed {
+            MergeSide::Ours => (&ours, &theirs),
+            MergeSide::Theirs => (&theirs, &ours),
+        };
+        if side.iter().any(|l| l.name == name && l.len != new) {
+            continue; // Broken before the merge.
+        }
+        for (file, f) in files.iter().enumerate() {
+            let stale = |l: &&Let| l.file == file && l.name == name && l.len == old;
+            let Some(added) = merged.iter().find(stale) else {
+                continue;
+            };
+            if other.iter().filter(stale).count() <= base.iter().filter(stale).count() {
+                continue;
+            }
+            let what = match t.kind {
+                Kind::Tuple => "return a tuple",
+                Kind::Array => "an array",
+            };
+            out.push(Finding {
+                path: f.path.map(str::to_string),
+                kind: FindingKind::ArityMismatch,
+                symbol: name.to_string(),
+                side: Some(changed),
+                message: format!(
+                    "{} made `{name}` {what} of {new} instead of {old}, but {} added the \
+                     pattern `{}`",
+                    changed.name(),
+                    changed.other().name(),
+                    added.text.split_whitespace().collect::<Vec<_>>().join(" "),
+                ),
             });
         }
     }
@@ -309,6 +434,70 @@ fn written(src: &str) -> Written<'_> {
     out
 }
 
+/// What has a length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    /// What a function returns.
+    Tuple,
+    /// The value of a `const` or `static`.
+    Array,
+}
+
+/// The names whose tuple or array may have another length on a side than in
+/// base, and that side. A guess like [`candidates`].
+fn length_candidates<'a>(src: &[&'a str; 4]) -> Vec<(&'a str, MergeSide)> {
+    let base = src[BASE];
+    let mut out = Vec::new();
+    if SIDES.iter().all(|s| src[s.version()] == base) {
+        return out;
+    }
+    let before = written_lengths(base);
+    if before.is_empty() {
+        return out;
+    }
+    for side in SIDES {
+        let new = src[side.version()];
+        if new == base {
+            continue;
+        }
+        for (name, lengths) in written_lengths(new) {
+            if before.get(name).is_some_and(|old| *old != lengths) {
+                out.push((name, side));
+            }
+        }
+    }
+    out
+}
+
+/// The lengths of the tuples that functions in `src` return, and of the arrays
+/// in its constants and statics, by name and sorted.
+fn written_lengths(src: &str) -> HashMap<&str, Vec<(Kind, usize)>> {
+    let mut out: HashMap<&str, Vec<(Kind, usize)>> = HashMap::new();
+    let mut tokens = Tokens { src, at: 0 };
+    while let Some(token) = tokens.next() {
+        let found = match token {
+            Token::Word("fn") => tokens
+                .returned_tuple()
+                .map(|(n, len)| (n, Kind::Tuple, len)),
+            Token::Word("const" | "static") => tokens.array().map(|(n, len)| (n, Kind::Array, len)),
+            _ => None,
+        };
+        if let Some((name, kind, len)) = found {
+            out.entry(name).or_default().push((kind, len));
+        }
+    }
+    for lengths in out.values_mut() {
+        lengths.sort_unstable();
+    }
+    out
+}
+
+/// The value of a decimal number, also with `_` or the suffix `usize`.
+fn number(text: &str) -> Option<usize> {
+    let digits = text.strip_suffix("usize").unwrap_or(text);
+    digits.replace('_', "").parse().ok()
+}
+
 /// Whether `src` defines or imports something called `matches`, which may hide
 /// the standard macro.
 fn own_matches(src: &str) -> bool {
@@ -357,6 +546,84 @@ struct Tokens<'a> {
 impl<'a> Tokens<'a> {
     fn rest(&self) -> &'a str {
         self.src.get(self.at..).unwrap_or_default()
+    }
+
+    /// Go past the signature after a `fn`: its name, and the length of the
+    /// tuple it returns.
+    fn returned_tuple(&mut self) -> Option<(&'a str, usize)> {
+        let Some(Token::Word(name)) = self.next() else {
+            return None; // The type `fn(..)`.
+        };
+        let mut open = self.next()?;
+        if open == Token::Mark(b'<') {
+            self.parts()?;
+            open = self.next()?;
+        }
+        if open != Token::Mark(b'(') {
+            return None;
+        }
+        self.parts()?;
+        for mark in *b"->(" {
+            if self.next()? != Token::Mark(mark) {
+                return None;
+            }
+        }
+        Some((name, self.parts()??))
+    }
+
+    /// Go past the rest of an open group: how many parts its commas make, or
+    /// `Some(None)` without a comma. `None` when the text ends first.
+    fn parts(&mut self) -> Option<Option<usize>> {
+        let mut depth = 0usize;
+        let mut commas = 0;
+        let mut last = None;
+        loop {
+            let token = self.next()?;
+            match token {
+                // The `>` of `->` closes nothing.
+                Token::Mark(b'>') if last == Some(Token::Mark(b'-')) => {}
+                Token::Mark(b'(' | b'[' | b'{' | b'<') => depth += 1,
+                Token::Mark(b')' | b']' | b'}' | b'>') if depth > 0 => depth -= 1,
+                Token::Mark(b')' | b']' | b'}' | b'>') => {
+                    let trailing = last == Some(Token::Mark(b','));
+                    return Some((commas > 0).then(|| commas + usize::from(!trailing)));
+                }
+                Token::Mark(b',') if depth == 0 => commas += 1,
+                _ => {}
+            }
+            last = Some(token);
+        }
+    }
+
+    /// Go past the name and array type after a `const` or `static`; stay there
+    /// if something else follows, as in `const fn`.
+    fn array(&mut self) -> Option<(&'a str, usize)> {
+        let mut ahead = Tokens { ..*self };
+        let mut name = ahead.next()?;
+        if name == Token::Word("mut") {
+            name = ahead.next()?;
+        }
+        let Token::Word(name) = name else {
+            return None;
+        };
+        if ahead.next()? != Token::Mark(b':') || ahead.next()? != Token::Mark(b'[') {
+            return None;
+        }
+        self.at = ahead.at;
+        let mut depth = 0usize;
+        self.find(|t| {
+            match t {
+                Token::Mark(b'(' | b'[' | b'{') => depth += 1,
+                Token::Mark(b')' | b']' | b'}') => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            depth == 0 && *t == Token::Mark(b';')
+        })?;
+        let Token::Word(len) = self.next()? else {
+            return None;
+        };
+        let closed = self.next()? == Token::Mark(b']');
+        Some((name, number(len).filter(|_| closed)?))
     }
 
     fn byte(&self, ahead: usize) -> Option<u8> {
@@ -637,7 +904,7 @@ fn definition<'a>(item: Node, src: &'a str, file: usize) -> Option<Definition<'a
     let (scope, false) = scope(item, src)? else {
         return None; // Inside a function.
     };
-    if !always_there(item, src) {
+    if !always_there(item, src, |_| false) {
         return None;
     }
     let body = item.child_by_field_name("body");
@@ -697,20 +964,28 @@ fn is_cfg(n: Node, src: &str) -> bool {
     !matches!(attribute(n, src), Some(a) if a != "cfg" && a != "cfg_attr")
 }
 
-/// Whether `item` and the modules around it have only [`HARMLESS`]
-/// attributes: no `#[cfg]`, and no macro that may rewrite it.
-fn always_there(item: Node, src: &str) -> bool {
+/// Whether `item` and what is around it have only [`HARMLESS`] attributes, or
+/// ones whose text (`cfg(test)`) `also` allows: no other `#[cfg]`, and no macro
+/// that may rewrite it.
+fn always_there(item: Node, src: &str, also: fn(&str) -> bool) -> bool {
     let mut next = Some(item);
     while let Some(n) = next {
-        if !own_attributes_harmless(n, src) {
+        if !own_attributes_harmless(n, src, also) {
             return false;
         }
-        // `#![cfg(..)]` in a file or an inline module.
-        if matches!(n.kind(), "source_file" | "declaration_list")
-            && children(n)
-                .into_iter()
-                .any(|c| c.kind() == "inner_attribute_item" && is_cfg(c, src))
-        {
+        let own = |kind: &str, bad: &dyn Fn(Node) -> bool| {
+            children(n).into_iter().any(|c| c.kind() == kind && bad(c))
+        };
+        let removed = match n.kind() {
+            // `#![cfg(..)]` in a file, an inline module or a function.
+            "source_file" | "declaration_list" | "block" => {
+                own("inner_attribute_item", &|c| is_cfg(c, src))
+            }
+            // An arm holds its attributes, before its pattern.
+            "match_arm" => own("attribute_item", &|c| !is_harmless(c, src, also)),
+            _ => false,
+        };
+        if removed {
             return false;
         }
         next = n.parent();
@@ -718,18 +993,24 @@ fn always_there(item: Node, src: &str) -> bool {
     true
 }
 
-/// Whether `n` itself has only [`HARMLESS`] attributes.
-fn own_attributes_harmless(n: Node, src: &str) -> bool {
+/// Whether `n` itself has only attributes that are [harmless](is_harmless).
+fn own_attributes_harmless(n: Node, src: &str, also: fn(&str) -> bool) -> bool {
     let mut above = n.prev_sibling();
     while let Some(a) = above.filter(|a| a.is_extra() || a.kind() == "attribute_item") {
-        if a.kind() == "attribute_item"
-            && !attribute(a, src).is_some_and(|path| HARMLESS.contains(&path))
-        {
+        if a.kind() == "attribute_item" && !is_harmless(a, src, also) {
             return false;
         }
         above = a.prev_sibling();
     }
     true
+}
+
+/// Whether an attribute is in [`HARMLESS`], or `also` allows its text.
+fn is_harmless(a: Node, src: &str, also: fn(&str) -> bool) -> bool {
+    attribute(a, src).is_some_and(|path| HARMLESS.contains(&path))
+        || a.named_child(0)
+            .and_then(|a| text(a, src))
+            .is_some_and(also)
 }
 
 // ---------------------------------------------------------------- Bare variants
@@ -785,7 +1066,7 @@ impl<'a> Bound<'a> {
         else {
             return; // Inside a function.
         };
-        let clear = own_attributes_harmless(node, src);
+        let clear = own_attributes_harmless(node, src, |_| false);
         // Not recursive: deep nesting would overflow the stack.
         let mut todo = vec![(arg, Vec::new())];
         while let Some((node, prefix)) = todo.pop() {
@@ -799,7 +1080,10 @@ impl<'a> Bound<'a> {
                     todo.extend(children(node).into_iter().map(|n| (n, prefix.clone())));
                 }
                 "scoped_use_list" => {
-                    let path = joined(node.child_by_field_name("path"));
+                    let path = match node.child_by_field_name("path") {
+                        Some(path) => joined(Some(path)),
+                        None => vec![""], // `use ::{a::b}`: other crates.
+                    };
                     todo.extend(node.child_by_field_name("list").map(|l| (l, path)));
                 }
                 "identifier" | "scoped_identifier" | "self" | "use_as_clause" => {
@@ -829,6 +1113,12 @@ impl<'a> Bound<'a> {
         if self.defined.contains(name) {
             return None;
         }
+        self.only_import(name, scope)
+    }
+
+    /// The path of the one `use` that binds `name`, if it is in the inline
+    /// module `scope` and always there.
+    fn only_import(&self, name: &str, scope: &[&str]) -> Option<&[&'a str]> {
         let mut imports = self.imports.iter().filter(|i| i.alias == name);
         let import = imports.next()?;
         (imports.next().is_none() && import.clear && import.scope == scope)
@@ -1224,6 +1514,363 @@ fn self_type<'t, 'a>(node: Node<'t>, src: &'a str) -> Option<(Node<'t>, &'a str)
     None
 }
 
+// ---------------------------------------------------------------- Lengths
+
+/// A function that returns a tuple, or an array, that every version defines
+/// once, in the same place.
+struct Measured<'a> {
+    home: Home<'a>,
+    kind: Kind,
+    lens: [usize; 4],
+}
+
+impl<'a> Versions<'a> for Measured<'a> {
+    fn home(&self, _: usize) -> &Home<'a> {
+        &self.home
+    }
+}
+
+impl Measured<'_> {
+    /// The one side that changed the length, the old length and the new one,
+    /// if the merge has that.
+    fn change(&self) -> Option<(MergeSide, usize, usize)> {
+        let [old, new] = [BASE, MERGED].map(|v| self.lens[v]);
+        let mut changed = SIDES.into_iter().filter(|s| self.lens[s.version()] != old);
+        let side = changed.next()?;
+        let only = changed.next().is_none() && self.lens[side.version()] == new;
+        only.then_some((side, old, new))
+    }
+}
+
+/// The items out of `names` that every version defines once, in the same place;
+/// `None` when a file can't be parsed again.
+fn measured<'a>(
+    files: &[RustFile<'_, 'a>],
+    names: &BTreeSet<&str>,
+) -> Option<BTreeMap<&'a str, Measured<'a>>> {
+    // By version; `None` for a definition we can't use.
+    type Definitions<'a> = [Vec<Option<(Home<'a>, Kind, usize)>>; 4];
+    let mut found: BTreeMap<&'a str, Definitions<'a>> = BTreeMap::new();
+    for (file, f) in files.iter().enumerate() {
+        for v in [BASE, OURS, THEIRS, MERGED] {
+            let src = f.src[v];
+            if !names.iter().any(|n| mentions(src, n)) {
+                continue;
+            }
+            walk(&*f.trees[v].get()?, |node| {
+                if !is_value(node) {
+                    return;
+                }
+                if let Some(name) = name(node, "name", src).filter(|n| names.contains(n)) {
+                    let definition = || {
+                        let (scope, false) = scope(node, src)? else {
+                            return None; // Inside a function.
+                        };
+                        let (kind, len) = length(node, src)?;
+                        always_there(node, src, |_| false).then_some((
+                            Home { file, scope },
+                            kind,
+                            len,
+                        ))
+                    };
+                    found.entry(name).or_default()[v].push(definition());
+                }
+            });
+        }
+    }
+    let mut out = BTreeMap::new();
+    for (name, mut definitions) in found {
+        if definitions.iter().any(|d| d.len() != 1) {
+            continue;
+        }
+        let [Some(base), Some(ours), Some(theirs), Some(merged)] =
+            definitions.each_mut().map(|d| d.pop().flatten())
+        else {
+            continue;
+        };
+        let (home, kind, len) = base;
+        let same = |(h, k, _): &(Home, Kind, usize)| {
+            h.file == home.file && h.scope == home.scope && *k == kind
+        };
+        if [&ours, &theirs, &merged].into_iter().all(same) {
+            let lens = [len, ours.2, theirs.2, merged.2];
+            out.insert(name, Measured { home, kind, lens });
+        }
+    }
+    Some(out)
+}
+
+/// Whether `item` is a function, constant or static that a path without a type
+/// or trait may lead to.
+fn is_value(item: Node) -> bool {
+    matches!(
+        item.kind(),
+        "function_item" | "function_signature_item" | "const_item" | "static_item"
+    ) && !item
+        .parent()
+        .filter(|p| p.kind() == "declaration_list")
+        .and_then(|p| p.parent())
+        .is_some_and(|p| matches!(p.kind(), "impl_item" | "trait_item"))
+}
+
+/// The written length of what `item` returns or holds.
+fn length(item: Node, src: &str) -> Option<(Kind, usize)> {
+    if item.kind() == "function_item" {
+        let is_async = children(item)
+            .into_iter()
+            .filter(|n| n.kind() == "function_modifiers")
+            .any(|n| children(n).iter().any(|m| m.kind() == "async"));
+        let returned = item.child_by_field_name("return_type")?;
+        return (!is_async && returned.kind() == "tuple_type")
+            .then(|| parts(returned, Kind::Tuple))
+            .flatten()
+            .map(|len| (Kind::Tuple, len));
+    }
+    let array = item
+        .child_by_field_name("type")
+        .filter(|t| t.kind() == "array_type")?;
+    let len = array
+        .child_by_field_name("length")
+        .filter(|l| l.kind() == "integer_literal")?;
+    Some((Kind::Array, number(text(len, src)?)?))
+}
+
+/// How many parts the commas in `list` make; `None` for an empty list, and for
+/// a type or pattern in mere parentheses. Not a count of nodes: `_` is no named
+/// one, and a part may be several.
+fn parts(list: Node, kind: Kind) -> Option<usize> {
+    let tokens = inside(list);
+    let commas = tokens.iter().filter(|n| n.kind() == ",").count();
+    let trailing = tokens.last()?.kind() == ",";
+    if commas == 0 && kind == Kind::Tuple {
+        return None;
+    }
+    Some(commas + usize::from(!trailing))
+}
+
+/// A `let` whose pattern has a fixed length, and whose value may be a target.
+struct RawLet<'t, 'a> {
+    node: Node<'t>,
+    kind: Kind,
+    len: usize,
+    /// The path of the function or array.
+    path: Vec<&'a str>,
+    text: &'a str,
+}
+
+/// A `let` that takes a target apart.
+struct Let<'a> {
+    file: usize,
+    /// The target's name.
+    name: &'a str,
+    len: usize,
+    /// The pattern.
+    text: &'a str,
+}
+
+/// Read a `let_declaration`; `None` if its length or value is unclear.
+fn read_let<'t, 'a>(node: Node<'t>, src: &'a str) -> Option<RawLet<'t, 'a>> {
+    let field = |name| node.child_by_field_name(name);
+    if field("alternative").is_some() || field("type").is_some() {
+        return None;
+    }
+    let (pattern, mut value) = (field("pattern")?, field("value")?);
+    let kind = match (pattern.kind(), value.kind()) {
+        ("tuple_pattern", "call_expression") => {
+            value = value.child_by_field_name("function")?;
+            if value.kind() == "generic_function" {
+                value = value.child_by_field_name("function")?;
+            }
+            Kind::Tuple
+        }
+        ("slice_pattern", _) => Kind::Array,
+        _ => return None,
+    };
+    if !matches!(value.kind(), "identifier" | "scoped_identifier") {
+        return None;
+    }
+    let written = text(pattern, src)?;
+    // A macro may stand for a `..`.
+    if written.contains("..") || written.contains('!') {
+        return None;
+    }
+    Some(RawLet {
+        node,
+        kind,
+        len: parts(pattern, kind)?,
+        path: segments(text(value, src)?),
+        text: written,
+    })
+}
+
+/// What one version of a file says about the paths to a [`Measured`].
+struct Values<'a> {
+    names: Names<'a>,
+    bound: Bound<'a>,
+    /// Targets' names that some pattern binds.
+    variables: HashSet<&'a str>,
+    /// The names of items inside functions, and of generic parameters.
+    local: HashSet<&'a str>,
+    /// The `use` declarations inside functions.
+    local_uses: Vec<&'a str>,
+}
+
+impl<'a> Values<'a> {
+    fn new() -> Self {
+        Values {
+            // The mode in which any glob import in a function is unclear.
+            names: Names::new(Strict::Trait),
+            bound: Bound::default(),
+            variables: HashSet::new(),
+            local: HashSet::new(),
+            local_uses: Vec::new(),
+        }
+    }
+
+    fn add(&mut self, node: Node, src: &'a str, targets: &BTreeMap<&'a str, Measured<'a>>) {
+        let in_function = || !matches!(scope(node, src), Some((_, false)));
+        match node.kind() {
+            "identifier" | "shorthand_field_identifier" => {
+                let name = text(node, src).map(|n| n.strip_prefix("r#").unwrap_or(n));
+                if let Some(name) = name.filter(|n| targets.contains_key(n)) {
+                    if is_binding(node) {
+                        self.variables.insert(name);
+                    }
+                }
+                return;
+            }
+            "use_declaration" => {
+                self.bound.add(node, src);
+                if in_function() {
+                    self.local_uses.extend(text(node, src));
+                }
+                // `Names` would follow `use super::*`.
+                if text(node, src).is_some_and(|u| u.contains('*') && mentions(u, "super")) {
+                    return;
+                }
+            }
+            "type_parameter" | "const_parameter" => self.local.extend(name(node, "name", src)),
+            "struct_item"
+            | "enum_item"
+            | "union_item"
+            | "type_item"
+            | "trait_item"
+            | "mod_item"
+            | "extern_crate_declaration"
+                if in_function() =>
+            {
+                self.local.extend(name(node, "name", src));
+                self.local.extend(name(node, "alias", src));
+            }
+            _ => {}
+        }
+        self.names.add(node, src);
+    }
+
+    /// The full path that `path`, written at `node` in the inline module
+    /// `scope`, stands for; as written when nothing imports its first name, and
+    /// `None` when that name is unclear.
+    fn expand(
+        &self,
+        path: &[&'a str],
+        node: Node,
+        scope: &[&str],
+        src: &str,
+    ) -> Option<Vec<&'a str>> {
+        let (first, rest) = path.split_first()?;
+        if matches!(*first, "crate" | "self" | "super") {
+            return Some(path.to_vec());
+        }
+        if self.local.contains(first)
+            || (rest.is_empty() && self.variables.contains(first))
+            || self
+                .local_uses
+                .iter()
+                .any(|u| u.contains('*') || mentions(u, first))
+            || macro_may_define(node, src)
+        {
+            return None;
+        }
+        if !self.bound.imports.iter().any(|i| i.alias == *first) {
+            return Some(path.to_vec());
+        }
+        let import = self.bound.only_import(first, scope)?;
+        // `use a;` is another crate.
+        (import.len() > 1).then(|| [import, rest].concat())
+    }
+}
+
+/// The `let`s of `targets` in version `v`, in source order by file; `None` when
+/// a file can't be parsed again.
+fn lets<'a>(
+    files: &[RustFile<'_, 'a>],
+    targets: &BTreeMap<&'a str, Measured<'a>>,
+    v: usize,
+) -> Option<Vec<Let<'a>>> {
+    let resolver = Resolver::new(files, targets);
+    let mut out = Vec::new();
+    for (file, f) in files.iter().enumerate() {
+        let src = f.src[v];
+        if !targets.keys().any(|n| mentions(src, n)) {
+            continue;
+        }
+        let mut values = Values::new();
+        let mut found = Vec::new();
+        let tree = f.trees[v].get()?;
+        walk(&tree, |node| {
+            if node.kind() == "let_declaration" {
+                found.extend(read_let(node, src));
+            }
+            values.add(node, src, targets);
+        });
+        for raw in found {
+            let Some((scope, nested)) = scope(raw.node, src) else {
+                continue;
+            };
+            let Some(path) = values.expand(&raw.path, raw.node, &scope, src) else {
+                continue;
+            };
+            let at = At {
+                v,
+                file,
+                names: &values.names,
+                scope,
+                nested,
+            };
+            let Some(name) = resolver.resolve(&path, &at) else {
+                continue;
+            };
+            if targets.get(name).is_some_and(|t| t.kind == raw.kind)
+                && always_there(raw.node, src, |a| matches!(a, "test" | "cfg(test)"))
+            {
+                out.push(Let {
+                    file,
+                    name,
+                    len: raw.len,
+                    text: raw.text,
+                });
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Whether the name `node` is part of a pattern, and so may be a new variable.
+fn is_binding(node: Node) -> bool {
+    let mut child = node;
+    while let Some(n) = child.parent() {
+        match n.kind() {
+            "closure_parameters" => return true,
+            "call_expression" | "arguments" | "block" | "declaration_list" | "token_tree" => {
+                return false;
+            }
+            _ if n.child_by_field_name("pattern") == Some(child) => return true,
+            _ => child = n,
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{analyze_file, reparsed, FileVersions};
@@ -1281,6 +1928,61 @@ mod tests {
             "struct r#",
         ] {
             assert_eq!(shown(src), [""; 0], "{src}");
+        }
+    }
+
+    #[test]
+    fn lengths_are_read_from_the_text() {
+        for (src, want) in [
+            ("pub fn t() -> (u32, u32) { (1, 2) }", &["t: Tuple 2"][..]),
+            ("fn t(x: (u8, u8, u8)) -> (Map<A, B>, [u8; 2],) {}", &["t: Tuple 2"]),
+            (
+                "fn t<F: Fn(u8, u8) -> (u8, u8, u8), const N: usize>(f: F) -> (A, fn(B, C) -> D) {}",
+                &["t: Tuple 2"],
+            ),
+            ("const fn r#t() -> /* (a, b) */ (u8,);", &["t: Tuple 1"]),
+            ("pub const V: [u32; 2] = [1, 2];", &["V: Array 2"]),
+            ("static mut V: [[(A, B); 9]; 1_0usize] = x;", &["V: Array 10"]),
+            (
+                "fn t() -> (u8, u8) {} impl K { fn t() -> (u8, u8, u8) {} }",
+                &["t: Tuple 2", "t: Tuple 3"],
+            ),
+        ] {
+            let mut found: Vec<String> = written_lengths(src)
+                .into_iter()
+                .flat_map(|(name, all)| {
+                    all.into_iter()
+                        .map(move |(kind, len)| format!("{name}: {kind:?} {len}"))
+                })
+                .collect();
+            found.sort();
+            assert_eq!(found, want, "{src}");
+        }
+        for src in [
+            "",
+            "fn",
+            "fn t",
+            "fn t<",
+            "fn t(",
+            "fn t() -",
+            "fn t() -> (",
+            "fn t() -> (u8, é",
+            "fn t() -> (u8)",
+            "fn t() -> ()",
+            "fn t() -> T<(u8, u8)> {}",
+            "type F = fn(u8) -> (u8, u8);",
+            "const",
+            "const V: [u8;",
+            "const V: [u8; 2",
+            "const V: [u8; N] = x;",
+            "const V: [u8; 1 + 1] = x;",
+            "const V: [u8; 0x2] = x;",
+            "const V: [u8; 99999999999999999999999] = x;",
+            "const V: &[u8] = x;",
+            "static V: &[u8; 2] = x;",
+            "// const V: [u8; 2] = x;",
+        ] {
+            assert!(written_lengths(src).is_empty(), "{src}");
         }
     }
 
@@ -1400,6 +2102,39 @@ mod tests {
             ),
             ("no change, use", [[ENUM; 4], bare]),
             ("no change, matches!", [[ENUM; 4], matches]),
+        ] {
+            assert_eq!(cost(&files), (0, false), "{name}");
+        }
+    }
+
+    #[test]
+    fn trees_are_read_only_after_a_length_changed() {
+        const TWO: &str = "pub fn t() -> (u32, u32) {\n    (1, 2)\n}\n";
+        const THREE: &str = "pub fn t() -> (u32, u32, u32) {\n    (1, 2, 3)\n}\n";
+        const BODY: &str = "pub fn t() -> (u32, u32) {\n    (1, 3)\n}\n";
+        const TYPE: &str = "pub fn t() -> (u32, u64) {\n    (1, 2)\n}\n";
+        const USE: &str = "pub fn b() {\n    let (a, b) = crate::a::t();\n}\n";
+        const V2: &str = "pub const V: [u32; 2] = [1, 2];\n";
+        const V3: &str = "pub const V: [u32; 3] = [1, 2, 3];\n";
+        const V2_TYPE: &str = "pub const V: [u8; 2] = [1, 2];\n";
+        const USE_V: &str = "pub fn b() {\n    let [a, b] = crate::a::V;\n}\n";
+        const OTHER: &str = "pub fn b(s: i32) {}\n";
+        let [tuple, array, other] = [USE, USE_V, OTHER].map(|text| ["", "", text, text]);
+        let changed = [TWO, THREE, TWO, THREE];
+        assert_eq!(cost(&[changed, tuple]), (1, true));
+        assert_eq!(cost(&[[V2, V3, V2, V3], array]), (1, true));
+        for (name, files) in [
+            ("a body edit", [[TWO, BODY, TWO, BODY], tuple]),
+            ("an element type", [[TWO, TYPE, TWO, TYPE], tuple]),
+            (
+                "an array's element type",
+                [[V2, V2_TYPE, V2, V2_TYPE], array],
+            ),
+            ("nothing changed", [[TWO; 4], tuple]),
+            ("no array changed", [[V2; 4], array]),
+            ("a new function", [["", THREE, "", THREE], tuple]),
+            ("no use of the name", [changed, other]),
+            ("a pattern on the same side", [changed, ["", USE, "", USE]]),
         ] {
             assert_eq!(cost(&files), (0, false), "{name}");
         }
